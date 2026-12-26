@@ -6,6 +6,7 @@ What the stand-ins of `test_record.py` take for granted is held here: that each 
 no model on a refused prompt, and leaves its text where the user has it back.
 """
 
+import fcntl
 import json
 import os
 import re
@@ -50,7 +51,7 @@ class Model(BaseHTTPRequestHandler):
         self.heard.append(json.dumps(turns))
         last = json.dumps(turns[-1])
         ran = "tool_result" in last or "functionResponse" in last
-        command = m[1] if (m := re.search(r"run: ([\w -]+)", last)) and not ran else ""
+        command = m[1] if (m := re.search(r"run: ([\w ./-]+)", last)) and not ran else ""
         if not anthropic:
             part = {"functionCall": {"name": "run_command", "args": {"CommandLine": command, "WaitMsBeforeAsync": 5000, "toolSummary": "Run it"}}} if command else {"text": "noted"}
             said = {"candidates": [{"content": {"role": "model", "parts": [part]}, "finishReason": "STOP", "index": 0}],
@@ -97,18 +98,21 @@ class Real:
 
     clear = "/clear"
     fork = "/fork"  # what forks the session in the process
+    forked = ""  # what it shows once it has, before which it may empty the input box
     back = ()  # the key that brings a refused prompt back into the input box
 
-    def __init__(self, home: Path, context: str = "") -> None:
+    def __init__(self, home: Path, *resuming: str) -> None:
         self.home = home
-        self.pane = tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-x", "150", "-y", "50", "-c", str(home / "work"), shlex.join(self.command(context)))
+        self.pane = tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-x", "150", "-y", "50", "-c", str(home / "work"), shlex.join([*self.command, *resuming]))
         self.pid = int(tmux("display-message", "-p", "-t", self.pane, "#{pane_pid}"))
         until(self.ready, lambda: f"it did not start:\n{self.screen()}")
 
     @classmethod
     def sets_up(cls, home: Path, url: str) -> dict[str, str]: ...
-    @staticmethod
-    def command(context: str) -> list[str]: ...
+    command: tuple[str, ...] = ()
+    resuming = ""  # the flag that resumes a context
+    forking: tuple[str, ...] = ()  # the flags that begin a fork of the context named after them
+
     def ready(self) -> bool: ...
 
     def screen(self) -> str:
@@ -126,10 +130,11 @@ class Real:
 
     def says(self, text: str) -> bool:
         """Whether the model ran on the prompt, or else it was refused."""
-        refusals = self.shown().count("Session ")
+        refused = lambda: len(re.findall(r"Session \w{5} (?:\(|is open|went on)", self.shown()))
+        refusals = refused()
         heard = len(Model.heard)
         self.types(text)
-        until(lambda: any(text in said for said in Model.heard[heard:]) or self.shown().count("Session ") > refusals, lambda: f"nothing became of {text!r}:\n{self.screen()}")
+        until(lambda: any(text in said for said in Model.heard[heard:]) or refused() > refusals, lambda: f"nothing became of {text!r}:\n{self.screen()}")
         if any(text in said for said in Model.heard[heard:]):
             until(lambda: self.state() == "idle", lambda: f"its turn did not end:\n{self.screen()}")
             return True
@@ -156,6 +161,9 @@ class Real:
 class Claude(Real):
     name = "claude"
     fork = "/branch"
+    command = ("claude", "--model", "claude-opus-5-5", "--dangerously-skip-permissions", "--plugin-dir", str(ROOT / "mx"))
+    resuming = "--resume"
+    forking = ("--fork-session", "--resume")
 
     @classmethod
     def sets_up(cls, home: Path, url: str) -> dict[str, str]:
@@ -167,10 +175,6 @@ class Claude(Real):
             "projects": {str(home / "work"): {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}}}))
         return {"ANTHROPIC_BASE_URL": url, "ANTHROPIC_API_KEY": KEY, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1"}
 
-    @staticmethod
-    def command(context: str) -> list[str]:
-        return ["claude", "--model", "claude-opus-5-5", "--dangerously-skip-permissions", "--plugin-dir", str(ROOT / "mx"), *(["--resume", context] if context else [])]
-
     def ready(self) -> bool:
         return self.state() == "idle" and "❯" in self.screen()
 
@@ -178,6 +182,8 @@ class Claude(Real):
 class Agy(Real):
     name = "agy"
     back = ("Up",)
+    command = ("agy", "--no-server", "--dangerously-skip-permissions")
+    resuming = "--conversation"
 
     @classmethod
     def sets_up(cls, home: Path, url: str) -> dict[str, str]:
@@ -190,10 +196,6 @@ class Agy(Real):
         shutil.copytree(ROOT / "mx", home / ".gemini/config/plugins/mx", ignore=shutil.ignore_patterns("node_modules", "__pycache__", ".hypothesis"))
         return {"GEMINI_API_KEY": KEY, "GOOGLE_GEMINI_BASE_URL": url}
 
-    @staticmethod
-    def command(context: str) -> list[str]:
-        return ["agy", "--no-server", "--dangerously-skip-permissions", *(["--conversation", context] if context else [])]
-
     def ready(self) -> bool:
         return "ctx" in self.screen()
 
@@ -202,6 +204,10 @@ class Pi(Real):
     name = "pi"
     clear = "/new"
     fork = "/clone"
+    forked = "Cloned to new session"
+    command = ("node", str(PI), "--offline", "--model", "stand-in/claude-opus-5-5")
+    resuming = "--session"
+    forking = ("--fork",)
 
     @classmethod
     def sets_up(cls, home: Path, url: str) -> dict[str, str]:
@@ -212,11 +218,8 @@ class Pi(Real):
                  "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}}
         (home / ".pi/agent/models.json").write_text(json.dumps({"providers": {"stand-in": {
             "baseUrl": url, "api": "anthropic-messages", "apiKey": KEY, "models": [model]}}}))
+        (home / ".pi/agent/settings.json").write_text(json.dumps({"compaction": {"keepRecentTokens": 1}}))
         return {}
-
-    @staticmethod
-    def command(context: str) -> list[str]:
-        return ["node", str(PI), "--offline", "--model", "stand-in/claude-opus-5-5", *(["--session", context] if context else [])]
 
     def ready(self) -> bool:
         return "claude-opus-5-5" in self.screen() and self.state() == "idle"
@@ -245,8 +248,8 @@ def start(own_home: Path, kind: type[Real], monkeypatch: pytest.MonkeyPatch, awa
         monkeypatch.setenv(name, value)
     started: list[Real] = []
 
-    def begin(context: str = "") -> Real:
-        started.append(kind(own_home, context))
+    def begin(context: str = "", fork: bool = False) -> Real:
+        started.append(kind(own_home, *(kind.forking if fork else (kind.resuming,)), context) if context else kind(own_home))
         return started[-1]
 
     try:
@@ -294,7 +297,7 @@ def test_a_second_process_is_refused_with_its_message_kept_and_the_session_keeps
     assert (record["machine"]["host"], record["cwd"], bool(record["runs_on"]["model"])) == (os.uname().nodename, str(second.home / "work"), True)
     left = second.context()
     second.types(second.fork)
-    until(lambda: second.context() != left, lambda: f"it did not fork:\n{second.screen()}")
+    until(lambda: second.context() != left and second.forked in second.shown(), lambda: f"it did not fork:\n{second.screen()}")
     assert second.says("said in the fork")
     assert (second.record()["id"] != session, second.record()["origin"]) == (True, {"session": session, "context": left})
     second.closes()
@@ -308,8 +311,48 @@ def test_of_two_processes_that_resume_a_session_at_once_one_goes_on(start: Calla
     context = first.context()
     first.closes()
     two = [start(context), start(context)]
+    waiting = f"-> FLOCK .*:{base_harness.records().stat().st_ino} "
+    lock = os.open(base_harness.records(), os.O_RDONLY)
+    fcntl.flock(lock, fcntl.LOCK_EX)
     with ThreadPoolExecutor() as pool:
-        assert sorted(pool.map(lambda one: one[1].says(f"said by {one[0]}"), enumerate(two))) == [False, True]
+        ran = [pool.submit(one.says, f"said by {n}") for n, one in enumerate(two)]
+        try:
+            until(lambda: len(re.findall(waiting, Path("/proc/locks").read_text())) == 2, lambda: "the two never waited for the record together")
+        finally:
+            os.close(lock)
+        assert sorted(one.result() for one in ran) == [False, True]
+
+
+@pytest.mark.starts_process
+def test_a_session_goes_on_through_a_resume_a_compaction_and_a_handoff_and_a_fork_names_it(start: Callable[..., Real], own_home: Path) -> None:
+    first = start()
+    assert first.says("said first")
+    assert first.says("said next")
+    session, context = first.record()["id"], first.context()
+    first.closes()
+    second = start(context)
+    second.types("/compact")
+    compacted = lambda: "compact" in [c["why"] for c in second.record()["contexts"]]
+    if second.name == "agy":  # which says it at the next prompt
+        assert second.says("said after")
+    until(compacted, lambda: f"the compaction is not recorded:\n{second.screen()}")
+
+    (handoff := own_home / "work/agent/handoffs/next.md").parent.mkdir(parents=True)
+    handoff.write_text(f"---\nsession: {context}\npurpose: continuation\n---\n\n# Next\n\nGo on.\n")
+    (own_home / "work/pickup").symlink_to(ROOT / "mx/skills/handoff/pickup.py")
+    (own_home / ".gitconfig").write_text("[user]\n\tname = a\n\temail = a@b.c\n")
+    for does in (("init", "-q"), ("add", "handoffs"), ("commit", "-qm", "a handoff")):
+        subprocess.run(["git", "-C", str(handoff.parents[1]), *does], check=True)
+    third = start()
+    assert third.says("said before the pickup")
+    assert third.says("run: ./pickup agent/handoffs/next.md")
+    until(lambda: third.record()["id"] == session, lambda: "\n".join(said for said in Model.heard if "tool_result" in said or "functionResponse" in said))
+    assert [c["why"] for c in third.record()["contexts"]] == ["new", "compact", "handoff"]
+
+    if third.forking:
+        fork = start(context, fork=True)
+        assert fork.says("said in the fork")
+        assert (fork.record()["id"] != session, fork.record()["origin"]) == (True, {"session": session, "context": context})
 
 
 @pytest.mark.starts_process

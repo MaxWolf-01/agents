@@ -23,6 +23,9 @@ export default function (pi: ExtensionAPI) {
 	let came: { reason?: string; previous?: string } = {};
 	let tell = "";
 	let failed = false;
+	/** What mx does as a session opens. pi empties its input box once every `session_start` of a `/clone` has returned, and
+	 * with it what was typed meanwhile, so none waits for this; the first prompt does. */
+	let opening: Promise<void> = Promise.resolve();
 
 	const said = (ctx: ExtensionContext, event: string, more: object = {}) => {
 		const usage = ctx.getContextUsage();
@@ -48,16 +51,22 @@ export default function (pi: ExtensionAPI) {
 		if (ctx.hasUI) ctx.ui.setStatus("mx", await run(ctx, "bin/sessions", ["id", "--short"]).then((id) => id.trim(), () => undefined));
 	};
 
-	pi.on("session_start", async (event, ctx) => {
+	pi.on("session_start", (event, ctx) => {
 		process.env.MX_PI_MODE = ctx.mode;
 		const parent = event.reason === "startup" ? ctx.sessionManager.getHeader()?.parentSession : undefined; // as `--fork` leaves it
 		const previous = event.previousSessionFile ?? parent;
 		came = { reason: parent ? "fork" : event.reason, previous: previous && idOf(previous) };
 		list(ctx, "idle");
-		if (event.reason === "resume") await hook(ctx, "session_start", came);
-		if (event.reason !== "startup" || ctx.sessionManager.getEntries().length) await called(ctx);
+		const resumed = event.reason === "startup" && ctx.sessionManager.getEntries().some((entry) => entry.type === "message"); // as `--session` leaves it
+		const open = async () => {
+			const { shown } = resumed || event.reason === "resume" ? await hook(ctx, "session_start", { reason: "resume" }) : {};
+			if (shown) show(ctx, shown);
+			if (resumed || event.reason !== "startup") await called(ctx);
+		};
+		opening = open().catch(() => {}); // where another session was opened meanwhile, this one's screen is gone
 	});
 	pi.on("input", async (event, ctx) => {
+		await opening;
 		const { context, shown, refuse } = await hook(ctx, "input", { prompt: event.text, ...came });
 		if (refuse) {
 			show(ctx, event.images?.length ? `${refuse} Its images have to be pasted again.` : refuse);

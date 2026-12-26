@@ -309,7 +309,7 @@ class Agy(Harness):
 
 
 class Pi(Harness):
-    """What `session.ts` hands on and writes down; its own checks hold that it does."""
+    """What `session.ts` hands on and writes down."""
 
     name = "pi"
 
