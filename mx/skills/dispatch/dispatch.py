@@ -319,6 +319,11 @@ def _(step: steps.Wait, shell: Shell) -> None:
 
 
 @act.register
+def _(step: steps.Now, shell: Shell) -> float:
+    return shell.clock.now()
+
+
+@act.register
 def _(step: steps.HistoryOf, shell: Shell) -> tracker.Repo:
     return tracker.git_at(step.top)
 

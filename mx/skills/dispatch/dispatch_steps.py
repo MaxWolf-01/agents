@@ -141,6 +141,11 @@ class Wait:
 
 
 @dataclass(frozen=True)
+class Now:
+    """The epoch second, by the clock the waits are on."""
+
+
+@dataclass(frozen=True)
 class HistoryOf:
     top: Path  # the `history.Repo` there
 
@@ -450,12 +455,21 @@ def place_spawn(name: str, asked: Ctl) -> Steps[list[str]]:
 def wait(args: list[str], caller: Caller) -> Steps[int]:
     here = yield from locate(caller)
     host = yield from ticket_host(here, args[0])
-    for attempt in range(1, 9):
-        rc = (yield on_host(here, host, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", "wait", *args)).code
-        if rc != SSH_LOST:  # a lost connection is retried for two minutes
+    began, lost = (yield Now()), 0
+    while lost < 8:  # a lost connection is retried for two minutes
+        asked = yield Now()
+        rc = (yield on_host(here, host, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", "wait", *with_deadline_less(args, int(asked - began)))).code
+        if rc != SSH_LOST:
             return rc
-        yield Wait(15, "retry", f"no connection to {host} (attempt {attempt} of 8); retrying in 15s")
+        # A wait lasts hours, and one connection that held says the host was there: only what failed since then counts.
+        lost = 1 if (yield Now()) - asked >= 60 else lost + 1
+        yield Wait(15, "retry", f"no connection to {host} (attempt {lost} of 8); retrying in 15s")
     raise Died(f"{host} unreachable for two minutes; probe it when it is back and arm a new wait")
+
+
+def with_deadline_less(args: Sequence[str], spent: int) -> list[str]:
+    """A wait's arguments with the seconds it has already taken off its --deadline."""
+    return [str(max(0, int(one) - spent)) if before == "--deadline" and one.isdecimal() else one for before, one in zip(["", *args], args)]
 
 
 def fetch(args: list[str], caller: Caller) -> Steps[int]:

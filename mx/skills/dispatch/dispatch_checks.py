@@ -107,6 +107,7 @@ class World:
     printed: list[str] = field(default_factory=list)
     waits: list[tuple[str, int]] = field(default_factory=list)
     waited: Callable[[], object] = lambda: None  # called at each wait
+    now: float = 1_800_000_000  # the clock, which a wait moves
     on_stdout: list[str] = field(default_factory=list)  # the commands whose own output went there
     boards: int = 0
     followed: steps.Follow | None = None
@@ -276,7 +277,11 @@ class World:
     def on_wait(self, step: steps.Wait) -> None:
         self.said.append(step.line)
         self.waits.append((step.what, step.seconds))
+        self.now += step.seconds
         self.waited()
+
+    def on_now(self, step: steps.Now) -> float:
+        return self.now
 
     def on_become(self, step: steps.Become) -> None:
         self.ran.append(" ".join(step.command))

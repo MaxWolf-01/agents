@@ -555,6 +555,22 @@ def test_a_wait_tries_a_host_it_lost_for_two_minutes_and_ends_as_the_run_did() -
     assert world.ran[-1].endswith(f"dispatch-ctl wait {SLUG} --stall 900") and len(world.waits) == 1
 
 
+def test_a_wait_over_connections_that_each_held_is_one_wait_with_one_deadline() -> None:
+    """Ten connections of an hour, as a laptop that sleeps now and then drops them."""
+    world, codes = on_far(), iter([255] * 10 + [5])
+
+    def held() -> Done:
+        world.now += 3600
+        return Done(next(codes))
+
+    world.answers["dispatch-ctl wait"] = held
+    assert world.play("wait", SLUG, "--deadline", "40000", "--stall", "900") == 5
+    assert not [line for line in world.said if "unreachable" in line]
+    asked = [line.split("dispatch-ctl wait ")[1] for line in world.ran if "dispatch-ctl wait" in line]
+    assert asked[:2] == [f"{SLUG} --deadline 40000 --stall 900", f"{SLUG} --deadline {40000 - 3615} --stall 900"]
+    assert asked[-1] == f"{SLUG} --deadline {40000 - 36150} --stall 900"
+
+
 def pushed(world: World) -> list[tuple[str, str, str]]:
     """Each push: the repo, the remote and what was pushed."""
     return [(Path(words[2]).name, words[-2], words[-1]) for line in world.ran if " push " in line for words in [line.split()]]
