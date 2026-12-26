@@ -4374,3 +4374,27 @@ def test_a_workers_attempt_carries_a_cpu_weight_and_no_cap(tmp_path: Path, runne
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_spawn_that_ended_before_its_setup_was_through_starts_no_worker_in_that_tree_at_the_next(
+        toy: Path, staged: Path) -> None:
+    """A project with no setup command of any kind is refused at each spawn, and leaves no tree. A
+    spawn killed in the middle of its setup, as by a reboot, leaves one: the next runs the setup in
+    it before its worker starts."""
+    env = environment(toy)
+    tree = toy.parent / "lamp-warm-preset"
+    forked.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", check=True, env=env)
+    for _ in range(2):
+        refused = dispatched(toy, staged, env, "ctl", "--host", HERE, "spawn", "warm-preset", "sonnet")
+        assert refused.returncode == 1 and "no setup command for" in refused.stderr, refused.stderr
+        assert not tree.exists()
+
+    killed = ("p=$PPID; while tr '\\0' ' ' < /proc/$p/cmdline | grep -q dispatch-ctl; do "
+              "up=$(ps -o ppid= -p $p | tr -d ' '); kill -9 $p; p=$up; done")
+    died = dispatched(toy, staged, env, "ctl", "--host", HERE, "--setup-cmd", killed, "spawn", "warm-preset", "sonnet")
+    assert died.returncode != 0 and tree.is_dir(), died.stderr
+    again = dispatched(toy, staged, env, "ctl", "--host", HERE, "--setup-cmd", "touch set-up", "spawn", "warm-preset", "sonnet")
+    assert again.returncode == 0, again.stderr
+    assert (tree / "set-up").exists()

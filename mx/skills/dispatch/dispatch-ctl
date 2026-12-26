@@ -193,15 +193,16 @@ init() {
     echo "initialised $here  base=$base  git=$git_dir  agent=$agent_dir@$agent_base  worktrees=$worktrees"
 }
 
+# Each step leaves what an earlier spawn, dead before its setup was through, did of it.
 checkout() {
-    worktree_on "$git_dir" "$worktree" "$base" || exit 1
-    worktree_on "$agent_dir" "$agent_worktree" "$agent_base" || exit 1
+    cut_at "$git_dir" "$worktree" || worktree_on "$git_dir" "$worktree" "$base" || exit 1
+    cut_at "$agent_dir" "$agent_worktree" || worktree_on "$agent_dir" "$agent_worktree" "$agent_base" || exit 1
     # Before the setup, which may build what a nested repo holds.
     cut_listed || { remove_worktrees; die "could not cut $branch in a listed repo of $slug"; }
     if ! set_up; then
-        # Unwound, so the next spawn sets up afresh rather than reusing a tree never set up.
+        # Unwound, so the next spawn cuts the tree from the base as it is then, a fix of the setup in it.
         remove_worktrees
-        die "setup command failed in $worktree; the log above is its tail"
+        die "$slug is not spawned: the lines above say what its setup lacks"
     fi
     deletable > "$set_up_record"
 }
@@ -289,12 +290,14 @@ set_up() {
     elif grep -qs '^install:' "$worktree/Makefile"; then
         setup="make install" from="the default for a Makefile with install: $none"
     else
-        die "no setup command for $worktree (no \`setup\` file here, no flake.nix, no make install); the project needs one before it can be dispatched"
+        echo "dispatch-ctl: no setup command for $worktree (no \`setup\` file here, no flake.nix, no make install); the project needs one before it can be dispatched" >&2
+        return 1
     fi
     echo "dispatch-ctl: setup from $from" >&2
     echo "+ (cd $worktree && $setup) > $here/$name.install.log 2>&1" >&2
     (cd "$worktree" && bash -c "$setup") > "$here/$name.install.log" 2>&1 && return 0
     tail -20 "$here/$name.install.log" >&2
+    echo "dispatch-ctl: setup command failed in $worktree; the log above is its tail" >&2
     return 1
 }
 
@@ -341,7 +344,8 @@ spawn() {
     [ -n "${resuming:-}" ] || relist
     # A worker that outlived its runner would share the worktree with this one.
     [ -z "$run_id" ] || stop_scopes "$run_id"
-    if [ -d "$worktree" ]; then
+    # Its record is written once the setup is through, so with none, and no run, the tree is one a spawn died over.
+    if [ -d "$worktree" ] && { [ -f "$set_up_record" ] || [ -n "$run_id" ]; }; then
         cut_listed || die "could not cut $branch in a listed repo of $slug"
     else
         checkout
