@@ -74,7 +74,7 @@ def pages(tmp_path: Path) -> Path:
     return tmp_path / "claude-config" / "session-pages"
 
 
-def no_job(name: str, *command: str) -> Callable[[], str]:
+def no_job(name: str, *command: str) -> str:
     pytest.fail(f"nothing here is to start a job: {name}")
 
 

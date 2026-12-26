@@ -1,7 +1,6 @@
 """The check of the thread reader against verdicts given by hand. Run: pytest tools/test_thread_reader_check.py, or `make check`.
 
-git, the model and the pairing stand in at `subprocess.run`; the real model on made-up contexts is
-agent/show/a-reader-files-threads-without-a-home/made-up-contexts.
+git, the model and the pairing stand in at `subprocess.run`.
 """
 
 import json

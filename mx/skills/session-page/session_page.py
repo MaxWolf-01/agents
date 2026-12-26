@@ -2346,7 +2346,7 @@ def threads_list(threads: Threads | None) -> str:
         return ""
 
     def row(t: Thread) -> str:
-        title = f'<a href="{esc(Path(t.ticket).as_uri())}">{esc(t.title)}</a>' if t.ticket and not t.left else esc(t.title)
+        title = f'<a href="{esc(Path(t.ticket).as_uri())}" target="_blank" rel="noopener">{esc(t.title)}</a>' if t.ticket and not t.left else esc(t.title)
         return f'<p class="t-thread">{title}<q>{esc(t.words)}</q><span>{esc(t.left or t.note)}</span></p>'
 
     tickets, others = [t for t in threads.found if not t.dropped], [t for t in threads.found if t.dropped]

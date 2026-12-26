@@ -97,9 +97,9 @@ def main() -> None:
     sys.exit(1 if pick_up(args.handoff.resolve(), start_render, start_job) else 0)
 
 
-def pick_up(handoff: Path, renders: Callable[..., object], starts: Callable[..., Callable[[], str]]) -> bool:
+def pick_up(handoff: Path, renders: Callable[..., object], starts: Callable[..., str]) -> bool:
     """Whether git refused to remove the handoff. `renders` renders the pages in the directories it is given; `starts` starts
-    a job, by its name and command, and hands back what tells why it did not start."""
+    a job, by its name and command, and says why where it did not."""
     if handoff.parent.parts[-2:] != ("agent", "handoffs") or not handoff.is_file():
         sys.exit(f"{handoff} is no file directly under an agent/handoffs/ directory")
     if refused := uncommitted(handoff):
@@ -109,16 +109,13 @@ def pick_up(handoff: Path, renders: Callable[..., object], starts: Callable[...,
     say(f"linked: {linked}")
     say(f"recorded: {recorded(text)}")
     brought, record = brings(text)
-    own = record and record.parents[1]
-    reading, started = read_for_threads(handoff, continues(text), starts)
-    if pages := [d for d in (own, before) if d]:
+    reading = read_for_threads(handoff, continues(text), starts)
+    if pages := [d for d in (record and record.parents[1], before) if d]:
         renders(*pages)
     retired, failed = retire(handoff)
     say(f"retired: {retired}")
     # the status comes first: a tool that cuts a long output short keeps its start
     print(brought + reading + text, end="" if text.endswith("\n") else "\n", flush=True)
-    if not started() and own:
-        renders(own)  # drawn above as a page whose reader runs
     return failed
 
 
@@ -149,47 +146,37 @@ def brings(text: str, ask: Ask = asked) -> tuple[str, Path | None]:
     return f"{told}\n" if (told := said(left, str(record or ""))) else "", record
 
 
-def read_for_threads(handoff: Path, before: str, starts: Callable[..., Callable[[], str]]) -> tuple[str, Callable[[], bool]]:
+def read_for_threads(handoff: Path, before: str, starts: Callable[..., str]) -> str:
     """Have the session `before`, whose handoff this one picks up, read for the user's threads without a home; what this
-    session is told of it, and the wait for the job to have started, which answers False, having said why, where it did not."""
-    nothing = "", lambda: True
+    session is told of it."""
     own = session_id()
     if not before or not own or predecessor(pages_directory(account(), own)) != before:
-        return nothing
+        return ""
     if os.environ.get(READER_OFF) == "off":
         say("threads: not looked for: switched off")
-        return nothing
+        return ""
     if (directory := located(pages_directory(account(), own), before)) is None:
         say(f"threads: not looked for: session {before} has no page here")
-        return nothing
+        return ""
     try:
         (directory / found_threads.THREADS).touch(exist_ok=False)
     except FileExistsError:
         say("threads: looked for already, at an earlier pickup from the same session")
-        return nothing
+        return ""
     name = f"threads-of-{before[:8]}"
-    came = starts(name, str(READER), str(directory), str(handoff.parents[1]), git(handoff, "rev-parse", "HEAD").stdout.strip(), f"handoffs/{handoff.name}")
-
-    def started() -> bool:
-        if why := came():
-            found_threads.write(directory, [], failed=why)
-            say(f"threads: not looked for: {why}")
-        return not why
-
-    return READING.format(name=name), started
+    if why := starts(name, str(READER), str(directory), str(handoff.parents[1]), git(handoff, "rev-parse", "HEAD").stdout.strip(), f"handoffs/{handoff.name}"):
+        found_threads.write(directory, [], failed=why)
+        say(f"threads: not looked for: {why}")
+        return ""
+    return READING.format(name=name)
 
 
-def start_job(name: str, *command: str) -> Callable[[], str]:
-    job = subprocess.Popen([str(BIN / "job"), "run", name, "--", *command], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-
-    def came() -> str:
-        try:
-            said = job.communicate(timeout=ASK_S)[1].strip()
-        except subprocess.TimeoutExpired:
-            return f"`job run {name}` did not return within {ASK_S} s"
-        return f"`job run {name}` failed: {said[-300:]}" if job.returncode else ""
-
-    return came
+def start_job(name: str, *command: str) -> str:
+    try:
+        done = subprocess.run([str(BIN / "job"), "run", name, "--", *command], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=ASK_S)
+    except subprocess.TimeoutExpired:
+        return f"`job run {name}` did not return within {ASK_S} s"
+    return f"`job run {name}` failed: {done.stderr.strip()[-300:]}" if done.returncode else ""
 
 
 def say(line: str) -> None:

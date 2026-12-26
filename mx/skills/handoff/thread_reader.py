@@ -242,10 +242,14 @@ def git(repo: Path, *args: str) -> str:
 
 
 def ask(given: str, projects: list[str]) -> tuple[dict, float]:
-    """What the model answers, and what that cost in USD."""
+    return answer_to(given, INSTRUCTIONS.read_text(), schema(projects), "--site", "thread-reader", "--kind", "understand", "--because", "first")
+
+
+def answer_to(given: str, instructions: str, shape: dict, *about: str) -> tuple[dict, float]:
+    """What the model answers, and what that cost in USD. `about` tells `model-runs` what the run is."""
     done = subprocess.run(
-        [str(MODEL_RUNS), "run", "--site", "thread-reader", "--kind", "understand", "--because", "first", "--model", MODEL, "--effort", EFFORT, "--bare", "--apart",
-         "--unsaved", "--short-cache", "--timeout", str(TIMEOUT_S), "--json", "--schema", json.dumps(schema(projects)), "--system-prompt", INSTRUCTIONS.read_text()],
+        [str(MODEL_RUNS), "run", *about, "--model", MODEL, "--effort", EFFORT, "--bare", "--apart", "--unsaved", "--short-cache",
+         "--timeout", str(TIMEOUT_S), "--json", "--schema", json.dumps(shape), "--system-prompt", instructions],
         input=given, capture_output=True, text=True)
     if done.returncode:
         raise RuntimeError(f"{MODEL} exited {done.returncode}: {(done.stderr.strip() or done.stdout.strip())[-500:]}")

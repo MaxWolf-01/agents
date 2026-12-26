@@ -29,7 +29,6 @@ Examples:
 
 import csv
 import json
-import subprocess
 import sys
 from collections import Counter
 from collections.abc import Iterator
@@ -128,12 +127,8 @@ def pair(raised: list[dict], verdicts: list[dict]) -> list[int | None]:
     judged = [f"[{n}] {v['thread']}. {v['evidence']}" for n, v in enumerate(verdicts)]
     shape = {"type": "object", "required": ["pairs"], "properties": {"pairs": {"type": "array", "items": {
         "type": "object", "required": ["raised", "judged"], "properties": {"raised": {"type": "integer"}, "judged": {"type": ["integer", "null"]}}}}}}
-    done = subprocess.run([str(reader.MODEL_RUNS), "run", "--site", "thread-reader-check", "--kind", "check", "--model", reader.MODEL, "--effort", "low", "--bare", "--apart",
-                           "--unsaved", "--short-cache", "--timeout", "120", "--json", "--schema", json.dumps(shape), "--system-prompt", PAIRER],
-                          input="\n".join(["# Raised", *listed, "", "# Judged", *judged]), capture_output=True, text=True)
-    if done.returncode:
-        raise RuntimeError(f"pairing with the verdicts failed: {done.stderr.strip()[-300:]}")
-    pairs = {p["raised"]: p["judged"] for p in json.loads(done.stdout)["structured_output"]["pairs"]}
+    answer, _ = reader.answer_to("\n".join(["# Raised", *listed, "", "# Judged", *judged]), PAIRER, shape, "--site", "thread-reader-check", "--kind", "check")
+    pairs = {p["raised"]: p["judged"] for p in answer["pairs"]}
     return [n if (n := pairs.get(i)) is not None and 0 <= n < len(verdicts) else None for i in range(len(raised))]
 
 

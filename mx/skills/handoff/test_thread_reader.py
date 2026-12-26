@@ -219,7 +219,7 @@ def test_the_new_page_shows_what_was_filed_and_what_was_dropped_with_the_reason(
         shown = tasks(home, session)
         assert "threads you left: 1 filed, 4 dropped" in text_of(shown)
         filed, dropped = shown.split("dropped, and why")
-        assert f'<a href="{(tickets / "the-lamps-name.md").as_uri()}">' in filed and "what if the lamp had a name" in filed and "priority 3: a happy aside" in filed
+        assert f'<a href="{(tickets / "the-lamps-name.md").as_uri()}" target="_blank" rel="noopener">' in filed and "what if the lamp had a name" in filed and "priority 3: a happy aside" in filed
         assert "Paint it red" in dropped and "<span>it is red already</span>" in dropped and "typed no such words" in dropped
 
 
@@ -298,75 +298,67 @@ def test_a_handoff_the_commit_does_not_hold_is_said_on_the_page(home: Path, mach
 # ---- the pickup ----------------------------------------------------------------------
 
 
+class Jobs:
+    """Stands in for `pickup.start_job`, and keeps the commands it was given; a job starts unless `why` says why not."""
+
+    def __init__(self) -> None:
+        self.commands, self.why = [], ""
+
+    def __call__(self, name: str, *command: str) -> str:
+        self.commands.append((name, *command))
+        return self.why
+
+
 @pytest.fixture
-def started() -> Callable:
-    """Stands in for `pickup.start_job`, and keeps the commands it was given; the job starts unless told why not."""
-    def starts(name: str, *command: str) -> Callable[[], str]:
-        starts.commands.append((name, *command))
-        return lambda: starts.wait()
-    starts.commands, starts.why, starts.wait = [], "", lambda: starts.why
-    return starts
+def jobs() -> Jobs:
+    return Jobs()
 
 
-def test_a_context_is_read_once_whichever_of_its_handoffs_is_picked_up_first(home: Path, machine: Machine, started, monkeypatch, capsys) -> None:
+def test_a_context_is_read_once_whichever_of_its_handoffs_is_picked_up_first(home: Path, machine: Machine, jobs: Jobs, monkeypatch, capsys) -> None:
     monkeypatch.setattr(pickup, "git", lambda *_: subprocess.CompletedProcess([], 0, "beef\n", ""))
     one = home.parent / "lamp" / "agent" / "handoffs" / "one.md"
-    told, wait = pickup.read_for_threads(one, OLD, started)
-    wait()
-    assert started.commands == [("threads-of-10000000", str(pickup.READER), str(home / "session-pages" / OLD), str(one.parents[1]), "beef", "handoffs/one.md")]
+    told = pickup.read_for_threads(one, OLD, jobs)
+    assert jobs.commands == [("threads-of-10000000", str(pickup.READER), str(home / "session-pages" / OLD), str(one.parents[1]), "beef", "handoffs/one.md")]
     assert "`job log threads-of-10000000 all`" in told and "is being read for your threads" in tasks(home)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", THIRD)
-    assert pickup.read_for_threads(one.with_name("two.md"), OLD, started)[0] == "" and len(started.commands) == 1
+    assert pickup.read_for_threads(one.with_name("two.md"), OLD, jobs) == "" and len(jobs.commands) == 1
     assert "looked for already" in capsys.readouterr().err
 
 
-def test_a_reader_that_does_not_start_is_said_and_the_handoff_stands(home: Path, machine: Machine, started, monkeypatch, capsys) -> None:
+def test_a_reader_that_does_not_start_is_said_and_the_handoff_stands(home: Path, machine: Machine, jobs: Jobs, monkeypatch, capsys) -> None:
     handoff = home.parent / "lamp" / "agent" / "handoffs" / "one.md"
     handoff.parent.mkdir()
     handoff.write_text(f"---\nsession: {OLD}\n---\n\nThe dimmer is next.\n")
     monkeypatch.setattr(pickup, "git", lambda *_: subprocess.CompletedProcess([], 0, "", ""))
     monkeypatch.setattr(pickup, "brings", lambda text: ("", home / "session-pages" / NEW / "turns" / "00.md"))
-    started.why = "no tmux"
-    printed, drawn = [], []
-    waits = started.wait
-    started.wait = lambda: printed.append(capsys.readouterr().out) or waits()
-    assert not pickup.pick_up(handoff, lambda *pages: drawn.append((tasks(home), pages[0].name)), started)
-    assert printed[0].endswith("The dimmer is next.\n"), "before anything waits on the job"
-    assert "no tmux" in capsys.readouterr().err
-    [(first, _), (last, whose)] = drawn
-    assert "is being read for your threads" in first and "no tmux" in last and whose == NEW, "the page is drawn again with why"
+    jobs.why, drawn = "no tmux", []
+    assert not pickup.pick_up(handoff, lambda *pages: drawn.append(tasks(home)), jobs)
+    out, err = capsys.readouterr()
+    assert out == handoff.read_text(), "all of it, and nothing of a reader"
+    assert "no tmux" in err and "no tmux" in drawn[0]
 
 
 @pytest.mark.parametrize("before, off", [("", ""), (THIRD, ""), (OLD, "off")], ids=["it names no session", "this session continues another", "switched off"])
-def test_nothing_is_read(home: Path, started, monkeypatch, capsys, before: str, off: str) -> None:
+def test_nothing_is_read(home: Path, jobs: Jobs, monkeypatch, capsys, before: str, off: str) -> None:
     monkeypatch.setenv("MX_THREAD_READER", off)
-    told, wait = pickup.read_for_threads(home / "one.md", before, started)
-    wait()
-    assert (told, started.commands) == ("", [])
+    assert pickup.read_for_threads(home / "one.md", before, jobs) == "" and jobs.commands == []
     assert bool(capsys.readouterr().err) == bool(off), "that it is switched off is said"
 
 
-def test_a_context_with_no_page_here_is_not_read_and_that_is_said(home: Path, started, monkeypatch, capsys) -> None:
+def test_a_context_with_no_page_here_is_not_read_and_that_is_said(home: Path, jobs: Jobs, monkeypatch, capsys) -> None:
     (home / "session-pages" / NEW / "previous").write_text("elsewhere\n")
-    assert pickup.read_for_threads(home / "one.md", "elsewhere", started)[0] == ""
+    assert pickup.read_for_threads(home / "one.md", "elsewhere", jobs) == ""
     assert "has no page here" in capsys.readouterr().err
 
 
-STARTS = {"started": (lambda: ("", ""), 0, ""), "refused": (lambda: ("", "no tmux"), 1, "failed: no tmux")}
-
-
-@pytest.mark.parametrize("answers, code, why", [*STARTS.values(), (None, 0, "did not return")], ids=[*STARTS, "no answer in time"])
-def test_the_pickup_says_why_a_job_did_not_start(monkeypatch, answers, code: int, why: str) -> None:
-    class Job:
-        returncode = code
-
-        def communicate(self, timeout: float) -> tuple[str, str]:
-            if answers is None:
-                raise subprocess.TimeoutExpired("job", timeout)
-            return answers()
-
-    monkeypatch.setattr(subprocess, "Popen", lambda *_, **__: Job())
-    came = pickup.start_job("threads-of-1", "true")()
+@pytest.mark.parametrize("code, why", [(0, ""), (1, "failed: no tmux"), (None, "did not return")], ids=["started", "refused", "no answer in time"])
+def test_the_pickup_says_why_a_job_did_not_start(monkeypatch, code: int | None, why: str) -> None:
+    def run(argv: list[str], timeout: float, **_: object) -> subprocess.CompletedProcess:
+        if code is None:
+            raise subprocess.TimeoutExpired(argv, timeout)
+        return subprocess.CompletedProcess(argv, code, "", "no tmux" if code else "")
+    monkeypatch.setattr(subprocess, "run", run)
+    came = pickup.start_job("threads-of-1", "true")
     assert why in came and bool(came) == bool(why)
 
 
