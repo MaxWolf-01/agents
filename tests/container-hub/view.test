@@ -5347,7 +5347,7 @@ def numbers_told(w: World) -> None:
         w.api("/api/visit", {"unit": ORCHESTRATOR})
         w.view.wait_for_timeout(3000)  # the rounds that follow each change, and any read they would make
         check("...and for none of it, nor what the hubs' rounds tell after, does the tab ask either hub anything", [], asked)
-        check("...while its rail is what a tab that reads it all shows", rail(w.fresh_tab("window.wc && wc.state.units.length > 0")), rail())
+        check("...while its rail is what a tab that reads it all shows", rail(w.fresh_tab(f"window.wc?.state.units.some(u => u.unit === {json.dumps(key)})")), rail())
         # a record whose headline is the last one's changes the numbers alone: its unit's row, now unseen
         w.view.locator(f'#units button[data-session="{ORCHESTRATOR}"] .name').click()
         until(lambda: w.current() == ORCHESTRATOR, "ORCHESTRATOR's unit")
