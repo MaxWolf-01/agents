@@ -32,9 +32,11 @@ def home(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
         def do_GET(self) -> None:
             reply = own_home / self.path.strip("/")
             code = 401 if self.headers["Authorization"] != "Bearer t" else 200 if reply.is_file() else 404
+            body = reply.read_bytes() if code == 200 else b""
             self.send_response(code)
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(reply.read_bytes() if code == 200 else b"")
+            self.wfile.write(body[:-1] if (own_home / "drops").exists() else body)
 
         def log_message(self, *said: object) -> None:
             pass
@@ -139,3 +141,12 @@ def test_a_plan_that_cannot_be_read_says_why_and_a_profile_with_nothing_to_read_
         "personal": ("the usage endpoint refused the request", ()), "locked": ("its setup-token did not decrypt", ()),
         "torn": (".credentials.json cannot be read", ()),
         "old": ("token expired; open claude in this profile to renew it", ())}
+
+
+def test_a_connection_lost_halfway_through_the_reply_is_said_of_the_plan(home: Path) -> None:
+    login(home)
+    (home / "drops").touch()
+    [plan] = plans()
+    assert (plan.limits, plan.error) == ((), "the usage endpoint refused the request")
+    [plan] = plans(lambda account: week())
+    assert used(plan) == {"seven_day": 32.5} and "the usage endpoint refused its login" in plan.note
