@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import re
+import runpy
 import shlex
 import subprocess
 import sys
@@ -226,6 +227,7 @@ def test_a_process_that_has_ended_has_none_above_it() -> None:
 
 
 @pytest.mark.parametrize("args, printed", [(["-p", "hi"], True), (["--print=hi"], True), (["--prompt", "hi"], True),
+                                           (["--input-format", "stream-json", "--output-format", "stream-json"], True),
                                            ([], False), (["--prompt-interactive", "hi"], False)])
 def test_a_print_mode_run_is_told_by_agys_own_command_line(args: list[str], printed: bool) -> None:
     assert base_harness.ADAPTERS["agy"].prints(["agy", *args]) == printed
@@ -300,6 +302,8 @@ def test_agy_runs_each_hook_on_the_events_it_is_for() -> None:
         ("PostToolUse", "write_file|edit_file", ["write_hook.py"]),
         ("PostToolUse", "*", ["agy_live.sh"]),
         ("PostInvocation", None, ["agy_when.py", "turn-end", "stop_hook.py"]),
+        ("PreInvocation", None, ["record_hook.py"]),
+        ("PostInvocation", None, ["record_hook.py"]),
         ("Stop", None, ["end_hook.py"]),
         ("Stop", None, ["checkpoint.py", "ended"]),
     ], key=str)
@@ -366,6 +370,6 @@ def test_a_hook_is_not_run_on_an_event_that_is_not_its_own(tmp_path: Path, in_pr
 
 def test_a_file_of_the_users_is_given_whole_to_the_model(tmp_path: Path, in_process: Callable[..., subprocess.CompletedProcess]) -> None:
     (file := tmp_path / "private.md").write_text("the lamp is Ada's\n")
-    said = in_process(agy_also.main, str(file), stdin=json.dumps(payload("SessionStart")))
+    said = in_process(lambda: runpy.run_path(agy_also.__file__, run_name="__main__"), str(file), stdin=json.dumps(payload("SessionStart")))
     [step] = json.loads(said.stdout)["injectSteps"]
     assert step["systemMessage"]["systemMessage"].endswith("\n\nthe lamp is Ada's\n")

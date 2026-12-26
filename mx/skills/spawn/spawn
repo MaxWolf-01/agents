@@ -166,6 +166,7 @@ def launch(run: Path, needs: list[str], origin: str, kind: str, because: str) ->
         f"{shlex.quote(str(MX / 'skills/model-runs/model-runs'))} run --site spawn --kind {kind} --because {because} {shlex.join(needs)} "
         f"< {shlex.quote(str(run / 'message'))}",
         "rc=$?",
+        "[ $rc -eq 5 ] && exit 5",  # refused, and the last line says why
         f"[ -s {report} ] && echo report: {report} && exit $rc",
         f"echo no report at {report}",
         "exit $(( rc ? rc : 1 ))",

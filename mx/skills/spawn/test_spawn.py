@@ -42,7 +42,7 @@ n=$(ls "$STUB/claude" 2>/dev/null | wc -l); d="$STUB/claude/$n"; mkdir -p "$d"
 printf '%s\\n' "$@" > "$d/argv"; env > "$d/env"; cat > "$d/message"
 report=$(sed -n 's/^Your report goes to \\(.*\\)\\.$/\\1/p' "$d/message")
 [ -e "$STUB/silent" ] || echo "found it" > "$report"
-echo '{"type":"result","subtype":"success","session_id":"s","result":"done"}'
+cat "$STUB/ends" 2>/dev/null || echo '{"type":"result","subtype":"success","session_id":"s","result":"done"}'
 exit $(cat "$STUB/fails" 2>/dev/null || echo 0)
 """
 
@@ -193,15 +193,19 @@ def test_a_run_that_wrote_no_report_ends_non_zero_and_says_so(stub: Path) -> Non
 
 
 @pytest.mark.starts_process
-@pytest.mark.parametrize("silent", [False, True])
-def test_a_run_whose_claude_failed_ends_with_claudes_exit_report_or_not(stub: Path, silent: bool) -> None:
-    (stub / "fails").write_text("3")
+@pytest.mark.parametrize("silent, fails, exits, ending", [
+    (False, 3, 3, "report: "), (True, 3, 3, "no report at "), (True, 0, 5, "model-runs: session k7m4x is open")], ids=["with a report", "with none", "refused"])
+def test_a_run_whose_claude_failed_ends_with_claudes_exit_report_or_not(stub: Path, silent: bool, fails: int, exits: int, ending: str) -> None:
+    (stub / "fails").write_text(str(fails))
+    if exits == 5:  # as Claude Code ends a run whose prompt a hook refused
+        (stub / "ends").write_text('{"type":"system","prompt_submit_outcome":{"kind":"blocked_by_hook","reason":"session k7m4x is open"}}\n'
+                                   '{"type":"result","subtype":"success","prompt_ending":{"kind":"blocked_by_hook"}}\n')
     if silent:
         (stub / "silent").touch()
     launched(stub, "broke", "x", "--kind", "make", "--model", "opus", "--effort", "low")
-    assert (stub / "jobs" / "broke" / "exit").read_text().strip() == "3"
+    assert (stub / "jobs" / "broke" / "exit").read_text().strip() == str(exits)
     last = (stub / "jobs" / "broke" / "log").read_text().splitlines()[-1]
-    assert last.startswith("no report at " if silent else "report: ")
+    assert last.startswith(ending)
 
 
 @pytest.mark.starts_process

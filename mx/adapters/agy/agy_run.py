@@ -6,7 +6,7 @@ import re
 import shlex
 from pathlib import Path
 
-from base_harness import Ask, Launch, Reading, Refused, isolated
+from base_harness import NOT_ANSWERED, Ask, Launch, Reading, Refused, isolated
 
 HOLDS = ("--dangerously-skip-permissions",)
 SESSION_VARIABLES = ("ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_SOURCE_METADATA")
@@ -107,8 +107,10 @@ def read_run(stdout: str) -> Reading:
     end = ending(result, denied)
     says = [*(f"agy refused an action for want of approval: {call}" for call in denied),
             *(f"a deny rule or hook blocked a call: {call}" for call in blocked)]
-    if result is not None and end != "success":
-        says.append(f"agy gave no whole answer ({end})" + (f": {result['error']}" if result.get("error") else ""))
+    error = (result or {}).get("error") or ""
+    refused = error if error.startswith(NOT_ANSWERED) else ""  # agy says no more of a hook that ended the run
+    if result is not None and end != "success" and not refused:
+        says.append(f"agy gave no whole answer ({end})" + (f": {error}" if error else ""))
     session = init.get("conversation_id") or None
     said = [{"type": "system", "subtype": "init", "session_id": session},
             *({"type": "assistant", "message": {"id": f"{c.get('conversation_id')}/{c.get('step_index')}",
@@ -118,7 +120,7 @@ def read_run(stdout: str) -> Reading:
                      "num_turns": len(calls), "result": result.get("response"), "error": result.get("error"), "usage": tokens(calls)})
     text = [line for line in lines if isinstance(line, str)] if result is None else []
     named = {name: found for name, found in (("denied", denied), ("blocked", blocked)) if found}
-    return Reading(1 if end != "success" else 4 if denied else 0, tuple(says), named | {"tokens": {"cache_write": None}},
+    return Reading(1 if end != "success" else 4 if denied else 0, refused, tuple(says), named | {"tokens": {"cache_write": None}},
                    "".join(f"{line}\n" for line in [*text, *(json.dumps(e, separators=(",", ":")) for e in said)]))
 
 

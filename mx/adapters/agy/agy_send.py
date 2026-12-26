@@ -13,7 +13,7 @@ from pathlib import Path
 
 from agy import agy_directory
 from agy_hook import process, session_id
-from base_harness import NO_WAY, SENT, LiveSession, Unreachable, began
+from base_harness import NO_WAY, SENT, LiveSession, Unreachable, began, proc
 
 HOLDS = ("agentapi", "ANTIGRAVITY_AGENTAPI_EXE")
 
@@ -63,7 +63,7 @@ def reached(address: dict, started: str | None, held: list[str]) -> tuple[str, s
 def open_in(pid: int) -> list[str]:
     """The conversations a process has open, each by the lock file agy holds for it. A subagent's has none."""
     held = []
-    for fd in Path(f"/proc/{pid}/fd").glob("*"):
+    for fd in (proc(pid) / "fd").glob("*"):
         with contextlib.suppress(OSError):  # closed since the glob
             if (file := fd.readlink()).parent == agy_directory() / "presence":
                 held.append(file.stem)

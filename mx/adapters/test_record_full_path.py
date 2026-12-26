@@ -1,0 +1,550 @@
+"""The record of a session on the real base harnesses, once for each: Claude Code, agy and pi in a tmux server of the
+check's own, on one stand-in for their models' APIs, so with no account and no setup of the host's. Run: make
+test-full-path TESTS=mx/adapters/test_record_full_path.py
+
+What the stand-ins of `test_record.py` take for granted is held here: that each runs mx's hooks as its manifest says, runs
+no model on a refused prompt, and leaves its text where the user has it back.
+"""
+
+import base64
+import fcntl
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
+from functools import partial
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import pairwise
+from pathlib import Path
+
+import pytest
+
+import base_harness
+
+ROOT = Path(__file__).resolve().parents[2]
+PI = ROOT / "hypervisor/extension/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
+KEY = "stand-in-key-0123456789"
+PNG = base64.b64decode(  # 64 by 64 blue pixels
+    "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeklEQVR4nO3PUQkAIBTAwBfJqEY0iiH8OITBAtxm7fN1wwUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSg"
+    "BQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWPHYB8ncBh25vPpkAAAAASUVORK5CYII=")
+
+pytestmark = pytest.mark.full_path
+
+
+class Model(BaseHTTPRequestHandler):
+    """Runs the command that a prompt "run: COMMAND" names, and answers anything else with a word. The path says whose API
+    is meant: https://docs.claude.com/en/api/messages-streaming, else https://ai.google.dev/api/generate-content."""
+
+    heard: list[str] = []  # the whole conversation at each call of a session's
+
+    def do_GET(self) -> None:
+        self.answer("application/json", "{}")
+
+    do_HEAD = do_GET
+
+    def do_POST(self) -> None:
+        asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        anthropic = "/v1/messages" in self.path
+        turns = asked.get("messages" if anthropic else "contents") or [{}]
+        if asked.get("tools"):  # a session's own call, where the one that titles it is offered none
+            self.heard.append(json.dumps(turns))
+        last = json.dumps(turns[-1])
+        ran = "tool_result" in last or "functionResponse" in last
+        command = m[1] if (m := re.search(r"run: ((?:\./|sessions )[\w ./-]+)", last)) and not ran else ""
+        if not anthropic:
+            part = {"functionCall": {"name": "run_command", "args": {"CommandLine": command, "WaitMsBeforeAsync": 5000, "toolSummary": "Run it"}}} if command else {"text": "noted"}
+            said = {"candidates": [{"content": {"role": "model", "parts": [part]}, "finishReason": "STOP", "index": 0}],
+                    "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 5, "totalTokenCount": 105}}
+            return self.answer("text/event-stream", f"data: {json.dumps(said)}\r\n\r\n") if "stream" in self.path else self.answer("application/json", json.dumps(said))
+        shell = next((tool["name"] for tool in asked.get("tools") or [] if tool["name"].lower() == "bash"), "")
+        block, delta = ({"type": "tool_use", "id": f"toolu_{len(self.heard)}", "name": shell, "input": {}}, {"type": "input_json_delta", "partial_json": json.dumps({"command": command})}
+                        ) if command and shell else ({"type": "text", "text": ""}, {"type": "text_delta", "text": "noted"})
+        usage = {"input_tokens": 17, "cache_read_input_tokens": 4321, "cache_creation_input_tokens": 0, "output_tokens": 5}
+        events = [
+            {"type": "message_start", "message": {"id": f"msg_{len(self.heard)}", "type": "message", "role": "assistant", "model": asked.get("model"), "content": [], "stop_reason": None, "usage": usage}},
+            {"type": "content_block_start", "index": 0, "content_block": block}, {"type": "content_block_delta", "index": 0, "delta": delta},
+            {"type": "content_block_stop", "index": 0},
+            {"type": "message_delta", "delta": {"stop_reason": "tool_use" if block["type"] == "tool_use" else "end_turn"}, "usage": {"output_tokens": 5}}, {"type": "message_stop"}]
+        self.answer("text/event-stream", "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events))
+
+    def answer(self, kind: str, text: str) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(text.encode())))
+        self.end_headers()
+        with suppress(BrokenPipeError, ConnectionResetError):
+            self.wfile.write(text.encode())
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+
+def tmux(*args: str) -> str:
+    return subprocess.run(["tmux", *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def until[T](done: Callable[[], T], what: Callable[[], str], seconds: float = 20) -> T:
+    """A base harness tells nothing of its screen or its files changing."""
+    deadline = time.monotonic() + seconds
+    while not (got := done()):
+        assert time.monotonic() < deadline, what()
+        time.sleep(0.1)
+    return got
+
+
+class Real:
+    """A base harness in a tmux pane."""
+
+    clear = "/clear"
+    fork = "/fork"  # what forks the session in the process
+    forked = ""  # what it shows once it has, before which it may empty the input box
+    back = ()  # the key that brings a refused prompt back into the input box
+    attached = ""  # what stands where an image's path was pasted
+
+    def __init__(self, home: Path, *resuming: str) -> None:
+        self.home = home
+        self.pane = tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-x", "150", "-y", "50", "-c", str(home / "work"), shlex.join([*self.command, *resuming]))
+        self.pid = int(tmux("display-message", "-p", "-t", self.pane, "#{pane_pid}"))
+        until(self.ready, lambda: f"it did not start:\n{self.screen()}")
+
+    @classmethod
+    def sets_up(cls, home: Path, url: str) -> dict[str, str]: ...
+    command: tuple[str, ...] = ()
+    resuming = ""  # the flag that resumes a context
+    forking: tuple[str, ...] = ()  # the flags that begin a fork of the context named after them
+    refuses = 5  # the status of a script's run that was refused
+
+    @classmethod
+    def runs(cls, home: Path, context: str, prompt: str) -> subprocess.CompletedProcess:
+        """A script's run of the model on the context, started as mx's own scripts start one."""
+        (home / "HOST.md").write_text("---\nisolated: true\n---\n")
+        return subprocess.run([str(ROOT / "mx/skills/model-runs/model-runs"), "run", "--site", "check", *cls.scripted, "--resume", context, "--inherit",
+                               "project", "--permissions", "skip"], input=prompt, capture_output=True, text=True, cwd=home / "work", timeout=60)
+
+    scripted: tuple[str, ...] = ()  # what its run needs beside that
+    effort = "low"  # that it then runs at
+
+    def ready(self) -> bool: ...
+
+    def screen(self) -> str:
+        return tmux("capture-pane", "-p", "-J", "-S", "-200", "-t", self.pane)
+
+    def shown(self) -> str:
+        """The screen as one line, however its text was wrapped."""
+        return " ".join(re.sub(r"[│▎∷⚠]", " ", self.screen()).split())
+
+    def types(self, text: str, enter: bool = True) -> None:
+        tmux("send-keys", "-t", self.pane, "-l", text)
+        until(lambda: text in self.shown(), lambda: f"{text!r} is not in the box:\n{self.screen()}")
+        if enter:
+            tmux("send-keys", "-t", self.pane, "Enter")
+
+    def says(self, text: str) -> bool:
+        """Whether the model ran on the prompt, or else it was refused."""
+        refused = lambda: len(re.findall(r"Not answered: session \w{4,16} ", self.shown()))
+        refusals = refused()
+        heard = len(Model.heard)
+        self.types(text)
+        until(lambda: any(text in said for said in Model.heard[heard:]) or refused() > refusals, lambda: f"nothing became of {text!r}:\n{self.screen()}")
+        if any(text in said for said in Model.heard[heard:]):
+            until(lambda: self.state() == "idle", lambda: f"its turn did not end:\n{self.screen()}")
+            return True
+        return False
+
+    def resumes(self, context: str, said: str) -> None:
+        """A /resume in the running process, of the context that opens with what was `said`."""
+        self.types(f"/resume {context}")
+
+    def resends(self, text: str, context: str) -> None:
+        """Sends a refused message again, of which its user types and attaches nothing anew, once what was said in the other
+        window since is here too."""
+        tmux("send-keys", "-t", self.pane, "C-s")
+        self.resumes(context, "said first")
+        until(lambda: text in self.shown().rsplit("said meanwhile", 1)[-1] and "said meanwhile" in self.shown(), lambda: f"the message is lost:\n{self.screen()}")
+        tmux("send-keys", "-t", self.pane, "Enter")
+
+    def pastes_image(self, path: Path) -> None:
+        tmux("set-buffer", str(path))
+        tmux("paste-buffer", "-p", "-t", self.pane)
+        until(lambda: self.attached in self.shown(), lambda: f"the image is not in the box:\n{self.screen()}")
+
+    def entry(self) -> base_harness.LiveSession | None:
+        return next((s for s in base_harness.live_sessions() if s.pid == self.pid), None)
+
+    def state(self) -> str:
+        return entry.state if (entry := self.entry()) else ""
+
+    def context(self) -> str:
+        return until(self.entry, lambda: f"it is in no registry:\n{self.screen()}").id
+
+    def record(self) -> dict:
+        return until(lambda: base_harness.by_context(self.context()), lambda: f"no record:\n{self.screen()}")
+
+    def closes(self) -> None:
+        with suppress(subprocess.CalledProcessError):
+            tmux("kill-pane", "-t", self.pane)
+        until(lambda: base_harness.began(self.pid) is None, lambda: "it still runs")
+
+
+class Claude(Real):
+    name = "claude"
+    fork = "/branch"
+    attached = "[Image #1]"
+    command = ("claude", "--model", "claude-opus-5-5", "--dangerously-skip-permissions", "--plugin-dir", str(ROOT / "mx"))
+    resuming = "--resume"
+    forking = ("--fork-session", "--resume")
+    scripted = ("--model", "claude-opus-5-5", "--effort", "low", "--plugin", str(ROOT / "mx"))
+
+    @classmethod
+    def sets_up(cls, home: Path, url: str) -> dict[str, str]:
+        (home / ".claude").mkdir()
+        (home / ".claude/settings.json").write_text(json.dumps({
+            "skipDangerousModePermissionPrompt": True, "statusLine": {"type": "command", "command": str(ROOT / "mx/adapters/status-line")}}))
+        (home / ".claude.json").write_text(json.dumps({
+            "hasCompletedOnboarding": True, "theme": "dark", "customApiKeyResponses": {"approved": [KEY[-20:]], "rejected": []},
+            "projects": {str(home / "work"): {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}}}))
+        return {"ANTHROPIC_BASE_URL": url, "ANTHROPIC_API_KEY": KEY, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1"}
+
+    def ready(self) -> bool:
+        return self.state() == "idle" and "❯" in self.screen()
+
+
+class Agy(Real):
+    name = "agy"
+    back = ("Up",)
+    attached = "1 media attached"
+    command = ("agy", "--no-server", "--dangerously-skip-permissions")
+    resuming = "--conversation"
+    scripted = ("--model", "gemini-3.1-pro", "--effort", "low")
+
+    @classmethod
+    def sets_up(cls, home: Path, url: str) -> dict[str, str]:
+        own = home / ".gemini/antigravity-cli"
+        (own / "cache").mkdir(parents=True)
+        (own / "cache/onboarding.json").write_text('{"consumerOnboardingComplete": true, "onboardingComplete": true}')
+        (own / "settings.json").write_text(json.dumps({"modelProvider": "gemini", "trustedWorkspaces": [str(home / "work")],
+                                                       "statusLine": {"type": "command", "command": str(ROOT / "agy/statusline.sh")}}))
+        (home / ".gemini/config/plugins").mkdir(parents=True)
+        shutil.copytree(ROOT / "mx", home / ".gemini/config/plugins/mx", ignore=shutil.ignore_patterns("node_modules", "__pycache__", ".hypothesis"))
+        return {"GEMINI_API_KEY": KEY, "GOOGLE_GEMINI_BASE_URL": url}
+
+    def ready(self) -> bool:
+        return "ctx" in self.screen()
+
+    def resends(self, text: str, context: str) -> None:
+        """A `/resume` of the conversation it has open reads nothing anew, and a new process knows nothing of the message."""
+        for refusal in ("sessions free", "go on here without."):
+            until(lambda: refusal in self.shown(), lambda: f"it is not refused:\n{self.screen()}")
+            tmux("send-keys", "-t", self.pane, *self.back)
+            until(lambda: text in self.shown().rsplit(refusal, 1)[1], lambda: f"the message is lost:\n{self.screen()}")
+            tmux("send-keys", "-t", self.pane, "Enter")
+
+
+class Pi(Real):
+    name = "pi"
+    clear = "/new"
+    fork = "/clone"
+    forked = "Cloned to new session"
+    command = ("node", str(PI), "--offline", "--model", "stand-in/claude-opus-5-5")
+    resuming = "--session"
+    forking = ("--fork",)
+    refuses = 1
+    effort = "off"  # its stand-in model has no other
+
+    @classmethod
+    def runs(cls, home: Path, context: str, prompt: str) -> subprocess.CompletedProcess:
+        return subprocess.run([*cls.command, "-p", cls.resuming, context, prompt], capture_output=True, text=True, cwd=home / "work", timeout=60)
+
+    @classmethod
+    def sets_up(cls, home: Path, url: str) -> dict[str, str]:
+        (repo := home / "repos/github/MaxWolf-01/agents").parent.mkdir(parents=True)
+        repo.symlink_to(ROOT)
+        base_harness.ADAPTERS["pi"].Install().run()
+        model = {"id": "claude-opus-5-5", "name": "stand-in", "reasoning": False, "input": ["text", "image"], "contextWindow": 200000, "maxTokens": 8000,
+                 "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}}
+        (home / ".pi/agent/models.json").write_text(json.dumps({"providers": {"stand-in": {
+            "baseUrl": url, "api": "anthropic-messages", "apiKey": KEY, "models": [model]}}}))
+        (home / ".pi/agent/settings.json").write_text(json.dumps({"compaction": {"keepRecentTokens": 1}}))
+        return {}
+
+    def ready(self) -> bool:
+        return "claude-opus-5-5" in self.screen() and self.state() == "idle"
+
+    def says(self, text: str) -> bool:
+        """pi is idle before the turn's end is in the record, and a process started in between misses the turn by it."""
+        if not (answered := super().says(text)) or not base_harness.records().is_dir():
+            return answered
+        idle = json.loads((base_harness.state() / f"pi/running/{self.pid}.json").read_text())["changed"]
+        until(lambda: self.record()["held"]["last"] >= idle, lambda: "the turn's end is not in the record")
+        return answered
+
+    def resends(self, text: str, context: str) -> None:
+        tmux("send-keys", "-t", self.pane, "C-c")
+        self.resumes(context, "said first")
+        until(lambda: "Resumed session" in self.shown(), lambda: f"it is not resumed:\n{self.screen()}")
+        self.types(text)
+
+    def resumes(self, context: str, said: str) -> None:
+        self.types("/resume")
+        until(lambda: "Resume Session" in self.shown(), lambda: f"it lists none:\n{self.screen()}")
+        self.types(said)
+
+
+THERE = {Claude: shutil.which("claude"), Agy: shutil.which("agy"), Pi: PI.exists() and shutil.which("node")}
+HARNESSES = [pytest.param(kind, id=kind.name, marks=pytest.mark.skipif(not there, reason=f"needs {kind.name}")) for kind, there in THERE.items()]
+
+
+@pytest.fixture(params=HARNESSES)
+def kind(request: pytest.FixtureRequest) -> type[Real]:
+    return request.param
+
+
+@pytest.fixture
+def host(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[..., None]) -> Iterator[Callable[..., Real]]:
+    """Starts a base harness on a host that has each one installed here set up."""
+    Model.heard.clear()
+    model = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    threading.Thread(target=model.serve_forever, daemon=True).start()
+    (own_home / "work").mkdir()
+    # tmp_path is too long for a socket's path, and pi reads the state directory's place from the environment as mx does
+    sockets = tempfile.mkdtemp(prefix="record-")
+    for name in [name for name in os.environ if name.startswith(("CLAUDE", "ANTIGRAVITY", "ANTHROPIC", "PI_", "MX_", "TMUX", "DISPATCH"))]:
+        monkeypatch.delenv(name)
+    (opener := own_home / "bin/xdg-open").parent.mkdir()  # which a session's first page would open in the user's browser
+    opener.write_text("#!/bin/sh\n")
+    opener.chmod(0o755)
+    env = {"TMUX_TMPDIR": sockets, "PATH": f"{opener.parent}:{os.environ['PATH']}"}
+    for kind in (kind for kind, there in THERE.items() if there):
+        env |= kind.sets_up(own_home, f"http://127.0.0.1:{model.server_port}")
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    started: list[Real] = []
+
+    def begin(kind: type[Real], context: str = "", *more: str, fork: bool = False) -> Real:
+        started.append(kind(own_home, *(kind.forking if fork else (kind.resuming,)), context, *more) if context else kind(own_home))
+        return started[-1]
+
+    try:
+        yield begin
+    finally:
+        for one in started:
+            one.closes()
+        subprocess.run(["tmux", "kill-server"], capture_output=True)
+        model.shutdown()
+        model.server_close()
+        awaited(within=20)
+        shutil.rmtree(sockets)
+
+
+@pytest.fixture
+def start(host: Callable[..., Real], kind: type[Real]) -> Callable[..., Real]:
+    return partial(host, kind)
+
+
+@pytest.fixture
+def agent_repo(own_home: Path) -> Path:
+    """The agent repo of the project the sessions work in, with what a session runs there to write a handoff and to pick one up."""
+    work = own_home / "work"
+    (work / "agent/tickets").mkdir(parents=True)
+    (own_home / ".gitconfig").write_text("[user]\n\tname = a\n\temail = a@b.c\n")
+    subprocess.run(["git", "init", "-q", str(work / "agent")], check=True)
+    (work / "pickup").symlink_to(ROOT / "mx/skills/handoff/pickup.py")
+    (work / "hand-off").write_text("""#!/bin/sh -e
+mkdir -p agent/handoffs
+printf -- '---\\nsession: %s\\n---\\n\\n# Next\\n\\nGo on.\\n' "$(session-page --id)" > "agent/handoffs/$1.md"
+git -C agent add handoffs
+git -C agent commit -qm "hand off $1"
+""")
+    (work / "hand-off").chmod(0o755)
+    return work / "agent"
+
+
+@pytest.mark.starts_process
+def test_a_second_process_is_refused_with_its_message_kept_and_the_session_keeps_its_id(start: Callable[..., Real]) -> None:
+    first = start()
+    assert first.says("said first")
+    session, code, context = first.record()["id"], first.record()["code"], first.context()
+    assert any(f"mx knows this session as {code}" in said for said in Model.heard), "the agent is told"
+    until(lambda: code in " ".join(first.screen().split("\n")[-5:]), lambda: f"its last lines do not name it:\n{first.screen()}")
+    assert first.says("run: sessions id")
+    assert any(re.search(rf"(tool_result|functionResponse).*{session}", said) for said in Model.heard), "a shell of the session prints its id"
+
+    way = f"open in another window: `tmux switch-client -t {first.pane}` goes there"
+    second, running = start(context), start()
+    running.resumes(context, "said first")
+    for window in (second, running):
+        until(lambda: way in window.shown() and code in window.shown(), lambda: f"it is not told as it opens:\n{window.screen()}")
+    running.closes()
+    assert not second.says("said in the second")
+    assert way in second.shown().rsplit("Not answered: ", 1)[1]
+    assert not any("said in the second" in said for said in Model.heard), "the model ran on it"
+    if second.back:
+        tmux("send-keys", "-t", second.pane, *second.back)
+    until(lambda: "said in the second" in second.shown().rsplit("sessions free", 1)[1], lambda: f"the message is lost:\n{second.screen()}")
+    tmux("send-keys", "-t", second.pane, "C-u")
+
+    assert first.says("said first again")
+    first.closes()
+    assert not second.says("said later")
+    assert "is missing here" in second.shown()
+    tmux("send-keys", "-t", second.pane, "C-u")
+    assert second.says("said once more")
+    second.types(second.clear)
+    until(lambda: second.context() != context, lambda: f"it did not clear:\n{second.screen()}")
+    assert second.says("said after the clear")
+    record = second.record()
+    assert (record["id"], [c["why"] for c in record["contexts"]]) == (session, ["new", "clear"])
+    assert (record["machine"]["host"], record["cwd"], bool(record["runs_on"]["model"])) == (os.uname().nodename, str(second.home / "work"), True)
+    left = second.context()
+    second.types(second.fork)
+    until(lambda: second.context() != left and second.forked in second.shown(), lambda: f"it did not fork:\n{second.screen()}")
+    assert second.says("said in the fork")
+    assert (second.record()["id"] != session, second.record()["origin"]) == (True, {"session": session, "context": left})
+    second.closes()
+    assert {r["state"] for r in base_harness.every_session(time.time())[1]} == {"ended"}
+
+
+@pytest.mark.starts_process
+def test_a_refused_message_is_sent_again_with_its_image_and_nothing_pasted_twice(start: Callable[..., Real], own_home: Path) -> None:
+    (image := own_home / "work/blue.png").write_bytes(PNG)
+    first = start()
+    assert first.says("said first")
+    context = first.context()
+    if first.attached:
+        second = start(context)
+        second.pastes_image(image)
+        second.types(" what is this")
+    else:  # pi takes an image by its path in the message, or beside the first one from its command line
+        second = start(context, f"@{image}", "what is this")
+    until(lambda: "Not answered: " in second.shown(), lambda: f"it is not refused:\n{second.screen()}")
+    assert first.says("said meanwhile")
+    first.closes()
+    second.resends("what is this", context)
+    until(lambda: any("what is this" in said for said in Model.heard), lambda: f"it is not sent:\n{second.screen()}")
+    assert any("what is this" in said and base64.b64encode(PNG).decode() in said for said in Model.heard), "the model has no image"
+
+
+@pytest.mark.starts_process
+def test_a_scripts_run_on_a_session_that_is_open_fails_and_says_why(start: Callable[..., Real], kind: type[Real], own_home: Path) -> None:
+    first = start()
+    assert first.says("said first")
+    session, context = first.record()["id"], first.context()
+    refused = kind.runs(own_home, context, "said by a script")
+    assert (refused.returncode, refused.stdout.strip()) == (kind.refuses, ""), refused
+    assert f"Not answered: session {first.record()['code']}" in refused.stderr and "input box" not in refused.stderr
+    assert not any("said by a script" in said for said in Model.heard), "the model ran on it"
+    assert first.says("said first again")
+    first.closes()
+    ran = kind.runs(own_home, context, "said by a script")
+    assert (ran.returncode, ran.stdout) == (0, "noted\n"), ran
+    record = base_harness.by_context(context)
+    assert (record["id"], bool(record["runs_on"]["model"]), record["runs_on"]["effort"]) == (session, True, kind.effort)
+
+
+@pytest.mark.starts_process
+def test_of_two_processes_that_resume_a_session_at_once_one_goes_on(start: Callable[..., Real]) -> None:
+    first = start()
+    assert first.says("said first")
+    context = first.context()
+    first.closes()
+    two = [start(context), start(context)]
+    waiting = f"-> FLOCK .*:{base_harness.records().stat().st_ino} "
+    lock = os.open(base_harness.records(), os.O_RDONLY)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    with ThreadPoolExecutor() as pool:
+        ran = [pool.submit(one.says, f"said by {n}") for n, one in enumerate(two)]
+        try:
+            until(lambda: len(re.findall(waiting, Path("/proc/locks").read_text())) == 2, lambda: "the two never waited for the record together")
+        finally:
+            os.close(lock)
+        assert sorted(one.result() for one in ran) == [False, True]
+
+
+@pytest.mark.starts_process
+def test_a_session_goes_on_through_a_resume_a_compaction_and_a_handoff_and_a_fork_names_it(start: Callable[..., Real], agent_repo: Path) -> None:
+    first = start()
+    assert first.says("said first")
+    assert first.says("said next")
+    session, context = first.record()["id"], first.context()
+    first.closes()
+    second = start(context)
+    second.types("/compact")
+    compacted = lambda: "compact" in [c["why"] for c in second.record()["contexts"]]
+    if second.name == "agy":  # which says it at the next prompt
+        assert second.says("said after")
+    until(compacted, lambda: f"the compaction is not recorded:\n{second.screen()}")
+
+    assert second.says("said with what a new context is told")  # which the model hears after it
+    assert second.says("run: ./hand-off next")
+    third = start()
+    assert third.says("said before the pickup")
+    assert third.says("run: ./pickup agent/handoffs/next.md")
+    until(lambda: third.record()["id"] == session, lambda: "\n".join(said for said in Model.heard if "tool_result" in said or "functionResponse" in said))
+    assert [c["why"] for c in third.record()["contexts"]] == ["new", "compact", "handoff"]
+
+    if third.forking:
+        fork = start(context, fork=True)
+        assert fork.says("said in the fork")
+        assert (fork.record()["id"] != session, fork.record()["origin"]) == (True, {"session": session, "context": context})
+
+
+@pytest.mark.starts_process
+def test_a_context_cleared_after_a_handoff_is_offered_it(start: Callable[..., Real], agent_repo: Path) -> None:
+    window = start()
+    assert window.says("said first")
+    assert window.says("run: ./hand-off next")
+    session, wrote = window.record()["id"], window.context()
+    window.types(window.clear)
+    until(lambda: window.context() != wrote, lambda: f"it did not clear:\n{window.screen()}")
+    assert window.says("said after the clear")
+    offered = f"Continue from {agent_repo}/handoffs/next.md: first run"
+    assert any(offered in said for said in Model.heard), "the model is not told of it"
+    assert window.record()["id"] == session
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("then", HARNESSES[1:])
+@pytest.mark.skipif(not THERE[Claude], reason="needs claude")
+def test_a_session_goes_on_in_another_program_and_back(host: Callable[..., Real], agent_repo: Path, own_home: Path, then: type[Real]) -> None:
+    first = host(Claude)
+    assert first.says("said first")
+    page = lambda context: next(iter(own_home.glob(f"**/session-pages/{context}/index.html")), None)
+    began = first.record()
+    until(lambda: page(first.context()), lambda: "it has no page")
+    page(first.context()).with_name("session.md").write_text("# Ledger import\n")
+    ran: list[Real] = [first]
+    for kind in (then, Claude):
+        assert ran[-1].says(f"run: ./hand-off to-{kind.name}")
+        ran.append(host(kind))
+        assert ran[-1].says("said before the pickup")
+        assert ran[-1].says(f"run: ./pickup agent/handoffs/to-{kind.name}.md")
+        until(lambda: ran[-1].record()["id"] == began["id"], lambda: f"it is another session:\n{ran[-1].screen()}")
+        assert not ran[-2].says("said after the handoff"), "the one that wrote it goes on too"
+        assert f"tmux switch-client -t {ran[-1].pane}" in ran[-2].shown()
+    record = ran[-1].record()
+    assert [(c["harness"], c["id"]) for c in record["contexts"]] == [(one.name, one.context()) for one in ran]
+    assert (record["code"], record["names"]) == (began["code"], ["Ledger import"])
+    [listed] = base_harness.every_session(time.time())[1]
+    assert (listed["id"], listed["state"]) == (began["id"], "idle")
+    paged = [context for one in ran if page(context := one.context())]
+    assert paged == [one.context() for one in ran if one.name != "pi"], "pi draws none"
+    for earlier, later in pairwise(paged):
+        until(lambda: page(earlier).as_uri() in page(later).read_text(), lambda: f"{later} does not link {earlier}")
+        until(lambda: page(later).as_uri() in page(earlier).read_text(), lambda: f"{earlier} does not link {later}")
+
+
+@pytest.mark.starts_process
+def test_where_no_record_can_be_kept_the_session_goes_on_and_says_so(start: Callable[..., Real]) -> None:
+    base_harness.records().parent.mkdir(parents=True, exist_ok=True)
+    base_harness.records().write_text("no directory")
+    first = start()
+    assert first.says("said first")
+    until(lambda: "goes on without" in first.shown(), lambda: f"it is not said:\n{first.screen()}")

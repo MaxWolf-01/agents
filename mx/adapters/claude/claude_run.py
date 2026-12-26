@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 
 from base_harness import Ask, Launch, Reading, Refused
+from transcripts import loaded
 
 HOLDS = (
     "--setting-sources", "--strict-mcp-config", "--permission-mode", "--allowedTools", "--disallowedTools", "--json-schema",
@@ -60,8 +61,12 @@ def launch(ask: Ask) -> Launch:
 
 
 def read_run(stdout: str) -> Reading:
-    """Its events are the ones `model-runs` reads."""
-    return Reading()
+    """Its events are the ones `model-runs` reads. A run whose prompt a hook refused ends with 0 and as a success."""
+    events = [line for line in loaded(stdout.splitlines()) if isinstance(line, dict)]
+    result = next((event for event in reversed(events) if event.get("type") == "result"), {})
+    if (result.get("prompt_ending") or {}).get("kind") != "blocked_by_hook":
+        return Reading()
+    return Reading(refused=next((event["prompt_submit_outcome"]["reason"] for event in reversed(events) if "prompt_submit_outcome" in event), "a hook refused its prompt"))
 
 
 def bare_flags() -> list[str]:

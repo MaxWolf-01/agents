@@ -2376,6 +2376,11 @@ def the_session_id_on_the_rail(w: World) -> None:
             lambda: v.evaluate("document.querySelector('#peek.on .session')?.textContent ?? null"))
     v.locator("#peek .session").click()
     settles("...which a click copies", ORCHESTRATOR, clipboard)
+    fakes.recorded(w.home, "k7m4xffffffffff2", ORCHESTRATOR)
+    settles("what mx calls a session is on its row", "k7m4", row.locator(".called").text_content)
+    row.locator(".called").click()
+    settles("...which a click copies", "k7m4", clipboard)
+    check("...and enters no orchestrator either", None, w.current())
 
 
 @scenario
@@ -3997,6 +4002,13 @@ def a_session_moved_to_another_profile(w: World) -> None:
         v.emulate_media(color_scheme="dark")
         v.wait_for_timeout(400)
         shoot("chip-night")
+        said = "the session is open in tmux pane %7, where tmux client /dev/pts/1 is now"
+        v.route("**/h/pc/api/receive", answering(409, {"error": said, "open": said, "went": {"host": "pc", "unit": at_work}}))
+        v.evaluate(MENU)
+        v.evaluate(row_of("host:pc", "click()"))
+        v.evaluate(row_of("host:pc", "click()"))
+        settles("a move of a session that a window of another host has shows the unit of that one, and says where it is", (f"pc/{at_work}", True),
+                lambda: (w.current(), said in v.evaluate("document.getElementById('log').textContent")))
     finally:
         for process in processes:
             process.kill()
@@ -4029,12 +4041,18 @@ def start_and_resume(w: World) -> None:
 
     row = v.locator(".unit", has=v.locator(f'button[data-session="{ended}"]'))
     until(lambda: row.locator(".resume").count(), "the ended session's row")
-    answers.append((409, {"error": "the session still runs (in hub:@0.%3); a second process of it would write its transcript twice"}))
+    answers.append((409, {"error": "the directory the session ran in, /gone, is gone"}))
     row.locator(".resume").click()
     settles("a resume on an ended session's row goes into its unit, and a resume the hub refuses is said in its box",
-            (ended, "not resumed: the session still runs (in hub:@0.%3); a second process of it would write its transcript twice"),
+            (ended, "not resumed: the directory the session ran in, /gone, is gone"),
             lambda: (w.current(), v.evaluate(f"{BOX}.querySelector('.how').textContent")))
     check("...having asked the hub to resume that session", [("resume", {"unit": ended})], sent)
+    said = "the session is open in tmux pane %7, where tmux client /dev/pts/1 is now"
+    answers.append((200, {"open": said, "went": {"host": v.evaluate("fetch('/api/hub').then((r) => r.json()).then((d) => d.host)"), "unit": ORCHESTRATOR}}))
+    row.locator(".resume").click()
+    settles("a resume of a session that a window has in a later context shows the unit of that one, and says where it is", (ORCHESTRATOR, True),
+            lambda: (w.current(), said in v.evaluate("document.getElementById('log').textContent")))
+    row.locator(f'button[data-session="{ended}"]').click()
     answers.append((200, {"unit": ended, "view": f"/u/{ended}", "pane": "%3", "restored": {"model": "claude-opus-5-5", "effort": "high"},
                           "defaulted": ["mode"]}))
     settles("its box offers the resume too, once the refusal has been read", True,
@@ -4743,10 +4761,18 @@ def finding_a_session_no_unit_holds(w: World) -> None:
     rail_names = lambda: v.evaluate("[...document.querySelectorAll('#units .name, #aside-units .name')].map(e => e.textContent)")
     until(rail_names, "the rail")
     check("an ended session that never opened a page is not on the rail", False, "Quiet refactor of the parser" in rail_names())
+    fakes.recorded(w.home, "k7m4xffffffffff2", quiet, names=("Quiet refactor of the parser", "Mend the lamp"), given_up="w2f9mffffffffff2")
+    fakes.recorded(w.home, "k7m4ttttttttttt2", ORCHESTRATOR, code="k7m4t")
+    shown = lambda: v.evaluate("['.name', '.called'].map(c => [...document.querySelectorAll(`#units ${c}`)].map(e => e.textContent))")
+    for query, what in (("K7m4x", "more of its id than its code"), ("mend the LAMP", "a name it had"), ("w2f9", "a code it gave up"), ("quiet parser", "its title")):
+        v.keyboard.press("Escape")
+        v.keyboard.press("Control+Alt+f")
+        v.keyboard.type(query)
+        settles(f"ctrl+alt+f finds it all the same, by {what}", [["Quiet refactor of the parser"], ["k7m4"]], shown)
+    v.keyboard.press("Escape")
     v.keyboard.press("Control+Alt+f")
-    v.keyboard.type("quiet parser")
-    settles("ctrl+alt+f finds it all the same, by its title", ["Quiet refactor of the parser"],
-            lambda: v.evaluate("[...document.querySelectorAll('#units .name')].map(e => e.textContent)"))
+    v.keyboard.type("k7m4")
+    settles("a code typed whole puts its session first, though a longer one begins the same", ["k7m4", "k7m4t"], lambda: shown()[1])
     v.keyboard.press("Enter")
     stand_in = lambda: v.evaluate("document.querySelector('#session-frames > .current iframe')?.contentDocument?.body?.textContent ?? ''")
     settles("...and enter goes to it as its unit: its session page the hub's stand-in, the session listed among the ended",
@@ -5434,7 +5460,7 @@ def numbers_told(w: World) -> None:
         w.api("/api/visit", {"unit": ORCHESTRATOR})
         w.view.wait_for_timeout(3000)  # the rounds that follow each change, and any read they would make
         check("...and for none of it, nor what the hubs' rounds tell after, does the tab ask either hub anything", [], asked)
-        check("...while its rail is what a tab that reads it all shows", rail(w.fresh_tab("window.wc && wc.state.units.length > 0")), rail())
+        check("...while its rail is what a tab that reads it all shows", rail(w.fresh_tab(f"window.wc && wc.state.units.some(u => u.unit === {json.dumps(key)})")), rail())
         # a record whose headline is the last one's changes the numbers alone: its unit's row, now unseen
         w.view.locator(f'#units button[data-session="{ORCHESTRATOR}"] .name').click()
         until(lambda: w.current() == ORCHESTRATOR, "ORCHESTRATOR's unit")
