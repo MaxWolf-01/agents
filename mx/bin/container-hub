@@ -1596,15 +1596,31 @@ INLINE = re.compile(r"text/(html|plain|css|javascript)|application/(json|pdf)|(i
 
 
 def content_type(path: Path, body: bytes) -> str:
-    """Text a browser would download (TOML, YAML, Nix, shell) goes out as plain text, for the pane to show."""
+    """Text a browser would download (TOML, YAML, Nix, shell) goes out as plain text, for the pane to show. Text in UTF-8
+    says so: a browser takes text that names no encoding for windows-1252."""
     guessed = mimetypes.guess_type(path.name)[0]
-    if guessed and INLINE.fullmatch(guessed):
+    if guessed and INLINE.fullmatch(guessed) and guessed not in ("text/plain", "text/css", "text/javascript"):
         return guessed
     try:
         body.decode()
     except UnicodeDecodeError:
         return guessed or "application/octet-stream"
-    return "text/plain; charset=utf-8"
+    return f"{guessed if guessed and INLINE.fullmatch(guessed) else 'text/plain'}; charset=utf-8"
+
+
+NAMES_CHARSET = re.compile(rb"<(?:meta\b[^>]*\bcharset|\?xml\b[^>]*\bencoding)\s*=|^(?:\xef\xbb\xbf|\xff\xfe|\xfe\xff)", re.I)
+
+
+def html_type(page: bytes) -> str:
+    """The type of an HTML page, naming its encoding where it is UTF-8 and the page itself names none, for the browser to
+    read it by, as content_type does."""
+    if NAMES_CHARSET.search(page[:1024]):  # as far as a browser looks for it
+        return "text/html"
+    try:
+        page.decode()
+    except UnicodeDecodeError:
+        return "text/html"
+    return "text/html; charset=utf-8"
 
 
 TEXT = re.compile(r"text/|application/(json|javascript|xml)|application/[\w.+-]+\+(json|xml)|image/svg\+xml")
@@ -5990,6 +6006,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_page(self, page: bytes, ctype: str = "text/html; charset=utf-8") -> None:
         """A page the hub tab may frame."""
+        ctype = html_type(page) if ctype == "text/html" else ctype
         self.send(200, with_links_caught(page), ctype)
 
     def send_json(self, obj, code: int = 200, headers: dict | None = None) -> None:

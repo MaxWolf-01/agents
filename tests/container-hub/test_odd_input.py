@@ -121,3 +121,17 @@ def test_a_name_too_long_for_a_disk_leaves_the_disk_watch_on(w: InProcess) -> No
     finally:
         if w.hub.WATCH.on:
             os.close(w.hub.WATCH.notices.fd)
+
+
+@pytest.mark.parametrize(("name", "body", "kind"), [("a.txt", "für", "text/plain; charset=utf-8"), ("a.css", "/*ü*/", "text/css; charset=utf-8"),
+                                                     ("a.txt", b"f\xfcr", "text/plain")])
+def test_text_goes_out_naming_the_encoding_it_is_in(w: InProcess, name: str, body: str | bytes, kind: str) -> None:
+    assert w.hub.content_type(Path(name), body if isinstance(body, bytes) else body.encode()) == kind
+
+
+@pytest.mark.parametrize(("body", "kind"), [
+    ("<p>für</p>", "text/html; charset=utf-8"), (b"<p>f\xfcr</p>", "text/html"), ("<meta charset=utf-8><p>für</p>", "text/html"),
+    ('<meta http-equiv="Content-Type" content="text/html; charset=latin1">', "text/html"),
+])
+def test_a_page_that_names_no_encoding_goes_out_naming_the_one_it_is_in(w: InProcess, body: str | bytes, kind: str) -> None:
+    assert w.hub.html_type(body if isinstance(body, bytes) else body.encode()) == kind
