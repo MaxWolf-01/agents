@@ -1,6 +1,9 @@
 """How the full-path checks type into a real session. The session is a stand-in that draws late. Run: make test, or
 pytest on this file."""
 
+import subprocess
+
+import base_harness
 import plugin_session_checks
 import pytest
 
@@ -8,19 +11,20 @@ RULE = "─" * 40
 
 
 class Slow(plugin_session_checks.Session):
-    """A session that draws what was typed at the third look, broken over two lines, and loses an Enter until then."""
+    """A session that draws what was typed at the fifth look, broken over two lines, and loses an Enter until then."""
 
     pane = "%7"
 
     def __init__(self) -> None:
         self.box, self.looks, self.sent = "", 0, []
+        self.panes = base_harness.terminal(plugin_session_checks.CONFIG, lambda *args, **_: subprocess.CompletedProcess(args, 0, self.tmux(*args)))
 
     def tmux(self, *args: str) -> str:
         if args[0] == "capture-pane":
             self.looks += 1
-            return f"{RULE}\n❯\xa0{self.box if self.looks > 2 else ''}\n{RULE}\n"
+            return f"{RULE}\n❯\xa0{self.box if self.looks > 4 else ''}\n{RULE}\n"
         if args[-1] == "Enter":
-            self.sent.append(self.box if self.looks > 2 else "")
+            self.sent.append(self.box if self.looks > 4 else "")
         else:
             self.box = args[-1].replace(" and ", " and\n  ")
         return ""

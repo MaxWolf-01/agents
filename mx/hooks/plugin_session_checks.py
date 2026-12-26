@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 
 import base_harness
-from claude_type import prompt_box
 
 MX = Path(__file__).resolve().parent.parent
 CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
@@ -170,8 +169,8 @@ class Session:
             self.tmux("send-keys", "-t", self.pane, "Enter")
 
     def shows(self, text: str) -> bool:
-        """The input box ends as the text does, however its lines are broken."""
-        return "".join("".join(prompt_box(self.screen()) or []).split()).endswith("".join(text.split()))
+        """The input box holds something, and the screen the whole text, however its lines are broken."""
+        return bool(self.panes.held(self.pane)) and "".join(text.split()) in "".join(self.screen().split())
 
     def turn(self, prompt: str) -> None:
         """Send a prompt, and wait for the turn it starts to end."""
