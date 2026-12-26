@@ -339,6 +339,11 @@ def test_a_write_replaces_a_list_written_as_one_item_per_line_whole(lamp: Projec
     assert "# as triaged\npriority: 1\n" in lamp.text("one-flow")
 
 
+def test_a_date_no_calendar_has_is_refused_at_the_ticket_that_writes_it(lamp: Project) -> None:
+    path = lamp.ticket("one-flow", unseen="2026-13-45")
+    assert f"{path}:1: frontmatter is not YAML, month must be in 1..12" in lamp.check(path)
+
+
 def test_a_field_written_twice_is_set_once(lamp: Project) -> None:
     """YAML reads the last of the two, which a merge of two branches that each added the field leaves."""
     path = lamp.ticket("one-flow", unseen="true")

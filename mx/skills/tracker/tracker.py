@@ -2206,7 +2206,7 @@ def frontmatter(path: Path, text: str, refusals: list[Refusal]) -> tuple[dict, d
     opens = block.count("\n") + 4  # the line the body starts on, which a refusal in the body counts from
     try:
         meta = yaml.load(block, Loader=SAFE_LOADER) or {}
-    except yaml.YAMLError as broken:
+    except (yaml.YAMLError, ValueError) as broken:  # a date the calendar does not have is a ValueError
         refusals.append(Refusal(path, 1, f"frontmatter is not YAML, {' '.join(str(broken).split())}"))
         return {}, {}, opens, match.group(2)
     if not isinstance(meta, dict):
