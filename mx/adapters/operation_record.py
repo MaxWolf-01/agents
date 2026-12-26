@@ -466,10 +466,10 @@ def printing_on(adapter, model: str = "", effort: str = "") -> dict:
 # ---- a handoff, a move, and a hand on it ----------------------------------------------
 
 
-def picked_up(context: str, before: str, fork: bool, now: float) -> dict | None:
-    """The record of the session that goes on in `context`, which picked up a handoff written in the context `before`: a
-    continuation joins the session that wrote it, whose id its own then leads to. One handoff is all a context goes on
-    from, and only the first to pick one up goes on as its session; any other, and a fork, names it as where it came from.
+def picked_up(context: str, before: str, now: float) -> dict | None:
+    """The record of the session that goes on in `context`, which picked up a handoff written in the context `before`: it
+    joins the session that wrote it, whose id its own then leads to. One handoff is all a context goes on from, and only
+    the first to pick one up goes on as its session; any other names it as where it came from.
     A session of another machine is taken over from there where that machine answers. None outside a base harness, and
     where the records are off."""
     adapter, pid = harness_process()
@@ -481,13 +481,13 @@ def picked_up(context: str, before: str, fork: bool, now: float) -> dict | None:
         own = by_context(context) or save(taken(fresh(new_id(), adapter, context, now, "new"), adapter, context, pid, now))
         mine = [c for c in own["contexts"] if c["id"] == context]
         rest = [c for c in own["contexts"] if c["id"] != context]
-        same = bool(wrote) and wrote["id"] == own["id"] and not fork
+        same = bool(wrote) and wrote["id"] == own["id"]
         if before == context or mine and same or any(c["why"] in ("handoff", "fork") for c in mine):
             return own
-        if away and not fork and away["contexts"][-1]["id"] == before and (copied := answering(away, now)):
+        if away and away["contexts"][-1]["id"] == before and (copied := answering(away, now)):
             wrote, away = brought(away, copied), None
-        went_on = {"contexts": [context_of(adapter, context, now, "fork" if fork else "handoff"), *mine[1:]], "held": holder(pid, context, now)}
-        joins = not fork and not away and wrote and wrote["contexts"][-1]["id"] == before
+        went_on = {"contexts": [context_of(adapter, context, now, "handoff"), *mine[1:]], "held": holder(pid, context, now)}
+        joins = not away and wrote and wrote["contexts"][-1]["id"] == before
         if mine and rest:  # cleared from a session that has nothing to do with the handoff, which goes on without this context
             save(own | {"contexts": rest, "held": None})
         if not joins:

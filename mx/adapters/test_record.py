@@ -221,10 +221,6 @@ def test_a_fork_is_a_session_of_its_own_that_names_its_origin(here: Machine, kin
     fork = one(process.context)
     assert fork["id"] != origin["id"]
     assert fork["origin"] == {"session": origin["id"], "context": origin["contexts"][0]["id"]}
-    reader = here.start(kind)
-    reader.turn()
-    assert f"comes from {fork['id']}" in reader.picks_up(process.context, "fork")
-    assert one(reader.context)["origin"]["session"] == fork["id"]
 
 
 def test_a_record_says_what_the_session_is_called_where_it_works_and_what_it_runs_on(here: Machine, kind: type[Harness]) -> None:
@@ -422,7 +418,7 @@ def test_a_handoff_of_a_session_with_no_record_is_named_and_one_of_its_own_chang
     assert session in claude.picks_up(claude.context)
     assert one(session)["origin"] is None
     assert "comes from c-unknown" in claude.picks_up("c-unknown")
-    assert claude.picks_up("no id") == "nothing: the handoff names no session or no purpose, this runs in no session, or mx's records are off"
+    assert claude.picks_up("no id") == "nothing: the handoff continues no session, this runs in none, or mx's records are off"
 
 
 # ---- what a session is found by -----------------------------------------------------

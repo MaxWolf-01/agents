@@ -123,10 +123,10 @@ class Harness:
     def hook(self, given: dict, deadline: float = 4) -> dict:
         return json.loads(self.calls(lambda: record_hook.main(deadline), given) or "{}")
 
-    def picks_up(self, wrote: str, purpose: str = "continuation") -> str:
+    def picks_up(self, wrote: str) -> str:
         """What `pickup.py` says it recorded of a handoff the context `wrote` left."""
         said: list[str] = []
-        self.calls(lambda: said.append(pickup.recorded(f"---\nsession: {wrote}\npurpose: {purpose}\n---\n\n# Next\n")))
+        self.calls(lambda: said.append(pickup.recorded(f"---\nsession: {wrote}\npurpose: continuation\n---\n\n# Next\n")))
         return said[0]
 
     def killed(self) -> None:

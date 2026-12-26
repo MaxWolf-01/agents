@@ -162,7 +162,7 @@ def recorded(text: str) -> str:
     before = continues(text)
     try:
         with within(4):
-            record = picked_up(session_id(), before, False, time.time()) if before else None
+            record = picked_up(session_id(), before, time.time()) if before else None
     except Exception as why:
         return f"nothing: {type(why).__name__}: {why}"
     if not record:
