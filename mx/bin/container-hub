@@ -1015,8 +1015,9 @@ def git_dir(agent: Path) -> Path | None:
 
 
 def session_tickets(agent: Path, session: str, memo: dict, wait: bool = False) -> list[str]:
-    """The tickets a session's commits in an agent repo touched, the most recent first (session_log)."""
-    return session_log(agent, memo, wait)[1].get(session, [])
+    """The tickets a session's commits in an agent repo touched, the most recent first (session_log): a reader of the log
+    of its own, so that a commit has the unit of the session that made it read again alone."""
+    return once(memo, (git_dir(agent) or agent, "log", session), lambda: session_log(agent, memo, wait)[1].get(session, []))
 
 
 RUNNING = ("busy", "background")
@@ -1112,15 +1113,23 @@ def transcript(session: str, memo: dict) -> Path | None:
     if session in transcripts and stamp(transcripts[session]) is None:  # cleaned away, or moved to another account
         del transcripts[session]
     if session not in transcripts:
-        # one look per read of the hub, however many sessions have no transcript, as one cleaned away has none
-        once(memo, "transcripts", look_for_transcripts)
+        look_for_transcript(session, memo)
     return transcripts.get(session)
 
 
 def transcripts_of(session: str, memo: dict) -> list[Path]:
     """Every transcript of a session, as one look per read of the hub finds them."""
-    once(memo, "transcripts", look_for_transcripts)
-    return TRANSCRIPTS.get(session, [])
+    return look_for_transcript(session, memo)[0]
+
+
+def look_for_transcript(session: str, memo: dict) -> tuple[list[Path], Path | None]:
+    """Every transcript of a session, and the newest: a reader of the look of its own, so that a transcript that comes or
+    goes has its session's unit read again alone. One look per read of the hub, however many sessions have no
+    transcript, as one cleaned away has none."""
+    def found() -> tuple[list[Path], Path | None]:
+        once(memo, "transcripts", look_for_transcripts)
+        return TRANSCRIPTS.get(session, []), transcripts.get(session)
+    return once(memo, ("transcripts", session), found)
 
 
 def look_for_transcripts() -> list[dict]:
@@ -1166,25 +1175,25 @@ statusline_read: dict[Path, tuple] = {}
 """Each file statusline_inputs read, by its stamp then."""
 
 
-def statusline_inputs() -> list[dict]:
+def statusline_inputs(memo: dict) -> list[dict]:
     """What each session's statusline last showed, one `<session id>.json` each, whatever base harness the session runs
-    on; `keep_status` in mx's `adapters/operation_status.py` has the shape."""
-    global statusline_read
-    found, kept = [], {}
-    for path in globbed(STATUSLINE, "*.json"):
-        at = stamp(path)
-        if (hit := statusline_read.get(path)) and hit[0] == at:
-            data = hit[1]
-        else:
-            try:
-                data = json.loads(path.read_text())
-            except (OSError, ValueError):
-                continue
-        kept[path] = at, data
-        if isinstance(data, dict):
-            found.append(data)
-    statusline_read = kept
-    return found
+    on; `keep_status` in mx's `adapters/operation_status.py` has the shape. A render has its own file read again alone."""
+    paths = once(memo, "statuslines", lambda: sorted(globbed(STATUSLINE, "*.json")))
+    for gone in statusline_read.keys() - set(paths):
+        del statusline_read[gone]
+    found = [once(memo, (path, "statusline"), lambda path=path: statusline_input(path)) for path in paths]
+    return [data for data in found if isinstance(data, dict)]
+
+
+def statusline_input(path: Path):
+    """What one statusline file holds, None where it does not read."""
+    at = stamp(path)
+    if not ((hit := statusline_read.get(path)) and hit[0] == at):
+        try:
+            hit = statusline_read[path] = at, json.loads(path.read_text())
+        except (OSError, ValueError):
+            return None
+    return hit[1]
 
 
 def running_jobs(wait: bool = False) -> list[dict]:
@@ -3034,7 +3043,7 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
             COMMON.pop("names", None)
     live = COMMON["live"]
     if heard is None or STATUSLINES in heard or "inputs" not in COMMON:
-        inputs = WATCH.read(STATUSLINES, statusline_inputs)
+        inputs = WATCH.read(STATUSLINES, lambda: statusline_inputs(memo))
         contexts, before = context_use(inputs), COMMON.get("contexts", {})
         again |= {s for s in contexts.keys() | before.keys() if contexts.get(s) != before.get(s)}
         COMMON.update(inputs=inputs, contexts=contexts)
@@ -3118,6 +3127,7 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
         ROWS.pop(key, None)
         UNLISTED.pop(key, None)
         WATCH.drop(key)
+        WATCH.drop(("shared", (key, "trackers")))
     WATCH.settled()
     limits = [{**row, **COMMON["plans"].get(row["account"], {})} for row in usage(COMMON["inputs"])]
     return {"units": rail_order(units), "usage": limits, "spender": COMMON["spender"],
@@ -3156,7 +3166,7 @@ def unit_read(key: str) -> dict | None:
         if key in STALE and looking.unanswered:  # no digest, so that a tab given this is told again once the answers are in
             ROWS[key] = ROWS[key][0], None
         view = view or found_view(key, live, memo)
-        return view and with_live(view, live, context_use(statusline_inputs()), session_jobs(running_jobs(), live), jobs_unread(), memo)
+        return view and with_live(view, live, context_use(statusline_inputs(memo)), session_jobs(running_jobs(), live), jobs_unread(), memo)
 
 
 def with_live(view: dict, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, list[dict]],
@@ -3194,9 +3204,12 @@ def kept_view(key: str, live: dict[str, dict], memo: dict) -> tuple[dict | None,
     seen = unit_inputs(key, live, memo)
     if (hit := KEPT.get(key)) and hit[0] == seen:
         return hit[1:]
-    view = unit_view(key, live, memo)
+    with WATCH.building():
+        view = unit_view(key, live, memo)
     if view is None and key in live and adopt_running({key: live[key]}):
-        seen, view = unit_inputs(key, live, memo), unit_view(key, live, memo)
+        seen = unit_inputs(key, live, memo)
+        with WATCH.building():
+            view = unit_view(key, live, memo)
     digest = view and hashlib.sha1(json.dumps([view[k] for k in DETAIL], sort_keys=True).encode()).hexdigest()
     view = view and {**view, "digest": digest}
     KEPT[key] = seen, view, digest
@@ -3214,14 +3227,24 @@ def unit_inputs(key: str, live: dict[str, dict], memo: dict) -> tuple:
     at, data, plan = unit_plan(key)
     if data is None:
         return (at,)
-    session, roots, files, dirs = plan
+    session, _, files, dirs = plan
     return (at,
-            tuple((root, is_dir(root), tracker_reads(tracker_of(agent, memo), session and session_tickets(agent, session, memo), root, data),
-                   is_file(board)) for root, agent, board in roots),
+            once(memo, (key, "trackers"), lambda: trackers_read(key, memo)),
             tuple((stamp_once(f, memo), watched(record)) for f, record in files),
             tuple(page_dir_inputs(*d, memo) for d in dirs),
             live.get(session) if session else None,
             session and transcript_inputs(session, memo))
+
+
+def trackers_read(key: str, memo: dict) -> tuple | None:
+    """What a unit's view reads of each tracker its pages sit in: a reader of the trackers and the logs of its own, so that a
+    ticket no page or commit of the unit names has the unit read again no more than any other file does."""
+    _, data, plan = unit_plan(key)
+    if data is None:
+        return None
+    session, roots, _, _ = plan
+    return tuple((root, is_dir(root), tracker_reads(tracker_of(agent, memo), session and session_tickets(agent, session, memo), root, data),
+                  is_file(board)) for root, agent, board in roots)
 
 
 def tracker_reads(tracker: Tracker | None, committed: list[str] | None, root: str, data: dict) -> tuple | None:
@@ -6969,6 +6992,15 @@ class Watch:
         """The reader under way asked for what units share: read again once it changes."""
         if (reader := getattr(looking, "reader", None)) is not None and self.on:
             self.users.setdefault(shared, set()).add(reader)
+
+    @contextmanager
+    def building(self):
+        """The block builds a view of what unit_inputs has read already, and asks for what units share as no reader of it."""
+        outer, looking.reader = getattr(looking, "reader", None), None
+        try:
+            yield
+        finally:
+            looking.reader = outer
 
     def read(self, reader, read):
         """read(), listening for changes to what it looked at, as `reader`'s."""
