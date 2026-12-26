@@ -155,18 +155,18 @@ class Reading:
         """What the model said of each of `shown`, None of one that stayed unread; exits where too many did."""
         keys = [step.key(one) for one in shown]
         tries = dict.fromkeys(keys, 0)
-        again = False
+        why = dict.fromkeys(keys, "first")  # what became of the last call on each, as `model-runs run --because` names it
         text = dict(zip(keys, shown))
         waited = 0.0
         pause = iter(PAUSES)
         while todo := [k for k in text if k not in self.got and tries[k] < TRIES]:
             batches = [todo[i:i + step.batch] for i in range(0, len(todo), step.batch)]
-            because = lambda batch: "checks" if any(tries[k] for k in batch) else "cut-off" if again else "first"
+            because = lambda batch: min((why[k] for k in batch), key=("checks", "cut-off", "first").index)
             came = list(self.pool.map(lambda batch: self.batch(step, batch, [text[k] for k in batch], because(batch)), batches))
-            again = True
-            for batch in (b for b, answered in zip(batches, came) if answered):
+            for batch, answered in ((b, a) for b, a in zip(batches, came) if a is not None):
                 for k in batch:
-                    tries[k] += 1
+                    tries[k] += answered
+                    why[k] = "checks" if answered else "cut-off"
             if any(came):
                 waited, pause = 0.0, iter(PAUSES)
                 continue
@@ -182,10 +182,10 @@ class Reading:
             sys.exit(f"{unread} of {len(text)} stayed unread after {TRIES} answers each")
         return [self.got.get(k) for k in keys]
 
-    def batch(self, step: Step, keys: list[str], shown: list[str], because: str) -> bool:
-        """Ask about one batch and keep what can be used; whether an answer came."""
+    def batch(self, step: Step, keys: list[str], shown: list[str], because: str) -> bool | None:
+        """Ask about one batch and keep what can be used; whether an answer came, None where the dead line was not asked."""
         if self.silent >= BESIDE:
-            return False
+            return None
         answer = self.ask(step, "\n\n".join(f"### {n}\n{one}" for n, one in enumerate(shown, 1)), because)
         with self.lock:
             self.silent = 0 if answer is not None else self.silent + 1

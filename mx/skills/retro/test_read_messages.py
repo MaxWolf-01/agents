@@ -101,6 +101,26 @@ def test_a_line_that_dies_costs_no_reading_and_no_message_is_asked_about_twice(r
     assert reading(run, lambda *_: pytest.fail("asked")).answers(rm.SORT, more)[:40] == got, "what was kept after the cut line too"
 
 
+def test_a_call_says_what_became_of_the_last_one_on_its_messages(run: Path) -> None:
+    asked: dict[str, list[str]] = {}
+
+    def ask(step: rm.Step, prompt: str, because: str) -> str | None:
+        asked.setdefault(prompt, []).append(because)
+        return ["no JSON", None, model(step, prompt)][len(asked[prompt]) - 1]
+
+    reading(run, ask, lambda _: None).answers(rm.SORT, ["fine"])
+    assert asked.popitem()[1] == ["first", "checks", "cut-off"]
+    waited: list[float] = []
+
+    def dead(step: rm.Step, prompt: str, because: str) -> str | None:
+        asked.setdefault(prompt, []).append(because)
+        return model(step, prompt) if waited else None
+
+    many = [rm.shown(message(n)) for n in range(rm.SORT.batch * 4 * rm.BESIDE)]
+    reading(run, dead, waited.append).answers(rm.SORT, many)
+    assert {tuple(reasons) for reasons in asked.values()} == {("first", "cut-off"), ("first",)}, "a batch the dead line was not asked about is asked first"
+
+
 def test_a_month_with_one_message_more_keeps_the_sample_but_for_one() -> None:
     said = [message(n) for n in range(300)]
     kept = [m for m in rm.sampled([*said, message(300)]) if m in rm.sampled(said)]
