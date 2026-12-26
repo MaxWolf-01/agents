@@ -57,10 +57,15 @@ accept <slug> [--verify <cmd>]
                 land `done`; a parent and its children in `review` get `done`,
                 one commit, squashed or rebased PRs read as `review` does.
                 Exit 1: as for review, or an unmerged parent.
-ps [--color] [--follow]
+ps [--color] [--follow] | ps --session <id>...
                 every worker on every host, as a table; --follow redraws it
                 as the hosts change, until Ctrl-C. Exit 1: a host or a
-                scratch dir unread.
+                scratch dir unread. --session prints the runs those agent
+                sessions started, resumed or waited on from this machine,
+                until their cleanup, and asks no host: tab-separated, LAST
+                being what was last done to it here (started, resumed,
+                waited, or ended once a wait or a stop saw its end) and AT
+                when.
 attach <worker> a worker's tmux pane; Ctrl-C in it stops the run, resumably.
 peek <worker> [lines]
                 the last lines of a worker's pane, 100 by default.
@@ -91,19 +96,21 @@ import time
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 # Where the scripts it stages are: beside this file as it was named, a link to it included.
 SKILL = Path(os.path.abspath(__file__)).parent
-sys.path.insert(0, str(SKILL.parent / "tracker"))
+ADAPTERS = SKILL.parents[1] / "adapters"
+sys.path[:0] = [str(SKILL.parent / "tracker"), str(ADAPTERS)]
 
+import base_harness  # noqa: E402
 import dispatch_steps as steps  # noqa: E402  what each command does, for this file to perform
 import landing  # noqa: E402
 import tracker  # noqa: E402  the only reader and writer of ticket files; it runs here, never on a host
 from dispatch_table import backoff, fit, fleet_change, following, size, table, unanswered  # noqa: E402
 
-ADAPTERS = SKILL.parents[1] / "adapters"
 # A read may carry a worklog's last line, which holds whatever bytes the worker wrote.
 AS_TEXT = {"text": True, "errors": "replace"}
 
@@ -116,7 +123,7 @@ def main(argv: Sequence[str]) -> int:
     clock = FileClock(os.environ["DISPATCH_CLOCK"]) if os.environ.get("DISPATCH_CLOCK") else CLOCK
     runner = os.environ.get("DISPATCH_RUNNER")
     caller = steps.Caller(f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}", Path.home(), dict(os.environ), SKILL,
-                          os.getpid(), os.path.realpath(runner) if runner else "")
+                          base_harness.session_id(), os.getpid(), os.path.realpath(runner) if runner else "")
     with contextlib.ExitStack() as leaving:
         try:
             return perform(steps.dispatched(argv[0], list(argv[1:]), caller), Shell(clock, leaving))
@@ -316,6 +323,11 @@ def _(step: steps.Wait, shell: Shell) -> None:
     deadline = shell.clock.now() + step.seconds
     landing.say(step.line)
     shell.clock.wait_until(deadline, what=step.what)
+
+
+@act.register
+def _(step: steps.Now, shell: Shell) -> str:
+    return datetime.fromtimestamp(shell.clock.now(), UTC).isoformat(timespec="seconds")
 
 
 @act.register

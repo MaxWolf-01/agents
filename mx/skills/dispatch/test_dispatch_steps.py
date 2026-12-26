@@ -87,7 +87,8 @@ def landed(world: World, *ranges: str, merged: bool = False, status: str = "revi
     (["review", "warm-preset", "--merge", "--verify"], "--verify takes the command that checks a merge"),
     (["accept", "warm-preset", "--merge"], "accept takes --verify <cmd> after the slug, or nothing"),
     (["accept", "warm-preset", "--verify"], "--verify takes the command that checks a merge"),
-    (["ps", "--wide"], "ps takes --color and --follow and nothing else"),
+    (["ps", "--wide"], "ps takes --color and --follow, or --session and ids, and nothing else"),
+    (["ps", "--session"], "--session takes the ids of one or more sessions"),
     (["peek", "warm-preset", "ten"], "peek takes a number of lines, not `ten`"),
 ])
 def test_a_command_typed_wrong_is_refused_before_it_reads_or_writes_anything(args: list[str], says: str) -> None:
@@ -183,6 +184,64 @@ def test_a_run_recorded_on_local_is_found_on_this_machine_by_its_name() -> None:
     assert world.play("wait", SLUG) == 0
     assert world.ran[-1] == f"bash /home/agent/{SCRATCH}/dispatch-ctl wait {SLUG}"
     assert world.runs == [("main", SLUG, ME), ("main", "dim-preset", FAR)]
+
+
+# ---- the register of sessions ------------------------------------------------------
+
+
+def sessions_runs(world: World, *sessions: str) -> list[str]:
+    """The rows `dispatch ps --session` prints under its header, having asked no host."""
+    assert world.play("ps", "--session", *sessions) == 0 and world.ran == []
+    assert world.printed[0] == "HOST\tBASE\tTICKET\tLAST\tAT"
+    return [" ".join(row.split("\t")) for row in world.printed[1:]]
+
+
+def test_a_run_is_found_by_each_session_that_had_a_part_in_it_with_what_was_last_done_to_it() -> None:
+    world = spawning(session="first")
+    world.play("ctl", "--host", FAR, "spawn", SLUG, "opus")
+    assert sessions_runs(world, "first") == [f"{FAR} main {SLUG} started 2026-10-06T08:00:00+00:00"]
+    world.session, world.now, world.answers["dispatch-ctl wait"] = "second", "2026-10-06T09:00:00+00:00", 5
+    world.play("wait", SLUG, "--deadline", "60")
+    assert sessions_runs(world, "first") == sessions_runs(world, "second") == sessions_runs(world, "first", "second") == [
+        f"{FAR} main {SLUG} waited 2026-10-06T09:00:00+00:00"], "it runs on past the deadline"
+    assert sessions_runs(world, "third") == []
+
+
+@pytest.mark.parametrize("command, code, last", [
+    (("wait", SLUG), 0, "ended"), (("wait", SLUG), 1, "ended"), (("wait", SLUG), 2, "waited"), (("ctl", "wait", SLUG), 0, "ended"),
+    (("ctl", "stop", SLUG), 0, "ended"), (("ctl", "stop", SLUG), 1, None), (("ctl", "log", SLUG), 0, None)])
+def test_what_a_command_saw_of_a_run_is_what_is_known_of_it_here(command: tuple[str, ...], code: int, last: str | None) -> None:
+    world = on_far(session="first", answers={"dispatch-ctl (wait|stop)": code})
+    assert world.play(*command) == code
+    assert [row.split()[3] for row in sessions_runs(world, "first")] == ([last] if last else [])
+
+
+def test_a_wait_is_on_the_register_while_it_waits() -> None:
+    world = on_far(session="first")
+    seen = []
+    world.answers["dispatch-ctl wait"] = lambda: seen.append(next(text for at, text in world.files.items() if at.name == "sessions")) or Done(0)
+    world.play("wait", SLUG)
+    assert seen[0].startswith("first\twaited\t")
+
+
+def test_a_run_that_did_not_start_is_on_no_register_and_a_resumed_one_is() -> None:
+    world = resuming(session="first")
+    world.answers["dispatch-ctl resume"] = 1
+    world.play("ctl", "resume", SLUG, "opus")
+    assert sessions_runs(world, "first") == []
+    del world.answers["dispatch-ctl resume"]
+    assert world.play("ctl", "resume", SLUG, "opus") == 0
+    assert [row.split()[3] for row in sessions_runs(world, "first")] == ["resumed"]
+
+
+def test_a_run_cleaned_up_leaves_the_register_and_one_of_its_slug_elsewhere_stays() -> None:
+    world = on_far(session="first", answers={"dispatch-ctl wait": 5})
+    world.play("wait", SLUG)
+    register = Path("/home/agent/.local/state/dispatch/sessions")
+    world.files[register] += f"first\tstarted\t2026-10-06T07:00:00+00:00\t{ME}\t/w/other/.git/dispatch\tmain\t{SLUG}\n"
+    assert [row.split()[0] for row in sessions_runs(world, "first")] == [FAR, ME], "the newest first"
+    world.play("ctl", "cleanup", SLUG)
+    assert [row.split()[0] for row in sessions_runs(world, "first")] == [ME]
 
 
 # ---- ctl -------------------------------------------------------------------------
