@@ -3,8 +3,10 @@ where there is none. A stand-in for agy holds its conversation's lock as agy 1.6
 the real one does with a message is in agent/research/25-agy-takes-messages-measured.md. Run: make test, or pytest on
 this file."""
 
+import contextlib
 import json
 import os
+import select
 import subprocess
 import time
 from collections.abc import Callable, Iterator
@@ -16,7 +18,8 @@ import pytest
 import base_harness
 import agy_send
 import forked
-from base_harness import NO_WAY
+from agy import LOG
+from base_harness import NO_WAY, NOT_TAKEN, SENT
 from typed_message import Place
 
 MESSAGE = Path(__file__).resolve().parents[2] / "bin" / "session-message"
@@ -32,7 +35,12 @@ class Agy:
         self.presence.mkdir(parents=True, exist_ok=True)
         self.received = home / "received"
         api = home / "agy-exe"
-        api.write_text(f'#!/bin/sh\nprintf "%s|" "$@" >> {self.received}\n')
+        logs = self.presence.parent / "brain/$3" / LOG.parent
+        api.write_text(f"""#!/bin/sh
+printf "%s|" "$@" >> {self.received}
+mkdir -p "{logs}"
+printf '{{"step_index":0,"type":"SYSTEM_MESSAGE","content":"%s"}}\\n' "$4" >> "{logs}/{LOG.name}"
+""")
         api.chmod(0o755)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTIGRAVITY"))} | {
             "HOME": str(home), "ANTIGRAVITY_CONVERSATION_ID": SUBAGENT, "ANTIGRAVITY_AGENTAPI_EXE": str(api),
@@ -167,6 +175,104 @@ def holding(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     monkeypatch.setenv("ANTIGRAVITY_AGENTAPI_EXE", str(own_home / "agy-exe"))
     with (presence / f"{FIRST}.lock").open("w"):
         yield json.dumps({"base": "agy", "pid": os.getpid(), "started": base_harness.began(os.getpid()), "session": FIRST, "alone": True})
+
+
+class Taking:
+    """agy as it takes a message into its queue: the conversation FIRST, in the check's own process."""
+
+    def __init__(self, own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        generated = own_home / ".gemini/antigravity-cli/brain" / FIRST / LOG.parts[0]
+        self.messages, self.queue, self.transcript = generated / "messages", generated / "messages/undelivered", generated / Path(*LOG.parts[1:])
+        self.queue.mkdir(parents=True)
+        self.lives, self.ended = os.pipe()  # the first reads as ended once the second is closed, as a pidfd does once its process has
+        monkeypatch.setattr(os, "pidfd_open", lambda pid: os.dup(self.lives))
+        monkeypatch.setattr(agy_send, "refused", lambda text, to, deadline: self.takes(text))
+        wait = select.select
+
+        def then(*given: object) -> tuple:
+            """What happens once the sender waits."""
+            happens, self.next = self.next, lambda: None
+            happens()
+            return wait(*given)
+        monkeypatch.setattr(select, "select", then)
+
+    next = staticmethod(lambda: None)
+
+    def takes(self, text: str) -> str:
+        name = str(len(list(self.messages.glob("*.json"))))
+        (self.messages / f"{name}.json").write_text(json.dumps({"id": name, "content": text}))
+        (self.queue / name).touch()
+        return ""
+
+    def step(self, kind: str, content: str) -> None:
+        self.transcript.parent.mkdir(exist_ok=True)
+        with self.transcript.open("a") as steps:
+            steps.write(json.dumps({"step_index": len(self.transcript.read_text().splitlines()), "type": kind, "content": content}) + "\n")
+
+    def reads(self) -> None:
+        for queued in self.queue.iterdir():
+            queued.unlink()
+            self.step("SYSTEM_MESSAGE", f"[Message] content={json.loads((self.messages / f'{queued.name}.json').read_text())['content']}")
+
+    def ends(self) -> None:
+        os.close(self.ended)
+
+    def queued(self) -> list[str]:
+        return [json.loads((self.messages / f"{path.name}.json").read_text())["content"] for path in self.queue.iterdir()]
+
+
+@pytest.fixture
+def taking(own_home: Path, holding: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[Taking]:
+    agy = Taking(own_home, monkeypatch)
+    yield agy
+    os.close(agy.lives)
+    with contextlib.suppress(OSError):  # closed as it ended
+        os.close(agy.ended)
+
+
+END = "Job build ended."
+
+
+def stopped(_: Taking) -> None:
+    raise SystemExit
+
+
+def quoted(agy: Taking) -> None:
+    agy.step("GENERIC", f"what a command printed: {END}")
+
+
+@pytest.mark.parametrize("before", [[], [END]], ids=["its first step", "after one that says the same"])
+def test_a_message_is_sent_once_the_conversation_holds_it(taking: Taking, holding: str, before: list[str]) -> None:
+    for said in before:
+        taking.step("SYSTEM_MESSAGE", said)
+    taking.next = taking.reads
+    assert base_harness.deliver(END, holding, 20) == (SENT, FIRST)
+    assert taking.transcript.read_text().count(END) == len(before) + 1
+
+
+QUEUED = f"agy process {os.getpid()} has it queued for the next step of conversation {FIRST}"
+
+
+@pytest.mark.parametrize("next, deadline", [(quoted, 0), (stopped, 20)], ids=["the deadline passes", "the sender is stopped"])
+def test_a_message_agy_has_not_read_stays_queued_while_it_runs(taking: Taking, holding: str, next: Callable[[Taking], None], deadline: float) -> None:
+    taking.next = lambda: next(taking)
+    assert base_harness.deliver(END, holding, deadline) == (NOT_TAKEN, QUEUED)
+    assert taking.queued() == [END]
+
+
+def test_a_message_agy_ended_without_reading_is_for_the_resumed_session_alone(taking: Taking, holding: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """agy gives a resumed session what it still has queued, beside what is typed there."""
+    taking.takes("another job's")
+    taking.next = taking.ends
+    typed = []
+    monkeypatch.setattr(agy_send, "typed", lambda text, *_: typed.append((text, taking.queued())) or (SENT, "%7"))
+    assert base_harness.deliver(END, holding, 20) == (SENT, "%7")
+    assert typed == [(END, ["another job's"])]
+
+
+def test_a_message_agy_read_as_it_ended_is_not_typed_again(taking: Taking, holding: str) -> None:
+    taking.next = lambda: (taking.reads(), taking.ends())
+    assert base_harness.deliver(END, holding, 20) == (SENT, FIRST)
 
 
 @pytest.mark.starts_process

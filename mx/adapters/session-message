@@ -10,15 +10,16 @@ by. Outside a session it prints nothing.
 
 `send` gives the session at an address a message. It runs in the environment `address` ran in, since a base harness can
 tell the way in to its own commands alone. A message is no draft of the user's: it never joins what they have typed,
-and waits, --deadline at most, where that is in its way. A session that was closed is waited for as long: resumed in
-a tmux pane, it takes the message there. One that ran unattended ends with its turn, and is not waited for.
+and waits, --deadline at most, where that is in its way, or while its base harness has the message queued and the
+agent has not been given it. A session that was closed is waited for as long: resumed in a tmux pane, it takes the
+message there. One that ran unattended ends with its turn, and is not waited for.
 
 Exit codes of `send`:
 
     0  the session took it; stdout names where
     3  there is no way to the session, or it was closed and --deadline passed before it was back; stderr says why
     5  --deadline passed while something was in the way
-    6  typed, but not taken: it waits in the session's input box
+    6  handed over, but not taken: it waits in the session's input box, or in its base harness's queue
 
 Examples:
 
@@ -76,7 +77,7 @@ def command():
         to: str
         """The address, as `address` printed it."""
         deadline: float = 3600.0
-        """Seconds to wait while something is in the message's way, or the session is closed."""
+        """Seconds to wait while something is in the message's way, the message is queued, or the session is closed."""
 
         def run(self) -> int:
             return send(self.text, self.to, self.deadline)

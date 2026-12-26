@@ -5,23 +5,31 @@ nowhere. agy keeps the message until the session's next step, whatever its input
 message is accepted as well where nobody would see it: for a conversation that does not exist, for one left by
 `/clear`, and for one another process has open, which the process sent to then runs a second time.
 
+That agy accepted a message says only that it is in agy's own queue, an empty file per message in the conversation's
+`messages/undelivered`. A step of the conversation takes it out and writes it to the transcript, after the database the
+conversation is resumed from. What is still queued as the process ends comes with the first turn after a resume, and
+not at all once its file is gone.
+
 A process that resumes the session has another address and another token, so what reaches the session there is typed.
 """
 
 import contextlib
 import os
+import select
 import subprocess
 import time
+from itertools import takewhile
 from pathlib import Path
 
-from agy import agy_directory, home
+from agy import LOG, agy_directory, home
 from agy_hook import process, session_id
 from agy_sessions import registered
 from agy_type import Terminal
-from base_harness import NO_WAY, SENT, LiveSession, Tmux, Unreachable, began, holds, own_tmux, placed, runs
-from typed_message import Place, ends, typed
+from base_harness import NO_WAY, NOT_TAKEN, SENT, LiveSession, Tmux, Unreachable, began, holds, loaded_json, own_tmux, placed, runs
+from transcripts import from_the_end
+from typed_message import Place, ends, typed, watching
 
-HOLDS = ("agentapi", "ANTIGRAVITY_AGENTAPI_EXE")
+HOLDS = ("agentapi", "ANTIGRAVITY_AGENTAPI_EXE", "messages/undelivered")
 
 
 def send(session: LiveSession, text: str, sender: str) -> None:
@@ -36,13 +44,27 @@ def address() -> dict:
 
 
 def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux, *, returns: bool = True) -> tuple[int, str]:
-    pid, why, by = address["pid"], "", time.monotonic() + deadline
-    if pid and began(pid) == address["started"]:
+    pid, by = address["pid"], time.monotonic() + deadline
+    if not pid:
+        return NO_WAY, f"no agy process was found that runs session {address['session']}"
+    if began(pid) == address["started"]:
         to, why = reached(address, open_in(pid))
+        code, step = NO_WAY, last_step(to)
         if to and not (why := refused(text, to, deadline)):
+            code, why = NOT_TAKEN, f"agy process {pid} has it queued for the next step of conversation {to}"
+            try:
+                ended = ends_unread(text, to, step, pid, by)
+            except SystemExit:  # a stop, which leaves it queued
+                return code, why
+        else:
+            ended = returns and ends(pid, by)
+        if to and has_read(text, to, step):
             return SENT, to
-    if not pid or why and not (returns and ends(pid, by)):
-        return NO_WAY, why or f"no agy process was found that runs session {address['session']}"
+        if not ended:
+            return code, why
+        if to:
+            withdraw(text, to)
+            address = address | {"session": to}
     terminal = Terminal(tmux)
     return typed(terminal.quoted(text), lambda: place(address, tmux, returns), terminal, max(by - time.monotonic(), 0))
 
@@ -55,6 +77,50 @@ def refused(text: str, to: str, deadline: float) -> str:
     except (OSError, subprocess.TimeoutExpired) as e:
         return f"agentapi: {e}"
     return f"agentapi: {' '.join((run.stderr or run.stdout).split())}" if run.returncode else ""
+
+
+def ends_unread(text: str, to: str, step: int, pid: int, by: float) -> bool:
+    """Wait until conversation `to` holds the text past `step`, its process ends, or the monotonic clock reads `by`;
+    whether the process has ended."""
+    try:
+        process = os.pidfd_open(pid)
+    except ProcessLookupError:
+        return True
+    logs, changes = transcript(to).parent, watching([])
+    try:
+        while True:
+            watching([logs.parent, logs], changes)  # agy makes `logs` at a conversation's first step
+            if has_read(text, to, step):
+                return False
+            ready, _, _ = select.select([changes, process], [], [], max(by - time.monotonic(), 0))
+            if process in ready or not ready:
+                return bool(ready)
+            os.read(changes, 65536)
+    finally:
+        os.close(changes)
+        os.close(process)
+
+
+def has_read(text: str, to: str, step: int) -> bool:
+    """Whether a step of conversation `to` after `step` gave the model the text."""
+    since = takewhile(lambda line: line["step_index"] > step, from_the_end(transcript(to)))
+    return any(line["type"] == "SYSTEM_MESSAGE" and text in line["content"] for line in since)
+
+
+def last_step(to: str) -> int:
+    return next((line["step_index"] for line in from_the_end(transcript(to))), -1)
+
+
+def withdraw(text: str, to: str) -> None:
+    """Take the text out of what agy has queued for conversation `to`."""
+    messages = transcript(to).parents[1] / "messages"
+    for queued in (messages / "undelivered").glob("*"):
+        if loaded_json(messages / f"{queued.name}.json").get("content") == text:
+            queued.unlink(missing_ok=True)
+
+
+def transcript(conversation: str) -> Path:
+    return agy_directory() / "brain" / conversation / LOG
 
 
 def place(address: dict, tmux: Tmux, returns: bool = True) -> Place:

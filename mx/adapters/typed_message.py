@@ -74,6 +74,18 @@ def ends(pid: int, by: float) -> bool:
 IN_MODIFY, IN_CLOSE_WRITE, IN_MOVED_TO, IN_CREATE, IN_DELETE = 0x2, 0x8, 0x80, 0x100, 0x200
 
 
+def watching(directories: Iterable[Path], changes: int | None = None) -> int:
+    """A descriptor, `changes` where one is given, that is readable once something changes in one of the directories
+    (inotify(7)). One that does not exist is passed over."""
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    if changes is None:
+        changes = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+    for directory in directories:
+        libc.inotify_add_watch(changes, os.fsencode(directory), IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE)
+    return changes
+
+
 class Wake:
     """What ends a wait for a clear input box, or for a closed session: output in the session's pane, which tmux copies
     to a FIFO here (`pipe-pane`), the end of that pane, and a change in a directory of sessions' entries, which the kernel tells of (inotify(7))."""
@@ -82,16 +94,12 @@ class Wake:
         self.tmux, self.ends, self.directories = tmux, time.monotonic() + deadline, (*registries(), *entries)
 
     def __enter__(self):
-        import ctypes
         import tempfile
         self.dir = Path(tempfile.mkdtemp(prefix="mx-send-"))
         self.fifo = self.dir / "output"
         os.mkfifo(self.fifo)
         self.output = os.open(self.fifo, os.O_RDONLY | os.O_NONBLOCK)
-        libc = ctypes.CDLL(None, use_errno=True)
-        self.changes = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
-        for directory in self.directories:
-            libc.inotify_add_watch(self.changes, os.fsencode(directory), IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE)
+        self.changes = watching(self.directories)
         self.piped = ""
         return self
 
