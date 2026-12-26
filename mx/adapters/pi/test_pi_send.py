@@ -229,3 +229,8 @@ def test_a_run_apart_from_a_pi_session_is_none_of_its_calls(tmp_path: Path) -> N
 def test_a_pi_session_keeps_its_pages_with_mxs_own_files_and_is_not_on_the_hub(call: pytest.MonkeyPatch) -> None:
     assert base_harness.home() == base_harness.state()
     assert (base_harness.on_the_hub(), base_harness.named_account()) == (False, "")
+
+
+def test_a_pi_session_takes_no_message_from_another() -> None:
+    with pytest.raises(base_harness.Unreachable, match="mx lists no pi session"):
+        pi_send.send(None, "ship it", "hypervisor")

@@ -5,6 +5,7 @@ In a script, examples are checked with check() and settles(), properties registe
 and finish() ends the file. What the runner makes of the exit code and the skip lines: conftest.py.
 """
 
+import argparse
 import importlib.util
 import os
 import shutil
@@ -90,6 +91,35 @@ def finish() -> NoReturn:
         sys.exit(1)
     print("all checks passed", file=OUT)
     sys.exit(0)
+
+
+# --- scenarios: what a `.test` file checks apart, each run on its own by its name (conftest.py)
+
+SCENARIOS: dict[str, Callable[..., None]] = {}
+
+
+def scenario(fn: Callable[..., None]) -> Callable[..., None]:
+    SCENARIOS[fn.__name__.replace("_", "-")] = fn
+    return fn
+
+
+def named(argv: list[str], doc: str) -> list[str]:
+    """The scenarios a command line names, or every one."""
+    parser = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("scenarios", nargs="*", metavar="scenario", help=f"every one when none is named: {', '.join(SCENARIOS)}")
+    names = parser.parse_args(argv).scenarios
+    if unknown := set(names) - set(SCENARIOS):
+        parser.error(f"no scenario {', '.join(sorted(unknown))}")
+    return names or list(SCENARIOS)
+
+
+def run_scenario(name: str, *given) -> None:
+    """The scenario on what it is given; one that stops fails, and the next one runs."""
+    print(f"\n== {name}", file=OUT, flush=True)
+    try:
+        SCENARIOS[name](*given)
+    except Exception:
+        fail(f"{name} stopped:", traceback.format_exc())
 
 
 # --- what the code under test is reached through

@@ -52,7 +52,7 @@ You are powered by the model stand-in (id: claude-opus-5-5, provider: stand-in).
 --- cached up to here: {"type":"ephemeral","ttl":"1h"}
 
 === tools
-start_session, tell_session, look, delegate, inbox, tell_jarvis, waiting, judge, wait, Read, ls, find, Grep, memex, zoom, date
+start_session, tell_session, look, delegate, inbox, plan_drain, tell_jarvis, waiting, judge, wait, Read, ls, find, Grep, memex, zoom, date
 
 === user
 <chat>

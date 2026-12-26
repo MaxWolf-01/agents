@@ -63,7 +63,7 @@ The [reading list](../resources/README.md) has everything collected in December 
 - `session-page`: the session page of the session that runs it, and the narrator that writes a turn of it.
 - `session-message`: give an agent's session a message from outside it, as `job` does when a job ends.
 - `critic-report`: whether the user rejects fewer of the design questions a critic read first.
-- `render-lint`, `browsers`, `blind-test`: lint a rendered page, list or kill the browsers a run launched, and render a blind test (`/mx:show`, `/mx:grilling`).
+- `render-lint`, `cold-read`, `browsers`, `blind-test`: lint a rendered page, have a model that did not make it name the words it could do without, list or kill the browsers a run launched, and render a blind test (`/mx:show`, `/mx:grilling`).
 - `glossary-lint`: check a `GLOSSARY.md` (`/mx:domain-modelling`).
 - `change-summary`: a cold reader's summary of a diff, for a PR (`/mx:github`).
 - `pick-model`: the model, effort and subscription a piece of work goes to, by its kind and what each subscription has left.

@@ -93,7 +93,7 @@ def after(argv: list[str], flag: str) -> str:
 @pytest.mark.starts_process
 def test_a_spawn_prints_its_report_path_and_the_subagent_runs_as_job_name_and_writes_there(stub: Path) -> None:
     (stub / "elsewhere").mkdir()
-    done = spawn(stub, "survey", "Count the files.", "--model", "opus", "--effort", "low", "--cwd", "../elsewhere", **AGYS_SHELL)
+    done = spawn(stub, "survey", "Count the files.", "--model", "opus", "--effort", "low", "--cwd", "../elsewhere", CLAUDE_PID=str(os.getpid()), **AGYS_SHELL)
     assert done.returncode == 0, done.stderr
     told = dict(line.split(None, 1) for line in done.stdout.splitlines()[1:])
     report = Path(told["report"])
@@ -108,9 +108,13 @@ def test_a_spawn_prints_its_report_path_and_the_subagent_runs_as_job_name_and_wr
     assert argv[0] == "-p" and after(argv, "--model") == "opus" and after(argv, "--effort") == "low"
     assert after(argv, "--session-id") in done.stdout.splitlines()[0]
     assert after(argv, "--setting-sources") == "project" and "--strict-mcp-config" in argv
-    assert after(argv, "--plugin-dir") == str(MX) and json.loads(after(argv, "--settings"))["autoMemoryEnabled"] is False
+    settings = json.loads(after(argv, "--settings"))
+    assert after(argv, "--plugin-dir") == str(MX) and settings["autoMemoryEnabled"] is False
+    assert settings["claudeMdExcludes"] == [str(Path.home() / ".claude/CLAUDE.md")], "the user's own instructions stay out"
     assert message.startswith("Count the files.") and message.rstrip().endswith(f"Your report goes to {report}.")
-    assert env["MX_SPAWNED"] == "1" and env["MX_ORIGIN_SESSION"] == CALLER
+    origin = json.loads(env["MX_ORIGIN_SESSION"])
+    began = Path("/proc/self/stat").read_text().rpartition(")")[2].split()[19]
+    assert (env["MX_SPAWNED"], origin["session"], origin["pid"], origin["started"]) == ("1", CALLER, os.getpid(), began)
     assert not {**CALLERS_SHELL, **AGYS_SHELL}.keys() & env.keys(), "the subagent is a session of its own"
     assert json.loads((stub / "runs.jsonl").read_text())["site"] == "spawn", "the run is logged by model-runs"
 
@@ -334,11 +338,10 @@ def spawned(env: dict, cwd: Path, *args: str) -> dict:
 def test_a_real_subagent_reports_from_its_own_session_runs_long_calls_in_place_and_remembers_when_continued(
         tmp_path: Path, jobs: Path) -> None:
     env = real(tmp_path, CLAUDE_CODE_SESSION_ID=CALLER)
-    told = spawned(env, tmp_path, "real-first", "Run `sleep 35; echo slept-$MX_SPAWNED` with Bash, then "
-                   "`echo origin-$MX_ORIGIN_SESSION`. Your report holds the codeword apricot and what each printed.")
+    told = spawned(env, tmp_path, "real-first", "Run `sleep 35; echo slept-$MX_SPAWNED` with Bash. "
+                   "Your report holds the codeword apricot and what that printed.")
     report = Path(told["report"]).read_text()
     assert "apricot" in report and "slept-1" in report, "the long call ran in place: its output came back"
-    assert f"origin-{CALLER}" in report
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
     first = next(json.loads(line) for line in next(config.glob(f"projects/*/{told['session']}.jsonl")).open()
                  if '"entrypoint"' in line)

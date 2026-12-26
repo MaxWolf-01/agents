@@ -52,7 +52,7 @@ from playwright.sync_api import Error as PlaywrightError, TimeoutError as Playwr
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (the fixtures a hub's world is written with)
-from check import BIN, Skip, check, chromium, fail, finish, free_port, needs, settles, skip, until  # noqa: E402
+from check import BIN, SCENARIOS, Skip, check, chromium, fail, finish, free_port, needs, scenario, settles, skip, until  # noqa: E402
 from fakes import SELF_STARTED, started  # noqa: E402
 
 sys.path.insert(0, fakes.ADAPTERS)
@@ -268,13 +268,14 @@ exit 1
         answer = self.api("/api/open", {"target": str(target), "session": session, **extra})
         return f"{answer['unit']}~{answer['id']}"
 
-    def listen(self) -> list[dict]:
-        """What the hub tells its listeners from now on, as it tells them, the way a hub tab hears it."""
+    def listen(self, path: str = "/events") -> list[dict]:
+        """What the hub tells its listeners from now on, as it tells them, the way a hub tab hears it; at another path,
+        what a peer tells through its relay."""
         events, listening = [], threading.Event()
 
         def stream() -> None:
             try:
-                with urllib.request.urlopen(self.origin + "/events") as r:
+                with urllib.request.urlopen(self.origin + path) as r:
                     for line in r:
                         listening.set()
                         if line.startswith(b"data:"):
@@ -293,8 +294,7 @@ exit 1
         return next(m for m in self.hub_view(unit)["members"] if m["id"] == mid)
 
     def start_hub(self) -> None:
-        self.hub = subprocess.Popen(self.hub_args, env=self.env, stdout=subprocess.DEVNULL,
-                                    stderr=(self.scratch / "hub.log").open("a"), start_new_session=True)
+        self.hub = fakes.hub_process(self.hub_args, self.env, (self.scratch / "hub.log").open("a"))
 
         def listening() -> bool:
             try:
@@ -675,14 +675,6 @@ class Pane:
         self.w.opened(self.session_page, ANSWERING)
 
 
-SCENARIOS = {}
-
-
-def scenario(fn):
-    SCENARIOS[fn.__name__.replace("_", "-")] = fn
-    return fn
-
-
 # ---- a unit, its pages and the keys inside them
 
 @scenario
@@ -821,6 +813,25 @@ def the_homepages_numbers(w: World) -> None:
           ("delta" in [n for n, _ in w.projects()], w.homepage("h.querySelector('details.numbers').open")))
 
 
+@scenario
+def a_look_stays_with_its_report(w: World) -> None:
+    """On the homepage's reports, whose "seen" buttons read alike, the key that marks one never marks another after the redraw."""
+    v, looks = w.view, w.home / "logs/looks.jsonl"
+    for job in ("backups", "retro", "review"):
+        page = fakes.page(w.home / f"Documents/dashboards/{job}.html", f"<title>{job}</title>")
+        run = {"ts": datetime.now().astimezone().isoformat(timespec="seconds"), "unit": job, "outcome": "ok", "page": str(page)}
+        fakes.page(w.home / f"logs/runs/{job}.jsonl", json.dumps(run) + "\n")
+    v.reload()
+    v.locator("#home .plist button", has_text="reports").click()
+    v.locator("#home .reports .seen").last.focus()
+    v.evaluate("document.querySelector('#home .reports').id = 'drawn-before'")
+    v.keyboard.press("Enter")
+    until(lambda: v.locator("#drawn-before").count() == 0, "the reports redrawn")
+    check("the key that marks a report seen leaves no other report's button under the keyboard", (["review"], True),
+          ([json.loads(line)["unit"] for line in looks.read_text().splitlines()],
+           v.evaluate("!document.activeElement.matches('.seen') || document.activeElement === [...document.querySelectorAll('.seen')].at(-1)")))
+
+
 def hours(noon: datetime, read: list[str], ratio: float = 12.0, ticket: Path | None = None) -> dict:
     """What the command that counts the agent hours prints, `noon` a time in the one week anything was done in."""
     figure = lambda key, label, chart=False, band=None: {"key": key, "head": key, "label": label, "says": label, "chart": chart, "band": band}
@@ -885,8 +896,11 @@ def agent_hours(w: World) -> None:
         settles("ctrl+alt+y goes to the homepage and its table, the last 7 days on top and then the newest week",
                 (True, ["last 7 days", "12.0", "6.0", "0.0", "0.2"], monday(datetime.now()), 10),
                 lambda: (w.at_home(), *((r[1][:5], r[2][0], len(r)) if len(r := shown()) > 2 else ())))
+        v.evaluate("document.querySelector('#home .agent-hours').id = 'drawn-before'")
+        w.registered(ORCHESTRATOR, time.time(), "busy")
+        until(lambda: v.locator("#drawn-before").count() == 0, "the homepage redrawn")
         v.keyboard.press("Enter")
-        settles("...and enter copies both tables as text", True,
+        settles("...and enter copies both tables as text, the homepage redrawn since or not", True,
                 lambda: v.evaluate("navigator.clipboard.readText()") == "\n".join(["\t".join(r) for r in shown()] + [
                     "", "ticket\trepo\thours\t", "Ship the lamp\tproj\t0.8\tlanded"]))
         check("...the tickets under the weeks in it too", 1, len(worked()))
@@ -2156,7 +2170,7 @@ def a_session_waiting_on_its_jobs(w: World) -> None:
     v = w.view
     w.enter()
     ago = lambda seconds: datetime.fromtimestamp(time.time() - seconds).astimezone().isoformat(timespec="seconds")
-    fakes.job(w.home, "review-watch", ORCHESTRATOR, tty=False, command="diffview main.. --watch --open", started=ago(1800))
+    fakes.job(w.home, "review-watch", ORCHESTRATOR, tty=False, command="diffview main.. --watch --open", until_stopped=True, started=ago(1800))
     fakes.job(w.home, "backend-wait", ORCHESTRATOR, tty=False, command="dispatch wait backend", started=ago(720))
     fakes.job(w.home, "make-3f9a1c", ORCHESTRATOR, tty=False, command="bash -c 'eval make test-full-path'",
               as_="make test-full-path", call=True, returned=True, started=ago(95))
@@ -2405,6 +2419,20 @@ def a_reload_loads_the_unit_on_screen_first(w: World) -> None:
 
 
 @scenario
+def a_folded_rail_before_the_hub_answers(w: World) -> None:
+    """The workspace is empty until the hub answers, and nothing of a rail folded away shows beside it."""
+    reads = []
+    page = w.context.new_page()
+    page.route("**/api/hub", lambda route: reads.append(route))
+    page.add_init_script("if (window === top) localStorage.setItem('wc:side:rail:folded', '1')")
+    page.goto(w.origin + "/")
+    until(lambda: page.evaluate("1") and reads, "the fresh tab's first read of the hub")
+    strip = lambda x: page.screenshot(clip={"x": x, "y": 0, "width": 40, "height": VIEWPORT["height"]})
+    check("the window's edge looks as its empty middle does", True, strip(0) == strip(800))
+    page.close()
+
+
+@scenario
 def a_reload_while_the_hub_restarts(w: World) -> None:
     """hub-tab-loads-what-it-shows#P3: a tab reloaded in a unit, whose first read finds the hub gone (served the page,
     then restarting), shows the unit's session page once the hub answers, with no click."""
@@ -2422,6 +2450,127 @@ def a_reload_while_the_hub_restarts(w: World) -> None:
     w.start_hub()
     settles("once the hub answers, the reloaded tab is in the unit, its session page in the sidebar",
             [ORCHESTRATOR, w.session_url(w.pages[0])], lambda: [w.current(page), w.sidebar_url(page)], within=20)
+    page.close()
+
+
+class Details:
+    """The details of units a page asks for, each held until its unit is given."""
+
+    def __init__(self, page, *given: str):
+        self.page, self.given, self.asked, self.held = page, set(given), [], {}
+        page.route("**/api/u/*", self.answer)
+
+    def answer(self, route) -> None:
+        self.asked.append(unit := route.request.url.rpartition("/")[2])
+        if unit in self.given:
+            route.continue_()
+        else:
+            self.held.setdefault(unit, []).append(route)
+
+    def give(self, *units: str) -> None:
+        self.given.update(units)
+        for route in [route for unit in units for route in self.held.pop(unit, [])]:
+            route.continue_()
+
+    def awaited(self, unit: str | None = None) -> str:
+        """The unit whose details the page waits for, or that one's, once it asks."""
+        until(lambda: (unit in self.held if unit else self.held) or self.page.evaluate("false"), "the tab to ask for a unit's details")
+        return unit or next(iter(self.held))
+
+
+@scenario
+def a_tab_draws_before_every_detail_is_read(w: World) -> None:
+    """a-tab-draws-before-every-detail-is-read: while the hub gives the details of the unit you are in and of no other,
+    a tab opened afresh shows every session of this host, and a click on one shows its page once its own come. Each
+    unit's are read once, and again only where they changed: after the stream was cut, too."""
+    many = [session_id(n) for n in range(0x10, 0x16)]
+    for n, session in enumerate(many):
+        w.registered(session, w.t0 - 300 - n)
+        w.opened(w.page(f"show/unit-{n}/index.html", f"<h1>unit {n}</h1>"), session)
+    w.enter()
+    w.view.goto("about:blank")  # so that no other tab reads
+    page, indexed = w.context.new_page(), []
+    details = Details(page, ORCHESTRATOR)
+    page.on("requestfinished", lambda r: r.url.endswith("/api/hub") and indexed.append(r))
+    page.on("pageerror", lambda e: w.errors.append(str(e)))
+    click = lambda session: page.locator(f'#units button[data-session="{session}"] .name').click()
+    shown = lambda session: w.frame_at(f"/unit-{many.index(session)}/index.html", page).inner_text("h1")
+    asked_for = lambda: page.evaluate("fetch('/api/hub').then((r) => r.json())") and details.asked  # past what the read before asks for
+
+    page.goto(w.origin + "/", wait_until="commit")
+    page.wait_for_function("document.querySelectorAll('#units .nav[data-session]').length === 7", timeout=20000)
+    w.frame_at("/map-columns/index.html", page)
+    waited_on = details.awaited()
+    check("with no other unit's details in, a fresh tab shows every session, and the pages of the unit it is in, whose "
+          "details it asked for first", ([ORCHESTRATOR], ORCHESTRATOR), (details.asked[:1], w.current(page)))
+    clicked = next(s for s in reversed(many) if s != waited_on)
+    click(clicked)
+    details.give(details.awaited(clicked))
+    check("a click on a session whose details are not in shows its page, the others' still on their way", f"unit {many.index(clicked)}", shown(clicked))
+    details.give(waited_on)
+    details.awaited()
+    click(waited_on)
+    check("...as does one on a session whose details came before the others'", f"unit {many.index(waited_on)}", shown(waited_on))
+    details.give(*many)
+    settles("the others' pages join the layout once theirs come", 7, lambda: page.evaluate("new Set(ws.views().map(v => v.params.group)).size"))
+    until(lambda: len(indexed) >= 2 or page.evaluate("false"), "the tab to read the hub again once its event stream has opened")
+    check("the tab read the details of each unit once", sorted([ORCHESTRATOR, *many]), sorted(asked_for()))
+
+    first, second = many[2:4]
+    details.asked.clear()
+    details.given -= {first, second}
+    w.kill_hub()
+    for session in (first, second):
+        fakes.page(w.home / ".claude/session-pages" / session / "index.html", "<!doctype html><h1>its turns</h1>")
+    settles("the tab says the hub is down", True, lambda: page.evaluate("document.getElementById('status').classList.contains('lost')"))
+    reads = []  # the tab's reads of the hub once it is back, the first alone answered: no event of the hub's names the two
+    page.route("**/api/hub", lambda route: reads.append(route) or (len(reads) == 1 and route.continue_()))
+    w.start_hub()
+    details.awaited(first)
+    click(second)
+    details.give(details.awaited(second))
+    settles("the hub back, a click on a session whose details changed meanwhile shows them, another's still on their way",
+            True, lambda: (w.sidebar_url(page) or "").endswith(f"/{second}/index.html"))
+    details.give(first)
+    page.unroute("**/api/hub")
+    for route in reads[1:]:
+        route.continue_()
+    settles("...and that one's come too", True,
+            lambda: page.evaluate(f"wc.state.units.find((u) => u.unit === {json.dumps(first)}).session_page.url").endswith("/index.html"))
+    # ORCHESTRATOR's change with the tracker's answer, which a hub started anew has yet to ask for
+    check("...the tab having read each of the two once, and none that stayed as it was", [first, second],
+          sorted(unit for unit in asked_for() if unit != ORCHESTRATOR))
+    page.close()
+
+
+@scenario
+def an_account_hidden_while_its_details_come(w: World) -> None:
+    """The details of a unit whose account was hidden after the tab asked for them hold up no other unit's."""
+    waiting, work = session_id(0x10), "77777777-0000-4000-8000-000000000077"
+    w.registered(waiting, w.t0 - 300)
+    w.opened(w.page("show/unit-0/index.html", "<h1>unit 0</h1>"), waiting)
+    w.registered(work, w.t0 - 307, account=".claude-work")
+    w.opened(w.page("show/unit-7/index.html", "<h1>unit 7</h1>"), work)
+    fakes.kept_status(w.home, work, w.home / ".claude-work", time.time(), limits=[fakes.week_limit(10, time.time() + 3700)])
+    w.view.goto("about:blank")
+    page, indexed = w.context.new_page(), []
+    details = Details(page, ORCHESTRATOR)
+    page.on("requestfinished", lambda r: r.url.endswith("/api/hub") and indexed.append(r))
+    page.on("pageerror", lambda e: w.errors.append(str(e)))
+    page.goto(w.origin + "/", wait_until="commit")
+    details.awaited(waiting)
+    until(lambda: len(indexed) >= 2 or page.evaluate("false"), "the tab to read the hub again once its event stream has opened")
+    page.locator(f'#units button[data-session="{work}"] .name').click()
+    details.awaited(work)
+    before = len(indexed)
+    w.opened(w.page("show/map-columns/news.html", "<h1>news</h1>"))
+    until(lambda: len(indexed) > before or page.evaluate("false"), "the tab to read the hub after the details were asked for")
+    details.give(waiting)
+    page.locator("#limits").click()
+    page.locator('#usage button.account:text-is("work")').click()
+    settles("the account hidden, its session leaves the rail", False, lambda: work in w.rail_units(page))
+    details.give(work)
+    check("the other session's page joins the layout", "unit 0", w.frame_at("/unit-0/index.html", page).inner_text("h1"))
     page.close()
 
 
@@ -2767,8 +2916,8 @@ def a_sent_message_the_page_shows_otherwise(w: World) -> None:
     settles("...and leaves once the page shows a turn that ended after it was sent, whatever it shows of its words", False, held)
     at = int(time.time() * 1000)
     sent("/wrp", at)
-    block = lambda: w.frame_at(f"/{ANSWERING}/index.html").evaluate(
-        "(s => s && [s.dataset.state, s.querySelector('.state').textContent, s.querySelector('.refused')?.textContent ?? null])(document.getElementById('hub-sent'))")
+    block = reading(lambda: w.frame_at(f"/{ANSWERING}/index.html").evaluate(
+        "(s => s && [s.dataset.state, s.querySelector('.state').textContent, s.querySelector('.refused')?.textContent ?? null])(document.getElementById('hub-sent'))"))
     p.rendered("render 5", ended=datetime.fromtimestamp(at / 1000 - 60).astimezone().isoformat())
     settles("a slash command sent shows as not taken up yet", ["idle", "not taken up yet", None], block)
     transcript = w.home / ".claude/projects/-alpha" / f"{ANSWERING}.jsonl"
@@ -2831,6 +2980,61 @@ def files_into_the_box(w: World) -> None:
     chooser.value.set_files(picked)
     settles("a file picked with \"attach file\", as a phone attaches one, goes in as its path too", True,
             lambda: bool(re.search(rf"\.png {re.escape(str(drops))}/\S+-from-the-phone\.jpg$", p.text())))
+
+
+@scenario
+def typing_while_a_pasted_file_is_saved(w: World) -> None:
+    """What you type while the hub saves a pasted file stays whole and the cursor where the typing left it, the path
+    landing where you pasted."""
+    p, held = w.pane(), []
+    w.view.route("**/api/drop?*", held.append)
+    area = f"{BOX}.querySelector('textarea')"
+
+    def paste(name: str) -> None:
+        with w.view.expect_request(f"**/api/drop?*{name}"):
+            w.view.evaluate(f"""(() => {{
+                const area = {area}, dt = new DataTransfer();
+                dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], {json.dumps(name)}, {{ type: 'image/png' }}));
+                area.dispatchEvent(new ClipboardEvent('paste', {{ clipboardData: dt, bubbles: true, cancelable: true }}));
+            }})()""")
+
+    def holding(text: str, at: int, to: int) -> None:
+        p.focus()
+        w.view.evaluate(f"(a => {{ a.select(); document.execCommand('insertText', false, {json.dumps(text)}); a.setSelectionRange({at}, {to}); }})({area})")
+
+    def saved(which: int = 0) -> tuple[str, str]:
+        """What the box holds once the hub has saved the held file `which`, its path by the file's name, and what of it
+        is before the cursor."""
+        before = w.view.evaluate(f"{area}.value")
+        held.pop(which).continue_()
+        w.view.wait_for_function(f"{area}.value !== {json.dumps(before)}")
+        return tuple(re.sub(r"/\S+-(\w+)\.png", r"<\1>", part) for part in
+                     w.view.evaluate(f"(a => [a.value, a.value.slice(0, a.selectionStart)])({area})"))
+
+    def pasted(text: str, at: int, to: int, *keys: str) -> tuple[str, str]:
+        """A file pasted over what is from `at` to `to` in `text`, and `keys` typed before the hub has saved it."""
+        holding(text, at, to)
+        paste("shot.png")
+        for key in keys:
+            w.view.keyboard.press(key) if key in ("Home", "End") else w.view.keyboard.type(key)
+        return saved()
+
+    check("typed on from the place, the words stay whole after the path, the cursor at their end",
+          ("then <shot> look", "then <shot> look"), pasted("then ", 5, 5, "look"))
+    check("typed at the end and then at the start, both stay, the cursor at the start's",
+          ("please see <shot> for this now", "please "), pasted("see  for this", 4, 4, "End", " now", "Home", "please "))
+    check("typed over the words pasted over, what was typed stays, after the path", ("see <shot> that now", "see <shot> that"),
+          pasted("see this now", 4, 8, "that"))
+    holding("see ", 4, 4)
+    paste("one.png")
+    paste("two.png")
+    saved(1)
+    check("two files pasted one after the other land in that order, the second saved first", "see <one> <two>", saved()[0])
+    holding("see ", 4, 4)
+    paste("shot.png")
+    w.view.focus("#search")
+    check("with the keyboard elsewhere by the time it is saved, the path lands all the same", "see <shot>", saved()[0])
+    check("...and the keyboard stays there", "search", w.view.evaluate("document.activeElement.id"))
 
 
 @scenario
@@ -3951,7 +4155,7 @@ IN_ALARM = """(() => { const probe = Object.assign(document.createElement('span'
     return e && getComputedStyle(e).color === alarm; })()"""
 PROJECTS = lambda tab: tab.evaluate("[...document.querySelectorAll('#start-projects li .path')].map(p => p.title)")
 OPTIONS = """[...document.querySelectorAll('#starter .pick')].reduce((rows, r) => ({ ...rows,
-    [r.dataset.k]: [...r.querySelectorAll('.o')].map(o => o.textContent.replace(/\\d+$/, '')) }), {})"""
+    [r.dataset.k]: [...r.querySelectorAll('.o')].map(o => [...o.childNodes].filter(n => !n.matches?.('.cap')).map(n => n.textContent).join('')) }), {})"""
 PICKED = "[...document.querySelectorAll('#starter .pick .o.on')].map(o => o.dataset.value)"
 # what the form would start: the project picked in its list, and the option lit in each row ("" where none is), a model
 # named under "other" by its name
@@ -4663,10 +4867,10 @@ class Laptop:
                                  '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>')
 
     def start(self) -> None:
-        self.hub = subprocess.Popen(
+        self.hub = fakes.hub_process(
             [str(BIN / "container-hub"), "--socket", str(self.sock), "--url", "http://laptop.invalid", "--state", str(self.w.scratch / "lap-state"),
              "--host", "laptop", "--tmux-socket", str(self.w.tmux_socket)],
-            env={**self.w.env, "HOME": str(self.home)}, stdout=subprocess.DEVNULL, stderr=(self.w.scratch / "lap.log").open("a"), start_new_session=True)
+            {**self.w.env, "HOME": str(self.home)}, (self.w.scratch / "lap.log").open("a"))
         until(lambda: self.sock.exists() or self.hub.poll() is not None, "the laptop's hub to listen")
 
     def stop(self) -> None:
@@ -4773,7 +4977,7 @@ def a_peer_down(w: World) -> None:
           .filter(f => f.getAttribute('src')?.startsWith('/h/laptop/') && !f.closest('.figure')).map(f => {
             const d = f.contentDocument, own = d?.querySelector('meta[name="hub-unreachable"]');
             return [f.getAttribute('src').split('/').pop(), own ? d.querySelector('h1').textContent : null];
-          }).concat([...document.querySelectorAll('#work .figure')].filter(b => b.querySelector('img').getAttribute('src').startsWith('/h/laptop/'))
+          }).concat([...document.querySelectorAll('#work .figure')].filter(b => b.querySelector('img').getAttribute('src')?.startsWith('/h/laptop/'))
             .map(b => ['figure.svg', b.querySelector('.unreachable')?.contentDocument?.querySelector('h1')?.textContent ?? null])).sort()""")
         figures = lambda page: page.evaluate("document.querySelectorAll('#work .figure img').length")
         desk = w.fresh_tab()
@@ -4876,6 +5080,208 @@ def a_peers_session_closed(w: World) -> None:
         settles("ctrl+alt+x twice closes it, through the laptop's hub", False, lap.pane_open)
 
 
+FAR = [session_id(0x50 + n) for n in range(6)]  # sessions on a laptop, each with a page or a figure open
+LOCAL_WITHIN = 0.3  # seconds what this host answers alone has, whatever another host does
+
+
+@contextmanager
+def slow_line(w: World):
+    """The world's hub as pc's, relaying a laptop's over a line the scenario holds (fakes.Line), with SECOND beside
+    ORCHESTRATOR on pc and FAR on the laptop, every page of both loaded in the world's tab."""
+    w.second()
+    lap = fakes.Hub(w.scratch, "laptop", "--url", "http://laptop.invalid")
+    line, processes = fakes.Line(w.scratch / "line.sock", lap.socket), []
+    try:
+        lap.start()
+        for n, session in enumerate(FAR):
+            processes.append(lap.running(session))
+            shown = (fakes.page(lap.home / f"notes/far-{n}.html", f"<!doctype html><h1>far {n}</h1>") if n % 2 else
+                     fakes.page(lap.home / f"notes/far-{n}.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"/>'))
+            fakes.request(lap.socket, "POST", "/api/open", {"target": str(shown), "session": session})
+        w.kill_hub()
+        w.hub_args += ["--host", "pc", "--peer", f"laptop={line.path}"]
+        w.start_hub()
+        w.view.reload()
+        w.view.wait_for_function(f"window.wc && {ON_RAIL}('laptop') === {len(FAR)} && {ON_RAIL}('pc') === 2", timeout=30000)
+        w.view.wait_for_function(f"ws.views().filter(v => v.params.group.startsWith('laptop/')).length === {len(FAR)}", timeout=30000)
+        yield line
+    finally:
+        line.let_go()
+        for process in processes:
+            process.kill()
+            process.wait()
+        lap.stop()
+
+
+ON_RAIL = "(host => wc.state.units.filter(u => u.host === host && u.session && document.querySelector(`#rail .nav[data-session=\"${u.session}\"]`)).length)"
+
+
+def soon(what: str, times: list[float], free: list[float], within: float = LOCAL_WITHIN) -> None:
+    """Whether none of what was timed took more than `within` seconds, or on a host too busy for that, than twice what
+    the longest takes there with the line `free`."""
+    ms = lambda some: ", ".join(f"{t * 1000:.0f}" for t in some)
+    busy = "" if max(times) < within else f", this host too busy for {within * 1000:.0f} ms, so held against that"
+    check(f"{what} ({ms(times)} ms; with the line free {ms(free)}{busy})", True, max(times) < max(within, 2 * max(free)))
+
+
+def told_of_pc(w: World, page) -> list[float]:
+    """How soon pc's own events are on the page's rail: ORCHESTRATOR pinned to one place after another."""
+    def pinned(place: int) -> float:
+        start = time.monotonic()
+        w.api("/api/pin", {"unit": ORCHESTRATOR, "place": place})
+        page.wait_for_function(f"wc.state.units.find(u => u.unit === {json.dumps(ORCHESTRATOR)}).place === {place}"
+                               f" && document.querySelector('#units .nav[data-session=\"{ORCHESTRATOR}\"] .cap').textContent === '{place}'", timeout=30000)
+        return time.monotonic() - start
+    return [pinned(place) for place in (5, 4, 3, 5, 4)]
+
+
+def gone_to(page, *sessions: str) -> list[float]:
+    """Seconds from a click on each session's row, one after another, to its session page and its page showing."""
+    suffixes = {ORCHESTRATOR: "/map-columns/index.html", SECOND: "/drop-zone/index.html"}
+
+    def went(session: str) -> float:
+        page.evaluate(f"""() => {{
+            window.went = null;
+            const shows = () => wc.current === {json.dumps(session)} && {SIDEBAR_PAGE}?.contentDocument?.readyState === 'complete'
+              && {SIDEBAR_PAGE}.contentDocument.body.childElementCount > 0
+              && [...document.querySelectorAll('#work iframe')].some(f => f.contentWindow.location.pathname.endsWith({json.dumps(suffixes[session])})
+                && f.contentDocument.readyState === 'complete');
+            addEventListener('click', () => {{ const from = performance.now(), look = () => shows() ? window.went = performance.now() - from
+              : requestAnimationFrame(look); look(); }}, {{ capture: true, once: true }});
+        }}""")
+        page.locator(f'#units button[data-session="{session}"] .name').click()
+        page.wait_for_function("window.went", timeout=30000)
+        return page.evaluate("went") / 1000
+    return [went(session) for session in sessions]
+
+
+def opened_afresh(w: World) -> tuple[object, float]:
+    """A tab opened now, and the seconds from its own hub's first answer to pc's sessions on its rail."""
+    page = w.context.new_page()
+    page.on("pageerror", lambda e: w.errors.append(str(e)))
+    page.add_init_script("""if (window === top) { const f = window.fetch;
+        window.fetch = (url, o) => f(url, o).then((r) => { if (url === "/api/hub") window.answeredAt ??= performance.now(); return r; });
+        const look = () => { if (window.wc && document.querySelectorAll('#units .nav[data-session]').length >= 2) window.shownAt = performance.now();
+          else requestAnimationFrame(look); };
+        look(); }""")
+    page.goto(w.origin + "/", wait_until="commit")
+    page.wait_for_function("window.shownAt", timeout=30000)
+    return page, page.evaluate("(shownAt - answeredAt) / 1000")
+
+
+@scenario
+def a_peer_that_answers_nothing(w: World) -> None:
+    """local-hub-actions-never-wait-on-another-host: the laptop takes each request and answers none. What pc answers
+    alone is there as if it were alone, in a tab open before and in one opened since, and the laptop's come once it
+    answers."""
+    with slow_line(w) as line:
+        told, (page, opened) = told_of_pc(w, w.view), opened_afresh(w)
+        clicks = gone_to(page, SECOND, ORCHESTRATOR)
+        page.close()
+        line.hold()
+        w.view.keyboard.press("Control+Alt+c")
+        settles("the start form opens with this host's offer, the keyboard in its line", (["pc"], "start-line"),
+                lambda: (starts_on(w), w.view.evaluate(FOCUSED)), within=3)
+        w.view.keyboard.type("~/typed/meanwhile")
+        line.let_go()
+        settles("...and the laptop's joins what you typed meanwhile, once it comes", (["pc", "laptop"], "~/typed/meanwhile", "start-line"),
+                lambda: (starts_on(w), w.view.evaluate("document.getElementById('start-line').value"), w.view.evaluate(FOCUSED)))
+        w.view.keyboard.press("Escape")
+        line.hold()
+        soon("an event of this host is on the rail", told_of_pc(w, w.view), told)
+        page, took = opened_afresh(w)
+        soon("a tab opened now shows this host's sessions within a second of its own hub's answer", [took], [opened], 1)
+        soon("...a click on one shows its page", gone_to(page, SECOND, ORCHESTRATOR), clicks)
+        soon("...and the next event of this host is on its rail", told_of_pc(w, page), told)
+        page.wait_for_function("document.querySelector('#rail .conn').dataset.tip?.includes('nothing within')", timeout=30000)
+        soon("...once the relay has given the laptop up, too", told_of_pc(w, page), told)
+        line.let_go()
+        settles("once the laptop answers, its sessions are numbered on the rail, and its pages in the layout", [len(FAR)] * 2, lambda: page.evaluate(
+            "[wc.state.units.filter(u => u.host === 'laptop' && u.number).length, ws.views().filter(v => v.params.group.startsWith('laptop/')).length]"), within=30)
+        page.close()
+
+
+@scenario
+def a_peer_whose_units_details_do_not_come(w: World) -> None:
+    """The laptop's index answers and its units' details do not."""
+    with slow_line(w) as line:
+        told, (page, opened) = told_of_pc(w, w.view), opened_afresh(w)
+        clicks = gone_to(page, SECOND, ORCHESTRATOR)
+        page.close()
+        line.hold(lambda path: path.startswith("/api/u/"))
+        page, took = opened_afresh(w)
+        soon("a tab opened now shows this host's sessions within a second of its own hub's answer", [took], [opened], 1)
+        settles("...and the laptop's, whose index answers", len(FAR), lambda: page.evaluate(f"{ON_RAIL}('laptop')"), within=3)
+        soon("...a click on one of this host's shows its page", gone_to(page, SECOND, ORCHESTRATOR), clicks)
+        soon("...and an event of this host is on its rail", told_of_pc(w, page), told)
+        page.close()
+
+
+@scenario
+def a_peer_of_another_version(w: World) -> None:
+    """The laptop's hub names no digest of its units' details, as one of another version does not: the tab reads again
+    those its events name, each of two changed at once, though a newer event cuts the reading of them short."""
+    with slow_line(w):
+        page, holding, held = w.context.new_page(), set(), []
+
+        def without_digests(route) -> None:
+            if route.request.url.rpartition("/")[2] in holding:
+                return held.append(route)
+            answer = route.fetch()
+            body = {k: v for k, v in answer.json().items() if k != "digest"}
+            if "units" in body:
+                body["units"] = [{k: v for k, v in u.items() if k != "digest"} for u in body["units"]]
+            route.fulfill(response=answer, json=body)
+
+        page.route(re.compile(r"/h/laptop/api/(hub|u/.*)$"), without_digests)
+        page.on("pageerror", lambda e: w.errors.append(str(e)))
+        page.goto(w.origin + "/", wait_until="commit")
+        page.wait_for_function(f"window.wc && ws.views().filter(v => v.params.group.startsWith('laptop/')).length === {len(FAR)}", timeout=30000)
+        paged = lambda n: page.evaluate(f"wc.state.units.find((u) => u.unit === 'laptop/{FAR[n]}').session_page.url").endswith(f"/{FAR[n]}/index.html")
+        rendered = lambda n: fakes.page(w.scratch / "laptop/home/.claude/session-pages" / FAR[n] / "index.html", "<!doctype html><h1>its turns</h1>")
+        events = w.listen("/h/laptop/events")
+        holding.add(FAR[1])
+        rendered(1), rendered(3)
+        until(lambda: held or page.evaluate("false"), "the tab to ask for the details of the first unit named")
+        rendered(5)
+        until(lambda: any(FAR[5] in e.get("units", ()) for e in events) or page.evaluate("false"), "the laptop to tell of the third")
+        holding.clear()
+        for route in held:
+            without_digests(route)
+        settles("each unit's session page is in the tab once it is written", [True] * 3, lambda: [paged(n) for n in (1, 3, 5)], within=20)
+        page.close()
+
+
+@scenario
+def going_home_from_a_peer_that_stopped(w: World) -> None:
+    """You are in the laptop's session, its page still on its way over a line that brings nothing, and go to one of
+    this host's."""
+    with slow_line(w) as line:
+        page, opened = opened_afresh(w)
+        clicks = gone_to(page, SECOND, ORCHESTRATOR)
+        in_far = lambda: page.evaluate(f"localStorage.setItem('hub:current', {json.dumps(far)})")
+        far = f"laptop/{FAR[1]}"
+        in_far()
+        page.close()
+        line.hold()
+        page, took = opened_afresh(w)
+        soon("a tab that was in the laptop's session shows this host's sessions within a second all the same", [took], [opened], 1)
+        soon("...and a click on one shows its page", gone_to(page, SECOND, ORCHESTRATOR), clicks)
+        in_far()
+        page.close()
+        page, _ = opened_afresh(w)
+        line.let_go()
+        settles("a tab opened there starts in it, once the laptop answers", far, lambda: w.current(page), within=20)
+        w.frame_at("/far-1.html", page)
+        line.hold()
+        for session in FAR[2:]:
+            page.locator(f'#units button[data-session="{session}"] .name').click()
+            until(lambda: w.current(page) == f"laptop/{session}", "the laptop's other unit")
+        soon("after four of the laptop's sessions, their pages on their way, a click on one of this host's shows its page",
+             gone_to(page, SECOND, ORCHESTRATOR), clicks)
+        page.close()
+
+
 TOLD = session_id(0x26)  # a session on the laptop, running, an agent's page new in its unit
 
 
@@ -4888,9 +5294,8 @@ def numbers_told(w: World) -> None:
     env = {**w.env, "HOME": str(home)}
     fakes.page(home / ".claude/sessions/told.json", json.dumps({"pid": os.getpid(), "procStart": SELF_STARTED, "sessionId": TOLD,
                                                                  "status": "idle", "statusUpdatedAt": int(w.t0 * 1000) - 600_000}))
-    lap = subprocess.Popen([str(BIN / "container-hub"), "--socket", str(w.scratch / "lap.sock"), "--url", "http://laptop.invalid",
-                            "--state", str(w.scratch / "lap-state"), "--host", "laptop"],
-                           env=env, stdout=subprocess.DEVNULL, stderr=(w.scratch / "lap.log").open("a"), start_new_session=True)
+    lap = fakes.hub_process([str(BIN / "container-hub"), "--socket", str(w.scratch / "lap.sock"), "--url", "http://laptop.invalid",
+                             "--state", str(w.scratch / "lap-state"), "--host", "laptop"], env, (w.scratch / "lap.log").open("a"))
     on_laptop = lambda path, body: json.loads(subprocess.run(
         ["curl", "-sf", "--unix-socket", str(w.scratch / "lap.sock"), "-H", "Content-Type: application/json", "-d", json.dumps(body),
          f"http://hub{path}"], check=True, capture_output=True).stdout)
@@ -4905,7 +5310,8 @@ def numbers_told(w: World) -> None:
         w.view.wait_for_function(f"window.wc && wc.state.units.some(u => u.unit === {json.dumps(key)})", timeout=30000)
         w.settle()
         rail = lambda page=w.view: page.evaluate("""[...document.querySelectorAll('#usage > *, #units .nav, #aside-units .nav')]
-            .map(e => [e.title, e.textContent, e.dataset.tone ?? ''])""")
+            .map(e => (e = e.cloneNode(true), e.querySelectorAll('.ago[data-at]').forEach(a => a.textContent = a.dataset.at),
+                       [e.title, e.textContent, e.dataset.tone ?? '']))""")  # each tab moves its "2m ago" on by a clock of its own
         ctx = lambda session: w.view.evaluate(f"document.querySelector('#units button[data-session=\"{session}\"] .ctx')?.textContent ?? null")
         new = lambda session: w.view.evaluate(f"!!document.querySelector('#units button[data-session=\"{session}\"] .ic.new')")
         check("the laptop's session has an agent's page new in its unit, the tab elsewhere", (True, True), (new(TOLD), w.current() != key))
@@ -4920,12 +5326,12 @@ def numbers_told(w: World) -> None:
 
         t = time.time()
         w.statusline(ORCHESTRATOR, w.home / ".claude", context=(42.5, 85000),
-                     week=(31, t + 3700), limits_at=t)
+                     week=(31, t + 5400), limits_at=t)
         settles("pc's statusline changed shows its numbers on the rail", "42%", lambda: ctx(ORCHESTRATOR))
-        fakes.kept_status(home, TOLD, home / ".claude-lap", t, (64, 128000), [fakes.week_limit(12, t + 3700)])
+        fakes.kept_status(home, TOLD, home / ".claude-lap", t, (64, 128000), [fakes.week_limit(12, t + 5400)])
         settles("...and the laptop's, through the relay, its usage too", ("64%", True),
                 lambda: (ctx(TOLD), w.view.locator('#usage button.account:text-is("lap")').count() == 1))
-        fakes.kept_status(home, session_id(0x27), w.home / ".claude", t - 1, limits=[fakes.week_limit(47, t + 3700)], limits_at=t + 1)
+        fakes.kept_status(home, session_id(0x27), w.home / ".claude", t - 1, limits=[fakes.week_limit(47, t + 5400)], limits_at=t + 1)
         week = lambda name: w.view.evaluate(f"""[...document.querySelectorAll('#usage button.account')]
             .find(b => b.textContent === {json.dumps(name)})?.nextElementSibling?.querySelector('.pct')?.textContent ?? null""")
         settles("an account both hubs read shows the newer limits, here the laptop's over pc's own", "47%",
@@ -5034,9 +5440,9 @@ def a_session_moved(w: World) -> None:
         {"type": "user", "sessionId": MOVING, "cwd": str(w.home), "message": {"content": "go"}}) + "\n")
     page = fakes.page(home / ".claude/session-pages" / MOVING / "index.html", "<!doctype html><body><h1>moving</h1><p>its turns</p>")
     env = {**w.env, "HOME": str(home)}
-    laptop = subprocess.Popen([str(BIN / "container-hub"), "--socket", str(w.scratch / "lap.sock"), "--url", "http://laptop.invalid",
-                               "--state", str(w.scratch / "lap-state"), "--host", "laptop", "--tmux-socket", str(w.tmux_socket)],
-                              env=env, stdout=subprocess.DEVNULL, stderr=(w.scratch / "lap.log").open("a"), start_new_session=True)
+    laptop = fakes.hub_process([str(BIN / "container-hub"), "--socket", str(w.scratch / "lap.sock"), "--url", "http://laptop.invalid",
+                                "--state", str(w.scratch / "lap-state"), "--host", "laptop", "--tmux-socket", str(w.tmux_socket)],
+                               env, (w.scratch / "lap.log").open("a"))
     try:
         until(lambda: (w.scratch / "lap.sock").exists() or laptop.poll() is not None, "the laptop's hub to listen")
         subprocess.run(["curl", "-sf", "--unix-socket", str(w.scratch / "lap.sock"), "-H", "Content-Type: application/json", "-d",

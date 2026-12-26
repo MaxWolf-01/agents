@@ -8,11 +8,11 @@ How each part wears the tokens; `demo.html` renders every part that has a look, 
 - **Button**: quiet (hairline, body ink) is the default; solid (accent fill, ground text) for the one primary action on the page; ghost (muted text) for the rest. Hover turns the accent; radius `--radius`; disabled at 45% opacity.
 - **Icon**: in the ink of its control.
 - **Tooltip**: an overlay just below its control, centred on it.
-- **Keys**: each in a small mono chip beside its control.
+- **Keys** and the **`?` card**: [`keys.js`](keys.js) draws both, each key a small mono chip to the right of its control, so a control keeps 1.5rem free there, and one whose control is out of sight in a strip along the window's bottom edge.
 - **Pill**: a mono word in a hairline capsule, the only fully rounded shape; active is accent fill with ground text.
 - **Input, textarea, select**: hairline on `ground-2`, radius `--radius`, focus turns the border accent. Label and hint are `v-meta`; an error is `v-meta` in accent-2.
 - **Switch**: a hairline track and a hollow dot; checked is an accent-filled track with a ground dot, so on reads from across the page.
-- **Scheme toggle**: one icon in muted at the right end of the header row, a sun by day and a moon by night, accent on hover; no label and no switch. It sets `data-theme` on the root.
+- **Scheme toggle**: one icon in muted at the right end of the header row, in a group of its own, where `keys.js` puts the `?` button before it in the toggle's class; a sun by day and a moon by night, accent on hover; no label and no switch. It sets `data-theme` on the root.
 - **Table**: a rule under the head, hairlines between rows, nothing vertical. Heads are `v-meta`; numbers `v-num`, right-aligned. A table wider than the measure leaves the column and takes the page width at full size; a head that still wraps wants fewer columns, since `v-meta` has one size and does not step down.
 - **Note**: a 2px bar on the left (edge; accent-2 for caution), `v-small` muted text, and a `v-meta` title only when the note has a name.
 - **Figure, code**: the filled boxes: hairline on `ground-2`, radius `--radius`; the caption `v-small` muted, its source in `v-num`. Code is highlighted with Flexoki's syntax mapping (its Mappings table on [stephango.com/flexoki](https://stephango.com/flexoki)), each colour made for text as SKILL.md says. Punctuation and operators are muted; comments and docstrings, quotes included, recede to muted moved toward the ground until it sits at 4.5:1. A string's quotes take the string's colour, built-in types and constants (`int`, `True`) yellow, and variables stay body ink, ALL_CAPS ones included, since blue would turn a whole block blue.

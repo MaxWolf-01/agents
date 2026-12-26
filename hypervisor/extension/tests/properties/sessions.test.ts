@@ -60,7 +60,6 @@ const ACCOUNTS = fc.oneof(HOSTILE, { weight: 3, arbitrary: fc.constantFrom(undef
 const MODELS = fc.oneof(HOSTILE, { weight: 3, arbitrary: fc.constantFrom(undefined, "claude-opus-5-6") });
 /** How often each tool is run, so that enough of its runs get past its checks. */
 const RUNS = 600;
-const DRAINS = fc.oneof(HOSTILE, { weight: 3, arbitrary: fc.constantFrom(undefined, "claude/personal") });
 const JOBS = fc.oneof(HOSTILE, fc.constantFrom("api-build", "docs.build_2"));
 
 test("lifelong-hypervisor#P4: the session tools and wait run no shell, start nothing but tmux, job, mx's pick-model and sessions with fixed arguments, and the command line sessions answers unaltered, and write only the store", async () => {
@@ -73,7 +72,7 @@ test("lifelong-hypervisor#P4: the session tools and wait run no shell, start not
 	let delegated = 0;
 	for (const tool of [...sessionTools({ home, store }, work), waitTool(work)]) {
 		await fc.assert(
-			fc.asyncProperty(paramsFor(tool.parameters, HOSTILE, { dir: DIRS, session: SESSIONS, job: JOBS, account: ACCOUNTS, model: MODELS, drain: DRAINS }), async (params) => {
+			fc.asyncProperty(paramsFor(tool.parameters, HOSTILE, { dir: DIRS, session: SESSIONS, job: JOBS, account: ACCOUNTS, model: MODELS }), async (params) => {
 				const seen = await effects.during(async () => {
 					await execute(tool, params, context, 1000);
 					await work.stop();

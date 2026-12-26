@@ -15,12 +15,12 @@ import random
 import socket
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
 
 import probe
+from retro_checks import eventually
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
 MAKEFILE = "test:\n\t@for t in $(TESTS); do sh $$t || { echo \"FAILED $$t\"; exit 1; }; done\n"
@@ -244,15 +244,49 @@ def test_a_run_that_prints_without_end_leaves_the_end_of_it_and_nothing_else_on_
 @pytest.mark.full_path
 @pytest.mark.user_systemd
 @pytest.mark.usefixtures("user_systemd")
-def test_a_run_past_the_groups_memory_ends_the_group_with_no_verdicts(run, monkeypatch, capsys):
-    """Files count, in /tmp and over uv's cache alike: all a sandbox writes is memory."""
+def test_a_run_past_the_groups_memory_ends_the_group_with_no_verdicts_and_its_unit_not_as_oom_kill(run, monkeypatch, capsys):
+    """Files count, in /tmp and over uv's cache alike: all a sandbox writes is memory.
+    GNOME tells the user of each unit whose result is `oom-kill`."""
     monkeypatch.setattr(probe, "MEMORY", 256 << 20)
+    unit, scope = f"probe-test-{os.getpid()}-{random.randrange(10**9)}.scope", probe.scope
+
+    def named(seconds: int) -> list[str]:
+        systemd_run, *rest = scope(seconds)
+        rest.remove("--collect")  # without it, a unit that failed stays to be asked for its result
+        return [systemd_run, f"--unit={unit}", *rest]
+
+    monkeypatch.setattr(probe, "scope", named)
     at = group(run, "backup/fills", fills=("test_retries.sh", '-[ "$(cat retries)" -gt 1 ]\n+head -c 1G /dev/zero > /tmp/filled'))
 
     assert probe.probe(run) == 1
 
     assert "not run: its sandbox exited -9, killed at its bound" in capsys.readouterr().out
     assert not (at / "verdicts.txt").exists()
+
+    def shown(what: str) -> str:
+        return subprocess.run(["systemctl", "--user", "show", "--value", "-p", what, unit], capture_output=True, text=True, check=True).stdout.strip()
+
+    try:
+        assert eventually(lambda: shown("ActiveState") in ("inactive", "failed")), "the scope never ended"
+        assert shown("Result") != "oom-kill"
+    finally:
+        subprocess.run(["systemctl", "--user", "reset-failed", unit], capture_output=True)
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+@pytest.mark.usefixtures("user_systemd")
+def test_a_scope_is_still_killed_whole_after_systemd_applies_its_settings_again(monkeypatch):
+    """As it does at a daemon-reload, which any install of a unit brings."""
+    monkeypatch.setattr(probe, "MEMORY", 64 << 20)
+    unit = f"probe-test-{os.getpid()}-{random.randrange(10**9)}.scope"
+    fills = f"systemctl --user set-property --runtime {unit} CPUWeight=30 || exit; head -c 256M /dev/zero | tail > /dev/null; echo survived"
+    systemd_run, *rest = probe.scope(60)
+
+    done = subprocess.run([systemd_run, f"--unit={unit}", *rest, "bash", "-c", fills], capture_output=True, text=True)
+
+    assert (done.returncode, done.stdout) == (-9, ""), done.stderr
 
 
 @pytest.mark.starts_process
@@ -286,10 +320,22 @@ for pid in started:
 @pytest.mark.user_systemd
 @pytest.mark.usefixtures("user_systemd")
 def test_nothing_starts_where_the_scopes_bounds_are_not_in_force():
-    done = subprocess.run([*probe.scope(60)[:-1], f"{probe.MEMORY} 0 1 7", "echo", "started"], capture_output=True, text=True)
+    done = subprocess.run([*probe.scope(60)[:-1], f"{probe.MEMORY} 0 7", "echo", "started"], capture_output=True, text=True)
 
     assert done.returncode == 1
-    assert done.stdout == f"the scope's bounds are '{probe.MEMORY} 0 1 {probe.TASKS}', not '{probe.MEMORY} 0 1 7'\n"
+    assert done.stdout == f"the scope's bounds are '{probe.MEMORY} 0 {probe.TASKS}', not '{probe.MEMORY} 0 7'\n"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+@pytest.mark.usefixtures("user_systemd")
+def test_nothing_starts_where_the_scope_cannot_be_killed_whole():
+    *systemd_run, bash, c, bounded, bounds = probe.scope(60)
+    closed = "chmod a-w /sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)/cgroup.subtree_control && exec \"$@\""
+    done = subprocess.run([*systemd_run, "bash", "-c", closed, "closed", bash, c, bounded, bounds, "echo", "started"], capture_output=True, text=True)
+
+    assert (done.returncode, done.stdout) == (1, "the scope cannot be set to be killed whole\n")
 
 
 @pytest.mark.starts_process
@@ -297,7 +343,7 @@ def test_nothing_starts_where_the_scopes_bounds_are_not_in_force():
 @pytest.mark.user_systemd
 @pytest.mark.usefixtures("user_systemd")
 def test_the_hosts_other_work_goes_first_on_the_cpu():
-    weight = "cat /sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)/cpu.weight"
+    weight = "cat /sys/fs/cgroup$(sed -n 's/^0::\\(.*[.]scope\\).*/\\1/p' /proc/self/cgroup)/cpu.weight"
     done = subprocess.run([*probe.scope(60), "bash", "-c", weight], capture_output=True, text=True, check=True)
 
     assert int(done.stdout) < 100, "100 is every other unit's"
@@ -385,19 +431,13 @@ def test_a_probe_killed_outright_leaves_none_of_its_runs_going(run, tmp_path):
     def going() -> bool:
         return not subprocess.run(["pgrep", "-f", f"^sleep {seconds}$"], capture_output=True).returncode
 
-    def eventually(state: bool) -> bool:
-        deadline = time.monotonic() + 30
-        while going() != state and time.monotonic() < deadline:
-            time.sleep(0.05)
-        return going() == state
-
     started = subprocess.Popen([sys.executable, probe.__file__, str(run)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                env={**os.environ, "TMPDIR": str(tmp_path)})  # a SIGKILL leaves what it was given there
     try:
-        assert eventually(True), "the run never started"
+        assert eventually(going), "the run never started"
     finally:
         started.kill()
         started.wait()
 
-    assert eventually(False), "a run outlived probe.py"
+    assert eventually(lambda: not going()), "a run outlived probe.py"
     assert not (at / "verdicts.txt").exists()

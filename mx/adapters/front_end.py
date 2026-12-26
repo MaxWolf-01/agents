@@ -13,9 +13,9 @@ from pathlib import Path
 import base_harness
 import looks
 from base_harness import Indexed, SessionState, Shows, claimed, for_model, implementing, session_homes
-from session_jobs import Held, session_jobs, watches
+from session_jobs import Held, session_jobs
 
-__all__ = ["Held", "Indexed", "SessionState", "session_jobs", "watches"]
+__all__ = ["Held", "Indexed", "SessionState", "session_jobs"]
 
 SHOWN = {adapter.name: adapter for adapter in implementing("show")}
 

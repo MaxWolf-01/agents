@@ -1,11 +1,13 @@
 """What the checks of the retro's scripts build: the period's start, a session's transcript entry by
-entry, a ticket, and git run as max."""
+entry, a ticket, git run as max, and the wait for what a check started."""
 
 import json
 import os
 import re
 import subprocess
+import time
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -13,6 +15,15 @@ from history import InMemory
 
 SINCE = datetime(2026, 10, 5, tzinfo=UTC)
 FIRST = datetime(2026, 10, 12, 2, tzinfo=UTC)
+
+
+def eventually(check: Callable[[], bool], seconds: float = 30) -> bool:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if check():
+            return True
+        time.sleep(0.1)
+    return check()
 
 
 class Transcript:

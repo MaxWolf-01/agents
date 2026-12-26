@@ -23,13 +23,13 @@ import os
 import re
 import shutil
 import struct
-import subprocess
 import zlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+import browsing
 from session_checks import SESSION, with_write
 from live_hook import LIVE, PREFIX
 from session_page import PAGE, QUESTIONS, chat_path, chat_record, read_session, render_session, write_page
@@ -991,7 +991,7 @@ with sync_playwright() as pw:
               return [...document.querySelectorAll("#now, #now *, .rest, .t-task, .t-when")].filter((el) => el.checkVisibility() && el.getBoundingClientRect().right > edge(el) + 1).map((el) => el.outerHTML) })()''')
         out["above"] = page.evaluate('''["#now", "#artefacts .group", "#open-questions"].map((s) => document.querySelector(s).getBoundingClientRect().top)''')
         page.set_viewport_size({"width": 1400, "height": 800})
-        out["widened"] = page.evaluate("document.querySelector('#artefacts > #now') !== null")
+        page.wait_for_selector("#artefacts > #now", state="attached")  # which the page moves there once it hears of its new width
     elif scenario == "idle":
         # a page no turn is under way on moves nothing; once one is, its step under way wears the halo
         context, page = open_page(1280, 800)
@@ -1225,10 +1225,7 @@ def probe(page: Path, scenario: str, **args: object) -> dict:
     for tool in ("uv", "chromium"):
         if not shutil.which(tool):
             pytest.skip(f"no {tool} to drive the page with")
-    done = subprocess.run(
-        ["uv", "run", "--quiet", "--with", "playwright", "python", "-", scenario, page.as_uri(), json.dumps(args)],
-        input=PROBE, capture_output=True, text=True, timeout=180, env=os.environ | {"PYTHONPATH": str(SHOW)},
-    )
+    done = browsing.run(["probe", scenario, page.as_uri(), json.dumps(args)], code=PROBE, env=os.environ | {"PYTHONPATH": str(SHOW)})
     assert done.returncode == 0, f"probe: {done.stderr.strip()[-2000:]}"
     return json.loads(done.stdout)
 
@@ -1838,7 +1835,7 @@ def test_the_now_line_is_the_models_while_it_is_current_and_else_what_a_script_c
     seen = probe(waiting_page, "now", width=width, live=str(waiting_page.parent / LIVE), moments=[[f"2026-12-24T10:{at}Z", d] for at, d, _ in moments])
     assert not seen["between"] and seen["over"] == []
     now, turns, tasks = seen["above"]
-    assert 0 <= now < min(turns, 200) and (now < tasks) == (width <= 704) and seen["widened"], seen["above"]
+    assert 0 <= now < min(turns, 200) and (now < tasks) == (width <= 704), seen["above"]
     for (at, _, expected), says in zip(moments, seen["says"], strict=True):
         assert says == expected, at
 

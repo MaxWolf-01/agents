@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 import render_lint
-from lint_pages import LINT
+from lint_checks import LINT
 from render_lint import Args, main, measure
 
 

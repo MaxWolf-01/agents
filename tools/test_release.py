@@ -1,4 +1,4 @@
-"""`make release-patch`, run on a scratch repo holding this repo's Makefile and what its release recipe runs."""
+"""`make release-patch`, run on a scratch repo holding this repo's Makefile and what its release recipe and the setup mq gives each check run."""
 
 import json
 import os
@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-RELEASE_RUNS = ("Makefile", "tools/changelog_section.py", "mx/bin/mq", "mx/skills/mq/mq.py", "mx/skills/mq/move_branch.py")
+RELEASE_RUNS = ("Makefile", ".githooks/pre-commit", "tools/changelog_section.py", "mx/bin/mq", "mx/skills/mq/mq.py", "mx/skills/mq/move_branch.py")
 PLUGIN = "mx/.claude-plugin/plugin.json"
 MANIFESTS = ("mx/.antigravity-plugin/plugin.json", PLUGIN)
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",

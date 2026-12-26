@@ -208,6 +208,12 @@ def test_a_command_about_a_run_goes_to_the_host_its_ticket_is_on_and_answers_as_
     assert world.ran[-1] == f"{FAR}$ env DISPATCH_EFFORT=low bash {SCRATCH}/dispatch-ctl {' '.join(command)}"
 
 
+def test_a_command_about_a_run_nothing_records_asks_for_its_host() -> None:
+    world = World()
+    assert world.play("ctl", "stop", SLUG) == 1
+    assert world.said == [f"no run of {SLUG} recorded here; --host names the host to run this on"]
+
+
 def test_a_spawn_naming_this_machine_local_is_refused_with_its_name() -> None:
     world = spawning()
     assert world.play("ctl", "--host", "local", "spawn", SLUG, "opus") == 1
@@ -754,6 +760,14 @@ def test_an_accept_merges_each_repo_with_its_own_check_then_lands_and_retires_th
              ("mq.py", "tracker accept", " -o ", "tracker retire", "branch -q -D")]
     assert order == sorted(order), "the page is rendered before the branches go"
     assert BRANCH not in world.repos["code"].tips and BRANCH not in backend.tips
+
+
+def test_an_accept_sets_a_listed_repo_up_with_the_setup_the_list_names_for_it() -> None:
+    world = World([a_ticket(SLUG, repos=["dotfiles"])])
+    world.lists("dotfiles", a_repo(), setup="just install")
+    accepting(world, "dotfiles")
+    assert world.play("accept", SLUG) == 0
+    assert merges(world) == [f"/mx/skills/mq/mq.py merge ticket/{SLUG} --into main --setup just install"]
 
 
 def test_a_childs_review_with_merge_lands_a_listed_repo_on_its_parents_branch_there() -> None:

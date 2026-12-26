@@ -47,16 +47,16 @@ reduced), red while it is blocked in its terminal, and while it is idle, a fille
 one where it waits on a run and does not need you, and a hollow one otherwise. Whatever its state, a session with a `job
 run --tty` job of its own running needs you, for the job waits on what you type into it (a password, a PIN, a touch):
 its mark is a purple dot, the job's name under its title and its command in its status line, until the job ends.
-A session whose turn ended with a job of its own still running is idle, waiting on it. A job whose command ends on its
-own (a wait on a worker, a test suite) is a run. One whose command runs until stopped is a watcher; the hub knows it by
-`--watch` in its command (`diffview --watch`), but for a wait's, `job wait --watch <regex>`. Only a run fills the dot. The session page shows each run at the top of
+A session whose turn ended with a job of its own still running is idle, waiting on it. A job started as one that runs
+until it is stopped (`job run --until-stopped`: a server, `diffview --watch`) is a watcher, and any other is a run. Only
+a run fills the dot. The session page shows each run at the top of
 its turns, with its name, age and command, and the watchers in one line after them.
 A session's jobs are those it started that still run, and those of an agent spawned for it. The hub asks `job running`
 (`job --help`) for them, of the job state directory of the user it runs as ($JOB_STATE_DIR, else `~/.local/state/jobs`).
 Where that fails or does not answer, the hub tab and the session page say that the jobs could not be read, and why, over
 those last read.
-They stay the session's across a /clear, which gives it another id: a job goes by the process that started it, while
-that holds a session.
+They stay the session's across a /clear, which gives it another id: a job goes by the process of the session it was
+started in, or for, while that holds a session.
 An idle session needs you when its session page has a question or a to-do
 no later turn answered or superseded, or a turn record written since you last visited its unit; a session idle on a
 worker or a run, whose turns since were chat turns, does not. Its detail on hover holds its status line: the headline of
@@ -253,15 +253,20 @@ open, such as an ssh forward of the peer's own socket. A peer's API, its event s
 /h/<host>/, as the peer answers them at its own root, so the hub tab shows every host's units from one address and
 acts on each unit through the hub of the host its session runs on. The tab names a unit's host on its row. This hub's
 guards (the Host, the Origin, the token) apply first. The peer then sees the request as one from a page of this hub's
-origin, carrying the peer's own token, which the relay asks the peer for at /api/token, as a local tool may. The relay keeps what the peer last answered to its rail's index and to each of its units' details, on disk
+origin, carrying the peer's own token, which the relay asks the peer for at /api/token, as a local tool may. What a
+peer answered to a GET stays in the relay's memory with its ETag, and asked again the peer sends a body only where it
+changed. The relay keeps what the peer last answered to its rail's index and to each of its units' details on disk too,
 under --state, and reads a unit's details itself where no tab has. Where the peer does not answer, those reads are
 answered from what it kept, marked "unreachable", so the tab shows the peer's units as they were last read and not
-as ended; anything else is refused, saying so. A peer that takes the request and says nothing for as long as the
+as ended; anything else is refused, saying so. A unit's details are answered so at once, the peer not asked, while its
+index timed out last. A peer that takes the request and says nothing for as long as the
 relay waits, though it answered within the last SILENT_STREAM seconds, is slow, which the mark says, and the tab with
 it, and is waited on longer until it answers in time again; one silent for longer, or whose socket refuses or closes,
 is gone. A dot beside "hub" on the rail is yellow while a peer is slow, and grey while one is gone, its tip
 naming each and why; there is none while every host answers. The peer's event stream then sends one event, {"type": "unreachable", "slow"}, and ends, for the
-tab to open again in a few seconds; a stream that reaches the peer starts with {"type": "reached"}.
+tab to open again in a few seconds; a stream that reaches the peer starts with {"type": "reached"}. A stream whose
+peer falls silent for longer than its keepalive takes says the peer is slow in the same event, and goes on, and says
+{"type": "reached"} once the peer speaks again.
 
 A peer that does not answer is read from its session copies too, which `session-copies` pulls to this host (--copies):
 the copy of the peer's sessions run by this hub's own user, as the pull recorded it. Each unit whose session the copy
@@ -295,9 +300,10 @@ transcripts hold it. The hub tab asks the receiving host's hub, which asks the o
 panes where it is idle, waits for its process to exit, and writes the release beside its transcript, naming the
 receiving host and carrying the session's unit as the owner kept it. One session at work, blocked in its terminal, with
 something its base harness left running in the background, or running where the hub cannot close it, is refused, saying
-why. A job of its own is no reason to refuse: it runs on, on the owner. Asked for no session in
-particular, the owner releases every one of its units' sessions that is idle or ended, and refuses each other one, for
-a host about to shut down. The receiving hub then pulls the owner's copy once more (--pull) and takes over each session
+why. So is one, idle or ended, with a job of its own still running, a watcher too, each named, since a job stays on the
+owner and could not tell the session its end on another host; and one whose jobs could not be read. Asked for no session in
+particular, the owner releases every one of its units' sessions that is idle or ended with no job running, and refuses
+each other one, for a host about to shut down. The receiving hub then pulls the owner's copy once more (--pull) and takes over each session
 whose release the copy now holds: the transcript among its own, the page directory into its own
 `session-pages/`, the unit as it was. A release whose pull did not bring it is taken over at the session's resume, from
 whichever pull brought it, while the owner answers or not. The owner shows the session released, and types nothing
@@ -313,11 +319,14 @@ another origin would be.
 
 The hub runs its own code, diffview's beside it, and, of the mx it ships with, the adapters, the session page's reader and the
 handoff hooks, as they were when it started; that mx's tracker it runs from disk at each ask. An mx installed elsewhere on
-the host is none of it. Within a few seconds of any
-changing on disk it runs again, in the same process and on the same sockets, once the requests under way are answered: a
-request made meanwhile waits for the new code, and every event stream is back within a second. Code that does not
-compile it leaves on disk, and says so once in its log. The pages' code (container-hub.html, diffview.html) it reads at
-every request. Each event stream opens by naming the version of the code a hub tab and a diffview page are served now,
+the host is none of it. Within a few seconds of any of them
+changing on disk it runs again, in the same process and on the same sockets. It first finishes its own work for the requests
+under way, such as a hand-off or a paste, and answers other requests meanwhile. An answer still going out to a client, or one
+a peer owes, is cut off after half a second; the peer goes on with what it was asked. A request made as it starts waits for
+the new code, and every event stream is back within a second. The new code answers with each unit as the hub last read it until it has read
+that unit anew, one after another, those heard to have changed first; a hub started any other way reads them all before its
+first answer. Code that does not compile it leaves on disk, and says so once in its log. The pages' code
+(container-hub.html, diffview.html) it reads at every request. Each event stream opens by naming the version of the code a hub tab and a diffview page are served now,
 and names it again once the pages' code changes on disk; a page that runs other code reloads, once that loses nothing
 being typed, and a hub tab's frames reload with it. A diffview page is served on the template on disk, whichever one
 its file was rendered with.
@@ -357,6 +366,7 @@ Examples:
 """
 
 import atexit
+import collections
 import contextvars
 import ctypes
 import errno
@@ -621,7 +631,9 @@ class Looks:
 
 
 looking = threading.local()
-"""The Looks of the read under way in this thread (`current`), where the disk watch records one (WATCH.reading)."""
+"""Of the read under way in this thread: its Looks (`current`) and its reader (`reader`), where the disk watch records
+them (WATCH.reading), and whether it went without an answer of a child process that is still to come (`unanswered`), for
+whoever clears that before the read."""
 
 
 def looked(path: Path | str, names: str | None = None) -> None:
@@ -730,6 +742,8 @@ class Behind:
             if stamp is not None and (held and held[0] == stamp or self.retry_waits(key, stamp)):
                 return held[1] if held else default
             if not (wait or self.waits):
+                if not held:
+                    looking.unanswered = True
                 if key not in self.asking:
                     self.start(key, stamp, ask)
                 elif self.asking[key] != stamp or stamp is None:
@@ -817,14 +831,14 @@ class Behind:
             taken, self.changed = self.changed, set()
             return taken
 
-    def settled(self) -> None:
-        """Wait until no ask is under way."""
+    def settled(self, within: float | None = None) -> None:
+        """Wait until no ask is under way, at most `within` seconds."""
         with self.lock:
-            self.lock.wait_for(lambda: not self.asking)
+            self.lock.wait_for(lambda: not self.asking, within)
 
     def prune(self) -> set:
-        """Let go of the answers no get asked for since the last prune, and return their keys: the hub's every read
-        asks for all it still uses."""
+        """Let go of the answers no get asked for since the last prune, and return their keys: a read of every unit asks
+        for all the hub still uses."""
         with self.lock:
             gone = {k for k in self.answers.keys() | self.failed.keys() if k not in self.asked and k not in self.asking}
             for key in gone:
@@ -1164,7 +1178,7 @@ def listed_jobs() -> list[dict]:
 
 
 def session_jobs(jobs: list[dict], live: dict[str, dict]) -> dict[str, list[dict]]:
-    """The running jobs of each running session (mx's `adapters/session_jobs.py`)."""
+    """The running jobs of each session, running or ended (mx's `adapters/session_jobs.py`)."""
     return front_end.session_jobs(jobs, [front_end.Held(s, int(p["pid"]), p["began"]) for s, e in live.items() for p in e["processes"]])
 
 
@@ -1231,7 +1245,7 @@ def agent_hours() -> dict | None:
     fresher one."""
     hour = int(time.time() // 3600)
     looked_until(3600 * (hour + 1))
-    return BEHIND.get(("agent-hours",), hour, read_agent_hours)
+    return BEHIND.get(("agent-hours",), hour, read_agent_hours, LAST and LAST[0].get("agent_hours"))
 
 
 def read_agent_hours() -> dict | None:
@@ -2042,6 +2056,8 @@ def write_json(path: Path, data) -> None:
 
 def save(data: dict) -> None:
     write_json(state_file(data["key"]), data)
+    if data["key"] in STALE:
+        STALE[data["key"]] = AHEAD
 
 
 def new_unit(key: str) -> dict:
@@ -2652,11 +2668,14 @@ def hub_view() -> dict:
 reading = threading.RLock()
 """One read of the disk at a time, and the disk watch's tables (WATCH) changed under it alone. A read that waits on
 another finds what that one kept (KEPT, and what each adapter read) and reads only what changed since. Reads at once would each
-read it all, as the tabs that connect after a restart do, while nothing is kept yet."""
+read it all while nothing is kept yet, as those of the tabs that connect once a hub is started do."""
 
 
 def hub_read() -> tuple[dict, dict[str, str]]:
-    """hub_view, and the digest of each unit's details (DETAIL) as kept with its view."""
+    """hub_view, and the digest of each unit's details (DETAIL) as kept with its view: at once, as the last read had
+    them, while units are left to read anew (STALE)."""
+    if STALE:
+        return LAST
     with reading:
         return read_hub()
 
@@ -2667,12 +2686,71 @@ and the context use they give (`contexts`), and the names of the units' state fi
 ROWS: dict[str, tuple[dict | None, str | None]] = {}
 """Each unit as the last read of it showed it, None once gone, with the digest of its details: what a read gives for a
 unit the disk watch heard nothing of since."""
+LAST: tuple[dict, dict[str, str]] | None = None
+"""What the last read of the hub gave, which a hub running again hands on (hand_on)."""
+UNHEARD, AHEAD, ASKED = "unheard", "ahead", "asked"
+STALE: dict[str, str] = {}
+"""The units whose row is still the one the hub before this one handed on, in the order they are read anew (read_anew),
+each UNHEARD of since; or heard to have changed, and so read AHEAD of the others; or ASKED, heard to have changed and
+read, but for an answer of git's or the tracker's still to come."""
 
 
-def read_hub() -> tuple[dict, dict[str, str]]:
-    heard = WATCH.heard()
+def hand_on() -> int:
+    """A descriptor to read LAST from, and the life items, for take_up in the hub this one runs again as."""
+    fd = os.memfd_create("container-hub-last")
+    with os.fdopen(fd, "w", closefd=False) as f:
+        json.dump({"read": LAST, "life": LIFE}, f)
+    os.lseek(fd, 0, os.SEEK_SET)
+    return fd
+
+
+def take_up(fd: int) -> None:
+    """Start from what the hub before this one last read (hand_on). It ran other code, so what this one cannot make a
+    rail of is let go, and everything read before the first answer."""
+    global LAST
     try:
-        return read_changed(heard)
+        with os.fdopen(fd) as f:
+            handed = json.load(f)
+        view, details = handed["read"]
+        units = rail_order([dict(u) for u in view["units"]])
+        view_digest_of(view, details)
+        rows = {u["unit"]: ({**u, "number": None}, details[u["unit"]]) for u in units}
+        LIFE.update({k: handed["life"][k] for k in LIFE})
+    except Exception as e:  # any shape another version's code may give it
+        return print(f"starting from nothing: what the hub last read is not to be read ({type(e).__name__}: {e})", file=sys.stderr, flush=True)
+    LAST = view, details
+    ROWS.update(rows)
+    STALE.update(dict.fromkeys(rows, UNHEARD))
+
+
+def read_anew() -> None:
+    """Read each unit in STALE anew, one at a time, so that whoever waits on `reading` waits on one."""
+    waiting = 0  # units in a row that went without a child process's answer
+    while STALE:
+        left = len(STALE)
+        try:
+            with reading:
+                read_hub()
+        except Exception as e:  # as without a hub before this one: the next read reads everything
+            print(f"reading the units anew: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            return STALE.clear()
+        waiting = waiting + 1 if len(STALE) >= left else 0
+        if waiting >= left:
+            BEHIND.settled(PACE)
+            waiting = 0
+        time.sleep(0.01)  # before Python 3.14, an RLock let go and taken again at once goes to none of those who wait
+
+
+def read_hub(unless_quiet: bool = False) -> tuple[dict, dict[str, str]]:
+    """What a read of the hub gives (LAST), ROWS brought up to what the disk watch heard since the last one;
+    `unless_quiet`, the last read's where it heard nothing."""
+    global LAST
+    heard = WATCH.heard()
+    if unless_quiet and heard == set():
+        return LAST
+    try:
+        LAST = read_changed(heard)
+        return LAST
     except BaseException:  # what it took is read again, with everything else
         WATCH.whole = True
         raise
@@ -2680,7 +2758,7 @@ def read_hub() -> tuple[dict, dict[str, str]]:
 
 def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     """Every unit, read again where `heard` is None, else where it names the unit, what the units share that the unit
-    reads changed, or the unit is new; the others as ROWS has them."""
+    reads changed, or the unit is new; the others as ROWS has them. Of the units in STALE, one."""
     memo, again = {}, set()
     if heard is None or REGISTRY in heard or UNITS in heard or "live" not in COMMON:
         live, before = WATCH.read(REGISTRY, registry), COMMON.get("live", {})
@@ -2706,7 +2784,9 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     if heard is None or JUDGED in heard or "judged" not in COMMON:
         COMMON["judged"] = WATCH.read(JUDGED, judgments)
     if heard is None or JOBS in heard or "running" not in COMMON:
-        COMMON["running"] = WATCH.read(JOBS, running_jobs)
+        # A hub that runs again waits for them at its first read: it would else show each unit it reads anew without its jobs.
+        anew = "running" not in COMMON and bool(STALE)
+        COMMON["running"] = WATCH.read(JOBS, lambda: running_jobs(wait=anew))
         WATCH.processes(JOBS, {j["pid"] for j in COMMON["running"]})
         unread, before = jobs_unread(), COMMON.get("unread")
         again |= live.keys() if unread != before else set()
@@ -2721,15 +2801,32 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     if rows is not None:
         WATCH.checked = time.monotonic()
     again = set(keys) if heard is None else (again | heard | (set(keys) - ROWS.keys())) & set(keys)
+    for key in STALE.keys() - set(keys):
+        STALE.pop(key)
+    if part := bool(STALE):
+        if heard is not None:
+            STALE.update(dict.fromkeys(again & STALE.keys(), AHEAD))
+        anew = next((k for k, how in list(STALE.items()) if how == AHEAD), next(iter(STALE)))
+        if STALE[anew] == AHEAD:
+            STALE[anew] = ASKED
+        again = again - STALE.keys() | {anew}
+        WATCH.reads += 1
+    looking.unanswered = False
     units, details = [], {}
     for key in keys:
         if key in again:
             try:
                 with WATCH.reading(key):
                     view, digest = kept_view(key, live, memo)
-                    ROWS[key] = view and with_live(view, live, contexts, jobs, COMMON["unread"], memo), digest
+                    read = view and with_live(view, live, contexts, jobs, COMMON["unread"], memo), digest
+                if key in STALE and looking.unanswered:
+                    STALE[key] = STALE.pop(key)  # the last in line: what it had stands until the answer comes
+                else:
+                    ROWS[key] = read
+                    STALE.pop(key, None)
             except OSError as e:
                 print(f"listing {state_file(key)}: {e}", file=sys.stderr, flush=True)
+                STALE.pop(key, None)
                 ROWS.pop(key, None)
                 WATCH.dirty.add(key)
                 continue
@@ -2740,7 +2837,7 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
             units.append(dict(row))
             details[key] = digest
     gone = (KEPT.keys() | ROWS.keys()) - set(keys)
-    if heard is None:  # and what units shared that none reads any more, and the answers none asked for
+    if heard is None and not part:  # and what units shared that none reads any more, and the answers none asked for
         gone |= {r for r in WATCH.held if type(r) is tuple and r[0] == "shared" and r[1] not in memo}
         for key in BEHIND.prune():
             WATCH.users.pop(("behind", key), None)
@@ -2767,12 +2864,21 @@ def unit_names() -> list[str]:
 
 
 def unit_read(key: str) -> dict | None:
-    """One unit as hub_view has it, but for its number, which only the rail's order gives it: read from that unit's
-    inputs alone."""
+    """One unit as hub_view has it, but for its number, which only the rail's order gives it. One in STALE is given as
+    its row has it, unless it was heard to have changed. What ROWS has no row of, and every unit where the hub cannot
+    hear the disk, is read from that unit's inputs alone."""
+    if STALE.get(key) == UNHEARD and (row := ROWS.get(key)):  # which a read under way may just have let go
+        return row[0]
     with reading:
-        live, memo = registry(), {}
+        if WATCH.on:
+            read_hub(unless_quiet=True)
+            if STALE.get(key, UNHEARD) == UNHEARD and (row := ROWS.get(key)) and row[0]:
+                return row[0]
+        live, memo, looking.unanswered = registry(), {}, False
         adopt_running(live)
         view, _ = kept_view(key, live, memo)
+        if key in STALE and looking.unanswered:  # no digest, so that a tab given this is told again once the answers are in
+            ROWS[key] = ROWS[key][0], None
         view = view or found_view(key, live, memo)
         return view and with_live(view, live, context_use(statusline_inputs()), session_jobs(running_jobs(), live), jobs_unread(), memo)
 
@@ -2782,12 +2888,12 @@ def with_live(view: dict, live: dict[str, dict], contexts: dict[str, dict], jobs
     """A unit's kept view with what every read adds to it: the handoff its box offers rests on a tmux pane as much as
     on disk, so it is never kept."""
     s = view["session"]
-    own = jobs.get(s, [])
+    own = jobs.get(s, []) if s in live else []
     waiting = next((j for j in own if j["tty"]), None)
     return {**view, "context": contexts.get(s) if s in live else None,
             "tty_job": waiting and {"job": waiting["job"], "command": said_command(waiting), "at": waiting["at"]},
             "background": [{"what": j["job"], "command": said_command(j), "at": j["at"],
-                            "watcher": front_end.watches(j)} for j in own],
+                            "watcher": j["until_stopped"]} for j in own],
             "jobs_unread": unread if s in live else None,
             "handoff": handoff_offer(live.get(s), memo, own),
             "forked": forked_mark(HOST, s, transcript(s, memo) if s else None, memo),
@@ -2810,6 +2916,7 @@ def kept_view(key: str, live: dict[str, dict], memo: dict) -> tuple[dict | None,
     if view is None and key in live and adopt_running({key: live[key]}):
         seen, view = unit_inputs(key, live, memo), unit_view(key, live, memo)
     digest = view and hashlib.sha1(json.dumps([view[k] for k in DETAIL], sort_keys=True).encode()).hexdigest()
+    view = view and {**view, "digest": digest}
     KEPT[key] = seen, view, digest
     return view, digest
 
@@ -4633,8 +4740,8 @@ def owner_refusal(session: str) -> str | None:
 def release(body: dict) -> tuple[int, dict]:
     """Release sessions of this host's to another host (`to`): the unit's (`unit`), or, without one, every session the
     hub shows that is idle or ended. An idle one's panes are closed and its process waited out first; one at work,
-    blocked in its terminal, or with a run left in the background is refused, and so is one whose process runs where
-    the hub cannot close it. Answers {"released": [{"unit", "title", "at"}], "refused": [{"unit", "title", "error"}]};
+    blocked in its terminal, or with a job still running (`jobs_refusal`) is refused, and so is one whose process runs
+    where the hub cannot close it. Answers {"released": [{"unit", "title", "at"}], "refused": [{"unit", "title", "error"}]};
     for one unit, 409 {"error"} where it is refused."""
     to = str(body["to"])
     if not re.fullmatch(r"[A-Za-z0-9.-]+", to) or to == HOST:
@@ -4698,7 +4805,10 @@ def release_one(session: str, to: str, takes: list[str] | None) -> tuple[str, fl
         return f"it runs under ~/{name}, an account {to} does not have", 0.0
     if pane := still_starting(session):
         return f"the hub started it in tmux pane {pane}, where it has not registered", 0.0
-    if entry := registry().get(session):
+    live = registry()
+    if why := jobs_refusal(session, live):
+        return why, 0.0
+    if entry := live.get(session):
         if why := closed(session, entry):
             return why, 0.0
     at = time.time()
@@ -4706,6 +4816,17 @@ def release_one(session: str, to: str, takes: list[str] | None) -> tuple[str, fl
     for path in written:
         write_json(path.with_name(session + RELEASE), record)
     return "", at
+
+
+def jobs_refusal(session: str, live: dict[str, dict]) -> str | None:
+    """Why a session may not leave this host while a job of its own runs, naming each; None where none does."""
+    own = session_jobs(running_jobs(wait=True), live).get(session, [])
+    if unread := jobs_unread():
+        return f"whether a job of its own still runs could not be read: {unread}"
+    if not own:
+        return None
+    named = ", ".join(f"{j['job']} (runs until it is stopped)" if j["until_stopped"] else j["job"] for j in own)
+    return f"{'jobs' if len(own) > 1 else 'a job'} of its own still {'run' if len(own) > 1 else 'runs'} on this host: {named}"
 
 
 def closed(session: str, entry: dict) -> str:
@@ -4728,10 +4849,11 @@ def closed(session: str, entry: dict) -> str:
 
 def move_profile(body: dict) -> tuple[int, dict]:
     """Move the unit's session to another profile of this host (`to`, its directory) and resume it there: an idle
-    one's panes closed and its process waited out first, an ended one as it is; refused as a release refuses it. The
-    target gets a copy of the session's newest transcript, the directory beside it and its page directory, the
-    transcript made the newest so that every resume picks it; nothing under the profile it leaves is touched. Answers
-    as /api/resume does, with "moved" (the target's account) once the copy is made, whether or not the resume ran."""
+    one's panes closed and its process waited out first, an ended one as it is; refused as a release refuses it, but for
+    a running job, which stays on this host with it. The target gets a copy of the session's newest transcript, the
+    directory beside it and its page directory, the transcript made the newest so that every resume picks it; nothing
+    under the profile it leaves is touched. Answers as /api/resume does, with "moved" (the target's account) once the
+    copy is made, whether or not the resume ran."""
     session = str(body["unit"])
     if why := id_refusal(session):
         return 400, {"error": "the loose pages are of no session" if session == LOOSE else why}
@@ -4990,11 +5112,23 @@ LONG_WAIT = 330.0
 diff renders on its first open in up to 300."""
 SILENT_STREAM = 45.0
 """Seconds of silence after which a peer's event stream counts as gone: three of its --keepalive at the default."""
+SLOW_STREAM = 15.0 + READ_WAIT
+"""Seconds of silence after which the relay tells the tab that the peer answers too slowly: its --keepalive at the
+default, and the wait a read has."""
 PEER_HEARD: dict[str, float] = {}
 """When each peer last answered anything, its event stream included, by time.monotonic()."""
 SLOW_PEERS: set[str] = set()
 """The peers whose last request timed out while they were slow, and that have not answered one within READ_WAIT
 since."""
+PEER_FAILED: dict[str, tuple[Exception, float]] = {}
+"""The peers whose index timed out, each with why and the seconds it was waited on. Its units' details are answered from
+what the relay keeps until the peer answers something, so a tab reading them all waits out one wait and not one a
+unit."""
+ANSWERS: collections.OrderedDict[tuple[str, str], tuple[http.client.HTTPMessage, bytes]] = collections.OrderedDict()
+"""The last body each peer answered to a GET, as it came, with its headers, by host and target, the latest used last:
+asked again with its ETag, the peer sends a body only where it changed."""
+ANSWERS_HOLD = 64 * 2**20
+"""Bytes ANSWERS holds at most, the longest unused let go first."""
 LAST_READS: dict[str, dict[str, dict]] = {}
 """What each peer last answered to a read of its rail's index (/api/hub) or of one of its units (/api/u/<key>), by
 host and path, as {"at", "body"}: what the hub tab shows of the peer while it does not answer. Kept in
@@ -5035,12 +5169,32 @@ def peer_request(host: str, method: str, target: str, headers: dict[str, str], b
         conn.close()
 
 
+def peer_get(host: str, target: str, headers: dict[str, str], timeout: float) -> tuple[int, http.client.HTTPMessage, bytes]:
+    """The peer's answer to a GET, its body decompressed, brought over only where it is not the one ANSWERS holds. A
+    peer that finds its body unchanged since the client's own If-None-Match answers 304, with no body here."""
+    with relay_lock:
+        held = ANSWERS.get((host, target))
+    if held:
+        headers = {**headers, "If-None-Match": held[0]["ETag"]}
+    status, got, body = peer_request(host, "GET", target, {**headers, "Accept-Encoding": "gzip"}, None, timeout)
+    if status == 304 and held:
+        status, (got, body) = 200, held
+    if status == 200 and got.get("ETag") and len(body) <= ANSWERS_HOLD:
+        with relay_lock:
+            ANSWERS[host, target] = got, body
+            ANSWERS.move_to_end((host, target))
+            while sum(len(kept) for _, kept in ANSWERS.values()) > ANSWERS_HOLD:
+                ANSWERS.popitem(last=False)
+    return status, got, gzip.decompress(body) if got.get("Content-Encoding") == "gzip" else body
+
+
 def heard(host: str, asked_at: float, failed: Exception | None = None) -> bool:
     """Note how the peer met a request sent at `asked_at`, by time.monotonic(): with an answer, or `failed`. Whether
     it is slow now."""
     now = time.monotonic()
     if failed is None:
         PEER_HEARD[host] = now
+        PEER_FAILED.pop(host, None)
         if now - asked_at <= READ_WAIT:
             SLOW_PEERS.discard(host)
     elif slow(host, failed):
@@ -5151,7 +5305,7 @@ def read_units(host: str, paths: list[str]) -> None:
     try:
         for path in paths:
             try:
-                status, _, body = peer_request(host, "GET", urllib.parse.quote(path), {}, None, read_wait(host))
+                status, _, body = peer_get(host, urllib.parse.quote(path), {}, read_wait(host))
             except (OSError, http.client.HTTPException):
                 return
             if status == 200:
@@ -5474,7 +5628,7 @@ ROUTES = (
     Route("POST", "/api/release", lambda h: release(h.json()), token=True,
           doc="""{"to", "unit"?, "accounts"?}, with the hub tab's token, which a peer's hub asks for as a
           local tool does: release the unit's session to the host `to`, or every idle or ended one
-          without a unit, refusing one whose account is none of `accounts`, the account directories
+          without a unit, refusing one with a job of its own still running, and one whose account is none of `accounts`, the account directories
           `to` has, where it names them. Answers {"released": [{"unit", "title", "at"}], "refused": [{"unit", "title",
           "error"}]}; 409 {"error"} where the one unit asked for is refused."""),
     Route("POST", "/api/receive", lambda h: receive(h.json()), token=True,
@@ -5506,7 +5660,8 @@ ROUTES = (
           doc="""{"units": [...], "usage": [...], "spender", "agent_hours", "accounts"}: the rail's index. Every unit, the numbered ones
           first in the rail's order, then the loose pages, then the ended, the latest turn first,
           then the dismissed, the latest used first, as /api/u/<key> has it but for its details:
-          "members", "pages", "tickets" and "session_page". In their place "refusing", the urls
+          "members", "pages", "tickets" and "session_page", whose "digest" both have: the details
+          read with one are those of every index that names it. In their place "refusing", the urls
           of its pages that refuse to be framed, and "agent_opened_at", the times an agent opened
           a page of it since the unit's last visit. Beside the units, the newest "limits" of each
           account's plan, where a session has any, with the "name" of its profile and whether its
@@ -5631,21 +5786,22 @@ class Handler(BaseHTTPRequestHandler):
     def send_response(self, code: int, message: str | None = None) -> None:
         """One request to a connection: an event stream sends no length that would end it, so each answer closes its
         connection."""
+        with answered:  # its work is done: what is left is for the client to read
+            WORKING.discard(self)
+            answered.notify_all()
         super().send_response(code, message)
         self.send_header("Connection", "close")
         self.send_header("X-Content-Type-Options", "nosniff")  # a page loads no file as a script or stylesheet it is not
 
     def handle_one_request(self):
-        global answering
-        with answered:
-            answering += 1
         try:
             super().handle_one_request()
         except (BrokenPipeError, ConnectionResetError):  # the client went before its answer: a relay done waiting, a tab closed
             self.close_connection = True
         finally:
             with answered:
-                answering -= 1
+                ANSWERING.discard(self)
+                WORKING.discard(self)
                 answered.notify_all()
 
     def send(self, code: int, body: bytes, ctype: str, headers: dict | None = None) -> None:
@@ -5755,6 +5911,10 @@ class Handler(BaseHTTPRequestHandler):
             self.skip_body()
             return self.send(403, b"forbidden", "text/plain")
         found, self.rest = route(self.command, path) or (None, "")
+        with answered:
+            ANSWERING.add(self)
+            if not path.startswith(RELAY):  # a relay is a peer's work, which goes on there
+                WORKING.add(self)
         if self.command == "POST" and (not found or found.guarded) and self.write_refused(path):
             return
         if not found:
@@ -5879,14 +6039,11 @@ class Handler(BaseHTTPRequestHandler):
                 print(f"listening: {e}", file=sys.stderr, flush=True)
             join(q)
         try:
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
+            self.begin_stream()
             self.wfile.write(b"retry: 1000\n: connected\n\n" + f"data: {json.dumps(code_versions())}\n\n".encode())  # a dropped stream is back within a second
             self.wfile.flush()
             told = time.monotonic()
-            while not self.peer_gone() and not RESTARTING.is_set():
+            while not self.peer_gone():
                 try:
                     self.wfile.write(f"data: {json.dumps(q.get(timeout=1))}\n\n".encode())
                 except queue.Empty:
@@ -5937,21 +6094,27 @@ class Handler(BaseHTTPRequestHandler):
                    **{k: v for k in ("Origin", "Content-Type", "Accept", "Sec-Fetch-Dest") if (v := self.headers.get(k))}}
         if asked in ("/events", "/events/pages"):
             return self.relay_stream(host, asked, headers)
-        headers["Accept-Encoding"] = "gzip"  # compressed from the peer too, held here decompressed, for send() to compress again
+        if method == "GET" and not kept_read(asked) and (tag := self.headers.get("If-None-Match")):
+            headers["If-None-Match"] = tag
         target = path + (f"?{parts.query}" if parts.query else "")
         tokened = bool(carried and carried.token)
-        wait = read_wait(host) if kept_read(asked) or asked == "/api/sessions" else LONG_WAIT
+        if method == "GET" and asked.startswith("/api/u/") and (failed := PEER_FAILED.get(host)) and asked in last_reads(host):
+            return self.unreachable(host, asked, method, *failed)
+        wait = read_wait(host) if kept_read(asked) or asked == "/api/sessions" or (method, asked) == ("GET", "/api/start") else LONG_WAIT
         try:
             for again in (False, True):
                 if tokened:
                     headers["X-Hub-Token"] = peer_token(host, again)
-                status, got, answer = peer_request(host, method, target, headers, body, wait)
+                status, got, answer = (peer_get(host, target, headers, wait) if method == "GET" else
+                                       peer_request(host, method, target, headers, body, wait))
                 if not (tokened and status == 403):  # a token the peer made anew since it was asked
                     break
-            if got.get("Content-Encoding") == "gzip":
-                answer = gzip.decompress(answer)
         except (OSError, http.client.HTTPException, ValueError, KeyError, EOFError) as e:
+            if asked == "/api/hub" and isinstance(e, TimeoutError):  # one refused costs nothing to ask again
+                PEER_FAILED[host] = e, wait
             return self.unreachable(host, asked, method, e, wait)
+        if status == 304:  # the browser holds the body
+            return self.not_modified(got)
         if method == "GET" and status == 200 and kept_read(asked):
             remember(host, asked, answer)
             try:
@@ -5965,6 +6128,13 @@ class Handler(BaseHTTPRequestHandler):
         if location := got.get("Location"):
             extra["Location"] = relayed_location(host, location)
         self.send(status, answer, got.get("Content-Type") or "application/octet-stream", extra)
+
+    def not_modified(self, got: http.client.HTTPMessage) -> None:
+        self.send_response(304)
+        for name in ("ETag", "Cache-Control", "Vary"):
+            if value := got.get(name):
+                self.send_header(name, value)
+        self.end_headers()
 
     def unreachable(self, host: str, path: str, method: str, failed: Exception, wait: float) -> None:
         """A peer that does not answer: a read the relay keeps is answered with what the peer last answered to it,
@@ -6002,16 +6172,23 @@ class Handler(BaseHTTPRequestHandler):
         at = c.at if (c := copy_of(host)) else None
         self.send_page(after_body(current(body), copy_banner(host, at)))
 
-    def relay_stream(self, host: str, path: str, headers: dict[str, str]) -> None:
-        """The peer's event stream, after an event of the relay's own: {"type": "reached"} once the peer answers, or
-        {"type": "unreachable"} where it does not, and the stream ends there, to be opened again in 5 seconds. The
-        stream ends with the peer's, and a hub tab's EventSource opens it again as it would its own hub's. Spoken by
-        hand rather than through PeerConnection: select() tells when the peer's socket has bytes, but not whether an
-        HTTPResponse's buffer still holds some."""
+    def begin_stream(self) -> None:
+        """Send an event stream's head: it ends only with the client, so no restart waits for it."""
+        with answered:
+            ANSWERING.discard(self)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
+
+    def relay_stream(self, host: str, path: str, headers: dict[str, str]) -> None:
+        """The peer's event stream, after an event of the relay's own: {"type": "reached"} once the peer answers, or
+        {"type": "unreachable"} where it does not, and the stream ends there, to be opened again in 5 seconds. A peer
+        that falls silent for SLOW_STREAM is said to be slow in one such event, and the stream goes on. The
+        stream ends with the peer's, and a hub tab's EventSource opens it again as it would its own hub's. Spoken by
+        hand rather than through PeerConnection: select() tells when the peer's socket has bytes, but not whether an
+        HTTPResponse's buffer still holds some."""
+        self.begin_stream()
         peer, wait, asked_at = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM), read_wait(host), time.monotonic()
         try:
             peer.settimeout(wait)
@@ -6029,27 +6206,33 @@ class Handler(BaseHTTPRequestHandler):
                     raise ConnectionError(head.split(b"\r\n", 1)[0].decode(errors="replace"))
             except (OSError, IndexError) as e:
                 is_slow = heard(host, asked_at, e)
-                why = f"{silent(host, is_slow)}: " + (f"nothing within {wait:g} s" if isinstance(e, TimeoutError) else str(e))
-                self.wfile.write(f"retry: 5000\ndata: {json.dumps({'type': 'unreachable', 'why': why, 'slow': is_slow})}\n\n".encode())
+                why = f"nothing within {wait:g} s" if isinstance(e, TimeoutError) else str(e)
+                self.wfile.write(b"retry: 5000\n" + self.silent_event(host, is_slow, why))
                 return
             heard(host, asked_at)
             self.wfile.write(b'data: {"type": "reached"}\n\n' + rest)
             self.wfile.flush()
             last = told = PEER_HEARD[host]
+            said_slow = False
             between = rest.endswith(b"\n\n") or not rest  # between two of the peer's events, where one of the relay's fits
-            while not RESTARTING.is_set():
+            while True:
                 ready = select.select([peer, self.connection], [], [], 1)[0]
                 if self.connection in ready and self.peer_gone():
                     return
                 if peer in ready:
                     if not (got := peer.recv(65536)):
                         return
-                    self.wfile.write(got)
+                    self.wfile.write((b'data: {"type": "reached"}\n\n' if said_slow else b"") + got)
                     self.wfile.flush()
-                    last = PEER_HEARD[host] = time.monotonic()
+                    last, said_slow = time.monotonic(), False
+                    PEER_HEARD[host] = last
                     between = got.endswith(b"\n\n")
                 elif time.monotonic() - last > SILENT_STREAM:  # a peer gone to sleep behind a forward that holds
                     return
+                elif between and not said_slow and time.monotonic() - last > SLOW_STREAM:
+                    said_slow = True
+                    self.wfile.write(self.silent_event(host, True, "nothing on its event stream"))
+                    self.wfile.flush()
                 # the relay's own keepalive, for a peer whose hub sends one no page hears (an older hub's comment)
                 if between and time.monotonic() - told >= KEEPALIVE:
                     self.wfile.write(keepalive())
@@ -6059,6 +6242,11 @@ class Handler(BaseHTTPRequestHandler):
             pass  # the hub tab went
         finally:
             peer.close()
+
+    @staticmethod
+    def silent_event(host: str, is_slow: bool, why: str) -> bytes:
+        said = {"type": "unreachable", "why": f"{silent(host, is_slow)}: {why}", "slow": is_slow}
+        return f"data: {json.dumps(said)}\n\n".encode()
 
     def peer_gone(self) -> bool:
         """An event stream's client sends nothing after its request, so its socket turning readable means it closed."""
@@ -6099,7 +6287,10 @@ def view_digest() -> dict:
     """What a listener has seen of the hub: digests of the rail's index and of each unit's details, and the numbers
     themselves (ROW), which change at every step of a session's turn and at every visit, and redraw only the rail. The
     index is digested in no order and unnumbered: the tab orders and numbers the units itself."""
-    view, details = hub_read()
+    return view_digest_of(*hub_read())
+
+
+def view_digest_of(view: dict, details: dict[str, str]) -> dict:
     index = rail_index(view)
     numbers = {"usage": index.pop("usage"), "spender": index.pop("spender", None), "agent_hours": index.pop("agent_hours", None),
                "accounts": account_names(view), "rows": {u["unit"]: {k: u.pop(k) for k in ROW} for u in index["units"]}}
@@ -6138,11 +6329,29 @@ def restart_command() -> str:
 def watch_disk(servers: list[socketserver.BaseServer]) -> None:
     """A hub tab that is showing hears when the disk under it changes: a ticket's status, a page deleted, a new
     artefact, a session finishing a turn. Read only while a tab listens, and only once the disk watch hears a change.
-    A step that finds the hub's own code changed stops the servers, for main() to run the new code."""
-    while not watch_step():
-        pass
-    for server in servers:
-        server.shutdown()
+    A step that finds the hub's own code changed stops the servers, for main() to run the new code, once the requests
+    this hub works on itself are answered, or have had CLEAR_WAIT and 30 s: a hand-off waits up to the one for its new
+    session, then types once more. Until then it serves on as it is."""
+    decided = None
+    while tuple(map(stamp, CODE)) != decided and not (decided and code_changed()):  # or changed since
+        while not watch_step():
+            pass
+        decided = tuple(map(stamp, CODE))
+        changed = [p.name for p, was, now in zip(CODE, LOADED, decided) if was != now]
+        print(f"running again: {' and '.join(changed)} changed on disk", file=sys.stderr, flush=True)
+        deadline = time.monotonic() + CLEAR_WAIT + 30
+        while not work_done(PACE) and time.monotonic() < deadline:
+            watch_step(longest=0)
+    if time.monotonic() >= deadline:
+        with answered:
+            WORKING.clear()
+    for server in reversed(servers):  # main() goes on once the first has stopped
+        stopping = threading.Thread(target=server.shutdown, daemon=True)
+        stopping.start()
+        with socket.socket(server.address_family) as wake:  # its loop looks whether to stop at each connection, else twice a second
+            wake.settimeout(SEND_WAIT)
+            wake.connect_ex(server.socket.getsockname())
+        stopping.join()
 
 
 def watch_step(longest: float | None = None) -> bool:
@@ -6161,7 +6370,7 @@ def watch_step(longest: float | None = None) -> bool:
     due = WATCH.due() if listening else None
     if listening and due is None and time.monotonic() >= WATCH.checked + BACKSTOP:
         WATCH.whole = WATCH.checking = True
-    if WATCH.wait(longest if due is None else min(longest, max(0.0, due - time.monotonic()))):
+    if OWN_CODE in WATCH.dirty or WATCH.wait(longest if due is None else min(longest, max(0.0, due - time.monotonic()))):
         time.sleep(SETTLE)  # the writes that come with the one heard wait in the kernel's queue: one wake for them all
     with reading:
         WATCH.drain()
@@ -6320,7 +6529,8 @@ class Watch:
         self.fresh.clear()
         while grown := {u for r in self.dirty for u in self.users.get(r, ())} - self.dirty:
             self.dirty |= grown
-        whole, dirty, self.whole, self.dirty = self.whole, self.dirty, False, set()
+        whole, dirty = self.whole, self.dirty - {OWN_CODE}
+        self.whole, self.dirty = False, self.dirty & {OWN_CODE}  # which is watch_step's to take
         self.reads += bool(whole or dirty)
         return None if whole else dirty
 
@@ -6620,43 +6830,64 @@ LOADED = tuple(map(stamp, CODE))
 LISTENING = "CONTAINER_HUB_LISTENING"
 """Where the hub run again finds the descriptors of its listening sockets and of its lock, as JSON, which stay open
 across the exec: a connection made meanwhile waits in its queue for the new code rather than being refused."""
-RESTARTING = threading.Event()
-"""Set once the hub is about to run again: each event stream ends, and its tab connects again a second later."""
+LAST_READ = "last read"
+"""Where it finds, beside them, the descriptor of what this one last read (hand_on)."""
 REFUSED_CODE: tuple | None = None
-"""The code on disk the hub last found would not compile: looked at again once it changes."""
-answering = 0
-"""Requests under way: counted, so a restart lets them finish."""
+"""The code on disk the hub last found would not start: looked at again once it changes."""
+ANSWERING: set["Handler"] = set()
+"""The requests under way, those whose client does not read the answer or whose peer does not give one included, but for
+the event streams: one ends with the exec, which closes its socket, and its tab connects again a second later."""
+WORKING: set["Handler"] = set()
+"""The requests this hub works on itself, a peer's left out, until their answer starts to go out: what a restart would
+cut in half, such as a hand-off between its /clear and its pickup line."""
 answered = threading.Condition()
+"""Notified as a request leaves ANSWERING or WORKING, which change under it alone."""
+SEND_WAIT = 0.5
+"""Seconds a restart gives the answers going out, and the peers' under way, before it cuts them off."""
+
+
+def work_done(within: float) -> bool:
+    """Whether WORKING empties within that many seconds."""
+    with answered:
+        return answered.wait_for(lambda: not WORKING, timeout=within)
 
 
 def code_changed() -> bool:
-    """The code on disk differs from what the hub runs, holds still for a moment, so a file being written is left until
-    it is whole, compiles, and finds an mx it can import. A missing script does not compile; a missing
-    diffview is a hub without it, and a missing file of mx's one that mx no longer has."""
+    """The code on disk differs from what the hub runs, starts, and holds still for as long as that takes to find out, so a
+    file being written is left until it is whole. A missing script does not start; a missing diffview is a hub without
+    it, and a missing file of mx's one that mx no longer has."""
     global REFUSED_CODE
     if (now := tuple(map(stamp, CODE))) in (LOADED, REFUSED_CODE):
         return False
-    time.sleep(0.5)
+    if why := new_code_fails():
+        time.sleep(0.5)  # a file half written fails at once
     if tuple(map(stamp, CODE)) != now:
         return False
+    if why:
+        print(f"staying on the code the hub runs: {why}", file=sys.stderr, flush=True)
+        REFUSED_CODE = now
+    return not why
+
+
+def new_code_fails() -> str:
+    """Why a hub started now would not start; empty where it would."""
+    if not (failure := mx_fails()):
+        return ""
     for path in CODE:
         try:
             if path == SCRIPT or path.exists():
                 compile(path.read_bytes(), str(path), "exec")
         except (OSError, SyntaxError, ValueError) as e:
-            print(f"staying on the code the hub runs: {path.name} does not compile ({e})", file=sys.stderr, flush=True)
-            REFUSED_CODE = now
-            return False
-    if why := mx_fails():
-        print(f"staying on the code the hub runs: its mx does not load ({why})", file=sys.stderr, flush=True)
-        REFUSED_CODE = now
-        return False
-    return True
+            return f"{path.name} does not compile ({e})"
+    return f"its mx does not load ({failure})"
 
 
 def mx_fails() -> str:
     """Why a hub started now could not import mx's modules; empty where it would."""
-    loaded = subprocess.run(start_commands("--help")[0], capture_output=True, text=True, check=False)
+    try:
+        loaded = subprocess.run(start_commands("--help")[0], capture_output=True, text=True, check=False)
+    except OSError as e:  # the script gone, as while a checkout writes it
+        return str(e)
     return loaded.stderr.strip() if loaded.returncode != 0 else ""
 
 
@@ -6722,23 +6953,22 @@ def start_commands(*args: str) -> tuple[list[str], ...]:
 
 
 def run_again(held: dict[str, int]) -> None:
-    """Exec the script anew in this process, on its flags, lock and listening sockets, once the requests under way are
-    answered and no paste is half typed. Returns only where no exec started."""
-    changed = [p.name for p, was, now in zip(CODE, LOADED, map(stamp, CODE)) if was != now]
-    print(f"running again: {' and '.join(changed)} changed on disk", file=sys.stderr, flush=True)
-    RESTARTING.set()
-    with answered:
-        # a hand-off waits up to --clear-wait for its new session, then types once more
-        answered.wait_for(lambda: not answering, timeout=CLEAR_WAIT + 30)
-    with typing, lock:
-        for fd in held.values():
-            os.set_inheritable(fd, True)
-        env = {**os.environ, LISTENING: json.dumps(held)}
-        for command in start_commands(*sys.argv[1:]):
-            try:
-                os.execve(command[0], command, env)
-            except OSError as e:
-                print(f"running again as {command[0]}: {e}", file=sys.stderr, flush=True)
+    """Exec the script anew in this process, on its flags, lock and listening sockets, once the requests this hub works on
+    itself are answered and no paste is half typed. Returns only where no exec started."""
+    with answered:  # held to the exec, so that no request starts its work after the last look
+        answered.wait_for(lambda: not WORKING, timeout=CLEAR_WAIT + 30)  # those taken on since watch_disk's last look
+        answered.wait_for(lambda: not ANSWERING, timeout=SEND_WAIT)
+        with typing, lock:
+            if LAST:
+                held[LAST_READ] = hand_on()
+            for fd in held.values():
+                os.set_inheritable(fd, True)
+            env = {**os.environ, LISTENING: json.dumps(held)}
+            for command in start_commands(*sys.argv[1:]):
+                try:
+                    os.execve(command[0], command, env)
+                except OSError as e:
+                    print(f"running again as {command[0]}: {e}", file=sys.stderr, flush=True)
 
 
 def main(args: Args) -> None:
@@ -6805,8 +7035,12 @@ def main(args: Args) -> None:
         RELOADS_UNREAD = True
         print(f"reloading mx in no session: {reloads_file()} could not be read ({e})", file=sys.stderr, flush=True)
     servers, held = listen(args)
+    if LAST_READ in held:
+        take_up(held.pop(LAST_READ))
     with reading:
         WATCH.start()
+    if STALE:
+        threading.Thread(target=read_anew, daemon=True).start()
     threading.Thread(target=watch_disk, args=(servers,), daemon=True).start()
     if not REVIEW:
         threading.Thread(target=keep_plugins_current, daemon=True).start()
@@ -6913,7 +7147,7 @@ def open_pages(args: Open) -> int:
         hub = str(json.loads(health).get("url") or "").rstrip("/") if status == 200 else ""
     except ValueError:
         hub = ""
-    session = front_end.base_harness.origin_session() if front_end else os.environ.get("MX_ORIGIN_SESSION") or ""
+    session = front_end.base_harness.origin_session() if front_end else ""
     missing = 0
     for given in args.targets:
         path = Path(given).expanduser()

@@ -781,6 +781,18 @@ check "a job still running at each mark reminds the agent, then tells it the end
 Job jt-reminded is still running, 4 s after it started: `…`. `job log jt-reminded` shows its output.
 Job jt-reminded ended with exit 0 after … s: `…`. `job log jt-reminded` shows its output.' "$(heard | sed 's/: `[^`]*`/: `…`/')"
 check "and the reminders of marks after its end go with it" "" "$(pgrep -f "__exec jt-reminded")"
+# jt-marked-beside, started after it, has had its own reminder by the time jt-until-stopped is stopped.
+JOB_REMIND_AT="1 30" as_agent "$job" run jt-until-stopped --until-stopped -- sleep 600 >/dev/null
+printf '#!/bin/sh\nfor _ in $(seq 200); do [ -s "$1" ] && exit; sleep 0.1; done\n' > "$scratch/until-told"
+chmod +x "$scratch/until-told"
+JOB_REMIND_AT="2 30" as_agent "$job" run jt-marked-beside -- "$scratch/until-told" "$received" >/dev/null
+told jt-marked-beside
+"$job" stop jt-until-stopped >/dev/null
+told jt-until-stopped
+check "a job started as one that runs until it is stopped reminds of nothing, and tells its end" \
+    'Job jt-marked-beside is still running, 2 s after it started
+Job jt-marked-beside ended with exit 0 after … s
+Job jt-until-stopped ended with exit 143 after … s' "$(heard | sed 's/: `.*//')"
 
 # Typed text reaches the agent as its user's own words, so a draft in the box,
 # or a dialog open in the terminal, holds the message back until it clears.
@@ -932,6 +944,28 @@ check "a call left running says a message will tell its end" \
     "$(tail -n 1 <<<"$slow")"
 told jt-call-left
 check "and one does, naming the command as --as says, cut at 60 characters" 'Job jt-call-left ended with exit 0 after … s: `nap 2 # and a comment long enough that the message cuts it s…`. `job log jt-call-left` shows its output.' "$(heard)"
+JOB_REMIND_CALL_AT=4 JOB_REMIND_AT="2 30" as_agent "$job" call jt-call-reminded --within 1 -- "$scratch/until-two" "$received" >/dev/null
+told jt-call-reminded
+check "a call left running reminds the agent once at a mark of its own and at those of every job, in the order of time" \
+    'Job jt-call-reminded is still running, 2 s after it started
+Job jt-call-reminded is still running, 4 s after it started
+Job jt-call-reminded ended with exit 0 after … s' "$(heard | sed 's/: `.*//')"
+mkdir "$scratch/sleeps"
+printf '#!/bin/sh\necho "$1" >> "%s"\nexec "%s" "$1"\n' "$scratch/slept" "$(type -P sleep)" > "$scratch/sleeps/sleep"
+chmod +x "$scratch/sleeps/sleep"
+PATH=$scratch/sleeps:$PATH as_agent "$job" call jt-call-default --within 1 -- timeout 2 tail -f /dev/null >/dev/null
+told jt-call-default
+heard >/dev/null
+check "which is 5 minutes after its start unless it is given" yes "$(head -n 1 "$scratch/slept" | grep -qxE '299|300' && echo yes)"
+# jt-held-beside, started after it, has had its reminder by the time the held call's command ends.
+JOB_REMIND_CALL_AT=1 JOB_REMIND_AT=30 as_agent "$job" call jt-call-held --no-window -- "$scratch/until-told" "$received" &
+held=$!
+JOB_REMIND_AT="2 30" as_agent "$job" run jt-held-beside -- "$scratch/until-told" "$received" >/dev/null
+wait "$held"
+told jt-held-beside
+check "a call that has not returned reminds of nothing" \
+    'Job jt-held-beside is still running, 2 s after it started
+Job jt-held-beside ended with exit 0 after … s' "$(heard | sed 's/: `.*//')"
 asked=$(as_agent "$job" call jt-call-asks --within 20 --as 'ask' -- bash -c 'read -r a < /dev/tty; exit 4')
 check "a call that waits for input says a message will tell its end" \
     "$(asks_line jt-call-asks), and a message will say when it ends" "$asked"
@@ -946,14 +980,15 @@ check "a call with no window whose command waits for input returns at once, and 
 
 # --- the jobs a session started that still run
 
-# session_job <session> <origin> <args>...: job, run by a command of <session>, an agent spawned for <origin> or none.
+# session_job <session> <origin> <args>...: job, run by a command of <session>, an agent spawned for the session at <origin> or none.
 session_job() {
     HOME=$home CLAUDE_PID=$apid TMUX_PANE=$apane CLAUDE_CODE_SESSION_ID=$1 env ${2:+MX_ORIGIN_SESSION="$2"} "$job" "${@:3}"
 }
 session_job s-mine "" run jt-r-run -- bash -c 'sleep 6201' sk4Hq9ZtW2mV7xLp3RfN8bYc6DgJ1aKe >/dev/null
 session_job s-mine "" call jt-r-call --within 1 --as $'nap sk4Hq9ZtW2mV7xLp3RfN8bYc6DgJ1aKe\nwake \\\n up' -- sleep 6202 >/dev/null
-session_job s-sub s-mine run jt-r-spawned --as "$as_text" -- sleep 6203 >/dev/null
-session_job s-other "" run jt-r-other -- sleep 6204 >/dev/null
+origin='{"pid":4,"session":"s-mine"}'
+session_job s-sub "$origin" run jt-r-spawned --as "$as_text" -- sleep 6203 >/dev/null
+session_job s-other s-bare run jt-r-other --until-stopped -- sleep 6204 >/dev/null
 session_job s-mine "" run jt-r-ended -- true >/dev/null
 session_job s-mine "" call jt-r-window --no-window -- sleep 6205 >/dev/null 2>&1 &
 window=$!
@@ -962,24 +997,28 @@ listed() { "$job" running --json "$@" | jq -c 'sort_by(.job)[] | [.job, .session
 check "a session's running jobs: a run, a call that returned without its job, and the run of an agent spawned for it; the lines of a call's text kept apart; not a call that has not returned, a job that ended, nor another session's" \
     "[\"jt-r-call\",\"s-mine\",null,$apid,false,\"nap [redacted]; wake up\",\"sleep 6202\"]
 [\"jt-r-run\",\"s-mine\",null,$apid,false,null,\"bash -c sleep 6201 [redacted]\"]
-[\"jt-r-spawned\",\"s-sub\",\"s-mine\",$apid,false,\"$as_text\",\"sleep 6203\"]" \
+[\"jt-r-spawned\",\"s-sub\",$origin,$apid,false,\"$as_text\",\"sleep 6203\"]" \
     "$(listed --session s-mine)"
 check "and without a session, every session's" "jt-r-call jt-r-other jt-r-run jt-r-spawned" \
     "$("$job" running --json | jq -r 'map(.job) | sort | join(" ")')"
+check "and that of an agent an older mx spawned, which names its session by the id alone" 'jt-r-other {"session":"s-bare"}' \
+    "$("$job" running --json --session s-bare | jq -r '.[] | "\(.job) \(.origin)"')"
+check "the one started as running until it is stopped is listed so" "jt-r-other" \
+    "$("$job" running --json | jq -r '.[] | select(.until_stopped).job')"
 check "and for a person one line each, the oldest first, named as --as says" \
     "jt-r-run  since $(sed -n 's/^started=//p' "$JOB_STATE_DIR/jt-r-run/meta")  bash -c sleep 6201 [redacted]|jt-r-spawned|$as_text" \
     "$("$job" running --session s-mine | sed -n '1p;3{s/  since [^ ]*  /|/;p}' | paste -sd'|')"
 check "job log names a call by its text, its secrets redacted" "jt-r-call running  nap [redacted]; wake up" "$("$job" log jt-r-call | head -n 1)"
-# older_job <name> <start>: jt-r-run as a job without origin, call and as in its meta left it, started then.
+# older_job <name> <start>: jt-r-run as a job without until_stopped, origin, call and as in its meta left it, started then.
 older_job() {
     mkdir -p "$scratch/older/$1"
-    sed "/^origin=/d;/^call=/d;/^as=/d;s/^started=.*/started=$2/" "$JOB_STATE_DIR/jt-r-run/meta" > "$scratch/older/$1/meta"
+    sed "/^until_stopped=/d;/^origin=/d;/^call=/d;/^as=/d;s/^started=.*/started=$2/" "$JOB_STATE_DIR/jt-r-run/meta" > "$scratch/older/$1/meta"
 }
 older_job jt-r-after-the-clock-change 2026-10-25T02:10:00+01:00
 older_job jt-r-before-it 2026-10-25T02:50:00+02:00
 check "a job an older job started is listed too, by when it started and not by what the clock read" \
-    'jt-r-before-it null null|jt-r-after-the-clock-change null null' \
-    "$(JOB_STATE_DIR=$scratch/older "$job" running --json | jq -r '.[] | "\(.job) \(.origin) \(.as)"' | paste -sd'|')"
+    'jt-r-before-it false null null|jt-r-after-the-clock-change false null null' \
+    "$(JOB_STATE_DIR=$scratch/older "$job" running --json | jq -r '.[] | "\(.job) \(.until_stopped) \(.origin) \(.as)"' | paste -sd'|')"
 for name in jt-r-run jt-r-call jt-r-spawned jt-r-other; do "$job" stop "$name" >/dev/null; done
 kill -TERM "$window"
 wait "$window"

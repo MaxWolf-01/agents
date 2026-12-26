@@ -21,7 +21,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
 from collections.abc import Callable, Iterator
 from datetime import timedelta
 from pathlib import Path
@@ -31,7 +30,7 @@ import pytest
 import retro_collect
 import retro_run
 from history import InMemory
-from retro_checks import FIRST, SINCE, SLOW_SUITE, Transcript, at, checked_out, git, last_logged, ticket
+from retro_checks import FIRST, SINCE, SLOW_SUITE, Transcript, at, checked_out, eventually, git, last_logged, ticket
 from retro_decisions import WORKFLOW, Terms, dirname
 
 WEEK, DAY = timedelta(weeks=1), timedelta(days=1)
@@ -80,15 +79,6 @@ def alive(pid: int) -> bool:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
     except (FileNotFoundError, ProcessLookupError, IndexError):  # a process exiting mid-read raises the second
         return False
-
-
-def eventually(check: Callable[[], bool], seconds: float = 30) -> bool:
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        if check():
-            return True
-        time.sleep(0.1)
-    return check()
 
 
 # ── whole runs ───────────────────────────────────────────────────────────────
@@ -222,9 +212,13 @@ def test_a_resumed_run_keeps_its_period_and_runs_only_the_stages_that_left_out_a
     monkeypatch.delenv("STUB_FAILS_AT")
     (stub / "order").unlink()
 
-    def resume() -> Path:
-        return retro_run.run_retro(repo, tmp_path / "data", [], resume=run, model="claude-sonnet-5-5", effort="medium")
+    def resume(stages_only: bool = False) -> Path:
+        return retro_run.run_retro(repo, tmp_path / "data", [], resume=run, model="claude-sonnet-5-5", effort="medium", stages_only=stages_only)
 
+    head = git(repo / "agent", "rev-parse", "HEAD")
+    assert resume(stages_only=True) == run
+    assert last_logged(tmp_path) == f"stages done; the report is {run / 'report.md'}"
+    assert git(repo / "agent", "rev-parse", "HEAD") == head, "a run of its stages alone commits nothing"
     assert resume() == run
     assert ran(stub) == ["follow up", "go deep", "lens pass", "synthesize"], "the stage that wrote what it owes ran once"
     message = git(repo / "agent", "log", "-1", "--format=%B")

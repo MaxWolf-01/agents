@@ -16,6 +16,7 @@ import itertools
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -23,14 +24,16 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 import weakref
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from check import BIN, bin_module, uv_homes  # tests/ is on sys.path in every test that imports this
 
@@ -56,6 +59,9 @@ def compiled_once(compile_source):
 
     return source_to_code
 
+
+if TYPE_CHECKING:
+    import forked
 
 importlib.machinery.SourceFileLoader.source_to_code = compiled_once(importlib.machinery.SourceFileLoader.source_to_code)
 
@@ -214,20 +220,22 @@ def kept_status(home: Path, session: str, account: Path | str, at: float, contex
 
 def job(home: Path, name: str, session: str | None, tty: bool = True, pid: int | None = None,
         started: str = "2026-11-01T09:00:00+00:00", command: str = "sudo apt-get install -y pcscd", ended: bool = False,
-        origin: str = "", agent: tuple[int, str] | None = None, call: bool = False, returned: bool = False, as_: str = "") -> Path:
+        origin: str = "", origin_agent: tuple[int, str] | None = None, agent: tuple[int, str] | None = None, call: bool = False, returned: bool = False, as_: str = "",
+        until_stopped: bool = False) -> Path:
     """A job as `job` leaves it in the job state directory under `home`: the meta its runner writes on entry (`cmd_exec`
     in mx/bin/job, whose shape this copies), naming
     the session that started it (none where `session` is None), the one its starter was spawned for (`origin`), the pid
-    and start of the process that session ran in (`agent`), and whether it runs `--tty`; the status line it
+    and start of the process each ran in (`agent`, `origin_agent`; without the second, `origin` is a bare id), and whether it runs `--tty` and `--until-stopped`; the status line it
     writes on exit where the job has `ended`; and the claim a `call` makes once it has `returned` without its job.
     Its runner is this test's own process unless `pid` names another."""
     d = home / ".local/state/jobs" / name
-    address = json.dumps({"base": "claude", "unattended": False, "pid": agent[0], "started": agent[1], "session": session, "pane": ""}) if agent else ""
+    address = lambda of, ran_in: json.dumps({"base": "claude", "unattended": False, "pid": ran_in[0], "started": ran_in[1], "session": of, "pane": ""})
     (d / "status").unlink(missing_ok=True)
     if returned:
         (d / "claim").mkdir(parents=True, exist_ok=True)
-    page(d / "meta", f"pid={pid or os.getpid()}\nborn={born(pid or os.getpid())}\nstarted={started}\ncwd={home}\nawake=0\ntty={int(tty)}\n"
-                     f"session={session or ''}\nagent={address}\nunknown=\norigin={origin}\ncall={int(call)}\nas={as_}\ncmd={command}\n")
+    page(d / "meta", f"pid={pid or os.getpid()}\nborn={born(pid or os.getpid())}\nstarted={started}\ncwd={home}\nawake=0\ntty={int(tty)}\nuntil_stopped={int(until_stopped)}\n"
+                     f"session={session or ''}\nagent={address(session, agent) if agent else ''}\nunknown=\n"
+                     f"origin={address(origin, origin_agent) if origin_agent else origin}\ncall={int(call)}\nas={as_}\ncmd={command}\n")
     if ended:
         page(d / "status", "exit=0 ended=2026-11-01T09:01:00Z secs=60\n")
     return d
@@ -247,6 +255,15 @@ atexit.register(shutil.rmtree, RUN, ignore_errors=True)
 WORLDS: list["World"] = []
 
 
+def hub_process(argv: list[str], env: dict[str, str], stderr) -> "subprocess.Popen | forked.Started":
+    """container-hub started in a session of its own. A scenario in the browsing process (tools/browsing.py) forks it from
+    there, where what it imports is loaded, unless it is another copy than this checkout's."""
+    forked = sys.modules.get("forked") if "BROWSED_FOR" in os.environ else None
+    if forked and argv[0] == str(BIN / "container-hub"):
+        return forked.Started(argv, env, stderr.fileno())
+    return subprocess.Popen(argv, env=env, stdout=subprocess.DEVNULL, stderr=stderr, start_new_session=True)
+
+
 class Hub:
     """A hub process on a HOME of its own under `scratch`, listening on its socket, with no tmux server to type into:
     a host as another host's hub reaches it."""
@@ -261,8 +278,7 @@ class Hub:
         self.proc = None
 
     def start(self) -> None:
-        self.proc = subprocess.Popen(self.argv, env=self.env, stdout=subprocess.DEVNULL, stderr=self.log.open("a"),
-                                     start_new_session=True)
+        self.proc = hub_process(self.argv, self.env, self.log.open("a"))
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline and self.proc.poll() is None:
             try:
@@ -293,6 +309,66 @@ class Hub:
         entry.write_text(json.dumps({"pid": process.pid, "procStart": started(process.pid), "sessionId": session,
                                      "status": "idle", "statusUpdatedAt": int(time.time() * 1000), "cwd": str(self.home)}))
         return process
+
+
+class Line:
+    """The line to a peer: a socket at `path` that carries each connection to the peer's own at `to`, and back. While
+    `holds` says so of a request's path, the request is taken and nothing of its answer comes, nor more of an answer
+    under way, an event stream's. `asked` names each request's path and `back` what came back for it."""
+
+    def __init__(self, path: Path, to: Path):
+        self.path, self.to, self.holds = path, to, lambda _: False
+        self.asked: list[str] = []
+        self.back: list[tuple[str, bytes]] = []
+        self.changed = threading.Condition()
+        self.listening = socket.socket(socket.AF_UNIX)
+        self.listening.bind(str(path))
+        self.listening.listen(128)
+        threading.Thread(target=self.accept, daemon=True).start()
+
+    def hold(self, holds: Callable[[str], bool] = lambda _: True) -> None:
+        with self.changed:
+            self.holds = holds
+            self.changed.notify_all()
+
+    def let_go(self) -> None:
+        self.hold(lambda _: False)
+
+    def accept(self) -> None:
+        while True:
+            conn, _ = self.listening.accept()
+            threading.Thread(target=self.carry, args=(conn,), daemon=True).start()
+
+    def carry(self, conn: socket.socket) -> None:
+        with conn, socket.socket(socket.AF_UNIX) as peer:
+            head = b""
+            while b"\r\n\r\n" not in head:
+                if not (got := conn.recv(65536)):
+                    return
+                head += got
+            asked = head.split(b" ", 2)[1].decode()
+            self.asked.append(asked)
+            back = b""
+            try:
+                self.free(asked)
+                peer.connect(str(self.to))
+                peer.sendall(head)
+                while True:
+                    for ready in select.select([conn, peer], [], [])[0]:
+                        self.free(asked)
+                        if not (got := ready.recv(65536)):
+                            return
+                        if ready is peer:
+                            back += got
+                        (conn if ready is peer else peer).sendall(got)
+            except OSError:
+                pass  # either end went
+            finally:
+                self.back.append((asked, back))
+
+    def free(self, asked: str) -> None:
+        with self.changed:
+            self.changed.wait_for(lambda: not self.holds(asked))
 
 
 class Unix(http.client.HTTPConnection):
@@ -643,8 +719,9 @@ def listed_jobs(jobs: Path) -> list[dict]:
         ended = (meta.parent / "status").exists() or not Path(f"/proc/{pid}").exists() or said.get("born") != born(pid)
         if ended or said["call"] == "1" and not (meta.parent / "claim").exists():
             continue
-        listed.append({"job": meta.parent.name, "pid": pid, "tty": said["tty"] == "1", "agent": said["agent"] and json.loads(said["agent"]),
-                       "command": command.removesuffix("\n"), **{key: said[key] for key in ("started", "session", "origin", "as")}})
+        listed.append({"job": meta.parent.name, "pid": pid, "tty": said["tty"] == "1", "until_stopped": said["until_stopped"] == "1", "agent": said["agent"] and json.loads(said["agent"]),
+                       "origin": said["origin"] and (json.loads(said["origin"]) if said["origin"].startswith("{") else {"session": said["origin"]}),
+                       "command": command.removesuffix("\n"), **{key: said[key] for key in ("started", "session", "as")}})
     return listed
 
 

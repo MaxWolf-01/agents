@@ -156,7 +156,7 @@ test("an effort given with the work is the one it runs at, in the default's plac
 	assert.equal(windowRuns()[windowRuns().indexOf("--effort") + 1], "medium");
 });
 
-test("a review goes to the family that did not write it, and a drain's work stays on the drain's subscription", async () => {
+test("a review goes to the family that did not write it", async () => {
 	const { home: at, store } = home();
 	const says = async (work: Omit<Parameters<typeof spawn>[1], "dir" | "name" | "prompt">) => {
 		answering({ ...OPEN, "tmux has-session": { code: 1 }, "tmux new-session": { out: "%5 4242\n" } });
@@ -164,7 +164,6 @@ test("a review goes to the family that did not write it, and a drain's work stay
 	};
 	assert.match(await says({ kind: "review" }), /^gemini-4-neon at high effort/);
 	assert.match(await says({ kind: "review", wrote: "gemini" }), /^claude-opus-5-6 at high effort/);
-	assert.match(await says({ kind: "light", drain: "claude/personal" }), /^claude-opus-5-6 at low effort on claude\/personal, .*; stands in for gemini-4-neon: the work stays on claude\/personal\.$/);
 });
 
 test("where another model stands in the answer names the default, and a subscription that cannot be read is named", async () => {

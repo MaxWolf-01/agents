@@ -4,6 +4,7 @@ No session here runs in a tmux pane: what the hub does in tmux, and what only it
 """
 
 import hashlib
+import json
 import os
 import shutil
 import urllib.parse
@@ -75,6 +76,9 @@ def test_a_page_under_no_ticket_is_of_the_ticket_its_session_committed_on_last(w
     w.committed(alpha / "agent", "drop-zone", ORCHESTRATOR)
     later = w.opened(page(w.home / "notes/later.html"), ORCHESTRATOR, cwd=str(alpha))
     assert (later["unit"], w.member_of(later)["ticket"], w.view(ORCHESTRATOR)["tree"]) == (ORCHESTRATOR, "drop-zone", "drop-zone")
+    (alpha / "agent/tickets/drop-zone.md").unlink()
+    after = w.opened(page(w.home / "notes/after.html"), ORCHESTRATOR, cwd=str(alpha))
+    assert w.member_of(after)["ticket"] == "csv-import", "that ticket retired, it is of the one before"
 
 
 # --- a unit's title
@@ -375,16 +379,16 @@ def waiting(w: InProcess) -> InProcess:
     """NOVICE's session, idle, with three jobs of its own that run, and one of an agent spawned for it."""
     w.opened(page(w.home / "notes/scratch.html"), NOVICE)
     w.registered(NOVICE)
-    w.job("backend-wait", NOVICE, tty=False, command="dispatch wait backend", agent=(os.getpid(), SELF_STARTED), started="2026-10-12T15:25:00+02:00")
-    w.job("review-watch", NOVICE, tty=False, command="diffview a..b --watch --open", started="2026-10-12T13:27:00+00:00")
+    w.job("backend-wait", NOVICE, tty=False, command="gh pr checks --watch", agent=(os.getpid(), SELF_STARTED), started="2026-10-12T15:25:00+02:00")
+    w.job("review-watch", NOVICE, tty=False, command="diffview a..b --watch --open", until_stopped=True, started="2026-10-12T13:27:00+00:00")
     w.job("make-1a2b3c", NOVICE, tty=False, command="bash -c 'eval make test'", as_="make test", call=True, returned=True,
           started="2026-10-12T13:26:00+00:00")
-    w.job("docs-survey", "5ba5ba5b-0000-4000-8000-00000000000a", tty=False, origin=NOVICE, command="make docs", as_="subagent docs",
+    w.job("docs-survey", "5ba5ba5b-0000-4000-8000-00000000000a", tty=False, origin=NOVICE, origin_agent=(os.getpid(), SELF_STARTED), command="make docs", as_="subagent docs",
           started="2026-10-12T13:28:00+00:00")
     return w
 
 
-RUNNING = [("backend-wait", "dispatch wait backend", False), ("make-1a2b3c", "make test", False),
+RUNNING = [("backend-wait", "gh pr checks --watch", False), ("make-1a2b3c", "make test", False),
            ("review-watch", "diffview a..b --watch --open", True), ("docs-survey", "subagent docs", False)]
 """The oldest first, each as --as names it."""
 
@@ -421,6 +425,37 @@ def test_a_cleared_session_waits_on_the_jobs_its_process_started_and_on_those_of
     waiting.opened(page(waiting.home / "notes/cleared.html"), cleared)
     waiting.registered(cleared, file=NOVICE[:8])  # the same process, the registry naming its new id
     assert waits(waiting, cleared) == [RUNNING[0], RUNNING[3]]
+
+
+def releasable(w: InProcess, session: str) -> Path:
+    """The session with a transcript of this host's own; where a release of it is written."""
+    written(path := transcript_of(w, session), line(type="user", sessionId=session))
+    return path.with_name(f"{session}.release.json")
+
+
+def test_a_session_moves_to_another_host_only_once_its_jobs_have_ended(waiting: InProcess) -> None:
+    hub, release = waiting.hub, releasable(waiting, NOVICE)
+    status, answer = hub.release({"to": "laptop", "unit": NOVICE})
+    assert (status, answer["error"], release.exists()) == (409, "jobs of its own still run on this host: backend-wait, make-1a2b3c, "
+                                                           "review-watch (runs until it is stopped), docs-survey", False)
+    waiting.ended(NOVICE)
+    for name in ("backend-wait", "make-1a2b3c", "docs-survey"):
+        waiting.job(name, NOVICE, tty=False, ended=True)
+    status, answer = hub.release({"to": "laptop", "unit": NOVICE})
+    assert (status, answer["error"], release.exists()) == (
+        409, "a job of its own still runs on this host: review-watch (runs until it is stopped)", False), "one that ended too"
+    waiting.job("review-watch", NOVICE, tty=False, ended=True)
+    status, answer = hub.release({"to": "laptop", "unit": NOVICE})
+    assert (status, [r["unit"] for r in answer["released"]], json.loads(release.read_text())["to"]) == (200, [NOVICE], "laptop")
+
+
+def test_a_session_whose_jobs_cannot_be_read_moves_nowhere(waiting: InProcess) -> None:
+    def refused() -> list[dict]:
+        raise ChildProcessError("job: broken")
+
+    release, waiting.hub.listed_jobs = releasable(waiting, NOVICE), refused
+    status, answer = waiting.hub.release({"to": "laptop", "unit": NOVICE})
+    assert (status, answer["error"], release.exists()) == (409, "whether a job of its own still runs could not be read: job: broken", False)
 
 
 # --- a file pasted or dropped into a unit's box

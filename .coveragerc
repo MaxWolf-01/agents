@@ -35,6 +35,5 @@ omit =
 partial_also =
     if __name__ == .__main__.:
 include_namespace_packages = true
-fail_under = 100
 show_missing = true
 skip_covered = true

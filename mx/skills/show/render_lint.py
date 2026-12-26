@@ -73,7 +73,7 @@ import shutil
 import sys
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
@@ -499,9 +499,33 @@ def main(args: Args, browse: Callable[[Args], list[dict]] = chromium) -> int:
 
 def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
             clock: Callable[[], float] = time.monotonic) -> list[dict]:
-    """One address, in a tab of its own, at each width: at rest, in a window as tall as the page, at
-    the top. A later width resizes the same tab rather than loading the page again. `slow` is what
-    the page raises when it outlasts the patience it was given to load.
+    """What one address, in a tab of its own, holds at each width it comes to rest at (`at_widths`)."""
+    path = str(spec).partition("#")[0].partition("?")[0]
+    found: list[dict] = []
+    made: set[tuple] = set()
+    for width, restless in at_widths(page, spec, args, slow, clock):
+        if restless:
+            found.append(unmeasurable(width, restless))
+            continue
+        here = page.evaluate(MEASURE, args.pad)
+        for f in [f for f in here if same(f) not in made]:
+            f["width"] = width
+            if args.crops:
+                b, m = f["box"], 24
+                out = args.crops / f"{Path(path).stem}-{len(found) + 1:02d}-{f['kind']}.png"
+                page.screenshot(path=str(out), full_page=True, clip={"x": max(0, b["x"] - m), "y": max(0, b["y"] - m), "width": b["w"] + 2 * m, "height": b["h"] + 2 * m})
+                f["crop"] = str(out)
+            found.append(f)
+        made |= {same(f) for f in here}
+    return found
+
+
+def at_widths(page: Page, spec: Path, args: Args, slow: type[Exception],
+              clock: Callable[[], float] = time.monotonic) -> Iterator[tuple[int, str]]:
+    """Bring one address to each width in turn: at rest, in a window as tall as the page, at the top. Yields the
+    width, and why the page never rested there, which ends the walk; empty where it did. A later width resizes the
+    same tab rather than loading the page again. `slow` is what the page raises when it outlasts the patience it was
+    given to load.
 
     The patience is each width's, not each wait's: the rests and the scroll at one width share one
     deadline, and the load shares the first width's."""
@@ -516,9 +540,8 @@ def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
     try:
         page.goto(url, timeout=args.patience * 1000)
     except slow:
-        return [unmeasurable(args.width, f"still loading after {args.patience:g}s")]
-    found: list[dict] = []
-    made: set[tuple] = set()
+        yield args.width, f"still loading after {args.patience:g}s"
+        return
     narrower = sorted({w for w in (round(args.width / 1.5), 700) if w < args.width}, reverse=True)
     for n, width in enumerate([args.width, *(narrower if args.narrow else [])]):
         if n:
@@ -536,18 +559,9 @@ def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
             still, left = at_rest(page, loading, args, left, clock)
         if not still:
             waiting = loading or page.evaluate(UNRENDERED)
-            return [*found, unmeasurable(width, f"still {'loading' if waiting else 'moving'} after {args.patience:g}s")]
-        here = page.evaluate(MEASURE, args.pad)
-        for f in [f for f in here if same(f) not in made]:
-            f["width"] = width
-            if args.crops:
-                b, m = f["box"], 24
-                out = args.crops / f"{Path(path).stem}-{len(found) + 1:02d}-{f['kind']}.png"
-                page.screenshot(path=str(out), full_page=True, clip={"x": max(0, b["x"] - m), "y": max(0, b["y"] - m), "width": b["w"] + 2 * m, "height": b["h"] + 2 * m})
-                f["crop"] = str(out)
-            found.append(f)
-        made |= {same(f) for f in here}
-    return found
+            yield width, f"still {'loading' if waiting else 'moving'} after {args.patience:g}s"
+            return
+        yield width, ""
 
 
 def same(finding: dict) -> tuple:
