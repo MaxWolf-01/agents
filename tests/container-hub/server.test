@@ -2275,6 +2275,9 @@ def a_restart() -> None:
     tmux("-f", "/dev/null", "new-session", "-d", "-s", "restart", "-x", "100", "-y", "20", shlex.join(["exec", sys.executable, str(recorder), str(typed_in)]))
     pane, pane_pid = tmux("display-message", "-p", "-t", "restart:", "#{pane_id} #{pane_pid}").split()
     in_pane = lambda session, status="idle": registered(session, status, pid=int(pane_pid), started=start_of(pane_pid), tmux=f"restart:@0.{pane}", cwd=theta)
+    # on a newer mx than any installed, or the hub would type /reload-plugins in beside what is checked
+    for session in (RESTARTED, AFTER):
+        page(HOME / ".claude/plugins/data/mx-MaxWolf-01/sessions" / session, "99.0.0\n")
     in_pane(RESTARTED)
     silent = socket.socket(socket.AF_UNIX)  # a peer that answers a request for its token and nothing else
     silent.bind(str(SCRATCH / "silent-peer.sock"))
@@ -2300,10 +2303,11 @@ def a_restart() -> None:
 
     restarts = lambda: log.read_text().count("running again")
     edited(0)
-    again = subprocess.Popen([script, "--socket", str(SCRATCH / "again.sock"), "--port", str(port), "--state", str(SCRATCH / "again-state"),
-                              "--peer", f"silent={SCRATCH / 'silent-peer.sock'}", "--tmux-socket", str(TMUX_SOCKET), "--clear-wait", "60"],
-                             env={**ENV, "PATH": f"{gated.parent}:{ENV['PATH']}"}, stdout=subprocess.DEVNULL, stderr=log.open("w"),
-                             start_new_session=True)
+    started = lambda: subprocess.Popen([script, "--socket", str(SCRATCH / "again.sock"), "--port", str(port), "--state", str(SCRATCH / "again-state"),
+                                        "--peer", f"silent={SCRATCH / 'silent-peer.sock'}", "--tmux-socket", str(TMUX_SOCKET), "--clear-wait", "60"],
+                                       env={**ENV, "PATH": f"{gated.parent}:{ENV['PATH']}"}, stdout=subprocess.DEVNULL, stderr=log.open("a"),
+                                       start_new_session=True)
+    again = started()
     held: list[socket.socket] = []
     try:
         settles("a hub from its own bin/ starts", 0, answers, within=60)
@@ -2377,6 +2381,25 @@ def a_restart() -> None:
         check("the paste under way is typed whole, and its Enter", (True, 200, True, True),
               (half_typed, status, all(i.encode() in typed_in.read_bytes() for i in images), typed_in.read_bytes().endswith(b"\r")))
         settles("...and then the new code answers", 3, answers, within=30)
+
+        # --- a-hub-started-anew-answers-at-once: killed, and started as its service starts it, while git answers nothing
+        ask("POST", "/api/open", {"target": str(page(theta / "agent/show/restart/after.html")), "session": AFTER})  # or its unit goes with it
+        kept = SCRATCH / "again-state/last-read.json.gz"
+        states = lambda units: {u["unit"]: (u["tree"], u["state"]) for u in units if u["unit"] in (RESTARTED, AFTER)}
+        left = {RESTARTED: ("restart", "ended"), AFTER: ("restart", "idle")}
+        settles("the hub keeps what it reads", left, lambda: kept.exists() and states(json.loads(gzip.decompress(kept.read_bytes()))["read"][0]["units"]),
+                within=hub.KEEP_EVERY + 30)
+        os.killpg(again.pid, signal.SIGKILL)
+        again.wait()
+        for entry in (HOME / ".claude/sessions").glob("*.json"):
+            if json.loads(entry.read_text())["sessionId"] == AFTER:
+                entry.unlink()
+        with git_held.open() as holding:
+            fcntl.flock(holding, fcntl.LOCK_EX)
+            again = started()
+            settles("killed, and started anew, it answers", 3, answers, within=60)
+            check("...with each unit as it was last read, and a session that ended meanwhile as ended",
+                  {RESTARTED: ("restart", "ended"), AFTER: ("restart", "ended")}, states(ask("GET", "/api/hub")[2]["units"]))
     finally:
         for one in (*held, silent):
             one.close()
