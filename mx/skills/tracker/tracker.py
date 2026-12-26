@@ -223,10 +223,10 @@ def data(source: Annotated[str, tyro.conf.Positional] = "", called: str = "") ->
     if source == "-" or (source and source.endswith(".md")):
         alone = source == "-"
         path = Path(called or "<stdin>") if alone else Path(source)
-        text = sys.stdin.read() if alone else path.read_text()
+        text = sys.stdin.read() if alone else text_at(path)
         ticket = read(path, text)
         # a file read by path is read in the tracker its directory holds, so its references resolve
-        beside = {} if alone else {one: one.read_text() for one in sorted(path.parent.glob("*.md"))}
+        beside = {} if alone else {one: text_at(one) for one in sorted(path.parent.glob("*.md"))}
         tracker = Tracker(path.parent, {}, {}, {}) if alone else tracker_of(path.parent, {**beside, path: text})
         refuse(ticket.refusals if alone else refusals_of(ticket, tracker))
         printed(tracker, [ticket])
@@ -853,8 +853,18 @@ def ranged(ticket: Ticket, branches: Sequence[Branch]) -> dict[str, str]:
 
 def save(tracker: Tracker, message: str, tickets: Sequence[Ticket]) -> None:
     for one in tickets:
-        one.path.write_text(one.text)
+        write(one)
     commit_tickets(tracker, message, [one.path for one in tickets])
+
+
+def text_at(path: Path) -> str:
+    """A ticket file's text, a byte that is no UTF-8 kept as git's output keeps one: `read` refuses it by
+    its line, and a write to the ticket leaves it as it is."""
+    return path.read_text(errors="surrogateescape")
+
+
+def write(ticket: Ticket) -> None:
+    ticket.path.write_text(ticket.text, errors="surrogateescape")
 
 
 def commit_tickets(tracker: Tracker, message: str, paths: Sequence[Path]) -> None:
@@ -1608,7 +1618,7 @@ def drop(slug: Annotated[str, tyro.conf.Positional], message: str = "") -> int:
     run(top, "git", "rm", "-q", str(dropping.path.relative_to(top)))
     for ticket in unblocked:
         print(f"+ drop {slug} from {ticket.slug}'s blocked-by", flush=True)
-        ticket.path.write_text(ticket.text)
+        write(ticket)
         run(top, "git", "add", str(ticket.path.relative_to(top)))
     commit_tickets(tracker, message or f"drop {slug}", [dropping.path, *[one.path for one in unblocked]])
     print(f"dropped {slug}")
@@ -2059,6 +2069,7 @@ class Report:
     refusals: list[Refusal]
 
 
+NO_UTF8 = re.compile("[\udc80-\udcff]")  # what `surrogateescape` makes of a byte that is none
 FENCED = re.compile(r"^(```|~~~).*?^\1", re.MULTILINE | re.DOTALL)
 BULLET = re.compile(r"^(\s*)-\s+(\S.*)$")
 HEADING = re.compile(r"^##\s+(.+?)\s*$")
@@ -2127,6 +2138,9 @@ def bullets(lines: Sequence[tuple[int, str]]) -> list[Bullet]:
 def read(path: Path, text: str) -> Ticket:
     """A ticket file as data, with everything in it no reader could read collected as refusals."""
     refusals: list[Refusal] = []
+    written_as, text = text, NO_UTF8.sub("\N{REPLACEMENT CHARACTER}", text)
+    if text != written_as:
+        refusals.append(Refusal(path, written_as[:NO_UTF8.search(written_as).start()].count("\n") + 1, "this line holds a byte that is no UTF-8"))
     meta, at, body_line, body = frontmatter(path, text, refusals)
     lines = [(body_line + n, line) for n, line in enumerate(unfenced(body).splitlines())]
     # the bullets and headings are found in the unfenced text, where a shape the ticket quotes is
@@ -2155,7 +2169,7 @@ def read(path: Path, text: str) -> Ticket:
         slug=path.stem, path=path, meta=meta, at=at, title=title,
         brief=brief_of(written), body=body, sections=written, questions=questions,
         assumptions=assumptions, resolved=resolved, properties=properties, criteria=criteria,
-        cites=cites, refusals=sorted(refusals, key=lambda r: (r.line, r.what)), text=text,
+        cites=cites, refusals=sorted(refusals, key=lambda r: (r.line, r.what)), text=written_as,
     )
 
 
@@ -2631,7 +2645,7 @@ def tracker_of(root: Path, texts: dict[Path, str] | None = None, start: Path | N
     """The tracker `root` holds, or exactly the files `texts` names: the commit hook reads the
     staged text of every ticket the index has, never the worktree's. `start` is where its code repo is
     looked for (`repos_beside`), the working directory where none is given."""
-    said = texts if texts is not None else {path: path.read_text() for path in sorted(root.glob("*.md"))}
+    said = texts if texts is not None else {path: text_at(path) for path in sorted(root.glob("*.md"))}
     code, agent = repos_beside(root, start or Path.cwd())
     return replace(indexed(root, said), code=code, agent=agent, repos_toml=listing_text(root), repo_at=rooted_at)
 

@@ -344,6 +344,20 @@ def test_a_date_no_calendar_has_is_refused_at_the_ticket_that_writes_it(lamp: Pr
     assert f"{path}:1: frontmatter is not YAML, month must be in 1..12" in lamp.check(path)
 
 
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_byte_that_is_no_utf_8_is_refused_at_its_line_and_survives_a_write(tickets: Path, repo: Path) -> None:
+    path = ticket(tickets, "one-flow")
+    path.write_bytes(path.read_bytes() + b"A caf\xe9.\n")
+    git(repo, "add", "-A")
+    refusal = f"{path}:{len(path.read_bytes().splitlines())}: this line holds a byte that is no UTF-8"
+    for reader in (["check"], ["check", str(path)], ["data"], ["data", str(path)]):
+        said = run(repo, *reader)
+        assert said.code == 1 and refusal in said.said, said.said
+    assert run(repo, "set", "one-flow", "priority=2").code == 0
+    assert path.read_bytes().endswith(b"A caf\xe9.\n") and b"priority: 2" in path.read_bytes()
+
+
 def test_a_field_written_twice_is_set_once(lamp: Project) -> None:
     """YAML reads the last of the two, which a merge of two branches that each added the field leaves."""
     path = lamp.ticket("one-flow", unseen="true")
