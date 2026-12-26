@@ -4,7 +4,15 @@ You run the go-deep stage of a workflow retro over max's sessions from {{since}}
 
 {{focus}}
 
-The run directory, `{{run}}`, is your working directory and the only place you write. It holds `notes/` (stage 2's fresh reading of the period, and in `notes/sample-*.md` of the older sample, from before it), `follow-up.md` (what the period did to each standing finding), `again.md` (what max had to say again, each held against the rule that says it), `prompting/evidence.md` (a month of his messages as models sorted them, with numbers by week and cases), `prompting/<session>.md` (the month's conversations), `previous/` (the earlier reports), the digests in `sessions/` and `sample/`, `git/<repo>.md`, `versions.md` and `permissions/`. The report's rules and the weighing are `{{skills}}/retro/REPORT.md`. Read it, then `follow-up.md`, `again.md`, `prompting/evidence.md` and every file in `notes/`.
+The run directory, `{{run}}`, is your working directory and the only place you write. It holds:
+
+- `notes/`: stage 2's fresh reading of the period, and in `notes/sample-*.md` of the older sample, from before it.
+- `follow-up.md`: what the period did to each standing finding; `previous/`, the earlier reports.
+- `prompting/evidence.md`: a month of max's messages as models sorted them, with numbers by week and cases; `prompting/<session>.md`, the month's conversations.
+- `again.md`: what he had to say again in it, each held against the rule that says it.
+- `sessions/` and `sample/`, the digests; `git/<repo>.md`, `versions.md` and `permissions/`.
+
+The report's rules and the weighing are `{{skills}}/retro/REPORT.md`. Read it, then `follow-up.md`, `again.md`, `prompting/evidence.md` and every file in `notes/`.
 
 You may read the repos below and run git's read commands in them as `git -C <repo> <command>`:
 

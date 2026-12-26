@@ -229,7 +229,7 @@ def evidence(drawn: dict) -> str:
         "None is a target, and the order of a list ranks nothing: what a stage takes up, it takes up by the weighing, on cases it has read in their sessions.\n"
         "A column is the week from that Monday, the first and the last cut short, so read a number against the messages read that week.\n"
         "The groups are found anew by each run, so no earlier run's compare with them, and their names speak to him as \"you\".\n"
-        "Under each stand some of its cases, the newest among them; the conversation around one is `prompting/<session>*.md`, where `NOT HIS WORDS` marks what he sent and did not write.\n",
+        "Under each group stand its clearest case and its newest, under the other readings those both readers sorted alike first; the conversation around one is `prompting/<session>*.md`, where `NOT HIS WORDS` marks what he sent and did not write.\n",
         groups("What set him off", "annoyed", "annoyed or angry"),
         groups("What he had to bring", "supplies", "brought something the agent lacked"),
         groups("What he had to say again", "again", "said before, or a rule the agent had"),

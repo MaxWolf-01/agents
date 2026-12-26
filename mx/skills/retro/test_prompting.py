@@ -99,7 +99,8 @@ MONTH = [*(one(n, "2026-12-14") for n in range(19)),  # a week too thin for a ba
          one(4, text="the shape should be flat", level="design", steer="same"), *(one(n) for n in range(5, 25))]
 GROUPS = {"annoyed": {"groups": [{"name": "it was slow", "ids": [1], "best": 1}], "no_case": [0]},
           "supplies": {"groups": [{"name": "a face, his alone", "ids": [1], "best": 1, "fetchable": False},
-                                  {"name": "a log, fetchable", "ids": [0], "best": 0, "fetchable": True}], "no_case": []}}
+                                  {"name": "a log, fetchable", "ids": [0], "best": 0, "fetchable": True}], "no_case": []},
+          "again": {"groups": [{"name": "that it is slow", "ids": [0], "best": 0}], "no_case": []}}
 ANSWERS = [{"at": f"2026-12-21T1{n}:00:00Z", "session": SID, "question": "Ship?", "text": f"answer {n}", "typed": False, "took": took}
            for n, took in enumerate(["none", "none", "as it stood", "added to", "as it stood"])]
 
@@ -141,15 +142,16 @@ def section(title: str) -> str:
     ("What set him off", ["Of 3 messages sorted twice, both readers marked 1 so, and one alone 1.", "|  | all | 2026-12-14 | 2026-12-21 |", "| messages read | 44 | 19 | 25 |",
                           "| annoyed or angry | 2 | 0 | 2 |", "| it was slow | 1 | 0 | 1 |", 'it was slow:\n\n- "why is it slow again" (95b46b42, 2026-12-21)']),
     ("What he had to bring", ["| a face, his alone (his alone to bring) | 1 | 0 | 1 |", "| a log, fetchable (an agent could have fetched it) | 1 | 0 | 1 |", '- "here is the log you wanted" (']),
-    ("What he had to say again", ["| said before, or a rule the agent had | 1 | 0 | 1 |"]),
+    ("What he had to say again", ["| said before, or a rule the agent had | 1 | 0 | 1 |", 'that it is slow:\n\n- "why is it slow again" (']),
     ("What became of his steering", ["the same of it in 100 % of 3 messages", "| steering messages | 3 | 0 | 3 |", "| nothing changed | 1 | 0 | 1 |", '- "the shape should be flat" (']),
     ("Whether an agent could have guessed it", ["| no, something else | 1 | 0 | 1 |", '(95b46b42, 2026-12-21); an agent guessed: "Make it round."']),
-    ("What his messages do", ["the same of it in 67 % of 3 messages", "| ask for facts, evidence or more detail | 42 | 19 | 23 |"]),
-    ("At which level he talks", ["the same of it in 67 % of 3 messages", "| the shape or approach | 1 | 0 | 1 |"]),
+    ("What his messages do", ["the same of it in 67 % of 3 messages", "| ask for facts, evidence or more detail | 42 | 19 | 23 |", *(f'- "{text}" (' for text in ("the shape should be flat", "message number 24", "message number 23"))]),
+    ("At which level he talks", ["the same of it in 67 % of 3 messages", "| the shape or approach | 1 | 0 | 1 |", '- "the shape should be flat" (']),
     ("The rest, by week", ["| Swearing |  | - | 4 % of 25 |", "| Took none of the options offered |  | - | 40 % of 5 |", '- "answer 1" (95b46b42, 2026-12-21), to the question "Ship?"']),
 ])
 def test_the_later_stages_get_every_reading_with_its_weeks_its_agreement_and_cases(title: str, holds: list[str]) -> None:
     assert [one for one in holds if one not in section(title)] == [], section(title)
+    assert "2 more could not be read" in prompting.evidence(drawn())
 
 
 def test_a_group_shows_its_clearest_case_and_then_its_newest() -> None:
