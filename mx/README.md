@@ -46,7 +46,7 @@ It installs none of them.
 A worker is dispatched to the machine you are on, unless `~/.config/machines.json` lists others (`hosts --help`).
 A project needs a setup command before its first worker (`dispatch --help`, `--setup-cmd`).
 
-In a project with an `agent/` directory, every session you sit at writes its session page, which small models narrate on your subscription, and commits the page's turns to the agent repo.
+In a project with an `agent/` directory, every session you sit at writes its session page, which other model calls narrate on your subscription, and commits the page's turns to the agent repo.
 
 Some of mx is written for max and the machines they use:
 
