@@ -126,16 +126,12 @@ function letGo() {
 // PCM: this machine's process is at the other end, and speaks to the service.
 function stream({ hears, speaks }) {
 	letGo();
-	const own = new AudioContext({ sampleRate: hears });
-	const from = own.createMediaStreamSource(sent.stream);
-	const take = own.audioWorklet
-		.addModule(URL.createObjectURL(new Blob([`registerProcessor("take", class extends AudioWorkletProcessor { constructor() { super(); this.kept = []; } process([input]) { if (input[0]) { this.kept.push(...input[0]); if (this.kept.length >= ${hears / 25}) { const pcm = Int16Array.from(this.kept, (x) => Math.max(-1, Math.min(1, x)) * 32767); this.port.postMessage(pcm.buffer, [pcm.buffer]); this.kept = []; } } return true; } })`], { type: "text/javascript" })))
-		.then(() => {
-			const node = new AudioWorkletNode(own, "take", { numberOfOutputs: 0 });
-			node.port.onmessage = ({ data }) => socket?.readyState === WebSocket.OPEN && socket.send(data);
-			from.connect(node);
-			mic?.port.postMessage({ open: true });
-		});
+	// Firefox joins no two contexts of different rates, so the sound is brought to the service's here.
+	const low = [0, 1].map(() => new BiquadFilterNode(context, { type: "lowpass", frequency: hears * 0.42 }));
+	const take = new AudioWorkletNode(context, "take", { numberOfOutputs: 0, processorOptions: { rate: hears } });
+	take.port.onmessage = ({ data }) => socket?.readyState === WebSocket.OPEN && socket.send(data);
+	mic.connect(low[0]).connect(low[1]).connect(take);
+	mic.port.postMessage({ open: true });
 	// Through an audio element, as the browser's echo cancelling wants it.
 	const out = context.createMediaStreamDestination();
 	$("voice").srcObject = out.stream;
@@ -162,7 +158,8 @@ function stream({ hears, speaks }) {
 		},
 		stop() {
 			this.hush();
-			take.finally(() => own.close());
+			take.port.onmessage = null;
+			mic?.disconnect(low[0]);
 		},
 	};
 }

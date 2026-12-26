@@ -2,10 +2,10 @@
 
 import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
-import type { Inbox } from "../inbox.ts";
 import type { HubConfig, Item, Queue } from "../queue.ts";
-import { type Decision, due, type Effect, type Event, itemOf, left, opensWith, start, type State, step } from "./core.ts";
+import { type Decision, due, type Effect, type Event, itemOf, left, materialOf, opensWith, start, type State, step, toBrief } from "./core.ts";
 import { deliver, follow } from "./hub.ts";
+import type { Mind } from "./mind.ts";
 import { type Sound, type Voice, type VoiceLine } from "./voice.ts";
 import { toTell } from "./waiting.ts";
 
@@ -37,7 +37,9 @@ export interface TalkConfig {
 	hub: HubConfig;
 	/** The hypervisor's store, whose judgments order what waits. */
 	store: string;
-	inbox: Inbox;
+	/** Gives the hypervisor's window what is for it: a word on his life, or an answer that did not arrive. */
+	tell(text: string): Promise<void>;
+	mind: Mind;
 	voice: Voice;
 	decide(state: State): Promise<Decision>;
 	/** How to talk. */
@@ -125,6 +127,18 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 		const at = due(state);
 		if (running && Number.isFinite(at)) timer = setTimeout(() => dispatch({ type: "tick" }), Math.min(Math.max(at - clock(), 0) + 1, 2 ** 31 - 1));
 		screen.state(view());
+		prepare();
+	};
+
+	const briefing = new Set<string>();
+	/** Has the mind read ahead. */
+	const prepare = () => {
+		for (const { id, version } of toBrief(state)) {
+			const item = items.get(id);
+			if (!item?.asked || briefing.has(`${id} ${version}`)) continue;
+			briefing.add(`${id} ${version}`);
+			config.mind.brief(item).then((text) => dispatch({ type: "briefed", item: id, version, text }), (error: Error) => log({ unread: id, why: error.message }));
+		}
 	};
 
 	const run = (effect: Effect, event: Event) => {
@@ -148,7 +162,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 				const item = items.get(effect.answer.item);
 				if (!item) return dispatch({ type: "refused", answer: effect.answer, why: "nothing waits on it any more" });
 				const { words } = effect.answer;
-				const sending = deliver(config.hub, config.inbox, item, effect.answer).then(
+				const sending = deliver(config.hub, config.tell, item, effect.answer).then(
 					() => {
 						gone.push({ item: item.title, words, fate: "sent" });
 						log({ sent: item.id });
@@ -165,8 +179,11 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 			}
 			case "ask": {
 				const about = itemOf(state, state.current);
-				const text = [`max asks, in a talk by voice that is on now: "${effect.words}"`, about && !about.withheld && `They were speaking of "${about.title}" (${about.id}).`, `Answer with the tool answer_aloud, ask ${effect.ask}, within a few seconds where you can: one to three short sentences a voice says to him. Where it takes longer, say with the same tool what you are looking up, then answer once you know.`];
-				return void config.inbox.post({ at: new Date(clock()).toISOString(), from: "max, by voice", text: text.filter(Boolean).join(" "), ping: true }).catch((error) => dispatch({ type: "replied", ask: effect.ask, text: `The hypervisor could not be asked: ${error.message}` }));
+				const said = state.lines.slice(-HISTORY).map(({ who, text }) => ({ who, text }));
+				return void config.mind.answer(effect.words, about && !about.withheld ? items.get(about.id) : undefined, said).then(
+					(text) => dispatch({ type: "replied", ask: effect.ask, text }),
+					(error: Error) => dispatch({ type: "replied", ask: effect.ask, text: `That could not be found out: ${error.message}` }),
+				);
 			}
 			case "end":
 				return void end(event.type !== "stop");
@@ -174,13 +191,13 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 	};
 
 	const open = async (say: string) => {
-		const material = opensWith(state).map((item) => item.material);
+		const material = opensWith(state).map((item) => materialOf(state, item));
 		const more = left(state).length - material.length;
 		const opening = {
 			instructions: [config.prompt.trim(), `It is ${new Date(clock()).toString()}.`, material.length ? `What waits on him, the most important first${more > 0 ? `, and ${more} more after these` : ""}:\n\n${material.join("\n\n")}` : "Nothing waits on him now."].join("\n\n"),
 			history: state.lines.slice(-HISTORY).map(({ who, text }) => ({ who, text })),
 			say,
-			terms: [...new Set([...items.values()].flatMap((item) => item.from.split(", ")[0] ?? []))],
+			terms: termsOf([...items.values()], material),
 		};
 		for (let tries = 1; running; tries++) {
 			try {
@@ -247,7 +264,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 		await Promise.all(underWay);
 		for (const { answer, why } of state.unsent) {
 			const item = items.get(answer.item);
-			await config.inbox.post({ at: new Date(clock()).toISOString(), from: "max, by voice", text: `max answered "${item?.title ?? answer.item}" (${answer.item}) aloud, and it did not reach its session: ${why}. His words: "${answer.words}"` }).catch(() => {});
+			await config.tell(`max answered "${item?.title ?? answer.item}" (${answer.item}) aloud, and it did not reach its session: ${why}. His words: "${answer.words}"`).catch(() => {});
 		}
 		const last = view();
 		log({ over: last });
@@ -278,6 +295,9 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 		over: ended.promise,
 	};
 }
+
+/** Names a transcription would not know: the projects, and in what the voice is given each word written as no plain word is. */
+export const termsOf = (items: Item[], material: string[]): string[] => [...new Set([...items.map((item) => item.from.split(", ")[0]!), ...material.join("\n").match(/\b(?=\w*[a-z])\w*(?:[a-z][A-Z]|[A-Z]{2})\w*\b/g) ?? []])];
 
 /** A log of one talk, a line of JSON for each thing that happened, under `dir`. */
 export function logTo(dir: string, name: string): (line: object) => void {

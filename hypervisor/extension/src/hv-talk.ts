@@ -7,15 +7,17 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { inbox } from "./inbox.ts";
 import { hubOf } from "./queue.ts";
+import { run } from "./run.ts";
 import { ask } from "./talk/hub.ts";
 import { decide } from "./talk/decide.ts";
-import { gptLive } from "./talk/gpt-live.ts";
 import { takeReplies } from "./talk/reply.ts";
 import { logTo, startTalk } from "./talk/run.ts";
+import { mind } from "./talk/mind.ts";
 import { serve } from "./talk/server.ts";
 import { guarded } from "./talk/voice.ts";
+import { VOICES } from "./talk/voices.ts";
 
-export const USAGE = `usage: hv talk [--port N] [--at URL]... [--no-open] [--hub SOCKET]
+export const USAGE = `usage: hv talk [--port N] [--at URL]... [--no-open] [--hub SOCKET] [--voice NAME]
 
 Talk with the hypervisor by voice about what waits on you, hands off. It opens a page that opens the microphone and
 speaks first: the most important thing in your hub's queue, whose own page comes up beside it. Say what you think of it,
@@ -30,6 +32,8 @@ A line to the voice costs $0.05 a minute and is open only while one of you has s
                  \`tailscale serve\` puts the port there; repeatable
   --no-open      print the page's address and open nothing
   --hub SOCKET   the hub whose queue it is (default ~/.local/state/container-hub/hub.sock)
+  --voice NAME   who hears and speaks: gpt-live (default), or cascade, ElevenLabs' transcription and voice, which
+                 also needs ELEVENLABS_API_KEY
 
 OpenAI hears the talk, and is given what waits on you, but for what names helferline. OPENAI_API_KEY is its key, which hv
 takes from your secrets where it is not set. Each talk is kept, word for word, in $HV_STORE/talks/.`;
@@ -41,11 +45,21 @@ if (import.meta.main) {
 		process.exit(0);
 	}
 	const { OPENAI_API_KEY: key, HV_STORE: store } = process.env;
-	if (!key || !store) fail(`${key ? "HV_STORE" : "OPENAI_API_KEY"} is not set; start it as hv talk`);
+	const chosen = Object.hasOwn(VOICES, values.voice) ? VOICES[values.voice]! : fail(`no voice ${values.voice}; there is ${Object.keys(VOICES).join(", ")}`);
+	const missing = ["HV_STORE", "OPENAI_API_KEY", ...chosen.keys].find((name) => !process.env[name]);
+	if (missing || !key || !store) fail(`${missing} is not set; start it as hv talk`);
 	const hub = values.hub ? { socket: values.hub } : hubOf(homedir());
 	const { url: hubUrl } = (await ask(hub, "GET", "/.health").catch((error) => fail(`${error.message}; what waits on you is its queue`))) as { url: string };
-	const messages = inbox(store);
-	const voice = guarded(gptLive({ key }));
+	// hv tells its window of a message and starts it where it does not run; without hv the message waits in the inbox.
+	const { HV: hv, PI_CODING_AGENT_DIR: agentDir = path.join(store, "optchat-pi"), HV_PROFILE: profile } = process.env;
+	const tell = async (text: string) => {
+		if (hv) await run(hv, ["tell", "--ping"], { input: text });
+		else await inbox(store).post({ at: new Date().toISOString(), from: "max, by voice", text, ping: true });
+	};
+	const thinks = await mind({ home: homedir(), store, hub, agentDir, profile, tell }).catch((error) => fail(`the hypervisor's mind does not open: ${error.message}`));
+	const voice = guarded(chosen.voice({ ...process.env } as Record<string, string>));
+	// What this starts, git and the hypervisor's window among it, has no use for them.
+	for (const name of ["OPENAI_API_KEY", ...chosen.keys]) delete process.env[name];
 	const prompt = readFileSync(new URL("./talk/prompt.md", import.meta.url), "utf8");
 	mkdirSync(store, { recursive: true });
 	const pageOf = (href: string, peer?: string) => (href.startsWith("file://") ? `${hubUrl}${peer === undefined ? "" : `/h/${encodeURIComponent(peer)}`}/f${new URL(href).pathname}` : href);
@@ -54,7 +68,7 @@ if (import.meta.main) {
 		port: Number(values.port),
 		at: values.at,
 		log: (line) => console.log(line),
-		begin: (sound, screen) => startTalk({ hub, store, inbox: messages, voice, prompt, pageOf, decide: (state) => decide(state, { key }), log: logTo(path.join(store, "talks"), new Date().toISOString().replace(/[:.]/g, "-")) }, sound, screen),
+		begin: (sound, screen) => startTalk({ hub, store, tell, mind: thinks, voice, prompt, pageOf, decide: (state) => decide(state, { key }), log: logTo(path.join(store, "talks"), new Date().toISOString().replace(/[:.]/g, "-")) }, sound, screen),
 	}).catch((error) => fail(error.code === "EADDRINUSE" ? `port ${values.port} is taken, by another hv talk where one runs: http://127.0.0.1:${values.port}/` : error.message));
 	const stop = await takeReplies(store, (ask, text) => {
 		served.talk()?.replied(ask, text);
@@ -66,13 +80,14 @@ if (import.meta.main) {
 		process.once(signal, async () => {
 			stop();
 			await served.close();
+			thinks.close();
 			process.exit(0);
 		});
 }
 
 function options() {
 	try {
-		return parseArgs({ options: { port: { type: "string", default: "8378" }, at: { type: "string", multiple: true, default: [] }, "no-open": { type: "boolean", default: false }, hub: { type: "string" }, help: { type: "boolean", short: "h", default: false } } });
+		return parseArgs({ options: { port: { type: "string", default: "8378" }, at: { type: "string", multiple: true, default: [] }, "no-open": { type: "boolean", default: false }, hub: { type: "string" }, voice: { type: "string", default: "gpt-live" }, help: { type: "boolean", short: "h", default: false } } });
 	} catch (error) {
 		return fail(`${(error as Error).message}; hv talk --help lists the options`);
 	}

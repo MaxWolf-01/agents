@@ -13,16 +13,18 @@ quiet, or in the middle of its sentence.
 Into --out go talk.wav (left: what the microphone hears, right: the voice), talk.jsonl (hv talk's own log) and result.json:
 
     {"voice": str, "script": str, "seconds": number, "usd": number, "typed": [{"at": s, "unit": str, "text": str}],
-     "turns": [{"say": str, "at": s, "to": s, "answer": s | null, "cut": s | null}], "heard": [str], "said": [str]}
+     "turns": [{"say": str, "aside"?: true, "at": s, "to": s, "answer": s | null, "cut": s | null}], "heard": [str], "said": [str]}
 
 "answer" is the silence between max's last sound and the voice's next, "cut" how long the voice talked on over him; both are
 measured on the sound the page plays.
 
-A script is JSON: {"items": [the hub's asks, with "unit", "project", "title"], "later": {"after": n, "items": [...]},
-"turns": [{"say": str, "after": seconds of quiet | null, "into": seconds after the voice starts | null, "wait": s}]}.
+A script is JSON: {"items": [the hub's asks, with "unit", "project", "title"], "pages": {path: html} for their file:// links, "later": {"after": n, "items": [...]},
+"turns": [{"say": str, "how": how it is said, "aside": true where it is not to the voice, "after": seconds of quiet,
+"into": in place of that, seconds after the voice starts, "wait": s}]}.
 
 examples:
   with-secrets openai-jarvis-voice hypervisor/talk-trial --script s.json --noise game.wav --out /tmp/t
+  with-secrets gemini with-secrets openai-jarvis-voice hypervisor/talk-trial --voice gemini --script s.json --out /tmp/t
 """
 
 import argparse
@@ -78,11 +80,11 @@ PAGE = """
 """ % RATE
 
 
-def spoken(text: str, kept: Path) -> bytes:
+def spoken(text: str, kept: Path, how: str = SPEAKING) -> bytes:
     """What max says as mono PCM16LE, cut to its sound, made once."""
-    path = kept / f"{hashlib.sha256((SPEAKING + text).encode()).hexdigest()[:24]}.pcm"
+    path = kept / f"{hashlib.sha256((how + text).encode()).hexdigest()[:24]}.pcm"
     if not path.exists():
-        body = {"model": "gpt-4o-mini-tts", "voice": "ash", "instructions": SPEAKING, "input": text, "response_format": "pcm"}
+        body = {"model": "gpt-4o-mini-tts", "voice": "ash", "instructions": how, "input": text, "response_format": "pcm"}
         request = urllib.request.Request("https://api.openai.com/v1/audio/speech", json.dumps(body).encode(), {"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}", "Content-Type": "application/json"})
         import numpy as np
 
@@ -98,8 +100,8 @@ class Hub(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
     daemon_threads = True
 
-    def __init__(self, path: Path, items: list[dict]):
-        self.items, self.typed, self.streams, self.began = items, [], [], time.time()
+    def __init__(self, path: Path, items: list[dict], pages: dict[str, str]):
+        self.pages, self.items, self.typed, self.streams, self.began = pages, items, [], [], time.time()
         super().__init__(str(path), Answers)
 
     def index(self) -> dict:
@@ -123,14 +125,16 @@ class Answers(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def say(self, body: dict, status: int = 200):
-        data = json.dumps(body).encode()
+    def say(self, body: dict | str | None, status: int = 200):
+        data = (body if isinstance(body, str) else json.dumps(body)).encode()
         self.send_response(status)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path.startswith("/f/"):
+            return self.say(self.server.pages.get(self.path[2:]), 200 if self.path[2:] in self.server.pages else 404)
         if self.path == "/events":
             self.send_response(200)
             self.end_headers()
@@ -153,7 +157,7 @@ def main() -> int:
     parser.add_argument("--voice", default="gpt-live", help="hv talk's --voice (default gpt-live)")
     parser.add_argument("--firefox", action="store_true", help="the page in Firefox, in Chromium's place")
     parser.add_argument("--noise", type=Path, help="a WAV, mono, 24 kHz, 16 bit, looped under him")
-    parser.add_argument("--gain", type=float, default=0.25, help="how loud the noise is (default 0.25)")
+    parser.add_argument("--gain", type=float, default=1, help="how loud the noise is, against the file (default 1)")
     parser.add_argument("--kept", type=Path, default=Path.home() / ".cache/hv-talk-trial", help="where his speech is kept")
     parser.add_argument("--longest", type=float, default=240, help="seconds after which the talk is ended (default 240)")
     args = parser.parse_args()
@@ -162,15 +166,15 @@ def main() -> int:
     script = json.loads(args.script.read_text())
     if args.hub and script["turns"]:
         parser.error("--hub is a real one, and what the script has max say would be typed into its sessions")
-    lines = [spoken(turn["say"], args.kept) for turn in script["turns"]]
+    lines = [spoken(turn["say"], args.kept, turn.get("how", SPEAKING)) for turn in script["turns"]]
     args.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as scratch, sync_playwright() as play:
         store = Path(scratch) / "store"
-        hub = Hub(Path(scratch) / "hub.sock", script["items"])
+        hub = Hub(Path(scratch) / "hub.sock", script["items"], script.get("pages", {}))
         threading.Thread(target=hub.serve_forever, daemon=True).start()
-        talk = subprocess.Popen(["node", HERE / "extension/src/hv-talk.ts", "--port", "0", "--no-open", "--hub", args.hub or Path(scratch) / "hub.sock", *(["--voice", args.voice] if args.voice != "gpt-live" else [])], env={**os.environ, "HV_STORE": str(store)}, stdout=subprocess.PIPE, stderr=sys.stderr, text=True)
+        talk = subprocess.Popen(["node", HERE / "extension/src/hv-talk.ts", "--port", "0", "--no-open", "--hub", args.hub or Path(scratch) / "hub.sock", *(["--voice", args.voice] if args.voice != "gpt-live" else [])], env={**os.environ, "HV_STORE": str(store), "PI_CODING_AGENT_DIR": os.environ.get("PI_CODING_AGENT_DIR", str(Path.home() / ".local/share/hypervisor/optchat-pi")), "HV": ""}, stdout=subprocess.PIPE, stderr=sys.stderr, text=True)
         try:
-            address = re.search(r"http://\S+/", talk.stdout.readline())[0]
+            address = re.search(r"http://\S+/", talk.stdout.readline() or sys.exit("hv talk did not start"))[0]
             opened = play.firefox.launch(executable_path=max((Path.home() / ".cache/ms-playwright").glob("firefox-*/firefox/firefox")), firefox_user_prefs={"media.volume_scale": "0", "media.autoplay.default": 0}) if args.firefox else play.chromium.launch(executable_path=browser(), args=[f"--mx-run={os.environ.get('MX_RUN', os.getcwd())}", "--mute-audio", "--autoplay-policy=no-user-gesture-required"])
             page = opened.new_page()
             page.on("pageerror", lambda error: print(f"page: {error}", file=sys.stderr))
@@ -194,7 +198,7 @@ def main() -> int:
                 else:
                     ready = f"trial.loudAt > (trial.spoke.at(-1)?.[1] ?? 0) && trial.now > trial.loudAt + {turn.get('after', 1.6)}"
                 try:
-                    page.wait_for_function(f"({ready}) || ({over})", timeout=min(turn.get("wait", 45), max(until - time.time(), 1)) * 1000)
+                    page.wait_for_function(f"({ready}) || ({over})", timeout=min(turn.get("wait", 20), max(until - time.time(), 1)) * 1000)
                 except Exception:
                     print(f"turn {n + 1}: the voice did not speak; it is said all the same", file=sys.stderr)
                 if page.evaluate(over):
@@ -218,12 +222,12 @@ def main() -> int:
             talk.terminate()
             talk.wait(20)
             hub.shutdown()
+            log = next(iter((store / "talks").glob("*.jsonl")), None)
+            text = log.read_text() if log else ""
+            (args.out / "talk.jsonl").write_text(text)
         with wave.open(str(args.out / "talk.wav"), "wb") as out:
             out.setparams((2, 2, RATE, 0, "NONE", ""))
             out.writeframes(sound)
-        log = next(iter((store / "talks").glob("*.jsonl")), None)
-        text = log.read_text() if log else ""
-        (args.out / "talk.jsonl").write_text(text)
     events = [json.loads(line) for line in text.splitlines()]
     view = next((event["over"] for event in events if "over" in event), {})
     result = {"voice": args.voice, "script": args.script.stem, "seconds": round(len(sound) / 4 / RATE, 1), "usd": view.get("usd", said_usd), "typed": [{**one, "at": round(one["at"] - offset, 2)} for one in hub.typed], "turns": measured(sound, spoke, script["turns"]), "heard": texts(events, "heard"), "said": texts(events, "said")}
@@ -259,7 +263,7 @@ def measured(sound: bytes, spoke: list, turns: list[dict]) -> list[dict]:
             quiet = next((i for i in range(int(at * 50), len(loud) - 25) if not loud[i : i + 25].any()), len(loud))
             cut = round(quiet / 50 - at, 2)
             after = np.flatnonzero(loud[max(int(to * 50), quiet) : end]) + max(0, quiet - int(to * 50))
-        out.append({"say": turns[n]["say"], "at": round(at, 2), "to": round(to, 2), "answer": round(after[0] / 50, 2) if len(after) else None, "cut": cut})
+        out.append({"say": turns[n]["say"], **({"aside": True} if turns[n].get("aside") else {}), "at": round(at, 2), "to": round(to, 2), "answer": round(after[0] / 50, 2) if len(after) else None, "cut": cut})
     return out
 
 

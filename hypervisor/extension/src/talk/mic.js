@@ -68,3 +68,34 @@ class Mic extends AudioWorkletProcessor {
 	}
 }
 registerProcessor("mic", Mic);
+
+/** The sound as mono PCM16LE at `rate`, 40 ms at a time. What is too high for that rate is taken out before it. */
+class Take extends AudioWorkletProcessor {
+	constructor({ processorOptions: { rate } }) {
+		super();
+		this.step = sampleRate / rate;
+		this.size = rate / 25;
+		this.next = 0;
+		this.last = 0;
+		this.pcm = [];
+	}
+
+	process([input]) {
+		const heard = input[0];
+		if (!heard) return true;
+		for (; this.next < heard.length; this.next += this.step) {
+			const i = Math.floor(this.next);
+			const before = i ? heard[i - 1] : this.last;
+			this.pcm.push(Math.max(-1, Math.min(1, before + (heard[i] - before) * (this.next - i))) * 32767);
+		}
+		this.next -= heard.length;
+		this.last = heard.at(-1);
+		if (this.pcm.length >= this.size) {
+			const pcm = Int16Array.from(this.pcm);
+			this.port.postMessage(pcm.buffer, [pcm.buffer]);
+			this.pcm = [];
+		}
+		return true;
+	}
+}
+registerProcessor("take", Take);
