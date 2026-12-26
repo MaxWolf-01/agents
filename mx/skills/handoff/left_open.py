@@ -47,7 +47,6 @@ class LeftOpen:
     steps: tuple[PlanStep, ...] = ()
     running: tuple[str, ...] = ()  # the jobs and workers, a line of markdown each
     unknown: tuple[str, ...] = ()  # what could not be learned of them, a line each
-    following: tuple[int, int] = (1, 1)  # the numbers the next question and the next to-do take
     at: datetime | None = None  # when the page's newest record was written
 
     def __bool__(self) -> bool:
@@ -67,7 +66,7 @@ def left_open(session: str, ask: Ask = asked) -> LeftOpen:
     return replace(
         left, page=directory / PAGE, questions=tuple(q for _, q in questions), todos=tuple(d for _, d in todos),
         written=tuple(as_written(turn.path, item.handle, page) for turn, item in [*questions, *todos]),
-        steps=undone(tuple(moved(s, page) for s in page.plan)), following=(numbers_on(page, "Q"), numbers_on(page, "A")),
+        steps=undone(tuple(moved(s, page) for s in page.plan)),
         at=max((r.written or datetime.fromtimestamp(r.path.stat().st_mtime, UTC) for r in records), default=None))
 
 
@@ -168,11 +167,6 @@ def absolute(path: str, page: Session) -> str:
     return path if URL.match(path) else f"{local_file(file, page.root, page.directory)}{path[len(file):]}"
 
 
-def numbers_on(page: Session, letter: str) -> int:
-    tags = (item.handle for turn in page.turns for item in (*turn.questions, *turn.todos))
-    return max((int(tag[1:]) for tag in tags if re.fullmatch(rf"{letter}\d+", tag)), default=0) + 1
-
-
 # ---- on the new page, and said ---------------------------------------------------
 
 
@@ -228,9 +222,8 @@ def said(left: LeftOpen, record: str) -> str:
         "Still running": [f"- {line}" for line in left.running],
         "Not known": [f"- {line}" for line in left.unknown],
     }
-    question, todo = left.following
     where = (f"This session's page holds all of it: {record} has each question and to-do whole, under its own tag, and `plan` the steps. "
-             f"A turn's `answered:` or `superseded:` settles one as it does this session's own, which number on from Q{question} and A{todo}."
+             f"A turn's `answered:` or `superseded:` settles one as it does this session's own."
              if record else "This session's page does not hold them: ask again, under its own tags, what still waits on the user.")
     page = f"\nThe page they stood on: {left.page.as_uri()}, where `#q7` opens Q7 and `#a2` opens A2." if left.page else ""
     return "\n\n".join(["# Left open by the context before", where + page, *(f"## {name}\n\n" + "\n".join(lines) for name, lines in listed.items() if lines)]) + "\n"

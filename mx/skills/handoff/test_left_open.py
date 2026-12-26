@@ -125,7 +125,7 @@ def test_what_the_page_before_held_open_stands_on_the_new_one_under_its_numbers_
     assert (new / "plan").read_text() == f"next Map its columns | waits Q3 | see {before}/show/banks.html\ndoing Import the statements\n"
     printed = said(left, str(record))
     for line in ("- Q3 **Which bank first?** The ledger reads one at a time.", "- A2 **Sign in to the new bank** only you can",
-                 "doing Import the statements", (before / "index.html").as_uri(), str(record), "Q5 and A3"):
+                 "doing Import the statements", (before / "index.html").as_uri(), str(record)):
         assert line in printed
     for settled in ("Keep the cache", "Ask the bank", "Pick a parser", "Still running", "Not known"):
         assert settled not in printed
@@ -163,9 +163,8 @@ def test_what_two_contexts_left_unsettled_reaches_the_third(session: Session) ->
     (second / "turns" / "01.md").write_text("---\ndate: 2026-12-21\nwritten: 2026-12-21T09:10:00+00:00\nanswered:\n  Q3: a\n---\n\n# The old bank\n\n"
                                             "## To do\n\n- [A3] **Send the letter**\n")
     third = session(NEXT, previous=NEW)
-    put_on_page(left := left_open(NEW, no_answer))
+    put_on_page(left_open(NEW, no_answer))
     assert waiting(third) == ["Q4", "A1", "A2", "A3"]
-    assert left.following == (5, 4)
     assert [s.text for s in page_of(third).plan] == ["Map its columns", "Import the statements"]
 
 
