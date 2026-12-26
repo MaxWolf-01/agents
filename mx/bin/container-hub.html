@@ -2098,6 +2098,8 @@ function onKey(e) {
   document.body.classList.toggle("keys-held", e.ctrlKey && e.altKey);
   // ctrl+alt+p is armed for the next ctrl+alt+digit alone: any other key lets it go
   if (pinning && !MODIFIERS.includes(e.key) && !(e.ctrlKey && e.altKey && /^Digit\d$/.test(e.code))) pinning = false;
+  // Enter held on a button of the hub's presses it once: its repeats would confirm what the first asked about
+  if (e.repeat && e.key === "Enter" && e.target.closest?.(e.view === window ? "button" : ".move-host, .hub-place button")) e.preventDefault();
   if (!(e.ctrlKey && e.altKey)) return false;
   // the keys that zoom act on an image looked at closer; any other puts it away first
   const zooming = ["+", "-", "#"].includes(e.key) || ["Equal", "Minus", "NumpadAdd", "NumpadSubtract"].includes(e.code);

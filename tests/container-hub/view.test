@@ -5455,6 +5455,23 @@ def a_key_held_down_confirms_nothing(w: World) -> None:
     settles("a second press closes it", 1, lambda: w.posted("close-panes"))
 
 
+@scenario
+def a_held_enter_presses_a_button_once(w: World) -> None:
+    """Enter held a moment too long on a session's focused close button repeats, which is no second press either."""
+    p = w.pane()
+    v = w.view
+    settles("the box has its close button", True, lambda: v.evaluate(f"!!{BOX}.querySelector('.close')?.checkVisibility()"))
+    v.evaluate(f"{BOX}.querySelector('.close').focus()")
+    for _ in range(4):
+        v.keyboard.down("Enter")
+    v.keyboard.up("Enter")
+    v.wait_for_timeout(1000)
+    check("the pane is open, and closing it still waits to be confirmed", (True, 0, True),
+          (p.id in w.tmux("list-panes", "-a", "-F", "#{pane_id}").split(), w.posted("close-panes"), v.evaluate(f"{BOX}.querySelector('.close').classList.contains('armed')")))
+    v.keyboard.press("Enter")
+    settles("a second press closes it", 1, lambda: w.posted("close-panes"))
+
+
 QUEUE_OF_THREE = """---
 date: 2026-12-17
 ---
