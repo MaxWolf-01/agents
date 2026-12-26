@@ -5,13 +5,16 @@
 # ///
 """How much of each plan's windows a span of time took, over their resets, as JSON.
 
-It reads what this host kept of the readings made on it anyway, and makes none. Use between a window's last reading and
-its reset is in no reading, nor is use before the first reading of a window that had begun before the span.
+It reads what this host kept of the readings made on it anyway, and makes none, so the count is as good as they are: use
+between a window's last reading and its reset is in none, nor is that of a window nothing read, as most 5-hour windows
+on Claude are, since its status line is kept for the week alone.
 
-JSON schema, with used in points, each a percent of one window, so that a span over a reset can take more than 100, and
-first and last the times of the span's first and last kept reading (one that repeats the reading before it is not kept):
+JSON schema, with used in points, each a percent of one window, so that a span over a reset can take more than 100:
 
     [{"plan": "claude/personal", "window": "week|5h", "used": 63.0, "first": "ISO time", "last": "ISO time"}]
+
+It counts from the reading at first, the last one before the span where there is one, to the one at last. A reading that
+repeats the one before it is not kept, so a plan that stood still has an old last.
 
 Examples:
 
@@ -34,10 +37,9 @@ from tyro.conf import arg
 sys.dont_write_bytecode = True  # its cache would land in mx's directory
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters"))
 from base_harness import FIVE_HOURS, WEEK  # noqa: E402
-from use_kept import use_log  # noqa: E402
+from use_kept import newest_first, same_reset, use_log  # noqa: E402
 
 LENGTH = {"week": WEEK, "5h": FIVE_HOURS}
-SAME_RESET = 300  # seconds two readings of one reset may lie apart
 
 
 @dataclass(frozen=True)
@@ -63,12 +65,10 @@ def epoch(said: str) -> float:
 
 
 def kept() -> list[dict]:
-    """The log's readings, less a line a power loss cut off."""
     try:
-        lines = use_log().read_text().splitlines()
+        return list(newest_first(use_log().read_text()))
     except FileNotFoundError:
         return []
-    return [json.loads(line) for line in lines if line.endswith("}")]
 
 
 def used(readings: list[dict], since: float, until: float) -> list[dict]:
@@ -76,11 +76,11 @@ def used(readings: list[dict], since: float, until: float) -> list[dict]:
     rows = []
     for (plan, window), group in groupby(sorted(readings, key=of), of):
         until_then = sorted((r for r in group if r["at"] <= until), key=lambda r: r["at"])
-        inside = [r["at"] for r in until_then if r["at"] >= since]
-        if inside:
+        if until_then:
+            before = [r["at"] for r in until_then if r["at"] < since]
             rows.append({"plan": plan, "window": window,
                          "used": round(sum(taken(p, since, LENGTH[window]) for p in periods(until_then)), 1),
-                         "first": iso(inside[0]), "last": iso(inside[-1])})
+                         "first": iso(before[-1] if before else until_then[0]["at"]), "last": iso(until_then[-1]["at"])})
     return rows
 
 
@@ -88,7 +88,7 @@ def periods(readings: list[dict]) -> list[list[dict]]:
     """The readings by the reset they run to, less those of a window nothing was used of yet, which has none."""
     found: list[list[dict]] = []
     for r in sorted((r for r in readings if r["resets_at"]), key=lambda r: r["resets_at"]):
-        if found and r["resets_at"] - found[-1][-1]["resets_at"] <= SAME_RESET:
+        if found and same_reset(r["resets_at"], found[-1][-1]["resets_at"]):
             found[-1].append(r)
         else:
             found.append([r])

@@ -608,9 +608,9 @@ def test_the_meter_reads_each_budget_through_its_base_harness_and_a_claude_week_
     own.monkeypatch.setattr(drain, "quota_spender", lambda: spender)
     assert json.loads(own.says("meter", BUDGET, "agy/3p")) == {
         BUDGET: {"used": 12, "resets_at": 5.0, "five_hour": {"used": 3, "resets_at": 5.0}}, "agy/3p": {"error": "off"}}
-    kept = [json.loads(line) for line in (own.home / "mx/plan-use.jsonl").read_text().splitlines()]
-    assert [(k["plan"], k["window"], k["used"]) for k in kept] == [("agy/gemini", "week", 12), ("agy/gemini", "5h", 3)], "for `plan-use`"
     assert json.loads(own.says("meter", "claude/personal")) == {"claude/personal": {"used": 40.0, "resets_at": 9.0, "five_hour": None}}
+    kept = [json.loads(line) for line in (own.home / "mx/plan-use.jsonl").read_text().splitlines()]
+    assert [(k["plan"], k["window"], k["used"]) for k in kept] == [("agy/gemini", "week", 12), ("agy/gemini", "5h", 3), ("claude/personal", "week", 40)], "for `plan-use`"
 
     def refused(token: str) -> dict:
         raise spender.UsageUnread("the Messages call was refused")

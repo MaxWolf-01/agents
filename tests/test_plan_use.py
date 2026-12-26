@@ -1,6 +1,7 @@
 """The log of each plan's use: what a reading leaves in it, whoever made it, and what `plan-use` counts from it."""
 
 import json
+import runpy
 import subprocess
 import time
 from datetime import datetime
@@ -28,17 +29,17 @@ def log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def lines(log: Path) -> list[tuple]:
-    return [tuple(json.loads(line).values()) for line in log.read_text().splitlines()]
+    return [tuple(json.loads(line)[k] for k in ("plan", "window", "used", "resets_at", "at")) for line in log.read_text().splitlines()]
 
 
 def week(used: float, resets_at: float | None = RESET, models: str = "") -> Limit:
     return Limit("seven_day", "week", WEEK, used, resets_at, models)
 
 
-def read(at: float, *limits: Limit, account: str = "personal") -> None:
+def read(at: float, *limits: Limit, account: str = "personal") -> list[Plan]:
     """A reading as `clawd quota` and the drain make one."""
     adapter = SimpleNamespace(name="claude", plans=lambda week_of: [Plan(account, limits=limits, read=at)])
-    base_harness.read_plans(adapter, lambda account: None)
+    return base_harness.read_plans(adapter, lambda account: None)
 
 
 def answered(at: float, harness: str, *limits: Limit, answers: int, account: str = ".claude") -> None:
@@ -54,15 +55,15 @@ def test_a_reading_leaves_a_line_for_each_window_on_all_of_the_plans_models(log:
 
 
 def test_the_same_reading_twice_in_a_row_leaves_one_line(log: Path) -> None:
-    read(MONDAY, week(31))
+    read(MONDAY, week(31, RESET + 29))
     read(MONDAY + 60, week(8), account="work")
-    read(MONDAY + 120, week(31, RESET + 0.4))
+    read(MONDAY + 120, week(31.0, RESET + 31))
     assert len(lines(log)) == 2
     read(MONDAY + 180, week(32))
     read(MONDAY + 240, week(32, RESET + WEEK))
     read(MONDAY + 300, week(31))
     assert [(used, resets) for plan, _, used, resets, _ in lines(log) if plan == "claude/personal"] == [
-        (31, RESET), (32, RESET), (32, RESET + WEEK), (31, RESET)]
+        (31, RESET + 29), (32, RESET), (32, RESET + WEEK), (31, RESET)]
 
 
 def test_a_status_line_leaves_the_limits_of_each_answer_under_the_plan_other_readings_name(log: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -72,14 +73,13 @@ def test_a_status_line_leaves_the_limits_of_each_answer_under_the_plan_other_rea
         answered(MONDAY, harness, answers=0)
         answered(MONDAY + 60, harness, *limits, answers=1)
         answered(MONDAY + 120, harness, *limits, answers=1)
-    read(MONDAY + 180, week(40))
+    read(MONDAY + 180, week(40.0))
     assert lines(log) == [("claude/personal", "week", 40, RESET, MONDAY + 60), ("agy/gemini", "5h", 8, RESET, MONDAY + 60),
                           ("agy/3p", "week", 3, RESET, MONDAY + 60)]
 
 
-def test_limits_of_no_known_time_or_account_leave_no_line(log: Path) -> None:
+def test_limits_of_no_known_time_leave_no_line(log: Path) -> None:
     answered(MONDAY, "claude", week(40), answers=3)
-    answered(MONDAY + 60, "agy", answers=0)
     assert not log.exists()
 
 
@@ -92,14 +92,15 @@ def test_limits_of_a_profile_without_an_account_leave_no_line(log: Path, monkeyp
 
 def test_a_log_that_cannot_be_written_is_said_and_the_reading_stands(log: Path, capsys: pytest.CaptureFixture) -> None:
     log.mkdir(parents=True)
-    read(MONDAY, week(31))
+    [plan] = read(MONDAY, week(31))
+    assert plan.limits == (week(31),)
     assert capsys.readouterr().err.startswith("the use of claude/personal was not kept: ")
 
 
 def test_a_line_a_power_loss_cut_off_takes_no_other_with_it(log: Path, in_process) -> None:
     read(MONDAY, week(31))
-    with log.open("a") as file:
-        file.write('{"plan": "claude/personal", "window": "week", "us')
+    read(MONDAY + 60, week(33))
+    log.write_text(log.read_text()[:-4])  # within `at`
     read(MONDAY + HOUR, week(33))
     [row] = json.loads(in_process(plan_use.main, "--since", "2026-12-21", "--until", "2026-12-22").stdout)
     assert row["used"] == 2
@@ -109,14 +110,23 @@ def test_a_weeks_use_of_each_plan_is_read_back_across_its_reset(in_process) -> N
     read(MONDAY - HOUR, week(60))
     read(MONDAY + HOUR, week(70), Limit("five_hour", "5h", FIVE_HOURS, 9, MONDAY + 4 * HOUR))
     read(MONDAY + DAY, week(90))
+    read(MONDAY + DAY, Limit("five_hour", "5h", FIVE_HOURS, 7, MONDAY + DAY + 4 * HOUR))
     read(MONDAY + 3 * DAY, week(5, RESET + WEEK))
     read(MONDAY + 3 * DAY, week(0, None), account="unused")
     read(MONDAY + 4 * DAY, week(25, RESET + WEEK))
     read(MONDAY + 8 * DAY, week(80, RESET + WEEK))
     said = json.loads(in_process(plan_use.main, "--since", "2026-12-21", "--until", "2026-12-28").stdout)
     assert [(r["plan"], r["window"], r["used"]) for r in said] == [
-        ("claude/personal", "5h", 0), ("claude/personal", "week", 30 + 25), ("claude/unused", "week", 0)]
-    assert [datetime.fromisoformat(said[1][k]).timestamp() for k in ("first", "last")] == [MONDAY + HOUR, MONDAY + 4 * DAY]
+        ("claude/personal", "5h", 7), ("claude/personal", "week", 30 + 25), ("claude/unused", "week", 0)]
+    assert [datetime.fromisoformat(said[1][k]).timestamp() for k in ("first", "last")] == [MONDAY - HOUR, MONDAY + 4 * DAY]
+
+
+def test_a_plan_that_stood_still_or_was_not_read_in_the_span_says_when_it_was(in_process) -> None:
+    read(MONDAY - HOUR, week(60))
+    read(MONDAY + HOUR, week(60))
+    read(MONDAY + 3 * DAY, week(9), account="later")
+    [row] = json.loads(in_process(plan_use.main, "--since", "2026-12-21", "--until", "2026-12-23").stdout)
+    assert (row["used"], *(datetime.fromisoformat(row[k]).timestamp() for k in ("first", "last"))) == (0, MONDAY - HOUR, MONDAY - HOUR)
 
 
 @given(st.lists(st.tuples(st.integers(1, 3 * DAY), st.integers(0, 9), st.integers(0, 9)), min_size=1, max_size=40), st.integers(0, 30 * DAY), st.integers(0, 30 * DAY))
@@ -143,7 +153,7 @@ def test_the_span_is_the_last_week_by_default(in_process) -> None:
     now = int(time.time())
     for days, used in ((9, 10), (8, 30), (6, 20), (1, 45)):
         read(now - days * DAY, week(used, now + HOUR if days < 7 else now - 7 * DAY + HOUR))
-    [row] = json.loads(in_process(plan_use.main).stdout)
+    [row] = json.loads(in_process(lambda: runpy.run_path(plan_use.__file__, run_name="__main__")).stdout)
     assert row["used"] == 45
 
 

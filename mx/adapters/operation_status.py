@@ -47,7 +47,7 @@ class Status:
 
 def statuses() -> Path:
     """The directory that holds each session's last status, `<session>.json`: the one place a session's context use
-    and its plan's limits are kept, since a base harness hands them to its status line alone."""
+    and the limits it was last handed are kept, since a base harness hands them to its status line alone."""
     return state() / "status"
 
 

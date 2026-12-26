@@ -42,12 +42,8 @@ def read_plans(adapter, week_of: Callable[[str], dict | None]) -> list[Plan]:
     """The plans of one base harness, as `plans` has them, each reading kept."""
     read = adapter.plans(week_of)
     for plan in read:
-        keep_plan(adapter.name, plan)
+        keep_use(f"{adapter.name}/{plan.account}", [limit for limit in plan.limits if not limit.models], plan.read)
     return read
-
-
-def keep_plan(harness: str, plan: Plan) -> None:
-    keep_use(f"{harness}/{plan.account}", [limit for limit in plan.limits if not limit.models], plan.read)
 
 
 def subscription(model: str, account: str) -> str:

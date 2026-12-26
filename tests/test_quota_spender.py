@@ -325,9 +325,11 @@ def test_an_account_behind_the_line_is_told_of_once(outside):
 
 
 def test_a_poll_keeps_its_reading_in_the_log_of_each_plans_use(outside, tmp_path):
+    outside.weeks["alpha"] |= {"anthropic-ratelimit-unified-5h-utilization": "0.2", "anthropic-ratelimit-unified-5h-reset": str(int(AT - 8 * HOUR))}
     qs.Account("alpha").step(TEN_OUT, None, S, TELL)
-    [kept] = map(json.loads, (tmp_path / "mx/plan-use.jsonl").read_text().splitlines())
-    assert (kept["plan"], kept["window"], kept["used"], kept["resets_at"]) == ("claude/alpha", "week", 50.0, AT)
+    kept = map(json.loads, (tmp_path / "mx/plan-use.jsonl").read_text().splitlines())
+    assert [(k["plan"], k["window"], k["used"], k["resets_at"]) for k in kept] == [
+        ("claude/alpha", "week", 50.0, AT), ("claude/alpha", "5h", 20.0, AT - 8 * HOUR)]
 
 
 @pytest.mark.parametrize("why", ["No route to host", "timed out"])

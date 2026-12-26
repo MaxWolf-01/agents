@@ -3,10 +3,12 @@
 import fcntl
 import json
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from operation_hook import state
+
+SAME_RESET = 300  # seconds two readings of one reset may lie apart
 
 
 def use_log() -> Path:
@@ -14,6 +16,15 @@ def use_log() -> Path:
 
         {"plan": "<base harness>/<account>", "window": "week"|"5h", "used": float, "resets_at": int|null, "at": int}"""
     return state() / "plan-use.jsonl"
+
+
+def newest_first(log: str) -> Iterator[dict]:
+    """The readings of the log, less a line a power loss cut off."""
+    return (json.loads(line) for line in reversed(log.splitlines()) if line.endswith("}"))
+
+
+def same_reset(one: float | None, other: float | None) -> bool:
+    return one == other if one is None or other is None else abs(one - other) <= SAME_RESET
 
 
 def keep_use(plan: str, limits: Iterable, at: float) -> None:
@@ -26,17 +37,14 @@ def keep_use(plan: str, limits: Iterable, at: float) -> None:
             fcntl.flock(log, fcntl.LOCK_EX)
             log.seek(0)
             kept = log.read()
-            new = "" if not kept or kept.endswith("\n") else "\n"  # a power loss cut the last line off
+            new = "" if not kept or kept.endswith("\n") else "\n"
             for limit in limits:
                 if not limit.seconds:  # a credit, or a window of unknown length
                     continue
-                of_window = json.dumps({"plan": plan, "window": limit.window})[:-1] + ", "
-                # Two ways of reading one plan put its reset some seconds apart.
-                resets_at = limit.resets_at and round(limit.resets_at / 60) * 60
-                said = of_window + json.dumps({"used": round(limit.used, 1), "resets_at": resets_at})[1:-1] + ", "
-                last = kept.rfind(of_window)
-                if last < 0 or not kept.startswith(said, last):
-                    new += f'{said}"at": {int(at)}}}\n'
+                last = next((r for r in newest_first(kept) if (r["plan"], r["window"]) == (plan, limit.window)), None)
+                used, resets_at = round(limit.used, 1), limit.resets_at and round(limit.resets_at)
+                if not last or last["used"] != used or not same_reset(last["resets_at"], resets_at):
+                    new += json.dumps({"plan": plan, "window": limit.window, "used": used, "resets_at": resets_at, "at": int(at)}) + "\n"
             log.write(new)
     except OSError as e:
         print(f"the use of {plan} was not kept: {e}", file=sys.stderr)
