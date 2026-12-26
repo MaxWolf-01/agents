@@ -91,16 +91,10 @@ def tagged(tag: str) -> list[int]:
     return [int(pid) for pid in found]
 
 
-def pytest_under(root: int) -> int:
-    """The process running pytest itself, among root's descendants, and not the stage of the checks that drive systemd
-    beside it; uv's own command line names pytest too."""
-    for child in map(int, subprocess.run(["pgrep", "-P", str(root)], capture_output=True, text=True).stdout.split()):
-        argv = Path(f"/proc/{child}/cmdline").read_bytes().split(b"\0")
-        if "python" in os.path.basename(argv[0].decode()) and os.path.basename(argv[1].decode()) == "pytest" and b"user_systemd" not in argv:
-            return child
-        if found := pytest_under(child):
-            return found
-    return 0
+def pytest_of(tag: str) -> int:
+    """The process running pytest itself: the parent of the `sleep` the stand-in test starts directly, which runs until the run ends."""
+    held = subprocess.run(["pgrep", "-f", rf"^sleep 600\.{tag}1$"], capture_output=True, text=True, check=True).stdout.strip()
+    return int(subprocess.run(["ps", "-o", "ppid=", "-p", held], capture_output=True, text=True, check=True).stdout)
 
 
 @pytest.mark.starts_process
@@ -124,7 +118,7 @@ def test_what_a_run_started_ends_with_it(tmp_path: Path, awaited: Callable[..., 
         if ending == "make killed":
             os.killpg(run.pid, signal.SIGKILL)
         elif ending == "pytest killed":
-            os.kill(pytest_under(run.pid), signal.SIGKILL)
+            os.kill(pytest_of(tag), signal.SIGKILL)
         run.wait(timeout=120)
         assert (run.returncode == 0) == (ending == "exited")
 
