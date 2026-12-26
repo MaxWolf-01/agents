@@ -7,7 +7,7 @@ Every read reports what it looked at (`looks.py`).
 """
 
 import shlex
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 
 import base_harness

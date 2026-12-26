@@ -4,7 +4,6 @@
 import json
 import os
 import shlex
-from collections.abc import Callable
 from datetime import datetime
 from functools import cache
 from pathlib import Path

@@ -1,7 +1,7 @@
 """Say what a front end shows of a session, and the command lines it starts and resumes one with (`front_end.py`)."""
 
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple, Protocol

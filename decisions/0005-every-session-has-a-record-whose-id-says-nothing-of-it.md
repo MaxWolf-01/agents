@@ -59,7 +59,8 @@ Each check is in `mx/adapters/test_record.py`, and those of a second process, of
 
 Two limits are Antigravity's (measured with 1.6.2):
 
-- It tells no hook of a `/resume`, so a window that opened the session that way after those turns is refused once as well.
+- It tells no hook of a `/resume`.
+  So a window that began before another process's last turns, and opened the session by `/resume` after them, is refused once though it misses none.
 - A refused message is not answered but stays in the conversation of that process.
   No answer of a hook takes a step out; the process reads the conversation's file only as it opens it, so an edit there changes nothing until then; and `/rewind` in that window writes the file anew without the turns the other process has added since.
 

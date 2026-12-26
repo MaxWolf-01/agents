@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from itertools import pairwise
-from pathlib import Path
 
 import claude_hook
 from base_harness import above, kept_status, printing_on
