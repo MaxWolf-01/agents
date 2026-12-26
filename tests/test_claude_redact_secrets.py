@@ -38,6 +38,7 @@ FORMATS = {
     "anthropic": joined("sk-ant-", st.sampled_from(["api03-", "oat01-", "sid01-"]), chars(URLSAFE, 93), "AA"),
     "openai": joined("sk-", st.sampled_from(["", "proj-", "svcacct-", "admin-"]), chars(ALNUM, 48)),
     "google_api": joined("AIzaSy", chars(URLSAFE, 32), chars(ALNUM, 1)),
+    "openrouter": joined("sk-or-v1-", chars(HEX, 64)),
     "aws_access_key": joined(st.sampled_from(["AKIA", "ASIA"]), chars(UPPER + DIGITS, 16)),
     "slack_token": joined(st.sampled_from(["xoxb-", "xoxp-"]), chars(DIGITS, 12), "-", chars(DIGITS, 12), "-", chars(ALNUM, 24)),
     "slack_webhook": joined("https://hooks.slack.com/services/T", chars(UPPER, 8), "/B", chars(UPPER, 10), "/", chars(ALNUM, 24)),
