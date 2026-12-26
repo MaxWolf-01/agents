@@ -53,8 +53,8 @@ FORMATS = {
                           chars(ALNUM + "+/", 64), "\\n", chars(ALNUM + "+/", 30), "==\\n-----END PRIVATE KEY-----"),
 }
 AROUND = [("", ""), ("the key is ", " , rotate it"), ("https://x-access-token:", "@host/repo"), ('{"text":"', '"}'), ("(", ")"),
-          ("KEY_FILE='", "'")]
-"""What stands before and after a credential in a line."""
+          ("KEY_FILE='", "'"), ("$ cat token\\n", "\\n$ "), ("a\\t", "\\r\\n"), ('\\u001b[32m', "\\u001b[0m"), ('\\u001b[m', ""), ('KEY_FILE=\\"', '\\"')]
+"""What stands before and after a credential in a line, the escapes among them that JSON writes a line break, a tab, a colour and a quote with."""
 
 
 def transcript(root: Path, text: str, days_old: float = 30, name: str = "projects/-home-x/s.jsonl") -> Path:
@@ -169,7 +169,8 @@ def test_every_credential_of_a_line_is_found_past_a_placeholder_and_one_two_rule
 
 @pytest.mark.parametrize(("before", "name"), [
     ("GITHUB_TOKEN=", "GITHUB_TOKEN"), ("export GITHUB_TOKEN = '", "GITHUB_TOKEN"), ('githubToken: "', "githubToken"), ("gh_auth: Bearer ", "gh_auth"),
-    ("AUTH=token ", "AUTH"), ("here is my key: ", None), ("see ", None), ("GITHUB_TOKEN= or rather ", None),
+    ("AUTH=token ", "AUTH"), ("ok\\nGITHUB_TOKEN=", "GITHUB_TOKEN"),
+    ("here is my key: ", None), ("see ", None), ("GITHUB_TOKEN= or rather ", None),
 ])
 def test_the_variable_a_credential_was_given_to_is_named_and_prose_is_not(before: str, name: str | None):
     (finding,) = scan(f"{before}ghp_{'aB3dE5' * 6}")
