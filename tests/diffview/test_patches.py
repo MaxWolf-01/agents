@@ -18,7 +18,7 @@ SAME, ADDED, GONE = 0, 1, 2
 """What the page calls a line of a hunk."""
 
 # lines that read as part of a diff's own frame, had the hunk's counts not said they are content
-content = st.text(string.ascii_letters + " \t+-\\@é", max_size=8) | st.sampled_from(
+content = st.text(string.ascii_letters + " \t+-\\@é\f\r\x85\u2028", max_size=8) | st.sampled_from(
     ["", "-- a/x", "++ b/x", "diff --git a/x b/x", "@@ -1 +1 @@", "\\ No newline at end of file", "Binary files differ", "rename to y"])
 name = st.text(string.ascii_letters + "._ -", min_size=1, max_size=8).map(str.strip).filter(lambda n: n not in ("", ".", "..") and "/" not in n)
 path = st.lists(name, min_size=1, max_size=3).map("/".join)

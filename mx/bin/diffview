@@ -1140,8 +1140,13 @@ def file_lines(source: dict, path: str) -> list[str] | None:
     raw = file_bytes(source, path)
     if raw is None or len(raw) > MAX_BAKED_BYTES:
         return None
-    lines = raw.decode(errors="replace").split("\n")   # git counts \n only; splitlines() would also break on \f, \v, U+2028…
-    return lines[:-1] if lines and lines[-1] == "" else lines
+    return lines_of(raw)
+
+
+def lines_of(raw: bytes) -> list[str]:
+    """A file's lines, split as git splits them, at \\n only: splitlines() would also break on \\f, \\v, U+2028…"""
+    lines = raw.decode(errors="replace").split("\n")
+    return lines[:-1] if lines[-1] == "" else lines
 
 
 def image_type(path: str) -> str | None:
@@ -1347,7 +1352,7 @@ def history_blobs(root: str, commits: list[dict]) -> dict:
             old, new = f["blobs"]
             if old and old not in known:
                 raw = subprocess.run(["git", "-C", root, "cat-file", "blob", old], capture_output=True).stdout
-                blobs[old] = False if b"\0" in raw or len(raw) > MAX_BAKED_BYTES else raw.decode(errors="replace").splitlines()
+                blobs[old] = False if b"\0" in raw or len(raw) > MAX_BAKED_BYTES else lines_of(raw)
                 known.add(old)
             if new:
                 known.add(new)
@@ -1355,11 +1360,12 @@ def history_blobs(root: str, commits: list[dict]) -> dict:
 
 
 def run_git(git_args: list[str], ok_codes: tuple[int, ...] = (0,)) -> str:
-    # a diff prints file content as git stores it, which need not be UTF-8
-    proc = subprocess.run(["git", *git_args], capture_output=True, text=True, errors="replace")
+    # quotePath off, or a name that is not ASCII comes in octal escapes, which name no file
+    proc = subprocess.run(["git", "-c", "core.quotePath=false", *git_args], capture_output=True)
     if proc.returncode not in ok_codes:
-        sys.exit(f"diffview: git {' '.join(git_args[:4])}… failed:\n{proc.stderr.strip()}")
-    return proc.stdout
+        sys.exit(f"diffview: git {' '.join(git_args[:4])}… failed:\n{proc.stderr.decode(errors='replace').strip()}")
+    # a diff prints file content as git stores it, which need not be UTF-8, and in which a \r alone ends no line
+    return proc.stdout.decode(errors="replace").replace("\r\n", "\n")
 
 
 # ---------------------------------------------------------------- patch parsing
@@ -1370,7 +1376,7 @@ HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)")
 def parse_patch(text: str, strip_roots: tuple[str, ...] = ()) -> list[dict]:
     """Parse `git diff` output into file dicts with hunks and numbered lines."""
     files: list[dict] = []
-    lines = text.splitlines()
+    lines = text.split("\n")   # git counts \n only, as in file_lines
     i = 0
     cur: dict | None = None
 

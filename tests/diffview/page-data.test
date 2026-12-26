@@ -281,6 +281,18 @@ check "a Latin-1 text file renders" 0 $?
 check "its bytes that are no UTF-8 show as U+FFFD (here as ?)" 'caf? cr?me' \
     "$(field "$work/latin.html" menu.txt "[ln[3] for h in f['hunks'] for ln in h['lines'] if ln[0] == 1][0].replace(chr(0xfffd), '?')")"
 
+# --- git ends a line at \n alone: a form feed or a lone CR within one must not cut the hunk short
+
+breaks="$work/breaks"
+mkdir -p "$breaks/old" "$breaks/new"
+printf 'one\ntwo\n' > "$breaks/old/a.c"
+printf 'one\n\ftwo\nth\rree\nfour\n' > "$breaks/new/a.c"
+printf 'x\n' > "$breaks/new/café.txt"
+out=$("$diffview" "$breaks/old=$breaks/new" -o "$work/breaks.html" --no-auto-summary)
+check "every changed line is counted" "2 files, +4 -1" "$(grep -o '[0-9]* files, +[0-9]* -[0-9]*' <<<"$out")"
+check "and in the page, whole" "['\\x0ctwo', 'th\\rree', 'four']" "$(added "$work/breaks.html" a.c)"
+check "a name that is not ASCII reads as it is written" "['x']" "$(added "$work/breaks.html" café.txt)"
+
 # --- worktree range: trailing '..' includes uncommitted changes
 
 printf 'four\n' >> "$repo/b.txt"
