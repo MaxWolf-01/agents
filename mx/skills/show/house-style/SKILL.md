@@ -5,9 +5,9 @@ description: "House style for max's own sites and tools: parchment over brown in
 
 # House style
 
-The look of [mwolf.dev](https://mwolf.dev) as a floor: a quiet page, separated by space rather than by boxes, on which nothing raises its voice. Bring `tokens.css` and the font link from the head of `demo.html` into the project, linked where the project can reach this file and copied where it cannot, then fit the serif, its size and leading, the measure and the spacing to the project. The colours, the muted/strong split and the habits make it the house, so they stay.
-
-The fit goes after the house, as the page's own declarations: a token redeclared in `:root` wins over the house's, and a rule of the page's own wins over the house's rules, which sit in layers. So the house is a baseline the page links and overrides, never one it copies and edits:
+The look of [mwolf.dev](https://mwolf.dev) as a floor: a quiet page, separated by space rather than by boxes, on which nothing raises its voice.
+Bring `tokens.css` and the font link from the head of `demo.html` into the project, linked where the project can reach this file and copied where it cannot, and never edit it.
+Fit the serif, its size and leading, the measure and the spacing to the project in the page's own declarations after it, which win over the house's; the colours, the muted/strong split and the habits make it the house, so they stay:
 
 ```html
 <link rel="stylesheet" href="tokens.css">
@@ -17,7 +17,9 @@ The fit goes after the house, as the page's own declarations: a token redeclared
 
 ## Colour
 
-`tokens.css` holds sixteen tokens, each colour a `light-dark()` pair. The page follows the system scheme; `data-theme="day"` or `"night"` on the root pins it, and that attribute is the whole toggle. Every page built on this carries the scheme toggle and the `?` beside it (`PARTS.md`) and sets the attribute from `?theme=day|night`, so a screenshot can pin a scheme.
+`tokens.css` holds sixteen tokens, each colour a `light-dark()` pair.
+The page follows the system scheme; `data-theme="day"` or `"night"` on the root pins it, and that attribute is the whole toggle.
+Every page built on this carries the scheme toggle and the `?` beside it (`PARTS.md`) and sets the attribute from `?theme=day|night`, so a screenshot can pin a scheme.
 
 | token | job |
 | --- | --- |
@@ -34,11 +36,16 @@ The fit goes after the house, as the page's own declarations: a token redeclared
 | `mark` | text selection |
 | `series-1` to `series-5` | the series of a chart that has three or more, taken in order |
 
-A colour the tokens lack (a status, a variant, a code token) comes from [Flexoki 2.0](https://github.com/kepano/flexoki/blob/2.0.0/css/flexoki.css) at half its chroma rather than from an invented hex: its hues are calibrated as a set, and halved they sit as quietly as the series, which are made the same way; at full chroma they read as neon on parchment. Flexoki's steps are set for its lighter paper, so start from these on the house grounds: by day a mark (a line, a bar, an icon, 3:1) from 600 and text (4.5:1) from 700, yellow one step darker for each; by night both from 400, red text from 300. Halve the chroma in OKLCH, then move the lightness only as far as the contrast needs.
+A colour the tokens lack (a status, a variant, a code token) comes from [Flexoki 2.0](https://github.com/kepano/flexoki/blob/2.0.0/css/flexoki.css) at half its chroma, halved in OKLCH, never from an invented hex; at full chroma it reads as neon on parchment.
+By day a mark (a line, a bar, an icon, 3:1) starts from step 600 and text (4.5:1) from 700, yellow one step darker for each; by night both from 400, red text from 300.
+Then move the lightness only as far as the contrast needs.
 
 ## Type
 
-Newsreader for text; Literata, EB Garamond and Source Serif 4 fit too; a grotesk over a sans reads as a generated page. Sizes are set per family, because x-heights differ by more than a point: a project that swaps the serif redeclares `--size-body` and `--leading-body` after `tokens.css`, and re-measures small text ported from a grotesk downward, since Newsreader runs wider at the same size. IBM Plex Mono is for content that is data (dates, numbers, field labels, table heads, code) and nothing else; as texture it reads cheap. No display serif, no italics as decoration, no type chosen to look distinctive.
+Newsreader for text; Literata, EB Garamond and Source Serif 4 fit too; a grotesk over a sans reads as a generated page.
+A project that swaps the serif redeclares `--size-body` and `--leading-body` after `tokens.css`, since x-heights differ by more than a point, and re-measures small text ported from a grotesk downward.
+IBM Plex Mono is for content that is data (dates, numbers, field labels, table heads, code) and nothing else.
+No display serif, no italics as decoration, no type chosen to look distinctive.
 
 Roles, so a page asks for a heading rather than a size:
 
@@ -54,19 +61,17 @@ Roles, so a page asks for a heading rather than a size:
 
 ## Habits
 
-1. **Separate with space, not with boxes.** A hairline only where two things would otherwise touch; a filled block only where something must be found. A number only where the content is a sequence. A hairline does what a shadow would, and the dimmed backdrop says which layer is in front.
-2. **Labels in sentence case, never small caps.** Small type in capitals shouts, and one shouting label makes the whole palette loud.
-3. **One accent, one job.** Links and the primary action wear it and nothing else does, so the eye can trust it: one meaning, however many marks carry it.
+1. **Separate with space, not with boxes.** A hairline only where two things would otherwise touch, a filled block only where something must be found, a number only where the content is a sequence.
+2. **Labels in sentence case, never small caps.**
+3. **One accent, one job.** Links and the primary action wear it and nothing else does: one meaning, however many marks carry it.
 4. **Progressive disclosure: the screen holds what is read every time.** A chart or a table few read, the tail of a long list: each sits one hover, click or key away, where the reader is; what the page is waits behind `?` (On the page, on Ctrl, behind `?` in [`SKILL.md`](../SKILL.md)). A long list shows its first rows and a button for the next ones, and a thing already on the page opens its own details, so no second section repeats it. Decluttering moves a needed fact to a better place rather than deleting it.
-5. **A state or a kind shows by how it looks, and each fact shows once.** What a word beside a mark still has to do, the strike test decides ([`SKILL.md`](../SKILL.md)); the good state needs no mark at all. Things of several kinds stay one list, the most important first, each kind shown in the item itself the way syntax highlighting shows a keyword: a column or a heading per kind spreads them out until nobody skims them. Where the accent or the series colours already mean something else on the page, the kind gets another look, such as an icon or the mono face.
+5. **A state or a kind shows by how it looks, and each fact shows once**; the good state needs no mark at all. Things of several kinds stay one list, the most important first, each kind shown in the item itself the way syntax highlighting shows a keyword: a column or a heading per kind spreads them out until nobody skims them. Where the accent or the series colours already mean something else on the page, the kind gets another look, such as an icon or the mono face.
 6. **Each thing sits beside what it is about**: a status with the item it describes, an action next to its subject, a control where its effect shows.
-7. **Every word reads cold**, in words the user already has.
-8. **The content gets the room.** Margins as wide as reading needs and no wider, no horizontal scroll, full names wherever the space allows. A phone and a desktop each get the component that suits them, so neither is compromised for the other.
+7. **Every word reads cold**, in words the user already has: `/mx:writing-for-humans` binds every label and every line of chrome.
+8. **The content gets the room.** Margins as wide as reading needs and no wider, no horizontal scroll, full names wherever the space allows. A phone and a desktop each get the component that suits them.
 9. **A dashboard leads with what the user can act on**, in the user's scales (days, gigabytes left) rather than the system's counters. A chart earns its place by showing change over time. Every status page is a small dashboard.
 10. **The information architecture follows the reader's tasks, never the data's schema.** A field is no reason for a section, a count nobody acts on goes, and a key from the schema is no heading. What the reader came to do is in sight on every view, where the thing comes from stands at the top, and nothing leads that makes sense only after the rest is read. A tool or a dashboard opens on the thing itself, under a small header.
 11. **Reuse what already works.** One component and one icon set per job across every surface of a project, and the best surface it already has as the reference for the next.
-
-Copy on the page is artefact text: `/mx:writing-for-humans` binds every label and every line of chrome.
 
 ## How a UI behaves
 
@@ -86,13 +91,14 @@ Every page or app of max's that the user clicks, types into or reads more than o
 
 ## Ruled out
 
-The default-page kit: a middle dot between facts, a hero with a big number and a small label, gradient washes, identical rounded cards with the same soft shadow (three of equal width the commonest), `→` appended to links, dark backgrounds with a cyan or purple glow, entrance fades on every section; in a figure, an identical box for every node, which erases its hierarchy. The mono meta lines and the legend strip are not on this list: they are the house, chosen, and they stay.
+The default-page kit: a middle dot between facts, a hero with a big number and a small label, gradient washes, identical rounded cards with the same soft shadow (three of equal width the commonest), `→` appended to links, dark backgrounds with a cyan or purple glow, entrance fades on every section; in a figure, an identical box for every node.
+The mono meta lines and the legend strip are the house, and stay.
 
 ## Companions
 
-- `PARTS.md`: how each part looks (button, icon, tooltip, keys, input, table, note, overlay, chart, motion), and the Tailwind v4 mapping. Read it before building anything the user clicks or types into.
+- `PARTS.md`: how each part looks, and the Tailwind v4 mapping. Read it before building anything the user clicks or types into.
 - `FIGURES.md`: the house worn by a figure whose coordinates are placed by hand, and by one GitHub renders. Read it before drawing one.
 - `keys.js`: a page's keys, bound, shown on a held Ctrl and listed behind `?`, whose button it adds; its head comment is the interface. Linked, or inlined where the page is one file.
 - `demo.html`: every token, role and part rendered, with the toggle and the `?theme=` reading to copy.
 
-Before presenting anything built on this, lint it, have it read cold, look at both schemes and drive it, as show's [`SKILL.md`](../SKILL.md) says under Produce and present. Then go through Habits and How a UI behaves rule by rule on the render, and fix what breaks: most of what max sends back was already written here.
+Before presenting anything built on this, go through Produce and present in show's [`SKILL.md`](../SKILL.md), then through Habits and How a UI behaves rule by rule on the render, and fix what breaks: most of what max sends back was already written here.
