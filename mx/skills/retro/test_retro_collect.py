@@ -466,6 +466,26 @@ def test_git_holds_only_the_periods_commits_and_its_tickets(tmp_path: Path) -> N
     assert re.findall(r"^- .*$", (tmp_path / "run/touched.md").read_text(), re.M) == ["- 2 a.py"]
 
 
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_file_of_any_name_is_collected(tmp_path: Path) -> None:
+    hour = timedelta(hours=1)
+    repo = repo_of(tmp_path / "proj", [("a file", {"größe tabelle.py": "1"}, SINCE + hour)])
+    agent = repo_of(repo / "agent", [("reports", {
+        "show/two words/report.md": "FRICTION: a space\n", "show/größe/report.md": "FRICTION: an umlaut\n",
+        "tickets/größe.md": ticket("proposed")}, SINCE + hour)])
+
+    record = retro_collect.git_record(repo, SINCE, UNTIL)
+    retro_collect.git(repo, "read-tree", "HEAD")
+    retro_collect.collect_touched(SINCE, UNTIL, tmp_path / "run", [repo])
+    retro_collect.collect_tickets(tmp_path / "run", agent)
+
+    assert "### show/two words/report.md (" in record and "FRICTION: a space" in record
+    assert "### show/größe/report.md (" in record and "FRICTION: an umlaut" in record
+    assert "- 1 größe tabelle.py\n" in (tmp_path / "run/touched.md").read_text()
+    assert (tmp_path / "run/proposed/größe.md").exists()
+
+
 def a_commit(subject: str, when: datetime = SINCE + DAY, sha: str = "0123456789abcdef") -> dict:
     return dict(sha=sha, date=when.isoformat(), author="max", subject=subject, body="")
 

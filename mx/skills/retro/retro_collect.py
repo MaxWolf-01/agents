@@ -155,8 +155,8 @@ def write_prompting(run: Path, until: datetime, digests: list[Digest]) -> None:
 def collect_touched(since: datetime, until: datetime, run: Path, repos: list[Path]) -> None:
     """`touched.md`, of each repo's commits of the period and the files it tracks now."""
     read = {repo.resolve(): (git(repo, "log", "--branches", f"--since-as-filter={since.isoformat()}", f"--until={until.isoformat()}",
-                                 "--format=", "--name-only").splitlines(),
-                             git(repo, "ls-files").splitlines()) for repo in repos}
+                                 "--format=", "--name-only", "-z").split("\0"),
+                             git(repo, "ls-files", "-z").split("\0")) for repo in repos}
     run.mkdir(parents=True, exist_ok=True)
     (run / "touched.md").write_text(touched(since, until, read))
 
@@ -168,7 +168,7 @@ def touched(since: datetime, until: datetime, repos: Mapping[Path, tuple[list[st
            f"From {stamp(since)} to {stamp(until)}, on any local branch; each file a repo still tracks, with how many "
            f"of the period's commits touched it."]
     for repo, (paths, tracked) in repos.items():
-        counts = Counter(paths)
+        counts = Counter(filter(None, paths))
         out += ["", f"## {repo}", "",
                 *(f"- {counts[path]} {path}" for path in sorted(counts.keys() & set(tracked), key=lambda p: (-counts[p], p)))]
     return "\n".join(out) + "\n"
@@ -272,12 +272,12 @@ def collect_permissions(run: Path, homes: list[Path]) -> None:
 def collect_tickets(run: Path, agent: Path) -> None:
     """The agent repo's tickets as they stand at its commit now, as `ticket_lists` has them."""
     sha = git(agent, "rev-parse", "HEAD").strip()
-    found = subprocess.run(["git", "-C", str(agent), "grep", "-l", "-E", f"^status: *({'|'.join(('proposed', *IN_FLIGHT))}) *$",
+    found = subprocess.run(["git", "-C", str(agent), "grep", "-l", "-z", "-E", f"^status: *({'|'.join(('proposed', *IN_FLIGHT))}) *$",
                             sha, "--", "tickets/*.md"], capture_output=True, text=True)
     if found.returncode > 1:  # 1 is git grep finding nothing
         raise subprocess.CalledProcessError(found.returncode, found.args, found.stdout, found.stderr)
     texts = {Path(path).stem: git(agent, "show", f"{sha}:{path}")
-             for path in sorted(line.split(":", 1)[1] for line in found.stdout.splitlines())}
+             for path in sorted(line.split(":", 1)[1] for line in found.stdout.split("\0") if line)}
     for name in ("proposed", "in-flight"):
         (run / name).mkdir(parents=True, exist_ok=True)
     for path, text in ticket_lists(agent, sha, texts).items():
@@ -781,7 +781,7 @@ def ticket_record(agent: Path, since: datetime, until: datetime | None) -> str:
     changed = [(c, git(agent, "show", "--format=", "--no-renames", c["sha"], "--", "tickets"))
                for c in reversed(commits(agent, since, "tickets", until=until))]
     reports = [(c, path, git(agent, "show", f"{c['sha']}:{path}")) for c in reversed(commits(agent, since, "show/*/report.md", until=until))
-               for path in git(agent, "show", "--format=", "--name-only", "--diff-filter=AM", c["sha"], "--", "show/*/report.md").split()]
+               for path in git(agent, "show", "--format=", "--name-only", "-z", "--diff-filter=AM", c["sha"], "--", "show/*/report.md").split("\0") if path]
     return tickets_and_reports(agent, changed, reports)
 
 
