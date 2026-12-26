@@ -726,7 +726,7 @@ stood_in() { PATH=$scratch/stand-in:$PATH HEARD=$scratch/heard "$@"; }
 WAY_IN=token JOB_MESSAGE_WAIT=7 stood_in "$job" run jt-any -- true >/dev/null
 told jt-any
 check "a job tells the agent that started it, on any base harness, by the address that one gave" \
-    'session=s-any|token|Job jt-any ended with exit 0 after … s: `true`. `job log jt-any` shows its output.|--to|{"base": "any", "to": "it'"'"'s \"here\""}|--deadline|7|' \
+    'session=s-any|token|Job jt-any ended with exit 0 after … s: `true`. `job log jt-any` shows its output.|--to|{"base": "any", "to": "it'"'"'s \"here\""}|--deadline|7|--sender|job jt-any|--subject|Job jt-any ended with exit 0|' \
     "$(grep '^session=' "$JOB_STATE_DIR/jt-any/meta")|$(heard "$scratch/heard")"
 FAILS="no adapter answers" stood_in "$job" run jt-failing -- true >/dev/null
 told jt-failing

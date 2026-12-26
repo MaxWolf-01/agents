@@ -1,174 +1,41 @@
-"""A message to a pi session: where it goes as the session moves between processes and panes, and what is in its way. The
-pane is a stand-in that draws pi 1.11.0's screen and answers tmux's commands; `job.full.ts` has the real ones. Run: make
-test, or pytest on this file."""
+"""What a message to a pi session leaves in its inbox, and what a call of the session is told by its environment. Who then
+has the message is `inbox.test.ts`'s, and `job.full.ts` has the real pi. Run: make test, or pytest on this file."""
 
 import json
 import os
-import subprocess
 from pathlib import Path
 
 import pytest
 
 import base_harness
-import operation_type
 import pi_send
-import typed_message
-from base_harness import NO_WAY, NOT_TAKEN, SENT
-from operation_type import STYLE
+from base_harness import NO_WAY, SENT
 
-RULE = "─" * 80
-BORDER, WORKING = (f"\x1b[38;5;4m{line}\x1b[39m" for line in (RULE, "── ⠦ Working ───" + "─" * 64))
-FOOTER = ["/work", "↑17 ↓5 $0.004 2.2%/200k (auto)          claude-opus-5-5"]
-SETTINGS = ["→ Auto-compact        true", "  Show images         true", "", "  Enter/Space to change · Esc to cancel"]
 ENDED = 2**22 + 1  # past the highest pid Linux gives
-MESSAGE = "Job build ended with exit 0."
+MESSAGE = "Job build ended with exit 0 after 41 s."
 
 
-class Pane:
-    """A tmux server whose one pane `%7` runs this process as its pi."""
-
-    def __init__(self) -> None:
-        self.editor, self.working, self.loses = [""], False, 0
-        self.copy_mode, self.refuses, self.buffer = False, "", ""
-        self.sent: list[str] = []
-
-    def __call__(self, command: str, *args: str, given: str | None = None) -> subprocess.CompletedProcess:
-        if command == self.refuses:
-            return subprocess.CompletedProcess([], 1, "", f"no {command}")
-        return subprocess.CompletedProcess([], 0, getattr(self, command.replace("-", "_"))(args, given) or "", "")
-
-    def list_panes(self, args, given) -> str:
-        return "%7\n"
-
-    def display_message(self, args, given) -> str:
-        return {"#{pane_in_mode}": str(int(self.copy_mode)), "#{pane_pid}": str(os.getpid()), "#{pane_pipe}": "1"}[args[-1]]
-
-    def capture_pane(self, args, given) -> str:
-        lines = ["", BORDER, " a table the model drew", BORDER, "", WORKING if self.working else BORDER, *self.editor, BORDER, *FOOTER, ""]
-        screen = "\n".join(lines)
-        return screen if "-e" in args else STYLE.sub("", screen)
-
-    def load_buffer(self, args, given) -> None:
-        self.buffer = given
-
-    def delete_buffer(self, args, given) -> None:
-        self.buffer = ""
-
-    def paste_buffer(self, args, given) -> None:
-        assert not self.copy_mode and "-p" in args  # without it a newline sends what is before it
-        self.editor = f"{self.editor[0]}{self.buffer}".split("\n")
-
-    def send_keys(self, args, given) -> None:
-        if args[-1] == "cancel":
-            self.copy_mode = False
-        elif self.loses:
-            self.loses -= 1
-        else:
-            self.sent.append("\n".join(self.editor))
-            self.editor = [""]
+def to(pid: int, unattended: bool = False, terminal: bool = True) -> str:
+    return json.dumps({"base": "pi", "unattended": unattended, "pid": pid, "started": base_harness.began(pid) or "7", "session": "s", "terminal": terminal})
 
 
-@pytest.fixture
-def pane(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Pane:
-    monkeypatch.setattr(operation_type, "TAKEN_WAIT", 0.06)
-    monkeypatch.setattr(operation_type, "LOCK", own_home / "lock")
-    return Pane()
+@pytest.mark.parametrize("pid, unattended", [(os.getpid(), False), (os.getpid(), True), (ENDED, False)], ids=["open", "open and unattended", "closed"])
+def test_a_message_is_left_whole_under_the_name_that_says_who_has_it(own_home: Path, pid: int, unattended: bool) -> None:
+    said = base_harness.deliver(MESSAGE, to(pid, unattended), 0, "job build", "Job build ended with exit 0")
+    assert said == (SENT, "the inbox of pi session s")
+    [file] = (base_harness.state() / "pi-inbox").iterdir()
+    message = json.loads(file.read_text())
+    assert file.name == f"s@{pid}@{base_harness.began(pid) or '7'}@{message.pop('id')}.json"
+    assert message == {"from": "job build", "to": ["s"], "subject": "Job build ended with exit 0", "body": MESSAGE}
 
 
-def of(pid: int, session: str = "s", terminal: bool = True) -> dict:
-    return {"pid": pid, "started": base_harness.began(pid) or "1", "session": session, "terminal": terminal}
-
-
-def held_here(session: str, began: str | None = None) -> None:
-    """The entry `job.ts` keeps of this process."""
-    at = base_harness.state() / "pi-running" / f"{os.getpid()}.json"
-    at.parent.mkdir(parents=True)
-    at.write_text(json.dumps({"session": session, "began": began or base_harness.began(os.getpid())}))
-
-
-def test_a_message_goes_to_the_process_that_ran_the_call_whatever_session_it_holds_by_now(pane: Pane) -> None:
-    held_here("the one after a /new")
-    pane.working = pane.copy_mode = True
-    assert pi_send.deliver(MESSAGE, of(os.getpid()), 0, pane) == (SENT, "%7")
-    assert pane.sent == [MESSAGE]
-
-
-def test_a_message_to_a_closed_session_goes_into_the_pane_it_is_resumed_in(pane: Pane) -> None:
-    held_here("s")
-    assert pi_send.deliver(MESSAGE, of(ENDED), 0, pane) == (SENT, "%7")
-    assert pane.sent == [MESSAGE]
-
-
-@pytest.mark.parametrize("entry", [("another",), ("s", "1")], ids=["another session", "an earlier process of the same pid"])
-def test_a_closed_session_is_waited_for_and_no_other_takes_its_message(pane: Pane, entry: tuple[str, ...]) -> None:
-    held_here(*entry)
-    code, why = pi_send.deliver(MESSAGE, of(ENDED), 0, pane)
-    assert (code, pane.sent) == (NO_WAY, []) and "waited 0s for it to come back" in why
-
-
-def test_an_unattended_session_that_ended_is_not_waited_for(pane: Pane) -> None:
-    code, why = pi_send.deliver(MESSAGE, of(ENDED), 60, pane, returns=False)
-    assert code == NO_WAY and why.endswith("no tmux pane holds session s")
-
-
-def test_a_pi_without_a_terminal_is_typed_into_nowhere(pane: Pane) -> None:
-    code, why = pi_send.deliver(MESSAGE, of(os.getpid(), terminal=False), 60, pane)
-    assert (code, pane.sent) == (NO_WAY, []) and "without a terminal" in why
-
-
-def test_a_pi_that_left_tmux_is_out_of_reach(pane: Pane, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(pane, "list_panes", lambda *_: "")
-    assert pi_send.deliver(MESSAGE, of(os.getpid()), 0, pane) == (NO_WAY, f"no tmux pane holds pi process {os.getpid()}")
-
-
-def test_a_pi_that_was_closing_is_waited_for_too(pane: Pane, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(pane, "list_panes", lambda *_: "")
-    monkeypatch.setattr(pi_send, "ends", lambda *_: True)
-    assert pi_send.deliver(MESSAGE, of(os.getpid()), 0, pane)[1].endswith("waited 0s for it to come back")
-
-
-def test_a_resumed_session_is_heard_of_as_it_registers_and_not_at_the_next_look(pane: Pane, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Within the last BACKSTOP seconds of the deadline there is no next look."""
-    held_here("another")
-    entry = base_harness.state() / "pi-running" / f"{os.getpid()}.json"
-    resumed = json.dumps({"session": "s", "began": base_harness.began(os.getpid())})
-    waits = typed_message.Wake.wait
-    monkeypatch.setattr(typed_message.Wake, "wait", lambda wake: entry.write_text(resumed) and waits(wake))
-    assert pi_send.deliver(MESSAGE, of(ENDED), typed_message.BACKSTOP - 1, pane) == (SENT, "%7")
-
-
-@pytest.mark.parametrize("in_the_way", [["half typed"], ["", "below a blank line"], ["", ""], ["my notes", RULE, ""], [RULE, ""], SETTINGS],
-                         ids=["a draft", "a draft whose first line is blank", "a newline alone", "a draft that ends in a rule", "a rule alone", "a dialog"])
-def test_nothing_is_typed_while_the_editor_holds_a_draft_or_gives_way_to_a_dialog(pane: Pane, in_the_way: list[str]) -> None:
-    pane.editor = in_the_way
-    assert pi_send.deliver(MESSAGE, of(os.getpid()), 0, pane)[0] == base_harness.DEADLINE
-    assert (pane.sent, pane.editor) == ([], in_the_way)
-
-
-def test_a_screen_without_an_editor_is_not_typed_into(pane: Pane, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(pane, "capture_pane", lambda *_: "$ \n")
-    assert pi_send.deliver(MESSAGE, of(os.getpid()), 0, pane)[0] == base_harness.DEADLINE
-
-
-def test_an_enter_pi_loses_goes_once_more(pane: Pane) -> None:
-    pane.loses = 1
-    assert pi_send.deliver(MESSAGE, of(os.getpid()), 0, pane) == (SENT, "%7")
-    assert pane.sent == [MESSAGE]
-    pane.loses = 2
-    code, why = pi_send.deliver(MESSAGE, of(os.getpid()), 0, pane)
-    assert code == NOT_TAKEN and "it waits in the session's editor" in why
-
-
-def test_a_paste_that_never_shows_gets_no_enter(pane: Pane, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(pane, "paste_buffer", lambda *_: None)
-    assert pi_send.deliver(MESSAGE, of(os.getpid()), 0, pane)[0] == NOT_TAKEN
-    assert pane.sent == []
-
-
-@pytest.mark.parametrize("refuses, code", [("paste-buffer", NO_WAY), ("send-keys", NOT_TAKEN)])
-def test_a_tmux_that_refuses_is_said(pane: Pane, refuses: str, code: int) -> None:
-    pane.refuses = refuses
-    assert pi_send.deliver(MESSAGE, of(os.getpid()), 0, pane) == (code, f"tmux {refuses} into %7: no {refuses}")
+@pytest.mark.parametrize("address, why", [
+    (to(ENDED, unattended=True), "nobody resumes"), (to(os.getpid(), terminal=False), "without a terminal"),
+], ids=["an unattended session that ended", "a pi without a terminal"])
+def test_a_message_nobody_would_read_is_left_nowhere(own_home: Path, address: str, why: str) -> None:
+    code, said = base_harness.deliver(MESSAGE, address, 60)
+    assert code == NO_WAY and why in said
+    assert not (base_harness.state() / "pi-inbox").exists()
 
 
 # ---- what a call of the session is told by its environment -------------------

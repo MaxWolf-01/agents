@@ -149,8 +149,9 @@
 # (default a day) and a reminder's before the next one is due, is kept in the
 # job's directory, and `job log` shows it with why: a session closed and
 # resumed within that time still gets it, while one that ran unattended is not
-# waited for once it has ended. A reminder still waiting as the job
-# ends goes with it. Where `session-message` is
+# waited for once it has ended. A session with an inbox, as pi's have, finds it
+# there whenever it is resumed. A reminder still waiting as the job
+# ends goes with it, unless it is in an inbox. Where `session-message` is
 # missing or fails, whether an agent started the job is unknown: no message is
 # sent, and `job log` says so.
 #
@@ -597,7 +598,7 @@ cmd_exec() {
     printf 'exit=%s ended=%s secs=%s\n' "$rc" "$(iso)" "$secs" > "$status.new"
     mv "$status.new" "$status"
     if [ -n "$agent" ] && ! { [ "$call" = 1 ] && mkdir "$dir/claim" 2>/dev/null; }; then
-        message "Job $name ended with exit $rc after $(span "$secs"): \`$what\`. \`job log $name\` shows its output." \
+        message "Job $name ended with exit $rc" " after $(span "$secs"): \`$what\`. \`job log $name\` shows its output." \
             "${message_wait:-86400}"
     fi
     # tmux closes a session with this option as soon as no client is on it,
@@ -669,17 +670,18 @@ remind() {
         sleep "$(( (w = started + marks[i] - $(now)) > 0 ? w : 0 ))"
         # A call that has not returned holds its agent, and tells it of the job itself.
         [ "$call" = 0 ] || [ -d "$dir/claim" ] || continue
-        message "Job $name is still running, $(span "${marks[i]}") after it started: \`$what\`. \`job log $name\` shows its output." \
+        message "Job $name is still running" ", $(span "${marks[i]}") after it started: \`$what\`. \`job log $name\` shows its output." \
             "$(( ${marks[i+1]:-$(( marks[i] + ${message_wait:-86400} ))} - marks[i] ))"
     done
 }
 
-# message <text> <secs>: gives the agent <text> within <secs>, or keeps it under why it did not reach the agent.
+# message <subject> <rest> <secs>: gives the agent the message that <subject> begins within <secs>, or keeps it under why
+# it did not reach the agent.
 message() {
     local why at
-    why=$(as_caller session-message send "$1" --to "$agent" --deadline "$2" 2>&1 >/dev/null) && return
+    why=$(as_caller session-message send "$1$2" --to "$agent" --deadline "$3" --sender "job $name" --subject "$1" 2>&1 >/dev/null) && return
     at=$(run_dir) &&
-        printf '%s  not sent: %s\n%s\n' "$(iso)" "$(tail -n 1 <<<"$why")" "$1" >> "$at/${kept##*/}"
+        printf '%s  not sent: %s\n%s\n' "$(iso)" "$(tail -n 1 <<<"$why")" "$1$2" >> "$at/${kept##*/}"
 }
 
 # A shell's text with its line ends as `;`, so that its commands stay apart on one line.

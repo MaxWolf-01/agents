@@ -9,7 +9,7 @@ from operation_sessions import LiveSession
 
 ADAPTER_DEFINES = ("send", "address", "deliver")
 
-# How a message to an address went: taken, no way to the session, still in its way as the deadline passed, or handed
+# How a message to an address went: taken or in the session's inbox, no way to the session, still in its way as the deadline passed, or handed
 # over but not taken.
 SENT, NO_WAY, DEADLINE, NOT_TAKEN = 0, 3, 5, 6
 
@@ -33,12 +33,13 @@ def address() -> str:
     return json.dumps({"base": adapter.name, "unattended": unattended, **adapter.address()})
 
 
-def deliver(text: str, address: str, deadline: float) -> tuple[int, str]:
+def deliver(text: str, address: str, deadline: float, sender: str = "", subject: str = "") -> tuple[int, str]:
     """Give the session at `address` a message once nothing of the user's is in its way, for `deadline` seconds at
     most: SENT and where to, or another of the codes above and why. One that has closed is waited for as long, unless
-    it ran unattended: that one ends with its turn, and nobody is there to resume it. In the environment `address` was
-    asked in: the way to a session can be known to its own commands alone."""
+    it ran unattended: that one ends with its turn, and nobody is there to resume it. An adapter whose sessions have an
+    inbox leaves the message there instead, with its sender and its subject, and waits for nothing. In the environment
+    `address` was asked in: the way to a session can be known to its own commands alone."""
     to = json.loads(address)
     base, unattended = to.pop("base"), to.pop("unattended", False)  # a job outlives an update of mx, and its address may lack it
     adapter = next(adapter for adapter in implementing("send") if adapter.name == base)
-    return adapter.deliver(text, to, deadline, returns=not unattended)
+    return adapter.deliver(text, to, deadline, sender=sender, subject=subject, returns=not unattended)
