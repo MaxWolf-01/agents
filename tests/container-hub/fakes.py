@@ -197,7 +197,7 @@ def recorded(home: Path, session: str, *contexts: str, names: tuple[str, ...] = 
             {"id": context, "harness": "claude", "since": 0, "why": "new"} for context in contexts]})
         if given_up:
             base_harness.lead(given_up, session)
-            base_harness.lead(given_up[:4], given_up)
+            base_harness.give(given_up[:4], given_up)
 
 
 def job(home: Path, name: str, session: str | None, tty: bool = True, pid: int | None = None,

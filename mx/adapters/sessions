@@ -21,11 +21,11 @@ in the background.
 
 `records`, the record mx keeps of each session, running or ended, from this host and from the copies it keeps of others,
 and when each host was read, `answered` being false for one whose copy is old, so whose sessions may have moved on.
-`machine.host` says whose each is, `names` has the newest first and `contexts` the newest last, `was` holds the ids it was
-given up from with their codes, and `origin` is what a fork came from:
+`machine.host` says whose each is, `names` has the newest first and `contexts` the newest last, `was` holds the sessions
+joined to it at a pickup, and `origin` is what a fork came from:
 
     {"places": [{"host": "str", "user": "str", "at": "float", "answered": "bool"}],
-     "sessions": [{"id": "str", "code": "str", "was": ["str"], "names": ["str"], "state": "starting|busy|background|waiting|idle|ended",
+     "sessions": [{"id": "str", "code": "str", "was": {"<id>": "<code>"}, "names": ["str"], "state": "starting|busy|background|waiting|idle|ended",
                    "machine": {"host": "str", "moves": "int"}, "cwd": "str",
                    "runs_on": {"model": "str", "effort": "str"}, "context": {"used": "percent", "tokens": "int"},
                    "contexts": [{"id": "str", "harness": "str", "since": "float", "why": "new|clear|handoff|compact|resume|fork"}],
@@ -54,7 +54,7 @@ import json
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Literal
 
@@ -83,7 +83,7 @@ def list_(background: bool = False) -> None:
     print(json.dumps(rows))
 
 
-def recorded(context: str, was: dict[str, list[str]]) -> dict:
+def recorded(context: str, was: Mapping[str, dict[str, str]]) -> dict:
     if not (record := base_harness.by_context(context)):
         return {"session": None, "code": None, "names": [], "ids": []}
     return {"session": record["id"], "code": record["code"], "names": record["names"], "ids": base_harness.ids_of(record, was[record["id"]])}

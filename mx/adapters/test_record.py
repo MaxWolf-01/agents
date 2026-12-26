@@ -437,7 +437,7 @@ def test_a_code_names_its_session_alone_and_any_other_start_of_an_id_every_sessi
         patch.delenv("XDG_STATE_HOME", raising=False)
         for id in ids:
             base_harness.save(base_harness.DEFAULTS | {"id": id, "code": base_harness.code_of(id), "contexts": [{"id": f"0-{id}", "harness": "pi", "since": 0, "why": "new"}]})
-        known = [record | {"was": []} for record in base_harness.recorded_under(base_harness.records())]
+        known = [record | {"was": {}} for record in base_harness.recorded_under(base_harness.records())]
     codes = {r["code"]: r["id"] for r in known}
     assert len(codes) == len(ids)
     for code, id in codes.items():
@@ -466,6 +466,14 @@ def test_two_sessions_two_machines_gave_one_code_are_both_named_and_one_more_sig
     (base_harness.records() / f"{one(here.context)['id']}.json").write_text("{")
     here.turn()
     assert one(here.context)["code"] == "k7m4", "though the one that moved here has it too"
+    desk.start(Claude, there.context, ago=-1).picks_up(later.context)
+    both = {one(here.context)["id"], one(later.context)["id"]}
+    assert {r["id"] for r in base_harness.meant("k7m4", every())} == both, "one of them given up"
+    tower = machine("tower")
+    tower.pulls(desk)
+    tower.sits()
+    base_harness.arrived(later.context, base_harness.roots()[1])
+    assert {r["id"] for r in base_harness.meant("k7m4", every())} == both
 
 
 # ---- the table of failures: decisions/0005 -------------------------------------------
@@ -682,18 +690,21 @@ def test_an_id_given_up_at_a_pickup_finds_its_session_through_every_move(machine
 
 
 def test_a_code_given_up_on_another_machine_is_not_given_here_and_names_its_session_once_moved(machine: Callable[[str], Machine], monkeypatch: pytest.MonkeyPatch) -> None:
-    ids_drawn(monkeypatch, "w2f9", "k7m4x", "k7m4y")
+    ids_drawn(monkeypatch, "k7m4x", "k7m4y", "k7m4yf", "k7m4yk")
     lamp, desk = machine("lamp"), machine("desk")
-    wrote, reader = lamp.start(Claude), lamp.start(Claude)
-    wrote.turn()
-    reader.turn()
+    reader, wrote, second = (lamp.start(Claude) for _ in range(3))
+    for process in (reader, wrote, second):
+        process.turn()
     reader.picks_up(wrote.context)
+    second.picks_up(reader.context)
     desk.pulls(lamp)
     here = desk.start(Claude)
     here.turn()
-    assert one(here.context)["code"] == "k7m4y"
+    assert one(here.context)["code"] == "k7m4yk"
     base_harness.arrived(wrote.context, base_harness.roots()[1])
-    assert one("k7m4")["code"] == "w2f9"
+    moved = one("k7m4")
+    assert (moved["code"], base_harness.code_of(moved["id"])) == ("k7m4y", "k7m4y"), "and not the one given up, which its id starts with too"
+    assert set(moved["was"].values()) == {"k7m4", "k7m4yf"}
 
 
 def test_two_sessions_joined_to_each_other_on_two_machines_apart_lead_to_one(machine: Callable[[str], Machine]) -> None:
@@ -821,7 +832,9 @@ def test_a_session_moved_and_then_joined_to_another_is_not_gone_on_with_where_it
     other = desk.start(Claude)
     other.turn()
     base_harness.arrived(process.context, base_harness.roots()[1])
+    moved = one(process.context)["id"]
     desk.start(Claude, process.context, ago=-1).picks_up(other.context)
+    assert one(moved)["id"] == one(other.context)["id"], "whatever the older copy says"
     tower.pulls(desk)
     tower.sits()
     assert "is on desk" in process.turn().shown

@@ -24,17 +24,17 @@ Four things are kept apart, so that changing one touches no other:
 
 The rules that follow from it:
 
-- **Every session mx's hooks run in has a record**, a worker's and a print-mode run's too.
+- Every session mx's hooks run in has a record, a worker's and a print-mode run's too.
   An id costs a small file and nothing else, while a rule for who deserves one would tie the id to a role.
-- **A record is one JSON file** in the state directory of the machine the session runs on.
-  Beside the records, a small file per context, per code, and per id given up at a pickup, names the session it leads to.
-- **Only that machine's hooks and mx's commands write there**, under one lock.
+- A record is one JSON file in the state directory of the machine the session runs on.
+  Beside the records, a small file per context and per id given up at a pickup names the session it leads to, and one per code names the session it was given to, or both where two machines gave it.
+- Only that machine's hooks and mx's commands write there, under one lock.
   Other machines read it from the copies that `session-copies` pulls every two minutes.
-- **No record and no code's file is ever deleted**, so a code once given is not given again, and one given up at a pickup still leads on.
+- No record and no code's file is ever deleted, so a code once given is not given again, and one given up at a pickup still leads on.
   What a prompt waits for therefore reads only the records written since its process began, and a new session looks its code up file by file.
-- **One process at a time goes on with a session.**
+- One process at a time goes on with a session.
   Whether another has it open is worked out at each prompt from whether that process runs, so nothing has to be cleaned up after one that died.
-- **A session stays itself through every handoff**, from one base harness to another and from one machine to another.
+- A session stays itself through every handoff, from one base harness to another and from one machine to another.
   A handoff written on another machine takes the session over from there as a move does, where the copy of that machine is less than five minutes old and the session has not gone on since.
 
 ## 3 Non-goals
