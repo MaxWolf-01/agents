@@ -3977,8 +3977,8 @@ function weekLine(h, found, f, W = 260, H = 64) {
     h("div", { className: "said" }, h("b", { textContent: oneDecimal(found.last_7_days[f.key]) }), h("span", { className: "q", textContent: "last 7 days" })), plot);
 }
 
-// What the agent hours went on, or the dollars their tokens cost: a bar a week, of every role or of one, and a bar a role over the last 7 days that opens
-// into its parts. Hours that stood still are no work: they are in no bar's number, and stand beside it.
+// What the agent hours went on, or the dollars their tokens cost: a bar a week, of every role or of one, and a bar a role
+// over the last 7 days that opens into its parts, or its jobs. Hours that stood still are no work: they are in no bar's number, and stand beside it.
 let hoursOf = "all"; // the role the weeks are of
 const openRoles = new Set();
 let measure = "hours"; // or "dollars", where the hub's --agent-hours says them
