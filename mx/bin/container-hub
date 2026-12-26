@@ -2732,9 +2732,13 @@ def read_anew() -> None:
         time.sleep(0.01)  # before Python 3.14, an RLock let go and taken again at once goes to none of those who wait
 
 
-def read_hub() -> tuple[dict, dict[str, str]]:
+def read_hub(unless_quiet: bool = False) -> tuple[dict, dict[str, str]]:
+    """What a read of the hub gives (LAST), ROWS brought up to what the disk watch heard since the last one;
+    `unless_quiet`, the last read's where it heard nothing."""
     global LAST
     heard = WATCH.heard()
+    if unless_quiet and heard == set():
+        return LAST
     try:
         LAST = read_changed(heard)
         return LAST
@@ -2846,11 +2850,16 @@ def unit_names() -> list[str]:
 
 
 def unit_read(key: str) -> dict | None:
-    """One unit as hub_view has it, but for its number, which only the rail's order gives it: read from that unit's
-    inputs alone. One in STALE is given as its row has it, unless it was heard to have changed."""
+    """One unit as hub_view has it, but for its number, which only the rail's order gives it. One in STALE is given as
+    its row has it, unless it was heard to have changed. What ROWS has no row of, and every unit where the hub cannot
+    hear the disk, is read from that unit's inputs alone."""
     if STALE.get(key) == UNHEARD and (row := ROWS.get(key)):  # which a read under way may just have let go
         return row[0]
     with reading:
+        if WATCH.on:
+            read_hub(unless_quiet=True)
+            if STALE.get(key, UNHEARD) == UNHEARD and (row := ROWS.get(key)) and row[0]:
+                return row[0]
         live, memo, looking.unanswered = registry(), {}, False
         adopt_running(live)
         view, _ = kept_view(key, live, memo)
@@ -2886,6 +2895,7 @@ def kept_view(key: str, live: dict[str, dict], memo: dict) -> tuple[dict | None,
     if view is None and key in live and adopt_running({key: live[key]}):
         seen, view = unit_inputs(key, live, memo), unit_view(key, live, memo)
     digest = view and hashlib.sha1(json.dumps([view[k] for k in DETAIL], sort_keys=True).encode()).hexdigest()
+    view = view and {**view, "digest": digest}
     KEPT[key] = seen, view, digest
     return view, digest
 
@@ -5638,7 +5648,8 @@ ROUTES = (
           doc="""{"units": [...], "usage": [...], "spender", "agent_hours", "accounts"}: the rail's index. Every unit, the numbered ones
           first in the rail's order, then the loose pages, then the ended, the latest turn first,
           then the dismissed, the latest used first, as /api/u/<key> has it but for its details:
-          "members", "pages", "tickets" and "session_page". In their place "refusing", the urls
+          "members", "pages", "tickets" and "session_page", whose "digest" both have: the details
+          read with one are those of every index that names it. In their place "refusing", the urls
           of its pages that refuse to be framed, and "agent_opened_at", the times an agent opened
           a page of it since the unit's last visit. Beside the units, the newest "limits" of each
           account's plan, where a session has any, with the "name" of its profile and whether its
