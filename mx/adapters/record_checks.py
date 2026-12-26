@@ -100,7 +100,7 @@ class Harness:
         ticks = int((time.clock_gettime(time.CLOCK_BOOTTIME) - ago) * os.sysconf("SC_CLK_TCK"))
         self.began = str(ticks + pid % 100)
         self.listed(pid, 1, self.began)
-        (self.proc / "cmdline").write_text(f"{self.name}\0" + "-p\0--model\0a-model\0--effort\0low\0" * prints)
+        (self.proc / "cmdline").write_text(f"{self.name}\0" + "-p\0--model\0a-model\0--effort=low\0" * prints)
         self.opens(context)
 
     def listed(self, pid: int, parent: int, began: str = "0") -> None:

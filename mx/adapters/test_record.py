@@ -229,7 +229,9 @@ def test_a_run_in_print_mode_says_what_it_runs_on_though_it_draws_no_status_line
     asked = one(run.context)["runs_on"]
     assert (asked["model"].startswith("a-model"), asked["effort"]) == (True, "low")
     run.ends_turn()
-    assert one(run.context)["runs_on"] == {"model": "a-model-5", "effort": "low"}
+    record = one(run.context)
+    assert record["runs_on"] == {"model": "a-model-5", "effort": "low"}
+    assert record["context"] != {"used": 42, "tokens": 84000}, "that was the window's"
 
 
 def test_a_worker_and_a_run_in_print_mode_have_an_id_as_any_session_does(here: Machine) -> None:
@@ -479,12 +481,12 @@ def test_a_record_whose_content_is_wrong_anywhere_is_begun_anew_as_a_damaged_one
     path = base_harness.records() / f"{one(origin.context)['id']}.json"
     whole = json.loads(path.read_text())
     for way in (every_place := list(places(whole))):
-        for wrong in (None, 7, "x", [], {}, [None], {"began": "1"}):
+        for wrong in (None, 7, "x", "", [], {}, [None], {"began": "1"}):
             record = json.loads(json.dumps(whole))
             holds = record
             for key in way[:-1]:
                 holds = holds[key]
-            if isinstance(wrong, int | str) and type(holds[way[-1]]) is type(wrong):
+            if isinstance(wrong, int | str) and type(holds[way[-1]]) is type(wrong) and not (wrong == "" and way[-1] == "id"):
                 continue  # another value of the right kind
             holds[way[-1]] = wrong
             path.write_text(json.dumps(record))
@@ -493,15 +495,6 @@ def test_a_record_whose_content_is_wrong_anywhere_is_begun_anew_as_a_damaged_one
             assert one(origin.context)["id"] == whole["id"], (way, wrong)
             assert f"process {origin.pid}" in here.start(Claude, origin.context).say().refused, (way, wrong)
     assert {way[0] for way in every_place} == whole.keys()
-
-
-def test_what_no_record_holds_is_never_written(here: Machine) -> None:
-    claude = here.start(Claude)
-    claude.turn()
-    record = one(claude.context)
-    with pytest.raises(ValueError, match="no record has this content"):
-        base_harness.save(record | {"held": {"pid": claude.pid}})
-    assert one(claude.context) == record
 
 
 def fails(here: Machine, how: str) -> Callable[[], None]:

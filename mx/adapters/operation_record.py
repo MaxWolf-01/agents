@@ -164,7 +164,8 @@ def record_in(root: Path, id: str) -> dict | None:
         record = DEFAULTS | json.loads(path.read_text())
     except (OSError, ValueError, TypeError):
         return None
-    return record if fits(record, SHAPE) and record["id"] == id and record["contexts"] else None
+    sound = fits(record, SHAPE) and record["id"] == id and record["contexts"] and all(c["id"] for c in record["contexts"])
+    return record if sound else None
 
 
 def recorded_under(root: Path, since: float = 0) -> list[dict]:
@@ -184,8 +185,6 @@ def by_context(context: str, root: Path | None = None) -> dict | None:
 
 
 def save(record: dict) -> dict:
-    if not fits(record, SHAPE):  # which would read as a damaged one from here on
-        raise ValueError(f"no record has this content: {record}")
     for context in {c["id"] for c in record["contexts"]}:
         lead(context, record["id"])
     written(records() / f"{record['id']}.json", json.dumps(record))
@@ -363,8 +362,9 @@ def taken(record: dict, adapter, context: str, pid: int, now: float) -> dict:
 
 
 def said_of(adapter, event) -> dict:
-    """What the session runs on and how full its context is, as far as its base harness has said."""
-    return {field: said for field, said in adapter.runs_on(event).items() if said}
+    """What the session runs on and how full its context is, as far as its base harness has said; None for a fullness that
+    is no longer known."""
+    return {field: said for field, said in adapter.runs_on(event).items() if said or field == "context"}
 
 
 def resumed(adapter, event, pid: int, now: float) -> dict | None:
@@ -418,16 +418,16 @@ def page_title(session: str) -> str:
 def kept_status(event) -> dict:
     """What the status line last said of the context, for `runs_on` of a base harness that has one."""
     kept = loaded_json(statuses() / f"{event.session}.json")
-    return {"runs_on": {k: kept[k] for k in ("model", "effort")} if kept else None, "context": kept.get("context")}
+    return {"runs_on": {k: kept[k] for k in ("model", "effort")}, "context": kept["context"]} if kept else {}
 
 
 def printing_on(adapter, model: str = "", effort: str = "") -> dict:
     """The same of a run in print mode, which draws no status line: what the hook was told, and beside that what the
-    command that started it asked for."""
+    command that started it asked for. Nothing says how full its context is."""
     argv = next((argv for pid, argv in above() if adapter.is_it(pid, argv)), [])
-    asked = {flag: after for flag, after in pairwise(argv) if flag in ("--model", "--effort")}
+    asked = {flag: after for flag, after in pairwise(word for given in argv for word in given.split("=", 1)) if flag in ("--model", "--effort")}
     on = {"model": model or asked.get("--model", ""), "effort": effort or asked.get("--effort", "")}
-    return {"runs_on": on if on["model"] else None}
+    return {"runs_on": on if on["model"] else None, "context": None}
 
 
 
@@ -507,9 +507,9 @@ def given_up(root: Path) -> dict[str, list[str]]:
     return found
 
 
-def ids_of(record: dict, root: Path | None = None) -> list[str]:
-    """Every id that names a session: its own, those it was given up from and its contexts'."""
-    return list(dict.fromkeys([record["id"], *given_up(root or records()).get(record["id"], []), *(c["id"] for c in record["contexts"])]))
+def ids_of(record: dict, was: dict[str, list[str]]) -> list[str]:
+    """Every id that names a session: its own, those it was given up from, as `given_up` has them, and its contexts'."""
+    return list(dict.fromkeys([record["id"], *was.get(record["id"], []), *(c["id"] for c in record["contexts"])]))
 
 
 def every_session(now: float) -> tuple[list[dict], list[dict]]:

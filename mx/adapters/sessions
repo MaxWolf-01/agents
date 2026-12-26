@@ -86,7 +86,7 @@ def list_(background: bool = False) -> None:
 def recorded(context: str) -> dict:
     if not (record := base_harness.by_context(context)):
         return {"session": None, "short": None, "names": [], "ids": []}
-    return {"session": record["id"], "short": base_harness.short(record["id"]), "names": record["names"], "ids": base_harness.ids_of(record)}
+    return {"session": record["id"], "short": base_harness.short(record["id"]), "names": record["names"], "ids": base_harness.ids_of(record, base_harness.given_up(base_harness.records()))}
 
 
 @app.command
