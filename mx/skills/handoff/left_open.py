@@ -3,30 +3,30 @@ page holds open, and the jobs and dispatched workers that still run, its own and
 
 The new session's page takes them over as they stand: the questions and to-dos, under their own tags, as the record
 `session_page.CARRIED`, and the plan steps as the new `plan`.
-A context's jobs are those whose meta names it, and its workers those a `dispatch` command of its transcript spawned,
-resumed or waited on.
+A context's jobs are those whose meta names it, and its workers those `dispatch` has it on its register for.
+Only this machine is asked, and only for these, so a worker's line says what was last known of it here.
 """
 
 import os
 import re
 import subprocess
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from base_harness import homes, read_transcript, session_id, transcript_of
+from base_harness import entries_from_the_start, homes, session_id, transcript_of
 from narrator import LINK_TARGET
 from session_page import (
     CARRIED, FRONTMATTER, LEAD, PAGE, STAMP, URL, Question, RecordError, Session, TicketQuestion, ToDo, account, file_part, local_file,
     located, open_todos, pages_directory, predecessor, read_session, split_sections, waits,
 )
 from session_plan import PLAN, PlanStep, plan_text, undone, walk
-from transcripts import SHELLS
 
 BIN = Path(__file__).resolve().parents[2] / "bin"
-ASK_S = 20  # for one command's answer, since a worker host that is off holds `dispatch ps` until ssh gives up
-DISPATCHED = re.compile(r"\bdispatch\s+(?:ctl\s(?:[^\n]*\s)?(?:spawn|resume)|wait)\s")
+ASK_S = 5  # for one command's answer, a backstop: each reads files of this machine
+SEEN = {"started": "started", "resumed": "resumed", "waited": "last waited on"}  # what `dispatch ps --session` last knew of a run that did not end
 TICKET_LINE = re.compile(r"\s+- Ticket:")
 BLIND_PATH = re.compile(r"^(\s+- Blind:\s*)(\S+)", re.M)
 
@@ -34,14 +34,8 @@ Ask = Callable[..., str]  # a command of mx's by its name and arguments, answere
 
 
 def asked(command: str, *args: str) -> str:
-    return answer_of(subprocess.run([str(BIN / command), *args], capture_output=True, text=True, errors="replace", timeout=ASK_S,
-                                    stdin=subprocess.DEVNULL, env={k: v for k, v in os.environ.items() if k != "COLUMNS"}))
-
-
-def answer_of(done: subprocess.CompletedProcess) -> str:
-    if not done.stdout:  # `dispatch ps` exits 1 beside a whole table where one host did not answer
-        done.check_returncode()
-    return done.stdout
+    return subprocess.run([str(BIN / command), *args], capture_output=True, text=True, errors="replace", timeout=ASK_S,
+                          stdin=subprocess.DEVNULL, check=True).stdout
 
 
 @dataclass(frozen=True)
@@ -63,12 +57,15 @@ class LeftOpen:
 def left_open(session: str, ask: Ask = asked) -> LeftOpen:
     """Raises RecordError where a record of the session's page does not parse."""
     contexts = line_of(session)
-    (jobs, untold), (workers, silent) = jobs_of(contexts, ask), workers_of(commands_of(contexts), ask)
     said_in = transcript(session) or Path(os.devnull)
-    left = LeftOpen(session, running=(*jobs, *workers), unknown=(*untold, *silent), at=began(said_in))
-    if (directory := contexts[session]) is None:
+    with ThreadPoolExecutor() as beside:
+        runs = [beside.submit(job_line, meta, ask) for meta in jobs_of(contexts)] + [beside.submit(workers_of, contexts, ask)]
+        page = read_session(directory, said_in) if (directory := contexts[session]) else None
+        found = [run.result() for run in runs]
+    left = LeftOpen(session, running=tuple(line for lines, _ in found for line in lines), unknown=tuple(line for _, lines in found for line in lines),
+                    at=began(said_in))
+    if page is None:
         return left
-    page = read_session(directory, said_in)
     steps = undone(tuple(moved(s, page) for s in page.plan))
     waited_on = {tag for s in walk(steps) for tag in s.waits} - page.settled.keys()
     # a ticket's ruling may only say where the question went, so it settles none a step still waits on
@@ -102,14 +99,7 @@ def transcript(session: str) -> Path | None:
 
 
 def began(transcript: Path) -> datetime | None:
-    return next((datetime.fromisoformat(e["timestamp"]) for e in read_transcript(transcript) if "timestamp" in e), None)
-
-
-def commands_of(sessions: Iterable[str]) -> list[str]:
-    """Every shell command the sessions ran."""
-    entries = (e for s in sessions if (t := transcript(s)) for e in read_transcript(t) if e.get("type") == "assistant")
-    blocks = (b for e in entries for b in e.get("message", {}).get("content") or [] if isinstance(b, dict) and b.get("name") in SHELLS)
-    return [command for b in blocks if isinstance(command := (b.get("input") or {}).get(SHELLS[b["name"]]), str)]
+    return next((datetime.fromisoformat(e["timestamp"]) for e in entries_from_the_start(transcript) if "timestamp" in e), None)
 
 
 # ---- what still runs -------------------------------------------------------------
@@ -118,45 +108,43 @@ def commands_of(sessions: Iterable[str]) -> list[str]:
 Runs = tuple[list[str], list[str]]  # what runs, and what could not be learned of it
 
 
-def jobs_of(sessions: Iterable[str], ask: Ask) -> Runs:
-    """The jobs the sessions started (`job --help` says what a job's meta holds)."""
+def jobs_of(sessions: Iterable[str]) -> list[Path]:
+    """The meta of each job the sessions started that has written no status line (`job --help` says what a job's directory
+    holds)."""
     state = Path(os.environ.get("JOB_STATE_DIR") or Path.home() / ".local/state/jobs")
-    named = {meta.parent.name for meta in state.glob("*/meta")
-             if not (meta.parent / "status").exists() and starter(meta) in set(sessions)}
-    if not named:
-        return [], []
-    try:
-        running = [words for line in ask("job", "probe").splitlines() if (words := line.split())[1:2] == ["running"] and words[0] in named]
-        return [f"job `{name}` since {since}: `{command_of(ask('job', 'log', name, '0'))}`" for name, _, _, since, *_ in running], []
-    except (OSError, subprocess.SubprocessError) as why:
-        return [], [f"whether {', '.join(f'job `{name}`' for name in sorted(named))} still runs: `job` gave no answer ({type(why).__name__})"]
+    # by os's own calls on strings: a machine keeps thousands of ended jobs
+    names = os.listdir(state) if state.is_dir() else []
+    unended = [state / name / "meta" for name in sorted(names)
+               if not os.path.exists(f"{state}/{name}/status") and os.path.exists(f"{state}/{name}/meta")]
+    return [meta for meta in unended if told(meta, "session") in set(sessions)]
 
 
-def starter(meta: Path) -> str:
-    """The session that started the job."""
+def told(meta: Path, key: str) -> str:
+    """A key of the job's, its command's lines left out."""
     head = meta.read_text(errors="replace").partition("\ncmd=")[0]
-    return next((line.removeprefix("session=") for line in head.splitlines() if line.startswith("session=")), "")
+    return next((line.removeprefix(f"{key}=") for line in head.splitlines() if line.startswith(f"{key}=")), "")
 
 
-def command_of(log: str) -> str:
-    """The command on the first line `job log` prints, `<name> running  <command>`, short enough for a list."""
-    command = log.partition("\n")[0].partition("  ")[2].replace("`", "'")
-    return command if len(command) <= 100 else f"{command[:100]}…"
-
-
-def workers_of(commands: list[str], ask: Ask) -> Runs:
-    """The workers one of the commands dispatched or waited on."""
-    dispatches = [c for c in commands if DISPATCHED.search(c)]
-    if not dispatches:
-        return [], []
+def job_line(meta: Path, ask: Ask) -> Runs:
+    name = meta.parent.name
     try:
-        rows = [cells for line in ask("dispatch", "ps").splitlines()[1:] if len(cells := line.split()) > 4]
+        # its first line is `<name> <state>  <command>`
+        state, _, command = ask("job", "log", name, "0").partition("\n")[0].removeprefix(f"{name} ").partition("  ")
     except (OSError, subprocess.SubprocessError) as why:
-        return [], [f"which workers still run: `dispatch ps` gave no answer ({type(why).__name__})"]
-    theirs = [f"worker `{slug}` on {host}, cut from {base}" for host, base, slug, state, *_ in rows
-              if state == "running" and any(re.search(rf"(?<![\w-]){re.escape(slug)}(?![\w-])", c) for c in dispatches)]
-    silent = [host for host, _, _, state, *_ in rows if state == "unreachable"]
-    return theirs, [f"whether a worker runs on {', '.join(silent)}, which did not answer"] if silent else []
+        return [], [f"whether job `{name}` still runs: `job` gave no answer ({type(why).__name__})"]
+    if state != "running":
+        return [], []
+    command = command.replace("`", "'")
+    return [f"job `{name}` since {told(meta, 'started')}: `{command if len(command) <= 100 else f'{command[:100]}…'}`"], []
+
+
+def workers_of(sessions: Iterable[str], ask: Ask) -> Runs:
+    try:
+        rows = [line.split("\t") for line in ask("dispatch", "ps", "--session", *sessions).splitlines()[1:]]
+    except (OSError, subprocess.SubprocessError) as why:
+        return [], [f"which workers still run: `dispatch ps --session` gave no answer ({type(why).__name__})"]
+    return [f"worker `{slug}` on {host}, cut from {base}: {SEEN[last]} {at}, its end not seen from here"
+            for host, base, slug, last, at in rows if last in SEEN], []
 
 
 # ---- what the page holds open ----------------------------------------------------

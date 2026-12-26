@@ -2268,7 +2268,7 @@ def a_restart() -> None:
     theta = repo("theta", [("restart", None, RESTARTED)])
     handoff = theta / "agent/handoffs/2026-12-25-restart.md"
     handoff.parent.mkdir()
-    handoff.write_text(f"---\nsession: {RESTARTED}\npurpose: continuation\n---\n\n# Hand the work on\n")
+    handoff.write_text(f"---\nsession: {RESTARTED}\n---\n\n# Hand the work on\n")
     git(theta / "agent", "add", "handoffs")
     git(theta / "agent", "commit", "-q", "-m", "handoff")
     typed_in = SCRATCH / "typed-across"

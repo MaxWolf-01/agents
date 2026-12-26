@@ -4,9 +4,9 @@
 # ///
 """Checks for `left_open.py`: what a session leaves the context that picks its handoff up. Run: uv run test_left_open.py
 
-The seams are `answer_of`, `left_open` with `put_on_page` and `said`, and `pickup.py --preview` and `brings`, over session directories, transcripts and job state in a scratch
+The seams are `left_open` with `put_on_page` and `said`, and `pickup.py --preview` and `brings`, over session directories, transcripts and job state in a scratch
 home, and the session page's own reader over what they leave.
-What `job` answers is a stand-in in the shape it prints; the workers stand in a table `dispatch ps` itself draws.
+What `job` and `dispatch` answer are stand-ins in the shapes they print.
 The oracle is the first two criteria of the ticket a-pickup-brings-what-was-left-open, each expected value written out by hand.
 """
 
@@ -19,10 +19,9 @@ from pathlib import Path
 
 import pytest
 
-import dispatch_table
 import pickup
 import session_page
-from left_open import answer_of, left_open, put_on_page, said
+from left_open import left_open, put_on_page, said
 from session_plan import PlanStep
 
 OLD, NEW, NEXT = (f"{n}0000000-0000-0000-0000-000000000000" for n in "123")
@@ -61,13 +60,10 @@ def prompt(at: str, text: str) -> dict:
     return {"type": "user", "timestamp": at, "uuid": at, "message": {"role": "user", "content": text}}
 
 
-def shell(command: str) -> dict:
-    return {"type": "assistant", "timestamp": "2026-12-20T08:30:00+00:00",
-            "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": command}}]}}
-
-
-def no_answer(*command: str) -> str:
-    raise AssertionError(f"nothing here is to be asked of {command}")
+def no_runs(*command: str) -> str:
+    """Of sessions that left no job and dispatched no worker."""
+    assert command[:3] == ("dispatch", "ps", "--session"), f"nothing here is to be asked of {command}"
+    return "HOST\tBASE\tTICKET\tLAST\tAT\n"
 
 
 @pytest.fixture
@@ -121,7 +117,7 @@ def waiting(directory: Path) -> list[str]:
 def test_what_the_page_before_held_open_stands_on_the_new_one_under_its_numbers_and_is_printed(session: Session) -> None:
     before = session(OLD, ASKED, plan=PLAN, said=(prompt("2026-12-20T09:30:00+00:00", "Q4: a\nA1: done"),))
     new = session(NEW, previous=OLD)
-    left = left_open(OLD, no_answer)
+    left = left_open(OLD, no_runs)
     record = put_on_page(left)
     assert waiting(new) == ["Q3", "A2"], "the user's own answer lines settled Q4 and A1"
     assert page_of(new).plan == (PlanStep("next", "Map its columns", waits=("Q3",), see=(f"{before}/show/banks.html",)), PlanStep("doing", "Import the statements"))
@@ -136,7 +132,7 @@ def test_what_the_page_before_held_open_stands_on_the_new_one_under_its_numbers_
 def test_a_carried_question_is_whole_and_its_links_lead_where_they_led(session: Session, home: Path) -> None:
     before = session(OLD, ASKED)
     new = session(NEW, previous=OLD)
-    put_on_page(left_open(OLD, no_answer))
+    put_on_page(left_open(OLD, no_runs))
     [question] = [q for _, q in session_page.open_questions(page_of(new)) if q.handle == "Q3"]
     assert [(o.letter, o.text, o.gives) for o in question.options] == [("a", "The old one", "its statements are here"), ("b", "The new one", "")]
     assert [link.path for link in question.links] == [f"{before}/show/banks.html"]
@@ -152,7 +148,7 @@ def test_a_blind_question_and_one_a_ticket_holds_are_carried_too(session: Sessio
     (before / "show").mkdir()
     (before / "show" / "pick.html").touch()
     new = session(NEW, previous=OLD)
-    put_on_page(left_open(OLD, no_answer))
+    put_on_page(left_open(OLD, no_runs))
     assert waiting(new) == ["Q1", "Q2"]
     blind, on_ticket = [q for _, q in session_page.open_questions(page_of(new))]
     assert blind.blind == f"{before}/show/pick.html" and on_ticket.ticket == "ledger D1"
@@ -168,19 +164,19 @@ def test_a_question_a_step_waits_on_is_carried_with_what_its_ticket_says_until_t
             ("Q15", "Which bank?", "  - Ticket: ledger D1\n"), ("Q16", "Which colour?", "  - Ticket: ledger D2\n"), ("Q17", "Which parser?", "")))
     session(OLD, asked, plan="wait Map its columns | waits Q15 Q17\n", said=(prompt("2026-12-20T09:30:00+00:00", "Q17: a"),))
     second = session(NEW, previous=OLD)
-    printed = said(left := left_open(OLD, no_answer), "")
+    printed = said(left := left_open(OLD, no_runs), "")
     assert "- Q15 **Which bank?** (ledger D1, ruled 2026-12-25: moved, unruled, to second-bank)" in printed
     assert "Which colour" not in printed and "Which parser" not in printed, "one nothing waits on, and one the user answered"
     assert put_on_page(left) and waiting(second) == ["Q15"]
     assert "ruled 2026-12-25: moved, unruled, to second-bank" in page_of(second).turns[0].questions[0].detail
     session(NEXT, previous=NEW)
-    assert "- Q15 **Which bank?**" in said(left_open(NEW, no_answer), ""), "and on to the context after"
+    assert "- Q15 **Which bank?**" in said(left_open(NEW, no_runs), ""), "and on to the context after"
     session(OLD.replace("1", "4"), asked, plan="wait Map its columns | waits Q15\n")
     ticket = home.parent / "lamp" / "agent" / "tickets" / "ledger.md"
     ticket.write_text("---\nstatus: done\n---\n\n# Ledger\n\n## Brief\n\nx\n\n## Questions\n\n- [D1] **Which bank?**\n\n## Comments\n")
-    assert "(ledger D1, its ticket done with it unruled)" in said(left_open(OLD.replace("1", "4"), no_answer), "")
+    assert "(ledger D1, its ticket done with it unruled)" in said(left_open(OLD.replace("1", "4"), no_runs), "")
     ticket.unlink()
-    assert "(ledger D1, no longer in the tracker)" in said(left_open(OLD.replace("1", "4"), no_answer), "")
+    assert "(ledger D1, no longer in the tracker)" in said(left_open(OLD.replace("1", "4"), no_runs), "")
 
 
 def test_a_page_kept_in_the_agent_repo_is_read_there(session: Session, home: Path) -> None:
@@ -190,7 +186,7 @@ def test_a_page_kept_in_the_agent_repo_is_read_there(session: Session, home: Pat
     (home.parent / "lamp" / "agent" / "sessions").mkdir()
     shutil.move(before, home.parent / "lamp" / "agent" / "sessions" / OLD)
     new = session(NEW, previous=OLD)
-    put_on_page(left_open(OLD, no_answer))
+    put_on_page(left_open(OLD, no_runs))
     assert waiting(new) == ["Q3", "Q4", "A1", "A2"]
 
 
@@ -198,7 +194,7 @@ def test_the_first_message_of_the_new_session_stands_on_its_own_turn_and_answers
     """The record of what was carried is no turn of the new session's, though it is written in its first one."""
     session(OLD, ASKED)
     new = session(NEW, previous=OLD, said=(prompt("2026-12-21T09:00:00+00:00", "carry on\nQ3: b"),))
-    put_on_page(left_open(OLD, no_answer))
+    put_on_page(left_open(OLD, no_runs))
     (new / "turns" / "01.md").write_text("---\ndate: 2026-12-21\nwritten: 2026-12-21T09:10:00+00:00\nanswered:\n  Q4: a\n---\n\n# The new bank it is\n")
     page = page_of(new)
     assert [(t.number, t.messages) for t in page.turns] == [(0, ()), (1, ("carry on\nQ3: b",))]
@@ -211,11 +207,11 @@ def test_the_first_message_of_the_new_session_stands_on_its_own_turn_and_answers
 def test_what_two_contexts_left_unsettled_reaches_the_third(session: Session) -> None:
     session(OLD, ASKED, plan=PLAN)
     second = session(NEW, previous=OLD)
-    put_on_page(left_open(OLD, no_answer))
+    put_on_page(left_open(OLD, no_runs))
     (second / "turns" / "01.md").write_text("---\ndate: 2026-12-21\nwritten: 2026-12-21T09:10:00+00:00\nanswered:\n  Q3: a\n---\n\n# The old bank\n\n"
                                             "## To do\n\n- [A3] **Send the letter**\n")
     third = session(NEXT, previous=NEW)
-    put_on_page(left_open(NEW, no_answer))
+    put_on_page(left_open(NEW, no_runs))
     assert waiting(third) == ["Q4", "A1", "A2", "A3"]
     assert [s.text for s in page_of(third).plan] == ["Map its columns", "Import the statements"]
 
@@ -224,7 +220,7 @@ def test_a_page_whose_own_questions_have_the_same_tags_is_left_as_it_is(session:
     """Its Q3 would be two questions."""
     session(OLD, ASKED, plan=PLAN)
     new = session(NEW, ASKED, previous=OLD)
-    left = left_open(OLD, no_answer)
+    left = left_open(OLD, no_runs)
     assert put_on_page(left) is None
     assert [p.name for p in (new / "turns").iterdir()] == ["01.md"] and not (new / "plan").exists()
     assert "- Q3 **Which bank first?**" in (printed := said(left, "")) and "does not hold them" in printed
@@ -234,29 +230,29 @@ def test_the_plan_the_new_page_has_already_stands_before_what_is_carried(session
     """The page before may hold a plan and no record yet."""
     session(OLD, plan="next Map its columns\n", said=(prompt("2026-12-20T09:30:00+00:00", "go"),))
     new = session(NEW, previous=OLD, plan="doing Read the handoff")
-    put_on_page(left_open(OLD, no_answer))
+    put_on_page(left_open(OLD, no_runs))
     assert [s.text for s in page_of(new).plan] == ["Read the handoff", "Map its columns"]
 
 
 def test_a_page_that_continues_another_session_is_left_as_it_is(session: Session) -> None:
     session(OLD, ASKED, plan=PLAN)
     new = session(NEW, previous=NEXT)
-    assert put_on_page(left_open(OLD, no_answer)) is None
+    assert put_on_page(left_open(OLD, no_runs)) is None
     assert list((new / "turns").iterdir()) == [] and not (new / "plan").exists()
 
 
 def test_a_second_handoff_of_the_same_session_brings_nothing_twice(session: Session) -> None:
     session(OLD, ASKED, plan=PLAN)
     new = session(NEW, previous=OLD)
-    left = left_open(OLD, no_answer)
+    left = left_open(OLD, no_runs)
     assert put_on_page(left) == put_on_page(left)
     assert [s.text for s in page_of(new).plan] == ["Map its columns", "Import the statements"]
 
 
 def test_a_session_that_left_nothing_open_gives_nothing(session: Session) -> None:
-    session(OLD, "---\ndate: 2026-12-20\n---\n\n# All done\n", plan="done  Pick a parser\n", said=(shell("ls"),))
+    session(OLD, "---\ndate: 2026-12-20\n---\n\n# All done\n", plan="done  Pick a parser\n")
     new = session(NEW, previous=OLD)
-    left = left_open(OLD, no_answer)
+    left = left_open(OLD, no_runs)
     assert (put_on_page(left), said(left, "")) == (None, "")
     assert list((new / "turns").iterdir()) == []
 
@@ -267,17 +263,17 @@ def test_a_session_that_left_nothing_open_gives_nothing(session: Session) -> Non
 def job(home: Path, name: str, session: str, ended: bool = False) -> None:
     directory = home.parent / "jobs" / name
     directory.mkdir(parents=True)
-    (directory / "meta").write_text(f"pid=1\nsession={session}\nagent=x\ncmd=make {name}\nsession={OLD}\n")
+    (directory / "meta").write_text(f"pid=1\nstarted=2026-12-20T08:00:00+00:00\nsession={session}\nagent=x\ncmd=make {name}\nsession={OLD}\n")
     if ended:
         (directory / "status").write_text("exit=0\n")
 
 
-def job_says(command: str, *args: str) -> str:
-    if (command, *args) == ("job", "probe"):
-        return ("build running  since 2026-12-20T08:00:00+00:00  log: 1\ndied gone  (runner died without a status line)\n"
-                "earlier running  since 2026-12-19T08:00:00+00:00  log: -\ntheirs running  since 2026-12-20T08:00:00+00:00  log: -\n")
-    assert (command, args[0]) == ("job", "log")
-    return f"{args[1]} running  make {args[1]}\n-- log, last 0 of 1 lines\n"
+def answers(command: str, *args: str) -> str:
+    """What `job log` prints of a job, of which `died` lost its runner, and `dispatch ps` of sessions with no run."""
+    if command == "dispatch":
+        return "HOST\tBASE\tTICKET\tLAST\tAT\n"
+    assert (command, args[0]) == ("job", "log") and args[1] != "theirs", "a job of another session's is not asked about"
+    return f"{args[1]} {'gone' if args[1] == 'died' else 'running'}  make {args[1]}\n-- log, last 0 of 1 lines\n"
 
 
 def test_the_jobs_of_the_session_and_of_those_before_it_that_still_run_are_named(session: Session, home: Path) -> None:
@@ -286,9 +282,10 @@ def test_the_jobs_of_the_session_and_of_those_before_it_that_still_run_are_named
     for name, starter in {"build": NEW, "died": NEW, "earlier": OLD, "theirs": NEXT}.items():
         job(home, name, starter)
     job(home, "over", NEW, ended=True)
+    (home.parent / "jobs" / ".outputs").mkdir()
     third = session(NEXT, previous=NEW)
-    left = left_open(NEW, job_says)
-    assert left.running == ("job `build` since 2026-12-20T08:00:00+00:00: `make build`", "job `earlier` since 2026-12-19T08:00:00+00:00: `make earlier`")
+    left = left_open(NEW, answers)
+    assert left.running == ("job `build` since 2026-12-20T08:00:00+00:00: `make build`", "job `earlier` since 2026-12-20T08:00:00+00:00: `make earlier`")
     put_on_page(left)
     assert page_of(third).turns[0].lead.splitlines() == [f"- Still running: {line}" for line in left.running]
 
@@ -298,47 +295,34 @@ def test_a_job_of_a_session_with_no_page_is_named_and_shown_as_well(session: Ses
     (before / "index.html").unlink()
     job(home, "build", OLD)
     new = session(NEW, previous=OLD)
-    left = left_open(OLD, lambda *command: job_says(*command).replace("make build", "make " + "x" * 200))
+    left = left_open(OLD, lambda *command: answers(*command).replace("make build", "make " + "x" * 200))
     [line] = left.running
     assert line.endswith("x…`") and len(line) < 200, "a long command is cut"
     assert put_on_page(left) and line in page_of(new).turns[0].lead
     assert line in (printed := said(left, "")) and "ask again" not in printed and "page they stood on" not in printed
 
 
-def worker(slug: str, state: str, base: str = "lamp/master") -> str:
-    return f"agent@pc\t{base}\t{slug}\t{state}\t120\t60\tdispatch-lamp-{slug}\ty\treading"
-
-
-WORKERS = dispatch_table.table([worker("map-columns", "running"), worker("map", "running"), worker("second-bank", "exited"), worker("csv-import", "running"),
-                                dispatch_table.unanswered("agent@xmg19", 255)], 0, False)
-
-
-def test_the_workers_the_session_dispatched_that_still_run_are_named_and_so_is_a_host_that_did_not_say(session: Session) -> None:
-    session(OLD, ASKED, said=(shell("for s in map-columns second-bank; do\n  dispatch ctl --account work spawn $s opus --effort high\ndone"),
-                              shell("job run wait-csv -- dispatch wait csv-import --deadline 3600"), shell("tracker get map")))
-    left = left_open(OLD, lambda *command: {("dispatch", "ps"): WORKERS}[command])
-    assert sorted(left.running) == ["worker `csv-import` on agent@pc, cut from lamp/master", "worker `map-columns` on agent@pc, cut from lamp/master"]
-    assert left.unknown == ("whether a worker runs on agent@xmg19, which did not answer",)
-
-
-def test_a_failed_command_is_no_answer_unless_it_printed_one() -> None:
-    """`dispatch ps` exits 1 beside its table where one host did not answer."""
-    assert answer_of(subprocess.CompletedProcess(["dispatch", "ps"], 1, WORKERS)) == WORKERS
-    assert answer_of(subprocess.CompletedProcess(["job", "probe"], 0, "")) == ""
-    with pytest.raises(subprocess.CalledProcessError):
-        answer_of(subprocess.CompletedProcess(["dispatch", "ps"], 1, ""))
+def test_the_workers_no_context_saw_end_are_named_with_what_is_known_of_them_here(session: Session) -> None:
+    session(OLD, ASKED)
+    session(NEW, "---\ndate: 2026-12-21\n---\n\n# On\n", previous=OLD)
+    register = {("dispatch", "ps", "--session", NEW, OLD): "HOST\tBASE\tTICKET\tLAST\tAT\n" + "".join(
+        f"agent@pc\tmaster\t{slug}\t{last}\t2026-12-20T0{hour}:00:00+00:00\n"
+        for slug, last, hour in [("map-columns", "waited", 9), ("second-bank", "ended", 8), ("csv-import", "started", 7)])}
+    left = left_open(NEW, lambda *command: register[command])
+    assert left.running == ("worker `map-columns` on agent@pc, cut from master: last waited on 2026-12-20T09:00:00+00:00, its end not seen from here",
+                            "worker `csv-import` on agent@pc, cut from master: started 2026-12-20T07:00:00+00:00, its end not seen from here")
 
 
 def test_a_command_that_does_not_answer_in_time_is_said_and_holds_up_nothing_else(session: Session, home: Path) -> None:
     def silent(*command: str) -> str:
-        raise subprocess.TimeoutExpired(command, 20)
+        raise subprocess.TimeoutExpired(command, 5)
 
-    session(OLD, ASKED, said=(shell("dispatch ctl resume map-columns opus"),))
+    session(OLD, ASKED)
     job(home, "build", OLD)
     new = session(NEW, previous=OLD)
     left = left_open(OLD, silent)
     assert left.unknown == ("whether job `build` still runs: `job` gave no answer (TimeoutExpired)",
-                            "which workers still run: `dispatch ps` gave no answer (TimeoutExpired)")
+                            "which workers still run: `dispatch ps --session` gave no answer (TimeoutExpired)")
     put_on_page(left)
     assert waiting(new) == ["Q3", "Q4", "A1", "A2"]
     assert all(line in said(left, "") for line in left.unknown)
@@ -350,7 +334,7 @@ def test_a_command_that_does_not_answer_in_time_is_said_and_holds_up_nothing_els
 def test_a_preview_prints_what_a_pickup_would_and_changes_nothing(session: Session, in_process: Callable[..., subprocess.CompletedProcess]) -> None:
     session(OLD, ASKED)
     new = session(NEW, previous=OLD)
-    done = in_process(pickup.main, "--preview", OLD)
+    done = in_process(lambda: pickup.preview(OLD, no_runs))
     assert done.returncode == 0 and "- Q3 **Which bank first?**" in done.stdout
     assert list((new / "turns").iterdir()) == [] and not (new / "plan").exists()
 
@@ -358,7 +342,7 @@ def test_a_preview_prints_what_a_pickup_would_and_changes_nothing(session: Sessi
 @pytest.mark.parametrize("before, why", [(NEW, "left nothing open"), (NEXT, "no page of session")], ids=["nothing left open", "no page here"])
 def test_a_preview_with_nothing_to_print_says_why(session: Session, in_process: Callable[..., subprocess.CompletedProcess], before: str, why: str) -> None:
     session(NEW, "---\ndate: 2026-12-20\n---\n\n# All done\n")
-    done = in_process(pickup.main, "--preview", before)
+    done = in_process(lambda: pickup.preview(before, no_runs))
     assert (done.returncode, done.stdout) == (0, "") and why in done.stderr
 
 
@@ -366,16 +350,16 @@ def test_a_page_before_that_does_not_parse_holds_no_handoff_up(
         session: Session, in_process: Callable[..., subprocess.CompletedProcess], capsys: pytest.CaptureFixture[str]) -> None:
     (session(OLD, ASKED) / "session.md").write_text("# The ledger\n\n## No such section\n")
     session(NEW, previous=OLD)
-    assert pickup.brings(f"---\nsession: {OLD}\npurpose: continuation\n---\n\n# Next\n") == ""
+    assert pickup.brings(f"---\nsession: {OLD}\npurpose: continuation\n---\n\n# Next\n", no_runs) == ""
     assert "left open: not known" in capsys.readouterr().err
-    assert "does not parse" in in_process(pickup.main, "--preview", OLD).stderr
+    assert "does not parse" in in_process(lambda: pickup.preview(OLD, no_runs)).stderr
 
 
 def test_a_fork_brings_nothing(session: Session) -> None:
     """Its side-quest is out of the scope of what that page holds."""
     session(OLD, ASKED)
     session(NEW)
-    assert pickup.brings(f"---\nsession: {OLD}\npurpose: fork\n---\n\n# Aside\n") == ""
+    assert pickup.brings(f"---\nsession: {OLD}\npurpose: fork\n---\n\n# Aside\n", no_runs) == ""
 
 
 def test_a_command_with_neither_a_handoff_nor_a_session_to_preview_is_refused(in_process: Callable[..., subprocess.CompletedProcess]) -> None:

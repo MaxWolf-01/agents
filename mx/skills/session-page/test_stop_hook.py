@@ -1374,7 +1374,7 @@ def test_the_hook_as_claude_code_runs_it_opens_a_first_turns_page_and_starts_its
 # page from it.
 
 BEFORE = "46944b2a-c996-4889-b308-48c1d884a675"  # the session that wrote the handoff
-CONTINUATION = f"session: {BEFORE}\npurpose: continuation"
+CONTINUATION = f"session: {BEFORE}"  # as the skill has a handoff say it
 
 
 def carrying(front: str) -> str:
@@ -1412,7 +1412,9 @@ def handed_over(first_turn: tuple[Path, Path], run: Callable[[dict], None], caps
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", FRESH)
 
     def read(front: str) -> Path:
-        read.said = pickup.link(carrying(front))
+        read.said, page = pickup.link(carrying(front))
+        if page:
+            read.said += pickup.render(page)
         run(payload(directory, said, reply="On it."))
         capsys.readouterr()
         return before
@@ -1425,11 +1427,11 @@ def links_to(page: Path) -> list[str]:
     return list(dict.fromkeys(re.findall(r'href="file://[^"]*/([^"/]+)/index\.html"', page.read_text())))
 
 
-def test_a_session_that_picked_up_a_continuation_handoff_links_to_the_page_before_and_back(
+def test_a_session_that_picked_up_a_handoff_links_to_the_page_before_and_back(
     handed_over: Callable[[str], Path], first_turn: tuple[Path, Path],
 ) -> None:
     """pages-link-across-handoffs#P1, read through the pickup command: the session that picked up a
-    continuation handoff gets `previous`, naming the session that wrote the handoff; its page links
+    handoff gets `previous`, naming the session that wrote the handoff; its page links
     to that one's, and that one's, rendered again, links forward; each link resolves on disk."""
     directory, _ = first_turn
     (directory.parent / BEFORE / "session.md").write_text("# Ledger: the second bank\n")
@@ -1470,10 +1472,11 @@ def test_a_continuation_links_to_the_page_before_wherever_that_session_keeps_it(
 
 
 NO_LINK = {
+    "a handoff that names no session": "title: the ledger",
     "a fork's handoff": f"session: {BEFORE}\npurpose: fork",
-    "a handoff the session wrote itself": f"session: {FRESH}\npurpose: continuation",
-    "a session id that is no id": "session: ../../etc\npurpose: continuation",
-    "frontmatter that is not YAML": f"session: [{BEFORE}\npurpose: continuation",
+    "a handoff the session wrote itself": f"session: {FRESH}",
+    "a session id that is no id": "session: ../../etc",
+    "frontmatter that is not YAML": f"session: [{BEFORE}",
 }
 
 
@@ -1509,7 +1512,7 @@ def test_a_handoff_picked_up_without_the_command_links_nothing(
     handed_over: Callable[[str], Path], first_turn: tuple[Path, Path], run: Callable[[dict], None],
 ) -> None:
     """handoff-pickup-command's Decisions: the Stop hook reads no pickup out of the transcript, so a
-    continuation handoff read and `git rm`'d by hand writes no `previous`."""
+    handoff read and `git rm`'d by hand writes no `previous`."""
     directory, said = first_turn
     before = handed_over(f"session: {BEFORE}\npurpose: fork")
     handoff = project_of(directory) / "agent" / "handoffs" / "2026-10-06-ledger.md"
@@ -1539,10 +1542,10 @@ def test_a_predecessor_with_no_page_is_recorded_and_not_linked(
     or from another machine: `previous` names it, the page links nowhere, and the pickup says why."""
     directory, _ = first_turn
     gone = "0d1e2f3a-0000-0000-0000-000000000000"
-    handed_over(f"session: {gone}\npurpose: continuation")
+    handed_over(f"session: {gone}")
     assert (directory / PREVIOUS).read_text().strip() == gone
     assert links_to(directory / PAGE) == []
-    assert "no session directory" in handed_over.said
+    assert "no page here" in handed_over.said
 
 
 def test_a_handoff_two_sessions_picked_up_links_forward_to_both(
@@ -1557,7 +1560,7 @@ def test_a_handoff_two_sessions_picked_up_links_forward_to_both(
     theirs.write_text(json.dumps(FIRST_PROMPT | {"sessionId": second}) + "\n")
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", second)
     after = tied(directory.parent / second)
-    pickup.link(carrying(CONTINUATION))
+    pickup.render(pickup.link(carrying(CONTINUATION))[1])
     run(payload(after, theirs, reply="On it."))
     assert links_to(before / PAGE) == sorted([FRESH, second])
 

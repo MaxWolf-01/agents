@@ -17,7 +17,7 @@ subagent's tool batches hear nothing.
 `ended <pid>` runs on SessionEnd with reason clear and `started <pid>` on SessionStart with source
 clear, in the same Claude Code process, and under Antigravity, which has no event for a `/clear`, at
 every turn's end and every start: the first records the session id that just ended under that
-process's pid, the second reads it back and looks for a continuation handoff that session
+process's pid, the second reads it back and looks for a handoff that session
 wrote in the agent repo of the working directory (`tracker root` finds it). With one there, the
 fresh session is handed the handoff skill's pickup line, which names `pickup.py` by its absolute
 path; with none, or nothing recorded, nothing.
@@ -107,7 +107,7 @@ def note(tokens: int, mark: int, marks: list[int], worker: bool) -> str:
     place = ORDINALS[at] if at < len(ORDINALS) else f"{at + 1}th"
     return (f"Context checkpoint: this session's context stands at {figure(tokens)} tokens, past the "
             f"{place} of {len(marks)} marks ({figure(mark)}; the marks are {', '.join(map(figure, marks))}). What a session does at "
-            f"each mark is in the mx handoff skill, under Continuation.")
+            f"each mark is in the mx handoff skill.")
 
 
 def ended(event: Event, pid: str) -> None:
@@ -128,16 +128,16 @@ def handoffs_of(cwd: Path) -> Path | None:
 
 
 def continuation_of(text: str, session: str) -> bool:
-    """Whether the frontmatter of a handoff's text names `session` and the continuation purpose: a fork's
-    handoff carries the same session id and is another session's to pick up."""
+    """Whether the frontmatter of a handoff's text names `session`, and is not one of the older handoffs that said they
+    were a fork's, another session's to pick up."""
     if not text.startswith("---") or text.count("---") < 2:
         return False
     lines = {line.strip() for line in text.split("---", 2)[1].splitlines()}
-    return f"session: {session}" in lines and "purpose: continuation" in lines
+    return f"session: {session}" in lines and "purpose: fork" not in lines
 
 
 def continuation(handoffs: Path, session: str) -> Path | None:
-    """The continuation `session` wrote last of those in the directory `handoffs`."""
+    """The handoff `session` wrote last of those in the directory `handoffs`."""
     written = [p for p in handoffs.glob("*.md") if continuation_of(p.read_text(errors="replace"), session)]
     return max(written, key=lambda p: p.stat().st_mtime).resolve() if written else None
 
@@ -153,7 +153,7 @@ def started(event: Event, pid: str) -> None:
     if handoffs is None or not handoffs.is_dir():
         return log("started", event.session, decision="quiet", why="no handoffs directory", cwd=str(cwd), ended=session)
     if (latest := continuation(handoffs, session)) is None:
-        return log("started", event.session, decision="quiet", why="no continuation of the ended session", ended=session)
+        return log("started", event.session, decision="quiet", why="no handoff of the ended session", ended=session)
     # the pickup line, as /mx:handoff gives it to the user to type
     event.answer(context=f"Continue from {latest}: first run `{PICKUP} {latest}`, which prints the handoff in full, retires it "
                  f"and links the session pages.")
