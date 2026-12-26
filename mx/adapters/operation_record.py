@@ -306,7 +306,7 @@ def new_session(adapter, event, pid: int, now: float) -> dict:
     if why == "clear" and session and session["contexts"][-1]["id"] == before and not holds_another(session, pid, before):
         return session | {"contexts": [*session["contexts"], context_of(adapter, context, now, "clear")]}
     record = fresh(new_id(), adapter, context, now, "fork" if why == "fork" else "new")
-    return record | {"origin": origin(anywhere(before), before)} if before else record | {"held": held_before(context, pid, now)}
+    return record | {"origin": origin(anywhere(before), before)} if why else record | {"held": held_before(context, pid, now)}
 
 
 def fresh(id: str, adapter, context: str, now: float, why: str) -> dict:
@@ -355,6 +355,15 @@ def resumed(adapter, event, pid: int, now: float) -> None:
             save(taken(record, adapter, event.session, pid, now))
 
 
+def went_over(adapter, event, pid: int, now: float) -> dict | None:
+    """The record of the session that goes on in the context a process went over to, or of the fork it began there. None
+    where the process held no session."""
+    with locked():
+        if by_context(event.session) or not left_by(pid):
+            return None
+        return save(taken(new_session(adapter, event, pid, now), adapter, event.session, pid, now))
+
+
 def compacted(adapter, event, pid: int, now: float) -> dict | None:
     """The record of the session whose context was compacted; None where this process does not hold it."""
     with locked():
@@ -371,10 +380,6 @@ def turn_ended(adapter, event, pid: int, now: float, works: Callable[[Path], dic
         if not record or not holds_it(record["held"], pid):
             return
         first = len({c["id"] for c in record["contexts"]}) == 1
-        if first and not record["origin"] and record["contexts"][-1]["why"] == "new":
-            why, before = adapter.came_from(event, lambda: "")  # one may say so only once a fork's first turn has run
-            if why == "fork":
-                record = record | {"origin": origin(anywhere(before), before), "contexts": [record["contexts"][-1] | {"why": "fork"}]}
         name = page_title(event.session) or (adapter.titled(event) if first else "")
         names = [name, *(n for n in record["names"] if n != name)] if name else record["names"]
         save(record | {"names": names, "held": holder(pid, event.session, now), "works": where, **said_of(adapter, event)})

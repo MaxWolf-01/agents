@@ -155,7 +155,7 @@ class Harness:
     def opens(self, context: str) -> None: ...
     def say(self, text: str = "go on", deadline: float = 4) -> Said: ...
     def ends_turn(self) -> None: ...
-    def clear(self) -> None: ...
+    def clear(self) -> Said: ...
     def fork(self) -> None: ...
     def compact(self) -> Said: ...
     def uses(self, model: str, effort: str, used: float, tokens: int) -> None: ...
@@ -213,16 +213,15 @@ class Claude(Harness):
         self.event("Stop", stop_hook_active=False)
         self.registers("idle")
 
-    def came(self, via: str) -> None:
-        before = self.context
+    def came(self, via: str) -> Said:
         self.opens(f"{next(self.machine.contexts):08d}-{self.machine.host}")
-        lines(self.transcript(), {"type": "derived-from", "sessions": [{"type": "session", "id": before, "via": via}]})
+        return self.event("SessionStart", via, source=via)
 
-    def clear(self) -> None:
-        self.came("clear")
+    def clear(self) -> Said:
+        return self.came("clear")
 
     def fork(self) -> None:
-        self.came("branch")
+        self.came("fork")
 
     def compact(self) -> Said:
         return self.event("SessionStart", "compact", source="compact")
@@ -242,12 +241,13 @@ class Claude(Harness):
         lines(self.transcript(), {"type": "ai-title", "aiTitle": title})
 
 
-def step(kind: str, content: str) -> dict:
-    return {"step_index": 0, "source": "MODEL", "type": kind, "status": "DONE", "created_at": datetime.now(UTC).isoformat(), "content": content}
+def step(kind: str, content: str, index: int = 0) -> dict:
+    return {"step_index": index, "source": "MODEL", "type": kind, "status": "DONE", "created_at": datetime.now(UTC).isoformat(), "content": content}
 
 
 class Agy(Harness):
     name = "agy"
+    steps = 0  # that its conversation was forked with
 
     def variables(self) -> dict[str, str]:
         return {"ANTIGRAVITY_CONVERSATION_ID": self.context}
@@ -278,7 +278,7 @@ class Agy(Harness):
         return self.hook(given, deadline)
 
     def say(self, text: str = "go on", deadline: float = 4) -> Said:
-        lines(self.transcript(), step("USER_INPUT", text))
+        lines(self.transcript(), step("USER_INPUT", text, self.steps))
         said = self.event("PreInvocation", lastUserInput=text, deadline=deadline)
         shown = "".join(s["errorMessage"]["userMessage"] for s in said.get("injectSteps", []) if "errorMessage" in s)
         told = "".join(s["systemMessage"]["systemMessage"] for s in said.get("injectSteps", []) if "systemMessage" in s)
@@ -289,14 +289,13 @@ class Agy(Harness):
         lines(self.transcript(), step("PLANNER_RESPONSE", "done"))
         self.event("PostInvocation")
 
-    def clear(self) -> None:
+    def clear(self) -> Said:
         self.opens(f"{next(self.machine.contexts):08d}-{self.machine.host}")
+        return Said("", "", "")
 
     def fork(self) -> None:
-        before = self.transcript()
         self.clear()
-        self.transcript().parent.mkdir(parents=True)
-        shutil.copy(before, self.transcript())
+        self.steps = 3
 
     def compact(self) -> Said:
         """agy says so with the next prompt alone."""
@@ -355,9 +354,10 @@ class Pi(Harness):
         self.event("agent_settled")
         self.registers("idle")
 
-    def clear(self) -> None:
+    def clear(self) -> Said:
         self.came = {"reason": "new", "previous": self.context}
         self.opens(f"{next(self.machine.contexts):08d}-{self.machine.host}")
+        return Said("", "", "")
 
     def fork(self) -> None:
         self.clear()

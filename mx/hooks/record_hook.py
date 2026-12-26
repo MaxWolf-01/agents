@@ -5,7 +5,7 @@
 # ///
 """Keep mx's record of the session a hook's event happens in (`operation_record.py`), from its first prompt on.
 
-It reads the hook's JSON on stdin: a prompt, a turn's end, and a start that follows a compaction or a resume. A session is
+It reads the hook's JSON on stdin: a prompt, a turn's end, and a start that follows a `/clear`, a fork, a compaction or a resume. A session is
 told its id where that is new to its context. A prompt in a process that does not go on with the session is refused, and
 the user told why.
 
@@ -24,7 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters"))
 
-from base_harness import compacted, harness_process, prompted, read, records, resumed, short, turn_ended, within, works_in  # noqa: E402
+from base_harness import compacted, harness_process, prompted, read, records, resumed, short, turn_ended, went_over, within, works_in  # noqa: E402
 
 DEADLINE = 4  # seconds a prompt waits for the record, as for a lock whose holder hangs
 TOLD = ("mx knows this session as {short}, the start of its id {id}. It keeps the id through every handoff, /clear, compaction, rename, "
@@ -52,7 +52,7 @@ def kept(event, works: Callable[[Path], dict]) -> dict[str, str]:
     adapter, pid = harness_process()
     if event.subagent or not pid or (records() / "off").exists():
         return {}
-    if (shown := adapter.open_in(pid)) and event.session not in shown:
+    if event.kind != "session start" and (shown := adapter.open_in(pid)) and event.session not in shown:
         return {}  # a conversation the process left still takes a turn when a command it left running ends
     now, told, session = time.time(), "", None
     if event.kind == "prompt":
@@ -64,6 +64,8 @@ def kept(event, works: Callable[[Path], dict]) -> dict[str, str]:
         turn_ended(adapter, event, pid, now, works)
     elif event.why == "resume":
         resumed(adapter, event, pid, now)
+    elif event.why in ("clear", "fork"):
+        session = went_over(adapter, event, pid, now)
     if event.why == "compact":  # after the prompt, which agy sends as the same event and which may be refused
         session = compacted(adapter, event, pid, now) or session
     known = TOLD.format(short=short(session["id"]), id=session["id"]) if session else ""

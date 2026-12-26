@@ -70,9 +70,9 @@ def test_a_session_keeps_its_id_through_a_clear_a_compaction_a_crash_a_resume_an
     session = one(began)["id"]
     assert base_harness.short(session) in said.told
     assert first.turn().told == ""  # told once
-    first.clear()
+    told = first.clear().told
     cleared = first.context
-    assert session in first.turn().told
+    assert session in told + first.turn().told
     assert session in first.compact().told
     first.ends_turn()
     first.killed()
@@ -181,14 +181,38 @@ def test_what_a_subagent_does_is_its_sessions(here: Machine) -> None:
     assert every() == []
 
 
-def test_a_session_cleared_twice_before_a_prompt_and_one_resumed_in_a_running_process_go_on(here: Machine) -> None:
+def test_a_session_cleared_twice_before_a_prompt_goes_on(here: Machine, kind: type[Harness]) -> None:
+    process = here.start(kind)
+    process.turn()
+    first = process.context
+    process.clear()
+    process.clear()
+    process.turn()
+    said = contexts(one(first))
+    assert (said[0], said[-1]) == ((first, "new"), (process.context, "clear"))
+
+
+def test_a_fork_begun_from_a_shell_names_its_origin(here: Machine) -> None:
+    wrote = here.start(Claude)
+    wrote.turn()
+    fork, picked = here.start(Claude), here.start(Claude)
+    for process, resumed in ((fork, f"--resume\0{wrote.context}\0"), (picked, "--resume\0")):
+        (process.proc / "cmdline").write_text(f"claude\0{resumed}--fork-session\0")
+        process.turn()
+        process.turn()
+    assert one(fork.context)["origin"] == {"session": one(wrote.context)["id"], "context": wrote.context}
+    assert one(picked.context)["origin"] == {"session": "", "context": ""}
+    fork.clear()
+    fork.turn()
+    assert contexts(one(fork.context))[-1] == (fork.context, "clear")
+
+
+def test_a_session_resumed_in_a_running_process_goes_on_there(here: Machine) -> None:
     claude, other = here.start(Claude), here.start(Claude)
     claude.turn()
     first = claude.context
     claude.clear()
-    claude.clear()
     claude.turn()
-    assert contexts(one(first)) == [(first, "new"), (claude.context, "clear")]
     claude.killed()
     other.turn()
     other.resume(first)
@@ -452,9 +476,9 @@ def test_a_shell_of_a_session_prints_its_id(here: Machine, kind: type[Harness]) 
     session = one(process.context)["id"]
     assert process.calls(sessions.id) == f"{session}\n"
     assert process.calls(lambda: sessions.id(short=True)) == f"{base_harness.short(session)}\n"
-    process.clear()
-    with pytest.raises(SystemExit, match=f"mx keeps no record of the context {process.context}"):
-        process.calls(sessions.id)
+    unknown = here.start(kind)
+    with pytest.raises(SystemExit, match=f"mx keeps no record of the context {unknown.context}"):
+        unknown.calls(sessions.id)
 
 
 def test_the_status_line_opens_on_the_short_form(here: Machine) -> None:

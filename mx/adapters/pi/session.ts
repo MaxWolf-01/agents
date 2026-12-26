@@ -50,7 +50,9 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_start", async (event, ctx) => {
 		process.env.MX_PI_MODE = ctx.mode;
-		came = { reason: event.reason, previous: event.previousSessionFile && idOf(event.previousSessionFile) };
+		const parent = event.reason === "startup" ? ctx.sessionManager.getHeader()?.parentSession : undefined; // as `--fork` leaves it
+		const previous = event.previousSessionFile ?? parent;
+		came = { reason: parent ? "fork" : event.reason, previous: previous && idOf(previous) };
 		list(ctx, "idle");
 		if (event.reason === "resume") await hook(ctx, "session_start", came);
 		if (event.reason !== "startup" || ctx.sessionManager.getEntries().length) await called(ctx);

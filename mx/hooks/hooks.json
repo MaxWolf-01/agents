@@ -109,7 +109,7 @@
         ]
       },
       {
-        "matcher": "compact|resume",
+        "matcher": "clear|fork|compact|resume",
         "hooks": [
           {
             "type": "command",

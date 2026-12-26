@@ -3,10 +3,8 @@
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from agy import home
 from agy_send import open_in
 from agy_sessions import title
-from agy_transcript import transcript_of
 from base_harness import kept_status
 from transcripts import loaded
 
@@ -18,26 +16,18 @@ runs_on = kept_status
 
 
 def came_from(event, left: Callable[[], str]) -> tuple[str, str]:
-    """agy says it nowhere a hook can read. A process goes from one conversation to a new one by `/clear`, which starts it
-    empty, or by `/fork`, which starts it on the lines of the one before. Another it resumed holds lines of its own."""
+    """agy says it nowhere a hook can read. A process goes from one conversation to a new one by `/clear`, whose steps
+    count from 0, or by `/fork`, whose steps count on from the one before. One it resumed holds an answer already."""
     if not (before := left()) or before == event.session:
         return "", ""
-    own, theirs = first_line(event.transcript), first_line(transcript_of(home(), before))
-    if own and own == theirs:
-        return "fork", before
-    return ("", "") if replied(event.transcript) else ("clear", before)
+    lines = list(lines_of(event.transcript))
+    if any(line["type"] == "PLANNER_RESPONSE" for line in lines):
+        return "", ""
+    return "fork" if lines and lines[0]["step_index"] else "clear", before
 
 
-def first_line(transcript: Path | None) -> dict:
-    return next(lines_of(transcript), {})
-
-
-def replied(transcript: Path) -> bool:
-    return any(line["type"] == "PLANNER_RESPONSE" for line in lines_of(transcript))
-
-
-def lines_of(transcript: Path | None) -> Iterator[dict]:
-    if transcript and transcript.is_file():
+def lines_of(transcript: Path) -> Iterator[dict]:
+    if transcript.is_file():
         with transcript.open() as lines:
             yield from loaded(lines)
 
