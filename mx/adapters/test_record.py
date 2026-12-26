@@ -589,6 +589,24 @@ def test_an_id_given_up_at_a_pickup_finds_its_session_through_every_move(machine
         assert (one(given_up)["id"], one(given_up)["machine"]["host"]) == (session, after.host)
 
 
+def test_two_sessions_joined_to_each_other_on_two_machines_apart_lead_to_one(machine: Callable[[str], Machine]) -> None:
+    lamp, desk = machine("lamp"), machine("desk")
+    one_, two = lamp.start(Claude), lamp.start(Claude)
+    one_.turn()
+    two.turn()
+    desk.sits()
+    desk.pulls(lamp)
+    for context in (one_.context, two.context):
+        base_harness.arrived(context, base_harness.roots()[1])
+    desk.start(Claude, two.context, ago=-1).picks_up(one_.context)
+    lamp.sits()
+    one_.picks_up(two.context)  # it has not heard of the move
+    lamp.pulls(desk)
+    with base_harness.within(2):
+        moved = base_harness.arrived(one_.context, base_harness.roots()[1])
+        assert {one(one_.context)["id"], one(two.context)["id"]} == {moved["id"]}
+
+
 def test_from_the_copy_of_another_machine_a_session_goes_on_as_a_fork(machine: Callable[[str], Machine], kind: type[Harness]) -> None:
     lamp, desk = machine("lamp"), machine("desk")
     process = lamp.start(kind)

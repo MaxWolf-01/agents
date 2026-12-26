@@ -39,7 +39,7 @@ from itertools import pairwise
 from pathlib import Path
 
 from base_harness import implementing
-from looks import looked, stamp
+from looks import looked
 from operation_hook import above, homes, state
 from operation_sessions import LiveSession, began, live_sessions
 from operation_status import loaded_json, statuses
@@ -129,9 +129,8 @@ def within(seconds: float) -> Iterator[None]:
 
 def led(root: Path, id: str) -> str:
     """The id of the session that `id`, a context's or a session's, leads to; `id` itself where it leads nowhere."""
-    seen = {id}
-    while (on := leads_to(root, id)) and on not in seen:
-        seen.add(id := on)
+    while on := leads_to(root, id):
+        id = on
     return id
 
 
@@ -148,10 +147,6 @@ def lead(id: str, to: str) -> None:
         written(records() / "ids" / id, to)
 
 
-read_before: dict[Path, tuple[tuple, dict | None]] = {}
-"""What a program that goes on running, as the hub does, last read of each record, by the file's stamp then."""
-
-
 def fits(value: object, shape: object) -> bool:
     if isinstance(shape, tuple):
         return any(fits(value, one) for one in shape)
@@ -164,18 +159,12 @@ def fits(value: object, shape: object) -> bool:
 
 def record_in(root: Path, id: str) -> dict | None:
     """None where there is none, or a damaged one, as one is whose content no record has."""
-    path = root / f"{id}.json"
-    if not (at := stamp(path)):
-        return None
-    if (before := read_before.get(path)) and before[0] == at:
-        return before[1]
+    looked(path := root / f"{id}.json")
     try:
         record = DEFAULTS | json.loads(path.read_text())
-        found = record if fits(record, SHAPE) and record["id"] == id and record["contexts"] else None
     except (OSError, ValueError, TypeError):
-        found = None
-    read_before[path] = at, found
-    return found
+        return None
+    return record if fits(record, SHAPE) and record["id"] == id and record["contexts"] else None
 
 
 def recorded_under(root: Path, since: float = 0) -> list[dict]:
@@ -484,6 +473,7 @@ def arrived(context: str, copied: Path) -> dict | None:
     with locked():
         here = record_in(records(), record["id"]) or record
         moves = max(record["machine"]["moves"], here["machine"]["moves"]) + 1
+        (records() / "ids" / record["id"]).unlink(missing_ok=True)  # it may have been joined to another here, and that one to it there
         for id in given_up(copied).get(record["id"], []):
             lead(id, record["id"])
         return save(record | {"held": None, "machine": {"host": host(), "moves": moves}})
