@@ -290,25 +290,32 @@ exit_of() { sed -n 's/.*exit=\([0-9]*\).*/\1/p' "$@"; }
 # it the only authority on a finished job; a live runner is what separates a job
 # still working from one whose runner died before it could say anything.
 job_state() { # <status-file> <meta>
-    local pid born
-    [ -f "$1" ] && { echo done; return; }
-    pid=$(metaval pid "$2") born=$(metaval born "$2")
-    if [ -n "$born" ]; then
-        [ "$born" = "$(born_of "$pid")" ] && { echo running; return; }
-    else
-        # A meta from before `job` wrote born: the runner's command line names the job.
-        [[ $( { tr '\0' ' ' < "/proc/$pid/cmdline"; } 2>/dev/null) == *" __exec $name " ]] && { echo running; return; }
-    fi
-    echo gone
+    if [ -f "$1" ]; then echo done
+    elif runner_lives "$2"; then echo running
+    else echo gone; fi
 }
 
-# When process <pid> started: the boot's id, and the clock ticks from that boot to its start.
+# Whether the runner of the run of $name with this meta lives. Starts no process: `probe` asks it of every job kept.
+runner_lives() { # <meta>
+    local pid recorded born words
+    { read -r pid && read -r recorded; } 2>/dev/null < "$1" || return
+    pid=${pid#pid=}
+    born_of "$pid" || return
+    [[ $recorded != born=* ]] || { [ "$recorded" = "born=$born" ]; return; }
+    # A meta from before `job` wrote born: the runner's command line names the job.
+    { mapfile -d '' -t words < "/proc/$pid/cmdline"; } 2>/dev/null
+    [[ "${words[*]}" == *" __exec $name" ]]
+}
+
+# Puts into `born` when process <pid> started: the boot's id, and the clock ticks from that boot to its start.
 born_of() { # <pid>
-    local stat
-    { stat=$(< "/proc/$1/stat"); } 2>/dev/null || return
-    # The second field, the process's name, can hold spaces and parentheses.
+    local stat boot
+    # All of it, which has no NUL to end the read at: the second field, the process's name, can hold line ends too.
+    { IFS= read -r -d '' stat < "/proc/$1/stat"; } 2>/dev/null
+    [ -n "${stat-}" ] || return
     read -ra stat <<<"${stat##*) }"
-    echo "$(< /proc/sys/kernel/random/boot_id) ${stat[19]}"
+    read -r boot < /proc/sys/kernel/random/boot_id
+    born="$boot ${stat[19]}"
 }
 
 # --- run
@@ -485,7 +492,7 @@ shown() (
     paths "$1"
     runner=$(metaval pid "$meta")
     # The runner lives until the message is sent.
-    [ -f "$status" ] && [ -d "/proc/$runner" ] && [ "$(born_of "$runner")" = "$(metaval born "$meta")" ] || return 0
+    [ -f "$status" ] && runner_lives "$meta" || return 0
     ends_in "$ANSWER_WAIT"
     await_answer "$ends" "$runner"
     agent=$(metaval agent "$meta")
@@ -669,9 +676,10 @@ cmd_exec() {
     caller_var JOB_REMIND_AT remind_at
     caller_var JOB_REMIND_CALL_AT remind_call_at
     caller_var MX_ORIGIN_SESSION origin
+    born_of $$
     # Which agent it is of is asked for beside the command, however long the answer takes.
     printf 'pid=%s\nborn=%s\nstarted=%s\ncwd=%s\nawake=%s\ntty=%s\nuntil_stopped=%s\nsession=\nagent=\nunknown=\norigin=%s\ncall=%s\nas=%s\ncmd=%s\n' \
-        "$$" "$(born_of $$)" "$(iso)" "$PWD" "$awake" "$tty" "$until_stopped" \
+        "$$" "$born" "$(iso)" "$PWD" "$awake" "$tty" "$until_stopped" \
         "$origin" "$call" "$label" "$*" > "$meta"
     # Holds a place on the disk, which the output may fill, for the status line.
     echo > "$status.new"
@@ -1333,15 +1341,23 @@ PERL
 cmd_probe() {
     [ -d "$state_root" ] || { echo "no jobs under $state_root"; return; }
     shopt -s nullglob
-    found=0
+    local found=0 d lives state ended
     for d in "$state_root"/*/; do
         found=1
-        n=$(basename "$d")
-        paths "$n"
-        case $(job_state "$status" "$meta") in
-            done)    echo "$n done  $(cat "$status")"; shown "$n" & ;;
-            running) echo "$n running  since $(metaval started "$meta")  log: $({ tail -1 "$log" 2>/dev/null || echo -; } | redact)" ;;
-            gone)    echo "$n gone  (runner died without a status line)" ;;
+        d=${d%/}
+        paths "${d##*/}"
+        lives= ended=
+        # Asked before the status line is looked for: a runner that has ended wrote it before.
+        ! runner_lives "$meta" || lives=1
+        if [ -f "$status" ]; then state=done
+        elif [ -n "$lives" ]; then state=running
+        else state=gone; fi
+        case $state in
+            done)    IFS= read -r ended < "$status"
+                     echo "$name done  $ended"
+                     [ -z "$lives" ] || { shown "$name" & } ;;
+            running) echo "$name running  since $(metaval started "$meta")  log: $({ tail -1 "$log" 2>/dev/null || echo -; } | redact)" ;;
+            gone)    echo "$name gone  (runner died without a status line)" ;;
         esac
     done
     wait

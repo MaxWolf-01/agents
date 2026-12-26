@@ -195,6 +195,27 @@ sed -i '/^born=/d' "$JOB_STATE_DIR/jt-unborn/meta"
 "$job" stop jt-unborn >/dev/null
 check "while stop ends a running job whose meta holds none" 0 $?
 
+# --- an ended job costs probe a look at its record
+
+# On a PATH that finds no command, and with each line traced under the pid of the shell that runs it: a process started
+# for a job is a command not found or a second pid. Each job is there a second time with its pid now another process's.
+mkdir "$scratch/records"
+for each in jt-ok jt-quiet; do
+    timeout 10 tail --pid="$(sed -n 's/^pid=//p' "$JOB_STATE_DIR/$each/meta")" -f /dev/null
+    cp -r "$JOB_STATE_DIR/$each" "$scratch/records/$each"
+    cp -r "$JOB_STATE_DIR/$each" "$scratch/records/$each-reused"
+    sed -i "s/^pid=.*/pid=$$/" "$scratch/records/$each-reused/meta"
+done
+listed=$(
+    command_not_found_handle() { echo "$1" >> "$SOUGHT"; }
+    export -f command_not_found_handle
+    SOUGHT=$scratch/sought JOB_STATE_DIR=$scratch/records PATH=/nonexistent PS4='+ $BASHPID ' "$BASH" -x "$job" probe 2>"$scratch/trace"
+)
+ended=$(cat "$JOB_STATE_DIR/jt-ok/status")
+check "probe lists the jobs that ended and those that are gone from their records, and starts no process for any" \
+    "jt-ok done  $ended|jt-ok-reused done  $ended|jt-quiet gone  (runner died without a status line)|jt-quiet-reused gone  (runner died without a status line)|1 shell|" \
+    "$(paste -sd'|' <<<"$listed")|$(sed -n 's/^+* \([0-9]*\) .*/\1/p' "$scratch/trace" | sort -u | wc -l) shell|$(cat "$scratch/sought" 2>/dev/null)"
+
 # --- a command that dies at once is a failed start, not a started job
 
 # A server on a taken port exits in its first moments; reporting it started
@@ -1392,13 +1413,13 @@ check "and one of a session that ran unattended promises none" "" "$(MX_SPAWNED=
 "$fake" registry "$home" "$apane" s-1 busy
 looks() { as_agent "$job" call "jt-look-$RANDOM$RANDOM" --within 60 -- "$@"; } # as a call of the agent's
 elsewhere() { HOME=$home CLAUDE_PID=$$ TMUX_PANE=%99 CLAUDE_CODE_SESSION_ID=s-9 "$@"; }
-shown_ones="before wait log probe stop bare"
+shown_ones="before wait log probe stop bare bare-probe"
 others="deadline stall watch elsewhere cut file killed-call bare-piped long"
 ended() { local each; for each; do until_there "$JOB_STATE_DIR/jt-s-$each/status"; done; }
 starting=()
 for each in $shown_ones $others; do
     case $each in
-        wait|log|probe|bare) ends=$scratch/ends ;;
+        wait|log|probe|bare|bare-probe) ends=$scratch/ends ;;
         elsewhere|cut|file|killed-call|bare-piped|long) ends=$scratch/ends-unseen ;;
         *) ends=$scratch/ends-$each ;;
     esac
@@ -1409,7 +1430,7 @@ wait "${starting[@]}"
 looks "$job" wait jt-s-before > "$scratch/saw-before" &
 looking=$!
 touch "$scratch/ends"
-ended wait log probe bare
+ended wait log probe bare bare-probe
 exec 7> "$scratch/saw-bare"
 looks "$job" wait jt-s-wait > "$scratch/saw-wait" &
 looks "$job" log jt-s-log > "$scratch/saw-log" &
@@ -1420,8 +1441,12 @@ looks "$job" run jt-s-run-fails -- false > "$scratch/saw-run-fails" &
 # With no call around it, as in a base harness whose shell calls are none: this shell stands for the agent's process.
 uncalled() { CLAUDE_PID=$$ HOME=$home TMUX_PANE=$apane CLAUDE_CODE_SESSION_ID=s-1 "$job" "$@"; }
 uncalled wait jt-s-bare >&7 &
+# The one job it lists: it counts every end it prints as told.
+mkdir "$scratch/alone" && ln -s "$JOB_STATE_DIR/jt-s-bare-probe" "$scratch/alone/"
+exec 8> "$scratch/saw-bare-probe"
+JOB_STATE_DIR=$scratch/alone uncalled probe >&8 &
 JOB_MESSAGE_WAIT=5 uncalled run jt-s-bare-run-fails -- false 2>/dev/null >&7 &
-for each in wait log probe stop bare run run-fails; do until_there "$scratch/saw-$each"; done
+for each in wait log probe stop bare bare-probe run run-fails; do until_there "$scratch/saw-$each"; done
 touch "$scratch/ends-unseen"
 ended elsewhere cut file killed-call bare-piped long
 as_agent "$job" wait jt-s-bare-piped | cat >/dev/null &
@@ -1438,7 +1463,7 @@ pkill -9 -f "job call jt-look-killed"
 touch "$scratch/ends-before"
 wait "$looking"
 for each in $shown_ones run run-fails; do told "jt-s-$each"; done
-check "a wait, log, probe, stop and run of the agent's print the end of their job" "before wait log probe stop bare run run-fails" \
+check "a wait, log, probe, stop and run of the agent's print the end of their job" "before wait log probe stop bare bare-probe run run-fails" \
     "$(for each in $shown_ones run run-fails; do grep -q "exit=" "$scratch/saw-$each" && echo "$each"; done | xargs)"
 heard_ends() { heard | grep -o '^Job jt-s-.* ended with exit [0-9]*' | sort; }
 early=$(heard_ends)
