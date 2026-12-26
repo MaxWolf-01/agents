@@ -51,6 +51,12 @@ export interface Item {
 	/** Epoch seconds: when it was asked, and by when it has to be done. */
 	since?: number;
 	due?: number;
+	/** What it leans on, its page first. */
+	links: { text: string; href: string }[];
+	/** Where an answer goes: the asking session's unit, on the peer that has it, and the item's handle there. None for a life item. */
+	asked?: { unit: string; handle: string; peer?: string; account: string };
+	/** The quadrant max put it in himself: urgent and important, each 0 or 1. */
+	placed?: [number, number];
 	version: string;
 	/** The judgment of the item as it stands; none where nothing judged it, or it changed since. */
 	judged?: Held;
@@ -69,19 +75,19 @@ export interface Queue {
 const JUDGMENTS = "judgments.json";
 const READ_MS = 30_000;
 /** How long a stream that ended, or a hub that does not answer, is left before the next try, since nothing here is told when a relayed host's hub is back. */
-const RETRY_MS = 30_000;
+export const RETRY_MS = 30_000;
 /** The least time between two pings, so sessions that ask one after another cost one turn. */
 const GAP_MS = 10 * 60_000;
 /** With at least this much time left to its deadline, an item is judged again once half of that time is gone. */
 const LOOK_AGAIN_MS = 24 * 3_600_000;
 /** The hub's events after which its items may differ: the stream opened, a session's page or the life items changed, a peer is back. */
-const CHANGES = new Set(["code", "disk", "life", "reached"]);
+export const CHANGES = new Set(["code", "disk", "life", "reached"]);
 
 /** The hub's answer to `/api/hub`, as far as the queue is read from it. */
 interface HubIndex {
-	units: { unit: string; session: string | null; project?: string; title: string; asks?: Ask[] }[];
+	units: { unit: string; session: string | null; project?: string; title: string; account?: string; asks?: Ask[] }[];
 	life?: { items: { id: string; source: string; title: string; detail?: string; at?: number; due?: number }[] };
-	queue?: Record<string, { sig: string; dismissed?: boolean }>;
+	queue?: Record<string, { sig: string; dismissed?: boolean; place?: [number, number] | null }>;
 	peers?: string[];
 	unreachable?: unknown;
 }
@@ -94,6 +100,7 @@ interface Ask {
 	recap: string;
 	unblocks?: string;
 	options: { letter: string; text: string }[];
+	links?: { text: string; href: string }[];
 }
 
 /** Everything that waits on max: this host's items and those of the hosts its hub relays, each with its judgment. */
@@ -101,9 +108,9 @@ export async function waiting(config: HubConfig, store: string): Promise<Queue> 
 	const own = await get(config, "/api/hub");
 	const peers = own.peers ?? [];
 	const theirs = await Promise.all(peers.map((peer) => get(config, `${relayed(peer)}/api/hub`).catch(() => undefined)));
-	const answered = theirs.filter((index) => index !== undefined && !index.unreachable) as HubIndex[];
+	const answered = theirs.flatMap((index, i) => (index && !index.unreachable ? [itemsOf(index, peers[i])] : []));
 	const held = judgments(store);
-	const items = [own, ...answered].flatMap(itemsOf).map((item) => (held[item.id]?.of === item.version ? { ...item, judged: held[item.id], lapses: lapse(item, held[item.id]) } : item));
+	const items = [itemsOf(own), ...answered].flat().map((item) => (held[item.id]?.of === item.version ? { ...item, judged: held[item.id], lapses: lapse(item, held[item.id]) } : item));
 	return { items, peers, silent: peers.filter((_, i) => !theirs[i] || theirs[i].unreachable) };
 }
 
@@ -237,7 +244,7 @@ export function shownItem(item: Item, now: number, whole = false): string {
 const LISTED = 400;
 
 /** What waits on max on one host, less what he dismissed. An appointment is a time to be somewhere, which the hub ranks nowhere. */
-function itemsOf(index: HubIndex): Item[] {
+function itemsOf(index: HubIndex, peer?: string): Item[] {
 	const asked = index.units
 		.filter((unit) => unit.session)
 		.flatMap((unit) =>
@@ -254,6 +261,8 @@ function itemsOf(index: HubIndex): Item[] {
 					options: ask.options.map((o) => `(${o.letter}) ${plain(o.text)}`),
 					unblocks: plain(ask.unblocks ?? ""),
 					since: ask.written || undefined,
+					links: (ask.links ?? []).map(({ text, href }) => ({ text: plain(text), href })),
+					asked: { unit: unit.unit, handle: ask.handle, account: unit.account ?? "", ...(peer === undefined ? {} : { peer }) },
 				}),
 			})),
 		);
@@ -261,9 +270,12 @@ function itemsOf(index: HubIndex): Item[] {
 		.filter((item) => !item.at)
 		.map((item) => ({
 			signed: JSON.stringify([item.title, item.due]),
-			...versioned({ id: `life/${item.id}`, kind: "life" as const, from: item.source, title: item.title, detail: item.detail ?? "", recap: "", options: [], unblocks: "", due: item.due ?? undefined }),
+			...versioned({ id: `life/${item.id}`, kind: "life" as const, from: item.source, title: item.title, detail: item.detail ?? "", recap: "", options: [], unblocks: "", due: item.due ?? undefined, links: [] }),
 		}));
-	return [...asked, ...life].filter(({ id, signed }) => !(index.queue?.[id]?.dismissed && index.queue[id].sig === signed)).map(({ signed, ...item }) => item);
+	return [...asked, ...life].flatMap(({ signed, ...item }) => {
+		const mark = index.queue?.[item.id]?.sig === signed ? index.queue[item.id] : undefined;
+		return mark?.dismissed ? [] : [{ ...item, ...(mark?.place ? { placed: mark.place } : {}) }];
+	});
 }
 
 /** `item` with its version: a digest of what a judgment of it rests on, so not of when its record was written. */
@@ -291,7 +303,7 @@ function write(store: string, held: Record<string, Held>) {
 }
 
 /** The path under which the hub relays `peer`'s own. */
-const relayed = (peer: string) => `/h/${encodeURIComponent(peer)}`;
+export const relayed = (peer: string) => `/h/${encodeURIComponent(peer)}`;
 
 /** The hub's JSON answer to a GET of `address`. */
 function get(config: HubConfig, address: string): Promise<HubIndex> {
@@ -315,7 +327,7 @@ function get(config: HubConfig, address: string): Promise<HubIndex> {
 }
 
 /** Hands `heard` the type of each event of the hub's stream at `address`, until the stream ends or `signal` ends it. */
-function listen(config: HubConfig, address: string, heard: (type: string) => void, signal: AbortSignal): Promise<void> {
+export function listen(config: HubConfig, address: string, heard: (type: string) => void, signal: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
 		const asked = http.get({ socketPath: config.socket, path: address, agent: false, signal }, (answer) => {
 			let rest = "";

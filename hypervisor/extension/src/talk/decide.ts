@@ -1,0 +1,116 @@
+// What max's latest words do, read by OpenAI's Decisions API, which answers with choices and probabilities alone: so it
+// can point at his words, and has no way to say them again its own way. https://developers.openai.com/api/docs/guides/decisions
+
+import type { Decision, State } from "./core.ts";
+import { itemOf, opensWith } from "./core.ts";
+import { outward } from "./outward.ts";
+
+/** How many of the talk's last lines are read. */
+const LINES = 16;
+const MINUTES = [5, 10, 15, 30, 60, 120];
+/** From how likely on words count as setting going what a revert does not undo. It errs on asking him. */
+const LASTING = 0.35;
+const SAID_BACK = 0.5;
+/** A yes less likely than this is asked for again. */
+const YES = 0.7;
+
+interface Question {
+	type: "choice" | "predicate";
+	name: string;
+	instructions: string;
+	choices?: { value: string; description?: string }[];
+}
+interface Read {
+	name: string;
+	choice?: string;
+	probabilities?: { value: string; probability: number }[];
+	probability?: number;
+}
+
+/** Reads the latest words of the talk as it stands in `state`, whose `lines` are not empty. */
+export async function decide(state: State, { key, base = "https://api.openai.com/v1", signal }: { key: string; base?: string; signal?: AbortSignal }): Promise<Decision> {
+	const { input, questions, items } = asked(state);
+	const answer = await fetch(`${base}/decisions`, {
+		method: "POST",
+		headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+		body: JSON.stringify({ model: "gpt-6-luna", input, questions }),
+		signal: signal ?? AbortSignal.timeout(6000),
+	});
+	if (!answer.ok) throw new Error(`Decisions answered ${answer.status}: ${(await answer.text()).slice(0, 300)}`);
+	return read(((await answer.json()) as { answers: Read[] }).answers, items);
+}
+
+/** The request: what the talk is about, its last lines, and what is asked of them. Exported for its checks. */
+export function asked(state: State) {
+	const items = opensWith(state).filter((item) => !item.withheld);
+	const hand = itemOf(state, state.current ?? state.pending?.answer.item);
+	const lines = state.lines.slice(-LINES);
+	const his = lines.filter((line) => line.who === "max" && line.n > state.taken);
+	const context = [
+		"max is playing a driving game while a voice assistant tells him what waits on him and takes his answers, each of which goes to the agent session that asked. The transcript numbers the lines; a transcription wrote them, so some words are misheard.",
+		"What waits on him:",
+		...items.map((item, i) => `${i + 1}. ${item.title}${item === hand ? " (the one in hand)" : ""}`),
+		hand && `The one in hand, whole:\n${hand.material}`,
+		state.pending && `His answer "${state.pending.answer.words}" is held back until he says yes to it. The assistant was told after line ${state.pending.after} to say back what will be done.`,
+	];
+	const transcript = lines.map((line) => `${line.n} ${line.who === "max" ? `max${line.n > state.taken ? "" : " (passed on already)"}` : "assistant"}: ${outward(line.text.trim(), "(something about his work)")}`);
+	const latest = his.at(-1);
+	const questions: Question[] = [
+		{
+			type: "choice",
+			name: "holds",
+			instructions: "What do max's latest words hold for a session that asked, be it of the item in hand or of another he names?",
+			choices: [
+				{ value: "answer", description: "An answer: approval such as \"looks good\" or \"merge it\", a refusal, a choice between the options, or a point or wish about the work itself; also where more comes with it, such as \"next\" or a goodbye." },
+				{ value: "sound", description: "Only a sign that he listens or thinks: mhm, okay, hm, let me think." },
+				{ value: "assistant", description: "Only something for the assistant: any question, such as what it looks like or whether it works, or not now, in ten minutes, skip it, next, show me, that is all, bye." },
+				{ value: "game", description: "Only something that belongs to the game or somebody else in the room." },
+			],
+		},
+		{
+			type: "choice",
+			name: "wants",
+			instructions: "What do max's latest words ask of the assistant itself, beside any answer to an item?",
+			choices: [
+				{ value: "nothing", description: "Nothing: he only answers, reacts, makes a sound, or speaks to the game." },
+				{ value: "next", description: "To skip or leave this one, or to go on to the next." },
+				{ value: "later", description: "To be left alone for now: not now, later, he has to concentrate on the game. Thinking the question over is nothing." },
+				{ value: "show", description: "To have the page opened: show me, open it, let me see it." },
+				{ value: "ask", description: "To be told something: any question, how it looks or works included, or something to look up." },
+				{ value: "end", description: "To end the talk: that is all, goodbye, stop listening." },
+			],
+		},
+		...(items.length > 1 ? [{ type: "choice" as const, name: "item", instructions: "Which item are max's latest words about? The one in hand, unless he names another.", choices: items.map((item, i) => ({ value: String(i + 1), description: item.title })) }] : []),
+		...(his.length > 1 ? [{ type: "choice" as const, name: "from", instructions: "If max's latest words answer an item, at which of his lines does that answer begin? An answer said in several breaths begins at the first of them, which may be before his latest words: \"looks good\", the assistant's \"okay\", then \"but sort it\" begins at \"looks good\". A question he asked is no part of the answer that follows it: that begins at a line after the question.", choices: his.slice(-6).map((line) => ({ value: String(line.n) })) }] : []),
+		{ type: "predicate", name: "lasting", instructions: "If the session acts on max's latest words, does something happen that reverting a commit does not undo: a deploy, a release or a publish, money spent, a message, mail or post sent in his name, data deleted, a key or an account changed? A merge, a design choice or more work on a branch does not count, nor does waiting or holding back." },
+		{ type: "choice", name: "minutes", instructions: "If he wants to be left alone, for how many minutes does he say?", choices: [{ value: "unsaid", description: "He names no time." }, ...MINUTES.map((minutes) => ({ value: String(minutes) }))] },
+		...(state.pending
+			? [
+					{ type: "choice" as const, name: "word", instructions: "What do max's latest words say to going ahead with the held answer?", choices: [{ value: "yes", description: "A yes to it: yes, go ahead, do it, okay." }, { value: "no", description: "Only no, wait, or stop, without what is to be done instead." }, { value: "changed", description: "Another answer in its place, such as no, do this first, or more to it." }, { value: "goodbye", description: "That is it, that is all, or bye, with no yes to it." }, { value: "game", description: "A shout or a cheer at what happens in the game, even one with a yes or a go in it." }, { value: "neither", description: "Anything else, such as a question or a sound." }] },
+					{ type: "predicate" as const, name: "said_back", instructions: `Did the assistant, after line ${state.pending.after} and before max's latest words, say in its own words what will be done, naming it, so that a yes from him is a yes to that?` },
+				]
+			: []),
+	];
+	const text = (role: string, body: string) => ({ role, content: [{ type: "input_text", text: outward(body, "(something about his work)") }] });
+	return { items: items.map(({ id }) => id), input: [text("developer", context.filter(Boolean).join("\n")), text("user", [...transcript, latest && `\nmax's latest words, which the questions are about: ${latest.n} "${latest.text.trim()}"`].filter(Boolean).join("\n"))], questions };
+}
+
+function read(answers: Read[], items: string[]): Decision {
+	const of = (name: string) => answers.find((answer) => answer.name === name);
+	const item = of("item")?.choice;
+	const from = of("from")?.choice;
+	const minutes = Number(of("minutes")?.choice);
+	const word = of("word")?.choice;
+	const yes = of("word")?.probabilities?.find(({ value }) => value === "yes")?.probability ?? 0;
+	return {
+		// While one is held for his yes, words are a new answer only where they change it.
+		answers: word ? word === "changed" : of("holds")?.choice === "answer",
+		wants: (of("wants")?.choice ?? "nothing") as Decision["wants"],
+		lasting: (of("lasting")?.probability ?? 0) >= LASTING,
+		saidBack: (of("said_back")?.probability ?? 0) >= SAID_BACK && yes >= YES,
+		...(item ? { item: items[Number(item) - 1] } : {}),
+		...(from ? { from: Number(from) } : {}),
+		...(minutes ? { minutes } : {}),
+		...(word === "yes" || word === "no" ? { word } : {}),
+	};
+}

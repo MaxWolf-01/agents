@@ -1,0 +1,113 @@
+// The talk's page and its end of the sound: one page at a time, on a port of this machine. The page holds no key, and
+// is told none.
+
+import { readFileSync } from "node:fs";
+import http from "node:http";
+import { WebSocket, WebSocketServer } from "ws";
+import type { Screen, Talk } from "./run.ts";
+import type { Sound } from "./voice.ts";
+
+const FILES: Record<string, [file: string, type: string]> = {
+	"/": ["page.html", "text/html; charset=utf-8"],
+	"/page.js": ["page.js", "text/javascript; charset=utf-8"],
+	"/mic.js": ["mic.js", "text/javascript; charset=utf-8"],
+};
+/** How long the page has to make its WebRTC offer. */
+const OFFER_MS = 10_000;
+
+export interface ServerConfig {
+	port: number;
+	/** The addresses the page may be opened at beside this machine's own, as `https://host:port`. */
+	at?: string[];
+	/** Starts a talk on the page that just opened its microphone. */
+	begin(sound: Sound, screen: Screen): Talk;
+	log?: (line: string) => void;
+}
+
+/** Serves the page, and settles once it can be opened, with its address and how to stop. */
+export async function serve({ port, at = [], begin, log = () => {} }: ServerConfig): Promise<{ url: string; talk(): Talk | undefined; close(): Promise<void> }> {
+	let running: { talk: Talk; page: WebSocket } | undefined;
+	let own: string[] = [];
+	// A page of another site has another origin, and one that points its own name here has another host.
+	const allowed = (request: http.IncomingMessage) => {
+		const origins = [...own, ...at];
+		return origins.some((origin) => new URL(origin).host === request.headers.host) && (request.headers.origin === undefined || origins.includes(request.headers.origin));
+	};
+	const server = http.createServer((request, response) => {
+		const file = FILES[new URL(request.url ?? "/", "http://talk").pathname];
+		if (!allowed(request) || !file) return void response.writeHead(file ? 403 : 404).end();
+		response.writeHead(200, { "Content-Type": file[1], "Cache-Control": "no-store" });
+		response.end(readFileSync(new URL(file[0], import.meta.url)));
+	});
+	const sockets = new WebSocketServer({ noServer: true });
+	server.on("upgrade", (request, socket, head) => {
+		if (!allowed(request) || request.headers.origin === undefined) return void socket.destroy();
+		sockets.handleUpgrade(request, socket, head, (page) => take(page));
+	});
+
+	const take = (page: WebSocket) => {
+		const send = (message: object) => page.readyState === WebSocket.OPEN && page.send(JSON.stringify(message));
+		let talk: Talk | undefined;
+		let offered: ((sdp: string) => void) | undefined;
+		let heard: ((pcm: Buffer) => void) | undefined;
+		const sound: Sound = {
+			offer: () =>
+				new Promise((resolve, reject) => {
+					const late = setTimeout(() => reject(new Error("the page made no offer")), OFFER_MS);
+					offered = (sdp) => (clearTimeout(late), resolve(sdp));
+					send({ type: "offer" });
+				}),
+			accept: (sdp) => void send({ type: "accept", sdp }),
+			stream(rates, to) {
+				heard = to;
+				send({ type: "stream", ...rates });
+				return { play: (pcm) => void (page.readyState === WebSocket.OPEN && page.send(pcm)), hush: () => void send({ type: "hush" }) };
+			},
+		};
+		const screen: Screen = {
+			state: (view) => void send({ type: "state", view }),
+			show: (shown) => void send({ type: "show", ...shown }),
+			hangup() {
+				heard = undefined;
+				send({ type: "hangup" });
+			},
+			over: (view) => void send({ type: "over", view }),
+		};
+		page.on("message", (data, binary) => {
+			if (binary) return heard?.(data as Buffer);
+			const message = JSON.parse(String(data));
+			if (message.type === "ready" && !talk) {
+				// One talk at a time: opened somewhere else, it is over here, and the microphone here closes.
+				running?.talk.stop();
+				talk = begin(sound, screen);
+				const mine = { talk, page };
+				running = mine;
+				log("The microphone is open.");
+				void talk.over.then(() => {
+					if (running === mine) running = undefined;
+					talk = undefined;
+					log("The talk is over, and the microphone closed.");
+				});
+			} else if (message.type === "offered") offered?.(message.sdp);
+			else if (message.type === "stirred") talk?.stirred();
+			else if (message.type === "stop") talk?.stop();
+		});
+		page.on("close", () => talk?.stop());
+	};
+
+	await new Promise<void>((ready, refused) => server.once("error", refused).listen(port, "127.0.0.1", ready));
+	const { port: bound } = server.address() as { port: number };
+	own = [`http://127.0.0.1:${bound}`, `http://localhost:${bound}`];
+	return {
+		url: `http://127.0.0.1:${bound}/`,
+		talk: () => running?.talk,
+		async close() {
+			const last = running?.talk;
+			last?.stop();
+			await last?.over;
+			for (const page of sockets.clients) page.close();
+			server.closeAllConnections();
+			await new Promise((closed) => server.close(closed));
+		},
+	};
+}
