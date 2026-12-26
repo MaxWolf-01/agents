@@ -53,9 +53,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Annotated, Callable, Collection, Iterable, Iterator, Literal, Sequence, get_args
 
-import tyro
 import yaml
-from tyro.extras import SubcommandApp
 
 from agent_repo import TICKETS, main_checkout, tickets_at  # beside this script
 import in_step  # two main checkouts of a repo kept in step through git, beside this script
@@ -90,10 +88,19 @@ HOOKS = {"pre-commit": ("pre-commit", "tracker check"), "post-commit": ("post-co
 
 # ---- the commands ----------------------------------------------------------
 
-app = SubcommandApp()
+Command = Callable[..., int]
+COMMANDS: dict[str, Command] = {}
 
 
-@app.command(name="check")
+def command(name: str) -> Callable[[Command], Command]:
+    """Make a function a command. `cli` hands them to tyro, which every hook that imports this module does without."""
+    def add(run: Command) -> Command:
+        COMMANDS[name] = run
+        return run
+    return add
+
+
+@command(name="check")
 def check(paths: Annotated[list[Path], tyro.conf.Positional] = []) -> int:
     """Refuse every ticket file that says something no reader can read, one `file:line: message` per
     finding, and every ticket file staged on a `ticket/<slug>` branch whatever it says, since a
@@ -136,7 +143,7 @@ def checked(tracker: Tracker, files: Sequence[Path], reports: Sequence[tuple[Pat
     return [str(refusal) for said in refused for refusal in said] + count
 
 
-@app.command(name="root")
+@command(name="root")
 def root() -> int:
     """Print the tracker this working directory plans: the `agent/tickets` of the agent repo its
     code repo holds, in that repo's main checkout. Every ticket file is written and committed
@@ -145,7 +152,7 @@ def root() -> int:
     return 0
 
 
-@app.command(name="repos")
+@command(name="repos")
 def repos() -> int:
     """Print the repos this project's tickets land in beside the code repo and the agent repo, one
     line each, tab-separated: its name, its absolute path, its trunk, its check and its setup, each of
@@ -172,7 +179,7 @@ def repos() -> int:
     return 0
 
 
-@app.command(name="get")
+@command(name="get")
 def get(slug: Annotated[str, tyro.conf.Positional], field: Annotated[Field, tyro.conf.Positional]) -> int:
     """Print one frontmatter field of one ticket, as the file writes it, a list field one entry per
     line; a retired ticket is read from the commit before its removal. Exit 1 when the ticket does
@@ -193,7 +200,7 @@ def field_of(ticket: Ticket, field: str) -> str:
     return "\n".join(rendered(one) for one in value) if isinstance(value, list) else rendered(value)
 
 
-@app.command(name="data")
+@command(name="data")
 def data(source: Annotated[str, tyro.conf.Positional] = "", called: str = "") -> int:
     """The tracker as JSON: every ticket with its frontmatter, sections, questions, properties,
     acceptance criteria and assumptions. One ticket alone when given a slug, a path or `-`, which
@@ -265,7 +272,7 @@ def as_data(ticket: Ticket, tracker: Tracker) -> dict:
     }
 
 
-@app.command(name="context")
+@command(name="context")
 def context(slug: Annotated[str, tyro.conf.Positional]) -> int:
     """The context a ticket is built and reviewed in: its own body, then every ancestor's body,
     nearest first, and for a close-out review every other child's of its parent, the tree it reviews.
@@ -300,7 +307,7 @@ def in_context(ticket: Ticket, tracker: Tracker) -> list[tuple[str, Ticket]]:
     return held
 
 
-@app.command(name="frontier")
+@command(name="frontier")
 def frontier() -> int:
     """What can be started right now: the unclaimed, unblocked open tickets that do not need the
     user; a proposed ticket waits for a triage to promote it to open. A blocker holds until it is
@@ -379,7 +386,7 @@ def line_of(ticket: Ticket, said: str) -> str:
     return f"{ticket.slug:<44}{ticket.status:<10}p{ticket.meta.get('priority')}  {str(ticket.meta.get('size')):<4}{said}".rstrip()
 
 
-@app.command(name="new")
+@command(name="new")
 def new(
     slug: Annotated[str, tyro.conf.Positional],
     priority: Priority,
@@ -469,7 +476,7 @@ INTO = {
 }
 
 
-@app.command(name="set")
+@command(name="set")
 def set_fields(
     slug: Annotated[str, tyro.conf.Positional],
     assignments: Annotated[tuple[str, ...], tyro.conf.Positional],
@@ -560,7 +567,7 @@ def refuse_transition(ticket: Ticket, want: str, tracker: Tracker) -> None:
 # status and its `diff:` ranges, decided here and written in one write.
 
 
-@app.command(name="land")
+@command(name="land")
 def land(slug: Annotated[str, tyro.conf.Positional], merge: bool = False, dry_run: bool = False) -> int:
     """Take a ticket's round whole, in one write committed in the agent repo: the report its worker
     committed that the ticket lacks (as `import` brings it), the merge of its agent branch, its
@@ -602,7 +609,7 @@ def land(slug: Annotated[str, tyro.conf.Positional], merge: bool = False, dry_ru
     return land_round(slug, merge=merge, dry_run=dry_run)
 
 
-@app.command(name="accept")
+@command(name="accept")
 def accept(slug: Annotated[str, tyro.conf.Positional]) -> int:
     """The user's accept, written: `done`, with the ranges, on the ticket and on what it takes in, in
     one commit, or on none of it.
@@ -1242,7 +1249,7 @@ def written_with(text: str, changes: dict[str, str | None]) -> str:
     return "---\n" + "\n".join(lines) + "\n---\n" + text[opening.end():]
 
 
-@app.command(name="rule")
+@command(name="rule")
 def rule(
     slug: Annotated[str, tyro.conf.Positional],
     tag: Annotated[str, tyro.conf.Positional],
@@ -1277,7 +1284,7 @@ def ruled(ticket: Ticket, tag: str, answer: str, today: str, tracker: Tracker) -
     return after
 
 
-@app.command(name="import")
+@command(name="import")
 def import_report(slug: Annotated[str, tyro.conf.Positional]) -> int:
     """Bring the report a ticket's worker committed into the ticket, where the ticket lacks it,
     committed: the closing comment under `## Comments`, the questions it raised under
@@ -1468,7 +1475,7 @@ def added_to(text: str, ticket: Ticket, heading: str, block: str) -> str:
 LINKED = re.compile(r"agent/(?:prototypes|research)/[\w./-]*[\w-]")
 
 
-@app.command(name="retire")
+@command(name="retire")
 def retire(dry_run: bool = False) -> int:
     """Take every finished tree out of the live tracker, with the show directories, prototypes and
     research notes its tickets own, and commit the removal.
@@ -1588,7 +1595,7 @@ def finished(tracker: Tracker) -> tuple[dict[str, list[Ticket]], dict[str, str]]
     return trees, held
 
 
-@app.command(name="drop")
+@command(name="drop")
 def drop(slug: Annotated[str, tyro.conf.Positional], message: str = "") -> int:
     """Take a ticket that was never done out of the tracker: the reject ruling, and a proposal withdrawn.
     `git rm`s the file and drops the blocking edges onto it from the tickets that stay, printing each
@@ -1685,7 +1692,7 @@ def run(cwd: Path, *args: str, aside: bool = False) -> None:
 # ---- the commit hook -------------------------------------------------------
 
 
-@app.command(name="hook")
+@command(name="hook")
 def hook() -> int:
     """Install the tracker's hooks into the repository the working directory is in, from any
     worktree of it: the pre-commit hook that runs `tracker check` over the staged ticket files and
@@ -1715,7 +1722,7 @@ def hook() -> int:
 # ---- two main checkouts ---------------------------------------------------
 
 
-@app.command(name="sync")
+@command(name="sync")
 def sync_checkouts(here: bool = False) -> int:
     """Push the agent repo's main checkout to its branch's upstream, which keeps the main checkouts
     of a project worked from two machines in step. A push refused because the other machine pushed
@@ -2762,6 +2769,13 @@ def staged_paths(root: Path) -> list[Path]:
 
 def cli(argv: Sequence[str]) -> int:
     """The command line as a call: what `main` runs, answering with the code it would exit on."""
+    global tyro  # the commands' annotations, strings until tyro reads them, name it
+    import tyro
+    from tyro.extras import SubcommandApp
+
+    app = SubcommandApp()
+    for name, run in COMMANDS.items():
+        app.command(name=name)(run)
     try:
         return app.cli(prog="tracker", args=list(argv), description=__doc__, config=(tyro.conf.OmitArgPrefixes,)) or 0
     except OSError as missing:
