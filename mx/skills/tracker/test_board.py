@@ -2462,6 +2462,22 @@ def test_a_status_that_goes_back_to_what_the_session_was_told_leaves_nothing_to_
     assert session.changed_at is None, "the tracker is back where the session left it, and it was told anyway"
 
 
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_ticket_that_changes_while_the_board_starts_reaches_the_page(
+    repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Between the page drawn at the start and the watcher's first pass the diff server is asked for its address."""
+    out = tmp_path / "board.html"
+    monkeypatch.setattr(board, "served", lambda *_: ticket(tracker / "new-chore.md", "open"))
+    path_with("browser")
+    monkeypatch.setenv("DIFFVIEW_BROWSER", "browser")
+    watching = board.started(board.Args(), tracker, repo, out)
+    assert "new chore" not in out.read_text()
+    look(watching.seen, watching.session, tracker, repo, out)
+    assert "new chore" in out.read_text()
+
+
 def test_a_session_told_nothing_yet_is_told_of_every_file(monkeypatch: pytest.MonkeyPatch) -> None:
     """What a watcher restarted on new code hands on where none of its passes had succeeded."""
     monkeypatch.setattr(board, "git_log", lambda code: "0123abc the last commit")
