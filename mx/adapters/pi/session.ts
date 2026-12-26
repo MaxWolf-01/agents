@@ -19,6 +19,9 @@ const RUNNING = path.join(process.env.XDG_STATE_HOME || path.join(homedir(), ".l
 /** Milliseconds a prompt waits for the hook, which gives up sooner by itself. */
 const DEADLINE = 10_000;
 
+/** The images of refused prompts by session, which the input box cannot hold: kept past this module, which pi loads anew at a `/resume`. */
+const kept: Map<string, ImageContent[]> = ((globalThis as { mxRefusedImages?: Map<string, ImageContent[]> }).mxRefusedImages ??= new Map());
+
 type Answer = { context?: string; shown?: string; refuse?: string; called?: string };
 
 export default function (pi: ExtensionAPI) {
@@ -26,8 +29,6 @@ export default function (pi: ExtensionAPI) {
 	/** How the session began, until its first prompt has said so. */
 	let came: { reason?: string; previous?: string } = {};
 	let tell = "";
-	/** The images of refused prompts, which the input box cannot hold. */
-	const images: ImageContent[] = [];
 	let failed = false;
 
 	const said = (ctx: ExtensionContext, event: string, more: object = {}) => {
@@ -76,20 +77,23 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.on("input", async (event, ctx) => {
 		const { context, refuse } = await hook(ctx, "input", { prompt: event.text, ...came });
+		const session = ctx.sessionManager.getSessionId();
+		const images = [...(kept.get(session) ?? []), ...(event.images ?? [])];
 		if (refuse) {
-			images.push(...(event.images ?? []));
-			show(ctx, images.length ? `${refuse} Its images go along with your next message.` : refuse);
 			if (!ctx.hasUI) {
+				show(ctx, refuse);
 				unlist();
 				process.exit(1); // pi would print the session's last answer, as if it were this prompt's
 			}
+			kept.set(session, images);
+			show(ctx, images.length ? `${refuse} Its images go along with your next message.` : refuse);
 			ctx.ui.setEditorText([event.text, ctx.ui.getEditorText()].filter(Boolean).join("\n"));
 			return { action: "handled" };
 		}
 		const offer = came.reason === "new" && came.previous ? await offered(ctx, came.previous) : undefined;
 		came = {};
 		tell = [context ?? tell, offer].filter(Boolean).join("\n\n");
-		if (images.length) return { action: "transform", text: event.text, images: [...images.splice(0), ...(event.images ?? [])] };
+		if (kept.delete(session)) return { action: "transform", text: event.text, images };
 	});
 	pi.on("before_agent_start", () => {
 		const content = tell;

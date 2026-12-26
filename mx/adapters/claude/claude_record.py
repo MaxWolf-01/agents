@@ -12,7 +12,7 @@ from claude_show import reading
 
 HOLDS = ("--fork-session",)
 REGISTRY = ".claude*/sessions/*.json"
-KEPT = "Your message is back in the input box."
+KEPT = "Your message is back in the input box: ctrl+s sets it aside for a `/resume`, which brings it back with its images."
 
 
 def runs_on(event) -> dict:

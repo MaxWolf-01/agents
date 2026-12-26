@@ -293,7 +293,7 @@ def prompted(adapter, event, pid: int, now: float) -> Prompted:
         missed, record = missing(record, context, pid), taken(record, adapter, context, pid, now)
         save(record | {"cwd": str(event.cwd), **said_of(adapter, event)})
     if missed:
-        return Prompted(record, refused=f"{NOT_ANSWERED}session {called(record)} went on in another process since this one opened it, and what "
+        return Prompted(record, refused=f"{NOT_ANSWERED}session {called(record)} went on in another window since this one opened it, and what "
                                         f"was said there is missing here. Resume it to have all of it: `{adapter.resume(context)}`. "
                                         "Send the message again to go on here without.")
     return Prompted(record, told=told, new=bool(away) or not before or before["contexts"] != record["contexts"])

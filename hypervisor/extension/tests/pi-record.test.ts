@@ -15,12 +15,12 @@ const MESSAGE = { type: "message" };
 beforeEach(() => rmSync(RECORDS, { recursive: true, force: true }));
 
 /** A pi with the extension loaded, a session open whose file holds `entries`, and what its user sees. */
-function pi(session: string, { entries = [], parentSession }: { entries?: object[]; parentSession?: string } = {}) {
+function pi(session: string, { entries = [], parentSession, hasUI = true }: { entries?: object[]; parentSession?: string; hasUI?: boolean } = {}) {
 	const handlers: Record<string, (event: object, ctx: object) => unknown> = {};
 	extension({ on: (event: string, does: (event: object, ctx: object) => unknown) => (handlers[event] = does) } as unknown as ExtensionAPI);
 	const seen = { shown: [] as string[], box: "", footer: undefined as string | undefined };
 	const ctx = {
-		mode: "tui", hasUI: true, cwd: homedir(), model: { id: "a-model" }, thinkingLevel: "low", isIdle: () => true, getContextUsage: () => undefined,
+		mode: "tui", hasUI, cwd: homedir(), model: { id: "a-model" }, thinkingLevel: "low", isIdle: () => true, getContextUsage: () => undefined,
 		sessionManager: { getSessionId: () => session, getSessionFile: () => "", getSessionName: () => "", getEntries: () => entries, getHeader: () => ({ parentSession }) },
 		ui: { notify: (text: string) => seen.shown.push(text), setStatus: (_: string, text?: string) => (seen.footer = text), setEditorText: (text: string) => (seen.box = text), getEditorText: () => seen.box },
 	};
@@ -47,23 +47,45 @@ test("a session that begins as a clone, a fork or anew starts no program, for wh
 	await resumed;
 });
 
-test("a refused prompt comes back above what was typed since, and its images go along with the next one", async () => {
+/** Has another process hold the session that `context` belongs to, and gives what lets go of it. */
+function heldElsewhere(context: string): { id: string; letGo: () => void } {
+	const id = readFileSync(path.join(RECORDS, "ids", context), "utf8");
+	const file = path.join(RECORDS, `${id}.json`);
+	const record = readFileSync(file, "utf8");
+	const began = readFileSync(`/proc/${process.ppid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19];
+	writeFileSync(file, JSON.stringify({ ...JSON.parse(record), held: { ...JSON.parse(record).held, pid: process.ppid, began } }));
+	return { id, letGo: () => writeFileSync(file, record) };
+}
+
+test("a refused prompt comes back above what was typed since, and its images go along with the next one of that session, after a /resume too", async () => {
 	const window = pi("s-2");
 	await window.on("session_start", { reason: "startup" });
 	assert.equal(await window.on("input", { text: "first" }), undefined);
-	const id = readFileSync(path.join(RECORDS, "ids", "s-2"), "utf8");
-	const file = path.join(RECORDS, `${id}.json`);
-	const record = JSON.parse(readFileSync(file, "utf8"));
+	const { id, letGo } = heldElsewhere("s-2");
 	assert.equal(window.seen.footer, id.slice(0, 4));
-	const began = readFileSync(`/proc/${process.ppid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19];
-	writeFileSync(file, JSON.stringify({ ...record, held: { ...record.held, pid: process.ppid, began } }));
 	window.seen.box = "typed since";
 	assert.deepEqual(await window.on("input", { text: "look at it", images: ["one"] }), { action: "handled" });
 	assert.equal(window.seen.box, "look at it\ntyped since");
 	assert.match(window.seen.shown.join(), /^Not answered: session .* is open in another window.* Its images go along with your next message\.$/);
-	writeFileSync(file, JSON.stringify(record));
-	assert.deepEqual(await window.on("input", { text: "look at them", images: ["two"] }), { action: "transform", text: "look at them", images: ["one", "two"] });
-	assert.equal(await window.on("input", { text: "again" }), undefined);
+	letGo();
+	assert.equal(await pi("s-4").on("input", { text: "in another session" }), undefined);
+	const resumed = pi("s-2", { entries: [MESSAGE] }); // pi loads its extensions anew at a /resume
+	await resumed.on("session_start", { reason: "resume" });
+	assert.deepEqual(await resumed.on("input", { text: "look at them", images: ["two"] }), { action: "transform", text: "look at them", images: ["one", "two"] });
+	assert.equal(await resumed.on("input", { text: "again" }), undefined);
+});
+
+test("a refused run in print mode ends, and is promised no next message", async (t) => {
+	const window = pi("s-5");
+	await window.on("session_start", { reason: "startup" });
+	await window.on("input", { text: "first" });
+	const { letGo } = heldElsewhere("s-5");
+	t.mock.method(process, "exit", () => assert.fail("it ended"));
+	const said = t.mock.method(console, "error", () => {});
+	await assert.rejects(async () => pi("s-5", { hasUI: false }).on("input", { text: "look at it", images: ["one"] }), /it ended/);
+	assert.match(String(said.mock.calls[0]!.arguments[0]), /^Not answered: (?!.*next message)/);
+	letGo();
+	assert.equal(await pi("s-5").on("input", { text: "again" }), undefined);
 });
 
 test("that no record can be kept is told once, whichever event met it first", async () => {

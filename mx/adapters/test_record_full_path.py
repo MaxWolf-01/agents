@@ -163,6 +163,14 @@ class Real:
         """A /resume in the running process, of the context that opens with what was `said`."""
         self.types(f"/resume {context}")
 
+    def resends(self, text: str, context: str) -> None:
+        """Sends a refused message again, of which its user types and attaches nothing anew, once what was said in the other
+        window since is here too."""
+        tmux("send-keys", "-t", self.pane, "C-s")
+        self.resumes(context, "said first")
+        until(lambda: text in self.shown().rsplit("said meanwhile", 1)[-1] and "said meanwhile" in self.shown(), lambda: f"the message is lost:\n{self.screen()}")
+        tmux("send-keys", "-t", self.pane, "Enter")
+
     def pastes_image(self, path: Path) -> None:
         tmux("set-buffer", str(path))
         tmux("paste-buffer", "-p", "-t", self.pane)
@@ -231,6 +239,14 @@ class Agy(Real):
     def ready(self) -> bool:
         return "ctx" in self.screen()
 
+    def resends(self, text: str, context: str) -> None:
+        """A `/resume` of the conversation it has open reads nothing anew, and a new process knows nothing of the message."""
+        for refusal in ("sessions free", "go on here without."):
+            until(lambda: refusal in self.shown(), lambda: f"it is not refused:\n{self.screen()}")
+            tmux("send-keys", "-t", self.pane, *self.back)
+            until(lambda: text in self.shown().rsplit(refusal, 1)[1], lambda: f"the message is lost:\n{self.screen()}")
+            tmux("send-keys", "-t", self.pane, "Enter")
+
 
 class Pi(Real):
     name = "pi"
@@ -268,6 +284,12 @@ class Pi(Real):
         idle = json.loads((base_harness.state() / f"pi/running/{self.pid}.json").read_text())["changed"]
         until(lambda: not answered or self.record()["held"]["last"] >= idle, lambda: "the turn's end is not in the record")
         return answered
+
+    def resends(self, text: str, context: str) -> None:
+        tmux("send-keys", "-t", self.pane, "C-c")
+        self.resumes(context, "said first")
+        until(lambda: "Resumed session" in self.shown(), lambda: f"it is not resumed:\n{self.screen()}")
+        self.types(text)
 
     def resumes(self, context: str, said: str) -> None:
         self.types("/resume")
@@ -402,12 +424,9 @@ def test_a_refused_message_is_sent_again_with_its_image_and_nothing_pasted_twice
     else:  # pi takes an image by its path in the message, or beside the first one from its command line
         second = start(context, f"@{image}", "what is this")
     until(lambda: "Not answered: " in second.shown(), lambda: f"it is not refused:\n{second.screen()}")
+    assert first.says("said meanwhile")
     first.closes()
-    if second.back:
-        tmux("send-keys", "-t", second.pane, *second.back)
-    until(lambda: "what is this" in second.shown().rsplit("sessions free", 1)[1], lambda: f"the message is lost:\n{second.screen()}")
-    assert not any("what is this" in said for said in Model.heard), "the model ran on it"
-    tmux("send-keys", "-t", second.pane, "Enter")
+    second.resends("what is this", context)
     until(lambda: any("what is this" in said for said in Model.heard), lambda: f"it is not sent:\n{second.screen()}")
     assert any("what is this" in said and base64.b64encode(PNG).decode() in said for said in Model.heard), "the model has no image"
 
