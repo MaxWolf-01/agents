@@ -327,7 +327,7 @@ the new code, and every event stream is back within a second. The new code answe
 that unit anew, one after another, those heard to have changed first. A hub started any other way, at a boot or after a
 crash, does the same from what the hub before it kept in --state, each session shown running or ended as it is now; with
 nothing kept, or what another version kept, it reads every unit before its first answer. Code that does not compile it leaves on disk, and says so once in its log. The pages' code
-(container-hub.html, diffview.html and the house tokens and keys it takes in) it reads at every request. Each event stream opens by naming the version of the code a hub tab and a diffview page are served now,
+(container-hub.html, diffview.html and the house fonts, tokens and keys it takes in) it reads at every request. Each event stream opens by naming the version of the code a hub tab and a diffview page are served now,
 and names it again once the pages' code changes on disk; a page that runs other code reloads, once that loses nothing
 being typed, and a hub tab's frames reload with it. A diffview page is served on the template on disk, whichever one
 its file was rendered with.
@@ -6932,7 +6932,7 @@ SCRIPT = Path(__file__).resolve()
 CODE = (SCRIPT, HERE / "diffview", *ADAPTER_CODE, *SKILL_CODE)
 TAB = HERE / "container-hub.html"
 STREAMS = HERE / "container-hub-streams.js"
-PAGE_CODE = (TAB, STREAMS, HERE / "diffview.html", TOKENS, TOKENS.with_name("keys.js"))
+PAGE_CODE = (TAB, STREAMS, HERE / "diffview.html", TOKENS, FONTS / "fonts.css", TOKENS.with_name("keys.js"))
 """The pages' code, which the hub reads at each request: a change to it is told to every event stream (tell_code)."""
 LOADED = tuple(map(stamp, CODE))
 LISTENING = "CONTAINER_HUB_LISTENING"

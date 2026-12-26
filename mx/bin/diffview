@@ -216,7 +216,6 @@ def adapters() -> ModuleType:
 
 
 TEMPLATE = Path(__file__).resolve().parent / "diffview.html"
-HOUSE = Path(__file__).resolve().parents[1] / "skills/show/house-style"
 CODE_MARK = re.compile(r'<meta name="diffview-code" content="([0-9a-f]*)">')
 """Where a page names the version of the template it was rendered from (code_version), which the page knows itself by."""
 
@@ -227,8 +226,16 @@ def write_page(out: Path, data: dict, hljs: str) -> None:
 
 
 def page_template() -> str:
-    """The template on disk around the house style's tokens and keys, which a page of one file carries itself."""
-    return TEMPLATE.read_text().replace("__TOKENS__", (HOUSE / "tokens.css").read_text()).replace("__KEYSJS__", (HOUSE / "keys.js").read_text())
+    """The template on disk with the house style's fonts, tokens and keys in it, which a page of one file carries itself."""
+    house = house_css()
+    return house.filled(TEMPLATE.read_text(), house.house_css())
+
+
+@functools.cache
+def house_css() -> ModuleType:
+    """What puts the house style into a page, from its skill."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/show"))
+    return importlib.import_module("house_css")
 
 
 def render_page(template: str, data: dict, hljs: str) -> str:

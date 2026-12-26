@@ -17,10 +17,7 @@
   document.documentElement.dataset.theme = ["day", "night"].find(t => t === asked) ?? kept ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "night" : "day");
 }
 </script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400;1,6..72,600&family=IBM+Plex+Mono:wght@400;500&display=swap" media="print" onload="this.media='all'">
-<style>__TOKENS__</style>
+<link rel="stylesheet" href="../skills/show/house-style/tokens.css">
 <style>
 /* the roles the house tokens lack; the values are those of the nvim colorscheme `house` */
 :root {
@@ -440,7 +437,7 @@ button.fold:hover, .has-body:hover .fold { color: var(--accent); }
 <li>An image: zoomed in there, or back to fit. Ctrl+scroll or a pinch zooms around the pointer, and dragging moves both versions.</li>
 </ul></details>
 </template>
-<script>__KEYSJS__</script>
+<script src="../skills/show/house-style/keys.js"></script>
 <div id="toast"></div>
 <script>__HLJS__</script>
 <script>
