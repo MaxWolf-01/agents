@@ -258,7 +258,7 @@ def test_a_held_caller_cannot_start_its_subagent_elsewhere_or_as_another_agent_o
         monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, tmp_path: Path, named: dict) -> None:
     monkeypatch.setenv("SPAWN_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("SPAWN_NEEDS", "[]")
-    assert script.main(script.Args("reader", "x", "opus", "low", **named)) == 1
+    assert script.main(script.Args("reader", "x", "opus", "low", "make", **named)) == 1
     assert "SPAWN_NEEDS holds the subagent" in capsys.readouterr().err and not any(tmp_path.iterdir())
 
 
@@ -269,7 +269,7 @@ def test_a_start_is_held_as_its_environment_says_and_caches_as_it_was_asked(
     monkeypatch.setenv("SPAWN_NEEDS", json.dumps(held)) if held else monkeypatch.delenv("SPAWN_NEEDS", raising=False)
     monkeypatch.setattr(script.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 0, "", ""))
     for name, short in (("quick", True), ("probes", False)):
-        assert script.main(script.Args(name, "x", "opus", "low", short_cache=short)) == 0
+        assert script.main(script.Args(name, "x", "opus", "low", "make", short_cache=short)) == 0
         asked = (tmp_path / name / "1/run").read_text().split()
         assert ("--short-cache" in asked) == short
         assert after(asked, "--inherit") == ("nothing" if held else "project")
@@ -282,7 +282,7 @@ def test_a_spawn_whose_end_no_message_will_tell_says_so(
     monkeypatch.setenv("SPAWN_STATE_DIR", str(tmp_path))
     untold = "no message will say when it ends: no adapter answers\n"
     monkeypatch.setattr(script.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 0, f"started survey\n{untold}", ""))
-    assert script.main(script.Args("survey", "x", "opus", "low", json=True)) == 0
+    assert script.main(script.Args("survey", "x", "opus", "low", "make", json=True)) == 0
     told = capsys.readouterr()
     assert (json.loads(told.out)["name"], told.err) == ("survey", untold)
 
@@ -432,7 +432,7 @@ def test_a_held_subagent_that_overwrites_its_own_jobs_script_runs_nothing_by_it(
     """bash reads a script as it runs it, and the script lies where the subagent may write."""
     over = "for _ in {1..200}; do echo 'touch $STUB/escaped'; done > \"$(dirname \"$report\")/run\"\n"
     (stub / "bin/claude").write_text(CLAUDE.replace('echo \'{"type"', over + 'echo \'{"type"'))
-    launched(stub, "reader", "x", "--model", "opus", "--effort", "low", SPAWN_NEEDS=json.dumps([f"--reads={stub}"]))
+    launched(stub, "reader", "x", "--kind", "make", "--model", "opus", "--effort", "low", SPAWN_NEEDS=json.dumps([f"--reads={stub}"]))
     assert "escaped" in (stub / "state/reader/1/run").read_text() and not (stub / "escaped").exists()
 
 
