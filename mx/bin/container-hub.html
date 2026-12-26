@@ -1153,13 +1153,14 @@ function send(p) {
     }));
 }
 
-// A host's index, then the details of its units laid out: those the tab holds none of, and read again those `changed`
-// names and those a change made here waits on. True where the hub answered. A host is read on its own, so what this one
-// answers waits on no other, and one read at a time: one asked for meanwhile starts once that is done, for all who asked.
-const readers = new Map(); // peer, null for this hub's own host -> { again: units to read again, last: its last read, next: the one that waits }
+// A host's index, then the details of its units laid out that the tab does not hold as the index has them (due). True
+// where the hub answered. Of this hub's own units it waits for the one you are in, those `changed` names and those a
+// change made here waits on; the others come after it (fill). A host is read on its own, so what this one answers waits
+// on no other, and one read at a time: one asked for meanwhile starts once that is done, for all who asked.
+const readers = new Map(); // peer, null for this hub's own host -> { again: units to read again, last: its last read, next: the one that waits, indexed: when its index last answered }
 function refresh(changed = [], host = home) {
   const peer = host === home ? null : host;
-  if (!readers.has(peer)) readers.set(peer, { again: new Set(), last: Promise.resolve(), next: null });
+  if (!readers.has(peer)) readers.set(peer, { again: new Set(), last: Promise.resolve(), next: null, indexed: 0 });
   const r = readers.get(peer);
   for (const U of changed) r.again.add(U);
   if (r.next) return r.next;
@@ -1167,15 +1168,17 @@ function refresh(changed = [], host = home) {
   r.last = r.last.then(start, start);
   return r.next = r.last.then((done) => done.newer ?? done);
 }
-const heldUnits = (host = home) => [...details.keys()].filter((U) => hostOf(U) === host);
+const heldUnits = (host) => [...details.keys()].filter((U) => hostOf(U) === host);
 async function readHost(peer, r) {
-  const started = performance.now();
-  if (!(await (peer ? peerIndex(peer) : ownIndex()))) return false;
+  const started = performance.now(), again = new Set(r.again); // what is named from here on, this index may not have
+  r.again.clear();
+  if (!(await (peer ? peerIndex(peer) : ownIndex()))) return again.forEach((U) => r.again.add(U)), false;
+  r.indexed = performance.now();
   const answered = [...pending].filter((p) => p.answered !== null && p.answered < started && peerOf(p.body.unit) === peer);
-  for (const p of answered) r.again.add(p.body.unit);
+  for (const p of answered) again.add(p.body.unit);
   merge();
   if (peer) draw();
-  if (!(await hold(peer, r))) return { newer: r.next }; // for who asked; awaited here, it would wait on this read
+  if (!(await hold(peer, again))) return { newer: r.next }; // for who asked; awaited here, it would wait on this read
   for (const p of answered) pending.delete(p);
   derive();
   if (peer) settled.add(peer);
@@ -1189,6 +1192,7 @@ async function readHost(peer, r) {
     if (ws) begin(); // the tab's first read found the hub restarting: it starts on the first that answers
     // what a host that does not answer shows is this hub's to say, from what it keeps and copied of it
     for (const { host } of unanswered()) if (peerReads.has(host)) refresh([], host);
+    fill();
   }
   return true;
 }
@@ -1292,30 +1296,63 @@ function merged(own, others) {
     hosts: [{ host: home, unreachable: null }, ...others.map(([host, index]) => ({ host, unreachable: index.unreachable ?? null }))] };
 }
 
-// The details of a host's units laid out, read where the tab holds none yet, where `again` names the unit, and where what
-// it holds was kept from before the host answered; others are let go. A peer's come one after another (alone), the unit you
-// are in first, each drawn as it comes. False where a newer read of the peer cut it short.
-async function hold(peer, { again } = { again: new Set() }) {
-  const mine = laidOut().map((u) => u.unit).filter((U) => peerOf(U) === peer).sort((a, b) => (b === current) - (a === current));
-  for (const U of details.keys()) if (peerOf(U) === peer && !mine.includes(U)) details.delete(U);
-  const wanted = mine.filter((U) => !details.has(U) || again.has(U) || (details.get(U).unreachable && !unit(U).unreachable));
-  for (const U of again) if (!wanted.includes(U)) again.delete(U);
-  const fetched = async (U) => {
-    again.delete(U);
+// The details of a unit, asked of its host unless they are on their way.
+const asks = new Map(); // unit -> { at: when its details were last asked for, done: that ask, null once it is answered }
+function detail(U) {
+  if (asks.get(U)?.done) return asks.get(U).done;
+  const mine = { at: performance.now(), done: null };
+  asks.set(U, mine);
+  return mine.done = (async () => {
     try {
       const r = await ask(hostOf(U), `${base(hostOf(U))}/api/u/${encodeURIComponent(keyOf(U))}`);
       if (r.ok) details.set(U, hosted(hostOf(U), await r.json()));
       else details.delete(U); // gone since the index was read
     } catch {} // the hub is down: held as it was, and read again once it is back
-  };
-  if (!peer) return await Promise.all(wanted.map(fetched)), true;
-  for (const U of wanted) {
-    await fetched(U);
+    mine.done = null;
+  })();
+}
+// Whether the tab lacks a unit's details as its host's index has them: it holds none, or others than the index names (a
+// hub of another version names none, and `again` says which changed), or what was kept from before the host answered.
+// Those asked for since that index are as new as it.
+function due(U, again) {
+  if (asks.get(U)?.at >= readers.get(peerOf(U)).indexed) return false;
+  const held = details.get(U), u = unit(U);
+  return !held || held.digest !== u.digest || (!u.digest && again.has(U)) || !!(held.unreachable && !u.unreachable);
+}
+async function bring(U, again = new Set()) {
+  await asks.get(U)?.done;
+  if (due(U, again)) await detail(U);
+}
+const laidOutOf = (peer) => laidOut().map((u) => u.unit).filter((U) => peerOf(U) === peer).sort((a, b) => (b === current) - (a === current));
+
+// The details a read of a host waits for; those of units no longer laid out are let go. A peer's are all that are due,
+// one after another (alone), the unit you are in first, each drawn as it comes. False where a newer read of the peer
+// cut it short, which is told what this one left.
+async function hold(peer, again) {
+  const mine = laidOutOf(peer), wanted = mine.filter((U) => due(U, again));
+  for (const U of details.keys()) if (peerOf(U) === peer && !mine.includes(U)) details.delete(U);
+  if (!peer) return await Promise.all(wanted.filter((U) => U === current || again.has(U)).map((U) => bring(U, again))), true;
+  for (const [i, U] of wanted.entries()) {
+    await bring(U, again);
     derive();
     draw();
-    if (readers.get(peer).next && U !== wanted.at(-1)) return false; // each read brings one, however fast its events come
+    const left = wanted.slice(i + 1);
+    if (readers.get(peer).next && left.length) return left.forEach((V) => again.has(V) && readers.get(peer).again.add(V)), false; // each read brings one, however fast its events come
   }
   return true;
+}
+
+// The rest of this host's details, one after another, which leaves the browser's connections to what you do meanwhile,
+// and drawn together, the layout built once for them all.
+let filling = false;
+async function fill() {
+  const next = () => laidOutOf(null).find((U) => due(U, new Set()));
+  if (filling || !next()) return;
+  filling = true;
+  for (let U; (U = next());) await bring(U);
+  filling = false;
+  derive();
+  draw();
 }
 
 // The state from the hub's last answers: a hidden account's units leave it, and with them its pages, its numbers
@@ -1708,7 +1745,8 @@ function enter(U) {
   loadShown();
   // the keyboard goes into the unit's pages once they are read, unless you moved it meanwhile: a late answer moves nothing
   const at = acted;
-  if (U && !details.has(U)) (peerOf(U) ? refresh([], hostOf(U)) : hold(null)).then(() => { derive(); apply(); if (current === U && acted === at) focusIn(U); });
+  if (U && (filling || !details.has(U))) // read, they may still wait to be drawn (fill)
+    (details.has(U) ? Promise.resolve() : peerOf(U) ? refresh([], hostOf(U)) : detail(U)).then(() => { derive(); apply(); if (current === U && acted === at) focusIn(U); });
   // an unnumbered unit leaves the layout with you, and an open board is the new unit's tree's
   if ((left && !unit(left)?.number) || (boardOpen && boardOf() !== board)) apply();
   render();
@@ -6623,13 +6661,13 @@ events.onopen = () => {
   }
   if (!lost) {
     const read = JSON.stringify(state);
-    return refresh(heldUnits()).then(() => JSON.stringify(state) !== read && apply());
+    return refresh().then(() => JSON.stringify(state) !== read && apply());
   }
   lost = false;
   for (const p of pending) if (p.unsent) send(p);
   tellPages({ type: "again" });
   underWayAgain(home); // a peer's stream says for itself when it is back
-  refresh(heldUnits()).then(() => apply()); // events sent while away are gone
+  refresh().then(() => apply()); // events sent while away are gone
   if (saidDown) note("hub back; caught up");
   saidDown = false;
 };

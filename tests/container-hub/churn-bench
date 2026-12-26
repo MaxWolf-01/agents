@@ -1,18 +1,21 @@
 #!/usr/bin/env -S uv run --script --quiet
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]  # the hub's own, whose module `build` loads
+# dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]", "playwright"]  # the hub's own, whose module `build` loads, and `tab`'s
 # ///
 """Time a hub's /api/hub and /api/u/<key> on a world the size of a laptop's: at rest, then while one agent repo there
 takes a commit every few seconds, then at rest again. A tab listens on /events throughout, so the disk watch reads as
-it does with a hub tab open. Requests ask for gzip, as a browser does.
+it does with a hub tab open. Requests ask for gzip, as a browser does. `tab` times what a hub tab waits on instead.
 
 `build` makes the world once, in a directory of its own: a HOME of agent repos, one of them several thousand commits on
 a pack of a few hundred MB, sessions with transcripts and session pages, and the hub's state, a unit for each session.
 `run` starts the hub given on a copy of that state, the big agent repo set back to its built commit, with the first
 `--live` sessions running, and prints what it timed. `profile` loads the hub into this process instead, times each
 kind of read, prints each one's cProfile to stderr, then samples where /api/hub's slowest answers spend their time
-while the big agent repo takes commits.
+while the big agent repo takes commits. `tab` starts the hub as `run` does, reads the details of every live session's
+unit one after another, then opens hub tabs afresh in headless Chromium, at the homepage and in a unit by turns: from
+the index's answer to every live session on the rail, what it asked for and in which order, and a click on the last
+session of the rail right after, to its session page.
 
 JSON schema (run), seconds throughout; an answer that is no 200 or lists fewer units than the first counts as an error:
 
@@ -25,12 +28,19 @@ JSON schema (profile):
     {"hub": "str", "reads": {"cold|whole|rest|served|unit": {"median": float, "min": float, "max": float, "runs": int},
                              "churn": {"median": float, "p95": float, "max": float, "runs": int}}}
 
+JSON schema (tab), a list for the runs in turn; "details_ok" is false where an answer was no 200 or another unit's:
+
+    {"hub": "str", "live": int, "index": [float], "details": [float], "details_ok": bool,
+     "tabs": [{"at": "homepage|unit", "rail": float, "click": float, "asked": int, "units": int, "own_first": bool | null,
+               "read": float}]}
+
 Examples:
 
     tests/container-hub/churn-bench build --world /tmp/hub-world
     tests/container-hub/churn-bench run --world /tmp/hub-world > after.json
     tests/container-hub/churn-bench run --world /tmp/hub-world --hub ../base/mx/bin/container-hub --churn 60 > before.json
     tests/container-hub/churn-bench profile --world /tmp/hub-world --times 7 2> profile.txt
+    tests/container-hub/churn-bench tab --world /tmp/hub-world --times 5 > tab.json
 """
 
 import cProfile
@@ -118,6 +128,20 @@ class Profile:
     """Functions listed for each read, by their own time."""
     churn: float = 60.0
     """Seconds of commits the sampled requests run under."""
+
+
+@dataclass
+class Tab:
+    """Time what a hub tab opened afresh waits on."""
+
+    world: Path
+    """A directory `build` made."""
+    hub: Path = HERE.parents[1] / "mx/bin" / "container-hub"
+    """The hub to run."""
+    live: int = 80
+    """Sessions with a running process."""
+    times: int = 5
+    """Rounds of the details, and tabs opened at the homepage and in a unit each."""
 
 
 def sid(i: int) -> str:
@@ -270,7 +294,7 @@ def summary(lat: list[tuple[float, bool]]) -> dict:
 @contextmanager
 def staged(world: Path, live: int):
     """The world as a hub starts on it: a fresh copy of its state, the big agent repo at its built commit, and the
-    first `live` sessions running, each with a statusline file. Yields the copy's directory, the hub's environment
+    first `live` sessions running, every one with a statusline file. Yields the copy's directory, the hub's environment
     and what `build` recorded."""
     sys.path[:0] = [str(HERE), str(HERE.parent)]
     import fakes  # noqa: E402
@@ -297,6 +321,7 @@ def staged(world: Path, live: int):
             (registry / f"{p.pid}.json").write_text(json.dumps({
                 "pid": p.pid, "procStart": start, "sessionId": sid(i), "status": "idle", "statusUpdatedAt": int(time.time() * 1000),
                 "cwd": str(home / "repos" / ("big" if i % 4 else f"small{i % 3}"))}))
+        for i in range(meta["sessions"]):  # one stays once its session has ended
             fakes.kept_status(home, sid(i), home / ".claude", time.time(), context=(40, 80000))
         yield scratch, env, meta
     finally:
@@ -305,24 +330,89 @@ def staged(world: Path, live: int):
             p.wait()
 
 
+@contextmanager
+def serving(hub: Path, scratch: Path, env: dict, *flags: str):
+    """The hub given, on the staged world. Yields its process and its socket."""
+    procs, sock = None, scratch / "hub.sock"
+    try:
+        procs = subprocess.Popen([str(hub.resolve()), "--socket", str(sock), "--state", str(scratch / "state"), "--host", "bench",
+                                  "--tmux-socket", str(scratch / "no-tmux.sock"), *flags],
+                                 env=env, stdout=subprocess.DEVNULL, stderr=(scratch / "hub.log").open("w"), start_new_session=True)
+        while not sock.exists():
+            if procs.poll() is not None:
+                sys.exit(f"the hub exited: {(scratch / 'hub.log').read_text()}")
+            time.sleep(0.1)
+        yield procs, sock
+    finally:
+        if procs and procs.poll() is None:
+            os.killpg(procs.pid, signal.SIGKILL)
+            procs.wait()
+
+
 def run(r: Run) -> None:
-    world = r.world.resolve()
-    with staged(world, r.live) as (scratch, env, meta):
-        agent, procs = Path(meta["agent"]), None
-        try:
-            sock = scratch / "hub.sock"
-            procs = subprocess.Popen([str(r.hub.resolve()), "--socket", str(sock), "--state", str(scratch / "state"), "--host", "bench",
-                                      "--url", "http://127.0.0.1:18377", "--tmux-socket", str(scratch / "no-tmux.sock")],
-                                     env=env, stdout=subprocess.DEVNULL, stderr=(scratch / "hub.log").open("w"), start_new_session=True)
-            while not sock.exists():
-                if procs.poll() is not None:
-                    sys.exit(f"the hub exited: {(scratch / 'hub.log').read_text()}")
-                time.sleep(0.1)
-            measure(r, sock, procs, agent, meta, env)
-        finally:
-            if procs and procs.poll() is None:
-                os.killpg(procs.pid, signal.SIGKILL)
-                procs.wait()
+    with staged(r.world.resolve(), r.live) as (scratch, env, meta), \
+            serving(r.hub, scratch, env, "--url", "http://127.0.0.1:18377") as (procs, sock):
+        measure(r, sock, procs, Path(meta["agent"]), meta, env)
+
+
+ASKS = """if (window === top) { const f = window.fetch; window.asks = [];
+  window.fetch = async (url, how) => {
+    const ask = { url: String(url), at: performance.now() }; asks.push(ask);
+    const r = await f(url, how); await r.clone().arrayBuffer(); ask.answered = performance.now(); return r; };
+  const look = () => { if (document.querySelectorAll('#units .nav[data-session]').length >= LIVE) window.railAt = performance.now();
+    else requestAnimationFrame(look); };
+  look(); }"""
+"""Notes in a hub tab each request it makes, and when the rail shows every live session."""
+
+
+def tab(t: Tab) -> None:
+    from playwright.sync_api import sync_playwright
+
+    sys.path[:0] = [str(HERE), str(HERE.parent)]
+    from check import chromium, free_port  # noqa: E402
+
+    port = free_port()
+    with staged(t.world.resolve(), t.live) as (scratch, env, _), serving(t.hub, scratch, env, "--port", str(port)) as (_, sock):
+        timed(sock, "/api/hub", 600)
+        time.sleep(15)  # what the first read set going in the background
+        units, index, details, ok = [sid(i) for i in range(t.live)], [], [], True
+        for _ in range(t.times):
+            index.append(round(timed(sock, "/api/hub", 60)[0], 4))
+            answers = [timed(sock, f"/api/u/{u}", 60) for u in units]
+            details.append(round(sum(took for took, _, _ in answers), 4))
+            ok &= all(good and json.loads(body)["unit"] == u for u, (_, good, body) in zip(units, answers))
+        with sync_playwright() as pw:
+            browser = chromium(pw)
+            tabs = [opened(browser, port, t.live, at) for _ in range(t.times) for at in ("homepage", "unit")]
+            browser.close()
+    print(json.dumps({"hub": str(t.hub), "live": t.live, "index": index, "details": details, "details_ok": ok, "tabs": tabs}))
+
+
+def opened(browser, port: int, live: int, at: str) -> dict:
+    """A hub tab opened in a browser profile of its own, timed."""
+    context, inside = browser.new_context(viewport={"width": 1600, "height": 950}), sid(live // 2)
+    context.add_init_script(ASKS.replace("LIVE", str(live)))
+    if at == "unit":
+        context.add_init_script(f"localStorage.getItem('hub:current') ?? localStorage.setItem('hub:current', {json.dumps(inside)})")
+    page = context.new_page()
+    page.goto(f"http://127.0.0.1:{port}/", wait_until="commit")
+    page.wait_for_function("window.railAt", timeout=120000)
+    clicked = page.evaluate("""() => new Promise((done) => {
+        const row = [...document.querySelectorAll('#units .nav[data-session]')].at(-1), from = performance.now();
+        const look = () => { const f = [...document.querySelectorAll('iframe[src]')].find((f) => f.src.includes(`/${row.dataset.session}/index.html`));
+          if (f?.checkVisibility() && f.contentDocument?.readyState === 'complete' && f.contentDocument.querySelector('h1')) done(performance.now() - from);
+          else requestAnimationFrame(look); };
+        row.querySelector('.name').click(); look(); })""")
+    page.wait_for_timeout(1500)
+    page.wait_for_function("asks.every(a => a.answered) && performance.now() - Math.max(...asks.map(a => a.at)) > 1500", timeout=120000)
+    asks, rail = page.evaluate("[asks, railAt]")
+    context.close()
+    indexed = next(a["answered"] for a in asks if a["url"] == "/api/hub")
+    details = [a for a in asks if a["url"].startswith("/api/u/")]
+    seconds = lambda ms: round(ms / 1000, 4)
+    return {"at": at, "rail": seconds(rail - indexed), "click": seconds(clicked), "asked": len(details), "units": len({a["url"] for a in details}),
+            "own_first": details[0]["url"] == f"/api/u/{inside}" if at == "unit" else None,
+            "read": seconds(max(a["answered"] for a in details) - indexed)}
 
 
 def measure(r: Run, sock: Path, procs: subprocess.Popen, agent: Path, meta: dict, env: dict) -> None:
@@ -481,10 +571,12 @@ def sampled(hub, served, agent: Path, meta: dict, env: dict, p: "Profile") -> di
 
 
 if __name__ == "__main__":
-    match tyro.extras.subcommand_cli_from_dict({"build": Build, "run": Run, "profile": Profile}, description=__doc__):
+    match tyro.extras.subcommand_cli_from_dict({"build": Build, "run": Run, "profile": Profile, "tab": Tab}, description=__doc__):
         case Build() as b:
             build(b)
         case Run() as r:
             run(r)
         case Profile() as p:
             profile(p)
+        case Tab() as t:
+            tab(t)

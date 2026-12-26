@@ -2376,6 +2376,69 @@ def a_reload_while_the_hub_restarts(w: World) -> None:
 
 
 @scenario
+def a_tab_draws_before_every_detail_is_read(w: World) -> None:
+    """a-tab-draws-before-every-detail-is-read: while the hub gives the details of the unit you are in and of no other,
+    a tab opened afresh shows every session of this host, and a click on one shows its page once its own come. Each
+    unit's are read once, and again only where they changed: after the stream was cut, too."""
+    many = [session_id(n) for n in range(0x10, 0x16)]
+    for n, session in enumerate(many):
+        w.registered(session, w.t0 - 300 - n)
+        w.opened(w.page(f"show/unit-{n}/index.html", f"<h1>unit {n}</h1>"), session)
+    w.enter()
+    w.view.goto("about:blank")  # so that no other tab reads
+    page, held, asked, given = w.context.new_page(), {}, [], {ORCHESTRATOR}
+
+    def details(route) -> None:
+        asked.append(unit := route.request.url.rpartition("/")[2])
+        if unit in given:
+            route.continue_()
+        else:
+            held.setdefault(unit, []).append(route)
+
+    def give(*units: str) -> None:
+        given.update(units)
+        for unit in units:
+            for route in held.pop(unit, []):
+                route.continue_()
+
+    indexed = []
+    page.on("requestfinished", lambda r: r.url.endswith("/api/hub") and indexed.append(r))
+    page.on("pageerror", lambda e: w.errors.append(str(e)))
+    page.route("**/api/u/*", details)
+    page.goto(w.origin + "/", wait_until="commit")
+    page.wait_for_function("document.querySelectorAll('#units .nav[data-session]').length === 7", timeout=20000)
+    w.frame_at("/map-columns/index.html", page)
+    until(lambda: held or page.evaluate("false"), "the tab to ask for another unit's details")
+    check("with no other unit's details in, a fresh tab shows every session, and the pages of the unit it is in, whose "
+          "details it asked for first", ([ORCHESTRATOR], ORCHESTRATOR), (asked[:1], w.current(page)))
+    waited_on = next(iter(held))
+    clicked = next(s for s in reversed(many) if s != waited_on)
+    page.locator(f'#units button[data-session="{clicked}"] .name').click()
+    until(lambda: clicked in held or page.evaluate("false"), "the tab to ask for the details of the unit clicked")
+    give(clicked)
+    check("a click on a session whose details are not in shows its page, the others' still on their way", f"unit {many.index(clicked)}",
+          w.frame_at(f"/unit-{many.index(clicked)}/index.html", page).inner_text("h1"))
+    give(*many)
+    laid_out = lambda: page.evaluate("new Set(ws.views().map(v => v.params.group)).size")
+    settles("the others' pages join the layout once theirs come", 7, laid_out)
+    until(lambda: len(indexed) >= 2 or page.evaluate("false"), "the tab to read the hub again once its event stream has opened")
+    page.evaluate("fetch('/api/hub').then((r) => r.json())")  # past what that read asks for
+    check("the tab read the details of each unit once", sorted([ORCHESTRATOR, *many]), sorted(asked))
+
+    asked.clear()
+    w.kill_hub()
+    w.page("show/unit-3/more.html", "<h1>more</h1>")
+    settles("the tab says the hub is down", True, lambda: page.evaluate("document.getElementById('status').classList.contains('lost')"))
+    w.start_hub()
+    w.opened(w.agent / "show/unit-3/more.html", many[3])
+    settles("the hub back, a page opened meanwhile is in the tab", True,
+            lambda: page.evaluate("ws.views().some(v => v.params.url.endsWith('/unit-3/more.html'))"), within=20)
+    # ORCHESTRATOR's change with the tracker's answer, which a hub started anew has yet to ask for
+    check("...which read the details of its unit, and of none that stayed as it was", {many[3]}, set(asked) - {ORCHESTRATOR})
+    page.close()
+
+
+@scenario
 def many_units(w: World) -> None:
     """one-hub-tab#P1: many orchestrators' pages open in one tab, and a page opened then still loads."""
     v = w.view
