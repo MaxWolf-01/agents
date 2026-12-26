@@ -237,6 +237,10 @@ def stopped(_: Taking) -> None:
     raise SystemExit
 
 
+def gone(_: int) -> int:
+    raise ProcessLookupError
+
+
 def quoted(agy: Taking) -> None:
     agy.step("GENERIC", f"what a command printed: {END}")
 
@@ -260,10 +264,14 @@ def test_a_message_agy_has_not_read_stays_queued_while_it_runs(taking: Taking, h
     assert taking.queued() == [END]
 
 
-def test_a_message_agy_ended_without_reading_is_for_the_resumed_session_alone(taking: Taking, holding: str, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("waited", [True, False], ids=["as the sender waits", "before it does"])
+def test_a_message_agy_ended_without_reading_is_for_the_resumed_session_alone(
+        taking: Taking, holding: str, monkeypatch: pytest.MonkeyPatch, waited: bool) -> None:
     """agy gives a resumed session what it still has queued, beside what is typed there."""
     taking.takes("another job's")
     taking.next = taking.ends
+    if not waited:
+        monkeypatch.setattr(os, "pidfd_open", gone)
     typed = []
     monkeypatch.setattr(agy_send, "typed", lambda text, *_: typed.append((text, taking.queued())) or (SENT, "%7"))
     assert base_harness.deliver(END, holding, 20) == (SENT, "%7")
