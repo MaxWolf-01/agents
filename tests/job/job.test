@@ -301,6 +301,8 @@ check "a --tty job shows its prompt" 3 $?
 check "its meta says it is a --tty job of the session that started it" \
     "tty=1 session=2feeb721-0000-4000-8000-000000000001" \
     "$(grep -E '^(tty|session)=' "$JOB_STATE_DIR/jt-tty/meta" | paste -sd' ')"
+check "its pane says which session asks, above the prompt" "Asked by session 2feeb721-0000-4000-8000-000000000001" \
+    "$(pane jt-tty | grep -B 9 passphrase: | grep '^Asked by')"
 check "a notification says it waits for max" "job jt-tty waits for you" "$(shown | jq -r .summary)"
 check "naming its command" yes "$(shown | jq -r .body | grep -qF 'read -r -s -p' && echo yes)"
 check "with a button that goes to its tmux session" '{"go":"Go to job-jt-tty"}' "$(shown | jq -c .actions)"
@@ -1128,9 +1130,11 @@ told jt-held-beside
 check "a call that has not returned reminds of nothing" \
     'Job jt-held-beside is still running, 2 s after it started
 Job jt-held-beside ended with exit 0 after … s' "$(heard | sed 's/: `.*//')"
-asked=$(as_agent "$job" call jt-call-asks --within 20 --as 'ask' -- bash -c 'read -r a < /dev/tty; exit 4')
+asked=$(as_agent "$job" call jt-call-asks --within 20 --as 'ask' -- bash -c 'read -r -p "answer: " a < /dev/tty; exit 4')
 check "a call that waits for input says a message will tell its end" \
-    "$(asks_line jt-call-asks), and a message will say when it ends" "$asked"
+    "answer: 
+$(asks_line jt-call-asks), and a message will say when it ends" "$asked"
+check "and its pane says which session asks, on a line of its own" "Asked by session s-1" "$(pane jt-call-asks | grep 'Asked by')"
 tmux send-keys -t "=job-jt-call-asks:" Enter
 told jt-call-asks
 check "and one does once it is answered" 'Job jt-call-asks ended with exit 4 after … s: `ask`. `job log jt-call-asks` shows its output.' "$(heard)"
