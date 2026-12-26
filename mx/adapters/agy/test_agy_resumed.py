@@ -149,7 +149,7 @@ def with_a_job(sessions: Sessions, own_home: Path) -> tuple[dict[str, str], Path
     sessions.start()
     sessions.until(lambda: sessions.terminal.holds_nothing(sessions.pane), "input box")
     assert sessions.terminal.paste(sessions.pane, "start the job") == ""
-    sessions.until(lambda: meta.exists() and "\ncmd=" in meta.read_text(), "job")
+    sessions.until((meta.parent / "agent").exists, "job whose session is known")
     said = dict(line.split("=", 1) for line in meta.read_text().splitlines())
     sessions.until(lambda: any("functionResponse" in heard for heard in Model.heard), "end of the call")
     return said, own_home / ".gemini/antigravity-cli/brain" / said["session"] / LOG

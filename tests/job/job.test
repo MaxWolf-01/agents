@@ -341,6 +341,19 @@ PATH=$scratch/no-copy:$PATH "$job" run jt-tty-dies --tty -- bash -c 'exit 6' >/d
 check "and so does a --tty job whose copy never ran" "exit=6 output missing: its copy into the log died" \
     "$(grep -oE 'exit=6|output missing: .*' "$JOB_STATE_DIR/jt-tty-dies/status" | xargs)"
 
+# tmux may start it late, and a signal may come meanwhile.
+mkdir "$scratch/slow-copy"
+printf '#!/usr/bin/env bash\nexec %q "${@/exec > \/proc/sleep 2; exec > \/proc}"\n' "$(type -P tmux)" > "$scratch/slow-copy/tmux"
+chmod +x "$scratch/slow-copy/tmux"
+PATH=$scratch/slow-copy:$PATH "$job" run jt-tty-late --tty -- echo said >/dev/null 2>&1 &
+timeout 10 bash -c 'until [ -s "$0" ]; do sleep 0.1; done' "$JOB_STATE_DIR/jt-tty-late/meta"
+sleep 0.7  # the runner has come to wait for its copier
+kill -TERM "$(sed -n 's/^pid=//p' "$JOB_STATE_DIR/jt-tty-late/meta")"
+wait $!
+"$job" wait jt-tty-late --deadline 10 >/dev/null
+check "one whose copy starts late has its output whole, a signal in between or not" "0|said" \
+    "$?|$(grep -o 'output missing.*' "$JOB_STATE_DIR/jt-tty-late/status")$(tr -d '\r' < "$JOB_STATE_DIR/jt-tty-late/log")"
+
 # A disk of its own that a command fills, in a namespace where mounting one needs no root.
 fills='head -c 3000000 /dev/zero | tr "\0" x; exit 6'
 if unshare -rm true 2>/dev/null; then
@@ -386,15 +399,6 @@ mkfifo "$scratch/wrote"
 check "a call whose child never stops writing returns" 0 $?
 touch "$scratch/writes.go"
 check "and the child writes on after it" wrote "$(timeout 10 cat "$scratch/wrote")"
-
-# The runner speaks to its copier over pipes that are nobody else's.
-pipes() { find "/proc/$1/fd" -lname 'pipe:*' -printf '%l\n' 2>/dev/null | sort -u; }
-"$job" run jt-pipes -- bash -c 'echo "$$" /proc/$$/fd/*; read -r _ < "$0"' "$(mkfifo "$scratch/jt-pipes.go"; echo "$scratch/jt-pipes.go")" >/dev/null
-"$job" wait jt-pipes --watch / --deadline 10 >/dev/null
-piped=$(sed -n 's/^pid=//p' "$JOB_STATE_DIR/jt-pipes/meta") reminds=$(pgrep -P "$piped" -f '__exec jt-pipes$')
-check "a command has its stdin, stdout and stderr open and no more" "0 1 2" "$(grep -o 'fd/[0-9]*' "$JOB_STATE_DIR/jt-pipes/log" | cut -d/ -f2 | xargs)"
-check "and the reminder none of the runner's pipes" "$reminds|" "${reminds:-none}|$(comm -12 <(pipes "$piped") <(pipes "$reminds"))"
-go jt-pipes
 
 # A daemon sends its output elsewhere, so nothing of the job's is left running.
 "$job" run jt-daemon -- bash -c 'sleep 60 </dev/null >/dev/null 2>&1 & echo $! > "$1"' _ "$JOB_STATE_DIR/daemon.pid" >/dev/null
@@ -847,6 +851,7 @@ cat > "$scratch/stand-in/session-message" <<'END'
 #!/usr/bin/env bash
 case $1 in
     address) [ -z "$FAILS" ] || { echo "$FAILS" >&2; exit 1; }
+             echo "$$ ${MX_ABOVE-}" >> "$HEARD.asks"
              [ -z "$SLOW" ] || { echo $$ > "$HEARD.pid"; exec sleep "$SLOW"; }
              [ -z "$UNTIL" ] || { echo asked > "$HEARD.asked"; until [ -e "$UNTIL" ]; do sleep 0.1; done; }
              printf '%s\n' s-any '{"base": "any", "to": "it'"'"'s \"here\""}' ;;
@@ -860,6 +865,18 @@ told jt-any
 check "a job tells the agent that started it, on any base harness, by the address that one gave" \
     'session=s-any|token|Job jt-any ended with exit 0 after … s: `true`. `job log jt-any` shows its output.|--to|{"base": "any", "to": "it'"'"'s \"here\""}|--deadline|7|--sender|job jt-any|--subject|Job jt-any ended with exit 0|' \
     "$(grep '^session=' "$JOB_STATE_DIR/jt-any/meta")|$(heard "$scratch/heard")"
+above_told() { tail -n 1 "$scratch/heard.asks" | cut -d' ' -f2- | grep -qw "$$" && echo yes || echo no; }
+check "and that one is asked with the processes that the job was started by" yes "$(above_told)"
+# The runner speaks to its copier over pipes that are nobody else's.
+pipes() { find "/proc/$1/fd" -lname 'pipe:*' -printf '%l\n' 2>/dev/null | sort -u; }
+stood_in "$job" run jt-pipes -- bash -c 'ls "/proc/$$/fd"; echo /; read -r _ < "$0"' "$(mkfifo "$scratch/jt-pipes.go"; echo "$scratch/jt-pipes.go")" >/dev/null
+"$job" wait jt-pipes --watch / --deadline 10 >/dev/null
+piped=$(sed -n 's/^pid=//p' "$JOB_STATE_DIR/jt-pipes/meta") reminds=$(pgrep -P "$piped" -f '__exec jt-pipes$')
+check "a command has its stdin, stdout and stderr open and no more" "0 1 2" "$(sed '/^\/$/d' "$JOB_STATE_DIR/jt-pipes/log" | xargs)"
+check "and the reminder none of the runner's pipes" "$reminds|" "${reminds:-none}|$(comm -12 <(pipes "$piped") <(pipes "$reminds"))"
+go jt-pipes
+told jt-pipes
+heard "$scratch/heard" >/dev/null
 mkfifo "$scratch/jt-any-dies.go"
 WAY_IN=token stood_in "$job" run jt-any-dies --  bash -c 'read -r _ < "$0"' "$scratch/jt-any-dies.go" >/dev/null
 kill -9 "$(copier jt-any-dies)"
@@ -876,11 +893,12 @@ check "and the run that started it says that no message will come" \
 until_there() { # <file>, written
     timeout 20 bash -c 'until [ -s "$0" ]; do sleep 0.1; done' "$1" || echo "waited 20 s for $1"
 }
+listed() { "$job" running --json | jq -c --arg job "$1" '.[] | select(.job == $job) | [.job, .session, .as]'; }
 subjects() { heard "$scratch/heard" | tr '|' '\n' | grep -A1 -x -- --subject | grep ^Job; }
-JOB_MESSAGE_WAIT=1 SLOW=60 stood_in "$job" run jt-unanswered -- true >/dev/null
+JOB_MESSAGE_WAIT=1 SLOW=60 stood_in "$job" run jt-unanswered -- bash -c 'sleep 1.2; exit 4' >/dev/null
 told jt-unanswered
 check "an agent that is still not known once a message would no longer be sent is given up, and the log says so" \
-    "|session-message address: ended without an answer" "$(heard "$scratch/heard")|$(unknown_in jt-unanswered)"
+    "4||session-message address: ended without an answer" "$(exit_in jt-unanswered)|$(heard "$scratch/heard")|$(unknown_in jt-unanswered)"
 rm "$scratch/heard.pid"
 UNTIL=$scratch/answers-pane stood_in "$job" run jt-late-pane --tty -- cat >/dev/null &
 paned=$!
@@ -889,8 +907,7 @@ started=$(JOB_REMIND_AT=1 UNTIL=$scratch/answers stood_in "$job" run jt-late-run
 check "a run whose agent is not known in time returns, and does not say that no message will come" 1 "$(wc -l <<<"$started")"
 touch "$scratch/answers"
 until_there "$scratch/heard"
-check "the agent counts once it is known" '["jt-late-run","s-any"]' \
-    "$("$job" running --json | jq -c '.[] | select(.job == "jt-late-run") | [.job, .session]')"
+check "the agent counts once it is known" '["jt-late-run","s-any",null]' "$(listed jt-late-run)"
 wait "$paned"
 check "a prompt for max does not wait for it, and its pane says where the session will be named" \
     'Asked by session that `job running --json` names once it is known' "$(pane jt-late-pane | grep '^Asked by')"
@@ -905,27 +922,51 @@ told jt-late-ended
 check "also where the job had ended before" "Job jt-late-ended ended with exit 0" "$(subjects)"
 UNTIL=$scratch/answers-replaced stood_in "$job" run jt-late-replaced -- bash -c 'exit 3' >/dev/null 2>&1
 replaced=$(runner jt-late-replaced)
-stood_in "$job" run jt-late-replaced -- true >/dev/null
-told jt-late-replaced
+stood_in "$job" call jt-late-replaced --no-window -- "$scratch/until-there" "$scratch/replacing-ends" &
+replacing=$!
+until_there "$JOB_STATE_DIR/jt-late-replaced/prev/meta"
 touch "$scratch/answers-replaced"
 timeout 30 tail --pid="$replaced" -f /dev/null
-check "or had its name taken by another run" "Job jt-late-replaced ended with exit 0
-Job jt-late-replaced ended with exit 3" "$(subjects)"
+check "or had its name taken by a call that has yet to return" "Job jt-late-replaced ended with exit 3" "$(subjects)"
+touch "$scratch/replacing-ends"
+wait "$replacing"
+UNTIL=$scratch/answers-stopped stood_in "$job" run jt-late-stopped -- sleep 6163 >/dev/null
+"$job" stop jt-late-stopped >/dev/null
+touch "$scratch/answers-stopped"
+told jt-late-stopped
+check "or was stopped, whose signal goes to all of the job" "Job jt-late-stopped ended with exit 143" "$(subjects)"
+if unshare -rm true 2>/dev/null; then
+    # The answer comes once the command has filled the disk, so nothing can be written down of it.
+    mkdir "$scratch/late-disk" "$scratch/late-tmux"
+    TMUX_TMPDIR=$scratch/late-tmux JOB_STATE_DIR=$scratch/late-disk UNTIL=$scratch/late-disk/jt-late-full/status stood_in timeout 60 unshare -rm bash -c '
+        mount -t tmpfs -o size=1m none "$JOB_STATE_DIR"
+        tmux -f /dev/null new-session -d -s keeps-server
+        "$1" run jt-late-full -- bash -c "$2" >/dev/null 2>&1
+        timeout 20 bash -c "until [ -s \"\$HEARD\" ]; do sleep 0.1; done"
+        kill "$(tmux display-message -p "#{pid}")"' _ "$job" "$fills"
+    check "or left the answer no room on the disk" "Job jt-late-full ended with exit 6" "$(subjects)"
+else
+    skipped "an answer that finds the disk full" "this host lets a user mount nothing"
+fi
 SLOW=60 stood_in "$job" call jt-call-unasked -- true
 check "a call that ends in its window does not ask which agent started it" no "$([ -e "$scratch/heard.pid" ] && echo yes || echo no)"
-FAILS="no adapter answers" stood_in "$job" call jt-call-failing --within 0 -- sleep 6151 >/dev/null
-check "a call left running that cannot tell its agent says so in its log" "session-message address: no adapter answers" \
-    "$(unknown_in jt-call-failing)"
+said=$(FAILS="no adapter answers" stood_in "$job" call jt-call-failing --within 0 -- sleep 6151)
+check "a call left running that cannot tell its agent says so, and in its log" \
+    "and no message will say when it ends: session-message address: no adapter answers|session-message address: no adapter answers" \
+    "$(grep -o 'and no message.*' <<<"$said")|$(unknown_in jt-call-failing)"
 "$job" rm jt-call-failing >/dev/null
 # The command ends while the call, its window over, asks which agent to tell: the answer comes once the command has ended.
 late=$(UNTIL=$JOB_STATE_DIR/jt-call-late/status stood_in "$job" call jt-call-late --within 0 -- \
     bash -c 'until [ -e "$0" ]; do sleep 0.1; done; echo late; exit 3' "$scratch/heard.asked")
 check "a command that ends as its call is about to leave it running is told by the call alone" "3|late||gone" \
     "$?|$late|$(heard "$scratch/heard")|$([ -e "$JOB_STATE_DIR/jt-call-late" ] && echo kept || echo gone)"
+: > "$scratch/heard.asks"
 began=$EPOCHREALTIME
-said=$(UNTIL=$scratch/answers-late stood_in "$job" call jt-call-late-answer --within 5 -- "$scratch/until-there" "$scratch/late-call-ends")
+said=$(UNTIL=$scratch/answers-late stood_in "$job" call jt-call-late-answer --within 5 --as nap -- "$scratch/until-there" "$scratch/late-call-ends")
 check "a call whose agent's address does not come returns as its window ends all the same, and promises no message" "in time, none" \
     "$( (( $(took "$began") < 5000000 + plain + 2000000 )) && echo in time), $([[ $said == *"a message will"* ]] || echo none)"
+check "and its job is listed as running, by its --as text" '["jt-call-late-answer",null,"nap"]' "$(listed jt-call-late-answer)"
+check "nor does it leave what it asked with" gone "$(kill -0 "$(sed 's/ .*//;q' "$scratch/heard.asks")" 2>/dev/null && echo left || echo gone)"
 touch "$scratch/answers-late" "$scratch/late-call-ends"
 told jt-call-late-answer
 check "its agent is told of the job once it is known" "Job jt-call-late-answer ended with exit 0" "$(subjects)"
@@ -934,7 +975,7 @@ SLOW=60 PATH=$scratch/stand-in:$PATH HEARD=$scratch/heard "$job" call jt-call-as
 until_there "$scratch/heard.pid"
 kill -TERM $!
 wait $!
-check "nor has one that is interrupted meanwhile" "130 gone" "$? $(asker_left)"
+check "a call that is interrupted as it asks leaves nothing asking" "130 gone" "$? $(asker_left)"
 stood_in "$job" call jt-call-gone --within 20 -- bash -c 'kill -9 $PPID; exec sleep 6134' >/dev/null 2>&1
 check "a call whose runner dies without a status line exits 4" 4 $?
 pkill -f 'sleep 6134'
@@ -947,10 +988,14 @@ kill_call() {
     { kill -9 $!; wait $!; } 2>/dev/null
 }
 : > "$scratch/heard"
-JOB_REMIND_CALL_AT=4 JOB_REMIND_AT=30 kill_call jt-call-killed "$scratch/until-there" "$scratch/killed-ends"
+rm -f "$scratch/heard.asked"
+UNTIL=$scratch/killed-answers JOB_REMIND_CALL_AT=4 JOB_REMIND_AT=30 kill_call jt-call-killed "$scratch/until-there" "$scratch/killed-ends"
+until_there "$scratch/heard.asked"
+check "a call that was killed leaves a job running" '["jt-call-killed",null,"nap"]' "$(listed jt-call-killed)"
+check "whose agent is asked for with the processes that the call was started by" yes "$(above_told)"
+touch "$scratch/killed-answers"
 until_there "$scratch/heard"
-check "a call that was killed leaves a job running, its agent's" '["jt-call-killed","s-any","nap"]' \
-    "$("$job" running --json | jq -c '.[] | select(.job == "jt-call-killed") | [.job, .session, .as]')"
+check "and is known once it is" '["jt-call-killed","s-any","nap"]' "$(listed jt-call-killed)"
 touch "$scratch/killed-ends"
 told jt-call-killed
 check "and its agent hears of it as of any it was told of" "Job jt-call-killed is still running
@@ -1085,6 +1130,7 @@ check "a message waits while the agent's input box holds a draft, and one it wai
 not sent: the input box in tmux pane $apane held something for 2s
 Job jt-drafted-held ended with exit 0 after … s: \`true\`. \`job log jt-drafted-held\` shows its output." \
     "$(heard)|$(kept_in jt-drafted-held)"
+# Of no agent, as its message would wait on the draft and land in a later check.
 "$job" run jt-leaves -- bash -c 'sleep 6145 >/dev/null 2>&1 & echo $!' >/dev/null
 "$job" wait jt-leaves >/dev/null
 tmux kill-session -t "=job-jt-leaves"
@@ -1130,7 +1176,7 @@ nested=$(cat "$scratch/nested")
 "$fake" registry "$home" "$opane" s-outer idle
 printf '{"pid":%s,"sessionId":"s-nested","tmux":"t:@0.%s","status":"idle","entrypoint":"cli"}\n' "$nested" "$opane" \
     > "$home/.claude/sessions/$nested.json"
-HOME=$home CLAUDE_PID=$nested TMUX_PANE=$opane CLAUDE_CODE_SESSION_ID=s-nested "$job" run jt-nested -- true >/dev/null
+JOB_MESSAGE_WAIT=2 HOME=$home CLAUDE_PID=$nested TMUX_PANE=$opane CLAUDE_CODE_SESSION_ID=s-nested "$job" run jt-nested -- true >/dev/null
 told jt-nested
 check "a job of a session nested in another types nothing into the outer one's pane, and keeps its message" \
     "|not sent: no tmux pane holds the session's process $nested" "$(heard)|$(kept_in jt-nested | sed -n 2p)"

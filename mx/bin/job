@@ -176,7 +176,10 @@
 #            tokens, such as a session key or an API token, printed as
 #            [redacted]; the file holds them whole
 #   agent    there once meta says which agent started the job, however long
-#            `session-message` took to answer
+#            `session-message` took to answer, or once a call has told itself
+#            that its runner died
+#   above    the processes above the one that started the job, by which
+#            `session-message` knows some agents
 #   claim    a directory: whichever of a call and its runner makes it says how
 #            the job ends, so a call without one, nor a status file, has not
 #            returned yet, nor been killed
@@ -191,7 +194,7 @@
 #            started it) and agent (the address a message reaches that
 #            session by, as `session-message` prints it), both empty when no
 #            agent did, unknown (why that could not be told, else empty),
-#            these three empty too until `agent`, below, is there,
+#            these three empty too until `agent`, above, is there,
 #            origin (the caller's $MX_ORIGIN_SESSION: the address of the
 #            session an agent was spawned for, or its bare id),
 #            call (1 for `job call`), as (the text given with
@@ -387,7 +390,7 @@ cmd_call() {
     case $event in asks|deadline)
         # Where the answer comes later than this waits, the runner's side asks again.
         answered || { [ -n "$asked" ] || ask; await_answer "$answer_by" "$asked"; }
-        if mkdir "$dir/claim" 2>/dev/null; then moved=1; rm -f "$dir/argv"; else until_event job "$dir"; fi ;;
+        if leave_running; then moved=1; else until_event job "$dir"; fi ;;
     esac
     [ -z "$asked" ] || kill_tree "$asked"
     case $event in
@@ -411,7 +414,11 @@ cmd_call() {
     state="is still running after ${within}s"
     [ "$(metaval tty "$meta")" = 1 ] && state="waits for input in its pane, which \`tmux attach -t $session\` reaches"
     told=
-    [ "$window" = 1 ] && [ -n "$(metaval agent "$meta")" ] && told=", and a message will say when it ends"
+    if [ "$window" = 1 ]; then
+        [ -z "$(metaval agent "$meta")" ] || told=", and a message will say when it ends"
+        unknown=$(metaval unknown "$meta")
+        [[ $unknown != "session-message "* ]] || told=", and no message will say when it ends: $unknown"
+    fi
     echo "job $name $state: \`job wait $name\` waits for its end, \`job log $name\` reads its output, \`job stop $name\` ends it$told"
 }
 
@@ -454,16 +461,16 @@ start() {
     # after the end. `resume` calls itself, as bash leaves a loop whose job is stopped. The login shell is not there from
     # the start, since it reads its startup files first. tmux starts the leader with the signals ignored that stop a
     # command asking for the terminal, which a shell cannot undo.
-    local above=
-    [ "$call" = 1 ] || above_process $$
-    line=$(printf 'resume() { [ $? != 148 ] || { fg; resume; }; }; JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_UNTIL_STOPPED=%q JOB_CALL=%q JOB_CALLER=%q JOB_ABOVE=%q %q %q __exec %q; resume >/dev/null 2>&1; exec -l "$SHELL"' \
-        "$state_root" "$awake" "$tty" "$until_stopped" "$call" "$$" "$above" "$BASH" "$self" "$name")
+    line=$(printf 'resume() { [ $? != 148 ] || { fg; resume; }; }; JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_UNTIL_STOPPED=%q JOB_CALL=%q JOB_CALLER=%q %q %q __exec %q; resume >/dev/null 2>&1; exec -l "$SHELL"' \
+        "$state_root" "$awake" "$tty" "$until_stopped" "$call" "$$" "$BASH" "$self" "$name")
     tmux new-session -d -P -F '#{pid} #{session_id} #{pane_id} #{socket_path}' -s "$session" -c "$cwd" \
         /usr/bin/env --default-signal=TTIN,TTOU "$BASH" -mc "$line" > "$session_file" || {
         tmux has-session -t "=$session" 2>/dev/null && die "a tmux session $session exists that this job has no record of creating; close it or pick another name"
         die "could not create tmux session $session"
     }
     own_session
+    # While the runner starts, which the caller would only wait for.
+    above_process $$ > "$dir/above"
 
     # The runner writes meta within its first moments; its absence means the
     # line never ran, after a dead shell or a bad path.
@@ -472,7 +479,7 @@ start() {
     if [ ! -s "$meta" ]; then
         own_tmux capture-pane -p -J -t "$pane_id" -S -15 >&2
         own_tmux kill-session -t "$session_id"
-        rm -f "$log" "$meta" "$dir/env" "$dir/argv" "$session_file"
+        rm -f "$log" "$meta" "$dir/env" "$dir/argv" "$dir/above" "$session_file"
         rmdir "$dir" 2>/dev/null
         die "$name wrote no meta in 10s; the pane's last lines are above"
     fi
@@ -483,8 +490,9 @@ start() {
 ANSWER_WAIT=5  # seconds a caller, or max's prompt, is held for which agent it is; the answer counts however late it is
 
 # learn_agent [<command>...]: asks which session this is run in, and writes to the meta of the run of $runner its id and
-# the address of its messages, both empty outside one, and why that could not be told, else empty; for a call, its --as
-# text too. Then `answered` holds. `session-message` is run by <command> where one is given.
+# the address of its messages, both empty outside one, and why that could not be told, else empty. Then `answered` holds.
+# The address is in `agent` too, for where the disk has no room for it. `session-message` is run by <command> where one
+# is given.
 learn_agent() {
     local why=$dir/.why-agent.$BASHPID told=() unknown=
     if ! command -v session-message >/dev/null; then
@@ -494,11 +502,10 @@ learn_agent() {
         unknown="session-message address: ${unknown:-ended without an answer}"
     fi
     rm -f "$why"
+    agent=${told[1]-}
     dir=$(run_dir) || return  # the answer can come after another run took the name
     meta=$dir/meta
-    [ "$call" = 0 ] || set -- as "$(commands_on_one_line "$as")"
-    [ "$call" = 1 ] || set --
-    set_meta session "${told[0]-}" agent "${told[1]-}" unknown "$unknown" "$@" && echo answered > "$dir/agent"
+    set_meta session "${told[0]-}" agent "$agent" unknown "$unknown" && echo answered > "$dir/agent"
 }
 answered() { [ -s "$dir/agent" ]; }
 
@@ -519,16 +526,16 @@ await_answer() {
     answered || until_event file "$dir/agent" ends "$1" pid "${2-}"
 }
 
-# Puts the processes above process <pid> into `above`, nearest first.
+# Prints the processes above process <pid>, nearest first.
 above_process() { # <pid>
-    local at=$1 key over
-    above=
+    local at=$1 key over above=
     while [ "$at" != 0 ]; do
         over=0
         while read -r key over _ && [ "$key" != PPid: ]; do over=0; done 2>/dev/null < "/proc/$at/status"
         at=$over
         [ "$at" = 0 ] || above+="${above:+ }$at"
     done
+    echo "$above"
 }
 
 # Moves the ended run under <name> to prev/, over the one there before. A
@@ -551,7 +558,7 @@ retire() {
     [ -e "$meta" ] || return 0
     rm -rf "$dir/prev"
     mkdir "$dir/prev" || die "cannot create $dir/prev"
-    for f in "$log" "$meta" "$status" "$kept" "$dir/agent"; do
+    for f in "$log" "$meta" "$status" "$kept" "$dir/agent" "$dir/above"; do
         [ -e "$f" ] && mv "$f" "$dir/prev/"
     done
 }
@@ -587,7 +594,7 @@ as_caller() { PERL_BADLANG=0 perl -e "$in_env" <(printf '%s\0' "${caller_env[@]}
 # state, and must mean something really did go wrong.
 cmd_exec() {
     paths "$1"; shift
-    above=${JOB_ABOVE-} awake=${JOB_AWAKE:-0} tty=${JOB_TTY:-0} until_stopped=${JOB_UNTIL_STOPPED:-0} call=${JOB_CALL:-0}
+    awake=${JOB_AWAKE:-0} tty=${JOB_TTY:-0} until_stopped=${JOB_UNTIL_STOPPED:-0} call=${JOB_CALL:-0}
     # What own_session reads, as tmux tells it to the pane: this runner can be here before the file is written.
     session_id=\$${TMUX##*,} socket=${TMUX%,*} pane_id=$TMUX_PANE
     server_pid=${socket##*,} socket=${socket%,*}
@@ -640,7 +647,7 @@ cmd_exec() {
         # tmux starts the copier on its own time, so the runner holds the pipe for it until a first line says it has it.
         exec {answer}<> <(:)
         own_tmux pipe-pane -t "$pane_id" "exec > /proc/$$/fd/$answer; echo; $(printf 'PATH=%q exec %q __copy %q "" "job %s ended"' \
-            "$PATH" "$self" "$log" $$)" && read -r _ <&"$answer"
+            "$PATH" "$self" "$log" $$)" && until read -r _ <&"$answer" || [ $? -le 128 ]; do :; done
         exec {said}<"/dev/fd/$answer" {answer}>&-
         # So does the hangup of a pane that is closed, which the runner outlives to tell the end.
         trap : HUP
@@ -700,8 +707,7 @@ cmd_exec() {
         kill_tree "$reminder"
         dir=$(run_dir) || exit "$rc"
         meta=$dir/meta
-        answered || learn_as_caller
-        agent=$(metaval agent "$meta")
+        if answered; then agent=$(metaval agent "$meta"); else learn_as_caller; fi
     fi
     if [ -n "$agent" ]; then
         message "Job $name ended with exit $rc" " after $(span "$secs")${lost:+,$lost}: \`$(said_command)\`. \`job log $name\` shows its output." \
@@ -791,15 +797,27 @@ copier='use strict;
 call_tells() { [ "$call" = 1 ] && [ -e "/proc/$JOB_CALLER/exe" ] && mkdir "$dir/claim" 2>/dev/null; }
 
 # learn_agent on the runner's side. An answer that takes as long as a message may is not waited for: KILL, as the reminder
-# has its children ignore TERM.
-learn_as_caller() { learn_agent as_caller timeout -s KILL "$message_wait" env MX_ABOVE="$above"; }
+# has its children ignore TERM. In a session of its own, since a signal to the job goes to all that is in the pane's.
+learn_as_caller() {
+    local above
+    read -r above 2>/dev/null < "$dir/above" || above=$(above_process "$JOB_CALLER")
+    learn_agent as_caller setsid timeout -s KILL "$message_wait" env MX_ABOVE="$above"
+}
 
-# learn_as_caller for a run, and for a call that left its command running and has not learned it, killed or not. That job is
-# its agent's from then on.
+# learn_as_caller in the reminder: for a run, and for a call that left its command running, killed or not, and has not
+# learned it. The reminder ends with it where the command has ended, as the runner waits for one of the two, and where the
+# answer could not be written, as the runner then asks itself.
 learn_whose() {
-    learn_as_caller || return
-    [ "$call" = 0 ] || mkdir "$dir/claim" 2>/dev/null
+    [ "$call" = 0 ] || leave_running
+    learn_as_caller && [ ! -e "$dir/status" ] || exit
+}
+
+# A call's job is one of its own from then on, with the call's --as text in its meta; fails where it was, or has ended.
+leave_running() {
+    mkdir "$dir/claim" 2>/dev/null || return
     rm -f "$dir/argv"
+    [ -z "$as" ] || set_meta as "$(commands_on_one_line "$as")"
+    return 0
 }
 
 # The directory the run of $runner is in: the job's, or its prev/ once a later run took the name; none once it is removed.
@@ -855,7 +873,7 @@ waits_on_max() {
     [ "$notifies" = 1 ] && return
     # To the pane alone, which is where max answers. A command stopped for the terminal can have its prompt out already.
     # A call has not said yet whose it is; what is learned here is there for it.
-    [ "$call" = 0 ] || { above_process "$JOB_CALLER"; learn_as_caller >/dev/null 2>&1 & }
+    [ "$call" = 0 ] || learn_as_caller >/dev/null 2>&1 &
     local ends asking
     ends_in "$ANSWER_WAIT"
     await_answer "$ends"
@@ -881,10 +899,9 @@ remind() {
     trap '' TERM  # `job stop` sends it to the runner's whole group, and the command may live on
     if [ "$call" = 1 ]; then
         calling=$JOB_CALLER
-        above_process "$calling"
     else
         learn_whose
-        [ -n "$(metaval agent "$meta")" ] || return
+        [ -n "$agent" ] || return
     fi
     if [ "$until_stopped" = 0 ]; then
         read -ra marks <<<"${remind_at:-3600 14400 43200 86400}"
