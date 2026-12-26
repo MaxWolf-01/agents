@@ -1149,6 +1149,7 @@ def test_a_ticket_file_written_on_an_agent_branch_stops_the_import(toy: Path, st
     (False, False, 0, "attempts=2 exit=0 report=no"),
     (True, False, 0, "attempts=2 exit=0 report=no"),
     (True, True, 0, "attempts=1 exit=0 report=yes"),
+    (False, False, 5, "attempts=1 exit=5 report=no"),
 ])
 @pytest.mark.parametrize("harness", ["claude", "agy"])
 def test_the_runner_reads_the_report_as_the_run_leaving_something_to_review(
@@ -1157,7 +1158,8 @@ def test_the_runner_reads_the_report_as_the_run_leaving_something_to_review(
     """The shipped runner, with `claude` stubbed rather than the runner itself: a run whose worker
     committed its report in the agent repo is finished whatever it exited with, one that committed
     none says so on its status line. A clean exit with no report is an early stop, resumed once on
-    the budget a crash spends; a second is the worker's own stop, as a blocker's is.
+    the budget a crash spends; a second is the worker's own stop, as a blocker's is. A refused
+    prompt, `model-runs`' 5, would be refused again.
 
     A resumed round starts with the round before it still committed there, so what the status line
     reads is whether this run wrote that file, never whether the file is there."""
@@ -1222,20 +1224,6 @@ def test_a_worker_that_stops_early_is_resumed_until_it_reports(tmp_path: Path, r
 
 def logged_runs(home: Path) -> list[dict]:
     return [json.loads(line) for line in (home / "logs" / "agent" / "runs.jsonl").read_text().splitlines()]
-
-
-@pytest.mark.starts_process
-@pytest.mark.parametrize("harness, ending", [
-    ("claude", '{"type": "result", "subtype": "success", "is_error": false, "prompt_ending": {"kind": "blocked_by_hook"}}'),
-    ("agy", '{"event": "result", "result": {"status": "ERROR", "finished_reason": "error", "error": "Not answered: session k7m4x is open in process 7"}}'),
-])
-def test_a_worker_whose_session_another_process_has_open_is_not_run_again(tmp_path: Path, runner: Path, harness: str, ending: str) -> None:
-    """A second attempt would be refused as the first was, and taken for a crash it would hide why."""
-    done = run_worker(runner, "conv-1", claude=f"#!/bin/sh\n[ \"$1\" = --version ] && exit 0\necho '{ending}'\nexit 3\n", harness=harness)
-    assert done.returncode == 0, done.stderr
-    status = (runner / "run-1.status").read_text()
-    assert status.startswith("attempts=1 exit=5 report=no") and "session=conv-1" in status, status
-    assert "attempt 1 was refused before its model ran" in (runner / "run-1.log").read_text()
 
 
 @pytest.mark.starts_process
