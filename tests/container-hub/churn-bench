@@ -373,8 +373,9 @@ def tab(t: Tab) -> None:
 
     port = free_port()
     with staged(t.world.resolve(), t.live) as (scratch, env, _), serving(t.hub, scratch, env, "--port", str(port)) as (_, sock):
-        timed(sock, "/api/hub", 600)
-        time.sleep(15)  # what the first read set going in the background
+        for _ in range(3):  # the first reads all, the next what it set going in the background and first listened for
+            timed(sock, "/api/hub", 600)
+            time.sleep(5)
         units, index, details, ok = [sid(i) for i in range(t.live)], [], [], True
         for _ in range(t.times):
             index.append(round(timed(sock, "/api/hub", 60)[0], 4))
