@@ -1,0 +1,49 @@
+"""The hub on what a disk, a page or a user hands it that nobody planned for: names, links and files of odd shape. One of
+them costs its own page or unit at most, never the rail of every other."""
+
+import http.server
+import os
+import subprocess
+import sys
+from pathlib import Path
+from threading import Barrier, Thread
+
+import pytest
+
+import fakes
+from fakes import InProcess, page
+from hub_checks import ORCHESTRATOR, STRANGER, note_of
+
+
+def pages_of(w: InProcess, session: str) -> Path:
+    return w.home / ".claude" / "session-pages" / session
+
+
+def linking(w: InProcess, session: str, *links: str) -> None:
+    """The session's page, its artefact column linking `links`."""
+    column = "".join(f'<a data-artefact="{link}">x</a>' for link in links)
+    page(pages_of(w, session) / "index.html", f'<!doctype html><h1>t</h1><aside id="artefacts">{column}</aside>')
+
+
+def titles(w: InProcess) -> dict:
+    return {u["unit"]: u["title"] for u in w.rail()}
+
+
+# --- one unit the hub cannot read
+
+@pytest.mark.parametrize("breaks", ["a heading that is no UTF-8", "a turn record that is no UTF-8", "a link with a host in brackets", "a state file without members"])
+def test_one_unit_that_cannot_be_read_leaves_every_other_on_the_rail(w: InProcess, breaks: str) -> None:
+    for session in (ORCHESTRATOR, STRANGER):
+        w.opened(page(note_of(w, session)), session)
+    linking(w, STRANGER)
+    if breaks.startswith("a heading"):
+        (pages_of(w, STRANGER) / "session.md").write_bytes("# Über\n".encode("latin-1"))
+    elif breaks.startswith("a turn"):
+        w.turn_record(pages_of(w, STRANGER), 1, "Done")
+        with (pages_of(w, STRANGER) / "turns/01.md").open("ab") as f:
+            f.write(b"\xfc\n")
+    elif breaks.startswith("a link"):
+        linking(w, STRANGER, "http://[host]:8377/")
+    else:
+        w.hub.state_file(STRANGER).write_text('{"key": "%s", "session": null}' % STRANGER)
+    assert titles(w).keys() == ({ORCHESTRATOR} if breaks.startswith("a state") else {ORCHESTRATOR, STRANGER})

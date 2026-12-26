@@ -2108,7 +2108,7 @@ def title_of(page: Page) -> str:
 def session_title(directory: Path) -> str | None:
     """A session's title: the heading of the session.md its session page is rendered from."""
     md = directory / "session.md"
-    return next((line[2:] for line in md.read_text().splitlines() if line.startswith("# ")), None) if md.is_file() else None
+    return next((line[2:] for line in md.read_text(errors="replace").splitlines() if line.startswith("# ")), None) if md.is_file() else None
 
 
 def open_page(body: dict, origins: tuple[str, ...], from_page: bool) -> tuple[int, dict]:
@@ -2315,9 +2315,18 @@ def session_links(path: Path | None) -> list[tuple[str, Page]]:
         return hit[1]
     column = COLUMN.search(path.read_bytes())
     values = dict.fromkeys(html.unescape(v.decode(errors="replace")) for v in ARTEFACT.findall(column[1] if column else b""))
-    found = [(v, page_of_path(Path(v)) if v.startswith("/") else page_of_url(v)) for v in values if v]
+    found = [(v, page) for v in values if v and (page := linked_page(v))]
     SESSION_LINKS[path] = (stat.st_mtime_ns, stat.st_size), found
     return found
+
+
+def linked_page(value: str) -> Page | None:
+    """The page a `data-artefact` value names, None for one that names none, such as a URL whose host is a placeholder in
+    brackets."""
+    try:
+        return page_of_path(Path(value)) if value.startswith("/") else page_of_url(value)
+    except (ValueError, OSError, RuntimeError):
+        return None
 
 
 def unit_pages(session_page: Path | None, members: list[dict]) -> list[dict]:
@@ -2592,7 +2601,7 @@ def page_says(directory: Path | None) -> dict:
         session = replace(session, turns=tuple(replace(t, written=written(t)) for t in session.turns))
         turns = list(session.turns)
         newest = page_reader.in_order(turns, list(session.chats))[-1:]
-    except (page_reader.RecordError, OSError) as e:  # a record the reader refuses, which the session's own hooks send back
+    except (page_reader.RecordError, OSError, ValueError) as e:  # a record the reader refuses, which the session's own hooks send back, or no UTF-8
         print(f"reading {directory}: {e}", file=sys.stderr, flush=True)
         said = NOTHING_SAID
     else:
@@ -2696,6 +2705,8 @@ and the context use they give (`contexts`), and the names of the units' state fi
 ROWS: dict[str, tuple[dict | None, str | None]] = {}
 """Each unit as the last read of it showed it, None once gone, with the digest of its details: what a read gives for a
 unit the disk watch heard nothing of since."""
+UNLISTED: dict[str, str] = {}
+"""The units whose last read failed, which the rail goes without, each with why, said once."""
 LAST: tuple[dict, dict[str, str]] | None = None
 """What the last read of the hub gave, which a hub running again hands on (hand_on), and any other start finds in
 --state (keep_reads)."""
@@ -2927,19 +2938,22 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
                 else:
                     ROWS[key] = read
                     STALE.pop(key, None)
-            except OSError as e:
-                print(f"listing {state_file(key)}: {e}", file=sys.stderr, flush=True)
+            except Exception as e:  # whatever this one unit is read from, the others stay on the rail
+                if UNLISTED.get(key) != (why := f"{type(e).__name__}: {e}"):  # it is read again at every round until it reads
+                    UNLISTED[key] = why
+                    print(f"listing {state_file(key)}: {why}", file=sys.stderr, flush=True)
                 STALE.pop(key, None)
                 ROWS.pop(key, None)
                 WATCH.dirty.add(key)
                 continue
+            UNLISTED.pop(key, None)
         row, digest = ROWS[key]
         if rows is not None and key in rows and rows[key] != ROWS[key]:
             print(f"the disk watch heard nothing of a change to unit {key}: a look it does not listen for", file=sys.stderr, flush=True)
         if row:
             units.append(dict(row))
             details[key] = digest
-    gone = (KEPT.keys() | ROWS.keys()) - set(keys)
+    gone = (KEPT.keys() | ROWS.keys() | UNLISTED.keys()) - set(keys)
     if heard is None and not part:  # and what units shared that none reads any more, and the answers none asked for
         gone |= {r for r in WATCH.held if type(r) is tuple and r[0] == "shared" and r[1] not in memo}
         for key in BEHIND.prune():
@@ -2950,6 +2964,7 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
         KEPT.pop(key, None)
         STATES.pop(key, None)
         ROWS.pop(key, None)
+        UNLISTED.pop(key, None)
         WATCH.drop(key)
     WATCH.settled()
     limits = [{**row, **COMMON["plans"].get(row["account"], {})} for row in usage(COMMON["inputs"])]
