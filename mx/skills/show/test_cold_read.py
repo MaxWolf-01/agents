@@ -45,7 +45,13 @@ def found(entry: int, kind: str = "unclear", weight: int = 2, where: str = "the 
 
 
 def answer(*findings: dict) -> dict:
+    """What the ten questions' reader answers."""
     return {"came_for": "what waits on them", "findings": list(findings)}
+
+
+def judged(entry: int, verdict: str, least: str = "", instead: str = "") -> dict:
+    """What the strike test's reader answers on one entry."""
+    return {"entry": entry, "least": least, "does": "", "verdict": verdict, "why": "The rows show it.", "instead": instead}
 
 
 class Reader:
@@ -55,13 +61,13 @@ class Reader:
     def __init__(self, *answers: dict | Unread) -> None:
         self.answers, self.prompts, self.pictures = list(answers), [], []
 
-    def __call__(self, prompt: str, shots: Path) -> dict:
+    def __call__(self, prompt: str, shots: Path) -> list[dict]:
         self.prompts.append(prompt)
         self.pictures.append(sorted(p.name for p in shots.iterdir()))
         given = self.answers.pop(0)
         if isinstance(given, Unread):
             raise given
-        return given
+        return cold_read.weightiest(given)
 
 
 def run(page: Path, capsys: pytest.CaptureFixture, shown: list[dict], read: Callable, pictures: tuple = (), **flags) -> tuple[int, dict]:
@@ -98,9 +104,9 @@ def test_the_stops_come_first_and_ten_are_named_none_of_them_one_the_reader_woul
 
 
 def test_an_edit_made_while_the_page_is_read_survives_and_the_page_counts_as_unread(page: Path, capsys: pytest.CaptureFixture) -> None:
-    def read(prompt: str, shots: Path) -> dict:
+    def read(prompt: str, shots: Path) -> list[dict]:
         page.write_text(PAGE.replace("Two", "Three"))
-        return answer()
+        return []
 
     code, said = run(page, capsys, screens(words("Two banks")), read)
     assert (code, said["unread"]) == (2, "the page changed while it was read")
@@ -210,23 +216,66 @@ def test_findings_are_printed_with_where_they_stand_and_what_to_put_instead(page
     assert "2 findings, 1 of them a stop" in err
 
 
-def test_the_reader_runs_on_the_strike_test_as_the_skill_words_it(tmp_path: Path) -> None:
+@pytest.fixture
+def coin(monkeypatch: pytest.MonkeyPatch) -> dict[str, bool]:
+    """How the coin falls for each thing it is tossed on."""
+    falls: dict[str, bool] = {}
+    monkeypatch.setattr(cold_read.trial, "heads", falls.__getitem__)
+    return falls
+
+
+BOTH = {"kind": "strike", "stop": False, "entry": 1, "why": "The rows show it.", "instead": "Banks"}
+
+
+@pytest.mark.parametrize("where, heads, side, told, answers, findings", [
+    ("agent/show/banks", False, "strike-test", "agents narrate", {"entries": [judged(1, "strike", "Banks"), judged(2, "pass"), judged(3, "show", instead="A count")]},
+     [BOTH | {"where": ""}, BOTH | {"kind": "control", "entry": 3, "where": "", "instead": "A count"}]),
+    ("agent/show/banks", True, "ten-questions", "Put every question below", answer(found(1, "strike", 2, "'Banks'", "The rows show it.", "Banks")), [BOTH | {"where": "'Banks'"}]),
+    ("docs", None, None, "Put every question below", answer(), []),
+], ids=["tails", "heads", "a page nothing records the fate of"])
+def test_the_coin_decides_which_reader_a_page_gets_and_the_run_log_names_it(
+    where: str, heads: bool | None, side: str | None, told: str, answers: dict, findings: list[dict], tmp_path: Path, coin: dict[str, bool],
+) -> None:
     ran = {}
+    coin["page-reader agent/show/banks/index.html"] = heads
 
     def model(command: list[str], **how) -> SimpleNamespace:
         ran.update(command=command, **how)
-        return SimpleNamespace(stdout=json.dumps({"structured_output": answer(found(1))}), stderr="", returncode=0)
+        return SimpleNamespace(stdout=json.dumps({"structured_output": answers}), stderr="", returncode=0)
 
-    assert cold_read.reader("the words", tmp_path, str(tmp_path / "page.html"), model) == answer(found(1))
+    page = str(tmp_path / where / "index.html")
+    assert cold_read.reader("the words", tmp_path, page, model) == findings
     given = dict(zip(ran["command"], ran["command"][1:]))
     assert "## The strike test" in given["--system-prompt"] and "## Produce and present" not in given["--system-prompt"]
-    assert ran["input"] == "the words" and given["--about"] == str(tmp_path / "page.html")
+    assert told in given["--system-prompt"] and ran["input"] == "the words" and given["--about"] == page
+    assert given.get("--tried") == (side and f"page-reader={side}")
+
+
+def test_a_page_keeps_its_side_in_every_worktree_and_pages_fall_half_and_half(tmp_path: Path) -> None:
+    def side(checkout: str, name: str) -> str:
+        return cold_read.side_of(str(tmp_path / checkout / "agent" / "show" / name / "index.html"))
+
+    sides = [side("lamp", f"page-{n}") for n in range(400)]
+    assert sides == [side("lamp-warm-preset", f"page-{n}") for n in range(400)]
+    assert 160 < sides.count("strike-test") < 240 and set(sides) == {"strike-test", "ten-questions"}
+    assert cold_read.side_of("http://127.0.0.1:5199/agent/show/x/index.html") == ""
+
+
+def test_the_maker_is_told_nothing_of_the_side(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """The same finding from either reader prints as the same line."""
+    page = tmp_path / "index.html"
+    said = []
+    for findings in (cold_read.struck({"entries": [judged(1, "strike"), judged(9, "strike")]}), cold_read.weightiest(answer(found(1, "strike", 2, "text 'Two banks'", "The rows show it.")))):
+        page.write_text(PAGE)
+        assert main(Args(str(page)), lambda path, shots: screens(words("Two banks")), lambda prompt, shots, findings=findings: findings) == 1
+        said.append((*capsys.readouterr(), page.read_text()))
+    assert said[0] == said[1] and said[0][0] == "1. strike, text 'Two banks': The rows show it.\n"
 
 
 @pytest.mark.parametrize("stdout, stderr, said", [("", "usage limit reached\n", "usage limit reached"), ('{"result": "no"}', "", '{"result": "no"}'), ("", "", "exit 1")])
 def test_a_reader_that_gave_no_findings_leaves_the_page_unread_saying_why(stdout: str, stderr: str, said: str, tmp_path: Path) -> None:
     with pytest.raises(Unread, match=said.replace("{", "\\{")):
-        cold_read.reader("", tmp_path, tmp_path / "page.html", lambda command, **how: SimpleNamespace(stdout=stdout, stderr=stderr, returncode=1))
+        cold_read.reader("", tmp_path, str(tmp_path / "page.html"), lambda command, **how: SimpleNamespace(stdout=stdout, stderr=stderr, returncode=1))
 
 
 def test_a_usage_error_and_a_run_that_fails_exit_3_and_help_0(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

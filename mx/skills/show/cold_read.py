@@ -83,6 +83,11 @@ if TYPE_CHECKING:
     from playwright.sync_api import Page, Playwright, Route, WebSocketRoute
 
 HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE.parent / "model-runs"), str(HERE.parent / "session-page")]
+
+import trial  # noqa: E402
+from session_dir import page_name  # noqa: E402
+
 MODEL_RUNS = HERE.parent / "model-runs" / "model-runs"
 MODEL, EFFORT = "claude-opus-5-6", "medium"
 TIMEOUT_S = 240
@@ -159,8 +164,15 @@ IN_TURN = r"""
 """
 
 TEXT = {"type": "string"}
+JUDGED = {  # what the strike test's reader answers
+    "type": "object", "required": ["entries"], "additionalProperties": False,
+    "properties": {"entries": {"type": "array", "items": {
+        "type": "object", "required": ["entry", "least", "does", "verdict", "why", "instead"], "additionalProperties": False,
+        "properties": {"entry": {"type": "integer"}, "least": TEXT, "does": TEXT,
+                       "verdict": {"enum": ["pass", "strike", "show"]}, "why": TEXT, "instead": TEXT}}}},
+}
 KINDS = ("unclear", "mark", "control", "strike", "too much", "tell", "place", "uneven", "rough", "missing")
-ANSWER = {
+FOUND = {  # what the ten questions' reader answers
     "type": "object", "required": ["came_for", "findings"], "additionalProperties": False,
     "properties": {"came_for": TEXT, "findings": {"type": "array", "items": {
         "type": "object", "required": ["kind", "entry", "where", "why", "instead", "weight"], "additionalProperties": False,
@@ -273,30 +285,31 @@ def rendered(pw: Playwright, page: str, shots: Path) -> list[dict]:  # pragma: n
     return screens
 
 
-def reader(prompt: str, shots: Path, page: str, run: Callable = subprocess.run) -> dict:
-    """What the model answers to `prompt` on `page`, the pictures in `shots` open to it."""
+def reader(prompt: str, shots: Path, page: str, run: Callable = subprocess.run) -> list[dict]:
+    """What the page's reader answers to `prompt`, the pictures in `shots` open to it, as findings that name their entry by number."""
+    side = side_of(page)
+    how = READERS[side or TEN_QUESTIONS]
     done = run(
-        [str(MODEL_RUNS), "run", "--site", "cold-read", "--about", page if is_app(page) else str(Path(page).resolve()), "--model", MODEL, "--effort", EFFORT, "--timeout", str(TIMEOUT_S),
-         "--system-prompt", instructions(), "--inherit", "nothing", "--reads", str(shots), "--no-subagents", "--short-cache",
-         "--schema", json.dumps(ANSWER), "--json"],
+        [str(MODEL_RUNS), "run", "--site", "cold-read", "--about", page if is_app(page) else str(Path(page).resolve()),
+         *(["--tried", f"{TRIAL}={side}"] if side else []), "--model", MODEL, "--effort", EFFORT, "--timeout", str(TIMEOUT_S),
+         "--system-prompt", instructions(how), "--inherit", "nothing", "--reads", str(shots), "--no-subagents", "--short-cache",
+         "--schema", json.dumps(how.answers), "--json"],
         input=prompt, capture_output=True, text=True, cwd=shots)
     try:
-        answer = json.loads(done.stdout)["structured_output"]
-        assert answer["findings"] is not None
-        return answer
-    except (ValueError, KeyError, TypeError, AssertionError):
+        return how.findings(json.loads(done.stdout)["structured_output"])
+    except (ValueError, KeyError, TypeError):
         said = (done.stderr.strip() or done.stdout.strip() or f"exit {done.returncode}").splitlines()[-1]
         raise Unread(f"the reader gave no answer: {said[:200]}") from None
 
 
-def instructions() -> str:
+def instructions(how: Reader) -> str:
     """The reader's own, then the strike test as SKILL.md has it."""
     test = re.search(r"^## The strike test\n.*?(?=^## )", (HERE / "SKILL.md").read_text(), re.M | re.S)
-    return f"{(HERE / 'COLD-READER.md').read_text()}\n{test[0]}"
+    return f"{(HERE / how.told).read_text()}\n{test[0]}"
 
 
 def main(args: Args, browse: Callable[[str, Path], list[dict]] = chromium,
-         read: Callable[[str, Path], dict] | None = None) -> int:
+         read: Callable[[str, Path], list[dict]] | None = None) -> int:
     read = read or partial(reader, page=args.page)
     file = None if is_app(args.page) else Path(args.page)
     html = file.read_text() if file else ""
@@ -308,7 +321,7 @@ def main(args: Args, browse: Callable[[str, Path], list[dict]] = chromium,
         try:
             screens = [listed(s["after"], s["words"], EACH if at else LISTED) for at, s in enumerate(browse(args.page, shots))]
             if not args.words:
-                findings = findings_of(answered(screens, shots, read), screens)
+                findings = placed(answered(screens, shots, read), screens)
         except Unread as e:
             unread = str(e)
     if file and file.read_text() != html:
@@ -334,7 +347,7 @@ def is_app(page: str) -> bool:
     return page.startswith(("http://", "https://"))
 
 
-def answered(screens: list[dict], shots: Path, read: Callable[[str, Path], dict]) -> dict:
+def answered(screens: list[dict], shots: Path, read: Callable[[str, Path], list[dict]]) -> list[dict]:
     """What the reader says of the page: with its pictures, or, where that brings no answer, of the words alone, which a slow line carries."""
     pictures = sorted(shots.glob("*.jpg"), key=lambda p: int(p.stem))
     try:
@@ -345,18 +358,49 @@ def answered(screens: list[dict], shots: Path, read: Callable[[str, Path], dict]
         return read(asked(screens, []), shots)
 
 
-def findings_of(answer: dict, screens: list[dict]) -> list[dict]:
-    """The reader's weightiest findings, each with the entry it names by number; one that names none keeps its place alone."""
+def struck(answer: dict) -> list[dict]:
+    """What the strike test did not let pass. Its `show` is a control that does not say what it does."""
+    return [{"kind": "strike" if a["verdict"] == "strike" else "control", "stop": False, "entry": a["entry"], "where": "", "why": a["why"],
+             "instead": a["least"] if a["verdict"] == "strike" else a["instead"]} for a in answer["entries"] if a["verdict"] != "pass"]
+
+
+def weightiest(answer: dict) -> list[dict]:
+    said = sorted((f for f in answer["findings"] if f["weight"] >= SAYS), key=lambda f: -f["weight"])
+    return [{"kind": f["kind"], "stop": f["weight"] == STOPS, "entry": f["entry"], "where": f["where"], "why": f["why"], "instead": f["instead"]} for f in said[:NAMED]]
+
+
+@dataclass(frozen=True)
+class Reader:
+    """One side of the trial: what its reader is told and answers, and what of that is a finding."""
+
+    told: str
+    answers: dict
+    findings: Callable[[dict], list[dict]]
+
+
+# Which of the two reads a page is a trial on the user (model-runs/trial.py), and `shown --by page-reader` is what reads
+# it. A page nothing records what became of is on no side, an app among them, and is read by the ten questions.
+TRIAL, STRIKE_TEST, TEN_QUESTIONS = "page-reader", "strike-test", "ten-questions"
+READERS = {STRIKE_TEST: Reader("COLD-READER.md", JUDGED, struck), TEN_QUESTIONS: Reader("COLD-READER-TEN-QUESTIONS.md", FOUND, weightiest)}
+
+
+def side_of(page: str) -> str:
+    """The side the coin puts a page on, the same for each of its rounds and in every worktree."""
+    name = "" if is_app(page) else page_name(Path(page).resolve())
+    return name and (TEN_QUESTIONS if trial.heads(f"{TRIAL} {name}") else STRIKE_TEST)
+
+
+def placed(findings: list[dict], screens: list[dict]) -> list[dict]:
+    """Each finding with the entry it names by number; one that names none keeps its place alone, and goes where it gave none."""
     entries = [(s["after"], w) for s in screens for w in s["words"]]
     nowhere = ("", {"kind": "", "text": ""})
 
     def named(found: dict) -> dict:
         after, entry = entries[found["entry"] - 1] if 1 <= found["entry"] <= len(entries) else nowhere
-        return {"kind": found["kind"], "stop": found["weight"] == STOPS, "after": after, "element": entry["kind"], "text": entry["text"],
-                "where": found["where"], "why": found["why"], "instead": found["instead"]}
+        return {"kind": found["kind"], "stop": found["stop"], "after": after, "element": entry["kind"], "text": entry["text"],
+                "where": found["where"] or f"{entry['kind']} {entry['text']!r}", "why": found["why"], "instead": found["instead"]}
 
-    said = sorted((f for f in answer["findings"] if f["weight"] >= SAYS), key=lambda f: -f["weight"])
-    return [named(f) for f in said[:NAMED]]
+    return [named(f) for f in findings if f["where"] or 1 <= f["entry"] <= len(entries)]
 
 
 def listed(after: str, words: list[dict], most: int) -> dict:

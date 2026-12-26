@@ -34,7 +34,6 @@ Run the test on the finished render, over every word a reader meets there, on wh
 
 1. **Strike it** where it names what the reader already sees, what the page or its maker does, or how the page is to be read.
 2. **Ask what the reader can no longer know or do.** Where the answer is nothing, it stays struck.
-   A label cut until only its maker understands it ("good for six weeks", "23 from") is the commoner fault, so what stays reads cold.
 3. **Where something breaks, show it**: what a control will do, on the thing it acts on and before it is used; a state, by how it looks; what a search finds, by opening on it. A word comes back only where no showing carries it, and then it is the fact itself.
 
 The facts the reader came for are the page and no narration of it: an explanation's text, a name, a number, a source.
@@ -61,6 +60,6 @@ A figure that stands alone, with nothing to press, has neither.
 - Look at your own render before presenting: `render-lint` an HTML page first (its `--help` says what it reports; `--narrow` for an app or a page read in a narrow window or zoomed in) and fix every fatal finding, then Read the PNG, run what runs, open the page. Drive a page or a UI the user will use as they will, in a browser you script: through the task it is for, by keyboard and by pointer, hovering what they would hover, and fix the friction and the ugliness met on the way before showing it. Done means you have seen it explain the thing *and* look good; an ugly artifact obscures what it was meant to clarify.
 - Run one `/mx:writing-for-humans` pass over the artifact's text and fix what it finds.
 - `cold-read` an HTML page, or an app at the address it runs on, once it is otherwise done.
-  Fix each finding marked `STOP`, or keep the thing for a reason you would give the user; of the rest, fix what you agree with, since it names some on a good page too.
+  Act on what it names, a `STOP` first: fix it, or keep the thing for a reason you would give the user.
   Where it comes back unread, run the test yourself over the words `cold-read --words` lists.
 - Present it: open it and give one line on what it shows and its absolute path.
