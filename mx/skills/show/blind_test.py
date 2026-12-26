@@ -99,8 +99,8 @@ def page(data: dict, session: str) -> str:
             f'title="copy the resume command">{html.escape(session[:8])}</button>') if session else ""
     if data.get("markdown"):
         data = data | {"pairs": [p | {side: MARKDOWN.render(p[side]) for side in ("a", "b")} for p in data["pairs"]]}
-    # JSON inside a <script>: a `</` in a sample would otherwise close the element early.
-    embedded = json.dumps(data).replace("</", "<\\/")
+    # JSON inside a <script>: a `</` in a sample would otherwise close the element early, and a `<!--` before a `<script` keep it open.
+    embedded = json.dumps(data).replace("</", "<\\/").replace("<!--", "\\u003c!--")
     return (TEMPLATE.replace("{{HOUSE}}", house_css()).replace("{{TITLE}}", title)
             .replace("{{META}}", meta).replace("{{DATA}}", embedded))
 

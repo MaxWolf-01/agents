@@ -1833,7 +1833,7 @@ def render_page(reading: Reading, stamp: str, stamp_src: str) -> str:
     whole = board_graph(reading.tickets)
     graphs += '<div class="g" data-tree="*" hidden>' + (
         f'<pre class="mermaid" data-key="g:*"></pre><div class="gnote" hidden>every ticket with an edge is in a hidden tree</div>'
-        f'<script type="application/json" class="parts">{json.dumps(whole).replace("</", "<\\/")}</script>'
+        f'<script type="application/json" class="parts">{json.dumps(whole).replace("</", "<\\/").replace("<!--", "\\u003c!--")}</script>'
         if whole else '<div class="gnote">nothing waits on anything</div>'
     ) + "</div>"
 

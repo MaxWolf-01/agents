@@ -12,6 +12,7 @@ pick by its ref, written out by hand below.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+import blind_test
 import browsing
 
 SHOW = Path(__file__).resolve().parent
@@ -66,6 +68,14 @@ def test_markdown_samples_are_rendered_and_html_typed_in_them_is_text(tmp_path: 
     assert render(tmp_path, PAIRS | {"markdown": True, "pairs": [{"a": "## Heading\n\n<b>typed</b>", "b": "plain"}]}).returncode == 0
     page = (tmp_path / "blind-q4.html").read_text()
     assert "<h2>Heading<" in page and "<b>typed" not in page
+
+
+def test_a_sample_opens_and_closes_nothing_in_the_pages_script() -> None:
+    """After `<!--` and `<script` the element's own end tag no longer ends it (HTML, script data double escaped state)."""
+    page = blind_test.page(PAIRS | {"pairs": [{"a": "<!--<script>", "b": "</script>"}]}, "")
+    (data,) = re.findall(r"^const DATA = (.*)$", page, re.M)
+    assert "<!--" not in data and "</" not in data
+    assert json.loads(data)["pairs"] == [{"a": "<!--<script>", "b": "</script>"}]
 
 
 # Each defect the docstring names, and the words the refusal names it by: the broken field's own

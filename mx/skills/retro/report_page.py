@@ -904,7 +904,7 @@ def page_of(text: str, committed: list[Version], saved: dict | None, root: Path,
         .replace("__FLAT__", flat)
         .replace("__FULL__", full_report(title, run_line, intro, sections, entries, ids))
         .replace("__ABOUT__", ABOUT + f"<details><summary>Rulings read before this run</summary>{linkify(md.render(intro), ids)}</details>")
-        .replace("__DATA__", json.dumps(page_data).replace("</", "<\\/"))
+        .replace("__DATA__", json.dumps(page_data).replace("</", "<\\/").replace("<!--", "\\u003c!--"))
     )
 
 
