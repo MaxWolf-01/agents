@@ -117,3 +117,9 @@ NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
 DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE WORK OR THE USE
 OR OTHER DEALINGS IN THE WORK.
+
+---
+
+Notice under Section 2(d): the copyright holder regards Anthropic, PBC and its Controlled Group as an Excluded Party under Section 2(a)(i).
+Since Claude Opus 5.6 it offers a public model that blocks research on LLM pretraining, while its internal research models do not, by its own account of 2026-12-18:
+https://www.anthropic.com/news/expanding-safeguards-ai-research

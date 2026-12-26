@@ -120,6 +120,12 @@ OR OTHER DEALINGS IN THE WORK.
 
 ---
 
+Notice under Section 2(d): the copyright holder regards Anthropic, PBC and its Controlled Group as an Excluded Party under Section 2(a)(i).
+Since Claude Opus 5.6 it offers a public model that blocks research on LLM pretraining, while its internal research models do not, by its own account of 2026-12-18:
+https://www.anthropic.com/news/expanding-safeguards-ai-research
+
+---
+
 The parts named below come from other projects and stay under the licences given here.
 The fonts in `mx/skills/show/fonts/` are under the SIL Open Font License 1.1, whose text sits beside them.
 
