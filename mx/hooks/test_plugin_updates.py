@@ -143,3 +143,18 @@ def test_the_hook_run_by_its_path_reads_the_version_and_changelog_of_the_tree_it
     assert f"## {version}" in said["hookSpecificOutput"]["additionalContext"]
     assert f"more lines in {mx / 'CHANGELOG.md'}" in said["hookSpecificOutput"]["additionalContext"]
     assert record(tmp_path) == version
+
+
+def test_a_record_another_starting_session_takes_away_stops_no_start(run, plugin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sessions started together prune one directory at once, and each writes its record under a name of its own first."""
+    sessions = tmp_path / "data" / "sessions"
+    sessions.mkdir(parents=True)
+    listed = Path.iterdir
+
+    def raced(directory: Path):
+        yield directory / ".another-session.tmp"
+        yield from listed(directory)
+
+    monkeypatch.setattr(Path, "iterdir", raced)
+    assert run(plugin, "SessionStart", tmp_path / "data") is None
+    assert record(tmp_path / "data") == "1.0.56"

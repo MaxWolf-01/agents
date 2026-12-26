@@ -18,6 +18,7 @@ record yet comes from a session that started before this hook existed and has si
 onto it; the agent hears that much, without entries, since the version it came from is unknown.
 """
 
+import contextlib
 import json
 import re
 import sys
@@ -78,8 +79,9 @@ def main(root: Path = ROOT) -> None:
     started = event.kind == "session start"
     if started:
         for old in sessions.iterdir():
-            if old != record and time.time() - old.stat().st_mtime > KEPT:
-                old.unlink(missing_ok=True)
+            with contextlib.suppress(FileNotFoundError):  # another session starting beside this one renamed or deleted it
+                if old != record and time.time() - old.stat().st_mtime > KEPT:
+                    old.unlink()
     if before != now:
         tmp = record.with_name(f".{record.name}.tmp")
         tmp.write_text(now + "\n")
