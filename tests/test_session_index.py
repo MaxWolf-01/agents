@@ -66,10 +66,6 @@ def session(home: Path, n: int, entries: list = SAID, project: str = "-home-x", 
     return path
 
 
-def rows() -> dict[str, dict]:
-    return si.load_index()
-
-
 # --- a row
 
 
@@ -78,7 +74,7 @@ def test_a_session_gets_a_row_of_what_was_said_when_and_under_what_name(home: Pa
                       entry("user", "exactly fifteen"), entry("user", "sixteen letters!", "2026-03-01T11:30:29Z", slug="calm-fox")])
     before = datetime.now().replace(microsecond=0)
     si.main(si.Args())
-    row = rows()[SID(1)]
+    row = si.load_index()[SID(1)]
     assert before <= datetime.fromisoformat(row.pop("indexed_at")) <= datetime.now()
     (sent,) = SENT
     assert row == {"session_id": SID(1), "project": "-home-x", "date": "2026-03-01", "n_msgs": "4", "n_subst": "2", "chars": str(len(sent)),
@@ -93,7 +89,7 @@ def test_a_long_transcript_reaches_the_model_as_its_two_ends(home: Path, model: 
     (sent,) = SENT
     head, tail = sent.split("\n\n[... middle truncated ...]\n\n")
     assert len(head) == len(tail) == si.CAP_CHARS // 2
-    assert "START" in head and "END" in tail and int(rows()[SID(1)]["chars"]) > si.CAP_CHARS
+    assert "START" in head and "END" in tail and int(si.load_index()[SID(1)]["chars"]) > si.CAP_CHARS
 
 
 def test_a_session_with_no_timestamp_is_dated_by_its_file(home: Path, model: list[str]):
@@ -102,7 +98,7 @@ def test_a_session_with_no_timestamp_is_dated_by_its_file(home: Path, model: lis
     assert (si.scan_meta(path), si.session_date(None, path)) == ((None, None, ""), "1971-01-01")
     session(home, 2, [{"type": role, "message": {"content": "hi"}} for role in ("user", "assistant")], hours=48)
     si.main(si.Args(reindex=SID(2)))
-    assert rows()[SID(2)]["duration_min"] == "0"
+    assert si.load_index()[SID(2)]["duration_min"] == "0"
 
 
 @pytest.mark.parametrize(("answers", "name", "tags"), [
@@ -121,7 +117,7 @@ def test_an_answer_with_no_name_in_it_is_a_failure_and_no_row(home: Path, model:
     model[:] = [answer]
     session(home, 1)
     si.main(si.Args())
-    assert "0 ineligible, 1 failed." in capsys.readouterr().out and rows() == {}
+    assert "0 ineligible, 1 failed." in capsys.readouterr().out and si.load_index() == {}
 
 
 # --- which sessions
@@ -142,10 +138,10 @@ def test_a_session_is_taken_up_once_it_settles_and_again_once_it_goes_on(home: P
     os.utime(path, (time.time() + 90,) * 2)
     model[:] = ["later-name\nqa"]
     assert ran(settle_hours=-1, days=1) == ["1 to index (0 up to date, 0 deferred by --settle-hours)", "Indexed 1 (1 re-indexed), 0 ineligible, 0 failed."]
-    assert [(r["name"], r["tags"]) for r in rows().values()] == [("later-name", "qa")]
+    assert [(r["name"], r["tags"]) for r in si.load_index().values()] == [("later-name", "qa")]
     model[:] = ["asked-for\nqa"]
     assert ran(reindex=SID(1)) == ["1 to index (0 up to date, 0 deferred by --settle-hours)", "Indexed 1 (1 re-indexed), 0 ineligible, 0 failed."]
-    assert [r["name"] for r in rows().values()] == ["asked-for"] and len(si.INDEX_PATH.read_text().splitlines()) == 2
+    assert [r["name"] for r in si.load_index().values()] == ["asked-for"] and len(si.INDEX_PATH.read_text().splitlines()) == 2
     with pytest.raises(SystemExit) as ended:
         ran(reindex=SID(9))
     assert ended.value.code == 1
@@ -155,9 +151,9 @@ def test_a_session_that_waits_or_is_up_to_date_holds_up_none_after_it(home: Path
     for n in range(1, 7):  # taken in the order of their projects: every other one still settling
         session(home, n, project=f"-p{n}", hours=(48, 1)[n % 2])
     si.main(si.Args())
-    assert set(rows()) == {SID(2), SID(4), SID(6)}
+    assert set(si.load_index()) == {SID(2), SID(4), SID(6)}
     si.main(si.Args(settle_hours=0))
-    assert set(rows()) == {SID(n) for n in range(1, 7)}
+    assert set(si.load_index()) == {SID(n) for n in range(1, 7)}
     assert len(SENT) == 6
 
 
@@ -208,7 +204,7 @@ def test_one_broken_session_leaves_the_others_indexed(home: Path, model: list[st
     si.main(si.Args())
     out = capsys.readouterr().out
     assert "Indexed 1 (0 re-indexed), 0 ineligible, 1 failed." in out and "failed: UnicodeDecodeError" in out
-    assert list(rows()) == [SID(2)]
+    assert list(si.load_index()) == [SID(2)]
 
 
 # --- the index itself

@@ -40,14 +40,14 @@ def hunks(draw) -> list[dict]:
     return drawn
 
 
-def side(start: int, n: int, short: bool) -> str:
-    """git leaves out a count of one, and numbers an empty side from the line before it."""
-    return str(start) if n == 1 and short else f"{start},{n}"
+def side(start: int, n: int) -> str:
+    """git leaves out a count of one."""
+    return str(start) if n == 1 else f"{start},{n}"
 
 
 def written(hunk: dict) -> list[str]:
     olds, news = (sum(tag != other for tag, *_ in hunk["lines"]) for other in (ADDED, GONE))
-    head = f"@@ -{side(hunk['os'], olds, True)} +{side(hunk['ns'], news, True)} @@" + (f" {hunk['header']}" if hunk["header"] else "")
+    head = f"@@ -{side(hunk['os'], olds)} +{side(hunk['ns'], news)} @@" + (f" {hunk['header']}" if hunk["header"] else "")
     return [head, *(" +-"[tag] + words for tag, _, _, words in hunk["lines"])]
 
 

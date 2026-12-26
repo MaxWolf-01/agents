@@ -71,7 +71,7 @@ def test_a_limit_nothing_reaches_leaves_the_listing_as_tree_wrote_it(entries: li
 class Commands:
     """Stands in for subprocess: git answers what the case says, and tree and the pager are only written down."""
 
-    PIPE, DEVNULL = subprocess.PIPE, subprocess.DEVNULL
+    PIPE = subprocess.PIPE
 
     def __init__(self, git: dict[str, str], listing: str = ""):
         self.git, self.listing, self.asked, self.paged, self.stdout = git, listing, [], None, self
