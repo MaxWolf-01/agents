@@ -122,7 +122,7 @@ generated_value = st.text(ALNUM + "-_+/", min_size=20, max_size=60).filter(
 
 @checked(60)
 @given(st.sampled_from(["API_KEY", "GITHUB_TOKEN", "client_secret", "DB_PASSWORD", "MY_PAT", "apikey", "aws_access_key", "Credentials"]),
-       st.sampled_from(["=", ": ", " = ", ":", "='", '="', "=`"]), generated_value)
+       st.sampled_from(["=", ": ", " = ", ":", "='", '="', "=`", '=\\"', '": "', '":"', '\\": \\"', '\\\\\\": \\\\\\"']), generated_value)
 def test_a_generated_value_given_to_a_credentials_name_is_found_whole(name: str, gives: str, value: str):
     assert found(f"export {name}{gives}{value}") == [("env_assignment", value)]
 
@@ -169,7 +169,7 @@ def test_every_credential_of_a_line_is_found_past_a_placeholder_and_one_two_rule
 
 @pytest.mark.parametrize(("before", "name"), [
     ("GITHUB_TOKEN=", "GITHUB_TOKEN"), ("export GITHUB_TOKEN = '", "GITHUB_TOKEN"), ('githubToken: "', "githubToken"), ("gh_auth: Bearer ", "gh_auth"),
-    ("AUTH=token ", "AUTH"), ("ok\\nGITHUB_TOKEN=", "GITHUB_TOKEN"),
+    ("AUTH=token ", "AUTH"), ("ok\\nGITHUB_TOKEN=", "GITHUB_TOKEN"), ('{"github_token": "', "github_token"), ('{\\"githubToken\\":\\"', "githubToken"),
     ("here is my key: ", None), ("see ", None), ("GITHUB_TOKEN= or rather ", None),
 ])
 def test_the_variable_a_credential_was_given_to_is_named_and_prose_is_not(before: str, name: str | None):
