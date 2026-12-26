@@ -1,4 +1,4 @@
-"""Checks for cold-read and the mark it leaves.
+"""Checks for cold-read, over pages and texts, and the mark it leaves.
 
 The seam is `main`, with a stand-in for the browser, which hands it a page's screens, and one for the reader, which
 hands it an answer; the page's words themselves are read in Chromium, a full-path check. The oracle is
@@ -212,6 +212,76 @@ def test_findings_are_printed_with_where_they_stand_and_what_to_put_instead(page
     assert out.splitlines() == ["1. STOP control, the tick (after a click on 'look'): What ticking does is unsaid. Instead: A count on the button.",
                                 "2. strike, 'one at a time': The rows show it."]
     assert "2 findings, 1 of them a stop" in err
+
+
+def no_browser(page: str, shots: Path) -> list[dict]:
+    raise AssertionError("a text is not rendered")
+
+
+@pytest.mark.parametrize("name, text", [
+    ("uploads.md", "# Uploads\n\n\fThey retry.\r\n"),
+    ("Panel.tsx", "export const Panel = () =>\n\n  <button>Go</button>\n"),
+    ("Panel.vue", "<template>\n\n  <button>Go</button>\n</template>"),
+    ("panel.component.html", "<p>\n\n  {{ said }}</p>"),
+    ("retry", "#!/bin/sh\n\n  exec true\n"),
+])
+def test_a_text_is_read_by_its_own_line_numbers_and_left_as_it_is(name: str, text: str, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    file = tmp_path / name
+    file.write_bytes(text.encode())
+    third = text.split("\n")[2].rstrip("\r")
+    prompts = []
+
+    def read(prompt: str, shots: Path) -> list[dict]:
+        prompts.append(prompt)
+        return cold_read.by_line(answer(found(3, where="'it'"), found(0, where="the whole")))
+
+    assert main(Args(str(file), json=True), no_browser, read) == 1
+    said = json.loads(capsys.readouterr().out)
+    assert [(f["where"], f["element"], f["text"]) for f in said["findings"]] == [("line 3, 'it'", "line 3", third), ("the whole", "", "")]
+    assert name in prompts[0] and f"\n3. {third}" in prompts[0]
+    assert file.read_bytes() == text.encode()
+
+
+@pytest.mark.parametrize("name, content, why", [
+    ("shot.png", b"\x89PNG\r\n\x1a\n\0", "not UTF-8 text"), ("core", b"a\0b", "not UTF-8 text"), ("rows.csv", b"a,b", "data"),
+    ("figure.svg", b"<svg/>", "a drawing"), ("empty.md", b" \n", "empty"), ("show", None, "a directory"),
+    ("bundle.js", b"x" * 200_001, "its first line alone"),
+])
+def test_a_file_it_cannot_read_comes_back_unread_saying_why_and_unchanged(name: str, content: bytes | None, why: str, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    file = tmp_path / name
+    file.mkdir() if content is None else file.write_bytes(content)
+    code, said = run(file, capsys, [], Reader())
+    assert code == 2 and said["unread"].startswith(why if why != "empty" else "the file is empty")
+    assert content is None or file.read_bytes() == content
+
+
+def test_a_long_text_is_read_in_whole_lines_and_says_how_many_are_left(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    file = tmp_path / "long.py"
+    file.write_text(("x" * 99_999 + "\n") * 5)
+    read = Reader(answer())
+    _, said = run(file, capsys, [], read)
+    assert (len(said["screens"][0]["words"]), said["screens"][0]["more"]) == (2, 3)
+    assert read.prompts[0].endswith("3 more lines are not listed")
+
+
+@pytest.mark.parametrize("name, told, test", [("notes.md", "COLD-READER-DOCUMENT.md", "# AI prose tells"), ("Panel.tsx", "COLD-READER-SOURCE.md", "## The strike test")])
+def test_a_text_gets_the_reader_of_its_kind_and_is_on_no_side_of_the_trial(name: str, told: str, test: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    """In a directory whose pages are on the trial."""
+    file = tmp_path / "agent" / "show" / "banks" / name
+    file.parent.mkdir(parents=True)
+    file.write_text("Two banks\n")
+    ran = []
+
+    def model(command: list[str], **how) -> SimpleNamespace:
+        ran.append(command)
+        return SimpleNamespace(stdout=json.dumps({"structured_output": answer(found(1))}), stderr="", returncode=0)
+
+    monkeypatch.setattr(cold_read, "reader", partial(cold_read.reader, run=model))
+    assert main(Args(str(file)), no_browser) == 1
+    given = dict(zip(ran[0], ran[0][1:]))
+    assert SCRIPT.with_name(told).read_text() in given["--system-prompt"] and test in given["--system-prompt"]
+    assert "## The cold reader" in given["--system-prompt"] and "--tried" not in ran[0]
+    assert "line 1, the count" in capsys.readouterr().out
 
 
 @pytest.fixture

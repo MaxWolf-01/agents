@@ -3,10 +3,22 @@
 # requires-python = ">=3.11"
 # dependencies = ["tyro", "playwright"]
 # ///
-"""Have a page read by a model that did not make it, which names what the person it is for would stop at.
+"""Have a page, a document or source code read by a model that did not make it, which names what the person it is for would stop at.
 
-PAGE is an HTML file, or the address of an app that is running. It is rendered at rest at 1400px and every word a reader
-sees there listed with the kind of element it sits in; the reader gets both, the render and the list.
+PAGE is a file, or the address of an app that is running. What the file is decides how it is read:
+- a page (.html, .htm) or an address is rendered, as below;
+- a document (.md, .mdx, .markdown, .rst, .adoc, .org, .tex, .txt) is read as its text, line by line, for its prose;
+- any other text file is read as source, line by line, for its names and comments, and for the words and controls it
+puts on a screen. Whether the code works is not judged.
+
+A component is source: it is read in the states its code holds, and not rendered. To have its render read, give the
+address it runs at. Of a text the reader gets the first 200,000 characters, in whole lines.
+
+Data (.json, .jsonl, .csv, .tsv, .log, .lock), an .svg, a file that is not UTF-8 text, an empty one and a directory come
+back unread, saying why.
+
+A page is rendered at rest at 1400px and every word a reader sees there listed with the kind of element it sits in; the
+reader gets both, the render and the list.
 
 It then clicks the page's controls, each on a fresh copy of the page, and lists the words each click brings up: two
 controls of each alike group, ten screens at most, one click deep, and forty entries of each. What a hover, a typed word
@@ -16,9 +28,9 @@ server and changes nothing there: every request but a GET is refused, and nothin
 A page still loading after 8 s is read as it stands without what it loads from elsewhere, and one that never comes to
 rest as it stands then. A reader that gives no answer is asked once more, with the words alone.
 
-Each run reads the page anew. It leaves one `<meta name="cold-read">` line in a file, which holds for the page's content
+Each run reads the file anew. In a page it leaves one `<meta name="cold-read">` line, which holds for the page's content
 as it stands: `read`, or `unread: <why>` where the page did not render or the reader gave no answer. Any later change to
-the page voids it. A page that changed while it was read is left as it is. An address gets no mark.
+the page voids it. A page that changed while it was read is left as it is. Nothing else gets a mark.
 
 A finding is one thing in one place, under one of these kinds:
 
@@ -42,8 +54,9 @@ JSON schema (--json):
      "findings": [{"kind": str, "stop": bool, "after": str, "element": str, "text": str, "where": str, "why": str, "instead": str}]}
 
 `after` is the control whose click brings the words up, empty for the page as it opens; `more` counts its entries that
-nobody read. `text` is the entry a finding is about and `element` its kind, both empty for a finding on none; `instead`
-of a `strike` is what stays, empty where all of it goes.
+nobody read. A document or source is one screen, each line of it an entry of the kind `line <n>`. `text` is the entry a
+finding is about and `element` its kind, both empty for a finding on none; `instead` of a `strike` is what stays, empty
+where all of it goes.
 
 With --words, `findings` is empty and PAGE is left as it is.
 
@@ -53,6 +66,8 @@ Examples:
 
     cold-read agent/show/upload-retries/index.html
     cold-read 'http://127.0.0.1:5199/?view=list'
+    cold-read docs/uploads.md
+    cold-read src/UploadPanel.tsx
     cold-read page.html --words
     cold-read page.html --json | jq -r '.findings[] | select(.stop) | .why'
 """
@@ -98,6 +113,7 @@ SCALE = 0.6  # of a picture: the reader has the words beside it, and a slow line
 LISTED = 500  # entries the reader gets
 ALIKE, OPENED = 2, 10  # controls of one kind that are clicked, and the screens clicks bring up that the reader gets
 EACH = 40  # entries of one such screen
+CHARACTERS = 200_000  # of a text the reader gets
 STOPS, SAYS, NAMED = 3, 2, 10  # the weight of a finding nobody gets past, the least weight that is named, and how many are
 
 # Every word on the page a reader sees, in document order, gathered by the nearest box it is laid out in, so a sentence
@@ -171,21 +187,29 @@ JUDGED = {  # what the strike test's reader answers
         "properties": {"entry": {"type": "integer"}, "least": TEXT, "does": TEXT,
                        "verdict": {"enum": ["pass", "strike", "show"]}, "why": TEXT, "instead": TEXT}}}},
 }
+PAGE, DOCUMENT, SOURCE = "page", "document", "source"
+DOCUMENTS = (".md", ".mdx", ".markdown", ".rst", ".adoc", ".org", ".tex", ".txt")
+DATA = (".json", ".jsonl", ".csv", ".tsv", ".log", ".lock")
+
 KINDS = ("unclear", "mark", "control", "strike", "too much", "tell", "place", "uneven", "rough", "missing")
-FOUND = {  # what the ten questions' reader answers
-    "type": "object", "required": ["came_for", "findings"], "additionalProperties": False,
-    "properties": {"came_for": TEXT, "findings": {"type": "array", "items": {
-        "type": "object", "required": ["kind", "entry", "where", "why", "instead", "weight"], "additionalProperties": False,
-        "properties": {"kind": {"enum": list(KINDS)}, "entry": {"type": "integer"}, "where": TEXT, "why": TEXT, "instead": TEXT, "weight": {"enum": [1, 2, 3]}}}}},
-}
+
+
+def found(*kinds: str) -> dict:
+    """What a reader answers that names findings of these kinds."""
+    return {
+        "type": "object", "required": ["came_for", "findings"], "additionalProperties": False,
+        "properties": {"came_for": TEXT, "findings": {"type": "array", "items": {
+            "type": "object", "required": ["kind", "entry", "where", "why", "instead", "weight"], "additionalProperties": False,
+            "properties": {"kind": {"enum": list(kinds)}, "entry": {"type": "integer"}, "where": TEXT, "why": TEXT, "instead": TEXT, "weight": {"enum": [1, 2, 3]}}}}},
+    }
 
 
 @dataclass
 class Args:
     page: Annotated[str, tyro.conf.Positional]
-    """The HTML file to read, or the address of an app that is running."""
+    """The file to read, or the address of an app that is running."""
     words: bool = False
-    """List the page's words and have nobody read them."""
+    """List the words, or a text's lines, and have nobody read them."""
     json: bool = False
     """Print one JSON object."""
 
@@ -286,10 +310,10 @@ def rendered(pw: Playwright, page: str, shots: Path) -> list[dict]:  # pragma: n
     return screens
 
 
-def reader(prompt: str, shots: Path, page: str, run: Callable = subprocess.run) -> list[dict]:
-    """What the page's reader answers to `prompt`, the pictures in `shots` open to it, as findings that name their entry by number."""
-    side = side_of(page)
-    how = READERS[side or TEN_QUESTIONS]
+def reader(prompt: str, shots: Path, page: str, run: Callable = subprocess.run, kind: str = PAGE) -> list[dict]:
+    """What the reader of such a file answers to `prompt`, the pictures in `shots` open to it, as findings that name their entry by number."""
+    side = side_of(page) if kind == PAGE else ""
+    how = READERS[side or (TEN_QUESTIONS if kind == PAGE else kind)]
     done = run(
         [str(MODEL_RUNS), "run", "--site", "cold-read", "--about", page if is_app(page) else str(Path(page).resolve()),
          *(["--tried", f"{TRIAL}={side}"] if side else []), "--model", MODEL, "--effort", EFFORT, "--timeout", str(TIMEOUT_S),
@@ -304,31 +328,42 @@ def reader(prompt: str, shots: Path, page: str, run: Callable = subprocess.run) 
 
 
 def instructions(how: Reader) -> str:
-    """The reader's own, then the strike test as SKILL.md has it."""
-    test = re.search(r"^## The strike test\n.*?(?=^## )", (HERE / "SKILL.md").read_text(), re.M | re.S)
-    return f"{(HERE / how.told).read_text()}\n{test[0]}"
+    """The reader's own, then the tests it applies, as their skills have them."""
+    return "\n".join([(HERE / how.told).read_text(), *(section(*test) for test in how.tests)])
+
+
+def section(file: str, heading: str) -> str:
+    """The section of a skill's file under `heading`; the whole file where that is empty."""
+    text = (HERE / file).read_text()
+    return re.search(rf"^## {re.escape(heading)}\n.*?(?=^## |\Z)", text, re.M | re.S)[0] if heading else text
 
 
 def main(args: Args, browse: Callable[[str, Path], list[dict]] = chromium,
          read: Callable[[str, Path], list[dict]] | None = None) -> int:
-    read = read or partial(reader, page=args.page)
     file = None if is_app(args.page) else Path(args.page)
-    html = file.read_text() if file else ""
+    stood = file.read_bytes() if file and not file.is_dir() else b""
+    kind = ""
     screens: list[dict] = []
     findings: list[dict] = []
     unread = ""
     with tempfile.TemporaryDirectory(prefix="cold-read-") as scratch:
         shots = Path(scratch)
         try:
-            screens = [listed(s["after"], s["words"], EACH if at else LISTED) for at, s in enumerate(browse(args.page, shots))]
+            kind = kind_of(file, stood) if file else PAGE
+            if kind == PAGE:
+                screens = [listed(s["after"], s["words"], EACH if at else LISTED) for at, s in enumerate(browse(args.page, shots))]
+                ask = partial(asked, screens)
+            else:
+                screens = [lines_of(stood.decode())]
+                ask = partial(asked_of_text, screens[0], file.name)
             if not args.words:
-                findings = placed(answered(screens, shots, read), screens)
+                findings = placed(answered(ask, shots, read or partial(reader, page=args.page, kind=kind)), screens)
         except Unread as e:
             unread = str(e)
-    if file and file.read_text() != html:
-        unread = "the page changed while it was read"
-    elif file and not args.words:
-        file.write_text(marked(html, f"unread: {unread}" if unread else "read"))
+    if file and kind and file.read_bytes() != stood:
+        unread = f"the {kind} changed while it was read"
+    elif file and kind == PAGE and not args.words:
+        file.write_text(marked(file.read_text(), f"unread: {unread}" if unread else "read"))
     if args.json:
         print(json.dumps({"page": args.page, "unread": unread, "screens": screens, "findings": findings}, indent=1))
     else:
@@ -348,15 +383,51 @@ def is_app(page: str) -> bool:
     return page.startswith(("http://", "https://"))
 
 
-def answered(screens: list[dict], shots: Path, read: Callable[[str, Path], list[dict]]) -> list[dict]:
-    """What the reader says of the page: with its pictures, or, where that brings no answer, of the words alone, which a slow line carries."""
+def kind_of(file: Path, content: bytes) -> str:
+    """How a file is read. Raises Unread, saying what cannot be done with it, for one that is not."""
+    name = file.name.lower()
+    if file.is_dir():
+        raise Unread("a directory: give one file of it")
+    if name.endswith((".html", ".htm")) and not name.endswith(".component.html"):  # Angular's template, which only its app renders
+        return PAGE
+    if name.endswith(".svg"):
+        raise Unread("a drawing is judged by its look, and only a page is rendered: put it in an HTML page and give that")
+    if name.endswith(DATA):
+        raise Unread("data has no wording to judge: give the page or the document that shows it")
+    try:
+        text = content.decode()
+    except UnicodeDecodeError:
+        text = "\0"
+    if "\0" in text:
+        raise Unread("not UTF-8 text, so there are no lines to read: a picture can be read in an HTML page that shows it")
+    if not text.strip():
+        raise Unread("the file is empty")
+    return DOCUMENT if name.endswith(DOCUMENTS) else SOURCE
+
+
+def lines_of(text: str) -> dict:
+    """A text as one screen, its nth entry its nth line, as many whole lines as the reader gets."""
+    lines, left = [line.removesuffix("\r") for line in text.removesuffix("\n").split("\n")], CHARACTERS
+    words = []
+    for n, line in enumerate(lines, start=1):
+        left -= len(line) + 1
+        if left < 0:
+            break
+        words.append({"kind": f"line {n}", "text": line, "times": 1})
+    if not words:
+        raise Unread(f"its first line alone is longer than the {CHARACTERS:,} characters a reader gets")
+    return {"after": "", "words": words, "more": len(lines) - len(words)}
+
+
+def answered(ask: Callable[[list[Path]], str], shots: Path, read: Callable[[str, Path], list[dict]]) -> list[dict]:
+    """What the reader says to what `ask` makes of the pictures: with its pictures, or, where that brings no answer, of the words alone, which a slow line carries."""
     pictures = sorted(shots.glob("*.jpg"), key=lambda p: int(p.stem))
     try:
-        return read(asked(screens, pictures), shots)
+        return read(ask(pictures), shots)
     except Unread:
         for picture in pictures:
             picture.unlink()
-        return read(asked(screens, []), shots)
+        return read(ask([]), shots)
 
 
 def struck(answer: dict) -> list[dict]:
@@ -370,11 +441,17 @@ def weightiest(answer: dict) -> list[dict]:
     return [{"kind": f["kind"], "stop": f["weight"] == STOPS, "entry": f["entry"], "where": f["where"], "why": f["why"], "instead": f["instead"]} for f in said[:NAMED]]
 
 
+def by_line(answer: dict) -> list[dict]:
+    """The weightiest, each placed by its line."""
+    return [{**f, "where": f"line {f['entry']}{', ' + f['where'] if f['where'] else ''}" if f["entry"] > 0 else f["where"]} for f in weightiest(answer)]
+
+
 @dataclass(frozen=True)
 class Reader:
-    """One side of the trial: what its reader is told and answers, and what of that is a finding."""
+    """What a reader is told, the tests it applies (a skill's file and the heading in it), what it answers, and what of that is a finding."""
 
     told: str
+    tests: tuple[tuple[str, str], ...]
     answers: dict
     findings: Callable[[dict], list[dict]]
 
@@ -382,7 +459,17 @@ class Reader:
 # Which of the two reads a page is a trial on the user (model-runs/trial.py), and `shown --by page-reader` is what reads
 # it. A page nothing records what became of is on no side, an app among them, and is read by the ten questions.
 TRIAL, STRIKE_TEST, TEN_QUESTIONS = "page-reader", "strike-test", "ten-questions"
-READERS = {STRIKE_TEST: Reader("COLD-READER.md", JUDGED, struck), TEN_QUESTIONS: Reader("COLD-READER-TEN-QUESTIONS.md", FOUND, weightiest)}
+STRIKES = (("SKILL.md", "The strike test"),)
+PROSE = "../writing-for-humans/SKILL.md"
+COLD = ((PROSE, "The cold reader"), (PROSE, "One home per fact"))
+READERS = {
+    STRIKE_TEST: Reader("COLD-READER.md", STRIKES, JUDGED, struck),
+    TEN_QUESTIONS: Reader("COLD-READER-TEN-QUESTIONS.md", STRIKES, found(*KINDS), weightiest),
+    DOCUMENT: Reader("COLD-READER-DOCUMENT.md", (*COLD, ("../writing-for-humans/CATALOGUE.md", "")),
+                     found("unclear", "strike", "too much", "tell", "place", "missing"), by_line),
+    SOURCE: Reader("COLD-READER-SOURCE.md", (*COLD, *STRIKES),
+                   found("unclear", "mark", "control", "strike", "too much", "place", "missing"), by_line),
+}
 
 
 def side_of(page: str) -> str:
@@ -446,6 +533,12 @@ def asked(screens: list[dict], pictures: list[Path]) -> str:
             lines.append(f"{n}. [{w['kind']}] {w['text'] or '(no words)'}{times(w)}")
         lines += [f"{s['more']} more entries are not listed"] if s["more"] else []
     return "\n".join(lines)
+
+
+def asked_of_text(screen: dict, name: str, pictures: list[Path]) -> str:
+    """The prompt for the reader of a text, which has no pictures."""
+    return "\n".join([f"The file {name}, its lines numbered:", "", *(f"{n}. {w['text']}" for n, w in enumerate(screen["words"], start=1)),
+                      *([f"{screen['more']} more lines are not listed"] if screen["more"] else [])])
 
 
 def cli() -> None:
