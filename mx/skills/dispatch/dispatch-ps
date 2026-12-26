@@ -30,22 +30,25 @@ set -u
 
 root=${1:?usage: dispatch-ps <root> [--follow]}
 case $root in /*) ;; *) root=$HOME/$root ;; esac
-# A repo named `.dotfiles` stages `.dotfiles-<base>`, which a plain glob skips.
-shopt -s dotglob
 
 # The epoch second: the clock's, or a check's stand-in, the file DISPATCH_CLOCK names holding it.
 second() { if [ -n "${DISPATCH_CLOCK:-}" ]; then echo "$(<"$DISPATCH_CLOCK")"; else date +%s; fi; }
 
 pane_of() { awk -v n="$1" 'BEGIN { s = "n" } $1 == n { s = "y" } END { print s }' <<<"$sessions"; }
 
+# Every scratch dir, one a line. A base branch with a slash in its name puts its own further down; what a run or a spawn
+# leaves in one holds none.
+scratch_dirs() {
+    find -H "$root" -mindepth 2 \( -name '*.plugin' -o -name '*.home' -o -name 'install-*' -o -name 'mx-agy' \) -prune \
+        -o -name config -type f -printf '%h\n' 2>/dev/null | sort
+}
+
 scan() {
     now=$(second)
     # One listing answers every session question below; with no tmux server it
     # is empty and every pane reads `n`, which is the truth.
     sessions=$(tmux ls -F '#{session_name}' 2>/dev/null)
-    for dir in "$root"/*/; do
-        dir=${dir%/}
-        [ -f "$dir/config" ] || continue
+    while IFS= read -r -u 3 dir; do
         repo=$(sed -n 's/^repo=//p' "$dir/config" | head -1)
         # A scratch dir staged before v1.0 is per feature, not per base branch, and
         # its worktrees carry the feature's name after the repo's.
@@ -92,7 +95,7 @@ scan() {
             printf '%s/%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
                 "$repo" "$base" "${ticket:-?}" "$state" "$age" "$idle" "$name" "$(pane_of "$name")" "$detail"
         done
-    done
+    done 3< <(scratch_dirs)
 }
 
 case ${2:-} in
@@ -107,13 +110,14 @@ esac
 # live run. Whatever a scan comes to read beyond these has to be watched here
 # too, or a follow goes stale on it.
 watched() {
-    local runners
-    find "$root" -mindepth 1 -maxdepth 2 -printf '%p %T@ %s\n' 2>/dev/null
+    local runners dirs
+    mapfile -t dirs < <(scratch_dirs)
+    find -H "$root" ${dirs[@]+"${dirs[@]}"} -maxdepth 1 -printf '%p %T@ %s\n' 2>/dev/null
     tmux ls -F '#{session_name}' 2>/dev/null
     # A manifest line from before runners were recorded ran the scratch dir's own.
     runners=$(awk -F'\t' '{ r = $4 != "" ? $4 : substr(FILENAME, 1, length(FILENAME) - 8) "run-worker.sh"
                             gsub(/[][\\.^$*+?(){}|]/, "\\\\&", r); if (!seen[r]++) print r }' \
-                  "$root"/*/manifest 2>/dev/null | paste -sd'|')
+                  /dev/null ${dirs[@]+"${dirs[@]/%//manifest}"} 2>/dev/null | paste -sd'|')
     [ -z "$runners" ] || pgrep -f -- "^bash ($runners) "
 }
 last=

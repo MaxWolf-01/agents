@@ -166,6 +166,16 @@ def test_a_finished_run_reports_its_status_line_less_the_session(tmp_path: Path,
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_worker_of_a_branch_with_a_slash_in_its_name_has_a_row(tmp_path: Path, tmux: dict[str, str]):
+    """Its scratch dir is `<repo>-feature/presets`, a level further down than the rest."""
+    d = scratch(tmp_path, "lamp", "feature/presets")
+    finished(d, spawned(d, "warm"))
+    finished(scratch(tmp_path, ".lamp", "main"), spawned(tmp_path / ".lamp-main", "light"))
+    assert sorted(row[:3] for row in rows(tmp_path, tmux)) == [[".lamp/main", "light", "exited"], ["lamp/feature/presets", "warm", "exited"]]
+
+
+@pytest.mark.starts_process
 def test_a_run_without_status_or_runner_is_gone(tmp_path: Path, tmux: dict[str, str]):
     spawned(scratch(tmp_path, "agents", "master"), "greenlet-setting")
 
