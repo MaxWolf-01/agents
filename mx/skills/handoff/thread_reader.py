@@ -19,7 +19,7 @@ reading succeeded is refused.
 
 Examples:
 
-    thread_reader.py ~/.claude/session-pages/46944b2a-c996-4889-b308-48c1d884a675 ~/lamp/agent 3f2a91c handoffs/2026-10-06-ledger.md
+    thread_reader.py ~/session-pages/46944b2a-c996-4889-b308-48c1d884a675 ~/lamp/agent 3f2a91c handoffs/2026-10-06-ledger.md
 """
 
 import json
