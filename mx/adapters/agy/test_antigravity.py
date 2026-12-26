@@ -225,6 +225,13 @@ def test_a_process_that_has_ended_has_none_above_it() -> None:
     assert list(base_harness.above(int(Path("/proc/sys/kernel/pid_max").read_text()) + 1)) == []
 
 
+def test_a_command_run_for_another_has_that_ones_processes_above_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As `job` runs `session-message address` in a pane, for a caller that may have ended by then."""
+    monkeypatch.setenv("MX_ABOVE", f"{2**22 + 1} {os.getpid()}")  # the first past the highest pid Linux gives
+    assert [pid for pid, _ in base_harness.above()] == [os.getpid()]
+    assert os.getpid() not in [pid for pid, _ in base_harness.above(os.getpid())]
+
+
 @pytest.mark.parametrize("args, printed", [(["-p", "hi"], True), (["--print=hi"], True), (["--prompt", "hi"], True),
                                            ([], False), (["--prompt-interactive", "hi"], False)])
 def test_a_print_mode_run_is_told_by_agys_own_command_line(args: list[str], printed: bool) -> None:

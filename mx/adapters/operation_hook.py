@@ -1,5 +1,6 @@
 """Read the payload a hook is handed as an Event, answer it, and say what a process knows of its session."""
 
+import contextlib
 import os
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -84,16 +85,26 @@ def nearest(present: list, processes: Iterable[tuple[int, list[str]]]) -> object
 
 
 def above(pid: int | None = None) -> Iterator[tuple[int, list[str]]]:
-    """Each process above this one, or above `pid`, nearest first, with its command line."""
+    """Each process above this one, or above `pid`, nearest first, with its command line. `MX_ABOVE` names those above
+    the command that this one asks for, which may have ended."""
+    if pid is None and (named := os.environ.get("MX_ABOVE")):
+        for over in named.split():
+            with contextlib.suppress(OSError):  # it has ended
+                yield int(over), command_line(over)
+        return
     pid = pid or os.getpid()
     while True:
         try:
             pid = int(Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[1])
             if pid <= 1:
                 return
-            yield pid, Path(f"/proc/{pid}/cmdline").read_text().split("\0")[:-1]
+            yield pid, command_line(pid)
         except OSError:  # it has ended
             return
+
+
+def command_line(pid: int | str) -> list[str]:
+    return Path(f"/proc/{pid}/cmdline").read_text().split("\0")[:-1]
 
 
 def state() -> Path:

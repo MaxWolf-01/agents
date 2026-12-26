@@ -757,13 +757,44 @@ check "a job that cannot tell whether an agent started it says so in its log, an
     "|session-message address: no adapter answers" "$(heard "$scratch/heard")|$(unknown_in jt-failing)"
 check "and the run that started it says that no message will come" \
     "no message will say when it ends: session-message address: no adapter answers" "$(sed 1d <<<"$started")"
-started=$(SLOW=60 stood_in "$job" run jt-unanswered -- sleep 2)
+until_there() { # <file>, written
+    timeout 20 bash -c 'until [ -s "$0" ]; do sleep 0.1; done' "$1" || echo "waited 20 s for $1"
+}
+subjects() { heard "$scratch/heard" | tr '|' '\n' | grep -A1 -x -- --subject | grep ^Job; }
+JOB_MESSAGE_WAIT=1 SLOW=60 stood_in "$job" run jt-unanswered -- true >/dev/null
 told jt-unanswered
-check "and runs all the same where the answer does not come" "0|session-message address gave no answer in 5 s" \
-    "$(exit_in jt-unanswered)|$(unknown_in jt-unanswered)"
-check "which that run says too" "no message will say when it ends: session-message address gave no answer in 5 s" "$(sed 1d <<<"$started")"
-kill "$(cat "$scratch/heard.pid")"  # the answer still to come
+check "an agent that is still not known once a message would no longer be sent is given up, and the log says so" \
+    "|session-message address: ended without an answer" "$(heard "$scratch/heard")|$(unknown_in jt-unanswered)"
 rm "$scratch/heard.pid"
+UNTIL=$scratch/answers-pane stood_in "$job" run jt-late-pane --tty -- cat >/dev/null &
+paned=$!
+# The answer comes once $UNTIL is there, long after the caller has stopped waiting for it.
+started=$(JOB_REMIND_AT=1 UNTIL=$scratch/answers stood_in "$job" run jt-late-run -- "$scratch/until-there" "$scratch/late-ends")
+check "a run whose agent is not known in time returns, and does not say that no message will come" 1 "$(wc -l <<<"$started")"
+touch "$scratch/answers"
+until_there "$scratch/heard"
+check "the agent counts once it is known" '["jt-late-run","s-any"]' \
+    "$("$job" running --json | jq -c '.[] | select(.job == "jt-late-run") | [.job, .session]')"
+wait "$paned"
+check "a prompt for max does not wait for it, and its pane says where the session will be named" \
+    'Asked by session that `job running --json` names once it is known' "$(pane jt-late-pane | grep '^Asked by')"
+"$job" rm jt-late-pane >/dev/null
+touch "$scratch/late-ends"
+told jt-late-run
+check "and is told of the job as of any" "Job jt-late-run is still running
+Job jt-late-run ended with exit 0" "$(subjects)"
+UNTIL=$scratch/answers-ended stood_in "$job" run jt-late-ended -- true >/dev/null
+touch "$scratch/answers-ended"
+told jt-late-ended
+check "also where the job had ended before" "Job jt-late-ended ended with exit 0" "$(subjects)"
+UNTIL=$scratch/answers-replaced stood_in "$job" run jt-late-replaced -- bash -c 'exit 3' >/dev/null 2>&1
+replaced=$(runner jt-late-replaced)
+stood_in "$job" run jt-late-replaced -- true >/dev/null
+told jt-late-replaced
+touch "$scratch/answers-replaced"
+timeout 30 tail --pid="$replaced" -f /dev/null
+check "or had its name taken by another run" "Job jt-late-replaced ended with exit 0
+Job jt-late-replaced ended with exit 3" "$(subjects)"
 SLOW=60 stood_in "$job" call jt-call-unasked -- true
 check "a call that ends in its window does not ask which agent started it" no "$([ -e "$scratch/heard.pid" ] && echo yes || echo no)"
 FAILS="no adapter answers" stood_in "$job" call jt-call-failing --within 0 -- sleep 6151 >/dev/null
@@ -776,17 +807,13 @@ late=$(UNTIL=$JOB_STATE_DIR/jt-call-late/status stood_in "$job" call jt-call-lat
 check "a command that ends as its call is about to leave it running is told by the call alone" "3|late||gone" \
     "$?|$late|$(heard "$scratch/heard")|$([ -e "$JOB_STATE_DIR/jt-call-late" ] && echo kept || echo gone)"
 began=$EPOCHREALTIME
-SLOW=60 stood_in "$job" call jt-call-in-time --within 5 -- sleep 6158 >/dev/null
-check "a call whose agent's address does not come returns as its window ends all the same" "0 in time" \
-    "$? $( (( $(took "$began") < 5000000 + plain + 2000000 )) && echo in time)"
+said=$(UNTIL=$scratch/answers-late stood_in "$job" call jt-call-late-answer --within 5 -- "$scratch/until-there" "$scratch/late-call-ends")
+check "a call whose agent's address does not come returns as its window ends all the same, and promises no message" "in time, none" \
+    "$( (( $(took "$began") < 5000000 + plain + 2000000 )) && echo in time), $([[ $said == *"a message will"* ]] || echo none)"
+touch "$scratch/answers-late" "$scratch/late-call-ends"
+told jt-call-late-answer
+check "its agent is told of the job once it is known" "Job jt-call-late-answer ended with exit 0" "$(subjects)"
 asker_left() { kill -0 "$(cat "$scratch/heard.pid")" 2>/dev/null && echo left || echo gone; }
-check "and has no answer waited for behind it" "gone session-message address gave no answer in 5 s" \
-    "$(asker_left) $(unknown_in jt-call-in-time)"
-"$job" rm jt-call-in-time >/dev/null
-rm "$scratch/heard.pid"
-until_there() { # <file>, written
-    timeout 20 bash -c 'until [ -s "$0" ]; do sleep 0.1; done' "$1" || echo "waited 20 s for $1"
-}
 SLOW=60 PATH=$scratch/stand-in:$PATH HEARD=$scratch/heard "$job" call jt-call-asks-interrupted --within 5 -- sleep 6159 >/dev/null 2>&1 &
 until_there "$scratch/heard.pid"
 kill -TERM $!
@@ -803,7 +830,6 @@ kill_call() {
     until_there "$scratch/$1"
     { kill -9 $!; wait $!; } 2>/dev/null
 }
-subjects() { heard "$scratch/heard" | tr '|' '\n' | grep -A1 -x -- --subject | grep ^Job; }
 : > "$scratch/heard"
 JOB_REMIND_CALL_AT=4 JOB_REMIND_AT=30 kill_call jt-call-killed "$scratch/until-there" "$scratch/killed-ends"
 until_there "$scratch/heard"
@@ -943,7 +969,7 @@ check "a message waits while the agent's input box holds a draft, and one it wai
 not sent: the input box in tmux pane $apane held something for 2s
 Job jt-drafted-held ended with exit 0 after … s: \`true\`. \`job log jt-drafted-held\` shows its output." \
     "$(heard)|$(kept_in jt-drafted-held)"
-as_agent "$job" run jt-leaves -- bash -c 'sleep 6145 >/dev/null 2>&1 & echo $!' >/dev/null
+"$job" run jt-leaves -- bash -c 'sleep 6145 >/dev/null 2>&1 & echo $!' >/dev/null
 "$job" wait jt-leaves >/dev/null
 tmux kill-session -t "=job-jt-leaves"
 told jt-leaves
