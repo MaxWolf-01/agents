@@ -143,15 +143,16 @@
 # while it runs, once at each of $JOB_REMIND_AT, seconds after its start
 # (default 1 h, 4 h, 12 h and 24 h), but for a `run --until-stopped`. A call
 # still running at $JOB_REMIND_CALL_AT (default 5 min) is told of there first,
-# where it has returned without its job. A message names the job, its command
-# shortened (or `run`'s --as text) and its exit or its age, and never holds
-# anything of its log. One that does not reach the agent, the end's within $JOB_MESSAGE_WAIT seconds
-# (default a day) and a reminder's before the next one is due, is kept in the
-# job's directory, and `job log` shows it with why: a session closed and
-# resumed within that time still gets it, while one that ran unattended is not
-# waited for once it has ended. A session with an inbox finds it there whenever
-# it is resumed. A reminder still waiting as the job
-# ends goes with it, unless it is in an inbox. Where `session-message` is
+# where it has returned without its job. A job whose runner was killed, so that
+# no status line will come, tells that in place of its end. A message names the
+# job, its command shortened (or `run`'s --as text) and its exit or its age, and
+# never holds anything of its log. One that does not reach the agent, the end's
+# within $JOB_MESSAGE_WAIT seconds (default a day) and a reminder's before the
+# next one is due, is kept in the job's directory, and `job log` shows it with
+# why: a session closed and resumed within that time still gets it, while one
+# that ran unattended is not waited for once it has ended. A session with an
+# inbox finds it there whenever it is resumed. A reminder still waiting as the
+# job ends goes with it, unless it is in an inbox. Where `session-message` is
 # missing or fails, whether an agent started the job is unknown: no message is
 # sent, and `job log` says so.
 #
@@ -562,7 +563,7 @@ cmd_exec() {
     # a child of a shell gets back the default action of every signal it traps.
     trap : INT TERM
     reminder=
-    if [ "$call" = 1 ] || { [ -n "$agent" ] && [ "$until_stopped" = 0 ]; }; then
+    if [ "$call" = 1 ] || [ -n "$agent" ]; then
         remind >/dev/null 2>&1 &
         reminder=$!
     fi
@@ -699,14 +700,19 @@ waits_on_max() {
 
 # --- messages to the agent that started the job
 
-# One reminder at each mark, each waiting to be taken until the next is due.
+# One reminder at each mark, each waiting to be taken until the next is due; and word of the runner's own end, should it be
+# killed, since nothing else would tell of the job again.
 remind() {
-    local marks i
-    read -ra marks <<<"${remind_at:-3600 14400 43200 86400}"
-    [ "$call" = 0 ] || mapfile -t marks < <(printf '%s\n' "${remind_call_at:-300}" "${marks[@]}" | sort -nu)
+    local marks=() i due ends event= detail
+    if [ "$until_stopped" = 0 ]; then
+        read -ra marks <<<"${remind_at:-3600 14400 43200 86400}"
+        [ "$call" = 0 ] || mapfile -t marks < <(printf '%s\n' "${remind_call_at:-300}" "${marks[@]}" | sort -nu)
+    fi
     for i in "${!marks[@]}"; do
-        sleep "$(( (w = started + marks[i] - EPOCHSECONDS) > 0 ? w : 0 ))"
-        kill -0 $$ 2>/dev/null || return  # the runner was killed
+        due=$(( started + marks[i] - EPOCHSECONDS ))
+        ends_in "$(( due > 0 ? due : 0 ))"
+        until_event pid $$ ends "$ends"
+        [ "$event" = deadline ] || break
         # A call that has not returned holds its agent, and tells it of the job itself.
         [ "$call" = 0 ] || [ -d "$dir/claim" ] || continue
         [ "$call" = 0 ] || agent=$(metaval agent "$meta")
@@ -714,6 +720,12 @@ remind() {
         message "Job $name is still running" ", $(span "${marks[i]}") after it started: \`$(said_command)\`. \`job log $name\` shows its output." \
             "$(( ${marks[i+1]:-$(( marks[i] + ${message_wait:-86400} ))} - marks[i] ))"
     done
+    [ "$event" = gone ] || until_event pid $$
+    [ "$call" = 0 ] || ! mkdir "$dir/claim" 2>/dev/null || return
+    [ "$call" = 0 ] || agent=$(metaval agent "$meta")
+    [ -z "$agent" ] || message "Job $name lost its runner" \
+        " after $(span "$(( EPOCHSECONDS - started ))"), so nothing will tell how it ends: \`$(said_command)\`. \`job log $name\` shows its output." \
+        "${message_wait:-86400}"
 }
 
 # message <subject> <rest> <secs>: gives the agent the message that <subject> begins within <secs>, or keeps it under why
@@ -746,7 +758,7 @@ span() { # <secs>: 41 s, 12 min, 4 h
     else echo "$(( $1 / 3600 )) h"; fi
 }
 
-# The reminder's sleep or its `session-message send` go with it, not on to type a
+# The reminder's wait or its `session-message send` go with it, not on to type a
 # reminder for a job that has ended. Each is stopped before its children are
 # listed, so it starts none in between that would be missed.
 kill_tree() {

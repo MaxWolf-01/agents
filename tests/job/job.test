@@ -664,18 +664,14 @@ wait "$caller"
 check "a call interrupted inside its window exits 130" 130 $?
 check "and stops its command" "" "$(pgrep -f 'sleep 6136')"
 
-# end_reminder <job>: ends the reminder that a killed runner leaves until its next mark, and its sleep.
-end_reminder() { local pid; for pid in $(pgrep -f "__exec $1\$"); do kill $(pgrep -P "$pid") "$pid"; done; }
 # A runner that dies inside the window is not a job still running.
 "$job" call jt-call-gone --within 20 -- bash -c 'kill -9 $PPID; exec sleep 6134' >/dev/null 2>&1
 check "a call whose runner dies without a status line exits 4" 4 $?
 pkill -f 'sleep 6134'
-end_reminder jt-call-gone
 died=$("$job" call jt-call-died --within 20 -- bash -c 'seq 1 3000; kill -9 $PPID; exec sleep 6137' 2>/dev/null)
 check "one past 10k says its size and file as any call does" \
     "exit 4, 3000 lines and 13893 characters of output, the whole of it in ${died##* in }" "$died"
 pkill -f 'sleep 6137'
-end_reminder jt-call-died
 
 wait "$whole"
 check "a call with no window returns its command's output and exit after 30 s" "2|whole" "$?|$(cat "$scratch/whole")"
@@ -724,7 +720,7 @@ told() { # <job>
 # What an agent heard since the last look, the seconds a job took left out: a
 # second can turn while the shortest of them runs.
 heard() { # [file]
-    sed -E 's/ after [0-9]+ s: / after … s: /' "${1:-$received}" 2>/dev/null; : > "${1:-$received}"
+    sed -E 's/ after [0-9]+ s([:,]) / after … s\1 /' "${1:-$received}" 2>/dev/null; : > "${1:-$received}"
 }
 kept_in() { "$job" log "$@" | sed -n '/^-- messages/,$p' | sed -E 's/^[0-9T:+-]*  //; s/ after [0-9]+ s: / after … s: /'; }
 
@@ -770,12 +766,22 @@ late=$(UNTIL=$JOB_STATE_DIR/jt-call-late/status stood_in "$job" call jt-call-lat
     bash -c 'until [ -e "$0" ]; do sleep 0.1; done; echo late; exit 3' "$scratch/heard.asked")
 check "a command that ends as its call is about to leave it running is told by the call alone" "3|late||gone" \
     "$?|$late|$(heard "$scratch/heard")|$([ -e "$JOB_STATE_DIR/jt-call-late" ] && echo kept || echo gone)"
-JOB_REMIND_AT="4 30" stood_in "$job" run jt-killed -- sleep "6152.$$" >/dev/null
-reminder=$(pgrep -P "$(runner jt-killed)" -f "__exec jt-killed\$")
-kill -9 "$(runner jt-killed)"
-timeout 10 tail --pid="$reminder" -f /dev/null
-check "a job whose runner was killed is not said to run still" "0|" "$?|$(heard "$scratch/heard")"
-pkill -fx "sleep 6152.$$"
+# killed <job> <as called>...: starts the job, kills its runner once the call or run has returned, and gives what its agent
+# hears, with the message's subject, by the time nothing of the runner is left.
+killed() {
+    local left
+    stood_in "$job" "$2" "$1" "${@:3}" -- sleep "6152.$$" >/dev/null
+    left=$(pgrep -P "$(runner "$1")" -f "__exec $1\$")
+    kill -9 "$(runner "$1")"
+    timeout 10 tail --pid="$left" -f /dev/null || echo "the runner's child $left is still there"
+    pkill -fx "sleep 6152.$$"
+    heard "$scratch/heard" | cut -d'|' -f2,10
+}
+lost() { echo "Job $1 lost its runner after … s, so nothing will tell how it ends: \`sleep 6152.$$\`. \`job log $1\` shows its output.|Job $1 lost its runner"; }
+check "a job whose runner was killed says so in place of its end, and not that it runs still" "$(lost jt-killed)" \
+    "$(JOB_REMIND_AT="4 30" killed jt-killed run)"
+check "so does one that runs until it is stopped" "$(lost jt-killed-server)" "$(killed jt-killed-server run --until-stopped)"
+check "and a call that returned without it" "$(lost jt-killed-call)" "$(killed jt-killed-call call --within 0)"
 
 # --- into the pane of a Claude Code session
 
