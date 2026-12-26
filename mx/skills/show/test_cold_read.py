@@ -59,13 +59,14 @@ def judged(entry: int, verdict: str, least: str = "", instead: str = "") -> dict
 
 class Reader:
     """Answers each call with the next answers, or raises them where they are why there are none; keeps the prompts it was
-    given and the pictures it could open."""
+    given, the pictures it could open and why it was asked."""
 
     def __init__(self, *answers: dict | Unread) -> None:
-        self.answers, self.prompts, self.pictures = list(answers), [], []
+        self.answers, self.prompts, self.pictures, self.reasons = list(answers), [], [], []
 
-    def __call__(self, prompt: str, shots: Path) -> list[dict]:
+    def __call__(self, prompt: str, shots: Path, because: str) -> list[dict]:
         self.prompts.append(prompt)
+        self.reasons.append(because)
         self.pictures.append(sorted(p.name for p in shots.iterdir()))
         given = self.answers.pop(0)
         if isinstance(given, Unread):
@@ -107,7 +108,7 @@ def test_the_stops_come_first_and_ten_are_named_none_of_them_one_the_reader_woul
 
 
 def test_an_edit_made_while_the_page_is_read_survives_and_the_page_counts_as_unread(page: Path, capsys: pytest.CaptureFixture) -> None:
-    def read(prompt: str, shots: Path) -> list[dict]:
+    def read(prompt: str, shots: Path, because: str) -> list[dict]:
         page.write_text(PAGE.replace("Two", "Three"))
         return []
 
@@ -141,6 +142,7 @@ def test_a_reader_that_gives_no_answer_is_asked_again_with_the_words_alone(page:
     code, said = run(page, capsys, screens(words("Two banks")), read, pictures=("1.jpg",))
     assert (code, said["unread"], len(said["findings"])) == (1, "", 1)
     assert read.pictures == [["1.jpg"], []] and "1.jpg" not in read.prompts[1] and "1. [text] Two banks" in read.prompts[1]
+    assert read.reasons == ["first", "cut-off"]
     assert read_as(page.read_text()) == "read"
 
 
@@ -242,11 +244,12 @@ def test_the_coin_decides_which_reader_a_page_gets_and_the_run_log_names_it(
         return SimpleNamespace(stdout=json.dumps({"structured_output": answers}), stderr="", returncode=0)
 
     page = str(tmp_path / where / "index.html")
-    assert cold_read.reader("the words", tmp_path, page, model) == findings
+    assert cold_read.reader("the words", tmp_path, "cut-off", page, model) == findings
     given = dict(zip(ran["command"], ran["command"][1:]))
     assert "## The strike test" in given["--system-prompt"] and "## Produce and present" not in given["--system-prompt"]
     assert SCRIPT.with_name(told).read_text() in given["--system-prompt"] and form in json.loads(given["--schema"])["properties"]
     assert ran["input"] == "the words" and given["--about"] == page
+    assert (given["--kind"], given["--because"]) == ("check", "cut-off")
     assert given.get("--tried") == (side and f"page-reader={side}")
 
 
@@ -280,7 +283,7 @@ def test_the_maker_is_told_nothing_of_the_side(tmp_path: Path, coin: dict[str, b
 @pytest.mark.parametrize("stdout, stderr, said", [("", "usage limit reached\n", "usage limit reached"), ('{"result": "no"}', "", '{"result": "no"}'), ("", "", "exit 1")])
 def test_a_reader_that_gave_no_findings_leaves_the_page_unread_saying_why(stdout: str, stderr: str, said: str, tmp_path: Path) -> None:
     with pytest.raises(Unread, match=said.replace("{", "\\{")):
-        cold_read.reader("", tmp_path, str(tmp_path / "page.html"), lambda command, **how: SimpleNamespace(stdout=stdout, stderr=stderr, returncode=1))
+        cold_read.reader("", tmp_path, "first", str(tmp_path / "page.html"), lambda command, **how: SimpleNamespace(stdout=stdout, stderr=stderr, returncode=1))
 
 
 def test_a_usage_error_and_a_run_that_fails_exit_3_and_help_0(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

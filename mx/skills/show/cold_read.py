@@ -286,12 +286,13 @@ def rendered(pw: Playwright, page: str, shots: Path) -> list[dict]:  # pragma: n
     return screens
 
 
-def reader(prompt: str, shots: Path, page: str, run: Callable = subprocess.run) -> list[dict]:
-    """What the page's reader answers to `prompt`, the pictures in `shots` open to it, as findings that name their entry by number."""
+def reader(prompt: str, shots: Path, because: str, page: str, run: Callable = subprocess.run) -> list[dict]:
+    """What the page's reader answers to `prompt`, the pictures in `shots` open to it, as findings that name their entry by number;
+    `because`, why it is asked, as `model-runs run --because` takes it."""
     side = side_of(page)
     how = READERS[side or TEN_QUESTIONS]
     done = run(
-        [str(MODEL_RUNS), "run", "--site", "cold-read", "--about", page if is_app(page) else str(Path(page).resolve()),
+        [str(MODEL_RUNS), "run", "--site", "cold-read", "--kind", "check", "--because", because, "--about", page if is_app(page) else str(Path(page).resolve()),
          *(["--tried", f"{TRIAL}={side}"] if side else []), "--model", MODEL, "--effort", EFFORT, "--timeout", str(TIMEOUT_S),
          "--system-prompt", instructions(how), "--inherit", "nothing", "--reads", str(shots), "--no-subagents", "--short-cache",
          "--schema", json.dumps(how.answers), "--json"],
@@ -310,7 +311,7 @@ def instructions(how: Reader) -> str:
 
 
 def main(args: Args, browse: Callable[[str, Path], list[dict]] = chromium,
-         read: Callable[[str, Path], list[dict]] | None = None) -> int:
+         read: Callable[[str, Path, str], list[dict]] | None = None) -> int:
     read = read or partial(reader, page=args.page)
     file = None if is_app(args.page) else Path(args.page)
     html = file.read_text() if file else ""
@@ -348,15 +349,15 @@ def is_app(page: str) -> bool:
     return page.startswith(("http://", "https://"))
 
 
-def answered(screens: list[dict], shots: Path, read: Callable[[str, Path], list[dict]]) -> list[dict]:
+def answered(screens: list[dict], shots: Path, read: Callable[[str, Path, str], list[dict]]) -> list[dict]:
     """What the reader says of the page: with its pictures, or, where that brings no answer, of the words alone, which a slow line carries."""
     pictures = sorted(shots.glob("*.jpg"), key=lambda p: int(p.stem))
     try:
-        return read(asked(screens, pictures), shots)
+        return read(asked(screens, pictures), shots, "first")
     except Unread:
         for picture in pictures:
             picture.unlink()
-        return read(asked(screens, []), shots)
+        return read(asked(screens, []), shots, "cut-off")
 
 
 def struck(answer: dict) -> list[dict]:
