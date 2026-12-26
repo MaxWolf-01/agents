@@ -107,3 +107,17 @@ def test_a_frame_ancestors_wildcard_admits_the_hub_tab_under_it(w: InProcess) ->
     admitted = {"https://*.example.ts.net:8377": True, "*.ts.net:*": True, "https://*.example.ts.net": False, "https://*.pc.example.ts.net:8377": False,
                 "https://*.other.net:8377": False}
     assert {source: w.hub.admits_hub(source, tab) for source in admitted} == admitted
+
+
+# --- the disk watch
+
+def test_a_name_too_long_for_a_disk_leaves_the_disk_watch_on(w: InProcess) -> None:
+    (w.home / "loop").symlink_to("loop")
+    assert w.hub.WATCH.start()
+    try:
+        for odd in (f"/{'x' * 300}/a.html", str(w.home / "loop" / "a.html")):
+            w.hub.WATCH.read("reader", lambda: w.hub.looked(odd))
+        assert w.hub.WATCH.on
+    finally:
+        if w.hub.WATCH.on:
+            os.close(w.hub.WATCH.notices.fd)

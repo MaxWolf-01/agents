@@ -6765,13 +6765,14 @@ class Watch:
 
     def listen(self, path: str, names: str | None) -> tuple[str, str, bool] | None:
         """Watch what a look was of: the directory a name sits in or a listing lists, or, where it is not there, the
-        nearest directory above it for the name that is missing. None for one this user may not read."""
+        nearest directory above it for the name that is missing. None for one this user may not read, and for a path no
+        file can be at: a name in it too long, or a link in it to itself."""
         d, name, pattern = (path, names, True) if names is not None else (*os.path.split(path), False)
         while d not in self.wds:
             try:
                 wd = self.notices.add(d)
             except OSError as e:
-                if e.errno == errno.EACCES:
+                if e.errno in (errno.EACCES, errno.ENAMETOOLONG, errno.ELOOP):
                     return None
                 if e.errno not in (errno.ENOENT, errno.ENOTDIR) or os.path.dirname(d) == d:
                     raise
