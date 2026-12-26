@@ -16,13 +16,16 @@ max refused it on 2026-12-26: a number then said which machine the session began
 Four things are kept apart, so that changing one touches no other:
 
 - **What names a session** is a random id, made where the session starts.
-- **What the user calls it** is the start of that id, which one function cuts (`short`), and beside it the name that follows the work.
+- **What the user calls it** is its code, and beside it the name that follows the work.
+  The code is the shortest start of the id, four signs or more, that is no other session's code in any record the machine can read.
+  It is settled as the session is made, kept in the record, and never changes.
 - **Who holds it** is the process that last went on with it.
 - **Which machine has it** is the one whose directory its record is in, with a count of its moves.
 
 Every session mx's hooks run in has a record, a worker's and a print-mode run's too.
 An id costs a small file and nothing else, while a rule for who deserves one would tie the id to a role.
-No record is ever deleted, so what a prompt waits for reads only the records written since its process began.
+No record is ever deleted, that of a session joined to another at a pickup included, so a code once given is not given again.
+What a prompt waits for therefore reads only the records written since its process began, and a new session those whose id begins with the same four signs.
 
 A record is one JSON file in the state directory of the machine the session runs on.
 Beside the records, a small file per context, and per id given up at a pickup, names the session it leads to.
@@ -32,9 +35,14 @@ Other machines read it from the copies that `session-copies` pulls every two min
 One process at a time goes on with a session.
 Whether another has it open is worked out at each prompt from whether that process runs, so nothing has to be cleaned up after one that died.
 
+A session stays itself through every handoff, from one base harness to another and from one machine to another.
+A handoff written on another machine takes the session over from there as a move does, where the copy of that machine is less than five minutes old and the session has not gone on since.
+
 ## 3 Non-goals
 
-- Going on with a session from another machine's copy as the same session: the copy can be minutes old, so it goes on as a fork.
+- Resuming a session from another machine's copy as the same session: the copy can lack its last turns, so it goes on as a fork.
+  A handoff needs none of them.
+- Telling the other machine at once that a session was taken over: it hears of it at its next pull, and until then would go on with the session.
 - A session's turns: they stay in the base harness's own transcript.
 
 ## 4 What happens where something fails
@@ -51,6 +59,9 @@ Each check is in `mx/adapters/test_record.py`, and those of a second process, of
 | Two contexts pick up one handoff | The first joins the session, the second is a session of its own that names it | `only_the_first_to_pick_a_handoff_up_…` |
 | Two machines go on with a session while apart | The one it was moved to last has it; the other goes on as a fork once it hears of the move | `of_two_machines_that_went_on_apart_…` |
 | A session is gone on with from the copy of a sleeping machine | It is a fork | `from_the_copy_of_another_machine_…` |
+| A handoff is picked up of a machine that does not answer, or of a session that went on there since | It is a fork | `a_handoff_of_a_machine_that_does_not_answer_…` |
+| Two machines pick up one handoff of a third at once | Both have the session until they hear of each other; then every machine calls the same one newer, by the name of the host, and the other goes on as a fork | `of_two_machines_that_took_a_session_over_at_once_…` |
+| Two machines that had not heard of each other give one code to two sessions | Neither changes; the code names both, and one more sign of the id decides | `two_sessions_two_machines_gave_one_code_…` |
 | A machine does not answer | A reader shows the last copy and names the machine | `a_reader_on_any_machine_…` |
 | A record, or what leads to it, is damaged, or holds what no record does | The session keeps its id where either can still be read, and the record is begun anew | `a_damaged_record_…`, `a_record_whose_content_is_wrong_…` |
 | An older mx and a newer one share the directory | Each fills in the fields it misses and keeps those it does not know. A field keeps its shape for good, and what needs another is a new field | `an_older_and_a_newer_mx_…` |
@@ -64,7 +75,7 @@ Two limits are Antigravity's (measured with 1.6.2):
 - A refused message is not answered but stays in the conversation of that process.
   No answer of a hook takes a step out; the process reads the conversation's file only as it opens it, so an edit there changes nothing until then; and `/rewind` in that window writes the file anew without the turns the other process has added since.
 
-A refusal that is wrong is stepped past with `sessions free <short form>`, which the refusal itself names.
+A refusal that is wrong is stepped past with `sessions free <code>`, which the refusal itself names.
 A file `off` in `~/.local/state/mx/sessions/` stops the records altogether, and removing it starts them again.
 
 ## 5 Alternatives
@@ -72,11 +83,14 @@ A file `off` in `~/.local/state/mx/sessions/` stops the records altogether, and 
 - **The base harness's own id of the first context:** nothing new to make, but it is 36 signs long, differs in form between base harnesses, and a session that begins on a move or a pickup has two of them.
 - **A number:** the shortest to say, but keeping it unique takes a range or a counter that every machine shares, or an authority to ask.
 - **A service that holds every record:** one answer everywhere at once, and no session starts while it is away.
+- **A code of a fixed length, or a new id drawn until its start is free:** a fixed length runs out or is longer than most sessions need, and a new draw makes the id depend on what is around it.
+- **A code cut anew whenever two sessions share a start:** what the user remembers would then stop meaning the session.
 - **A lease that the holding process renews:** needs a clock and a process that renews it, and a laptop that slept has lost its sessions.
 - **Letting a second process go on, with a warning:** both have the session's id and neither has the whole of it.
 
 ## 6 Costs
 
 - Each prompt waits for a small Python program, about a tenth of a second.
-- Two machines that have not heard of each other can begin two sessions with one short form. Either is then named by a sign more, and commands list both.
+- A code can be the start of a longer one, so whatever looks a session up tries a whole code before a start.
+- Only Claude Code and Antigravity have a session page, so the pages of a session that went through pi link past it.
 - What each base harness says of a `/clear` or a fork is its own, and each new version can change it. The checks in the real programs are what notices.
