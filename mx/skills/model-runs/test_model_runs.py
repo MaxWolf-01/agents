@@ -712,6 +712,15 @@ def test_pull_appends_the_lines_a_host_has_that_this_log_lacks_and_no_line_twice
     assert "agent@far" in call and "MODEL_RUNS_LOG" in call and "logs/agent/runs.jsonl" in call, "the same path is read on the host"
 
 
+@pytest.mark.starts_process
+def test_a_line_cut_off_at_the_logs_end_takes_no_later_run_with_it(tmp_path: Path) -> None:
+    fake_claude(tmp_path, stream(INIT, RESULT))
+    (tmp_path / "runs.jsonl").write_text(stream({"id": "a"}) + '{"id": "cut o')
+    assert model_runs(tmp_path, "run", "--site", "one", *ON_CLAUDE).returncode == 0
+    whole, cut_off, run = (tmp_path / "runs.jsonl").read_text().splitlines()
+    assert cut_off == '{"id": "cut o' and json.loads(run)["site"] == "one"
+
+
 def test_a_line_the_log_holds_is_not_pulled_again_even_past_one_that_cannot_be_read() -> None:
     a, b, c = (stream({"id": name}) for name in "abc")
     assert lacking([a, "{half a line\n", b], [a, b, "{half\n", "null\n", c]) == [c]

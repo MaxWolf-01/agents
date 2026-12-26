@@ -238,9 +238,11 @@ def finish(log: str, stdout: str, stderr: str, status: str, ended: str, started:
         Path(log).parent.mkdir(parents=True, exist_ok=True)
         with open(log, "a+", errors="replace") as lines:
             lines.seek(0)
-            run = concluded(known, int(status), ended, *outputs, lines)
+            log_before = list(lines)
+            run = concluded(known, int(status), ended, *outputs, log_before)
             if run.line is not None:
-                lines.write(compact(run.line) + "\n")
+                cut_off = log_before and not log_before[-1].endswith("\n")  # by a full disk or a crash; it takes no other line with it
+                lines.write(("\n" if cut_off else "") + compact(run.line) + "\n")
     except OSError as why:  # the caller gets its answer all the same
         run = concluded(known, int(status), ended, *outputs, ())
         says.append(f"no line written for this run of {known['site']}: {why}")
