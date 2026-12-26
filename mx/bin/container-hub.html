@@ -5132,6 +5132,9 @@ window.hubWaiting = {
     showBox(boxOf(U), unit(U));
     return post(hostOf(U), "/api/staged", { unit: U, staged: doc, by: TAB });
   }),
+  // the same of another session's page, which took over an item staged here; `by` no tab, so that one showing it hears
+  stagedOf: ofUnit((U, win, session) => post(hostOf(U), "/api/staged", { unit: session })),
+  stageOn: ofUnit((U, win, session, doc) => post(hostOf(U), "/api/staged", { unit: session, staged: doc, by: null })),
   words: ofUnit((U) => boxOf(U).area.value),
   send: ofUnit(async (U, win) => {
     if (!(Date.now() - (gestured.get(win.document) ?? 0) < GESTURE_MS)) return { ok: false, error: "a send wants your own key or click on the page" };

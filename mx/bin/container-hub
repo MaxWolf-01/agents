@@ -207,7 +207,7 @@ the hub's log.
 A unit's box can also hand its session off to a new session in the same pane, from the session's handoff
 (/mx:handoff). It does so where the session runs idle in a pane the box can type into, in a project with an agent
 repo. A session idle but for a command or an agent it left running in the background counts: a /clear keeps those
-running. The handoff is the continuation handoff a /clear would hand the new session. It sits in the agent repo of the
+running. The handoff is the one a /clear would hand the new session. It sits in the agent repo of the
 session's working directory, and mx's own hook (`handoff/checkpoint.py`) finds it.
 
 The box offers one of three things, the handoff linked beside it where there is one:
@@ -2623,14 +2623,15 @@ def page_says(directory: Path | None) -> dict:
     the newest turn record was written, and the status line, the newest turn's headline: a turn record's H1, or
     the first line of a chat turn's reply. A record's time is its file's, which the transcript would only confirm
     at the cost of reading all of it. Read again only once a record, or the session.md the reader also reads and may
-    refuse, has changed."""
+    refuse, has changed, or the page was rendered: what a later session took over is read from that session's records, and
+    its pickup renders this page."""
     if not directory:
         return NOTHING_SAID
     try:
         records = {p: p.stat() for p in sorted((directory / "turns").glob("*.md"))}
     except OSError:  # one gone between the glob and the stat: read at the next look
         return PAGE_SAYS.get(directory, ((), NOTHING_SAID))[1]
-    signature = (stamp(directory / "session.md"), *((p.name, st.st_mtime_ns, st.st_size) for p, st in records.items()))
+    signature = (stamp(directory / "session.md"), stamp(directory / "index.html"), *((p.name, st.st_mtime_ns, st.st_size) for p, st in records.items()))
     if (hit := PAGE_SAYS.get(directory)) and hit[0] == signature:
         return hit[1]
     written = lambda t: datetime.fromtimestamp(records[t.path].st_mtime, UTC) if t.path in records else None
@@ -3850,9 +3851,9 @@ def left_running(entry: dict, memo: dict) -> list[dict]:
 
 
 REQUESTS = {
-    "write": "/mx:handoff continuation: write the continuation handoff for the session that takes over from this one, "
+    "write": "/mx:handoff Write the handoff for the session that takes over from this one, "
              "and commit it",
-    "update": "/mx:handoff continuation: update the continuation handoff you wrote, {path}, to where the work stands now, "
+    "update": "/mx:handoff Update the handoff you wrote, {path}, to where the work stands now, "
               "and commit it; if nothing has changed, add a line saying it is still current, so that it is committed after this "
               "message",
 }
@@ -3892,7 +3893,7 @@ def unheard(entry: dict) -> bool:
 
 
 def handoff_state(entry: dict, memo: dict) -> dict | None:
-    """The session's continuation handoff, and so what may be done with it: the newest one naming it, in the agent repo
+    """The session's handoff, and so what may be done with it: the newest one naming it, in the agent repo
     of its working directory (where the mx plugin's own hook, `checkpoint.py started`, looks) or any other its
     transcript names. It is handed off from while it is committed and unedited since, which `pickup.py` asks; it is
     behind where the user prompted the session after its last commit. None where neither has one, outside any project
