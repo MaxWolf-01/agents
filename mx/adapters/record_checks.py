@@ -20,13 +20,12 @@ from importlib.machinery import SourceFileLoader
 from io import StringIO
 from itertools import count
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
 import base_harness
 import operation_hook
-import operation_record
 import pickup
 import record_hook
 
@@ -42,11 +41,6 @@ def script(name: str) -> ModuleType:
 
 
 status_line, agy_registry = script("status-line"), script("agy/agy_registry.py")
-
-
-def works(cwd: Path) -> dict:
-    """What `works_in` asks of git."""
-    return {"cwd": str(cwd), "repo": str(cwd), "branch": "main"}
 
 
 @dataclass(frozen=True)
@@ -78,8 +72,7 @@ class Machine:
         self.patch.setenv("HOME", str(self.home))
         self.patch.delenv("XDG_STATE_HOME", raising=False)
         self.patch.setattr(operation_hook, "PROC", self.table)
-        self.patch.setattr(operation_record, "host", lambda: self.host)
-        self.patch.setattr(base_harness, "host", lambda: self.host)
+        self.patch.setattr(os, "uname", lambda: SimpleNamespace(nodename=self.host))
 
     def start(self, kind: "type[Harness]", context: str = "", ago: float = 60) -> "Harness":
         """The base harness started `ago` seconds ago, on a new context, or resumed on one."""
@@ -128,7 +121,7 @@ class Harness:
         return said.getvalue()
 
     def hook(self, given: dict, deadline: float = 4) -> dict:
-        return json.loads(self.calls(lambda: record_hook.record(given, works, deadline)) or "{}")
+        return json.loads(self.calls(lambda: record_hook.main(deadline), given) or "{}")
 
     def picks_up(self, wrote: str, purpose: str = "continuation") -> str:
         """What `pickup.py` says it recorded of a handoff the context `wrote` left."""

@@ -216,3 +216,34 @@ def test_a_session_the_search_lists_is_shown_as_the_unit_it_would_be_and_kept_no
     assert (search.w.rail(), list((hub.STATE / "units").glob("*.json"))) == ([], [])
     search.w.clicked(search.page, search.ids["paged"])
     assert [u["unit"] for u in search.w.rail()] == [search.ids["paged"]], "a page opened in it makes it a unit"
+
+
+# --- a session another host's copy holds
+
+
+@pytest.fixture
+def moving(w: InProcess) -> str:
+    """A session pc released to this host, as this host's copy of pc has it, which mx calls k7m4x."""
+    copy, session = w.hub.COPIES / "pc" / w.hub.USER, "77777777-0000-4000-8000-000000000077"
+    beside = copy / ".claude/projects/-ledger"
+    page(beside / f"{session}.jsonl", Search.first_line(session, w.home) + titled("ai", "the moving one", session))
+    page(beside / f"{session}.release.json", json.dumps({"to": w.hub.HOST, "at": 2, "from": "pc", "unit": None}))
+    page(copy.with_name(f"{w.hub.USER}.pulled.json"), json.dumps({"at": 3, "home": "/home/max"}))
+    recorded(copy, "k7m4xffffffffff2", session, names=("the moving one",))
+    (w.home / ".claude/projects").mkdir(parents=True, exist_ok=True)
+    return session
+
+
+def test_a_session_of_a_host_that_does_not_answer_is_called_what_it_is_called_there(w: InProcess, moving: str) -> None:
+    (w.hub.COPIES / "pc" / w.hub.USER / f".claude/projects/-ledger/{moving}.release.json").unlink()
+    assert w.hub.copied_sessions(w.hub.copy_of("pc"))["records"][moving]["called"] == "k7m4x"
+    assert w.hub.with_copies("pc", None, f"/api/u/{moving}")["called"] == "k7m4x"
+
+
+def test_a_session_moved_here_is_called_what_it_was_and_is_moved_without_its_record_where_that_fails(w: InProcess, moving: str) -> None:
+    page(records := w.home / ".local/state/mx/sessions", "no directory")
+    assert (w.hub.take_over(moving), w.hub.unit_read(moving)["called"]) == ("pc", "")
+    records.unlink()
+    transcript_of(w, moving, project="-ledger").unlink()
+    w.hub.transcripts.clear()
+    assert (w.hub.take_over(moving), w.hub.unit_read(moving)["called"]) == ("pc", "k7m4x")

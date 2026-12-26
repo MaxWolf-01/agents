@@ -8,6 +8,7 @@ import fcntl
 import json
 import os
 import re
+import runpy
 import subprocess
 import tempfile
 import time
@@ -22,7 +23,8 @@ from hypothesis import strategies as st
 import base_harness
 import front_end
 import operation_record
-from record_checks import HARNESSES, Claude, Harness, Machine, script
+import record_hook
+from record_checks import HARNESSES, Agy, Claude, Harness, Machine, Pi, script
 
 sessions = script("sessions")
 
@@ -107,6 +109,16 @@ def test_a_second_process_is_refused_told_where_the_session_is_open_and_goes_on_
     assert f"process {second.pid}" in first.say().refused
 
 
+def test_what_a_process_says_of_a_session_another_has_open_changes_nothing(here: Machine, kind: type[Harness]) -> None:
+    first = here.start(kind)
+    first.turn()
+    second = here.start(kind, first.context)
+    before = one(first.context)
+    second.compact()
+    second.ends_turn()
+    assert one(first.context) == before
+
+
 def test_a_process_that_went_on_without_the_newest_turns_is_told_once(here: Machine, kind: type[Harness]) -> None:
     first = here.start(kind)
     first.turn()
@@ -156,8 +168,7 @@ def test_a_record_says_what_the_session_is_called_where_it_works_and_what_it_run
     process.named("Ledger import")
     process.ends_turn()
     record = one("ledger IMPORT")
-    assert record["works"] == {"cwd": str(here.cwd), "repo": str(here.cwd), "branch": "main"}
-    assert (record["runs_on"], record["context"]) == ({"model": "a-model", "effort": "high"}, {"used": 42, "tokens": 84000})
+    assert (record["cwd"], record["runs_on"], record["context"]) == (str(here.cwd), {"model": "a-model", "effort": "high"}, {"used": 42, "tokens": 84000})
     assert (record["machine"]["host"], record["contexts"][0]["harness"]) == ("lamp", kind.name)
     process.titles(process.context, "Two banks")
     process.turn()
@@ -192,6 +203,30 @@ def test_a_session_cleared_twice_before_a_prompt_goes_on(here: Machine, kind: ty
     assert (said[0], said[-1]) == ((first, "new"), (process.context, "clear"))
 
 
+def test_a_clear_before_a_first_prompt_begins_no_session_and_a_turn_that_ends_in_a_context_left_is_not_the_sessions(here: Machine) -> None:
+    claude = here.start(Claude)
+    claude.clear()
+    assert every() == []
+    claude.turn()
+    left = claude.context
+    claude.clear()
+    before = one(left)
+    claude.context = left  # a command it left running there ends
+    claude.event("Stop", stop_hook_active=False)
+    assert one(left) == before
+
+
+def test_a_conversation_agy_resumes_that_no_record_has_is_a_session_of_its_own(here: Machine) -> None:
+    earlier, agy = here.start(Agy), here.start(Agy)
+    earlier.ends_turn()
+    earlier.killed()
+    agy.turn()
+    began = agy.context
+    agy.opens(earlier.context)
+    agy.turn()
+    assert (contexts(one(agy.context)), one(agy.context)["origin"], contexts(one(began))) == ([(agy.context, "new")], None, [(began, "new")])
+
+
 def test_a_fork_begun_from_a_shell_names_its_origin(here: Machine) -> None:
     wrote = here.start(Claude)
     wrote.turn()
@@ -213,8 +248,10 @@ def test_a_session_resumed_in_a_running_process_goes_on_there(here: Machine) -> 
     first = claude.context
     claude.clear()
     claude.turn()
-    claude.killed()
     other.turn()
+    other.resume(first)
+    assert contexts(one(first))[-1] == (claude.context, "clear")  # it is open there
+    claude.killed()
     other.resume(first)
     assert other.turn().refused == ""
     assert contexts(one(first))[-1] == (first, "resume")
@@ -274,6 +311,8 @@ def test_a_short_form_is_drawn_anew_while_a_session_known_here_begins_the_same(h
     other.turn()
     assert [base_harness.short(one(c.context)["id"]) for c in (claude, other)] == ["k7m4x", "k7m4y"]
     assert len(base_harness.meant("k7m4", every())) == 2
+    monkeypatch.setattr(operation_record.secrets, "choice", lambda signs: signs[0])
+    assert base_harness.new_id() == base_harness.save({"id": base_harness.new_id(), "contexts": [{"id": "every-short-form-is-taken"}]})["id"]
 
 
 ID = st.text("km47", min_size=16, max_size=16).filter(lambda id: id[0] in "km")
@@ -377,6 +416,8 @@ def test_where_the_record_fails_the_session_goes_on_and_is_told_once(here: Machi
     mended = fails(here, how)
     said = process.say(deadline=0.05)
     assert (said.refused, "goes on without" in said.shown) == ("", True)
+    if how != "a lock hangs":
+        assert process.picks_up("c-1").startswith("nothing: FileExistsError")
     assert process.say(deadline=0.05).shown == ""
     mended()
     told = process.say().told
@@ -457,6 +498,9 @@ def test_a_reader_on_any_machine_has_the_same_answer_or_is_told_which_did_not_an
     desk.pulls(lamp, at=time.time() - 3600)
     places, _ = base_harness.every_session(time.time())
     assert [(p["host"], p["answered"]) for p in places] == [("desk", True), ("lamp", False)]
+    base_harness.arrived(one(process.context))
+    assert one(process.context)["machine"]["host"] == "desk"  # though the copy of the lamp has it still
+    (base_harness.records() / f"{one(process.context)['id']}.json").unlink()
     front_end.drop_ended(desk.home / base_harness.COPIES / "lamp" / "max", lambda pid, began: False)
     assert [r["state"] for r in every()] == ["ended"]
 
@@ -479,6 +523,28 @@ def test_a_shell_of_a_session_prints_its_id(here: Machine, kind: type[Harness]) 
     unknown = here.start(kind)
     with pytest.raises(SystemExit, match=f"mx keeps no record of the context {unknown.context}"):
         unknown.calls(sessions.id)
+
+
+def test_the_hook_runs_as_the_program_the_manifests_name(here: Machine) -> None:
+    claude = here.start(Claude)
+    here.patch.setattr(record_hook, "main", lambda deadline: runpy.run_path(record_hook.__file__, run_name="__main__"))
+    assert claude.say().told
+
+
+def test_a_pi_another_program_drives_is_in_print_mode_and_none_has_an_account(here: Machine) -> None:
+    pi, seen = here.start(Pi), []
+    looks = lambda: seen.append((base_harness.print_mode(), base_harness.named_account(), base_harness.on_the_hub(), base_harness.ADAPTERS["pi"].account_of(here.home)))
+    pi.calls(looks)
+    pi.calls(looks, MX_PI_MODE="rpc")
+    assert seen == [(False, "", False, ""), (True, "", False, "")]
+
+
+def test_a_damaged_entry_names_no_running_pi(here: Machine) -> None:
+    """Nor does any transcript name one: nothing in mx reads pi's."""
+    pi = here.start(Pi)
+    (base_harness.state() / "pi" / "running" / f"{pi.pid + 1}.json").write_text("{")
+    assert [s.id for s in base_harness.live_sessions()] == [pi.context]
+    assert not base_harness.ADAPTERS["pi"].owns_line({"type": "session"}) and [*base_harness.recorded_sessions(base_harness.state() / "pi")] == []
 
 
 def test_the_status_line_opens_on_the_short_form(here: Machine) -> None:

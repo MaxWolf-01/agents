@@ -8,7 +8,7 @@ of its own. Every session a base harness runs mx's hooks in has a record, `<id>.
      "origin": {"session": str, "context": str}|null,
      "held": {"pid": int, "began": str, "pane": str, "context": str, "last": float}|null,
      "machine": {"host": str, "moves": int},
-     "works": {"cwd": str, "repo": str, "branch": str}, "runs_on": {"model": str, "effort": str},
+     "cwd": str, "runs_on": {"model": str, "effort": str},
      "context": {"used": float, "tokens": int}|null}
 
 `names` has the newest first, `contexts` the newest last, each by its base harness's own id, which a compaction keeps.
@@ -31,7 +31,6 @@ import os
 import re
 import secrets
 import signal
-import subprocess
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -50,7 +49,7 @@ IN_A_HOME = Path(".local", "state", "mx", "sessions")  # where another machine's
 COPIES = Path(".local", "share", "session-copies")  # mx/services/session-copies pulls them there every two minutes
 ANSWERS_WITHIN = 300  # seconds since a machine's last pull, past which it is said not to answer
 DEFAULTS = {"names": [], "origin": None, "held": None, "machine": {"host": "", "moves": 0},
-            "works": {"cwd": "", "repo": "", "branch": ""}, "runs_on": {"model": "", "effort": ""}, "context": None}
+            "cwd": "", "runs_on": {"model": "", "effort": ""}, "context": None}
 
 
 # ---- what names a session ----------------------------------------------------
@@ -242,10 +241,10 @@ class Prompted:
     new: bool = False  # whether the context has not been told its session's id
 
 
-def prompted(adapter, event, pid: int, now: float, works: Callable[[Path], dict]) -> Prompted:
+def prompted(adapter, event, pid: int, now: float) -> Prompted:
     """A prompt in process `pid`: it goes on with the session, or is refused, or goes on as a fork of one another machine
-    has the newest of. `works` says what is worked on in a directory."""
-    context, where = event.session, works(event.cwd)
+    has the newest of."""
+    context = event.session
     with locked():
         before, told = by_context(context), ""
         if away := moved_away(before, context):
@@ -262,7 +261,7 @@ def prompted(adapter, event, pid: int, now: float, works: Callable[[Path], dict]
         if holds_another(record, pid, context):
             return Prompted(record if before else save(record), refused=refusal(adapter, record))
         missed, record = missing(record, context, pid), taken(record, adapter, context, pid, now)
-        save(record | {"works": where, **said_of(adapter, event)})
+        save(record | {"cwd": str(event.cwd), **said_of(adapter, event)})
     if missed:
         return Prompted(record, refused=f"Session {called(record)} went on in another process since this one opened it, and what was said "
                                         f"there is missing here. Resume it to have all of it: `{adapter.resume(context)}`. "
@@ -387,9 +386,8 @@ def compacted(adapter, event, pid: int, now: float) -> dict | None:
         return save(record | {"contexts": [*record["contexts"], context_of(adapter, event.session, now, "compact")]})
 
 
-def turn_ended(adapter, event, pid: int, now: float, works: Callable[[Path], dict]) -> None:
+def turn_ended(adapter, event, pid: int, now: float) -> None:
     """Its name follows the work: the title of its page, and until it has one, the title its first context goes by."""
-    where = works(event.cwd)
     with locked():
         record = by_context(event.session)
         if not record or not holds_it(record["held"], pid):
@@ -397,7 +395,7 @@ def turn_ended(adapter, event, pid: int, now: float, works: Callable[[Path], dic
         first = len({c["id"] for c in record["contexts"]}) == 1
         name = page_title(event.session) or (adapter.titled(event) if first else "")
         names = [name, *(n for n in record["names"] if n != name)] if name else record["names"]
-        save(record | {"names": names, "held": holder(pid, event.session, now), "works": where, **said_of(adapter, event)})
+        save(record | {"names": names, "held": holder(pid, event.session, now), "cwd": str(event.cwd), **said_of(adapter, event)})
 
 
 def page_title(session: str) -> str:
@@ -415,12 +413,6 @@ def kept_status(event) -> dict:
     kept = loaded_json(statuses() / f"{event.session}.json")
     return {"runs_on": {k: kept[k] for k in ("model", "effort")} if kept else None, "context": kept.get("context")}
 
-
-def works_in(cwd: Path) -> dict:
-    """`repo` is the checkout's own directory, a worktree's being the worktree; empty outside one."""
-    def git(*args: str) -> str:
-        return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True).stdout.strip()
-    return {"cwd": str(cwd), "repo": git("rev-parse", "--show-toplevel"), "branch": git("branch", "--show-current")}
 
 
 # ---- a handoff, a move, and a hand on it ----------------------------------------------
@@ -452,7 +444,7 @@ def picked_up(context: str, before: str, fork: bool, now: float) -> dict | None:
             lead(context, id)
             return save(own | went_on | {"id": id, "names": own["names"][:0 if rest else None], "origin": origin(away or wrote, before)})
         lead(context if rest else own["id"], wrote["id"])
-        record = save(wrote | {"works": own["works"]} | went_on | {"contexts": [*wrote["contexts"], *went_on["contexts"]]})
+        record = save(wrote | {"cwd": own["cwd"]} | went_on | {"contexts": [*wrote["contexts"], *went_on["contexts"]]})
         if not rest:
             (records() / f"{own['id']}.json").unlink(missing_ok=True)
         return record

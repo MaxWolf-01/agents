@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import re
+import runpy
 import shlex
 import subprocess
 import sys
@@ -368,6 +369,6 @@ def test_a_hook_is_not_run_on_an_event_that_is_not_its_own(tmp_path: Path, in_pr
 
 def test_a_file_of_the_users_is_given_whole_to_the_model(tmp_path: Path, in_process: Callable[..., subprocess.CompletedProcess]) -> None:
     (file := tmp_path / "private.md").write_text("the lamp is Ada's\n")
-    said = in_process(agy_also.main, str(file), stdin=json.dumps(payload("SessionStart")))
+    said = in_process(lambda: runpy.run_path(agy_also.__file__, run_name="__main__"), str(file), stdin=json.dumps(payload("SessionStart")))
     [step] = json.loads(said.stdout)["injectSteps"]
     assert step["systemMessage"]["systemMessage"].endswith("\n\nthe lamp is Ada's\n")

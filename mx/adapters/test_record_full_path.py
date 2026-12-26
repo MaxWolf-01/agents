@@ -291,7 +291,7 @@ def test_a_second_process_is_refused_with_its_message_kept_and_the_session_keeps
     assert second.says("said after the clear")
     record = second.record()
     assert (record["id"], [c["why"] for c in record["contexts"]]) == (session, ["new", "clear"])
-    assert (record["machine"]["host"], record["works"]["cwd"], bool(record["runs_on"]["model"])) == (os.uname().nodename, str(second.home / "work"), True)
+    assert (record["machine"]["host"], record["cwd"], bool(record["runs_on"]["model"])) == (os.uname().nodename, str(second.home / "work"), True)
     left = second.context()
     second.types(second.fork)
     until(lambda: second.context() != left, lambda: f"it did not fork:\n{second.screen()}")

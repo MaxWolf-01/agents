@@ -26,7 +26,7 @@ given up from, and `origin` is what a fork came from:
 
     {"places": [{"host": "str", "user": "str", "at": "float", "answered": "bool"}],
      "sessions": [{"id": "str", "short": "str", "was": ["str"], "names": ["str"], "state": "starting|busy|background|waiting|idle|ended",
-                   "machine": {"host": "str", "moves": "int"}, "works": {"cwd": "str", "repo": "str", "branch": "str"},
+                   "machine": {"host": "str", "moves": "int"}, "cwd": "str",
                    "runs_on": {"model": "str", "effort": "str"}, "context": {"used": "percent", "tokens": "int"},
                    "contexts": [{"id": "str", "harness": "str", "since": "float", "why": "new|clear|handoff|compact|resume|fork"}],
                    "origin": {"session": "str", "context": "str"}, "held": {"pid": "int", ...}, ...}]}
