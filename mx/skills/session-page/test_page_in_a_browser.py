@@ -1167,7 +1167,7 @@ def hub_tab(page: Path, kept: dict) -> str:
     under way would be, and hands the page back the lines it sent, the box's own words after them."""
     tab = page.parent / "tab.html"
     tab.write_text("""<!doctype html><meta charset="utf-8"><script>
-window.saved = []; window.sent = null; window.words = "and go"; window.kept = KEPT;
+window.wcCatch = () => {}; window.saved = []; window.sent = null; window.words = "and go"; window.kept = KEPT;
 window.hubWaiting = {
   holds: () => true,
   restaged: () => { window.restaged = true },
