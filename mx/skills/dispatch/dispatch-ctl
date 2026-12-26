@@ -108,8 +108,12 @@ current_run() {
     run_runner=${run_runner:-$runner}
 }
 
-# The runner's pid for a run, anchored on the runner's own command line.
-runner_pid() { pgrep -f "^bash $2 .* $1( |$)"; } # <run> <runner>
+# The runner's pid for a run, anchored on the runner's own command line. A repo's name can hold what a pattern reads as more than itself, as c++ does.
+runner_pid() { # <run> <runner>
+    local run runner
+    { read -r runner; read -r run; } < <(printf '%s\n' "$2" "$1" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
+    pgrep -f "^bash $runner .* $run( |$)"
+}
 
 # The status file is the runner's last write, so it alone marks a finished run; the pane's
 # process is the runner whether the worker lives or not.

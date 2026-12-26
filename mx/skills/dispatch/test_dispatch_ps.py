@@ -189,6 +189,24 @@ def test_a_live_runner_reports_its_worklogs_last_line(tmp_path: Path, tmux: dict
     assert row[7] == "review round 2: make test 45 passed", "the worklog's last line, without the probe's `log:`"
 
 
+def ctl(d: Path, env: dict[str, str], *args: str) -> str:
+    said = subprocess.run(["bash", str(d / "dispatch-ctl"), *args], capture_output=True, text=True, env=env, timeout=60)
+    return said.stdout + said.stderr
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_live_run_of_a_repo_named_as_a_pattern_is_running(tmp_path: Path, tmux: dict[str, str]):
+    """`c++` as a pattern matches no `c++`: the run read as `gone`, and a resume started a second worker beside it."""
+    d = scratch(tmp_path, "c++", "main")
+    worker = running(d, spawned(d, "port"))
+    try:
+        assert ctl(d, tmux, "probe").split()[:2] == ["dispatch-c++-port", "running"]
+    finally:
+        worker.kill()
+        worker.wait()
+
+
 @pytest.mark.starts_process
 @pytest.mark.parametrize(("worklog", "said"), [("", "(nothing written yet)"), (None, "(no worklog)")])
 def test_an_empty_worklog_reads_apart_from_an_absent_one(tmp_path: Path, tmux: dict[str, str], worklog, said):
