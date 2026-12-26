@@ -2784,6 +2784,61 @@ def files_into_the_box(w: World) -> None:
 
 
 @scenario
+def typing_while_a_pasted_file_is_saved(w: World) -> None:
+    """What you type while the hub saves a pasted file stays whole and the cursor where the typing left it, the path
+    landing where you pasted."""
+    p, held = w.pane(), []
+    w.view.route("**/api/drop?*", held.append)
+    area = f"{BOX}.querySelector('textarea')"
+
+    def paste(name: str) -> None:
+        with w.view.expect_request(f"**/api/drop?*{name}"):
+            w.view.evaluate(f"""(() => {{
+                const area = {area}, dt = new DataTransfer();
+                dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], {json.dumps(name)}, {{ type: 'image/png' }}));
+                area.dispatchEvent(new ClipboardEvent('paste', {{ clipboardData: dt, bubbles: true, cancelable: true }}));
+            }})()""")
+
+    def holding(text: str, at: int, to: int) -> None:
+        p.focus()
+        w.view.evaluate(f"(a => {{ a.select(); document.execCommand('insertText', false, {json.dumps(text)}); a.setSelectionRange({at}, {to}); }})({area})")
+
+    def saved(which: int = 0) -> tuple[str, str]:
+        """What the box holds once the hub has saved the held file `which`, its path by the file's name, and what of it
+        is before the cursor."""
+        before = w.view.evaluate(f"{area}.value")
+        held.pop(which).continue_()
+        w.view.wait_for_function(f"{area}.value !== {json.dumps(before)}")
+        return tuple(re.sub(r"/\S+-(\w+)\.png", r"<\1>", part) for part in
+                     w.view.evaluate(f"(a => [a.value, a.value.slice(0, a.selectionStart)])({area})"))
+
+    def pasted(text: str, at: int, to: int, *keys: str) -> tuple[str, str]:
+        """A file pasted over what is from `at` to `to` in `text`, and `keys` typed before the hub has saved it."""
+        holding(text, at, to)
+        paste("shot.png")
+        for key in keys:
+            w.view.keyboard.press(key) if key in ("Home", "End") else w.view.keyboard.type(key)
+        return saved()
+
+    check("typed on from the place, the words stay whole after the path, the cursor at their end",
+          ("then <shot> look", "then <shot> look"), pasted("then ", 5, 5, "look"))
+    check("typed at the end and then at the start, both stay, the cursor at the start's",
+          ("please see <shot> for this now", "please "), pasted("see  for this", 4, 4, "End", " now", "Home", "please "))
+    check("typed over the words pasted over, what was typed stays, after the path", ("see <shot> that now", "see <shot> that"),
+          pasted("see this now", 4, 8, "that"))
+    holding("see ", 4, 4)
+    paste("one.png")
+    paste("two.png")
+    saved(1)
+    check("two files pasted one after the other land in that order, the second saved first", "see <one> <two>", saved()[0])
+    holding("see ", 4, 4)
+    paste("shot.png")
+    w.view.focus("#search")
+    check("with the keyboard elsewhere by the time it is saved, the path lands all the same", "see <shot>", saved()[0])
+    check("...and the keyboard stays there", "search", w.view.evaluate("document.activeElement.id"))
+
+
+@scenario
 def a_long_message_sent(w: World) -> None:
     p = w.pane()
     long = "\n\n".join(f"paragraph {i} of a long message" for i in range(30))
@@ -4721,7 +4776,7 @@ def a_peer_down(w: World) -> None:
           .filter(f => f.getAttribute('src')?.startsWith('/h/laptop/') && !f.closest('.figure')).map(f => {
             const d = f.contentDocument, own = d?.querySelector('meta[name="hub-unreachable"]');
             return [f.getAttribute('src').split('/').pop(), own ? d.querySelector('h1').textContent : null];
-          }).concat([...document.querySelectorAll('#work .figure')].filter(b => b.querySelector('img').getAttribute('src').startsWith('/h/laptop/'))
+          }).concat([...document.querySelectorAll('#work .figure')].filter(b => b.querySelector('img').getAttribute('src')?.startsWith('/h/laptop/'))
             .map(b => ['figure.svg', b.querySelector('.unreachable')?.contentDocument?.querySelector('h1')?.textContent ?? null])).sort()""")
         figures = lambda page: page.evaluate("document.querySelectorAll('#work .figure img').length")
         desk = w.fresh_tab()
@@ -4822,6 +4877,173 @@ def a_peers_session_closed(w: World) -> None:
         w.view.keyboard.press("Control+Alt+x")
         w.view.keyboard.press("Control+Alt+x")
         settles("ctrl+alt+x twice closes it, through the laptop's hub", False, lap.pane_open)
+
+
+FAR = [session_id(0x50 + n) for n in range(6)]  # sessions on a laptop, each with a page or a figure open
+LOCAL_WITHIN = 0.3  # seconds what this host answers alone has, whatever another host does
+
+
+@contextmanager
+def slow_line(w: World):
+    """The world's hub as pc's, relaying a laptop's over a line the scenario holds (fakes.Line), with SECOND beside
+    ORCHESTRATOR on pc and FAR on the laptop, every page of both loaded in the world's tab."""
+    w.second()
+    lap = fakes.Hub(w.scratch, "laptop", "--url", "http://laptop.invalid")
+    line, processes = fakes.Line(w.scratch / "line.sock", lap.socket), []
+    try:
+        lap.start()
+        for n, session in enumerate(FAR):
+            processes.append(lap.running(session))
+            shown = (fakes.page(lap.home / f"notes/far-{n}.html", f"<!doctype html><h1>far {n}</h1>") if n % 2 else
+                     fakes.page(lap.home / f"notes/far-{n}.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"/>'))
+            fakes.request(lap.socket, "POST", "/api/open", {"target": str(shown), "session": session})
+        w.kill_hub()
+        w.hub_args += ["--host", "pc", "--peer", f"laptop={line.path}"]
+        w.start_hub()
+        w.view.reload()
+        w.view.wait_for_function(f"window.wc && {ON_RAIL}('laptop') === {len(FAR)} && {ON_RAIL}('pc') === 2", timeout=30000)
+        w.view.wait_for_function(f"ws.views().filter(v => v.params.group.startsWith('laptop/')).length === {len(FAR)}", timeout=30000)
+        yield line
+    finally:
+        line.let_go()
+        for process in processes:
+            process.kill()
+            process.wait()
+        lap.stop()
+
+
+ON_RAIL = "(host => wc.state.units.filter(u => u.host === host && u.session && document.querySelector(`#rail .nav[data-session=\"${u.session}\"]`)).length)"
+
+
+def soon(what: str, times: list[float], free: list[float], within: float = LOCAL_WITHIN) -> None:
+    """Whether none of what was timed took more than `within` seconds, or on a host too busy for that, than twice what
+    the longest takes there with the line `free`."""
+    ms = lambda some: ", ".join(f"{t * 1000:.0f}" for t in some)
+    busy = "" if max(times) < within else f", this host too busy for {within * 1000:.0f} ms, so held against that"
+    check(f"{what} ({ms(times)} ms; with the line free {ms(free)}{busy})", True, max(times) < max(within, 2 * max(free)))
+
+
+def told_of_pc(w: World, page) -> list[float]:
+    """How soon pc's own events are on the page's rail: ORCHESTRATOR pinned to one place after another."""
+    def pinned(place: int) -> float:
+        start = time.monotonic()
+        w.api("/api/pin", {"unit": ORCHESTRATOR, "place": place})
+        page.wait_for_function(f"wc.state.units.find(u => u.unit === {json.dumps(ORCHESTRATOR)}).place === {place}"
+                               f" && document.querySelector('#units .nav[data-session=\"{ORCHESTRATOR}\"] .cap').textContent === '{place}'", timeout=30000)
+        return time.monotonic() - start
+    return [pinned(place) for place in (5, 4, 3, 5, 4)]
+
+
+def gone_to(page, *sessions: str) -> list[float]:
+    """Seconds from a click on each session's row, one after another, to its session page and its page showing."""
+    suffixes = {ORCHESTRATOR: "/map-columns/index.html", SECOND: "/drop-zone/index.html"}
+
+    def went(session: str) -> float:
+        page.evaluate(f"""() => {{
+            window.went = null;
+            const shows = () => wc.current === {json.dumps(session)} && {SIDEBAR_PAGE}?.contentDocument?.readyState === 'complete'
+              && {SIDEBAR_PAGE}.contentDocument.body.childElementCount > 0
+              && [...document.querySelectorAll('#work iframe')].some(f => f.contentWindow.location.pathname.endsWith({json.dumps(suffixes[session])})
+                && f.contentDocument.readyState === 'complete');
+            addEventListener('click', () => {{ const from = performance.now(), look = () => shows() ? window.went = performance.now() - from
+              : requestAnimationFrame(look); look(); }}, {{ capture: true, once: true }});
+        }}""")
+        page.locator(f'#units button[data-session="{session}"] .name').click()
+        page.wait_for_function("window.went", timeout=30000)
+        return page.evaluate("went") / 1000
+    return [went(session) for session in sessions]
+
+
+def opened_afresh(w: World) -> tuple[object, float]:
+    """A tab opened now, and the seconds from its own hub's first answer to pc's sessions on its rail."""
+    page = w.context.new_page()
+    page.on("pageerror", lambda e: w.errors.append(str(e)))
+    page.add_init_script("""if (window === top) { const f = window.fetch;
+        window.fetch = (url, o) => f(url, o).then((r) => { if (url === "/api/hub") window.answeredAt ??= performance.now(); return r; });
+        const look = () => { if (window.wc && document.querySelectorAll('#units .nav[data-session]').length >= 2) window.shownAt = performance.now();
+          else requestAnimationFrame(look); };
+        look(); }""")
+    page.goto(w.origin + "/", wait_until="commit")
+    page.wait_for_function("window.shownAt", timeout=30000)
+    return page, page.evaluate("(shownAt - answeredAt) / 1000")
+
+
+@scenario
+def a_peer_that_answers_nothing(w: World) -> None:
+    """local-hub-actions-never-wait-on-another-host: the laptop takes each request and answers none. What pc answers
+    alone is there as if it were alone, in a tab open before and in one opened since, and the laptop's come once it
+    answers."""
+    with slow_line(w) as line:
+        told, (page, opened) = told_of_pc(w, w.view), opened_afresh(w)
+        clicks = gone_to(page, SECOND, ORCHESTRATOR)
+        page.close()
+        line.hold()
+        w.view.keyboard.press("Control+Alt+c")
+        settles("the start form opens with this host's offer, the keyboard in its line", (["pc"], "start-line"),
+                lambda: (starts_on(w), w.view.evaluate(FOCUSED)), within=3)
+        w.view.keyboard.type("~/typed/meanwhile")
+        line.let_go()
+        settles("...and the laptop's joins what you typed meanwhile, once it comes", (["pc", "laptop"], "~/typed/meanwhile", "start-line"),
+                lambda: (starts_on(w), w.view.evaluate("document.getElementById('start-line').value"), w.view.evaluate(FOCUSED)))
+        w.view.keyboard.press("Escape")
+        line.hold()
+        soon("an event of this host is on the rail", told_of_pc(w, w.view), told)
+        page, took = opened_afresh(w)
+        soon("a tab opened now shows this host's sessions within a second of its own hub's answer", [took], [opened], 1)
+        soon("...a click on one shows its page", gone_to(page, SECOND, ORCHESTRATOR), clicks)
+        soon("...and the next event of this host is on its rail", told_of_pc(w, page), told)
+        page.wait_for_function("document.querySelector('#rail .conn').dataset.tip?.includes('nothing within')", timeout=30000)
+        soon("...once the relay has given the laptop up, too", told_of_pc(w, page), told)
+        line.let_go()
+        settles("once the laptop answers, its sessions are numbered on the rail, and its pages in the layout", [len(FAR)] * 2, lambda: page.evaluate(
+            "[wc.state.units.filter(u => u.host === 'laptop' && u.number).length, ws.views().filter(v => v.params.group.startsWith('laptop/')).length]"), within=30)
+        page.close()
+
+
+@scenario
+def a_peer_whose_units_details_do_not_come(w: World) -> None:
+    """The laptop's index answers and its units' details do not."""
+    with slow_line(w) as line:
+        told, (page, opened) = told_of_pc(w, w.view), opened_afresh(w)
+        clicks = gone_to(page, SECOND, ORCHESTRATOR)
+        page.close()
+        line.hold(lambda path: path.startswith("/api/u/"))
+        page, took = opened_afresh(w)
+        soon("a tab opened now shows this host's sessions within a second of its own hub's answer", [took], [opened], 1)
+        settles("...and the laptop's, whose index answers", len(FAR), lambda: page.evaluate(f"{ON_RAIL}('laptop')"), within=3)
+        soon("...a click on one of this host's shows its page", gone_to(page, SECOND, ORCHESTRATOR), clicks)
+        soon("...and an event of this host is on its rail", told_of_pc(w, page), told)
+        page.close()
+
+
+@scenario
+def going_home_from_a_peer_that_stopped(w: World) -> None:
+    """You are in the laptop's session, its page still on its way over a line that brings nothing, and go to one of
+    this host's."""
+    with slow_line(w) as line:
+        page, opened = opened_afresh(w)
+        clicks = gone_to(page, SECOND, ORCHESTRATOR)
+        in_far = lambda: page.evaluate(f"localStorage.setItem('hub:current', {json.dumps(far)})")
+        far = f"laptop/{FAR[1]}"
+        in_far()
+        page.close()
+        line.hold()
+        page, took = opened_afresh(w)
+        soon("a tab that was in the laptop's session shows this host's sessions within a second all the same", [took], [opened], 1)
+        soon("...and a click on one shows its page", gone_to(page, SECOND, ORCHESTRATOR), clicks)
+        in_far()
+        page.close()
+        page, _ = opened_afresh(w)
+        line.let_go()
+        settles("a tab opened there starts in it, once the laptop answers", far, lambda: w.current(page), within=20)
+        w.frame_at("/far-1.html", page)
+        line.hold()
+        for session in FAR[2:]:
+            page.locator(f'#units button[data-session="{session}"] .name').click()
+            until(lambda: w.current(page) == f"laptop/{session}", "the laptop's other unit")
+        soon("after four of the laptop's sessions, their pages on their way, a click on one of this host's shows its page",
+             gone_to(page, SECOND, ORCHESTRATOR), clicks)
+        page.close()
 
 
 TOLD = session_id(0x26)  # a session on the laptop, running, an agent's page new in its unit

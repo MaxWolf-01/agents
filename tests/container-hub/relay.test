@@ -15,12 +15,14 @@ import gzip
 import http.client
 import http.server
 import json
+import random
 import select
 import socket
 import socketserver
 import sys
 import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -65,6 +67,11 @@ def events(path: str) -> list[dict]:
 
     threading.Thread(target=listen, daemon=True).start()
     return heard
+
+
+def came(url: str) -> list[int]:
+    """The bytes of the body of each answer to `url` that came over the laptop's socket so far."""
+    return [len(back.partition(b"\r\n\r\n")[2]) for asked, back in list(line.back) if asked == url]
 
 
 class Stub(http.server.BaseHTTPRequestHandler):
@@ -121,7 +128,8 @@ gone = socket.socket(socket.AF_UNIX)  # a forward that is down: its socket refus
 gone.bind(str(SCRATCH / "gone.sock"))
 gone.close()
 laptop = fakes.Hub(SCRATCH, "laptop", "--url", "http://laptop.invalid")
-pc = fakes.Hub(SCRATCH, "pc", "--port", str(PORT), "--peer", f"laptop={laptop.socket}", f"stub={SCRATCH / 'stub.sock'}",
+line = fakes.Line(SCRATCH / "line.sock", laptop.socket)  # where what comes from the laptop is counted
+pc = fakes.Hub(SCRATCH, "pc", "--port", str(PORT), "--peer", f"laptop={line.path}", f"stub={SCRATCH / 'stub.sock'}",
                f"silent={SCRATCH / 'silent.sock'}", f"gone={SCRATCH / 'gone.sock'}", f"busy={SCRATCH / 'busy.sock'}")
 processes = [laptop.running(session) for session in (SESSION, SECOND)]
 for entry in (laptop.home / ".claude/sessions").glob("*.json"):  # SECOND at work, so a state kept is told from one made up
@@ -169,6 +177,20 @@ try:
     long_page.write_text("<!doctype html><p>written since</p>")
     status, _, body = request("GET", "/h/laptop" + kinds["a page"], headers={"If-None-Match": tag})
     check("...while asked after the laptop's file changed, it is the new page", (200, True), (status, b"<p>written since</p>" in body))
+
+    # --- a look again at what the laptop has not changed (P5)
+
+    drawing = fakes.page(laptop.home / "notes" / "drawing.html", f"<!doctype html><p>{random.Random(1).randbytes(20_000).hex()}</p>")
+    looks = {"a page": fakes.served(drawing), "the index": "/api/hub", "a unit": f"/api/u/{SECOND}"}
+    first = {kind: request("GET", "/h/laptop" + url)[2] for kind, url in looks.items()}
+    before = {kind: len(came(url)) for kind, url in looks.items()}
+    again = {kind: request("GET", "/h/laptop" + url)[2] for kind, url in looks.items()}
+    settles("looked at again unchanged, a page, the index and a unit bring no body over the laptop's socket", dict.fromkeys(looks, [0]),
+            lambda: {kind: came(url)[before[kind]:] for kind, url in looks.items()})
+    check("...each answered whole all the same", first, again)
+    drawing.write_text("<!doctype html><p>drawn anew</p>")
+    check("...and the page, changed there, is the new one", True, b"drawn anew" in request("GET", "/h/laptop" + looks["a page"])[2])
+
     burst = []
     for _ in range(30):  # a page's images, each a connect the ssh forward makes without waiting, all at once
         s = socket.socket(socket.AF_UNIX)
@@ -267,6 +289,20 @@ try:
     request("GET", f"/h/laptop/api/u/{SESSION}")  # the hub tab reads the unit the event names, which pc keeps
     settles("pc keeps a unit no tab read, its details read by the relay itself", True,
             lambda: kept_by_pc.exists() and f"/api/u/{SECOND}" in json.loads(kept_by_pc.read_text()))
+    line.hold()
+    request("GET", "/h/laptop/api/hub")
+    asked = time.monotonic()
+    status, _, unit = request("GET", f"/h/laptop/api/u/{SECOND}")
+    check("with the laptop just found silent, its unit is answered at once from what pc kept",
+          (200, SECOND, True, True), (status, unit.get("session"), bool(unit.get("unreachable")), time.monotonic() - asked < 2))
+    settles("...and its stream says, on its own, that the laptop is slow, and goes on", ("unreachable", True),
+            lambda: (heard[-1]["type"], heard[-1].get("slow")), within=30)
+    line.let_go()
+    request("GET", "/h/laptop/api/hub")
+    check("the laptop answering again, its unit is live", False, "unreachable" in request("GET", f"/h/laptop/api/u/{SECOND}")[2])
+    request("POST", "/api/open", {"target": str(shown), "session": SECOND}, to=laptop.socket)
+    settles("...and the same stream says so and carries its events", ["reached", "added"],
+            lambda: [e["type"] for e in heard[1:][-8:] if e["type"] in ("reached", "added")][-2:])
     laptop.stop()
     status, _, index = request("GET", "/h/laptop/api/hub")
     check("with the laptop down, its index is what it last answered, marked unreachable, its sessions not ended",
@@ -296,6 +332,11 @@ try:
     (SCRATCH / "laptop" / "state" / "token").unlink()  # the laptop's hub makes a token anew
     laptop.start()
     check("the laptop back, its index is live again", (200, False), (lambda r: (r[0], "unreachable" in r[2]))(request("GET", "/h/laptop/api/hub")))
+    tag = request("GET", fakes.served(drawing), to=laptop.socket, raw=True)[1]["ETag"]  # as a browser's cache has it
+    before = len(came(looks["a page"]))
+    check("...and a page the browser holds costs no body, though pc's restart let its own go", (304, b""),
+          (lambda r: (r[0], r[2]))(request("GET", "/h/laptop" + looks["a page"], headers={"If-None-Match": tag}, raw=True)))
+    settles("......nor one over the laptop's socket", [0], lambda: came(looks["a page"])[before:])
     status, _, said = request("POST", "/h/laptop/api/type", {"unit": SESSION, "text": "hi"}, {"X-Hub-Token": tab})
     check("...and an action reaches it with its new token", (409, "the session runs in no tmux pane"), (status, said.get("error")))
 finally:
