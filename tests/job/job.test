@@ -32,9 +32,9 @@ cleanup() {
     # SIGKILLing a runner (the `gone` case below) orphans the inhibitor its
     # nosleep took, and an orphan outlives the session that made it.
     pkill -f 'systemd-inhibit.*--why=job jt-' 2>/dev/null
-    # So does the tee copying that runner's output to its pane, held open by a
-    # command still writing to it; tee ignores TERM, which is for the command.
-    pkill -KILL -f "tee -a $JOB_STATE_DIR/" 2>/dev/null
+    # So does the copier of that runner's output, held open by a command still
+    # writing to it; it ignores TERM, which is for the command.
+    pkill -KILL -f " $JOB_STATE_DIR/[^ ]*/log " 2>/dev/null
     fake_notifications_stop
     # By its pid: a host may refuse a bare kill-server.
     kill "$keeps_server"
@@ -225,6 +225,7 @@ tmux send-keys -t "=job-jt-ctrlc:" C-c
 check "Ctrl-C in the pane waits to the command's own exit" 1 $?
 check "the status line keeps the exit the command chose" \
     "3" "$(sed -n 's/.*exit=\([0-9]*\).*/\1/p' "$JOB_STATE_DIR/jt-ctrlc/status")"
+check "and its last words reach the log" "ready interrupted" "$(xargs < "$JOB_STATE_DIR/jt-ctrlc/log")"
 
 "$job" run jt-ctrlc-plain -- sleep "6131.$$" >/dev/null  # a fraction of its own, so the check below finds no other run's sleep
 tmux send-keys -t "=job-jt-ctrlc-plain:" C-c
@@ -255,19 +256,118 @@ check "while the command sees a pipe on both" \
 check "a job that asks a question on stdin gets end-of-input and waits to 1" 1 $?
 check "because its stdin was empty" "end-of-input" "$(cat "$JOB_STATE_DIR/jt-stdin/log")"
 
+# The processes that have <job>'s log open, its copier and nobody else while no one reads it.
+holders() { find /proc/[0-9]*/fd -lname "$JOB_STATE_DIR/$1/log" 2>/dev/null | cut -d/ -f3 | sort -u; }
+copier() { # <job>: waits up to 5 s for it
+    local at
+    for _ in $(seq 50); do at=$(holders "$1"); [ -n "$at" ] && { echo "$at"; return; }; sleep 0.1; done
+}
+
+go() { # <job>: lets its command go on, which reads a line from <job>.go
+    timeout 10 bash -c 'echo > "$0"' "$scratch/$1.go" || fail "$1's command reads its fifo"
+}
+
+# On a busy host the copy can run long after the command has ended, and the job ends once it has run. Each command here
+# prints and ends while its copier is stopped, for longer than any time `job` itself allows past a command's end.
+late() { # <job>: how a wait of 4 s on it ends with its copier stopped
+    local copier
+    copier=$(copier "$1")
+    kill -STOP "$copier"
+    go "$1"
+    "$job" wait "$1" --deadline 4 >/dev/null
+    echo $?
+    kill -CONT "$copier"
+}
+prints='read -r _ < "$0"; seq 1 5; exit 6'
+mkfifo "$scratch"/jt-late-{call,run,tty}.go
+"$job" call jt-late-call --within 25 -- bash -c "$prints" "$scratch/jt-late-call.go" > "$scratch/late-out" &
+late_call=$!
+"$job" run jt-late-run -- bash -c "$prints" "$scratch/jt-late-run.go" >/dev/null &
+"$job" run jt-late-tty --tty -- bash -c "$prints" "$scratch/jt-late-tty.go" >/dev/null &
+lates=()
+for how in call run tty; do late "jt-late-$how" > "$scratch/late-$how" & lates+=($!); done
+wait "${lates[@]}"
+check "a job whose output is still to be copied has not ended" "5 5 5" "$(cat "$scratch"/late-{call,run,tty} | xargs)"
+wait "$late_call"
+check "a call returns all its command printed, however late the copy" "6|1 2 3 4 5" "$?|$(xargs < "$scratch/late-out")"
+for how in run tty; do
+    "$job" wait "jt-late-$how" --deadline 10 >/dev/null
+    check "and a run's log holds it once the job has ended, $how" "1|1 2 3 4 5" \
+        "$?|$(tr -d '\r' < "$JOB_STATE_DIR/jt-late-$how/log" | xargs)"
+done
+
+# A copy that died takes output with it, and the job ends all the same and says so.
+mkfifo "$scratch/jt-dies.go"
+"$job" call jt-dies --within 20 -- bash -c 'echo before; read -r _ < "$0"; exit 6' "$scratch/jt-dies.go" > "$scratch/dies-out" 2>&1 &
+dies=$!
+copier=$(copier jt-dies)
+"$job" wait jt-dies --watch before --deadline 10 >/dev/null
+kill -9 "$copier"
+go jt-dies
+wait "$dies"
+check "a call whose copy died returns its command's exit, and says that output is missing" \
+    "6|job: some of jt-dies's output is missing: its copy into the log died" "$?|$(tail -n 1 "$scratch/dies-out")"
+
+# A --tty job's copier is started by tmux, and can die before it runs.
+mkdir "$scratch/no-copy"
+printf '#!/bin/sh\ncase "$*" in *"%s"*) exit 1 ;; esac\nexec "%s" "$@"\n' "$JOB_STATE_DIR/jt-tty-dies/log" "$(type -P perl)" > "$scratch/no-copy/perl"
+chmod +x "$scratch/no-copy/perl"
+PATH=$scratch/no-copy:$PATH "$job" run jt-tty-dies --tty -- bash -c 'exit 6' >/dev/null 2>&1
+"$job" wait jt-tty-dies --deadline 10 >/dev/null
+check "and so does a --tty job whose copy never ran" "exit=6 output missing: its copy into the log died" \
+    "$(grep -oE 'exit=6|output missing: .*' "$JOB_STATE_DIR/jt-tty-dies/status" | xargs)"
+
+# A disk of its own that a command fills, in a namespace where mounting one needs no root.
+fills='head -c 3000000 /dev/zero | tr "\0" x; exit 6'
+if unshare -rm true 2>/dev/null; then
+    mkdir "$scratch/disk" "$scratch/disk-tmux"
+    TMUX_TMPDIR=$scratch/disk-tmux JOB_STATE_DIR=$scratch/disk timeout 60 unshare -rm bash -c '
+        mount -t tmpfs -o size=1m none "$JOB_STATE_DIR"
+        tmux -f /dev/null new-session -d -s keeps-server
+        "$1" call jt-full -- bash -c "$2" > "$3/full-call" 2>&1
+        echo $? >> "$3/full-call"
+        saved=$(sed -n "s/.* in //p" "$3/full-call")
+        [ "$(wc -c < "$saved")" -gt 900000 ] && echo kept >> "$3/full-call"
+        rm "$saved"
+        "$1" run jt-full -- bash -c "$2" >/dev/null 2>&1
+        "$1" wait jt-full --deadline 20 | head -n 1 > "$3/full-run"
+        kill "$(tmux display-message -p "#{pid}")"' _ "$job" "$fills" "$scratch"
+    check "a call that fills the disk returns its command's exit, the output there was room for, and says that some is missing" \
+        "job: some of jt-full's output is missing: No space left on device
+6
+kept" "$(tail -n +2 "$scratch/full-call")"
+    check "and a run's status line does" "exit=6 output missing: No space left on device" \
+        "$(grep -oE 'exit=6|output missing: .*' "$scratch/full-run" | xargs)"
+else
+    skipped "a command that fills the disk" "this host lets a user mount nothing"
+fi
+
 # What a command leaves running is not the job: the status line follows the
 # command's own exit, as it did when the output went to the log alone.
 "$job" run jt-leftover -- bash -c 'sleep 60 & echo $! > "$1"; echo up' _ "$JOB_STATE_DIR/leftover.pid" >/dev/null
 "$job" wait jt-leftover --deadline 10 >/dev/null
 check "a job whose command left a child writing is done when the command is" 0 $?
 check "and the command's output still reached the log" "up" "$(cat "$JOB_STATE_DIR/jt-leftover/log")"
+check "within about 2 s of the command's end" yes "$( (( $(sed -n 's/.*secs=\([0-9]*\).*/\1/p' "$JOB_STATE_DIR/jt-leftover/status") <= 4 )) && echo yes)"
+ticks() { awk '{ print $14 + $15 }' "/proc/$1/stat"; }  # of CPU, 100 a second
+copier=$(copier jt-leftover) before=$(ticks "$copier")
+sleep 1
+check "and its copier, there for what the child may write, costs nothing until then" yes \
+    "$( (( $(ticks "$copier") - before < 30 )) && echo yes)"
 kill "$(cat "$JOB_STATE_DIR/leftover.pid")"
+
+# Nor does the job's end reach it: it writes on, where nobody reading would end it.
+mkfifo "$scratch/wrote"
+"$job" call jt-writes -- bash -c '(until [ -e "$0" ]; do echo on; done; seq 1 20000 && echo wrote > "$1") &' "$scratch/writes.go" "$scratch/wrote" >/dev/null
+check "a call whose child never stops writing returns" 0 $?
+touch "$scratch/writes.go"
+check "and the child writes on after it" wrote "$(timeout 10 cat "$scratch/wrote")"
 
 # A daemon sends its output elsewhere, so nothing of the job's is left running.
 "$job" run jt-daemon -- bash -c 'sleep 60 </dev/null >/dev/null 2>&1 & echo $! > "$1"' _ "$JOB_STATE_DIR/daemon.pid" >/dev/null
 "$job" wait jt-daemon >/dev/null
-check "a daemon the command started holds no copy of the job's output open" \
-    "" "$(pgrep -f "tee -a $JOB_STATE_DIR/jt-daemon/log")"
+for _ in $(seq 50); do [ -z "$(holders jt-daemon)" ] && break; sleep 0.1; done  # the copier ends just after the job
+check "a daemon the command started holds no copy of the job's output open" "" "$(holders jt-daemon)"
 kill "$(cat "$JOB_STATE_DIR/daemon.pid")"
 
 # --tty is for the prompt a human answers: the command reads the pane.
@@ -720,6 +820,13 @@ told jt-any
 check "a job tells the agent that started it, on any base harness, by the address that one gave" \
     'session=s-any|token|Job jt-any ended with exit 0 after … s: `true`. `job log jt-any` shows its output.|--to|{"base": "any", "to": "it'"'"'s \"here\""}|--deadline|7|' \
     "$(grep '^session=' "$JOB_STATE_DIR/jt-any/meta")|$(heard "$scratch/heard")"
+mkfifo "$scratch/jt-any-dies.go"
+WAY_IN=token stood_in "$job" run jt-any-dies --  bash -c 'read -r _ < "$0"' "$scratch/jt-any-dies.go" >/dev/null
+kill -9 "$(copier jt-any-dies)"
+go jt-any-dies
+told jt-any-dies
+check "and says where output is missing" "exit 0 after … s, output missing: its copy into the log died:" \
+    "$(sed -E 's/ after [0-9]+ s, / after … s, /' "$scratch/heard" | grep -o 'exit 0 .* died:'; : > "$scratch/heard")"
 FAILS="no adapter answers" stood_in "$job" run jt-failing -- true >/dev/null
 told jt-failing
 check "a job that cannot tell whether an agent started it says so in its log, and why" \

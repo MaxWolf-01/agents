@@ -67,7 +67,8 @@
 #          call that is interrupted (INT, TERM, HUP) inside the window stops
 #          the job and exits 130; one whose runner dies there without a
 #          status line exits 4. A job that ends inside the window sends its
-#          agent no message: the call returns its output.
+#          agent no message: the call returns its output, and says on stderr
+#          where some of it is missing.
 #          Output past 10000 characters, the command's or a running one's so
 #          far, is not printed: in its place `call` prints one line saying the
 #          exit (for a command that ended), the output's size in lines and
@@ -160,8 +161,11 @@
 #   tmux     the tmux session the run created, the only one job changes or
 #            closes for it: the pid of its server, its id, its pane's id and
 #            the server's socket
-#   status   exit code, end time, duration, written by the runner on exit;
-#            its presence is what makes a finished job knowable without
+#   status   exit code, end time, duration, written by the runner on exit, once
+#            all that the command wrote is in the log; it ends in `output
+#            missing: <why>` where some of that is not, as on a full disk. What
+#            a process that the command left running writes is waited for up to
+#            2 s. Its presence is what makes a finished job knowable without
 #            asking the process table anything
 # and beside them, in .outputs/, the output of each call past 10000 characters,
 # kept a week after it was written: a call that writes one removes the older.
@@ -327,6 +331,8 @@ cmd_call() {
     if [ -f "$status" ] || ! mkdir "$dir/claim" 2>/dev/null; then
         rc=$(exit_of "$status")
         output "exit ${rc:-1}, " ""
+        ended=$(< "$status")
+        [ "$ended" = "${ended#* output missing: }" ] || echo "job: some of $name's output is missing: ${ended#* output missing: }" >&2
         forget
         exit "${rc:-1}"
     fi
@@ -352,7 +358,8 @@ output() {
     mkdir -p "$outputs"
     find "$outputs" -type f -mtime +6 -delete
     saved=$(mktemp --suffix .log "$outputs/$name.XXXXXX")
-    cat "$log" > "$saved"
+    # A full disk takes no copy. A link to the log needs no room, but grows with the log of a job still running.
+    cat "$log" > "$saved" 2>/dev/null || ln -f "$log" "$saved"
     echo "$1$lines line$([ "$lines" = 1 ] || echo s) and $chars characters of output$2, the whole of it in $saved"
 }
 
@@ -483,6 +490,8 @@ cmd_exec() {
     message_wait=$(caller_var JOB_MESSAGE_WAIT) remind_at=$(caller_var JOB_REMIND_AT)
     printf 'pid=%s\nborn=%s\nstarted=%s\ncwd=%s\nawake=%s\ntty=%s\nsession=%s\nagent=%s\nunknown=%s\ncmd=%s\n' \
         "$$" "$(born_of $$)" "$(iso)" "$PWD" "$awake" "$tty" "$agent_session" "$agent" "$unknown" "$*" > "$meta"
+    # Holds a place on the disk, which the output may fill, for the status line.
+    echo > "$status.new"
     started=$(now)
     notifies=0
     [ "$tty" = 1 ] && waits_on_max "$@"
@@ -504,24 +513,31 @@ cmd_exec() {
     # and the question is whose it is.
     wrap=()
     [ "$awake" = 1 ] && command -v nosleep >/dev/null && wrap=(nosleep --why "job $name")
+    # The copier writes its answer here. The runner keeps only `said`, to read from, which then ends without an answer
+    # where the copier died.
+    exec {answer}<> <(:)
     if [ "$tty" = 1 ]; then
         # In the foreground, in the runner's process group, so Ctrl-C in the
         # pane and `job stop` reach it and the runner alike.
-        own_tmux pipe-pane -t "$pane_id" "cat >> $(printf %q "$log")"
-        "${wrap[@]}" env PERL_BADLANG=0 perl -e "$in_env" "$dir/env" "$@"
+        # tmux drops what a pipe-pane has not taken yet when it is closed, so the end is told in the pane's own output,
+        # by a control sequence that no terminal knows.
+        # tmux starts the copier on its own time, so the runner holds the pipe for it until a first line says it has it.
+        own_tmux pipe-pane -t "$pane_id" "exec > /proc/$$/fd/$answer; echo; $(printf 'PATH=%q exec %q __copy %q "" "job %s ended"' \
+            "$PATH" "$self" "$log" $$)" && read -r _ <&"$answer"
+        exec {said}<"/dev/fd/$answer" {answer}>&-
+        "${wrap[@]}" env PERL_BADLANG=0 perl -e "$in_env" "$dir/env" "$@" {said}<&-
         rc=$?
-        own_tmux pipe-pane -t "$pane_id"
+        printf '\e]job %s ended\a' $$
     else
-        # $! is unset after a process substitution on a command's own redirect
-        # inside a function, hence the exec. tee is not a pipeline stage, which
-        # would hold the job open while a child the command left behind writes.
-        # bash starts tee with SIGINT ignored, and the trap ignores `job stop`'s
-        # TERM too, so a command printing on its way out does not die of SIGPIPE.
-        exec {out}> >(trap '' TERM; exec tee -a "$log")
-        copy=$!
+        # The copier is not a pipeline stage, which would hold the job open while a child the command left behind writes.
+        # It outlives the hangup of a closed session and `job stop`'s TERM, so a command's last words reach the log.
+        # bash starts it with SIGINT ignored, and an INT in the trap would undo that.
+        exec {tell}<> <(:)
+        exec {out}> >(trap '' HUP TERM; copy "$log" "$tell" >&"$answer")
+        exec {said}<"/dev/fd/$answer" {answer}>&-
         # The redirects sit inside nosleep so systemd-inhibit's own failure
-        # message stays out of the log. The command does not get tee's fd: a
-        # daemon it starts with its output sent elsewhere would hold tee open.
+        # message stays out of the log. The command does not get the copier's fds: a
+        # daemon it starts with its output sent elsewhere would hold the copier open.
         # The command is a job of the runner's, in a process group of its own
         # in the background of the pane's terminal, so one that reads from the
         # terminal or changes its settings (a password prompt, a host key
@@ -531,7 +547,7 @@ cmd_exec() {
         # hangup, when its session is killed, reach the foreground group
         # alone, the runner's, which hands them on.
         set -m
-        "${wrap[@]}" bash -c 'exec "$@" </dev/null 2>&1' job-exec env PERL_BADLANG=0 perl -e "$in_env" "$dir/env" "$@" >&"$out" {out}>&- &
+        "${wrap[@]}" bash -c 'exec "$@" </dev/null 2>&1' job-exec env PERL_BADLANG=0 perl -e "$in_env" "$dir/env" "$@" >&"$out" {out}>&- {tell}>&- {said}<&- &
         command=$!
         exec {out}>&-
         trap 'hand_on INT' INT
@@ -540,11 +556,12 @@ cmd_exec() {
         # What the command left running stays when the session closes.
         trap : INT HUP
         set +m
-        # The runner gives tee up to 2 s to copy the last lines before the status
-        # line says the job is done, without waiting on a child still writing.
-        ends_in 2
-        ! kill -0 "$copy" 2>/dev/null || until_event pid "$copy" ends "$ends"
+        echo >&"$tell"
     fi
+    # A signal the runner traps ends a read early, with a code past 128.
+    until read -r copied <&"$said" || [ $? -le 128 ]; do :; done
+    lost=
+    [ "$copied" = copied ] || lost=" output missing: ${copied:-its copy into the log died}"
     [ -z "$reminder" ] || kill_tree "$reminder"
     # `job rm` leaves a command its time to end on the hangup, and the name, its notification too, may be another run's by then.
     [ "$(run_dir)" = "$dir" ] || exit "$rc"
@@ -553,10 +570,10 @@ cmd_exec() {
     [ ! -e "$dir/env" ] || rm -f "$dir/env"
     # Written aside and moved into place, so whoever sees the file sees it whole.
     secs=$(( $(now) - started ))
-    printf 'exit=%s ended=%s secs=%s\n' "$rc" "$(iso)" "$secs" > "$status.new"
+    printf 'exit=%s ended=%s secs=%s%s\n' "$rc" "$(iso)" "$secs" "$lost" > "$status.new"
     mv "$status.new" "$status"
     if [ -n "$agent" ] && ! { [ "$call" = 1 ] && mkdir "$dir/claim" 2>/dev/null; }; then
-        message "Job $name ended with exit $rc after $(span "$secs"): \`$what\`. \`job log $name\` shows its output." \
+        message "Job $name ended with exit $rc after $(span "$secs")${lost:+,$lost}: \`$what\`. \`job log $name\` shows its output." \
             "${message_wait:-86400}"
     fi
     # tmux closes a session with this option as soon as no client is on it,
@@ -565,6 +582,78 @@ cmd_exec() {
     own_tmux set-option -t "$session_id" destroy-unattached on
     exit "$rc"
 }
+
+# copy <log> <tell> <mark>: becomes the copier, which copies its input into <log>, and says `copied` once everything the
+# command wrote is there, or why some of it is not. The command has ended when a line comes in on descriptor <tell>, or,
+# without one, when its input holds the control sequence of <mark>. With <tell>, the output goes to the pane as well.
+copy() {
+    # A caller's broken locale is not for perl to complain of in the pane.
+    PERL_BADLANG=0 exec perl -e "$copier" "$@"
+}
+copier='use strict;
+    my ($path, $tell, $mark) = @ARGV;
+    $mark = "\e]$mark\a" if defined $mark;
+    my $GRACE = 2;            # seconds past the end of the command for which what it left running is still copied
+    # Linux numbers, on x86 and ARM; the modules that hold them take longer to load than a short command runs.
+    my ($FIONREAD, $WRONLY_NONBLOCK, $EAGAIN) = (0x541B, 04001, 11);
+    my ($why, $all, $shown, $held, $over, $pane) = ("", 0, "", "");
+    open my $log, ">>", $path or $why = "$!";
+    # Opened anew: not blocking on the descriptor the runner has would be on for whatever else writes to the pane.
+    sysopen $pane, "/dev/tty", $WRONLY_NONBLOCK or undef $pane if $tell ne "";
+    sub up { open my $in, "<", "/proc/uptime" or die; (split " ", <$in>)[0] }
+    sub keep {
+        my $part = shift;
+        for (my $at = 0; $at < length $part;) {
+            my $n = syswrite $log, $part, length($part) - $at, $at;
+            if (!defined $n) { $why ||= "$!"; last }
+            $at += $n;
+        }
+        $shown .= $part if $pane;
+    }
+    sub take {
+        my $n = sysread STDIN, my $part, shift;
+        $all = 1 if !$n;
+        keep(defined $mark ? before_mark($part) : $part);
+        $n;
+    }
+    # What of the input so far is output: all before the mark, or before what may be its start, the rest still to be read.
+    sub before_mark {
+        $held .= shift;
+        my $at = index $held, $mark;
+        if ($at >= 0) { $all = 1 }
+        elsif (!$all) {
+            $at = rindex $held, "\e";
+            $at = -1 if index $mark, substr $held, $at;
+        }
+        substr $held, 0, $at >= 0 ? $at : length $held, "";
+    }
+    sub pump {
+        my ($r, $w) = ("", "");
+        vec($r, 0, 1) = 1 if !$all && $shown eq "";
+        vec($r, $tell, 1) = 1 if $tell ne "";
+        vec($w, fileno $pane, 1) = 1 if $shown ne "";
+        select($r, $w, undef, defined $over ? $over - up() : undef) > 0 or return;
+        if ($tell ne "" && vec $r, $tell, 1) { ($tell, $over) = ("", up() + $GRACE) }
+        take(65536) if vec $r, 0, 1;
+        if ($shown ne "" && vec $w, fileno $pane, 1) {
+            my $n = syswrite $pane, $shown;
+            if (defined $n) { substr $shown, 0, $n, "" }
+            elsif ($! != $EAGAIN) { ($pane, $shown) = (undef, "") }
+        }
+    }
+    if (defined $mark) { take(65536) until $all }
+    else { pump() until $all && $shown eq "" || defined $over && up() >= $over }
+    # Where a child still writes, or the pane takes no more, what the command wrote is in the log or, unread, in the pipe.
+    if (!$all) {
+        ioctl STDIN, $FIONREAD, my $left = pack "i", 0 or $why ||= "$!";
+        $left = unpack "i", $left;
+        while ($left > 0) { $left -= take($left) || last }
+    }
+    print $why eq "" ? "copied" : $why, "\n";
+    close STDOUT;
+    # That child goes on writing, and would die of it with nobody to read.
+    undef $over;
+    pump() until $all'
 
 # The directory this runner's run is in: the job's, or its prev/ once a later run took the name; none once it is removed.
 run_dir() {
@@ -1011,6 +1100,7 @@ case ${1:-} in
     stop)   shift; cmd_stop "$@" ;;
     rm)     shift; cmd_rm "$@" ;;
     __exec) shift; cmd_exec "$@" ;;
+    __copy) shift; copy "$@" ;;
     -h|--help|"") sed -n '2,/^set -uo/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d' ;;
     *) die "unknown command: $1" ;;
 esac
