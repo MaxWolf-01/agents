@@ -2255,9 +2255,9 @@ def framing_refusal(url: str, tab: str) -> str | None:
     where it does not answer at all: a server not up yet is framed, and shows once it is opened again."""
     if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
         return "a frame shows only a page at an http or https address"
-    try:  # curl rather than urllib: uv's Python finds no CA bundle on NixOS
-        run = subprocess.run(["curl", "-sS", "-L", "--max-redirs", "5", "--max-time", "4", "-o", os.devnull, "-D", "-", url],
-                             capture_output=True, text=True, check=False, timeout=10)
+    try:  # curl rather than urllib: uv's Python finds no CA bundle on NixOS; -g: brackets in a URL are its own, no range to fetch
+        run = subprocess.run(["curl", "-sS", "-g", "-L", "--max-redirs", "5", "--max-time", "4", "-o", os.devnull, "-D", "-", url],
+                             capture_output=True, text=True, errors="replace", check=False, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return None
     # a block of headers per response, a redirect's before the page's own

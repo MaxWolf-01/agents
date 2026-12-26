@@ -143,3 +143,23 @@ def test_text_goes_out_naming_the_encoding_it_is_in(w: InProcess, name: str, bod
 ])
 def test_a_page_that_names_no_encoding_goes_out_naming_the_one_it_is_in(w: InProcess, body: str | bytes, kind: str) -> None:
     assert w.hub.html_type(body if isinstance(body, bytes) else body.encode()) == kind
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+@pytest.mark.parametrize(("query", "header"), [("?filter[name]=x", "X-A: b"), ("", "X-Titel: f\xfcr")])
+def test_a_page_that_refuses_framing_is_heard_to_whatever_its_address_and_headers_hold(tmp_path: Path, query: str, header: str) -> None:
+    class Refuses(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.wfile.write(f"HTTP/1.0 200 OK\r\n{header}\r\nX-Frame-Options: DENY\r\n\r\n".encode("latin-1"))
+
+        def log_message(self, *_) -> None:
+            pass
+
+    with fakes.process_kept(), http.server.HTTPServer(("127.0.0.1", 0), Refuses) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            w = fakes.World(scratch=tmp_path)
+            assert w.hub.framing_refusal(f"http://127.0.0.1:{server.server_port}/{query}", w.origins[0]) == "its X-Frame-Options is DENY"
+        finally:
+            server.shutdown()
