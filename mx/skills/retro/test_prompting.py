@@ -36,13 +36,18 @@ def test_a_week_counts_his_messages_and_holds_those_in_which_something_was_off()
 
 
 def test_the_charts_reach_twelve_weeks_back_and_no_further_than_the_period() -> None:
-    talk = [(f"{day}T09:00:00Z", "MAX", "x" * 700) for day in ("2026-09-27", "2026-09-28", "2026-12-24")]
-    assert [w["week"] for w in prompting.charts([(SID, talk)], [], UNTIL)["weeks"]] == ["2026-09-28"]
+    days = ("2026-09-27", "2026-09-28", "2026-12-24")
+    talk = [(f"{day}T09:00:00Z", "MAX", "wait what " + "x" * 700) for day in days]
+    answers = [(SID, {"at": f"{day}T09:00:00Z", "question": "Ship?", "text": "a", "took": "as it stood"}) for day in days]
+    [week] = prompting.charts([(SID, talk)], answers, UNTIL)["weeks"]
+    assert (week["week"], week["said"], len(week["answers"]["as it stood"])) == ("2026-09-28", 1, 1)
+    assert week["off"][0]["text"].endswith("xx […]") and len(week["off"][0]["text"]) < 700
+    assert prompting.charted_from(UNTIL) == datetime(2026, 9, 28, tzinfo=UTC)
 
 
 @pytest.mark.parametrize(("typed", "recorded", "kind"), [
     ("a", "", "as it stood"), ("(b).", "", "as it stood"), ("a, but keep the old path", "", "added to"),
-    ("a better way?", "", "none"), ("wait what", "a", "added to"), ("the first one", "a, with 8 batches", "added to"),
+    ("a better way?", "", "none"), ("wait what", "a, my call", "none"), ("A", "", "as it stood"), ("a but keep the old path", "", "added to"), ("a and b", "", "added to"), ("the first one", "a, with 8 batches", "added to"),
     ("", "a", "as it stood"), ("c", "", "none"), ("", "none of the four", "none"),
 ])
 def test_an_answer_took_an_option_as_it_stood_took_one_and_said_more_or_took_none(typed: str, recorded: str, kind: str) -> None:
@@ -89,12 +94,14 @@ def test_a_conversation_keeps_his_messages_and_the_agents_first_and_last_text_be
     text = prompting.conversation(SID, "/repo", d.talk, UNTIL - prompting.READ)
     assert text.startswith(f"# session {SID}\nproject: /repo\n\n## 2026-12-21\n\n[09:01] MAX: why?\n[09:02] A: Looking.\n")
     assert prompting.conversation(SID, "/repo", d.talk, UNTIL) == "", "nothing of his in it"
+    later = prompting.conversation(SID, "/repo", d.talk, datetime(2026, 12, 21, 9, 3, tzinfo=UTC))
+    assert "why?" not in later and "MAX: ok" in later, "a long session's days before the month stay out"
 
 
 # ── what a prompting finding has to hold ─────────────────────────────────────
 
 CONVERSATION = ("# session x\n\n## 2026-12-20\n\n[09:00] MAX: Q7: wait what\n\n## 2026-12-21\n\n"
-                "[09:00] MAX: What do you mean with\nwrite the step out?\n")
+                "[09:00] MAX: What do you mean with\nwrite the step out?\n[09:01] A: Looking into it now.\n")
 FINDING = """### F{n} One word after "wait what" gets you out
 
 **Took longer**
@@ -134,9 +141,10 @@ def test_a_finding_whose_quotes_stand_in_their_sessions_and_whose_replay_changed
 
 
 @pytest.mark.parametrize(("change", "says"), [
-    (("write the step out?\" (95b46b42", "write the step down?\" (95b46b42"), 'F1 quotes "What do you mean with write the step down?", which session 95b46b42 does not hold'),
-    (("(95b46b42, 2026-12-20)", "(95b46b42, 2026-12-21)"), 'F1 quotes "Q7: wait what", which session 95b46b42 does not hold on 2026-12-21'),
-    (("(95b46b42, 2026-12-20)", "(00000000, 2026-12-20)"), 'F1 quotes "Q7: wait what", which session 00000000 does not hold'),
+    (("write the step out?\" (95b46b42", "write the step down?\" (95b46b42"), 'F1 quotes "What do you mean with write the step down?", which no message of his in session 95b46b42 holds'),
+    (("(95b46b42, 2026-12-20)", "(95b46b42, 2026-12-21)"), 'F1 quotes "Q7: wait what", which no message of his in session 95b46b42 holds on 2026-12-21'),
+    (("(95b46b42, 2026-12-20)", "(00000000, 2026-12-20)"), 'F1 quotes "Q7: wait what", which no message of his in session 00000000 holds'),
+    (("- \"What do you mean with write the step out?\"", "- \"Looking into it now.\""), 'F1 quotes "Looking into it now.", which no message of his'),
     (("> Q7: wait what", "> Q7: wait, what"), 'F1 quotes "Q7: wait, what" above its evidence'),
     (("One word after \"wait what\"", "One word after “wdym”"), 'F1 quotes "wdym" above its evidence'),
     (("  - \"Q7: wait what\" (95b46b42, 2026-12-20)\n", ""), "F1 has fewer than two evidence lines"),
@@ -168,7 +176,7 @@ def test_a_replay_asks_each_way_alike_and_its_judge_sees_the_reply_and_the_state
             return "Yes." if "IMAGES TOO" in prompt else "no"
         return "IMAGES TOO" if "everything" in prompt or "say what a limit drops" in system else "videos"
 
-    ruled = {k: v for k, v in CASE.items() if k != "other"} | {"rule": "say what a limit drops"}
+    ruled = CASE | {"other": "", "rule": "say what a limit drops"}
     got = replay.replay([CASE, ruled], ask)
     assert (got["verdict"], got["typed"], got["other"]) == ("changed", [0, 10], [10, 10])
     judged = [prompt for system, prompt in asked if system == replay.JUDGE]
@@ -180,6 +188,12 @@ def test_a_replay_asks_each_way_alike_and_its_judge_sees_the_reply_and_the_state
     (0, 5, "changed"), (0, 1, "no difference"), (5, 5, "no difference"), (5, 0, "no difference"), (2, 3, "no difference")])
 def test_only_a_difference_beyond_chance_and_for_the_better_counts(typed: int, other: int, verdict: str) -> None:
     assert replay.verdict([n < typed for n in range(5)], [n < other for n in range(5)], 5) == verdict
+
+
+@pytest.mark.parametrize(("came", "verdict"), [(2, "failed"), (3, "changed")])
+def test_a_side_with_fewer_than_half_its_replies_judged_gives_no_verdict(came: int, verdict: str) -> None:
+    assert replay.verdict([False] * came, [True] * 5, 5) == verdict
+    assert replay.verdict([False] * 5, [True] * came, 5) == verdict
 
 
 @pytest.fixture
@@ -217,3 +231,20 @@ def test_a_malformed_replay_is_refused_by_name_before_any_model_is_asked(run: Pa
 def test_a_model_run_that_failed_is_no_answer(monkeypatch: pytest.MonkeyPatch, status: int, answer: str) -> None:
     monkeypatch.setattr(subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, status, " YES\n", "overloaded"))
     assert replay.ask_model("system", "prompt") == answer
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_the_command_puts_each_side_to_the_model_and_leaves_the_verdict_in_the_run_directory(run: Path, stub: Path) -> None:
+    """A stand-in `claude` answers as an agent whom the other wording gets right, and as its judge."""
+    (stub / "bin/claude").write_text("""#!/usr/bin/env bash
+said=$(cat)
+case "$*" in
+  *"You judge one reply"*) case "$said" in *IMAGES*) answer=YES;; *) answer=NO;; esac;;
+  *"You are max's coding agent"*) case "$said" in *"get everything"*) answer=IMAGES;; *) answer=videos;; esac;;
+esac
+echo '{"type": "result", "subtype": "success", "result": "'$answer'"}'
+""")
+    done = subprocess.run([replay.__file__, str(run)], capture_output=True, text=True, timeout=60)
+    assert (done.returncode, done.stdout) == (0, "R1: changed; as typed 0 of 5, the other way 5 of 5\n"), done.stderr
+    assert json.loads((run / "prompting/replayed.json").read_text())["R1"]["verdict"] == "changed"

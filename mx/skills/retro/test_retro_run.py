@@ -280,7 +280,7 @@ def land(tmp_path: Path, repo: Path, report: str = "", asked: str = "[]", base: 
     """Land a run whose period ended a week after FIRST and whose stages are done; its run directory."""
     run = tmp_path / "data/agents/runs" / dirname(FIRST + WEEK)
     run.mkdir(parents=True, exist_ok=True)
-    for name, text in {"report.md": f"# Workflow retro: agents\n\nRun 2026-10-19\n\n{report}", "changes.md": "- F1 new\n", "take-ups.json": asked}.items():
+    for name, text in {"report.md": f"# Workflow retro: agents\n\nRun 2026-10-19\n\n{report}", "changes.md": "- F1 new\n", "take-ups.json": asked, "prompting.json": '{"weeks": []}'}.items():
         (run / name).write_text(text)
     agent = repo / "agent"
     terms = Terms(repo, FIRST, FIRST + WEEK, "", [], retro_run.blob(agent, "retro/report.md") if base == "at HEAD" else base)
@@ -365,7 +365,7 @@ def test_a_commit_that_fails_leaves_the_agent_repo_as_it_was_and_max_s_comments_
         land(tmp_path, repo)
     assert failed.value.code == 1 and last_logged(tmp_path).startswith("not committed: git commit failed")
     assert git(agent, "rev-parse", "HEAD") == head
-    assert not (agent / "retro/report.md").exists() and not (agent / "retro/report.html").exists()
+    assert not any((agent / "retro" / name).exists() for name in ("report.md", "report.html", "prompting.json"))
     assert git(agent, "diff", "--cached", "--name-only").split() == ["tickets/a.md"], "the comments are not left staged"
     assert (agent / "retro/report.html.state.json").read_text() == '{"comments": []}'
 

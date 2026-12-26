@@ -271,13 +271,13 @@ def test_a_placed_runs_stages_get_what_they_read_and_no_more_and_its_report_is_c
     """The paths are the ones they have here, on a host whose own files at those paths are others. Its slots are all
     held when the stages first get there, so it is asked for once more."""
     if kind == "workflow retro":
-        mine, stages = request.getfixturevalue("mine"), ["read fresh", "follow up", "go deep", "lens pass", "synthesize"]
+        mine, stages = request.getfixturevalue("mine"), ["read fresh", "follow up", "go deep", "lens pass", "how max prompts", "synthesize"]
     else:
         request.getfixturevalue("code")
         for one in (".dotfiles", "quartz", "jarvis"):
             (tmp_path / one).rename(tmp_path / "home" / one)
         mine = tmp_path / "home/.dotfiles"
-        stages = ["read fresh", "follow up", "lens pass", "synthesize"]
+        stages = ["read fresh", "follow up", "lens pass", "how max prompts", "synthesize"]
     agent, seed = mine / "agent", mine.parent / "october/REPORT.md"
     seed.parent.mkdir()
     seed.write_text("# An earlier retro\n")
@@ -331,7 +331,7 @@ def test_a_run_whose_host_was_shut_down_while_its_stages_ran_is_brought_back_lat
     (stub / "go").write_text("\n")
 
     done = ran(mine, *(["--resume", str(run_of(mine))] if then == "a resume" else ["--place", "personal", "--after-merges", "10"]))
-    assert (stub / "order").read_text().count("\n") == 5, "no stage ran twice, and no second run started"
+    assert (stub / "order").read_text().count("\n") == 6, "no stage ran twice, and no second run started"
     assert placed.still_out(mine.parent / "data/agents") is None
     if then == "a verdict committed meanwhile":
         assert done.returncode == 1 and last_logged(mine.parent).startswith("not committed: ")
@@ -352,7 +352,7 @@ def test_a_run_whose_stages_failed_there_says_why_and_a_resume_places_the_rest(
     monkeypatch.delenv("STUB_FAILS_AT")
     done = ran(mine, "--place", "personal", "--resume", str(run_of(mine)))
     assert done.returncode == 0, done.stderr
-    assert (stub / "order").read_text().split("\n")[3:-1] == ["lens pass", "lens pass", "synthesize"]
+    assert (stub / "order").read_text().split("\n")[3:-1] == ["lens pass", "lens pass", "how max prompts", "synthesize"]
 
 
 @pytest.mark.starts_process

@@ -282,6 +282,9 @@ def test_a_stage_that_failed_reads_apart_from_one_that_left_out_a_file_and_one_w
         "left out notes/sample-01.md, notes/git.md"
     broken = WRITTEN | {"take-ups.json": "{"}
     assert decide.went_wrong(synthesis, 0, broken.get).startswith("wrote what fails its check: take-ups.json is no list of take-ups (")
+    quoteless = "# R\n\nRun x\n\n## Findings and candidates\n\n### F1 A way of putting it\n\n- **Lens**: prompting\n- **Replay**: a reading\n"
+    for stage, file in ((decide.PROMPTING, "prompting/patterns.md"), (synthesis, "report.md")):
+        assert "F1 has fewer than two evidence lines" in decide.went_wrong(stage, 0, (WRITTEN | {file: quoteless}).get)
 
 
 def test_the_periods_sessions_are_batched_a_project_together_and_the_older_samples_in_batches_of_their_own() -> None:

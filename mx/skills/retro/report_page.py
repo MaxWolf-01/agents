@@ -733,7 +733,7 @@ def prompting_block(charts: dict | None, entries: list[Entry]) -> str:
             f'title="Week of {day_of(w["week"])}: {label}, {len(w["answers"][kind])}">{len(w["answers"][kind])}</button>'
             for k, (kind, label) in enumerate(TOOK.items()) if w["answers"][kind]) + "</span></div>" for i, w in asked)
     key = "".join(f'<span><i class="k{k}"></i>{label}</span>' for k, label in enumerate(TOOK.values()))
-    off = f'<div><h3>Messages with “wait what”, “what do you mean” or “tldr”</h3><div class="hp-bars">{bars}</div></div>' if said else ""
+    off = f'<div><h3>Messages with "wait what", "what do you mean" or "tldr"</h3><div class="hp-bars">{bars}</div></div>' if said else ""
     took = f'<div><h3>What you did with the questions you got</h3>{rows}<p class="hp-key">{key}</p></div>' if asked else ""
     none = "" if any(map(of_prompting, entries)) else '<p class="hp-none">This run found nothing worth changing in how you prompt.</p>'
     return f'<section class="hp" id="prompting"><h2 class="sec">How you prompt</h2><div class="hp-two">{off}{took}</div>{none}</section>'

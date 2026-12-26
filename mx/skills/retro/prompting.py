@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable, Sequence
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 import report_page
 from report_page import CHARTS  # noqa: F401  in the run directory, and beside the report once a run is committed
@@ -28,7 +28,7 @@ OFF = re.compile(r"\bwait[ ,]*what\b|\bwdym\b|\bwhat do you mean\b|\btl;?d?f?r\b
 # What stands in a transcript as typed by him and is not: a slash command, and the line `job` types when a job ends.
 NOT_WORDS = re.compile(r"\s*(/|Job \S+ (ended|is still running)\b)")
 UNANSWERED = re.compile(r"\s*(withdrawn|not ruled)\b")  # what a record holds of a question he gave no answer to
-LETTER = re.compile(r"\(?([a-z])(?:\)|(?=$|[,.;:!\-–(]))")
+LETTER = re.compile(r"\(?([a-z])(?:\)|(?=$|[,.;:!\-–(]| (?:but|and)\b))", re.I)
 KINDS = tuple(report_page.TOOK)  # what he did with a question's options
 
 Talk = Sequence[Sequence[str]]
@@ -40,9 +40,10 @@ Talk = Sequence[Sequence[str]]
 
 def took(typed: str, recorded: str, letters: Iterable[str]) -> str:
     """Which of KINDS an answer is, from the line he typed and from what the session's record says he answered, which
-    names the option where his own words do not. Either may be empty."""
-    for words in (typed, recorded):
-        if (m := LETTER.match(words.strip())) and m[1] in letters:
+    names the option where his own words do not. Either may be empty. A question that lost him took none, whatever the
+    agent then settled."""
+    for words in (typed, "" if OFF.match(typed.strip()) else recorded):
+        if (m := LETTER.match(words.strip())) and m[1].lower() in letters:
             return KINDS[0] if (typed or recorded).strip(" ().") == m[1] else KINDS[1]
     return KINDS[2]
 
@@ -51,7 +52,7 @@ def charts(talks: Iterable[tuple[str, Talk]], answers: Iterable[tuple[str, dict]
     """What the page draws, of each session's talk and of its answered questions, by the session's id: the weeks to
     `until`, oldest first, each with how many messages he wrote, those in which something was off for him, and his
     answers by KINDS."""
-    first = monday((until - CHARTED).date())
+    first = charted_from(until).date()
     weeks: dict[str, dict] = {}
 
     def week(at: str) -> dict | None:
@@ -73,6 +74,11 @@ def charts(talks: Iterable[tuple[str, Talk]], answers: Iterable[tuple[str, dict]
         for listed in (held["off"], *held["answers"].values()):
             listed.sort(key=lambda one: one["at"])
     return {"weeks": [{"week": w, **held} for w, held in sorted(weeks.items())]}
+
+
+def charted_from(until: datetime) -> datetime:
+    """When the oldest week the charts cover starts."""
+    return datetime.combine(monday((until - CHARTED).date()), time(), until.tzinfo)
 
 
 def monday(day: date) -> date:
@@ -103,6 +109,7 @@ def conversation(sid: str, project: str, talk: Talk, since: datetime) -> str:
 # ── what a prompting finding has to hold ─────────────────────────────────────
 
 EVIDENCE = re.compile(r'^\s*- "(.+)" \(([0-9a-f]{8}), (\d{4}-\d\d-\d\d)\)\s*$', re.M)
+HIS = re.compile(r"^\[\d\d:\d\d\] MAX[^:\n]*: (.*?)(?=^\[\d\d:\d\d\] |\Z)", re.M | re.S)
 QUOTED = re.compile(r'"([^"\n]+)"|“([^”\n]+)”|^> ?(.+)$', re.M)
 
 
@@ -112,7 +119,7 @@ def findings(report: str) -> list[report_page.Entry]:
 
 def problems(read: Callable[[str], str | None], where: str) -> list[str]:
     """What keeps the prompting findings of the file `where` names from max: more of them than MOST; a quote that is
-    not in the session it names, on the day it names; words quoted above the evidence that the evidence lacks; and
+    not in a message of his of the session and the day it names; words quoted above the evidence that the evidence lacks; and
     advice that rests on no replay which changed something, and does not say it is a reading."""
     held = findings(read(where) or "")
     files = [path for batch in json.loads(read(BATCHES) or "[]") for path in batch["digests"]]
@@ -125,8 +132,8 @@ def problems(read: Callable[[str], str | None], where: str) -> list[str]:
             wrong.append(f'{e.id} has fewer than two evidence lines of the form - "<quote>" (<session>, <date>)')
         for quote, sid, day in evidence:
             text = next((read(f) or "" for f in files if f.rpartition("/")[2].startswith(sid)), "")
-            if flat(quote) not in flat(on_day(text, day)):
-                wrong.append(f'{e.id} quotes "{quote}", which session {sid} does not hold on {day}')
+            if not any(flat(quote) in flat(his) for his in HIS.findall(on_day(text, day))):
+                wrong.append(f'{e.id} quotes "{quote}", which no message of his in session {sid} holds on {day}')
         said = [flat(quote) for quote, _, _ in evidence]
         for words in (flat("".join(m)) for m in QUOTED.findall(f"{e.title}\n{top}")):
             if not any(words.strip('"“”') in quote for quote in said):

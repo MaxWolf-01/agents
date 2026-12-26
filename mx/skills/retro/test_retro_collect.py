@@ -42,10 +42,10 @@ def process_pool_helpers() -> None:
     multiprocessing.resource_tracker.ensure_running()
 
 
-def collect(tmp_path: Path, since: datetime = SINCE) -> Path:
+def collect(tmp_path: Path, since: datetime = SINCE, until: datetime = UNTIL) -> Path:
     """What a collect writes of the sessions one home holds."""
     run = tmp_path / "data" / "runs" / "1"
-    retro_collect.collect_sessions(since, UNTIL, run, tmp_path / "data" / "cache", [tmp_path / ".claude"], [], sample_seed=0)
+    retro_collect.collect_sessions(since, until, run, tmp_path / "data" / "cache", [tmp_path / ".claude"], [], sample_seed=0)
     return run
 
 
@@ -222,8 +222,15 @@ def test_the_period_holds_its_interactive_sessions_alone(tmp_path: Path, project
     assert {(r["id"], r["set"]) for r in rows} == {(mine.sid, "sessions"), (older.sid, "sample")}
     assert "UNTIMED" not in everything(run)
     assert not any(s in everything(run) for s in ("WORKER", worker.sid))
+    assert not any(before.sid in p.read_text() for p in run.rglob("*") if p.is_file() and p.parent.name != "prompting" and p.name != "prompting.json")
     assert {p.stem for p in (run / "prompting").glob("*.md")} == {mine.sid, before.sid, older.sid}, "the month's conversations, the period's or not"
     assert [w["said"] for w in json.loads((run / "prompting.json").read_text())["weeks"]] == [1, 1, 1]
+
+
+def test_the_oldest_week_of_the_charts_is_whole_whatever_day_the_run_falls_on(tmp_path: Path, projects: Path) -> None:
+    Transcript(projects, "/home/u/repos/agents", datetime(2026, 7, 20, 9, tzinfo=UTC)).says("wait what")  # a Monday
+    run = collect(tmp_path, until=datetime(2026, 10, 18, 12, tzinfo=UTC))  # the Sunday twelve weeks and six days later
+    assert [(w["week"], w["said"], len(w["off"])) for w in json.loads((run / "prompting.json").read_text())["weeks"]] == [("2026-07-20", 1, 1)]
 
 
 def test_a_session_that_started_before_the_period_holds_only_the_periods_days() -> None:

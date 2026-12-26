@@ -87,10 +87,10 @@ def collect_sessions(since: datetime, until: datetime, run: Path, cache: Path, h
                      worked: Worked | None = None) -> None:
     """The digests, the git records, the versions and the tickets, written into `run`: of every
     session, or of the sessions alone that worked where `worked` says."""
-    digests = interactive_digests(homes, cache, repos, min(since, until - max(SAMPLE_WINDOW[1], prompting.CHARTED)))
+    digests = interactive_digests(homes, cache, repos, min(since, until - SAMPLE_WINDOW[1], prompting.charted_from(until)))
     period, older = chosen(digests, since, until, worked)
     write_digests(run, since, period, weighted_sample(older, SAMPLE_SIZE, random.Random(sample_seed)))
-    write_prompting(run, until, chosen(digests, until - prompting.CHARTED, until, worked)[0])
+    write_prompting(run, until, chosen(digests, prompting.charted_from(until), until, worked)[0])
     collect_git(since, run, repos, until)
     collect_todos(run, repos)
     (run / "versions.md").write_text(versions(since, until, period, repos))

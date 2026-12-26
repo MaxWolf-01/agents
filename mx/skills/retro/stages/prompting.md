@@ -12,7 +12,7 @@ The run directory, `{{run}}`, is your working directory and the only place you w
 
 ## Steps
 
-1. Spawn one subagent per batch, in parallel, each at medium effort and given the reader's prompt below, its paths, and the file to write, `prompting/notes/<batch name>.md`.
+1. Spawn one subagent per batch, in parallel, each at medium effort and given the reader's prompt below, its paths, and the file to write, `prompting/notes/<batch name>.md`. When they return, check each wrote its file; spawn a fresh one for any that did not.
 2. From their notes and the standing prompting findings, pick the patterns, four at most: each a contrast he could act on or that an agent could, strengths among them. Read the conversations of each yourself, and look for the cases that speak against it. One he dismissed stays out, unless cases dated after his verdict bring it back.
 3. Sort out what a tool could settle: where a change to a tool or a page makes the better move the easy one, he needs no advice, and the pattern goes under For a tool.
 4. Replay the advice of every pattern left that an agent's first reply can test. Write the cases into `prompting/replays.json`, two or three real messages of his per pattern, and run `{{replay}}`, whose head says how a case is laid out and what the verdicts mean. `before` tells what the agent knew and leaves out what he wanted later. `wanted` comes from what he said later, and holds nothing the other wording gives away. A pattern whose replay shows no difference is struck out, however sure you were. One that no first reply can judge (how a thing looks, whether he understood) is a reading, and says so.

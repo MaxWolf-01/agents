@@ -579,6 +579,10 @@ with sync_playwright() as pw:
     page.keyboard.press("Escape")
     page.keyboard.press("Escape")
     page.keyboard.press("p")
+    page.keyboard.press("Enter")
+    seen["bar of messages"] = [page.inner_text("#pos"), page.inner_text("#sh-body h3"), page.locator("#sh-body .said").count()]
+    page.keyboard.press("Escape")
+    page.keyboard.press("p")
     page.keyboard.press("ArrowRight")
     page.keyboard.press("Enter")
     seen["bar"] = [page.inner_text("#pos"), page.inner_text("#sh-body h3"), page.locator("#sh-body .said").count()]
@@ -623,6 +627,7 @@ def test_the_page_in_a_browser_opens_entries_shows_their_timeline_and_artefacts_
     assert {"j", "k", "/", "g", "c", "y", "f", "?", "1", "a", "s", "i", "m", "e", "d", "esc"} <= set(seen["held"]), seen["held"]
     assert seen["let go"] == 0
     assert seen["rulings"] == 1
+    assert seen["bar of messages"] == ["week of 19 Oct", "5 of 50 messages", 5]
     assert seen["bar"] == ["week of 19 Oct", "took one and said more: 2", 2] and seen["bar closed"] == 0
     assert seen["errors"] == []
 

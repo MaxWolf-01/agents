@@ -67,7 +67,7 @@ def replay(cases: Sequence[dict], ask: Ask, each: Callable = map) -> dict:
     def one(job: tuple[int, str]) -> dict:
         number, side = job
         case = cases[number]
-        message = case.get("other", case["typed"]) if side == "other" else case["typed"]
+        message = (case.get("other") or case["typed"]) if side == "other" else case["typed"]
         rule = f"\nA standing instruction of his: {case['rule']}" if side == "other" and case.get("rule") else ""
         reply = ask(AGENT + rule, f"So far: {case['before']}\n\nmax: {message}")
         said = ask(JUDGE, f"The reply:\n\n{reply}\n\nThe statement: {case['wanted']}").strip().upper() if reply else ""

@@ -52,7 +52,7 @@ that is absent, naming the tickets for it to delegate; one it could not tell exi
 log's last line says why.
 
 A run that ends without its commit, there, in collect or at a stage that failed, left out a file
-it owes or wrote take-ups its report disagrees with, exits 1, and its last line in the log says why. A run stopped by TERM, INT or HUP ends the
+it owes or wrote one that fails its check, exits 1, and its last line in the log says why. A run stopped by TERM, INT or HUP ends the
 stage it is in, and whatever that stage started, before it exits, but for stages on another host, which go on there; one stopped during the commit lets the
 commit finish. On Linux, a run killed outright takes a stage it runs here down with it.
 
@@ -64,7 +64,7 @@ days. One not due, or held, logs why it skipped and exits 3, having run no stage
 
 A run that ended without its commit, once collect had finished, is resumed with --resume and its
 directory: it keeps the run's repo, period, focus and seed, picks up at the first stage that left
-out a file it owes or whose take-ups failed their check, and commits as any run does.
+out a file it owes or wrote one that failed its check, and commits as any run does.
 
 Examples:
 
@@ -474,7 +474,7 @@ def commit_report(agent: Path, run: Path, terms: Terms, kind: Kind) -> str:
         shutil.copy(run / "report.md", agent / REPORT_PATH)
         if (run / prompting.CHARTS).is_file():
             shutil.copy(run / prompting.CHARTS, agent / CHARTS_PATH)
-        elif not (agent / CHARTS_PATH).is_file():  # a run collected before there were charts
+        else:  # a run collected before there were charts
             paths.remove(CHARTS_PATH)
         # the page reads the report's history beside it, so it is built where the report is committed
         report_page.render(agent / REPORT_PATH, agent / PAGE_PATH)
