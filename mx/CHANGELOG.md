@@ -1,3 +1,8 @@
+## 1.2.8
+
+- Pages show instead of narrating
+- What became of a page is on record
+
 ## 1.2.7
 
 - A folded rail leaves no strip at the window's edge
