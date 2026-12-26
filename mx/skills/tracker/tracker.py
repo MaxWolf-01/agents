@@ -1529,6 +1529,8 @@ def retire(dry_run: bool = False) -> int:
             print(f"  {path.relative_to(top)}")
         return 0
 
+    if doing := in_step.underway_in(top):  # before anything goes: git would refuse the commit of these files alone
+        raise Refused([f"{doing} is underway in {top}; nothing was retired, so retire once it is over"])
     away = sorted_out(leaving, {top / name for name in named(git(top, "ls-files", "-z"))})
     refuse_uncommitted(away.tracked, top)
     if away.tracked:

@@ -1689,6 +1689,26 @@ def test_a_retire_removes_a_tracked_file_of_any_name_by_git(tickets: Path, repo:
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+def test_a_retire_during_a_merge_takes_nothing_out(tickets: Path, repo: Path) -> None:
+    ticket(tickets, "one-flow", status="done")
+
+    def commit(said: str) -> None:
+        (repo / "notes.txt").write_text(said)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", said)
+    commit("the tickets")
+    git(repo, "switch", "-q", "-c", "other")
+    commit("theirs")
+    git(repo, "switch", "-q", "-")
+    commit("ours")
+    subprocess.run(["git", "merge", "-q", "other"], cwd=repo, capture_output=True)
+    said = run(repo, "retire")
+    assert said.code == 1 and "a merge is underway" in said.err, said.said
+    assert git(repo, "status", "--porcelain").split() == ["UU", "notes.txt"]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
 def test_two_answers_recorded_at_once_are_both_kept(tickets: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The second command starts while the first stands between its read and its write, and is given the
     time to finish there, which it uses only where nothing keeps it out."""
