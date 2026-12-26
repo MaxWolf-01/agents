@@ -502,10 +502,10 @@ def continuing_from_a_handoff() -> None:
     handoff = handoffs / "2026-10-07-hand-off.md"
     h0 = int(clock.now) - 1000  # every prompt and commit below at a time of its own, a whole second apart
 
-    def commit_handoff(at: int, text: str = "# Hand the work on\n", path: Path = handoff, purpose: str = "continuation",
+    def commit_handoff(at: int, text: str = "# Hand the work on\n", path: Path = handoff,
                        session: str = CONTINUER) -> None:
         """The session writes its handoff and commits it at `at`, as the committer date has it."""
-        path.write_text(f"---\nsession: {session}\npurpose: {purpose}\n---\n\n{text}")
+        path.write_text(f"---\nsession: {session}\n---\n\n{text}")
         git(kappa / "agent", "add", "handoffs")
         git(kappa / "agent", "commit", "-q", "-m", "handoff", at=at)
 
@@ -633,7 +633,7 @@ while data := os.read(0, 4096):
         check("a click asks the session to update its handoff, by its path, and types "
               "nothing else", ((200, {"asked": "update", "pane": pane}), True), (asked("update"), one_request(b"update", str(handoff.resolve()).encode())))
         typed_in.write_bytes(b"")
-        prompt(h0 + 31, "/mx:handoff continuation: update it")
+        prompt(h0 + 31, "/mx:handoff Update it")
         behind = lambda: (offered() or {}).get("behind")
         check("...which brings it up to date of itself no more than the prompt it is", True, behind())
         commit_handoff(h0 + 40, "# Hand the work on, updated\n")

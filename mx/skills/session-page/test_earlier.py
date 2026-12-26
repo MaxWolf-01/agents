@@ -269,7 +269,7 @@ def test_an_id_that_is_no_sessions_names_none(held, models, opened) -> None:
                                  "1: ---\n2: session: {}\n3: purpose: fork\n"],
                          ids=["picked up", "printed", "read in Claude Code", "read in Antigravity"])
 def test_the_session_whose_handoff_this_one_came_from_is_not_listed(how: str, held, models, opened, registry: Path) -> None:
-    """`pickup.py` links a continuation's page to its writer's; a fork's handoff links nothing, and is known by what the agent read."""
+    """`pickup.py` links the page of a session that picked up a handoff to its writer's; a fork's handoff links nothing, and is known by what the agent read."""
     held(PUMP, "the pump rattles", title="Quiet pump")
     held(LAMP, "the pump by the lamp", title="Lamp")
     models(pump=80)

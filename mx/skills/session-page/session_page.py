@@ -9,7 +9,7 @@ The directory is `session-pages/<session-id>/` under `base_harness.home`, outsid
 pulled from another host never stands in the way of a `git pull` there. It holds `session.md`, one
 `turns/NN.md` per turn the agent recorded and one `turns/chat-<time>.md` per turn the Stop hook
 recorded from a chat reply, in the shape RULES.md gives them; `previous` and `turns/00.md` (`CARRIED`), which the
-handoff skill's `pickup.py` writes where the session picked up another's continuation handoff; `forked-from.json`
+handoff skill's `pickup.py` writes where the session picked up another's handoff; `forked-from.json`
 (`FORKED_FROM`), where the session forks a copy pulled from another host; `agent-repo`, the
 agent repo whose `sessions/` the SessionEnd hook commits the records into, from which a record's
 paths are read; and `account`, a file naming the account whose token the session runs on, where
@@ -78,7 +78,7 @@ PAGE = "index.html"  # the rendered page, in the session's own directory
 # loads only once its log is first opened, so the page's own size never grows with them.
 # The turn under way's, which no render holds, are the live hook's (`live_hook.LIVE`).
 LOG = "tool-calls.js"
-# In a session's directory, the id of the session whose continuation handoff it picked up, which the
+# In a session's directory, the id of the session whose handoff it picked up, which the
 # handoff skill's `pickup.py` writes once. The link forward from that session's page is read from
 # it, not written.
 PREVIOUS = "previous"
@@ -701,8 +701,8 @@ class Session:
     settled: dict[str, Settled] = field(default_factory=dict)  # by question or to-do tag; the rest are open
     began: datetime | None = None  # when the newest turn began, as the transcript has it (turn_start)
     spoke: datetime | None = None  # when the turn holding the user's last message began (spoke_in)
-    previous: str = ""  # the session whose continuation handoff this one picked up, where that one has a page
-    following: tuple[str, ...] = ()  # the sessions that picked up a continuation handoff of this one
+    previous: str = ""  # the session whose handoff this one picked up, where that one has a page
+    following: tuple[str, ...] = ()  # the sessions that picked up a handoff of this one
     forked: Fork | None = None  # the session pulled from another host that this one forks
     titles: dict[str, str] = field(default_factory=dict)  # those sessions' titles, by id, where their session.md has one
     others: dict[str, Path] = field(default_factory=dict)  # those sessions' directories, by id, which hold their pages

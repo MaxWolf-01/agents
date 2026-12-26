@@ -1,29 +1,25 @@
 ---
 name: handoff
-description: "Compact the current conversation into a handoff file a fresh session starts from. Use when a context checkpoint says to write one, when the session is full or ending, or to fork a side-quest out of it."
-argument-hint: "What will the next session be used for?"
+description: "Compact the current conversation into a handoff file a fresh session starts from. Use when a context checkpoint says to write one, or when the session is full or ending."
+argument-hint: "What the next session does first"
 ---
 
-A handoff is the conversation compacted into one file a fresh session starts from, read by the user before anything replaces it. `<base directory>` is this skill's directory.
+A handoff is the conversation compacted into one file a fresh session goes on from, read by the user before anything replaces it. `<base directory>` is this skill's directory.
 
-## Purpose
+Write it without asking first, since the user's read is the check. A context checkpoint, a message sent once per mark, says when:
 
-Its **purpose**, what the next session should do, sets the scope:
-
-- **Continuation**: this session is full or ending. A context checkpoint, a message sent once per mark, means this purpose; write the file without asking first, since the user's read is the check. Each mark asks for its own:
-  - the first: write it at the next phase boundary and tell the user it is there.
-  - the second: write it now and tell the user to `/clear`.
-- **Fork**: a side-quest surfaced (a bug, a refactor, an idea). Carry only its slice, and note in this session that it is now out of scope. Before writing, tell the user in a few lines its purpose, scope and what you would carry over: their reply is the mandate.
+- the first: write it at the next phase boundary and tell the user it is there.
+- the second: write it now and tell the user to `/clear`.
 
 ## A home for each thread
 
 A handoff points to a thread's home and never is one: what stands only there lasts one context.
-First run `<base directory>/pickup.py --preview <this session's id>`, which prints what a continuation is brought anyway: correct your page where that is wrong, and leave it out of the file.
-Then walk the conversation start to end (for a fork, its slice), the handoff you picked up included, and give each thread without a home its own (`/mx:tracker`):
+First run `<base directory>/pickup.py --preview <this session's id>`, which prints what the next session is brought anyway: correct your page where that is wrong, and leave it out of the file.
+Then walk the conversation start to end, the handoff you picked up included, and give each thread without a home its own (`/mx:tracker`):
 
 - a decision, rejection or preference: the ticket it rules, in the user's words, with their reason; where that is retired, the open ticket it still binds, else the ADR or file it rules.
 - a call of yours they have not confirmed: its ticket, marked as yours.
-- an idea they raised beside the work, a promise, a wait on something outside: its own ticket, since a line in another leaves with that one. What waits for the same moment is one ticket; what you noticed yourself is one only if you would do it unasked.
+- a side-quest, an idea they raised beside the work, a promise, a wait on something outside: its own ticket, since a line in another leaves with that one. What waits for the same moment is one ticket; what you noticed yourself is one only if you would do it unasked.
 - commit your edits, and move a file still needed out of `/tmp`, into a repo or beside your page.
 
 Done when each thread that must outlast the next context is finished or has a home.
@@ -33,10 +29,11 @@ A dispatched worker writes no ticket, so its handoff carries what would go on on
 
 Write what the next context needs and neither the preview, the tracker, git nor `dispatch ctl probe` shows, with the path of each thread's home:
 
-1. **What comes first.** The next context's purpose and first step, and the skills and files it starts from, those that shaped your thinking marked MUST READ. Beside each piece of work, the user's words that said yes to building it, or "no yes yet: ask before building". A fork names its open questions; each of N successors, which open items are its own.
-2. **What you understood.** How the user wants the work done, which calls are yours and unconfirmed, what you doubt.
-3. **What was tried and dropped, and what went wrong**, with the reason, and each trap ahead, with the way around it.
-4. **Peers**, if there were any. This session's name (`<base directory>/../../adapters/sessions list`), and what each session it exchanged messages with, by name, expects of it. A new process, unlike `/clear`, gets a new name, which the next session then sends each peer first.
+1. **What comes first.** The next context's first step, and the skills and files it starts from, those that shaped your thinking marked MUST READ.
+2. **Every open thread.** What the user approved of it, and what holds it ("after this has landed", "let's postpone this"), each in their words, or that nothing does. What nothing holds, the next context starts or dispatches at once, to brainstorm, prototype or build. What they have not approved it builds to be shown, and lands only on their yes. Each of N successors is told which threads are its own.
+3. **What you understood.** How the user wants the work done, which calls are yours and unconfirmed, what you doubt.
+4. **What was tried and dropped, and what went wrong**, with the reason, and each trap ahead, with the way around it.
+5. **Peers**, if there were any. This session's name (`<base directory>/../../adapters/sessions list`), and what each session it exchanged messages with, by name, expects of it. A new process, unlike `/clear`, gets a new name, which the next session then sends each peer first.
 
 ## The file
 
@@ -45,7 +42,6 @@ A handoff, with a descriptive slug, goes in the agent repo of the project the wo
 ```markdown
 ---
 session: <the id `session-page --id` prints>
-purpose: continuation | fork
 ---
 ```
 
