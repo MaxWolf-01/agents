@@ -37,8 +37,8 @@ def running(model: str) -> Shows:
 
 
 def homes() -> list[Path]:
-    """Every home on this host that is there."""
-    found = [home for _, home in session_homes()]
+    """Every home on this host that is there, of the base harnesses a front end shows."""
+    found = [home for adapter, home in session_homes() if adapter.name in SHOWN]
     for home in found:
         looks.looked(home)
     return [home for home in found if home.is_dir()]
@@ -70,6 +70,7 @@ def drop_ended(root: Path, runs: Callable[[int, str], bool]) -> None:
     for adapter in SHOWN.values():
         for home in adapter.homes_in(root):
             adapter.drop_ended(home, runs)
+    base_harness.drop_ended_entries(root, runs)
 
 
 def written(session: str) -> list[Path]:

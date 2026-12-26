@@ -33,7 +33,7 @@ Write what the next context needs and neither the preview, the tracker, git nor 
 2. **Every open thread.** What the user approved of it, and what holds it ("after this has landed", "let's postpone this"), each in their words, or that nothing does. What nothing holds, the next context starts or dispatches at once, to brainstorm, prototype or build. What they have not approved it builds to be shown, and lands only on their yes. Each of N successors is told which threads are its own.
 3. **What you understood.** How the user wants the work done, which calls are yours and unconfirmed, what you doubt.
 4. **What was tried and dropped, and what went wrong**, with the reason, and each trap ahead, with the way around it.
-5. **Peers**, if there were any. This session's name (`<base directory>/../../adapters/sessions list`), and what each session it exchanged messages with, by name, expects of it. A new process, unlike `/clear`, gets a new name, which the next session then sends each peer first.
+5. **Peers**, if there were any. This session's name (`<base directory>/../../adapters/sessions list`), and what each session it exchanged messages with, by name and by its code (`sessions records` has it), which stays its own, expects of it. A new process, unlike `/clear`, gets a new name, which the next session then sends each peer first.
 
 ## The file
 

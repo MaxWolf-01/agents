@@ -33,6 +33,11 @@
         "hooks": [
           {
             "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/record_hook.py",
+            "timeout": 10
+          },
+          {
+            "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/handoff/checkpoint.py checkpoint",
             "timeout": 10
           },
@@ -102,6 +107,16 @@
             "timeout": 30
           }
         ]
+      },
+      {
+        "matcher": "compact|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/record_hook.py",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Stop": [
@@ -112,6 +127,11 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/stop_hook.py",
             "timeout": 30,
             "statusMessage": "session page: rendering the turn"
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/record_hook.py",
+            "timeout": 10
           }
         ]
       }

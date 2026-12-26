@@ -1,4 +1,4 @@
-"""Puts max's instructions where pi loads them."""
+"""Puts max's instructions and the extension that keeps its sessions' records where pi loads them."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,7 +11,7 @@ HOLDS = (".pi/agent",)
 
 @dataclass(frozen=True)
 class Install:
-    """pi: max's instructions. mx is no pi package, so there is no plugin."""
+    """pi: max's instructions and mx's extension. mx is no pi package, so there is no plugin."""
 
     also: tuple[Path, ...] = ()
     """Further instruction files every session in pi's TUI loads. One given before stays."""
@@ -20,6 +20,7 @@ class Install:
         also, home = there(self.also), Path.home() / ".pi/agent"
         for name, file in (("AGENTS.md", "AGENTS.md"), ("APPEND_SYSTEM.md", "PERMISSIONS.md")):
             link(home / name, repo() / "base-harness" / file)
+        link(home / "extensions/mx-session.ts", repo() / "mx/adapters/pi/session.ts")
         if also:
             link(home / "extensions/mx-also.ts", repo() / "mx/adapters/pi/pi_also.ts")
             listed = home / "mx-also.txt"

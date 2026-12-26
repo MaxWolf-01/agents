@@ -82,9 +82,11 @@ class Event:
         return (Call(call["id"], *from_agy_tool(call["name"], call["args"]), failed or self.hook.get("result"), bool(failed)),)
 
     def answer(self, context: str = "", shown: str = "", refuse: str = "") -> None:
-        """Nothing on PreToolUse, where any answer decides the call's permission, so a refusal is never said."""
+        """Nothing on PreToolUse, where any answer decides the call's permission, so a refused call is never said."""
         if self.name == "PostToolUse" and context:
             print(json.dumps({"overwriteResult": f"{self.hook.get('result') or ''}\n\n{context}"}))
+        elif refuse and self.kind == "prompt":
+            print(json.dumps({"injectSteps": [{"errorMessage": {"userMessage": refuse}}], "terminationBehavior": "terminate"}))
         elif self.name in ("SessionStart", "PreInvocation", "PostInvocation") and (context or shown):
             # an error message is the one thing a hook can show the user without the model reading it
             steps = [{"systemMessage": {"systemMessage": context}}] if context else []

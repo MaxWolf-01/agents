@@ -46,6 +46,9 @@ class Event:
 
     def answer(self, context: str = "", shown: str = "", refuse: str = "") -> None:
         own = {"additionalContext": context} if context else {}
+        if refuse and self.kind == "prompt":
+            print(json.dumps({"decision": "block", "reason": refuse}))
+            return
         own |= {"permissionDecision": "deny", "permissionDecisionReason": refuse} if refuse else {}
         said = {"systemMessage": shown} if shown else {}
         said |= {"hookSpecificOutput": {"hookEventName": self.name, **own}} if own else {}

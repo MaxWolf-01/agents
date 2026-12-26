@@ -12,6 +12,10 @@ again from its transcript, in the background, so that it links forward and says 
 session or says `purpose: fork`, as older ones may, one this session wrote itself, and the pickup of
 a dispatched worker or a print-mode session link nothing.
 
+mx's record of the session that wrote the handoff goes on in this context. Where another context picked it up before,
+this is a session of its own that names that one. One of a session of another machine takes that session over, where that
+machine answers, and else makes one of its own.
+
 Before a handoff another session wrote comes what that session left open, where it left anything: the
 questions, to-dos and plan steps its page holds open, its jobs that still run, and the dispatched workers it has not
 seen end (`left_open.py`). A page this session links from takes them over, unless a record of its own already uses one of
@@ -32,6 +36,7 @@ Examples:
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -44,7 +49,7 @@ import yaml
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "session-page"), str(Path(__file__).resolve().parents[2] / "adapters")]
 import session_log  # noqa: E402
-from base_harness import session_id, transcript_of  # noqa: E402
+from base_harness import called, picked_up, session_id, transcript_of, within  # noqa: E402
 from left_open import CARRIED, Ask, asked, left_open, line_of, put_on_page, said  # noqa: E402
 from live_hook import locked  # noqa: E402
 from session_dir import left_alone  # noqa: E402
@@ -86,6 +91,7 @@ def pick_up(handoff: Path, renders: Callable[..., object]) -> bool:
     text = handoff.read_text()
     linked, before = link(text)
     say(f"linked: {linked}")
+    say(f"recorded: {recorded(text)}")
     brought, record = brings(text)
     if pages := [d for d in (record and record.parents[1], before) if d]:
         renders(*pages)
@@ -148,6 +154,21 @@ def link(text: str) -> tuple[str, Path | None]:
     if (page := located(directory, before)) is None:
         return f"{directory / PREVIOUS} names {before}, which has no page here to link forward", None
     return f"{directory / PREVIOUS} names {before}, whose page is rendered again in the background, linking forward", page
+
+
+def recorded(text: str) -> str:
+    """Go on as the session whose context wrote the handoff, and say which that is. What fails here keeps no handoff from
+    being picked up."""
+    before = continues(text)
+    try:
+        with within(4):
+            record = picked_up(session_id(), before, False, time.time()) if before else None
+    except Exception as why:
+        return f"nothing: {type(why).__name__}: {why}"
+    if not record:
+        return "nothing: the handoff continues no session, this runs in none, or mx's records are off"
+    whose = f", which comes from {record['origin']['session'] or record['origin']['context']}" if record["origin"] else ""
+    return f"this is session {called(record)}, with the id {record['id']}{whose}"
 
 
 def continues(text: str) -> str:

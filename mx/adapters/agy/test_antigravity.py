@@ -300,6 +300,8 @@ def test_agy_runs_each_hook_on_the_events_it_is_for() -> None:
         ("PostToolUse", "write_file|edit_file", ["write_hook.py"]),
         ("PostToolUse", "*", ["agy_live.sh"]),
         ("PostInvocation", None, ["agy_when.py", "turn-end", "stop_hook.py"]),
+        ("PreInvocation", None, ["record_hook.py"]),
+        ("PostInvocation", None, ["record_hook.py"]),
         ("Stop", None, ["end_hook.py"]),
         ("Stop", None, ["checkpoint.py", "ended"]),
     ], key=str)

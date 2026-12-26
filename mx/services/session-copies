@@ -9,9 +9,9 @@ Each source is an ssh destination, `[user@]host`, optionally named: `NAME=DEST` 
 the machine's name in the machines list (`hosts --help`), where an unnamed one lands under DEST's host. From every account
 directory in the home the login lands in, the pull copies the transcripts, the session pages and the registry entry of
 each session whose process runs, and beside them the home's model run log (`logs/agent/runs.jsonl`, which `agent-hours`
-counts), into `<root>/<name>/<user>/`, laid out as they are in the source's home. Which those parts of an account are,
-mx's adapters say; the sessions of a base harness whose adapter names none are not copied. Nothing else
-of the home comes along: no
+counts) and mx's record of every session, into `<root>/<name>/<user>/`, laid out as they are in the source's home. Which
+those parts of an account are, mx's adapters say; of a base harness whose adapter names none, the records and the registry
+entries alone are copied. Nothing else of the home comes along: no
 credentials, settings, plugins or registry keys, and no `.git` directory anywhere. A copy mirrors its source: what
 the source deleted, the next pull deletes. Each pull that finishes records beside the copy, in
 `<root>/<name>/<user>.pulled.json`, when it read the source and where the source's home is there: {"at", "home"},
@@ -154,7 +154,7 @@ def pull_one(name: str, source: str, root: Path, front_end: ModuleType) -> tuple
             raise RuntimeError(f"{source} names its user {user!r}, which is no user name")
         copy = root / name / user
         copy.mkdir(parents=True, exist_ok=True)
-        pull_files(source, copy, rsync_filter(copied))
+        pull_files(source, copy, rsync_filter(copied, front_end.base_harness))
         # an entry in a copy names a session that was running when the source was probed
         front_end.drop_ended(copy, lambda pid, began: pid in processes and began in ("", processes[pid]))
         pulled = copy.with_name(f"{user}.pulled.json")  # beside the copy, where rsync --delete never reaches
@@ -206,14 +206,17 @@ def unreachable(source: str, code: int, stderr: str) -> Skipped | None:
     return Skipped(f"{source} does not answer: {stderr.strip()[-200:]}")
 
 
-def rsync_filter(copied: list) -> str:
-    """The account directories and the parts of each that are copied, and the model run log. A trailing slash matches a
-    directory alone, so an account directory that is a link to another is not copied twice."""
+def rsync_filter(copied: list, base_harness: ModuleType) -> str:
+    """The account directories and the parts of each that are copied, mx's session records with every registry their
+    state is read from, and the model run log. A trailing slash matches a directory alone, so an account directory that is
+    a link to another is not copied twice."""
     rules = ["- .git", "+ /logs/", "+ /logs/agent/", "+ /logs/agent/runs.jsonl"]
+    for part in (f"{base_harness.IN_A_HOME}/***", *(adapter.REGISTRY for adapter in base_harness.implementing("record"))):
+        rules += [*(f"+ /{above}/" for above in reversed(Path(part).parents[:-1])), f"+ /{part}"]
     for homes, whole, registry in copied:
         rules += [f"+ /{homes}/", *(f"+ /{homes}/{part}/***" for part in whole),
                   f"+ /{homes}/{registry.partition('/')[0]}/", f"+ /{homes}/{registry}"]
-    return "\n".join([*rules, "- *", ""])
+    return "\n".join([*dict.fromkeys(rules), "- *", ""])
 
 
 def pull_files(source: str, copy: Path, rules: str) -> None:

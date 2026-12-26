@@ -120,7 +120,7 @@ def process() -> Iterator[subprocess.Popen]:
 @pytest.fixture
 def session(pane: Pane, process: subprocess.Popen) -> Callable[[str], None]:
     """Puts the state it is given in the registry of the pane's session, idle until then."""
-    [registry] = [r for r in base_harness.registries() if r.is_relative_to(base_harness.state())]
+    registry = base_harness.ADAPTERS["agy"].registry(base_harness.state())
     registry.mkdir(parents=True)
 
     def does(state: str) -> None:

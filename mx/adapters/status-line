@@ -6,7 +6,7 @@
 """Draw a session's status line in two rows from the payload any base harness hands one on stdin, and keep what it says
 of the session (`base_harness.keep_status`).
 
-    session id │ [host] user in dir with model (effort) │ git │ how long the session lasted
+    session │ context id │ [host] user in dir with model (effort) │ git │ how long the session lasted
     mode │ context use   each limit of the plan, its colour saying whether its use runs ahead of its window
 
 Only the standard library, since the base harness waits for it.
@@ -19,29 +19,39 @@ import socket
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from base_harness import Limit, Status, keep_status, read_status  # noqa: E402
+from base_harness import Limit, Status, by_context, keep_status, read_status, short  # noqa: E402
 
 DIM, RED, GREEN, YELLOW, MAGENTA, CYAN, WHITE = (f"\033[{code}m" for code in (90, 31, 32, 33, 35, 36, 37))
 END = "\033[0m"
 
 
 def main() -> None:
-    adapter, status = read_status(json.load(sys.stdin))
+    draw(json.load(sys.stdin), git)
+
+
+def draw(given: dict, stands: Callable[[Path], str]) -> None:
+    """Keep and print what the payload says; `stands` says how the repo at a directory does."""
+    adapter, status = read_status(given)
     now = time.time()
     if status.session:
         with suppress(OSError):
             keep_status(adapter, status, now)
-    print(f"{who(status, git(status.cwd))}\n{use(status, now)}")
+    print(f"{who(status, stands(status.cwd))}\n{use(status, now)}")
 
 
 def who(status: Status, repo: str) -> str:
     user, host = pwd.getpwuid(os.geteuid()).pw_name, socket.gethostname().partition(".")[0]
-    row = f"{DIM}{status.session} │{END} " if status.session else ""
+    record = None
+    with suppress(OSError):
+        record = by_context(status.session) if status.session else None
+    row = f"{YELLOW}{short(record['id'])}{END} {DIM}│{END} " if record else ""
+    row += f"{DIM}{status.session} │{END} " if status.session else ""
     row += f"{CYAN}[{WHITE}{host}{CYAN}]{END} {WHITE}{user}{END} {GREEN}in{END} \033[33;1m{status.cwd.name}{END}"
     if status.model:
         row += f" {GREEN}with{END} {CYAN}{status.model}{END}"

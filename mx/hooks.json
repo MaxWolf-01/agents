@@ -106,5 +106,21 @@
         "timeout": 30
       }
     ]
+  },
+  "session-record": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./hooks/record_hook.py",
+        "timeout": 10
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./hooks/record_hook.py",
+        "timeout": 10
+      }
+    ]
   }
 }

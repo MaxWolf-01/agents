@@ -14,6 +14,7 @@ from pathlib import Path
 import claude_sessions
 from base_harness import Copied, Indexed, SessionState, flags
 from looks import globbed, looked
+from transcripts import loaded
 
 HOLDS = ("async_launched", "resumedAgentId", "derived-from", "api-request", "installed_plugins.json")
 NAME = "Claude Code"
@@ -262,17 +263,15 @@ def refusals(whole: bytes) -> list[dict]:
 
 
 def cleared_from(whole: bytes) -> str | None:
-    """The session these lines' session was cleared from, where they hold the line Claude Code 2.1.353 writes first
-    in a session a /clear started: {"type": "derived-from", "sessions": [{"id", "via": "clear"}]}."""
-    for _, raw in lines_with(whole, DERIVED_LINE, opens=True):
-        try:
-            sessions = json.loads(raw).get("sessions") or []
-        except ValueError:
-            continue
-        for s in sessions:
-            if isinstance(s, dict) and s.get("via") == "clear" and s.get("id"):
-                return str(s["id"])
-    return None
+    """The session these lines' session was cleared from, where they say so."""
+    return next((session for via, session in derived_from(whole) if via == "clear"), None)
+
+
+def derived_from(whole: bytes) -> Iterator[tuple[str, str]]:
+    """Each session these lines' session came from, and how, as Claude Code 2.1.353 and later say in a line of
+    {"type": "derived-from", "sessions": [{"id", "via"}]}, the first in a session a /clear started."""
+    for line in loaded(raw for _, raw in lines_with(whole, DERIVED_LINE, opens=True)):
+        yield from ((s["via"], str(s["id"])) for s in line.get("sessions") or [] if isinstance(s, dict) and s.get("via") and s.get("id"))
 
 
 def still_running(whole: bytes, before: dict[str, dict], agents: dict[str, str]) -> tuple[dict[str, dict], dict[str, str], frozenset]:
