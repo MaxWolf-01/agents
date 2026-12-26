@@ -239,20 +239,20 @@ def names(stages: list[decide.Stage]) -> list[str]:
 
 
 def test_a_workflow_retro_runs_its_deep_dives_and_a_repo_retro_none() -> None:
-    assert names(decide.stages_to_run(WORKFLOW, False, {}.get, "", "")) == ["read-fresh", "follow-up", "go-deep", "lens-pass", "read-messages", "prompting", "synthesize"]
-    assert names(decide.stages_to_run(REPO, False, {}.get, "", "")) == ["read-fresh", "follow-up", "lens-pass", "read-messages", "prompting", "synthesize"]
+    assert names(decide.stages_to_run(WORKFLOW, False, {}.get, "", "")) == ["read-fresh", "read-messages", "follow-up", "go-deep", "lens-pass", "prompting", "synthesize"]
+    assert names(decide.stages_to_run(REPO, False, {}.get, "", "")) == ["read-fresh", "read-messages", "follow-up", "lens-pass", "prompting", "synthesize"]
 
 
 def test_every_stage_runs_on_its_own_model_unless_the_run_names_one() -> None:
     own, named = (decide.stages_to_run(WORKFLOW, False, {}.get, *given) for given in (("", ""), ("claude-sonnet-5-5", "medium")))
     assert [(s.model, s.effort) for s in own] == [(s.model, s.effort) for s in WORKFLOW.stages]
     assert {(s.model, s.effort) for s in named} == {("claude-sonnet-5-5", "medium")}
-    line = decide.launch(named[1], RUN, KINDS[WORKFLOW])
+    line = decide.launch(named[-1], RUN, KINDS[WORKFLOW])
     assert [line[line.index(flag) + 1] for flag in ("--model", "--subagents", "--effort")] == ["claude-sonnet-5-5", "claude-sonnet-5-5", "medium"]
 
 
 WRITTEN = {"batches.json": '[{"name": "batch-01"}, {"name": "sample-01"}]',
-           **dict.fromkeys(("notes/batch-01.md", "notes/sample-01.md", "notes/git.md", "follow-up.md", "deep/leading-words.md",
+           **dict.fromkeys(("notes/batch-01.md", "notes/sample-01.md", "notes/git.md", "follow-up.md", "again.md", "deep/leading-words.md",
                             "deep/permissions.md", "lens-pass/architecture.md", "lens-pass/bloat.md", "lens-pass/tests.md",
                             "lens-pass/footguns.md", "lens-pass/escaped-defects.md", "prompting/patterns.md", "prompting/evidence.md", "report.md", "changes.md"), "written\n"),
            "prompting.json": "{}",

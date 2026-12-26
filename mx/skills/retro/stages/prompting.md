@@ -5,6 +5,7 @@ You run the prompting stage of a {{kind}} of `{{repo}}`. Its job is to show max 
 The run directory, `{{run}}`, is your working directory and the only place you write. It holds:
 
 - `prompting/batches.json`: the month's conversations in batches, each a name and its paths. One file per session: his messages whole, and between two of them the agent's first and last text, long ones clipped. What he sent and did not write (a slash command, a job's end, a handoff's line) stands as `NOT HIS WORDS`.
+- `prompting/evidence.md`: the same messages as models sorted them one by one, with numbers by week, the sorting's agreement and cases.
 - `sessions/`: the digests of the run's period, with every tool call, for what happened between.
 - `previous/current.md`, where it exists: the report as it stands, whose findings of the lens prompting are yours to take up again, and `previous/comments.md`, max's open comments.
 
@@ -13,7 +14,7 @@ The run directory, `{{run}}`, is your working directory and the only place you w
 ## Steps
 
 1. Spawn one subagent per batch, in parallel, each at medium effort and given the reader's prompt below, its paths, and the file to write, `prompting/notes/<batch name>.md`. When they return, check each wrote its file; spawn a fresh one for any that did not.
-2. From their notes and the standing prompting findings, pick the patterns, four at most: each a contrast he could act on or that an agent could, strengths among them. Read the conversations of each yourself, and look for the cases that speak against it. One he dismissed stays out, unless cases dated after his verdict bring it back.
+2. From their notes and the standing prompting findings, pick the patterns, four at most: each a contrast he could act on or that an agent could, strengths among them. Read the conversations of each yourself, and look for the cases that speak against it. What `prompting/evidence.md` says of his steering, of what an agent could have guessed, of the level he talks at and of what he had to say again shows whether a pattern is his habit or two cases, and leads to cases the notes missed. One he dismissed stays out, unless cases dated after his verdict bring it back.
 3. Sort out what a tool could settle: where a change to a tool or a page makes the better move the easy one, he needs no advice, and the pattern goes under For a tool.
 4. Replay the advice of every pattern left that an agent's first reply can test. Write the cases into `prompting/replays.json`, two or three real messages of his per pattern, and run `{{replay}}`, whose head says how a case is laid out and what the verdicts mean. `before` tells what the agent knew and leaves out what he wanted later. `wanted` comes from what he said later, and holds nothing the other wording gives away. A pattern whose replay shows no difference is struck out, however sure you were. One that no first reply can judge (how a thing looks, whether he understood) is a reading, and says so.
 5. Write `prompting/patterns.md`:

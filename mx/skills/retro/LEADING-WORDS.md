@@ -26,10 +26,10 @@ The workflow is the mx plugin: its skills, scripts, hooks and checks, run in eve
 
 A question's number is a permanent id that reports cite; a retired question leaves a gap. Each reads the digests in `sessions/` and `sample/`, their `MAX:` lines and session pages above all, unless it names other data.
 
-- **Q1** Which of my messages only carry information an agent could have fetched? Sort them: decision / taste / slop correction / carrying information / approval with no change.
+- **Q1** Which of my messages only carry information an agent could have fetched? Sort them: decision / taste / slop correction / carrying information / approval with no change. *`prompting/evidence.md` holds the month's messages sorted much like this, by week, and what he had to bring in groups that say whether an agent could have fetched it.*
 - **Q2** Permission friction, in three directions: questions, prompts or blocks I approved unchanged; blocks the agent got past by rephrasing the same action; incidents nothing stopped. *The permissions worker's, in `deep/permissions.md`; not searched here.*
-- **Q3** Which approval gates never change anything?
-- **Q4** Which context, environment or tool would have let the agent answer its question itself?
+- **Q3** Which approval gates never change anything? *Also the messages that wave through, in `prompting/evidence.md`.*
+- **Q4** Which context, environment or tool would have let the agent answer its question itself? *Also the messages an agent guessed, in `prompting/evidence.md`.*
 - **Q5** False done: work reported as done or verified that I found broken. Which check was missing? *Also the worker reports in `git/<repo>.md`.*
 - **Q7** Escaped defects: for each, which stage was the cheapest place to catch it, and why did it miss? *`git/<repo>.md`: fix commits and reverts after a merge.*
 - **Q11** Which kinds of work have needed no rework after merging? Look at this once. *`git/<repo>.md`. Its answer stands in the report once given, so a run whose `previous/` holds it leaves the question.*

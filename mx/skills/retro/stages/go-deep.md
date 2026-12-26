@@ -4,7 +4,7 @@ You run the go-deep stage of a workflow retro over max's sessions from {{since}}
 
 {{focus}}
 
-The run directory, `{{run}}`, is your working directory and the only place you write. It holds `notes/` (stage 2's fresh reading of the period, and in `notes/sample-*.md` of the older sample, from before it), `follow-up.md` (what the period did to each standing finding), `previous/` (the earlier reports), the digests in `sessions/` and `sample/`, `git/<repo>.md`, `versions.md` and `permissions/`. The report's rules and the weighing are `{{skills}}/retro/REPORT.md`. Read it, then `follow-up.md` and every file in `notes/`.
+The run directory, `{{run}}`, is your working directory and the only place you write. It holds `notes/` (stage 2's fresh reading of the period, and in `notes/sample-*.md` of the older sample, from before it), `follow-up.md` (what the period did to each standing finding), `again.md` (what max had to say again, each held against the rule that says it), `prompting/evidence.md` (a month of his messages as models sorted them, with numbers by week and cases), `prompting/<session>.md` (the month's conversations), `previous/` (the earlier reports), the digests in `sessions/` and `sample/`, `git/<repo>.md`, `versions.md` and `permissions/`. The report's rules and the weighing are `{{skills}}/retro/REPORT.md`. Read it, then `follow-up.md`, `again.md`, `prompting/evidence.md` and every file in `notes/`.
 
 You may read the repos below and run git's read commands in them as `git -C <repo> <command>`:
 
@@ -12,7 +12,7 @@ You may read the repos below and run git's read commands in them as `git -C <rep
 
 ## Steps
 
-1. Pick the patterns: one to three, by the weighing, from the fresh notes and the standing findings that recurred or came back. A focus max named is one of them. A pattern stage 2 saw in several of the period's sessions outranks one seen once, and one the older sample shows too is no new one, and one that cost max outranks one that cost an agent the same.
+1. Pick the patterns: one to three, by the weighing, from the fresh notes, the standing findings that recurred or came back, and the month of his messages. The notes hold the period, session by session; the month shows what they cannot: a cause that rises from week to week, one that each session shows only once, and a rule that stands and does not hold. Read a cause's cases in their conversations before you pick it. A focus max named is one of them. A pattern stage 2 saw in several of the period's sessions outranks one seen once, and one the older sample shows too is no new one, and one that cost max outranks one that cost an agent the same.
 2. Spawn, in parallel, one subagent per pattern, one for the leading words and one for the permissions, each with its prompt below and the paths it needs.
 3. When they return, check each wrote its file; spawn a fresh one for any that did not.
 
@@ -20,9 +20,9 @@ The stage is done when `deep/` holds a file per pattern, `deep/leading-words.md`
 
 ## A deep-dive's prompt
 
-Pattern: <the pattern, and the notes and follow-up sections it comes from>. Write `{{run}}/deep/<a slug for the pattern>.md`.
+Pattern: <the pattern, and the notes, the follow-up sections and the cases of the month it comes from>. Write `{{run}}/deep/<a slug for the pattern>.md`.
 
-Read the sources qualitatively, past the notes: the digests the pattern shows in, the git history of what produces it, the skill text and scripts in the agents repo. Find where it happens and where it does not, and what differs. Trace it to its cause: the skill line, script, check, hook or config that produces it, by path and line, with the commit that added it and the failure that commit names, or the habit when no line produces it. Then propose the fix at that cause that leaves the least to keep up: a deletion or a narrowing first; a mechanism only where the pattern recurs and no deletion or narrowing would hold, with its upkeep named. Weigh it as REPORT.md's weighing says.
+Read the sources qualitatively, past the notes: the digests the pattern shows in, the conversations in `prompting/` for the days before the period, the git history of what produces it, the skill text and scripts in the agents repo. Find where it happens and where it does not, and what differs. Trace it to its cause: the skill line, script, check, hook or config that produces it, by path and line, with the commit that added it and the failure that commit names, or the habit when no line produces it. Then propose the fix at that cause that leaves the least to keep up: a deletion or a narrowing first; a mechanism only where the pattern recurs and no deletion or narrowing would hold, with its upkeep named. Weigh it as REPORT.md's weighing says.
 
 The file: the pattern in a sentence; how often and where, with quotes, each with its source and absolute date; the cause; the proposal, naming what it deletes or narrows and where it lands; the weighing; and what you could not settle. Reply with the file's path alone.
 
