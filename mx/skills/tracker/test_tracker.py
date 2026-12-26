@@ -233,6 +233,15 @@ def test_a_ruling_that_is_no_bullet_of_its_own_is_refused_rather_than_read_as_th
     assert "a ruling is `- Ruled <date>: the answer`, under its question" in read
 
 
+@pytest.mark.parametrize("answer", ["The first.\n\nBut only on Linux.", "Both:\n- the first\n- the second", "The first.\n\n## Notes\n\nAs said."])
+def test_an_answer_of_several_lines_is_read_back_whole(lamp: Project, answer: str) -> None:
+    lamp.ticket("one-flow", "## Questions\n\n- [D1] **Which way?** Its detail.\n- [D2] **And then?** Its detail.\n\n## Notes\n\nKept.")
+    assert lamp.rule("one-flow", "D1", answer) == ""
+    after = lamp.tracker.ticket("one-flow")
+    assert [(one.tag, one.answer) for one in after.questions] == [("D1", " ".join(answer.split())), ("D2", "")]
+    assert [one.heading for one in after.sections] == ["Brief", "Questions", "Notes"]
+
+
 def test_a_ruling_bulleted_under_its_question_answers_it(lamp: Project) -> None:
     """The shape every ticket in the tracker writes, and what `tracker rule` writes: the refusal
     above holds only for the ones that are no bullet."""

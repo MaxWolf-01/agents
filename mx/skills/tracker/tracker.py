@@ -1271,7 +1271,8 @@ def ruled(ticket: Ticket, tag: str, answer: str, today: str, tracker: Tracker) -
         raise Refused([f"{slug} {tag} was ruled {asked.ruled}: {asked.answer}; a later decision amends that line in place, marked `(amended <date>, was …)`"])
     item = next(bullet for section in ticket.sections for bullet in section.bullets if bullet.line == asked.line)
     lines = ticket.text.splitlines()
-    lines.insert(item.last, f"{' ' * (item.indent + 2)}- Ruled {today}: {answer}")
+    # on one line, as every reader takes the answer: a line of its own would end the bullet, or open one
+    lines.insert(item.last, f"{' ' * (item.indent + 2)}- Ruled {today}: {' '.join(answer.split())}")
     after = read(ticket.path, "\n".join(lines) + "\n")
     refuse(caused(after, tracker))
     return after
