@@ -124,6 +124,9 @@ def test_a_run_leaves_one_line_with_what_claude_reported_and_prints_the_answer(t
         "site": "review", "repo": "lamp", "ticket": "warm-preset", "axis": "tests", "attempt": 2, "range": "a1b2c3d..e4f5a6b", "model": "opus",
         "effort": "medium", "session": "sess-1", "ran": ["claude-opus-5-5", "claude-sonnet-5"], "exit": 0, "end": "success"}
     assert (line["about"], line["mx"]["version"]) == ("page.html", "9.8.7")
+    model_runs(tmp_path, "run", "--site", "review", "--ticket", "dusk-preset", *ON_CLAUDE, stdin="the prompt", cwd=tmp_path / "lamp-warm-preset")
+    named, own = lines(tmp_path)[-1], json.loads((SCRIPT.parents[2] / ".claude-plugin" / "plugin.json").read_text())["version"]
+    assert (named["ticket"], named["mx"]["version"]) == ("dusk-preset", own), "a ticket named wins over the branch's, and the mx is this one"
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", line["at"]) and line["id"] and line["host"] and 0 <= line["duration_s"] < 60
 
 

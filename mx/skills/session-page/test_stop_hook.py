@@ -370,7 +370,7 @@ def test_a_render_opens_no_artefact_the_turns_record_links(
     run(payload(worked_example, unrecorded))
     assert shown(capsys)
     assert opened == [str(worked_example / PAGE)]
-    assert logged(attended, "artefact") == []
+    assert logged(attended, "artefact") == logged(attended, "shown") == [], "neither link is a page that is there"
 
 
 def test_a_page_the_record_shows_is_logged_with_its_content_and_the_mx_it_was_made_by(
@@ -389,7 +389,7 @@ def test_a_page_the_record_shows_is_logged_with_its_content_and_the_mx_it_was_ma
     run(payload(worked_example, unrecorded))
     first, second = logged(attended, "shown")
     assert (first["turn"], first["mx"].keys()) == (5, {"version", "skills"})
-    assert [(p["path"], p["cold_read"]) for p in first["shown"]] == [(str(page), "read")]
+    assert [p["path"] for p in first["shown"]] == [str(page)]
     assert first["shown"][0]["digest"] != second["shown"][0]["digest"], "a page shown again changed is another round"
 
 

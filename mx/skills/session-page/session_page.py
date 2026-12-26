@@ -953,8 +953,11 @@ def made_page(file: Path) -> bool:
     """Whether a file is a page an agent wrote for the user to read, rather than one a command of mx's rendered."""
     if file.suffix != ".html" or not MADE_IN.search(str(file)):
         return False
-    with file.open(errors="replace") as page:
-        head = page.read(4096)
+    try:
+        with file.open(errors="replace") as page:
+            head = page.read(4096)
+    except FileNotFoundError:  # its path is all that is left to go by
+        return True
     return not any(mark in head for mark in TOOL_MADE)
 
 

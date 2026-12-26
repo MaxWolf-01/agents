@@ -38,6 +38,7 @@ Examples:
 
 import hashlib
 import json
+import os
 import random
 import re
 import subprocess
@@ -57,13 +58,14 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 
 import model_call  # noqa: E402
 import session_log  # noqa: E402
-from base_harness import home, homes, read_transcript, recorded_sessions, transcript_of  # noqa: E402
+from base_harness import entries_from_the_start, home, homes, read_transcript, recorded_sessions, transcript_of  # noqa: E402
+from front_end import homes_in  # noqa: E402
 from session_page import (  # noqa: E402
-    AGENT_REPO, MADE_IN, PAGES, TOOL_MADE, RecordError, Session, linked_by, message_text, prompts, read_session,
+    AGENT_REPO, MADE_IN, PAGES, RecordError, Session, linked_by, made_page, message_text, prompts, read_session,
 )
 from transcripts import SHELLS, WRITES, loaded  # noqa: E402
 
-RUNS = Path.home() / "logs" / "agent" / "runs.jsonl"  # the run log
+RUNS = Path(os.environ.get("MODEL_RUNS_LOG") or Path.home() / "logs" / "agent" / "runs.jsonl")  # the run log
 WORKLOGS = Path.home() / ".local" / "state" / "dispatch"  # each worker's, by its orchestrator's checkout
 COPIES = Path.home() / ".local" / "share" / "session-copies"  # the other hosts' sessions, `<host>/<user>/<account's directory>`
 READINGS = Path.home() / "logs" / "session-page" / "readings.jsonl"  # what the model read in his words, one line each
@@ -138,63 +140,132 @@ NO_READING = "no outcome: the model gave no reading of his words"
 OTHERS_WORDS = "no outcome: his words are of another account's session, which only a run under that account has read"
 
 
-# ---- names ------------------------------------------------------------------
+def main() -> None:
+    import tyro
+
+    def command(
+        since: Annotated[str, tyro.conf.arg(metavar="YYYY-MM-DD")] = "",
+        kind: Kind | None = None,
+        by: By | None = None,
+        json: Annotated[bool, tyro.conf.FlagCreatePairsOff] = False,
+    ) -> tuple[str, Kind | None, By | None, bool]:
+        """
+        Args:
+            since: What was first shown on or after this day; the last 30 days where not given.
+            kind: Pages, prototypes or builds alone.
+            by: Compare what a word of his or a landing settled, by who or what made its first round, or by its reader or kind.
+            json: Print the whole record as one JSON object.
+        """
+        return since, kind, by, json
+
+    day, kind, what, as_json = tyro.cli(command, description=__doc__)
+    with ProcessPoolExecutor(6, get_context("fork")) as pool:
+        record = joined(moment(f"{day}T00:00:00+00:00") if day else datetime.now(UTC) - timedelta(days=30), pool.map)
+    things = [t for t in record["things"] if kind in (None, t.kind)]
+    if as_json:
+        missing: dict[str, Counter] = defaultdict(Counter)
+        for t in things:
+            missing[t.kind].update(t.missing)
+        print(json.dumps(record | {"unjoined": missing, "things": [asdict(t) for t in things]}, ensure_ascii=False, indent=1))
+    else:
+        print(told(things, what) if what else counted(things))
+        if not what:
+            print(*(f"{n} sessions not read: {why}" for why, n in record["unread_sessions"].items()), sep="\n")
 
 
-def named(model: str, ran: Iterable[str] = ()) -> str:
-    """One name for a model, whether a status line, an alias or an id gives it: `opus 5.6`."""
-    full = model if re.search(r"\d", model) else next((one for one in ran if one and model in one), model)
-    words = re.sub(r"\[.*?\]", "", full.lower()).removeprefix("claude-").replace("-", " ").strip()
-    return re.sub(r"(?<=\d) (?=\d+\b)", ".", words)
+def joined(since: datetime, each: Callable = map) -> dict:
+    """The whole record since a moment, as the JSON schema has it, its things as Things. `each` maps a function over the
+    transcripts, which are up to hundreds of MB."""
+    directories = recent(since)
+    logged = logged_pages(session_log.entries())
+    kept = transcripts()
+    runs = with_tickets(sorted(lines_of(RUNS), key=lambda run: run["at"]), {session: path.parent.name for session, path in kept.items()})
+    unversioned = [run for run in runs if run["site"] == "worker" and not run.get("mx") and run["at"] >= stamp(since) and run["session"] in kept]
+    for run, version in zip(unversioned, each(first_version, [kept[run["session"]] for run in unversioned]), strict=True):
+        run["mx"] = {"version": version}
+    worklogs = sorted((one for log in WORKLOGS.glob("*/*.log") for one in started_in(log.read_text(errors="replace"))), key=lambda one: one["at"])
+    sessions = list(each(shown_in, directories, [logged] * len(directories)))
+    agents = trackers(directories)
+    projects = {run["repo"] for run in runs} | {agent.parent.name for agent in agents}
+    by_page: dict[tuple[str, str], list[Showing]] = defaultdict(list)
+    for one in sorted((one for found in sessions if not isinstance(found, str) for one in found), key=lambda one: one.at):
+        by_page[project_of(one.checkout, projects), one.page].append(one)
+    with ThreadPoolExecutor(8) as beside:  # each waits on the model
+        things = list(beside.map(lambda of: page_thing(*of, by_page[of], runs, read_by_model), by_page))
+    for agent in agents:
+        things += builds(agent.parent.name, steps(ticket_log(agent)), runs, worklogs)
+    things = sorted((t for t in things if t.rounds[0].at >= stamp(since)), key=lambda t: t.rounds[0].at)
+    return {"since": stamp(since), "unread_sessions": Counter(found for found in sessions if isinstance(found, str)), "things": things}
 
 
-def page_of(path: Path) -> str:
-    """The page a path names, empty for a file that is none an agent made."""
-    m = MADE_IN.search(str(path))
-    if path.suffix != ".html" or not m:
-        return ""
+# ---- what is on this machine ------------------------------------------------
+
+
+def lines_of(path: Path) -> list[dict]:
+    """The JSON objects of a log; none where there is no log."""
     try:
-        with path.open(errors="replace") as page:
-            head = page.read(4096)
-    except OSError:  # gone since
-        head = ""
-    return "" if any(mark in head for mark in TOOL_MADE) else str(path)[m.start() + 1:]
+        with path.open(errors="replace") as lines:
+            return [line for line in loaded(lines) if isinstance(line, dict)]
+    except OSError:
+        return []
 
 
-def checkout_of(path: str, page: str) -> str:
-    """The name of the directory whose agent repo holds the page at the path; empty for a page in none."""
-    return Path(path.removesuffix(page)).name if page.startswith("agent/") else ""
+def shown_in(directory: Path, logged: dict[tuple[str, int, str], dict]) -> list[Showing] | str:
+    """The showings of one session's directory, or why they cannot be read."""
+    if (transcript := transcript_of(directory.parent.parent, directory.name)) is None:
+        return "its transcript is not on this machine"
+    try:
+        session = read_session(directory, transcript)
+    except RecordError:
+        return "a record of it does not parse"
+    entries = read_transcript(transcript)
+    pages = {page.rpartition("/")[2] for turn in session.turns for path in linked_by(session, turn, there=False) if (page := page_of(path))}
+    calls = list(calls_in(entries))
+    for subagent in transcript.with_suffix("").glob("subagents/**/*.jsonl"):
+        if any(name in subagent.read_text(errors="replace") for name in pages):
+            calls += calls_in(read_transcript(subagent))
+    return showings(session, directory.parent.parent, entries, sorted(calls, key=lambda call: call.at), list(versions_in(entries)), logged)
 
 
-def project_of(checkout: str, projects: Iterable[str]) -> str:
-    """The project a checkout is of, a worktree's directory being named after its project and its ticket."""
-    return max((one for one in projects if one and f"{checkout}-".startswith(f"{one}-")), key=len, default=checkout)
+def logged_pages(log: list[dict]) -> dict[tuple[str, int, str], dict]:
+    return {(line["session_id"], line["turn"], one["path"]): line | one for line in log for one in line.get("shown", ())}
 
 
-def ticket_of(page: str) -> str:
-    """The ticket whose directory the page is in; empty for a session's own page."""
-    m = re.match(r"agent/(?:show|prototypes)/([^/]+)/", page)
-    return m[1] if m else ""
+def recent(since: datetime) -> list[Path]:
+    """The directory of each session with a turn's record written since."""
+    return sorted(d for one in dict.fromkeys(homes()) for d in (one / PAGES).glob("*") if any(r.stat().st_mtime >= since.timestamp() for r in d.glob("turns/[0-9]*.md")))
 
 
-def moment(at: str) -> datetime:
-    return datetime.fromisoformat(at).astimezone(UTC)
+def ticket_log(agent: Path) -> str:  # pragma: no cover: starts git, which test_the_command_reads_a_machines_sessions_and_a_trackers_history_as_git_prints_it holds
+    return subprocess.run(["git", "-C", str(agent), "log", "--reverse", "--date-order", "-p", "-U0", "--format=%x01%ct", "--", "tickets"],
+                          capture_output=True, text=True, errors="replace").stdout
 
 
-def stamp(at: datetime) -> str:
-    return at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+def trackers(directories: list[Path]) -> list[Path]:
+    """The agent repos those sessions' projects have, but for one in a scratch directory."""
+    repos = {Path((d / AGENT_REPO).read_text().strip()) for d in directories if (d / AGENT_REPO).exists()}
+    return sorted(repo for repo in repos if (repo / "tickets").is_dir() and repo.is_relative_to(Path.home()))
+
+
+def transcripts() -> dict[str, Path]:
+    """Every transcript on this machine by its session, the other hosts' copies among them."""
+    return {one.id: one.transcript for where in (*homes(), *(one for user in COPIES.glob("*/*/") for one in homes_in(user))) for one in recorded_sessions(where)}
+
+
+def first_version(transcript: Path) -> str:
+    """The first mx version a transcript names, which is what a run that ends with its turn started on."""
+    return next((version for _, version in versions_in(entries_from_the_start(transcript))), "")
 
 
 # ---- pages ------------------------------------------------------------------
 
 
-HEREDOC = re.compile(r"^(.*)<<-?\s*(['\"]?)(\w+)\2(.*)\n([\s\S]*?)^\s*\3$", re.M)
+HEREDOC = re.compile(r"^(.*)<<-?\s*(['\"]?)(\w+)\2(.*)\n([\s\S]*?)^\s*\3$", re.MULTILINE)
 RUNS_CODE = re.compile(r"\b(python3?|uv|node|bun)\b|[\w-]\.(py|ts|js|sh)\b")
 WRITES_FILE = re.compile(r"write_text|writeFile|\.write\(|open\([^)\n]*,\s*['\"][wa]")
 ONLY_LOOKS = re.compile(r"cold.read|render.lint|playwright|chromium|file://")
 MX_NAMED = re.compile(r"/mx/(\d+\.\d+\.\d+)/")
 JOB_SAYS = re.compile(r"Job \S+ (ended with exit|is still running)")  # `mx/bin/job`, whose messages a transcript holds as his
-AT = re.compile(r'"timestamp": ?"([^"]+)"')
 
 
 def showings(session: Session, home: Path, entries: list[dict], calls: list[Call], versions: list[tuple[datetime, str]], logged: dict[tuple[str, int, str], dict]) -> list[Showing]:
@@ -270,9 +341,9 @@ def names(text: str, page: str) -> bool:
     return False
 
 
-def versions_in(lines: Iterable[str]) -> list[tuple[datetime, str]]:
-    """Each version of mx a transcript's lines name in a path of its install, with when."""
-    return [(moment(at[1]), found[1]) for line in lines if (found := MX_NAMED.search(line)) and (at := AT.search(line))]
+def versions_in(entries: Iterable[dict]) -> Iterable[tuple[datetime, str]]:
+    """Each version of mx a transcript's entries name in a path of its install, with when."""
+    return ((moment(e["timestamp"]), found[1]) for e in entries if "timestamp" in e and (found := MX_NAMED.search(json.dumps(e))))
 
 
 def page_thing(project: str, page: str, told: list[Showing], runs: list[dict], reading: Callable[[str, list[Showing]], dict | None]) -> Thing:
@@ -381,7 +452,7 @@ class Step:
     words: tuple[str, ...]  # the user's, as the lines it added record them
 
 
-HIS = re.compile(r"^\*\*\d{4}-\d\d-\d\d[^*]*\bmax\b")  # a comment that records what he said
+HIS = re.compile(r"\*\*\d{4}-\d\d-\d\d(?: [\d:]+)?, max\b")  # a comment that records what he said
 RULED = re.compile(r"^\s*- Ruled \d{4}-\d\d-\d\d")
 
 
@@ -390,14 +461,31 @@ def steps(log: str) -> list[Step]:
     out = []
     for commit in log.split("\x01")[1:]:
         at, _, diff = commit.partition("\n")
-        for part in re.split(r"^diff --git ", diff, flags=re.M)[1:]:
+        for part in re.split(r"^diff --git ", diff, flags=re.MULTILINE)[1:]:
             if not (path := re.match(r"a/tickets/([\w.-]+)\.md ", part)):
                 continue
             added = [line[1:] for line in part.split("\n") if line.startswith("+") and not line.startswith("+++")]
-            top = re.search(r"^@@ -\S+ \+\d(?:,\d+)? @@.*\n(?:[-+].*\n)*?\+status: (.*)", part, re.M)  # a body may quote a status
+            top = re.search(r"^@@ -\S+ \+\d(?:,\d+)? @@.*\n(?:[-+].*\n)*?\+status: (.*)", part, re.MULTILINE)  # a body may quote a status
             status = top[1].strip() if top else ""
-            words = tuple(line.strip() for line in added if HIS.match(line) or RULED.match(line))
+            words = (*his_comments("\n".join(added)), *(line.strip() for line in added if RULED.match(line)))
             out.append(Step(datetime.fromtimestamp(int(at), UTC), path[1], status, "\ndeleted file mode" in part, words))
+    return out
+
+
+def his_comments(added: str) -> list[str]:
+    """What he said in each comment of his: the paragraph that opens it, the next where that is a heading alone, and
+    what is quoted right below. An agent's reading of it follows in the same comment."""
+    out, takes = [], ""
+    for paragraph in re.split(r"\n\s*\n", added):
+        text = paragraph.strip()
+        if HIS.match(text):
+            out.append(text)
+            takes = "any" if re.fullmatch(r"\*\*[^*]*\*\*[.:]?", text) else ">"
+        elif takes and (takes == "any" or text.startswith(">")):
+            out[-1] += f"\n\n{text}"
+            takes = ">"
+        else:
+            takes = ""
     return out
 
 
@@ -458,7 +546,7 @@ def with_tickets(runs: list[dict], ran_in: dict[str, str]) -> list[dict]:
     return [run | {"ticket": ranges.get(run.get("range"), "")} if run["site"] == "review" and not run["ticket"] else run for run in known]
 
 
-STARTED = re.compile(r"^(\S+Z) runner: started (\S+) on (\S+) at (\S+) effort with .* and mx (\S+) \(", re.M)
+STARTED = re.compile(r"^(\S+Z) runner: started (\S+) on (\S+) at (\S+) effort with .* and mx (\S+) \(", re.MULTILINE)
 
 
 def started_in(text: str) -> list[dict]:
@@ -530,7 +618,8 @@ def told(things: list[Thing], what: By) -> str:
     for one in (group(name, held) for name, held in groups.items()):
         low, high = one.between
         rows.append((one.name, str(one.things), f"{one.rounds:.2f}", f"{one.sent_back / one.things:.0%}", f"{low:.0%}-{high:.0%}", f"{one.took / one.things:.0%}"))
-    lines = ["  ".join(cell.ljust(w) if n == 0 else cell.rjust(w) for n, (cell, w) in enumerate(zip(row, map(lambda c: max(map(len, c)), zip(*rows))))) for row in rows]
+    first, *others = [max(map(len, column)) for column in zip(*rows, strict=True)]
+    lines = ["  ".join([name.ljust(first), *(cell.rjust(width) for cell, width in zip(cells, others, strict=True))]) for name, *cells in rows]
     known = [(name, held) for name, held in groups.items() if name != "not on record"][:2]
     if len(known) == 2:
         (one, a), (other, b) = known
@@ -549,123 +638,43 @@ def counted(things: list[Thing]) -> str:
     return "\n".join(out)
 
 
-# ---- what is on this machine ------------------------------------------------
+# ---- names ------------------------------------------------------------------
 
 
-def lines_of(path: Path) -> list[dict]:
-    """The JSON objects of a log; none where there is no log."""
-    try:
-        with path.open(errors="replace") as lines:
-            return [line for line in loaded(lines) if isinstance(line, dict)]
-    except OSError:
-        return []
+def named(model: str, ran: Iterable[str] = ()) -> str:
+    """One name for a model, whether a status line, an alias or an id gives it: `opus 5.6`."""
+    full = model if re.search(r"\d", model) else next((one for one in ran if one and model in one), model)
+    words = re.sub(r"\[.*?\]", "", full.lower()).removeprefix("claude-").replace("-", " ").strip()
+    return re.sub(r"(?<=\d) (?=\d+\b)", ".", words)
 
 
-def shown_in(directory: Path, logged: dict[tuple[str, int, str], dict]) -> list[Showing] | str:
-    """The showings of one session's directory, or why they cannot be read."""
-    if (transcript := transcript_of(directory.parent.parent, directory.name)) is None:
-        return "its transcript is not on this machine"
-    try:
-        session = read_session(directory, transcript)
-    except RecordError:
-        return "a record of it does not parse"
-    entries = read_transcript(transcript)
-    pages = {page.rpartition("/")[2] for turn in session.turns for path in linked_by(session, turn, there=False) if (page := page_of(path))}
-    calls = list(calls_in(entries))
-    for subagent in transcript.with_suffix("").glob("subagents/**/*.jsonl"):
-        if any(name in subagent.read_text(errors="replace") for name in pages):
-            calls += calls_in(read_transcript(subagent))
-    with transcript.open(errors="replace") as lines:
-        return showings(session, directory.parent.parent, entries, sorted(calls, key=lambda call: call.at), versions_in(lines), logged)
+def page_of(path: Path) -> str:
+    """The page a path names, empty for a file that is none an agent made."""
+    return str(path)[MADE_IN.search(str(path)).start() + 1:] if made_page(path) else ""
 
 
-def logged_pages(log: list[dict]) -> dict[tuple[str, int, str], dict]:
-    return {(line["session_id"], line["turn"], one["path"]): line | one for line in log for one in line.get("shown", ())}
+def checkout_of(path: str, page: str) -> str:
+    """The name of the directory whose agent repo holds the page at the path; empty for a page in none."""
+    return Path(path.removesuffix(page)).name if page.startswith("agent/") else ""
 
 
-def recent(since: datetime) -> list[Path]:
-    """The directory of each session with a turn's record written since."""
-    return sorted(d for one in dict.fromkeys(homes()) for d in (one / PAGES).glob("*") if any(r.stat().st_mtime >= since.timestamp() for r in d.glob("turns/[0-9]*.md")))
+def project_of(checkout: str, projects: Iterable[str]) -> str:
+    """The project a checkout is of, a worktree's directory being named after its project and its ticket."""
+    return max((one for one in projects if one and f"{checkout}-".startswith(f"{one}-")), key=len, default=checkout)
 
 
-def ticket_log(agent: Path) -> str:  # pragma: no cover: starts git, which test_the_command_reads_a_trackers_history_as_git_prints_it holds
-    return subprocess.run(["git", "-C", str(agent), "log", "--reverse", "--date-order", "-p", "-U0", "--format=%x01%ct", "--", "tickets"],
-                          capture_output=True, text=True, errors="replace").stdout
+def ticket_of(page: str) -> str:
+    """The ticket whose directory the page is in; empty for a session's own page."""
+    m = re.match(r"agent/(?:show|prototypes)/([^/]+)/", page)
+    return m[1] if m else ""
 
 
-def trackers(directories: list[Path]) -> list[Path]:
-    """The agent repos those sessions' projects have, but for one in a scratch directory."""
-    repos = {Path((d / AGENT_REPO).read_text().strip()) for d in directories if (d / AGENT_REPO).exists()}
-    return sorted(repo for repo in repos if (repo / "tickets").is_dir() and repo.is_relative_to(Path.home()))
+def moment(at: str) -> datetime:
+    return datetime.fromisoformat(at).astimezone(UTC)
 
 
-def transcripts() -> dict[str, Path]:
-    """Every transcript on this machine by its session, the other hosts' copies among them."""
-    return {one.id: one.transcript for where in (*homes(), *COPIES.glob("*/*/.*/")) for one in recorded_sessions(where)}
-
-
-def first_version(transcript: Path) -> str:
-    """The first mx version a transcript names, which is what a run that ends with its turn started on."""
-    with transcript.open(errors="replace") as lines:
-        return next((found[1] for line in lines if (found := MX_NAMED.search(line))), "")
-
-
-def joined(since: datetime, each: Callable = map) -> dict:
-    """The whole record since a moment, as the JSON schema has it, its things as Things. `each` maps a function over the
-    transcripts, which are up to hundreds of MB."""
-    directories = recent(since)
-    logged = logged_pages(session_log.entries())
-    kept = transcripts()
-    runs = with_tickets(sorted(lines_of(RUNS), key=lambda run: run["at"]), {session: path.parent.name for session, path in kept.items()})
-    unversioned = [run for run in runs if run["site"] == "worker" and not run.get("mx") and run["at"] >= stamp(since) and run["session"] in kept]
-    for run, version in zip(unversioned, each(first_version, [kept[run["session"]] for run in unversioned]), strict=True):
-        run["mx"] = {"version": version}
-    worklogs = sorted((one for log in WORKLOGS.glob("*/*.log") for one in started_in(log.read_text(errors="replace"))), key=lambda one: one["at"])
-    sessions = list(each(shown_in, directories, [logged] * len(directories)))
-    agents = trackers(directories)
-    projects = {run["repo"] for run in runs} | {agent.parent.name for agent in agents}
-    by_page: dict[tuple[str, str], list[Showing]] = defaultdict(list)
-    for one in sorted((one for found in sessions if not isinstance(found, str) for one in found), key=lambda one: one.at):
-        by_page[project_of(one.checkout, projects), one.page].append(one)
-    with ThreadPoolExecutor(8) as beside:  # each waits on the model
-        things = list(beside.map(lambda of: page_thing(*of, by_page[of], runs, read_by_model), by_page))
-    for agent in agents:
-        things += builds(agent.parent.name, steps(ticket_log(agent)), runs, worklogs)
-    things = sorted((t for t in things if t.rounds[0].at >= stamp(since)), key=lambda t: t.rounds[0].at)
-    return {"since": stamp(since), "unread_sessions": Counter(found for found in sessions if isinstance(found, str)), "things": things}
-
-
-def main() -> None:
-    import tyro
-
-    def command(
-        since: Annotated[str, tyro.conf.arg(metavar="YYYY-MM-DD")] = "",
-        kind: Kind | None = None,
-        by: By | None = None,
-        json: Annotated[bool, tyro.conf.FlagCreatePairsOff] = False,
-    ) -> tuple[str, Kind | None, By | None, bool]:
-        """
-        Args:
-            since: What was first shown on or after this day; the last 30 days where not given.
-            kind: Pages, prototypes or builds alone.
-            by: Compare what a word of his or a landing settled, by who or what made its first round, or by its reader or kind.
-            json: Print the whole record as one JSON object.
-        """
-        return since, kind, by, json
-
-    day, kind, what, as_json = tyro.cli(command, description=__doc__)
-    with ProcessPoolExecutor(6, get_context("fork")) as pool:
-        record = joined(moment(f"{day}T00:00:00+00:00") if day else datetime.now(UTC) - timedelta(days=30), pool.map)
-    things = [t for t in record["things"] if kind in (None, t.kind)]
-    if as_json:
-        missing: dict[str, Counter] = defaultdict(Counter)
-        for t in things:
-            missing[t.kind].update(t.missing)
-        print(json.dumps(record | {"unjoined": missing, "things": [asdict(t) for t in things]}, ensure_ascii=False, indent=1))
-    else:
-        print(told(things, what) if what else counted(things))
-        if not what:
-            print(*(f"{n} sessions not read: {why}" for why, n in record["unread_sessions"].items()), sep="\n")
+def stamp(at: datetime) -> str:
+    return at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 if __name__ == "__main__":  # pragma: no cover: run by its path, which the same check holds

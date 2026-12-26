@@ -55,7 +55,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 
 import session_log  # noqa: E402
 from base_harness import on_the_hub, read  # noqa: E402
-from cold_stamp import digest, read_as  # noqa: E402
+from cold_stamp import digest  # noqa: E402
 from installed import mx_at  # noqa: E402
 from live_hook import locked, no_turn  # noqa: E402
 from session_dir import left_alone, session_directory  # noqa: E402
@@ -260,13 +260,12 @@ def file_links(session_id: str, cwd: Path, page: str) -> dict[str, list[str]]:
 
 def pages_shown(session: Session, turn: Turn) -> dict | None:
     """The log's fields for the pages an agent made that the turn's record links, None where it links none: each page's
-    path, its content (`cold_stamp.digest`), so that one shown again unchanged is no new round, and what its cold read
-    said; and the mx the session runs."""
+    path and its content (`cold_stamp.digest`), so that one shown again unchanged is no new round; and the mx the session
+    runs."""
     pages = []
     for file in linked_by(session, turn):
         if made_page(file):
-            text = file.read_text(errors="replace")
-            pages.append({"path": str(file), "digest": digest(text), "cold_read": read_as(text)})
+            pages.append({"path": str(file), "digest": digest(file.read_text(errors="replace"))})
     if not pages:
         return None
     return {"shown": pages, "turn": turn.number, "mx": mx_at()}

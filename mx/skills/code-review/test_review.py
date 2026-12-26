@@ -280,6 +280,7 @@ def test_a_reviewer_is_launched_with_none_of_the_callers_setup_and_writes_only_b
     assert (value(launched, "--model"), value(launched, "--effort")) == (one.runs[name].model, one.runs[name].effort)
     assert "--short-cache" in launched, "a reviewer writes its cache at the 5-minute rate"
     assert [value(launched, flag) for flag in ("--site", "--ticket", "--axis", "--range")] == ["review", "lamp-presets", name, one.range]
+    assert value(review.launch(a_review(built="lamp-shade"), name)[1], "--ticket") == "lamp-shade"
 
 
 def test_the_tests_reviewer_starts_in_its_checkout_and_read_in_the_tree() -> None:
@@ -754,6 +755,14 @@ def ticketed(repo: Path) -> Path:
     ):
         commit(repo, f"agent/tickets/{slug}.md", body)
     return tickets
+
+
+@pytest.mark.starts_process
+def test_a_review_against_a_file_is_logged_for_the_ticket_whose_branch_is_out(repo):
+    """The Tests reviewer's checkout is detached, so no branch says it there."""
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "-b", "ticket/lamp-shade"], check=True)
+    assert run(repo, "--reviewers", "tests").returncode == 0
+    assert logged(repo)["tests"]["ticket"] == "lamp-shade"
 
 
 @pytest.mark.starts_process

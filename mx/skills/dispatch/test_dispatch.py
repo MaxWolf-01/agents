@@ -1266,6 +1266,7 @@ def test_the_runner_passes_an_effort_to_every_attempt_medium_unless_told(
     (logged,) = [json.loads(l) for l in (tmp_path / "logs" / "agent" / "runs.jsonl").read_text().splitlines()]
     assert (logged["site"], logged["ticket"], logged["attempt"], logged["model"], logged["effort"]) == \
         ("worker", "warm-preset", 1, model, given or "medium")
+    assert logged["mx"]["version"] in (runner / "run-1.log").read_text().splitlines()[0], "the mx it was started with"
 
 
 @pytest.mark.starts_process

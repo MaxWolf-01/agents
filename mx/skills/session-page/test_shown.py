@@ -10,6 +10,7 @@ the machine's own logs by the check's. The oracle is agent/tickets/what-became-o
 """
 
 import json
+import os
 import subprocess
 import sys
 from contextlib import nullcontext
@@ -109,9 +110,10 @@ def test_the_log_says_whether_a_page_shown_again_had_changed_and_by_what_it_was_
     """The hook's line is content and version as they were, where the transcript only hints at them."""
     answering(monkeypatch, '{"sent_back": [], "became": "took"}')
     page, link = str(machine / "show" / "plan.html"), "[The plan](show/plan.html)"
-    write_session(machine, {1: (2, link), 2: (4, link), 3: (6, link)}, call(1, "Write", file_path=page), call(3, "Edit", file_path=page), says(7, "fine"))
+    write_session(machine, {1: (2, link), 2: (4, link), 3: (6, link)}, call(1, "Write", file_path=page), call(3, "Edit", file_path=page),
+                  call(5, "Read", file_path="/p/mx/1.2.5/skills/show/SKILL.md"), says(7, "fine"))
     for turn, digest in ((1, "a"), (2, "a"), (3, "b")):
-        session_log.log(DRAWN, shown=[{"path": page, "digest": digest, "cold_read": "read"}], turn=turn, mx={"version": "1.2.7", "skills": "abc"})
+        session_log.log(DRAWN, shown=[{"path": page, "digest": digest}], turn=turn, mx={"version": "1.2.7", "skills": "abc"})
     (thing,) = the("page", shown.joined(DAY))
     assert [(r.at, r.mx, r.skills) for r in thing.rounds] == [(at(2), "1.2.7", "abc"), (at(6), "1.2.7", "abc")]
 
@@ -236,10 +238,10 @@ def commit(hour: float, slug: str, *lines: str, gone: bool = False) -> str:
 HISTORY = "".join([
     commit(0, "warm-preset", "+status: open"), commit(1, "warm-preset", "-status: open", "+status: claimed"),
     commit(3, "warm-preset", "-status: claimed", "+status: review", "+**The worker's closing comment**"),
-    commit(4, "warm-preset", "+**2026-12-20 12:00, max**: the knob sticks"), commit(5, "warm-preset", "-status: review", "+status: claimed"),
+    commit(4, "warm-preset", "+**2026-12-20 12:00, max**", "+", "+the knob sticks", "+", "+> badly", "+", "+What it asks for, the agent's reading"), commit(5, "warm-preset", "-status: review", "+status: claimed"),
     commit(7, "warm-preset", "-status: claimed", "+status: review"),
     commit(8, "warm-preset", "-status: review", "+status: done", "+  - Ruled 2026-12-20: keep it"), commit(9, "warm-preset", "-status: done", gone=True),
-    commit(2, "quiet", "+status: claimed"), commit(6, "quiet", "-status: claimed", "+status: done"),
+    commit(2, "quiet", "+status: claimed"), commit(6, "quiet", "-status: claimed", "+status: done", "+**2026-12-20, the orchestrator's design after max's answers**"),
     commit(6, "in-line", "+status: review"), commit(6, "idle", "+status: open"),
     commit(6, "bad-idea", "+status: review"), commit(7, "bad-idea", "-status: review", gone=True),
     commit(6, "again", "+status: review"), commit(7, "again", "-status: review", "+status: open"),
@@ -261,7 +263,7 @@ def test_a_builds_rounds_are_its_reviews_and_its_outcome_its_tickets() -> None:
     assert [r.sent_back for r in things["reopened"].rounds] == [True, False]
     warm = things["warm-preset"]
     assert warm.rounds == (
-        Round(at(3), "opus 5.6", "medium", "1.2.6", "abc", ("**2026-12-20 12:00, max**: the knob sticks",), True),
+        Round(at(3), "opus 5.6", "medium", "1.2.6", "abc", ("**2026-12-20 12:00, max**\n\nthe knob sticks\n\n> badly",), True),
         Round(at(7), "opus 5.6", "high", "1.2.7", "", ("- Ruled 2026-12-20: keep it",), False))
     assert warm.readers == (Reader("review", "gemini 4 neon", "low"),) and warm.missing == ()
     assert (things["quiet"].rounds[0].model, things["quiet"].rounds[0].mx) == ("opus 5.5", "1.2.5"), "a run the log lost, by its worklog"
@@ -280,7 +282,7 @@ def test_a_machines_trackers_and_worker_transcripts_are_found(machine: Path, tmp
     monkeypatch.setattr(shown, "ticket_log", lambda agent: HISTORY)
     copy = tmp_path / "copies" / "pc" / "agent" / ".claude" / "projects" / "-lamp-warm-preset" / "w1.jsonl"
     copy.parent.mkdir(parents=True)
-    copy.write_text('{}\n{"timestamp": "x", "text": "/p/mx/1.2.4/skills"}\n{"text": "/p/mx/1.2.6/skills"}\n')
+    copy.write_text('{}\n{"timestamp": "2026-12-20T00:00:00Z", "text": "/p/mx/1.2.4/skills"}\n{"timestamp": "2026-12-20T00:00:01Z", "text": "/p/mx/1.2.6/skills"}\n')
     (tmp_path / "runs.jsonl").write_text(json.dumps(run("worker", 1, "warm-preset", session="w1")) + "\n")
     (tmp_path / "dispatch" / "lamp-main").mkdir(parents=True)
     (tmp_path / "dispatch" / "lamp-main" / "a.log").write_text(f"{at(6)} runner: started warm-preset on opus at high effort with claude 2.1 and mx 1.2.7 (d)\n")
@@ -341,16 +343,25 @@ def test_the_command_prints_the_counts_a_comparison_or_the_whole_record(machine:
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-def test_the_command_reads_a_trackers_history_as_git_prints_it(tmp_path: Path) -> None:
-    ticket = tmp_path / "tickets" / "warm-preset.md"
-    ticket.parent.mkdir()
+def test_the_command_reads_a_machines_sessions_and_a_trackers_history_as_git_prints_it(tmp_path: Path) -> None:
+    agent = tmp_path / "lamp" / "agent"
+    ticket = agent / "tickets" / "warm-preset.md"
+    ticket.parent.mkdir(parents=True)
     for status in ("open", "review", "done"):
-        ticket.write_text(f"---\nstatus: {status}\n---\n")
-        for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", status]):
-            subprocess.run(["git", "-C", str(tmp_path), *args], check=True)
-    assert [step.status for step in steps(shown.ticket_log(tmp_path))] == ["open", "review", "done"]
+        ticket.write_text(f"---\nstatus: {status}\n---\n" + "\n**2026-12-20 12:00, max**: good\n" * (status == "done"))
+        for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", status]):
+            subprocess.run(["git", "-C", str(agent), *args], check=True)
+    directory = pages_directory(tmp_path / ".claude", DRAWN)
+    (directory / "turns").mkdir(parents=True)
+    (directory / AGENT_REPO).write_text(f"{tmp_path / 'lamp' / 'agent'}\n")
+    page = directory / "show" / "plan.html"
+    write_session(directory, {1: (2, "[The plan](show/plan.html)")}, call(1, "Write", file_path=str(page)))
     command = Path(shown.__file__).parents[2] / "bin" / "shown"
-    assert "what became of it" in subprocess.run([command, "--help"], capture_output=True, text=True, timeout=60, check=True).stdout
+    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "MODEL_RUNS_LOG")} | {
+        "HOME": str(tmp_path), "UV_CACHE_DIR": os.environ.get("UV_CACHE_DIR", str(Path.home() / ".cache" / "uv"))}
+    done = subprocess.run([command, "--since", "2026-12-20", "--json"], env=env, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert {t["kind"]: (t["became"], t["rounds"][0]["model"]) for t in json.loads(done.stdout)["things"]} == {"page": ("lay", "opus 5.6"), "build": ("took", "")}
 
 
 if __name__ == "__main__":
