@@ -211,6 +211,7 @@
   .unit .ic.tty { color: var(--tty-job); }
   .unit .ic.blocked { color: var(--alarm); }
   .unit .ic.runs { color: var(--accent-2); }
+  .unit .called { color: var(--body); }
   .unit .sid { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   /* the session's name: a click copies it, the row staying where it is */
   .unit [data-copy], #peek [data-copy] { cursor: pointer; border-radius: 3px; transition: color 150ms; }
@@ -2085,7 +2086,7 @@ const KEYS = [
   { acts: { p: armPin }, then: ", then 1…5", words: "pin the orchestrator you are in to that place on top of the rail, as the pin on its row does; then 0, unpin it" },
   { acts: { e: enterSections }, words: "the keyboard to the rail's section headings, at the section you are in: ↑ ↓ (j k) to another, enter or space folds it to its heading and the count of its rows, and back, as a click on it does; esc, back where you were" },
   { acts: { v: toggleViewPanel }, words: "the rail's view, the keyboard on it: its order, the sessions at work on top, grouped by host or project, hosts or projects left out. ← → (h l) to a control, enter or space or its letter toggles it, esc back where you were; again, it folds away" },
-  { acts: { f: startSearch }, words: 'find a session of any host, ended ones and those the rail does not list too, by its title as fzf would, or by its short id or session id, whole (hbrd finds "Hub redesign"; a space starts another term; a title holding the word typed comes first); ↑ ↓ pick, enter goes there and keeps the query, esc clears' },
+  { acts: { f: startSearch }, words: 'find a session of any host, ended ones and those the rail does not list too, by its title as fzf would, or by a name it had, what it is called (k7m4x) or an id, whole (hbrd finds "Hub redesign"; a space starts another term; a title holding the word typed comes first); ↑ ↓ pick, enter goes there and keeps the query, esc clears' },
   { acts: { j: () => stepUnit(1), k: () => stepUnit(-1) }, words: "the next, previous orchestrator down the rail, past nine too" },
   { acts: { enter: nextNewUnit }, words: "next orchestrator with something new" },
   { acts: { d: toggleAside }, shift: false, words: "set the orchestrator you are in aside, at the rail's foot and out of the numbers, and close its session; one with something still running is left running unless you press again within a few seconds. It stays aside until you resume, pin or prompt it; again, back, its session resumed where it was closed" },
@@ -2967,7 +2968,8 @@ function rowIcons(u) {
   facts.push(when, u.context ? contextUse(u.context) : span("ctx", ""));
   if ((read.hosts ?? []).length > 1) facts.push(item("server", u.host, `runs on ${u.host}`, "host"));
   const id8 = u.session?.slice(0, 8), name = u.short || id8;
-  if (name) facts.push(copyable(span("sid", ""), name, name === id8 ? u.session : name,
+  if (u.called) facts.push(copyable(span("called", ""), u.called, u.called, "what the session is called, the same through every handoff, move and rename: a click copies it"));
+  if (name && !(u.called && name === id8)) facts.push(copyable(span("sid", ""), name, name === id8 ? u.session : name,
     name === id8 ? `session ${u.session}: a click copies it` : "the session's name: a click copies it"));
   if (u.unreachable && u.copy) facts.push(span("copy", `copy, ${u.copy.state} ${dayClock(u.copy.at * 1000)}`, copyWords(u)));
   if (u.forked) facts.push(span("forked", `forked on ${u.forked.on}`, forkedWords(u)));
@@ -4284,7 +4286,7 @@ const ago = (at) => {
 };
 setInterval(() => { for (const el of document.querySelectorAll(".unit .ago[data-at], #home .ago[data-at]")) el.textContent = ago(+el.dataset.at); }, 30000);
 
-// ---- finding a session by its title, its short id or its session id, as fzf finds a line
+// ---- finding a session by its title, a name it had, what it is called or an id, as fzf finds a line
 
 // The search finds every unit, and every session a person started on any host that no unit holds, from each host's
 // index of them (/api/sessions), read when the search starts and again while a host has transcripts left to read. A
@@ -4299,9 +4301,9 @@ function readIndexes() {
       const r = await ask(host, `${base(host)}/api/sessions`);
       if (!r.ok) return;
       const got = await r.json();
-      indexes.set(host, { unread: got.unread, sessions: got.sessions.map(([session, title, account, last]) => ({
+      indexes.set(host, { unread: got.unread, records: got.records ?? {}, sessions: got.sessions.map(([session, title, account, last]) => ({
         unit: keyIn(host, session), host, session, title: title || `session ${session.slice(0, 8)}`, short: session.slice(0, 8),
-        account: got.accounts[account], last, state: "ended", number: null, unreachable: got.unreachable ?? null, indexed: true })) });
+        account: got.accounts[account], last, state: "ended", number: null, called: got.records?.[session]?.called, unreachable: got.unreachable ?? null, indexed: true })) });
       if (found()) render();
     } catch {} // the hub is down: what was read stays
   })).then(() => {
@@ -4331,10 +4333,10 @@ async function goFound(s) {
 }
 const goTo = (u) => (u.indexed ? goFound(u) : frameUnit(u.unit));
 
-// A unit or a session is found by its title, short id and session id: every term of the query (a space splits them)
-// is in one of them whole, or in the title as fzf finds it, its characters in that order, gaps allowed; case aside. An
+// A unit or a session is found by its title, a name it had, what it is called and every id it has: every term of the query
+// (a space splits them) is in one of them whole, or in the title as fzf finds it, its characters in that order, gaps allowed; case aside. An
 // id matches only whole: a short term's letters scattered over a hex session id would match nearly every session.
-// A session id or short id the whole query starts comes first, as a lookup by id; then those holding more of the terms
+// An id the whole query starts comes first, as a lookup by id; then those holding more of the terms
 // whole, so a title with the word typed comes before one that only scatters its letters; then the rail's order, the
 // sessions no unit holds after the units, the latest first; fzf's rank breaks a tie. The pick is a unit or a session,
 // not a place in the list, so a rail that reorders under it leaves it where it was.
@@ -4344,11 +4346,13 @@ function found() {
   const terms = $("search").value.toLowerCase().split(/\s+/).filter(Boolean);
   if (!terms.length) return null;
   const query = terms.join(" ");
-  const ids = (u) => [u.session, u.short].filter(Boolean).map((id) => id.toLowerCase());
+  const record = (u) => indexes.get(u.host)?.records[u.session];
+  const ids = (u) => [u.session, u.short, u.called, ...(record(u)?.ids ?? [])].filter(Boolean).map((id) => id.toLowerCase());
+  const names = (u) => [u.title, ...(record(u)?.names ?? [])].filter(Boolean);
   const byId = (u) => ids(u).some((id) => id.startsWith(query));
-  const whole = (u, t) => (u.title ?? "").toLowerCase().includes(t) || ids(u).some((id) => id.includes(t));
+  const whole = (u, t) => names(u).some((name) => name.toLowerCase().includes(t)) || ids(u).some((id) => id.includes(t));
   const wholes = (u) => terms.filter((t) => whole(u, t)).length;
-  const hits = fzfRank([...state.units, ...indexed()], terms, (u) => [u.title, u.short, u.session].filter(Boolean).join(" "), byId)
+  const hits = fzfRank([...state.units, ...indexed()], terms, (u) => [...names(u), ...ids(u)].join(" "), byId)
     .filter((u) => terms.every((t) => whole(u, t) || fzfScore(u.title ?? "", t) !== null));
   const group = (u) => (u.indexed ? 3 : u.state === "ended" ? 2 : u.number ? 0 : 1);
   return hits.map((u, at) => ({ u, at })).sort((a, b) => byId(b.u) - byId(a.u) || wholes(b.u) - wholes(a.u) || group(a.u) - group(b.u)

@@ -39,6 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from base_harness import implementing
+from looks import looked, stamp
 from operation_hook import above, homes, state
 from operation_sessions import LiveSession, began, live_sessions
 from operation_status import loaded_json, statuses
@@ -124,8 +125,9 @@ def led(root: Path, id: str) -> str:
 
 
 def leads_to(root: Path, id: str) -> str:
+    looked(path := root / "ids" / id)
     try:
-        return on if ID.fullmatch(on := (root / "ids" / id).read_text(errors="replace")) else ""
+        return on if ID.fullmatch(on := path.read_text(errors="replace")) else ""
     except OSError:
         return ""
 
@@ -135,13 +137,24 @@ def lead(id: str, to: str) -> None:
         written(records() / "ids" / id, to)
 
 
+read_before: dict[Path, tuple[tuple, dict | None]] = {}
+"""What a program that goes on running, as the hub does, last read of each record, by the file's stamp then."""
+
+
 def record_in(root: Path, id: str) -> dict | None:
     """None where there is none, or a damaged one."""
-    try:
-        record = json.loads((root / f"{id}.json").read_text())
-        return DEFAULTS | record if record["id"] == id and record["contexts"][-1]["id"] else None
-    except (OSError, ValueError, LookupError, TypeError):
+    path = root / f"{id}.json"
+    if not (at := stamp(path)):
         return None
+    if (before := read_before.get(path)) and before[0] == at:
+        return before[1]
+    try:
+        record = json.loads(path.read_text())
+        found = DEFAULTS | record if record["id"] == id and record["contexts"][-1]["id"] else None
+    except (OSError, ValueError, LookupError, TypeError):
+        found = None
+    read_before[path] = at, found
+    return found
 
 
 def recorded_under(root: Path, since: float = 0) -> list[dict]:
@@ -471,24 +484,29 @@ def pulled_at(copied: Path) -> float:
     return loaded_json(copied.with_name(f"{copied.name}.pulled.json")).get("at", 0)
 
 
+def sessions_in(root: Path) -> list[dict]:
+    """The record of every session one machine has, each with `was`, the ids it was given up from."""
+    given_up: dict[str, list[str]] = {}
+    for path in (root / "ids").glob("*"):
+        if ID.fullmatch(path.name):
+            given_up.setdefault(led(root, path.name), []).append(path.name)
+    return [record | {"was": given_up.get(record["id"], [])} for record in recorded_under(root)]
+
+
 def every_session(now: float) -> tuple[list[dict], list[dict]]:
     """Every place whose sessions can be read here, this machine first, each {"host", "user", "at", "answered"}, `at` being
-    when it was read; and the record of every session, the newest where two places hold one, with its `state` and with
-    `was`, the ids it was given up from."""
+    when it was read; and the record of every session (`sessions_in`), the newest where two places hold one, with its
+    `state`."""
     places = [{"host": host(), "user": Path.home().name, "at": now, "answered": True}]
     places += [{"host": home.parent.name, "user": home.name, "at": pulled_at(home), "answered": now - pulled_at(home) < ANSWERS_WITHIN}
                for home in copied_homes()]
     sessions: dict[str, dict] = {}
     for root, running in ((records(), live_sessions()), *((home / IN_A_HOME, running_in(home)) for home in copied_homes())):
         processes = {session.pid: session for session in running}
-        given_up: dict[str, list[str]] = {}
-        for path in (root / "ids").glob("*"):
-            if ID.fullmatch(path.name):
-                given_up.setdefault(led(root, path.name), []).append(path.name)
-        for record in recorded_under(root):
+        for record in sessions_in(root):
             known = sessions.get(record["id"])
             if not known or record["machine"]["moves"] > known["machine"]["moves"]:
-                sessions[record["id"]] = record | {"state": state_of(record, processes), "was": given_up.get(record["id"], [])}
+                sessions[record["id"]] = record | {"state": state_of(record, processes)}
     return places, list(sessions.values())
 
 

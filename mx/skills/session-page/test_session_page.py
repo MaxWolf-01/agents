@@ -34,6 +34,7 @@ from pathlib import Path
 import pytest
 from hypothesis import given, settings, strategies as st
 
+import base_harness
 import session_page
 from session_checks import (
     ACCOUNT_VARIABLE, DRAWN, SESSION, TURN_ANCHOR, anchors, answered_rows, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
@@ -922,6 +923,16 @@ def test_the_short_name_shows_in_the_bar_where_the_registry_has_the_session(
     assert name() == "agents-10"
     shown = elements(render_session(worked_example, transcript, now=NOW), "session-name")
     assert text_of(shown["session-name"]) == "agents-10", "the page shows the name the view holds"
+
+
+def test_the_bar_shows_what_mx_calls_the_session_and_its_contexts_id_until_it_has_a_record(
+    worked_example: Path, transcript: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "own-state"))
+    shown = lambda: text_of(elements(render_session(worked_example, transcript, now=NOW), "session-id")["session-id"])
+    assert shown() == SESSION[:8]
+    base_harness.save({"id": "k7m4xffffffffff2", "contexts": [{"id": SESSION}]})
+    assert shown() == "k7m4x"
 
 
 

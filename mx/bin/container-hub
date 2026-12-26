@@ -13,7 +13,9 @@ one started in a terminal included, but a dispatched worker's and one nobody typ
 it opens a page, its unit holds the stand-in for its session page (below), and it goes once its session ends. A unit is
 labelled by its session's title (its session page's heading, else the title its base harness keeps for it,
 the user's from /rename over its own, else its name in the session registry)
-with its short id under it, its name in the registry while it runs, else the first 8 characters of its session id.
+with what the session is called under it, the short form of the id mx gave it (`decisions/0005`), which outlives its
+contexts, and its name in the registry while it runs. One mx keeps no record of has the first 8 characters of its session
+id instead.
 Its detail, beside the rail on hover, adds its tree: the tree of the ticket the session last committed on (its
 `Session:` trailers), else of the ticket a page of it names (`agent/show/<slug>/`, `agent/prototypes/<slug>/`,
 `agent/diffviews/<slug>.html`, `agent/tickets/<slug>.md`), and its whole session id. A click on the tree, the short id
@@ -63,8 +65,8 @@ directory by the session page's own reader. That directory is `<account>/session
 checkout, or, for a session whose page an older mx wrote, its agent repo's `sessions/<session id>/`.
 
 The rail's search box (ctrl+alt+f) finds every session a person started, on every host, as fzf finds a line of its
-title, short id and session id, a prefix of either id first: every unit, ended ones included, and every other session
-whose transcript a host keeps, ended, its unit gone or never made; a host that does not answer lists its sessions from
+title and the names it had, what it is called and its ids, a prefix of one of those first: every unit, ended ones
+included, and every other session whose transcript a host keeps, ended, its unit gone or never made; a host that does not answer lists its sessions from
 its copy. Left out are a dispatched worker's session and an SDK's, as from the rail, and one released to another host,
 which that host lists. Enter goes to the one picked. A session no unit holds opens as its unit would, its session page
 or its stand-in, from where it resumes on its owner or forks as any unit does; its unit is kept nowhere, so it is in the
@@ -3042,10 +3044,16 @@ def with_live(view: dict, live: dict[str, dict], contexts: dict[str, dict], jobs
     """A unit's kept view with what every read adds to it: the handoff its box offers rests on a tmux pane as much as
     on disk, so it is never kept."""
     s = view["session"]
-    return {**view, "context": contexts.get(s) if s in live else None, "tty_job": jobs.get(s) if s in live else None,
+    return {**view, "called": called(s), "context": contexts.get(s) if s in live else None, "tty_job": jobs.get(s) if s in live else None,
             "handoff": handoff_offer(live.get(s), memo),
             "forked": forked_mark(HOST, s, transcript(s, memo) if s else None, memo),
             "released": released_mark(s, memo), "moves": bool(s and view["account"]) and adapter_at(view["account"]).MOVES}
+
+
+def called(session: str | None, records: Path | None = None) -> str:
+    """The short form of the session a context is of, in this host's records or the given ones; "" where they have none."""
+    record = session and front_end.base_harness.by_context(session, records)
+    return front_end.base_harness.short(record["id"]) if record else ""
 
 
 KEPT: dict[str, tuple[tuple, dict | None, str]] = {}
@@ -3240,15 +3248,24 @@ def index_file() -> Path:
 
 
 def own_sessions() -> dict:
-    """Every session this host's own transcripts hold, as every_session gives them, the copy a fork started from
-    left out: that session is another host's."""
+    """Every session this host's own transcripts hold, as every_session gives them, with what else finds each, the copy a
+    fork started from left out: that session is another host's."""
     places = {a.resolve(): (a, account_of(a)) for a in accounts()}
-    return every_session(list(places.values()), agents=True, skip=set(fork_sources()))
+    return with_records(every_session(list(places.values()), agents=True, skip=set(fork_sources())), front_end.base_harness.records())
 
 
 def copied_sessions(c: "Copy") -> dict:
-    """Every session a host's session copy holds, as every_session gives them."""
-    return every_session([(a, f"{c.home.rstrip('/')}/{a.name}") for a in front_end.homes_in(c.root)], agents=False, skip=set())
+    """Every session a host's session copy holds, as every_session gives them, with what else finds each."""
+    listing = every_session([(a, f"{c.home.rstrip('/')}/{a.name}") for a in front_end.homes_in(c.root)], agents=False, skip=set())
+    return with_records(listing, c.root / front_end.base_harness.IN_A_HOME)
+
+
+def with_records(listing: dict, root: Path) -> dict:
+    """The listing with "records": by the id of each session in it that mx keeps a record of, the short form, the names
+    and the ids the record gives it."""
+    by_context = {c["id"]: r for r in front_end.base_harness.sessions_in(root) for c in r["contexts"]}
+    return {**listing, "records": {s[0]: {"called": front_end.base_harness.short(r["id"]), "names": r["names"], "ids": [r["id"], *r["was"]]}
+                                   for s in listing["sessions"] if (r := by_context.get(s[0]))}}
 
 
 def every_session(places: list[tuple[Path, str]], agents: bool, skip: set[str]) -> dict:
@@ -4581,6 +4598,7 @@ def copy_unit(session: str, found: dict) -> dict:
     page = copy_page(session, found) or stand_in_url(session)
     return {"unit": session, "session": session, "account": f"{found['copy'].home.rstrip('/')}/{found['account']}",
             "title": read.title or f"session {session[:8]}", "short": session[:8], "tree": None, "repo": "",
+            "called": called(session, found["copy"].root / front_end.base_harness.IN_A_HOME),
             "state": {"idle": "idle", "working": "busy"}.get(found["state"], "ended"),
             "waiting_for": None, "untyped": None, "pane": None, "panes": [], "last": found["transcript"].stat().st_mtime, "number": None,
             "dismissed": False, "unlisted": False, "pinned": None, "started": 0, "prompted": read.prompted, "project": "",
@@ -5148,6 +5166,11 @@ def take_over(session: str) -> str | None:
     for path in own_transcripts(session):  # the session is this host's again
         path.with_name(session + RELEASE).unlink(missing_ok=True)
     transcripts[session] = local
+    try:
+        if record := front_end.base_harness.by_context(session, found["copy"].root / front_end.base_harness.IN_A_HOME):
+            front_end.base_harness.arrived(record)
+    except OSError as e:  # the session goes on as a new one of mx's
+        print(f"the record of {session}: {e}", file=sys.stderr, flush=True)
     host = found["copy"].root.parent.name
     print(f"took over {session} from {host}", file=sys.stderr, flush=True)
     return host
@@ -5841,7 +5864,8 @@ ROUTES = (
           "important", "why", "step"}}, "failed"}."""),
     Route("GET", "/api/sessions", lambda h: (200, own_sessions()),
           doc="""every session the search lists of this host's: {"accounts", "sessions": [[id, title,
-          its account's place in "accounts", when its transcript was last written]], "unread"},
+          its account's place in "accounts", when its transcript was last written]], "unread",
+          "records": what mx's record of each gives it, by its id: {"called", "names", "ids"}},
           the latest first, its title "" where it has none, and "unread" how many transcripts the
           read ran out of time for, which a read again gets to."""),
     Route("GET", "/api/token", lambda h: (200, {"token": TOKEN}), tool=local_tool,
@@ -5857,7 +5881,8 @@ ROUTES = (
           copy's; anything else is 502, {"error", "unreachable"} for the API."""),
     Route("GET", "/api/u/<key>", lambda h: unit_answer(urllib.parse.unquote(h.rest)),
           doc="""one unit, its "number" null (the rail's index has it), or, for a session the search lists
-          that has no unit, the unit it would be, kept nowhere: {"unit", "session", "account", "title", "short", "tree", "repo", "state", "waiting_for",
+          that has no unit, the unit it would be, kept nowhere: {"unit", "session", "account", "title", "short", "called" (the short form of the id mx gave it, "" where it
+          has none), "tree", "repo", "state", "waiting_for",
           "untyped" (why the hub cannot type into its session, where its base harness gives no way to), "moves" (whether
           its base harness's sessions move to another host or profile),
           "pane", "panes" (every pane its session's processes run in, as the registry names them),

@@ -63,8 +63,8 @@ import tracker  # noqa: E402  where a project's tickets are, and what a slug is
 from cold_stamp import read_as  # noqa: E402  what a page says of its cold read
 import qualified  # noqa: E402  what a ticket's qualified tag names, which the page shows its questions by and links
 from base_harness import (  # noqa: E402  whose the session's directory is, and its transcript's entries
-    account_of, home as account, homes, live_sessions, named_account, origin_session, read_transcript, resume_command, session_id,
-    title as kept_title, transcript_of,
+    account_of, by_context, home as account, homes, live_sessions, named_account, origin_session, read_transcript, resume_command, session_id,
+    short, title as kept_title, transcript_of,
 )
 from transcripts import WRITES, flat  # noqa: E402
 from steps import Spent, Step, keep_images, shown, spent_of, steps_of  # noqa: E402  the tool calls each turn made, as the log shows them, and what it spent
@@ -337,6 +337,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     return Session(
         id=session,
         name=registered_names().get(session, ""),
+        called=short(record["id"]) if (record := by_context(session)) else "",
         repo=Path(str(front["repo"])) if "repo" in front else started_in(entries) or root,
         title=title or kept_title(transcript, entries) or f"session {session[:8]}",
         turns=tuple(paired[t.path] for t in turns),
@@ -728,6 +729,7 @@ class Session:
     root: Path  # the repo root the directory sits under, which a record's paths are from
     directory: Path  # the session's own, which holds its records
     name: str = ""  # its short name; empty where it has none, or no longer runs
+    called: str = ""  # the short form of the session, which outlives its contexts; empty where mx has no record of it
     turns: tuple[Turn, ...] = ()
     chats: tuple[Chat, ...] = ()  # oldest first
     settled: dict[str, Settled] = field(default_factory=dict)  # by question or to-do tag; the rest are open
@@ -1856,6 +1858,7 @@ def assemble(v: View, now: datetime) -> str:
     title = inline(session.title)
     name = (f'<span class="sep">|</span><span class="name" id="session-name" title="the session\'s short name">{esc(session.name)}</span>'
             if session.name else "")
+    copies = f"copy what the session is called; its context's id is {session.id}" if session.called else f"copy the session id: {session.id}"
     turns = len(v.rows)
     held = account_name(session.directory)
     account = (f'<span class="sep">|</span><span class="account" id="session-account" title="the Claude Code account the session runs on">{esc(held)}</span>'
@@ -1872,7 +1875,7 @@ def assemble(v: View, now: datetime) -> str:
 <body>
 {GLYPHS}
 <header class="bar">
-  <span class="v-meta where"><span title="the repo the session runs in">{esc(session.repo.name)}</span><span class="sep">/</span><button class="id" id="session-id" data-copy="{esc(session.id)}" title="copy the session id: {esc(session.id)}">{esc(session.id[:8])}</button>{name}{account}</span>{newest_control(v.rows)}
+  <span class="v-meta where"><span title="the repo the session runs in">{esc(session.repo.name)}</span><span class="sep">/</span><button class="id" id="session-id" data-copy="{esc(session.called or session.id)}" title="{esc(copies)}">{esc(session.called or session.id[:8])}</button>{name}{account}</span>{newest_control(v.rows)}
   <button class="icon view-toggle" id="view-toggle" aria-controls="{QUESTIONS}" aria-label="the turns"><span class="to-turns">{ICONS["turns"]}</span><span class="to-tasks">{ICONS["tasks"]}</span></button>
   <button class="icon" id="keys" aria-label="keyboard shortcuts" aria-keyshortcuts="?"><kbd>?</kbd></button>
   <button class="icon" id="scheme" aria-label="switch to night">

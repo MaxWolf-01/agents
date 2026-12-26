@@ -69,9 +69,9 @@ class Watched:
         self.reads = 0
         read_hub = self.hub.read_hub
 
-        def counted():
+        def counted(**how):
             self.reads += 1
-            return read_hub()
+            return read_hub(**how)
 
         self.hub.read_hub = counted
         if start:
@@ -137,6 +137,11 @@ try:
     watched.settled()
     check("a hub with a tab listening, whose files have not changed and whose sessions' processes run, reads nothing",
           (0, []), idle(watched))
+
+    fakes.recorded(w.home, "k7m4xffffffffff2", READER)
+    told = watched.until_told()
+    check("a record mx begins of a session is heard, and its unit shows what it is called", (True, "k7m4x"), (bool(told), w.hub.unit_read(READER)["called"]))
+    watched.settled()
 
     page(w.home / ".claude/projects/-alpha/notes.txt", "a file no unit is read from, beside the transcripts")
     page(alpha / "agent/show/map-columns/p0.html.bak", "a name beside a page's, which no unit reads")

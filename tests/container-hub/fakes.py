@@ -184,6 +184,16 @@ def kept_status(home: Path, session: str, account: Path | str, at: float, contex
         "limits_at": limits_at}))
 
 
+def recorded(home: Path, session: str, *contexts: str, names: tuple[str, ...] = (), given_up: str = "") -> None:
+    """mx's record of a session under `home`, as its adapters' `operation_record.py` keeps it: of these contexts, the
+    newest last, and joined at a pickup by a session of the id `given_up`."""
+    records = home / ".local/state/mx/sessions"
+    page(records / f"{session}.json", json.dumps({"id": session, "names": names, "contexts": [
+        {"id": context, "harness": "claude", "since": 0, "why": "new"} for context in contexts]}))
+    for id in (*contexts, *filter(None, [given_up])):
+        page(records / "ids" / id, session)
+
+
 def job(home: Path, name: str, session: str | None, tty: bool = True, pid: int | None = None,
         started: str = "2026-11-01T09:00:00+00:00", command: str = "sudo apt-get install -y pcscd", ended: bool = False) -> Path:
     """A job as `job run` leaves it in the job state directory under `home`: the meta its runner writes on entry (`cmd_exec`

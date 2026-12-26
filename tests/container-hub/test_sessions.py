@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import InProcess, page, served
+from fakes import InProcess, page, recorded, served
 from hub_checks import NOVICE, ORCHESTRATOR, SPIKER, TREE, WORKER, line, titled, transcript_of, values, written
 
 # --- every session running on the host is a unit from its start
@@ -162,6 +162,14 @@ def test_the_search_lists_every_session_a_person_started_titled_as_its_unit_woul
         search.ids["committed"]: ("Committed into the agent repo", claude), search.ids["helferline"]: ("the helferline one", helferline),
         search.ids["growing"]: ("the growing one", claude)}
     assert index["unread"] == 0
+
+
+def test_a_session_is_called_by_the_start_of_its_id_in_every_context_and_found_by_what_it_was(search: Search) -> None:
+    paged, renamed = search.ids["paged"], search.ids["renamed"]
+    recorded(search.w.home, "k7m4xffffffffff2", paged, renamed, names=("Two banks", "Ledger import"), given_up="w2f9mffffffffff2")
+    of_it = {"called": "k7m4x", "names": ["Two banks", "Ledger import"], "ids": ["k7m4xffffffffff2", "w2f9mffffffffff2"]}
+    assert search.w.hub.own_sessions()["records"] == {paged: of_it, renamed: of_it}
+    assert [search.w.hub.unit_read(search.ids[name])["called"] for name in ("paged", "renamed", "growing")] == ["k7m4x", "k7m4x", ""]
 
 
 def test_a_read_of_the_index_that_runs_out_of_time_says_how_many_it_did_not_read(search: Search) -> None:

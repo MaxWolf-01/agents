@@ -92,6 +92,7 @@ for session in (MOVED, STAYS):
     fakes.page(pc.home / ".claude/session-pages" / session / "index.html", f"<!doctype html><body><h1>{session[:8]}</h1><p>its turns</p>")
     fakes.page(pc.home / ".claude/session-pages" / session / "turns/0001.md", "# a turn\n")
 (laptop.home / ".claude/projects").mkdir(parents=True)
+fakes.recorded(pc.home, "k7m4xffffffffff2", MOVED, names=("the moved one",))
 
 processes = []
 try:
@@ -126,6 +127,9 @@ try:
           (200, sorted(m["id"] for m in pc_unit["members"]), fakes.served(laptop.home / ".claude/session-pages" / MOVED / "index.html")),
           (status, sorted(m["id"] for m in json.loads((SCRATCH / "laptop/state/units" / f"{MOVED}.json").read_text())["members"]),
            unit.get("session_page", {}).get("url")))
+    record = json.loads((laptop.home / ".local/state/mx/sessions/k7m4xffffffffff2.json").read_text())
+    check("...and the session mx knows it as, which counts the move", ("k7m4x", ["the moved one"], 1),
+          (unit.get("called"), record["names"], record["machine"]["moves"]))
     status, unit = request("GET", f"/h/{PC}/api/u/{MOVED}")
     check("pc shows the session released to the laptop", (200, "laptop"), (status, (unit.get("released") or {}).get("to")))
     refused = [request("POST", f"/h/{PC}/api/{route}", {"unit": MOVED, "text": "hi", "offer": "hand-off"}, {"X-Hub-Token": tab})
