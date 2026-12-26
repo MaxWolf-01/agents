@@ -91,10 +91,10 @@ class Harness:
     """One process of a base harness."""
 
     name = ""
-    env: dict[str, str] = {}
 
     def __init__(self, machine: Machine, pid: int, context: str, ago: float, prints: bool) -> None:
         self.machine, self.pid, self.context, self.prints = machine, pid, context, prints
+        self.pane = f"%{pid}"  # empty outside tmux
         self.proc = machine.table / str(pid)
         (self.proc / "fd").mkdir(parents=True)
         ticks = int((time.clock_gettime(time.CLOCK_BOOTTIME) - ago) * os.sysconf("SC_CLK_TCK"))
@@ -113,7 +113,7 @@ class Harness:
         with pytest.MonkeyPatch.context() as patch, redirect_stdout(StringIO()) as said:
             for name in {n for a in base_harness.ADAPTERS.values() for n in getattr(a, "SESSION_VARIABLES", ())}:
                 patch.delenv(name, raising=False)
-            for name, value in ({"TMUX_PANE": "%7"} | self.variables() | env).items():
+            for name, value in ({"TMUX_PANE": self.pane} | self.variables() | env).items():
                 patch.setenv(name, value)
             patch.setattr(sys, "stdin", StringIO(json.dumps(given)))
             patch.chdir(self.machine.cwd)
@@ -150,6 +150,7 @@ class Harness:
     def ends_turn(self) -> None: ...
     def clear(self) -> Said: ...
     def fork(self) -> None: ...
+    def resume(self, context: str) -> Said: ...
     def compact(self) -> Said: ...
     def uses(self, model: str, effort: str, used: float, tokens: int) -> None: ...
     def named(self, title: str) -> None: ...
@@ -219,10 +220,10 @@ class Claude(Harness):
     def compact(self) -> Said:
         return self.event("SessionStart", "compact", source="compact")
 
-    def resume(self, context: str) -> None:
-        """A /resume in the running process."""
+    def resume(self, context: str) -> Said:
+        """By `--resume`, or by a /resume in the running process."""
         self.opens(context)
-        self.event("SessionStart", "resume", source="resume")
+        return self.event("SessionStart", "resume", source="resume")
 
     def uses(self, model: str, effort: str, used: float, tokens: int) -> dict:
         return self.reads({
@@ -290,6 +291,11 @@ class Agy(Harness):
         self.clear()
         self.steps = 3
 
+    def resume(self, context: str) -> Said:
+        """agy tells no hook of it, and draws its status line."""
+        self.opens(context)
+        return Said("", self.uses("a-model-5", "low", 1, 100)["drawn"], "")
+
     def compact(self) -> Said:
         """agy says so with the next prompt alone."""
         lines(self.transcript(), step("CHECKPOINT", "so far"))
@@ -321,7 +327,7 @@ class Pi(Harness):
             self.uses("a-model-5", "low", 1, 100)
 
     def variables(self) -> dict[str, str]:
-        return {"MX_PI_PID": str(self.pid), "PI_SESSION_ID": self.context, "MX_PI_MODE": "print" if self.prints else "tui", "MX_PI_PANE": " %7", "TMUX": ""}
+        return {"MX_PI_PID": str(self.pid), "PI_SESSION_ID": self.context, "MX_PI_MODE": "print" if self.prints else "tui", "MX_PI_PANE": f" {self.pane}", "TMUX": ""}
 
     def pages(self) -> Path:
         return base_harness.state() / "pi"
@@ -358,10 +364,10 @@ class Pi(Harness):
         self.clear()
         self.came["reason"] = "fork"
 
-    def resume(self, context: str) -> None:
-        """A /resume in the running process."""
+    def resume(self, context: str) -> Said:
+        """By `--session`, or by a /resume in the running process."""
         self.opens(context)
-        self.event("session_start", reason="resume")
+        return self.event("session_start", reason="resume")
 
     def compact(self) -> Said:
         return self.event("session_compact")

@@ -6,8 +6,8 @@
 """Keep mx's record of the session a hook's event happens in (`operation_record.py`), from its first prompt on.
 
 It reads the hook's JSON on stdin: a prompt, a turn's end, and a start that follows a `/clear`, a fork, a compaction or a
-resume. A session is told its id where that is new to its context. A prompt in a process that does not go on with the
-session is refused, and the user told why.
+resume. A session is told its id where that is new to its context. The user who opens a session that is open in another
+window is told so at once, and a prompt in a process that does not go on with the session is refused.
 
 Whatever fails here, the session goes on without its record, and the user is told once. A file `off` beside the records
 stops all of it.
@@ -59,7 +59,8 @@ def kept(event) -> dict[str, str]:
     elif event.kind == "turn end":
         turn_ended(adapter, event, pid, now)
     elif event.why == "resume":
-        called = record["code"] if (record := resumed(adapter, event, pid, now)) else ""
+        record, shown = resumed(adapter, event, pid, now)
+        return {"shown": shown, "called": record["code"] if record else ""}
     elif event.why in ("clear", "fork"):
         session = went_over(adapter, event, pid, now)
     if event.why == "compact":  # after the prompt, which agy sends as the same event and which may be refused

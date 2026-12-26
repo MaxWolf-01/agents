@@ -849,7 +849,7 @@ def test_an_agy_run_that_exits_0_without_a_whole_answer_is_no_success(result: di
     assert run.line["session"] == (init["conversation_id"] or None)
 
 
-WHY = "session k7m4x is open in process 7, and one process at a time goes on with it."
+WHY = "session k7m4 is open in another window: `tmux switch-client -t %7` goes there."
 
 
 @pytest.mark.parametrize("cut_off", ["", "timeout"])

@@ -454,7 +454,7 @@ printf '%s\\n' '{"event": "init", "conversation_id": "'$conv'", "init": {"model"
 # The result of a run whose prompt a hook refused.
 REFUSED = {
     "claude": '{"type": "result", "subtype": "success", "is_error": false, "prompt_ending": {"kind": "blocked_by_hook"}}',
-    "agy": '{"event": "result", "result": {"status": "ERROR", "finished_reason": "error", "error": "Not answered: session k7m4x is open in process 7"}}',
+    "agy": '{"event": "result", "result": {"status": "ERROR", "finished_reason": "error", "error": "Not answered: session k7m4 is open in another window"}}',
 }
 
 

@@ -6,7 +6,7 @@
 """Draw a session's status line in two rows from the payload any base harness hands one on stdin, and keep what it says
 of the session (`base_harness.keep_status`).
 
-    session │ context id │ [host] user in dir with model (effort) │ git │ how long the session lasted
+    session │ where another window has it open │ context id │ [host] user in dir with model (effort) │ git │ how long the session lasted
     mode │ context use   each limit of the plan, its colour saying whether its use runs ahead of its window
 
 Only the standard library, since the base harness waits for it.
@@ -25,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from base_harness import Limit, Status, by_context, keep_status, read_status  # noqa: E402
+from base_harness import Limit, Status, by_context, elsewhere, harness_process, holds_another, keep_status, read_status  # noqa: E402
 
 DIM, RED, GREEN, YELLOW, MAGENTA, CYAN, WHITE = (f"\033[{code}m" for code in (90, 31, 32, 33, 35, 36, 37))
 END = "\033[0m"
@@ -47,10 +47,13 @@ def draw(given: dict, stands: Callable[[Path], str]) -> None:
 
 def who(status: Status, repo: str) -> str:
     user, host = pwd.getpwuid(os.geteuid()).pw_name, socket.gethostname().partition(".")[0]
-    record = None
+    row = ""
     with suppress(OSError):
-        record = by_context(status.session) if status.session else None
-    row = f"{YELLOW}{record['code']}{END} {DIM}│{END} " if record else ""
+        if status.session and (record := by_context(status.session)):
+            row = f"{YELLOW}{record['code']}{END} {DIM}│{END} "
+            _, pid = harness_process()
+            if pid and holds_another(record, pid, status.session):  # agy tells no hook that a session is opened
+                row += f"{RED}{elsewhere(record)}{END} {DIM}│{END} "
     row += f"{DIM}{status.session} │{END} " if status.session else ""
     row += f"{CYAN}[{WHITE}{host}{CYAN}]{END} {WHITE}{user}{END} {GREEN}in{END} \033[33;1m{status.cwd.name}{END}"
     if status.model:

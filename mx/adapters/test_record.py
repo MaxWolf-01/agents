@@ -100,13 +100,41 @@ def test_a_second_process_is_refused_told_where_the_session_is_open_and_goes_on_
     second = here.start(kind, first.context)
     before = one(first.context)
     said = second.say("in the second")
-    assert f"process {first.pid} in tmux pane %7" in said.refused
+    assert f"`tmux switch-client -t {first.pane}`" in said.refused
     assert here.start(kind).turn().refused == ""  # another session is not kept from anything
     assert one(first.context) == before
     assert first.turn().refused == ""
     base_harness.let_go(before["id"])
     assert second.turn().refused == ""
-    assert f"process {second.pid}" in first.say().refused
+    assert f"-t {second.pane}`" in first.say().refused
+
+
+def test_a_second_window_is_told_as_it_opens_the_session_where_it_is_open(here: Machine, kind: type[Harness]) -> None:
+    first, second = here.start(kind), here.start(kind)
+    first.turn()
+    code = one(first.context)["code"]
+    assert "another window" not in first.resume(first.context).shown
+    told = second.resume(first.context).shown
+    assert code in told and f"open in another window: `tmux switch-client -t {first.pane}` goes there" in told, told
+    second.pane = ""
+    assert f"`tmux attach -t {first.pane}` goes there" in second.resume(first.context).shown
+    first.pane = ""
+    first.turn()
+    assert "open in another window, outside tmux" in second.resume(first.context).shown
+    first.killed()
+    assert "another window" not in second.resume(first.context).shown
+
+
+def test_a_second_window_is_told_so_too_where_another_program_went_on_with_the_session(here: Machine, kind: type[Harness]) -> None:
+    wrote = here.start(kind)
+    wrote.turn()
+    wrote.killed()
+    for other in HARNESSES:
+        goes_on = here.start(other)
+        goes_on.turn()
+        goes_on.picks_up(one(wrote.context)["contexts"][-1]["id"])
+        assert f"-t {goes_on.pane}`" in here.start(kind).resume(wrote.context).shown
+        goes_on.killed()
 
 
 def test_a_refusal_says_the_message_is_back_in_the_input_box_only_where_there_is_one(here: Machine, kind: type[Harness]) -> None:
@@ -179,7 +207,7 @@ def test_a_session_an_older_mx_has_open_is_refused_to_the_second_process(here: M
         if path.is_file():
             path.unlink()
     second = here.start(kind, context)
-    assert f"process {first.pid}" in second.say().refused
+    assert "open in another window" in second.say().refused
     base_harness.let_go(one(context)["id"])
     assert second.turn().refused == ""
 
@@ -335,7 +363,7 @@ def test_only_the_first_to_pick_a_handoff_up_goes_on_as_its_session(here: Machin
     assert session in first.picks_up(wrote.context) and session in first.picks_up(wrote.context)
     assert f"comes from {session}" in second.picks_up(wrote.context)
     assert one(second.context)["id"] != session
-    assert f"process {first.pid}" in wrote.say().refused
+    assert f"-t {first.pane}`" in wrote.say().refused
 
 
 @pytest.mark.parametrize(("first", "then"), [(a, b) for a in HARNESSES for b in HARNESSES if a is not b], ids=lambda kind: kind.name)
@@ -348,7 +376,7 @@ def test_a_session_handed_to_another_program_and_back_stays_itself(here: Machine
     other.turn()
     given_up = one(other.context)["id"]
     assert began["id"] in other.picks_up(wrote.context)
-    assert f"process {other.pid}" in wrote.say().refused
+    assert f"-t {other.pane}`" in wrote.say().refused
     other.titles(other.context, "Two banks")
     other.turn()
     back = here.start(first)
@@ -590,7 +618,7 @@ def test_a_record_whose_content_is_wrong_anywhere_is_begun_anew_as_a_damaged_one
             said = origin.turn()
             assert (said.refused, "goes on without" in said.shown) == ("", False), (way, wrong, said)
             assert (one(origin.context)["id"], one(origin.context)["code"]) == (whole["id"], whole["code"]), (way, wrong)
-            assert f"process {origin.pid}" in here.start(Claude, origin.context).say().refused, (way, wrong)
+            assert f"-t {origin.pane}`" in here.start(Claude, origin.context).say().refused, (way, wrong)
     assert {way[0] for way in every_place} == whole.keys()
 
 

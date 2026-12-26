@@ -154,6 +154,10 @@ class Real:
             return True
         return False
 
+    def resumes(self, context: str, said: str) -> None:
+        """A /resume in the running process, of the context that opens with what was `said`."""
+        self.types(f"/resume {context}")
+
     def entry(self) -> base_harness.LiveSession | None:
         return next((s for s in base_harness.live_sessions() if s.pid == self.pid), None)
 
@@ -246,6 +250,11 @@ class Pi(Real):
     def ready(self) -> bool:
         return "claude-opus-5-5" in self.screen() and self.state() == "idle"
 
+    def resumes(self, context: str, said: str) -> None:
+        self.types("/resume")
+        until(lambda: "Resume Session" in self.shown(), lambda: f"it lists none:\n{self.screen()}")
+        self.types(said)
+
 
 THERE = {Claude: shutil.which("claude"), Agy: shutil.which("agy"), Pi: PI.exists() and shutil.which("node")}
 HARNESSES = [pytest.param(kind, id=kind.name, marks=pytest.mark.skipif(not there, reason=f"needs {kind.name}")) for kind, there in THERE.items()]
@@ -326,10 +335,14 @@ def test_a_second_process_is_refused_with_its_message_kept_and_the_session_keeps
     assert first.says("run: sessions id")
     assert any(re.search(rf"(tool_result|functionResponse).*{session}", said) for said in Model.heard), "a shell of the session prints its id"
 
-    second = start(context)
+    way = f"open in another window: `tmux switch-client -t {first.pane}` goes there"
+    second, running = start(context), start()
+    running.resumes(context, "said first")
+    for window in (second, running):
+        until(lambda: way in window.shown() and code in window.shown(), lambda: f"it is not told as it opens:\n{window.screen()}")
+    running.closes()
     assert not second.says("said in the second")
-    assert f"session {code}" in second.shown()
-    assert f"is open in process {first.pid} in tmux pane {first.pane}" in second.shown()
+    assert way in second.shown().rsplit("Not answered: ", 1)[1]
     assert not any("said in the second" in said for said in Model.heard), "the model ran on it"
     if second.back:
         tmux("send-keys", "-t", second.pane, *second.back)
@@ -439,7 +452,7 @@ def test_a_session_goes_on_in_another_program_and_back(host: Callable[..., Real]
         assert ran[-1].says(f"run: ./pickup agent/handoffs/to-{kind.name}.md")
         until(lambda: ran[-1].record()["id"] == began["id"], lambda: f"it is another session:\n{ran[-1].screen()}")
         assert not ran[-2].says("said after the handoff"), "the one that wrote it goes on too"
-        assert f"is open in process {ran[-1].pid}" in ran[-2].shown()
+        assert f"tmux switch-client -t {ran[-1].pane}" in ran[-2].shown()
     record = ran[-1].record()
     assert [(c["harness"], c["id"]) for c in record["contexts"]] == [(one.name, one.context()) for one in ran]
     assert (record["code"], record["names"]) == (began["code"], ["Ledger import"])

@@ -311,13 +311,17 @@ def missing(record: dict, context: str, pid: int) -> bool:
     return bool(held) and not holds_it(held, pid) and held["context"] == context and opened(pid) < held["last"]
 
 
+def elsewhere(record: dict) -> str:
+    """Where the session is open that another process has, with the way there from this one."""
+    if not (pane := record["held"]["pane"]):
+        return "open in another window, outside tmux"
+    return f"open in another window: `tmux {'switch-client' if os.environ.get('TMUX_PANE') else 'attach'} -t {pane}` goes there"
+
+
 def refusal(adapter, record: dict) -> str:
-    held = record["held"]
-    pane = f" in tmux pane {held['pane']}" if held["pane"] else ""
     kept = "" if adapter.print_mode() else f"{adapter.KEPT} "
-    return (f"session {called(record)} is open in process {held['pid']}{pane}, and one process at a time goes on with it. Go on there; or "
-            f"close it there and resume it here, `{adapter.resume(held['context'])}`. {kept}Where this is wrong, "
-            f"`{COMMAND} free {record['code']}` lets go of it.")
+    return (f"session {called(record)} is {elsewhere(record)}. One window at a time goes on with it: to go on here, close the other and resume "
+            f"it, `{adapter.resume(record['held']['context'])}`. {kept}Where this is wrong, `{COMMAND} free {record['code']}` lets go of it.")
 
 
 COMMAND = Path(__file__).resolve().parents[1] / "bin" / "sessions"
@@ -392,13 +396,16 @@ def said_of(adapter, event) -> dict:
     return {field: said for field, said in adapter.runs_on(event).items() if said or field == "context"}
 
 
-def resumed(adapter, event, pid: int, now: float) -> dict | None:
-    """The record of the session a process opened again. It goes on with it, where no other has it open."""
+def resumed(adapter, event, pid: int, now: float) -> tuple[dict | None, str]:
+    """The record of the session a process opened again, and what its user is told of it. The process goes on with it,
+    where no other has it open."""
     with locked():
         record = by_context(event.session)
-        if record and not holds_another(record, pid, event.session) and not moved_away(record, event.session):
+        if record and holds_another(record, pid, event.session):
+            return record, f"Session {called(record)} is {elsewhere(record)}. A message typed here is not answered as long as it is."
+        if record and not moved_away(record, event.session):
             save(taken(record, adapter, event.session, pid, now))
-        return record
+        return record, ""
 
 
 def went_over(adapter, event, pid: int, now: float) -> dict | None:
