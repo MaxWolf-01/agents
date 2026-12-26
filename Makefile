@@ -8,6 +8,9 @@ AGY_HOOKS := mx/hooks.json
 # skipped (mx/hooks/plugin_updates.py).
 CHANGELOG := mx/CHANGELOG.md
 
+# What a run starts by name is this tree's own command, never the installed plugin's.
+export PATH := $(CURDIR)/mx/bin:$(PATH)
+
 .PHONY: install packages check test test-affected test-full-path coverage version release-patch release-minor release-major release-commit release-check
 
 # Puts .githooks/pre-commit, which hints where a commit breaks one sentence per line, among this clone's hooks; another pre-commit there stays and is named.

@@ -22,6 +22,9 @@ from typing import NoReturn
 
 SKIPPED = 77
 
+# What a file starts by name is this tree's own command, never the installed plugin's.
+os.environ["PATH"] = f"{Path(__file__).resolve().parents[1] / 'mx/bin'}{os.pathsep}{os.environ['PATH']}"
+
 OUT = sys.stdout
 """Captured at import, so a file that swallows what the code under test prints still reports here."""
 

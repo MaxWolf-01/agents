@@ -1,6 +1,9 @@
 # What every bash test file shares, sourced near its top. What the runner makes of the exit code and the skip lines:
 # conftest.py.
 
+# What a file starts by name is this tree's own command, never the installed plugin's.
+PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")/../mx/bin" && pwd):$PATH"
+
 # How many checks have failed so far, for a file that prints more on a failure before it calls finish.
 failures=0
 
