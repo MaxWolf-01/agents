@@ -22,7 +22,7 @@ import shlex
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -89,7 +89,7 @@ while IFS=$'\t' read -r at origin name head; do
     if [ -n "$head" ]; then git --git-dir="$copy" symbolic-ref HEAD "$head"
     else git --git-dir="$copy" update-ref --no-deref HEAD refs/sent/head; fi
     # not --local, which would carry objects no branch or tag reaches
-    git clone --quiet --no-local "$copy" "./$at" < /dev/null
+    git -c advice.detachedHead=false clone --quiet --no-local "$copy" "./$at" < /dev/null
     git -C "./$at" fetch --quiet --update-head-ok origin '+refs/heads/*:refs/heads/*' < /dev/null
     git -C "./$at" remote set-url origin "$origin"
     kept=~/{KEPT}/$name.git
@@ -102,13 +102,14 @@ done
 rm -rf repos
 flock 8
 find ~/{KEPT} -mindepth 1 -maxdepth 1 -name '*.git' -mtime +{KEPT_DAYS} -exec rm -rf -- {{}} +"""
-RUN = """#!/usr/bin/env bash
-cd "$(dirname "$0")" || exit
-if command -v host-slots > /dev/null; then
+SLOT = """if command -v host-slots > /dev/null; then
     host-slots take $$ "$0"
     [ $? = 3 ] && { echo full > status; exit; }
 fi
-bash "$PWD/script" "$@" 9>&-
+"""
+RUN = """#!/usr/bin/env bash
+cd "$(dirname "$0")" || exit
+%sbash "$PWD/script" "$@" 9>&-
 echo $? > status
 """
 # A shell starts what it leaves in the background deaf to Ctrl-C, which a test may send.
@@ -237,10 +238,10 @@ def write(host: str, tree: str, path: str, text: str) -> None:
     on(host, f"write {path}", f'cd ~/{RUNS}/"$1" && mkdir -p "$(dirname "$2")" && cat > "$2"', tree, path, given=text)
 
 
-def start(host: str, tree: str, script: str, *args: str) -> None:
-    """Run the bash `script` in the tree, detached."""
+def start(host: str, tree: str, script: str, *args: str, slot: bool = True) -> None:
+    """Run the bash `script` in the tree, detached; without a `slot`, on a machine however many of its slots are held."""
     write(host, tree, "script", script)
-    on(host, "start the run", START, tree, *args, given=RUN)
+    on(host, "start the run", START, tree, *args, given=RUN % (SLOT if slot else ""))
 
 
 def wait(host: str, tree: str, log: BinaryIO, show: Callable[[bytes], object] = lambda new: None) -> str | None:
@@ -292,6 +293,15 @@ def remove(host: str, tree: str) -> bool:
 
 
 # ---- a host -----------------------------------------------------------------
+
+
+def leave_uvs_environment(env: MutableMapping[str, str]) -> None:
+    """Takes out what `uv run` set to run this script, its virtualenv, that virtualenv's bin/ on PATH, and uv's own markers,
+    so that a project's tools which it starts find the project's environment and never this script's."""
+    venv = env.pop("VIRTUAL_ENV", None)
+    for set_by_uv in ("UV", "UV_RUN_RECURSION_DEPTH"):
+        env.pop(set_by_uv, None)
+    env["PATH"] = os.pathsep.join(entry for entry in env.get("PATH", "").split(os.pathsep) if entry != f"{venv}/bin")
 
 
 def this_host() -> str:

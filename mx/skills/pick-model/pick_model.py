@@ -231,8 +231,7 @@ def at(iso: str) -> float:
 def default_account(runs: Runs) -> str:
     """DISPATCH_ACCOUNT, else the one the run would be on: a worker's is `dispatch`'s own default, and what runs here is
     on this session's."""
-    session = base_harness.current()
-    here = "" if runs == "worker" else session.named_account() or session.account_of(session.home())
+    here = "" if runs == "worker" else base_harness.session_account()
     return os.environ.get("DISPATCH_ACCOUNT") or here or PERSONAL
 
 

@@ -140,6 +140,32 @@ def test_a_call_that_failed_waits_for_no_busy_machine(repo: Path) -> None:
     assert done.returncode == 1 and "ran nowhere: test_t.py::test_forward (needs gpu)" in done.stderr, done.stderr
 
 
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.parametrize("others", ["full", "gone once placed"])
+def test_a_command_that_waits_for_no_machine_runs_here_whatever_slots_are_held(repo: Path, monkeypatch: pytest.MonkeyPatch, others: str) -> None:
+    here = repo.parent / "home"
+    here.mkdir()
+    monkeypatch.setenv("HOME", str(here))
+    executable(repo.parent / "bin/host-slots", '#!/bin/sh\n[ "$1" = count ] && echo 4 4\nexit 3\n')
+    if others == "full":
+        for name in ("plain", "gpus"):
+            executable(repo.parent / f"machines/{name}/bin/host-slots", '#!/bin/sh\n[ "$1" = count ] && echo 4 4\nexit 3\n')
+    else:
+        executable(repo.parent / "bin/ssh", SSH.replace("case $*", 'case $* in *receive-pack*) echo "no route" >&2; exit 255 ;; esac\ncase $*', 1))
+    done = run(repo, "--or-here", "sh", "-c", "pwd; exit 4")
+    assert done.returncode == 4 and str(here / ".cache/mx-runs") in done.stdout, done.stderr
+    assert "looking again" not in done.stderr and left_on(repo, "plain") == []
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_sessions_repo_goes_to_its_own_accounts_worker_alone(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DISPATCH_ACCOUNT", "work")
+    done = run(repo, "true")
+    assert done.returncode == 125 and "no host on account work" in done.stderr, done.stderr
+
+
 @pytest.fixture
 def held(repo: Path) -> Callable[[], tuple[subprocess.Popen[str], Path]]:
     """Starts a call whose command waits for `go`, and hands it on once the command has printed that it runs."""

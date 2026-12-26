@@ -7,7 +7,7 @@
 
     run-checks [options] <command> [args...]
 
-The options end at the command's first word, or at `--`. `hosts place` picks the machine, this one among them, and says what a need may be; while each that offers it is full or down, it is asked again for an hour, or not at all once a run of the call has failed. Without a machines list (`hosts --help`) this machine is the only one.
+The options end at the command's first word, or at `--`. `hosts place` picks the machine, this one among them, and says what a need may be; while each that offers it is full or down, it is asked again for an hour, or not at all once a run of the call has failed. With `--or-here` nothing is asked again: where no machine is free or answers, the command runs on this one, if it offers what is needed, however many of its slots are held. Without a machines list (`hosts --help`) this machine is the only one.
 
 The command runs in a fresh clone of the commit there, with every branch and tag of this repo and none of its uncommitted or ignored files, in that user's login environment, and in this one's where the machine is this one. What it prints is printed here as it comes. It has a TMPDIR of its own, and what it left running is ended with it. A run placed for `gpu` goes through that machine's `gpu-run`; one placed for `mem=<N>G` may use that much memory and no more.
 
@@ -41,10 +41,11 @@ from pathlib import Path
 from typing import Annotated, NoReturn
 
 import tyro
-from tyro.conf import UseAppendAction, arg
+from tyro.conf import FlagCreatePairsOff, UseAppendAction, arg
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path[:0] = [str(HERE), str(HERE.parents[1] / "adapters")]
+import base_harness  # noqa: E402
 import on_host  # noqa: E402
 from check_runs import NO_RESULT, Next, Run, Needing, counted, held_to, named, next_run, offered, reported, summary, verdict  # noqa: E402
 
@@ -90,14 +91,18 @@ class Options:
     bring: Annotated[tuple[str, ...], UseAppendAction, arg(metavar="PATH")] = ()
     """A file or directory the command writes, by its path in the repo, copied to the same path here afterwards; a later run's, for the tests the first machine left, to that path with the run's number after it, `.2` for the second. Repeatable."""
 
-    account: str = os.environ.get("DISPATCH_ACCOUNT") or "personal"
-    """The account a machine's agent has to run on: its worker's login is what a check that calls a model finds there. DISPATCH_ACCOUNT sets the default."""
+    or_here: FlagCreatePairsOff[bool] = False
+    """Wait for no machine: where none is free or answers, run on this one."""
+
+    account: str = ""
+    """The account a machine's agent has to run on: its worker's login is what a check that calls a model finds there, and only its worker gets the repo. If not given: DISPATCH_ACCOUNT, else this session's, else personal."""
 
     eta: str = "10m"
     """How long a run placed for `gpu` expects to hold the GPU, as `gpu-run --eta` takes it."""
 
 
 def main() -> int:
+    on_host.leave_uvs_environment(os.environ)
     given, command = split(sys.argv[1:])
     options = tyro.cli(Options, args=given, description=__doc__, prog="run-checks")
     if not command:
@@ -113,7 +118,8 @@ def main() -> int:
     changed = on_host.git(top, "status", "--porcelain").splitlines() if options.commit == "HEAD" else []
     if changed:
         say(f"{len(changed)} uncommitted changes here are not in {commit[:12]}, which this runs on")
-    asked = Asked(on_host.home_of(top), commit, tuple(command), options.needs, options.bring, options.account, options.eta)
+    asked = Asked(on_host.home_of(top), commit, tuple(command), options.needs, options.bring, options.or_here,
+                  options.account or os.environ.get("DISPATCH_ACCOUNT") or base_harness.session_account() or "personal", options.eta)
     for ending in (signal.SIGINT, signal.SIGTERM):
         signal.signal(ending, stop)
     runs = carried_out(asked, top)
@@ -122,10 +128,10 @@ def main() -> int:
 
 
 def split(words: Sequence[str]) -> tuple[list[str], list[str]]:
-    """The options, each of which takes a value, and the command."""
+    """The options, all but two of which take a value, and the command."""
     at = 0
     while at < len(words) and words[at].startswith("-") and words[at] != "--":
-        at += 1 if "=" in words[at] or words[at] in ("-h", "--help") else 2
+        at += 1 if "=" in words[at] or words[at] in ("-h", "--help", "--or-here") else 2
     return list(words[:at]), list(words[at + 1:] if words[at:at + 1] == ["--"] else words[at:])
 
 
@@ -138,6 +144,7 @@ class Asked:
     command: tuple[str, ...]
     needs: tuple[str, ...]
     bring: tuple[str, ...]
+    or_here: bool
     account: str
     eta: str
 
@@ -229,8 +236,19 @@ def forget_old_logs() -> None:
 
 def start(asked: Asked, top: Path, upcoming: Next, state: State) -> bool:
     """Start the run on the machine placed for it, `state.out` naming it; False where none takes it."""
-    if not (machine := placed(asked.account, upcoming, patient=not any(run.status for run in state.runs))):
+    if not (machine := placed(asked, upcoming, patient=not any(run.status for run in state.runs))):
         return False
+    try:
+        send(asked, top, upcoming, state, machine)
+    except SystemExit as failed:
+        if not asked.or_here or machine["target"] == on_host.this_host() or not (this := this_machine(asked, upcoming.needs)):
+            raise
+        say(f"{failed}; running on this machine instead")
+        send(asked, top, upcoming, state, this)
+    return True
+
+
+def send(asked: Asked, top: Path, upcoming: Next, state: State, machine: dict) -> None:
     host, tree = machine["target"], f"checks-{asked.key[:8]}-{time.time_ns() // 1_000_000}"
     say(f"{asked.commit[:12]} goes to {host}" + (f" for {counted(len(upcoming.only))}: {', '.join(map(named, upcoming.only))}" if upcoming.only else ""))
     log = state.path.parent / f"{len(state.runs) + 1}.log"
@@ -248,13 +266,13 @@ def start(asked: Asked, top: Path, upcoming: Next, state: State) -> bool:
             on_host.write(host, tree, "only", "".join(f"{test.id}\n" for test in upcoming.only))
         held = held_to(upcoming.needs)
         on_host.start(host, tree, SCRIPT, f"{held}G" if held else "", asked.eta if "gpu" in upcoming.needs else "",
-                      " ".join(offered(upcoming.needs, machine["offers"], machine["most_kb"] and machine["most_kb"] // 1048576)), *asked.command)
+                      " ".join(offered(upcoming.needs, machine["offers"], machine["most_kb"] and machine["most_kb"] // 1048576)), *asked.command,
+                      slot=machine.get("slot", True))
     except SystemExit:  # a step failed, so nothing runs there for a later call to find
         on_host.remove(host, tree)
         state.out = None
         state.keep()
         raise
-    return True
 
 
 def follow(asked: Asked, top: Path, state: State) -> None:
@@ -298,32 +316,35 @@ def bring(asked: Asked, top: Path, host: str, tree: str, number: int) -> None:
 # ---- where a run goes --------------------------------------------------------
 
 
-def placed(account: str, upcoming: Next, patient: bool) -> dict | None:
+def placed(asked: Asked, upcoming: Next, patient: bool) -> dict | None:
     """The reading (`hosts place --json`) of the machine the run goes to; None where none takes it, now or, if `patient`, within the hour."""
-    since, asking = time.monotonic(), [HOSTS, "place", account, "--json", *(word for need in upcoming.needs for word in ("--needs", need))]
+    since, asking = time.monotonic(), [HOSTS, "place", asked.account, "--json", *(word for need in upcoming.needs for word in ("--needs", need))]
     while True:
-        asked = subprocess.run(asking, capture_output=True, text=True)
-        if asked.returncode == 0:
-            return json.loads(asked.stdout)[0]
-        if asked.returncode == NO_LIST and subprocess.run([HOSTS, "targets"], capture_output=True).returncode == NO_LIST:
-            return this_machine(upcoming.needs)
-        if asked.returncode not in (UNPLACED, WAITS):
-            sys.exit(f"`hosts place` failed: {asked.stderr.strip()}")
-        if asked.returncode == UNPLACED or not patient or time.monotonic() - since > on_host.GIVE_UP:
-            print(asked.stderr, end="", file=sys.stderr)
+        answer = subprocess.run(asking, capture_output=True, text=True)
+        if answer.returncode == 0:
+            return json.loads(answer.stdout)[0]
+        if answer.returncode == NO_LIST and subprocess.run([HOSTS, "targets"], capture_output=True).returncode == NO_LIST:
+            return this_machine(asked, upcoming.needs)
+        if answer.returncode not in (UNPLACED, WAITS):
+            sys.exit(f"`hosts place` failed: {answer.stderr.strip()}")
+        if asked.or_here and (this := this_machine(asked, upcoming.needs)):
+            say("no machine that offers what it needs is free or answers, so it runs on this one")
+            return this
+        if answer.returncode == UNPLACED or not patient or time.monotonic() - since > on_host.GIVE_UP:
+            print(answer.stderr, end="", file=sys.stderr)
             return None
         say(f"no machine that offers {' '.join(upcoming.needs) or 'a slot'} is free; looking again in {SLOT_WAIT}s")
         time.sleep(SLOT_WAIT)
 
 
-def this_machine(needs: Sequence[str]) -> dict | None:
-    """This machine, where no list names others, if it offers `needs`."""
+def this_machine(asked: Asked, needs: Sequence[str]) -> dict | None:
+    """This machine, if it offers `needs`; `--or-here` takes it however many of its slots are held."""
     offers = subprocess.run([HOSTS, "offers", *(need for need in needs if "=" not in need)], stdout=subprocess.PIPE, text=True, check=True).stdout.split()
     most = max((int(word[4:-1]) for word in offers if word.startswith("mem=")), default=0)
     if held_to(needs) > most or any(need not in offers for need in needs if "=" not in need):
-        say(f"no machines list, and this machine does not offer {' '.join(needs)}")
+        say(f"this machine does not offer {' '.join(needs)}")
         return None
-    return {"target": on_host.this_host(), "offers": [word for word in offers if "=" not in word], "most_kb": most * 1048576}
+    return {"target": on_host.this_host(), "offers": [word for word in offers if "=" not in word], "most_kb": most * 1048576, "slot": not asked.or_here}
 
 
 def show(new: bytes) -> None:

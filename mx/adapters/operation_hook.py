@@ -130,6 +130,12 @@ def named_account() -> str:
     return current().named_account()
 
 
+def session_account() -> str:
+    """The account the session this process runs in is on, named or by its home; empty where neither says."""
+    session = current()
+    return session.named_account() or session.account_of(session.home())
+
+
 def on_the_hub() -> bool:
     """Whether the container hub has a tab for the session."""
     return current().on_the_hub()

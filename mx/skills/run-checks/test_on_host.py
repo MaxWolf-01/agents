@@ -13,6 +13,12 @@ import pytest
 import on_host
 
 
+def test_what_uv_set_to_run_a_script_leaves_its_environment_and_the_callers_stays() -> None:
+    env = {"VIRTUAL_ENV": "/cache/mq-1", "UV": "/bin/uv", "UV_RUN_RECURSION_DEPTH": "1", "UV_OFFLINE": "1", "PATH": "/cache/mq-1/bin:/home/me/bin:/usr/bin"}
+    on_host.leave_uvs_environment(env)
+    assert env == {"UV_OFFLINE": "1", "PATH": "/home/me/bin:/usr/bin"}
+
+
 def test_a_wait_outlasts_a_connection_that_drops_after_hours_and_ends_after_an_hour_of_silence() -> None:
     now, tries = [0.0], []
 
