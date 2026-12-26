@@ -151,7 +151,7 @@ def link(text: str) -> tuple[str, Path | None]:
     if (directory / PREVIOUS).exists():
         return f"nothing: {directory / PREVIOUS} already names {(directory / PREVIOUS).read_text().strip()}", None
     (directory / PREVIOUS).write_text(before + "\n")
-    if (page := next(iter(went_on_from(directory).values()), None)) is None:
+    if (page := went_on_from(directory)) is None:
         return f"{directory / PREVIOUS} names {before}, which has no page here to link forward", None
     return f"{directory / PREVIOUS} names {before}, whose page is rendered again in the background, linking forward", page
 

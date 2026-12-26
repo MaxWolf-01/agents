@@ -1504,10 +1504,10 @@ def test_a_handoff_that_went_through_a_base_harness_with_no_pages_links_the_page
 ) -> None:
     """A session of pi's keeps `previous` and has no page."""
     directory, _ = first_turn
-    between = "0198aaaa-0000-7000-8000-000000000001"
+    further, between = "0198aaaa-0000-7000-8000-000000000001", "0198aaaa-0000-7000-8000-000000000002"
     monkeypatch.setenv("XDG_STATE_HOME", str(project_of(directory) / "state"))
-    there = tied(project_of(directory) / "state/mx/pi/session-pages" / between)
-    (there / PREVIOUS).write_text(f"{BEFORE}\n")
+    for of_pi, its_previous in ((further, BEFORE), (between, further)):
+        (tied(project_of(directory) / "state/mx/pi/session-pages" / of_pi) / PREVIOUS).write_text(f"{its_previous}\n")
     before = directory.parent / BEFORE
     render = lambda: session_page.write_page(session_page.read_session(before, transcript_of(BEFORE)), datetime.now())
     render()

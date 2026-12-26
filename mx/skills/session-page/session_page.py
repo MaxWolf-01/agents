@@ -333,7 +333,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     session = str(front.get("session", directory.name))
     before = went_on_from(directory)
     forked = fork_of(directory)
-    others = after | before
+    others = after | ({before.name: before} if before else {})
     return Session(
         id=session,
         name=registered_names().get(session, ""),
@@ -347,8 +347,8 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
         spoke=spoke_in(entries),
         root=root,
         directory=directory,
-        previous=next(iter(before), ""),
-        following=tuple(sorted(others.keys() - before.keys())),
+        previous=before.name if before else "",
+        following=tuple(sorted(other for other, d in others.items() if d != before)),
         forked=forked,
         titles={other: title_of(d) for other, d in others.items()},
         others=others,
@@ -421,16 +421,20 @@ def predecessor(directory: str | os.PathLike) -> str:
     return named
 
 
-def went_on_from(directory: Path) -> dict[str, Path]:
-    """The directory of the session `directory`'s goes on from, by id: the last before it that has a page, since a handoff
-    may have gone through a base harness that draws none. Empty where that is nowhere."""
-    at, passed = directory, {directory.name}
-    while (named := predecessor(at)) and named not in passed:
-        if page := located(at, named):
-            return {named: page}
+def sessions_before(directory: Path) -> Iterator[Path]:
+    """The directories of the sessions `directory`'s goes on from, over handoffs, the last one first; that of one which has
+    none here is where it would be beside the one it handed over to."""
+    passed = {directory.name}
+    while (named := predecessor(directory)) and named not in passed:
         passed.add(named)
-        at = next((d for place in neighbourhoods(at) if (d := place / named).is_dir()), at)
-    return {}
+        there = (d for place in neighbourhoods(directory) if (d := place / named).is_dir())
+        yield (directory := located(directory, named) or next(there, directory.parent / named))
+
+
+def went_on_from(directory: Path) -> Path | None:
+    """The directory of the session `directory`'s goes on from: the last before it that has a page, since a handoff may
+    have gone through a base harness that draws none."""
+    return next((before for before in sessions_before(directory) if (before / PAGE).is_file()), None)
 
 
 def goes_on_in(directory: Path) -> dict[str, Path]:
