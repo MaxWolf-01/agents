@@ -11,7 +11,8 @@ RULE = "─" * 40
 
 
 class Slow(plugin_session_checks.Session):
-    """A session that draws what was typed at the fifth look, broken over two lines, and loses an Enter until then."""
+    """A session that draws what was typed at the fifth look, broken over two lines, and loses an Enter until then. It has
+    had the same prompt before, and shows a placeholder in its empty box."""
 
     pane = "%7"
 
@@ -22,7 +23,8 @@ class Slow(plugin_session_checks.Session):
     def tmux(self, *args: str) -> str:
         if args[0] == "capture-pane":
             self.looks += 1
-            return f"{RULE}\n❯\xa0{self.box if self.looks > 4 else ''}\n{RULE}\n"
+            shown = self.box if self.looks > 4 else 'Try "fix the build"'
+            return f"❯ Run `true` and\n  stop.\n\n{RULE}\n❯\xa0{shown}\n{RULE}\n"
         if args[-1] == "Enter":
             self.sent.append(self.box if self.looks > 4 else "")
         else:

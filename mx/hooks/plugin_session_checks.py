@@ -169,8 +169,9 @@ class Session:
             self.tmux("send-keys", "-t", self.pane, "Enter")
 
     def shows(self, text: str) -> bool:
-        """The input box holds something, and the screen the whole text, however its lines are broken."""
-        return bool(self.panes.held(self.pane)) and "".join(text.split()) in "".join(self.screen().split())
+        """The input box holds the text, however its lines are broken."""
+        words, first = "".join(text.split()), "".join((self.panes.held(self.pane) or "").removeprefix("❯").split())
+        return bool(first) and words.startswith(first) and words in "".join(self.screen().split())
 
     def turn(self, prompt: str) -> None:
         """Send a prompt, and wait for the turn it starts to end."""
