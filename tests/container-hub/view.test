@@ -3736,6 +3736,23 @@ def links_between_session_pages(w: World) -> None:
             (after, True), lambda: (w.current(), (w.sidebar_url() or "").endswith(f"/sessions/{after}/index.html")))
     w.frame_of(after).click("#handoffs a")
     settles("...and its link back goes back to the unit before it", ORCHESTRATOR, w.current)
+    # a busy host's hub takes seconds to read its units
+    third, held, busy = "9b9b9b9b-0000-4000-8000-00000000009b", [], True
+    w.page(f"sessions/{third}/index.html", "<h1>a third session</h1>")
+    w.view.route("**/api/hub", lambda route: held.append(route) if busy else route.continue_())
+    w.frame_of(ORCHESTRATOR).click("#handoffs a")
+    settles("a link to a session the tab has goes there while the hub's read of its units is still to come", after, w.current)
+    w.frame_of(after).evaluate("html => document.body.insertAdjacentHTML('afterbegin', html)", handoff("continued in", third).replace("handoffs", "third"))
+    w.frame_of(after).click("#third a")
+    settles("...one to a session it has not says that it waits", True, lambda: f"session {third[:8]} opens once the hub has read it" in w.log())
+    w.view.evaluate(f"document.querySelector('#units .nav[data-session=\"{ORCHESTRATOR}\"]').click()")
+    settles("...and the user goes elsewhere meanwhile", ORCHESTRATOR, w.current)
+    busy = False
+    for route in held:
+        route.continue_()
+    w.written()
+    check("...the read brings the session", True, w.view.evaluate(f"wc.state.units.some(u => u.unit === {json.dumps(third)})"))
+    check("...where the late read leaves them", ORCHESTRATOR, w.current())
 
 
 PLACE = """(() => { const d = document.querySelector('#session-frames > .current iframe')?.contentDocument;

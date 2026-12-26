@@ -1951,7 +1951,10 @@ function route(href, U, win = window, el = null) {
     .then((r) => r.json()).then((r) => (r.host ? { ...r, unit: keyIn(r.host, r.unit) } : hosted(host, r))).then((r) => {
       if (r.board) return openBoard(r.board, U);
       if (r.unit && r.unit !== U) {
-        const going = refresh([], hostOf(r.unit)).then(() => frameUnit(r.unit));
+        if (unit(r.unit)) return frameUnit(r.unit); // a read of every unit takes a busy host seconds
+        const from = current;
+        note(`session ${keyOf(r.unit).slice(0, 8)} opens once the hub has read it`);
+        const going = refresh([], hostOf(r.unit)).then(() => { if (current === from) frameUnit(r.unit); });
         return hostOf(r.unit) === host ? going : undefined; // what goes to this host next waits on no other
       }
       if (r.copy) return copy(r.copy, win, el);
