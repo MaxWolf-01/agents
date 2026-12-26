@@ -2462,6 +2462,13 @@ def test_a_status_that_goes_back_to_what_the_session_was_told_leaves_nothing_to_
     assert session.changed_at is None, "the tracker is back where the session left it, and it was told anyway"
 
 
+def test_a_session_told_nothing_yet_is_told_of_every_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What a watcher restarted on new code hands on where none of its passes had succeeded."""
+    monkeypatch.setattr(board, "git_log", lambda code: "0123abc the last commit")
+    said = changed_note((), ("head", "head", ("/lamp/agent/tickets/one.md", 1, 2, 3)), Path("/lamp"))
+    assert said == "new: agent/tickets/one.md\nthe repo has moved on: 0123abc the last commit is its last commit"
+
+
 def status_moved(
     watching: list[Seen], session: "board.Briefer", tracker: Path, repo: Path, out: Path, change: Callable[[], None]
 ) -> bool:

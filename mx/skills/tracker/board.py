@@ -682,7 +682,7 @@ def changed_note(before: tuple, after: tuple, code: Path) -> str:
             ("changed", {p for p in since.keys() & was.keys() if since[p] != was[p]}),
         ) if paths
     ]
-    if before[1] != after[1]:
+    if before[1:heads] != after[1:heads]:  # a watcher restarted before its first pass succeeded has told nothing: ()
         said.append(f"the repo has moved on: {git_log(code).strip().splitlines()[0]} is its last commit")
     return "\n".join(said) or "something under the tracker was touched without changing"
 
