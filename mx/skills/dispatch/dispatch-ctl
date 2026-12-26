@@ -392,6 +392,8 @@ spawn() {
     timeout 15 tmux -S "$own_socket" wait-for "$run_id"
     if [ ! -f "$here/$run_id.log" ]; then
         tmux -S "$own_socket" capture-pane -p -J -t "$own_pane" -S -15 >&2
+        # A shell still starting would read the line later, and run a worker no manifest names: ^C drops what is typed.
+        tmux -S "$own_socket" send-keys -t "$own_pane" C-c
         die "no $here/$run_id.log after 15s; the pane's last lines are above"
     fi
 

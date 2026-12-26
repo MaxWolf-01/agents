@@ -4469,3 +4469,16 @@ def test_a_cleanup_deletes_what_a_build_left_read_only_and_fails_where_the_workt
     git(toy, "worktree", "unlock", str(tree))
     cleaned = dispatched(toy, staged, env, "ctl", "cleanup", "warm-preset", "--force")
     assert cleaned.returncode == 0 and not tree.exists(), cleaned.stderr
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_spawn_that_gave_up_on_its_pane_starts_no_worker_later(toy: Path, staged: Path) -> None:
+    """The line is typed by then, and a shell that takes longer than the spawn waits reads it once it is up."""
+    slow = toy.parent / "slow-shell"
+    slow.write_text("#!/usr/bin/env bash\nsleep 20\nexec bash \"$@\"\n")
+    slow.chmod(0o755)
+    said = spawn(toy, staged, "warm-preset", "Work it.\n", env=environment(toy, SHELL=str(slow)))
+    assert said.returncode == 1 and "after 15s" in said.stderr, said.stderr
+    time.sleep(12)
+    assert not list(toy.parent.rglob("dispatch-lamp-warm-preset-*.log"))
