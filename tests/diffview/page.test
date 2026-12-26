@@ -750,6 +750,50 @@ def two_hunks(root: Path) -> Path:
     return repo
 
 
+HELD = r"""() => {
+  const box = el => el.getBoundingClientRect(), name = el => el.innerText.replace(/\s+/g, " ");
+  const over = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+  const spots = [...document.querySelectorAll(".key-spot")], entries = [...document.querySelectorAll(".key-panel section > div > div > span")];
+  const icons = [...document.querySelectorAll(".top .icon")].filter(el => el.checkVisibility() && !el.closest(".folded"));
+  const words = entries.map(el => el.lastChild);
+  return { laps: [
+      ...spots.flatMap((a, i) => spots.slice(i + 1).filter(b => over(box(a), box(b))).map(b => `${name(a)} over ${name(b)}`)),
+      ...spots.flatMap(a => icons.filter(b => over(box(a), box(b))).map(b => `${name(a)} over the icon of ${b.closest(".icon-button").id}`)),
+      ...words.flatMap((a, i) => words.slice(i + 1).filter(b => over(box(a), box(b))).map(b => `${name(a)} over ${name(b)}`))],
+    aligned: [...document.querySelectorAll(".key-panel section > div > div")].every(column => new Set([...column.children].map(el => Math.round(box(el.lastChild).left))).size === 1),
+    long: words.map(name).filter(text => text.split(" ").length > 3),
+    share: box(document.querySelector(".key-panel")).height / innerHeight,
+    groups: [...document.querySelectorAll(".key-panel section")].map(el => [el.firstChild.textContent, [...el.querySelectorAll("span:not(span > span)")].map(name)]) } }"""
+
+
+@scenario
+def held_keys_are_laid_out(w: World) -> None:
+    """On a held Ctrl each key hangs under its control, over no other and no icon; those without one stand in aligned
+    columns by what they act on, a key and its opposite one entry of at most three words."""
+    w.served()
+    out = w.pages / "review-held.html"
+    comment = {"id": 1, "fileKey": "0:k.txt", "hi": 0, "side": "new", "start": 10, "end": 10, "text": "a comment",
+               "excerpt": ["+ line 10 changed"]}
+    page = review(w.browser, two_hunks(w.root), out, {"notes": [{"id": 1, "path": "k.txt", "line": 50, "text": "a note"}]}, [comment],
+                  url=served(out))
+    for width in (1280, 700):
+        page.set_viewport_size({"width": width, "height": 860})
+        for state, press in (("nothing", "g"), ("a hunk", "j"), ("a line", "v"), ("a comment", "gm"), ("a note", "ga")):
+            for key in press:
+                page.keyboard.press(key)
+            page.keyboard.down("Control")
+            page.wait_for_selector(".key-layer:popover-open")
+            held = page.evaluate(HELD)
+            page.keyboard.up("Control")
+            check(f"{state} in hand at {width}: nothing over anything, columns aligned, few words", ([], True, []), (held["laps"], held["aligned"], held["long"]))
+            check(f"{state} in hand at {width}: under a third of the window", True, held["share"] < 1 / 3)
+            if width == 1280 and state == "a hunk":
+                groups = dict(held["groups"])
+                check("the groups, in their order", ["move", "comment", "find", "open", "viewed", "without ctrl"], list(groups))
+                check("a pair is one entry", True, any(entry.startswith("j k") for entry in groups["move"]) and any(entry.startswith("[ ]") for entry in groups["open"]))
+                check("the letters the browser takes on Ctrl stand apart", ["w wrap lines", "N notes"], groups["without ctrl"])
+
+
 @scenario
 def keys(w: World) -> None:
     """The controls name no key until Ctrl is held; then each shows its key, and a key that acts on the focused hunk,
@@ -774,18 +818,12 @@ def keys(w: World) -> None:
         return keys
 
     keys = held()
-    check("Ctrl held shows the bar's keys", True, {"/", "?", "b", "s", "l", ".", "y", "p", "Y"} <= set(keys))
+    check("Ctrl held shows the bar's keys", True, {"/", "?", "b", "s", "w", "N", "y", "p", "Y"} <= set(keys))
     check("and none of a hunk's or an annotation's, with none focused", [], sorted({"e", "r", "Backspace", "[", "]", "{", "}"} & set(keys)))
     check("letting go puts them away", [], shown())
     page.keyboard.press("j")
     check("on a hunk: the keys that widen it, and none of an annotation's", (["[", "]", "{", "}"], []),
           (sorted({"[", "{", "]", "}"} & set(keys := held())), sorted({"e", "r"} & set(keys))))
-    page.keyboard.down("Control")
-    page.wait_for_selector(".key-layer:popover-open")
-    row = page.locator('[data-opens="] 0:k.txt:0"]').bounding_box()
-    chip = page.locator(".key-layer kbd:visible", has_text=re.compile(r"^\]$")).bounding_box()
-    page.keyboard.up("Control")
-    check("each at the gap it opens", True, row["y"] - chip["height"] < chip["y"] < row["y"] + row["height"])
     page.keyboard.press("m")
     check("on a focused comment, its edit and resolve keys show", True, {"e", "r"} <= set(held()))
     page.hover("#split-btn")
@@ -860,7 +898,7 @@ def keys(w: World) -> None:
     number(10).click()
     check("a click on another line while one is being written leaves it, its line still marked", ["8"], picked())
     check("and the text goes on", (0, "new", 8, 8), says("and done") or where("begun, and done"))
-    page.keyboard.press("a"); page.keyboard.press("."); page.keyboard.press("c")
+    page.keyboard.press("a"); page.keyboard.press("N"); page.keyboard.press("c")
     says("no reply")
     check("with the notes hidden, c no longer answers the one that was in hand", [None], [c.get("re") for c in comments() if c["text"] == "no reply"])
     page.close()
@@ -913,8 +951,18 @@ def whole(w: World) -> None:
     page.keyboard.press("Control+Enter")
     check("and a reply to that goes on from there", [["c2", "0"], ["a1", "1"], ["c4", "2"], ["c3", "0"]],
           page.locator(".whole > *").evaluate_all("els => els.map(e => [e.dataset.ann, e.style.getPropertyValue('--depth')])"))
+    asks = lambda: page.locator(".whole .ask:visible").count()
+    page.locator("#split-btn").click()   # the button keeps the browser's focus, and Enter is the question's all the same
+    split = page.locator("#split-btn.on").count()
     page.keyboard.press("Backspace")
-    check("Backspace deletes it", 3, page.locator(".whole > *").count())
+    check("Backspace asks in the comment's box", (1, 4), (asks(), page.locator(".whole > *").count()))
+    page.keyboard.press("Escape")
+    check("Esc keeps it", (0, 4), (asks(), page.locator(".whole > *").count()))
+    page.keyboard.press("Backspace"); page.keyboard.press("A"); page.keyboard.press("Enter")
+    check("moving on takes the question back, so Enter deletes nothing", (0, 4), (asks(), page.locator(".whole > *").count()))
+    jump(page, "c4")
+    page.keyboard.press("Backspace"); page.keyboard.press("Enter")
+    check("Backspace, then Enter, deletes it", (3, split), (page.locator(".whole > *").count(), page.locator("#split-btn.on").count()))
     page.keyboard.press("u")
     check("and u brings it back", 4, page.locator(".whole > *").count())
     page.close()
@@ -1086,8 +1134,8 @@ def bullets(w: World) -> None:
            ["One line on.", "A pipe | in a sentence."], ["# no heading\n| no | table |"]),
           (block.locator("h3, h4, h5").all_inner_texts(), block.locator("tr").evaluate_all("rows => rows.map(r => [...r.cells].map(c => c.innerText))"),
            block.locator("p").all_inner_texts(), block.locator("pre").all_inner_texts()))
-    page.keyboard.press(".")
-    check(". hides it with the other agent notes", False, page.locator(".agent-text").is_visible())
+    page.keyboard.press("N")
+    check("N hides it with the other agent notes", False, page.locator(".agent-text").is_visible())
     page.close()
 
 
@@ -1626,7 +1674,7 @@ def two_tabs(w: World) -> None:
 
     # a comment restored with u after its deletion landed keeps its number through a merge
     jump(a, "c1")
-    a.keyboard.press("Backspace")
+    a.keyboard.press("Backspace"); a.keyboard.press("Enter")
     check("the deletion lands", True, wait_for(lambda: (1, "from A") not in on_disk()))
     race["pending"] = {"text": "meanwhile"}
     a.keyboard.press("u")
@@ -1737,7 +1785,7 @@ def two_tabs(w: World) -> None:
     a.keyboard.press("End")
     a.keyboard.type(" (still typing)")
     jump(b, f"c{cid}")
-    b.keyboard.press("Backspace")
+    b.keyboard.press("Backspace"); b.keyboard.press("Enter")
     check("the deletion reaches A while A edits that comment", True, wait_for(lambda: f"C{cid} was deleted in another tab" in a.locator("#toast").inner_text()))
     editor = a.locator(".cbox[data-editing]")
     check("the editor is still open, as a new comment, with the text", (1, None, True),
@@ -2145,9 +2193,9 @@ def a_review_page(w: World) -> None:
     check("Y puts the comment under its line", True, " line 3\n## C1 · reviewer · new L3\n#  comment on an expanded line\n line 4\n" in ann)
     check("and an untouched file with a note on it, the note under the note's last line", True,
           "diff --git a/b.txt b/b.txt\n# untouched" in ann and " other 6\n## A1 · agent · new L5–6\n#  read this, left it alone\n other 7\n" in ann)
-    page.keyboard.press(".")
-    check("notes hidden with . stay out, and take the untouched file with them", False, "b.txt" in yanked(page, "Y"))
-    page.keyboard.press(".")
+    page.keyboard.press("N")
+    check("notes hidden with N stay out, and take the untouched file with them", False, "b.txt" in yanked(page, "Y"))
+    page.keyboard.press("N")
     # an added and a deleted file: without their mode lines git reads /dev/null as a path and the patch fails
     (repo / "c.txt").write_text("fresh\n")
     (repo / "b.txt").unlink()

@@ -153,6 +153,9 @@ tr.crow > td, tr.arow > td { padding: 0; white-space: normal; }
 .cbox .ctext { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cbox textarea { width: 100%; min-height: 4rem; resize: vertical; background: var(--ground); }
 .cbtns { display: flex; flex-wrap: wrap; gap: .375rem; margin-top: .5rem; justify-content: flex-end; }
+.cbtns:has(.ask) > :not(.ask) { display: none; }
+.ask { display: flex; flex-wrap: wrap; gap: .375rem; align-items: center; }
+.ask kbd { color: var(--muted); font: 400 var(--meta)/1.5 var(--font-mono); }
 .aref .btns { display: flex; gap: .375rem; margin-left: auto; }
 .aref .btn { font-family: var(--font-body); }
 /* a resolved comment, or a note marked seen, collapses to one dim line — present enough to say
@@ -1850,12 +1853,12 @@ function commentEl(a, orphan) {
     h("div", "cref", elsewhere ? `C${c.id} · ${f.path} · ${writtenOn(c)}` + (isResolved(c.id) ? " · resolved" : "")
                                : commentRef(f, c) + (orphan ? "  (these lines are no longer in the diff)" : "")),
     h("div", "ctext", c.text),
-    h("div", "cbtns",
+    h("div", { cls: "cbtns", "data-keys": "below" },
       elsewhere ? toCommits(sel, () => gotoAnn(threads(c.fileKey).find(t => t.kind === "comment" && t.obj.id === c.id))) : null,
       ...(SERVED ? [
         isResolved(c.id) ? button("resolve", "back", "unresolve", "open it again (r)", () => toggleResolved(c)) : button("resolve", "check", "resolve", "dealt with: fold it away and leave it out of the copy (r)", () => toggleResolved(c)),
         orphan || elsewhere ? null : button("edit", "edit", "edit", "edit this comment (e)", () => openCommentEditor(c, c)),
-        button("delete", "trash", "delete", "delete this comment (Backspace); u brings it back", () => deleteComment(c)),
+        button("delete", "trash", "delete", "delete this comment (Backspace); it asks first, and u brings it back", () => askDelete(a)),
       ] : [])));
   focusOnClick(box, a);
   return box;
@@ -1866,7 +1869,7 @@ function noteEl(a) {
     : n.line == null ? "whole file" : n.side + " L" + n.line + (n.end && n.end !== n.line ? "–" + n.end : "");
   const box = h("div", { cls: "abox" + (isSeen(n) ? " seen" : ""), "data-ann": "a" + n.id },
     h("div", "aref", icon("agent"), h("span", null, `A${n.id} · ${where}` + (isSeen(n) ? " · seen" : "")),
-      SERVED ? h("span", "btns", button("reply", "reply", "reply", "answer this note (c)", () => replyToNote(n)),
+      SERVED ? h("span", { cls: "btns", "data-keys": "below" }, button("reply", "reply", "reply", "answer this note (c)", () => replyToNote(n)),
         isSeen(n) ? button("seen", "back", "mark unseen", "open it again (r)", () => toggleSeen(n)) : button("seen", "eye", "mark seen", "read, nothing to add: fold it away (r)", () => toggleSeen(n))) : null),
     h("div", { cls: "atext", html: mdInline(n.text) }));
   focusOnClick(box, a);
@@ -1922,6 +1925,18 @@ function toggleResolved(c) {
     if (S.ann && S.ann.kind === "comment" && S.ann.id === c.id) clearAnn();
   }
 }
+/* the comment's buttons give way to the question, until it is answered or the comment is no longer in hand (drawAnn) */
+function askDelete(a) {
+  if (!canEdit()) return;
+  gotoAnn(a, { scroll: false });
+  document.activeElement?.blur();   // a button still focused from a click would take the Enter
+  const buttons = annIn(".cbtns")();
+  buttons.append(h("span", "ask", "delete this comment?",
+    h("button", { cls: "btn yes", onclick: () => deleteComment(a.obj) }, icon("trash"), "delete", h("kbd", null, "enter")),
+    h("button", { cls: "btn keep", onclick: unask }, "keep", h("kbd", null, "esc"))));
+  buttons.scrollIntoView({ block: "nearest" });
+}
+function unask() { document.querySelectorAll(".ask").forEach(el => el.remove()); }
 function deleteComment(c) {
   if (!canEdit()) return;
   S.undo = c;
@@ -2137,6 +2152,7 @@ function gotoAnn(a, opts) {
 }
 function drawAnn(opts) {
   document.querySelectorAll(".focus-ann").forEach(el => el.classList.remove("focus-ann"));
+  unask();
   if (!S.ann) return;
   const el = document.querySelector(`[data-ann="${annKey(S.ann.kind, S.ann.id)}"]`);
   if (!el) return;
@@ -2480,88 +2496,81 @@ function zoomFocused(dir) {
   if (f && f.image) zoomStep(f, dir);
 }
 
-/* ---- the keys: where each shows is what it acts on ---- */
-const inHand = () => LINE ? codeOf(LINE.rows[LINE.cur].tr.querySelector("td.no")) : null;
-const headOf = part => () => (S.focus >= 0 ? CARDS.get(keyOf(S.focus)) : spyCard)?.querySelector(".fhead " + part);
-const fileHead = headOf(".path");
-const hunkHead = () => (S.focus >= 0 && HUNKS[S.focus].hi >= 0 && !isClosed(CARDS.get(keyOf(S.focus))) && hunkTbody(keyOf(S.focus), HUNKS[S.focus].hi)?.querySelector(".hunkhdr td")) || fileHead();
-const reading = () => inHand() ?? hunkHead();
-const treeRow = () => (document.body.classList.contains("no-side") ? null : document.querySelector(".side .current")) ?? fileHead();
+/* ---- the keys ---- */
+const fileInHand = () => S.focus >= 0 || !!spyCard;
+const hunkInHand = () => S.focus >= 0;
 const annIn = part => () => S.ann && document.querySelector(`[data-ann="${annKey(S.ann.kind, S.ann.id)}"] ${part}`);
-const gap = key => () => {
-  if (S.focus < 0) return null;
-  const { x, hi } = HUNKS[S.focus];
-  return document.querySelector(`[data-opens="${CSS.escape(`${key} ${x.f.key}:${hi}`)}"]`) ?? imagePart(".imgslider:not(.hidden) input")() ?? hunkHead();
-};
 const imagePart = part => () => { const f = focusedFile(); return f?.image ? CARDS.get(f.key)?.querySelector(part) : null; };
-/* what Escape leaves: the innermost of what is open, as [where it shows, how it is left] */
+/* a pair's direction: 1 for the key named, -1 for its opposite */
+const way = (key, go) => e => go(e.key === key ? 1 : -1);
+/* what Escape leaves: the innermost of what is open, as [its control, or true, how it is left where that is no click] */
 function leaving() {
   const typing = document.activeElement?.closest?.(".cbox[data-editing]"), filter = document.getElementById("filter");
   if (typing) return [typing.querySelector(".cancel")];
   if (document.activeElement === filter) return [filter, () => filter.blur()];
-  if (LINE) return [inHand(), exitLineMode];
-  if (sideOver()) return [document.getElementById("side-btn")];
+  const asked = annIn(".ask .keep")();
+  if (asked) return [asked];
+  if (LINE) return [true, exitLineMode];
+  if (sideOver()) return [true, () => toggleSide(false)];
   if (document.getElementById("commits").classList.contains("open")) return [document.querySelector("#commits .rox")];
-  if (S.ann) return [annIn(":is(.cref, .aref)")(), clearAnn];
+  if (S.ann) return [true, clearAnn];
   return [null];
 }
 const KEYS = [
-  { key: "j", does: "next hunk, a page of it first where it is taller than the window; next line under the line cursor", at: reading, run: () => LINE ? moveLine(1) : moveFocus(1, "hunk") },
-  { key: "k", does: "previous hunk, or line", at: reading, run: () => LINE ? moveLine(-1) : moveFocus(-1, "hunk") },
-  { key: "c", does: "comment on the picked lines, else answer the note in hand, else comment on the hunk or the file", at: () => inHand() ?? annIn(".reply")() ?? hunkHead(), run: commentHere },
-  { key: "C", does: "comment on the whole diff", at: "#comment-all" },
-  { key: "v", does: "pick one line of the hunk; again, let it go", at: reading, run: () => LINE ? exitLineMode() : enterLineMode() },
-  { key: "V", does: "pick a range of lines, from here", at: reading, run: startRange },
-  { key: "ctrl+Enter", does: "save the comment", at: () => document.querySelector(".cbox[data-editing] .save") },
-  { key: "Escape", does: "leave what is open, or the line cursor", at: () => leaving()[0], run: () => { const [el, how] = leaving(); how ? how() : el.click(); } },
-  { key: "e", does: "edit the comment in hand", at: annIn(".edit") },
-  { key: "r", does: "resolve the comment in hand, or mark the note seen; again takes it back", at: annIn(":is(.resolve, .seen)") },
-  { key: "Backspace", does: "delete the comment in hand", at: annIn(".delete") },
-  { key: "u", does: "bring back the comment deleted last", at: () => S.undo && hunkHead(), run: undoDelete },
-  { key: "J", does: "next file", at: fileHead, run: () => moveFocus(1, "file") },
-  { key: "K", does: "previous file", at: fileHead, run: () => moveFocus(-1, "file") },
-  { key: ["o", "Enter"], does: "fold or open the file", at: fileHead, run: () => onFile(f => toggleCard(CARDS.get(f.key))) },
-  { key: "F", does: "the whole file, or back to its hunks", at: fileHead, run: () => onFile(toggleWholeFile) },
-  { key: "x", does: "mark the file viewed, or not", at: headOf("label"), run: () => onFile(f => setViewed(f.key, !S.viewed.has(f.key))) },
-  { key: " ", does: "mark it viewed and go on to the next", at: headOf("label"), run: () => { const f = focusedFile(); if (f) { setViewed(f.key, true); moveFocus(1, "file"); } } },
-  { key: "a", does: "next note of the agent's", at: headOf(".spacer"), run: () => moveAnn(1, "note") },
-  { key: "A", does: "previous note", at: headOf(".spacer"), run: () => moveAnn(-1, "note") },
-  { key: "m", does: "next comment of yours", at: headOf(".spacer"), run: () => moveAnn(1, "comment") },
-  { key: "M", does: "previous comment", at: headOf(".spacer"), run: () => moveAnn(-1, "comment") },
-  { key: "#", does: "jump to a note or a comment by its id", at: headOf(".spacer"), run: openJump },
-  { key: "d", does: "next directory", at: treeRow, run: () => moveFocus(1, "dir") },
-  { key: "D", does: "previous directory", at: treeRow, run: () => moveFocus(-1, "dir") },
-  { key: "z", does: "fold the directory and go on, or unfold it", at: treeRow, run: foldHere },
-  { key: "O", does: "fold or open all files", at: treeRow, run: foldAll },
-  { key: "g", does: "to the top", at: "#title", run: () => { exitLineMode(); scrollTo(0, 0); clearFocus(); } },
-  { key: "G", does: "to the bottom", at: "#title", run: () => { exitLineMode(); scrollTo(0, document.body.scrollHeight); const last = stops().at(-1); if (last != null) focusHunk(last, { scroll: false }); } },
-  { key: "[", does: `${EXPAND_STEP} more lines above the hunk; on an image, its slider`, at: gap("["), run: () => openGap(-1) },
-  { key: "]", does: `${EXPAND_STEP} more lines below`, at: gap("]"), run: () => openGap(1) },
-  { key: "{", does: "all the lines above", at: gap("{"), run: () => openGap(-1, true) },
-  { key: "}", does: "all the lines below", at: gap("}"), run: () => openGap(1, true) },
-  { key: "/", does: "filter the files", at: "#filter", run: () => { if (document.querySelector(".filterbox.folded")) toggleMore(true); document.getElementById("filter").focus(); } },
-  { key: "b", does: "show or hide the file tree", at: "#side-btn" },
-  { key: "s", does: "two columns, or one", at: "#split-btn" },
-  { key: "l", does: "wrap long lines, or not", at: "#wrap-btn" },
-  { key: ".", does: "show or hide the agent's notes", at: "#notes-btn" },
-  { key: "I", does: "day or night", at: "#scheme" },
+  { group: "move", key: ["j", "k"], short: "hunk, line", does: "next or previous hunk, a page of it first where it is taller than the window; once v has picked a line, the next or previous line", at: true,
+    run: way("j", d => LINE ? moveLine(d) : moveFocus(d, "hunk")) },
+  { group: "move", key: ["J", "K"], short: "file", does: "next or previous file", at: true, run: way("J", d => moveFocus(d, "file")) },
+  { group: "move", key: ["d", "D"], short: "directory", does: "next or previous directory", at: true, run: way("d", d => moveFocus(d, "dir")) },
+  { group: "move", key: ["g", "G"], short: "top, bottom", does: "to the top or the bottom of the page", at: true, run: e => {
+    exitLineMode();
+    if (e.key === "g") { scrollTo(0, 0); clearFocus(); return; }
+    scrollTo(0, document.body.scrollHeight);
+    const last = stops().at(-1);
+    if (last != null) focusHunk(last, { scroll: false });
+  } },
+  { group: "move", key: ["a", "A"], short: "note", does: "next or previous note of the agent's", at: () => annList({ kind: "note" }).length > 0, run: way("a", d => moveAnn(d, "note")) },
+  { group: "move", key: ["m", "M"], short: "comment", does: "next or previous comment of yours", at: () => annList({ kind: "comment" }).length > 0, run: way("m", d => moveAnn(d, "comment")) },
   ...(COMMITS ? [
-    { key: "h", does: "show or hide the history", at: "#hist-btn" },
-    { key: ">", does: "the next commit on its own", at: "#hist-btn", run: () => stepLens(1) },
-    { key: "<", does: "the previous commit on its own", at: "#hist-btn", run: () => stepLens(-1) },
-    { key: "H", does: "back to the full diff", at: () => document.querySelector(".lensbar .btn") },
+    { group: "move", key: [">", "<"], short: "commit", does: "the next or previous commit on its own", at: true, run: way(">", d => stepLens(d)) },
+    { group: "move", key: "H", short: "full diff", does: "back from the commits to the full diff", at: () => document.querySelector(".lensbar .btn") },
   ] : []),
-  { key: "y", does: "copy your comments", at: "#copy-btn" },
-  { key: "p", does: "copy the patch", at: "#diff-btn" },
-  { key: "Y", does: "copy the patch with the comments and notes in it", at: "#diff-ann-btn" },
-  ...(DATA.session ? [{ key: "R", does: "copy the command that resumes the session", at: "#session-btn" }] : []),
+  { group: "comment", key: "c", short: "comment, reply", does: "comment on the picked lines, else answer the note in hand, else comment on the hunk, else on the file", at: () => (!LINE && annIn(".reply")()) || fileInHand(), run: commentHere },
+  { group: "comment", key: "C", short: "whole diff", does: "comment on the whole diff", at: "#comment-all" },
+  { group: "comment", key: "v", short: "pick a line", does: "pick one line of the hunk; again, let it go", at: fileInHand, run: () => LINE ? exitLineMode() : enterLineMode() },
+  { group: "comment", key: "V", short: "pick a range", does: "pick a range of lines, from here", at: fileInHand, run: startRange },
+  { group: "comment", key: "ctrl+Enter", short: "save", does: "save the comment", at: () => document.querySelector(".cbox[data-editing] .save") },
+  { group: "comment", key: "e", short: "edit", does: "edit the comment in hand", at: annIn(".edit") },
+  { group: "comment", key: "r", short: "resolve, seen", does: "resolve the comment in hand, or mark the note seen; again, take it back", at: annIn(":is(.resolve, .seen)") },
+  { group: "comment", key: "Backspace", short: "delete", does: "delete the comment in hand; it asks first: enter deletes, esc keeps", at: annIn(".delete") },
+  { group: "comment", key: "Enter", short: "delete", does: "delete the comment, once it has asked", at: annIn(".ask .yes") },
+  { group: "comment", key: "u", short: "undelete", does: "bring back the comment deleted last", at: () => !!S.undo, run: undoDelete },
+  { group: "find", key: "/", short: "files", does: "filter the files", at: "#filter", run: () => { if (document.querySelector(".filterbox.folded")) toggleMore(true); document.getElementById("filter").focus(); } },
+  { group: "find", key: "#", short: "note by id", does: "go to a note or a comment by its id", at: () => annList({ withFolded: true }).length > 0, run: openJump },
+  { group: "open", key: ["o", "Enter"], short: "file", does: "fold or open the file", at: fileInHand, run: () => onFile(f => toggleCard(CARDS.get(f.key))) },
+  { group: "open", key: "O", short: "all files", does: "fold or open all files", at: fileInHand, run: foldAll },
+  { group: "open", key: "z", short: "directory", does: "fold the directory and go on, or unfold it", at: fileInHand, run: foldHere },
+  { group: "open", key: "F", short: "whole file", does: "the whole file, or back to its hunks", at: fileInHand, run: () => onFile(toggleWholeFile) },
+  { group: "open", key: ["[", "]"], short: `${EXPAND_STEP} lines`, does: `${EXPAND_STEP} more lines above or below the hunk; on an image, its slider`, at: hunkInHand, run: way("]", d => openGap(d)) },
+  { group: "open", key: ["{", "}"], short: "all lines", does: "all the lines above or below the hunk", at: hunkInHand, run: way("}", d => openGap(d, true)) },
+  { group: "open", key: "Escape", short: "leave", does: "leave what is open, or let go of what is in hand", at: () => leaving()[0], run: () => { const [el, how] = leaving(); how ? how() : el.click(); } },
+  { group: "viewed", key: "x", short: "on, off", does: "mark the file viewed, or not", at: fileInHand, run: () => onFile(f => setViewed(f.key, !S.viewed.has(f.key))) },
+  { group: "viewed", key: " ", short: "and next file", does: "mark it viewed and go on to the next", at: fileInHand, run: () => { const f = focusedFile(); if (f) { setViewed(f.key, true); moveFocus(1, "file"); } } },
   ...(RANGE.all.some(x => x.f.image) ? [
-    ...Object.keys(IMAGE_VIEWS).map(view => ({ key: `${viewKey(view)}`, does: `every image as ${view}`, at: () => imagePart(`[data-view="${view}"]`)() ?? document.querySelector(`.pill[data-view="${view}"]`), run: () => setImageView(view) })),
-    { key: "i", does: "the next view of every image", at: () => imagePart(".pills")() ?? document.querySelector(".imgmeta .pills"), run: cycleImageView },
-    { key: ["+", "="], does: "zoom the image in", at: imagePart(".imgzoom"), run: () => zoomFocused(1) },
-    { key: "-", does: "zoom it out", at: imagePart(".imgzoom"), run: () => zoomFocused(-1) },
-    { key: "0", does: "fit it", at: imagePart(".imgzoom"), run: () => zoomFocused(0) },
+    ...Object.keys(IMAGE_VIEWS).map(view => ({ group: "image", key: `${viewKey(view)}`, short: view, does: `every image as ${view}`, at: () => imagePart(`[data-view="${view}"]`)() ?? document.querySelector(`.pill[data-view="${view}"]`), run: () => setImageView(view) })),
+    { group: "image", key: "i", short: "next view", does: "the next view of every image", at: () => !!document.querySelector(".imgmeta .pills"), run: cycleImageView },
+    { group: "image", key: ["+", "=", "-"], short: "zoom", does: "zoom the image in, or with - out", at: imagePart(".imgzoom"), run: e => zoomFocused(e.key === "-" ? -1 : 1) },
+    { group: "image", key: "0", short: "fit", does: "fit the image", at: imagePart(".imgzoom"), run: () => zoomFocused(0) },
   ] : []),
+  { group: "show", key: "b", short: "file tree", does: "show or hide the file tree", at: "#side-btn" },
+  { group: "show", key: "s", short: "two columns", does: "two columns, or one", at: "#split-btn" },
+  { group: "show", key: "w", short: "wrap lines", does: "wrap long lines, or not", at: "#wrap-btn" },
+  { group: "show", key: "N", short: "notes", does: "show or hide the agent's notes", at: "#notes-btn" },
+  ...(COMMITS ? [{ group: "show", key: "h", short: "commits", does: "show or hide the history", at: "#hist-btn" }] : []),
+  { group: "show", key: "I", short: "day, night", does: "day or night", at: "#scheme" },
+  { group: "copy", key: "y", short: "comments", does: "copy your comments", at: "#copy-btn" },
+  { group: "copy", key: "p", short: "patch", does: "copy the patch", at: "#diff-btn" },
+  { group: "copy", key: "Y", short: "patch, comments", does: "copy the patch with the comments and notes in it", at: "#diff-ann-btn" },
+  ...(DATA.session ? [{ group: "copy", key: "R", short: "resume command", does: "copy the command that resumes the session", at: "#session-btn" }] : []),
 ];
 
 /* ================= tree + filter ================= */
@@ -3001,7 +3010,7 @@ function renderBar() {
     try { localStorage.setItem("dv-scheme", pick); } catch (e) {}
   }, { end: true });
   scheme.firstChild.replaceChildren(icon("sun", "sun"), icon("moon", "moon"));
-  document.getElementById("app").before(h("div", "top",
+  document.getElementById("app").before(h("div", { cls: "top", "data-keys": "below" },
     h("span", "title", h("h1", { id: "title", title: DATA.title }, title),
       DATA.session ? ranked(4, copies("session-btn", "terminal", "copy the command that resumes the session", DATA.resume, () => DATA.resume)) : null),
     ranked(1, h("span", { cls: "totals", title: "lines added and removed" })),
