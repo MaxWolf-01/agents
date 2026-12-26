@@ -702,7 +702,7 @@ def repo_root(report: Path) -> Path:
 CHARTS = "prompting.json"  # beside the report
 PROMPTING = "prompting"
 SMALL = {"annoyed": ("Annoyed or angry", "%"), "swearing": ("Swearing", "%"), "pleased": ("Pleased", "%"), "words": ("Words in a typical message", ""),
-         "off": ('"Wait what", "what do you mean", "tldr"', "%"), "none": ("Took none of a question's options", "%")}
+         "off": ('"Wait what", "what do you mean", "tldr"', "%"), "none": ("Took none of the options offered", "%")}
 LINES = {
     "does": {"asks": "ask for facts, evidence or more detail", "answers": "answer a question", "supplies": "bring something the agent lacked",
              "idea": "give an idea or a direction", "starts": "start a new piece of work", "corrects": "say that something is wrong",
@@ -769,12 +769,12 @@ def prompting_block(drawn: dict | None, entries: list[Entry]) -> str:
                       if (column := said_lines(title, groups[key], sum(g["n"] for _, g in groups[key]))))
     return (
         f'<section class="hp" id="prompting"><h2 class="sec">A month of your messages, read one by one</h2>'
-        f'<p class="hp-s">{drawn["messages"]:,} messages, {day_of(drawn["from"])} to {day_of(drawn["to"])}{unread}. Open a line for an example.</p>'
+        f'<p class="hp-s">{drawn["messages"]:,} messages, {day_of(drawn["from"])} to {day_of(drawn["to"])}{unread}. Open a line for an example.</p>{none}'
         f'<div class="hp-small">{"".join(small_chart(chart, drawn["weeks"]) for chart in drawn["small"])}</div>'
         f'<div class="hp-two"><div>{said_lines("What your messages do", part["does"])}{said_lines("At which level you talk", part["level"])}</div>'
         f'<div>{said_lines("What became of your steering", part["steer"], total["steer"], turns)}'
         f'{said_lines("Could an agent have guessed it?", part["guessed"], total["guessed"])}</div></div>'
-        f'<div class="hp-three">{columns}</div>{checked}{none}</section>')
+        f'<div class="hp-three">{columns}</div>{checked}</section>')
 
 
 # ---------------------------------------------------------------------------------------------------

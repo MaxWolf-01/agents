@@ -247,6 +247,7 @@ def test_a_session_that_ran_in_a_temporary_directory_is_in_no_part_of_a_run(
 
 def test_an_unprompted_project_or_home_stays_out_of_how_max_prompts_and_in_the_rest_of_the_run(tmp_path: Path, projects: Path) -> None:
     homes = [tmp_path / ".claude", tmp_path / ".claude-work"]
+    wordless = Transcript(projects, "/home/u/repos/agents", SINCE + DAY).says("/clear")
     mine, near, inside, profile = (
         Transcript(where, cwd, SINCE + DAY).says(f"wait what {words}") for where, cwd, words in (
             (projects, "/home/u/repos/agents", "mine"), (projects, "/home/u/workshop", "near"),
@@ -254,7 +255,7 @@ def test_an_unprompted_project_or_home_stays_out_of_how_max_prompts_and_in_the_r
     run = collect(tmp_path, homes=homes, unprompted=[Path("/home/u/work"), homes[1]])
     assert {p.stem for p in (run / "prompting").glob("*.md")} == {mine.sid, near.sid}
     assert {m["text"] for m in prompted(run)} == {"wait what mine", "wait what near"}
-    assert {p.stem for p in (run / "sessions").glob("*.md")} == {mine.sid, near.sid, inside.sid, profile.sid}
+    assert {p.stem for p in (run / "sessions").glob("*.md")} == {mine.sid, near.sid, inside.sid, profile.sid, wordless.sid}
 
 
 def test_a_run_takes_over_what_the_last_one_that_read_his_messages_kept(tmp_path: Path, projects: Path) -> None:
