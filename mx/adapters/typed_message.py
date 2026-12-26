@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from base_harness import DEADLINE, NO_WAY, SENT, NotTaken, Terminal, Tmux, registries
+from base_harness import DEADLINE, NO_WAY, SENT, NotTaken, Terminal, Tmux, live_sessions, registries
 
 
 @dataclass(frozen=True)
@@ -28,11 +28,11 @@ CLOSING = 600.0  # seconds a session that closes has, on a busy machine, to end 
 STOPS = {signal.SIGTERM, signal.SIGHUP}
 
 
-def typed(text: str, find: Callable[[], Place], terminal: Terminal, deadline: float) -> tuple[int, str]:
+def typed(text: str, find: Callable[[], Place], terminal: Terminal, deadline: float, by: float) -> tuple[int, str]:
     """Type the message into the pane `find` says the session is in, and say how that went, as `deliver` does. Nothing is
     typed while the input box holds anything, a draft or a dialog. For that to clear, and for a closed session to be
-    resumed, it waits, `deadline` seconds in all."""
-    with Wake(terminal.tmux, deadline) as wake:
+    resumed, it waits until the monotonic clock reads `by`, which is `deadline` seconds in all."""
+    with Wake(terminal.tmux, by) as wake:
         while True:
             at = find()
             if not at.pane and not at.closed:
@@ -69,6 +69,15 @@ def ends(pid: int, by: float) -> bool:
         os.close(process)
 
 
+def turn_ends(address: dict, hold: float) -> None:
+    """Wait until the session at the address is in no turn, as its registry has it, for `hold` seconds at most."""
+    wait_while(lambda: in_turn(address), registries(), hold)
+
+
+def in_turn(address: dict) -> bool:
+    return any(live.state in ("busy", "waiting") and (live.pid == address["pid"] or live.id == address["session"]) for live in live_sessions())
+
+
 IN_MODIFY, IN_CLOSE_WRITE, IN_MOVED_TO, IN_CREATE, IN_DELETE = 0x2, 0x8, 0x80, 0x100, 0x200
 
 
@@ -84,12 +93,24 @@ def watching(directories: Iterable[Path], changes: int | None = None) -> int:
     return changes
 
 
+def wait_while(holds: Callable[[], bool], directories: Iterable[Path], seconds: float) -> None:
+    """Wait until what `holds` reads in the directories does not hold, for `seconds` at most."""
+    until, changes = time.monotonic() + seconds, watching(directories)
+    try:
+        while holds() and (left := until - time.monotonic()) > 0:
+            if select.select([changes], [], [], left)[0]:
+                time.sleep(COALESCE)
+                os.read(changes, 65536)
+    finally:
+        os.close(changes)
+
+
 class Wake:
     """What ends a wait for a clear input box, or for a closed session: output in the session's pane, which tmux copies
     to a FIFO here (`pipe-pane`), the end of that pane, and a change in a registry, which the kernel tells of (inotify(7))."""
 
-    def __init__(self, tmux: Tmux, deadline: float) -> None:
-        self.tmux, self.ends = tmux, time.monotonic() + deadline
+    def __init__(self, tmux: Tmux, by: float) -> None:
+        self.tmux, self.ends = tmux, by
 
     def __enter__(self):
         import tempfile

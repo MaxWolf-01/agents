@@ -5,6 +5,7 @@ import math
 import os
 import runpy
 import signal
+import time
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -62,7 +63,7 @@ def test_a_message_goes_once_the_session_is_in_a_pane_and_nothing_is_in_its_way(
     left, terminal = iter(places), Terminal({"%1"})
     waits = iter([True] * (len(places) - 1))
     monkeypatch.setattr(typed_message.Wake, "wait", lambda self: next(waits, False))
-    assert typed("Job build ended.", lambda: next(left), terminal, 40) == went
+    assert typed("Job build ended.", lambda: next(left), terminal, 40, time.monotonic() + 40) == went
     assert terminal.sent == ([(went[1], "Job build ended.")] if went[0] == SENT else [])
     assert list(left) == [], "it looked again after each wait"
 
@@ -77,7 +78,7 @@ def test_a_stop_amid_the_paste_neither_cuts_it_nor_calls_it_unsent(own_home: Pat
     terminal.during = lambda: signal.raise_signal(stop)
     before = signal.signal(stop, stopped)
     try:
-        assert typed("Job build ended.", lambda: Place("%7"), terminal, 0) == (SENT, "%7")
+        assert typed("Job build ended.", lambda: Place("%7"), terminal, 0, time.monotonic()) == (SENT, "%7")
         assert terminal.sent == [("%7", "Job build ended.")]
         with pytest.raises(SystemExit):
             signal.raise_signal(stop)  # one that comes later is heard

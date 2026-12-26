@@ -273,6 +273,18 @@ def test_a_message_agy_has_not_read_stays_queued_while_it_runs(taking: Taking, h
     assert taking.queued() == [END]
 
 
+def test_a_message_that_can_be_taken_back_is_not_agys_until_the_turn_ends(
+        taking: Taking, holding: str, running: Callable[..., None]) -> None:
+    running(state="busy")
+
+    def turn_ends() -> None:
+        assert taking.queued() == []
+        running(state="idle")
+        taking.next = taking.reads
+    taking.next = turn_ends
+    assert base_harness.deliver(END, holding, 20, hold=20) == (SENT, FIRST)
+
+
 def ends_first(agy: Taking, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(os, "pidfd_open", gone)
 

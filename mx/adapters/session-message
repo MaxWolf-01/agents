@@ -8,6 +8,8 @@
 `address`, run by a command of the session, prints two lines: the session's id, and the address a message reaches it
 by. Outside a session it prints nothing.
 
+`is`, run by a command of a session, exits 0 where that is the session at an address, and 1 where it is another, or none.
+
 `send` gives the session at an address a message. It runs in the environment `address` ran in, since a base harness can
 tell the way in to its own commands alone. A message is no draft of the user's: it never joins what they have typed,
 and waits, --deadline at most, where that is in its way, or while its base harness has the message queued and the
@@ -44,10 +46,14 @@ def address() -> int:
     return 0
 
 
-def send(text: str, to: str, deadline: float, sender: str, subject: str) -> int:
+def is_it(address: str, reads_stdout: bool) -> int:
+    return 0 if base_harness.is_at(address) and (not reads_stdout or base_harness.reads(sys.stdout.fileno())) else 1
+
+
+def send(text: str, to: str, deadline: float, sender: str, subject: str, hold: float) -> int:
     for stop in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(stop, stopped)
-    code, said = base_harness.deliver(text, to, deadline, sender, subject)
+    code, said = base_harness.deliver(text, to, deadline, sender, subject, hold)
     print(said, file=sys.stderr if code else sys.stdout)
     return code
 
@@ -71,6 +77,19 @@ def command():
         run = staticmethod(address)
 
     @dataclass
+    class Is:
+        """Exit 0 where the session this runs in is the one at an address, however it was cleared or resumed since."""
+
+        address: tyro.conf.Positional[str]
+        """The address, as `address` printed it."""
+        reads_stdout: bool = False
+        """Only where the session is also given what is written to this command's stdout, which is then no pipe to another
+        command, nor a file of the caller's."""
+
+        def run(self) -> int:
+            return is_it(self.address, self.reads_stdout)
+
+    @dataclass
     class Send:
         """Give the session at an address a message."""
 
@@ -84,11 +103,14 @@ def command():
         """Who the message is from. An inbox keeps it with the message; a session that is typed to is given the text alone."""
         subject: str = ""
         """What the message is about, in a few words. Kept as --sender is."""
+        hold: float = 0.0
+        """Seconds for which ending this command (TERM, HUP) takes the message back. A session amid a turn is given it once
+        they are over, or its turn is; an inbox has it at once, and loses it again."""
 
         def run(self) -> int:
-            return send(self.text, self.to, self.deadline, self.sender, self.subject)
+            return send(self.text, self.to, self.deadline, self.sender, self.subject, self.hold)
 
-    return tyro.extras.subcommand_cli_from_dict({"address": Address, "send": Send}, description=__doc__)
+    return tyro.extras.subcommand_cli_from_dict({"address": Address, "is": Is, "send": Send}, description=__doc__)
 
 
 if __name__ == "__main__":

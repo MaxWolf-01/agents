@@ -3,12 +3,14 @@ has the message is `inbox.test.ts`'s, and `job.full.ts` has the real pi. Run: ma
 
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
 
 import base_harness
 import pi_send
+import typed_message
 from base_harness import NO_WAY, SENT
 
 ENDED = 2**22 + 1  # past the highest pid Linux gives
@@ -27,6 +29,33 @@ def test_a_message_is_left_whole_under_the_name_that_says_who_has_it(own_home: P
     message = json.loads(file.read_text())
     assert file.name == f"s@{pid}@{base_harness.began(pid) or '7'}@{message.pop('id')}.json"
     assert message == {"from": "job build", "to": ["s"], "subject": "Job build ended with exit 0", "body": MESSAGE}
+
+
+def test_a_message_taken_back_leaves_the_inbox_whoever_has_it_by_then(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    inbox = base_harness.state() / "pi-inbox"
+
+    def another_session_takes_it_and_a_stop_comes(*_: object) -> tuple:
+        [file] = inbox.iterdir()
+        file.rename(inbox / file.name.replace("s@", "after-a-clear@", 1))
+        raise SystemExit
+    monkeypatch.setattr(typed_message.select, "select", another_session_takes_it_and_a_stop_comes)
+    with pytest.raises(SystemExit):
+        base_harness.deliver(MESSAGE, to(os.getpid()), 60, hold=20)
+    assert list(inbox.iterdir()) == []
+
+
+def test_a_message_can_be_taken_back_until_the_session_has_it_or_its_time_is_over(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert base_harness.deliver(MESSAGE, to(os.getpid()), 60, hold=0.05)[0] == SENT
+    inbox, wait = base_harness.state() / "pi-inbox", typed_message.select.select
+
+    def taken(*waits: object) -> tuple:
+        for file in inbox.iterdir():
+            file.unlink()
+        return wait(*waits)
+    monkeypatch.setattr(typed_message.select, "select", taken)
+    began = time.monotonic()
+    assert base_harness.deliver(MESSAGE, to(os.getpid()), 60, hold=20)[0] == SENT
+    assert time.monotonic() - began < 20
 
 
 @pytest.mark.parametrize("address, why", [
