@@ -80,8 +80,8 @@ cmd_raise() {
     [ "$answer" = up ] || die "the notification service did not show it${answer:+: $answer}" 69
 }
 
-# The holder: shows the notification, and takes it down when it is withdrawn
-# (TERM), when the caller ends, or after max clicked or dismissed it.
+# The holder: shows the notification, and takes it down when its notify-send
+# ends (withdrawn, clicked or dismissed), when the caller ends, or on TERM.
 cmd_hold() {
     local key=$1 caller=$2 tmux=$3 summary=$4 body=${5:-}
     local file=$dir/$key err=$dir/.$key.err id='' sender reader='' watcher=''
@@ -105,14 +105,16 @@ cmd_hold() {
     rm -f "$err"
     take_down() {
         trap '' TERM INT HUP
-        close_notification "$id"
         kill "$sender" "$reader" "$watcher" 2>/dev/null
+        # GNOME refuses a close from anyone but the sender for as long as the sender is on the bus.
+        wait "$sender" 2>/dev/null
+        close_notification "$id"
         # A raise that replaced this one owns the file now.
-        [ "$(cut -d' ' -f1 "$file" 2>/dev/null)" != "$$" ] || rm -f "$file"
+        [ "$(cut -d' ' -f1 "$file" 2>/dev/null)" != "$sender" ] || rm -f "$file"
         exit 0
     }
     trap take_down TERM INT HUP
-    printf '%s %s %s\n' "$$" "$id" "$tmux" >"$file.new" && mv "$file.new" "$file"
+    printf '%s %s %s\n' "$sender" "$id" "$tmux" >"$file.new" && mv "$file.new" "$file"
     # The file is in place, so a withdraw right after raise finds it. A service
     # that answered after raise gave up leaves nobody to read this: the
     # notification goes at once, as raise already said it did not come.
@@ -149,20 +151,20 @@ go_to() {
 cmd_withdraw() {
     [ $# -eq 1 ] || die "withdraw needs a key"
     valid_key "$1"
-    local file=$dir/$1 pid id
+    local file=$dir/$1 sender id
     [ -f "$file" ] || return 0
-    read -r pid id _ <"$file"
-    # A file left by a holder killed outright names a pid that may since
-    # belong to another process.
-    [[ $(tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline") == *" __hold $1 "* ]] && kill "$pid"
-    # A holder killed outright left its notification up; this takes it down.
+    read -r sender id _ <"$file"
+    # The holder ends once its notify-send has. Where both were killed outright, the pid may since belong to
+    # another process.
+    [[ $(tr '\0' ' ' 2>/dev/null <"/proc/$sender/cmdline") == *" --app-name=notify "* ]] &&
+        kill "$sender" 2>/dev/null && waitpid "$sender" 2>/dev/null
     close_notification "$id"
     rm -f "$file"
 }
 
 cmd_go() {
     [ $# -le 1 ] || die "go takes at most a key"
-    local file pid id target
+    local file sender id target
     if [ $# -eq 1 ]; then
         valid_key "$1"
         file=$dir/$1
@@ -171,12 +173,12 @@ cmd_go() {
         local f
         file=''
         for f in "$dir"/*; do
-            read -r pid id target <"$f" 2>/dev/null && [ -n "$target" ] || continue
+            read -r sender id target <"$f" 2>/dev/null && [ -n "$target" ] || continue
             { [ -z "$file" ] || [ "$f" -nt "$file" ]; } && file=$f
         done
     fi
     [ -n "$file" ] && [ -f "$file" ] || { echo "notify: no notification with a button is up" >&2; exit 1; }
-    read -r pid id target <"$file"
+    read -r sender id target <"$file"
     [ -n "$target" ] || { echo "notify: ${file##*/} has no button" >&2; exit 1; }
     go_to "$target"
 }
