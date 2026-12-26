@@ -8,11 +8,18 @@ from pathlib import Path
 
 import pytest
 
+import retro_collect
 import retro_run
 from history import InMemory
 from retro_checks import IDENTITY, SINCE, STUB, at, checked_out, git, ticket
 
 DAY = timedelta(days=1)
+
+
+@pytest.fixture(autouse=True)
+def a_tests_directory_is_a_home(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The sessions the checks write ran under pytest's scratch directory, which a retro otherwise passes over."""
+    monkeypatch.setattr(retro_collect, "TEMPORARY", set())
 
 
 @pytest.fixture
