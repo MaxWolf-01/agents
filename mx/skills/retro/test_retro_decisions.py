@@ -206,13 +206,17 @@ def test_a_repo_retros_stages_reach_no_session_page_of_its_agent_repos_and_a_wor
 
 
 @pytest.mark.parametrize(("kind", "stage"), STAGES)
-def test_the_lens_pass_alone_may_run_the_probes_and_on_its_own_run_directory_alone(kind: decide.Kind, stage: decide.Stage) -> None:
+def test_the_lens_pass_alone_may_run_the_probes_and_prompting_the_replays_each_on_its_own_run_directory_alone(
+        kind: decide.Kind, stage: decide.Stage) -> None:
     command, lens = f"{decide.PROBE} {RUN}", stage.name == "lens-pass"
+    replay, prompts = f"{decide.REPLAY} {RUN}", stage.name == "prompting"
     assert refused(command, stage, KINDS[kind]) == (not lens)
+    assert refused(replay, stage, KINDS[kind]) == (not prompts) and refused(f"{decide.REPLAY} /data", stage, KINDS[kind])
     assert refused(f"{decide.PROBE} /data", stage, KINDS[kind]) and refused(f"{command}; rm -rf {RUN}", stage, KINDS[kind])
-    assert asked(stage, KINDS[kind], "command-timeout") == ([str(decide.STAGE_TIMEOUT)] if lens else []), \
+    assert asked(stage, KINDS[kind], "command-timeout") == ([str(decide.STAGE_TIMEOUT)] if lens or prompts else []), \
         "the probes take an hour and more, which is cut off otherwise"
     assert decide.prompt_values(kind, TERMS, RUN, AGENT, [AGENTS])["probe"] == command, "the prompt names the command its rule allows"
+    assert decide.prompt_values(kind, TERMS, RUN, AGENT, [AGENTS])["replay"] == replay
 
 
 def test_a_prompt_names_the_repos_the_code_and_the_focus_and_an_unknown_name_in_one_is_an_error() -> None:
@@ -235,8 +239,8 @@ def names(stages: list[decide.Stage]) -> list[str]:
 
 
 def test_a_workflow_retro_runs_its_deep_dives_and_a_repo_retro_none() -> None:
-    assert names(decide.stages_to_run(WORKFLOW, False, {}.get, "", "")) == ["read-fresh", "follow-up", "go-deep", "lens-pass", "synthesize"]
-    assert names(decide.stages_to_run(REPO, False, {}.get, "", "")) == ["read-fresh", "follow-up", "lens-pass", "synthesize"]
+    assert names(decide.stages_to_run(WORKFLOW, False, {}.get, "", "")) == ["read-fresh", "follow-up", "go-deep", "lens-pass", "prompting", "synthesize"]
+    assert names(decide.stages_to_run(REPO, False, {}.get, "", "")) == ["read-fresh", "follow-up", "lens-pass", "prompting", "synthesize"]
 
 
 def test_every_stage_runs_on_its_own_model_unless_the_run_names_one() -> None:
@@ -250,7 +254,7 @@ def test_every_stage_runs_on_its_own_model_unless_the_run_names_one() -> None:
 WRITTEN = {"batches.json": '[{"name": "batch-01"}, {"name": "sample-01"}]',
            **dict.fromkeys(("notes/batch-01.md", "notes/sample-01.md", "notes/git.md", "follow-up.md", "deep/leading-words.md",
                             "deep/permissions.md", "lens-pass/architecture.md", "lens-pass/bloat.md", "lens-pass/tests.md",
-                            "lens-pass/footguns.md", "lens-pass/escaped-defects.md", "report.md", "changes.md"), "written\n"),
+                            "lens-pass/footguns.md", "lens-pass/escaped-defects.md", "prompting/patterns.md", "report.md", "changes.md"), "written\n"),
            "take-ups.json": "[]\n"}
 
 

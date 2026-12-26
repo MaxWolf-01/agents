@@ -13,11 +13,11 @@ The project's kind decides what a run reads and which stages it runs. The agents
 the mx plugin, gets the workflow retro: it reads every session of every profile on this
 host (`base_harness.recording_homes`), their permission data, and the git of the agents repo and of the
 repos `retro/repos` lists in its agent repo, one path per line; its lens pass reads the agents
-repo's code; it runs read-fresh, follow-up, go-deep, the lens pass and synthesize. Any other project
+repo's code; it runs read-fresh, follow-up, go-deep, the lens pass, prompting and synthesize. Any other project
 gets a repo retro: it reads the commits, tickets and code of the project's repo and of every repo
 its `agent/repos.toml` lists but one with `retro = false` and one with an agent repo of its own,
 which its own tracker's retro reads, and the sessions of every profile that worked in those repos
-(`retro_collect.Worked`); it runs read-fresh, follow-up, the lens pass and synthesize. A run's
+(`retro_collect.Worked`); it runs read-fresh, follow-up, the lens pass, prompting and synthesize. A run's
 stages log in as the profile the environment names, as every session started here does; with --place, as the worker user's own
 account, on a worker host (`placed.py`). Both kinds also read
 max's TODO files at the root of each repo whose git they read, as `retro_collect.py`'s docstring says.
@@ -30,12 +30,14 @@ of a run is a line of `<data>/<repo>/runs.log`.
 
 The stages run one after another, each a model run that may write only in the run directory.
 The lens pass runs a repo's tests against probes it writes there, through `probe.py`, which sandboxes them.
+Prompting puts messages of max's to a model again, worded another way, through `replay.py`.
 The first, read-fresh, may read nothing outside it either, and runs before the earlier reports are
 copied into it, under `previous/`. A repo retro's stages read sessions as the digests in the run
 directory alone: they may not read the session pages in its agent repos, and run no git command
 there.
 
 The commit's body is the why of each change synthesis made, its `changes.md`. The commit holds the report, its page, `report.html` beside it, which `report_page.py` builds from it,
+what the page's charts of how max prompts draw, `prompting.json`,
 and the comments max saved on the page, `report.html.state.json`, alone, and leaves whatever else is
 staged in the agent repo staged. It is not made, and the report stays in the run directory, when the
 agent repo is in the middle of a git operation, when the report or its page has
@@ -97,6 +99,7 @@ import tyro
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import placed  # noqa: E402
+import prompting  # noqa: E402
 import report_page  # noqa: E402
 import retro_collect  # noqa: E402
 import qualified  # noqa: E402  what a qualified tag on the report's page names, which the page links
@@ -105,12 +108,13 @@ from in_step import underway_in  # noqa: E402
 from retro_collect import git, parse_time, stamp  # noqa: E402
 from retro_decisions import (  # noqa: E402
     BACKSTOP, CAPS, FIRST_WEEKS, REPO, REPORT_PATH, SEND_AT_MOST, TAKE_UPS, WORKFLOW, Kind, Reach, Read, Stage, Terms,
-    batches, code_of, commit_message, delegation, dirname, earlier_reports, failure, filing, gate, kept_repos, launch, period_start, picked_up, prompt_values,
+    batches, code_of, commit_message, delegation, dirname, earlier_reports, failure, filing, gate, kept_repos, launch, pack, period_start, picked_up, prompt_values,
     reach, render, resumed, stages_command, stages_to_run, start_line, started, take_ups, told_line, uncommittable, uncommitted, went_wrong)
 
 SKIPPED = 3  # the exit status of an --after-merges run that was not due, or was held
 UNTOLD = 4  # the exit status of a run that committed and filed take-ups the hypervisor could not be told of
 PAGE_PATH = f"{qualified.RETRO}/report.html"
+CHARTS_PATH = f"{qualified.RETRO}/{prompting.CHARTS}"
 COMMENTS_PATH = f"{qualified.RETRO}/report.html.state.json"  # the container hub writes it as max comments on the page
 TRACKER = HERE.parent / "tracker" / "tracker.py"
 # The hypervisor's command, which a run tells of the tickets it filed: the agents repo's own, beside the mx this
@@ -304,6 +308,8 @@ def collect(kind: Kind, terms: Terms, run: Path, home: Path, homes: list[Path], 
         retro_collect.collect_permissions(run, homes)
     rows = [json.loads(line) for line in (run / "sessions.jsonl").read_text().splitlines()]
     (run / "batches.json").write_text(json.dumps(batches(rows, lambda digest: (run / digest).stat().st_size), indent=1) + "\n")
+    talks = [str(p.relative_to(run)) for p in sorted((run / "prompting").glob("*.md"))]
+    (run / prompting.BATCHES).write_text(json.dumps(pack("month", talks, lambda talk: (run / talk).stat().st_size), indent=1) + "\n")
     code = code_of(kind, repos)
     retro_collect.collect_touched(terms.since, terms.until, run, code)
     # What a resumed run keeps; written last, so its presence says collect finished.
@@ -458,7 +464,7 @@ def saved_comments(agent: Path) -> dict | None:
 def commit_report(agent: Path, run: Path, terms: Terms, kind: Kind) -> str:
     """Copy the run's report into the report's directory, build its page there, and commit those with
     the page's comments alone. Why nothing was committed, or nothing."""
-    paths = [REPORT_PATH, PAGE_PATH]
+    paths = [REPORT_PATH, PAGE_PATH, CHARTS_PATH]
     if refused := (uncommittable(agent, terms.base, underway_in(agent), blob(agent, REPORT_PATH),
                                  git(agent, "status", "--porcelain", "--", *paths))
                    or file_take_ups(agent, run, terms.until)):
@@ -466,6 +472,10 @@ def commit_report(agent: Path, run: Path, terms: Terms, kind: Kind) -> str:
     (agent / qualified.RETRO).mkdir(parents=True, exist_ok=True)
     try:
         shutil.copy(run / "report.md", agent / REPORT_PATH)
+        if (run / prompting.CHARTS).is_file():
+            shutil.copy(run / prompting.CHARTS, agent / CHARTS_PATH)
+        elif not (agent / CHARTS_PATH).is_file():  # a run collected before there were charts
+            paths.remove(CHARTS_PATH)
         # the page reads the report's history beside it, so it is built where the report is committed
         report_page.render(agent / REPORT_PATH, agent / PAGE_PATH)
         link_tags(agent)
@@ -477,7 +487,7 @@ def commit_report(agent: Path, run: Path, terms: Terms, kind: Kind) -> str:
             git(agent, "add", "--", *new)
         git(agent, "commit", "--quiet", "--only", "-m", commit_message(kind, terms, (run / "changes.md").read_text()), "--", *paths)
     except Exception as e:
-        restore(agent, [REPORT_PATH, PAGE_PATH])
+        restore(agent, [REPORT_PATH, PAGE_PATH, CHARTS_PATH])
         subprocess.run(["git", "-C", str(agent), "reset", "--quiet", "--", COMMENTS_PATH], capture_output=True)
         return uncommitted(e)
     return ""

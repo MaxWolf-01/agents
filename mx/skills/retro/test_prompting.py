@@ -5,12 +5,15 @@ Run: make test, or pytest on this file with tyro, pyyaml and markdown-it-py[link
 """
 
 import json
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 import prompting
+import replay
 import retro_collect
 from retro_checks import Transcript
 
@@ -149,3 +152,68 @@ def test_advice_whose_replay_changed_nothing_and_a_fifth_finding_are_held_back()
     assert found(ONE, verdict="no difference") == ["F1 rests on R1, whose verdict is: no difference"]
     assert found(*(FINDING.format(n=n) for n in range(1, 5))) == []
     assert found(*(FINDING.format(n=n) for n in range(1, 6))) == ["5 prompting findings, and a report holds 4 at most"]
+
+
+# ── the replay ───────────────────────────────────────────────────────────────
+
+CASE = {"before": "An album holds images and videos.", "typed": "get all vids", "other": "get everything", "wanted": "the images are downloaded too"}
+
+
+def test_a_replay_asks_each_way_alike_and_its_judge_sees_the_reply_and_the_statement_alone() -> None:
+    asked: list[tuple[str, str]] = []
+
+    def ask(system: str, prompt: str) -> str:
+        asked.append((system, prompt))
+        if system == replay.JUDGE:
+            return "Yes." if "IMAGES TOO" in prompt else "no"
+        return "IMAGES TOO" if "everything" in prompt or "say what a limit drops" in system else "videos"
+
+    ruled = {k: v for k, v in CASE.items() if k != "other"} | {"rule": "say what a limit drops"}
+    got = replay.replay([CASE, ruled], ask)
+    assert (got["verdict"], got["typed"], got["other"]) == ("changed", [0, 10], [10, 10])
+    judged = [prompt for system, prompt in asked if system == replay.JUDGE]
+    assert len(judged) == 20 and not any("get all vids" in p or "say what a limit drops" in p for p in judged)
+    assert sum("get all vids" in p for s, p in asked if "standing" not in s) == 10, "the rule stands on the other side alone"
+
+
+@pytest.mark.parametrize(("typed", "other", "verdict"), [
+    (0, 5, "changed"), (0, 1, "no difference"), (5, 5, "no difference"), (5, 0, "no difference"), (2, 3, "no difference")])
+def test_only_a_difference_beyond_chance_and_for_the_better_counts(typed: int, other: int, verdict: str) -> None:
+    assert replay.verdict([n < typed for n in range(5)], [n < other for n in range(5)], 5) == verdict
+
+
+@pytest.fixture
+def run(tmp_path: Path) -> Path:
+    (tmp_path / "prompting").mkdir()
+    (tmp_path / "prompting/replays.json").write_text(json.dumps([{"id": "R1", "cases": [CASE]}]))
+    return tmp_path
+
+
+def test_a_replay_that_got_no_answers_fails_and_is_run_again_and_one_with_a_verdict_is_not(
+        run: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    assert replay.run_replays(run, lambda system, prompt: "") == 1
+    assert replay.run_replays(run, lambda system, prompt: "NO") == 0
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "argv", ["replay.py", str(run)])
+    with pytest.raises(SystemExit) as ended:  # the real model would be asked here
+        replay.main()
+    assert ended.value.code == 0 and capsys.readouterr().out == "R1: no difference; as typed 0 of 5, the other way 0 of 5\n"
+
+
+@pytest.mark.parametrize(("replays", "says"), [
+    ([{"id": "R1", "cases": []}], "R1 needs an id and one to 3 cases"),
+    ([{"cases": [CASE]}], "a replay needs an id"),
+    ([{"id": "R1", "cases": [CASE | {"wanted": ""}]}], "a case of R1 lacks wanted"),
+    ([{"id": "R1", "cases": [CASE | {"rule": "x"}]}], "a case of R1 needs either `other` or `rule`"),
+])
+def test_a_malformed_replay_is_refused_by_name_before_any_model_is_asked(run: Path, replays: list[dict], says: str) -> None:
+    (run / "prompting/replays.json").write_text(json.dumps(replays))
+    with pytest.raises(SystemExit) as refused:
+        replay.run_replays(run, lambda system, prompt: pytest.fail("asked"))
+    assert str(refused.value.code).startswith(says)
+
+
+@pytest.mark.parametrize(("status", "answer"), [(0, "YES"), (1, "")])
+def test_a_model_run_that_failed_is_no_answer(monkeypatch: pytest.MonkeyPatch, status: int, answer: str) -> None:
+    monkeypatch.setattr(subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, status, " YES\n", "overloaded"))
+    assert replay.ask_model("system", "prompt") == answer

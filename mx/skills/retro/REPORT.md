@@ -85,7 +85,7 @@ Every finding and candidate, in the order of the weighing, each its own `###` en
 
 #### Evidence and references
 
-- **Lens**: max | agents | mechanism
+- **Lens**: max | agents | mechanism | prompting
 - **Area**: what it is about, a repo or the part of one, in a word or two (`dispatch`, `jarvis`, `hub`)
 - **State**: live | taken up as <ticket> | fix landed <sha>, <date> | held | back since <date>
 - **Evidence**: two or three quotes, each `"<verbatim>"` (<source>, <date>)
@@ -129,9 +129,48 @@ Each finding or candidate max dismissed: id, title, a candidate's code lens, his
 
 A dropped finding leaves the report: the line in its run's changes that drops it is its last mention, and the `ids:` line keeps its number from being given again.
 
+## A prompting finding
+
+A finding of the lens prompting shows max a way of his of putting things, a strength as much as a cost, and stands under the charts at the top of the page. A report holds four at most. It is a contrast from his own messages, in this shape:
+
+```markdown
+### F<n> <what makes the difference, in plain words>
+
+**Took longer**
+
+> <his words, verbatim>
+
+What came of it, in a sentence or two.
+
+**Went straight**
+
+> <his words, verbatim>
+
+What came of it.
+
+**Suggestion**: what to do with it: how the agents change, or what he can word another way.
+
+**How sure**: sure | likely | a guess, and on how many cases; where no replay could judge it, that this is a reading of the sessions.
+
+**Against it**: the strongest reason it may be wrong.
+
+#### Evidence and references
+
+- **Lens**: prompting
+- **Area**: how you prompt
+- **State**: as a finding's
+- **Evidence**:
+  - "<verbatim>" (<session, 8 characters>, <YYYY-MM-DD>)
+- **Replay**: R<n>, <x of y as typed, x of y the other way> | a reading, <why no first reply can judge it>
+- **History**: as a finding's
+```
+
+Every quote has a line of its own under Evidence, the session's own words on that day, and whatever stands in quotation marks or as a quote above it, the title included, is part of one of those lines. The run checks each against the month's conversations.
+It leaves the report once its cases are older than that month, and is not followed over time: whether it was worth showing is his reaction to it, never how often the pattern shows.
+
 ## The top of an entry
 
-The five parts above an entry's Evidence and references are what max reads to rule on it, and he may read no further, so they are written for a reader who was not there: the problem first, short sentences, plain words, a concrete case where an abstract rule would leave him guessing, the voice `../domain-modelling/ADR-FORMAT.md` sets for an ADR.
+The parts above an entry's Evidence and references are what max reads to rule on it, and he may read no further, so they are written for a reader who was not there: the problem first, short sentences, plain words, a concrete case where an abstract rule would leave him guessing, the voice `../domain-modelling/ADR-FORMAT.md` sets for an ADR.
 It names things by what they are: a path, a line, a session id, a sha or a ticket slug is a reference, and stands below.
 Another entry is named by what it is, its id in brackets after (the merge queue, A139).
 A part with nothing to say is left out, and the whole of the top, title included, fits in about 300 words.
