@@ -811,6 +811,7 @@ def test_an_item_that_failed_three_times_is_tried_no_more_until_it_is_taken_back
 @pytest.mark.parametrize(("answer", "outcome", "error"), [
     ((0, "", ""), "failed", "it exited 0 and printed no item"),
     ((1, "[]\nhalf", ""), "failed", "exit 1"),
+    ((0, '{"item": null}', ""), "failed", "it exited 0 and printed no item"),
     ((3, "", ""), "nothing", None),
     ((4, "", "no route"), "offline", "no route"),
     (None, "failed", "still running after 60 minutes"),
@@ -830,6 +831,14 @@ def test_how_an_item_ended_is_in_the_log(desktop: Desktop, answer: object, outco
     desktop.stand.run(lambda: bool(desktop.log("end")))
     end = desktop.log("end")[0]
     assert (end["outcome"], end["error"]) == (outcome, error)
+
+
+def test_failures_whose_item_is_null_name_no_item_and_set_the_job_aside(desktop: Desktop) -> None:
+    desktop.answers["one"] = lambda command: (1, '{"item": null}', "signed out")
+    desktop.own.says("set", BUDGET, "--rate", "1000000")
+    desktop.stand.run(lambda: desktop.stand.now > 1_800_010_000)
+    assert [e["item"] for e in desktop.log("end")] == [None] * 3
+    assert json.loads(desktop.own.says("status", "--json"))["jobs"]["stand-in"]["aside"] == "signed out"
 
 
 def test_a_title_with_a_line_separator_in_it_is_a_title(desktop: Desktop) -> None:

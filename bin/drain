@@ -816,7 +816,8 @@ def run_item(run: str, budget: str, job: dict, fd: int) -> None:
         err.write_text(str(e))
     said = parsed(out)
     error = (err.read_text(errors="replace").strip() or f"exit {code}")[-2000:]
-    if code == 0 and "item" in said:
+    item = said.get("item")
+    if code == 0 and item is not None:
         outcome = "done"
     elif ended == "stopped":
         outcome = "stopped"
@@ -827,7 +828,7 @@ def run_item(run: str, budget: str, job: dict, fd: int) -> None:
     else:
         outcome = {3: "nothing", 4: "offline"}.get(code, "failed")
     with Log() as log:
-        log.append("end", "loop", run=run, outcome=outcome, item=str(said["item"]) if "item" in said else None,
+        log.append("end", "loop", run=run, outcome=outcome, item=None if item is None else str(item),
                    title=said.get("title"), error=error if outcome in ("failed", "offline") else None)
     forget(run)
 
