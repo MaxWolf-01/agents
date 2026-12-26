@@ -137,6 +137,24 @@ def test_a_spawn_no_host_takes_now_waits_or_is_never_placed(
     assert hosts.place(readings, account, needs) == ([], code)
 
 
+def test_with_no_machines_list_a_spawn_goes_to_this_machine_while_it_has_the_memory_and_what_is_asked() -> None:
+    def alone(**said) -> Reading:
+        return r(hosts.here(), account=None, isolated=None, held=None, slots=None, pressure=None, **said)
+
+    assert hosts.place([alone()], "helferline", (), unlisted=True) == ([(hosts.here(), False)], 0)
+    assert hosts.place([alone(free=0)], "helferline", (), unlisted=True) == ([], WAITS)
+    assert hosts.place([alone()], "helferline", ("gpu",), unlisted=True) == ([], NEVER)
+
+
+def test_with_no_machines_list_the_list_is_this_machine_unless_one_was_named(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(hosts, "MACHINES", tmp_path / "machines.json")
+    monkeypatch.delenv("MACHINES_FILE", raising=False)
+    assert [hosts.target(entry) for entry in hosts.worker_entries()] == [hosts.here()]
+    monkeypatch.setenv("MACHINES_FILE", str(tmp_path / "machines.json"))
+    with pytest.raises(SystemExit):
+        hosts.worker_entries()
+
+
 def test_each_host_comes_with_whether_it_is_isolated_and_one_whose_entry_does_not_say_is_not() -> None:
     readings = [r("agent@pc"), r("max@zephylux", isolated=False, pressure=9), r("agent@box", isolated=None, pressure=10)]
     assert hosts.place(readings, "personal", ()) == ([("agent@pc", True), ("max@zephylux", False), ("agent@box", False)], 0)

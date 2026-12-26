@@ -23,6 +23,9 @@ The machines are listed in ~/.config/machines.json (MACHINES_FILE points elsewhe
 
 `name` and a worker's `user` are required; a field left out is empty.
 
+Without that file, and with MACHINES_FILE unset, the list is this machine and you: read without ssh, and given every
+spawn it has the memory for, whatever the account.
+
 Examples:
 
     hosts
@@ -129,7 +132,7 @@ class Place:
         readings = [reading(e, a) for e, a in zip(entries, probe_all(entries))]
         print("hosts: placing from these readings:", file=sys.stderr)
         print(show(readings), file=sys.stderr)
-        chosen, code = place(readings, self.account, self.needs)
+        chosen, code = place(readings, self.account, self.needs, unlisted=any(e.get("unlisted") for e in entries))
         for target, isolated in chosen:
             print(f"{target}\t{'isolated' if isolated else 'not isolated'}")
         offering = f" that offers {' '.join(self.needs)}" if self.needs else ""
@@ -221,6 +224,9 @@ def machines() -> list[dict]:
     try:
         return json.loads(MACHINES.read_text())
     except OSError:
+        if "MACHINES_FILE" not in os.environ and not MACHINES.exists():
+            user, name = here().split("@")
+            return [{"name": name, "workers": [{"user": user, "unlisted": True}]}]
         die(f"no machines list at {MACHINES}; `hosts --help` says what it holds, and MACHINES_FILE names another")
 
 
@@ -333,8 +339,8 @@ def parse(out: str) -> dict[str, list[str]]:
 def probe(entry: dict) -> Answer:
     # stderr is kept, not discarded: an unauthorized key and a machine that is off both produce no output, and only
     # the error tells you which one you are looking at. One of them you can fix in a minute.
-    done = subprocess.run(["ssh", *SSH_OPTS, target(entry), "bash", "-s"], input=REMOTE_PROBE,
-                          capture_output=True, text=True, check=False)
+    reach = [] if entry.get("unlisted") else ["ssh", *SSH_OPTS, target(entry)]
+    done = subprocess.run([*reach, "bash", "-s"], input=REMOTE_PROBE, capture_output=True, text=True, check=False)
     return Answer(parse(done.stdout), done.stderr)
 
 
@@ -416,11 +422,13 @@ def here() -> str:
     return f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}"
 
 
-def place(readings: list[Reading], account: str, needs: tuple[str, ...]) -> tuple[list[tuple[str, bool]], int]:
+def place(readings: list[Reading], account: str, needs: tuple[str, ...],
+          unlisted: bool = False) -> tuple[list[tuple[str, bool]], int]:
     """The user@hosts, each with whether it is isolated, a spawn on account needing every capability may start on
     now, best first, and the exit code `hosts place` gives: 0 for some, 3 where one may later, 1 where none ever
     could. A host that is down may take the spawn once back, unless its entry withholds what the spawn needs. A
-    record naming no account takes a spawn on any account from a dispatcher on its machine."""
+    record naming no account takes a spawn on any account from a dispatcher on its machine. The machine no list
+    names needs neither slots nor a CPU pressure reading: there is no other to prefer."""
     later = False
     fits: list[tuple[tuple, tuple[str, bool]]] = []
     for r in readings:
@@ -430,13 +438,14 @@ def place(readings: list[Reading], account: str, needs: tuple[str, ...]) -> tupl
             if not set(needs) & set(r.withholds):
                 later = True
             continue
-        if r.slots is None or not all(offers(r, need) for need in needs):
+        if not all(offers(r, need) for need in needs) or (r.slots is None and not unlisted):
             continue
         later = True
-        if (r.slots_held is None or r.slots_held >= r.slots or r.free_kb is None or r.free_kb < WORKER_KB
-                or r.cpu_pressure is None):
+        if r.free_kb is None or r.free_kb < WORKER_KB:
             continue
-        fits.append(((r.placement == "last", r.cpu_pressure, r.slots_held, r.target), (r.target, r.isolated is True)))
+        if not unlisted and (r.slots_held is None or r.slots_held >= r.slots or r.cpu_pressure is None):
+            continue
+        fits.append(((r.placement == "last", r.cpu_pressure or 0, r.slots_held or 0, r.target), (r.target, r.isolated is True)))
     if fits:
         return [chosen for _, chosen in sorted(fits)], 0
     return [], 3 if later else 1
@@ -587,6 +596,9 @@ def record(entry: dict) -> str:
     """One worker user's record: the host's own, which names the tools it has, else, saying so, the list's. A locked
     host lands here too: its HOST.md is in the home `hosts unlock` opens."""
     t = target(entry)
+    if entry.get("unlisted"):
+        own = Path.home() / "HOST.md"
+        return own.read_text() if own.is_file() else f"{t} has no ~/HOST.md\n"
     remote = subprocess.run(["ssh", *SSH_OPTS, t, "cat", "HOST.md"], capture_output=True, text=True, check=False)
     if remote.returncode == 0:
         return remote.stdout
