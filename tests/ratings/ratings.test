@@ -19,6 +19,8 @@ its lines otherwise, judged Bad or Good, and listed with their text.
 import contextlib
 import io
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -204,6 +206,18 @@ with urllib.request.urlopen(f"http://127.0.0.1:{server.server_address[1]}/") as 
     page = r.read().decode()
 check("the page counts no rating of a text edited out", (True, False), (third in page, second in page))
 server.shutdown()
+
+odd = Path(tempfile.mkdtemp())
+name = b"caf\xe9.txt"
+(odd / os.fsdecode(name)).write_text("a cafe")
+(odd / "locked.txt").write_text("not for you")
+(odd / "locked.txt").chmod(0)
+src = ratings.source(str(odd))
+if os.geteuid():
+    check("a file that cannot be read is left out, not the end of it", [os.fsdecode(name)], [it["name"] for it in src.items])
+ratings.append(src.log, src.items[0]["sha"], "digits", 7, "")
+out = subprocess.run([sys.executable, ratings.__file__, "list", str(odd)], env={**os.environ, "PYTHONIOENCODING": "utf-8:strict"}, capture_output=True).stdout
+check("a name that is no UTF-8 is listed as the bytes it is", b"7\t" + os.fsencode(odd) + b"/" + name + b"\n", out)
 
 src = ratings.source(str(lines))
 src.log.write_text(src.log.read_text().rstrip("\n"))

@@ -131,7 +131,7 @@ def scan(root: Path, log: Path, exts: list[str]) -> list[dict]:
     Hidden directories, the log itself and the logs of text files are left out, and so is any file
     whose extension is not in exts when exts names some. An item lists every
     path its content sits at, relative to root, so a file copied into five
-    folders is rated once.
+    folders is rated once. One that cannot be read is left out, and said on stderr.
     """
     wanted = {e.lower().lstrip(".") for e in exts}
     files = sorted(
@@ -143,10 +143,14 @@ def scan(root: Path, log: Path, exts: list[str]) -> list[dict]:
     )
     by_sha: dict[str, dict] = {}
     for p in files:
-        with p.open("rb") as f:
-            sha = hashlib.file_digest(f, "sha256").hexdigest()[:16]
-        item = by_sha.setdefault(sha, {"sha": sha, "name": p.name, "kind": kind(p),
-                                       "bytes": p.stat().st_size, "paths": []})
+        try:
+            with p.open("rb") as f:
+                sha = hashlib.file_digest(f, "sha256").hexdigest()[:16]
+            item = by_sha.setdefault(sha, {"sha": sha, "name": p.name, "kind": kind(p),
+                                           "bytes": p.stat().st_size, "paths": []})
+        except OSError as e:
+            print(f"ratings: left out: {e}", file=sys.stderr)
+            continue
         item["paths"].append(str(p.relative_to(root)))
     return list(by_sha.values())
 
@@ -466,4 +470,5 @@ def list_cmd(args: ListArgs) -> None:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="surrogateescape")   # a file name that is no UTF-8 is printed as the bytes it is
     app.cli(description=__doc__, config=(tyro.conf.OmitArgPrefixes,))
