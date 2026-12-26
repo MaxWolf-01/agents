@@ -31,6 +31,7 @@ from retro_checks import SINCE, Transcript, ticket
 from retro_collect import Digest, Worked
 
 UNTIL = datetime(2026, 10, 12, tzinfo=UTC)
+TEMPORARY = retro_collect.TEMPORARY  # as a run has it; conftest.py empties it for the checks
 DAY = timedelta(days=1)
 
 
@@ -42,10 +43,10 @@ def process_pool_helpers() -> None:
     multiprocessing.resource_tracker.ensure_running()
 
 
-def collect(tmp_path: Path, since: datetime = SINCE, until: datetime = UNTIL) -> Path:
+def collect(tmp_path: Path, since: datetime = SINCE, until: datetime = UNTIL, **given: list[Path]) -> Path:
     """What a collect writes of the sessions one home holds."""
     run = tmp_path / "data" / "runs" / "1"
-    retro_collect.collect_sessions(since, until, run, tmp_path / "data" / "cache", [tmp_path / ".claude"], [], sample_seed=0)
+    retro_collect.collect_sessions(since, until, run, tmp_path / "data" / "cache", given.pop("homes", [tmp_path / ".claude"]), [], sample_seed=0, **given)
     return run
 
 
@@ -225,6 +226,31 @@ def test_the_period_holds_its_interactive_sessions_alone(tmp_path: Path, project
     assert not any(before.sid in p.read_text() for p in run.rglob("*") if p.is_file() and p.parent.name != "prompting" and p.name != "prompting.json")
     assert {p.stem for p in (run / "prompting").glob("*.md")} == {mine.sid, before.sid, older.sid}, "the month's conversations, the period's or not"
     assert [w["said"] for w in json.loads((run / "prompting.json").read_text())["weeks"]] == [1, 1, 1]
+
+
+def test_a_session_that_ran_in_a_temporary_directory_is_in_no_part_of_a_run(
+        tmp_path: Path, projects: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """max's own run of 2026-12-26 counted about 400 messages of such sessions, which tests had started, as his."""
+    monkeypatch.setattr(retro_collect, "TEMPORARY", TEMPORARY)
+    mine = Transcript(projects, "/home/u/tmp/agents", SINCE + DAY).says("ship it")
+    for cwd in ("/var/tmp/pytest-of-max/pytest-3/x", "/tmp/pytest-of-max/pytest-1", "/var/tmp/handoff-repro", str(tmp_path / "gone")):
+        Transcript(projects, cwd, SINCE + DAY).says("Run exactly these Bash commands, one per response")
+    run = collect(tmp_path)
+    assert [json.loads(row)["id"] for row in (run / "sessions.jsonl").read_text().splitlines()] == [mine.sid]
+    assert "Run exactly these" not in everything(run)
+
+
+def test_an_unprompted_project_or_home_stays_out_of_how_max_prompts_and_in_the_rest_of_the_run(tmp_path: Path, projects: Path) -> None:
+    homes = [tmp_path / ".claude", tmp_path / ".claude-work"]
+    mine, near, inside, profile = (
+        Transcript(where, cwd, SINCE + DAY).says(f"wait what {words}") for where, cwd, words in (
+            (projects, "/home/u/repos/agents", "mine"), (projects, "/home/u/workshop", "near"),
+            (projects, "/home/u/work/helferline/app", "INSIDE"), (homes[1] / "projects", "/home/u/repos/agents", "PROFILE")))
+    run = collect(tmp_path, homes=homes, unprompted=[Path("/home/u/work"), homes[1]])
+    assert {p.stem for p in (run / "prompting").glob("*.md")} == {mine.sid, near.sid}
+    [week] = json.loads((run / "prompting.json").read_text())["weeks"]
+    assert (week["said"], {m["text"] for m in week["off"]}) == (2, {"wait what mine", "wait what near"})
+    assert {p.stem for p in (run / "sessions").glob("*.md")} == {mine.sid, near.sid, inside.sid, profile.sid}
 
 
 def test_the_oldest_week_of_the_charts_is_whole_whatever_day_the_run_falls_on(tmp_path: Path, projects: Path) -> None:

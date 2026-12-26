@@ -28,6 +28,8 @@ OFF = re.compile(r"\bwait[ ,]*what\b|\bwdym\b|\bwhat do you mean\b|\btl;?d?f?r\b
 # What stands in a transcript as typed by him and is not: a slash command, and the line `job` types when a job ends.
 NOT_WORDS = re.compile(r"\s*(/|Job \S+ (ended|is still running)\b)")
 UNANSWERED = re.compile(r"\s*(withdrawn|not ruled)\b")  # what a record holds of a question he gave no answer to
+# The line a handoff gives him to paste into a fresh session.
+PICKUP = re.compile(r"^Continue from .*\bfirst run\b.*\bpickup\.py\b.*\n?", re.M)
 LETTER = re.compile(r"\(?([a-z])(?:\)|(?=$|[,.;:!\-–(]| (?:but|and)\b))", re.I)
 KINDS = tuple(report_page.TOOK)  # what he did with a question's options
 
@@ -63,10 +65,10 @@ def charts(talks: Iterable[tuple[str, Talk]], answers: Iterable[tuple[str, dict]
 
     for sid, talk in talks:
         for at, who, text in talk:
-            if who.startswith("MAX") and text and not NOT_WORDS.match(text) and (held := week(at)):
+            if who.startswith("MAX") and (words := own(text)) and (held := week(at)):
                 held["said"] += 1
-                if OFF.search(text):
-                    held["off"].append({"at": at, "session": sid[:8], "text": clip(text)})
+                if OFF.search(words):
+                    held["off"].append({"at": at, "session": sid[:8], "text": clip(words)})
     for sid, a in answers:
         if held := week(a["at"]):
             held["answers"][a["took"]].append({"at": a["at"], "session": sid[:8], "question": a["question"], "text": clip(a["text"])})
@@ -74,6 +76,11 @@ def charts(talks: Iterable[tuple[str, Talk]], answers: Iterable[tuple[str, dict]
         for listed in (held["off"], *held["answers"].values()):
             listed.sort(key=lambda one: one["at"])
     return {"weeks": [{"week": w, **held} for w, held in sorted(weeks.items())]}
+
+
+def own(text: str) -> str:
+    """The part of a message that is his own words."""
+    return "" if NOT_WORDS.match(text) else PICKUP.sub("", text).strip()
 
 
 def charted_from(until: datetime) -> datetime:
@@ -95,13 +102,15 @@ def clip(text: str) -> str:
 def conversation(sid: str, project: str, talk: Talk, since: datetime) -> str:
     """A session's conversation from `since` on, under a heading per day; empty where he wrote nothing in it."""
     kept = [one for one in talk if datetime.fromisoformat(one[0]) >= since]
-    if not any(who.startswith("MAX") and text and not NOT_WORDS.match(text) for _, who, text in kept):
+    if not any(who.startswith("MAX") and own(text) for _, who, text in kept):
         return ""
     lines, day = [f"# session {sid}", f"project: {project}"], ""
     for at, who, text in kept:
         if at[:10] != day:
             day = at[:10]
             lines.append(f"\n## {day}\n")
+        if who.startswith("MAX") and text:
+            who, text = (who, words) if (words := own(text)) else ("NOT HIS WORDS", text)
         lines.append(f"[{at[11:16]}] {who}{f': {text}' if text else ''}")
     return "\n".join(lines) + "\n"
 

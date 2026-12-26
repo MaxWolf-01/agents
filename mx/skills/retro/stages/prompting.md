@@ -4,7 +4,7 @@ You run the prompting stage of a {{kind}} of `{{repo}}`. Its job is to show max 
 
 The run directory, `{{run}}`, is your working directory and the only place you write. It holds:
 
-- `prompting/batches.json`: the month's conversations in batches, each a name and its paths. One file per session: his messages whole, and between two of them the agent's first and last text, long ones clipped.
+- `prompting/batches.json`: the month's conversations in batches, each a name and its paths. One file per session: his messages whole, and between two of them the agent's first and last text, long ones clipped. What he sent and did not write (a slash command, a job's end, a handoff's line) stands as `NOT HIS WORDS`.
 - `sessions/`: the digests of the run's period, with every tool call, for what happened between.
 - `previous/current.md`, where it exists: the report as it stands, whose findings of the lens prompting are yours to take up again, and `previous/comments.md`, max's open comments.
 
@@ -21,7 +21,7 @@ The run directory, `{{run}}`, is your working directory and the only place you w
    - `## For a tool`, each with its cases and the change.
    - `## Struck out`, each with its replay's numbers or the cases that spoke against it.
 
-   A section with nothing in it holds the word none. Four is a ceiling: a month with nothing worth his time has no pattern, and that is a result.
+   A section with nothing in it holds the word none; where there is no batch all three do, and nothing is spawned. Four is a ceiling: a month with nothing worth his time has no pattern, and that is a result.
 
 The stage is done when `prompting/patterns.md` exists and each quote in it is copied from the file of the session it names, under the day it names: the run looks each up, and fails here on one it does not find.
 

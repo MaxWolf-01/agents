@@ -36,6 +36,21 @@ def test_a_week_counts_his_messages_and_holds_those_in_which_something_was_off()
     assert weeks[1]["off"] == [{"at": "2026-12-21T09:01:00Z", "session": "95b46b42", "text": "tldr?"}]
 
 
+PICKUP = ("Continue from /r/agent/handoffs/x.md: first run `/p/handoff/pickup.py /r/agent/handoffs/x.md`, which prints the handoff in full, "
+          "retires it and links the session pages.")
+
+
+def test_the_line_a_handoff_gives_him_to_paste_is_not_his_and_what_he_writes_under_it_is() -> None:
+    talk = [("2026-12-21T09:00:00Z", "MAX", PICKUP), ("2026-12-21T09:01:00Z", "MAX", f"{PICKUP}\n\nwait what, which one?"),
+            ("2026-12-21T09:02:00Z", "MAX", "Continue from where you were")]
+    [week] = prompting.charts([(SID, talk)], [], UNTIL)["weeks"]
+    assert (week["said"], [m["text"] for m in week["off"]]) == (2, ["wait what, which one?"])
+    assert prompting.conversation(SID, "/repo", talk[:1], UNTIL - prompting.READ) == ""
+    text = prompting.conversation(SID, "/repo", talk, UNTIL - prompting.READ)
+    assert f"[09:00] NOT HIS WORDS: {PICKUP}\n[09:01] MAX: wait what, which one?\n" in text
+    assert not any("pickup.py" in his for his in prompting.HIS.findall(text)), "no finding can quote it as his"
+
+
 def test_the_charts_reach_twelve_weeks_back_and_no_further_than_the_period() -> None:
     days = ("2026-09-27", "2026-09-28", "2026-12-24")
     talk = [(f"{day}T09:00:00Z", "MAX", "wait what " + "x" * 700) for day in days]

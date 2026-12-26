@@ -46,8 +46,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -84,13 +85,14 @@ IN_FLIGHT = tuple(s for s in tracker.STATUSES if s not in ("proposed", "done")) 
 
 def collect_sessions(since: datetime, until: datetime, run: Path, cache: Path, homes: list[Path],
                      repos: list[Path], sample_seed: int | None = None, agent: Path | None = None,
-                     worked: Worked | None = None) -> None:
+                     worked: Worked | None = None, unprompted: Sequence[Path] = ()) -> None:
     """The digests, the git records, the versions and the tickets, written into `run`: of every
-    session, or of the sessions alone that worked where `worked` says."""
+    session, or of the sessions alone that worked where `worked` says. What it writes of how max prompts leaves
+    out the sessions of the `unprompted` directories, each a project's, one above it, or one of `homes`."""
     digests = interactive_digests(homes, cache, repos, min(since, until - SAMPLE_WINDOW[1], prompting.charted_from(until)))
     period, older = chosen(digests, since, until, worked)
     write_digests(run, since, period, weighted_sample(older, SAMPLE_SIZE, random.Random(sample_seed)))
-    write_prompting(run, until, chosen(digests, prompting.charted_from(until), until, worked)[0])
+    write_prompting(run, until, read_for_prompting(chosen(digests, prompting.charted_from(until), until, worked)[0], homes, unprompted))
     collect_git(since, run, repos, until)
     collect_todos(run, repos)
     (run / "versions.md").write_text(versions(since, until, period, repos))
@@ -123,6 +125,13 @@ def write_digests(run: Path, since: datetime, period: list[Digest], sample: list
             rows.append(dict(id=d.sid, set=where, profile=d.profile, project=d.cwd, start=stamp(d.start),
                              end=stamp(d.end), messages=d.messages))
     (run / "sessions.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+def read_for_prompting(digests: list[Digest], homes: Sequence[Path], left_out: Sequence[Path]) -> list[Digest]:
+    """The digests but those of a project in a directory of `left_out`, or of a home that is one."""
+    out = {real_path(str(p)) for p in left_out}
+    profiles = {home.name for home in homes if real_path(str(home)) in out}
+    return [d for d in digests if d.profile not in profiles and not within(d.cwd, out)]
 
 
 def write_prompting(run: Path, until: datetime, digests: list[Digest]) -> None:
@@ -317,13 +326,22 @@ def plan(listed: Mapping[Path, dict], own_tracker: set[Path]) -> Plan:
 
 
 def interactive_digests(homes: list[Path], cache: Path, repos: list[Path], since: datetime) -> list[Digest]:
-    """The digest of every interactive session whose transcript was written to since `since`."""
+    """The digest of every interactive session whose transcript was written to since `since`, but one that ran in a
+    temporary directory, where a test or a repro starts sessions nobody types in."""
     recorded = [s for home in homes for s in recorded_sessions(home) if s.transcript.stat().st_mtime >= since.timestamp()]
-    return [d for d in digest_all(recorded, cache, repos) if d.interactive and d.text]
+    return [d for d in digest_all(recorded, cache, repos) if d.interactive and d.text and not within(d.cwd, TEMPORARY)]
 
 
 def real_path(path: str) -> Path:
     return Path(os.path.realpath(os.path.expanduser(path)))
+
+
+TEMPORARY = {real_path(p) for p in ("/tmp", "/var/tmp", tempfile.gettempdir())}
+
+
+def within(path: str, directories: Collection[Path]) -> bool:
+    """Whether `path` is one of `directories`, each a real path, or inside one."""
+    return bool(path) and any(real_path(path).is_relative_to(d) for d in directories)
 
 
 @dataclass(frozen=True)

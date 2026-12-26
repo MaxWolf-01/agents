@@ -237,7 +237,7 @@ def test_a_run_stopped_or_killed_ends_the_stage_it_is_in(
     """Started with no --homes, it has read the sessions of the profiles under the home by then."""
     monkeypatch.setenv("STUB_HANG", "1")
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
-    read = Transcript(tmp_path / ".claude/projects", str(repo), SINCE + timedelta(days=1)).says("why is the suite so slow")
+    read = Transcript(tmp_path / ".claude/projects", "/home/u/elsewhere", SINCE + timedelta(days=1)).says("why is the suite so slow")
     pids = stub / "read fresh.pids"
     run = subprocess.Popen([sys.executable, retro_run.__file__, str(repo), "--since", SINCE.isoformat(),
                             "--data", str(tmp_path / "data")],

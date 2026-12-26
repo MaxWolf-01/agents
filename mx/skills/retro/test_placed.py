@@ -240,7 +240,8 @@ def commit(repo: Path, files: dict[str, str], message: str) -> None:
 
 
 def command(mine: Path, *args: str) -> list[str]:
-    Transcript(mine.parent / ".claude/projects", str(mine), FIRST - timedelta(days=2)).says("why is the suite so slow").answers("Looking.")
+    Transcript(mine.parent / ".claude/projects", "/home/u/elsewhere", FIRST - timedelta(days=2)).says("why is the suite so slow").answers(
+        "Looking.").calls("Read", {"file_path": str(mine / "key")}, "a key")
     return [sys.executable, retro_run.__file__, str(mine), "--data", str(mine.parent / "data"), *args]
 
 

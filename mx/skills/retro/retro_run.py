@@ -133,7 +133,7 @@ def run_retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | N
               seed: Sequence[Path] = (), until: datetime | None = None, resume: Path | None = None,
               after_merges: int = 0, model: str = "", effort: str = "", first_weeks: int = FIRST_WEEKS,
               place: str | None = None, stages_only: bool = False,
-              send_at_most: int = SEND_AT_MOST) -> Path:
+              send_at_most: int = SEND_AT_MOST, unprompted: Sequence[Path] = ()) -> Path:
     """A whole retro on `repo`, or the rest of the one `resume` names; returns its run directory.
     The handlers of STOP are the caller's again afterwards, for a caller that goes on in the same
     process: a signal left ignored is inherited by every process it starts later, which no TERM then
@@ -141,7 +141,7 @@ def run_retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | N
     found = {s: signal.getsignal(s) for s in STOP}
     try:
         return retro(repo, data, homes, since, focus, seed, until, resume, after_merges, model, effort, first_weeks,
-                     place, stages_only, send_at_most)
+                     place, stages_only, send_at_most, unprompted)
     finally:
         for s, handler in found.items():
             signal.signal(s, handler)
@@ -150,7 +150,7 @@ def run_retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | N
 def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None, focus: str,
           seed: Sequence[Path], until: datetime | None, resume: Path | None, after_merges: int,
           model: str = "", effort: str = "", first_weeks: int = FIRST_WEEKS, place: str | None = None, stages_only: bool = False,
-          send_at_most: int = SEND_AT_MOST) -> Path:
+          send_at_most: int = SEND_AT_MOST, unprompted: Sequence[Path] = ()) -> Path:
     repo = repo.expanduser().resolve()
     if not repo.is_dir():
         sys.exit(f"{repo} does not exist")
@@ -200,7 +200,7 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
             signal.signal(s, on_stop)
         where = "collect"
         if not (run / "run.json").is_file():
-            collect(kind, terms, run, home, list(homes), repos, agent, left_out)
+            collect(kind, terms, run, home, list(homes), repos, agent, left_out, unprompted)
         values = prompt_values(kind, terms, run, agent, repos)
         within = reach(kind, repos, [d.resolve() for d in (agent, *(r / "agent" for r in repos if (r / "agent" / ".git").exists()))])
         where = "the stages on another host"
@@ -299,11 +299,11 @@ def land(agent: Path, run: Path, terms: Terms, kind: Kind, log: Log) -> None:
 
 
 def collect(kind: Kind, terms: Terms, run: Path, home: Path, homes: list[Path], repos: list[Path], agent: Path,
-            left_out: list[Path]) -> None:
+            left_out: list[Path], unprompted: Sequence[Path]) -> None:
     """Stage 1, by script: the sessions the kind reads, the git records and tickets, the workflow
     retro's permission data, and the files the period's commits touched where the lens pass reads."""
     retro_collect.collect_sessions(terms.since, terms.until, run, home / "digest-cache", homes, repos, agent=agent,
-                                   worked=None if kind is WORKFLOW else retro_collect.Worked.of(repos, left_out))
+                                   worked=None if kind is WORKFLOW else retro_collect.Worked.of(repos, left_out), unprompted=unprompted)
     if kind is WORKFLOW:
         retro_collect.collect_permissions(run, homes)
     rows = [json.loads(line) for line in (run / "sessions.jsonl").read_text().splitlines()]
@@ -575,6 +575,8 @@ class Args:
     """The retro's data directory, outside every git repo."""
     homes: list[Path] = field(default_factory=recording_homes)
     """The directories a base harness keeps a profile's sessions under, whose sessions the workflow retro reads every one of and a repo retro those worked in its repos; by default every one on this host that holds a session. Without --place the stages log in as the profile the environment names, whichever these are, so a retro of another profile's sessions is started with that profile in its environment too, as `workflow-retro` starts one."""
+    unprompted: list[Path] = field(default_factory=lambda: [Path(p) for p in os.environ.get("RETRO_UNPROMPTED", "").split(":") if p])
+    """Directories whose sessions the part on how max prompts leaves out, its charts and its patterns, since that part commits his messages: a project, a directory of projects, or one of --homes. By default those RETRO_UNPROMPTED names, `:` between them. The rest of the retro reads these sessions as any other."""
     after_merges: int = 0
     """Skip the run, exiting 3, unless it is due and not held, as above; due once its trunks took this many merges since the period's start. 0 runs it regardless."""
     resume: Path | None = None
@@ -596,4 +598,4 @@ if __name__ == "__main__":
     args = tyro.cli(Args, description=__doc__.format(backstop=BACKSTOP.days, caps=caps, untold=UNTOLD))
     run_retro(args.repo, args.data, args.homes, parse_time(args.since) if args.since else None, args.focus, args.seed,
               resume=args.resume, after_merges=args.after_merges, model=args.model, effort=args.effort, first_weeks=args.first_weeks,
-              place=args.place, stages_only=args.stages_only, send_at_most=args.send_at_most)
+              place=args.place, stages_only=args.stages_only, send_at_most=args.send_at_most, unprompted=args.unprompted)
