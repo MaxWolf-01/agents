@@ -209,16 +209,16 @@ def test_a_model_run_that_fails_keeps_nothing(desk) -> None:
 def test_the_papers_of_the_digest_are_read_page_by_page_and_the_key_goes_to_it_alone(desk, monkeypatch: pytest.MonkeyPatch) -> None:
     assert "needs $SCHOLAR_INBOX__REST_API_KEY" in desk.ends("papers", left=True)
     monkeypatch.setenv("SCHOLAR_INBOX__REST_API_KEY", "secret")
-    today = time.strftime("%Y-%m-%d", time.gmtime())
+    today, before = (time.strftime("%Y-%m-%d", time.gmtime(time.time() - days * 86400)) for days in (0, 2))
     paper = {"title": "On kites", "digest_date": today, "ranking_score": 0.2, "arxiv_id": "2612.1"}
-    desk.web["https://api.scholar-inbox.com/v1/digest"] = {"papers": [paper, paper | {"arxiv_id": "2612.2", "ranking_score": 0.9}, paper | {"arxiv_id": None}]}
+    desk.web["https://api.scholar-inbox.com/v1/digest"] = {"papers": [paper, paper | {"arxiv_id": "2612.2", "ranking_score": 0.9, "digest_date": before}, paper | {"arxiv_id": None}]}
     desk.web["https://arxiv.org/pdf/2612.2"] = b"%PDF"
     seen, fetch = {}, public.fetch
     monkeypatch.setattr(public, "fetch", lambda url, headers=None: (seen.__setitem__(url.split("/")[2], headers), fetch(url, headers))[1])
     monkeypatch.setitem(sys.modules, "pypdf", SimpleNamespace(PdfReader=lambda file: SimpleNamespace(
         pages=[SimpleNamespace(extract_text=lambda: "wind " * 1000)] * 2)))
     assert desk.left("papers") == {"new": 2, "backfill": 0}
-    assert desk.one("papers")[1]["item"] == "2612.2", "the one the digest ranks higher"
+    assert desk.one("papers")[1]["item"] == "2612.2", "the one the digest ranks higher, though it is older"
     assert "[page 2]" in desk.asked[0] and "secret" not in desk.asked[0]
     assert seen == {"api.scholar-inbox.com": {"X-API-Key": "secret"}, "arxiv.org": None}
 

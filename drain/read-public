@@ -81,7 +81,7 @@ def main(args: Args) -> None:
             new = sum(i.at >= now - 7 * DAY for i in due)
             print(json.dumps({"new": new, "backfill": len(due) - new}))
         else:
-            do_one(args.job, job, sorted(due, key=lambda i: (-i.at, -i.weight)))
+            do_one(args.job, job, sorted(due, key=lambda i: (i.at >= now - 7 * DAY, i.weight, i.at), reverse=True))
     except Offline as e:
         print(f"read-public: {e}", file=sys.stderr)
         sys.exit(OFFLINE)
@@ -95,7 +95,7 @@ class Item:
     title: str
     url: str
     at: float = 0  # when it came up, 0 where it was there before the first list
-    weight: float = 0  # the greater goes first among those that came up together
+    weight: float = 0  # the greater goes first, among what is new and then among the rest
     version: str = ""
 
 
@@ -345,7 +345,7 @@ def papers(now: float) -> list[Item]:
     if not (key := os.environ.get("SCHOLAR_INBOX__REST_API_KEY")):
         sys.exit("read-public: papers needs $SCHOLAR_INBOX__REST_API_KEY")
     day = lambda at: time.strftime("%Y-%m-%d", time.gmtime(at))
-    digest = json.loads(fetch(f"https://api.scholar-inbox.com/v1/digest?start_date={day(now - 30 * DAY)}&end_date={day(now)}&top_k=300", {"X-API-Key": key}))
+    digest = json.loads(fetch(f"https://api.scholar-inbox.com/v1/digest?start_date={day(now - 30 * DAY)}&end_date={day(now)}&top_k=2000", {"X-API-Key": key}))
     return [Item(p["arxiv_id"], p["title"], f"https://arxiv.org/abs/{p['arxiv_id']}", stamp(p["digest_date"]), p["ranking_score"] or 0)
             for p in digest["papers"] if p["arxiv_id"]]
 
