@@ -758,14 +758,6 @@ def ticketed(repo: Path) -> Path:
 
 
 @pytest.mark.starts_process
-def test_a_review_against_a_file_is_logged_for_the_ticket_whose_branch_is_out(repo):
-    """The Tests reviewer's checkout is detached, so no branch says it there."""
-    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "-b", "ticket/lamp-shade"], check=True)
-    assert run(repo, "--reviewers", "tests").returncode == 0
-    assert logged(repo)["tests"]["ticket"] == "lamp-shade"
-
-
-@pytest.mark.starts_process
 def test_a_spec_given_as_a_slug_is_the_ticket_with_every_ancestors_body(repo):
     ticketed(repo)
 
@@ -898,10 +890,12 @@ while IFS= read -r call; do sh -c "$hook" <<< "$call"; done < "$FAKE_ARGV.calls"
 def test_read_runs_on_the_family_that_did_not_write_the_branch_and_tests_on_claude(repo):
     stand_in_agy(repo)
     quota(repo, gemini=10)
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "-b", "ticket/lamp-shade"], check=True)
 
     done = run(repo, "--wrote", "claude")
 
     assert done.returncode == 0, done.stderr
+    assert [line["ticket"] for line in logged(repo).values()] == ["lamp-shade"] * 2, "the branch's, in the Tests reviewer's detached checkout too"
     assert {name: (line["model"], line["effort"]) for name, line in logged(repo).items()} == \
         {"read": ("gemini-4-neon", "high"), "tests": ("opus", "medium")}
     assert "review: read runs on gemini-4-neon, the default for review" in done.stderr

@@ -61,7 +61,7 @@ import session_log  # noqa: E402
 from base_harness import entries_from_the_start, home, homes, read_transcript, recorded_sessions, transcript_of  # noqa: E402
 from front_end import homes_in  # noqa: E402
 from session_page import (  # noqa: E402
-    AGENT_REPO, MADE_IN, PAGES, RecordError, Session, linked_by, made_page, message_text, prompts, read_session,
+    AGENT_REPO, MADE_IN, PAGES, RecordError, Session, linked_by, made_page, read_session, said,
 )
 from transcripts import SHELLS, WRITES, loaded  # noqa: E402
 
@@ -271,7 +271,7 @@ JOB_SAYS = re.compile(r"Job \S+ (ended with exit|is still running)")  # `mx/bin/
 def showings(session: Session, home: Path, entries: list[dict], calls: list[Call], versions: list[tuple[datetime, str]], logged: dict[tuple[str, int, str], dict]) -> list[Showing]:
     """Each page each turn of the session showed. `calls` are its and its subagents', oldest first, `versions` is each mx version its transcript names and when, `logged`
     the log's shown pages by session, turn and path."""
-    said = [(at, text) for at, origin, content in prompts(entries) if origin == "human" and (text := message_text(content)) and not JOB_SAYS.match(text)]
+    told = [(at, text) for at, text in said(entries) if not JOB_SAYS.match(text)]
     ends = sorted(item.written for item in (*session.turns, *session.chats) if item.written)
     out = []
     for turn in session.turns:
@@ -279,7 +279,7 @@ def showings(session: Session, home: Path, entries: list[dict], calls: list[Call
             continue
         at = turn.written.astimezone(UTC)
         until = next((end for end in ends if end > turn.written), datetime.max.replace(tzinfo=UTC))
-        words = tuple(text for when, text in said if at < when <= until)
+        words = tuple(text for when, text in told if at < when <= until)
         for page, path in {page: str(path) for path in linked_by(session, turn, there=False) if (page := page_of(path))}.items():
             line = logged.get((session.id, turn.number, path), {})
             mx = line.get("mx") or {}
@@ -421,8 +421,8 @@ def read_by_model(page: str, told: list[Showing]) -> dict | None:
         if any(one.account != home() for one in told):
             return None
         try:
-            said = model_call.answer(READ, prompt, site="shown", effort="low", timeout_s=90)
-            kept = json.loads(said[said.index("{"):said.rindex("}") + 1])
+            reply = model_call.answer(READ, prompt, site="shown", effort="low", timeout_s=90)
+            kept = json.loads(reply[reply.index("{"):reply.rindex("}") + 1])
             kept = {"became": kept["became"], "sent_back": [int(n) - 1 for n in kept["sent_back"]]}
         except (*model_call.FAILED, ValueError, KeyError, TypeError):
             return None
@@ -498,7 +498,7 @@ def builds(project: str, changes: list[Step], runs: list[dict], worklogs: list[d
 
 
 def build(project: str, slug: str, told: list[Step], runs: list[dict], worklogs: list[dict]) -> Thing | None:
-    ends, words, sent, status, spoke = [], [], [], "", False
+    ends, words, sent, status = [], [], [], ""
     for step in told:
         if step.status == "review" and status != "review" or step.status == "done" and status not in ("review", "done"):
             ends.append(step.at)
@@ -557,20 +557,6 @@ def started_in(text: str) -> list[dict]:
 # ---- what it adds up to -----------------------------------------------------
 
 
-@dataclass(frozen=True)
-class Group:
-    name: str
-    things: int
-    rounds: float  # the mean
-    sent_back: int  # how many he sent back at least once
-    took: int  # how many he took, or let land
-
-    @property
-    def between(self) -> tuple[float, float]:
-        """The 95% interval of the share sent back."""
-        return wilson(self.sent_back, self.things)
-
-
 def by(things: list[Thing], what: By) -> dict[str, list[Thing]]:
     """The things a word of his or a landing settled a round of, by who or what made their first round."""
     def of(thing: Thing) -> str:
@@ -583,10 +569,6 @@ def by(things: list[Thing], what: By) -> dict[str, list[Thing]]:
         if thing.became in ("took", "landed", "dropped") or back(thing):
             groups[of(thing) or "not on record"].append(thing)
     return dict(sorted(groups.items(), key=lambda g: -len(g[1])))
-
-
-def group(name: str, things: list[Thing]) -> Group:
-    return Group(name, len(things), mean(len(t.rounds) for t in things), sum(back(t) for t in things), sum(t.became in ("took", "landed") for t in things))
 
 
 def back(thing: Thing) -> bool:
@@ -615,9 +597,10 @@ def by_chance(a: list[float], b: list[float], shuffles: int = 10_000) -> float:
 def told(things: list[Thing], what: By) -> str:
     groups = by(things, what)
     rows = [("made by " + what if what not in ("reader", "kind") else what, "things", "rounds", "he sent back", "95%", "took")]
-    for one in (group(name, held) for name, held in groups.items()):
-        low, high = one.between
-        rows.append((one.name, str(one.things), f"{one.rounds:.2f}", f"{one.sent_back / one.things:.0%}", f"{low:.0%}-{high:.0%}", f"{one.took / one.things:.0%}"))
+    for name, held in groups.items():
+        n, sent, took = len(held), sum(map(back, held)), sum(t.became in ("took", "landed") for t in held)
+        low, high = wilson(sent, n)
+        rows.append((name, str(n), f"{mean(len(t.rounds) for t in held):.2f}", f"{sent / n:.0%}", f"{low:.0%}-{high:.0%}", f"{took / n:.0%}"))
     first, *others = [max(map(len, column)) for column in zip(*rows, strict=True)]
     lines = ["  ".join([name.ljust(first), *(cell.rjust(width) for cell, width in zip(cells, others, strict=True))]) for name, *cells in rows]
     known = [(name, held) for name, held in groups.items() if name != "not on record"][:2]
