@@ -530,8 +530,9 @@ cmd_exec() {
     else
         # The copier is not a pipeline stage, which would hold the job open while a child the command left behind writes.
         # It outlives the hangup of a closed session and `job stop`'s TERM, so a command's last words reach the log.
+        # bash starts it with SIGINT ignored, and an INT in the trap would undo that.
         exec {tell}<> <(:)
-        exec {out}> >(trap '' HUP INT TERM XFSZ; copy "$log" "$tell" >&"$answer")
+        exec {out}> >(trap '' HUP TERM XFSZ; copy "$log" "$tell" >&"$answer")
         exec {said}<"/dev/fd/$answer" {answer}>&-
         # The redirects sit inside nosleep so systemd-inhibit's own failure
         # message stays out of the log. The command does not get the copier's fds: a
@@ -589,20 +590,18 @@ copy() {
     PERL_BADLANG=0 exec perl -e "$copier" "$@"
 }
 copier='use strict;
-    use Fcntl;
-    use Errno;
     my ($path, $tell, $mark) = @ARGV;
     my $GRACE = 2;            # seconds past the end of the command for which what it left running is still copied
-    my $FIONREAD = 0x541B;    # of Linux on x86 and ARM
-    my ($why, $all, $shown, $held, $told, $over, $pane) = ("", 0, "", "", 0);
+    # Linux numbers, on x86 and ARM; the modules that hold them take longer to load than a short command runs.
+    my ($FIONREAD, $WRONLY_NONBLOCK, $EAGAIN) = (0x541B, 04001, 11);
+    my ($why, $all, $shown, $held, $over, $pane) = ("", 0, "", "");
     open my $log, ">>", $path or $why = "$!";
-    # Opened anew: O_NONBLOCK on the descriptor the runner has would be on for whatever else writes to the pane.
-    sysopen $pane, "/dev/tty", O_WRONLY | O_NONBLOCK or undef $pane if $tell ne "";
+    # Opened anew: not blocking on the descriptor the runner has would be on for whatever else writes to the pane.
+    sysopen $pane, "/dev/tty", $WRONLY_NONBLOCK or undef $pane if $tell ne "";
     sub up { open my $in, "<", "/proc/uptime" or die; (split " ", <$in>)[0] }
     sub keep {
         my $part = shift;
-        # A log removed with its job would fill the disk unseen.
-        for (my $at = 0; $at < length $part && !($told && !(stat $log)[3]);) {
+        for (my $at = 0; $at < length $part;) {
             my $n = syswrite $log, $part, length($part) - $at, $at;
             if (!defined $n) { $why ||= "$!"; last }
             $at += $n;
@@ -634,7 +633,7 @@ copier='use strict;
         if ($shown ne "" && vec $w, fileno $pane, 1) {
             my $n = syswrite $pane, $shown;
             if (defined $n) { substr $shown, 0, $n, "" }
-            elsif (!$!{EAGAIN}) { ($pane, $shown) = (undef, "") }
+            elsif ($! != $EAGAIN) { ($pane, $shown) = (undef, "") }
         }
     }
     if (defined $mark) { syswrite STDOUT, "\n"; take(65536) until $all }
@@ -648,7 +647,7 @@ copier='use strict;
     print $why eq "" ? "copied" : $why, "\n";
     close STDOUT;
     # That child goes on writing, and would die of it with nobody to read.
-    ($told, $over) = 1;
+    undef $over;
     pump() until $all'
 
 # The directory this runner's run is in: the job's, or its prev/ once a later run took the name; none once it is removed.
