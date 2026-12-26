@@ -2785,8 +2785,8 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
         COMMON["judged"] = WATCH.read(JUDGED, judgments)
     if heard is None or JOBS in heard or "running" not in COMMON:
         # A hub that runs again waits for them at its first read: it would else show each unit it reads anew without its jobs.
-        anew = "running" not in COMMON and bool(STALE)
-        COMMON["running"] = WATCH.read(JOBS, lambda: running_jobs(wait=anew))
+        first = "running" not in COMMON and bool(STALE)
+        COMMON["running"] = WATCH.read(JOBS, lambda: running_jobs(wait=first))
         WATCH.processes(JOBS, {j["pid"] for j in COMMON["running"]})
         unread, before = jobs_unread(), COMMON.get("unread")
         again |= live.keys() if unread != before else set()
