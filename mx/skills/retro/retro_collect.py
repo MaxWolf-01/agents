@@ -583,7 +583,7 @@ def digest_of(sid: str, profile: str, title: str, entries: list[dict], records: 
         nonlocal day
         if at is not None and at.date() != day:
             day = at.date()
-            headings[day.isoformat()] = len(lines)
+            headings.setdefault(day.isoformat(), len(lines))  # a transcript's times may step back over midnight, and the day open twice
             lines.append(f"\n## {day.isoformat()}\n")
         lines.append(f"[{at:%H:%M}] {text}" if at else text)
 

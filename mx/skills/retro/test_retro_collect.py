@@ -298,6 +298,21 @@ def test_a_session_that_started_before_the_period_holds_only_the_periods_days() 
     assert "MAX: before" not in digested and "the day before" not in digested
 
 
+def test_a_message_before_the_times_step_back_over_midnight_stays_in_the_period() -> None:
+    """Entries written together carry the times they began at, so one can follow a later one."""
+    t = session(start=SINCE - DAY).says("the day before")
+    t.at = SINCE + timedelta(minutes=1)
+    t.says("just after midnight")
+    t.at = SINCE - timedelta(minutes=5)
+    t.says("just before midnight")
+    t.at = SINCE + timedelta(minutes=9)
+    t.says("later on")
+
+    digested = digest(t).since(SINCE)
+
+    assert "MAX: just after midnight" in digested and "MAX: later on" in digested and "MAX: the day before" not in digested
+
+
 def marked(tmp_path: Path, t: Transcript) -> None:
     """Mark the session's cached digest, so a digest read from the cache is told from one made anew."""
     cached = tmp_path / "data" / "cache" / f".claude-{t.sid}.json"
