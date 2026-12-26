@@ -141,7 +141,9 @@
 # Messages. A job started by an agent tells that agent how it goes, through
 # mx's `session-message`, found on the caller's PATH: once when it ends, and
 # while it runs, once at each of $JOB_REMIND_AT, seconds after its start
-# (default 1 h, 4 h, 12 h and 24 h), but for a `run --until-stopped`. A message names the job, its command
+# (default 1 h, 4 h, 12 h and 24 h), but for a `run --until-stopped`. A call
+# still running at $JOB_REMIND_CALL_AT (default 5 min) is told of there first,
+# where it has returned without its job. A message names the job, its command
 # shortened (or `run`'s --as text) and its exit or its age, and never holds
 # anything of its log. One that does not reach the agent, the end's within $JOB_MESSAGE_WAIT seconds
 # (default a day) and a reminder's before the next one is due, is kept in the
@@ -517,6 +519,7 @@ cmd_exec() {
         unknown="session-message address gave no answer in 5 s"
     rm -f "$dir/agent"
     message_wait=$(caller_var JOB_MESSAGE_WAIT) remind_at=$(caller_var JOB_REMIND_AT)
+    remind_call_at=$(caller_var JOB_REMIND_CALL_AT)
     printf 'pid=%s\nborn=%s\nstarted=%s\ncwd=%s\nawake=%s\ntty=%s\nuntil_stopped=%s\nsession=%s\nagent=%s\nunknown=%s\norigin=%s\ncall=%s\nas=%s\ncmd=%s\n' \
         "$$" "$(born_of $$)" "$(iso)" "$PWD" "$awake" "$tty" "$until_stopped" "$agent_session" "$agent" "$unknown" \
         "$(caller_var MX_ORIGIN_SESSION)" "$call" "$label" "$*" > "$meta"
@@ -660,8 +663,12 @@ waits_on_max() {
 remind() {
     local marks i
     read -ra marks <<<"${remind_at:-3600 14400 43200 86400}"
+    # Of the calls still running after 30 s, nine in ten end within 4 minutes more (agent/research/37).
+    [ "$call" = 0 ] || marks=("${remind_call_at:-300}" "${marks[@]}")
     for i in "${!marks[@]}"; do
         sleep "$(( (w = started + marks[i] - $(now)) > 0 ? w : 0 ))"
+        # A call that has not returned holds its agent, and tells it of the job itself.
+        [ "$call" = 0 ] || [ -d "$dir/claim" ] || continue
         message "Job $name is still running, $(span "${marks[i]}") after it started: \`$what\`. \`job log $name\` shows its output." \
             "$(( ${marks[i+1]:-$(( marks[i] + ${message_wait:-86400} ))} - marks[i] ))"
     done

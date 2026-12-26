@@ -944,6 +944,14 @@ check "a call left running says a message will tell its end" \
     "$(tail -n 1 <<<"$slow")"
 told jt-call-left
 check "and one does, naming the command as --as says, cut at 60 characters" 'Job jt-call-left ended with exit 0 after … s: `nap 2 # and a comment long enough that the message cuts it s…`. `job log jt-call-left` shows its output.' "$(heard)"
+JOB_REMIND_CALL_AT=2 JOB_REMIND_AT="4 30" as_agent "$job" call jt-call-reminded --within 1 -- "$scratch/until-two" "$received" >/dev/null
+told jt-call-reminded
+check "a call left running reminds the agent once at a mark of its own, then at those of every job" \
+    'Job jt-call-reminded is still running, 2 s after it started
+Job jt-call-reminded is still running, 4 s after it started
+Job jt-call-reminded ended with exit 0 after … s' "$(heard | sed 's/: `.*//')"
+JOB_REMIND_CALL_AT=1 JOB_REMIND_AT="2 30" as_agent "$job" call jt-call-held --no-window -- sleep 3
+check "a call that has not returned reminds of nothing" "" "$(heard)"
 asked=$(as_agent "$job" call jt-call-asks --within 20 --as 'ask' -- bash -c 'read -r a < /dev/tty; exit 4')
 check "a call that waits for input says a message will tell its end" \
     "$(asks_line jt-call-asks), and a message will say when it ends" "$asked"
