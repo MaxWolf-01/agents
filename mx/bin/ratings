@@ -232,15 +232,20 @@ def valid(rating, scale: str) -> bool:
 
 def append(log: Path, sha: str, scale: str, rating: int | None, path: str, note: str | None = None,
            text: str | None = None) -> None:
-    """One line, written in one call, so a crash leaves at most a line short rather than a line torn.
+    """One line, written in one call, so a crash leaves at most a line short rather than a line torn. A last line that
+    has no line break, from an editor or a disk that was full, is closed first, or the two would be one that is neither.
 
     A line carries a rating, or with note given a comment in its place, and the text rated where it is one.
     """
     at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     what = {"rating": rating} if note is None else {"note": note}
     of = {"path": path} if text is None else {"path": path, "text": text}
-    with log.open("a") as f:
-        f.write(json.dumps({"sha": sha, "scale": scale, **what, **of, "at": at}) + "\n")
+    line = json.dumps({"sha": sha, "scale": scale, **what, **of, "at": at}).encode() + b"\n"
+    with log.open("ab+") as f:
+        if f.seek(0, 2):
+            f.seek(-1, 2)
+            line = line if f.read(1) == b"\n" else b"\n" + line
+        f.write(line)
 
 
 # ---------------------------------------------------------------- serve
@@ -282,6 +287,7 @@ def serve_cmd(args: ServeArgs) -> None:
     src = source(args.root, args.ext, args.log, args.scale, args.labels)
     if not src.items:
         sys.exit(f"ratings: nothing to rate in {args.root}" + (f" ending in {', '.join(args.ext)}" if args.ext else ""))
+    load(src.log, src.scale)   # refuses a log it could not show, before anything is rated into it
     hosts = allowed_hosts(args.host)
     server = make_server(src.root, src.items, src.log, src.scale, args.host, args.port, hosts, src.labels, args.ask)
     port = server.server_address[1]
@@ -337,7 +343,10 @@ def make_server(root: Path, items: list[dict], log: Path, scale: str, host: str,
                 return self.reply(403, b"forbidden")
             path = self.path.split("?")[0]
             if path == "/":
-                ratings = {sha: r for sha, r in load(log, scale).items() if sha in by_sha}
+                try:
+                    ratings = {sha: r for sha, r in load(log, scale).items() if sha in by_sha}
+                except SystemExit as e:   # what `list` ends on; here it would end the thread, and the browser get no answer
+                    return self.reply(500, str(e).encode())
                 page = TEMPLATE.read_text().replace("/*HOUSE*/", house_css()).replace("/*DATA*/null", inline(
                     {"items": items, "ratings": ratings, "notes": load_notes(log, scale),
                      "root": root.name, "ask": ask, "scale": scale, "values": scale_values(scale, labels)}))

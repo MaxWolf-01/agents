@@ -205,6 +205,22 @@ with urllib.request.urlopen(f"http://127.0.0.1:{server.server_address[1]}/") as 
 check("the page counts no rating of a text edited out", (True, False), (third in page, second in page))
 server.shutdown()
 
+src = ratings.source(str(lines))
+src.log.write_text(src.log.read_text().rstrip("\n"))
+before = ratings.load(src.log, "swipe")
+ratings.append(src.log, src.items[0]["sha"], "swipe", 1, "titles.txt", text="New")
+check("a rating after a last line without its line break keeps both", before | {src.items[0]["sha"]: 1}, ratings.load(src.log, "swipe"))
+server = ratings.make_server(src.root, src.items, src.log, src.scale, "127.0.0.1", 0, labels=src.labels)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+with src.log.open("a") as f:
+    f.write('{"sha": "ca97')
+check("a page over a log cut off in a line says so", 500, status(f"http://127.0.0.1:{server.server_address[1]}", "/"))
+server.shutdown()
+try:
+    ratings.serve_cmd(ratings.ServeArgs(root=str(lines), port=0))
+except SystemExit as e:
+    check("and serve does not start on one, naming the line", True, "is neither a rating nor a note line" in str(e))
+
 src = ratings.source(str(passages))
 ratings.append(src.log, src.items[0]["sha"], "swipe", 1, "intros.md")
 check("a passage is one line of the plain list", ["Good\tOne line, then another."], listed(passages).splitlines())
