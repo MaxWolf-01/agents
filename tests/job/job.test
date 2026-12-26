@@ -586,6 +586,12 @@ check "spaces, quotes, globs and newlines survive the pane" \
 two
 lines' "$(cat "$JOB_STATE_DIR/jt-args/log")"
 
+# --- a --tty job's log, under a directory tmux would read a time or a format in
+
+JOB_STATE_DIR="$scratch/100%H#S" "$job" run jt-percent --tty -- echo shown >/dev/null
+JOB_STATE_DIR="$scratch/100%H#S" "$job" wait jt-percent --deadline 20 >/dev/null
+check "a --tty job's output is in its log, whatever its directory's name" shown "$(tr -d '\r' < "$scratch/100%H#S/jt-percent/log")"
+
 # --- one name started twice at once
 
 for i in 1 2 3 4; do

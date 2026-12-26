@@ -537,8 +537,10 @@ cmd_exec() {
         # tmux drops what a pipe-pane has not taken yet when it is closed, so the end is told in the pane's own output,
         # by a control sequence that no terminal knows.
         # tmux starts the copier on its own time, so the runner holds the pipe for it until a first line says it has it.
-        own_tmux pipe-pane -t "$pane_id" "exec > /proc/$$/fd/$answer; echo; $(printf 'PATH=%q exec %q __copy %q "" "job %s ended"' \
-            "$PATH" "$self" "$log" $$)" && read -r _ <&"$answer"
+        # tmux reads a format and a time's % in the command it is given, so each is doubled.
+        copier_line="exec > /proc/$$/fd/$answer; echo; $(printf 'PATH=%q exec %q __copy %q "" "job %s ended"' "$PATH" "$self" "$log" $$)"
+        copier_line=${copier_line//%/%%}
+        own_tmux pipe-pane -t "$pane_id" "${copier_line//#/##}" && read -r _ <&"$answer"
         exec {said}<"/dev/fd/$answer" {answer}>&-
         "${wrap[@]}" env PERL_BADLANG=0 perl -e "$in_env" "$dir/env" "$@" {said}<&-
         rc=$?
