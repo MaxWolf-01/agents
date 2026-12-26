@@ -223,6 +223,18 @@ _Avoid_: thread (reads as something branched off a larger one), conversation, pe
 What a session has in mind at one time, in one context window. A session has one after another, and what one knew reaches the next only as far as it was written down.
 _Avoid_: session (for what ends at a `/clear`), context (bare, where a ticket context could be meant)
 
+**Session id**:
+What names one session for good, on every machine and base harness, and says nothing of it. An id given up where two sessions turn out to be one leads to the other.
+_Avoid_: session number, the base harness's session id (a context's)
+
+**Short form**:
+The start of a session id, by which the user and agents call the session.
+_Avoid_: short id, handle, number
+
+**Session record**:
+What mx keeps of a session on the machine it runs on: its id, its names, every context it has had, and which process goes on with it.
+_Avoid_: registry entry (a base harness's of a process), transcript
+
 **Smart zone**:
 The stretch of a context window within which reasoning stays sharp; the limit is a fraction of the window, not a feeling.
 _Avoid_: context budget, token budget

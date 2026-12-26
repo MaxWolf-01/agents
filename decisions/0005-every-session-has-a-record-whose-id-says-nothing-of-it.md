@@ -1,0 +1,74 @@
+# 5. Every session has a record of mx's own, whose id says nothing of it
+
+Date: 2026-12-26
+
+## 1 Problem
+
+A session outlasts its contexts, and each base harness gives an id to a context alone.
+The user and other agents had nothing to call a session by that a handoff, a `/clear` or a rename did not take away.
+Two processes could also go on with one session, neither knowing what was said in the other.
+
+A first build gave each session a number from 1 to 999, out of a range per machine, and gave a number again after 90 days.
+max refused it on 2026-12-26: a number then said which machine the session began on, and every new machine needed a range.
+
+## 2 Decision
+
+Four things are kept apart, so that changing one touches no other:
+
+- **What names a session** is a random id, made where the session starts.
+- **What the user calls it** is the start of that id, which one function cuts (`short`), and beside it the name that follows the work.
+- **Who holds it** is the process that last went on with it.
+- **Which machine has it** is the one whose directory its record is in, with a count of its moves.
+
+Every session mx's hooks run in has a record, a worker's and a print-mode run's too.
+An id costs a small file and nothing else, while a rule for who deserves one would tie the id to a role.
+No record is ever deleted, so what a prompt waits for reads only the records written since its process began.
+
+A record is one JSON file in the state directory of the machine the session runs on.
+Beside the records, a small file per context, and per id given up at a pickup, names the session it leads to.
+Only that machine's hooks and mx's commands write there, under one lock.
+Other machines read it from the copies that `session-copies` pulls every two minutes.
+
+One process at a time goes on with a session.
+Whether another has it open is worked out at each prompt from whether that process runs, so nothing has to be cleaned up after one that died.
+
+## 3 Non-goals
+
+- Going on with a session from another machine's copy as the same session: the copy can be minutes old, so it goes on as a fork.
+- A session's turns: they stay in the base harness's own transcript.
+
+## 4 What happens where something fails
+
+Each check is in `mx/adapters/test_record.py`, and those of a second process, of two at once and of a record that cannot be kept run in the real programs too (`test_record_full_path.py`).
+
+| What fails | What happens | Check |
+| --- | --- | --- |
+| A process dies with the session open | It no longer runs, so the next one goes on | `a_session_keeps_its_id_through_…_a_crash_…` |
+| A process dies between two writes of the record | The next prompt finishes what was begun | `a_process_that_dies_between_any_two_writes_…` |
+| A second process comes, or two come at once | The first to prompt goes on; the other is refused before its model runs, told where the session is open, and has its message back | `a_second_process_is_refused_…`, `of_two_processes_that_resume_…` |
+| The first closes, and the second, opened before its last turns, goes on | It is refused once and told that those turns are missing in it | `a_process_that_went_on_without_the_newest_turns_…` |
+| Two contexts pick up one handoff | The first joins the session, the second is a session of its own that names it | `only_the_first_to_pick_a_handoff_up_…` |
+| Two machines go on with a session while apart | The one it was moved to last has it; the other goes on as a fork once it hears of the move | `of_two_machines_that_went_on_apart_…` |
+| A session is gone on with from the copy of a sleeping machine | It is a fork | `from_the_copy_of_another_machine_…` |
+| A machine does not answer | A reader shows the last copy and names the machine | `a_reader_on_any_machine_…` |
+| A record, or what leads to it, is damaged | The session keeps its id where either can still be read; the record is begun anew, and what is left of it stays beside it | `a_damaged_record_…` |
+| An older mx and a newer one share the directory | Each fills in the fields it misses and keeps those it does not know | `an_older_and_a_newer_mx_…` |
+| An older mx, which kept no record, has the session open | The base harness's own list of its processes says so, and the second is refused | `a_session_an_older_mx_has_open_…` |
+| The record cannot be read or written, or a lock hangs | After 4 seconds at most the session goes on without it, and the user is told once | `where_the_record_fails_…` |
+
+A refusal that is wrong is stepped past with `sessions free <short form>`, which the refusal itself names.
+A file `off` in `~/.local/state/mx/sessions/` stops the records altogether, and removing it starts them again.
+
+## 5 Alternatives
+
+- **The base harness's own id of the first context:** nothing new to make, but it is 36 signs long, differs in form between base harnesses, and a session that begins on a move or a pickup has two of them.
+- **A number:** the shortest to say, but keeping it unique takes a range or a counter that every machine shares, or an authority to ask.
+- **A service that holds every record:** one answer everywhere at once, and no session starts while it is away.
+- **A lease that the holding process renews:** needs a clock and a process that renews it, and a laptop that slept has lost its sessions.
+- **Letting a second process go on, with a warning:** both have the session's id and neither has the whole of it.
+
+## 6 Costs
+
+- Each prompt waits for a small Python program, about a tenth of a second.
+- Two machines that have not heard of each other can begin two sessions with one short form. Either is then named by a sign more, and commands list both.
+- What each base harness says of a `/clear` or a fork is its own, and each new version can change it. The checks in the real programs are what notices.

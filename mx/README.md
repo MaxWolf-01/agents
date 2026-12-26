@@ -7,7 +7,7 @@ mx is a plugin for Claude Code and Antigravity for working with many agents at o
 - **Dispatch**: one orchestrator hands each ticket to a fresh worker in a worktree of its own, on this machine or another, and lands what comes back.
 - **The review page and the show**: a landing reaches you as a diff with the agent's reasoning on the lines it concerns, which [`diffview`](bin/diffview) renders, and, unless the diff makes the change plain, a page explaining what was built.
 - **The session page**: one page per session you sit at, with what waits on you, what comes next and, at the top of its timeline, what the agent does now.
-- **Commands and hooks**: the scripts under [`bin/`](bin/) that skills call, and the hooks that keep the session page, the context checkpoint and Antigravity's list of running sessions current, wired in [`hooks/hooks.json`](hooks/hooks.json) for Claude Code and in [`hooks.json`](hooks.json) for Antigravity.
+- **Commands and hooks**: the scripts under [`bin/`](bin/) that skills call, and the hooks that keep the session page, each session's record, the context checkpoint and Antigravity's list of running sessions current, wired in [`hooks/hooks.json`](hooks/hooks.json) for Claude Code and in [`hooks.json`](hooks.json) for Antigravity.
 
 Tests, the `tracker` and `dispatch` scripts, which refuse what the rules forbid, and a reviewer in a fresh context catch what a machine can check; what needs you is put in front of you as something to look at, at a few numbered stops.
 
@@ -75,6 +75,7 @@ The [reading list](../resources/README.md) has everything collected in December 
 - `hosts`: the machines that run workers, what each has free, and where the next worker goes, from a list in `~/.config/machines.json`.
 - `ratings`: rate a folder of files or texts one at a time in the browser.
 - `notify`: a desktop notification that stays up while something waits on you, with a button to its tmux session.
+- `sessions`: what this machine's sessions are and do. `sessions id` prints the id mx gave the one it runs in, whose first five signs you call it by; `sessions records` finds one on any machine by its id, a name it has or had, or a context's id, and `sessions free` lets a second window go on with it.
 - `session-index`: name, tag and search past Claude Code sessions.
 - `ccx`, short for `extract-conversation.py`: a Claude Code session's conversation as text, without its tool calls.
 - `gh-asset`: upload an image for a GitHub PR or issue.

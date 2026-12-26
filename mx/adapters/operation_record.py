@@ -144,9 +144,10 @@ def record_in(root: Path, id: str) -> dict | None:
         return None
 
 
-def recorded_under(root: Path) -> list[dict]:
-    """Every record but one its session has given up."""
-    return [record for path in sorted(root.glob("*.json")) if not leads_to(root, path.stem) and (record := record_in(root, path.stem))]
+def recorded_under(root: Path, since: float = 0) -> list[dict]:
+    """Every record written since then, but one its session has given up."""
+    paths = [path for path in sorted(root.glob("*.json")) if not since or path.stat().st_mtime >= since]
+    return [record for path in paths if not leads_to(root, path.stem) and (record := record_in(root, path.stem))]
 
 
 def by_context(context: str, root: Path | None = None) -> dict | None:
@@ -323,7 +324,8 @@ def set_aside(id: str) -> str:
 
 def left_by(pid: int) -> str:
     """The context the process was last heard of in; a base harness may run no hook as it leaves one."""
-    return max((r["held"] for r in recorded_under(records()) if holds_it(r["held"], pid)), key=lambda h: h["last"], default={"context": ""})["context"]
+    held = [record["held"] for record in recorded_under(records(), opened(pid) - 1) if holds_it(record["held"], pid)]
+    return max(held, key=lambda h: h["last"], default={"context": ""})["context"]
 
 
 def context_of(adapter, context: str, now: float, why: str) -> dict:
