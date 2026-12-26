@@ -1618,6 +1618,14 @@ def takes_gzip(accepted: str | None) -> bool:
 MARKDOWN_SUFFIXES = (".md", ".markdown")
 
 
+def house_font(name: str) -> tuple[int, bytes, str]:
+    """The answer to a request for one of the house fonts' files: its status, its body and its type."""
+    font = FONTS / name
+    if not re.fullmatch(r"[\w-]+\.(css|woff2)", name) or not font.is_file():
+        return 404, b"no such house font", "text/plain"
+    return 200, font.read_bytes(), "text/css; charset=utf-8" if font.suffix == ".css" else "font/woff2"
+
+
 def markdown_page(path: Path, body: bytes) -> bytes:
     """A markdown file as a page in the house style: its frontmatter as the YAML it is, then its text rendered,
     titled by its first heading, with a button and the key y that copy the file as written. Raw HTML in it shows as
@@ -5737,7 +5745,7 @@ ROUTES = (
     Route("GET", TRELLIS_PATH + "/<name>", lambda h: h.trellis()),
     Route("GET", "/static/tokens.css", lambda h: h.house_tokens(),
           doc="""the house tokens: the one palette every page the hub writes links."""),
-    Route("GET", "/static/fonts/<name>", lambda h: h.house_font(),
+    Route("GET", "/static/fonts/<name>", lambda h: h.send(*house_font(h.rest)),
           doc="""the house fonts: `fonts.css` and the files it names."""),
     Route("GET", "/static/streams.js", lambda h: h.send(200, STREAMS.read_bytes().replace(b"__KEEPALIVE__", str(KEEPALIVE).encode()),
                                                           "text/javascript; charset=utf-8")),
@@ -5961,11 +5969,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def house_tokens(self) -> None:
         self.send(200, TOKENS.read_bytes(), "text/css; charset=utf-8")
-
-    def house_font(self) -> None:
-        if not re.fullmatch(r"[\w-]+\.(css|woff2)", self.rest) or not (font := FONTS / self.rest).is_file():
-            return self.send(404, b"no such house font", "text/plain")
-        self.send(200, font.read_bytes(), "text/css; charset=utf-8" if font.suffix == ".css" else "font/woff2")
 
     def stand_in(self) -> None:
         view = unit_read(urllib.parse.unquote(self.rest))

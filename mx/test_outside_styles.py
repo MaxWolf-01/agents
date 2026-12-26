@@ -13,7 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILT = {"node_modules", "__pycache__", "site"}  # site: docs/figures/story/build.py's output
-ELSEWHERE = r"""["']?(?:https?:)?//"""
+ELSEWHERE = r"""["']?(?:https?:)?//(?!127\.0\.0\.1)"""
 ASKS = re.compile(rf"""<link\b(?=[^>]*\brel\s*=[^>]*(?:stylesheet|preconnect|preload))[^>]*\bhref\s*=\s*{ELSEWHERE}[^>]*>"""
                   rf"""|@import\s+(?:url\(\s*)?{ELSEWHERE}[^;]*|@font-face\s*\{{[^}}]*url\(\s*{ELSEWHERE}[^)]*""", re.I)
 

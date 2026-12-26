@@ -24,15 +24,16 @@ def test_a_page_gets_the_house_css_where_it_linked_it_and_a_second_run_brings_it
     page = tmp_path / "index.html"
     page.write_text('<head><' 'link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader&display=swap">\n'
                     '<link rel="stylesheet" href="../fonts/fonts.css">\n<link href="tokens.css" rel="stylesheet">\n'
-                    '<link rel="icon" href="a.svg"><style>:root { --page: 70rem }</style></head><p>\\1 text')
+                    '<link rel="icon" href="a.svg"><style>:root { --page: 70rem }</style></head><script src="../house-style/keys.js"></script><p>\\1 text')
     house_css.main((page,))
     first = page.read_text()
     assert "tokens.css\"" not in first and "fonts.css\"" not in first and '<link rel="icon" href="a.svg">' in first
     assert first.index("--ground:") < first.index("--page: 70rem"), "the page's own rules no longer win over the house's"
     assert "googleapis" not in first
+    assert "window.pageKeys =" in first, "the page loads its keys from beside it"
     assert first.endswith("<p>\\1 text")
     assert set(re.findall(r"url\((.{5})", first)) == {"data:"}, "the page asks for a file beside it"
-    page.write_text(first.replace("--ground:", "--stale:"))
+    page.write_text(first.replace("--ground:", "--stale:").replace("pageKeys", "staleKeys"))
     house_css.main((page,))
     assert page.read_text() == first
 
@@ -63,6 +64,8 @@ with sync_playwright() as pw:
                                  args=[f"--mx-run={os.environ.get('MX_RUN') or os.getcwd()}"])
     page = browser.new_page()
     page.route(re.compile(r"^https?://(?!127\.0\.0\.1)"), lambda route: None)
+    threw = []
+    page.on("pageerror", lambda e: threw.append(str(e)))
     page.clock.install()
     page.goto(url, wait_until="commit")
     page.wait_for_function("document.readyState === 'complete'", timeout=60000)
@@ -71,7 +74,7 @@ with sync_playwright() as pw:
     page.evaluate(act)
     page.clock.run_for(60_000)
     page.wait_for_function(took, timeout=30000)
-    print(json.dumps(loaded))
+    print(json.dumps({"loaded": loaded, "threw": threw}))
 """
 
 
@@ -112,7 +115,7 @@ def demo_alone(tmp_path: Path) -> str:
 
 
 # What a reader does first on each page, and what shows that it took, a minute later by the page's clock.
-SWITCHES = ("window.was = document.documentElement.dataset.theme; document.querySelector('.scheme').click()", "document.documentElement.dataset.theme !== was")
+SWITCHES = ("window.was = document.documentElement.dataset.theme; document.getElementById('scheme').click()", "document.documentElement.dataset.theme !== was")
 WORKS = {
     "board": ("document.querySelector('#modes [data-gmode=all]').click()", "document.getElementById('gunloaded').checkVisibility()"),
     "blind_test": ("document.getElementById('reveal-button').click()", "document.getElementById('answer').textContent.startsWith('Q1 blind')"),
@@ -136,4 +139,4 @@ def test_a_page_completes_and_works_in_its_own_fonts_with_every_outside_request_
     done = subprocess.run(["uv", "run", "--quiet", "--with", "playwright", "python", "-", json.dumps([request.getfixturevalue(name), FAMILIES, WORKS[name]])],
                           input=PROBE, capture_output=True, text=True, timeout=180, env=os.environ)
     assert done.returncode == 0, done.stderr[-2000:]
-    assert json.loads(done.stdout) == [["loaded"]] * len(FAMILIES)
+    assert json.loads(done.stdout) == {"loaded": [["loaded"]] * len(FAMILIES), "threw": []}

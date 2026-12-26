@@ -57,6 +57,14 @@ def test_every_page_the_hub_writes_takes_the_house_palette_from_the_stylesheet_i
     assert [name for name, text in pages.items() if fonts in text] == ["the hub tab", "a markdown file"]
 
 
+@pytest.mark.parametrize(("name", "status", "kind"), [
+    ("fonts.css", 200, "text/css; charset=utf-8"), ("newsreader-latin-opsz-normal.woff2", 200, "font/woff2"),
+    ("no-such-face.woff2", 404, "text/plain"), ("OFL-Newsreader.txt", 404, "text/plain"), ("../house-style/tokens.css", 404, "text/plain"),
+])
+def test_the_house_fonts_are_served_and_nothing_else_beside_them(w: InProcess, name: str, status: int, kind: str) -> None:
+    assert w.hub.house_font(name)[::2] == (status, kind)
+
+
 @pytest.mark.parametrize(("name", "body", "kind"), [
     *((name, b"a = 1\n", "text/plain; charset=utf-8") for name in ("periods.toml", "a.yaml", "flake.nix", "run.sh", "notes.md")),
     ("index.html", b"a = 1\n", "text/html"), ("data.json", b"a = 1\n", "application/json"), ("fig.png", b"a = 1\n", "image/png"),

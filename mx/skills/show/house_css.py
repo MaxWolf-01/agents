@@ -8,8 +8,9 @@ house tokens. About 420 KB.
 
 With no page, it goes to stdout. Each page given has it written into its head, in place, as `<style data-house>`: where
 the page links `tokens.css` or `fonts.css`, the links making way for it, or over the one an earlier run wrote, so a
-second run brings a page up to date. A link to Google's fonts goes too. Everything else on the page stays as it is, its own rules after the house's still
-winning over them.
+second run brings a page up to date. A page that loads the house's `keys.js` gets it written in too, as
+`<script data-house>`, and a link to Google's fonts goes. Everything else on the page stays as it is, its own rules
+after the house's still winning over them.
 
 Exits 1, naming the page and writing none, where one cannot be read, or has neither a link nor an earlier `<style data-house>`.
 
@@ -27,8 +28,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 FACES = HERE / "fonts" / "fonts.css"
 TOKENS = HERE / "house-style" / "tokens.css"
+KEYS = HERE / "house-style" / "keys.js"
 
 PLACE = re.compile(r"""<link\b[^>]*\bhref=["']?(?:[^"'>\s]*/)?(?:tokens|fonts)\.css["']?[^>]*>|<style data-house>.*?</style>""", re.S)
+KEYS_PLACE = re.compile(r"""<script\b[^>]*\bsrc=["']?(?:[^"'>\s]*/)?keys\.js["']?[^>]*></script>|<script data-house>.*?</script>""", re.S)
 GOOGLES = re.compile(r"<link\b[^>]*//fonts\.(?:googleapis|gstatic)\.com[^>]*>\s*")
 
 
@@ -59,7 +62,8 @@ def house_css() -> str:
 
 
 def filled(page: str, css: str) -> str:
-    """`page` with `css` at the first place it has for it, and its other places gone."""
+    """`page` with `css` at the first place it has for it, its other places gone, and `keys.js` where it loads that."""
+    page = KEYS_PLACE.sub(lambda _: f"<script data-house>\n{KEYS.read_text()}</script>", page)
     first = PLACE.search(page)
     return page[:first.start()] + f"<style data-house>\n{css}</style>" + PLACE.sub("", page[first.end():])
 
