@@ -190,3 +190,28 @@ def commit(repo: Path, message: str) -> str:
 
 def git(at: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=at, capture_output=True, text=True, check=True).stdout.strip()
+
+
+@pytest.mark.parametrize(("says", "ends"), [(b"3\n", "3"), (b"full\n", on_host.FULL), (b"\n", "")])
+def test_a_wait_goes_on_where_the_log_stops_and_answers_how_the_run_ended(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, says: bytes, ends: str) -> None:
+    """The line drops twice, once while the run prints and once as it is asked how it ended."""
+    printed, shown = b"one\ntwo\nthree\n", []
+    drops = iter([True, False, True, False, False])
+
+    def heard(command: Sequence[str], hear: Callable[[bytes], object]) -> int:
+        dropped = next(drops)
+        _, _, script, *args = shlex.split(command[-1])
+        if script == on_host.STATUS:
+            return 255 if dropped else hear(says) or 0
+        came = printed[int(args[-1]) - 1:]
+        for piece in (came[:4],) if dropped else (came[:2], came[2:]):
+            hear(piece)
+        return 255 if dropped else 0
+
+    monkeypatch.setattr(on_host, "heard", heard)
+    monkeypatch.setattr(on_host, "answer_of", lambda ask: next(answer for answer in iter(ask, object()) if answer is not None))
+    with open(tmp_path / "log", "w+b") as log:
+        assert on_host.wait("u@box", "t", log, shown.append) == ends
+        log.seek(0)
+        assert log.read() == b"".join(shown) == printed

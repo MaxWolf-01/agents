@@ -14,9 +14,9 @@ held_by = ["tests/hosts/*.test"]
 misses = 52
 held_by = ["mx/skills/retro/test_placed.py"]
 
-# What is left follows a run's output as it comes.
+# What is left starts the ssh that follows a run and reads it as it comes.
 ["mx/skills/run-checks/on_host.py"]
-misses = 18
+misses = 14
 held_by = ["mx/skills/run-checks/test_run_checks.py"]
 
 # What is left performs the steps: git, ssh, and the terminal.

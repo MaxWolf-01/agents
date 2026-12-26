@@ -2,6 +2,7 @@
 git, rsync and pytest are the real ones. The oracles: the command's own exit, output and files, and what is left in the
 machine's home and process table."""
 
+import fcntl
 import json
 import os
 import select
@@ -139,6 +140,23 @@ def test_a_call_that_failed_waits_for_no_busy_machine(repo: Path) -> None:
     commit(repo, "test_t.py", TESTS + "\ndef test_broken(): assert False\n")
     done = run(repo, "uv", "run", "--quiet", "--with", "pytest", "pytest", "-q")
     assert done.returncode == 1 and "ran nowhere: test_t.py::test_forward (needs gpu)" in done.stderr, done.stderr
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_what_a_run_prints_reaches_a_reader_slower_than_it_whatever_ssh_does_to_its_stderr(repo: Path) -> None:
+    """2026-12-27, under `job run`: ssh makes the stderr it is given non-blocking, which was one pipe with stdout, and a write to the full pipe ended the call."""
+    unblocks = "python3 -c 'import os; os.set_blocking(2, False)'; echo ssh says >&2\n"
+    executable(repo.parent / "bin/ssh", SSH.replace("\n", f"\n{unblocks}", 1))
+    ours, theirs = os.pipe()
+    fcntl.fcntl(theirs, fcntl.F_SETPIPE_SZ, 4096)  # a write of what comes at once always finds it full
+    call = subprocess.Popen([str(COMMAND), "sh", "-c", "seq 100000; exit 3"], cwd=repo, stdout=theirs, stderr=theirs)
+    os.close(theirs)
+    with open(ours, "rb") as reader:
+        lines = reader.read().decode().splitlines()
+    assert call.wait() == 3, lines[-5:]
+    assert [line for line in lines if line.isdigit()] == [str(number) for number in range(1, 100001)]
+    assert "ssh says" in lines[lines.index("100000"):], "what ssh said while it followed the run"
 
 
 @pytest.mark.starts_process

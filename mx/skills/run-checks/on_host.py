@@ -21,6 +21,7 @@ import pwd
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterable, MutableMapping, Sequence
 from dataclasses import dataclass
@@ -250,26 +251,40 @@ def wait(host: str, tree: str, log: BinaryIO, show: Callable[[bytes], object] = 
     """Follow the run until it has ended, `log` holding what it printed, continued where it stops, and `show` given each
     new piece. The run's exit status; FULL where the machine had no slot after all, GONE where it no longer holds the
     tree, empty where the run was cut off, and None once the host has not answered for GIVE_UP."""
+    def mirror(new: bytes) -> None:
+        log.write(new)
+        log.flush()
+        show(new)
+
     def ask() -> str | None:
         log.seek(0, os.SEEK_END)
-        following = subprocess.Popen(reaching(host, FOLLOW, tree, str(log.tell() + 1)), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
-        try:
-            while new := os.read(following.stdout.fileno(), 65536):
-                log.write(new)
-                log.flush()
-                show(new)
-        except BaseException:  # a caller stopped here leaves the run going, and no connection to it
-            following.kill()
-            raise
-        finally:
-            following.stdout.close()
-            following.wait()
-        if following.returncode:
+        status: list[bytes] = []
+        if heard(reaching(host, FOLLOW, tree, str(log.tell() + 1)), mirror) or heard(reaching(host, STATUS, tree), status.append):
             return None
-        asked = subprocess.run(reaching(host, STATUS, tree), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
-        return None if asked.returncode else asked.stdout.strip()
+        return b"".join(status).decode().strip()
 
     return answer_of(ask)
+
+
+def heard(command: Sequence[str], hear: Callable[[bytes], object]) -> int:
+    """The command's exit status, `hear` given each piece it prints as it comes. Its stderr goes to this process's once it
+    has ended: ssh makes the stderr it is given non-blocking for everyone who holds it, this process's stdout among them
+    where the two are one pipe."""
+    with tempfile.TemporaryFile() as errors:
+        running = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors)
+        try:
+            while new := os.read(running.stdout.fileno(), 65536):
+                hear(new)
+        except BaseException:  # a caller stopped here leaves the run going, and no connection to it
+            running.kill()
+            raise
+        finally:
+            running.stdout.close()
+            running.wait()
+        errors.seek(0)
+        sys.stderr.write(errors.read().decode(errors="replace"))
+        sys.stderr.flush()
+    return running.returncode
 
 
 def answer_of(ask: Callable[[], str | None], sleep: Callable[[float], None] = time.sleep,
