@@ -75,7 +75,7 @@ def pages(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def picked_up(in_process: Callable[..., subprocess.CompletedProcess]) -> Callable[[Path], subprocess.CompletedProcess]:
-    return lambda path: in_process(lambda: sys.exit(1 if pickup.pick_up(path, lambda page: None) else 0))
+    return lambda path: in_process(lambda: sys.exit(1 if pickup.pick_up(path, lambda *pages: None) else 0))
 
 
 @pytest.mark.starts_process
@@ -96,6 +96,7 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
     transcript = tmp_path / "claude-config" / "projects" / "-lamp" / "old-1.jsonl"
     transcript.parent.mkdir(parents=True)
     transcript.write_text("")
+    transcript.with_name("new-1.jsonl").write_text("")
     monkeypatch.setenv("HOME", str(tmp_path))
     register = tmp_path / ".local" / "state" / "dispatch" / "sessions"
     register.parent.mkdir(parents=True)
@@ -114,7 +115,8 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
     assert git(agent, "status", "--porcelain", "--untracked-files=no").splitlines() == ["M  tickets/ledger.md"], "what was staged stays staged"
     assert (pages / "new-1" / "previous").read_text() == "old-1\n"
     awaited("pickup.py render")
-    assert "new-1" in (before / "index.html").read_text(), "the page before links forward"
+    assert re.search(r'data-to="new-1">Went on in .*>A3</a>', (before / "index.html").read_text()), "the page before says where its to-do went"
+    assert "Ask the bank for its statements" in (pages / "new-1" / "index.html").read_text(), "and the new one is there with it"
     [again] = re.findall(r"read it again with `(.+?)`", done.stderr)
     assert subprocess.run(again, shell=True, capture_output=True, text=True).stdout == HANDOFF, "git still has what the Bash tool may have cut short"
 

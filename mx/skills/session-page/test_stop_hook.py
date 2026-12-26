@@ -361,6 +361,19 @@ def test_the_page_opens_on_the_first_render_where_no_hub_answers_and_never_where
     assert said == [(page, "started a browser")] * opens + [(page, why)] * (3 - opens)
 
 
+def test_the_page_a_pickup_rendered_before_the_first_turn_opens_at_the_end_of_it(
+    worked_example: Path, unrecorded: Path, opened: list[str], run: Callable[[dict], None], attended: Path,
+) -> None:
+    """The page is there already, with what the session carries, and nobody was shown it."""
+    page = worked_example / PAGE
+    page.write_text("rendered by the pickup")
+    before = min(r.stat().st_mtime_ns for r in session_page.own_records(worked_example)) - 1
+    os.utime(page, ns=(before, before))
+    for _ in range(2):
+        run(payload(worked_example, unrecorded))
+    assert opened == [str(page)]
+
+
 def test_a_render_opens_no_artefact_the_turns_record_links(
     worked_example: Path, unrecorded: Path, opened: list[str], capsys: pytest.CaptureFixture, run: Callable[[dict], None],
     attended: Path,

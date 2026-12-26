@@ -309,6 +309,9 @@ button.id:hover { color: var(--accent); }
 .t-type { display: inline-flex; color: var(--muted); }
 /* a row's note field, under the row and as wide as the column's content, lined up with the row's left edge */
 .note-in.t-note { margin: 0.2rem 0 0.4rem; width: 100%; }
+/* what a later session took over, which its page holds now */
+.t-on { margin: 0.2rem 0 0.9rem; color: var(--muted); font-size: 0.86rem; line-height: 1.5; }
+.t-on a { color: var(--accent); }
 /* what was answered: folded to its count under what waits, a row its tag, its words and its answer */
 .past-list { margin-top: 0.9rem; }
 .past-list[hidden] { display: none; }

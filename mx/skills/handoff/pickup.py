@@ -8,14 +8,14 @@
 After printing it, `git rm`s the handoff in the agent repo that holds it and commits that removal
 alone. Where another session wrote it, this session's directory (the one `session-page` prints) gets
 `previous`, naming that session, unless it has one already; that session's page is then rendered
-again from its transcript, in the background, so that it links forward. A handoff that names no
+again from its transcript, in the background, so that it links forward and says what went on here. A handoff that names no
 session or says `purpose: fork`, as older ones may, one this session wrote itself, and the pickup of
 a dispatched worker or a print-mode session link nothing.
 
 Before a handoff another session wrote comes what that session left open, where it left anything: the
 questions, to-dos and plan steps its page holds open, its jobs that still run, and the dispatched workers it has not
 seen end (`left_open.py`). A page this session links from takes them over, unless a record of its own already uses one of
-their tags. No host but this machine is asked for any of it.
+their tags, and is rendered with them at once. No host but this machine is asked for any of it.
 
 What it did is said on stderr, before the handoff, with the command that shows the handoff again
 from git. Exits 1, saying why and having done nothing, where the file is no handoff directly under
@@ -62,9 +62,10 @@ class Args:
 
 
 def main() -> None:
-    if sys.argv[1:2] == ["render"]:  # the detached child, told the directory of the page
-        directory = Path(sys.argv[2])
-        return session_log.log(directory.name, picked_up=render(directory))
+    if sys.argv[1:2] == ["render"]:  # the detached child, told the directory of each page
+        for directory in map(Path, sys.argv[2:]):
+            session_log.log(directory.name, picked_up=render(directory))
+        return None
     args = tyro.cli(Args, description=__doc__)
     if (args.handoff is None) == (not args.preview):
         sys.exit("pickup.py takes a handoff, or --preview with a session's id")
@@ -73,8 +74,8 @@ def main() -> None:
     sys.exit(1 if pick_up(args.handoff.resolve(), start_render) else 0)
 
 
-def pick_up(handoff: Path, renders: Callable[[Path], object]) -> bool:
-    """Whether git refused to remove the handoff. `renders` renders the page of the session it is linked to."""
+def pick_up(handoff: Path, renders: Callable[..., object]) -> bool:
+    """Whether git refused to remove the handoff. `renders` renders the pages in the directories it is given."""
     if handoff.parent.parts[-2:] != ("agent", "handoffs") or not handoff.is_file():
         sys.exit(f"{handoff} is no file directly under an agent/handoffs/ directory")
     if refused := uncommitted(handoff):
@@ -82,9 +83,9 @@ def pick_up(handoff: Path, renders: Callable[[Path], object]) -> bool:
     text = handoff.read_text()
     linked, before = link(text)
     say(f"linked: {linked}")
-    brought = brings(text)
-    if before:
-        renders(before)
+    brought, record = brings(text)
+    if pages := [d for d in (record and record.parents[1], before) if d]:
+        renders(*pages)
     retired, failed = retire(handoff)
     say(f"retired: {retired}")
     # the status comes first: a tool that cuts a long output short keeps its start
@@ -104,19 +105,19 @@ def preview(session: str, ask: Ask = asked) -> None:
     print(said(left, f"`turns/{CARRIED}` in this session's directory"), end="")
 
 
-def brings(text: str, ask: Ask = asked) -> str:
-    """What the session the handoff continues left open, put on this session's page where it can be, as the text that goes
-    before the handoff. A page that cannot be read keeps no handoff from being picked up."""
+def brings(text: str, ask: Ask = asked) -> tuple[str, Path | None]:
+    """What the session the handoff continues left open, as the text that goes before the handoff, and the record of it on
+    this session's page, where that can take it. A page that cannot be read keeps no handoff from being picked up."""
     before = continues(text)
     if not before or before == session_id():
-        return ""
+        return "", None
     try:
         left = left_open(before, ask)
     except (RecordError, OSError) as e:
         say(f"left open: not known: {e}")
-        return ""
+        return "", None
     record = put_on_page(left)
-    return f"{told}\n" if (told := said(left, str(record or ""))) else ""
+    return f"{told}\n" if (told := said(left, str(record or ""))) else "", record
 
 
 def say(line: str) -> None:
@@ -160,9 +161,9 @@ def continues(text: str) -> str:
     return session if isinstance(session, str) and re.fullmatch(r"[\w-]+", session) else ""
 
 
-def start_render(directory: Path) -> None:
+def start_render(*directories: Path) -> None:
     """In a process of its own, since reading a long session's transcript and rendering its page takes seconds."""
-    subprocess.Popen([sys.executable, __file__, "render", str(directory)],
+    subprocess.Popen([sys.executable, __file__, "render", *map(str, directories)],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 

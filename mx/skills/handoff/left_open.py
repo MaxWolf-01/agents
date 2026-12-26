@@ -2,7 +2,8 @@
 page holds open, and the jobs and dispatched workers that still run, its own and those of the contexts before it.
 
 The new session's page takes them over as they stand: the questions and to-dos, under their own tags, as the record
-`session_page.CARRIED`, and the plan steps as the new `plan`.
+`session_page.CARRIED`, and the plan steps as the new `plan`. From then on they wait there alone: the page before reads that
+record and links to them (`session_page.taken_over`), so a session's items go to the first that picks them up.
 A context's jobs are those whose meta names it, and its workers those `dispatch` has it on its register for.
 Only this machine is asked, and only for these, so a worker's line says what was last known of it here.
 """

@@ -11,10 +11,12 @@ The oracle is the first two criteria of the ticket a-pickup-brings-what-was-left
 """
 
 import json
+import re
 import shutil
 import subprocess
 import sys
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -22,6 +24,7 @@ import pytest
 import pickup
 import session_page
 from left_open import left_open, put_on_page, said
+from session_page import strip_tags
 from session_plan import PlanStep
 
 OLD, NEW, NEXT = (f"{n}0000000-0000-0000-0000-000000000000" for n in "123")
@@ -216,6 +219,58 @@ def test_what_two_contexts_left_unsettled_reaches_the_third(session: Session) ->
     assert [s.text for s in page_of(third).plan] == ["Map its columns", "Import the statements"]
 
 
+def column(directory: Path) -> str:
+    """The tasks column of the session's page, as it renders now."""
+    page = session_page.page(page_of(directory), datetime(2026, 12, 21))
+    return page[page.index('<section class="tasks"'):page.index('id="column-title"')]
+
+
+def test_what_was_taken_over_waits_on_the_new_page_alone_and_the_page_before_says_where_it_went(session: Session) -> None:
+    before = session(OLD, ASKED, plan=PLAN)
+    asked_later = "---\ndate: 2026-12-21\n---\n\n# More\n\n## Questions\n\n- [Q5] **And the third bank?**\n  - (a) yes\n  - (b) no\n"
+    assert "Went on" not in column(before)
+    new = session(NEW, previous=OLD)
+    put_on_page(left_open(OLD, no_runs))
+    assert (waiting(before), waiting(new)) == ([], ["Q3", "Q4", "A1", "A2"])
+    shown = column(before)
+    assert shown.count("Went on in") == 1 and 'data-act="play"' not in shown, "once, and nothing to work through"
+    assert re.findall(r'href="([^"]+)" data-handle="(\w+)"', shown) == [(f"{(new / 'index.html').as_uri()}#{tag.lower()}", tag) for tag in ("Q3", "Q4", "A1", "A2")]
+    assert "2 plan steps" in shown and "Import the statements" not in shown
+    assert "Which bank first?" not in strip_tags(shown), "its words are the new page's to show"
+    (before / "turns" / "02.md").write_text(asked_later)
+    assert waiting(before) == ["Q5"], "what the session asks after that is its own"
+    assert "And the third bank?" in column(before)
+
+
+def test_the_page_before_follows_a_question_to_the_page_that_holds_it_now(session: Session) -> None:
+    first = session(OLD, ASKED)
+    session(NEW, "---\ndate: 2026-12-21\nanswered:\n  Q4: a\n---\n\n# The old bank\n", previous=OLD)
+    second = put_on_page(left_open(OLD, no_runs)).parents[1]
+    third = session(NEXT, previous=NEW)
+    put_on_page(left_open(NEW, no_runs))
+    held = page_of(first).taken
+    assert held == {"Q3": third, "Q4": second, "A1": third, "A2": third}, "the second context answered Q4"
+    assert (waiting(first), waiting(second), waiting(third)) == ([], [], ["Q3", "A1", "A2"])
+    (first / "previous").write_text(f"{NEXT}\n")
+    assert waiting(first) == [], "a session resumed on the handoff of a later one is no loop"
+
+
+def test_a_second_session_on_the_same_handoff_gets_what_no_page_holds_yet(session: Session, home: Path) -> None:
+    session(OLD, ASKED, plan=PLAN)
+    session(NEW, previous=OLD)
+    put_on_page(left_open(OLD, no_runs))
+    session(NEXT, previous=OLD)
+    assert not left_open(OLD, no_runs)
+
+
+def test_a_plan_written_after_the_handoff_was_picked_up_is_the_sessions_own_again(session: Session) -> None:
+    before = session(OLD, ASKED, plan=PLAN)
+    session(NEW, previous=OLD)
+    put_on_page(left_open(OLD, no_runs))
+    (before / "plan").write_text("doing Look at it once more\n")
+    assert "Look at it once more" in column(before) and "plan step" not in column(before)
+
+
 def test_a_page_whose_own_questions_have_the_same_tags_is_left_as_it_is(session: Session) -> None:
     """Its Q3 would be two questions."""
     session(OLD, ASKED, plan=PLAN)
@@ -350,7 +405,7 @@ def test_a_page_before_that_does_not_parse_holds_no_handoff_up(
         session: Session, in_process: Callable[..., subprocess.CompletedProcess], capsys: pytest.CaptureFixture[str]) -> None:
     (session(OLD, ASKED) / "session.md").write_text("# The ledger\n\n## No such section\n")
     session(NEW, previous=OLD)
-    assert pickup.brings(f"---\nsession: {OLD}\npurpose: continuation\n---\n\n# Next\n", no_runs) == ""
+    assert pickup.brings(f"---\nsession: {OLD}\npurpose: continuation\n---\n\n# Next\n", no_runs) == ("", None)
     assert "left open: not known" in capsys.readouterr().err
     assert "does not parse" in in_process(lambda: pickup.preview(OLD, no_runs)).stderr
 
@@ -359,7 +414,7 @@ def test_a_fork_brings_nothing(session: Session) -> None:
     """Its side-quest is out of the scope of what that page holds."""
     session(OLD, ASKED)
     session(NEW)
-    assert pickup.brings(f"---\nsession: {OLD}\npurpose: fork\n---\n\n# Aside\n", no_runs) == ""
+    assert pickup.brings(f"---\nsession: {OLD}\npurpose: fork\n---\n\n# Aside\n", no_runs) == ("", None)
 
 
 def test_a_command_with_neither_a_handoff_nor_a_session_to_preview_is_refused(in_process: Callable[..., subprocess.CompletedProcess]) -> None:

@@ -530,6 +530,13 @@ with sync_playwright() as pw:
             inner = next(f for f in page.frames if f.url.endswith("/" + Path(page_url).name))
             page.wait_for_function("window.restaged", timeout=60000)  # the page has read what the hub kept
             out["loaded"] = inner.evaluate(SHOWN)
+            if args.get("went_on"):
+                out["elsewhere"], out["saved"] = page.evaluate("[window.elsewhere, window.saved.at(-1)]")
+                out["followed"] = inner.evaluate('''(tag) => { let to = null
+                  document.querySelector(".t-on").addEventListener("click", (e) => { e.preventDefault(); to = e.target.href })
+                  const a = document.querySelector(".turn-body").appendChild(Object.assign(document.createElement("a"), {href: tag}))
+                  a.click()
+                  return to }''', args["went_on"])
             if args.get("send"):
                 inner.focus("#open-questions")
                 out["steps"] = []
@@ -1167,12 +1174,14 @@ def hub_tab(page: Path, kept: dict) -> str:
     under way would be, and hands the page back the lines it sent, the box's own words after them."""
     tab = page.parent / "tab.html"
     tab.write_text("""<!doctype html><meta charset="utf-8"><script>
-window.wcCatch = () => {}; window.saved = []; window.sent = null; window.words = "and go"; window.kept = KEPT;
+window.wcCatch = () => {}; window.saved = []; window.sent = null; window.words = "and go"; window.kept = KEPT; window.elsewhere = {};
 window.hubWaiting = {
   holds: () => true,
   restaged: () => { window.restaged = true },
   load: async () => ({ ok: true, staged: window.kept }),
   save: async (w, doc) => { window.saved.push(doc); return { ok: true } },
+  stagedOf: async (w, session) => ({ ok: true, staged: window.elsewhere[session] ?? null }),
+  stageOn: async (w, session, doc) => { window.elsewhere[session] = doc; return { ok: true } },
   words: () => window.words,
   send: async (w) => {
     const batch = w.waitingBatch().split("\\n").filter((l) => !l.startsWith("A1:")).join("\\n")
@@ -1998,6 +2007,22 @@ def test_in_a_hub_tab_the_staging_is_the_hubs_and_the_send_takes_the_lines_it_se
     assert (after["shown"], after["staged"], after["row"], after["badge"]) == (
         ["A1"], ["A1"], "A1", "1"), after
     assert after["inBand"] and after["scroll"] == 0, after
+
+
+@pytest.mark.starts_process
+def test_what_was_staged_on_an_item_that_went_on_to_another_page_is_staged_there(waiting_page: Path, tmp_path: Path) -> None:
+    """a-pickup-brings-what-was-left-open, its third round: an answer given on the page before reaches the session that holds
+    the question now. A link to the question here leads to its card there."""
+    directory, onward = waiting_page.parent, waiting_page.parent.with_name("b" * 8)
+    (onward / "turns").mkdir(parents=True)
+    (onward / "previous").write_text(f"{directory.name}\n")
+    (onward / "turns" / "00.md").write_text("---\ndate: 2026-09-23\n---\n\n# Carried over\n\n## Questions\n\n- [Q1] **Which?**\n  - (a) one\n  - (b) two\n")
+    waiting_page.write_text(render_session(directory, tmp_path / "transcript.jsonl"))
+    kept = {"staged": {"Q1": {"pick": "b", "note": "and soon"}, "A1": {"act": "done"}}, "sent": {}}
+    seen = probe(waiting_page, "framed", root=str(directory), tab=hub_tab(waiting_page, kept), went_on="#q1")
+    assert seen["elsewhere"] == {onward.name: {"staged": {"Q1": {"pick": "b", "note": "and soon"}}, "sent": {}, "said": {}}}
+    assert seen["saved"]["staged"] == {"A1": {"act": "done"}} and seen["loaded"]["staged"] == ["A1"], "what stayed here is staged here"
+    assert seen["followed"] == f"{(onward / PAGE).as_uri()}#q1"
 
 
 @pytest.mark.starts_process
