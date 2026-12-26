@@ -5532,6 +5532,16 @@ def a_late_mark_keeps_the_field(w: World) -> None:
             lambda: [w.view.evaluate("document.activeElement.value ?? document.activeElement.className"), w.view.locator("#queue-overlay .q-card").count()])
 
 
+@scenario
+def enter_presses_the_queue_button_it_is_on(w: World) -> None:
+    """With the keyboard on a button of the queue, Enter presses that button, rather than going into the session."""
+    three_waiting(w)
+    w.view.locator("#queue-overlay .q-card.current .q-btn", has_text="let go").focus()
+    w.view.keyboard.press("Enter")
+    settles("Enter on let go lets the item go, the queue still open", ["The second call?", True],
+            lambda: [in_hand(w), w.view.locator("#queue-overlay.on").count() == 1])
+
+
 # ---- running them
 
 def run(browser, scratch: Path, name: str) -> None:
