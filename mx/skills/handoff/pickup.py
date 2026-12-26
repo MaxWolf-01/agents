@@ -54,8 +54,8 @@ from left_open import CARRIED, Ask, asked, left_open, line_of, put_on_page, said
 from live_hook import locked  # noqa: E402
 from session_dir import left_alone  # noqa: E402
 from session_page import (  # noqa: E402
-    PAGE, PAGES, PREVIOUS, RecordError, account, located, make_session_directory, read_session, successors, taken_over, took_over,
-    write_page,
+    PAGE, PAGES, PREVIOUS, RecordError, account, goes_on_in, make_session_directory, read_session, taken_over, took_over,
+    went_on_from, write_page,
 )
 
 
@@ -151,7 +151,7 @@ def link(text: str) -> tuple[str, Path | None]:
     if (directory / PREVIOUS).exists():
         return f"nothing: {directory / PREVIOUS} already names {(directory / PREVIOUS).read_text().strip()}", None
     (directory / PREVIOUS).write_text(before + "\n")
-    if (page := located(directory, before)) is None:
+    if (page := next(iter(went_on_from(directory).values()), None)) is None:
         return f"{directory / PREVIOUS} names {before}, which has no page here to link forward", None
     return f"{directory / PREVIOUS} names {before}, whose page is rendered again in the background, linking forward", page
 
@@ -193,7 +193,7 @@ def start_render(*directories: Path) -> None:
 
 def earlier(new: Path, before: Path) -> list[Path]:
     """The pages before `before` an item stood on that the page in `new` holds now, each of which links to it there."""
-    return list(takewhile(lambda d: d and new in taken_over(took_over(successors(d))).values(), [*line_of(before.name).values()][1:]))
+    return list(takewhile(lambda d: d and new in taken_over(took_over(goes_on_in(d))).values(), [*line_of(before.name).values()][1:]))
 
 
 def render(directory: Path) -> str:

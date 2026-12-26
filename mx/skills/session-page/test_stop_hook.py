@@ -1499,6 +1499,25 @@ def test_a_continuation_links_to_the_page_before_wherever_that_session_keeps_it(
     assert links_to(kept / PAGE) == [FRESH]
 
 
+def test_a_handoff_that_went_through_a_base_harness_with_no_pages_links_the_pages_on_either_side(
+    handed_over: Callable[[str], Path], first_turn: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A session of pi's keeps `previous` and has no page."""
+    directory, _ = first_turn
+    between = "0198aaaa-0000-7000-8000-000000000001"
+    monkeypatch.setenv("XDG_STATE_HOME", str(project_of(directory) / "state"))
+    there = tied(project_of(directory) / "state/mx/pi/session-pages" / between)
+    (there / PREVIOUS).write_text(f"{BEFORE}\n")
+    before = directory.parent / BEFORE
+    render = lambda: session_page.write_page(session_page.read_session(before, transcript_of(BEFORE)), datetime.now())
+    render()
+    assert links_to(before / PAGE) == []
+    handed_over(f"session: {between}\npurpose: continuation")
+    assert (directory / PREVIOUS).read_text().strip() == between
+    assert links_to(directory / PAGE) == [BEFORE]
+    assert links_to(before / PAGE) == [FRESH]
+
+
 NO_LINK = {
     "a handoff that names no session": "title: the ledger",
     "a fork's handoff": f"session: {BEFORE}\npurpose: fork",

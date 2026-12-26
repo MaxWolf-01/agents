@@ -63,8 +63,8 @@ import tracker  # noqa: E402  where a project's tickets are, and what a slug is
 from cold_stamp import read_as  # noqa: E402  what a page says of its cold read
 import qualified  # noqa: E402  what a ticket's qualified tag names, which the page shows its questions by and links
 from base_harness import (  # noqa: E402  whose the session's directory is, and its transcript's entries
-    account_of, by_context, home as account, homes, live_sessions, named_account, origin_session, read_transcript, resume_command, session_id,
-    short, title as kept_title, transcript_of,
+    account_of, by_context, holding, home as account, homes, live_sessions, named_account, origin_session, read_transcript, resume_command, session_id,
+    title as kept_title, transcript_of,
 )
 from transcripts import WRITES, flat  # noqa: E402
 from steps import Spent, Step, keep_images, shown, spent_of, steps_of  # noqa: E402  the tool calls each turn made, as the log shows them, and what it spent
@@ -316,7 +316,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     turns = [replace(t, written=min(filter(None, (written.get(t.number), t.written)), default=None)) for t in turns]
     spoken = said(entries)
     plan = read_plan(directory)
-    after = successors(directory)
+    after = goes_on_in(directory)
     took = took_over(after)
     taken = taken_over(took)
     settled = settle(turns, spoken, plan) | {handle: Settled("taken over", title_of(d) or f"session {d.name[:8]}", None) for handle, d in taken.items()}
@@ -331,13 +331,13 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     paired = {t.path: replace(t, messages=tuple(said_before), sent=tuple(sent_before))
               for t, said_before, sent_before in zip(timeline, messages, peers)}
     session = str(front.get("session", directory.name))
-    previous = predecessor(directory)
+    before = went_on_from(directory)
     forked = fork_of(directory)
-    others = after | ({previous: d} if previous and (d := located(directory, previous)) else {})
+    others = after | before
     return Session(
         id=session,
         name=registered_names().get(session, ""),
-        called=short(record["id"]) if (record := by_context(session)) else "",
+        called=record["code"] if (record := by_context(session)) else "",
         repo=Path(str(front["repo"])) if "repo" in front else started_in(entries) or root,
         title=title or kept_title(transcript, entries) or f"session {session[:8]}",
         turns=tuple(paired[t.path] for t in turns),
@@ -347,8 +347,8 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
         spoke=spoke_in(entries),
         root=root,
         directory=directory,
-        previous=previous if previous in others else "",
-        following=tuple(sorted(s for s in others if s != previous)),
+        previous=next(iter(before), ""),
+        following=tuple(sorted(others.keys() - before.keys())),
         forked=forked,
         titles={other: title_of(d) for other, d in others.items()},
         others=others,
@@ -421,6 +421,27 @@ def predecessor(directory: str | os.PathLike) -> str:
     return named
 
 
+def went_on_from(directory: Path) -> dict[str, Path]:
+    """The directory of the session `directory`'s goes on from, by id: the last before it that has a page, since a handoff
+    may have gone through a base harness that draws none. Empty where that is nowhere."""
+    at, passed = directory, {directory.name}
+    while (named := predecessor(at)) and named not in passed:
+        if page := located(at, named):
+            return {named: page}
+        passed.add(named)
+        at = next((d for place in neighbourhoods(at) if (d := place / named).is_dir()), at)
+    return {}
+
+
+def goes_on_in(directory: Path) -> dict[str, Path]:
+    """The directories of the sessions that go on from `directory`'s, by id, past those of a base harness that draws no
+    page."""
+    found = {}
+    for name, there in successors(directory).items():
+        found |= {name: there} if "show" in holding("hook", there.parent.parent).IMPLEMENTS else goes_on_in(there)
+    return {name: there for name, there in found.items() if name != directory.name}
+
+
 def fork_of(directory: Path) -> "Fork | None":
     """The session `directory`'s session forks, from its `FORKED_FROM`; None where it has none, or
     one that does not parse or names the copy's directory by a relative path, which has no file
@@ -464,7 +485,7 @@ def taken_over(took: list[Path], asked: frozenset[Path] = frozenset()) -> dict[s
     held: dict[str, Path] = {}
     for there in took:
         if there not in asked:  # two sessions may each have picked up the other's handoff
-            onward = taken_over(took_over(successors(there)), asked | {there})
+            onward = taken_over(took_over(goes_on_in(there)), asked | {there})
             held |= {handle: onward.get(handle, there) for handle in CARRIED_ITEM.findall((there / "turns" / CARRIED).read_text()) if handle not in held}
     return held
 
@@ -729,7 +750,7 @@ class Session:
     root: Path  # the repo root the directory sits under, which a record's paths are from
     directory: Path  # the session's own, which holds its records
     name: str = ""  # its short name; empty where it has none, or no longer runs
-    called: str = ""  # the short form of the session, which outlives its contexts; empty where mx has no record of it
+    called: str = ""  # the code of the session, which outlives its contexts; empty where mx has no record of it
     turns: tuple[Turn, ...] = ()
     chats: tuple[Chat, ...] = ()  # oldest first
     settled: dict[str, Settled] = field(default_factory=dict)  # by question or to-do tag; the rest are open
