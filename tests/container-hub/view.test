@@ -946,6 +946,7 @@ def agent_hours(w: World) -> None:
               ["The last 7 days' 3.0 agent hours are 2.2 at work and 0.8 standing still (0.5 laptop asleep, 0.3 a quick call left open for over 5 minutes). "
                f"When pc slept is known from {day_of(SLEEP_KNOWN)} on; hours it slept through before count as the call that was open."], went(".sum"))
         parts = lambda: w.homepage("[...h.querySelectorAll('.went .parts:not([hidden])')].map(p => p.innerText.split('\\n').filter(Boolean))")
+        check("...counted by a program that says no dollars, it offers none", ["what the agent hours went on", "what they were for"], went(".views button"))
         check("...a role's parts folded away", [], parts())
         v.locator("#home .went .role", has_text="Workers").click()
         check("...until a click on it", [["A clock or a condition", "1.2 h", "60%", "Laptop asleep", "0.5 h", "25%", "A quick call left open for over 5 minutes", "0.3 h", "15%"]], parts())
@@ -993,6 +994,72 @@ def agent_hours(w: World) -> None:
         settles("...and to the table again", 10, lambda: len(shown()))
     finally:
         pc.stop()
+
+
+def with_dollars(said: dict) -> dict:
+    """The hours with what their tokens cost: in the last 7 days $9 for the workers, a quarter of whose 1.2 hours at work no
+    price is known for, and $22 for the sessions; $1.75 in the one week anything was done in; and before all of them a week
+    of 2 hours that nothing prices."""
+    for week in [said["last_7_days"], *said["weeks"]]:
+        week |= {"cost": {}, "unpriced": {}, "dollars": 0.0}
+    said["last_7_days"] |= {"dollars": 31.0, "unpriced": {"worker": {"waiting": 0.3}}, "cost": {
+        "worker": {"output": 6.0, "again": 2.5, "untold": 0.5}, "session": {"first": 22.0}}}
+    next(w for w in said["weeks"] if w["activity"]).update(dollars=1.75, cost={"worker": {"output": 1.0, "again": 0.25}, "session": {"first": 0.5}})
+    said["weeks"][0] |= {"agent_hours": 2.0, "dollars": None, "activity": {"worker": {"waiting": 2.0}}, "unpriced": {"worker": {"waiting": 2.0}}}
+    job = lambda role, name, hours, dollars: {"role": role, "name": name, "hours": hours, "dollars": dollars, "cost": {"output": dollars or 0}}
+    price = {"input": 4, "cache_read": 0.2, "write_5m": 5, "write_1h": 8, "output": 20, "source": "https://prices.invalid/claude", "read_on": "2026-12-27"}
+    said["cost"] = {"note": "Dollars are list prices.", "unknown": ["claude-new-1"],
+                    "kinds": [{"key": k, "name": n} for k, n in (("output", "Put out"), ("first", "Read first"), ("again", "Read again"), ("untold", "Only the price known"))],
+                    "jobs": [job("session", "proj", 1.0, 22.0), *(job("worker", f"Lamp {n}", 0.1, 1.0) for n in range(1, 10)), job("worker", "A lamp unpriced", 0.3, None)],
+                    "prices": [{"model": "claude-opus-5-6", "guess": "", **price}, {"model": "claude-haiku-5-5", "guess": "A long prompt costs more.", **price}]}
+    return said
+
+
+@scenario
+def the_dollars_beside_the_agent_hours(w: World) -> None:
+    """the-panel-shows-tokens-beside-the-hours: one switch draws the same weeks and roles in dollars."""
+    v = w.view
+    noon = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    w.kill_hub()
+    w.hub_args += ["--agent-hours", f"cat {fakes.page(w.scratch / 'hours.json', json.dumps(with_dollars(hours(noon, read=['laptop/max']))))}"]
+    w.start_hub()
+    v.reload()
+    went = lambda js: w.homepage(f"[...h.querySelectorAll('.went {js}')].map(e => e.textContent)")
+    bars = lambda: went(".stack b")
+    role = lambda: w.homepage("[...h.querySelectorAll('.went .role')].map(r => [...r.children].filter(c => c.className !== 'bar').map(c => c.textContent))")
+    settles("the panel opens in hours, with what an hour of each role cost beside its bar, the hours no price is known for left out",
+            (["2.0", "1.4"], [["Workers", "1.2 h", "$10 an hour"], ["Sessions with you", "1.0 h", "$22 an hour"]]), lambda: (bars(), role()), within=30)
+    v.locator("#home .went .choices button", has_text="Workers").click()
+    v.locator("#home .went .role", has_text="Workers").click()
+    v.locator("#home .went [data-measure=dollars]").click()
+    settles("a click draws the same weeks and roles in dollars, the role picked and the one opened as they were, and keeps the keyboard",
+            (["no prices", "$1.25"], [["Workers", "$9.00", "$10 an hour"], ["Sessions with you", "$22", "$22 an hour"]], ["Workers"], "dollars"),
+            lambda: (bars(), role(), went(".choices [aria-pressed=true]"), v.evaluate("document.activeElement.textContent")))
+    check("...each bar split by what the tokens did", (["Put out", "Read first", "Read again", "Only the price known"], ["6.00Put out, 67%", "2.50Read again, 28%", "0.50Only the price known, 6%"]),
+          (went(".legend > span"), [t.removeprefix("Workers$") for t in went(".role:first-of-type .reading")]))
+    says = went(".sum")[0]
+    check("...and says which hours have no price", (True, True), ("cost $31." in says, "left out here: 0.3 in the last 7 days, 2.0 in the week from " in says))
+    jobs = lambda: w.homepage("[...h.querySelectorAll('.went .jobs:not([hidden]) .job')].map(j => [...j.children].map(c => c.textContent).filter(Boolean))")
+    check("...an opened role shows its jobs, the dearest first, and how many more", (8, ["Lamp 1", "0.1 h", "$1.00"], ["2 more, $1.00"]), (len(jobs()), jobs()[0], went(".more")))
+    v.locator("#home .went .more").click()
+    settles("...which a click lists, one no price is known for too", (10, ["A lamp unpriced", "0.3 h", "no price"]), lambda: (len(jobs()), jobs()[-1]))
+    v.keyboard.press("Control+Alt+?")
+    v.locator("#keys .dollars summary").click()
+    card = v.locator("#keys .dollars").inner_text()
+    check("behind the ? stands what the dollars are, the prices with their source and day, the guess, and the model with none", [True] * 5,
+          [t in card for t in ("Dollars are list prices.", "$0.20", "The price of claude-haiku-5-5 is a guess. A long prompt costs more.", "No price is known here for claude-new-1", "prices.invalid on ")])
+    check("...and not on the panel", False, "list prices" in w.homepage("h.innerText"))
+    v.keyboard.press("Control+Alt+?")
+    v.keyboard.press("Control+Alt+y")
+    tables = lambda: w.homepage("[...h.querySelectorAll('.went-table')].map(t => [...t.rows].map(r => [...r.cells].map(c => c.textContent)))")
+    settles("the tables have the dollars by week", ["last 7 days", "6.00", "22.00", "2.50", "0.50", "31.00", "0.3"], lambda: tables()[2][1])
+    by_week, by_role, by_job = tables()[2:]
+    check("...a week with no price a dash", ["0.00", "0.00", "0.00", "0.00", "–", "2.0"], by_week[-1][1:])
+    check("...by role, with what an hour cost", (["all", "9.00", "22.00", "0.00"], ["an agent hour", "10.00", "22.00", "–"]), (by_role[-2], by_role[-1]))
+    check("...and the dearest jobs", ["proj", "Sessions with you", "1.0", "22.00"], by_job[1])
+    v.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    v.locator("#home .agent-hours .copy").click()
+    settles("...which the copy holds too", True, lambda: "an agent hour\t10.00\t22.00\t–" in v.evaluate("navigator.clipboard.readText()"))
 
 
 @scenario
