@@ -86,7 +86,7 @@ def lines(where: Path) -> list[dict]:
 def ended(*events: dict, text: str = "", stderr: str = "", status: int = 0, cut_off: str = "", log: str = "", **known: object) -> Conclusion:
     """What model-runs makes of a run that printed `events` and then `text`."""
     asked = {"id": "1", "at": "2026-10-01T10:00:00Z", "duration_s": 4, "host": "far", "site": "worker", "model": "opus"}
-    return concluded(asked | dict.fromkeys(("repo", "ticket", "axis", "attempt", "range", "effort"), "") | known,
+    return concluded(asked | dict.fromkeys(("repo", "ticket", "axis", "attempt", "range", "effort", "mx", "about"), "") | known,
                      status, cut_off, stream(*events) + text, stderr, log.splitlines(keepends=True))
 
 
@@ -106,10 +106,13 @@ def test_a_run_leaves_one_line_with_what_claude_reported_and_prints_the_answer(t
     """In a worktree of a worker host's bare repo, whose name the line carries, on a run that resumes a session the log
     holds and stays within its --timeout."""
     subprocess.run(["git", "init", "-q", "--bare", str(tmp_path / "lamp.git")], check=True)
-    subprocess.run(["git", "-C", str(tmp_path / "lamp.git"), "worktree", "add", "-q", "--orphan", str(tmp_path / "lamp-warm-preset")], check=True)
+    subprocess.run(["git", "-C", str(tmp_path / "lamp.git"), "worktree", "add", "-q", "--orphan", "-b", "ticket/warm-preset", str(tmp_path / "lamp-warm-preset")], check=True)
+    mx = tmp_path / "mx"
+    (mx / ".claude-plugin").mkdir(parents=True)
+    (mx / ".claude-plugin" / "plugin.json").write_text('{"version": "9.8.7"}')
     (tmp_path / "runs.jsonl").write_text(stream({"session": "sess-1", "session_cost_usd": 0.1, "session_api_s": 1}))
     fake_claude(tmp_path, stream(INIT, TURN_A, TURN_B, TURN_C, RESULT))
-    done = model_runs(tmp_path, "run", "--site", "review", "--ticket", "warm-preset", "--axis", "tests", "--range", "a1b2c3d..e4f5a6b",
+    done = model_runs(tmp_path, "run", "--site", "review", "--about", "page.html", "--mx", str(mx), "--axis", "tests", "--range", "a1b2c3d..e4f5a6b",
                       "--timeout", "30", "--attempt", "2", *ON_CLAUDE, "--effort=medium", stdin="the prompt", cwd=tmp_path / "lamp-warm-preset")
     assert done.returncode == 0, done.stderr
     assert done.stdout == "The answer.\n", "the caller sees what the model answered"
@@ -120,6 +123,7 @@ def test_a_run_leaves_one_line_with_what_claude_reported_and_prints_the_answer(t
     assert {k: line[k] for k in ("site", "repo", "ticket", "axis", "attempt", "range", "model", "effort", "session", "ran", "exit", "end")} == {
         "site": "review", "repo": "lamp", "ticket": "warm-preset", "axis": "tests", "attempt": 2, "range": "a1b2c3d..e4f5a6b", "model": "opus",
         "effort": "medium", "session": "sess-1", "ran": ["claude-opus-5-5", "claude-sonnet-5"], "exit": 0, "end": "success"}
+    assert (line["about"], line["mx"]["version"]) == ("page.html", "9.8.7")
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", line["at"]) and line["id"] and line["host"] and 0 <= line["duration_s"] < 60
 
 

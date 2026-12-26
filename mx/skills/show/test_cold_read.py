@@ -179,16 +179,16 @@ def test_the_reader_runs_on_the_strike_test_as_the_skill_words_it(tmp_path: Path
         ran.update(command=command, **how)
         return SimpleNamespace(stdout=json.dumps({"structured_output": {"entries": [verdict(1)]}}), stderr="", returncode=0)
 
-    assert cold_read.reader("the words", tmp_path, model) == [verdict(1)]
+    assert cold_read.reader("the words", tmp_path, tmp_path / "page.html", model) == [verdict(1)]
     given = dict(zip(ran["command"], ran["command"][1:]))
     assert "## The strike test" in given["--system-prompt"] and "## Produce and present" not in given["--system-prompt"]
-    assert ran["input"] == "the words"
+    assert ran["input"] == "the words" and given["--about"] == str(tmp_path / "page.html")
 
 
 @pytest.mark.parametrize("stdout, stderr, said", [("", "usage limit reached\n", "usage limit reached"), ('{"result": "no"}', "", '{"result": "no"}'), ("", "", "exit 1")])
 def test_a_reader_that_gave_no_findings_leaves_the_page_unread_saying_why(stdout: str, stderr: str, said: str, tmp_path: Path) -> None:
     with pytest.raises(Unread, match=said.replace("{", "\\{")):
-        cold_read.reader("", tmp_path, lambda command, **how: SimpleNamespace(stdout=stdout, stderr=stderr, returncode=1))
+        cold_read.reader("", tmp_path, tmp_path / "page.html", lambda command, **how: SimpleNamespace(stdout=stdout, stderr=stderr, returncode=1))
 
 
 def test_a_usage_error_and_a_run_that_fails_exit_3_and_help_0(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

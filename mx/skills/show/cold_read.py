@@ -56,6 +56,7 @@ import time
 import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
@@ -233,10 +234,10 @@ def rendered(pw: Playwright, page: Path, shots: Path) -> list[dict]:  # pragma: 
     return screens
 
 
-def reader(prompt: str, shots: Path, run: Callable = subprocess.run) -> list[dict]:
-    """What the model answers to `prompt`, the pictures in `shots` open to it."""
+def reader(prompt: str, shots: Path, page: Path, run: Callable = subprocess.run) -> list[dict]:
+    """What the model answers to `prompt` on `page`, the pictures in `shots` open to it."""
     done = run(
-        [str(MODEL_RUNS), "run", "--site", "cold-read", "--model", MODEL, "--effort", EFFORT, "--timeout", str(TIMEOUT_S),
+        [str(MODEL_RUNS), "run", "--site", "cold-read", "--about", str(page.resolve()), "--model", MODEL, "--effort", EFFORT, "--timeout", str(TIMEOUT_S),
          "--system-prompt", instructions(), "--inherit", "nothing", "--reads", str(shots), "--no-subagents", "--short-cache",
          "--schema", json.dumps(ANSWER), "--json"],
         input=prompt, capture_output=True, text=True, cwd=shots)
@@ -254,7 +255,8 @@ def instructions() -> str:
 
 
 def main(args: Args, browse: Callable[[Path, Path], list[dict]] = chromium,
-         read: Callable[[str, Path], list[dict]] = reader) -> int:
+         read: Callable[[str, Path], list[dict]] | None = None) -> int:
+    read = read or partial(reader, page=args.page)
     html = args.page.read_text()
     screens: list[dict] = []
     findings: list[dict] = []
