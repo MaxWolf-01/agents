@@ -7,7 +7,7 @@ import re
 import shlex
 import shutil
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -76,18 +76,6 @@ def transcripts(home: Path) -> dict[str, list[Path]]:
 
 def written(home: Path, session: str) -> list[Path]:
     return list((home / "projects").glob(f"*/{session}.jsonl"))
-
-
-def drop_ended(home: Path, runs: Callable[[int, str], bool]) -> None:
-    """Claude Code leaves the entry of a process that was killed behind."""
-    for path in home.glob(COPIED.registry):
-        try:
-            entry = json.loads(path.read_text())
-            running = runs(int(entry["pid"]), str(entry.get("procStart") or ""))
-        except (OSError, ValueError, KeyError, TypeError):
-            running = False
-        if not running:
-            path.unlink(missing_ok=True)
 
 
 def bring(transcript: Path, home: Path) -> Path:

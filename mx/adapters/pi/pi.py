@@ -9,8 +9,9 @@ ELSEWHERE: tuple[str, ...] = ()
 
 
 def home() -> Path:
-    """mx's own, since pi has no profile directory naming an account."""
-    return state()
+    """mx's own, since pi has no profile directory naming an account. No other base harness shares it, since a home says
+    whose a session is."""
+    return state() / "pi"
 
 
 def homes() -> list[Path]:

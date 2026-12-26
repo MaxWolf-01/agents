@@ -283,13 +283,16 @@ def test_the_session_whose_handoff_this_one_came_from_is_not_listed(how: str, he
     assert listed(opened.again(directory)) == [LAMP]
 
 
-def test_a_session_before_the_one_before_is_not_listed_whichever_base_harness_it_ran_on(held, models, opened, project: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize("home", ["mx", "mx/pi"], ids=["Antigravity", "pi, which draws no page"])
+def test_a_session_before_the_one_before_is_not_listed_whichever_base_harness_it_ran_on(
+    home: str, held, models, opened, project: Path, tmp_path: Path) -> None:
     held(LAMP, "the pump by the lamp", title="Lamp")
     held(HOOVER, "the pump rattles", title="Quiet pump")
     agy_session(tmp_path, PUMP, "the pump, continued", project)
-    between = session_page.pages_directory(tmp_path / "state" / "mx", PUMP)
+    between = session_page.pages_directory(tmp_path / "state" / home, PUMP)
     between.mkdir(parents=True)
-    (between / "index.html").touch()
+    if home == "mx":
+        (between / "index.html").touch()
     (between / "previous").write_text(HOOVER)
     models(pump=80)
     directory = held(NEW, "Continue from agent/handoffs/pump.md", records=(record("On it"),), title="New", ago=timedelta())

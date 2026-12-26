@@ -60,8 +60,8 @@ from live_hook import locked  # noqa: E402
 from narrator import cards_of  # noqa: E402
 from session_dir import left_alone, pages_directory  # noqa: E402
 from session_page import (  # noqa: E402
-    CARRIED, EARLIER, FRONTMATTER, NOTES, PAGE, EarlierNote, Question, RecordError, Session, local_commands, located, message_text, numbered, own_records,
-    predecessor, read_session, read_transcript, read_turn, registered_names, said, title_of, write_page,
+    CARRIED, EARLIER, FRONTMATTER, NOTES, PAGE, EarlierNote, Question, RecordError, Session, local_commands, message_text, numbered, own_records,
+    read_session, read_transcript, read_turn, registered_names, said, sessions_before, title_of, went_on_from, write_page,
 )
 from session_plan import read_plan  # noqa: E402
 from stop_hook import hub_unit  # noqa: E402
@@ -227,7 +227,7 @@ def list_earlier(directory: Path, transcript: Path, entries: list[dict], cwd: st
     top = f"# His message, typed in {place(cwd)}\n\n{message[:3000]}\n\n# The agent's first answer\n\n{answer[:6000]}"
 
     def search(about: dict) -> list[EarlierNote]:
-        names, came_from = registered_names(), {*line_before(directory), *HANDED.findall(transcript.read_text())}
+        names, came_from = registered_names(), {*(d.name for d in sessions_before(directory)), *HANDED.findall(transcript.read_text())}
         sessions = {s.id: s for s in recent_sessions(directory.name) if s.id not in came_from and not s.named_in(message, names)}
         read, about["cost"] = picked(PICK_SESSIONS, top, "Earlier sessions, the latest first: last active, directory, title, newest headline",
                             [s.thing for s in sessions.values()])
@@ -240,15 +240,6 @@ def list_earlier(directory: Path, transcript: Path, entries: list[dict], cwd: st
         return [sessions[one].note(x["line"], x["why"]) for one, x in notes]
 
     return logged("first-messages.jsonl", directory.name, search)
-
-
-def line_before(directory: Path) -> set[str]:
-    """The sessions this one continues, over handoffs, one after another."""
-    before: set[str] = set()
-    while (named := predecessor(directory)) and named not in before:
-        before.add(named)
-        directory = located(directory, named) or directory
-    return before
 
 
 # ---- the sessions ----------------------------------------------------------------
@@ -459,9 +450,9 @@ def asked_elsewhere(directory: Path) -> list[Asked]:
     """The questions other sessions put to the user within WINDOW, the latest session's first. Those of the sessions
     this one continues are its own to ask again, and one a later context took over is that context's, whose page has
     the answer."""
-    own = line_before(directory)
+    own = {d.name for d in sessions_before(directory)}
     asked = [(s, record, tag, thing) for s in recent_sessions(directory.name) for record, tag, thing in questions_of(s)]
-    taken_over = {(predecessor(s.directory), tag) for s, record, tag, _ in asked if record.name == CARRIED}
+    taken_over = {(before.name, tag) for s, record, tag, _ in asked if record.name == CARRIED and (before := went_on_from(s.directory))}
     return [thing for s, _, tag, thing in asked if s.id not in own and (s.id, tag) not in taken_over]
 
 

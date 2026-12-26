@@ -49,6 +49,9 @@
 #           that came although an action was refused that way. Each refused
 #           action is named on stderr, and so is each call a rule blocked,
 #           which leaves the status as it is.
+#           Where a hook refused the prompt, so that no model ran, the status
+#           is 5 on every base harness, `end` and subtype say `refused`, the
+#           answer is empty, and stderr and the result's `error` say why.
 #           A need the base harness cannot hold refuses the run before it
 #           starts, with status 1 and no line. On agy a run is --bare,
 #           --inherit nothing with one --writes and at least one --command, or

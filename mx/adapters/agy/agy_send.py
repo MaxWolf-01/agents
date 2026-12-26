@@ -25,7 +25,7 @@ from agy import LOG, agy_directory, home
 from agy_hook import process, session_id
 from agy_sessions import registered
 from agy_type import Terminal
-from base_harness import NO_WAY, NOT_TAKEN, SENT, LiveSession, Tmux, Unreachable, began, holds, loaded_json, own_tmux, placed, runs
+from base_harness import NO_WAY, NOT_TAKEN, SENT, LiveSession, Tmux, Unreachable, began, holds, loaded_json, own_tmux, placed, proc, runs
 from transcripts import from_the_end
 from typed_message import Place, ends, turn_ends, typed, watching
 
@@ -163,7 +163,7 @@ def reached(address: dict, held: list[str]) -> tuple[str, str]:
 def open_in(pid: int) -> list[str]:
     """The conversations a process has open, each by the lock file agy holds for it. A subagent's has none."""
     held = []
-    for fd in Path(f"/proc/{pid}/fd").glob("*"):
+    for fd in (proc(pid) / "fd").glob("*"):
         with contextlib.suppress(OSError):  # closed since the glob
             if (file := fd.readlink()).parent == agy_directory() / "presence":
                 held.append(file.stem)

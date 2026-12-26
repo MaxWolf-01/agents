@@ -1,11 +1,13 @@
 """Which sessions the hub makes a unit of, lists in its search, and types a reload into."""
 
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from fakes import InProcess, page, served
+from fakes import InProcess, page, recorded, served
 from hub_checks import NOVICE, ORCHESTRATOR, SPIKER, TREE, WORKER, line, titled, transcript_of, values, written
 
 # --- every session running on the host is a unit from its start
@@ -35,6 +37,92 @@ def test_an_ended_session_keeps_its_unit_only_where_its_page_was_rendered(w: InP
     for session in (ORCHESTRATOR, NOVICE):
         w.ended(session)
     assert (w.view(ORCHESTRATOR), w.view(NOVICE)["state"]) == (None, "ended")
+
+
+# --- a session that a window has is gone to, not opened a second time
+
+
+@pytest.fixture
+def windows(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The panes a tmux client was put on, on a server where this test's process runs in %7. Nothing is started."""
+    went: list[str] = []
+
+    def tmux(command: str, *args: str) -> subprocess.CompletedProcess:
+        if command == "switch-client":
+            went.append(args[-1])
+        said = {"list-clients": "9\t/dev/pts/1\t%1", "display-message": str(os.getpid())}.get(command, "")
+        return subprocess.CompletedProcess(command, 0, said, "")
+
+    monkeypatch.setattr(w.hub, "tmux", tmux)
+    monkeypatch.setattr(w.hub, "launch", lambda *_: pytest.fail("a second window was opened"))
+    written(transcript_of(w, NOVICE), line(type="user", cwd=str(w.home), sessionId=NOVICE, entrypoint="cli"))
+    (w.home / ".claude-other/projects").mkdir(parents=True)
+    return went
+
+
+def opens(w: InProcess, session: str) -> dict[str, tuple[int, dict]]:
+    """What each way of opening an ended context in a window answers."""
+    return {"resumed": w.hub.resume({"unit": session}), "moved to a profile": w.hub.move_profile({"unit": session, "to": str(w.home / ".claude-other")}),
+            "moved to a host": w.hub.release({"unit": session, "to": "pc"})}
+
+
+@pytest.mark.parametrize("harness", ["claude", "agy", "pi"])
+def test_a_session_that_a_window_has_in_a_later_context_is_gone_to_whatever_program_runs_it(w: InProcess, windows: list[str], harness: str) -> None:
+    recorded(w.home, "k7m4xffffffffff2", NOVICE, WORKER, harness=harness, pid=os.getpid(), pane="%7")
+    for way, (_, answer) in opens(w, NOVICE).items():
+        assert answer.get("went") == {"host": w.hub.HOST, "unit": WORKER} and "tmux pane %7" in answer["open"], (way, answer)
+        assert "ok" not in answer, "the status says it, which the tab would read from here instead"
+    assert windows == ["%7"] * 3
+    w.opened(page(w.home / "show/old/index.html", "<h1>old</h1>"), NOVICE)
+    every = w.hub.release({"to": "pc"})[1]["refused"]
+    assert [r["error"] for r in every if r["unit"] == NOVICE] == [f"its session is open in a later context, {WORKER[:8]}"], every
+
+
+def test_a_session_open_outside_tmux_is_shown_by_its_unit_or_said_to_be_there(w: InProcess, windows: list[str]) -> None:
+    recorded(w.home, "k7m4xffffffffff2", NOVICE, WORKER, harness="pi", pid=os.getpid())
+    for way, (status, answer) in opens(w, NOVICE).items():
+        assert status == 409 and "open in another window" in answer["error"], (way, answer)
+    w.registered(WORKER, cwd=w.home)
+    recorded(w.home, "k7m4xffffffffff2", NOVICE, WORKER, pid=os.getpid())
+    w.rail()
+    assert {way: answer.get("went", {}).get("unit") for way, (_, answer) in opens(w, NOVICE).items()} == dict.fromkeys(opens(w, NOVICE), WORKER)
+    assert windows == []
+
+
+def test_a_session_that_went_on_on_another_host_is_shown_there_where_that_host_answers(w: InProcess, windows: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    copy = w.home / ".local/share/session-copies/pc" / w.hub.USER
+    recorded(w.home, "k7m4xffffffffff2", NOVICE)
+    recorded(copy, "k7m4xffffffffff2", NOVICE, WORKER, moved_to="pc")
+    pulled = copy.with_name(f"{w.hub.USER}.pulled.json")
+    page(pulled, json.dumps({"at": w.clock.now, "home": "/home/max"}))
+    for way, (_, answer) in opens(w, NOVICE).items():
+        assert answer.get("went") == {"host": "pc", "unit": WORKER}, (way, answer)
+    w.opened(page(w.home / "show/old/index.html", "<h1>old</h1>"), NOVICE)
+    assert [r["error"] for r in w.hub.release({"to": "tower"})[1]["refused"]] == ["its session went on on pc"]
+    page(pulled, json.dumps({"at": w.clock.now - 3600, "home": "/home/max"}))
+    monkeypatch.setattr(w.hub, "launch", lambda session, *_: (200, {"pane": f"a new one, on {session}"}))
+    assert w.hub.resume({"unit": NOVICE})[1]["pane"] == f"a new one, on {NOVICE}", "it goes on here"
+    assert windows == []
+
+
+def test_a_context_released_here_after_its_session_went_on_here_takes_nothing_from_the_session(w: InProcess, windows: list[str]) -> None:
+    copy = w.home / ".local/share/session-copies/lamp" / w.hub.USER
+    transcript_of(w, NOVICE).unlink()
+    released = page(copy / ".claude/projects/-alpha" / f"{NOVICE}.jsonl", line(type="user", cwd=str(w.home), sessionId=NOVICE, entrypoint="cli"))
+    page(released.with_name(f"{NOVICE}.release.json"), json.dumps({"to": w.hub.HOST, "at": w.clock.now, "from": "lamp", "unit": None}))
+    page(copy.with_name(f"{w.hub.USER}.pulled.json"), json.dumps({"at": w.clock.now, "home": "/home/max"}))
+    recorded(copy, "k7m4xffffffffff2", NOVICE)
+    recorded(w.home, "k7m4xffffffffff2", NOVICE, WORKER, pid=os.getpid(), pane="%7", moved_to="laptop")
+    assert w.hub.resume({"unit": NOVICE})[1].get("went") == {"host": w.hub.HOST, "unit": WORKER}
+    assert transcript_of(w, NOVICE, project="-alpha").exists(), "the context is here all the same"
+    assert windows == ["%7"]
+
+
+def test_a_tmux_that_does_not_answer_is_said_in_the_answer(w: InProcess, windows: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    recorded(w.home, "k7m4xffffffffff2", NOVICE, WORKER, pid=os.getpid(), pane="%7")
+    monkeypatch.setattr(w.hub, "tmux", lambda *_: (_ for _ in ()).throw(subprocess.TimeoutExpired("tmux", 10)))
+    for way, (status, answer) in opens(w, NOVICE).items():
+        assert status == 409 and "tmux: " in answer["error"], (way, answer)
 
 
 # --- which sessions the hub types /reload-plugins into
@@ -164,6 +252,21 @@ def test_the_search_lists_every_session_a_person_started_titled_as_its_unit_woul
     assert index["unread"] == 0
 
 
+def test_a_session_is_called_by_the_start_of_its_id_in_every_context_and_found_by_what_it_was(search: Search) -> None:
+    paged, renamed = search.ids["paged"], search.ids["renamed"]
+    recorded(search.w.home, "k7m4xffffffffff2", paged, renamed, names=("Two banks", "Ledger import"), given_up="w2f9mffffffffff2")
+    of_it = {"called": "k7m4", "names": ["Two banks", "Ledger import"], "ids": ["k7m4xffffffffff2", "k7m4", "w2f9mffffffffff2", "w2f9", paged, renamed]}
+    assert search.w.hub.own_sessions()["records"] == {paged: of_it, renamed: of_it}
+    assert [search.w.hub.unit_read(search.ids[name])["called"] for name in ("paged", "renamed", "growing")] == ["k7m4", "k7m4", ""]
+
+
+def test_a_context_that_a_fork_shares_with_its_session_is_called_alike_on_the_rail_and_in_the_search(search: Search) -> None:
+    context = search.ids["paged"]
+    recorded(search.w.home, "w2f9mffffffffff2", context)  # the fork made here while the session was away
+    recorded(search.w.home, "k7m4xffffffffff2", context)  # the session, moved back
+    assert (search.w.hub.unit_read(context)["called"], search.w.hub.own_sessions()["records"][context]["called"]) == ("k7m4", "k7m4")
+
+
 def test_a_read_of_the_index_that_runs_out_of_time_says_how_many_it_did_not_read(search: Search) -> None:
     search.w.hub.SEARCH_READ = 0
     assert values(search.w.hub.own_sessions(), "sessions", "unread") == ([], 6)
@@ -208,3 +311,34 @@ def test_a_session_the_search_lists_is_shown_as_the_unit_it_would_be_and_kept_no
     assert (search.w.rail(), list((hub.STATE / "units").glob("*.json"))) == ([], [])
     search.w.clicked(search.page, search.ids["paged"])
     assert [u["unit"] for u in search.w.rail()] == [search.ids["paged"]], "a page opened in it makes it a unit"
+
+
+# --- a session another host's copy holds
+
+
+@pytest.fixture
+def moving(w: InProcess) -> str:
+    """A session pc released to this host, as this host's copy of pc has it, which mx calls k7m4."""
+    copy, session = w.hub.COPIES / "pc" / w.hub.USER, "77777777-0000-4000-8000-000000000077"
+    beside = copy / ".claude/projects/-ledger"
+    page(beside / f"{session}.jsonl", Search.first_line(session, w.home) + titled("ai", "the moving one", session))
+    page(beside / f"{session}.release.json", json.dumps({"to": w.hub.HOST, "at": 2, "from": "pc", "unit": None}))
+    page(copy.with_name(f"{w.hub.USER}.pulled.json"), json.dumps({"at": 3, "home": "/home/max"}))
+    recorded(copy, "k7m4xffffffffff2", session, names=("the moving one",))
+    (w.home / ".claude/projects").mkdir(parents=True, exist_ok=True)
+    return session
+
+
+def test_a_session_of_a_host_that_does_not_answer_is_called_what_it_is_called_there(w: InProcess, moving: str) -> None:
+    (w.hub.COPIES / "pc" / w.hub.USER / f".claude/projects/-ledger/{moving}.release.json").unlink()
+    assert w.hub.copied_sessions(w.hub.copy_of("pc"))["records"][moving]["called"] == "k7m4"
+    assert w.hub.with_copies("pc", None, f"/api/u/{moving}")["called"] == "k7m4"
+
+
+def test_a_session_moved_here_is_called_what_it_was_and_is_moved_without_its_record_where_that_fails(w: InProcess, moving: str) -> None:
+    page(records := w.home / ".local/state/mx/sessions", "no directory")
+    assert (w.hub.take_over(moving), w.hub.unit_read(moving)["called"]) == ("pc", "")
+    records.unlink()
+    transcript_of(w, moving, project="-ledger").unlink()
+    w.hub.transcripts.clear()
+    assert (w.hub.take_over(moving), w.hub.unit_read(moving)["called"]) == ("pc", "k7m4")

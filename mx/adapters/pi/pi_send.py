@@ -15,7 +15,10 @@ HOLDS = ("pi-inbox",)
 
 
 def send(session: LiveSession, text: str, sender: str) -> None:
-    raise Unreachable("mx lists no pi session")
+    to = {"pid": session.pid, "started": began(session.pid), "session": session.id, "terminal": session.interactive}
+    code, why = deliver(text, to, 0, sender=sender, subject=text.partition("\n")[0][:80])
+    if code != SENT:
+        raise Unreachable(why)
 
 
 def address() -> dict:

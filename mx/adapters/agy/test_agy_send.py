@@ -125,7 +125,7 @@ def test_a_session_whose_process_was_closing_is_waited_for_too(own_home: Path, m
 @pytest.fixture
 def running(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
     """Registers a session as running in the check's own process, in the pane %7."""
-    [registry] = [r for r in base_harness.registries() if r.is_relative_to(base_harness.state())]
+    [registry] = [r for r in base_harness.registries() if r.name == "agy-running"]
     registry.mkdir(parents=True)
     monkeypatch.setattr(agy_send, "placed", lambda session: replace(session, pane="%7"))
 

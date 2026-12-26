@@ -128,7 +128,7 @@ def process() -> Iterator[subprocess.Popen]:
 @pytest.fixture
 def session(pane: Pane, process: subprocess.Popen) -> Callable[[str], None]:
     """Puts the state it is given in the registry of the pane's session, idle until then."""
-    [registry] = [r for r in base_harness.registries() if r.is_relative_to(base_harness.state())]
+    registry = base_harness.ADAPTERS["agy"].registry(base_harness.state())
     registry.mkdir(parents=True)
 
     def does(state: str) -> None:
@@ -255,7 +255,7 @@ def test_a_pane_is_idle_where_its_session_is(terminal: base_harness.Terminal, se
 
 def test_a_message_to_a_closed_session_goes_into_the_pane_it_is_resumed_in(pane: Pane, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(agy_send, "placed", lambda session: replace(session, pane="%7"))
-    [registry] = [r for r in base_harness.registries() if r.is_relative_to(base_harness.state())]
+    [registry] = [r for r in base_harness.registries() if r.name == "agy-running"]
     registry.mkdir(parents=True)
     (registry / f"{os.getpid()}.json").write_text(json.dumps(
         {"session": "s", "began": base_harness.began(os.getpid()), "state": "idle", "interactive": True, "changed": 1, "updated": 1}))

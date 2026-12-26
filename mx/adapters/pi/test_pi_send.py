@@ -4,6 +4,7 @@ has the message is `inbox.test.ts`'s, and `job.full.ts` has the real pi. Run: ma
 import json
 import os
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -123,10 +124,15 @@ def test_a_run_apart_from_a_pi_session_is_none_of_its_calls(tmp_path: Path) -> N
 
 
 def test_a_pi_session_keeps_its_pages_with_mxs_own_files_and_is_not_on_the_hub(call: pytest.MonkeyPatch) -> None:
-    assert base_harness.home() == base_harness.state()
+    assert base_harness.home() == base_harness.state() / "pi"
     assert (base_harness.on_the_hub(), base_harness.named_account()) == (False, "")
 
 
-def test_a_pi_session_takes_no_message_from_another() -> None:
-    with pytest.raises(base_harness.Unreachable, match="mx lists no pi session"):
-        pi_send.send(None, "ship it", "hypervisor")
+def test_another_sessions_message_is_left_in_the_inbox_unless_the_pi_runs_without_a_terminal(own_home: Path) -> None:
+    pi = base_harness.LiveSession("s", own_home, "", pid=os.getpid(), name="", state="idle", updated=0)
+    pi_send.send(pi, "merged\nall of it", "hypervisor")
+    [file] = (base_harness.state() / "pi-inbox").iterdir()
+    assert file.name.startswith(f"s@{os.getpid()}@{base_harness.began(os.getpid())}@")
+    assert {key: json.loads(file.read_text())[key] for key in ("from", "subject", "body")} == {"from": "hypervisor", "subject": "merged", "body": "merged\nall of it"}
+    with pytest.raises(base_harness.Unreachable, match="without a terminal"):
+        pi_send.send(replace(pi, interactive=False), "merged", "hypervisor")

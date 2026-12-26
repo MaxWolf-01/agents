@@ -451,6 +451,13 @@ printf '%s\\n' '{"event": "init", "conversation_id": "'$conv'", "init": {"model"
 """
 
 
+# The result of a run whose prompt a hook refused.
+REFUSED = {
+    "claude": '{"type": "result", "subtype": "success", "is_error": false, "prompt_ending": {"kind": "blocked_by_hook"}}',
+    "agy": '{"event": "result", "result": {"status": "ERROR", "finished_reason": "error", "error": "Not answered: session k7m4 is open in another window"}}',
+}
+
+
 def run_worker(state: Path, *args: str, claude: str = "", run_id: str = "run-1", model: str = "",
                cwd: Path | None = None, harness: str = "claude", **env: str | None) -> subprocess.CompletedProcess:
     """The runner `runner` staged, started on its message as a spawn starts it, for warm-preset, with
@@ -1149,15 +1156,17 @@ def test_a_ticket_file_written_on_an_agent_branch_stops_the_import(toy: Path, st
     (False, False, 0, "attempts=2 exit=0 report=no"),
     (True, False, 0, "attempts=2 exit=0 report=no"),
     (True, True, 0, "attempts=1 exit=0 report=yes"),
+    (False, False, "refused", "attempts=1 exit=5 report=no"),
 ])
 @pytest.mark.parametrize("harness", ["claude", "agy"])
 def test_the_runner_reads_the_report_as_the_run_leaving_something_to_review(
-    tmp_path: Path, runner: Path, already: bool, wrote: bool, exits: int, says: str, harness: str
+    tmp_path: Path, runner: Path, already: bool, wrote: bool, exits: int | str, says: str, harness: str
 ) -> None:
     """The shipped runner, with `claude` stubbed rather than the runner itself: a run whose worker
     committed its report in the agent repo is finished whatever it exited with, one that committed
     none says so on its status line. A clean exit with no report is an early stop, resumed once on
-    the budget a crash spends; a second is the worker's own stop, as a blocker's is.
+    the budget a crash spends; a second is the worker's own stop, as a blocker's is. A refused
+    prompt, `model-runs`' 5, would be refused again.
 
     A resumed round starts with the round before it still committed there, so what the status line
     reads is whether this run wrote that file, never whether the file is there."""
@@ -1180,7 +1189,8 @@ def test_the_runner_reads_the_report_as_the_run_leaving_something_to_review(
         'git -C agent -c user.email=t@t -c user.name=t -c commit.gpgsign=false add -A\n'
         'git -C agent -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q -m report\n'
     )
-    claude = '#!/bin/sh\n[ "$1" = --version ] && exit 0\n' + (committing if wrote else "") + f"exit {exits}\n"
+    ending = f"echo '{REFUSED[harness]}'\nexit 3\n" if exits == "refused" else f"exit {exits}\n"
+    claude = '#!/bin/sh\n[ "$1" = --version ] && exit 0\n' + (committing if wrote else "") + ending
 
     done = run_worker(runner, claude=claude, cwd=worktree, harness=harness)
     assert done.returncode == 0, done.stderr

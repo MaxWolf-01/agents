@@ -82,10 +82,12 @@ class Event:
         failed = self.hook.get("error") or ""
         return (Call(call["id"], *from_agy_tool(call["name"], call["args"]), failed or self.hook.get("result"), bool(failed)),)
 
-    def answer(self, context: str = "", shown: str = "", refuse: str = "") -> None:
-        """Nothing on PreToolUse, where any answer decides the call's permission, so a refusal is never said."""
+    def answer(self, context: str = "", shown: str = "", refuse: str = "", called: str = "") -> None:
+        """Nothing on PreToolUse, where any answer decides the call's permission, so a refused call is never said."""
         if self.name == "PostToolUse" and context:
             print(json.dumps({"overwriteResult": f"{self.hook.get('result') or ''}\n\n{context}"}))
+        elif refuse and self.kind == "prompt":
+            print(json.dumps({"injectSteps": [{"errorMessage": {"userMessage": refuse}}], "terminationBehavior": "terminate"}))
         elif self.name in ("SessionStart", "PreInvocation", "PostInvocation") and (context or shown):
             # an error message is the one thing a hook can show the user without the model reading it
             steps = [{"systemMessage": {"systemMessage": context}}] if context else []
@@ -119,7 +121,7 @@ def process() -> tuple[int, list[str]]:
 
 
 def prints(argv: list[str]) -> bool:
-    return any(a.startswith("-") and a.lstrip("-").partition("=")[0] in ("p", "print", "prompt") for a in argv[1:])
+    return any(a.startswith("-") and a.lstrip("-").partition("=")[0] in ("p", "print", "prompt", "output-format") for a in argv[1:])
 
 
 def account_of(home: Path) -> str:
