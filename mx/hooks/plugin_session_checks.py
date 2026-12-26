@@ -174,10 +174,17 @@ class Session:
         return bool(first) and words.startswith(first) and words in "".join(self.screen().split())
 
     def turn(self, prompt: str) -> None:
-        """Send a prompt, and wait for the turn it starts to end."""
+        """Send a prompt, and wait for the turn it starts to end. A turn that a message woke may still run before."""
+        self.until(self.idle, 300, "end of the turn before")
         before = len(self.lines())
         self.type(prompt)
-        self.until(lambda: len(self.lines()) > before and self.idle(), 300, "the turn's end")
+        self.until(lambda: self.answered(prompt, before) and self.idle(), 300, "the turn's end")
+
+    def answered(self, prompt: str, since: int) -> bool:
+        """Whether the transcript, from line `since` on, holds the prompt and something the agent said after it."""
+        lines, words = self.lines()[since:], json.dumps(prompt, ensure_ascii=False)[1:-1]
+        at = next((at for at, line in enumerate(lines) if words in line), len(lines))
+        return any('"assistant"' in line for line in lines[at:])
 
     def lines(self, session: str | None = None) -> list[str]:
         found = next(CONFIG.glob(f"projects/*/{session or self.session}.jsonl"), None)

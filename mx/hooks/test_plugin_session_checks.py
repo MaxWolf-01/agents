@@ -1,6 +1,7 @@
 """How the full-path checks type into a real session. The session is a stand-in that draws late. Run: make test, or
 pytest on this file."""
 
+import json
 import subprocess
 
 import base_harness
@@ -37,3 +38,16 @@ def test_enter_is_pressed_once_the_words_stand_in_the_box(monkeypatch: pytest.Mo
     session = Slow()
     session.type("Run `true` and stop.")
     assert session.sent == ["Run `true` and\n  stop."]
+
+
+def test_a_turn_ends_with_the_answer_to_its_own_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The answer to a job's message may still be written as the prompt goes in."""
+    line = lambda kind, text: json.dumps({"type": kind, "message": {"content": text}})
+    session, transcript = Slow(), [line("user", "Job build ended.")]
+    coming = iter([line("assistant", "It ended."), line("user", 'Say "done".'), line("assistant", "done")])
+    monkeypatch.setattr(session, "idle", lambda: True)
+    monkeypatch.setattr(session, "type", lambda _: None)
+    monkeypatch.setattr(session, "lines", lambda: list(transcript))
+    monkeypatch.setattr(plugin_session_checks.time, "sleep", lambda _: transcript.append(next(coming)))
+    session.turn('Say "done".')
+    assert transcript[-1] == line("assistant", "done")
