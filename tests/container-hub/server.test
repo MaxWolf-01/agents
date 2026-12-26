@@ -2108,6 +2108,12 @@ esac
             pass
         return json.loads(line[5:])
 
+    def told_the_code(stream) -> dict:
+        """The next event of an open stream that names the code, past what it tells of the units."""
+        while (event := opened_with(stream))["type"] != "code":
+            pass
+        return event
+
     def ends(stream, within: float) -> bool:
         deadline = time.monotonic() + within
         while (line := stream.readline()) and time.monotonic() < deadline:
@@ -2160,7 +2166,7 @@ esac
         connected(pages_stream)
         opened_with(pages_stream)
         (new_bin / "diffview.html").write_text(template.replace("<head>", "<head>\n<!-- new code -->", 1))
-        after = opened_with(events)
+        after = told_the_code(events)
         check("diffview.html changing on disk is told to an open stream, naming diffview's new code and the hub tab's code "
               "as it was", ("code", before["hub"], True), (after["type"], after["hub"], after["diffview"] != before["diffview"]))
         check("...a diffview page's stream of its own too", after, opened_with(pages_stream))
@@ -2173,7 +2179,7 @@ esac
         check("...its file left as it was", on_disk, code_diff.read_bytes())
         check("...and the highlight.js it carries, which the hub does not fetch again", carried(on_disk), carried(held))
         (new_bin / "container-hub.html").write_text((new_bin / "container-hub.html").read_text() + "<!-- new code -->\n")
-        last = opened_with(events)
+        last = told_the_code(events)
         check("container-hub.html changing on disk is told to an open stream, naming the hub tab's new code and "
               "diffview's as it was", (True, after["diffview"]), (last["hub"] != after["hub"], last["diffview"]))
         events.close()
