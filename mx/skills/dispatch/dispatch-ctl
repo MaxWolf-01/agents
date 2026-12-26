@@ -327,6 +327,10 @@ spawn() {
     [ -f "$context" ] || die "no context at $context; \`dispatch ctl\` stages one with every spawn and resume"
     # Checked here: typed into the pane, a missing runner fails where nobody reads it.
     [ -f "$runner" ] || die "no runner at $runner; \`dispatch ctl\` copies DISPATCH_RUNNER here on a spawn or resume"
+    local tool
+    for tool in git tmux jq; do
+        command -v "$tool" > /dev/null || die "no $tool on PATH here, which a worker needs; \`mx-check\` says what else is missing"
+    done
     use_harness "$model"
     current_run "$name"
     if [ -n "$run_id" ] && [ "$(run_state "$run_id" "$run_runner")" = running ]; then
