@@ -5558,6 +5558,46 @@ def a_click_across_a_redraw(w: World) -> None:
             lambda: v.evaluate(f"document.querySelector('#units button[data-session=\"{SECOND}\"] .mark').dataset.state"))
 
 
+@scenario
+def new_code_waits_for_words_kept_nowhere(w: World) -> None:
+    """hub-pages-reload-on-new-code: a hub tab whose code changed waits while it holds words nothing else keeps: an
+    answer half typed in the queue, or a first prompt in the start form folded away."""
+    own_bin = fakes.own_bin(w.scratch / "plugin", "container-hub", "container-hub.html", "container-hub-streams.js", "diffview", "diffview.html")
+    w.kill_hub()
+    w.hub_args[0] = str(own_bin / "container-hub")
+    w.start_hub()
+    v = w.view
+    v.reload()
+    v.wait_for_function("window.wc && ws.views().length === 2", timeout=30000)
+    three_waiting(w)
+
+    def marked():
+        try:
+            return v.evaluate("window.__mark ?? null")
+        except PlaywrightError:  # read mid-reload
+            return None
+
+    def new_code() -> None:
+        (own_bin / "container-hub.html").write_text((own_bin / "container-hub.html").read_text() + "<!-- new code -->\n")
+        v.wait_for_timeout(4000)
+    v.evaluate("window.__mark = 1")
+    v.keyboard.press("r")
+    v.keyboard.type("half an answer")
+    new_code()
+    check("the tab waits while an answer is half typed in the queue", 1, marked())
+    if marked():
+        v.locator("#queue-overlay .q-field").fill("")
+        settles("...and runs the new code once it is emptied", None, marked, within=15)
+    v.wait_for_function("window.wc && ws.views().length > 0", timeout=30000)
+    v.evaluate("window.__mark = 1")
+    v.keyboard.press("Control+Alt+c")
+    v.locator("#start-prompt").fill("Map the columns, all of them.")
+    v.keyboard.press("Escape")
+    until(lambda: not v.evaluate("document.getElementById('starter').open"), "the form folded away")
+    new_code()
+    check("it waits while the start form, folded away, holds a first prompt", 1, marked())
+
+
 # ---- running them
 
 def run(browser, scratch: Path, name: str) -> None:
