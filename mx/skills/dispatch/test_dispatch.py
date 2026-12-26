@@ -3493,6 +3493,11 @@ def test_a_file_step_makes_its_directory_and_an_edit_of_none_starts_from_nothing
     assert (tmp_path / "prompts" / "main" / "p.md").read_text() == "Work it.\n"
 
 
+def test_the_time_of_a_step_is_the_clocks_in_utc(shell: dispatch.Shell, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shell.clock, "now", lambda: 86400.5)
+    assert dispatch.act(dispatch_steps.Now(), shell) == "1970-01-02T00:00:00+00:00"
+
+
 def test_a_terminal_answers_its_size_and_a_file_none(shell: dispatch.Shell, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     ours, theirs = pty.openpty()
     with open(ours, "rb"), open(theirs, "w") as screen, open(tmp_path / "out", "w") as file:
