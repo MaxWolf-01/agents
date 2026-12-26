@@ -56,6 +56,12 @@ def test_a_markdown_files_link_keeps_its_fragment_and_its_spaces(w: InProcess) -
     assert links == ["file:///home/x/notes.md#plan", "file:///home/x/a%20b.md", f"file://{w.home}/n%C3%BC.md", "file:///x/c%23.md"]
 
 
+def test_a_page_right_in_a_show_directory_is_titled_by_its_name(w: InProcess) -> None:
+    agent = w.repo("alpha", []) / "agent"
+    given = {name: w.opened(page(agent / name), ORCHESTRATOR) for name in ("show/loose.html", "prototypes/loose.html", "show/work/index.html")}
+    assert [w.member_of(said)["title"] for said in given.values()] == ["loose.html", "loose.html", "index.html"]
+
+
 def test_files_of_one_name_dropped_at_once_are_each_kept(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(w.hub.time, "strftime", lambda _: "20261226-204700")  # all within one second
     interval, saved = sys.getswitchinterval(), []

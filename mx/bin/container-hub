@@ -2107,7 +2107,8 @@ def title_of(page: Page) -> str:
     if page.kind == "session":
         return session_title(page.path.parent) or f"session {page.session[:8]}"
     if page.slug and page.kind in ("show", "prototype"):
-        return str(page.path.relative_to(page.agent / {"show": "show", "prototype": "prototypes"}[page.kind] / page.slug))
+        under = page.path.relative_to(page.agent / {"show": "show", "prototype": "prototypes"}[page.kind] / page.slug)
+        return str(under) if under.parts else page.path.name  # a page right in show/, which is its own slug
     if page.kind == "show":  # one in a session's own show/
         return str(page.path.relative_to(next(d for d in page.path.parents if d.name == "show")))
     return page.path.name
