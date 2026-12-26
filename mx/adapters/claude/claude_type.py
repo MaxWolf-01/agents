@@ -98,10 +98,10 @@ class Terminal(Typist):
                 return failed
             if typed is None or self.box_until(pane, taken):
                 return ""
-            if pressed == presses or not self.idle_in(pane):
-                if self.box_until(pane, taken, late=True):
-                    return ""
+            if not self.idle_in(pane):
                 break
+        if self.box_until(pane, taken, late=True):
+            return ""
         return NotTaken(f"typed into tmux pane {pane}, but Claude Code did not take it after Enter was pressed {pressed} "
                         "time(s); it waits in the session's input box")
 
