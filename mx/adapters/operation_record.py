@@ -17,8 +17,8 @@ of its own. Every session a base harness runs mx's hooks in has a record, `<id>.
 `held` is the process that last went on with the session, in which context, and when it was last heard of.
 `moves` counts the moves from machine to machine, so the higher of two machines' records of one session is the newer.
 
-Beside the records, `ids/<an id>` holds the id that one leads to: a context's its session's, and that of a session a
-pickup joined to another the other's, whose own record stays as it was.
+Beside the records, `ids/<an id>` holds the id that one leads to: a context's and a code's its session's, and that of a
+session a pickup joined to another the other's.
 It is written before the record it leads to, so what a process that dies in between leaves is finished at the next prompt.
 A reader fills in the fields a record lacks, and a writer keeps those it does not know, since sessions that run an older
 mx and a newer one share the directory. So a field keeps its shape for good, and what needs another is a new field.
@@ -33,10 +33,11 @@ import re
 import secrets
 import signal
 import time
+from collections import defaultdict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from itertools import pairwise
+from itertools import chain, pairwise
 from pathlib import Path
 
 from base_harness import implementing
@@ -65,6 +66,7 @@ DEFAULTS = {"names": [], "origin": None, "held": None, "machine": {"host": "", "
 LETTERS, DIGITS = "fkmrtwxy", "24679"  # no two of them look alike, or sound alike read out in English or German
 ID = re.compile(f"[{LETTERS}][{LETTERS}{DIGITS}]{{15}}")
 CODE = 4  # signs a code has at least
+ID_OR_CODE = re.compile(f"[{LETTERS}][{LETTERS}{DIGITS}]{{{CODE - 1},15}}")
 
 
 def new_id() -> str:
@@ -73,11 +75,12 @@ def new_id() -> str:
 
 
 def code_of(id: str) -> str:
-    """What a new session is called by: the shortest start of its id that is no other's code here, nor in the copies of
-    other machines, one given up at a pickup included."""
-    alike = {path.stem: root for root in roots() for path in root.glob(f"{id[:CODE]}*.json") if path.stem != id}
-    taken = {record["code"] for other, root in alike.items() if (record := record_in(root, other))}
-    return next((start for length in range(CODE, len(id)) if (start := id[:length]) not in taken), id)
+    """What a session is called by whose record is begun: the code it had here, where that record is damaged, else the
+    shortest start of its id that has been no session's code here, nor in the copies of other machines."""
+    starts = [id[:length] for length in range(CODE, len(id))]
+    had = (start for start in starts if leads_to(records(), start) == id)
+    free = (start for start in starts if not any((root / "ids" / start).exists() for root in roots()))
+    return next(chain(had, free), id)
 
 
 # ---- the files -----------------------------------------------------------------
@@ -164,7 +167,7 @@ def record_in(root: Path, id: str) -> dict | None:
         record = DEFAULTS | {"code": id[:CODE]} | json.loads(path.read_text())
     except (OSError, ValueError, TypeError):
         return None
-    sound = (fits(record, SHAPE) and record["id"] == id and record["code"] and id.startswith(record["code"])
+    sound = (fits(record, SHAPE) and record["id"] == id and len(record["code"]) >= CODE and id.startswith(record["code"])
              and record["contexts"] and all(c["id"] for c in record["contexts"]))
     return record if sound else None
 
@@ -188,6 +191,8 @@ def by_context(context: str, root: Path | None = None) -> dict | None:
 def save(record: dict) -> dict:
     for context in {c["id"] for c in record["contexts"]}:
         lead(context, record["id"])
+    if not leads_to(records(), record["code"]):  # which another machine may have given a session of its own too
+        lead(record["code"], record["id"])
     written(records() / f"{record['id']}.json", json.dumps(record))
     return record
 
@@ -489,10 +494,9 @@ def brought(record: dict, copied: Path) -> dict:
     here = record_in(records(), record["id"]) or record
     moves = max(record["machine"]["moves"], here["machine"]["moves"]) + 1
     (records() / "ids" / record["id"]).unlink(missing_ok=True)  # it may have been joined to another here, and that one to it there
-    for id in given_up(copied).get(record["id"], []):
-        lead(id, record["id"])
-        if once := record_in(copied, id):
-            written(records() / f"{id}.json", json.dumps(once))
+    for id in given_up(copied)[record["id"]]:
+        if ID.fullmatch(id) or not leads_to(records(), id):
+            lead(id, record["id"])
     return save(record | {"held": None, "machine": {"host": host(), "moves": moves}})
 
 
@@ -520,23 +524,17 @@ def pulled_at(copied: Path) -> float:
     return loaded_json(copied.with_name(f"{copied.name}.pulled.json")).get("at", 0)
 
 
-def given_up(root: Path) -> dict[str, list[str]]:
-    """By the id of each session that others were joined to, theirs."""
-    found: dict[str, list[str]] = {}
+def given_up(root: Path) -> defaultdict[str, list[str]]:
+    """By the id of each session, its code, and the ids and codes of those that were joined to it."""
+    found = defaultdict(list)
     for path in (root / "ids").glob("*"):
-        if ID.fullmatch(path.name):
-            found.setdefault(led(root, path.name), []).append(path.name)
+        if ID_OR_CODE.fullmatch(path.name):
+            found[led(root, path.name)].append(path.name)
     return found
 
 
-def once_called(root: Path, ids: list[str]) -> list[str]:
-    """The ids that sessions were given up from, and their codes."""
-    return [*ids, *(record["code"] for id in ids if (record := record_in(root, id)))]
-
-
 def ids_of(record: dict, was: list[str]) -> list[str]:
-    """Everything but a name that names a session: its id and code, what it `was`, as `once_called` has it, and its
-    contexts' ids."""
+    """Everything but a name that names a session: its id and code, those it `was` given up from, and its contexts' ids."""
     return list(dict.fromkeys([record["id"], record["code"], *was, *(c["id"] for c in record["contexts"])]))
 
 
@@ -554,7 +552,7 @@ def every_session(now: float) -> tuple[list[dict], list[dict]]:
         for record in recorded_under(root):
             known = sessions.get(record["id"])
             if not known or newness(record) > newness(known):
-                sessions[record["id"]] = record | {"state": state_of(record, processes), "was": once_called(root, was.get(record["id"], []))}
+                sessions[record["id"]] = record | {"state": state_of(record, processes), "was": [id for id in was[record["id"]] if id != record["code"]]}
     return places, list(sessions.values())
 
 

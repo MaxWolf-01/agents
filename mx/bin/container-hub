@@ -3264,8 +3264,7 @@ def with_records(listing: dict, root: Path) -> dict:
     """The listing with "records": by the id of each session in it that mx keeps a record of, its code, the names
     and the ids the record gives it."""
     was = front_end.base_harness.given_up(root)
-    return {**listing, "records": {s[0]: {"called": r["code"], "names": r["names"],
-                                          "ids": front_end.base_harness.ids_of(r, front_end.base_harness.once_called(root, was.get(r["id"], [])))}
+    return {**listing, "records": {s[0]: {"called": r["code"], "names": r["names"], "ids": front_end.base_harness.ids_of(r, was[r["id"]])}
                                    for s in listing["sessions"] if (r := front_end.base_harness.by_context(s[0], root))}}
 
 

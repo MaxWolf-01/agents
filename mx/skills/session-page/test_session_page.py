@@ -931,7 +931,7 @@ def test_the_bar_shows_what_mx_calls_the_session_and_its_contexts_id_until_it_ha
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "own-state"))
     shown = lambda: text_of(elements(render_session(worked_example, transcript, now=NOW), "session-id")["session-id"])
     assert shown() == SESSION[:8]
-    base_harness.save(base_harness.DEFAULTS | {"id": "k7m4xffffffffff2", "contexts": [{"id": SESSION, "harness": "claude", "since": 0, "why": "new"}]})
+    base_harness.save(base_harness.DEFAULTS | {"id": "k7m4xffffffffff2", "code": "k7m4", "contexts": [{"id": SESSION, "harness": "claude", "since": 0, "why": "new"}]})
     assert shown() == "k7m4"
 
 

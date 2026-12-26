@@ -197,8 +197,7 @@ def recorded(home: Path, session: str, *contexts: str, names: tuple[str, ...] = 
             {"id": context, "harness": "claude", "since": 0, "why": "new"} for context in contexts]})
         if given_up:
             base_harness.lead(given_up, session)
-            base_harness.written(base_harness.records() / f"{given_up}.json", json.dumps({"id": given_up, "contexts": [
-                {"id": "given-up", "harness": "claude", "since": 0, "why": "new"}]}))
+            base_harness.lead(given_up[:4], given_up)
 
 
 def job(home: Path, name: str, session: str | None, tty: bool = True, pid: int | None = None,
