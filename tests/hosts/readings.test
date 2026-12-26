@@ -147,6 +147,25 @@ check "a GPU no host on the account offers now, with one locked, is waited for" 
 [[ $out == *"agent@pc"*"2 of 6 slots held on pc"*"offers $arch"* && $out == *"agent@xmg19"*locked* ]] &&
     passed "the placer shows the readings it chose from" || fail "the placer shows the readings it chose from" "$out"
 
+# --- a host that answers oddly takes none of the others with it
+
+mkdir "$scratch/odd"
+cat >"$scratch/odd/ssh" <<'EOF'
+#!/usr/bin/env bash
+while [[ $1 == -o ]]; do shift 2; done
+target=$1; shift
+cat >/dev/null
+[ "$*" = "bash -s" ] || { echo "# $target"; exit 0; }
+printf 'arch=x86_64\nmemtotal_kb=32000000\nmemavail_kb=30000000\npressure=0.10\nheld=0\nslots=4\n'
+[ "$target" != agent@pc ] || printf 'gpu=NVIDIA GB10|3|[N/A]|[N/A]\nworker=dispatch-x|/home/agent/caf\xe9\n'
+EOF
+chmod +x "$scratch/odd/ssh"
+out=$(PATH="$scratch/odd:$PATH" "$bin/hosts" 2>&1)
+check "a GPU that names no memory of its own, and a directory whose name is no UTF-8, are shown" \
+    "4 1 1" "$(grep -c 'slots held on' <<<"$out") $(grep -c 'GB10 3%, - free' <<<"$out") $(grep -c 'dispatch-x (caf' <<<"$out")"
+check "a loop over the targets reads each one's record" "$("$bin/hosts" targets | sed 's/^/# /')" \
+    "$("$bin/hosts" targets | while read -r target; do PATH="$scratch/odd:$PATH" "$bin/hosts" "$target"; done)"
+
 # --- help, drawn wide enough that no phrase checked wraps
 
 export COLUMNS=200

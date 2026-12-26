@@ -550,7 +550,8 @@ def render(r: Reading, entry: dict, answer: Answer) -> str:
         line += f"   {label('gpu')} asleep"
     elif gpu:
         gname, gutil, gused, gtotal = gpu.split("|")
-        free = gib((int(gtotal) - int(gused)) * 1024)
+        used, total = number(gused, int), number(gtotal, int)  # a GPU that shares the machine's memory says [N/A]
+        free = gib(None if used is None or total is None else (total - used) * 1024)
         line += f"   {label('gpu')} {gname.removeprefix('NVIDIA ')} {gutil}%, {free} free"
     out += line + "\n"
 
@@ -595,7 +596,9 @@ def record(entry: dict) -> str:
     """One worker user's record: the host's own, which names the tools it has, else, saying so, the list's. A locked
     host lands here too: its HOST.md is in the home `hosts unlock` opens."""
     t = target(entry)
-    remote = subprocess.run(["ssh", *SSH_OPTS, t, "cat", "HOST.md"], capture_output=True, text=True, check=False)
+    # With a stdin of its own: ssh would read the list out of a `hosts targets | while read` around this command.
+    remote = subprocess.run(["ssh", *SSH_OPTS, t, "cat", "HOST.md"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                            errors="replace", check=False)
     if remote.returncode == 0:
         return remote.stdout
     if not entry.get("record"):
