@@ -145,7 +145,7 @@
 # while it runs, once at each of $JOB_REMIND_AT, seconds after its start
 # (default 1 h, 4 h, 12 h and 24 h), but for a `run --until-stopped`. A call
 # still running at $JOB_REMIND_CALL_AT (default 5 min) is told of there first,
-# where it has returned without its job. A job whose runner was killed, so that
+# where it has left its job running. A job whose runner was killed, so that
 # no status line will come, tells that in place of its end. A message names the
 # job, its command shortened (or `run`'s --as text) and its exit or its age, and
 # never holds anything of its log. One that does not reach the agent, the end's
@@ -354,9 +354,9 @@ cmd_call() {
     trap 'interrupted=1' INT TERM HUP
     start "$@"
     # The stopping trap goes in before the held signal is looked at, so no signal lands between the two.
-    trap '( cmd_stop "$name" ) >/dev/null 2>&1; exit 130' INT TERM HUP
-    [ -n "$interrupted" ] && { ( cmd_stop "$name" ) >/dev/null 2>&1; exit 130; }
     asked=
+    trap '[ -z "$asked" ] || kill_tree "$asked"; ( cmd_stop "$name" ) >/dev/null 2>&1; exit 130' INT TERM HUP
+    [ -n "$interrupted" ] && { ( cmd_stop "$name" ) >/dev/null 2>&1; exit 130; }
     if [ "$window" = 1 ]; then
         ends_in "$within"
         local window_ends=$ends
@@ -373,7 +373,7 @@ cmd_call() {
         [ -n "$asked" ] || ask_for_agent
         read_agent "$answer_by" <&"$answer"
         write_agent "$as"
-        if mkdir "$dir/claim" 2>/dev/null; then moved=1; rm -f "$dir"/{argv,caller}; else until_event job "$dir"; fi ;;
+        if mkdir "$dir/claim" 2>/dev/null; then moved=1; rm -f "$dir/argv"; else until_event job "$dir"; fi ;;
     esac
     [ -z "$asked" ] || kill_tree "$asked"
     case $event in
@@ -525,7 +525,7 @@ retire() {
         ends_in 5
         until_event pid "$(metaval pid "$meta")" ends "$ends"
     fi
-    rm -f "$dir"/{env,argv,agent,caller}
+    rm -f "$dir/env" "$dir/argv" "$dir/agent"
     rmdir "$dir/claim" 2>/dev/null
     # A run that never wrote meta (a failed start) left nothing to keep, and
     # the run before it is still the previous one.
@@ -576,7 +576,7 @@ cmd_exec() {
     caller_var PATH PATH
     mapfile -d '' -t argv < "$dir/argv"
     set -- "${argv[@]:1}"
-    # A call fills these in as it returns without its job, and most calls never do.
+    # They are filled in as a call leaves its job running, which most calls never do.
     label= agent_session= agent= unknown=
     if [ "$call" = 0 ]; then
         [ -z "${argv[0]}" ] || label=$(printf '%s' "${argv[0]}" | one_line)
@@ -677,29 +677,10 @@ cmd_exec() {
     exit "$rc"
 }
 
-# Writes the process of the call that started this runner, and those above it, nearest first, to `caller`. None where the
-# call's pid is of another namespace, as in a sandbox, and names a stranger here or nobody.
-note_caller() {
-    local words=() at=$JOB_CALLER above=() key above_it
-    { mapfile -d '' -t words < "/proc/$at/cmdline"; } 2>/dev/null
-    [[ " ${words[*]} " == *" call $name "* ]] || return
-    while [ "$at" != 0 ]; do
-        above+=("$at") above_it=0
-        while read -r key above_it _ && [ "$key" != PPid: ]; do above_it=0; done 2>/dev/null < "/proc/$at/status"
-        at=$above_it
-    done
-    echo "${above[*]}" > "$dir/caller"
-}
-
-# Reads what note_caller wrote into `calling` and `above`.
-read_caller() { calling= above=; { read -r calling above < "$dir/caller"; } 2>/dev/null; }
-
 # Whether the call still tells its job's end itself, having neither returned without its job nor been killed. Otherwise
 # `agent` is who a message tells. Whichever of the call and the runner makes `claim` settles it.
 call_tells() {
-    local calling above
-    read_caller
-    [ -z "$calling" ] || [ -e "/proc/$calling/exe" ] || [ -d "$dir/claim" ] || leave_running
+    [ -e "/proc/$JOB_CALLER/exe" ] || [ -d "$dir/claim" ] || leave_running
     mkdir "$dir/claim" 2>/dev/null && return
     agent=$(metaval agent "$meta")
     return 1
@@ -708,13 +689,13 @@ call_tells() {
 # A call that was killed leaves its command running, as one whose window has passed does: this writes what that one writes.
 leave_running() {
     local asked answer answer_by
-    ask_for_agent as_caller env MX_ABOVE="$above"
+    ask_for_agent as_caller
     read_agent "$answer_by" <&"$answer"
     kill_tree "$asked"
     [ "$(run_dir)" = "$dir" ] || return
     write_agent "${argv[0]}"
     mkdir "$dir/claim" 2>/dev/null
-    rm -f "$dir"/{argv,caller}
+    rm -f "$dir/argv"
 }
 
 # The directory this runner's run is in: the job's, or its prev/ once a later run took the name; none once it is removed.
@@ -781,9 +762,9 @@ waits_on_max() {
 # One reminder at each mark, each waiting to be taken until the next is due; and word of the runner's own end, should it be
 # killed, since nothing else would tell of the job again.
 remind() {
-    local marks=() i due ends event= detail calling= above=
+    local marks=() i due ends event= detail calling=
     trap '' TERM  # `job stop` sends it to the runner's whole group, and the command may live on
-    [ "$call" = 0 ] || { note_caller; read_caller; }
+    [ "$call" = 0 ] || calling=$JOB_CALLER
     if [ "$until_stopped" = 0 ]; then
         read -ra marks <<<"${remind_at:-3600 14400 43200 86400}"
         [ "$call" = 0 ] || mapfile -t marks < <(printf '%s\n' "${remind_call_at:-300}" "${marks[@]}" | sort -nu)
