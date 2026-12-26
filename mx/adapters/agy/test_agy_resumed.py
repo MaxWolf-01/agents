@@ -19,7 +19,7 @@ import base_harness
 from agy import LOG
 
 ROOT = Path(__file__).resolve().parents[3]
-COMMAND = "job run resumed-check -- sh -c 'until [ -e go ]; do sleep 0.2; done'"
+COMMAND = "job run resumed-check -- sh -c 'read _ < go'"  # ends as a check writes to the pipe
 NOTICE = "Job resumed-check ended with exit 0"
 
 pytestmark = [pytest.mark.full_path, pytest.mark.skipif(not shutil.which("agy"), reason="needs agy")]
@@ -97,6 +97,7 @@ def sessions(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[
     threading.Thread(target=model.serve_forever, daemon=True).start()
     work, settings, sockets = own_home / "work", own_home / ".gemini/antigravity-cli", tempfile.mkdtemp(prefix="agy-")
     work.mkdir()
+    os.mkfifo(work / "go")
     (settings / "cache").mkdir(parents=True)
     (settings / "cache/onboarding.json").write_text('{"consumerOnboardingComplete": true, "onboardingComplete": true}')
     (settings / "settings.json").write_text(json.dumps({
@@ -119,7 +120,7 @@ def sessions(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[
 
 
 def ends_then_closes(sessions: Sessions, own_home: Path, session: str) -> None:
-    (sessions.cwd / "go").touch()
+    (sessions.cwd / "go").write_text("\n")
     sessions.close()
 
 
@@ -127,7 +128,7 @@ def closes_amid_a_turn(sessions: Sessions, own_home: Path, session: str) -> None
     """agy keeps the message queued for as long as the model is at work."""
     assert sessions.terminal.paste(sessions.pane, "take your time") == ""
     assert Model.at_work.wait(30)
-    (sessions.cwd / "go").touch()
+    (sessions.cwd / "go").write_text("\n")
     queue = own_home / ".gemini/antigravity-cli/brain" / session / LOG.parts[0] / "messages/undelivered"
     sessions.until(lambda: any(queue.glob("*")), "message")
     sessions.close()
@@ -136,7 +137,7 @@ def closes_amid_a_turn(sessions: Sessions, own_home: Path, session: str) -> None
 def closes_then_ends(sessions: Sessions, own_home: Path, session: str) -> None:
     sessions.close()
     sessions.until(lambda: not Path("/proc", sessions.pid).exists(), "end of agy")
-    (sessions.cwd / "go").touch()
+    (sessions.cwd / "go").write_text("\n")
 
 
 MOMENTS = {"as its job ends": ends_then_closes, "amid a turn, its message queued": closes_amid_a_turn, "before its job ends": closes_then_ends}
@@ -157,7 +158,7 @@ def with_a_job(sessions: Sessions, own_home: Path) -> tuple[dict[str, str], Path
 @pytest.mark.starts_process
 def test_a_running_session_is_told_of_its_jobs_end_once_its_conversation_holds_it(sessions: Sessions, own_home: Path) -> None:
     meta, transcript = with_a_job(sessions, own_home)
-    (sessions.cwd / "go").touch()
+    (sessions.cwd / "go").write_text("\n")
     sessions.until(lambda: not Path("/proc", meta["pid"]).exists(), "end of the job's runner")
     assert transcript.read_text().count(NOTICE) == 1
     assert not (own_home / "jobs/resumed-check/kept").exists()

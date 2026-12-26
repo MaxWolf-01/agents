@@ -338,10 +338,11 @@ def spawned(env: dict, cwd: Path, *args: str) -> dict:
 def test_a_real_subagent_reports_from_its_own_session_runs_long_calls_in_place_and_remembers_when_continued(
         tmp_path: Path, jobs: Path) -> None:
     env = real(tmp_path, CLAUDE_CODE_SESSION_ID=CALLER)
-    told = spawned(env, tmp_path, "real-first", "Run `sleep 35; echo slept-$MX_SPAWNED` with Bash. "
-                   "Your report holds the codeword apricot and what that printed.")
+    told = spawned(env, tmp_path, "real-first", "Run `sleep 35; echo slept-$MX_SPAWNED` with Bash, then "
+                   "`echo \"$MX_ORIGIN_SESSION\"`. Your report holds the codeword apricot and what each printed.")
     report = Path(told["report"]).read_text()
     assert "apricot" in report and "slept-1" in report, "the long call ran in place: its output came back"
+    assert CALLER in report, "its shell has the address of the session it was spawned for"
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
     first = next(json.loads(line) for line in next(config.glob(f"projects/*/{told['session']}.jsonl")).open()
                  if '"entrypoint"' in line)

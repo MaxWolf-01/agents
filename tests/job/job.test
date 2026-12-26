@@ -240,12 +240,17 @@ check "a command that takes Ctrl-C's default dies of it" \
 check "and leaves nothing running" "" "$(pgrep -fx "sleep 6131.$$")"
 
 # Ctrl-Z, pressed again and again, leaves the job running and the pane's keys its own.
-# The presses are half a second apart, as a person's are: one that comes while the last is dealt with counts for nothing.
+# Each press waits until the last has stopped the runner and it runs again: one that comes in between counts for nothing.
+switches() { awk '/ctxt_switches/ { n += $2 } END { print n }' "/proc/$1/status"; }
 "$job" run jt-ctrlz -- sleep "6150.$$" >/dev/null
 runner=$(sed -n 's/^pid=//p' "$JOB_STATE_DIR/jt-ctrlz/meta")
 for _ in 1 2 3; do
+    before=$(switches "$runner")
     tmux send-keys -t "=job-jt-ctrlz:" C-z
-    sleep 0.5
+    for _ in $(seq 100); do
+        [ "$(switches "$runner")" -gt "$before" ] && [ "$(ps -o state= -p "$runner")" = S ] && break
+        sleep 0.05
+    done
 done
 check "Ctrl-Z in the pane, pressed again and again, leaves the job running" "S" "$(ps -o state= -p "$runner")"
 tmux send-keys -t "=job-jt-ctrlz:" C-c
@@ -766,6 +771,23 @@ late=$(UNTIL=$JOB_STATE_DIR/jt-call-late/status stood_in "$job" call jt-call-lat
     bash -c 'until [ -e "$0" ]; do sleep 0.1; done; echo late; exit 3' "$scratch/heard.asked")
 check "a command that ends as its call is about to leave it running is told by the call alone" "3|late||gone" \
     "$?|$late|$(heard "$scratch/heard")|$([ -e "$JOB_STATE_DIR/jt-call-late" ] && echo kept || echo gone)"
+# The call, its window over, and the runner, its command asking for input, each write the job's meta: held at its lock, both
+# wait, and once it is free neither has undone the other's.
+both=$JOB_STATE_DIR/jt-both-write
+stood_in "$job" call jt-both-write --within 2 -- bash -c 'until [ -e "$0" ]; do sleep 0.1; done; read -r a < /dev/tty' "$scratch/ask" >/dev/null &
+calling=$!
+"$job" wait --status "$both/meta" --log /dev/null --deadline 20 >/dev/null
+exec {held}< "$both"
+flock "$held"
+touch "$scratch/ask"
+for _ in $(seq 100); do [ "$(grep -c -- "-> .*:$(stat -c %i "$both") " /proc/locks)" = 2 ] && break; sleep 0.1; done
+written() { sed -n 's/^\(tty=.\|agent={\?\).*/\1/p' "$both/meta" | xargs; }
+before=$(written)
+exec {held}<&-
+wait "$calling"
+for _ in $(seq 100); do [ "$(written)" != "$before" ] && [[ $(written) == tty=1* ]] && break; sleep 0.1; done
+check "what the call and the runner write of a job at the same time both stands" "tty=0 agent=|tty=1 agent={" "$before|$(written)"
+"$job" rm jt-both-write >/dev/null
 # killed <job> <as called>...: starts the job, kills its runner once the call or run has returned, and gives what its agent
 # hears, with the message's subject, by the time nothing of the runner is left.
 killed() {

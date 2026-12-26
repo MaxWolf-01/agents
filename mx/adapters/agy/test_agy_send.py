@@ -282,7 +282,8 @@ def ends_later(agy: Taking, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def refuses_and_ends(agy: Taking, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(agy_send, "refused", lambda text, to, deadline: "agentapi: connection reset")
+    """A closing agy can queue a message and still cut its answer off."""
+    monkeypatch.setattr(agy_send, "refused", lambda text, to, deadline: agy.takes(text) or "agentapi: connection reset")
     monkeypatch.setattr(agy_send, "ends", lambda pid, by: True)
 
 
