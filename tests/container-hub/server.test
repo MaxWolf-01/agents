@@ -2336,7 +2336,7 @@ def a_restart() -> None:
         with git_held.open() as holding:
             fcntl.flock(holding, fcntl.LOCK_EX)
             edited(1)
-            settles("neither keeps the hub from running new code, which waits --clear-wait and longer for work of its own", 1, answers, within=45)
+            settles("neither keeps the hub from running new code, which waits --clear-wait and longer for work of its own", 1, answers)
             check("...whose first rail has the unit as the hub last read it, though git gives the new code nothing yet", ("restart", "idle"), on_rail())
 
         settles("a session with a handoff is offered a hand-off", "hand-off", lambda: (ask("GET", f"/api/u/{RESTARTED}")[2].get("handoff") or {}).get("offer"))
