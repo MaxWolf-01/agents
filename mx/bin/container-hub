@@ -882,9 +882,17 @@ def tracker_of(agent: Path, memo: dict) -> Tracker | None:
 TICKET_PATH = re.compile(r"(?:tickets/([^/]+)\.md|(?:show|prototypes)/([^/]+)/.*|diffviews/([^/]+)\.html)$")
 
 
+# The hub runs git in repos an agent opened, which it does not trust: a repo's own .git/config can name
+# shell commands git runs (core.fsmonitor on any index refresh, hooks, core.pager), so serving or reading
+# such a repo would otherwise be arbitrary code execution. These -c overrides neutralise that for every read
+# the hub makes; they are inert in the hub's own repos, and the hub makes no commit here, so disabling hooks
+# costs nothing. They go before the subcommand, after -C.
+GIT_UNTRUSTED = ("-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat")
+
+
 def git(cwd: Path, *args: str, timeout: float | None = None, strict: bool = False) -> str:
     """git's output, "" where it fails; `strict`, a failure raised instead, for an answer "" would read as empty."""
-    run = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, check=False, timeout=timeout)
+    run = subprocess.run(["git", "-C", str(cwd), *GIT_UNTRUSTED, *args], capture_output=True, text=True, check=False, timeout=timeout)
     if strict and run.returncode != 0:
         raise RuntimeError(f"git {args[0]} in {cwd} failed: {run.stderr.strip()[:300]}")
     return run.stdout if run.returncode == 0 else ""
@@ -1575,7 +1583,7 @@ def retired(path: Path) -> tuple[Path, bytes, str] | None:
         sha = git(agent, "log", "-1", "--format=%h", "--diff-filter=D", "--", str(rel)).strip()
         if not sha:
             continue
-        shown = subprocess.run(["git", "-C", str(agent), "cat-file", "blob", f"{sha}^:{rel}"], capture_output=True, check=False)
+        shown = subprocess.run(["git", "-C", str(agent), *GIT_UNTRUSTED, "cat-file", "blob", f"{sha}^:{rel}"], capture_output=True, check=False)
         if shown.returncode == 0:
             return rel, shown.stdout, sha
     return None
