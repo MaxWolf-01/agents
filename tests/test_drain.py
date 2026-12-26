@@ -1073,6 +1073,17 @@ def test_a_second_loop_refuses_and_the_status_tells_whether_one_runs(own) -> Non
     assert json.loads(own.says("status", "--json"))["running"] is False
 
 
+def test_a_loop_starts_while_another_command_looks_whether_one_runs(own) -> None:
+    drain.Log()
+    looks = (drain.DIR / "loop.lock").open("w")
+    fcntl.flock(looks, fcntl.LOCK_SH)
+    waited = []
+    own.monkeypatch.setattr(drain.select, "select", lambda *_: (waited.append(1), looks.close()))
+    loop = drain.Loop()
+    assert waited == [1]
+    os.close(loop.held)
+
+
 def test_a_watch_prints_a_line_a_change_and_none_where_nothing_changed(own, capsys) -> None:
     changes = iter([lambda: own.says("prompt", "videos"), lambda: put("left", job="x", budget=BUDGET, new=1, backfill=0)])
     seen = []

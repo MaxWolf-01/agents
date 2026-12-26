@@ -887,10 +887,14 @@ class Loop:
     def __init__(self):
         (DIR / "runs").mkdir(parents=True, exist_ok=True)
         self.held = os.open(DIR / "loop.lock", os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o600)
-        try:
-            fcntl.flock(self.held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            die("a loop runs already; `drain status` shows what it does")
+        for more in range(10, -1, -1):
+            try:
+                fcntl.flock(self.held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:  # `loop_runs` holds it too, for as long as it looks: a `watch` looks as the loop before ends
+                if not more:
+                    die("a loop runs already; `drain status` shows what it does")
+                select.select([], [], [], 0.05)
         self.meter = shlex.split(os.environ.get("DRAIN_METER") or shlex.join([sys.executable, __file__, "meter"]))
         self.teller = shlex.split(os.environ.get("DRAIN_TELL") or shlex.join([str(REPO / "bin/hv"), "tell", "--ping"]))
         self.log = Log()
