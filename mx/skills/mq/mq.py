@@ -7,7 +7,7 @@
 
 Each target branch has one queue. Requests into one target land one at a time, in the order they were queued; requests into different targets run at the same time. A call queues its request, says on stderr at once whether it is running or at which position it waits and behind what, says so again when its turn comes, and returns when the request has landed or been refused. A call that is killed gives up its place. `status` lists the queues without joining one.
 
-In its turn the request is built on the target's tip in a scratch worktree of its own, never in a checkout: `merge` makes a merge commit there (always one, as --no-ff does, its message read from stdin), `commit` runs a command there that makes the commits. The commit is then checked by `run-checks` (`run-checks --help`), in a fresh clone of it on the machine that is best at that moment, this one among them: a setup command installs the project's environment there, and the check runs after it. A setup that changes a tracked file, as one that rewrites a lockfile does, makes the request red before the check runs, each changed path in the reason; ignored and untracked files do not count. A merge waits for no machine: where no other is free or answers, it is checked here. A commit's check goes to a machine that offers what `--needs` names, and waits up to an hour for one to be free. The check `true` sends nothing anywhere. Every command mq runs on this machine gets the caller's environment, less what `uv run` set for mq's own Python, so a project's tools find the project's environment and never mq's. A green check moves the target from that tip to the new commit. A setup, check or build still running at --deadline is stopped with its process group, which is killed where that does not end it, and its request is refused; a process it moved to a session of its own, as a daemon does, runs on. Nothing a request runs on this machine can use the queues of its repo: any mq call made on them, `status` included, is refused. A tip that moved in the meantime sends the request round again on the new tip.
+In its turn the request is built on the target's tip in a scratch worktree of its own, never in a checkout: `merge` makes a merge commit there (always one, as --no-ff does, its message read from stdin), `commit` runs a command there that makes the commits. The commit is then checked by `run-checks` (`run-checks --help`), in a fresh clone of it on the machine that is best at that moment, this one among them, or on this one where nothing says what the check needs: a setup command installs the project's environment there, and the check runs after it. A setup that changes a tracked file, as one that rewrites a lockfile does, makes the request red before the check runs, each changed path in the reason; ignored and untracked files do not count. A repo says what its check needs of a machine in the Makefile of the commit checked, on a line `CHECK_NEEDS = uv jq mem=4G`, each word one that `run-checks --needs` takes, spelled out and not a make variable; an empty one says that any machine will do. `commit --needs` adds to it. A merge waits for no machine: where no other that offers these is free or answers, it is checked here. A commit's check waits up to an hour for one to be free. The check `true` sends nothing anywhere. Every command mq runs on this machine gets the caller's environment, less what `uv run` set for mq's own Python, so a project's tools find the project's environment and never mq's. A green check moves the target from that tip to the new commit. A setup, check or build still running at --deadline is stopped with its process group, which is killed where that does not end it, and its request is refused; a process it moved to a session of its own, as a daemon does, runs on. Nothing a request runs on this machine can use the queues of its repo: any mq call made on them, `status` included, is refused. A tip that moved in the meantime sends the request round again on the new tip.
 
 Every checkout that has the target out follows it to the new commit and keeps its uncommitted changes. A checkout with an uncommitted change to a file the new commits also changed is not touched: its HEAD is detached at the old tip, and `git checkout <target>` there catches it up once that change is out of the way.
 
@@ -139,7 +139,7 @@ class Commit:
     """Shell command that checks the result, run on a fresh clone of the last of them. Default: `make check` where the Makefile there has a check target, else `make test` where it has a test target, else nothing."""
 
     needs: Annotated[tuple[str, ...], tyro.conf.UseAppendAction, tyro.conf.arg(metavar="CAPABILITY")] = ()
-    """What the check needs of its machine, as `run-checks --needs` takes it. Repeatable."""
+    """What the check needs of its machine beside the repo's CHECK_NEEDS, as `run-checks --needs` takes it. Repeatable."""
 
     setup: str = ""
     """Shell command that installs the project's environment in that clone, run before the check. Default: `make install` where the Makefile there has an install target, inside `nix develop -c` where a flake.nix sits beside it, else nothing."""
@@ -188,7 +188,7 @@ def main(args: "Merge | Commit | Status") -> int:
             what, candidate = args.branch, merging(args.branch, args.into, sys.stdin.read())
         else:
             what, candidate = args.build, building(args.build, args.into, args.deadline)
-        result = land(args.into, what, candidate, args.check, args.setup, args.deadline, machine_for(args))
+        result = land(args.into, what, candidate, args.check, args.setup, args.deadline, lambda tree: machine_for(args, check_needs(tree)))
     except Outcome as refusal:
         result = refusal
     report(result)
@@ -199,9 +199,12 @@ def main(args: "Merge | Commit | Status") -> int:
     return EXIT[result.outcome]
 
 
-def machine_for(args: "Merge | Commit") -> list[str]:
-    """What tells `run-checks` where the check may go."""
-    return ["--or-here"] if isinstance(args, Merge) else [word for need in args.needs for word in ("--needs", need)]
+def machine_for(args: "Merge | Commit", says: list[str] | None) -> list[str]:
+    """What tells `run-checks` where the check may go, given the repo's own CHECK_NEEDS, None where it has none."""
+    named = () if isinstance(args, Merge) else args.needs
+    if says is None and not named:
+        return ["--here"]
+    return [*(["--or-here"] if isinstance(args, Merge) else []), *(word for need in (*(says or ()), *named) for word in ("--needs", need))]
 
 
 def stop(number: int, _: object) -> None:
@@ -268,7 +271,7 @@ def building(command: str, target: str, deadline: int) -> Candidate:
     return build
 
 
-def land(target: str, what: str, candidate: Candidate, check: str, setup: str, deadline: int, machine: list[str]) -> Outcome:
+def land(target: str, what: str, candidate: Candidate, check: str, setup: str, deadline: int, machine: Callable[[Path], list[str]]) -> Outcome:
     ref = f"refs/heads/{target}"
     found = git("rev-parse", "--path-format=absolute", "--git-common-dir")
     if found.returncode or git("rev-parse", "--verify", "-q", ref).returncode:
@@ -297,7 +300,7 @@ def land(target: str, what: str, candidate: Candidate, check: str, setup: str, d
                     note(check=command, log=str(log))
                     installs = setup or default_setup(tree)
                     say(f"checking {new} with `{command}`{f' after `{installs}`' if installs else ''}, its output in {log}")
-                    if failed := failed_check(new, tree, log, installs, command, deadline, machine):
+                    if failed := failed_check(new, tree, log, installs, command, deadline, machine(tree)):
                         kept = tempfile.mkstemp(prefix="mq-", suffix=".log")[1]
                         shutil.move(log, kept)
                         raise Outcome("refused" if failed.endswith(GAVE_NONE) else "red", target, reason=f"on {what} on top of {target} at {tip}, {failed}", tail=tail(Path(kept)), log=kept)
@@ -441,9 +444,19 @@ def default_setup(tree: Path) -> str:
     return "nix develop -c make install" if (tree / "flake.nix").exists() else "make install"
 
 
+def check_needs(tree: Path) -> list[str] | None:
+    """What the repo says its check needs of a machine; None where it says nothing."""
+    said = re.search(r"^CHECK_NEEDS[ \t]*[:?]?=([^#\n]*)", makefile(tree), re.M)
+    return said[1].split() if said else None
+
+
 def make_targets(tree: Path) -> set[str]:
-    makefile = tree / "Makefile"
-    return {line.split(":")[0] for line in makefile.read_text().splitlines()} if makefile.exists() else set()
+    return {line.split(":")[0] for line in makefile(tree).splitlines()}
+
+
+def makefile(tree: Path) -> str:
+    path = tree / "Makefile"
+    return path.read_text() if path.exists() else ""
 
 
 def inside(common: str) -> str:

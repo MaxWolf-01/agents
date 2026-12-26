@@ -36,6 +36,8 @@ export npm_config_prefer_offline = true
 packages:
 	@[ -n "$$UV_OFFLINE" ] || tools/cache_packages.py "$(UV_RUN) true" "$(UV_COVERAGE) true" "$(RUFF) --version"
 
+# What a landing's check needs of its machine (`mq --help`).
+CHECK_NEEDS = uv node npm jq bwrap tmux chromium
 check: packages node_modules
 	@jq -e . $(PLUGIN) >/dev/null
 	@[ "$$(jq -r .version $(AGY_PLUGIN))" = "$$(jq -r .version $(PLUGIN))" ] || \

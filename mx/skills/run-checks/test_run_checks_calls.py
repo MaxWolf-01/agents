@@ -171,6 +171,17 @@ def test_a_call_that_waits_for_no_machine_runs_here_without_a_slot(machines: Mac
     assert code == 125 and "this machine does not offer gpu" in said, "where this one cannot, it waits as any call"
 
 
+def test_a_call_for_this_machine_asks_for_no_other_but_for_the_tests_it_lacks_something_for(machines: Machines, call) -> None:
+    machines.reports = [GPU_TEST, json.dumps({"test": "t.py::test_forward", "ran": True})]
+    code, said = call("--here", "make", "test")
+    assert code == 0, said
+    assert [(run.host, run.slot) for run in machines.runs] == [(HERE, False), (GPUS, True)]
+    assert [args[0] for args in machines.asked].index("offers") < [args[0] for args in machines.asked].index("place")
+
+    code, said = call("--here", "--needs", "gpu", "make", "test")
+    assert code == 125 and "this machine does not offer gpu" in said and len(machines.runs) == 2
+
+
 def test_a_machine_lost_as_the_repo_is_sent_fails_the_call_or_leaves_it_to_this_one(machines: Machines, call) -> None:
     machines.unreachable = {PLAIN}
     code, said = call("make", "test")

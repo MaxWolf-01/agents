@@ -7,7 +7,7 @@
 
     run-checks [options] <command> [args...]
 
-The options end at the command's first word, or at `--`. `hosts place` picks the machine, this one among them, and says what a need may be; while each that offers it is full or down, it is asked again for an hour, or not at all once a run of the call has failed. With `--or-here` nothing is asked again: where no machine is free or answers, the command runs on this one, if it offers what is needed, however many of its slots are held. Without a machines list (`hosts --help`) this machine is the only one.
+The options end at the command's first word, or at `--`. `hosts place` picks the machine, this one among them, and says what a need may be; while each that offers it is full or down, it is asked again for an hour, or not at all once a run of the call has failed. With `--or-here` nothing is asked again: where no machine is free or answers, the command runs on this one, if it offers what is needed, however many of its slots are held. With `--here` it runs on this one without looking for another. Without a machines list (`hosts --help`) this machine is the only one.
 
 The command runs in a fresh clone of the commit there, with every branch and tag of this repo and none of its uncommitted or ignored files, in that user's login environment, and in this one's where the machine is this one. What it prints is printed here as it comes. It has a TMPDIR of its own, and what it left running is ended with it. A run placed for `gpu` goes through that machine's `gpu-run`; one placed for `mem=<N>G` may use that much memory and no more.
 
@@ -94,6 +94,9 @@ class Options:
     or_here: FlagCreatePairsOff[bool] = False
     """Wait for no machine: where none is free or answers, run on this one."""
 
+    here: FlagCreatePairsOff[bool] = False
+    """Run on this machine, however many of its slots are held. A test that needs what it lacks still goes to one that has it."""
+
     account: str = ""
     """The account a machine's agent has to run on: its worker's login is what a check that calls a model finds there, and only its worker gets the repo. If not given: DISPATCH_ACCOUNT, else this session's, else personal."""
 
@@ -118,7 +121,7 @@ def main() -> int:
     changed = on_host.git(top, "status", "--porcelain").splitlines() if options.commit == "HEAD" else []
     if changed:
         say(f"{len(changed)} uncommitted changes here are not in {commit[:12]}, which this runs on")
-    asked = Asked(on_host.home_of(top), commit, tuple(command), options.needs, options.bring, options.or_here,
+    asked = Asked(on_host.home_of(top), commit, tuple(command), options.needs, options.bring, options.or_here, options.here,
                   options.account or os.environ.get("DISPATCH_ACCOUNT") or base_harness.session_account() or "personal", options.eta)
     for ending in (signal.SIGINT, signal.SIGTERM):
         signal.signal(ending, stop)
@@ -128,10 +131,10 @@ def main() -> int:
 
 
 def split(words: Sequence[str]) -> tuple[list[str], list[str]]:
-    """The options, all but two of which take a value, and the command."""
+    """The options, most of which take a value, and the command."""
     at = 0
     while at < len(words) and words[at].startswith("-") and words[at] != "--":
-        at += 1 if "=" in words[at] or words[at] in ("-h", "--help", "--or-here") else 2
+        at += 1 if "=" in words[at] or words[at] in ("-h", "--help", "--or-here", "--here") else 2
     return list(words[:at]), list(words[at + 1:] if words[at:at + 1] == ["--"] else words[at:])
 
 
@@ -145,6 +148,7 @@ class Asked:
     needs: tuple[str, ...]
     bring: tuple[str, ...]
     or_here: bool
+    here: bool
     account: str
     eta: str
 
@@ -318,6 +322,8 @@ def bring(asked: Asked, top: Path, host: str, tree: str, number: int) -> None:
 
 def placed(asked: Asked, upcoming: Next, patient: bool) -> dict | None:
     """The reading (`hosts place --json`) of the machine the run goes to; None where none takes it, now or, if `patient`, within the hour."""
+    if asked.here and not upcoming.only:
+        return this_machine(asked, upcoming.needs)
     since, asking = time.monotonic(), ["place", asked.account, "--json", *(word for need in upcoming.needs for word in ("--needs", need))]
     while True:
         answer = hosts(*asking)
@@ -338,7 +344,7 @@ def placed(asked: Asked, upcoming: Next, patient: bool) -> dict | None:
 
 
 def this_machine(asked: Asked, needs: Sequence[str]) -> dict | None:
-    """This machine, if it offers `needs`; `--or-here` takes it however many of its slots are held."""
+    """This machine, if it offers `needs`; `--or-here` and `--here` take it however many of its slots are held."""
     answer = hosts("offers", *(need for need in needs if "=" not in need))
     if answer.returncode:
         sys.exit(f"`hosts offers` failed: {answer.stderr.strip()}")
@@ -347,7 +353,7 @@ def this_machine(asked: Asked, needs: Sequence[str]) -> dict | None:
     if held_to(needs) > most or any(need not in offers for need in needs if "=" not in need):
         say(f"this machine does not offer {' '.join(needs)}")
         return None
-    return {"target": on_host.this_host(), "offers": [word for word in offers if "=" not in word], "most_kb": most * 1048576, "slot": not asked.or_here}
+    return {"target": on_host.this_host(), "offers": [word for word in offers if "=" not in word], "most_kb": most * 1048576, "slot": not (asked.or_here or asked.here)}
 
 
 def hosts(*args: str) -> subprocess.CompletedProcess[str]:

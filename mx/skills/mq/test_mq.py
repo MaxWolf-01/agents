@@ -710,9 +710,21 @@ def test_a_check_is_judged_by_its_exit(status: int, held_to: int, says: str) -> 
     assert mq.said_by(status, held_to) == says
 
 
-def test_a_merge_waits_for_no_machine_and_a_commit_for_one_that_offers_what_it_names() -> None:
-    assert mq.machine_for(mq.Merge("feature", "master")) == ["--or-here"]
-    assert mq.machine_for(mq.Commit("master", "make release-commit", needs=("mem=16G", "kvm"))) == ["--needs", "mem=16G", "--needs", "kvm"]
+@pytest.mark.parametrize(("says", "named", "merge", "commit"), [
+    (None, (), "--here", "--here"), (["uv", "jq"], (), "--or-here --needs uv --needs jq", "--needs uv --needs jq"), ([], (), "--or-here", ""),
+    (["uv"], ("mem=16G",), "--or-here --needs uv", "--needs uv --needs mem=16G"), (None, ("mem=16G",), "--here", "--needs mem=16G")])
+def test_a_check_leaves_this_machine_only_where_something_says_what_it_needs(says: list[str] | None, named: tuple[str, ...], merge: str, commit: str) -> None:
+    assert mq.machine_for(mq.Merge("feature", "master"), says) == merge.split()
+    assert mq.machine_for(mq.Commit("master", "make release-commit", needs=named), says) == commit.split()
+
+
+@pytest.mark.parametrize(("makefile", "says"), [
+    ("check:\n\ttrue\n", None), ("CHECK_NEEDS = uv mem=4G  # the suite's\ncheck:\n", ["uv", "mem=4G"]), ("CHECK_NEEDS :=\ncheck:\n", []),
+    ("CHECK_NEEDS=sops\n", ["sops"]), ("# CHECK_NEEDS = gpu\ncheck:\n\techo CHECK_NEEDS = gpu\n", None), (None, None)])
+def test_a_repo_says_what_its_check_needs_in_its_makefile(tmp_path: Path, makefile: str | None, says: list[str] | None) -> None:
+    if makefile is not None:
+        (tmp_path / "Makefile").write_text(makefile)
+    assert mq.check_needs(tmp_path) == says
 
 
 @pytest.mark.parametrize(("setup", "asks"), [("nix develop -c make install", ["--needs", "nix"]), ("make install", [])])

@@ -161,6 +161,24 @@ def test_a_command_that_waits_for_no_machine_runs_here_whatever_slots_are_held(r
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.parametrize(("says", "checked_on"), [("", "home"), ("CHECK_NEEDS =\n", "machines/plain"), ("CHECK_NEEDS = the-signer\n", "machines/gpus")])
+def test_a_landings_check_leaves_this_machine_only_for_one_that_has_what_the_repo_says_it_needs(
+        repo: Path, monkeypatch: pytest.MonkeyPatch, says: str, checked_on: str) -> None:
+    """2026-12-26, the dotfiles: a merge's check went to a machine without the `sops` it calls, which nobody had said it needs."""
+    here = repo.parent / "home"
+    here.mkdir()
+    monkeypatch.setenv("HOME", str(here))
+    executable(repo.parent / "machines/gpus/bin/the-signer", "#!/bin/sh\n")
+    said("git", "checkout", "-q", "-b", "feature", cwd=repo)
+    commit(repo, "Makefile", f"{says}check:\n\t@echo \"$$HOME\" > '{repo.parent}/checked-on'\n")
+    said("git", "checkout", "-q", "main", cwd=repo)
+    landed = subprocess.run([str(COMMAND.with_name("mq")), "merge", "feature", "--into", "main"], cwd=repo, input="it lands\n", capture_output=True, text=True, timeout=90)
+    assert landed.returncode == 0, landed.stderr
+    assert (repo.parent / "checked-on").read_text().strip() == str(repo.parent / checked_on)
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
 def test_a_sessions_repo_goes_to_its_own_accounts_worker_alone(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DISPATCH_ACCOUNT", "work")
     done = run(repo, "true")
