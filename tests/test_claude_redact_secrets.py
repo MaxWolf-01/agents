@@ -97,6 +97,12 @@ def test_a_vendors_credential_is_found_whole_wherever_it_stands_in_a_line(kind: 
     holds()
 
 
+@pytest.mark.parametrize("before", [r"C:\\", r"a\\n", r"a\\t"], ids=["a backslash", "a line break of quoted JSON", "a tab of quoted JSON"])
+def test_a_credential_after_an_escaped_backslash_is_found_whole(before: str):
+    secret = "npm_" + "aB3dE5" * 6
+    assert found(f'{{"text":"{before}{secret}"}}') == [("npm_token", secret)]
+
+
 def test_a_discord_bot_token_is_found_where_the_line_speaks_of_discord():
     token = "MTA1NjQ4OTk2NzQyMzE2MjQ4.GhT9xQ.a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6"
     assert found(f"discord login {token}") == [("discord_bot", token)]
