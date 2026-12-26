@@ -358,7 +358,7 @@ output() {
     mkdir -p "$outputs"
     find "$outputs" -type f -mtime +6 -delete
     saved=$(mktemp --suffix .log "$outputs/$name.XXXXXX")
-    # A full disk takes no copy, and a link to the log needs no room.
+    # A full disk takes no copy. A link to the log needs no room, but grows with the log of a job still running.
     cat "$log" > "$saved" 2>/dev/null || ln -f "$log" "$saved"
     echo "$1$lines line$([ "$lines" = 1 ] || echo s) and $chars characters of output$2, the whole of it in $saved"
 }
@@ -513,26 +513,27 @@ cmd_exec() {
     # and the question is whose it is.
     wrap=()
     [ "$awake" = 1 ] && command -v nosleep >/dev/null && wrap=(nosleep --why "job $name")
-    # The copier's answer comes out of `said`, which ends without one where the copier died.
+    # The copier writes its answer here. The runner keeps only `said`, to read from, which then ends without an answer
+    # where the copier died.
     exec {answer}<> <(:)
     if [ "$tty" = 1 ]; then
         # In the foreground, in the runner's process group, so Ctrl-C in the
         # pane and `job stop` reach it and the runner alike.
         # tmux drops what a pipe-pane has not taken yet when it is closed, so the end is told in the pane's own output,
         # by a control sequence that no terminal knows.
-        ended=$'\e]job '$$$' ended\a'
-        own_tmux pipe-pane -t "$pane_id" "exec $(printf '%q ' "$self" __copy "$log" "" "$ended") > /proc/$$/fd/$answer" &&
-            read -r _ <&"$answer"
+        # tmux starts the copier on its own time, so the runner holds the pipe for it until a first line says it has it.
+        own_tmux pipe-pane -t "$pane_id" "exec > /proc/$$/fd/$answer; echo; $(printf 'PATH=%q exec %q __copy %q "" "job %s ended"' \
+            "$PATH" "$self" "$log" $$)" && read -r _ <&"$answer"
         exec {said}<"/dev/fd/$answer" {answer}>&-
         "${wrap[@]}" env PERL_BADLANG=0 perl -e "$in_env" "$dir/env" "$@" {said}<&-
         rc=$?
-        printf %s "$ended"
+        printf '\e]job %s ended\a' $$
     else
         # The copier is not a pipeline stage, which would hold the job open while a child the command left behind writes.
         # It outlives the hangup of a closed session and `job stop`'s TERM, so a command's last words reach the log.
         # bash starts it with SIGINT ignored, and an INT in the trap would undo that.
         exec {tell}<> <(:)
-        exec {out}> >(trap '' HUP TERM XFSZ; copy "$log" "$tell" >&"$answer")
+        exec {out}> >(trap '' HUP TERM; copy "$log" "$tell" >&"$answer")
         exec {said}<"/dev/fd/$answer" {answer}>&-
         # The redirects sit inside nosleep so systemd-inhibit's own failure
         # message stays out of the log. The command does not get the copier's fds: a
@@ -584,13 +585,14 @@ cmd_exec() {
 
 # copy <log> <tell> <mark>: becomes the copier, which copies its input into <log>, and says `copied` once everything the
 # command wrote is there, or why some of it is not. The command has ended when a line comes in on descriptor <tell>, or,
-# without one, when its input holds <mark>. With <tell>, the output goes to the pane as well.
+# without one, when its input holds the control sequence of <mark>. With <tell>, the output goes to the pane as well.
 copy() {
     # A caller's broken locale is not for perl to complain of in the pane.
     PERL_BADLANG=0 exec perl -e "$copier" "$@"
 }
 copier='use strict;
     my ($path, $tell, $mark) = @ARGV;
+    $mark = "\e]$mark\a" if defined $mark;
     my $GRACE = 2;            # seconds past the end of the command for which what it left running is still copied
     # Linux numbers, on x86 and ARM; the modules that hold them take longer to load than a short command runs.
     my ($FIONREAD, $WRONLY_NONBLOCK, $EAGAIN) = (0x541B, 04001, 11);
@@ -611,24 +613,27 @@ copier='use strict;
     sub take {
         my $n = sysread STDIN, my $part, shift;
         $all = 1 if !$n;
-        if (defined $mark) {
-            $held .= $part;
-            my ($end, $begins) = (index($held, $mark), rindex $held, substr $mark, 0, 1);
-            $all = 1 if $end >= 0;
-            # The mark can come in two reads, so what may be the start of it waits for the next.
-            $end = !$all && $begins >= 0 && index($mark, substr $held, $begins) == 0 ? $begins : length $held if $end < 0;
-            $part = substr $held, 0, $end, "";
-        }
-        keep($part);
+        keep(defined $mark ? before_mark($part) : $part);
         $n;
+    }
+    # What of the input so far is output: all before the mark, or before what may be its start, the rest still to be read.
+    sub before_mark {
+        $held .= shift;
+        my $at = index $held, $mark;
+        if ($at >= 0) { $all = 1 }
+        elsif (!$all) {
+            $at = rindex $held, "\e";
+            $at = -1 if index $mark, substr $held, $at;
+        }
+        substr $held, 0, $at >= 0 ? $at : length $held, "";
     }
     sub pump {
         my ($r, $w) = ("", "");
         vec($r, 0, 1) = 1 if !$all && $shown eq "";
-        vec($r, $tell, 1) = 1 if !defined $over;
+        vec($r, $tell, 1) = 1 if $tell ne "";
         vec($w, fileno $pane, 1) = 1 if $shown ne "";
         select($r, $w, undef, defined $over ? $over - up() : undef) > 0 or return;
-        $over = up() + $GRACE if vec $r, $tell, 1;
+        if ($tell ne "" && vec $r, $tell, 1) { ($tell, $over) = ("", up() + $GRACE) }
         take(65536) if vec $r, 0, 1;
         if ($shown ne "" && vec $w, fileno $pane, 1) {
             my $n = syswrite $pane, $shown;
@@ -636,7 +641,7 @@ copier='use strict;
             elsif ($! != $EAGAIN) { ($pane, $shown) = (undef, "") }
         }
     }
-    if (defined $mark) { syswrite STDOUT, "\n"; take(65536) until $all }
+    if (defined $mark) { take(65536) until $all }
     else { pump() until $all && $shown eq "" || defined $over && up() >= $over }
     # Where a child still writes, or the pane takes no more, what the command wrote is in the log or, unread, in the pipe.
     if (!$all) {
