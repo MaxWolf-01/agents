@@ -131,7 +131,7 @@ A dropped finding leaves the report: the line in its run's changes that drops it
 
 ## A prompting finding
 
-A finding of the lens prompting shows max a way of his of putting things, a strength as much as a cost, and stands under the charts at the top of the page. A report holds four at most. It is a contrast from his own messages, in this shape:
+A finding of the lens prompting shows max a way of his of putting things, a strength as much as a cost, and stands first among the findings, under the page's part on a month of his messages. A report holds four at most. It is a contrast from his own messages, in this shape:
 
 ```markdown
 ### F<n> <what makes the difference, in plain words>
