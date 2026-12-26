@@ -20,7 +20,7 @@ sender for as long as that sender is on the bus.
 import json
 import sys
 
-from jeepney import DBusAddress, HeaderFields, MessageType, new_error, new_method_return, new_signal
+from jeepney import DBusAddress, HeaderFields, MatchRule, MessageType, new_error, new_method_return, new_signal
 from jeepney.bus_messages import message_bus
 from jeepney.io.blocking import open_dbus_connection
 
@@ -34,14 +34,13 @@ DISMISSED, CLOSED_BY_CALL = 2, 3
 
 def main(log_path: str) -> None:
     conn = open_dbus_connection(bus="SESSION")
+    conn.send_and_get_reply(message_bus.AddMatch(MatchRule(type="signal", sender="org.freedesktop.DBus",
+                                                           member="NameOwnerChanged")))  # fmt: skip
     conn.send_and_get_reply(message_bus.RequestName(NAME, 4))  # 4: do not queue behind another owner
     print("ready", flush=True)
     open_ids: set[int] = set()
-    senders: dict[int, str] = {}
+    senders: dict[int, str] = {}  # of those still on the bus
     next_id = 1
-
-    def on_bus(name: str) -> bool:
-        return bool(conn.send_and_get_reply(message_bus.NameHasOwner(name)).body[0])
 
     def log(record: dict) -> None:
         with open(log_path, "a") as f:
@@ -55,9 +54,13 @@ def main(log_path: str) -> None:
 
     while True:
         msg = conn.receive()
+        member = msg.header.fields.get(HeaderFields.member)
+        if member == "NameOwnerChanged":
+            name, _old, owner = msg.body
+            if not owner:
+                senders = {id: sender for id, sender in senders.items() if sender != name}
         if msg.header.message_type != MessageType.method_call:
             continue
-        member = msg.header.fields.get(HeaderFields.member)
         if member == "Notify":
             app, replaces, _icon, summary, body, actions, hints, _timeout = msg.body
             id = replaces if replaces in open_ids else next_id
@@ -71,8 +74,7 @@ def main(log_path: str) -> None:
                  "replaces": replaces})  # fmt: skip
             conn.send(new_method_return(msg, "u", (id,)))
         elif member == "CloseNotification":
-            sender = senders.get(msg.body[0])
-            if sender not in (None, msg.header.fields[HeaderFields.sender]) and on_bus(sender):
+            if senders.get(msg.body[0]) not in (None, msg.header.fields[HeaderFields.sender]):
                 conn.send(new_error(msg, "org.freedesktop.DBus.Error.InvalidArgs", "s", ("Invalid notification ID",)))
                 continue
             closed(msg.body[0], CLOSED_BY_CALL)
