@@ -10,29 +10,32 @@ A handoff is the conversation compacted into one file a fresh session starts fro
 
 A handoff requires a **purpose**: what the next session should do. The purpose sets the scope:
 
-- **Continuation**: this session is full or ending, and the next one inherits the thread. Walk the conversation start to end before writing; early decisions and corrections weigh as much as the last few turns. A context checkpoint, a message saying where the context stands sent once per mark, means this purpose; once a mark says to write, write the file without asking first, since the user's read before the next session starts is the check. Each mark asks for something else:
+- **Continuation**: this session is full or ending, and the next one inherits the thread. A context checkpoint, a message saying where the context stands sent once per mark, means this purpose; once a mark says to write, write the file without asking first, since the user's read before the next session starts is the check. Each mark asks for something else:
   - the first: write the handoff at the next phase boundary and tell the user it is there.
   - the second: write it now and tell the user to `/clear`.
 - **Fork**: a side-quest surfaced (a bug, a refactor, an idea out of scope here). Carry only the slice that pertains to it, and note in this session that it is now out of scope. Before writing, tell the user in a few lines the purpose, the scope and what only this conversation knows that you would carry over: their reply is the mandate, and a purpose you inferred is a proposal until they confirm it.
 
+## A home for each thread
+
+A handoff is a pointer to the home of a thread, never the home: what stands only there is gone once the next one leaves it out.
+Before writing, walk the conversation start to end (for a fork, its slice) and give each thread without a home its own (`/mx:tracker`):
+
+- a decision, rejection or preference goes on the ticket it rules, in the user's words and with their reason.
+- an idea they raised beside the work, a promise or a wait on something outside gets its own ticket, since a line in another leaves with that one.
+- your edits are committed, and a file under `/tmp` that is still needed moves into a repo or beside your page.
+
+Done when each thread is finished, has a home or is one of the four below.
+A dispatched worker writes no ticket, so its handoff carries what would go on one.
+
 ## What it carries
 
-Complete on these seven even at the cost of length; everything else short:
+What your page holds open and what still runs reaches a continuation through `pickup.py`; where the work stands is for the tracker, git and `dispatch ctl probe` to say.
+The file carries what none of them shows, pointing at each thread's home by path:
 
-1. **Asked, decided, ruled out.** Every request, decision, rejection, preference and boundary, stated exactly, with the user's reason where they gave one. The user's words stay close to verbatim; a decision you proposed and they never confirmed is marked as your proposal. An idea they explored without asking for it is carried too, as exploration, with where it is kept or why it was left aside.
-2. **Options set aside.** Every approach raised, tried or dropped, and why.
-3. **Difficulties.** What went wrong and how it was handled or left.
-4. **Where things stand.** What is done, landed, merged, pushed; what sits on which branch or worktree, unmerged.
-5. **What is open.** Questions waiting on the user, work promised, jobs still running, the next step.
-6. **What is hard to reconstruct.** Names, numbers, paths, commands, exact wording, measurements: kept exactly.
-7. **Peers.** Every session this one exchanged messages with: its name, its role, and what it expects from this session; and this session's own name. `/clear` keeps that name and a new process gets a new one, so a next session answering to a different name sends each peer that name as its first act after reading the file.
-
-Condense your own explanations and reasoning to what they concluded. What already lives in an artefact (a ticket, an ADR, research, a commit, a diff) gets a pointer to it by path, never a copy of what it says.
-
-Two sections close the file:
-
-- **Suggested skills**: the skills the next session should invoke, and when.
-- **Sources**: the tickets, ADRs, research, key code files and external docs the next session needs, each with a one-line why, the ones that shaped your thinking marked MUST READ. When in doubt, MUST READ: you have context the next session does not.
+1. **What comes first.** What the next context is for, its first step, and the skills and files it starts from, those that shaped your thinking marked MUST READ. A fork also names the open questions of its slice, and each of N successors which of the open items are its own.
+2. **What you understood.** How the user wants the work done, which of your calls they have not confirmed, what you doubt.
+3. **What was tried and dropped, and what went wrong**, with the reason, where no ticket holds it.
+4. **Peers.** What each session you exchanged messages with expects of this one, by its name, and this session's own name. `/clear` keeps that name and a new process gets a new one, so a next session answering to a different name sends each peer that name as its first act.
 
 ## The file
 
