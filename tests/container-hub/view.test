@@ -2356,6 +2356,20 @@ def a_reload_loads_the_unit_on_screen_first(w: World) -> None:
 
 
 @scenario
+def a_folded_rail_before_the_hub_answers(w: World) -> None:
+    """The workspace is empty until the hub answers, and nothing of a rail folded away shows beside it."""
+    reads = []
+    page = w.context.new_page()
+    page.route("**/api/hub", lambda route: reads.append(route))
+    page.add_init_script("if (window === top) localStorage.setItem('wc:side:rail:folded', '1')")
+    page.goto(w.origin + "/")
+    until(lambda: page.evaluate("1") and reads, "the fresh tab's first read of the hub")
+    strip = lambda x: page.screenshot(clip={"x": x, "y": 0, "width": 40, "height": VIEWPORT["height"]})
+    check("the window's edge looks as its empty middle does", True, strip(0) == strip(800))
+    page.close()
+
+
+@scenario
 def a_reload_while_the_hub_restarts(w: World) -> None:
     """hub-tab-loads-what-it-shows#P3: a tab reloaded in a unit, whose first read finds the hub gone (served the page,
     then restarting), shows the unit's session page once the hub answers, with no click."""
