@@ -1,10 +1,12 @@
 """A message for an agy session, sent through agy's own `agentapi`: which conversation it goes to, and what is said
 where there is none. A stand-in for agy holds its conversation's lock as agy 1.6.2 does and starts the commands; what
-the real one does with a message is in agent/research/25-agy-takes-messages-measured.md. Run: make test, or pytest on
+the real one does with a message is in agent/research/38-agy-queues-a-message-it-accepted.md. Run: make test, or pytest on
 this file."""
 
+import contextlib
 import json
 import os
+import select
 import subprocess
 import time
 from collections.abc import Callable, Iterator
@@ -16,7 +18,8 @@ import pytest
 import base_harness
 import agy_send
 import forked
-from base_harness import NO_WAY
+from agy import LOG
+from base_harness import NO_WAY, NOT_TAKEN, SENT
 from typed_message import Place
 
 MESSAGE = Path(__file__).resolve().parents[2] / "bin" / "session-message"
@@ -32,7 +35,12 @@ class Agy:
         self.presence.mkdir(parents=True, exist_ok=True)
         self.received = home / "received"
         api = home / "agy-exe"
-        api.write_text(f'#!/bin/sh\nprintf "%s|" "$@" >> {self.received}\n')
+        logs = self.presence.parent / "brain/$3" / LOG.parent
+        api.write_text(f"""#!/bin/sh
+printf "%s|" "$@" >> {self.received}
+mkdir -p "{logs}"
+printf '{{"step_index":0,"type":"SYSTEM_MESSAGE","content":"[Message] content=%s"}}\\n' "$4" >> "{logs}/{LOG.name}"
+""")
         api.chmod(0o755)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTIGRAVITY"))} | {
             "HOME": str(home), "ANTIGRAVITY_CONVERSATION_ID": SUBAGENT, "ANTIGRAVITY_AGENTAPI_EXE": str(api),
@@ -167,6 +175,165 @@ def holding(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     monkeypatch.setenv("ANTIGRAVITY_AGENTAPI_EXE", str(own_home / "agy-exe"))
     with (presence / f"{FIRST}.lock").open("w"):
         yield json.dumps({"base": "agy", "pid": os.getpid(), "started": base_harness.began(os.getpid()), "session": FIRST, "alone": True})
+
+
+class Taking:
+    """agy as it takes a message into its queue: the conversation FIRST, in the check's own process."""
+
+    def __init__(self, own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        generated = own_home / ".gemini/antigravity-cli/brain" / FIRST / LOG.parts[0]
+        self.messages, self.queue, self.transcript = generated / "messages", generated / "messages/undelivered", generated / Path(*LOG.parts[1:])
+        self.queue.mkdir(parents=True)
+        self.lives, self.ended = os.pipe()  # the first reads as ended once the second is closed, as a pidfd does once its process has
+        monkeypatch.setattr(os, "pidfd_open", lambda pid: os.dup(self.lives))
+        monkeypatch.setattr(agy_send, "refused", lambda text, to, deadline: self.takes(text))
+        wait = select.select
+
+        def then(reads: list, writes: list, others: list, seconds: float) -> tuple:
+            happens, self.next = self.next, None
+            if not happens:
+                return wait(reads, writes, others, seconds)
+            happens()
+            woken = wait(reads, writes, others, 0)
+            assert woken[0], "nothing woke the sender"
+            return woken
+        monkeypatch.setattr(select, "select", then)
+
+    next: Callable[[], None] | None = None  # what happens once the sender waits
+
+    def takes(self, text: str) -> str:
+        name = str(len(list(self.messages.glob("*.json"))))
+        (self.messages / f"{name}.json").write_text(json.dumps({"id": name, "content": text}))
+        (self.queue / name).touch()
+        return ""
+
+    def step(self, kind: str, content: str) -> None:
+        self.transcript.parent.mkdir(exist_ok=True)
+        with self.transcript.open("a") as steps:
+            steps.write(json.dumps({"step_index": len(self.transcript.read_text().splitlines()), "type": kind, "content": content}) + "\n")
+
+    def reads(self) -> None:
+        for queued in self.queue.iterdir():
+            queued.unlink()
+            self.step("SYSTEM_MESSAGE", f"[Message] content={json.loads((self.messages / f'{queued.name}.json').read_text())['content']}")
+
+    def ends(self) -> None:
+        os.close(self.ended)
+
+    def queued(self) -> list[str]:
+        return [json.loads((self.messages / f"{path.name}.json").read_text())["content"] for path in self.queue.iterdir()]
+
+
+@pytest.fixture
+def taking(own_home: Path, holding: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[Taking]:
+    agy = Taking(own_home, monkeypatch)
+    yield agy
+    os.close(agy.lives)
+    with contextlib.suppress(OSError):  # closed as it ended
+        os.close(agy.ended)
+
+
+END = "Job build ended."
+
+
+def stopped(_: Taking) -> None:
+    raise SystemExit
+
+
+def read_and_stopped(agy: Taking) -> None:
+    agy.reads()
+    raise SystemExit
+
+
+def gone(_: int) -> int:
+    raise ProcessLookupError
+
+
+def quoted(agy: Taking) -> None:
+    agy.step("GENERIC", f"a command printed [Message] content={END}")
+    agy.step("SYSTEM_MESSAGE", f"injected by a PostInvocation hook: {END}")
+
+
+@pytest.mark.parametrize("before", [[], [END]], ids=["its first step", "after one that says the same"])
+def test_a_message_is_sent_once_the_conversation_holds_it(taking: Taking, holding: str, before: list[str]) -> None:
+    for said in before:
+        taking.step("SYSTEM_MESSAGE", f"[Message] content={said}")
+    taking.next = taking.reads
+    assert base_harness.deliver(END, holding, 20) == (SENT, FIRST)
+    assert taking.transcript.read_text().count(END) == len(before) + 1
+
+
+QUEUED = f"agy process {os.getpid()} has it queued for the next step of conversation {FIRST}"
+
+
+@pytest.mark.parametrize("next, deadline", [(quoted, 0), (stopped, 20)], ids=["the deadline passes", "the sender is stopped"])
+def test_a_message_agy_has_not_read_stays_queued_while_it_runs(taking: Taking, holding: str, next: Callable[[Taking], None], deadline: float) -> None:
+    taking.next = lambda: next(taking)
+    assert base_harness.deliver(END, holding, deadline) == (NOT_TAKEN, QUEUED)
+    assert taking.queued() == [END]
+
+
+def ends_first(agy: Taking, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "pidfd_open", gone)
+
+
+def ends_later(agy: Taking, monkeypatch: pytest.MonkeyPatch) -> None:
+    agy.next = agy.ends
+
+
+def refuses_and_ends(agy: Taking, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(agy_send, "refused", lambda text, to, deadline: "agentapi: connection reset")
+    monkeypatch.setattr(agy_send, "ends", lambda pid, by: True)
+
+
+CLOSES = {"as the sender waits": ends_later, "before it does": ends_first, "refusing the message": refuses_and_ends}
+
+
+@pytest.fixture
+def pasted(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """What is typed, into a box that is empty."""
+    said: list[tuple[str, str]] = []
+    monkeypatch.setattr(agy_send.Terminal, "holds_nothing", lambda self, pane: True)
+    monkeypatch.setattr(agy_send.Terminal, "paste", lambda self, pane, text: said.append((pane, text)) or "")
+    return said
+
+
+def own_address(session: str = FIRST) -> dict:
+    return {"pid": os.getpid(), "started": base_harness.began(os.getpid()), "session": session, "alone": True}
+
+
+@pytest.mark.parametrize("session", [FIRST, SECOND], ids=["the session's own", "after a /clear"])
+@pytest.mark.parametrize("closes", CLOSES.values(), ids=CLOSES)
+def test_a_message_agy_closed_on_is_typed_into_the_resumed_session_alone(
+        taking: Taking, running: Callable[..., None], pasted: list, monkeypatch: pytest.MonkeyPatch, closes: Callable, session: str) -> None:
+    """agy gives a resumed session what it still has queued, beside what is typed there."""
+    taking.takes("another job's")
+    closes(taking, monkeypatch)
+    running()
+    assert agy_send.deliver(END, own_address(session), 20, pane_of(os.getpid())) == (SENT, "%7")
+    assert (pasted, taking.queued()) == ([("%7", END)], ["another job's"])
+
+
+def test_a_message_the_resumed_sessions_first_turn_brought_is_not_typed(
+        taking: Taking, running: Callable[..., None], pasted: list, monkeypatch: pytest.MonkeyPatch) -> None:
+    taking.next = taking.ends
+    running()
+    monkeypatch.setattr(agy_send.Terminal, "holds_nothing", lambda self, pane: taking.reads() or True)
+    assert agy_send.deliver(END, own_address(), 20, pane_of(os.getpid())) == (SENT, "%7")
+    assert pasted == []
+
+
+@pytest.mark.parametrize("returns", [True, False], ids=["not resumed by the deadline", "ran unattended"])
+def test_a_message_no_resumed_session_was_there_for_stays_queued(taking: Taking, returns: bool) -> None:
+    taking.next = taking.ends
+    assert agy_send.deliver(END, own_address(), 0, pane_of(1), returns=returns)[0] == NO_WAY
+    assert taking.queued() == [END]
+
+
+@pytest.mark.parametrize("next", [lambda agy: (agy.reads(), agy.ends()), read_and_stopped], ids=["agy ends", "the sender is stopped"])
+def test_a_message_read_just_before_the_wait_is_cut_short_is_sent(taking: Taking, holding: str, next: Callable[[Taking], None]) -> None:
+    taking.next = lambda: next(taking)
+    assert base_harness.deliver(END, holding, 20) == (SENT, FIRST)
 
 
 @pytest.mark.starts_process
