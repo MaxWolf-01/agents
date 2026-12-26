@@ -108,7 +108,8 @@ current_run() {
     run_runner=${run_runner:-$runner}
 }
 
-# The runner's pid for a run, anchored on the runner's own command line. A repo's name can hold what a pattern reads as more than itself, as c++ does.
+# The runner's pid for a run, anchored on the runner's own command line; the oldest, as a subshell the runner forks has
+# that command line too. A repo's name can hold what a pattern reads as more than itself, as c++ does.
 runner_pid() { # <run> <runner>
     local run runner
     { read -r runner; read -r run; } < <(printf '%s\n' "$2" "$1" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
@@ -120,6 +121,8 @@ runner_pid() { # <run> <runner>
 run_state() { # <run> <runner> → exited | running | gone
     [ -f "$here/$1.status" ] && { echo exited; return; }
     runner_pid "$1" "$2" >/dev/null && { echo running; return; }
+    # Looked for again: a runner that ended since the first look wrote it before it went.
+    [ -f "$here/$1.status" ] && { echo exited; return; }
     echo gone
 }
 

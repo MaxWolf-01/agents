@@ -208,6 +208,18 @@ def test_a_live_run_of_a_repo_named_as_a_pattern_is_running(tmp_path: Path, tmux
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_runner_that_ends_while_probe_looks_reads_as_exited(tmp_path: Path, tmux: dict[str, str]):
+    """Its status line comes after probe looked for one, and it is gone before probe looks for its process."""
+    d = scratch(tmp_path, "agents", "master")
+    status = d / f"{spawned(d, 'light')}.status"
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "pgrep").write_text(f"#!/bin/sh\necho 'attempts=1 exit=0 report=yes session=ccc' > '{status}'\nexit 1\n")
+    (tmp_path / "bin" / "pgrep").chmod(0o755)
+    assert ctl(d, {**tmux, "PATH": f"{tmp_path / 'bin'}:{tmux['PATH']}"}, "probe").split()[1] == "exited"
+
+
+@pytest.mark.starts_process
 @pytest.mark.parametrize(("worklog", "said"), [("", "(nothing written yet)"), (None, "(no worklog)")])
 def test_an_empty_worklog_reads_apart_from_an_absent_one(tmp_path: Path, tmux: dict[str, str], worklog, said):
     """P4: beside an idle time of hours, a worker that has said nothing is the whole story."""
