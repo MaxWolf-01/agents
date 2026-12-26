@@ -427,8 +427,19 @@ def sessions_before(directory: Path) -> Iterator[Path]:
     passed = {directory.name}
     while (named := predecessor(directory)) and named not in passed:
         passed.add(named)
-        there = (d for place in neighbourhoods(directory) if (d := place / named).is_dir())
-        yield (directory := located(directory, named) or next(there, directory.parent / named))
+        yield (directory := kept_in(directory, named))
+
+
+def kept_in(directory: Path, session: str) -> Path:
+    """The directory of another session as `located` finds it, else one without a page, else where it would be beside
+    `directory`."""
+    there = (d for place in neighbourhoods(directory) if (d := place / session).is_dir())
+    return located(directory, session) or next(there, directory.parent / session)
+
+
+def draws_pages(directory: Path) -> bool:
+    """Whether the base harness whose session's directory this is draws session pages."""
+    return "show" in holding("hook", directory.parent.parent).IMPLEMENTS
 
 
 def went_on_from(directory: Path) -> Path | None:
@@ -442,7 +453,7 @@ def goes_on_in(directory: Path) -> dict[str, Path]:
     page."""
     found = {}
     for name, there in successors(directory).items():
-        found |= {name: there} if "show" in holding("hook", there.parent.parent).IMPLEMENTS else goes_on_in(there)
+        found |= {name: there} if draws_pages(there) else goes_on_in(there)
     return {name: there for name, there in found.items() if name != directory.name}
 
 

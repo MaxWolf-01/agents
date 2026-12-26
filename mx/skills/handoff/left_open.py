@@ -21,7 +21,7 @@ from base_harness import entries_from_the_start, homes, session_id, transcript_o
 from narrator import LINK_TARGET
 from session_page import (
     CARRIED, FRONTMATTER, LEAD, PAGE, STAMP, URL, Question, RecordError, Session, TicketQuestion, ToDo, account, file_part, local_file,
-    located, open_todos, pages_directory, predecessor, read_session, split_sections, waits,
+    draws_pages, kept_in, open_todos, pages_directory, predecessor, read_session, sessions_before, split_sections, waits,
 )
 from session_plan import PLAN, PlanStep, plan_text, undone, walk
 
@@ -58,10 +58,12 @@ class LeftOpen:
 def left_open(session: str, ask: Ask = asked) -> LeftOpen:
     """Raises RecordError where a record of the session's page does not parse."""
     contexts = line_of(session)
-    said_in = transcript(session) or Path(os.devnull)
+    # one that ran where no page is drawn left what it was handed on the page before it
+    directory = next(filter(None, contexts.values()), None)
+    said_in = transcript(directory.name if directory else session) or Path(os.devnull)
     with ThreadPoolExecutor() as beside:
         runs = [beside.submit(job_line, meta, ask) for meta in jobs_of(contexts)] + [beside.submit(workers_of, contexts, ask)]
-        page = read_session(directory, said_in) if (directory := contexts[session]) else None
+        page = read_session(directory, said_in) if directory else None
         found = [run.result() for run in runs]
     left = LeftOpen(session, running=tuple(line for lines, _ in found for line in lines), unknown=tuple(line for _, lines in found for line in lines),
                     at=began(said_in))
@@ -85,14 +87,9 @@ def left_open(session: str, ask: Ask = asked) -> LeftOpen:
 def line_of(session: str) -> dict[str, Path | None]:
     """The session and each one before it that a handoff led on from, the newest first, with its directory where it has
     a page."""
-    found: dict[str, Path | None] = {}
     # the session that asks knows the agent repo, which may hold the page of the one it asks for
-    seen_from = pages_directory(account(), session_id() or session)
-    while session and session not in found:
-        found[session] = located(seen_from, session)
-        seen_from = found[session] or seen_from
-        session = predecessor(found[session]) if found[session] else ""
-    return found
+    first = kept_in(pages_directory(account(), session_id() or session), session)
+    return {d.name: d if (d / PAGE).is_file() else None for d in (first, *sessions_before(first))}
 
 
 def transcript(session: str) -> Path | None:
@@ -182,12 +179,13 @@ def absolute(path: str, page: Session) -> str:
 
 def put_on_page(left: LeftOpen) -> Path | None:
     """Give this session's page what was left open; the record that holds it, or None where the page cannot take it: a
-    session with no directory or one that continues another, or one whose own records already use one of the tags."""
+    session with no directory or one that continues another, one whose base harness draws no page, or one whose own
+    records already use one of the tags."""
     if not left or left.at is None or not (own := session_id()):
         return None
     directory = pages_directory(account(), own)
     record = directory / "turns" / CARRIED
-    if predecessor(directory) != left.session:
+    if predecessor(directory) != left.session or not draws_pages(directory):
         return None
     if record.exists():
         return record

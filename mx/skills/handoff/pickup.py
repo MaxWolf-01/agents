@@ -193,7 +193,7 @@ def start_render(*directories: Path) -> None:
 
 def earlier(new: Path, before: Path) -> list[Path]:
     """The pages before `before` an item stood on that the page in `new` holds now, each of which links to it there."""
-    return list(takewhile(lambda d: d and new in taken_over(took_over(goes_on_in(d))).values(), [*line_of(before.name).values()][1:]))
+    return list(takewhile(lambda d: new in taken_over(took_over(goes_on_in(d))).values(), [*filter(None, line_of(before.name).values())][1:]))
 
 
 def render(directory: Path) -> str:
