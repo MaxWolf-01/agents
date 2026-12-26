@@ -1329,52 +1329,70 @@ check "and one of a session that ran unattended promises none" "" "$(MX_SPAWNED=
 
 # The agent is amid a turn, in which its message is held back, and each job but jt-s-before ends before it is looked at.
 "$fake" registry "$home" "$apane" s-1 busy
-looks() { as_agent "$job" call "jt-look-$RANDOM$RANDOM" --within 20 -- "$@"; } # as a call of the agent's
+looks() { as_agent "$job" call "jt-look-$RANDOM$RANDOM" --within 60 -- "$@"; } # as a call of the agent's
 elsewhere() { HOME=$home CLAUDE_PID=$$ TMUX_PANE=%99 CLAUDE_CODE_SESSION_ID=s-9 "$@"; }
 shown_ones="before wait log probe stop bare"
-others="deadline elsewhere cut file killed-call bare-piped long"
+others="deadline stall watch elsewhere cut file killed-call bare-piped long"
+ended() { local each; for each; do until_there "$JOB_STATE_DIR/jt-s-$each/status"; done; }
+starting=()
 for each in $shown_ones $others; do
-    ends=$scratch/ends
-    case $each in before|deadline|stop) ends=$scratch/ends-$each ;; esac
-    as_agent "$job" run "jt-s-$each" -- "$scratch/until-there" "$ends" >/dev/null &
+    case $each in
+        wait|log|probe|bare) ends=$scratch/ends ;;
+        elsewhere|cut|file|killed-call|bare-piped|long) ends=$scratch/ends-unseen ;;
+        *) ends=$scratch/ends-$each ;;
+    esac
+    as_agent "$job" run "jt-s-$each" -- bash -c 'echo ready; exec "$@"' _ "$scratch/until-there" "$ends" >/dev/null &
+    starting+=($!)
 done
-wait $(jobs -p | tail -n 13)
+wait "${starting[@]}"
 looks "$job" wait jt-s-before > "$scratch/saw-before" &
 looking=$!
 touch "$scratch/ends"
-for each in $shown_ones $others; do
-    case $each in before|deadline|stop) continue ;; esac
-    "$job" wait "jt-s-$each" --deadline 20 >/dev/null
-done
+ended wait log probe bare
 exec 7> "$scratch/saw-bare"
 looks "$job" wait jt-s-wait > "$scratch/saw-wait" &
 looks "$job" log jt-s-log > "$scratch/saw-log" &
 looks bash -c '"$0" probe | grep jt-s-probe' "$job" > "$scratch/saw-probe" &
 looks "$job" stop jt-s-stop > "$scratch/saw-stop" &
+looks "$job" run jt-s-run -- true > "$scratch/saw-run" &
+looks "$job" run jt-s-run-fails -- false > "$scratch/saw-run-fails" &
 # With no call around it, as in a base harness whose shell calls are none: this shell stands for the agent's process.
-CLAUDE_PID=$$ HOME=$home TMUX_PANE=$apane CLAUDE_CODE_SESSION_ID=s-1 "$job" wait jt-s-bare >&7 &
+uncalled() { CLAUDE_PID=$$ HOME=$home TMUX_PANE=$apane CLAUDE_CODE_SESSION_ID=s-1 "$job" "$@"; }
+uncalled wait jt-s-bare >&7 &
+JOB_MESSAGE_WAIT=5 uncalled run jt-s-bare-run-fails -- false 2>/dev/null >&7 &
+for each in wait log probe stop bare run run-fails; do until_there "$scratch/saw-$each"; done
+touch "$scratch/ends-unseen"
+ended elsewhere cut file killed-call bare-piped long
+as_agent "$job" wait jt-s-bare-piped | cat >/dev/null &
 looks "$job" wait jt-s-deadline --deadline 0 >/dev/null &
+looks "$job" wait jt-s-stall --stall 0 >/dev/null &
+looks "$job" wait jt-s-watch --watch ready >/dev/null &
 elsewhere "$job" call jt-look-elsewhere --within 20 -- "$job" wait jt-s-elsewhere >/dev/null &
 looks bash -c '"$0" wait jt-s-cut | tail -c 5' "$job" >/dev/null &
 looks bash -c '"$0" wait jt-s-file > "$1"' "$job" "$scratch/saw-file" >/dev/null &
 looks bash -c '"$0" wait jt-s-long; seq 3000' "$job" >/dev/null &
-as_agent "$job" wait jt-s-bare-piped | cat >/dev/null &
 as_agent "$job" call jt-look-killed --within 60 -- bash -c '"$0" wait jt-s-killed-call; echo > "$1"; sleep 6160' "$job" "$scratch/look-prints" >/dev/null 2>&1 &
 until_there "$scratch/look-prints"
 pkill -9 -f "job call jt-look-killed"
 touch "$scratch/ends-before"
 wait "$looking"
-check "a wait of the agent's prints the end" "done jt-s-before  exit=0" "$(sed 's/ ended=.*//;q' "$scratch/saw-before")"
+for each in $shown_ones run run-fails; do told "jt-s-$each"; done
+check "a wait, log, probe, stop and run of the agent's print the end of their job" "before wait log probe stop bare run run-fails" \
+    "$(for each in $shown_ones run run-fails; do grep -q "exit=" "$scratch/saw-$each" && echo "$each"; done | xargs)"
+heard_ends() { heard | grep -o '^Job jt-s-.* ended with exit [0-9]*' | sort; }
+early=$(heard_ends)
 "$job" rm jt-look-killed >/dev/null
-for each in wait log probe stop bare; do told "jt-s-$each"; done
-check "no message of an end that the agent was shown is sent, or kept, while it is amid its turn" "|" \
-    "$(heard)|$(for each in $shown_ones; do kept_in "jt-s-$each"; done)"
-touch "$scratch/ends-deadline"
-as_agent "$job" run jt-s-wait -- sleep 2 >/dev/null
+touch "$scratch/ends-deadline" "$scratch/ends-stall" "$scratch/ends-watch"
+as_agent "$job" run jt-s-wait -- bash -c 'sleep 2; exit 5' >/dev/null
 "$fake" registry "$home" "$apane" s-1 idle
-for each in wait $others; do told "jt-s-$each"; done
-check "one is once the turn is over where the job runs anew under its name, and where the wait ended before the job, was another session's or was killed, and where its output went elsewhere, was cut or was too long to print" \
-    "$(for each in wait $others; do echo "Job jt-s-$each ended with exit 0"; done | sort)" "$(heard | grep '^Job' | sed 's/ after .*//' | sort)"
+for each in wait bare-run-fails $others; do told "jt-s-$each"; done
+check "no message of an end that the agent was shown is sent, but one is of each it was not: its wait ended before the job, was another session's or was killed, or its output went elsewhere, was cut or was too long to print; or the job ran anew under its name" \
+    "$( (for each in $others; do echo "Job jt-s-$each ended with exit 0"; done; echo "Job jt-s-wait ended with exit 5") | sort)" \
+    "$( (printf '%s' "${early:+$early$'\n'}"; heard_ends) | sort)"
+check "nor is one that was not sent kept" "" "$(for each in $shown_ones; do kept_in "jt-s-$each"; done)"
+# No pane is that shell's, so a message to it is kept.
+check "one that failed as it started, told on a stderr that went elsewhere, is no end that was shown" 1 \
+    "$(kept_in jt-s-bare-run-fails | grep -c '^Job jt-s-bare-run-fails ended with exit 1')"
 
 # --- the jobs a session started that still run
 

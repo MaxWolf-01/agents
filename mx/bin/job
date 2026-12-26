@@ -156,12 +156,12 @@
 # why: a session closed and resumed within that time still gets it, while one
 # that ran unattended is not waited for once it has ended. A session with an
 # inbox finds it there whenever it is resumed. A reminder still waiting as the
-# job ends goes with it, unless it is in an inbox. No message tells an end that
-# the agent has been shown: what `wait`, `log`, `probe`, `stop` or `run` printed
-# of it, the job's name and status line whole, in what a call of that agent
-# returned or, where its base harness runs no `call`, on that command's own
-# stdout. For that, the end's message waits up to 30 s for an agent amid a turn
-# to end it, or is taken back from its inbox. Which agent started
+# job ends goes with it, unless it is in an inbox. An agent that has been shown
+# the end gets no message of it: `wait`, `log`, `probe`, `stop` or `run` printed
+# the job's name and its whole status line, and that was in what the agent's
+# call returned or, on a base harness that runs no `call`, on the command's own
+# stdout. So the end's message is held back while the agent is amid a turn, for
+# up to 30 s; one already in an inbox is taken out again. Which agent started
 # the job is asked of `session-message` beside the command, and an answer counts
 # however long it takes, up to $JOB_MESSAGE_WAIT. Where `session-message` is
 # missing or fails, whether an agent started the job is unknown: no message is
@@ -342,7 +342,7 @@ cmd_run() {
         if [ "$(exit_of "$status")" != 0 ]; then
             echo "job: $name failed at once  $(cat "$status")" >&2
             echo "-- log, last line: $(tail -n 1 "$log" | redact)" >&2
-            shown "$name"
+            shown "$name" >&2
             exit 1
         fi
         echo "done $name  $(cat "$status")"
@@ -354,18 +354,18 @@ cmd_run() {
     # is said.
     ends_in "$ANSWER_WAIT"
     await_answer "$ends"
-    remind_at=${JOB_REMIND_AT-}
     promise
 }
 
-# promise [<before>]: says, after <before>, which messages the agent will get of the job, where that is known: nothing for one that gets none.
+# promise [<before>]: says, after <before>, which messages the agent will get of the job, where that is known: nothing
+# for one that gets none.
 promise() {
-    local marks agent=$(metaval agent "$meta") unknown=$(metaval unknown "$meta")
+    local first remind_at=${JOB_REMIND_AT-} remind_call_at=${JOB_REMIND_CALL_AT-} agent=$(metaval agent "$meta") unknown=$(metaval unknown "$meta")
     if [[ $unknown == "session-message "* ]]; then
         echo "${1-}no message will say when it ends: $unknown"
     elif [ -n "$agent" ] && [[ $agent != *'"unattended": true'* ]]; then
-        read -ra marks <<<"$(reminder_marks | xargs)"
-        echo "${1-}a message will say when it ends${marks:+, and before that if it runs long, first after $(span "$marks")}"
+        first=$(reminder_marks | head -n 1)
+        echo "${1-}a message will say when it ends${first:+, and before that if it runs long, first after $(span "$first")}"
     fi
 }
 
@@ -432,7 +432,6 @@ cmd_call() {
     output "" " so far" | sed '$a\'
     state="is still running after ${within}s"
     [ "$(metaval tty "$meta")" = 1 ] && state="waits for input in its pane, which \`tmux attach -t $session\` reaches"
-    remind_at=${JOB_REMIND_AT-} remind_call_at=${JOB_REMIND_CALL_AT-}
     echo "job $name $state: \`job wait $name\` waits for its end, \`job log $name\` reads its output, \`job stop $name\` ends it$([ "$window" = 0 ] || promise ", and ")"
 }
 
@@ -464,22 +463,23 @@ STATUS_LINE='exit=[0-9]+ ended='
 # ends_shown <lines>: `shown` for the jobs whose end stands in these lines of a call's output, as `run`, `wait`, `probe`,
 # `log` and `stop` print it: the job's name before its status line, in `log` on the line above.
 ends_shown() {
-    local line above= word words
+    local line above= word words looks=()
     while IFS= read -r line; do
         if [[ $line =~ ^(.*)($STATUS_LINE.*)$ ]]; then
             read -ra words <<<"${BASH_REMATCH[1]:-$above}"
             for word in "${words[@]}"; do
                 [[ $word == .* || $word == *[!A-Za-z0-9._-]* ]] || [ "$(cat "$state_root/$word/status" 2>/dev/null)" != "${BASH_REMATCH[2]}" ] ||
-                    shown "$word" by_call
+                    { shown "$word" by_call & looks+=($!); }
             done
         fi
         above=$line
     done <<<"$1"
+    [ "${#looks[@]}" = 0 ] || wait "${looks[@]}"
 }
 
-# shown <job> [by_call]: the job's end has been printed. Where that was to the agent that started it, takes back the
-# message that would tell the same, and returns once it cannot be sent any more. What a command under a call prints
-# reaches the agent as the call returns it, which the call sees to.
+# shown <job> [by_call]: the job's end has been printed, to this function's stdout. Where that was to the agent that
+# started it, takes back the message that would tell the same, and returns once it cannot be sent any more. What a
+# command under a call prints reaches the agent as the call returns it, which the call sees to.
 shown() (
     exec 3>&1 >/dev/null 2>&1
     paths "$1"
@@ -490,6 +490,7 @@ shown() (
     await_answer "$ends" "$runner"
     agent=$(metaval agent "$meta")
     [ -n "$agent" ] && session-message is "$agent" $([ -n "${2-}" ] || echo --reads-stdout) >&3 || return 0
+    [ "$(run_dir)" = "$dir" ] || return 0  # another run took the name meanwhile
     echo told > "$dir/told"
     ends_in "$ANSWER_WAIT"
     until_event pid "$runner" ends "$ends"
@@ -1005,8 +1006,7 @@ until_runner_ends() {
     done
 }
 
-# Seconds for which `shown` can take the end's message back from an agent amid a turn. A call it waited in returns within
-# 30, and half the waits on a call left running begin within 9.
+# Seconds for which `shown` can take the end's message back from an agent amid a turn.
 SHOWN_WAIT=30
 
 # message <subject> <rest> <secs> [<hold>]: gives the agent the message that <subject> begins within <secs>, or keeps it
@@ -1320,11 +1320,12 @@ cmd_probe() {
         n=$(basename "$d")
         paths "$n"
         case $(job_state "$status" "$meta") in
-            done)    echo "$n done  $(cat "$status")"; shown "$n" ;;
+            done)    echo "$n done  $(cat "$status")"; shown "$n" & ;;
             running) echo "$n running  since $(metaval started "$meta")  log: $({ tail -1 "$log" 2>/dev/null || echo -; } | redact)" ;;
             gone)    echo "$n gone  (runner died without a status line)" ;;
         esac
     done
+    wait
     [ "$found" = 1 ] || echo "no jobs under $state_root"
 }
 

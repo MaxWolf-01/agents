@@ -100,9 +100,9 @@ def test_a_session_that_saw_a_jobs_end_gets_no_message_of_it(tmp_path: Path, job
     try:
         s.turn("Run exactly these Bash commands, one per response, each after the one before has returned, and no other "
                "command: `job run waited-before -- sh -c 'until [ -e go ]; do sleep 1; done'`, then "
-               "`(sleep 3; touch go) & job wait waited-before`, then `for n in waited-after logged probed unseen; do job "
-               "run $n -- sleep 2; done; sleep 3`, then `job wait waited-after`, then `job log logged`, then `job probe | "
-               "grep probed`, then `job wait unseen --deadline 0 | tail -c 9`. Then reply with one line.")
+               "`(sleep 3; touch go) & job wait waited-before`, then `job run waited-after -- sleep 2; sleep 3`, then `job "
+               "wait waited-after`, then `job run logged -- sleep 2; sleep 3; job log logged`, then `job run probed -- sleep "
+               "2; sleep 3; job probe | grep probed`, then `job run unseen -- sleep 2; job wait unseen | tail -c 9`. Then reply with one line.")
         s.until(lambda: notice_in(s.lines(), "unseen") is not None, 120, "end notice of the job whose end was not shown", "unseen")
         for name in ("waited-before", "waited-after", "logged", "probed"):
             assert any(f"{name} done  " in result or f"done {name}  exit=0" in result for result in results(s.lines())), name
