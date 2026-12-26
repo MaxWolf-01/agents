@@ -104,6 +104,12 @@ def test_a_red_check_leaves_the_target_where_it_was_and_gives_the_checks_tail(re
     assert result["reason"].endswith(": base.txt, feature.txt, moved feature.txt")
 
 
+def test_a_target_named_beside_others_in_one_rule_is_a_target_and_a_variable_is_none(tmp_path: Path) -> None:
+    (tmp_path / "Makefile").write_text("lint check: deps\n\t@echo test: x\ninstall :: deps\ntest:=no\nsetup := a:b\nall::=x\n")
+    assert mq.make_targets(tmp_path) == {"lint", "check", "install"}
+    assert mq.default_check(tmp_path) == "make check"
+
+
 @pytest.mark.starts_process
 def test_a_check_that_leaves_a_directory_nobody_may_write_to_changes_no_outcome_and_leaves_no_worktree(repo: Path) -> None:
     tip = branch(repo, "feature", "feature.txt")

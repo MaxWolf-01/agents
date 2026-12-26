@@ -50,6 +50,7 @@ Examples:
 import fcntl
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -435,8 +436,10 @@ def default_setup(tree: Path) -> str:
 
 
 def make_targets(tree: Path) -> set[str]:
+    """Every target a rule of the Makefile names, one that names several included; `check := x` sets a variable."""
     makefile = tree / "Makefile"
-    return {line.split(":")[0] for line in makefile.read_text().splitlines()} if makefile.exists() else set()
+    rules = re.findall(r"^([^\s:=#][^:=#\n]*)::?(?!:?=)", makefile.read_text(errors="replace"), re.M) if makefile.exists() else []
+    return {target for targets in rules for target in targets.split()}
 
 
 def inside(common: str) -> str:
