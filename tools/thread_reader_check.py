@@ -62,8 +62,6 @@ class Args:
     """The verdicts' column to hold the numbers against."""
     runs: int = 1
     """How often each session is read."""
-    at_once: int = 5
-    """How many sessions are read at the same time."""
     json: bool = False
     """Print the result as JSON."""
 
@@ -73,7 +71,7 @@ def main() -> None:
     verdicts = list(csv.DictReader(args.verdicts.open())) if args.verdicts else []
     if not (sessions := args.sessions or tuple(dict.fromkeys(row["session"] for row in verdicts))):
         sys.exit("name a session, or --verdicts")
-    with ThreadPoolExecutor(args.at_once) as pool:
+    with ThreadPoolExecutor(5) as pool:
         checked = list(pool.map(lambda s: check(s, [v for v in verdicts if s.startswith(v["session"])]), sessions * args.runs))
     print(json.dumps(checked, ensure_ascii=False, indent=1) if args.json else "\n".join(report(checked, verdicts, args.trial, args.runs)))
 

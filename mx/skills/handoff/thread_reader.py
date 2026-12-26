@@ -55,13 +55,11 @@ RETIRED_DAYS = 40  # how long a ticket that left its tracker is still listed
 WORK = Path.home() / "work"  # where the projects of the user's employer are
 PICKED_UP = "Continue from "  # what the line a pickup starts on opens with, which no user worded
 NAMED = re.compile(r"(?<![\w.~/-])(?:~|/)[\w.@+/-]+")  # an absolute path in a tool call's input
-NEW_TICKET = {"priority": {"type": "integer", "minimum": 1, "maximum": 5}, "size": {"type": "string", "enum": ["XS", "S", "M", "L"]}}
 
 
 @dataclass(frozen=True)
 class Handoff:
     repo: Path  # the agent repo that holds it
-    commit: str  # one that has it
     name: str  # its path in the agent repo
     text: str
 
@@ -101,7 +99,7 @@ def read_and_file(session: str, repo: Path, commit: str, name: str) -> str:
     directory = located(pages_directory(account(), session), session)
     if directory is None:
         sys.exit(f"thread_reader.py: session {session} has no page on this host, so what is found could not be shown")
-    before = found_threads.read(directory, removal=lambda ticket: "")
+    before = found_threads.read(directory)
     if before and before.ended and not before.failed:
         sys.exit(f"thread_reader.py: session {session} was read already: {directory / THREADS}")
     try:
@@ -142,7 +140,7 @@ def read_session_of(session: str, handoff: Handoff, at: float) -> Found:
 
 
 def handoff_at(repo: Path, commit: str, name: str) -> Handoff:
-    return Handoff(repo, commit, name, git(repo, "show", f"{commit}:{name}"))
+    return Handoff(repo, name, git(repo, "show", f"{commit}:{name}"))
 
 
 def typed_in(entries: list[dict]) -> list[tuple[datetime, str]]:
@@ -261,7 +259,8 @@ def ask(given: str, projects: list[str]) -> tuple[dict, float]:
 def schema(projects: list[str]) -> dict:
     text = {"type": "string"}
     thread = {"thread": text, "words": text, "why": text, "nearest": {"type": ["string", "null"]}, "why_not": text,
-              "tracker": {"type": "string", "enum": projects}, "title": text, "priority": NEW_TICKET["priority"], "why_priority": text, "size": NEW_TICKET["size"]}
+              "tracker": {"type": "string", "enum": projects}, "title": text, "priority": {"type": "integer", "minimum": 1, "maximum": 5},
+              "why_priority": text, "size": {"type": "string", "enum": ["XS", "S", "M", "L"]}}
     return {"type": "object", "required": ["employers_work", "threads"], "properties": {
         "employers_work": {"type": "boolean"},
         "threads": {"type": "array", "items": {"type": "object", "required": list(thread), "properties": thread}}}}

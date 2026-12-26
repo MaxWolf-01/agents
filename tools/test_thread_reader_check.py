@@ -101,7 +101,7 @@ def test_a_pairing_that_fails_is_said(given: list[str], monkeypatch: pytest.Monk
 def test_the_command_prints_what_was_found_missed_and_raised_for_nothing(given: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     rows = [",".join(VERDICTS[0]), *(",".join(str(cell) for cell in v.values()) for v in [*VERDICTS, VERDICTS[0] | {"session": "3ccccccc"}])]
     (tmp_path / "verdicts.csv").write_text("\n".join(rows) + "\n")
-    monkeypatch.setattr(sys, "argv", ["thread_reader_check.py", "--verdicts", str(tmp_path / "verdicts.csv"), "--trial", "trial", "--at-once", "1"])
+    monkeypatch.setattr(sys, "argv", ["thread_reader_check.py", "--verdicts", str(tmp_path / "verdicts.csv"), "--trial", "trial"])
     checking.main()
     out = " ".join(capsys.readouterr().out.split())
     assert "1 readings of 1 sessions, 1 not read" in out and "not read no session on this host" in out

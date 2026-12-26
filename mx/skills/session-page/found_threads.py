@@ -8,7 +8,6 @@ What became of a filed ticket is asked of its tracker as the page is read, so no
 import json
 import re
 import subprocess
-from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -39,8 +38,8 @@ def write(directory: Path, found: list[Thread], failed: str = "") -> None:
     part.replace(directory / THREADS)
 
 
-def read(directory: Path, removal: Callable[[Path], str] | None = None) -> Threads | None:
-    """None where the session's threads were never looked for. `removal` says why a ticket is not at its path."""
+def read(directory: Path) -> Threads | None:
+    """None where the session's threads were never looked for."""
     try:
         text, at = (directory / THREADS).read_text(), datetime.fromtimestamp((directory / THREADS).stat().st_mtime).astimezone()
     except FileNotFoundError:
@@ -50,7 +49,7 @@ def read(directory: Path, removal: Callable[[Path], str] | None = None) -> Threa
     held = json.loads(text)
     found = (Thread(**one) for one in held["found"])
     return Threads(at, True, held["failed"], tuple(
-        replace(t, left=(removal or removed)(Path(t.ticket))) if t.ticket and not Path(t.ticket).exists() else t for t in found))
+        replace(t, left=removed(Path(t.ticket))) if t.ticket and not Path(t.ticket).exists() else t for t in found))
 
 
 def removed(ticket: Path) -> str:
