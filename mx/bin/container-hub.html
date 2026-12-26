@@ -1329,15 +1329,14 @@ const laidOutOf = (peer) => laidOut().map((u) => u.unit).filter((U) => peerOf(U)
 // one after another (alone), the unit you are in first, each drawn as it comes. False where a newer read of the peer
 // cut it short, which is told what this one left.
 async function hold(peer, again) {
-  const mine = laidOutOf(peer), wanted = mine.filter((U) => due(U, again));
+  const r = readers.get(peer), mine = laidOutOf(peer), wanted = mine.filter((U) => due(U, again));
   for (const U of details.keys()) if (peerOf(U) === peer && !mine.includes(U)) details.delete(U);
   if (!peer) return await Promise.all(wanted.filter((U) => U === current || again.has(U)).map((U) => bring(U, again))), true;
-  for (const [i, U] of wanted.entries()) {
-    await bring(U, again);
+  while (wanted.length) {
+    await bring(wanted.shift(), again);
     derive();
     draw();
-    const left = wanted.slice(i + 1);
-    if (readers.get(peer).next && left.length) return left.forEach((V) => again.has(V) && readers.get(peer).again.add(V)), false; // each read brings one, however fast its events come
+    if (r.next && wanted.length) return wanted.forEach((U) => r.again.add(U)), false; // each read brings one, however fast its events come
   }
   return true;
 }
