@@ -2058,12 +2058,15 @@ def pages_and_the_server() -> None:
     (fake / "bin/tmux").write_text(f"""#!/usr/bin/env bash
 # tmux -S <socket> <command> <args>, as the hub calls it
 fake={shlex.quote(str(fake))}
+rule={'─' * 30}
 command=$3; shift 3
 case $command in
   display-message) if [ "$4" = '#{{pane_pid}}' ]; then cat "$fake/pid-$3"; else echo 0; fi ;;
   capture-pane) cat "$fake/screen-$3" ;;
   load-buffer) cat > "$fake/buffer-$2" ;;
-  paste-buffer) printf '%s %s\\n' "$6" "$(cat "$fake/buffer-$4")" >> "$fake/typed" ;;
+  paste-buffer) printf '%s %s\\n' "$6" "$(cat "$fake/buffer-$4")" >> "$fake/typed"
+                printf '%s\\n' "$rule" "❯ $(cat "$fake/buffer-$4")" "$rule" > "$fake/screen-$6" ;;
+  send-keys) printf '%s\\n' "$rule" "❯ " "$rule" > "$fake/screen-$2" ;;
 esac
 """)
     (fake / "bin/tmux").chmod(0o755)
