@@ -1821,7 +1821,7 @@ def render_page(reading: Reading, stamp: str, stamp_src: str) -> str:
     board = view(reading.tickets, reading.gh)
     graphs = ""
     for p in board.pills:
-        inner = (f'<pre class="mermaid" data-key="g:{p.tree}">{p.graph}</pre>' if p.graph
+        inner = (f'<pre class="mermaid" data-key="g:{p.tree}">{html.escape(p.graph)}</pre>' if p.graph
                  else f'<div class="gnote">nothing in {html.escape(p.tree)} waits on anything</div>')
         graphs += f'<div class="g" data-tree="{html.escape(p.tree)}" hidden>{inner}</div>'
     whole = board_graph(reading.tickets)

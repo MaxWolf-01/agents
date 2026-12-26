@@ -451,6 +451,14 @@ def test_the_lone_tickets_pill_comes_last_and_carries_a_graph_of_its_own(lamp: P
     assert "T_second" not in pills[-1].graph, f"another tree's rows are drawn in it: {pills[-1].graph}"
 
 
+def test_a_graph_reaches_the_page_whole_whatever_a_title_holds(lamp: Project) -> None:
+    """The page's script reads a graph as the element's text, so a tag in a title is text there and opens nothing."""
+    lamp.texts[at("second")] = ticket_text("second", "open", parent=TREE, name="Keep <script> & <details> out of the notes")
+    (graph, _) = [p.graph for p in view_of(lamp).pills]
+    (drawn,) = re.findall(rf'<pre class="mermaid" data-key="g:{TREE}">(.*?)</pre>', page_of(lamp), re.DOTALL)
+    assert "<script>" in graph and "<" not in drawn and html.unescape(drawn) == graph
+
+
 def test_a_trees_pill_marks_when_any_of_its_tickets_waits_on_the_user(held: Project) -> None:
     """The mark reads the needs-me group, so a ticket stopped on a question lights it as much as a
     build in review does; the counts beside it already say how many tickets the tree has."""
