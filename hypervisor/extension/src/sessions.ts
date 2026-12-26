@@ -25,6 +25,8 @@ export interface Session {
 	short: string | null;
 	/** What its work has been called, the newest first. */
 	names: string[];
+	/** Every id that names it: its own, those it was given up from and its contexts'. */
+	ids: string[];
 	/** The base harness that runs it, by its adapter's name. */
 	harness: string;
 	/** Its context's id, by its base harness. */
@@ -174,17 +176,20 @@ export function spawnedWindows(store: string): Promise<Spawned[]> {
 }
 
 /**
- * The one session `wanted` names: its tmux window as `session:window`, the window alone, its name, an id or the short
- * form of one, or its pid; else a name its work has now, and else one it had. What fits none, or several, is refused
- * with the candidates.
+ * The one session `wanted` names: its tmux window as `session:window`, the window alone, its name, an id or its
+ * pid; else a name its work has now, one it had, or the start of an id. Upper and lower case are one. What fits none, or
+ * several, is refused with the candidates.
  */
 export function find(live: Session[], wanted: string): Session {
-	const ways: ((s: Session) => (string | null | undefined)[])[] = [
-		(s) => [s.window, s.window?.slice(s.window.indexOf(":") + 1), s.name, s.id, String(s.pid), s.session, s.short],
-		(s) => s.names.slice(0, 1),
-		(s) => s.names,
+	const folded = wanted.toLowerCase();
+	const is = (names: (string | undefined)[]) => names.some((name) => name?.toLowerCase() === folded);
+	const ways: ((s: Session) => boolean)[] = [
+		(s) => is([s.window, s.window?.slice(s.window.indexOf(":") + 1), s.name, s.id, String(s.pid), ...s.ids]),
+		(s) => is(s.names.slice(0, 1)),
+		(s) => is(s.names),
+		(s) => s.ids.some((id) => id.toLowerCase().startsWith(folded)),
 	];
-	const matches = (wanted ? ways.map((names) => live.filter((s) => names(s).includes(wanted))) : []).find((found) => found.length) ?? [];
+	const matches = (wanted ? ways.map((fits) => live.filter(fits)) : []).find((found) => found.length) ?? [];
 	if (matches.length === 1) return matches[0];
 	const listed = (matches.length ? matches : live).map(label).join(", ") || "none";
 	throw new Error(matches.length ? `"${wanted}" names several sessions: ${listed}` : `no live session is called "${wanted}"; live: ${listed}`);

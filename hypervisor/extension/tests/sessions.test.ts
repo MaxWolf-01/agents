@@ -296,7 +296,7 @@ test("delegate has a model run answer the task in auto mode, marked as spawned, 
 	await assert.rejects((await delegation({ home: at, store }, { task: "2 + 2?", purpose: "understand", kind: "light" })).run(), /model-runs run: /);
 });
 
-const session = (pid: number, name: string, window?: string): Session => ({ session: null, short: null, names: [], harness: "claude", id: `id-${pid}`, pid, name, cwd: "/r", state: "idle", pane: null, background: false, ...(window ? { window } : {}) });
+const session = (pid: number, name: string, window?: string): Session => ({ session: null, short: null, names: [], ids: [], harness: "claude", id: `id-${pid}`, pid, name, cwd: "/r", state: "idle", pane: null, background: false, ...(window ? { window } : {}) });
 const live = [session(11, "agents-31", "agents:hypervisor-orchestrators"), session(12, "agents-46", "agents:board"), session(13, "dotfiles-c1", "dotfiles:board"), session(14, "bg-run"), { ...session(15, ""), harness: "agy" }];
 
 test("a session is found by its window, the window alone, its name, its id, or its pid; an ambiguous or unknown name is refused", () => {
@@ -312,11 +312,13 @@ test("a session is found by its window, the window alone, its name, its id, or i
 });
 
 test("a session is found by what mx calls it, its id and every name its work has had, the one it has now before one another had", () => {
-	const known = [{ ...session(1, "agents-31"), session: "k7m4xffffffffff2", short: "k7m4x", names: ["Two banks", "Ledger import"] }, session(12, "agents-46")];
-	for (const wanted of ["k7m4x", "k7m4xffffffffff2", "Two banks", "Ledger import"]) assert.equal(find(known, wanted).pid, 1);
-	const other = { ...session(13, ""), session: "w2f9mffffffffff2", short: "w2f9m", names: ["Ledger import"] };
+	const known = [{ ...session(1, "agents-31"), session: "k7m4xffffffffff2", short: "k7m4x", names: ["Two banks", "Ledger import"], ids: ["k7m4xffffffffff2", "w2f9mffffffffff2", "0f2c-An-Earlier-Context"] }, session(12, "agents-46")];
+	for (const wanted of ["k7m4x", "K7M4XF", "k7m4xffffffffff2", "w2f9m", "0f2c-an-earlier-context", "Two banks", "ledger import"]) assert.equal(find(known, wanted).pid, 1);
+	const other = { ...session(13, ""), session: "k7m4xttttttttttt", short: "k7m4x", names: ["Ledger import"], ids: ["k7m4xttttttttttt"] };
 	assert.equal(find([...known, other], "Ledger import").pid, 13);
-	assert.throws(() => find([...known, other], "null"), /live: k7m4x agents-31, agents-46, w2f9m$/);
+	assert.throws(() => find([...known, other], "k7m4x"), /names several sessions: k7m4x agents-31, k7m4x$/);
+	assert.equal(find([...known, other], "k7m4xt").pid, 13);
+	assert.throws(() => find([...known, other], "null"), /live: k7m4x agents-31, agents-46, k7m4x$/);
 });
 
 test("the report-back line runs hv tell on the store this hypervisor watches, quoted for a shell, and --ping when the orchestrator needs max", () => {

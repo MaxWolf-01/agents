@@ -21,7 +21,7 @@ for (const name of NAMED) mkdirSync(path.join(home, name));
 // What mx's commands answer. `pick-model`: light work in a window goes to agy, a review waits, and the rest goes to Claude Code
 // on the account and the model asked for. `sessions`: two live sessions, one named as a model would and one as a hostile
 // string, each in a pane of its own, and command lines as mx/adapters writes them (its own checks hold those).
-const live = [["orch", 4242, "%5"], ["#(touch pwned)", 4243, "%6"]].map(([name, pid, pane]) => ({ session: `k7m4x-${pid}`, short: null, names: [], harness: "claude", id: `id-${pid}`, name, state: "idle", cwd: home, pid, pane, background: false }));
+const live = [["orch", 4242, "%5"], ["#(touch pwned)", 4243, "%6"]].map(([name, pid, pane]) => ({ session: `k7m4x-${pid}`, short: null, names: [], ids: [], harness: "claude", id: `id-${pid}`, name, state: "idle", cwd: home, pid, pane, background: false }));
 const valueOf = (args: string[], flag: string) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
 const env = (args: string[]) => (valueOf(args, "--account") ? { CLAUDE_ACCOUNT: null, CLAUDE_CODE_OAUTH_TOKEN: null, CLAUDE_CONFIG_DIR: `/home/max/.claude-${valueOf(args, "--account")}` } : {});
 const sessions: Record<string, (args: string[], prompt: string) => unknown> = {
