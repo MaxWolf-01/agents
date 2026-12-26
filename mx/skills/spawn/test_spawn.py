@@ -100,7 +100,7 @@ def test_a_spawn_prints_its_report_path_and_the_subagent_runs_as_job_name_and_wr
     assert after(argv, "--setting-sources") == "project" and "--strict-mcp-config" in argv
     settings = json.loads(after(argv, "--settings"))
     assert after(argv, "--plugin-dir") == str(MX) and settings["autoMemoryEnabled"] is False
-    assert [Path(at).parts[-2:] for at in settings["claudeMdExcludes"]] == [(".claude", "CLAUDE.md")], "the user's own instructions stay out"
+    assert settings["claudeMdExcludes"] == [str(Path.home() / ".claude/CLAUDE.md")], "the user's own instructions stay out"
     assert message.startswith("Count the files.") and message.rstrip().endswith(f"Your report goes to {report}.")
     assert env["MX_SPAWNED"] == "1" and env["MX_ORIGIN_SESSION"] == CALLER
     assert not {**CALLERS_SHELL, **AGYS_SHELL}.keys() & env.keys(), "the subagent is a session of its own"

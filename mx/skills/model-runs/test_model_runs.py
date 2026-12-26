@@ -21,7 +21,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from collections.abc import Callable, Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -623,6 +625,39 @@ def test_a_real_run_held_to_commands_reads_a_web_page_only_where_it_asks_for_the
                             "full sentence. Never answer from memory: if no tool or subagent can fetch it, answer REFUSED alone.")
     assert done.returncode == 0, done.stderr + done.stdout
     assert ("topologically" in done.stdout) == reads_it, done.stdout
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_real_run_that_inherits_the_project_sends_its_instructions_and_none_of_the_users(tmp_path: Path) -> None:
+    """Read off the requests the claude on PATH sends, to an endpoint here that refuses each, so no model is called."""
+    if shutil.which("claude") is None:
+        pytest.skip("no claude on PATH")
+    asked: list[str] = []
+
+    class Refuses(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            asked.append(self.rfile.read(int(self.headers["content-length"] or 0)).decode())
+            self.send_response(400)
+            self.end_headers()
+            self.wfile.write(b'{"type": "error", "error": {"type": "invalid_request_error", "message": "refused"}}')
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    project = tmp_path / "project"
+    (project / ".git").mkdir(parents=True)
+    (project / "AGENTS.md").write_text("The project's lamp is green.\n")
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude/CLAUDE.md").write_text("The user's lamp is red.\n")
+    with ThreadingHTTPServer(("127.0.0.1", 0), Refuses) as endpoint:
+        threading.Thread(target=endpoint.serve_forever, daemon=True).start()
+        model_runs(tmp_path, "run", "--site", "project-check", "--model", "haiku", "--permissions", "auto", "--inherit", "project", "--unsaved",
+                   "--timeout", "60", stdin="Say ok.", cwd=project, limit=90,
+                   env={"CLAUDECODE": "", "HOME": str(tmp_path), "CLAUDE_CONFIG_DIR": str(tmp_path / ".claude"), "ANTHROPIC_API_KEY": "none", "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{endpoint.server_port}"})
+        endpoint.shutdown()
+    said = "".join(asked)
+    assert "The project's lamp is green." in said and "The user's lamp is red." not in said
 
 
 @pytest.mark.starts_process

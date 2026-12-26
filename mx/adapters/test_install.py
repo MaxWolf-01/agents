@@ -171,9 +171,23 @@ def test_agy_runs_a_hook_for_each_file_given_beside_the_users_own(home: Path) ->
     assert hooked(home).keys() == {"mine", "also ~/one.md", "also ~/a second.md"} and hooked(home)["mine"] == own["mine"]
     for event in ("SessionStart", "PreInvocation"):  # the second for a compaction
         [run] = hooked(home)["also ~/a second.md"][event]
-        *_, when, which, script, file = shlex.split(run["command"])
-        assert (leads_to(Path(when)), which, leads_to(Path(script))) == (Path("mx/adapters/agy/agy_when.py"), "context-new", Path("mx/adapters/agy/agy_also.py"))
-        assert file == str(home / "a second.md")
+        assert shlex.split(run["command"])[-1] == str(home / "a second.md")
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_agys_hook_gives_the_file_to_the_session_and_not_to_its_subagent(home: Path, uv_directories: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
+    (home / "private.md").write_text("the lamp is Ada's\n")
+    Agy(also=(home / "private.md",)).place()
+    monkeypatch.setenv("PATH", ":".join({str(Path(at).parent) for at in TOOLS.values()} | {str(Path(UV).parent)}))
+    [run] = hooked(home)["also ~/private.md"]["SessionStart"]
+
+    def said(conversation: str) -> str:
+        event = {"hookEventName": "SessionStart", "conversationId": conversation, "rootConversationId": "session", "transcriptPath": "", "cwd": str(home)}
+        return subprocess.run(["sh", "-c", run["command"]], input=json.dumps(event), env=os.environ | uv_directories, capture_output=True, text=True, check=True).stdout
+
+    assert "the lamp is Ada's" in said("session")
+    assert said("a subagent") == ""
 
 
 def test_agy_hooks_that_are_not_json_are_left_as_they_are(home: Path) -> None:
@@ -335,6 +349,7 @@ class Machine:
         return [self.plugins(".claude")[MX], self.plugins(".claude-work")[MX], gemini]
 
 
+UV = shutil.which("uv")
 TOOLS = {tool: shutil.which(tool) for tool in ("git", "python3", "env", "sh", "cp", "mkdir")}
 
 

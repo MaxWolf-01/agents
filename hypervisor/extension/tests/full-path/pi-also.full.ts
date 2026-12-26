@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -51,7 +52,11 @@ test("a session in pi's TUI loads every file --also named, after max's own instr
 	const at = ["<workflow>", "private: one.md", "private: two.md"].map((text) => tui.indexOf(text));
 	assert.ok(at[0]! >= 0 && at[0]! < at[1]! && at[1]! < at[2]!, `where each stands in the prompt: ${at}`);
 
-	const subagent = await promptOf(() => void spawn(pi[0]!, [...pi.slice(1), "--mode", "json", "-p", "hello"], { env, cwd: home, stdio: "ignore" }));
+	let ended: Promise<unknown> | undefined;
+	const subagent = await promptOf(() => {
+		ended = once(spawn(pi[0]!, [...pi.slice(1), "--mode", "json", "-p", "hello"], { env, cwd: home, stdio: "ignore" }), "exit");
+	});
+	await ended;
 	assert.match(subagent, /<workflow>/);
 	assert.doesNotMatch(subagent, /private: /);
 });
