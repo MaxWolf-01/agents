@@ -659,6 +659,9 @@ def test_an_id_given_up_at_a_pickup_finds_its_session_through_every_move(machine
         assert base_harness.arrived("a session an older mx kept no record of", base_harness.roots()[1]) is None
         for which in (given_up["id"], given_up["code"]):
             assert (one(which)["id"], one(which)["machine"]["host"]) == (session, after.host)
+    (base_harness.roots()[1] / f"{given_up['id']}.json").write_text("damaged")
+    base_harness.arrived(session, base_harness.roots()[1])
+    assert one(given_up["code"])["id"] == session, "the sound record here stays"
 
 
 def test_a_code_given_up_on_another_machine_is_not_given_here_and_names_its_session_once_moved(machine: Callable[[str], Machine], monkeypatch: pytest.MonkeyPatch) -> None:
