@@ -286,7 +286,12 @@ def refuses_and_ends(agy: Taking, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(agy_send, "ends", lambda pid, by: True)
 
 
-CLOSES = {"as the sender waits": ends_later, "before it does": ends_first, "refusing the message": refuses_and_ends}
+def takes_and_ends(agy: Taking, monkeypatch: pytest.MonkeyPatch) -> None:
+    refuses_and_ends(agy, monkeypatch)
+    monkeypatch.setattr(agy_send, "refused", lambda text, to, deadline: agy.takes(text) or "agentapi: connection reset")
+
+
+CLOSES = {"as the sender waits": ends_later, "before it does": ends_first, "refusing the message": refuses_and_ends, "its answer cut off": takes_and_ends}
 
 
 @pytest.fixture

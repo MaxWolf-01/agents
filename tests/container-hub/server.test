@@ -1051,8 +1051,10 @@ while data := os.read(0, 4096):
         ran(SPENT, alpha, ".claude", ({"type": "assistant", "effort": "high", "message": {"model": "claude-opus-5-5"}},))
         status_code, answer = hub.resume({"unit": SPENT})
         held_in = answer.get("pane")
+        fakes.job(HOME, "spent-server", SPENT, tty=False, until_stopped=True)
         status_code, answer = hub.move_profile({"unit": SPENT, "to": str(HOME / ".claude-other")})
-        check("an idle session moved to another profile has its pane closed, and is resumed in a new window under that "
+        fakes.job(HOME, "spent-server", SPENT, ended=True)
+        check("an idle session moved to another profile, a job of its own running, has its pane closed, and is resumed in a new window under that "
               "profile, on how it last ran", (200, str(HOME / ".claude-other"), False,
                                               (SPENT, {"args": ["--resume", SPENT, "--model", "claude-opus-5-5", "--effort", "high"],
                                                        "account": str(HOME / ".claude-other"), "cwd": str(alpha), "envrc": "alpha"}, "idle", True)),

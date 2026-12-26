@@ -68,7 +68,7 @@ test("a message another process takes first is that one's, and those after it ar
     if (id === "1") rmSync(path.join(inbox, first!));
     return false;
   };
-  expect(taken(holder("a", HERE, { held: { has } }))).toEqual(["2"]);
+  expect(taken(holder("a", HERE, { held: Object.assign(new Set<string>(), { has }) }))).toEqual(["2"]);
 });
 
 test("a message taken after a /new is the new session's from then on, once that can be resumed", () => {

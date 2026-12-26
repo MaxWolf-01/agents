@@ -28,7 +28,7 @@ const AGAIN = 1000;
 /** What a session is given of a message `pi_send.py` wrote. */
 export type Message = { id: string; body: string };
 /** A session in the process that holds it: whether a resume would find what it holds, and which messages those are. */
-export type Holder = { session: string; pid: string; began: string; durable: boolean; held: Pick<Set<string>, "has"> };
+export type Holder = { session: string; pid: string; began: string; durable: boolean; held: Set<string> };
 
 export function readsInbox(pi: ExtensionAPI) {
 	const inbox = path.join(process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"), "mx", "pi-inbox");
