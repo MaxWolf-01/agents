@@ -268,7 +268,7 @@ def test_a_session_is_listed_beside_a_claude_code_one_and_takes_no_message(home:
     sessions = HERE.parent / "sessions"
     claude, other = json.loads(forked.run([sessions, "list"], check=True).stdout)
     assert (claude["harness"], claude["id"], claude["pane"]) == ("claude", SECOND, None)
-    assert other == {"session": None, "short": None, "names": [], "harness": "agy", "id": FIRST, "name": "", "state": "busy", "cwd": str(home / "lamp"), "pid": agy.pid, "pane": "%21", "background": False, "status": None}
+    assert other == {"session": None, "short": None, "names": [], "ids": [], "harness": "agy", "id": FIRST, "name": "", "state": "busy", "cwd": str(home / "lamp"), "pid": agy.pid, "pane": "%21", "background": False, "status": None}
     told = forked.run([sessions, "tell", "--pid", str(agy.pid), "--sender", "hypervisor"], input="hi")
     assert (told.returncode, told.stderr) == (1, f"{FIRST} cannot be messaged: agy tells the way in to the session's own commands alone\n")
 
@@ -476,7 +476,7 @@ def test_what_agy_has_none_of_is_shown_as_none_and_never_done(home: Path) -> Non
     place = agy.home_of(transcript)
     assert (agy.label(place), agy.homes_in(home), agy.branch_of(transcript), agy.turns_ended(transcript.read_bytes())) == ("agy", [], "", 0)
     assert (agy.plugin_installed(place), agy.plugin_loaded(place, FIRST)) == (None, None)
-    for undone in (lambda: agy.bring(transcript, place), lambda: agy.forked(SECOND, FIRST, place, {}), lambda: agy.drop_ended(place, lambda pid, began: False)):
+    for undone in (lambda: agy.bring(transcript, place), lambda: agy.forked(SECOND, FIRST, place, {})):
         with pytest.raises(NotImplementedError):
             undone()
 

@@ -11,10 +11,10 @@ Every command that answers prints JSON.
 `list`, one object per session (`harness` is the adapter's directory under mx/adapters; a session in the background has
 no pid and no pane, and its state is in its base harness's own word):
 
-    [{"session": "str|null", "short": "str|null", "names": ["str"], "harness": "str", "id": "str", "name": "str", "state": "starting|busy|background|waiting|idle", "cwd": "str|null", "pid": "int|null", "pane": "%N|null", "background": "bool", "status": "object|null"}]
+    [{"session": "str|null", "short": "str|null", "names": ["str"], "ids": ["str"], "harness": "str", "id": "str", "name": "str", "state": "starting|busy|background|waiting|idle", "cwd": "str|null", "pid": "int|null", "pane": "%N|null", "background": "bool", "status": "object|null"}]
 
 `id` is its context's and `name` a short one, both as its base harness has them. `session`, `short` and `names`, the newest
-first, are those of the record mx keeps of it, null and empty where it keeps none.
+first, are those of the record mx keeps of it, and `ids` every id that names it, null and empty where it keeps none.
 `status` is what the session's status line last said of its context use and its plan's limits, in the shape
 `keep_status` in operation_status.py has; null where none has run, and for every session
 in the background.
@@ -84,8 +84,9 @@ def list_(background: bool = False) -> None:
 
 
 def recorded(context: str) -> dict:
-    record = base_harness.by_context(context)
-    return {"session": record and record["id"], "short": record and base_harness.short(record["id"]), "names": record["names"] if record else []}
+    if not (record := base_harness.by_context(context)):
+        return {"session": None, "short": None, "names": [], "ids": []}
+    return {"session": record["id"], "short": base_harness.short(record["id"]), "names": record["names"], "ids": base_harness.ids_of(record)}
 
 
 @app.command

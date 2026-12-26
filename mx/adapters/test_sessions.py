@@ -53,7 +53,7 @@ def run(host: Path, in_process: Callable[..., subprocess.CompletedProcess]) -> C
 @pytest.mark.starts_process
 def test_the_command_reads_text_on_stdin_and_answers_json(host: Path, run: Callable[..., subprocess.CompletedProcess]) -> None:
     listed = subprocess.run([SESSIONS, "list"], capture_output=True, text=True, check=True).stdout
-    assert json.loads(listed) == [{"session": None, "short": None, "names": [], "harness": "claude", "id": "c-1", "name": "agents-46", "state": "idle", "cwd": "/srv/ledger",
+    assert json.loads(listed) == [{"session": None, "short": None, "names": [], "ids": [], "harness": "claude", "id": "c-1", "name": "agents-46", "state": "idle", "cwd": "/srv/ledger",
                                                "pid": os.getpid(), "pane": "%17", "background": False, "status": None}]
     base_harness.write_whole(base_harness.statuses() / "c-1.json", {"context": {"used": 40, "tokens": 9000}})
     assert json.loads(run("list").stdout)[0]["status"]["context"] == {"used": 40, "tokens": 9000}

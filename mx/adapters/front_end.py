@@ -12,9 +12,9 @@ from pathlib import Path
 
 import base_harness
 import looks
-from base_harness import Indexed, SessionState, Shows, claimed, for_model, implementing, session_homes
+from base_harness import Indexed, SessionState, Shows, claimed, drop_ended, for_model, implementing, session_homes
 
-__all__ = ["Indexed", "SessionState"]
+__all__ = ["Indexed", "SessionState", "drop_ended"]
 
 SHOWN = {adapter.name: adapter for adapter in implementing("show")}
 
@@ -44,6 +44,11 @@ def homes() -> list[Path]:
     return [home for home in found if home.is_dir()]
 
 
+def live_sessions() -> list[base_harness.LiveSession]:
+    """Every running session on this host, of the base harnesses a front end shows."""
+    return [base_harness.placed(s) for s in base_harness.live_sessions() if base_harness.harness_of(s) in SHOWN]
+
+
 def own_home(model: str = "") -> Path:
     """The home a session on `model` gets where none is picked for it."""
     return base_harness.running(model).home()
@@ -62,15 +67,6 @@ def homes_in(root: Path) -> list[Path]:
 def registered(home: Path) -> Iterator[base_harness.LiveSession]:
     """Every registry entry in a home, a copied one's included, whose processes are another host's."""
     return at(home).registered(home)
-
-
-def drop_ended(root: Path, runs: Callable[[int, str], bool]) -> None:
-    """Rid the copied homes in a directory of each registry entry whose process `runs` says does not: it is told the pid
-    and when the entry says that process began, empty where it does not say."""
-    for adapter in SHOWN.values():
-        for home in adapter.homes_in(root):
-            adapter.drop_ended(home, runs)
-    base_harness.drop_ended_entries(root, runs)
 
 
 def written(session: str) -> list[Path]:

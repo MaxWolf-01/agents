@@ -78,18 +78,6 @@ def written(home: Path, session: str) -> list[Path]:
     return list((home / "projects").glob(f"*/{session}.jsonl"))
 
 
-def drop_ended(home: Path, runs: Callable[[int, str], bool]) -> None:
-    """Claude Code leaves the entry of a process that was killed behind."""
-    for path in home.glob(COPIED.registry):
-        try:
-            entry = json.loads(path.read_text())
-            running = runs(int(entry["pid"]), str(entry.get("procStart") or ""))
-        except (OSError, ValueError, KeyError, TypeError):
-            running = False
-        if not running:
-            path.unlink(missing_ok=True)
-
-
 def bring(transcript: Path, home: Path) -> Path:
     """Under the name of the directory its own host kept it in: Claude Code's, which shortens a long path. Its agents'
     transcripts and kept tool results are beside it."""

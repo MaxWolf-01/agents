@@ -1025,7 +1025,7 @@ def last_used(unit: dict) -> float:
 def registry() -> dict[str, dict]:
     """Every session whose process runs, by its id, as its base harness's registry lists it. A session resumed in a second
     process while the first still runs is read from the last of them, and lists every one under `processes`."""
-    live = [front_end.base_harness.placed(s) for s in front_end.base_harness.live_sessions()]
+    live = front_end.live_sessions()
     found, spelled = {}, {home: account_of(home) for home in {s.home for s in live}}
     for s in live:
         entry = {"session": s.id, "account": spelled[s.home], "pid": s.pid, "began": s.began or None, "status": s.state,
@@ -3263,9 +3263,10 @@ def copied_sessions(c: "Copy") -> dict:
 def with_records(listing: dict, root: Path) -> dict:
     """The listing with "records": by the id of each session in it that mx keeps a record of, the short form, the names
     and the ids the record gives it."""
-    by_context = {c["id"]: r for r in front_end.base_harness.sessions_in(root) for c in r["contexts"]}
-    return {**listing, "records": {s[0]: {"called": front_end.base_harness.short(r["id"]), "names": r["names"], "ids": [r["id"], *r["was"]]}
-                                   for s in listing["sessions"] if (r := by_context.get(s[0]))}}
+    was = front_end.base_harness.given_up(root)
+    return {**listing, "records": {s[0]: {"called": front_end.base_harness.short(r["id"]), "names": r["names"],
+                                          "ids": [r["id"], *was.get(r["id"], []), *(c["id"] for c in r["contexts"])]}
+                                   for s in listing["sessions"] if (r := front_end.base_harness.by_context(s[0], root))}}
 
 
 def every_session(places: list[tuple[Path, str]], agents: bool, skip: set[str]) -> dict:
@@ -5167,8 +5168,7 @@ def take_over(session: str) -> str | None:
         path.with_name(session + RELEASE).unlink(missing_ok=True)
     transcripts[session] = local
     try:
-        if record := front_end.base_harness.by_context(session, found["copy"].root / front_end.base_harness.IN_A_HOME):
-            front_end.base_harness.arrived(record)
+        front_end.base_harness.arrived(session, found["copy"].root / front_end.base_harness.IN_A_HOME)
     except OSError as e:  # the session goes on as a new one of mx's
         print(f"the record of {session}: {e}", file=sys.stderr, flush=True)
     host = found["copy"].root.parent.name

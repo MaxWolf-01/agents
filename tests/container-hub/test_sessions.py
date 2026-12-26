@@ -167,9 +167,16 @@ def test_the_search_lists_every_session_a_person_started_titled_as_its_unit_woul
 def test_a_session_is_called_by_the_start_of_its_id_in_every_context_and_found_by_what_it_was(search: Search) -> None:
     paged, renamed = search.ids["paged"], search.ids["renamed"]
     recorded(search.w.home, "k7m4xffffffffff2", paged, renamed, names=("Two banks", "Ledger import"), given_up="w2f9mffffffffff2")
-    of_it = {"called": "k7m4x", "names": ["Two banks", "Ledger import"], "ids": ["k7m4xffffffffff2", "w2f9mffffffffff2"]}
+    of_it = {"called": "k7m4x", "names": ["Two banks", "Ledger import"], "ids": ["k7m4xffffffffff2", "w2f9mffffffffff2", paged, renamed]}
     assert search.w.hub.own_sessions()["records"] == {paged: of_it, renamed: of_it}
     assert [search.w.hub.unit_read(search.ids[name])["called"] for name in ("paged", "renamed", "growing")] == ["k7m4x", "k7m4x", ""]
+
+
+def test_a_context_that_a_fork_shares_with_its_session_is_called_alike_on_the_rail_and_in_the_search(search: Search) -> None:
+    context = search.ids["paged"]
+    recorded(search.w.home, "w2f9mffffffffff2", context)  # the fork made here while the session was away
+    recorded(search.w.home, "k7m4xffffffffff2", context)  # the session, moved back
+    assert (search.w.hub.unit_read(context)["called"], search.w.hub.own_sessions()["records"][context]["called"]) == ("k7m4x", "k7m4x")
 
 
 def test_a_read_of_the_index_that_runs_out_of_time_says_how_many_it_did_not_read(search: Search) -> None:

@@ -167,7 +167,7 @@ def by_context(context: str, root: Path | None = None) -> dict | None:
     root = root or records()
     if found := record_in(root, led(root, context)):
         return found
-    if (root / "ids" / context).exists():  # and names no record, as one a disk damaged does not
+    if (root / "ids" / context).is_file():  # and names no record, as one a disk damaged does not
         return next((r for r in recorded_under(root) if any(c["id"] == context for c in r["contexts"])), None)
     return None
 
@@ -450,11 +450,16 @@ def picked_up(context: str, before: str, fork: bool, now: float) -> dict | None:
         return record
 
 
-def arrived(record: dict) -> dict:
-    """A session moved here from another machine."""
+def arrived(context: str, copied: Path) -> dict | None:
+    """The record of the session a context is of, moved here from the machine whose records are copied in `copied`; None
+    where that one has none."""
+    if not (record := by_context(context, copied)):
+        return None
     with locked():
         here = record_in(records(), record["id"]) or record
         moves = max(record["machine"]["moves"], here["machine"]["moves"]) + 1
+        for id in given_up(copied).get(record["id"], []):
+            lead(id, record["id"])
         return save(record | {"held": None, "machine": {"host": host(), "moves": moves}})
 
 
@@ -476,29 +481,35 @@ def pulled_at(copied: Path) -> float:
     return loaded_json(copied.with_name(f"{copied.name}.pulled.json")).get("at", 0)
 
 
-def sessions_in(root: Path) -> list[dict]:
-    """The record of every session one machine has, each with `was`, the ids it was given up from."""
-    given_up: dict[str, list[str]] = {}
+def given_up(root: Path) -> dict[str, list[str]]:
+    """By the id of each session that others were joined to, theirs."""
+    found: dict[str, list[str]] = {}
     for path in (root / "ids").glob("*"):
         if ID.fullmatch(path.name):
-            given_up.setdefault(led(root, path.name), []).append(path.name)
-    return [record | {"was": given_up.get(record["id"], [])} for record in recorded_under(root)]
+            found.setdefault(led(root, path.name), []).append(path.name)
+    return found
+
+
+def ids_of(record: dict, root: Path | None = None) -> list[str]:
+    """Every id that names a session: its own, those it was given up from and its contexts'."""
+    return list(dict.fromkeys([record["id"], *given_up(root or records()).get(record["id"], []), *(c["id"] for c in record["contexts"])]))
 
 
 def every_session(now: float) -> tuple[list[dict], list[dict]]:
     """Every place whose sessions can be read here, this machine first, each {"host", "user", "at", "answered"}, `at` being
-    when it was read; and the record of every session (`sessions_in`), the newest where two places hold one, with its
-    `state`."""
+    when it was read; and the record of every session, the newest where two places hold one, with its `state` and
+    `was`, the ids it was given up from."""
     places = [{"host": host(), "user": Path.home().name, "at": now, "answered": True}]
     places += [{"host": home.parent.name, "user": home.name, "at": pulled_at(home), "answered": now - pulled_at(home) < ANSWERS_WITHIN}
                for home in copied_homes()]
     sessions: dict[str, dict] = {}
     for root, running in ((records(), live_sessions()), *((home / IN_A_HOME, running_in(home)) for home in copied_homes())):
         processes = {session.pid: session for session in running}
-        for record in sessions_in(root):
+        was = given_up(root)
+        for record in recorded_under(root):
             known = sessions.get(record["id"])
             if not known or record["machine"]["moves"] > known["machine"]["moves"]:
-                sessions[record["id"]] = record | {"state": state_of(record, processes)}
+                sessions[record["id"]] = record | {"state": state_of(record, processes), "was": was.get(record["id"], [])}
     return places, list(sessions.values())
 
 
@@ -515,12 +526,13 @@ def running_in(copied: Path) -> list[LiveSession]:
             for session in adapter.registered(home)]
 
 
-def drop_ended_entries(copied: Path, runs: Callable[[int, str], bool]) -> None:
-    """Rid the registries in the copy of a home of each process that `runs`, told its pid and when it began, says does not."""
-    ended = {session.pid for session in running_in(copied) if not runs(session.pid, session.began)}
-    for path in [path for adapter in implementing("record") for path in copied.glob(adapter.REGISTRY)]:
-        if path.stem in map(str, ended):
-            path.unlink(missing_ok=True)
+def drop_ended(copied: Path, runs: Callable[[int, str], bool]) -> None:
+    """Rid the registries in the copy of a home of each entry but those of a process that `runs`, told its pid and when it
+    began, says does. A base harness leaves the entry of a process that was killed behind."""
+    for adapter in implementing("record"):
+        for path in copied.glob(adapter.REGISTRY):
+            if not any(str(s.pid) == path.stem and runs(s.pid, s.began) for s in adapter.registered(path.parents[1])):
+                path.unlink(missing_ok=True)
 
 
 def meant(which: str, sessions: list[dict]) -> list[dict]:

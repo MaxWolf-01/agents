@@ -216,6 +216,17 @@ def test_a_clear_before_a_first_prompt_begins_no_session_and_a_turn_that_ends_in
     assert one(left) == before
 
 
+def test_a_handoff_picked_up_after_a_clear_of_the_session_that_wrote_it_goes_on_as_it(here: Machine, kind: type[Harness]) -> None:
+    process = here.start(kind)
+    process.turn()
+    wrote, session = process.context, one(process.context)["id"]
+    process.clear()
+    process.say()
+    assert session in process.picks_up(wrote)
+    [record] = every()
+    assert (record["id"], contexts(record)) == (session, [(wrote, "new"), (process.context, "clear")])
+
+
 def test_a_conversation_agy_resumes_that_no_record_has_is_a_session_of_its_own(here: Machine) -> None:
     earlier, agy = here.start(Agy), here.start(Agy)
     earlier.ends_turn()
@@ -374,8 +385,8 @@ def test_a_process_that_dies_between_any_two_writes_leaves_what_the_next_prompt_
         process.killed()
         again = here.start(Claude, process.context, ago=-1)
         assert again.turn().refused == "", f"after write {dies}"
-        records = every()
-        assert sum(process.context in {c["id"] for c in r["contexts"]} for r in records if one(process.context)["id"] == r["id"]) == 1
+        if does is STEPS["a pickup"] and dies > 1:
+            assert one(process.context)["id"] == one(wrote.context)["id"]
         assert one(process.context)["contexts"][-1]["id"] == process.context
         wrote.killed()
         if finished:
@@ -449,8 +460,9 @@ def test_of_two_machines_that_went_on_apart_the_one_it_was_moved_to_has_it_and_t
     process = lamp.start(kind)
     process.turn()
     session = one(process.context)
+    desk.pulls(lamp)
     desk.sits()
-    base_harness.arrived(session)
+    base_harness.arrived(process.context, base_harness.roots()[1])
     there = desk.start(kind, process.context)
     assert there.turn().refused == ""
     lamp.sits()
@@ -462,6 +474,20 @@ def test_of_two_machines_that_went_on_apart_the_one_it_was_moved_to_has_it_and_t
     assert (fork["id"] != session["id"], fork["origin"]["session"]) == (True, session["id"])
     assert one(session["id"])["machine"] == {"host": "desk", "moves": 1}
     assert process.turn().shown == ""
+
+
+def test_an_id_given_up_at_a_pickup_finds_its_session_through_every_move(machine: Callable[[str], Machine], kind: type[Harness]) -> None:
+    lamp, desk, tower = machine("lamp"), machine("desk"), machine("tower")
+    wrote, reader = lamp.start(kind), lamp.start(kind)
+    wrote.turn()
+    reader.turn()
+    session, given_up = one(wrote.context)["id"], one(reader.context)["id"]
+    reader.picks_up(wrote.context)
+    for before, after in ((lamp, desk), (desk, tower)):
+        after.sits()
+        after.pulls(before)
+        base_harness.arrived(session, base_harness.roots()[1])
+        assert (one(given_up)["id"], one(given_up)["machine"]["host"]) == (session, after.host)
 
 
 def test_from_the_copy_of_another_machine_a_session_goes_on_as_a_fork(machine: Callable[[str], Machine], kind: type[Harness]) -> None:
@@ -499,11 +525,24 @@ def test_a_reader_on_any_machine_has_the_same_answer_or_is_told_which_did_not_an
     desk.pulls(lamp, at=time.time() - 3600)
     places, _ = base_harness.every_session(time.time())
     assert [(p["host"], p["answered"]) for p in places] == [("desk", True), ("lamp", False)]
-    base_harness.arrived(one(process.context))
+    base_harness.arrived(process.context, base_harness.roots()[1])
     assert one(process.context)["machine"]["host"] == "desk"  # though the copy of the lamp has it still
     (base_harness.records() / f"{one(process.context)['id']}.json").unlink()
     front_end.drop_ended(desk.home / base_harness.COPIES / "lamp" / "max", lambda pid, began: False)
     assert [r["state"] for r in every()] == ["ended"]
+
+
+def test_an_ended_process_leaves_the_entry_of_another_harness_that_has_its_pid_now(machine: Callable[[str], Machine]) -> None:
+    lamp, desk = machine("lamp"), machine("desk")
+    agy = lamp.start(Agy)
+    agy.turn()
+    base_harness.write_whole(lamp.home / ".local/state/mx/pi/running" / f"{agy.pid}.json", {
+        "session": "ended", "state": "idle", "changed": 1, "cwd": "/", "began": "1", "mode": "tui"})
+    desk.sits()
+    desk.pulls(lamp)
+    copied = desk.home / base_harness.COPIES / "lamp" / "max"
+    front_end.drop_ended(copied, lambda pid, began: began == agy.began)
+    assert [s.id for s in base_harness.running_in(copied)] == [agy.context]
 
 
 # ---- the commands ----------------------------------------------------------------------
@@ -549,6 +588,13 @@ def test_a_damaged_entry_names_no_running_pi(here: Machine) -> None:
     assert (adapter.owns_line({"type": "session"}), [*adapter.recorded(home)], adapter.transcript_of(home, pi.context), adapter.title(home, [])) == (False, [], None, "")
 
 
+def test_a_pi_is_in_no_front_end_and_takes_no_message(here: Machine, run: Callable[..., subprocess.CompletedProcess]) -> None:
+    pi, claude = here.start(Pi), here.start(Claude)
+    assert [s.id for s in front_end.live_sessions()] == [claude.context]
+    assert run("tell", "--pid", str(pi.pid), "--sender", "hypervisor", stdin="merged").stderr == f"{pi.context} cannot be messaged: pi takes none\n"
+    assert pi.calls(lambda: print(base_harness.address())) == "\n"
+
+
 def test_the_status_line_opens_on_the_short_form(here: Machine) -> None:
     claude = here.start(Claude)
     assert claude.uses("a-model", "high", 1, 100)["drawn"].startswith(claude.context)
@@ -568,7 +614,7 @@ def test_the_command_finds_frees_and_messages_a_session_of_this_host(machine: Ca
     claude.turn()
     assert "cannot be messaged" in run("tell", "--to", short, "--sender", "hypervisor", stdin="merged").stderr  # it is no Claude Code
     [listed] = json.loads(run("list").stdout)
-    assert (listed["short"], listed["names"]) == (short, [])
+    assert (listed["short"], listed["names"], listed["ids"]) == (short, [], [listed["session"], claude.context])
     claude.killed()
     assert run("tell", "--to", short, "--sender", "hypervisor", stdin="merged").stderr == f"{short} has ended\n"
     assert run("tell", "--sender", "hypervisor", stdin="merged").stderr == "say which session, by --to or by --pid\n"

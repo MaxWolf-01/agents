@@ -143,10 +143,6 @@ def turns_ended(lines: bytes) -> int:
     return 0
 
 
-def drop_ended(home: Path, runs: Callable[[int, str], bool]) -> None:
-    raise NotImplementedError("an Antigravity home is not copied (COPIED)")
-
-
 def bring(transcript: Path, home: Path) -> Path:
     raise NotImplementedError("an Antigravity session is not moved (MOVES)")
 

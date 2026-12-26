@@ -33,11 +33,16 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 
 from check import BIN, bin_module, uv_homes  # tests/ is on sys.path in every test that imports this
 
 MX = BIN.parent
 ADAPTERS = str(MX / "adapters")
+sys.path.insert(0, ADAPTERS)
+import base_harness  # noqa: E402
+import operation_record  # noqa: E402
+
 READER = MX / "skills/session-page/session_page.py"
 """The session page's reader, which the hub loads."""
 
@@ -185,13 +190,13 @@ def kept_status(home: Path, session: str, account: Path | str, at: float, contex
 
 
 def recorded(home: Path, session: str, *contexts: str, names: tuple[str, ...] = (), given_up: str = "") -> None:
-    """mx's record of a session under `home`, as its adapters' `operation_record.py` keeps it: of these contexts, the
-    newest last, and joined at a pickup by a session of the id `given_up`."""
-    records = home / ".local/state/mx/sessions"
-    page(records / f"{session}.json", json.dumps({"id": session, "names": names, "contexts": [
-        {"id": context, "harness": "claude", "since": 0, "why": "new"} for context in contexts]}))
-    for id in (*contexts, *filter(None, [given_up])):
-        page(records / "ids" / id, session)
+    """mx's record of a session under `home`: of these contexts, the newest last, and joined at a pickup by a session of
+    the id `given_up`."""
+    with patch.object(operation_record, "records", lambda: home / base_harness.IN_A_HOME):
+        base_harness.save(base_harness.DEFAULTS | {"id": session, "names": names, "contexts": [
+            {"id": context, "harness": "claude", "since": 0, "why": "new"} for context in contexts]})
+        if given_up:
+            base_harness.lead(given_up, session)
 
 
 def job(home: Path, name: str, session: str | None, tty: bool = True, pid: int | None = None,

@@ -283,6 +283,10 @@ def run_cases(work: Path) -> None:
     check("a source whose home holds no account directory (a home not yet unlocked) is a skip", "skip",
           last_run()["outcome"])
     check("and its copy is not emptied", before, tree(root / "peer/agent"))
+    write(homes / "peer/agent/.local/state/mx/sessions/k7m4xffffffffff2.json", "{}")
+    pull("agent@peer")
+    check("a home that holds mx's records of sessions and no account is pulled", ("ok", True),
+          (last_run()["outcome"], (root / "peer/agent/.local/state/mx/sessions/k7m4xffffffffff2.json").exists()))
 
     # --- this host is never a source
 

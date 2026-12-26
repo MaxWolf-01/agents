@@ -87,7 +87,6 @@ class Shows(Protocol):
     def branch_of(self, transcript: Path) -> str: ...  # The git branch it last ran on; empty where that is not recorded.
     def turns_ended(self, lines: bytes) -> int: ...  # How many turns ended in these lines of a transcript.
     def bring(self, transcript: Path, home: Path) -> Path: ...  # Copy a session's transcript, another host's, into a home.
-    def drop_ended(self, home: Path, runs: Callable[[int, str], bool]) -> None: ...  # as `front_end.drop_ended`, of one home.
 
     # Command lines, for a shell. `started` runs under the id given, where the adapter does not pick its own.
     def started(self, session: str, home: Path, picked: dict[str, str], prompt: str) -> str: ...

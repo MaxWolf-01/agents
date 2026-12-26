@@ -36,7 +36,7 @@ def main() -> None:
     args = parser.parse_args()
     listed = [{"id": s.id, "name": s.name, "pid": s.pid, "state": s.state, "interactive": s.interactive, "cwd": str(s.cwd or ""),
                "home": str(s.home), "restore": front_end.restore_line(s.id, s.home, str(s.cwd or ""), args.released)}
-              for s in map(base_harness.placed, base_harness.live_sessions())]
+              for s in front_end.live_sessions()]
     if args.here:
         here = base_harness.session_id()
         listed = [s for s in listed if s["id"] == here] or ([{"id": here}] if here else [])

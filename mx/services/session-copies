@@ -64,14 +64,14 @@ PARTIAL = ".rsync-partial"
 MIRROR = ["--recursive", "--delete", "--delete-excluded", "--prune-empty-dirs", f"--partial-dir={PARTIAL}", "--filter=. -"]
 
 # Run on the source, by sh whatever the login shell is (zsh fails a glob that matches nothing). It names the user
-# the login landed as (sshd sets USER) and its home, the account directories (the patterns it is handed), then every
+# the login landed as (sshd sets USER) and its home, the directories that match the patterns it is handed, then every
 # process with its start time, in clock ticks as /proc has it. The start time is the 22nd field of /proc/<pid>/stat,
 # the 20th after the command's name, which may hold spaces and parentheses, so the line is cut at its last ")".
 PROBE = r"""
 echo "user ${USER:-$(id -un)}"
 echo "home $HOME"
 for d in HOMES; do
-  [ -d "$d" ] && [ ! -L "${d%/}" ] && echo "account ${d%/}"
+  [ -d "$d" ] && [ ! -L "${d%/}" ] && echo "there ${d%/}"
 done
 cat /proc/[0-9]*/stat 2>/dev/null | sed -n 's/^\([0-9][0-9]*\) (.*) /\1 /p' | awk '{print "process", $1, $21}'
 """
@@ -147,9 +147,10 @@ def pull_one(name: str, source: str, root: Path, front_end: ModuleType) -> tuple
     try:
         at = time.time()
         copied = [adapter.COPIED for adapter in front_end.SHOWN.values() if adapter.COPIED]
-        user, home, accounts, processes = probe(source, " ".join(f"{c.homes}/" for c in copied))
-        if not accounts:
-            raise Skipped(f"{source} has no account directory, {' or '.join(f'~/{c.homes}/' for c in copied)}")
+        homes = [*(f"{c.homes}/" for c in copied), f"{front_end.base_harness.IN_A_HOME}/"]
+        user, home, there, processes = probe(source, " ".join(homes))
+        if not there:
+            raise Skipped(f"{source} has none of {', '.join(f'~/{h}' for h in homes)}")
         if not re.fullmatch(r"[a-z_][a-z0-9_-]*", user):
             raise RuntimeError(f"{source} names its user {user!r}, which is no user name")
         copy = root / name / user
@@ -169,8 +170,8 @@ def pull_one(name: str, source: str, root: Path, front_end: ModuleType) -> tuple
 
 
 def probe(source: str, homes: str) -> tuple[str, str, list[str], dict[int, str]]:
-    """The user the source's login lands as, its home, its account directories (those matching `homes`), and the start
-    time of each process that runs there, by its pid."""
+    """The user the source's login lands as, its home, the directories there that match `homes`, and the start time of
+    each process that runs there, by its pid."""
     try:
         run = subprocess.run([*SSH, source, "sh -s"], input=PROBE.replace("HOMES", homes), capture_output=True, text=True, timeout=120,
                              check=False)
@@ -179,19 +180,19 @@ def probe(source: str, homes: str) -> tuple[str, str, list[str], dict[int, str]]
     if run.returncode != 0:
         raise unreachable(source, run.returncode, run.stderr) or RuntimeError(
             f"probing {source} exited {run.returncode}: {run.stderr.strip()[-300:]}")
-    user, home, accounts, processes = "", "", [], {}
+    user, home, there, processes = "", "", [], {}
     for line in run.stdout.splitlines():
         kind, _, rest = line.partition(" ")
         if kind == "user":
             user = rest
         elif kind == "home":
             home = rest
-        elif kind == "account":
-            accounts.append(rest)
+        elif kind == "there":
+            there.append(rest)
         elif kind == "process":
             pid, _, started = rest.partition(" ")
             processes[int(pid)] = started
-    return user, home, accounts, processes
+    return user, home, there, processes
 
 
 def unreachable(source: str, code: int, stderr: str) -> Skipped | None:
