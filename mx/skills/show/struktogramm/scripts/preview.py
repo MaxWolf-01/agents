@@ -53,6 +53,8 @@ def main():
         return 0
 
     png = os.path.abspath(a.out + ".png")
+    if os.path.exists(png):  # an earlier run's, which would stand for this one's where the browser fails
+        os.remove(png)
     # --mx-run names the run that launched the browser, so a stuck one can be killed without
     # touching another run's on a shared host. Chromium ignores a flag it does not know.
     cmd = [browser, "--headless", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
