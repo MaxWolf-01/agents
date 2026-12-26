@@ -38,4 +38,3 @@ For each finding:
 
 A document with nothing to say of it is a good answer.
 Order the findings by weight, and within one by how soon the person meets it.
-

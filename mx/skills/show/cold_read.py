@@ -6,7 +6,8 @@
 """Have a page, a document or source code read by a model that did not make it, which names what the person it is for would stop at.
 
 PAGE is a file, or the address of an app that is running. What the file is decides how it is read:
-- a page (.html, .htm) or an address is rendered, as below;
+- a page (.html, .htm) or an address is rendered, as below; a framework's template, an .html file with no doctype and no
+<html> that holds something like {{ name }} or @if (, is source;
 - a document (.md, .mdx, .markdown, .rst, .adoc, .org, .tex, .txt) is read as its text, line by line, for its prose;
 - any other text file is read as source, line by line, for its names and comments, and for the words and controls it
 puts on a screen. Whether the code works is not judged.
@@ -30,7 +31,8 @@ rest as it stands then. A reader that gives no answer is asked once more, with t
 
 Each run reads the file anew. In a page it leaves one `<meta name="cold-read">` line, which holds for the page's content
 as it stands: `read`, or `unread: <why>` where the page did not render or the reader gave no answer. Any later change to
-the page voids it. A page that changed while it was read is left as it is. Nothing else gets a mark.
+the page voids it. Nothing else gets a mark. A file that changed while it was
+read comes back unread and is left as it is.
 
 A finding is one thing in one place, under one of these kinds:
 
@@ -189,12 +191,15 @@ JUDGED = {  # what the strike test's reader answers
 }
 PAGE, DOCUMENT, SOURCE = "page", "document", "source"
 DOCUMENTS = (".md", ".mdx", ".markdown", ".rst", ".adoc", ".org", ".tex", ".txt")
+# What a framework fills in, in an HTML file that is no whole page: it is a component's template, and a mark would go into its source.
+WHOLE = re.compile(r"<!doctype|<html", re.I)
+FILLED = re.compile(r"""\{\{|\{%|@(if|for|switch) ?\(|\*ng[A-Z]|\s\(\w+\)=["']""")
 DATA = (".json", ".jsonl", ".csv", ".tsv", ".log", ".lock")
 
 KINDS = ("unclear", "mark", "control", "strike", "too much", "tell", "place", "uneven", "rough", "missing")
 
 
-def found(*kinds: str) -> dict:
+def findings_schema(*kinds: str) -> dict:
     """What a reader answers that names findings of these kinds."""
     return {
         "type": "object", "required": ["came_for", "findings"], "additionalProperties": False,
@@ -215,7 +220,7 @@ class Args:
 
 
 class Unread(Exception):
-    """Why the page was not read."""
+    """Why the file or the app was not read."""
 
 
 def chromium(page: str, shots: Path) -> list[dict]:  # pragma: no cover: drives Chromium, which test_cold_read.py's full-path checks run
@@ -388,8 +393,6 @@ def kind_of(file: Path, content: bytes) -> str:
     name = file.name.lower()
     if file.is_dir():
         raise Unread("a directory: give one file of it")
-    if name.endswith((".html", ".htm")) and not name.endswith(".component.html"):  # Angular's template, which only its app renders
-        return PAGE
     if name.endswith(".svg"):
         raise Unread("a drawing is judged by its look, and only a page is rendered: put it in an HTML page and give that")
     if name.endswith(DATA):
@@ -400,6 +403,8 @@ def kind_of(file: Path, content: bytes) -> str:
         text = "\0"
     if "\0" in text:
         raise Unread("not UTF-8 text, so there are no lines to read: a picture can be read in an HTML page that shows it")
+    if name.endswith((".html", ".htm")) and (WHOLE.search(text) or not FILLED.search(text)):
+        return PAGE
     if not text.strip():
         raise Unread("the file is empty")
     return DOCUMENT if name.endswith(DOCUMENTS) else SOURCE
@@ -410,9 +415,9 @@ def lines_of(text: str) -> dict:
     lines, left = [line.removesuffix("\r") for line in text.removesuffix("\n").split("\n")], CHARACTERS
     words = []
     for n, line in enumerate(lines, start=1):
-        left -= len(line) + 1
-        if left < 0:
+        if len(line) > left:
             break
+        left -= len(line) + 1
         words.append({"kind": f"line {n}", "text": line, "times": 1})
     if not words:
         raise Unread(f"its first line alone is longer than the {CHARACTERS:,} characters a reader gets")
@@ -441,11 +446,6 @@ def weightiest(answer: dict) -> list[dict]:
     return [{"kind": f["kind"], "stop": f["weight"] == STOPS, "entry": f["entry"], "where": f["where"], "why": f["why"], "instead": f["instead"]} for f in said[:NAMED]]
 
 
-def by_line(answer: dict) -> list[dict]:
-    """The weightiest, each placed by its line."""
-    return [{**f, "where": f"line {f['entry']}{', ' + f['where'] if f['where'] else ''}" if f["entry"] > 0 else f["where"]} for f in weightiest(answer)]
-
-
 @dataclass(frozen=True)
 class Reader:
     """What a reader is told, the tests it applies (a skill's file and the heading in it), what it answers, and what of that is a finding."""
@@ -464,11 +464,11 @@ PROSE = "../writing-for-humans/SKILL.md"
 COLD = ((PROSE, "The cold reader"), (PROSE, "One home per fact"))
 READERS = {
     STRIKE_TEST: Reader("COLD-READER.md", STRIKES, JUDGED, struck),
-    TEN_QUESTIONS: Reader("COLD-READER-TEN-QUESTIONS.md", STRIKES, found(*KINDS), weightiest),
+    TEN_QUESTIONS: Reader("COLD-READER-TEN-QUESTIONS.md", STRIKES, findings_schema(*KINDS), weightiest),
     DOCUMENT: Reader("COLD-READER-DOCUMENT.md", (*COLD, ("../writing-for-humans/CATALOGUE.md", "")),
-                     found("unclear", "strike", "too much", "tell", "place", "missing"), by_line),
+                     findings_schema("unclear", "strike", "too much", "tell", "place", "missing"), weightiest),
     SOURCE: Reader("COLD-READER-SOURCE.md", (*COLD, *STRIKES),
-                   found("unclear", "mark", "control", "strike", "too much", "place", "missing"), by_line),
+                   findings_schema("unclear", "mark", "control", "strike", "too much", "place", "missing"), weightiest),
 }
 
 
@@ -485,8 +485,9 @@ def placed(findings: list[dict], screens: list[dict]) -> list[dict]:
 
     def named(found: dict) -> dict:
         after, entry = entries[found["entry"] - 1] if 1 <= found["entry"] <= len(entries) else nowhere
+        line = f"{entry['kind']}, " if entry["kind"].startswith("line ") else ""
         return {"kind": found["kind"], "stop": found["stop"], "after": after, "element": entry["kind"], "text": entry["text"],
-                "where": found["where"] or f"{entry['kind']} {entry['text']!r}", "why": found["why"], "instead": found["instead"]}
+                "where": line + found["where"] if found["where"] else f"{entry['kind']} {entry['text']!r}", "why": found["why"], "instead": found["instead"]}
 
     return [named(f) for f in findings if f["where"] or 1 <= f["entry"] <= len(entries)]
 

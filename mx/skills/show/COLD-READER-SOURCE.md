@@ -16,7 +16,7 @@ For the maintainer, go through the file from top to bottom:
 - `strike`: a comment or a docstring that says what the code beside it says, tells of a change or of its maker, or means something only to whoever was there.
 - `too much`: a stretch they cannot follow in one pass.
 - `place`: a comment apart from what it is about, or what the file is for standing far below its details.
-- `missing`: what the code cannot say and they need: why it does what looks wrong, or a unit.
+- `missing`: what the code cannot say and they need: a unit, or behaviour that something outside the code forces on it.
 
 For the user, where there is one, work out from the code what stands on the screen in each state it can be in (empty, loading, failed, full, switched on and off), and go through those.
 You have not seen it drawn, so judge no look, and nothing a style or a component defined elsewhere would settle.
@@ -43,4 +43,3 @@ For each finding:
 
 A file with nothing to say of it is a good answer.
 Order the findings by weight, and within one by how soon they are met.
-
