@@ -261,12 +261,19 @@ let changes = 0
 // Each save waits for the one before it, so the hub keeps the newest.
 const persist = () => {
   changes++
+  // a save replaces all the hub keeps, so one made without having read that would lose it
+  if (hub && !readable) return say("not kept: what you staged before could not be read. Reload the page to stage on top of it")
   const doc = JSON.parse(JSON.stringify(state))
   if (!hub) {
     try { localStorage.setItem(STAGED, JSON.stringify(doc)) } catch (e) { say(`not kept: this browser's storage refused it (${e.name})`) }
     return
   }
   saving = saving.then(() => hub.save(window, doc)).then((r) => { if (!r.ok) say(`not kept: ${r.error}`) }, () => say("not kept: the hub tab did not answer"))
+}
+// Whether what was staged is still being read, which says so: an answer taken before it is in would replace all of it.
+const reading = () => {
+  if (!loaded) say("what you staged is still being read")
+  return !loaded
 }
 // `redraw` false leaves the row as it is, for the note field typed into
 const stage = (h, patch, redraw = true) => {
@@ -311,6 +318,7 @@ window.waitingChanged = () => {
   const asked = ++changes
   return read.then(() => saving).then(() => hub.load(window)).then((r) => {
     if (!r.ok || asked !== changes) return
+    readable = true
     const typed = noting !== null ? st(noting).note : null, row = current()
     adopt(r.staged || { staged: {}, sent: {} })
     // an open card stays open where the other browser sent its item, read-only from then on, and an answered row keeps the keys
@@ -556,7 +564,7 @@ const bandKey = (key) => {
     if (link) link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: key === "O" }))
     return true
   }
-  if (!loaded && /^[a-z]$/.test(key)) { say("what you staged is still being read"); return true }
+  if (/^[a-z]$/.test(key) && reading()) return true
   if (kind === "past") {
     if (!"dxnwu".includes(key) && !(row.dataset.options || "").includes(key)) return false
     say(`${h} is answered: its card is read-only`)
@@ -599,10 +607,10 @@ const onTasks = (e) => {
   if (act && act.dataset.act === "work") { openCard(items().find(cardOf)); return }
   if (act && act.dataset.act === "review") { openReview(); return }
   if (act && act.dataset.act === "fold") { fold(); return }
-  if (row && act) { e.preventDefault(); rowAct(row, act.dataset.act); return }
-  if (row && t.closest(".pill")) { at = items().indexOf(row); toggle(row.dataset.handle, "pick", t.closest(".pill").dataset.pick); return }
+  if (row && act) { e.preventDefault(); if (!reading()) rowAct(row, act.dataset.act); return }
+  if (row && t.closest(".pill")) { if (reading()) return; at = items().indexOf(row); toggle(row.dataset.handle, "pick", t.closest(".pill").dataset.pick); return }
   const option = t.closest("tr[data-option]")
-  if (option && c && !c.matches(".past")) { const r = rows.find((x) => x.dataset.card === c.id); toggle(r.dataset.handle, "pick", option.dataset.option); return }
+  if (option && c && !c.matches(".past")) { if (reading()) return; const r = rows.find((x) => x.dataset.card === c.id); toggle(r.dataset.handle, "pick", option.dataset.option); return }
   // a row's tag or words open its card; a link in it, a ticket's, opens what it names
   if (row && !t.closest("a:not(.qt), button, input")) { e.preventDefault(); if (!openCard(row)) focusRow(stops().indexOf(row)) }
 }

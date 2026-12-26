@@ -504,6 +504,27 @@ with sync_playwright() as pw:
         page.click("#open-questions .t-row[data-handle=Q1] .qt")
         out["plain"] = page.evaluate('''(() => { const r = document.querySelector(".d-card").getBoundingClientRect()
           return {left: r.left, right: r.right, shown: document.querySelector(".card:not([hidden])").id} })()''')
+    elif scenario == "early":
+        # a click on a pill while the hub has not answered yet, one once it has, and what the hub then holds
+        import http.server, threading
+        handler = lambda *a, **k: http.server.SimpleHTTPRequestHandler(*a, directory=args["root"], **k)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            context, page = open_page(1280, 900, fresh(server.server_address[1], args["tab"]))
+            page.wait_for_function("!!(document.querySelector('iframe')?.contentWindow?.waitingBatch && window.release)", timeout=60000)  # a function would be called
+            inner = next(f for f in page.frames if f.url.endswith("/" + Path(page_url).name))
+            pick = lambda: inner.evaluate("document.querySelector('.t-row:not(.past) .pill[data-pick=a]').click()")
+            pick()
+            out["early"] = {"saved": page.evaluate("saved"), "said": inner.evaluate("document.getElementById('toast').textContent")}
+            page.evaluate("release()")
+            page.wait_for_function("window.restaged", timeout=60000)
+            pick()
+            inner.evaluate("saving")
+            out["later"] = {"saved": page.evaluate("saved"), "said": inner.evaluate("document.getElementById('toast').textContent")}
+            context.close()
+        finally:
+            server.shutdown()
     elif scenario == "framed":
         # the page in a frame of a hub tab: what it staged comes from the hub, every change goes back to it, and the
         # send is the hub's, after which the lines it sent leave the tasks
@@ -2098,6 +2119,26 @@ def test_w_sends_wait_what_for_a_question_and_a_to_do(waiting_page: Path) -> Non
     assert seen["typed"] == "Q1: wait what, the options read the same\nA1: wait what\n\nand go"
     assert seen["sent"] == "Q1: wait what, the options read the same\n\nand go on", seen["sent"]
     assert seen["past"][0]["listed"] == [], "an item the user wants said again was answered nowhere"
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("answers", [True, False], ids=["the hub answers late", "the hub does not answer"])
+def test_a_click_never_replaces_the_staging_the_page_has_not_read(waiting_page: Path, answers: bool) -> None:
+    """A save hands the hub the whole staging, and the hub reloads the page as each turn ends, under a reader who may be
+    answering. So a click before the hub has said what it keeps stages nothing, and says so; and where the hub could not say,
+    nothing is saved over it."""
+    kept = {"staged": {"A1": {"act": "done", "note": "typed an hour ago"}}, "sent": {}}
+    tab = waiting_page.parent / hub_tab(waiting_page, kept)
+    load = "load: async () => ({ ok: true, staged: window.kept }),"
+    assert load in tab.read_text()
+    said = "{ ok: true, staged: window.kept }" if answers else '{ ok: false, error: "it is restarting" }'
+    tab.write_text(tab.read_text().replace(load, f"load: () => new Promise((done) => (window.release = () => done({said}))),"))
+    seen = probe(waiting_page, "early", root=str(waiting_page.parent), tab=tab.name)
+    assert seen["early"] == {"saved": [], "said": "what you staged is still being read"}
+    if answers:
+        assert seen["later"]["saved"][-1]["staged"] == kept["staged"] | {"Q1": {"pick": "a"}}
+    else:
+        assert seen["later"]["saved"] == [] and seen["later"]["said"].startswith("not kept: "), seen
 
 
 @pytest.mark.starts_process
