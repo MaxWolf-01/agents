@@ -100,7 +100,7 @@ class Harness:
         ticks = int((time.clock_gettime(time.CLOCK_BOOTTIME) - ago) * os.sysconf("SC_CLK_TCK"))
         self.began = str(ticks + pid % 100)
         self.listed(pid, 1, self.began)
-        (self.proc / "cmdline").write_text(f"{self.name}\0" + "-p\0" * prints)
+        (self.proc / "cmdline").write_text(f"{self.name}\0" + "-p\0--model\0a-model\0--effort\0low\0" * prints)
         self.opens(context)
 
     def listed(self, pid: int, parent: int, began: str = "0") -> None:
@@ -203,7 +203,7 @@ class Claude(Harness):
         return said
 
     def ends_turn(self) -> None:
-        self.event("Stop", stop_hook_active=False)
+        self.event("Stop", stop_hook_active=False, model="a-model-5", effort={"level": "low"})
         self.registers("idle")
 
     def came(self, via: str) -> Said:
@@ -265,7 +265,7 @@ class Agy(Harness):
         manifest = json.loads((MX / "hooks.json").read_text())
         assert all("record_hook" in hook["command"] for hook in manifest["session-record"][event])
         given = {"hookEventName": event, "conversationId": self.context, "rootConversationId": self.context, "cwd": str(self.machine.cwd),
-                 "transcriptPath": str(self.transcript()), "invocationNum": 0, "lastUserInput": "go on"} | fields
+                 "transcriptPath": str(self.transcript()), "invocationNum": 0, "lastUserInput": "go on", "modelName": "a-model-5"} | fields
         if manifest["sessions"].get(event):
             self.calls(agy_registry.main, given)
         return self.hook(given, deadline)
@@ -317,6 +317,8 @@ class Pi(Harness):
         self.came: dict[str, str] = {"reason": "startup"}
         self.about: dict[str, object] = {}
         super().__init__(*args)
+        if self.prints:
+            self.uses("a-model-5", "low", 1, 100)
 
     def variables(self) -> dict[str, str]:
         return {"MX_PI_PID": str(self.pid), "PI_SESSION_ID": self.context, "MX_PI_MODE": "print" if self.prints else "tui", "MX_PI_PANE": " %7", "TMUX": ""}

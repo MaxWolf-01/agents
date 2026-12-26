@@ -35,6 +35,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 
 from base_harness import implementing
@@ -423,6 +424,15 @@ def kept_status(event) -> dict:
     """What the status line last said of the context, for `runs_on` of a base harness that has one."""
     kept = loaded_json(statuses() / f"{event.session}.json")
     return {"runs_on": {k: kept[k] for k in ("model", "effort")} if kept else None, "context": kept.get("context")}
+
+
+def printing_on(adapter, model: str = "", effort: str = "") -> dict:
+    """The same of a run in print mode, which draws no status line: what the hook was told, and beside that what the
+    command that started it asked for."""
+    argv = next((argv for pid, argv in above() if adapter.is_it(pid, argv)), [])
+    asked = {flag: after for flag, after in pairwise(argv) if flag in ("--model", "--effort")}
+    on = {"model": model or asked.get("--model", ""), "effort": effort or asked.get("--effort", "")}
+    return {"runs_on": on if on["model"] else None}
 
 
 

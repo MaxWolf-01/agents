@@ -2,16 +2,19 @@
 
 from collections.abc import Callable
 
+import agy_hook
 from agy_send import open_in
 from agy_sessions import title
-from base_harness import kept_status
+from base_harness import kept_status, printing_on
 from transcripts import loaded
 
 HOLDS = ("agy-running",)
 REGISTRY = ".local/state/mx/agy-running/*.json"
 KEPT = "Up brings your message back into the input box."
 
-runs_on = kept_status
+
+def runs_on(event) -> dict:
+    return printing_on(agy_hook, event.hook["modelName"]) if agy_hook.print_mode() else kept_status(event)
 
 
 def came_from(event, left: Callable[[], str]) -> tuple[str, str]:

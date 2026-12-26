@@ -217,6 +217,21 @@ def test_a_record_says_what_the_session_is_called_where_it_works_and_what_it_run
     assert one("ledger import")["names"] == ["Two banks", "Ledger import"]
 
 
+def test_a_run_in_print_mode_says_what_it_runs_on_though_it_draws_no_status_line(here: Machine, kind: type[Harness]) -> None:
+    window = here.start(kind)
+    window.turn()
+    window.uses("another", "high", 42, 84000)
+    window.turn()
+    window.killed()
+    assert one(window.context)["runs_on"] == {"model": "another", "effort": "high"}
+    run = here.start(kind, window.context, ago=-1, prints=True)
+    run.say()
+    asked = one(run.context)["runs_on"]
+    assert (asked["model"].startswith("a-model"), asked["effort"]) == (True, "low")
+    run.ends_turn()
+    assert one(run.context)["runs_on"] == {"model": "a-model-5", "effort": "low"}
+
+
 def test_a_worker_and_a_run_in_print_mode_have_an_id_as_any_session_does(here: Machine) -> None:
     here.patch.setenv("DISPATCH_WORKLOG", "/tmp/worklog")
     here.patch.setenv("CLAUDE_CODE_SESSION_ATTENDED", "0")

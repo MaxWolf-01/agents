@@ -4,7 +4,8 @@ from collections.abc import Callable
 from itertools import pairwise
 from pathlib import Path
 
-from base_harness import above, kept_status
+import claude_hook
+from base_harness import above, kept_status, printing_on
 from claude import homes
 from claude_hook import is_it
 from claude_sessions import registry_entries
@@ -14,7 +15,11 @@ HOLDS = ("--fork-session",)
 REGISTRY = ".claude*/sessions/*.json"
 KEPT = "Your message is back in the input box."
 
-runs_on = kept_status
+
+def runs_on(event) -> dict:
+    """In print mode the end of a turn says it, and no event before."""
+    hook = event.hook
+    return printing_on(claude_hook, hook.get("model") or "", (hook.get("effort") or {}).get("level") or "") if claude_hook.print_mode() else kept_status(event)
 
 
 def came_from(event, left: Callable[[], str]) -> tuple[str, str]:

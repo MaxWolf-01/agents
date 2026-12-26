@@ -122,6 +122,7 @@ class Real:
                                "project", "--permissions", "skip"], input=prompt, capture_output=True, text=True, cwd=home / "work", timeout=60)
 
     scripted: tuple[str, ...] = ()  # what its run needs beside that
+    effort = "low"  # that it then runs at
 
     def ready(self) -> bool: ...
 
@@ -195,7 +196,7 @@ class Agy(Real):
     back = ("Up",)
     command = ("agy", "--no-server", "--dangerously-skip-permissions")
     resuming = "--conversation"
-    scripted = ("--model", "gemini-3.1-pro-low",)
+    scripted = ("--model", "gemini-3.1-pro", "--effort", "low")
 
     @classmethod
     def sets_up(cls, home: Path, url: str) -> dict[str, str]:
@@ -221,6 +222,7 @@ class Pi(Real):
     resuming = "--session"
     forking = ("--fork",)
     refuses = 1
+    effort = "off"  # its stand-in model has no other
 
     @classmethod
     def runs(cls, home: Path, context: str, prompt: str) -> subprocess.CompletedProcess:
@@ -335,7 +337,7 @@ def test_a_scripts_run_on_a_session_that_is_open_fails_and_says_why(start: Calla
     ran = kind.runs(own_home, context, "said by a script")
     assert (ran.returncode, ran.stdout) == (0, "noted\n"), ran
     record = base_harness.by_context(context)
-    assert (record["id"], base_harness.short(session)) == (session, record["id"][:5])
+    assert (record["id"], bool(record["runs_on"]["model"]), record["runs_on"]["effort"]) == (session, True, kind.effort)
 
 
 @pytest.mark.starts_process
