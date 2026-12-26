@@ -156,6 +156,14 @@ def test_a_profile_imports_what_it_imported_before_and_files_of_its_own(home: Pa
     assert not (home / ".claude-work/mcp.json").exists()
 
 
+def test_a_profile_imports_a_file_whose_name_holds_a_space(home: Path) -> None:
+    """Claude Code ends an import at a space with no backslash before it."""
+    (home / "a second.md").touch()
+    for _ in range(2):
+        Claude(also=(home / "a second.md",)).place()
+    assert imports(home) == [CORE, r"@~/a\ second.md"]
+
+
 def hooked(home: Path) -> dict:
     return json.loads((home / ".gemini/config/hooks.json").read_text())
 
