@@ -280,9 +280,10 @@ class Pi(Real):
 
     def says(self, text: str) -> bool:
         """pi is idle before the turn's end is in the record, and a process started in between misses the turn by it."""
-        answered = super().says(text)
+        if not (answered := super().says(text)) or not base_harness.records().is_dir():
+            return answered
         idle = json.loads((base_harness.state() / f"pi/running/{self.pid}.json").read_text())["changed"]
-        until(lambda: not answered or self.record()["held"]["last"] >= idle, lambda: "the turn's end is not in the record")
+        until(lambda: self.record()["held"]["last"] >= idle, lambda: "the turn's end is not in the record")
         return answered
 
     def resends(self, text: str, context: str) -> None:

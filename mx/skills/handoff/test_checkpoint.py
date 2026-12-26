@@ -266,7 +266,7 @@ def test_after_clear_the_fresh_session_of_the_same_process_is_handed_the_pickup_
     assert (said["hookEventName"], context(said)) == ("SessionStart", pickup_line(mine.resolve())), "the pickup is the skill's own line"
     assert hook("started", fresh, "4242") == {}, "the record is consumed by the pickup"
     assert context(hook("after", fresh, "old-1")) == pickup_line(mine.resolve()), "where the session it was cleared from is named, as pi does"
-    assert [(l["hook"], l["decision"]) for l in logged(tmp_path)] == [("ended", "recorded"), ("started", "quiet"), ("started", "said"), ("started", "quiet"), ("started", "said")]
+    assert [(l["hook"], l["decision"]) for l in logged(tmp_path)] == [("ended", "recorded"), ("started", "quiet"), ("started", "said"), ("started", "quiet"), ("after", "said")]
 
 
 @pytest.mark.starts_process

@@ -116,10 +116,10 @@ export default function (pi: ExtensionAPI) {
 }
 
 /** What a hook of mx's prints, told of the session as one of its calls is. */
-function run(ctx: ExtensionContext, [hook, ...args]: string[], input: string): Promise<string> {
+function run(ctx: ExtensionContext, [hook, ...args]: [string, ...string[]], input: string): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const env = { ...process.env, PI_SESSION_ID: ctx.sessionManager.getSessionId() };
-		const child = execFile(path.join(MX, hook!), args, { env, cwd: MX, timeout: DEADLINE }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
+		const child = execFile(path.join(MX, hook), args, { env, cwd: MX, timeout: DEADLINE }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
 		child.stdin?.on("error", () => {}); // it may end without reading all of it
 		child.stdin?.end(input);
 	});

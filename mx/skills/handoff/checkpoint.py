@@ -149,21 +149,21 @@ def started(event: Event, pid: str) -> None:
         return log("started", event.session, decision="quiet", why="no session recorded for this pid", pid=pid)
     session = record.read_text().strip()
     record.unlink()
-    after(event, session)
+    after(event, session, "started")
 
 
-def after(event: Event, session: str) -> None:
+def after(event: Event, session: str, mode: str = "after") -> None:
     """Hand the fresh session the continuation that `session`, which it was cleared from, wrote last."""
     cwd = event.cwd
     handoffs = handoffs_of(cwd)
     if handoffs is None or not handoffs.is_dir():
-        return log("started", event.session, decision="quiet", why="no handoffs directory", cwd=str(cwd), ended=session)
+        return log(mode, event.session, decision="quiet", why="no handoffs directory", cwd=str(cwd), ended=session)
     if (latest := continuation(handoffs, session)) is None:
-        return log("started", event.session, decision="quiet", why="no handoff of the ended session", ended=session)
+        return log(mode, event.session, decision="quiet", why="no handoff of the ended session", ended=session)
     # the pickup line, as /mx:handoff gives it to the user to type
     event.answer(context=f"Continue from {latest}: first run `{PICKUP} {latest}`, which prints the handoff in full, retires it "
                  f"and links the session pages.")
-    log("started", event.session, decision="said", handoff=str(latest), ended=session)
+    log(mode, event.session, decision="said", handoff=str(latest), ended=session)
 
 
 def main() -> None:
