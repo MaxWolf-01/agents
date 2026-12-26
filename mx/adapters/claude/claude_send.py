@@ -5,7 +5,9 @@ import os
 import select
 import signal
 import socket
+import subprocess
 import time
+from contextlib import suppress
 from pathlib import Path
 
 from base_harness import DEADLINE, NO_WAY, SENT, LiveSession, NotTaken, Tmux, Unreachable, began, own_tmux
@@ -70,25 +72,38 @@ def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux) ->
     terminal = Terminal(tmux)
     with Wake(tmux) as wake:
         while True:
-            pane, entry, why = terminal.find(**address)
-            if not pane:
-                return NO_WAY, why
-            if str(entry.get("entrypoint", "")).startswith("sdk"):
-                return NO_WAY, f"the session in tmux pane {pane} runs without a terminal to type into"
-            with terminal.typing:  # a pane has one pipe, and a second message piping it at the same time would close it
-                wake.listen(pane)
-            # A TERM that lands between the paste and its Enter would leave the text in the box for the user's next
-            # Enter to send as their own: it waits until the paste is done.
-            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
             try:
-                with terminal.typing:
-                    if entry.get("status") != "waiting" and terminal.holds_nothing(pane):
-                        failed = terminal.paste(pane, terminal.quoted(text))
-                        return (failed.code if isinstance(failed, NotTaken) else NO_WAY if failed else SENT), failed or pane
-            finally:
-                signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+                pane, entry, why = terminal.find(**address)
+                if not pane:
+                    return NO_WAY, why
+                if str(entry.get("entrypoint", "")).startswith("sdk"):
+                    return NO_WAY, f"the session in tmux pane {pane} runs without a terminal to type into"
+                with terminal.typing:  # a pane has one pipe, and a second message piping it at the same time would close it
+                    wake.listen(pane)
+                # A TERM that lands between the paste and its Enter would leave the text in the box for the user's next
+                # Enter to send as their own: it waits until the paste is done.
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+                try:
+                    with terminal.typing:
+                        if entry.get("status") != "waiting" and terminal.holds_nothing(pane):
+                            failed = typed(terminal, pane, text)
+                            return (failed.code if isinstance(failed, NotTaken) else NO_WAY if failed else SENT), failed or pane
+                finally:
+                    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+            except subprocess.TimeoutExpired:  # tmux was too slow to answer, on a loaded machine: it is asked again
+                if time.monotonic() >= ends:
+                    return DEADLINE, f"tmux gave no answer for {deadline:.0f}s"
+                continue
             if (left := ends - time.monotonic()) <= 0 or not wake.wait(left):
                 return DEADLINE, f"the input box in tmux pane {pane} held something for {deadline:.0f}s"
+
+
+def typed(terminal: Terminal, pane: str, text: str) -> str:
+    """Type the message and send it, as `Terminal.paste`; once only, since a tmux that gave no answer may have typed it."""
+    try:
+        return terminal.paste(pane, terminal.quoted(text))
+    except subprocess.TimeoutExpired:
+        return NotTaken(f"tmux gave no answer as the message was typed into pane {pane}; it may wait in the session's input box")
 
 
 IN_MODIFY, IN_CLOSE_WRITE, IN_MOVED_TO, IN_CREATE, IN_DELETE = 0x2, 0x8, 0x80, 0x100, 0x200
@@ -147,7 +162,8 @@ class Wake:
             self.piped = ""
 
     def __exit__(self, *_) -> None:
-        self.unpipe()
+        with suppress(subprocess.TimeoutExpired):  # how the message went is known, and is what the caller hears
+            self.unpipe()
         for fd in (self.output, self.holder, self.changes):
             os.close(fd)
         self.fifo.unlink(missing_ok=True)

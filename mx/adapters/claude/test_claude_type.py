@@ -147,6 +147,20 @@ def test_a_message_goes_once_the_registry_says_a_dialog_is_closed_where_another_
     assert not pane.fifo, "the pipe is another's"
 
 
+@pytest.mark.parametrize("stalls, sent", [("display-message", SENT), ("capture-pane", SENT), ("paste-buffer", NOT_TAKEN), ("send-keys", NOT_TAKEN)])
+def test_a_tmux_that_stalls_once_loses_no_message(pane: Pane, stalls: str, sent: int) -> None:
+    """On a loaded machine: before anything is typed the wait goes on, and after it nothing is typed again."""
+    stalled = []
+
+    def tmux(command: str, *args: str, given: str | None = None) -> subprocess.CompletedProcess:
+        if command == stalls and not stalled:
+            stalled.append(command)
+            raise subprocess.TimeoutExpired(["tmux", command], 10)
+        return pane(command, *args, given=given)
+
+    assert send(tmux, deadline=30)[0] == sent
+
+
 def test_a_session_is_found_by_its_process_then_by_its_id(pane: Pane, tmp_path: Path) -> None:
     register(tmp_path, sessionId="the one a /clear began")
     assert send(pane) == (SENT, "%7")
