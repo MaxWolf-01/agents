@@ -586,6 +586,17 @@ check "spaces, quotes, globs and newlines survive the pane" \
 two
 lines' "$(cat "$JOB_STATE_DIR/jt-args/log")"
 
+# --- the command runs in the directory asked for, whatever its name
+
+# tmux reads a format in the directory a session is given, and a `;` ending a word as the end of a command.
+for odd in 'C#Sharp' '#{pid}' 'semi;' "it's" '100%H' '-dash'; do
+    mkdir -p "$scratch/dirs/$odd"
+    ( cd "$scratch/dirs" && "$job" run jt-odd --cwd "./$odd" -- pwd ) >/dev/null
+    check "a job runs in the directory $odd" "$scratch/dirs/$odd" "$(realpath "$(cat "$JOB_STATE_DIR/jt-odd/log")")"
+done
+( cd "$scratch" && JOB_STATE_DIR=jobs-here "$job" run jt-relative --cwd dirs -- echo hi ) >/dev/null 2>&1
+check "a relative JOB_STATE_DIR is the caller's, whatever directory the job runs in" hi "$(cat "$scratch/jobs-here/jt-relative/log")"
+
 # --- the command runs in the caller's environment
 
 # The pane's shell is the tmux server's child, not the caller's, so a variable

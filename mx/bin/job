@@ -181,6 +181,8 @@ fi
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 self=$here/$(basename "${BASH_SOURCE[0]}")
 state_root=${JOB_STATE_DIR:-$HOME/.local/state/jobs}
+# The runner reads it from the job's directory.
+case $state_root in /*) ;; *) state_root=$PWD/$state_root ;; esac
 
 die() { echo "job: $1" >&2; exit 64; }
 now() { date +%s; }
@@ -367,6 +369,7 @@ output() {
 # its runner has written meta.
 start() {
     [ -d "$cwd" ] || die "no such directory: $cwd"
+    case $cwd in /*) ;; *) cwd=$PWD/$cwd ;; esac
     type -P tmux >/dev/null || die "tmux is not installed"
     type -P perl >/dev/null || die "perl is not installed"
     [ -e "$dir" ] && retire
@@ -381,7 +384,9 @@ start() {
     ( umask 077; printf '%s\0' "${caller_env[@]}" > "$dir/env"; printf '%s\0' "$as" "$@" > "$dir/argv" )
 
     tmux has-session -t "=$session" 2>/dev/null && die "a tmux session $session exists that this job has no record of creating; close it or pick another name"
-    tmux new-session -d -P -F '#{pid} #{session_id} #{pane_id} #{socket_path}' -s "$session" -c "$cwd" > "$session_file" ||
+    # Without -c: tmux reads a format in the directory it is given, so it takes `C#Sharp` for another name, and starts
+    # the pane in the home directory, without a word, where it finds none. The runner enters the directory itself.
+    tmux new-session -d -P -F '#{pid} #{session_id} #{pane_id} #{socket_path}' -s "$session" > "$session_file" ||
         die "could not create tmux session $session"
     own_session
     # Asked here, since a session is known by the processes above this one, and beside the pane's shell as that starts,
@@ -392,7 +397,8 @@ start() {
     exec {said}<>"$dir/agent"
     ( told=$(started_by); printf '%s\n\n\n' "$told" >&"$said" ) >/dev/null 2>&1 &
     asked=$!
-    line=$(printf 'JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_CALL=%q %q __exec %q' "$state_root" "$awake" "$tty" "$call" "$self" "$name")
+    line=$(printf 'JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_CALL=%q JOB_CWD=%q %q __exec %q' \
+        "$state_root" "$awake" "$tty" "$call" "$cwd" "$self" "$name")
     own_tmux send-keys -t "$pane_id" -l "$line"
     own_tmux send-keys -t "$pane_id" Enter
 
@@ -475,6 +481,8 @@ as_caller() { PERL_BADLANG=0 perl -e "$in_env" <(printf '%s\0' "${caller_env[@]}
 cmd_exec() {
     paths "$1"; shift
     awake=${JOB_AWAKE:-0} tty=${JOB_TTY:-0} call=${JOB_CALL:-0}
+    # Not run in another directory than the one asked for: with no meta written, `start` says the job did not start.
+    CDPATH='' cd -- "$JOB_CWD" || exit 1
     # Before anything can take the name: from then on the file is another run's.
     own_session
     load_caller_env
