@@ -1674,6 +1674,30 @@ def test_a_retire_removes_a_tracked_file_of_any_name_by_git(tickets: Path, repo:
     assert git(repo, "show", "HEAD~1:agent/show/one-flow/größe.svg") == "größe.svg"
 
 
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_two_answers_recorded_at_once_are_both_kept(tickets: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second command starts while the first stands between its read and its write, and is given the
+    time to finish there, which it uses only where nothing keeps it out."""
+    path = ticket(tickets, "one-flow", "## Questions\n\n- [D1] **Which way?** Its detail.\n- [D2] **And then?** Its detail.\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the tickets")
+    second, save = [], tr.save
+
+    def meanwhile(*given: object) -> None:
+        second.append(subprocess.Popen([sys.executable, tr.__file__, "rule", "one-flow", "D2", "The second."], cwd=repo, stderr=subprocess.PIPE, text=True))
+        for line in second[0].stderr:
+            if "waiting for another tracker command" in line or "git commit" in line:
+                break
+        save(*given)
+    monkeypatch.setattr(tr, "save", meanwhile)
+    said = run(repo, "rule", "one-flow", "D1", "The first.")
+    second[0].communicate(timeout=60)
+    assert (said.code, second[0].returncode) == (0, 0), said.said
+    assert [one.answer for one in tr.read(path, path.read_text()).questions] == ["The first.", "The second."]
+    assert git(repo, "status", "--porcelain") == ""
+
+
 def test_a_new_ticket_cannot_take_a_retired_ones_slug(lamp: Project) -> None:
     """An edge onto the retired ticket would wait on the new one."""
     lamp.ticket("map-columns", status="done")

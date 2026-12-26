@@ -42,16 +42,18 @@ from __future__ import annotations
 import contextlib
 import datetime
 import difflib
+import fcntl
 import functools
 import json
 import re
 import subprocess
 import sys
 import threading
+import time
 import tomllib
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Annotated, Callable, Collection, Iterable, Iterator, Literal, Sequence, get_args
+from typing import Annotated, Callable, Collection, Iterable, Iterator, Literal, Sequence, TextIO, get_args
 
 import tyro
 import yaml
@@ -2675,9 +2677,43 @@ def writing() -> Tracker:
     for top in checkouts_at(Path.cwd()):
         if built := ticket_branch_out(top):
             raise Refused([f"{built} is the branch {top} has out, and a ticket file is written in the agent repo's main checkout, never from a ticket branch"])
+    take_turn(tracker_root(Path.cwd()))
     tracker = here()
     tracker.agent_repo()  # every write is committed, so a tracker in no git checkout is refused here
     return tracker
+
+
+TURNS: dict[Path, TextIO] = {}  # the agent repos whose turn to write this command has, each by its open lock file
+WAITED = 120  # seconds a write waits for another's end
+
+
+def take_turn(root: Path) -> None:
+    """Wait until no other command writes the tracker at `root`, and keep the others out until this one
+    ends (`cli`): a write goes from the text it reads here to its commit, and two at once would each
+    write the ticket without the other's change, or meet at git's index lock."""
+    found = tried(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if found.returncode != 0 or (lock := Path(found.stdout.strip()) / "tracker.lock") in TURNS:
+        return
+    held = lock.open("w")
+    until, said = time.monotonic() + WAITED, False
+    while True:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() > until:
+                held.close()
+                raise Refused([f"another tracker command has been writing in {root} for {WAITED} s"])
+            if not said:
+                said = True
+                noted(f"waiting for another tracker command's write in {root}")
+            time.sleep(0.05)
+    TURNS[lock] = held
+
+
+def end_turns() -> None:
+    while TURNS:
+        TURNS.popitem()[1].close()
 
 
 def checkouts_at(start: Path) -> list[Path]:
@@ -2792,6 +2828,8 @@ def cli(argv: Sequence[str]) -> int:
         said = str(no)
         print(f"tracker: refused:\n{said}" if "\n" in said else f"tracker: refused: {said}", file=sys.stderr)
         return 1
+    finally:
+        end_turns()
 
 
 def main() -> None:
