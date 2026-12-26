@@ -139,6 +139,37 @@ def test_a_process_that_went_on_without_the_newest_turns_is_told_once(here: Mach
     assert here.start(kind, first.context, ago=-1).turn().refused == ""
 
 
+@pytest.mark.parametrize("tells", [Claude, Pi], ids=lambda kind: kind.name)
+def test_a_session_resumed_in_a_running_process_misses_none_of_its_turns(here: Machine, tells: type[Harness]) -> None:
+    """agy says nothing of a /resume."""
+    window, other = here.start(tells), here.start(tells)
+    window.turn()
+    other.turn()
+    other.killed()
+    window.resume(other.context)
+    assert window.turn().refused == ""
+
+
+def test_a_process_that_went_to_another_conversation_has_the_one_it_left_open_no_more(here: Machine, kind: type[Harness]) -> None:
+    first = here.start(kind)
+    first.turn()
+    left = first.context
+    second = here.start(kind, left, ago=-1)
+    first.opens("elsewhere")
+    assert second.turn().refused == ""
+
+
+def test_a_process_that_has_the_pid_of_one_that_ended_is_another(here: Machine) -> None:
+    ended = here.start(Agy)
+    ended.turn()
+    ended.killed()
+    session = one(ended.context)["id"]
+    here.pids = iter([ended.pid])
+    agy = here.start(Agy, ago=0)
+    agy.turn()
+    assert one(agy.context)["id"] != session
+
+
 def test_a_session_an_older_mx_has_open_is_refused_to_the_second_process(here: Machine, kind: type[Harness]) -> None:
     """The older one kept no record, so its base harness's registry alone says so."""
     first = here.start(kind)
@@ -543,6 +574,19 @@ def test_from_the_copy_of_another_machine_a_session_goes_on_as_a_fork(machine: C
     assert base_harness.by_context(here.context)["origin"]["session"] == session
 
 
+def test_a_fork_from_the_copy_of_another_machine_names_its_origin(machine: Callable[[str], Machine]) -> None:
+    lamp, desk = machine("lamp"), machine("desk")
+    wrote = lamp.start(Claude)
+    wrote.turn()
+    session = one(wrote.context)["id"]
+    desk.sits()
+    desk.pulls(lamp)
+    fork = desk.start(Claude)
+    (fork.proc / "cmdline").write_text(f"claude\0--resume\0{wrote.context}\0--fork-session\0")
+    fork.turn()
+    assert base_harness.by_context(fork.context)["origin"] == {"session": session, "context": wrote.context}
+
+
 def test_a_handoff_written_on_another_machine_is_gone_on_from_as_a_fork(machine: Callable[[str], Machine], kind: type[Harness]) -> None:
     lamp, desk = machine("lamp"), machine("desk")
     wrote = lamp.start(kind)
@@ -571,6 +615,20 @@ def test_a_reader_on_any_machine_has_the_same_answer_or_is_told_which_did_not_an
     (base_harness.records() / f"{one(process.context)['id']}.json").unlink()
     front_end.drop_ended(desk.home / base_harness.COPIES / "lamp" / "max", lambda pid, began: False)
     assert [r["state"] for r in every()] == ["ended"]
+
+
+@pytest.mark.parametrize("lists", [Claude, Pi], ids=lambda kind: kind.name)
+def test_a_process_that_has_the_pid_of_one_that_ended_elsewhere_does_not_hold_its_session(machine: Callable[[str], Machine], lists: type[Harness]) -> None:
+    """agy is listed from its first prompt on, which takes the session."""
+    lamp, desk = machine("lamp"), machine("desk")
+    ended = lamp.start(lists)
+    ended.turn()
+    ended.killed()
+    lamp.pids = iter([ended.pid])
+    lamp.start(lists, ended.context, ago=0)
+    desk.sits()
+    desk.pulls(lamp)
+    assert one(ended.context)["state"] == "ended"
 
 
 def test_an_ended_process_leaves_the_entry_of_another_harness_that_has_its_pid_now(machine: Callable[[str], Machine]) -> None:

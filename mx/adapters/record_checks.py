@@ -356,6 +356,11 @@ class Pi(Harness):
         self.clear()
         self.came["reason"] = "fork"
 
+    def resume(self, context: str) -> None:
+        """A /resume in the running process."""
+        self.opens(context)
+        self.event("session_start", reason="resume")
+
     def compact(self) -> Said:
         return self.event("session_compact")
 
