@@ -5542,6 +5542,22 @@ def enter_presses_the_queue_button_it_is_on(w: World) -> None:
             lambda: [in_hand(w), w.view.locator("#queue-overlay.on").count() == 1])
 
 
+@scenario
+def a_click_across_a_redraw(w: World) -> None:
+    """The rail is drawn anew on every event of the hub's; one that lands between the press and the release of a click on
+    a session's row leaves the click whole."""
+    second_id = w.second()
+    v = w.view
+    row = v.locator(f'#units button[data-session="{SECOND}"] .name').bounding_box()
+    v.mouse.move(row["x"] + 10, row["y"] + 5)
+    v.mouse.down()
+    w.hears(lambda: w.registered(SECOND, time.time(), "busy"))
+    v.mouse.up()
+    settles("the click goes into the session", SECOND, w.current)
+    settles("...and the rail shows what it heard meanwhile", "busy",
+            lambda: v.evaluate(f"document.querySelector('#units button[data-session=\"{SECOND}\"] .mark').dataset.state"))
+
+
 # ---- running them
 
 def run(browser, scratch: Path, name: str) -> None:

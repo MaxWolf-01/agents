@@ -2661,6 +2661,16 @@ const types = {
 
 // ---- the rail: every unit
 
+// A press on the rail holds the rail's redraw until the click it makes has landed, which a row drawn anew under the pointer
+// would never hear.
+let pressing = false, railDue = false;
+$("rail").addEventListener("pointerdown", () => { pressing = true; }, true);
+addEventListener("click", () => { pressing = false; }, true);
+for (const type of ["pointerup", "pointercancel", "blur"]) addEventListener(type, () => pressing && setTimeout(() => { // after the click
+  pressing = false;
+  if (railDue) render();
+}));
+
 function render() {
   drawConn();
   if (!ws) return;
@@ -2715,12 +2725,15 @@ function render() {
     }
     return box;
   };
-  drawUsage();
-  landStarts();
-  const hits = found();
-  if (hits) listFound(hits, unitRow);
-  else listUnits(unitRow);
-  drawView();
+  railDue = pressing;
+  if (!pressing) {
+    drawUsage();
+    landStarts();
+    const hits = found();
+    if (hits) listFound(hits, unitRow);
+    else listUnits(unitRow);
+    drawView();
+  }
   drawPeek();
   $("home-entry").classList.toggle("current", !current);
   // the board's entry sits on the rail alone, and says whose tickets it marks, or why the unit you are in has none
