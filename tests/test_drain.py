@@ -319,8 +319,8 @@ def test_two_jobs_that_cost_unlike_amounts_keep_to_the_rate_together(rate, one, 
 
 
 def test_a_week_at_half_a_day_before_its_reset_ends_above_90_inside_the_five_hour_limit() -> None:
-    # What Gemini showed on 2026-12-26: a review is about 0.2 points in 500 s, and a five-hour window holds a quarter of the week.
-    week = Week(1000, 97, {"reviews": (0.2, 500)}, before=50, five=25)
+    # What Gemini showed on 2026-12-26: a review of a long file is about 0.4 points in 15 minutes, and a five-hour window holds a quarter of the week.
+    week = Week(1000, 97, {"reviews": (0.4, 900)}, before=50, five=25)
     for _ in range(8640):
         week.step()
         assert week.five_hour()["used"] < 100
@@ -960,6 +960,7 @@ def test_a_limit_ends_with_its_week_where_the_next_one_shows_before_the_reset_wa
     desktop.stand.run(lambda: desktop.stand.now > reset + 3600)
     budgets = json.loads(desktop.own.says("status", "--json"))["budgets"]
     assert (budgets[BUDGET]["rate"], budgets["agy/3p"]["rate"]) == (0, 5)
+    assert budgets[BUDGET]["last_week"]["used"] == 60 and "no work" in budgets[BUDGET]["last_week"]["held"]
 
 
 def test_a_week_that_lapsed_says_what_held_its_last_day(desktop: Desktop) -> None:
@@ -976,6 +977,20 @@ def test_a_week_that_lapsed_says_what_held_its_last_day(desktop: Desktop) -> Non
     assert "the week before ended at 26.0; its last day was held by no work for 1" in desktop.own.says("status")
 
 
+def test_hours_no_loop_ran_are_put_to_no_limit(desktop: Desktop) -> None:
+    began = desktop.stand.now
+    reset = began + 86400
+    desktop.answers["meter"] = lambda command: (0, json.dumps({b: {
+        "used": 0 if desktop.stand.now >= reset else 10 + 2 * len(desktop.paid), "resets_at": reset if desktop.stand.now < reset else reset + WEEK,
+        "five_hour": None} for b in command[1:]}), "")
+    desktop.own.says("set", BUDGET, "--rate", "1000000", "--until", "97")
+    desktop.stand.run(lambda: desktop.stand.now > began + 4 * 3600)
+    desktop.stand.now = reset + 60
+    desktop.stand.run(lambda: desktop.stand.now > reset + 600)
+    held = json.loads(desktop.own.says("status", "--json"))["budgets"][BUDGET]["last_week"]["held"]
+    assert held["a loop that did not run"] == pytest.approx(20, abs=0.3) and held["no work"] == pytest.approx(4, abs=0.3)
+
+
 def test_the_results_of_a_job_are_listed_the_last_first_and_printed_whole(own) -> None:
     kept = own.home / "state/results/posts"
     kept.mkdir(parents=True)
@@ -989,13 +1004,14 @@ def test_the_results_of_a_job_are_listed_the_last_first_and_printed_whole(own) -
     assert "has no result of three" in own.refuses("results", "posts", "three")
 
 
-def test_every_job_of_this_repo_loads_and_one_that_reads_public_text_alone_runs_on_gemini(own) -> None:
+def test_every_job_of_this_repo_loads_and_those_on_gemini_are_the_ones_cleared_for_it(own) -> None:
     own.monkeypatch.setattr(drain, "JOBS", drain.REPO / "drain/jobs")
     jobs, errors = drain.load_jobs()
-    assert errors == [] and {name for name, job in jobs.items() if job.budgets == (BUDGET,)} == {"reviews", "posts", "papers"}
-    for name in ("reviews", "posts", "papers"):
-        script, said = jobs[name].command[-2:]
-        assert said == name and os.access(script, os.X_OK) and Path(script).is_absolute()
+    assert errors == []
+    for job in jobs.values():
+        assert all(os.access(part, os.X_OK) for part in job.command if part.startswith(str(drain.REPO)))
+    # A name more is a decision: whatever such a job reads on Gemini has to be public text.
+    assert {name for name, job in jobs.items() if BUDGET in job.budgets} == {"papers", "posts", "reviews", "videos"}
 
 
 @pytest.mark.parametrize(("week", "why"), [*((week, "the meter said ") for week in (

@@ -36,7 +36,7 @@ Everything is one line of $DRAIN_DIR/log.jsonl (default ~/.local/state/drain), w
     end     {"run", "outcome": "done"|"nothing"|"offline"|"failed"|"stopped"|"lost", "item", "title", "error"}
     reading {"read_at": when the meter was asked, "budgets": {budget: {"used", "resets_at", "five_hour": {"used", "resets_at"} | null} | {"error": str}}}
     left    {"job", "budget", "new", "backfill"} or {"job", "budget", "error"}
-    held    {"budget", "by": what keeps its next item from starting, from here on}
+    held    {"budget", "by": what keeps its next item from starting, "since": from when on}
     retry   {"job", "item": str|null}
     told    {"about": "change"|"dry", "upto": lines of the log it covers, "budgets": [str], "said": str}
     untold  {"error": str}
@@ -114,6 +114,7 @@ IDLE_POLL = 3600
 LEFT_EVERY = 600  # seconds after which a job with nothing left is asked again; nothing tells when it has more
 SETTLE = float(os.environ.get("DRAIN_SETTLE") or 15)  # seconds after a change, so that several made together are told as one
 TELL_AGAIN = 300  # seconds after a message that did not get through
+NO_LOOP = "a loop that did not run"
 HYPERVISOR = "hypervisor"  # as the log's `who`; what it changes it is not told of
 OFFLINE_WAIT = 60  # seconds a budget waits after an item found the connection gone
 GRACE = 10  # seconds a stopped item has to end by itself
@@ -431,11 +432,14 @@ class State:
     news: list = field(default_factory=list)  # (line, at, what changed) the hypervisor was not told of
     dry_told: set = field(default_factory=set)  # budgets it was told have nothing left, since the plan was written
     untold: str | None = None  # why the last message did not get through
+    looped: float | None = None  # when the loop last wrote a line
     held: dict = field(default_factory=lambda: {b: deque() for b in BUDGETS})  # (at, by what), back to a day before the last reading
     last_week: dict = field(default_factory=dict)  # by budget: what was used of the week before, and what held its last day
 
     def fold(self, e: dict) -> None:
         self.lines += 1
+        if e["who"] == "loop":
+            self.looped = e["at"]
         if e["type"] in ("limit", "prompt") and e["who"] != HYPERVISOR and e["from"] != e["to"]:
             self.news.append((self.lines, e["at"], changed(e)))
         getattr(self, f"on_{e['type']}")(e)
@@ -517,7 +521,7 @@ class State:
         self.left[e["budget"], e["job"]] = {k: e[k] for k in ("new", "backfill", "error") if k in e}
 
     def on_held(self, e: dict) -> None:
-        self.held[e["budget"]].append((e["at"], e["by"]))
+        self.held[e["budget"]].append((e["since"], e["by"]))
 
     def held_for(self, budget: str, end: float) -> dict[str, float]:
         """The hours of the day before `end` that each thing held the budget."""
@@ -933,6 +937,10 @@ class Loop:
         self.meter = shlex.split(os.environ.get("DRAIN_METER") or shlex.join([sys.executable, __file__, "meter"]))
         self.teller = shlex.split(os.environ.get("DRAIN_TELL") or shlex.join([str(REPO / "bin/hv"), "tell", "--ping"]))
         self.log = Log()
+        with self.log as log:
+            if (since := log.state.looped) is not None:
+                for budget in BUDGETS:
+                    log.append("held", "loop", budget=budget, by=NO_LOOP, since=since)
         self.selector = selectors.DefaultSelector()
         self.notify = Inotify(DIR)
         self.selector.register(self.notify.fd, selectors.EVENT_READ, "log")
@@ -987,7 +995,7 @@ class Loop:
                 if isinstance(found, Wait):
                     held = log.state.held[budget]
                     if not held or held[-1][1] != found.by:
-                        log.append("held", "loop", budget=budget, by=found.by)
+                        log.append("held", "loop", budget=budget, by=found.by, since=now)
                     return found.until
                 run = f"{time.strftime('%Y%m%dT%H%M%S', time.localtime(now))}-{uuid.uuid4().hex[:6]}"
                 log.append("start", "loop", run=run, budget=budget, job=found.job, entry=found.entry)

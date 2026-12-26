@@ -9,9 +9,9 @@ the papers of his scholar inbox.
 Each item is fetched from the web without a login, and the model run is given that text alone and no tool, so nothing
 private can reach it. The one key it holds, $SCHOLAR_INBOX__REST_API_KEY, lists the papers and goes nowhere else.
 
-    reviews   a source file of a public repo of $READ_PUBLIC_OWNER (default MaxWolf-01) that is no fork and was pushed to in the last 180
+    reviews   a source file of a public repo of max's that is no fork and was pushed to in the last 180
               days: its defects, each held against the file by a second run. A file that changed is read again after 30 days.
-    posts     a post of the feeds in the newsboat.nix of that owner's dotfiles
+    posts     a post of the feeds in the newsboat.nix of his dotfiles
     papers    a paper on arXiv of the last 30 days' digests
 
 `--left` and `--one` are the drain's (`drain --help`, A job). A result is a file of $DRAIN_DIR/results/<job>/, which
@@ -25,6 +25,7 @@ Examples:
 
 import fcntl
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -42,7 +43,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path, PurePosixPath
-from typing import Annotated, Literal
+from typing import Literal
 from urllib.parse import quote
 
 import tyro
@@ -50,7 +51,7 @@ from tyro.conf import Positional
 
 MODEL_RUNS = Path(__file__).resolve().parents[1] / "mx/bin/model-runs"
 DIR = Path(os.environ.get("DRAIN_DIR") or Path.home() / ".local/state/drain")
-OWNER = os.environ.get("READ_PUBLIC_OWNER") or "MaxWolf-01"
+OWNER = "MaxWolf-01"
 MODEL, EFFORT = "gemini-4-neon", "high"
 DAY = 86400
 LIST_EVERY = 3600  # seconds a list counts; no feed, repo or digest tells when it has more
@@ -74,7 +75,8 @@ def main(args: Args) -> None:
         sys.exit("read-public: --left or --one")
     job, now = JOBS[args.job], time.time()
     try:
-        due = [i for i in listed(args.job, job, now) if is_due(args.job, i, now) and i.id not in aside()]
+        aside = json.loads(os.environ.get("DRAIN_ASIDE") or "[]")
+        due = [i for i in listed(args.job, job, now) if is_due(args.job, i, now) and i.id not in aside]
         if args.left:
             new = sum(i.at >= now - 7 * DAY for i in due)
             print(json.dumps({"new": new, "backfill": len(due) - new}))
@@ -104,10 +106,6 @@ class Job:
     read: Callable[[Item, str], str]
 
 
-def aside() -> list[str]:
-    return json.loads(os.environ.get("DRAIN_ASIDE") or "[]")
-
-
 # --- one item
 
 
@@ -126,9 +124,11 @@ def do_one(name: str, job: Job, due: list[Item]) -> None:
             print(json.dumps({"title": item.title}), flush=True)
             try:
                 keep(name, item, job.read(item, job.text(item)))
-            except Failed as e:
+            except Offline:
+                raise
+            except Exception as e:  # whatever a page or a PDF does to its parser, the drain has to learn which item it was
                 print(json.dumps({"item": item.id, "title": item.title}), flush=True)
-                sys.exit(f"read-public: {e}")
+                sys.exit(f"read-public: {e if isinstance(e, Failed) else repr(e)}")
             print(json.dumps({"item": item.id, "title": item.title}))
             return
     sys.exit(NOTHING)
@@ -180,7 +180,7 @@ def listed(name: str, job: Job, now: float) -> list[Item]:
                 return read_list(path)
         try:
             items = job.items(now)
-        except (Offline, Failed):
+        except Offline:
             if not path.exists():
                 raise
             os.utime(path)  # the last list stands for another hour, or every call would wait for the same refusal
@@ -197,31 +197,47 @@ def read_list(path: Path) -> list[Item]:
 
 
 class Offline(Exception):
-    """The connection is gone or a server refuses for now, which is no item's fault."""
+    """The connection is gone or a server asks to wait, which is no item's fault."""
 
 
 class Failed(Exception):
-    pass
+    """The item's fault, or its host's."""
 
 
 def fetch(url: str, headers: dict[str, str] | None = None) -> bytes:
-    if not url.startswith("https://"):
-        url = "https://" + url.removeprefix("http://")
+    url = quote("https://" + url.removeprefix("https://").removeprefix("http://"), safe="%/:=&?~#+!$,;'@()*[]")
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (read-public)", **(headers or {})}), timeout=60) as answer:
+        with opened(url, headers or {}) as answer:
             return answer.read()
     except urllib.error.HTTPError as e:
-        raise (Offline if e.code == 429 or e.code >= 500 else Failed)(f"{url}: HTTP {e.code}") from None
-    except (OSError, ValueError) as e:
-        raise Offline(f"{url}: {e}") from None
+        why = f"HTTP {e.code}"
+        if e.code == 429 or e.code == 403 and e.headers and e.headers.get("X-RateLimit-Remaining") == "0":
+            raise Offline(f"{url}: {why}") from None
+        if e.code < 500:
+            raise Failed(f"{url}: {why}") from None
+    except (OSError, http.client.HTTPException) as e:
+        why = repr(e)
+    raise (Failed if online() else Offline)(f"{url}: {why}")
+
+
+def opened(url: str, headers: dict[str, str]) -> http.client.HTTPResponse:
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (read-public)", **headers}), timeout=60)
+
+
+def online() -> bool:
+    """Whether another host answers, so that what failed is that one's."""
+    try:
+        opened("https://example.com/", {}).close()
+    except (OSError, http.client.HTTPException) as e:
+        return isinstance(e, urllib.error.HTTPError)
+    return True
 
 
 def ask(system: str, text: str) -> str:
     run = subprocess.run([MODEL_RUNS, "run", "--site", "drain", "--model", MODEL, "--effort", EFFORT, "--timeout", str(RUN_WITHIN),
                           "--bare", "--system-prompt", system], input=text, capture_output=True, text=True)
     if run.returncode or not run.stdout.strip():
-        fetch("https://api.github.com/zen")  # raises where the connection is what failed
-        raise Failed(run.stderr.strip()[-1500:] or f"the model run exited {run.returncode} and said nothing")
+        raise (Failed if online() else Offline)(run.stderr.strip()[-1500:] or f"the model run exited {run.returncode} and said nothing")
     return run.stdout
 
 

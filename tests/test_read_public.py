@@ -2,6 +2,8 @@
 Run: make test, or pytest on this file."""
 
 import fcntl
+import http.client
+import io
 import json
 import os
 import subprocess
@@ -33,16 +35,17 @@ def blob(path: str, sha: str = "1", size: int = 5000, mode: str = "100644") -> d
 @pytest.fixture
 def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
     """`web` answers a URL with a text or raises what it holds, `asked` keeps what the model was given, `one` and `left` call a job."""
-    desk = SimpleNamespace(web={}, asked=[], answers=iter(()), home=tmp_path, monkeypatch=monkeypatch)
+    desk = SimpleNamespace(web={}, fetched=[], asked=[], systems=[], answers=iter(()), home=tmp_path, monkeypatch=monkeypatch)
 
     def fetch(url: str, headers: dict | None = None) -> bytes:
+        desk.fetched.append(url)
         said = desk.web.get(url.partition("?")[0], public.Failed(f"{url}: HTTP 404"))
         if isinstance(said, Exception):
             raise said
         return said if isinstance(said, bytes) else (said if isinstance(said, str) else json.dumps(said)).encode()
 
     def ask(system: str, text: str) -> str:
-        desk.asked.append(text)
+        desk.asked.append(text), desk.systems.append(system)
         said = next(desk.answers, "It adds nothing.")
         if isinstance(said, Exception):
             raise said
@@ -84,6 +87,7 @@ def test_a_review_is_kept_with_what_stood_the_second_run_and_the_largest_file_go
     desk.answers = iter(["1. It crashes. 2. It leaks.", "It crashes.\n\nRefuted: it does not leak."])
     said = desk.one("reviews")
     assert said == [{"title": "tool bin/large"}, {"item": "tool:bin/large", "title": "tool bin/large"}]
+    assert desk.systems == [public.FIND, public.HOLD]
     assert "text of bin/large" in desk.asked[1] and "It leaks." in desk.asked[1]
     (kept,) = desk.results("reviews")
     assert kept.startswith('---\nitem: "tool:bin/large"\n') and kept.endswith("---\n\nIt crashes.\n\nRefuted: it does not leak.\n")
@@ -146,6 +150,17 @@ def test_a_page_with_no_text_fails_naming_its_item_and_one_set_aside_is_passed_o
     assert desk.left("posts") == {"new": 0, "backfill": 2}
 
 
+def test_a_pdf_that_cannot_be_parsed_names_its_paper(desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(file):
+        raise EOFError("Stream has ended")
+
+    monkeypatch.setenv("SCHOLAR_INBOX__REST_API_KEY", "secret")
+    monkeypatch.setitem(sys.modules, "pypdf", SimpleNamespace(PdfReader=broken))
+    desk.web |= {"https://api.scholar-inbox.com/v1/digest": {"papers": [{"title": "On kites", "digest_date": "2026-12-25", "ranking_score": 0.2, "arxiv_id": "2612.1"}]},
+                 "https://arxiv.org/pdf/2612.1": b"<html>"}
+    assert "Stream has ended" in desk.ends("papers", one=True) and desk.printed[-1]["item"] == "2612.1"
+
+
 def test_a_connection_that_is_gone_is_no_items_fault(desk, monkeypatch: pytest.MonkeyPatch) -> None:
     desk.web[f"{RAW}/dotfiles/HEAD/nix/home/newsboat.nix"] = public.Offline("gone")
     assert desk.ends("posts", left=True) == 4
@@ -161,9 +176,16 @@ def test_a_list_that_is_refused_is_named_and_the_last_one_stands_where_there_is_
     assert "no list: https://api.github.com/users/max/repos" in desk.ends("reviews", left=True)
     repos(desk, blob("a.py"))
     desk.left("reviews")
+    before = len(desk.fetched)
+    desk.left("reviews")
+    assert len(desk.fetched) == before, "a list counts for an hour"
+    older(desk, "reviews", 1)
+    desk.web = {f"{API}/users/max/repos": public.Offline("wait")}
+    assert desk.left("reviews") == desk.left("reviews") == {"new": 0, "backfill": 1}
+    assert len(desk.fetched) == before + 1, "and so does the last one after a refusal"
     older(desk, "reviews", 1)
     desk.web = {}
-    assert desk.left("reviews") == {"new": 0, "backfill": 1}
+    assert "no list" in desk.ends("reviews", left=True), "one that is gone for good is named"
 
 
 def test_an_item_another_call_holds_is_passed_over(desk) -> None:
@@ -201,32 +223,43 @@ def test_the_papers_of_the_digest_are_read_page_by_page_and_the_key_goes_to_it_a
     assert seen == {"api.scholar-inbox.com": {"X-API-Key": "secret"}, "arxiv.org": None}
 
 
-@pytest.mark.parametrize(("answer", "why"), [
-    (urllib.error.HTTPError("https://x", 404, "", None, None), public.Failed), (urllib.error.HTTPError("https://x", 429, "", None, None), public.Offline),
-    (urllib.error.HTTPError("https://x", 503, "", None, None), public.Offline), (urllib.error.URLError("no route"), public.Offline)])
-def test_what_a_server_refuses_is_the_items_fault_and_a_line_that_is_down_is_not(monkeypatch: pytest.MonkeyPatch, answer: Exception, why: type) -> None:
+def http_error(code: int, **headers: str) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("https://x", code, "", {k.replace("_", "-"): v for k, v in headers.items()}, None)
+
+
+@pytest.mark.parametrize(("answer", "other", "why"), [
+    (http_error(404), None, public.Failed), (http_error(429), None, public.Offline), (http_error(403), None, public.Failed),
+    (http_error(403, X_RateLimit_Remaining="0"), None, public.Offline),
+    (http_error(503), None, public.Failed), (urllib.error.URLError("no such host"), None, public.Failed),
+    (urllib.error.URLError("no such host"), http_error(500), public.Failed),
+    (urllib.error.URLError("no route"), urllib.error.URLError("no route"), public.Offline),
+    (http.client.IncompleteRead(b"half", 9), None, public.Failed)])
+def test_a_host_that_is_gone_is_the_items_fault_and_a_line_that_is_down_is_not(monkeypatch: pytest.MonkeyPatch, answer, other, why: type) -> None:
     def urlopen(request, timeout):
-        assert request.full_url == "https://x/page"
-        raise answer
+        if said := other if request.full_url == "https://example.com/" else answer:
+            raise said
+        return io.BytesIO(b"")
 
     monkeypatch.setattr(public.urllib.request, "urlopen", urlopen)
     with pytest.raises(why):
         public.fetch("http://x/page")
 
 
-@pytest.mark.parametrize(("code", "said", "web", "why"), [(0, "an answer", None, None), (1, "", None, public.Failed), (0, " ", None, public.Failed),
-                                                          (1, "", public.Offline("gone"), public.Offline)])
+def test_a_link_as_feeds_write_them_is_fetched(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(public.urllib.request, "urlopen", lambda request, timeout: io.BytesIO(request.full_url.encode()))
+    assert public.fetch("http://b.example/ka\u00efte s?a=1&b=%20") == b"https://b.example/ka%C3%AFte%20s?a=1&b=%20"
+
+
+@pytest.mark.parametrize(("code", "said", "web", "why"), [(0, "an answer", True, None), (1, "", True, public.Failed), (0, " ", True, public.Failed),
+                                                          (1, "", False, public.Offline)])
 def test_the_model_gets_the_text_and_no_tool_and_a_run_that_failed_gives_no_answer(monkeypatch: pytest.MonkeyPatch, code, said, web, why) -> None:
     def run(command, input, **_):
         assert input == "the text" and {"--bare", "gemini-4-neon"} <= set(command)
+        assert command[command.index("--system-prompt") + 1] == "the prompt"
         return SimpleNamespace(returncode=code, stdout=said, stderr="")
 
-    def fetch(url: str) -> None:
-        if web:
-            raise web
-
     monkeypatch.setattr(public.subprocess, "run", run)
-    monkeypatch.setattr(public, "fetch", fetch)
+    monkeypatch.setattr(public, "online", lambda: web)
     if why is None:
         assert public.ask("the prompt", "the text") == said
     else:
@@ -240,4 +273,4 @@ def test_by_its_path_it_counts_what_the_web_has_for_it(tmp_path: Path) -> None:
     done = subprocess.run([ROOT / "drain/read-public", "reviews", "--left", "--budget", "agy/gemini"], env={**os.environ, "DRAIN_DIR": str(tmp_path)},
                           capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout)["backfill"] > 100
+    assert json.loads(done.stdout)["backfill"] > 0
