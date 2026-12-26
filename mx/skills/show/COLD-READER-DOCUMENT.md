@@ -20,7 +20,7 @@ Then go through it section by section, and put every question below to each befo
 - `place`: does what they came for come first, and does each thing stand under the heading they would look for it at?
 - `missing`: which of the things they came for is not there, and what does the document promise and not give?
 
-The rules after these instructions are the test for its sentences; those tagged `chat` do not bind a file.
+The rules after these instructions are the test for its sentences.
 A broken rule is a finding where the person would stop at it, under the question that fits it best.
 Quoted words, code blocks, names and numbers are the subject and not yours to edit.
 

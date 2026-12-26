@@ -230,25 +230,32 @@ def no_browser(page: str, shots: Path) -> list[dict]:
 def test_a_text_is_read_by_its_own_line_numbers_and_left_as_it_is(name: str, text: str, third: str, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     file = tmp_path / name
     file.write_bytes(text.encode())
-    read = Reader(answer(found(3, where="'it'"), found(0, where="the whole"), found(99, where="")))
+    read = Reader(answer(found(3, where="'it'"), found(0, where="the whole"), found(99, where="past the end"), found(99, where="")))
     assert main(Args(str(file), json=True), no_browser, read) == 1
     said = json.loads(capsys.readouterr().out)
-    assert [(f["where"], f["element"], f["text"]) for f in said["findings"]] == [("line 3, 'it'", "line 3", third), ("the whole", "", "")]
+    assert [(f["where"], f["element"], f["text"]) for f in said["findings"]] == [("line 3, 'it'", "line 3", third), ("the whole", "", ""), ("past the end", "", "")]
     assert name in read.prompts[0] and f"\n3. {third}" in read.prompts[0]
     assert file.read_bytes() == text.encode()
 
 
 @pytest.mark.parametrize("name, content, why", [
-    ("shot.png", b"\x89PNG\r\n\x1a\n\0", "not UTF-8 text"), ("core", b"a\0b", "not UTF-8 text"), ("old.html", "<p>Zwei Bänke</p>".encode("latin-1"), "not UTF-8 text"), ("rows.csv", b"a,b", "data"),
-    ("figure.svg", b"<svg/>", "a drawing"), ("empty.md", b" \n", "empty"), ("show", None, "a directory"),
+    ("core", b"a\0b", "not UTF-8 text"), ("old.html", "<p>Zwei Bänke</p>".encode("latin-1"), "not UTF-8 text"), ("rows.csv", b"a,b", "data"),
+    ("figure.svg", b"<svg/>", "a drawing"), ("empty.html", b" \n", "the file is empty"), ("show", None, "a directory"),
     ("bundle.js", b"x" * 200_001, "its first line alone"),
 ])
 def test_a_file_it_cannot_read_comes_back_unread_saying_why_and_unchanged(name: str, content: bytes | None, why: str, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     file = tmp_path / name
     file.mkdir() if content is None else file.write_bytes(content)
     code, said = run(file, capsys, [], Reader())
-    assert code == 2 and said["unread"].startswith(why if why != "empty" else "the file is empty")
+    assert code == 2 and said["unread"].startswith(why)
     assert content is None or file.read_bytes() == content
+
+
+def test_a_text_the_reader_answers_nothing_on_is_asked_of_once_and_unread_saying_why(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    file = tmp_path / "notes.md"
+    file.write_text("Two banks\n")
+    code, said = run(file, capsys, [], Reader(Unread("the reader gave no answer: exit 124"), answer(found(1))))
+    assert (code, said["findings"], said["unread"]) == (2, [], "the reader gave no answer: exit 124")
 
 
 def test_a_long_text_is_read_in_whole_lines_and_says_how_many_are_left(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
@@ -261,7 +268,7 @@ def test_a_long_text_is_read_in_whole_lines_and_says_how_many_are_left(tmp_path:
 
 
 @pytest.mark.parametrize("name, told, test, kinds", [
-    ("notes.md", "COLD-READER-DOCUMENT.md", "# AI prose tells", ["unclear", "strike", "too much", "tell", "place", "missing"]),
+    ("notes.md", "COLD-READER-DOCUMENT.md", "**Em dash overuse.**", ["unclear", "strike", "too much", "tell", "place", "missing"]),
     ("Panel.tsx", "COLD-READER-SOURCE.md", "## The strike test", ["unclear", "mark", "control", "strike", "too much", "place", "missing"]),
 ])
 def test_a_text_gets_the_reader_of_its_kind_and_is_on_no_side_of_the_trial(
@@ -283,6 +290,7 @@ def test_a_text_gets_the_reader_of_its_kind_and_is_on_no_side_of_the_trial(
     assert SCRIPT.with_name(told).read_text() in given["--system-prompt"] and test in given["--system-prompt"]
     assert "## The cold reader" in given["--system-prompt"] and "## One home per fact" in given["--system-prompt"]
     assert "## Wordings the user judges" not in given["--system-prompt"] and "--tried" not in ran[0]
+    assert "`chat`" not in given["--system-prompt"]
     assert json.loads(given["--schema"])["properties"]["findings"]["items"]["properties"]["kind"]["enum"] == kinds
     assert "line 1, the count" in capsys.readouterr().out
 

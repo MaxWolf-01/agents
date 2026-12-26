@@ -27,7 +27,8 @@ or a second click brings up is not read. A click on a file's page reaches no net
 server and changes nothing there: every request but a GET is refused, and nothing is sent on a socket.
 
 A page still loading after 8 s is read as it stands without what it loads from elsewhere, and one that never comes to
-rest as it stands then. A reader that gives no answer is asked once more, with the words alone.
+rest as it stands then. A page's reader that gives no answer is asked once more, with the words
+alone.
 
 Each run reads the file anew. In a page it leaves one `<meta name="cold-read">` line, which holds for the page's content
 as it stands: `read`, or `unread: <why>` where the page did not render or the reader gave no answer. Any later change to
@@ -100,9 +101,10 @@ if TYPE_CHECKING:
     from playwright.sync_api import Page, Playwright, Route, WebSocketRoute
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE.parent / "model-runs"), str(HERE.parent / "session-page")]
+sys.path[:0] = [str(HERE.parent / "model-runs"), str(HERE.parent / "session-page"), str(HERE.parent / "github")]
 
 import trial  # noqa: E402
+from change_summary import artifact_rules  # noqa: E402
 from session_dir import page_name  # noqa: E402
 
 MODEL_RUNS = HERE.parent / "model-runs" / "model-runs"
@@ -338,9 +340,9 @@ def instructions(how: Reader) -> str:
 
 
 def section(file: str, heading: str) -> str:
-    """The section of a skill's file under `heading`; the whole file where that is empty."""
+    """The section of a skill's file under `heading`; a catalogue's rules for a file where that is empty."""
     text = (HERE / file).read_text()
-    return re.search(rf"^## {re.escape(heading)}\n.*?(?=^## |\Z)", text, re.M | re.S)[0] if heading else text
+    return re.search(rf"^## {re.escape(heading)}\n.*?(?=^## |\Z)", text, re.M | re.S)[0] if heading else artifact_rules(text)
 
 
 def main(args: Args, browse: Callable[[str, Path], list[dict]] = chromium,
@@ -357,12 +359,12 @@ def main(args: Args, browse: Callable[[str, Path], list[dict]] = chromium,
             kind = kind_of(file, stood) if file else PAGE
             if kind == PAGE:
                 screens = [listed(s["after"], s["words"], EACH if at else LISTED) for at, s in enumerate(browse(args.page, shots))]
-                ask = partial(asked, screens)
             else:
                 screens = [lines_of(stood.decode())]
-                ask = partial(asked_of_text, screens[0], file.name)
             if not args.words:
-                findings = placed(answered(ask, shots, read or partial(reader, page=args.page, kind=kind)), screens)
+                read = read or partial(reader, page=args.page, kind=kind)
+                said = answered(screens, shots, read) if kind == PAGE else read(asked_of_text(screens[0], file.name), shots)
+                findings = placed(said, screens)
         except Unread as e:
             unread = str(e)
     if file and kind and file.read_bytes() != stood:
@@ -403,10 +405,10 @@ def kind_of(file: Path, content: bytes) -> str:
         text = "\0"
     if "\0" in text:
         raise Unread("not UTF-8 text, so there are no lines to read: a picture can be read in an HTML page that shows it")
-    if name.endswith((".html", ".htm")) and (WHOLE.search(text) or not FILLED.search(text)):
-        return PAGE
     if not text.strip():
         raise Unread("the file is empty")
+    if name.endswith((".html", ".htm")) and (WHOLE.search(text) or not FILLED.search(text)):
+        return PAGE
     return DOCUMENT if name.endswith(DOCUMENTS) else SOURCE
 
 
@@ -424,15 +426,15 @@ def lines_of(text: str) -> dict:
     return {"after": "", "words": words, "more": len(lines) - len(words)}
 
 
-def answered(ask: Callable[[list[Path]], str], shots: Path, read: Callable[[str, Path], list[dict]]) -> list[dict]:
-    """What the reader says to what `ask` makes of the pictures: with its pictures, or, where that brings no answer, of the words alone, which a slow line carries."""
+def answered(screens: list[dict], shots: Path, read: Callable[[str, Path], list[dict]]) -> list[dict]:
+    """What the reader says of the page: with its pictures, or, where that brings no answer, of the words alone, which a slow line carries."""
     pictures = sorted(shots.glob("*.jpg"), key=lambda p: int(p.stem))
     try:
-        return read(ask(pictures), shots)
+        return read(asked(screens, pictures), shots)
     except Unread:
         for picture in pictures:
             picture.unlink()
-        return read(ask([]), shots)
+        return read(asked(screens, []), shots)
 
 
 def struck(answer: dict) -> list[dict]:
@@ -536,8 +538,8 @@ def asked(screens: list[dict], pictures: list[Path]) -> str:
     return "\n".join(lines)
 
 
-def asked_of_text(screen: dict, name: str, pictures: list[Path]) -> str:
-    """The prompt for the reader of a text, which has no pictures."""
+def asked_of_text(screen: dict, name: str) -> str:
+    """The prompt for the reader of a text."""
     return "\n".join([f"The file {name}, its lines numbered:", "", *(f"{n}. {w['text']}" for n, w in enumerate(screen["words"], start=1)),
                       *([f"{screen['more']} more lines are not listed"] if screen["more"] else [])])
 
