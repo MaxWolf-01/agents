@@ -2268,6 +2268,9 @@ def a_restart() -> None:
     tmux("-f", "/dev/null", "new-session", "-d", "-s", "restart", "-x", "100", "-y", "20", shlex.join(["exec", sys.executable, str(recorder), str(typed_in)]))
     pane, pane_pid = tmux("display-message", "-p", "-t", "restart:", "#{pane_id} #{pane_pid}").split()
     in_pane = lambda session, status="idle": registered(session, status, pid=int(pane_pid), started=start_of(pane_pid), tmux=f"restart:@0.{pane}", cwd=theta)
+    # on a newer mx than any installed, or the hub would type /reload-plugins in beside what is checked
+    for session in (RESTARTED, AFTER):
+        page(HOME / ".claude/plugins/data/mx-MaxWolf-01/sessions" / session, "99.0.0\n")
     in_pane(RESTARTED)
     silent = socket.socket(socket.AF_UNIX)  # a peer that answers a request for its token and nothing else
     silent.bind(str(SCRATCH / "silent-peer.sock"))
