@@ -1598,6 +1598,25 @@ def test_a_finished_tree_never_committed_leaves_with_no_commit(tickets: Path, re
     assert said.out.endswith("no finished tree to retire\n") and (tickets / "csv-import.md").exists()
 
 
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_retire_removes_a_tracked_file_of_any_name_by_git(tickets: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Git keeps a tracked file, so it goes in the commit and none is taken for an untracked one, which
+    is moved to ~/logs, or deleted where a tracked source of its name redraws it."""
+    monkeypatch.setenv("HOME", str(repo / "home"))
+    ticket(tickets, "one-flow", status="done")
+    show = repo / "agent" / "show" / "one-flow"
+    show.mkdir(parents=True)
+    for name in ("größe.svg", "größe.mmd", "two words.txt"):
+        (show / name).write_text(name)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the tickets")
+    said = run(repo, "retire")
+    assert said.code == 0 and not show.exists() and not (repo / "home").exists(), said.said
+    assert git(repo, "status", "--porcelain") == "", "every removal is in the commit"
+    assert git(repo, "show", "HEAD~1:agent/show/one-flow/größe.svg") == "größe.svg"
+
+
 def test_a_new_ticket_cannot_take_a_retired_ones_slug(lamp: Project) -> None:
     """An edge onto the retired ticket would wait on the new one."""
     lamp.ticket("map-columns", status="done")

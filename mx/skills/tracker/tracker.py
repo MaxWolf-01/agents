@@ -1506,7 +1506,7 @@ def retire(dry_run: bool = False) -> int:
             print(f"  {path.relative_to(top)}")
         return 0
 
-    away = sorted_out(leaving, {top / name for name in git(top, "ls-files").splitlines()})
+    away = sorted_out(leaving, {top / name for name in named(git(top, "ls-files", "-z"))})
     refuse_uncommitted(away.tracked, top)
     if away.tracked:
         run(top, "git", "rm", "-q", *[str(path.relative_to(top)) for path in away.tracked])
@@ -2723,6 +2723,12 @@ def held_still() -> Iterator[None]:
         yield
     finally:
         HELD.reads = outer
+
+
+def named(listed: str) -> list[str]:
+    """The paths a git command given `-z` lists. Without it git quotes and escapes a name that is not
+    ASCII, and what it prints is no path."""
+    return [name for name in listed.split("\0") if name]
 
 
 def toplevel(start: Path) -> Path:
