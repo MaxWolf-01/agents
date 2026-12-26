@@ -5654,6 +5654,32 @@ def one_file_of_several_refused(w: World) -> None:
     settles("...and says which was not", True, lambda: "big.bin not saved: over 50 MB" in p.how())
 
 
+@scenario
+def a_box_at_half_height_stays_so(w: World) -> None:
+    """The box stepped to half the sidebar keeps that height through a resize of the window while the box is out of
+    sight: at the homepage, or with its sidebar folded away."""
+    p = w.pane()
+    v = w.view
+    tall = lambda: v.evaluate(f"Math.round({BOX}.querySelector('textarea').getBoundingClientRect().height)")
+    p.focus()
+    v.keyboard.press("Control+Alt+r")
+    settles("ctrl+alt+r in the box makes it half the sidebar", True, lambda: tall() > 300)
+    v.wait_for_timeout(400)
+    v.keyboard.press("Control+Alt+0")
+    until(lambda: w.current() is None, "the homepage")
+    v.set_viewport_size({"width": 1500, "height": 900})
+    v.wait_for_timeout(200)
+    p.enter()
+    settles("...still so after the window was resized at the homepage", (True, "half"), lambda: (tall() > 300, v.evaluate("localStorage.getItem('wc:box:step')")))
+    v.keyboard.press("Control+Alt+s")
+    until(lambda: not w.shown("session-side"), "the sidebar folded away")
+    v.set_viewport_size(VIEWPORT)
+    v.wait_for_timeout(200)
+    v.keyboard.press("Control+Alt+s")
+    until(lambda: w.shown("session-side"), "the sidebar back")
+    settles("...and after it was resized with the sidebar folded away", True, lambda: tall() > 300)
+
+
 # ---- running them
 
 def run(browser, scratch: Path, name: str) -> None:

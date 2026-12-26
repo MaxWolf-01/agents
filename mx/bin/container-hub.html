@@ -4506,7 +4506,10 @@ function stepBox(step = localStorage.getItem(BOX_STEP) === "half" ? "empty" : "h
   localStorage.setItem(BOX_HEIGHT, String(px));
   localStorage.setItem(BOX_STEP, step);
 }
-addEventListener("resize", () => { if (localStorage.getItem(BOX_STEP) === "half") stepBox("half"); });
+// half the sidebar as it is now, once it is in sight: a unit gone to or the sidebar unfolded gives it its size too
+new ResizeObserver(() => {
+  if (localStorage.getItem(BOX_STEP) === "half" && SIDES.session.clientWidth && boxes.get(current)?.area.checkVisibility()) stepBox("half");
+}).observe(SIDES.session);
 $("box-grip").ondblclick = () => stepBox("fit");
 $("box-grip").onpointerdown = (e) => {
   const grip = e.currentTarget, area = $("session-box").querySelector("textarea");
