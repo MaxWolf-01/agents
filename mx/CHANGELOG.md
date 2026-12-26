@@ -1,3 +1,7 @@
+## 1.2.5
+
+- The testing skill says what the suite refuses
+
 ## 1.2.4
 
 - A sandbox past its memory raises no notice
