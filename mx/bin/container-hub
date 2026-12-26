@@ -910,10 +910,17 @@ def read_log(agent: Path, repo: Path) -> tuple[str, dict[str, list[str]]]:
     for record in out.split("\x1e")[1:]:
         head, _, names = record.partition("\n")
         when, _, sids = head.partition("\x1f")
-        slugs = [next(g for g in m.groups() if g) for n in names.split("\n") if (m := TICKET_PATH.match(n.strip()))]
+        slugs = [next(g for g in m.groups() if g) for n in names.split("\n") if (m := TICKET_PATH.match(unquoted(n.strip())))]
         for sid in sids.split():
             by.setdefault(sid, []).extend((int(when), s) for s in slugs)
     return refs, {sid: list(dict.fromkeys(s for _, s in sorted(pairs, key=lambda p: -p[0]))) for sid, pairs in by.items()}
+
+
+def unquoted(name: str) -> str:
+    """A path as git names it, out of the quotes and the octal bytes it writes one outside ASCII in."""
+    if not name.startswith('"'):
+        return name
+    return re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8) & 255]), name[1:-1].encode()).decode(errors="replace")
 
 
 def refs_stamp(agent: Path) -> tuple | None:

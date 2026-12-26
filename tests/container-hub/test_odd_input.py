@@ -49,6 +49,14 @@ def test_one_unit_that_cannot_be_read_leaves_every_other_on_the_rail(w: InProces
     assert titles(w).keys() == ({ORCHESTRATOR} if breaks.startswith("a state") else {ORCHESTRATOR, STRANGER})
 
 
+# --- names
+
+def test_a_page_named_outside_ascii_in_a_tickets_show_directory_counts_for_its_ticket(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+    said = {"for-each-ref": "1f\n", "log": f'\x1e1798315270\x1f{ORCHESTRATOR}\n\n"show/csv/\\303\\234bersicht.html"\n'}  # as git 2.56.1 prints them
+    monkeypatch.setattr(w.hub, "git", lambda _, command, *args, **how: said[command])
+    assert w.hub.read_log(w.home, w.home) == ("1f\n", {ORCHESTRATOR: ["csv"]})
+
+
 def test_a_markdown_files_link_keeps_its_fragment_and_its_spaces(w: InProcess) -> None:
     text = b"[a](/home/x/notes.md#plan) [b](</home/x/a b.md>) [c](~/n%C3%BC.md) [d](/x/c%23.md)"
     html = w.hub.markdown_page(Path("n.md"), text).decode()
