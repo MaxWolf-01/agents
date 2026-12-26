@@ -641,6 +641,18 @@ def test_the_real_critic_comes_back_and_the_real_narrator_then_writes_a_record_t
     assert n.how == "written", n.why
 
 
+def test_a_log_with_a_line_cut_short_keeps_no_record_from_being_written(
+    notes: Path, worked_example: Path, unrecorded: Path, model: Callable[..., list[str]], attended: Path,
+) -> None:
+    """The log is every session's, so one line a full disk cut would stop each of them."""
+    attended.write_text('{"ts": "2026-12-26T10:00:00+00:00", "session_id": "another", "ver')
+    session_log.log("another", verb="render")
+    session_log.log("another", verb="allow")
+    model(RECORD)
+    assert narrate(worked_example, unrecorded).how == "written"
+    assert [entry.get("verb") for entry in session_log.entries()][:2] == ["render", "allow"]
+
+
 @pytest.mark.parametrize("words", ["keep both ---", "|-\n    this\n    ---\n    or that"])
 def test_an_answer_that_holds_three_dashes_reaches_the_record_whole(
     notes: Path, worked_example: Path, unrecorded: Path, model: Callable[..., list[str]], words: str,
