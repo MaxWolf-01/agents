@@ -448,7 +448,7 @@ class Args:
     (page_cache.py says how). A copy is never refreshed, so a page linking an address whose content
     moves is measured against the day it was first fetched."""
     json: bool = False
-    """Emit findings as a JSON array. Schema: [{"file": str, "width": int, "kind": "escapes"|"overlap"|"tight"|"clipped"|"unmeasurable", "where": str, "el": str, "text": str, "by": float, "box": {"x","y","w","h"}, "crop": str|null}], and a clipped finding adds "cutters": [str], every box that cuts off what the boxes inside it left showing."""
+    """Emit findings as a JSON array. Schema: [{"file": str, "width": int, "kind": "escapes"|"overlap"|"tight"|"clipped"|"unmeasurable", "where": str, "el": str, "text": str, "by": float, "box": {"x","y","w","h"}, "crop": str|null}], `crop` null without --crops and for a finding past the page's edge, and a clipped finding adds "cutters": [str], every box that cuts off what the boxes inside it left showing."""
 
 
 def chromium(args: Args) -> list[dict]:  # pragma: no cover: drives Chromium, which test_render_lint.py's checks run
@@ -514,6 +514,11 @@ def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
             f["width"] = width
             if args.crops:
                 b, m = f["box"], 24
+                # not the window's height: a page laid out in vh outgrows the window made as tall as it
+                wide, tall = (page.evaluate(f"document.documentElement.{side}") for side in ("scrollWidth", "scrollHeight"))
+                if b["x"] - m >= wide or b["y"] - m >= tall or b["x"] + b["w"] + m <= 0 or b["y"] + b["h"] + m <= 0:
+                    found.append(f)  # past the page's edge, where there is nothing to picture
+                    continue
                 out = args.crops / f"{Path(path).stem}-{before + len(found) + 1:02d}-{f['kind']}.png"
                 page.screenshot(path=str(out), full_page=True, clip={"x": max(0, b["x"] - m), "y": max(0, b["y"] - m), "width": b["w"] + 2 * m, "height": b["h"] + 2 * m})
                 f["crop"] = str(out)
