@@ -51,7 +51,6 @@ import hashlib
 import json
 import mimetypes
 import re
-import shutil
 import socket
 import subprocess
 import sys
@@ -379,15 +378,35 @@ def make_server(root: Path, items: list[dict], log: Path, scale: str, host: str,
             self.send_file(file)
 
         def send_file(self, file: Path) -> None:
-            """Streamed rather than read whole: a file here may be a video of several GB."""
-            self.send_response(200)
+            """Streamed rather than read whole: a file here may be a video of several GB. The part a Range names where one is
+            asked for, which Safari on a phone needs to play a video at all and other browsers to seek in one."""
+            size = file.stat().st_size
+            start, end, part = 0, size - 1, re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
+            if part and any(part.groups()):
+                first, last = part.groups()
+                start = int(first) if first else max(size - int(last), 0)
+                end = min(int(last), size - 1) if first and last else size - 1
+                if start > end:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    return self.end_headers()
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            else:
+                self.send_response(200)
+            self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Type", mimetypes.guess_type(file.name)[0] or "application/octet-stream")
-            self.send_header("Content-Length", str(file.stat().st_size))
+            self.send_header("Content-Length", str(end - start + 1))
             self.send_header("Cache-Control", "max-age=86400")   # a sha's bytes never change
             self.end_headers()
             with file.open("rb") as f:
+                f.seek(start)
+                left = end - start + 1
                 try:
-                    shutil.copyfileobj(f, self.wfile)
+                    while left and (data := f.read(min(left, 1 << 16))):
+                        self.wfile.write(data)
+                        left -= len(data)
                 except (BrokenPipeError, ConnectionResetError):
                     pass   # the page moved on before the file finished
 
