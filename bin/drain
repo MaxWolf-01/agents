@@ -852,7 +852,8 @@ def forget(run: str) -> None:
 
 def parsed(out: Path) -> dict:
     """The last line of an item's output that is a JSON object, empty where none is."""
-    for line in reversed(out.read_text(errors="replace").splitlines() if out.exists() else []):
+    # At newlines alone: `splitlines` also cuts at U+2028 and its like, which JSON leaves as they are in a title.
+    for line in reversed(out.read_text(errors="replace").split("\n") if out.exists() else []):
         try:
             if isinstance(said := json.loads(line), dict):
                 return said

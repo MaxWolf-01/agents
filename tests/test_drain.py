@@ -763,7 +763,7 @@ class Desktop:
         return 0, json.dumps({"item": item, "title": f"item {item}"}), ""
 
     def log(self, kind: str) -> list[dict]:
-        return [e for line in self.own.says("log", "--json", "--every").splitlines() if (e := json.loads(line))["type"] == kind]
+        return [e for line in self.own.says("log", "--json", "--every").split("\n")[:-1] if (e := json.loads(line))["type"] == kind]
 
 
 @pytest.fixture
@@ -830,6 +830,15 @@ def test_how_an_item_ended_is_in_the_log(desktop: Desktop, answer: object, outco
     desktop.stand.run(lambda: bool(desktop.log("end")))
     end = desktop.log("end")[0]
     assert (end["outcome"], end["error"]) == (outcome, error)
+
+
+def test_a_title_with_a_line_separator_in_it_is_a_title(desktop: Desktop) -> None:
+    said = json.dumps({"item": "8", "title": "one\u2028two\x85"}, ensure_ascii=False)
+    desktop.answers["one"] = lambda command: (0, f"at work\n{said}\n", "")
+    desktop.own.says("set", BUDGET, "--rate", "1")
+    desktop.stand.run(lambda: bool(desktop.log("end")))
+    end = desktop.log("end")[0]
+    assert (end["outcome"], end["item"], end["title"]) == ("done", "8", "one\u2028two\x85")
 
 
 def test_a_connection_that_is_gone_is_no_failure_of_an_item(desktop: Desktop) -> None:
