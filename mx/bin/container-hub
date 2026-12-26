@@ -6639,12 +6639,26 @@ def view_digest() -> dict:
 
 
 def view_digest_of(view: dict, details: dict[str, str]) -> dict:
-    index = rail_index(view)
-    numbers = {"usage": index.pop("usage"), "spender": index.pop("spender", None), "agent_hours": index.pop("agent_hours", None),
-               "accounts": account_names(view), "rows": {u["unit"]: {k: u.pop(k) for k in ROW} for u in index["units"]}}
-    units = sorted(({k: v for k, v in u.items() if k != "number"} for u in index["units"]), key=lambda u: u["unit"])
-    index = [units, index.get("judged")]
+    global ROW_DIGESTS
+    ROW_DIGESTS = held = {u["unit"]: row_digest(u) for u in view["units"]}
+    numbers = {"usage": view["usage"], "spender": view.get("spender"), "agent_hours": view.get("agent_hours"),
+               "accounts": account_names(view), "rows": {key: rows for key, (_, _, rows) in held.items()}}
+    index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("judged")]
     return {"index": hashlib.sha1(json.dumps(index, sort_keys=True).encode()).hexdigest(), "numbers": numbers, "units": details}
+
+
+ROW_DIGESTS: dict[str, tuple[dict, str, dict]] = {}
+"""Each unit as view_digest_of last digested it, unnumbered, with the digest of its row of the rail's index but for its
+numbers (ROW), and those: a round digests the units it read again alone."""
+
+
+def row_digest(unit: dict) -> tuple[dict, str, dict]:
+    unit = {**unit, "number": None}
+    if (held := ROW_DIGESTS.get(unit["unit"])) and held[0] == unit:
+        return held
+    row = rail_index({"units": [unit]})["units"][0]
+    numbers = {k: row.pop(k) for k in ROW}
+    return unit, hashlib.sha1(json.dumps(row, sort_keys=True).encode()).hexdigest(), numbers
 
 
 ROW = ("context", "visited", "needs_you", "agent_opened_at")
