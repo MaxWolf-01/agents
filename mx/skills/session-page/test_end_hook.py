@@ -410,5 +410,17 @@ def test_a_session_that_ends_without_the_network_waits_on_neither_it_nor_the_com
     assert committed(agent) == [f"sessions/{worked_example.name}/{path}" for path in RECORDS]
 
 
+@pytest.mark.starts_process
+def test_a_clone_under_show_keeps_no_record_from_history(agent: Path, worked_example: Path) -> None:
+    """git adds no path that holds a `.git`, and refuses every other path named beside it."""
+    clone = worked_example / "show" / "demo"
+    clone.mkdir(parents=True)
+    git(clone, "init", "-q")
+    (clone / "index.html").write_text("a demo\n")
+    said = end_hook.commit_records(worked_example)
+    assert said.startswith("committed "), said
+    assert committed(agent) == [f"sessions/{worked_example.name}/{path}" for path in sorted([*RECORDS, "show/demo/index.html"])]
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

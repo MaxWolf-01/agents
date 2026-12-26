@@ -154,7 +154,8 @@ def artefacts(directory: Path, agent: Path) -> list[str]:
     Raises RuntimeError, git's own words, where git cannot say which files it ignores, and OSError
     where `show/` cannot be walked."""
     show = directory / ARTEFACTS
-    files = sorted(path.relative_to(show).as_posix() for path in show.rglob("*") if path.is_file())
+    files = sorted(path.relative_to(show).as_posix() for path in show.rglob("*")
+                   if path.is_file() and ".git" not in path.relative_to(show).parts)  # git adds no path that holds one
     if not files:
         return []
     # -z on both ends: without it git quotes a path holding a non-ASCII character
