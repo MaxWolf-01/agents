@@ -70,8 +70,10 @@
 #          a caller no message reaches, and promises it none. A
 #          call that is interrupted (INT, TERM, HUP) inside the window stops
 #          the job and exits 130; one whose runner dies there without a
-#          status line exits 4. A job that ends inside the window sends its
-#          agent no message: the call returns its output.
+#          status line exits 4. One that is killed outright (KILL) leaves
+#          its command running, as if its window had passed. A job that ends
+#          inside the window sends its agent no message: the call returns its
+#          output.
 #          Output past 10000 characters, the command's or a running one's so
 #          far, is not printed: in its place `call` prints one line saying the
 #          exit (for a command that ended), the output's size in lines and
@@ -90,7 +92,7 @@
 #   running
 #          the jobs that still run, oldest first, one line each: its name, its
 #          start and its command (the --as text where it has one). A call is
-#          one only once it has returned without its job. --session lists
+#          one only once it has left its job running. --session lists
 #          those of one session: the ones it started, and the ones of an agent
 #          spawned for it ($MX_ORIGIN_SESSION). --json prints an array, the
 #          empty one where none runs:
@@ -170,7 +172,7 @@
 #            [redacted]; the file holds them whole
 #   claim    a directory: whichever of a call and its runner makes it says how
 #            the job ends, so a call without one, nor a status file, has not
-#            returned yet
+#            returned yet, nor been killed
 #   prev/    the previous run's log, meta and status, moved here when a run
 #            replaced it
 #   meta     written by the runner on entry, one key=value per line: pid,
@@ -187,7 +189,7 @@
 #            call (1 for `job call`), as (the text given with
 #            --as, on one line, a call's line ends as `;`, else empty), and
 #            cmd last. A call's session, agent, unknown and as are empty
-#            until it returns without its job.
+#            until it leaves its job running.
 #            A job waits on max while its meta says tty=1, it has no
 #            status file, and its runner lives
 #   kept     the messages that did not reach the agent, each under the line saying when and why
@@ -371,11 +373,12 @@ cmd_call() {
         [ -n "$asked" ] || ask_for_agent
         read_agent "$answer_by" <&"$answer"
         write_agent "$as"
-        if mkdir "$dir/claim" 2>/dev/null; then moved=1; rm -f "$dir/argv"; else until_event job "$dir"; fi ;;
+        if mkdir "$dir/claim" 2>/dev/null; then moved=1; rm -f "$dir"/{argv,caller}; else until_event job "$dir"; fi ;;
     esac
     [ -z "$asked" ] || kill_tree "$asked"
     case $event in
-        gone)    output "exit 4, " ""
+        gone)    mkdir "$dir/claim" 2>/dev/null  # this call tells it, and the runner's reminder does not
+                 output "exit 4, " ""
                  echo "job: $name's runner $detail died without a status line" >&2
                  exit 4 ;;
         removed) echo "job: $name was removed before this call saw its end" >&2
@@ -436,8 +439,8 @@ start() {
     # after the end. `resume` calls itself, as bash leaves a loop whose job is stopped. The login shell is not there from
     # the start, since it reads its startup files first. tmux starts the leader with the signals ignored that stop a
     # command asking for the terminal, which a shell cannot undo.
-    line=$(printf 'resume() { [ $? != 148 ] || { fg; resume; }; }; JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_UNTIL_STOPPED=%q JOB_CALL=%q %q %q __exec %q; resume >/dev/null 2>&1; exec -l "$SHELL"' \
-        "$state_root" "$awake" "$tty" "$until_stopped" "$call" "$BASH" "$self" "$name")
+    line=$(printf 'resume() { [ $? != 148 ] || { fg; resume; }; }; JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_UNTIL_STOPPED=%q JOB_CALL=%q JOB_CALLER=%q %q %q __exec %q; resume >/dev/null 2>&1; exec -l "$SHELL"' \
+        "$state_root" "$awake" "$tty" "$until_stopped" "$call" "$$" "$BASH" "$self" "$name")
     tmux new-session -d -P -F '#{pid} #{session_id} #{pane_id} #{socket_path}' -s "$session" -c "$cwd" \
         /usr/bin/env --default-signal=TTIN,TTOU "$BASH" -mc "$line" > "$session_file" || {
         tmux has-session -t "=$session" 2>/dev/null && die "a tmux session $session exists that this job has no record of creating; close it or pick another name"
@@ -522,7 +525,7 @@ retire() {
         ends_in 5
         until_event pid "$(metaval pid "$meta")" ends "$ends"
     fi
-    rm -f "$dir/env" "$dir/argv" "$dir/agent"
+    rm -f "$dir"/{env,argv,agent,caller}
     rmdir "$dir/claim" 2>/dev/null
     # A run that never wrote meta (a failed start) left nothing to keep, and
     # the run before it is still the previous one.
@@ -657,9 +660,8 @@ cmd_exec() {
     [ "$notifies" = 0 ] || as_caller notify withdraw "job-$name"
     # Still there where the command never started.
     [ ! -e "$dir/env" ] || rm -f "$dir/env"
-    # A call that has returned without its job wrote who to tell. Else the call tells the end, and forgets the job, this
-    # runner with it, once it sees the status line.
-    [ "$call" = 0 ] || mkdir "$dir/claim" 2>/dev/null || agent=$(metaval agent "$meta")
+    # Where the call tells the end, it forgets the job, this runner with it, once it sees the status line.
+    [ "$call" = 0 ] || call_tells
     # Written aside and moved into place, so whoever sees the file sees it whole.
     secs=$(( EPOCHSECONDS - started ))
     printf 'exit=%s ended=%s secs=%s\n' "$rc" "$(iso)" "$secs" > "$status.new"
@@ -673,6 +675,46 @@ cmd_exec() {
     # nothing can follow.
     own_tmux set-option -t "$session_id" destroy-unattached on
     exit "$rc"
+}
+
+# Writes the process of the call that started this runner, and those above it, nearest first, to `caller`. None where the
+# call's pid is of another namespace, as in a sandbox, and names a stranger here or nobody.
+note_caller() {
+    local words=() at=$JOB_CALLER above=() key above_it
+    { mapfile -d '' -t words < "/proc/$at/cmdline"; } 2>/dev/null
+    [[ " ${words[*]} " == *" call $name "* ]] || return
+    while [ "$at" != 0 ]; do
+        above+=("$at") above_it=0
+        while read -r key above_it _ && [ "$key" != PPid: ]; do above_it=0; done 2>/dev/null < "/proc/$at/status"
+        at=$above_it
+    done
+    echo "${above[*]}" > "$dir/caller"
+}
+
+# Reads what note_caller wrote into `calling` and `above`.
+read_caller() { calling= above=; { read -r calling above < "$dir/caller"; } 2>/dev/null; }
+
+# Whether the call still tells its job's end itself, having neither returned without its job nor been killed. Otherwise
+# `agent` is who a message tells. Whichever of the call and the runner makes `claim` settles it.
+call_tells() {
+    local calling above
+    read_caller
+    [ -z "$calling" ] || [ -e "/proc/$calling/exe" ] || [ -d "$dir/claim" ] || leave_running
+    mkdir "$dir/claim" 2>/dev/null && return
+    agent=$(metaval agent "$meta")
+    return 1
+}
+
+# A call that was killed leaves its command running, as one whose window has passed does: this writes what that one writes.
+leave_running() {
+    local asked answer answer_by
+    ask_for_agent as_caller env MX_ABOVE="$above"
+    read_agent "$answer_by" <&"$answer"
+    kill_tree "$asked"
+    [ "$(run_dir)" = "$dir" ] || return
+    write_agent "${argv[0]}"
+    mkdir "$dir/claim" 2>/dev/null
+    rm -f "$dir"/{argv,caller}
 }
 
 # The directory this runner's run is in: the job's, or its prev/ once a later run took the name; none once it is removed.
@@ -739,8 +781,9 @@ waits_on_max() {
 # One reminder at each mark, each waiting to be taken until the next is due; and word of the runner's own end, should it be
 # killed, since nothing else would tell of the job again.
 remind() {
-    local marks=() i due ends event= detail
+    local marks=() i due ends event= detail calling= above=
     trap '' TERM  # `job stop` sends it to the runner's whole group, and the command may live on
+    [ "$call" = 0 ] || { note_caller; read_caller; }
     if [ "$until_stopped" = 0 ]; then
         read -ra marks <<<"${remind_at:-3600 14400 43200 86400}"
         [ "$call" = 0 ] || mapfile -t marks < <(printf '%s\n' "${remind_call_at:-300}" "${marks[@]}" | sort -nu)
@@ -748,7 +791,7 @@ remind() {
     for i in "${!marks[@]}"; do
         due=$(( started + marks[i] - EPOCHSECONDS ))
         ends_in "$(( due > 0 ? due : 0 ))"
-        until_event pid $$ ends "$ends"
+        until_runner_ends "$ends"
         [ "$event" = deadline ] || break
         # A call that has not returned holds its agent, and tells it of the job itself.
         if [ "$call" = 1 ]; then
@@ -759,14 +802,19 @@ remind() {
         message "Job $name is still running" ", $(span "${marks[i]}") after it started: \`$(said_command)\`. \`job log $name\` shows its output." \
             "$(( ${marks[i+1]:-$(( marks[i] + ${message_wait:-86400} ))} - marks[i] ))"
     done
-    [ "$event" = gone ] || until_event pid $$
-    if [ "$call" = 1 ]; then
-        if mkdir "$dir/claim" 2>/dev/null; then return; fi
-        agent=$(metaval agent "$meta")
-    fi
+    [ "$event" = gone ] || until_runner_ends
+    if [ "$call" = 1 ] && call_tells; then return; fi
     [ -z "$agent" ] || message "Job $name lost its runner" \
         " after $(span "$(( EPOCHSECONDS - started ))"), so nothing will tell how it ends: \`$(said_command)\`. \`job log $name\` shows its output." \
         "${message_wait:-86400}"
+}
+
+# until_runner_ends [<ends>]: until_event for the runner's end, which sees to a call that is killed before.
+until_runner_ends() {
+    while until_event pid $$ call "$calling" ends "${1-}"; [ "$event" = left ]; do
+        [ -d "$dir/claim" ] || leave_running
+        calling=
+    done
 }
 
 # message <subject> <rest> <secs>: gives the agent the message that <subject> begins within <secs>, or keeps it under why
@@ -912,6 +960,7 @@ until_event() {
 #   asks            the <job> waits for input in its pane, where <asks> is given
 #   removed         <job> was removed or holds another run now, or <file>'s directory is gone
 #   gone <pid>      the job's runner, or process <pid>, ended without writing one
+#   left            process <call> ended
 #   watch           <log> holds a match of the extended regex <watch>
 #   stalled <secs>  <log> was last written <stall> seconds ago or more
 #   deadline        <ends> has passed
@@ -1013,6 +1062,7 @@ sub look {
     my $over = defined $o{ends} && up() * 100 >= $o{ends};
     return ('watch', 1) if unread() && ($over || up() >= $read + $LOG_GAP) && matches();
     return ("gone $pid", !defined $file) if $ended;
+    return ('left', 1) if defined $o{call} && ended($o{call});
     if ($job && !defined $pid) { push @due, my $by = $born + $START; return ('gone (none)', 1) if up() >= $by }
     if (defined $o{stall} and my $written = (Time::HiRes::stat($log))[9]) {
         my $quiet = Time::HiRes::time() - $written;

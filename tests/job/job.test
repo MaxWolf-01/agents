@@ -733,6 +733,8 @@ unknown_in() { "$job" log "$1" | sed -n 's/^-- whether an agent started this job
 
 # A job hands the agent's address on as it got it, in the environment the job was started from.
 mkdir -p "$scratch/stand-in"
+printf '#!/bin/sh\nuntil [ -e "$1" ]; do sleep 0.1; done\n' > "$scratch/until-there"
+chmod +x "$scratch/until-there"
 cat > "$scratch/stand-in/session-message" <<'END'
 #!/usr/bin/env bash
 case $1 in
@@ -780,6 +782,29 @@ check "a call whose agent's address does not come returns as its window ends all
 check "and has no answer waited for behind it" "gone session-message address gave no answer in 5 s" \
     "$(kill -0 "$(cat "$scratch/heard.pid")" 2>/dev/null || echo gone) $(unknown_in jt-call-in-time)"
 "$job" rm jt-call-in-time >/dev/null
+# kill_call <job> <--as> <command>...: starts a call, and kills it outright once its command runs.
+kill_call() {
+    stood_in "$job" call "$1" --within 60 --as "$2" -- "${@:3}" >/dev/null 2>&1 &
+    "$job" wait --status "$JOB_STATE_DIR/$1/env" --log /dev/null --deadline 20 >/dev/null
+    until [ ! -e "$JOB_STATE_DIR/$1/env" ]; do sleep 0.1; done
+    pkill -9 -f " call $1 --within 60"
+    wait $!
+}
+until_there() { for _ in $(seq 100); do [ -s "$1" ] && return; sleep 0.1; done; }  # `heard` empties its file
+JOB_REMIND_CALL_AT=4 JOB_REMIND_AT=30 kill_call jt-call-killed 'nap' "$scratch/until-there" "$scratch/killed-ends"
+until_there "$JOB_STATE_DIR/jt-call-killed/claim"
+check "a call that was killed leaves a job running, its agent's" '["jt-call-killed","s-any","nap"]' \
+    "$("$job" running --json | jq -c '.[] | select(.job == "jt-call-killed") | [.job, .session, .as]')"
+until_there "$scratch/heard"
+touch "$scratch/killed-ends"
+told jt-call-killed
+check "and its agent hears of it as of any it was told of" "Job jt-call-killed is still running
+Job jt-call-killed ended with exit 0" "$(heard "$scratch/heard" | tr '|' '\n' | grep -A1 -x -- --subject | grep ^Job)"
+rm -f "$scratch/heard.asked"
+UNTIL=$scratch/killed-tells kill_call jt-call-killed-late 'nap' bash -c 'until [ -e "$0" ]; do sleep 0.1; done; touch "$1"' "$scratch/heard.asked" "$scratch/killed-tells"
+told jt-call-killed-late
+check "also where the command ends as the agent is asked for" "Job jt-call-killed-late ended with exit 0" \
+    "$(heard "$scratch/heard" | tr '|' '\n' | grep -A1 -x -- --subject | grep ^Job)"
 # The call, its window over, and the runner, its command asking for input, each write the job's meta: held at its lock, both
 # wait, and once it is free neither has undone the other's.
 both=$JOB_STATE_DIR/jt-both-write
