@@ -38,8 +38,8 @@ def deliver(text: str, address: dict, deadline: float, *, sender: str = "", subj
     inbox.mkdir(parents=True, exist_ok=True)
     whole = inbox / f"{message['id']}.new"
     whole.write_text(json.dumps(message))
-    whole.rename(inbox / f"{session}@{pid}@{started}@{message['id']}.json")
     try:
+        whole.rename(inbox / f"{session}@{pid}@{started}@{message['id']}.json")
         taken(inbox, message["id"], hold)
     except SystemExit:
         for file in inbox.glob(f"*@{message['id']}.json"):
