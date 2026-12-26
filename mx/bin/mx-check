@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Say what this machine lacks for mx's commands and hooks, and what each tool is for.
+#
+# Usage: mx-check [--json | --hook]
+#   --json  a list of {"tool": "str", "kind": "required|optional", "found": "path, or null",
+#           "for": "str"}
+#   --hook  as a Claude Code SessionStart hook: a message to the user where uv is missing, and
+#           nothing otherwise
+#
+# It installs nothing. Exit 0 with every required tool found, 1 with one missing, 2 on a usage
+# error; --hook always exits 0.
+#
+# Examples:
+#
+#   mx-check
+#   mx-check --json | jq -r '.[] | select(.found == null) | .tool'
+
+set -uo pipefail
+
+# kind | commands, any one of which will do | what mx uses it for
+tools='required|uv|every hook and most commands, which are Python scripts it runs
+required|git|the tracker, dispatch and reviews
+required|tmux|job, spawn and dispatch, which run long commands and agents in its sessions
+required|jq|dispatch, which finds the installed mx with it
+optional|bun|the CLIs and prototypes the skills write in TypeScript
+optional|chromium google-chrome chrome|render-lint and cold-read, which look at a page in it
+optional|gh|pull requests and issues, and the links to them on the board
+optional|make|the default setup of a dispatched worktree, make install'
+
+case ${1:-} in
+    -h|--help) sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    ''|--json|--hook) ;;
+    *) echo "mx-check: unknown argument: $1 (mx-check --help)" >&2; exit 2 ;;
+esac
+
+if [ "${1:-}" = --hook ]; then
+    command -v uv >/dev/null ||
+        echo '{"systemMessage": "mx needs uv, which is not on PATH: until it is, none of its hooks run and most of its commands fail. Install it from https://docs.astral.sh/uv, then have Claude run mx-check, which names what else is missing."}'
+    exit 0
+fi
+
+row() { # <kind> <tool> <where it is, or empty> <what for>
+    if [ "$form" = --json ]; then
+        rows+=("{\"tool\": \"$2\", \"kind\": \"$1\", \"found\": ${3:+\"}${3:-null}${3:+\"}, \"for\": \"$4\"}")
+        return
+    fi
+    local word=ok colour=32
+    if [ -z "$3" ]; then
+        word=missing colour=31
+        [ "$1" = required ] || { word=optional colour=33; }
+    fi
+    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+        printf '\033[%sm%-8s\033[0m  %-8s  %s\n' "$colour" "$word" "$2" "$4"
+    else
+        printf '%-8s  %-8s  %s\n' "$word" "$2" "$4"
+    fi
+}
+
+form=${1:-} missing=() rows=()
+while IFS='|' read -r kind commands use; do
+    tool=${commands%% *} found=
+    for command in $commands; do
+        found=$(command -v "$command") && break
+    done
+    row "$kind" "$tool" "$found" "$use"
+    [ -n "$found" ] || [ "$kind" = optional ] || missing+=("$tool")
+done <<< "$tools"
+
+if [ "$form" = --json ]; then
+    (IFS=,; echo "[${rows[*]}]")
+elif [ ${#missing[@]} -eq 0 ]; then
+    echo "mx has every tool it requires here"
+else
+    echo "required and missing: ${missing[*]}. uv installs from https://docs.astral.sh/uv, the others from your package manager"
+fi
+[ ${#missing[@]} -eq 0 ]

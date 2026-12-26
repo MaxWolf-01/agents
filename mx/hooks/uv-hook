@@ -1,0 +1,6 @@
+#!/bin/sh
+# Usage: uv-hook <hook> [args...]
+#   runs <hook>, a uv script, and does nothing where uv is not on PATH: Claude Code shows the
+#   user each hook that fails, on every prompt. `mx-check --hook` is what tells them.
+command -v uv >/dev/null 2>&1 || exit 0
+exec "$@"

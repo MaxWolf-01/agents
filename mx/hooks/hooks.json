@@ -5,12 +5,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/handoff/checkpoint.py checkpoint",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/skills/handoff/checkpoint.py checkpoint",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/live_hook.py",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/live_hook.py",
             "async": true
           }
         ]
@@ -22,7 +22,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/write_hook.py",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/write_hook.py",
             "timeout": 30
           }
         ]
@@ -33,22 +33,22 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/handoff/checkpoint.py checkpoint",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/skills/handoff/checkpoint.py checkpoint",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/plugin_updates.py",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/hooks/plugin_updates.py",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/live_hook.py",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/live_hook.py",
             "async": true
           },
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/answer_hook.py",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/answer_hook.py",
             "async": true
           }
         ]
@@ -60,7 +60,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/handoff/checkpoint.py ended $PPID"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/skills/handoff/checkpoint.py ended $PPID"
           }
         ]
       },
@@ -68,7 +68,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/end_hook.py"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/end_hook.py"
           }
         ]
       }
@@ -79,7 +79,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/handoff/checkpoint.py started $PPID",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/skills/handoff/checkpoint.py started $PPID",
             "timeout": 30
           }
         ]
@@ -88,7 +88,17 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/plugin_updates.py",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/hooks/plugin_updates.py",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/mx-check --hook",
             "timeout": 10
           }
         ]
@@ -98,7 +108,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/start_hook.py",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/start_hook.py",
             "timeout": 30
           }
         ]
@@ -109,7 +119,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/stop_hook.py",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/stop_hook.py",
             "timeout": 30,
             "statusMessage": "session page: rendering the turn"
           }
@@ -122,7 +132,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/self_matching_pkill.py",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/hooks/self_matching_pkill.py",
             "timeout": 10
           }
         ]
@@ -131,7 +141,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/live_hook.py",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/live_hook.py",
             "async": true
           }
         ]
@@ -142,7 +152,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/live_hook.py",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/skills/session-page/live_hook.py",
             "async": true
           }
         ]
