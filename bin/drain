@@ -15,7 +15,7 @@ A job is a file drain/jobs/<name>.toml:
 
     command = "now"                               # split as a shell would, `~` expanded, run in the home directory
     budgets = ["agy/gemini", "claude/personal"]   # what it may run on, the preferred first; it runs on no other
-    minutes = 60                                  # optional: an item still running then has failed
+    minutes = 60                                  # optional: an item still running then has failed; at most a week's
 
     <command> --left --budget B    prints {"new": n, "backfill": n}
     <command> --one --budget B     does one item, the newest new one first, and prints {"item": id, "title": str}
@@ -1117,10 +1117,12 @@ def load_jobs() -> tuple[dict[str, Job], list[str]]:
             command = tuple(os.path.expanduser(part) for part in shlex.split(said["command"]))
             if not command:
                 raise ValueError("its command is empty")
-            jobs[path.stem] = Job(path.stem, command, tuple(said["budgets"]), float(said.get("minutes", 60)))
+            if not 0 < (minutes := float(said.get("minutes", 60))) <= WEEK / 60:
+                raise ValueError(f"minutes is above 0 and at most a week's {WEEK // 60}, not {minutes:g}")
+            jobs[path.stem] = Job(path.stem, command, tuple(said["budgets"]), minutes)
         except KeyError as e:
             errors.append(f"{path}: it lacks {e}")
-        except (OSError, ValueError, TypeError, AttributeError) as e:
+        except (OSError, ValueError, TypeError, AttributeError, OverflowError) as e:
             errors.append(f"{path}: {e}")
     return jobs, errors
 

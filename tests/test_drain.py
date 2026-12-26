@@ -569,6 +569,8 @@ def test_the_status_reads_as_a_page_of_what_there_is(own) -> None:
     ('command = "x"', "it lacks 'budgets'"), ('command = ""\nbudgets = ["agy/3p"]', "its command is empty"),
     ('command = "x"\nbudgets = ["agy/3p"]\nminute = 3', "no field of a job: minute"), ("command", "="),
     ('command = "x"\nbudgets = ["here"]', "not ['here']"),
+    *((f'command = "x"\nbudgets = ["agy/3p"]\nminutes = {minutes}', why) for minutes, why in (
+        ("inf", "not inf"), ("nan", "not nan"), ("-5", "not -5"), ("0", "not 0"), ("1" + "0" * 400, "too large"))),
 ])
 def test_a_job_file_that_is_none_is_named_with_why(own, text: str, why: str) -> None:
     own.job("x", text)
