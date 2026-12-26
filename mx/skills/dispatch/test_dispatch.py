@@ -2404,7 +2404,7 @@ def reviewed_unmerged(toy: Path, makefile: str = "") -> tuple[str, str]:
 @pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_childs_review_with_merge_merges_it_into_its_parents_branch_and_leaves_main(toy: Path) -> None:
-    """`/mx:dispatch`, the tick's step 1, a child ticket: its merge into the parent's branch and the
+    """`/mx:dispatch`'s TREE.md, Landing a child: its merge into the parent's branch and the
     check are `review --merge`'s own; the child waits in `review` for its parent's ruling, and
     nothing reaches main."""
     agent = toy / "agent"
