@@ -181,7 +181,8 @@
 #            session by, as `session-message` prints it), both empty when no
 #            agent did, unknown (why that could not be told, else empty),
 #            origin (the caller's $MX_ORIGIN_SESSION: the address of the
-#            session an agent was spawned for, or its bare id), call (1 for `job call`), as (the text given with
+#            session an agent was spawned for, or its bare id),
+#            call (1 for `job call`), as (the text given with
 #            --as, on one line, a call's line ends as `;`, else empty), and
 #            cmd last.
 #            A job waits on max while its meta says tty=1, it has no
@@ -663,7 +664,6 @@ waits_on_max() {
 remind() {
     local marks i
     read -ra marks <<<"${remind_at:-3600 14400 43200 86400}"
-    # Of the calls still running after 30 s, nine in ten end within 4 minutes more (agent/research/37).
     [ "$call" = 0 ] || marks=("${remind_call_at:-300}" "${marks[@]}")
     for i in "${!marks[@]}"; do
         sleep "$(( (w = started + marks[i] - $(now)) > 0 ? w : 0 ))"
