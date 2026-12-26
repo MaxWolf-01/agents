@@ -3004,7 +3004,7 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     WATCH.settled()
     limits = [{**row, **COMMON["plans"].get(row["account"], {})} for row in usage(COMMON["inputs"])]
     return {"units": rail_order(units), "usage": limits, "spender": COMMON["spender"],
-            "agent_hours": (hours := COMMON["agent_hours"]) and hours | ({"purposes": COMMON["purposes"]} if COMMON["purposes"] else {}),
+            "agent_hours": (hours := COMMON["agent_hours"]) and hours | {"purposes": COMMON["purposes"]},
             "judged": COMMON["judged"]}, details
 
 
@@ -5829,8 +5829,8 @@ ROUTES = (
           account's plan, where a session has any, with the "name" of its profile and whether its
           plan is "shared" where it is a declared one's; "spender", the quota spender's state where it
           runs on this host (`quota-spender --help`), else null; "agent_hours", what this host
-          counts (--agent-hours), null before it has or where there are none, with "purposes" where this host sorts them: the
-          "result", "failed" and "running" that --sort-purposes says, and "can_sort", whether /api/sort-purposes starts one;
+          counts (--agent-hours), null before it has or where there are none, with "purposes", null where this host sorts
+          none: the "result", "failed" and "running" that --sort-purposes says, and "can_sort", whether /api/sort-purposes starts one;
           "accounts", what each account's directory is called; "host", this host's name, and "peers", the hosts it relays.
           "queue", what the user marked of what waits on them (POST
           /api/queue), by item; "life", the life items lifelog lists where this hub reads it

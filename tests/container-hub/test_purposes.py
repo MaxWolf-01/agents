@@ -67,3 +67,12 @@ def test_a_sorting_killed_before_it_could_say_so_holds_up_no_other(w: InProcess,
 def test_a_sorting_that_does_not_start_says_why(w: InProcess, run: Callable, why: str) -> None:
     w.hub.SORT_PURPOSES = "start 'it now'"
     assert w.hub.sort_purposes(run) == (502, {"error": f"the sorting did not start: {why}"})
+
+
+def test_the_rail_has_the_agent_hours_with_what_they_were_for(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub before kept a sorting under way with its hours, which this one, on a host that sorts none now, no longer shows."""
+    counted = {"at": 1, "purposes": {"running": RUNS}}
+    monkeypatch.setattr(w.hub, "agent_hours", lambda: counted)
+    assert w.hub.hub_view()["agent_hours"] == {"at": 1, "purposes": None}
+    kept(w, json.dumps({"result": SORTED}))
+    assert w.hub.read_changed(None)[0]["agent_hours"]["purposes"]["result"] == SORTED
