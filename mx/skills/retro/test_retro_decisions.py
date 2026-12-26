@@ -170,7 +170,7 @@ HOME = Path("/home/u")
 QUARTZ, DOTFILES = HOME / "quartz", HOME / ".dotfiles"
 KINDS = {WORKFLOW: decide.reach(WORKFLOW, [AGENTS, DOTFILES], [AGENT, DOTFILES / "agent"]),
          REPO: decide.reach(REPO, [DOTFILES, QUARTZ], [DOTFILES / "agent"])}
-STAGES = [pytest.param(kind, stage, id=f"{kind.name}: {stage.name}") for kind in KINDS for stage in kind.stages]
+STAGES = [pytest.param(kind, stage, id=f"{kind.name}: {stage.name}") for kind in KINDS for stage in kind.stages if not stage.script]
 
 
 @pytest.mark.parametrize(("kind", "stage"), STAGES)
@@ -196,23 +196,27 @@ def test_read_fresh_reads_its_run_directory_alone_and_the_later_stages_the_repos
 
 def test_a_repo_retros_stages_reach_no_session_page_of_its_agent_repos_and_a_workflow_retros_do() -> None:
     sessions = DOTFILES / "agent/sessions"
-    for stage in REPO.stages[1:]:
+    for stage in (s for s in REPO.stages[1:] if not s.script):
         assert asked(stage, KINDS[REPO], "hides") == [str(sessions)]
         assert refused(f"git -C {DOTFILES / 'agent'} show HEAD:sessions/0123abcd/session.md", stage, KINDS[REPO])
         assert not refused(f"git -C {QUARTZ} log -p -- quartz.config.ts", stage, KINDS[REPO]), "a listed repo's history is read"
-    for stage in WORKFLOW.stages[1:]:
+    for stage in (s for s in WORKFLOW.stages[1:] if not s.script):
         assert asked(stage, KINDS[WORKFLOW], "hides") == []
         assert not refused(f"git -C {AGENT} show HEAD:sessions/0123abcd/session.md", stage, KINDS[WORKFLOW])
 
 
 @pytest.mark.parametrize(("kind", "stage"), STAGES)
-def test_the_lens_pass_alone_may_run_the_probes_and_on_its_own_run_directory_alone(kind: decide.Kind, stage: decide.Stage) -> None:
+def test_the_lens_pass_alone_may_run_the_probes_and_prompting_the_replays_each_on_its_own_run_directory_alone(
+        kind: decide.Kind, stage: decide.Stage) -> None:
     command, lens = f"{decide.PROBE} {RUN}", stage.name == "lens-pass"
+    replay, prompts = f"{decide.REPLAY} {RUN}", stage.name == "prompting"
     assert refused(command, stage, KINDS[kind]) == (not lens)
+    assert refused(replay, stage, KINDS[kind]) == (not prompts) and refused(f"{decide.REPLAY} /data", stage, KINDS[kind])
     assert refused(f"{decide.PROBE} /data", stage, KINDS[kind]) and refused(f"{command}; rm -rf {RUN}", stage, KINDS[kind])
-    assert asked(stage, KINDS[kind], "command-timeout") == ([str(decide.STAGE_TIMEOUT)] if lens else []), \
+    assert asked(stage, KINDS[kind], "command-timeout") == ([str(decide.STAGE_TIMEOUT)] if lens or prompts else []), \
         "the probes take an hour and more, which is cut off otherwise"
     assert decide.prompt_values(kind, TERMS, RUN, AGENT, [AGENTS])["probe"] == command, "the prompt names the command its rule allows"
+    assert decide.prompt_values(kind, TERMS, RUN, AGENT, [AGENTS])["replay"] == replay
 
 
 def test_a_prompt_names_the_repos_the_code_and_the_focus_and_an_unknown_name_in_one_is_an_error() -> None:
@@ -235,8 +239,8 @@ def names(stages: list[decide.Stage]) -> list[str]:
 
 
 def test_a_workflow_retro_runs_its_deep_dives_and_a_repo_retro_none() -> None:
-    assert names(decide.stages_to_run(WORKFLOW, False, {}.get, "", "")) == ["read-fresh", "follow-up", "go-deep", "lens-pass", "synthesize"]
-    assert names(decide.stages_to_run(REPO, False, {}.get, "", "")) == ["read-fresh", "follow-up", "lens-pass", "synthesize"]
+    assert names(decide.stages_to_run(WORKFLOW, False, {}.get, "", "")) == ["read-fresh", "follow-up", "go-deep", "lens-pass", "read-messages", "prompting", "synthesize"]
+    assert names(decide.stages_to_run(REPO, False, {}.get, "", "")) == ["read-fresh", "follow-up", "lens-pass", "read-messages", "prompting", "synthesize"]
 
 
 def test_every_stage_runs_on_its_own_model_unless_the_run_names_one() -> None:
@@ -250,7 +254,8 @@ def test_every_stage_runs_on_its_own_model_unless_the_run_names_one() -> None:
 WRITTEN = {"batches.json": '[{"name": "batch-01"}, {"name": "sample-01"}]',
            **dict.fromkeys(("notes/batch-01.md", "notes/sample-01.md", "notes/git.md", "follow-up.md", "deep/leading-words.md",
                             "deep/permissions.md", "lens-pass/architecture.md", "lens-pass/bloat.md", "lens-pass/tests.md",
-                            "lens-pass/footguns.md", "lens-pass/escaped-defects.md", "report.md", "changes.md"), "written\n"),
+                            "lens-pass/footguns.md", "lens-pass/escaped-defects.md", "prompting/patterns.md", "prompting/evidence.md", "report.md", "changes.md"), "written\n"),
+           "prompting.json": "{}",
            "take-ups.json": "[]\n"}
 
 
@@ -278,6 +283,11 @@ def test_a_stage_that_failed_reads_apart_from_one_that_left_out_a_file_and_one_w
         "left out notes/sample-01.md, notes/git.md"
     broken = WRITTEN | {"take-ups.json": "{"}
     assert decide.went_wrong(synthesis, 0, broken.get).startswith("wrote what fails its check: take-ups.json is no list of take-ups (")
+    quoteless = "# R\n\nRun x\n\n## Findings and candidates\n\n### F1 A way of putting it\n\n- **Lens**: prompting\n- **Replay**: a reading\n"
+    for stage, file in ((decide.PROMPTING, "prompting/patterns.md"), (synthesis, "report.md")):
+        assert "F1 has fewer than two evidence lines" in decide.went_wrong(stage, 0, (WRITTEN | {file: quoteless}).get)
+    made_up = json.dumps({"does": [{"example": {"at": "2026-12-21T09:00:00Z", "session": "95b46b42", "text": "made up"}}]})
+    assert 'the page quotes "made up"' in decide.went_wrong(decide.READING, 0, (WRITTEN | {"prompting.json": made_up}).get)
 
 
 def test_the_periods_sessions_are_batched_a_project_together_and_the_older_samples_in_batches_of_their_own() -> None:

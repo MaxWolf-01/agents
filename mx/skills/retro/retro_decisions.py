@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 
+import prompting
 import report_page
 import retro_collect
 import qualified
@@ -34,6 +35,8 @@ REPORT_PATH = f"{qualified.RETRO}/report.md"  # in the agent repo, which synthes
 MODEL_RUNS = HERE.parent / "model-runs" / "model-runs"
 TAKE_UPS = "take-ups.json"  # in the run directory: the tickets synthesis asks the run to file for max's take-ups
 PROBE = HERE / "probe.py"
+REPLAY = HERE / "replay.py"
+READ_MESSAGES = HERE / "read_messages.py"
 GIVE_UP = 3600  # seconds without a free host, or without an answer from one, on a clock that stands still while this host sleeps
 SEND_AT_MOST = 100  # MB: a quarter of an hour on a phone hotspot at 100 KB/s
 CONNECTED = 60  # seconds past which a try had reached the host: one that cannot ends at ssh's connect timeout
@@ -59,6 +62,8 @@ class Stage:
     effort: str = EFFORT
     runs: tuple[Path, ...] = ()
     """Scripts the stage may run, each given the run directory and nothing else."""
+    script: Path | None = None
+    """What the stage is in place of a model run with a prompt: a script given the run directory, which asks models itself, of its own choice."""
     check: Callable[[Read], list[str]] | None = None
     """What is wrong with what the stage wrote in the run directory, beyond a file left out; a stage
     whose output fails it is run again on --resume."""
@@ -75,15 +80,20 @@ READ_FRESH = Stage("read-fresh", ("notes/{batch}.md", "notes/git.md"), fresh=Tru
 LENS_PASS = Stage("lens-pass", tuple(f"lens-pass/{lens}.md" for lens in
                                      ("architecture", "bloat", "tests", "footguns", "escaped-defects")), runs=(PROBE,))
 FOLLOW_UP = Stage("follow-up", ("follow-up.md",))
-SYNTHESIZE = Stage("synthesize", ("report.md", "changes.md", TAKE_UPS), check=lambda read: take_up_problems(read))
+READING = Stage("read-messages", (prompting.CHARTS, prompting.FOR_SYNTHESIS), script=READ_MESSAGES, check=prompting.misquoted)
+PROMPTING = Stage("prompting", (prompting.PATTERNS,), runs=(REPLAY,), check=lambda read: prompting.problems(read, prompting.PATTERNS))
+SYNTHESIZE = Stage("synthesize", ("report.md", "changes.md", TAKE_UPS),
+                   check=lambda read: take_up_problems(read) + prompting.problems(read, "report.md"))
 WORKFLOW = Kind("workflow retro", (
     READ_FRESH,
     FOLLOW_UP,
     Stage("go-deep", ("deep/leading-words.md", "deep/permissions.md")),
     LENS_PASS,
+    READING,
+    PROMPTING,
     SYNTHESIZE,
 ))
-REPO = Kind("repo retro", (READ_FRESH, FOLLOW_UP, LENS_PASS, SYNTHESIZE))
+REPO = Kind("repo retro", (READ_FRESH, FOLLOW_UP, LENS_PASS, READING, PROMPTING, SYNTHESIZE))
 
 
 # ── whether and over what it runs ────────────────────────────────────────────
@@ -281,7 +291,10 @@ def went_wrong(stage: Stage, status: int, read: Read) -> str:
 def launch(stage: Stage, run: Path, within: Reach) -> list[str]:
     """The command line of a stage's model run. It starts from none of the host's settings and reads the run
     directory and, after read-fresh, what is `within` its reach; it writes in the run directory alone, and runs git
-    without the options that write a file or read one outside the repo. Every other call is refused, since nobody is there to approve it."""
+    without the options that write a file or read one outside the repo. Every other call is refused, since nobody is there to approve it.
+    A stage that is a script is that script, whose models have no tools."""
+    if stage.script:
+        return [str(stage.script), str(run)]
     needs = [("reads", run), ("writes", run)]
     if not stage.fresh:
         needs += [("reads", d) for d in within.read]
@@ -299,7 +312,7 @@ def launch(stage: Stage, run: Path, within: Reach) -> list[str]:
 def prompt_values(kind: Kind, terms: Terms, run: Path, agent: Path, repos: list[Path]) -> dict[str, str]:
     """What the stages' prompts name, by the name each stands under in them."""
     return dict(run=str(run), repo=str(terms.repo), skills=str(HERE.parent), since=stamp(terms.since), until=stamp(terms.until),
-                probe=f"{PROBE} {run}",
+                probe=f"{PROBE} {run}", replay=f"{REPLAY} {run}",
                 kind=kind.name, agent=str(agent), repos="\n".join(f"- {r}" for r in repos),
                 code="\n".join(f"- {r}" for r in code_of(kind, repos)),
                 sessions="every interactive session of max's, from every profile on this host" if kind is WORKFLOW

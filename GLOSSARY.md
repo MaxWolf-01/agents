@@ -273,6 +273,14 @@ _Avoid_: architecture pass
 One angle a lens pass reads a repo's code from; architecture is one.
 _Avoid_: lens (bare; a workflow retro's finding has a lens, whose friction it is)
 
+**Prompting finding**:
+A finding on how the user prompts: two of their own messages, the way that took longer beside the way that went straight.
+_Avoid_: prompting score, prompting tip
+
+**Replay**:
+Messages of the user's put to a model again, as typed and worded another way, to see whether the first reply changes.
+_Avoid_: simulation, A/B test (a coin on live work)
+
 **Living report**:
 A retro's one report for its tracker, which each run rewrites whole from the last few, so the newest holds what the earlier runs found.
 _Avoid_: weekly report, retro report

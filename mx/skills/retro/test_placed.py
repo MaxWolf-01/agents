@@ -127,7 +127,7 @@ def done(run: Path) -> None:
     for stage in retro_decisions.WORKFLOW.stages:
         for name in stage.owes:
             (run / name).parent.mkdir(exist_ok=True)
-            (run / name).write_text("[]")
+            (run / name).write_text("{}" if name == "prompting.json" else "[]")
 
 
 def test_a_run_skips_where_another_waits_for_it_or_it_is_not_due_or_no_host_is_free(a_run: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -240,7 +240,8 @@ def commit(repo: Path, files: dict[str, str], message: str) -> None:
 
 
 def command(mine: Path, *args: str) -> list[str]:
-    Transcript(mine.parent / ".claude/projects", str(mine), FIRST - timedelta(days=2)).says("why is the suite so slow").answers("Looking.")
+    Transcript(mine.parent / ".claude/projects", "/home/u/elsewhere", FIRST - timedelta(days=2)).says("why is the suite so slow").answers(
+        "Looking.").calls("Read", {"file_path": str(mine / "key")}, "a key")
     return [sys.executable, retro_run.__file__, str(mine), "--data", str(mine.parent / "data"), *args]
 
 
@@ -271,13 +272,13 @@ def test_a_placed_runs_stages_get_what_they_read_and_no_more_and_its_report_is_c
     """The paths are the ones they have here, on a host whose own files at those paths are others. Its slots are all
     held when the stages first get there, so it is asked for once more."""
     if kind == "workflow retro":
-        mine, stages = request.getfixturevalue("mine"), ["read fresh", "follow up", "go deep", "lens pass", "synthesize"]
+        mine, stages = request.getfixturevalue("mine"), ["read fresh", "follow up", "go deep", "lens pass", "how max prompts", "synthesize"]
     else:
         request.getfixturevalue("code")
         for one in (".dotfiles", "quartz", "jarvis"):
             (tmp_path / one).rename(tmp_path / "home" / one)
         mine = tmp_path / "home/.dotfiles"
-        stages = ["read fresh", "follow up", "lens pass", "synthesize"]
+        stages = ["read fresh", "follow up", "lens pass", "how max prompts", "synthesize"]
     agent, seed = mine / "agent", mine.parent / "october/REPORT.md"
     seed.parent.mkdir()
     seed.write_text("# An earlier retro\n")
@@ -331,7 +332,7 @@ def test_a_run_whose_host_was_shut_down_while_its_stages_ran_is_brought_back_lat
     (stub / "go").write_text("\n")
 
     done = ran(mine, *(["--resume", str(run_of(mine))] if then == "a resume" else ["--place", "personal", "--after-merges", "10"]))
-    assert (stub / "order").read_text().count("\n") == 5, "no stage ran twice, and no second run started"
+    assert (stub / "order").read_text().count("\n") == 6, "no stage ran twice, and no second run started"
     assert placed.still_out(mine.parent / "data/agents") is None
     if then == "a verdict committed meanwhile":
         assert done.returncode == 1 and last_logged(mine.parent).startswith("not committed: ")
@@ -352,7 +353,7 @@ def test_a_run_whose_stages_failed_there_says_why_and_a_resume_places_the_rest(
     monkeypatch.delenv("STUB_FAILS_AT")
     done = ran(mine, "--place", "personal", "--resume", str(run_of(mine)))
     assert done.returncode == 0, done.stderr
-    assert (stub / "order").read_text().split("\n")[3:-1] == ["lens pass", "lens pass", "synthesize"]
+    assert (stub / "order").read_text().split("\n")[3:-1] == ["lens pass", "lens pass", "how max prompts", "synthesize"]
 
 
 @pytest.mark.starts_process
