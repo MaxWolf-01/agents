@@ -36,7 +36,7 @@ from urllib.parse import quote
 import pytest
 
 import browsing
-from session_checks import SESSION, with_write
+from session_checks import SESSION, appended, with_write
 from live_hook import LIVE, PREFIX
 from session_page import PAGE, QUESTIONS, chat_path, chat_record, read_session, render_session, write_page
 
@@ -813,6 +813,7 @@ with sync_playwright() as pw:
                   said: [...log.querySelectorAll(".said")].filter(seen).map((el) => el.textContent),
                   cur: [...log.querySelectorAll(".cur > button")].filter(seen).map((b) => b.querySelector(".name, .subject").textContent),
                   details: [...log.querySelectorAll(".detail")].filter(seen).length,
+                  took: [...log.querySelectorAll(".step .took")].map((el) => el.textContent),
                   over: [...log.querySelectorAll(".levels, .log-steps :not(pre *)")].filter((el) => seen(el) && el.getBoundingClientRect().right > innerWidth + 1).map((el) => el.outerHTML.slice(0, 200))} })()'''
         page.keyboard.press("l")
         page.wait_for_function("document.querySelector('#log .stretch')", timeout=60000)
@@ -1926,6 +1927,21 @@ def test_an_idle_page_moves_nothing_until_a_turn_is_under_way(rendered: tuple[Pa
     assert rings == 1 and haloed == 0 and animations == 0, "the step under way is a still ring on an idle page"
     assert loads <= 1, "an idle page looks for a turn under way far less often than it follows one"
     assert seen["marked"] == 0, "it wears its halo once a turn is under way, which a page coming into view sees at once, and still nothing moves"
+
+
+@pytest.mark.starts_process
+def test_the_log_never_says_sixty_seconds(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path) -> None:
+    page, _ = rendered
+    calls = []
+    for name, ended in (("nearly one", "50:59.700"), ("nearly two", "51:59.700")):
+        calls += [
+            {"type": "assistant", "timestamp": "2026-09-23T01:50:00.000Z",
+             "message": {"content": [{"type": "tool_use", "id": name, "name": "Bash", "input": {"command": name}}]}},
+            {"type": "user", "timestamp": f"2026-09-23T01:{ended}Z",
+             "message": {"content": [{"type": "tool_result", "tool_use_id": name, "content": "ok"}]}}]
+    write_page(read_session(page.parent, appended(transcript, tmp_path / "long.jsonl", *calls)), datetime.now())
+    took = probe(page, "log_keys", width=1400, walk=[["everything", "O O"]])["everything"]["took"]
+    assert {"1m 0s", "2m 0s"} <= {*took}, took
 
 
 @pytest.mark.starts_process
