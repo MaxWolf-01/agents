@@ -3745,14 +3745,24 @@ def links_between_session_pages(w: World) -> None:
     w.frame_of(after).evaluate("html => document.body.insertAdjacentHTML('afterbegin', html)", handoff("continued in", third).replace("handoffs", "third"))
     w.frame_of(after).click("#third a")
     settles("...one to a session it has not says that it waits", True, lambda: f"session {third[:8]} opens once the hub has read it" in w.log())
-    w.view.evaluate(f"document.querySelector('#units .nav[data-session=\"{ORCHESTRATOR}\"]').click()")
-    settles("...and the user goes elsewhere meanwhile", ORCHESTRATOR, w.current)
+    w.frame_of(after).click("#handoffs a")
+    settles("...and holds up no other link meanwhile", ORCHESTRATOR, w.current)
     busy = False
     for route in held:
         route.continue_()
+    w.view.wait_for_function(f"wc.state.units.some(u => u.unit === {json.dumps(third)})", timeout=30000)
+    w.hears(lambda: None)  # a read after the one the link waited on, drawn
+    check("...where the read, once it comes, leaves the user", ORCHESTRATOR, w.current())
+    asked = []
+    w.view.route("**/api/open", asked.append)
+    w.frame_of(ORCHESTRATOR).click("#handoffs a")
+    until(lambda: w.view.evaluate("1") and asked, "the tab to ask the hub for the link")
+    go = lambda unit: w.view.evaluate(f"document.querySelector('.nav[data-session=\"{unit}\"]').click()")
+    go(third)
+    settles("a user who goes elsewhere before the hub has answered a link's click", third, w.current)
+    asked[0].continue_()
     w.written()
-    check("...the read brings the session", True, w.view.evaluate(f"wc.state.units.some(u => u.unit === {json.dumps(third)})"))
-    check("...where the late read leaves them", ORCHESTRATOR, w.current())
+    check("...stays there", third, w.current())
 
 
 PLACE = """(() => { const d = document.querySelector('#session-frames > .current iframe')?.contentDocument;
