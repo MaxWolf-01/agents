@@ -29,7 +29,7 @@ from pathlib import Path
 import pytest
 
 from base_harness import Ask, Launch, Refused, launch
-from model_runs import Conclusion, concluded, lacking, repo_of, report
+from model_runs import Conclusion, concluded, end_line, lacking, repo_of, report
 
 SCRIPT = Path(__file__).resolve().parent / "model-runs"
 # A run on Claude Code and one on agy that ask for nothing the check is about.
@@ -556,6 +556,14 @@ def test_a_run_reads_its_output_by_the_adapters_it_started_on(tmp_path: Path) ->
                           env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"})
     assert (staged / "adapters.tar").read_text() == "another\n"
     assert done.returncode == 0 and lines(tmp_path)[0]["end"] == "success", done.stderr
+
+
+def test_a_line_cut_off_at_the_logs_end_is_ended_and_nothing_else_is(tmp_path: Path) -> None:
+    log = tmp_path / "runs.jsonl"
+    for held, after in ((b"", b""), (b'{"id":"a"}\n', b'{"id":"a"}\n'), (b'{"id":"a"}\n{"id":"b', b'{"id":"a"}\n{"id":"b\n')):
+        log.write_bytes(held)
+        end_line(str(log))
+        assert log.read_bytes() == after
 
 
 @pytest.mark.starts_process

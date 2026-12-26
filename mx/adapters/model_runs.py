@@ -236,6 +236,7 @@ def finish(log: str, stdout: str, stderr: str, status: str, ended: str, started:
     says = []
     try:
         Path(log).parent.mkdir(parents=True, exist_ok=True)
+        end_line(log)
         with open(log, "a+", errors="replace") as lines:
             lines.seek(0)
             run = concluded(known, int(status), ended, *outputs, lines)
@@ -260,7 +261,18 @@ def print_report(log: str, since: str, repo: str, site: str, as_json: str) -> No
     write(compact(rows) + "\n" if as_json else tables(rows))
 
 
+def end_line(log: str) -> None:
+    """End the log's last line where a full disk or a kill cut it off, so the next line written is not joined to it."""
+    with open(log, "ab+") as lines:
+        if not lines.tell():
+            return
+        lines.seek(-1, os.SEEK_END)
+        if lines.read(1) != b"\n":
+            lines.write(b"\n")
+
+
 def print_lacking(log: str) -> None:
+    end_line(log)  # the lines go to its end
     sys.stdin.reconfigure(errors="replace")
     with open(log, errors="replace") as lines:
         write("".join(lacking(lines, sys.stdin)))
