@@ -47,7 +47,7 @@
 #          --tty gives the command the pane's terminal, for a prompt a human
 #          answers after `tmux attach`; the log is then a copy of the pane.
 #          Where an agent started the job, the pane first says which session
-#          asks, by its id, as it does for a command that is given the terminal.
+#          asks, by its id, and so it does once a command is given the terminal.
 #          While a --tty job runs, a desktop notification says it waits for
 #          max, naming it and its command, with a button that switches his
 #          tmux client to its session (`notify`, where it is on PATH and a
@@ -609,8 +609,11 @@ await_command() {
 # raise, as one that failed late may still have shown it.
 waits_on_max() {
     [ "$notifies" = 1 ] && return
-    # To the pane alone, which is where max answers.
-    [ -z "$agent_session" ] || printf 'Asked by session %s\n' "$agent_session"
+    # To the pane alone, which is where max answers. A command stopped for the terminal can have its prompt out already.
+    if [ -n "$agent_session" ]; then
+        [ "$(own_tmux display-message -p -t "$pane_id" '#{cursor_x}')" = 0 ] || echo
+        printf 'Asked by session %s\n' "$agent_session"
+    fi
     # The notification goes first and the mark last: a call returns on the mark, and by then max has been told.
     if command -v notify >/dev/null; then
         notifies=1
