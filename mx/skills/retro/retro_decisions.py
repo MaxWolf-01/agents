@@ -80,7 +80,7 @@ READ_FRESH = Stage("read-fresh", ("notes/{batch}.md", "notes/git.md"), fresh=Tru
 LENS_PASS = Stage("lens-pass", tuple(f"lens-pass/{lens}.md" for lens in
                                      ("architecture", "bloat", "tests", "footguns", "escaped-defects")), runs=(PROBE,))
 FOLLOW_UP = Stage("follow-up", ("follow-up.md",))
-READING = Stage("read-messages", (prompting.CHARTS, prompting.FOR_SYNTHESIS), script=READ_MESSAGES, check=prompting.misquoted)
+READING = Stage("read-messages", (prompting.CHARTS, prompting.HANDED_ON), script=READ_MESSAGES, check=prompting.misquoted)
 PROMPTING = Stage("prompting", (prompting.PATTERNS,), runs=(REPLAY,), check=lambda read: prompting.problems(read, prompting.PATTERNS))
 SYNTHESIZE = Stage("synthesize", ("report.md", "changes.md", TAKE_UPS),
                    check=lambda read: take_up_problems(read) + prompting.problems(read, "report.md"))

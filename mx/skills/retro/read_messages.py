@@ -11,7 +11,7 @@ before them. It then sorts, each into groups it finds itself, the messages in wh
 something, and those that said something again.
 
 It reads `prompting/messages.jsonl` and `prompting/answers.json` in a retro's run directory and writes `prompting.json`, which
-the page draws, and `prompting/evidence.md`, which synthesis takes up.
+the page draws, and `prompting/evidence.md`, the same as the retro's later stages read it.
 Each answer is kept in `prompting/readings.jsonl` as it comes, by what was asked, so nothing is asked twice, also not in a
 later run: one that was stopped goes on where it was.
 
@@ -272,7 +272,7 @@ def read(run: Path, reading: Reading) -> dict:
 def write(run: Path, reading: Reading) -> str:
     """Read, and write what the run goes on with; what it did, in a line."""
     drawn = read(run, reading)
-    (run / prompting.FOR_SYNTHESIS).write_text(prompting.evidence(drawn))
+    (run / prompting.HANDED_ON).write_text(prompting.evidence(drawn))
     (run / prompting.CHARTS).write_text(json.dumps(drawn, ensure_ascii=False) + "\n")
     return f"read {drawn['messages']} messages, {drawn['unread']} left unread"
 

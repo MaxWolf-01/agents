@@ -286,7 +286,7 @@ def test_a_stage_that_failed_reads_apart_from_one_that_left_out_a_file_and_one_w
     quoteless = "# R\n\nRun x\n\n## Findings and candidates\n\n### F1 A way of putting it\n\n- **Lens**: prompting\n- **Replay**: a reading\n"
     for stage, file in ((decide.PROMPTING, "prompting/patterns.md"), (synthesis, "report.md")):
         assert "F1 has fewer than two evidence lines" in decide.went_wrong(stage, 0, (WRITTEN | {file: quoteless}).get)
-    made_up = json.dumps({"does": [{"example": {"at": "2026-12-21T09:00:00Z", "session": "95b46b42", "text": "made up"}}]})
+    made_up = json.dumps({"does": [{"cases": [{"at": "2026-12-21T09:00:00Z", "session": "95b46b42", "text": "made up"}]}]})
     assert 'the page quotes "made up"' in decide.went_wrong(decide.READING, 0, (WRITTEN | {"prompting.json": made_up}).get)
 
 

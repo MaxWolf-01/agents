@@ -1,6 +1,6 @@
 """How max prompts, as a retro reads it: his messages of the month, each with what stood around it, which
-`read_messages.py` has models sort; the part of the page drawn from what they said; the conversations the prompting stage
-reads; and what a prompting finding has to hold before it reaches him.
+`read_messages.py` has models sort; the part of the page drawn from what they said, and the same as the later stages read it;
+the conversations the prompting stage reads; and what a prompting finding has to hold before it reaches him.
 
 Every function here goes from values to values. `retro_collect.py` hands over the sessions, and `report_page.py` draws
 what `month` returns.
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from statistics import median
@@ -23,12 +24,13 @@ REPLAYED = "prompting/replayed.json"
 MESSAGES = "prompting/messages.jsonl"  # what `messages` returns of every session, a line each
 ANSWERS = "prompting/answers.json"  # his answers to the session page's questions
 READINGS = "prompting/readings.jsonl"  # what the models said, kept as it came (`read_messages.py`)
-FOR_SYNTHESIS = "prompting/evidence.md"
+HANDED_ON = "prompting/evidence.md"  # the month as every stage after the reading has it
 READ = timedelta(days=30)  # how far back a run reads his messages
 FEWEST_MESSAGES = 20  # a week with fewer has no bar: one message would move it by more than five points
 FEWEST_ANSWERS = 5
 MOST = 4  # prompting findings in a report
 CLIP = 600  # characters of a message the page shows
+CASES = 3  # messages the later stages get of a line or a chart
 CHANGED = "changed"  # the verdict of a replay in which the other wording did better
 
 OFF = re.compile(r"\bwait[ ,]*what\b|\bwdym\b|\bwhat do you mean\b|\btl;?d?f?r\b", re.I)
@@ -102,11 +104,12 @@ def month(read: Sequence[dict], answers: Iterable[dict], again: Mapping[int, dic
     `read`; `groups` the grouping of each of SORTED, by the places in its own list."""
     weeks: dict[str, list[dict]] = {}
     for m in read:
-        weeks.setdefault(monday(date.fromisoformat(m["at"][:10])).isoformat(), []).append(m)
+        weeks.setdefault(week_of(m), []).append(m)
+    per_week = {w: len(held) for w, held in sorted(weeks.items())}
     weeks = {w: held for w, held in sorted(weeks.items()) if len(held) >= FEWEST_MESSAGES}
     asked: dict[str, list[dict]] = {}
     for a in answers:
-        asked.setdefault(monday(date.fromisoformat(a["at"][:10])).isoformat(), []).append(a)
+        asked.setdefault(week_of(a), []).append(a)
 
     def share(key: str, test: Callable[[dict], object], of: Mapping[str, list[dict]] = weeks, fewest: int = 1) -> dict:
         bars = [(held, [m for m in held if test(m)]) if len(held := of.get(w, [])) >= fewest else None for w in weeks]
@@ -121,29 +124,46 @@ def month(read: Sequence[dict], answers: Iterable[dict], again: Mapping[int, dic
         out = []
         for key in keys:
             held = [i for i, said in of.items() if key in (said[field] if isinstance(said[field], list) else [said[field]])]
-            # one both readers sorted alike, short enough to read, the newest
-            best = max(held, key=lambda i: (again.get(i, {}).get(field) == read[i].get(field), 30 <= len(read[i]["text"]) <= 200, read[i]["at"]), default=None)
-            out.append({"key": key, "n": len(held), "example": None if best is None else
-                        quote(read[best]) | ({"guess": guesses[best]["guess"]} if field == "hit" else {})})
+            # those both readers sorted alike first, then those short enough to read, then the newest
+            best = sorted(held, key=lambda i: (again.get(i, {}).get(field) == read[i].get(field), 30 <= len(read[i]["text"]) <= 200, read[i]["at"]), reverse=True)
+            cases = [quote(read[i]) | ({"guess": guesses[i]["guess"]} if field == "hit" else {}) for i in best[:CASES]]
+            out.append({"key": key, "n": len(held), "weeks": Counter(week_of(read[i]) for i in held), "example": cases[0] if cases else None, "cases": cases})
         return out
 
     said = dict(enumerate(read))
     return {
         "from": min((m["at"] for m in read), default="")[:10], "to": max((m["at"] for m in read), default="")[:10],
-        "messages": len(read), "unread": unread, "weeks": list(weeks),
+        "messages": len(read), "unread": unread, "weeks": list(weeks), "per_week": per_week,
         "small": [share("annoyed", SORTED["annoyed"]), share("swearing", lambda m: SWEARING.search(m["text"])),
                   share("pleased", lambda m: m["mood"] == "pleased"), {"key": "words", "bars": [typical(held) for held in weeks.values()]},
                   share("off", lambda m: OFF.search(m["text"])), share("none", lambda a: a["took"] == KINDS[2], asked, FEWEST_ANSWERS)],
         "does": sorted(lines("does", DOES, said), key=lambda line: -line["n"]), "steer": lines("steer", STEERS[:-1], said),
         "level": lines("level", LEVELS[:-1], said), "guessed": lines("hit", GUESSED, guesses),
+        "marked": {key: marked(test, read, again) for key, test in SORTED.items()},
         "groups": {key: grouped([m for m in read if test(m)], groups[key]) for key, test in SORTED.items() if key in groups},
         "agree": agreement([(read[i], other) for i, other in again.items()])}
 
 
+def week_of(m: dict) -> str:
+    return monday(date.fromisoformat(m["at"][:10])).isoformat()
+
+
+def marked(test: Callable[[dict], object], read: Sequence[dict], again: Mapping[int, dict]) -> dict:
+    """How many messages `test` holds of, by week, and of those sorted twice, of how many by both readers and by one alone:
+    of a mark few messages bear, two readers agree nearly always, whatever they say of the few."""
+    twice = [bool(test(read[i])) + bool(test(other)) for i, other in again.items()]
+    held = [m for m in read if test(m)]
+    return {"n": len(held), "weeks": Counter(map(week_of, held)), "both": twice.count(2), "one": twice.count(1)}
+
+
 def grouped(held: Sequence[dict], sort: dict) -> list[dict]:
-    """The groups a reader found among `held`, most messages first. What it held for no case is in none of them."""
-    return [{"name": g["name"], "n": len(g["ids"]), "example": quote(held[g["best"]]), "fetchable": bool(g.get("fetchable")),
-             "cases": [quote(held[i]) for i in dict.fromkeys([g["best"], *g["ids"]])][:5]}
+    """The groups a reader found among `held`, most messages first, each with its clearest case and its newest. What it
+    held for no case is in none of them."""
+    def newest(g: dict) -> list[int]:
+        return sorted(g["ids"], key=lambda i: held[i]["at"], reverse=True)
+
+    return [{"name": g["name"], "n": len(g["ids"]), "weeks": Counter(week_of(held[i]) for i in g["ids"]), "example": quote(held[g["best"]]),
+             "fetchable": bool(g.get("fetchable")), "cases": [quote(held[i]) for i in dict.fromkeys([g["best"], *newest(g)])][:5]}
             for g in sorted(sort["groups"], key=lambda g: -len(g["ids"]))]
 
 
@@ -164,22 +184,70 @@ def length(m: dict) -> int:
 
 
 def evidence(drawn: dict) -> str:
-    """What synthesis takes up: what set him off, and what he had to bring that an agent could have got itself."""
-    def listed(title: str, groups: Iterable[dict]) -> str:
-        return f"## {title}\n\n" + ("".join(
-            f"- {g['name']}, {g['n']} messages\n" + "".join(f'  - "{flat(c["text"])}" ({c["session"]}, {c["at"][:10]})\n' for c in g["cases"])
-            for g in groups) or "none\n")
+    """The month as the stages after the reading have it: every reading with its numbers by week, how far two readers
+    agreed on it, and cases."""
+    if not drawn["messages"]:
+        return "# He wrote no message in the month\n"
+    weeks, agree = drawn["per_week"], drawn["agree"]
 
-    groups = drawn["groups"]
-    return ((f"# From his {drawn['messages']} messages of {drawn['from']} to {drawn['to']}" if drawn["messages"] else "# He wrote no message in the month") + "\n\nThe groups' names speak to him, as the page does.\n\n" + listed("What set him off", groups.get("annoyed", [])) + "\n"
-            + listed("What he had to bring and an agent could have fetched", (g for g in groups.get("supplies", []) if g["fetchable"])))
+    def table(rows: Iterable[tuple[str, object, Mapping[str, object]]], empty: object = 0) -> str:
+        return "".join(f"| {' | '.join(map(str, row))} |\n" for row in (
+            ("", "all", *weeks), ("---",) * (len(weeks) + 2), *((name, total, *(by.get(w, empty) for w in weeks)) for name, total, by in rows)))
+
+    def cases(named: Iterable[tuple[str, Sequence[dict]]]) -> str:
+        return "".join(f"\n{name}:\n\n" + "".join(map(case, held)) for name, held in named if held)
+
+    def case(q: dict) -> str:
+        around = (f', to the question "{flat(q["question"])}"' if "question" in q else "") + (f'; an agent guessed: "{flat(q["guess"])}"' if "guess" in q else "")
+        return f'- "{flat(q["text"])}" ({q["session"]}, {q["at"][:10]}){around}\n'
+
+    def lines(title: str, part: str, note: str, of: str = "messages read") -> str:
+        named = [(report_page.LINES[part][line["key"]], line) for line in drawn[part]]
+        total = {w: sum(line["weeks"].get(w, 0) for _, line in named) for w in weeks} if of != "messages read" else weeks
+        return (f"## {title}\n\n{note}\n\n" + table([(of, sum(total.values()), total), *((name, line["n"], line["weeks"]) for name, line in named)])
+                + cases((name, line["cases"]) for name, line in named))
+
+    def twice(field: str) -> str:
+        return f"Two readers said the same of it in {agree[field]} % of {agree['of']} messages." if agree else "No message was sorted twice."
+
+    def groups(title: str, key: str, mark: str) -> str:
+        whole, found = drawn["marked"][key], drawn["groups"].get(key, [])
+        fetch = {True: " (an agent could have fetched it)", False: " (his alone to bring)"} if key == "supplies" else {True: "", False: ""}
+        named = [(g["name"] + fetch[g["fetchable"]], g) for g in found]
+        sure = f"Of {agree['of']} messages sorted twice, both readers marked {whole['both']} so, and one alone {whole['one']}." if agree else "No message was sorted twice."
+        return (f"## {title}\n\n{sure} One model made the groups, and left out what on reading was no case.\n\n"
+                + table([("messages read", drawn["messages"], weeks), (mark, whole["n"], whole["weeks"]), *((name, g["n"], g["weeks"]) for name, g in named)])
+                + cases((name, g["cases"]) for name, g in named))
+
+    charts = [(report_page.SMALL[chart["key"]], chart) for chart in drawn["small"] if chart["key"] != "annoyed"]  # its group below has it
+    shares = [(label, "", {w: f"{bar['value']:g}{f' {unit}' if unit else ''} of {bar['of']}" for w, bar in zip(drawn["weeks"], chart["bars"]) if bar})
+              for (label, unit), chart in charts]
+    return "\n".join((
+        f"# A month of his messages, {drawn['from']} to {drawn['to']}\n\n"
+        f"{drawn['messages']} messages, each sorted by a small model from the few turns around it; {drawn['unread']} more could not be read.\n"
+        "The numbers are context: how much of something there is, and since when.\n"
+        "None is a target, and the order of a list ranks nothing: what a stage takes up, it takes up by the weighing, on cases it has read in their sessions.\n"
+        "A column is the week from that Monday, the first and the last cut short, so read a number against the messages read that week.\n"
+        "The groups are found anew by each run, so no earlier run's compare with them, and their names speak to him as \"you\".\n"
+        "Under each stand some of its cases, the newest among them; the conversation around one is `prompting/<session>*.md`, where `NOT HIS WORDS` marks what he sent and did not write.\n",
+        groups("What set him off", "annoyed", "annoyed or angry"),
+        groups("What he had to bring", "supplies", "brought something the agent lacked"),
+        groups("What he had to say again", "again", "said before, or a rule the agent had"),
+        lines("What became of his steering", "steer", f"{twice('steer')} Read from the next four turns alone: what he took back days later is not in it.", "steering messages"),
+        lines("Whether an agent could have guessed it", "guessed", "Of the steering messages sorted twice: an agent's guess from what stood before, held against what he said by one model, unchecked.", "guessed at"),
+        lines("What his messages do", "does", f"{twice('does')} A message may do two things."),
+        lines("At which level he talks", "level", twice("level")),
+        "## The rest, by week\n\nCounted by script but for pleased, on which a mood's agreement bears: " + twice("mood")
+        + "\nThe last is of his answers to questions with options, not of his messages.\n\n" + table(shares, "-")
+        + cases((label, sorted((q for bar in chart["bars"] if bar for q in bar["opens"]), key=lambda q: q["at"], reverse=True)[:CASES])
+                for (label, _), chart in charts if chart["key"] != "words")))
 
 
 def misquoted(read: Callable[[str], str | None]) -> list[str]:
     """Each quote of the page's part that no message of his holds, in the session and on the day it names."""
     drawn, held = json.loads(read(CHARTS) or "{}"), {path.rpartition("/")[2][:8]: path for batch in json.loads(read(BATCHES) or "[]") for path in batch["digests"]}
     quotes = [q for chart in drawn.get("small", []) for bar in chart["bars"] if bar for q in bar["opens"]]
-    quotes += [line["example"] for part in ("does", "steer", "level", "guessed") for line in drawn.get(part, []) if line["example"]]
+    quotes += [q for part in ("does", "steer", "level", "guessed") for line in drawn.get(part, []) for q in line["cases"]]
     quotes += [q for groups in drawn.get("groups", {}).values() for g in groups for q in g["cases"]]
     wrong = []
     said: dict[tuple[str, str], str] = {}
