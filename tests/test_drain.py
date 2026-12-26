@@ -1023,7 +1023,7 @@ def test_a_drain_whose_commands_all_fail_says_so_and_starts_nothing(desktop: Des
     desktop.own.job("unsaid", f'command = "job"\nbudgets = ["{BUDGET}"]\n')
     desktop.own.says("set", BUDGET, "--rate", "10")
     desktop.stand.run(lambda: desktop.stand.now > 1_800_005_000)
-    desktop.answers |= {"meter": None, "left": (0, "many", ""), "tell": (127, "", "no hv")}
+    desktop.answers |= {"meter": None, "left": (0, '{"new": Infinity, "backfill": 0}', ""), "tell": (127, "", "no hv")}
     desktop.stand.run(lambda: desktop.stand.now > 1_800_010_000)
     desktop.answers |= {"meter": (0, "[]", ""), "left": (4, "", "no route"), "tell": None}
     desktop.stand.run(lambda: desktop.stand.now > 1_800_015_000)

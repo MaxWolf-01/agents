@@ -1097,7 +1097,7 @@ class Loop:
             try:
                 said = json.loads(out) if code == 0 else {}
                 count = {"new": int(said["new"]), "backfill": int(said["backfill"])}
-            except (ValueError, KeyError, TypeError):
+            except (ValueError, KeyError, TypeError, OverflowError):  # json reads 1e999 as infinity, which is no int
                 count = {"error": (error or (f"--left exited {code}" if code else "--left printed no count"))[-500:]}
             with self.log as log:
                 if log.state.left.get((budget, name)) != count:
