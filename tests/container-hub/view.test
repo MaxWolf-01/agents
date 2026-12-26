@@ -5511,6 +5511,27 @@ def letting_go_moves_on_by_one(w: World) -> None:
     settles("its let go button puts the third in hand", "The third call?", lambda: in_hand(w))
 
 
+@scenario
+def a_late_mark_keeps_the_field(w: World) -> None:
+    """The hub's answer to an item let go lands while the next one's answer is being typed: the keyboard stays in the
+    field, so the letters typed go into it and none is read as the list's key."""
+    three_waiting(w)
+    held = []
+    hold = lambda route: held.append(route)
+    w.view.route("**/api/queue", hold)
+    w.view.keyboard.press("x")
+    until(lambda: held or w.view.evaluate("false"), "the mark on its way")
+    w.view.keyboard.press("r")
+    w.view.keyboard.type("a fi")
+    for route in held:
+        route.continue_()
+    w.view.unroute("**/api/queue", hold)
+    w.view.wait_for_timeout(500)
+    w.view.keyboard.type("x it")
+    settles("the words typed across the answer are whole in the field, and only the first item was let go", ["a fix it", 2],
+            lambda: [w.view.evaluate("document.activeElement.value ?? document.activeElement.className"), w.view.locator("#queue-overlay .q-card").count()])
+
+
 # ---- running them
 
 def run(browser, scratch: Path, name: str) -> None:

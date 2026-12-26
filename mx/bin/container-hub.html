@@ -3483,7 +3483,10 @@ async function sendTo(i, text) {
   if (!text) return false;
   Q.failed.delete(i.id);
   const a = await post(i.host, "/api/type", { unit: i.unit, text });
-  if (a.ok) { Q.sent.set(i.id, { at: now(), text }); Q.drafts.delete(i.id); }
+  if (a.ok) {
+    Q.sent.set(i.id, { at: now(), text });
+    if (Q.drafts.get(i.id)?.trim() === text) Q.drafts.delete(i.id); // else you typed on meanwhile
+  }
   else Q.failed.set(i.id, a.error);
   drawQueue(true);
   return a.ok;
@@ -3511,7 +3514,7 @@ function judgedLines(i) {
 }
 function answerer(i, { after = () => {} } = {}) {
   const sent = Q.sent.get(i.id), failed = Q.failed.get(i.id), can = typeable(i);
-  const field = qel("textarea", { className: "q-field", rows: 2, spellcheck: "true",
+  const field = qel("textarea", { className: "q-field", rows: 2, spellcheck: "true", dataset: { id: i.id },
     placeholder: i.kind === "question" ? (i.options?.length ? "a letter picks an option, or your own words" : "your answer") : "how it went" });
   field.value = Q.drafts.get(i.id) ?? "";
   field.addEventListener("input", () => Q.drafts.set(i.id, field.value));
@@ -3637,7 +3640,7 @@ function queueEntry(h, picked) {
 // Once `i` is answered, or as it is let go, the one after it is in hand, the keyboard on the list; unless you went on to
 // another before the answer came.
 const advance = (list, root) => (i) => {
-  if (Q.sel !== i.id) return;
+  if (Q.sel !== i.id || (Q.drafts.get(i.id) && document.activeElement?.matches(".q-field"))) return; // or typed on in its field
   const at = list().findIndex((x) => x.id === i.id);
   Q.sel = (list()[at + 1] ?? list()[at - 1])?.id;
   drawQueue(true);
@@ -3764,7 +3767,7 @@ function drawOverlay(all) {
 // under a field being typed in but what the user did there.
 let queueDrawn = "";
 function drawQueue(force = false) {
-  const focus = document.activeElement;
+  const focus = document.activeElement, at = [focus?.selectionStart, focus?.selectionEnd];
   if (!force && focus?.matches?.("textarea") && (overlay.contains(focus) || queueRoot.contains(focus))) return;
   const all = force ? (queued = queueItems()) : queued, atHomeQueue = atHome() && homeProject === QUEUE && queueRoot.isConnected;
   const sig = JSON.stringify([all.map((i) => [i.id, i.sig, i.dismissed, i.place, i.judgment, i.u?.state]), appointments().map((a) => a.id),
@@ -3775,7 +3778,11 @@ function drawQueue(force = false) {
   const inside = Q.open && overlay.contains(focus) ? () => overlay.querySelector(".qc") : queueRoot.contains(focus) ? () => queueRoot : null;
   if (atHomeQueue) rootList = drawQueueView(queueRoot, all, () => queueRoot, { after: rootAfter });
   drawOverlay(all);
-  if (inside && !focus.isConnected) inside()?.focus();
+  if (inside && !focus.isConnected) {
+    // a field typed in while the hub's answer about an item came, drawn anew, goes on: the next letters are the list's keys else
+    const field = focus.matches(".q-field") && [...inside().querySelectorAll(".q-field")].find((f) => f.dataset.id === focus.dataset.id);
+    field ? (field.focus(), field.setSelectionRange(...at)) : inside()?.focus();
+  }
   document.querySelectorAll(":is(.q-drow, .q-card).current").forEach((r) => r.scrollIntoView({ block: "nearest" }));
 }
 
