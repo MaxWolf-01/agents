@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -45,6 +46,18 @@ def registry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
     monkeypatch.delenv(ACCOUNT_VARIABLE, raising=False)
     return config / "sessions"
+
+
+@pytest.fixture
+def clock_in() -> Iterator[Callable[[str], None]]:
+    """Sets the local clock to a timezone until the check ends."""
+    with pytest.MonkeyPatch.context() as patch:
+        def set_to(zone: str) -> None:
+            patch.setenv("TZ", zone)
+            time.tzset()
+
+        yield set_to
+    time.tzset()
 
 
 @pytest.fixture
