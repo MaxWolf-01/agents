@@ -1076,6 +1076,16 @@ def bullets(w: World) -> None:
     check("above the first section", True, page.evaluate(
         "(m => [...m.children].findIndex(e => e.matches('.agent-text')) < [...m.children].findIndex(e => e.matches('.src-hdr, .fcard')))"
         "(document.querySelector('.main'))"))
+    page.close()
+    report = ("## What it costs\n\n| case | before | after |\n| --- | ---: | --- |\n| `a \\| b` | 8 <MB> | **2** |\n| idle | 25% | 0% |\nOne line on.\n"
+              "```sh\n# no heading\n| no | table |\n```\n### Details\nA pipe | in a sentence.\n")
+    page = review(browser, repo, out, report, [])
+    block = page.locator(".main .agent-text .atext")
+    check("a report's headings and tables show as such, and nothing in a code block does",
+          (["What it costs", "Details"], [["case", "before", "after"], ["a | b", "8 <MB>", "2"], ["idle", "25%", "0%"]],
+           ["One line on.", "A pipe | in a sentence."], ["# no heading\n| no | table |"]),
+          (block.locator("h3, h4, h5").all_inner_texts(), block.locator("tr").evaluate_all("rows => rows.map(r => [...r.cells].map(c => c.innerText))"),
+           block.locator("p").all_inner_texts(), block.locator("pre").all_inner_texts()))
     page.keyboard.press(".")
     check(". hides it with the other agent notes", False, page.locator(".agent-text").is_visible())
     page.close()

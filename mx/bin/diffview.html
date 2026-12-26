@@ -171,6 +171,14 @@ tr.crow > td, tr.arow > td { padding: 0; white-space: normal; }
 .rox:hover { color: var(--accent); }
 .readonly code, .summary code, .atext code, .prose code { background: var(--ground-2); border-radius: 3px; padding: .1em .35em; }
 .atext p { margin: .25em 0; }
+.atext :is(h3, h4, h5) { margin: 1em 0 .25em; font-size: 1em; font-weight: 600; color: var(--strong); }
+.atext h3, .atext h4 { font-size: 1.125em; }
+.atext > :first-child { margin-top: 0; }
+.atext :is(.table, pre) { margin: .5em 0; overflow-x: auto; }
+.atext table { border-collapse: collapse; font-size: var(--small); }
+.atext :is(th, td) { padding: .25rem 1rem .25rem 0; border-bottom: 1px solid var(--edge); text-align: left; vertical-align: top; }
+.atext th { font-weight: 600; color: var(--strong); }
+.atext pre { font: 400 var(--meta)/1.5 var(--font-mono); }
 .atext code { background: color-mix(in srgb, var(--c) 14%, transparent); }
 /* the notes file's text that is not a note, and the comments on the whole diff: blocks at the top, as wide as the summary */
 .abox.agent-text, .whole .cbox, .whole .abox { --indent: 0px; margin-right: 0; margin-bottom: .5rem; max-width: none; }
@@ -3072,7 +3080,7 @@ function render() {
     offerSummary(box);
   }
   if (DATA.agentText) main.append(h("div", "abox agent-text", h("div", "aref", icon("agent"), h("span", null, "notes")),
-                                    h("div", { cls: "atext", html: mdInline(DATA.agentText, true) })));
+                                    h("div", { cls: "atext", html: mdBlocks(DATA.agentText) })));
   main.append(h("div", "whole"));
   if (!LENS.size) {
     // a comment written on commits that changed a file the whole range leaves as it was: no card carries it
@@ -3315,12 +3323,31 @@ async function offerRewrite(box) {
   box.append(btn);
 }
 /* breaks keeps a single newline a line break, for text written as lines rather than as paragraphs */
+const mdSpans = s => esc(s).trim()
+  .replace(/`([^`]+)`/g, "<code>$1</code>")
+  .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+  .replace(/(^|\s)\*([^*\n]+)\*(?=[\s.,;:)]|$)/g, "$1<i>$2</i>");
 function mdInline(s, breaks = false) {
-  return "<p>" + esc(s).trim()
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
-    .replace(/(^|\s)\*([^*\n]+)\*(?=[\s.,;:)]|$)/g, "$1<i>$2</i>")
-    .replace(/\n{2,}/g, "</p><p>").replace(/\n/g, breaks ? "<br>" : " ") + "</p>";
+  return "<p>" + mdSpans(s).replace(/\n{2,}/g, "</p><p>").replace(/\n/g, breaks ? "<br>" : " ") + "</p>";
+}
+/* a notes file's own text: its headings, tables and code blocks, and the rest as mdInline has it */
+const MD_BLOCK = /^(`{3,})[^`\n]*\n([\s\S]*?)\n?^\1`* *$|^(#{1,6}) +(.+?)(?: +#+)? *$|^(\|.*)\n\|[ :|-]+$((?:\n\|.*)*)/gm;
+function mdBlocks(text) {
+  const row = (line, cell) => "<tr>" + line.trim().replace(/^\||(?<!\\)\|$/g, "").split(/(?<!\\)\|/)
+    .map(c => `<${cell}>${mdSpans(c.replaceAll("\\|", "|"))}</${cell}>`).join("") + "</tr>";
+  const out = [];
+  let at = 0;
+  const words = to => { const s = text.slice(at, to); if (s.trim()) out.push(mdInline(s, true)); };
+  for (const m of text.matchAll(MD_BLOCK)) {
+    const [all, fence, code, marks, heading, head, rows] = m;
+    words(m.index);
+    at = m.index + all.length;
+    if (fence) out.push(`<pre>${esc(code)}</pre>`);
+    else if (marks) { const h = `h${Math.min(marks.length + 2, 5)}`; out.push(`<${h}>${mdSpans(heading)}</${h}>`); }
+    else out.push(`<div class="table"><table><thead>${row(head, "th")}</thead><tbody>${rows.split("\n").slice(1).map(r => row(r, "td")).join("")}</tbody></table></div>`);
+  }
+  words();
+  return out.join("");
 }
 const READY = loadState().then(() => { if (S.expand.size || lensFromHash().size) return unpacked(); });   // what a reload comes back to
 READY.then(() => {
