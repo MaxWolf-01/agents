@@ -227,6 +227,7 @@ def test_a_process_that_has_ended_has_none_above_it() -> None:
 
 
 @pytest.mark.parametrize("args, printed", [(["-p", "hi"], True), (["--print=hi"], True), (["--prompt", "hi"], True),
+                                           (["--input-format", "stream-json", "--output-format", "stream-json"], True),
                                            ([], False), (["--prompt-interactive", "hi"], False)])
 def test_a_print_mode_run_is_told_by_agys_own_command_line(args: list[str], printed: bool) -> None:
     assert base_harness.ADAPTERS["agy"].prints(["agy", *args]) == printed

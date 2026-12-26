@@ -120,7 +120,7 @@ def process() -> tuple[int, list[str]]:
 
 
 def prints(argv: list[str]) -> bool:
-    return any(a.startswith("-") and a.lstrip("-").partition("=")[0] in ("p", "print", "prompt") for a in argv[1:])
+    return any(a.startswith("-") and a.lstrip("-").partition("=")[0] in ("p", "print", "prompt", "output-format") for a in argv[1:])
 
 
 def account_of(home: Path) -> str:
