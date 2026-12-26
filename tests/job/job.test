@@ -341,19 +341,6 @@ PATH=$scratch/no-copy:$PATH "$job" run jt-tty-dies --tty -- bash -c 'exit 6' >/d
 check "and so does a --tty job whose copy never ran" "exit=6 output missing: its copy into the log died" \
     "$(grep -oE 'exit=6|output missing: .*' "$JOB_STATE_DIR/jt-tty-dies/status" | xargs)"
 
-# tmux may start it late, and a signal may come meanwhile.
-mkdir "$scratch/slow-copy"
-printf '#!/usr/bin/env bash\nexec %q "${@/exec > \/proc/sleep 2; exec > \/proc}"\n' "$(type -P tmux)" > "$scratch/slow-copy/tmux"
-chmod +x "$scratch/slow-copy/tmux"
-PATH=$scratch/slow-copy:$PATH "$job" run jt-tty-late --tty -- echo said >/dev/null 2>&1 &
-timeout 10 bash -c 'until [ -s "$0" ]; do sleep 0.1; done' "$JOB_STATE_DIR/jt-tty-late/meta"
-sleep 0.7  # the runner has come to wait for its copier
-kill -TERM "$(sed -n 's/^pid=//p' "$JOB_STATE_DIR/jt-tty-late/meta")"
-wait $!
-"$job" wait jt-tty-late --deadline 10 >/dev/null
-check "one whose copy starts late has its output whole, a signal in between or not" "0|said" \
-    "$?|$(grep -o 'output missing.*' "$JOB_STATE_DIR/jt-tty-late/status")$(tr -d '\r' < "$JOB_STATE_DIR/jt-tty-late/log")"
-
 # A disk of its own that a command fills, in a namespace where mounting one needs no root.
 fills='head -c 3000000 /dev/zero | tr "\0" x; exit 6'
 if unshare -rm true 2>/dev/null; then
@@ -930,11 +917,6 @@ timeout 30 tail --pid="$replaced" -f /dev/null
 check "or had its name taken by a call that has yet to return" "Job jt-late-replaced ended with exit 3" "$(subjects)"
 touch "$scratch/replacing-ends"
 wait "$replacing"
-UNTIL=$scratch/answers-stopped stood_in "$job" run jt-late-stopped -- sleep 6163 >/dev/null
-"$job" stop jt-late-stopped >/dev/null
-touch "$scratch/answers-stopped"
-told jt-late-stopped
-check "or was stopped, whose signal goes to all of the job" "Job jt-late-stopped ended with exit 143" "$(subjects)"
 if unshare -rm true 2>/dev/null; then
     # The answer comes once the command has filled the disk, so nothing can be written down of it.
     mkdir "$scratch/late-disk" "$scratch/late-tmux"

@@ -647,7 +647,7 @@ cmd_exec() {
         # tmux starts the copier on its own time, so the runner holds the pipe for it until a first line says it has it.
         exec {answer}<> <(:)
         own_tmux pipe-pane -t "$pane_id" "exec > /proc/$$/fd/$answer; echo; $(printf 'PATH=%q exec %q __copy %q "" "job %s ended"' \
-            "$PATH" "$self" "$log" $$)" && until read -r _ <&"$answer" || [ $? -le 128 ]; do :; done
+            "$PATH" "$self" "$log" $$)" && read -r _ <&"$answer"
         exec {said}<"/dev/fd/$answer" {answer}>&-
         # So does the hangup of a pane that is closed, which the runner outlives to tell the end.
         trap : HUP
@@ -797,11 +797,11 @@ copier='use strict;
 call_tells() { [ "$call" = 1 ] && [ -e "/proc/$JOB_CALLER/exe" ] && mkdir "$dir/claim" 2>/dev/null; }
 
 # learn_agent on the runner's side. An answer that takes as long as a message may is not waited for: KILL, as the reminder
-# has its children ignore TERM. In a session of its own, since a signal to the job goes to all that is in the pane's.
+# has its children ignore TERM.
 learn_as_caller() {
     local above
     read -r above 2>/dev/null < "$dir/above" || above=$(above_process "$JOB_CALLER")
-    learn_agent as_caller setsid timeout -s KILL "$message_wait" env MX_ABOVE="$above"
+    learn_agent as_caller timeout -s KILL "$message_wait" env MX_ABOVE="$above"
 }
 
 # learn_as_caller in the reminder: for a run, and for a call that left its command running, killed or not, and has not
