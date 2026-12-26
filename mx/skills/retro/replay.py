@@ -101,7 +101,8 @@ def malformed(replays: list[dict]) -> str:
 
 
 def ask_model(system: str, prompt: str) -> str:
-    done = subprocess.run([str(MODEL_RUNS), "run", "--site", "retro-replay", "--model", MODEL, "--effort", "medium", "--bare", "--apart",
+    done = subprocess.run([str(MODEL_RUNS), "run", "--site", "retro-replay", "--kind", "understand", "--because", "first",
+                           "--model", MODEL, "--effort", "medium", "--bare", "--apart",
                            "--unsaved", "--timeout", str(TIMEOUT), "--system-prompt", system], input=prompt, capture_output=True, text=True)
     if done.returncode:
         print(f"no answer: {done.stderr.strip()[-300:]}", file=sys.stderr)

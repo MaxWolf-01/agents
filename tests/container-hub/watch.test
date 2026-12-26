@@ -227,8 +227,20 @@ try:
     w.clock.now = (w.clock.now // 3600 + 1) * 3600 - 1
     check("the agent hours are not counted again within the hour", [], idle(watched)[1])
     w.clock.now += 1
-    check("the next hour's count tells the tab the numbers, the agent hours among them", [("numbers", counted)],
+    check("the next hour's count tells the tab the numbers, the agent hours among them", [("numbers", counted | {"purposes": None})],
           [(e["type"], e.get("agent_hours")) for e in watched.until_told()])
+
+    # a sorting of those hours by purpose (the-hub-shows-what-agents-time-goes-on)
+    purposes = lambda: [(e["type"], ((e.get("agent_hours") or {}).get("purposes") or {}).get("running", "said nothing")) for e in watched.until_told()]
+    watched.settled()
+    sorter = sleeper()
+    running = {"pid": sorter.pid, "started": fakes.started(sorter.pid), "at": w.clock.now}
+    fakes.page(w.home / ".local/state/sort-purposes/state.json", json.dumps({"result": None, "failed": None, "running": running}))
+    check("a sorting that begins tells the tab it runs", [("numbers", running)], purposes())
+    watched.settled()
+    sorter.kill()
+    sorter.wait()
+    check("...and one killed before it could say so tells the tab it runs no more", [("numbers", None)], purposes())
 
     watched.settled()
     with fakes.Reads(w.hub) as read:

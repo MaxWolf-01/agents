@@ -2,8 +2,8 @@
 # One line per model run the workflow starts, and what those lines add up to.
 #
 # Usage: model-runs run --site <site> --model <model> [--ticket <slug>] [--axis <axis>] [--attempt <n>]
-#                    [--range <a..b>] [--about <file>] [--tried <trial>=<side>] [--mx <dir>] [--timeout <secs>]
-#                    [--json] <what the run needs...> < <prompt>
+#                    [--kind <kind>] [--because <why>] [--range <a..b>] [--about <file>] [--tried <trial>=<side>]
+#                    [--mx <dir>] [--timeout <secs>] [--json] <what the run needs...> < <prompt>
 #        model-runs bare
 #        model-runs pull <user@host>
 #        model-runs report [--since <YYYY-MM-DD>] [--repo <name>] [--site <site>] [--json]
@@ -20,6 +20,14 @@
 #           one whose branch, ticket/<slug>, the working directory has out.
 #           --mx is the mx install the run works by, where that is not the one
 #           this script is in.
+#           --kind is what the run is for: understand (find out how things
+#           are, settle what is to be done), make (produce or change the thing
+#           asked for), check (judge something already made) or pass-on (hand
+#           work or its record to an agent or the user).
+#           --because is why it was started: first (nothing went before it),
+#           findings (a review's), comments (the user's), checks (they
+#           failed), unblocked (what it waited on is there), handoff (it takes
+#           over from another run) or cut-off (the run before it ended early).
 #           --timeout ends the run after that many seconds as TERM does:
 #           every process of it gets TERM, what is left 2 seconds later (20
 #           after a TERM) gets KILL, and the line is still written. The run has no terminal, so
@@ -113,6 +121,7 @@
 #   id        this run's own id (a uuid), what `pull` deduplicates on
 #   at        when the run started, UTC
 #   site, repo, ticket, axis, attempt, range, host   where it ran and for what
+#   kind, because   as given, null where the caller named none
 #   model, effort                             what was asked for
 #   mx        {version, skills} of the mx it worked by, `skills` a hash of its
 #             skills' text; null where the host holds this script alone
@@ -170,7 +179,7 @@ help() { sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d'; }
 needs() { sed -n 's/^# Needs: //p' "${BASH_SOURCE[0]}" | tr ' ' '\n'; }
 
 run() {
-    local site= ticket= axis= attempt= range= about= tried= mx= timeout= json= model= effort= needs=()
+    local site= ticket= axis= attempt= kind= because= range= about= tried= mx= timeout= json= model= effort= needs=()
     while [ $# -gt 0 ]; do
         case $1 in --*=*) set -- "${1%%=*}" "${1#*=}" "${@:2}" ;; esac
         case $1 in
@@ -182,6 +191,8 @@ run() {
             --about)   about=${2:-};   shift 2 ;;
             --tried)   tried=${2:-}; [[ $tried == ?*=?* ]] || die "--tried takes <trial>=<side>"; shift 2 ;;
             --mx)      mx=${2:-};      shift 2 ;;
+            --kind)    kind=${2:-};    [[ $kind =~ ^(understand|make|check|pass-on)$ ]] || die "--kind takes understand, make, check or pass-on, not ${kind:-nothing}"; shift 2 ;;
+            --because) because=${2:-}; [[ $because =~ ^(first|findings|comments|checks|unblocked|handoff|cut-off)$ ]] || die "--because takes first, findings, comments, checks, unblocked, handoff or cut-off, not ${because:-nothing}"; shift 2 ;;
             --timeout) timeout=${2:-}; [[ $timeout =~ ^[1-9][0-9]*$ ]] || die "--timeout takes a whole number of seconds"; shift 2 ;;
             --json)    json=1; shift ;;
             --bare|--web|--unsaved|--no-subagents|--short-cache|--apart) needs+=("$1"); shift ;;
@@ -239,7 +250,7 @@ run() {
     [ -e "$scratch/run/started" ] || [ -n "$ended" ] || return "$rc"
 
     "$python" "$adapters/model_runs.py" finish "$log" "$raw" "$err" "$rc" "$ended" "$t0" "$gitdir" "$json" \
-        "site=$site" "ticket=$ticket" "axis=$axis" "attempt=$attempt" "range=$range" "model=$model" "effort=$effort" "about=$about" "tried=$tried" "mx=${mx:-$here/../..}"
+        "site=$site" "ticket=$ticket" "axis=$axis" "attempt=$attempt" "kind=$kind" "because=$because" "range=$range" "model=$model" "effort=$effort" "about=$about" "tried=$tried" "mx=${mx:-$here/../..}"
 }
 
 pull() {

@@ -221,6 +221,8 @@ def test_a_resumed_run_keeps_its_period_and_runs_only_the_stages_that_left_out_a
     assert git(repo / "agent", "rev-parse", "HEAD") == head, "a run of its stages alone commits nothing"
     assert resume() == run
     assert ran(stub) == ["follow up", "go deep", "lens pass", "how max prompts", "synthesize"], "the stage that wrote what it owes ran once"
+    logged = [json.loads(line)["because"] for line in (tmp_path / "runs.jsonl").read_text().splitlines()]
+    assert logged == ["first", "first", "cut-off", "first", "first", "first", "first"], "the stages it had not come to run for the first time"
     message = git(repo / "agent", "log", "-1", "--format=%B")
     assert f"Retro-since: {retro_run.stamp(SINCE)}\nRetro-until: {retro_run.stamp(FIRST)}" in message
     args = (stub / "synthesize.argv").read_text().splitlines()

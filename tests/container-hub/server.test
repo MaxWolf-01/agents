@@ -40,6 +40,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -502,10 +503,10 @@ def continuing_from_a_handoff() -> None:
     handoff = handoffs / "2026-10-07-hand-off.md"
     h0 = int(clock.now) - 1000  # every prompt and commit below at a time of its own, a whole second apart
 
-    def commit_handoff(at: int, text: str = "# Hand the work on\n", path: Path = handoff, purpose: str = "continuation",
+    def commit_handoff(at: int, text: str = "# Hand the work on\n", path: Path = handoff,
                        session: str = CONTINUER) -> None:
         """The session writes its handoff and commits it at `at`, as the committer date has it."""
-        path.write_text(f"---\nsession: {session}\npurpose: {purpose}\n---\n\n{text}")
+        path.write_text(f"---\nsession: {session}\n---\n\n{text}")
         git(kappa / "agent", "add", "handoffs")
         git(kappa / "agent", "commit", "-q", "-m", "handoff", at=at)
 
@@ -605,7 +606,7 @@ while data := os.read(0, 4096):
         idle_in_pane()
         prompt(h0)  # the request, as the session receives it
         check("a click asks the session to write its handoff, and types nothing else",
-              ((200, {"asked": "write", "pane": pane}), True), (asked("write"), one_request(b"write", b"commit")))
+              ((200, {"asked": "write", "pane": pane}), True), (asked("write"), one_request(b"Write", b"commit")))
         check("...its log naming the request it typed, and where", [f"hand-off of {CONTINUER}, offered write: the write request into {pane}; done"], logged)
         typed_in.write_bytes(b"")
         commit_handoff(h0 + 10)
@@ -618,8 +619,8 @@ while data := os.read(0, 4096):
         transcript_line(h0 + 24, "<task-notification>done</task-notification>")  # as an earlier Claude Code writes one
         check("...and stays fresh through a tool's result, a hook's or a skill's text, a task notification and a subagent's prompt",
               "hand-off", (offered() or {}).get("offer"))
-        commit_handoff(h0 + 25, "# A side quest\n", handoffs / "2026-10-07-side-quest.md", "fork")
-        check("...and a fork's handoff the session committed since is not one to hand off from", {"offer": "hand-off", **offer, "behind": False}, offered())
+        commit_handoff(h0 + 25, "# A side quest\n", handoffs / "2026-10-07-side-quest.md", "another")
+        check("...and a handoff another session wrote since is not one to hand off from", {"offer": "hand-off", **offer, "behind": False}, offered())
         handoff.write_text(handoff.read_text() + "\nOne more thing.\n")
         check("a handoff edited since it was committed is offered to update, not to hand off from", {"offer": "update", **offer}, offered())
         git(kappa / "agent", "checkout", "--", "handoffs")
@@ -631,9 +632,9 @@ while data := os.read(0, 4096):
         check("...and a click that hands off from what was fresh when the box offered it is refused, nothing typed",
               (409, True, b""), (status_code, "changed since" in answer.get("error", ""), got()))
         check("a click asks the session to update its handoff, by its path, and types "
-              "nothing else", ((200, {"asked": "update", "pane": pane}), True), (asked("update"), one_request(b"update", str(handoff.resolve()).encode())))
+              "nothing else", ((200, {"asked": "update", "pane": pane}), True), (asked("update"), one_request(b"Update", str(handoff.resolve()).encode())))
         typed_in.write_bytes(b"")
-        prompt(h0 + 31, "/mx:handoff continuation: update it")
+        prompt(h0 + 31, "/mx:handoff Update it")
         behind = lambda: (offered() or {}).get("behind")
         check("...which brings it up to date of itself no more than the prompt it is", True, behind())
         commit_handoff(h0 + 40, "# Hand the work on, updated\n")
@@ -2081,12 +2082,19 @@ esac
     rule = "─" * 30
     box = lambda line: f"{rule}\n{line}\n{rule}\n"
     page(HOME / ".claude/plugins/installed_plugins.json", json.dumps({"plugins": {"mx@MaxWolf-01": [{"version": "1.0.55"}]}}))
-    first, second, processes = "%71", "%72", []
-    for session, pane_id, line in (("decafbad-0000-4000-8000-000000000012", first, "❯ "), ("deadbeef-0000-4000-8000-000000000013", second, "❯ a draft")):
+    first, second, third, processes = "%71", "%72", "%74", []
+    session_in = {first: "decafbad-0000-4000-8000-000000000012", second: "deadbeef-0000-4000-8000-000000000013",
+                  third: "decade00-0000-4000-8000-000000000019"}
+
+    def due(pane_id: str, line: str) -> None:
+        """A session due a newer mx in the pane, its input box showing the line."""
         processes.append(process := subprocess.Popen(["sleep", "600"], env=ENV))
         (fake / f"pid-{pane_id}").write_text(str(process.pid))
         (fake / f"screen-{pane_id}").write_text(box(line))
-        registered(session, pid=process.pid, started=fakes.started(process.pid), tmux=f"s:@0.{pane_id}")
+        registered(session_in[pane_id], pid=process.pid, started=fakes.started(process.pid), tmux=f"s:@0.{pane_id}")
+
+    due(first, "❯ ")
+    due(second, "❯ a draft")
     typed = lambda: (fake / "typed").read_text().splitlines() if (fake / "typed").exists() else []
     new_port = free_port()
     new_origin = f"http://127.0.0.1:{new_port}"
@@ -2094,7 +2102,7 @@ esac
 
     def start_new() -> subprocess.Popen:
         started = subprocess.Popen([new_bin / "container-hub", "--socket", str(new_socket), "--port", str(new_port),
-                                    "--state", str(SCRATCH / "new-state"), *HUB_FLAGS],
+                                    "--state", str(SCRATCH / "new-state"), "--keepalive", "300", *HUB_FLAGS],
                                    env={**ENV, "PATH": f"{fake / 'bin'}:{ENV['PATH']}"}, stdout=subprocess.DEVNULL,
                                    stderr=(SCRATCH / "new-hub.log").open("a"), start_new_session=True)
         settles("the hub from its own bin/ starts", True, lambda: started.poll() is None and answers(), within=60)
@@ -2137,11 +2145,8 @@ esac
         script = (new_bin / "container-hub").read_text().replace('{"saves": diffview is not None, "url": URL}',
                                                                  '{"saves": diffview is not None, "new": True}')
         (new_bin / "container-hub").write_text(script)
-        edited = time.monotonic()
-        ended = ends(events, 20)
-        dropped = time.monotonic() - edited
-        check("the hub's script changing on disk ends an open hub tab's event stream well before a keepalive would "
-              "find it gone", (True, True), (ended, dropped < 12))
+        check("the hub's script changing on disk ends an open hub tab's event stream, long before a keepalive would "
+              "find it gone", True, ends(events, 30))
         reconnect = urllib.request.urlopen(f"{new_origin}/events", timeout=30)
         check("...which connects again at once, and is answered by the new code", (True, (200, {"saves": True, "new": True})),
               (connected(reconnect), request("GET", "/.health", origin=new_origin)))
@@ -2195,7 +2200,7 @@ esac
         check("...and a stream opened since opens naming it", last, opened_with(events))
         events.close()
         (new_bin / "container-hub").write_text(script + "\ndef half_written(\n")
-        time.sleep(4)  # a watch round, and the wait for a whole file, twice over
+        settles("(a script that does not compile is refused)", True, lambda: "staying on the code" in (SCRATCH / "new-hub.log").read_text())
         check("a script that does not compile leaves the hub on the code it runs", (None, (200, {"saves": True, "new": True})),
               (new_hub.poll(), request("GET", "/.health", origin=new_origin)))
         (new_bin / "container-hub").write_text(script)
@@ -2207,9 +2212,9 @@ esac
         new_hub = start_new()
         both = [f"{first} /reload-plugins", f"{second} /reload-plugins"]
         settles("/reload-plugins for one mx version is typed into a session once, across a hub run again twice and restarted",
-                both, typed, within=30)
-        time.sleep(2)  # a reload typed again would come in the same look, right after
-        check("...and not again in the same look", both, typed())
+                both, typed)
+        due(third, "❯ ")  # typed into by the next look, which starts once the one that typed the second has ended
+        settles("...and not again in the same look", [*both, f"{third} /reload-plugins"], typed)
     finally:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(new_hub.pid, signal.SIGKILL)
@@ -2268,7 +2273,7 @@ def a_restart() -> None:
     theta = repo("theta", [("restart", None, RESTARTED)])
     handoff = theta / "agent/handoffs/2026-12-25-restart.md"
     handoff.parent.mkdir()
-    handoff.write_text(f"---\nsession: {RESTARTED}\npurpose: continuation\n---\n\n# Hand the work on\n")
+    handoff.write_text(f"---\nsession: {RESTARTED}\n---\n\n# Hand the work on\n")
     git(theta / "agent", "add", "handoffs")
     git(theta / "agent", "commit", "-q", "-m", "handoff")
     typed_in = SCRATCH / "typed-across"
@@ -2289,6 +2294,7 @@ def a_restart() -> None:
     gated = page(SCRATCH / "gated/git", f"#!/usr/bin/env bash\nflock -s {shlex.quote(str(git_held))} true\nexec {shutil.which('git')} \"$@\"\n")
     gated.chmod(0o755)
     port, log = free_port(), SCRATCH / "again.log"
+    log.touch()
     ask = lambda method, path, body=None: fakes.request(port, method, path, body, {"X-Hub-Token": fakes.token(port)} if body else None)
 
     def answers() -> str | None:
@@ -2298,10 +2304,17 @@ def a_restart() -> None:
         except (OSError, http.client.HTTPException):
             return None
 
-    def edited(n: int) -> None:
-        script.write_text((BIN / "container-hub").read_text().replace('"url": URL}', f'"url": URL, "edit": {n}}}'))
-
     restarts = lambda: log.read_text().count("running again")
+
+    def edited(n: int) -> Callable[[], bool]:
+        """The script's code become edit n, in one step; and whether the hub has said since that it heard."""
+        said = restarts()
+        whole = script.with_name("container-hub.new")
+        whole.write_text((BIN / "container-hub").read_text().replace('"url": URL}', f'"url": URL, "edit": {n}}}'))
+        whole.chmod(0o755)
+        whole.replace(script)
+        return lambda: restarts() > said
+
     edited(0)
     started = lambda: subprocess.Popen([script, "--socket", str(SCRATCH / "again.sock"), "--port", str(port), "--state", str(SCRATCH / "again-state"),
                                         "--peer", f"silent={SCRATCH / 'silent-peer.sock'}", "--tmux-socket", str(TMUX_SOCKET), "--clear-wait", "60"],
@@ -2338,27 +2351,29 @@ def a_restart() -> None:
         with git_held.open() as holding:
             fcntl.flock(holding, fcntl.LOCK_EX)
             edited(1)
-            settles("neither keeps the hub from running new code, which waits --clear-wait and longer for work of its own", 1, answers, within=15)
+            settles("neither keeps the hub from running new code, which waits --clear-wait and longer for work of its own", 1, answers)
             check("...whose first rail has the unit as the hub last read it, though git gives the new code nothing yet", ("restart", "idle"), on_rail())
 
-        settles("a session with a handoff is offered a hand-off", "hand-off", lambda: (ask("GET", f"/api/u/{RESTARTED}")[2].get("handoff") or {}).get("offer"), within=30)
+        settles("a session with a handoff is offered a hand-off", "hand-off", lambda: (ask("GET", f"/api/u/{RESTARTED}")[2].get("handoff") or {}).get("offer"))
         offered = ask("GET", f"/api/u/{RESTARTED}")[2]["handoff"]
         pasted = lambda *lines: b"".join(b"\x1b[200~" + line + b"\x1b[201~\r" for line in lines)
         tab = urllib.request.urlopen(f"http://127.0.0.1:{port}/events", timeout=30)
         with ThreadPoolExecutor(1) as clicks:
             click = clicks.submit(ask, "POST", "/api/hand-off", {"unit": RESTARTED, **{k: offered.get(k) for k in ("offer", "path", "at", "behind")}})
             settles("a hand-off types its /clear and waits for the new session", pasted(b"/clear"),
-                    lambda: typed_in.read_bytes() if typed_in.exists() else b"", within=20)
-            edited(2)
-            settles("the hub's code changing meanwhile is heard", 2, restarts, within=30)
+                    lambda: typed_in.read_bytes() if typed_in.exists() else b"")
+            heard = edited(2)
+            settles("the hub's code changing meanwhile is heard", True, heard)
             told = []
-            for status in ("busy", "idle", "busy"):  # each a round of the disk watch, which a hub that did not wait would not live to
+            # Each status is a round of the disk watch, which a hub that did not wait would not live to.
+            # Each is one the tab was not told before: the hub sends no event for a status written and taken back within one round.
+            for status in ("busy", "shell", "waiting"):
                 in_pane(RESTARTED, status)
                 told.append(next((event["type"] for line in tab if line.startswith(b"data:") and (event := json.loads(line[5:]))["type"] == "disk"), None))
             check("...the hub serving on, on the code it runs, while the hand-off is under way, a tab told what changes on disk",
                   (["disk"] * 3, 1, False), (told, answers(), click.done() and click.result()))
             script.write_text(script.read_text() + "\ndef half_written(\n")
-            settles("code that changes again meanwhile, to what does not compile, is refused", True, lambda: "staying on the code" in log.read_text(), within=30)
+            settles("code that changes again meanwhile, to what does not compile, is refused", True, lambda: "staying on the code" in log.read_text())
             in_pane(AFTER)
             (HOME / ".claude/sessions" / f"{RESTARTED[:8]}.json").unlink()  # one process has one entry
             status, _, answer = click.result(timeout=60)
@@ -2366,21 +2381,21 @@ def a_restart() -> None:
               (status, answer.get("unit"), typed_in.read_bytes() == pasted(b"/clear", hub.pickup_line(str(handoff.resolve())).encode())))
         check("...the hub serving on, on the code it runs", 1, answers())
         edited(2)
-        settles("...and only code that compiles answers next", 2, answers, within=30)
+        settles("...and only code that compiles answers next", 2, answers)
 
         images = [f"/tmp/{n}.png" for n in range(12)]  # each a paste of its own, that waits for the pane to show it
         with ThreadPoolExecutor(1) as clicks:
             typed_in.write_bytes(b"")
             os.kill(int(pane_pid), signal.SIGSTOP)
             click = clicks.submit(ask, "POST", "/api/type", {"unit": AFTER, "text": " and ".join(images)})
-            edited(3)
-            settles("the hub's code changing under a paste is heard", 4, restarts, within=30)
+            heard = edited(3)
+            settles("the hub's code changing under a paste is heard", True, heard)
             half_typed = not click.done()
             os.kill(int(pane_pid), signal.SIGCONT)
             status, _, answer = click.result(timeout=60)
         check("the paste under way is typed whole, and its Enter", (True, 200, True, True),
               (half_typed, status, all(i.encode() in typed_in.read_bytes() for i in images), typed_in.read_bytes().endswith(b"\r")))
-        settles("...and then the new code answers", 3, answers, within=30)
+        settles("...and then the new code answers", 3, answers)
 
         # --- a-hub-started-anew-answers-at-once: killed, and started as its service starts it, while git answers nothing
         ask("POST", "/api/open", {"target": str(page(theta / "agent/show/restart/after.html")), "session": AFTER})  # or its unit goes with it

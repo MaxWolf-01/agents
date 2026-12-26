@@ -9,12 +9,11 @@ what to do with the findings.
 
 Usage: review [<fixed-point>] [--reviewers read,tests] [--spec <slug|path>]
               [--effort <level>] [--model <model> | --wrote <family>]
-              [--minutes <n>]
+              [--minutes <n>] [--because <why>]
   <fixed-point>  the commit, branch or tag the diff is measured from.
-                 Omitted: since the last review, the nearest to HEAD of the
-                 last commit with a `Workflow-stage: review` trailer, the
-                 upstream, and the merge-base with the default branch, among
-                 those that leave a diff; the one taken is printed. What
+                 Omitted: the end of the newest range behind HEAD that a
+                 read reviewer finished, by the run log (`model-runs
+                 --help`), which is printed; exit 1 where there is none. What
                  the reviewers get is the three-dot diff with both ends
                  pinned to SHAs, so it holds still while they read and
                  stays what the range says: <merge-base>..<HEAD>, short.
@@ -37,6 +36,8 @@ Usage: review [<fixed-point>] [--reviewers read,tests] [--spec <slug|path>]
   --wrote  the family that wrote the diff, as `pick-model --wrote` takes it.
   --minutes every reviewer's time budget, which its prompt states and it
            paces its work to, 10 by default; a budget, not a timeout.
+  --because why it is started, as `model-runs run --because` takes it: first
+           unless given.
 Reports land in ${XDG_STATE_HOME:-~/.local/state}/mx/reviews/<repo>/<range>/,
 one <reviewer>.md per reviewer, the prompt each read under prompts/ beside
 them and its output in <reviewer>.log, and the reports' paths are this
@@ -73,7 +74,7 @@ import shutil
 import signal
 import subprocess
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -81,6 +82,7 @@ HERE = Path(__file__).resolve().parent
 SKILLS = HERE.parent
 sys.path.insert(0, str(SKILLS.parent / "adapters"))
 from base_harness import for_model  # noqa: E402
+from model_runs import objects  # noqa: E402
 
 # Reading history is every reviewer's, by the subcommand and never by the tool:
 # a wildcard on a program that can run code allows everything it can run.
@@ -183,6 +185,7 @@ class Args:
     model: str = ""
     wrote: str = ""
     minutes: str = "10"
+    because: str = "first"
 
 
 # Each flag: what its value looks like, and what a refusal says it takes.
@@ -193,6 +196,7 @@ FLAGS = {
     "--model": (r".+", "a model alias or id"),
     "--wrote": (r".+", "the family that wrote the diff"),
     "--minutes": (r"[1-9][0-9]*", "a whole number of minutes"),
+    "--because": (r"first|findings|comments|checks|unblocked|handoff|cut-off", "first, findings, comments, checks, unblocked, handoff or cut-off, not {}"),
 }
 
 
@@ -212,21 +216,16 @@ def parse(argv: list[str]) -> Args:
 # What the range is and what is in it
 
 
-@dataclass(frozen=True)
-class Candidate:
-    """A commit the review could run since, against HEAD."""
-    commit: str
-    ahead: int
-    """The commits from its merge-base with HEAD to HEAD."""
-    leaves_a_diff: bool
-
-
-def nearest(candidates: Iterable[Candidate]) -> str:
-    """The candidate to review since; of two as near, the first."""
-    leaving = [one for one in candidates if one.leaves_a_diff]
-    if not leaving:
-        raise Refused("no fixed point given, and neither the last review, the upstream nor the default branch leaves a diff: name one")
-    return min(leaving, key=lambda one: one.ahead).commit
+def last_reviewed(log: Iterable[str], behind_head: Callable[[str], bool]) -> str:
+    """The end of the newest range behind HEAD that a read reviewer finished, by the run log's lines."""
+    finished = [line for line in objects(log) if line.get("site") == "review" and line.get("axis") == "read"
+                and (line.get("exit"), line.get("end"), line.get("denied")) == (0, "success", None)
+                and re.search(r"\.\.[0-9a-f]{7,}$", line.get("range") or "")]
+    ends = (line["range"].split("..")[-1] for line in sorted(finished, key=lambda line: line["at"], reverse=True))
+    end = next(filter(behind_head, ends), None)
+    if end is None:
+        raise Refused("no fixed point given, and the run log holds no finished review of a commit behind HEAD: name one")
+    return end
 
 
 def kinds_in(touched: Iterable[str]) -> frozenset[str]:
@@ -384,7 +383,8 @@ def launch(review: Review, name: str) -> tuple[Path, list[str]]:
     # finds runs there without a path of its own. A reviewer's calls come
     # seconds apart and it is done in minutes, hence --short-cache.
     return review.checkout if name == "tests" else review.root, [
-        "bash", str(SKILLS / "model-runs" / "model-runs"), "run", "--site", "review", "--ticket", review.ticket or review.built,
+        "bash", str(SKILLS / "model-runs" / "model-runs"), "run", "--site", "review", "--kind", "check", "--because", review.args.because,
+        "--ticket", review.ticket or review.built,
         "--axis", name, "--range", review.range, "--model", run.model, "--effort", run.effort,
         "--short-cache", "--inherit", "nothing", *allowed([*git_reads, "date"]),
         "--writes", str(review.dir), *allowed(after)]
@@ -429,7 +429,7 @@ def rerun(review: Review, missing: list[str]) -> str:
     and is for before HEAD moves: a re-run after a commit lands its report under another range."""
     args = review.args
     flags = [("--reviewers", ",".join(missing)), ("--spec", review.ticket or review.spec), ("--model", args.model),
-             ("--wrote", args.wrote), ("--effort", args.effort), ("--minutes", args.minutes)]
+             ("--wrote", args.wrote), ("--effort", args.effort), ("--minutes", args.minutes), ("--because", "cut-off")]
     return f"review {review.base} " + " ".join(f"{flag} {value}" for flag, value in flags if value)
 
 
@@ -474,15 +474,13 @@ def git_or_refuse(*question: str, refusal: str) -> str:
     return answer
 
 
-def candidates() -> Iterable[Candidate]:
-    """The last review, the upstream and the default branch's merge-base, those there are."""
-    default = git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD") or (
-        "main" if git("rev-parse", "-q", "--verify", "main") else "master")
-    for commit in (git("log", "--grep=^Workflow-stage: review$", "-1", "--format=%H", "HEAD"),
-                   git("rev-parse", "-q", "--verify", "@{upstream}", stderr=subprocess.DEVNULL),
-                   git("merge-base", "HEAD", default, stderr=subprocess.DEVNULL)):
-        if commit and (base := git("merge-base", commit, "HEAD")):
-            yield Candidate(commit, int(git("rev-list", "--count", f"{base}..HEAD")), git("diff", "--quiet", base, "HEAD") is None)
+def run_log() -> list[str]:
+    log = Path(os.environ.get("MODEL_RUNS_LOG") or Path.home() / "logs" / "agent" / "runs.jsonl")
+    return log.read_text(errors="replace").splitlines() if log.is_file() else []
+
+
+def behind_head(commit: str) -> bool:
+    return git("merge-base", "--is-ancestor", commit, "HEAD", stderr=subprocess.DEVNULL) is not None
 
 
 def drop(checkout: Path) -> None:
@@ -540,9 +538,9 @@ def pinned(args: Args) -> tuple[Review, str]:
         if done.returncode:
             raise Refused(f"--spec takes a file or a ticket's slug; {ticket} is neither a file nor a ticket of this tracker")
         context = done.stdout.rstrip("\n") + "\n"
-    fixed = args.fixed or nearest(candidates())
+    fixed = args.fixed or last_reviewed(run_log(), behind_head)
     if not args.fixed:
-        say(f"since {git('rev-parse', '--short=7', fixed)}, the nearest of the last review, the upstream and the default branch")
+        say(f"since {git('rev-parse', '--short=7', fixed)}, the end of the last review")
     git_or_refuse("rev-parse", "--verify", "-q", fixed, refusal=f"{fixed} does not resolve in {root}")
     base = git_or_refuse("merge-base", fixed, "HEAD", refusal=f"{fixed} and HEAD have no merge-base")
     # Both ends pinned here, once: the reviewers read minutes later, and a session
