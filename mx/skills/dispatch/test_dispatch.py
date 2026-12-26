@@ -4398,3 +4398,18 @@ def test_a_spawn_that_ended_before_its_setup_was_through_starts_no_worker_in_tha
     again = dispatched(toy, staged, env, "ctl", "--host", HERE, "--setup-cmd", "touch set-up", "spawn", "warm-preset", "sonnet")
     assert again.returncode == 0, again.stderr
     assert (tree / "set-up").exists()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_worker_starts_in_its_worktree_whatever_the_directories_above_it_are_called(
+        tmp_path: Path, awaited: Callable[..., None]) -> None:
+    """tmux reads a format in a session's directory, `#S` in `C#Sharp` the session's name."""
+    (tmp_path / "C#Sharp").mkdir()
+    for toy in project(tmp_path / "C#Sharp" / "lamp", awaited):
+        staged = skill_copy(toy)
+        (staged.parent / "run-worker.sh").write_text(RUNNER.replace("printf 'attempts", "pwd > \"$state/$run_id.pwd\"\nprintf 'attempts"))
+        said = spawn(toy, staged, "warm-preset", "Work it.\n")
+        assert said.returncode == 0, said.stderr
+        state = waited(toy).parent
+        assert [at.read_text().strip() for at in state.glob("*.pwd")] == [str(toy.parent / "lamp-warm-preset")]

@@ -361,7 +361,11 @@ spawn() {
 
     # A shell the runner is typed into, so the session outlives the worker and keeps its scrollback.
     if ! find_session; then
-        run tmux new-session -d -s "$name" -c "$worktree" -P -F "#{pane_id} $session_place" > "$session_record" && find_session ||
+        # tmux reads a format in the directory, and a `;` at its end as the end of the command; where it finds no such
+        # directory it starts the pane in the home, without a word.
+        local at=${worktree//\#/##}
+        [[ $at != *';' ]] || at=${at%;}'\;'
+        run tmux new-session -d -s "$name" -c "$at" -P -F "#{pane_id} $session_place" > "$session_record" && find_session ||
             die "could not start the tmux session $name"
     fi
     # The pane has the tmux server's environment, not ours, so what the worker needs goes on the line.
