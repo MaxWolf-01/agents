@@ -5709,6 +5709,22 @@ def an_embedded_image_looked_at(w: World) -> None:
     check("...and so does a ctrl+click", [200], opened(lambda: frame.click("#held", modifiers=["Control"])))
 
 
+@scenario
+def a_page_named_in_the_address_closes_on_the_phone(w: World) -> None:
+    """A phone opened at a unit's address naming a page (/u/<session>#<page>) shows it over the session page, and ✕ goes back there."""
+    context = w.context.browser.new_context(viewport=PHONE, is_mobile=True, has_touch=True)
+    try:
+        ph = context.new_page()
+        ph.goto(f"{w.origin}/u/{ORCHESTRATOR}#{w.mids['csv-import']}")
+        ph.wait_for_function("window.wc && document.body.dataset.screen", timeout=30000)
+        settles("the page is over the session page", (["session", True], "/csv-import/index.html"),
+                lambda: (ph.evaluate(SCREEN), (ph.evaluate(PAGED) or "")[-len("/csv-import/index.html"):]))
+        ph.locator("#page .shut").tap()
+        settles("✕ closes it", ["session", False], lambda: ph.url.startswith(w.origin) and ph.evaluate(SCREEN))
+    finally:
+        context.close()
+
+
 # ---- running them
 
 def run(browser, scratch: Path, name: str) -> None:

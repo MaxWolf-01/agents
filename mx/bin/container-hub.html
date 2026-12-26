@@ -6495,8 +6495,12 @@ $("page").querySelector(".next").onclick = () => stepPage(1);
 function startPhone(arrived) {
   const kept = !asked && history.state?.screen ? history.state : null;
   screen = kept?.screen ?? (asked && current ? "session" : "rail");
-  paged = kept?.page ?? (arrived ? { unit: arrived.group, url: arrived.url, title: shortTitle(arrived) } : paged);
+  paged = kept?.page ?? (arrived ? null : paged);
   history.replaceState(step(), "");
+  if (arrived && !kept) { // a step of its own, as any page opened over a screen: ✕ goes back from it
+    paged = { unit: arrived.group, url: arrived.url, title: shortTitle(arrived) };
+    history.pushState(step(), "");
+  }
   drawPhone();
 }
 
