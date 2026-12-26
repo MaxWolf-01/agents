@@ -127,6 +127,7 @@ Installed here, each with a `--help` to read before guessing at flags: `tre` (gi
 
 A shell call still running after 30 s comes back as a `job`, and the job messages you when it ends, and before that if it runs long, first after 5 minutes.
 Do the next thing while it runs, since even a minute or two almost always has other work in it, and end your turn once nothing is left.
+Where a job's message leaves nothing to do, your whole reply is `ok`: no summary, no reason, no list of what still waits.
 Each event gets one wait: a job's message is the whole wait on it, and a session whose run ends with its turn waits as `/mx:tmux` says.
 Wait on the event itself, a job's end or a process's exit, and never in a loop you wrote around a process you started.
 When one of several tasks running side by side ends and nothing can be done until the rest do, say so in one line of chat, write no turn record, and end the turn.
