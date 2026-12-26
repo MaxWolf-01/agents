@@ -13,7 +13,7 @@ ADAPTER_DEFINES = ("owns_line", "entries", "usage", "transcript_of", "homes")
 
 def read_transcript(transcript: Path) -> list[dict]:
     """The transcript's entries, in the common shape."""
-    lines = parsed(transcript.read_text(errors="replace").splitlines())
+    lines = parsed(transcript.read_text(errors="replace").split("\n"))  # no splitlines, which breaks a line at a U+2028 in its text too
     return list(claimed("transcript", lambda adapter: bool(lines) and adapter.owns_line(lines[0])).entries(lines, transcript))
 
 

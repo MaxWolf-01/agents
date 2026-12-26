@@ -36,7 +36,7 @@ from hypothesis import given, settings, strategies as st
 
 import session_page
 from session_checks import (
-    ACCOUNT_VARIABLE, DRAWN, SESSION, TURN_ANCHOR, anchors, answered_rows, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
+    ACCOUNT_VARIABLE, DRAWN, SESSION, SPOKEN_AFTER, TURN_ANCHOR, anchors, answered_rows, appended, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
 )
 from session_page import (
     AGENT_REPO, ARTEFACT, COLUMN, FORKED_FROM, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block,
@@ -1324,6 +1324,15 @@ def test_a_relative_link_read_outside_a_render_stays_as_written() -> None:
     """The hub reads a chat turn's first line as its status line through `inline`, with no page being
     rendered and so no repo root: a relative link there once raised, and the hub's read with it."""
     assert 'href="agent/show/x/report.md"' in inline("Waiting on [the worker](agent/show/x/report.md)", paths=False)
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\u0085"])
+def test_a_message_that_holds_a_line_separator_of_unicodes_is_read(worked_example: Path, transcript: Path, tmp_path: Path, separator: str) -> None:
+    """Text pasted from a web page or a document carries them. JSON leaves each as it is, inside the transcript's one line."""
+    said_here = json.dumps(SPOKEN_AFTER | {"message": {"role": "user", "content": f"Pasted{separator}text\nQ7: a"}}, ensure_ascii=False)
+    longer = tmp_path / "separated.jsonl"
+    longer.write_text(transcript.read_text() + said_here + "\n")
+    assert read_session(worked_example, longer).settled["Q7"].value == "a"
 
 
 if __name__ == "__main__":
