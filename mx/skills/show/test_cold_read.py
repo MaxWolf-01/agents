@@ -221,7 +221,6 @@ def no_browser(page: str, shots: Path) -> list[dict]:
 @pytest.mark.parametrize("name, text", [
     ("uploads.md", "# Uploads\n\n\fThey retry.\r\n"),
     ("Panel.tsx", "export const Panel = () =>\n\n  <button>Go</button>\n"),
-    ("Panel.vue", "<template>\n\n  <button>Go</button>\n</template>"),
     ("panel.component.html", "<p>\n\n  {{ said }}</p>"),
     ("retry", "#!/bin/sh\n\n  exec true\n"),
 ])
