@@ -2332,6 +2332,17 @@ window.wcCatch = (win) => {
   if (framed.has(win.frameElement)) wireKeys(win.frameElement, framed.get(win.frameElement));
 };
 
+// The link an event in a page is on: one of a drawing's, whose href is an object and may be an xlink:href, as an HTML link to the
+// same place.
+const LINK = "a[*|href]";
+function linkAt(target) {
+  const a = target.closest?.(LINK);
+  if (!a || typeof a.href === "string") return a;
+  const link = Object.assign(a.ownerDocument.createElement("a"), { href: a.href.baseVal });
+  if (a.hasAttribute("download")) link.setAttribute("download", "");
+  return link;
+}
+
 const caught = new WeakSet(); // the documents whose links are the hub's, each once
 function catchLinks(win, view) {
   const doc = win.document;
@@ -2343,7 +2354,7 @@ function catchLinks(win, view) {
   // handled stays the page's.
   win.addEventListener("click", (e) => {
     if (e.defaultPrevented || e.altKey) return;
-    const a = e.target.closest?.("a[href]");
+    const a = linkAt(e.target);
     const img = lookable(e.target, a);
     if (img) {
       e.preventDefault();
@@ -2358,10 +2369,10 @@ function catchLinks(win, view) {
     const page = phone() && pageOf(G() ?? current, a);
     if (e.ctrlKey || e.metaKey || e.shiftKey) window.open(tabUrl(a.href, hostOf(G() ?? current)), "_blank");
     else if (page) openOnPhone(G() ?? current, page.url, pageTitle(G() ?? current, page));
-    else route(a.href, G() ?? current, win, a);
+    else route(a.href, G() ?? current, win, e.target.closest(LINK));
   });
   doc.addEventListener("auxclick", (e) => {
-    const a = e.target.closest?.("a[href]");
+    const a = linkAt(e.target);
     if (e.button !== 1 || !a) return;
     e.preventDefault();
     window.open(tabUrl(a.href, hostOf(G() ?? current)), "_blank");
@@ -2377,7 +2388,7 @@ function catchLinks(win, view) {
   else markCopies(doc);
   // an image a click looks at closer says so under the pointer
   doc.addEventListener("pointerover", (e) => {
-    const img = lookable(e.target, e.target.closest?.("a[href]"));
+    const img = lookable(e.target, linkAt(e.target));
     if (img) img.style.cursor = "zoom-in";
   });
 }
