@@ -4319,7 +4319,7 @@ def resume(body: dict) -> tuple[int, dict]:
         return 400, {"error": "the loose pages are of no session" if session == LOOSE else why}
     if why := elsewhere_refusal(session):
         return 409, {"error": why}
-    if host := fork_sources().get(session):
+    if (host := fork_sources().get(session)) and not released_here(session):
         return 409, {"error": f"this host keeps the session's transcript only as the copy a fork of it started from; it is {host}'s to resume"}
     if not starting.acquire(blocking=False):
         return 409, {"error": BUSY}
@@ -5152,11 +5152,12 @@ def released_here(session: str) -> tuple[dict, dict] | None:
 
 def take_over(session: str) -> str | None:
     """Take over a session another host released to this one, where a copy holds that release and this host's own
-    transcripts do not hold the session but as one it released itself since: its transcript and its agents' copied into
+    transcripts do not hold the session but as one it released itself since, or as the copy a fork of it started from: its transcript and its agents' copied into
     this host's own `projects/`, its page directory into its own `session-pages/`, and its unit as the releasing host
     kept it. The host it was taken from, or None where nothing was taken. Called under `starting`."""
     mine = release_beside(transcript(session, {}))
-    if own_transcripts(session) and not mine:
+    sources = fork_sources()
+    if own_transcripts(session) and not mine and session not in sources:
         return None
     best = released_here(session)
     if not best or (mine and best[1]["at"] <= mine["at"]):
@@ -5174,6 +5175,8 @@ def take_over(session: str) -> str | None:
         OPENED.update(Path(m["path"]) for m in said["unit"].get("members", []) if m.get("path") and m.get("agent"))
     for path in own_transcripts(session):  # the session is this host's again
         path.with_name(session + RELEASE).unlink(missing_ok=True)
+    if sources.pop(session, None):
+        write_json(STATE / "fork-sources.json", sources)
     transcripts[session] = local
     host = found["copy"].root.parent.name
     print(f"took over {session} from {host}", file=sys.stderr, flush=True)

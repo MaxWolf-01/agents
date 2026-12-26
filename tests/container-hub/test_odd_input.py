@@ -192,6 +192,22 @@ def test_a_page_the_hub_takes_too_long_over_says_so_before_xdg_open(w: InProcess
     assert opened == [["xdg-open", str(given.resolve())]] and "has not answered yet" in capsys.readouterr().err
 
 
+def test_a_session_forked_here_can_still_be_released_to_this_host(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+    said, account = released_to_here(w, STRANGER)
+    (release := next(account.glob("projects/*/*.release.json"))).rename(held := release.with_suffix(".later"))
+    w.hub.PEERS["pc"] = w.home / "no.sock"  # a host that is down
+    no_server = subprocess.CompletedProcess([], 1, "", "no server running")
+    monkeypatch.setattr(w.hub, "tmux", lambda *_, **how: no_server)
+    w.hub.fork({"host": "pc", "session": STRANGER})
+    assert w.hub.fork_sources() == {STRANGER: "pc"}
+    code, answer = w.hub.resume({"unit": STRANGER})
+    assert (code, "it is pc's to resume" in answer["error"]) == (409, True)
+    held.rename(release)  # pc is back, and releases the session here
+    code, answer = w.hub.resume({"unit": STRANGER})
+    assert "to resume" not in answer["error"], "refused for its directory, which is not here, and no longer as pc's"
+    assert not w.hub.fork_sources() and [path.read_bytes() for path in w.hub.own_transcripts(STRANGER)] == [said]
+
+
 # --- what only the process itself shows
 
 @pytest.mark.full_path
