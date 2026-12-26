@@ -981,5 +981,17 @@ def test_a_disk_that_fills_as_a_record_is_stamped_leaves_the_record(worked_examp
 
 
 
+@pytest.mark.parametrize("code", [
+    "```sh\n# build\n```", "~~~\n# build\n~~~", "- run\n\n  ```sh\n# build\n  ```", "````markdown\n```sh\n# build\n## Links\n````",
+    "```make``` builds it", "~~~\n```\n~~~",
+])
+def test_code_of_any_fence_is_no_heading_and_hides_none(code: str, tmp_path: Path) -> None:
+    """The renderer reads CommonMark, whose fences are of either mark, of any length, and indented in a list."""
+    record = tmp_path / "01.md"
+    record.write_text(f"---\ndate: 2026-09-23\n---\n\n# Round 1\n\n## Details\n\n{code}\n\n## Links\n\n- [the page](a.html): it\n")
+    turn = read_turn(record)
+    assert turn.details == code and len(turn.links) == 1
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

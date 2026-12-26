@@ -874,17 +874,32 @@ def in_order(turns: list[Turn], chats: list[Chat]) -> list[Turn | Chat]:
 CROSS_REFERENCE = re.compile(r"\b(?:see|under|in) (?:the )?(?:Details|Links|Questions)\b|\bsee (?:below|above)\b")
 
 
+FENCE = re.compile(r"\s*(`{3,}(?=[^`]*$)|~{3,})")  # what opens a code block; a list item indents its own
+
+
+def with_fences(lines: list[str]) -> Iterator[tuple[str, bool]]:
+    """Each line, and whether it is part of a fenced code block, which only a line of the same mark, as long or longer, ends."""
+    fence = ""
+    for line in lines:
+        if fence:
+            yield line, True
+            mark = line.strip()
+            if set(mark) == {fence[0]} and len(mark) >= len(fence):
+                fence = ""
+        else:
+            opened = FENCE.match(line)
+            fence = opened[1] if opened else ""
+            yield line, bool(fence)
+
+
 def check_references(path: Path) -> None:
     """A record's prose points at another part of the page by linking it; code and the
     frontmatter, which holds the user's own words, are not prose. Checked as a record is written,
     never as the page renders, since a record is never edited and older ones predate the check."""
     lines = path.read_text().split("\n")
     body = lines.index("---", 1) + 1 if "---" in lines[1:] else 0
-    fence = False
-    for n, line in enumerate(lines[body:], start=body + 1):
-        if line.startswith("```"):
-            fence = not fence
-        elif not fence and (m := CROSS_REFERENCE.search(re.sub(r"`[^`]*`", "", line))):
+    for n, (line, code) in enumerate(with_fences(lines[body:]), start=body + 1):
+        if not code and (m := CROSS_REFERENCE.search(re.sub(r"`[^`]*`", "", line))):
             raise RecordError(path, n, f"{m.group()!r} points at another part of the page in words; link it instead: "
                                        "[text](#t07) opens turn 07, [text](#q3) shows question Q3")
 
@@ -1023,12 +1038,8 @@ def split_sections(path: Path, body: str, offset: int, allowed: set[str]) -> tup
     h1: str | None = None
     sections: dict[str, tuple[int, list[str]]] = {}
     current: str | None = None
-    fence = False
-    for i, line in enumerate(body.split("\n")):
-        n = offset + i
-        if line.startswith("```"):
-            fence = not fence
-        heading = None if fence else re.match(r"(#{1,2})(?!#)\s+(.+?)\s*$", line)
+    for n, (line, code) in enumerate(with_fences(body.split("\n")), start=offset):
+        heading = None if code else re.match(r"(#{1,2})(?!#)\s+(.+?)\s*$", line)
         if heading and heading.group(1) == "#":
             if h1 is not None:
                 raise RecordError(path, n, "a second H1; a record has one H1, its headline")
