@@ -29,8 +29,7 @@ OFF = re.compile(r"\bwait[ ,]*what\b|\bwdym\b|\bwhat do you mean\b|\btl;?d?f?r\b
 NOT_WORDS = re.compile(r"\s*(/|Job \S+ (ended|is still running)\b)")
 UNANSWERED = re.compile(r"\s*(withdrawn|not ruled)\b")  # what a record holds of a question he gave no answer to
 LETTER = re.compile(r"\(?([a-z])(?:\)|(?=$|[,.;:!\-–(]))")
-KINDS = ("as it stood", "added to", "none")
-"""What he did with a question's options: took one as it stood, took one and said more, or took none."""
+KINDS = tuple(report_page.TOOK)  # what he did with a question's options
 
 Talk = Sequence[Sequence[str]]
 """A session's conversation: when, in UTC, who, `MAX…` or `A`, and the text."""
