@@ -592,6 +592,11 @@ JOB_STATE_DIR="$scratch/100%H#S" "$job" run jt-percent --tty -- echo shown >/dev
 JOB_STATE_DIR="$scratch/100%H#S" "$job" wait jt-percent --deadline 20 >/dev/null
 check "a --tty job's output is in its log, whatever its directory's name" shown "$(tr -d '\r' < "$scratch/100%H#S/jt-percent/log")"
 
+# --- a call whose output is no text
+
+check "a call prints binary output past the limit as a file's name" yes \
+    "$("$job" call jt-binary -- perl -e 'print "\xff" x 300000' | grep -q '300000 characters of output, the whole of it in ' && echo yes || echo no)"
+
 # --- a progress bar, which is one line however long it runs
 
 "$job" run jt-bar -- bash -c 'for i in $(seq 3000); do printf "\rstep %s of 3000" "$i"; done; echo >&2; printf "\rwarm\r"; echo; for i in $(seq 3000); do printf "long "; done; echo; printf "\rstep 1\rstep 2 of 9"; sleep 60' >/dev/null

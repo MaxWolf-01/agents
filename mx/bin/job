@@ -363,8 +363,10 @@ cmd_call() {
 # output <before> <after>: the job's log as a call returns it, whole up to 10000 characters, and past that a line
 # naming its size and a file under .outputs/ holding it, between <before> and <after>.
 output() {
-    local chars lines saved outputs=$state_root/.outputs
-    chars=$(LC_ALL=C.UTF-8 wc -m < "$log")
+    local chars bytes lines saved outputs=$state_root/.outputs
+    read -r chars bytes < <(LC_ALL=C.UTF-8 wc -mc < "$log")
+    # wc counts no byte that is part of no character, and a character has four bytes at most.
+    [ "$bytes" -le $(( chars * 4 )) ] || chars=$bytes
     if [ "$chars" -le 10000 ]; then
         cat "$log"
         return
