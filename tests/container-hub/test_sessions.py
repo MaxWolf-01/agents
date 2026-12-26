@@ -71,6 +71,7 @@ def test_a_session_that_a_window_has_in_a_later_context_is_gone_to_whatever_prog
     recorded(w.home, "k7m4xffffffffff2", NOVICE, WORKER, harness=harness, pid=os.getpid(), pane="%7")
     for way, (_, answer) in opens(w, NOVICE).items():
         assert answer.get("went") == {"host": w.hub.HOST, "unit": WORKER} and "tmux pane %7" in answer["open"], (way, answer)
+        assert "ok" not in answer, "the status says it, which the tab would read from here instead"
     assert windows == ["%7"] * 3
     w.opened(page(w.home / "show/old/index.html", "<h1>old</h1>"), NOVICE)
     every = w.hub.release({"to": "pc"})[1]["refused"]
@@ -96,10 +97,32 @@ def test_a_session_that_went_on_on_another_host_is_shown_there_where_that_host_a
     page(pulled, json.dumps({"at": w.clock.now, "home": "/home/max"}))
     for way, (_, answer) in opens(w, NOVICE).items():
         assert answer.get("went") == {"host": "pc", "unit": WORKER}, (way, answer)
+    w.opened(page(w.home / "show/old/index.html", "<h1>old</h1>"), NOVICE)
+    assert [r["error"] for r in w.hub.release({"to": "tower"})[1]["refused"]] == ["its session went on on pc"]
     page(pulled, json.dumps({"at": w.clock.now - 3600, "home": "/home/max"}))
     monkeypatch.setattr(w.hub, "launch", lambda session, *_: (200, {"pane": f"a new one, on {session}"}))
     assert w.hub.resume({"unit": NOVICE})[1]["pane"] == f"a new one, on {NOVICE}", "it goes on here"
     assert windows == []
+
+
+def test_a_context_released_here_after_its_session_went_on_here_takes_nothing_from_the_session(w: InProcess, windows: list[str]) -> None:
+    copy = w.home / ".local/share/session-copies/lamp" / w.hub.USER
+    transcript_of(w, NOVICE).unlink()
+    released = page(copy / ".claude/projects/-alpha" / f"{NOVICE}.jsonl", line(type="user", cwd=str(w.home), sessionId=NOVICE, entrypoint="cli"))
+    page(released.with_name(f"{NOVICE}.release.json"), json.dumps({"to": w.hub.HOST, "at": w.clock.now, "from": "lamp", "unit": None}))
+    page(copy.with_name(f"{w.hub.USER}.pulled.json"), json.dumps({"at": w.clock.now, "home": "/home/max"}))
+    recorded(copy, "k7m4xffffffffff2", NOVICE)
+    recorded(w.home, "k7m4xffffffffff2", NOVICE, WORKER, pid=os.getpid(), pane="%7", moved_to="laptop")
+    assert w.hub.resume({"unit": NOVICE})[1].get("went") == {"host": w.hub.HOST, "unit": WORKER}
+    assert transcript_of(w, NOVICE, project="-alpha").exists(), "the context is here all the same"
+    assert windows == ["%7"]
+
+
+def test_a_tmux_that_does_not_answer_is_said_in_the_answer(w: InProcess, windows: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    recorded(w.home, "k7m4xffffffffff2", NOVICE, WORKER, pid=os.getpid(), pane="%7")
+    monkeypatch.setattr(w.hub, "tmux", lambda *_: (_ for _ in ()).throw(subprocess.TimeoutExpired("tmux", 10)))
+    for way, (status, answer) in opens(w, NOVICE).items():
+        assert status == 409 and "tmux: " in answer["error"], (way, answer)
 
 
 # --- which sessions the hub types /reload-plugins into

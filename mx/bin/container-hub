@@ -3588,24 +3588,34 @@ def window_of(session: str) -> tuple[str, list[str], str] | None:
     open in, which may be a later one and another base harness's, and the tmux panes that hold it, or none and why. None
     where no process has it open."""
     record = front_end.base_harness.by_context(session)
-    if record and front_end.base_harness.is_open(record):
-        held = record["held"]
+    held = record["held"] if record and front_end.base_harness.is_open(record) else None
+    if not held and session not in registry():
+        return None
+    try:
+        if not held:
+            return session, *panes_of(session)[1:]
         holds = held["pane"] and front_end.base_harness.holds(held["pane"], held["pid"], tmux)
         return held["context"], [held["pane"]] if holds else [], "" if holds else "it runs in no tmux pane"
-    return (session, *panes_of(session)[1:]) if session in registry() else None
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return held["context"] if held else session, [], f"tmux: {e}"
 
 
-def gone_to(session: str) -> tuple[int, dict] | None:
-    """Go to the window that has the session open which `session` is a context of, instead of opening it a second time.
-    Answers {"open": where that is, in words, "went": {"host", "unit"}, the context it is open in}, and 409 where it is
-    open and the hub has no way there; None where no window has it. One that went on on another host is open there, where
-    that host answers."""
+def went_on_at(session: str) -> dict | None:
+    """The record of the session `session` is a context of, on another host that went on with it since and answers."""
     record = front_end.base_harness.by_context(session)
     away = record and front_end.base_harness.moved_away(record, session)
-    if away and front_end.base_harness.answering(away, time.time()):
+    return away if away and front_end.base_harness.answering(away, time.time()) else None
+
+
+def gone_to(session: str, closes: bool = False) -> tuple[int, dict] | None:
+    """Go to the window that has the session open which `session` is a context of, instead of opening it a second time.
+    Answers {"open": where that is, in words, "went": {"host", "unit"}, the context it is open in}, and 409 where it is
+    open and the hub has no way there; None where no window has it, or the one of this very context, which the caller
+    `closes`. One that went on on another host is open there, where that host answers."""
+    if away := went_on_at(session):
         there = away["machine"]["host"]
-        return 200, {"ok": True, "open": f"the session went on on {there}, as {front_end.base_harness.called(away)}", "went": {"host": there, "unit": away["contexts"][-1]["id"]}}
-    if not (window := window_of(session)):
+        return 200, {"open": f"the session went on on {there}, as {front_end.base_harness.called(away)}", "went": {"host": there, "unit": away["contexts"][-1]["id"]}}
+    if not (window := window_of(session)) or closes and window[0] == session:
         return None
     context, panes, why = window
     code, answer = on_client(panes, why)
@@ -3613,7 +3623,7 @@ def gone_to(session: str) -> tuple[int, dict] | None:
             else f"the session is open in {f'tmux pane {panes[0]}' if panes else 'another window'}, but {answer['error']}")
     if code != 200 and not state_file(context).exists():
         return 409, {"error": said}
-    return 200, {"ok": True, "open": said, "went": {"host": HOST, "unit": context}}
+    return 200, {"open": said, "went": {"host": HOST, "unit": context}}
 
 
 def close_panes(body: dict) -> tuple[int, dict]:
@@ -4983,7 +4993,7 @@ def release(body: dict) -> tuple[int, dict]:
     one = body.get("unit")
     if one is not None and (why := id_refusal(str(one))):
         return 400, {"error": why}
-    if one is not None and (gone := gone_on(str(one))):
+    if one is not None and (gone := gone_to(str(one), closes=True)):
         return 409, {"error": gone[1].get("open") or gone[1]["error"], **gone[1]}
     if not starting.acquire(blocking=False):
         return 409, {"error": BUSY}
@@ -5040,6 +5050,8 @@ def release_one(session: str, to: str, takes: list[str] | None) -> tuple[str, fl
         return f"it runs under ~/{name}, an account {to} does not have", 0.0
     if pane := still_starting(session):
         return f"the hub started it in tmux pane {pane}, where it has not registered", 0.0
+    if away := went_on_at(session):
+        return f"its session went on on {away['machine']['host']}", 0.0
     if (window := window_of(session)) and window[0] != session:
         return f"its session is open in a later context, {window[0][:8]}", 0.0
     if entry := registry().get(session):
@@ -5050,12 +5062,6 @@ def release_one(session: str, to: str, takes: list[str] | None) -> tuple[str, fl
     for path in written:
         write_json(path.with_name(session + RELEASE), record)
     return "", at
-
-
-def gone_on(session: str) -> tuple[int, dict] | None:
-    """`gone_to` for a session about to be moved, unless it is open in this very context, whose window a move closes."""
-    window = window_of(session)
-    return None if window and window[0] == session else gone_to(session)
 
 
 def closed(session: str, entry: dict) -> str:
@@ -5093,7 +5099,7 @@ def move_profile(body: dict) -> tuple[int, dict]:
     try:
         if why := leave_refusal(session):
             return 409, {"error": why}
-        if gone := gone_on(session):
+        if gone := gone_to(session, closes=True):
             return gone
         source = front_end.newest(own_transcripts(session))
         adapter, account = front_end.of(source), account_of(to)
@@ -5869,7 +5875,8 @@ ROUTES = (
           local tool does: release the unit's session to the host `to`, or every idle or ended one
           without a unit, refusing one whose account is none of `accounts`, the account directories
           `to` has, where it names them. Answers {"released": [{"unit", "title", "at"}], "refused": [{"unit", "title",
-          "error"}]}; 409 {"error"} where the one unit asked for is refused."""),
+          "error"}]}; 409 {"error"} where the one unit asked for is refused, with the "open" and "went" of
+          /api/resume where a window has its session in a later context or on another host."""),
     Route("POST", "/api/receive", lambda h: receive(h.json()), token=True,
           doc="""{"host", "unit"?}, from the hub tab with its X-Hub-Token: have the peer `host` release the
           unit's session, or every idle or ended one, to this host, pull its copy, and take each

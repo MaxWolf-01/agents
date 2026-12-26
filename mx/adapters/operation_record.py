@@ -506,7 +506,8 @@ def arrived(context: str, copied: Path) -> dict | None:
     if off() or not (record := by_context(context, copied)):
         return None
     with locked():
-        return brought(record, copied)
+        here = record_in(records(), record["id"])
+        return here if here and newness(here) > newness(record) else brought(record, copied)  # it went on here since
 
 
 def brought(record: dict, copied: Path) -> dict:
