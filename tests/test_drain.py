@@ -998,6 +998,7 @@ def test_the_results_of_a_job_are_listed_the_last_first_and_printed_whole(own) -
         (kept / f"{name}.md").write_text(f'---\nitem: "https://x/{name}"\ntitle: "Post: {name}"\n---\n\nIt says {name}.\n')
         os.utime(kept / f"{name}.md", (at, at))
     (kept / ".half-written").write_text("---\n")
+    (kept / "notes.md").write_text("What somebody left here.\n")
     assert [json.loads(line)["title"] for line in own.says("results", "posts", "--json").splitlines()] == ["Post: two", "Post: one"]
     assert own.says("results", "posts").splitlines()[1].endswith("  https://x/one  Post: one")
     assert own.says("results", "posts", "https://x/two").endswith("\n\nIt says two.\n")
