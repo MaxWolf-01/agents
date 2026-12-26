@@ -5541,6 +5541,14 @@ const RAN_WITH = { model: "model", effort: "effort", mode: "permission mode" };
 function resumeTitle(u) {
   return `resume it in a new tmux window, under its own id, on the model, effort and permission mode it last ran with: ${u.resume}`;
 }
+// A session that a window has already is not opened again: its host went to that window, and the tab shows its unit there.
+async function goneTo(box, { open, went }) {
+  const at = keyIn(went.host, went.unit);
+  await Promise.all([refresh([box.unit], hostOf(box.unit)), went.host !== hostOf(box.unit) && refresh([], went.host)]);
+  if (at === box.unit || !unit(at)) return tell(box, open, false, 8000);
+  frameUnit(at);
+  note(open);
+}
 // False where its host refused it and started nothing.
 async function resumeIn(box) {
   if (box.sending) return;
@@ -5553,6 +5561,7 @@ async function resumeIn(box) {
   box.sending = false;
   box.launch = null;
   box.held = 0;
+  if (answer.went) return goneTo(box, answer);
   // started in a window, it may still register there: a second click would be refused while it runs
   if (!answer.ok) {
     tell(box, answer.pane ? `started, unconfirmed: ${answer.error}` : `not resumed: ${answer.error}`, true);
@@ -5814,6 +5823,7 @@ async function moveProfile(box, p) {
   box.sending = false;
   box.launch = null;
   box.held = 0;
+  if (answer.went) return goneTo(box, answer);
   if (!answer.moved) return tell(box, `not moved: ${answer.error}`, true);
   await refresh([box.unit], hostOf(box.unit));
   if (!answer.ok) return tell(box, `moved to profile ${p.name}, but ${answer.pane ? "started unconfirmed" : "not resumed"}: ${answer.error}`, true, 10000);
@@ -5838,6 +5848,7 @@ async function moveIn(box, to) {
   const answer = await post(to, "/api/receive", { host: u.host, unit: box.unit });
   box.sending = false;
   box.held = 0;
+  if (answer.went) return goneTo(box, answer);
   if (!answer.ok) return tell(box, `not moved: ${answer.error}`, true);
   await Promise.all([refresh([], u.host), refresh([], to)]);
   if (!answer.taken?.length) return tell(box, `released to ${to}, which takes it over at its resume: ${answer.pulled}`, true, 10000);
@@ -5856,6 +5867,7 @@ async function resumeOn(box, to) {
   box.sending = false;
   box.launch = null;
   box.held = 0;
+  if (answer.went) return goneTo(box, answer);
   if (!answer.ok) return tell(box, answer.pane ? `started on ${to}, unconfirmed: ${answer.error}` : `not resumed on ${to}: ${answer.error}`, true);
   await Promise.all([refresh([], u.host), refresh([], to)]);
   frameUnit(keyIn(to, u.session));

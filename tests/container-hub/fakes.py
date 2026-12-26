@@ -189,12 +189,16 @@ def kept_status(home: Path, session: str, account: Path | str, at: float, contex
         "limits_at": limits_at}))
 
 
-def recorded(home: Path, session: str, *contexts: str, names: tuple[str, ...] = (), given_up: str = "", code: str = "") -> None:
-    """mx's record of a session under `home`: of these contexts, the newest last, and joined at a pickup by a session of
-    the id `given_up`; called by the start of its id that is `code`, or by the first four signs."""
+def recorded(home: Path, session: str, *contexts: str, names: tuple[str, ...] = (), given_up: str = "", code: str = "",
+             harness: str = "claude", pid: int = 0, pane: str = "", moved_to: str = "") -> None:
+    """mx's record of a session under `home`: of these contexts, the newest last and that one of `harness`, and joined at
+    a pickup by a session of the id `given_up`; called by the start of its id that is `code`, or by the first four signs;
+    held by the process `pid` in `pane` where one is given, and on the machine it was `moved_to`."""
+    held = {"pid": pid, "began": started(pid), "pane": pane, "context": contexts[-1], "last": 0.0} if pid else None
     with patch.object(operation_record, "records", lambda: home / base_harness.IN_A_HOME):
         base_harness.save(base_harness.DEFAULTS | {"id": session, "code": code or session[:4], "names": [*names], "contexts": [
-            {"id": context, "harness": "claude", "since": 0, "why": "new"} for context in contexts]})
+            {"id": context, "harness": harness if context == contexts[-1] else "claude", "since": 0, "why": "new"} for context in contexts],
+            "held": held, "machine": {"host": moved_to, "moves": int(bool(moved_to))}})
         if given_up:
             base_harness.lead(given_up, session)
             base_harness.give(given_up[:4], given_up)

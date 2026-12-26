@@ -1,6 +1,8 @@
 """Which sessions the hub makes a unit of, lists in its search, and types a reload into."""
 
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -35,6 +37,66 @@ def test_an_ended_session_keeps_its_unit_only_where_its_page_was_rendered(w: InP
     for session in (ORCHESTRATOR, NOVICE):
         w.ended(session)
     assert (w.view(ORCHESTRATOR), w.view(NOVICE)["state"]) == (None, "ended")
+
+
+# --- a session that a window has is gone to, not opened a second time
+
+
+@pytest.fixture
+def windows(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The panes a tmux client was put on, on a server where this test's process runs in %7. Nothing is started."""
+    went: list[str] = []
+
+    def tmux(command: str, *args: str) -> subprocess.CompletedProcess:
+        if command == "switch-client":
+            went.append(args[-1])
+        said = {"list-clients": "9\t/dev/pts/1\t%1", "display-message": str(os.getpid())}.get(command, "")
+        return subprocess.CompletedProcess(command, 0, said, "")
+
+    monkeypatch.setattr(w.hub, "tmux", tmux)
+    monkeypatch.setattr(w.hub, "launch", lambda *_: pytest.fail("a second window was opened"))
+    written(transcript_of(w, NOVICE), line(type="user", cwd=str(w.home), sessionId=NOVICE, entrypoint="cli"))
+    (w.home / ".claude-other/projects").mkdir(parents=True)
+    return went
+
+
+def opens(w: InProcess, session: str) -> dict[str, tuple[int, dict]]:
+    """What each way of opening an ended context in a window answers."""
+    return {"resumed": w.hub.resume({"unit": session}), "moved to a profile": w.hub.move_profile({"unit": session, "to": str(w.home / ".claude-other")}),
+            "moved to a host": w.hub.release({"unit": session, "to": "pc"})}
+
+
+@pytest.mark.parametrize("harness", ["claude", "agy", "pi"])
+def test_a_session_that_a_window_has_in_a_later_context_is_gone_to_whatever_program_runs_it(w: InProcess, windows: list[str], harness: str) -> None:
+    recorded(w.home, "k7m4xffffffffff2", NOVICE, WORKER, harness=harness, pid=os.getpid(), pane="%7")
+    for way, (_, answer) in opens(w, NOVICE).items():
+        assert answer.get("went") == {"host": w.hub.HOST, "unit": WORKER} and "tmux pane %7" in answer["open"], (way, answer)
+    assert windows == ["%7"] * 3
+    assert "moves with that one" in w.hub.release_one(NOVICE, "pc", None)[0], "as where every session of the host is moved"
+
+
+def test_a_session_open_outside_tmux_is_shown_by_its_unit_or_said_to_be_there(w: InProcess, windows: list[str]) -> None:
+    recorded(w.home, "k7m4xffffffffff2", NOVICE, WORKER, harness="pi", pid=os.getpid())
+    for way, (status, answer) in opens(w, NOVICE).items():
+        assert status == 409 and "open in another window" in answer["error"], (way, answer)
+    w.registered(WORKER, cwd=w.home)
+    recorded(w.home, "k7m4xffffffffff2", NOVICE, WORKER, pid=os.getpid())
+    w.rail()
+    assert {way: answer.get("went", {}).get("unit") for way, (_, answer) in opens(w, NOVICE).items()} == dict.fromkeys(opens(w, NOVICE), WORKER)
+    assert windows == []
+
+
+def test_a_session_that_went_on_on_another_host_is_shown_there_where_that_host_answers(w: InProcess, windows: list[str]) -> None:
+    copy = w.home / ".local/share/session-copies/pc" / w.hub.USER
+    recorded(w.home, "k7m4xffffffffff2", NOVICE)
+    recorded(copy, "k7m4xffffffffff2", NOVICE, WORKER, moved_to="pc")
+    pulled = copy.with_name(f"{w.hub.USER}.pulled.json")
+    page(pulled, json.dumps({"at": w.clock.now, "home": "/home/max"}))
+    for way, (_, answer) in opens(w, NOVICE).items():
+        assert answer.get("went") == {"host": "pc", "unit": WORKER}, (way, answer)
+    page(pulled, json.dumps({"at": w.clock.now - 3600, "home": "/home/max"}))
+    assert w.hub.gone_to(NOVICE) is None, "it can be gone on with here"
+    assert windows == []
 
 
 # --- which sessions the hub types /reload-plugins into

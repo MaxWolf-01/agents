@@ -386,6 +386,13 @@ def going_to_a_pane_and_closing_it() -> None:
         doubled("waiting", waiting_for="permission prompt")
         check("a blocked session is gone to all the same, to answer it there", (200, ["working", own_pane]), (pane_route("/api/jump")[0], on_client(latest)))
 
+        page(HOME / ".claude/projects/-alpha" / f"{STRANGER}.jsonl", json.dumps({"type": "user", "sessionId": STRANGER, "cwd": str(alpha), "entrypoint": "cli"}) + "\n")
+        for harness, later, pid, pane in (("claude", DOUBLED, under_shell, shell_pane), ("agy", "later-in-agy", int(own_pid), own_pane), ("pi", "later-in-pi", under_shell, shell_pane)):
+            fakes.recorded(HOME, "k7m4xffffffffff2", STRANGER, later, harness=harness, pid=pid, pane=pane)
+            status_code, answer = hub.resume({"unit": STRANGER})
+            check(f"a resume of a session that went on in another context puts the client on its window, {harness} running there, and starts nothing",
+                  (["working", pane], all_panes, True), (on_client(latest), panes(), pane in (answer.get("open") or answer.get("error", ""))))
+
         for first, second in (("busy", "idle"), ("idle", "shell"), ("waiting", "idle")):
             doubled(first, second)
             refused(f"a close refuses a session at work in one of its panes, blocked in its terminal too ({first}, {second}), "
@@ -1036,8 +1043,8 @@ while data := os.read(0, 4096):
               (status_code, started_as(answer), answer.get("restored"), answer.get("defaulted")))
         before = len(runs())
         status_code, answer = hub.resume({"unit": STRANGER})
-        check("resuming a session that still runs is refused, the box saying why, and nothing is started",
-              (409, True, before), (status_code, "still runs" in answer.get("error", "") and answer["error"].count("hub:@0.%") == 1, len(runs())))
+        check("resuming a session that still runs starts nothing and names the unit and the pane that has it",
+              (200, {"host": hub.HOST, "unit": STRANGER}, True, before), (status_code, answer.get("went"), "open in tmux pane %" in answer.get("open", ""), len(runs())))
         check("...and so is a session there is no transcript of", (409, True), (lambda r: (r[0], "no transcript" in r[1]["error"]))(hub.resume({"unit": UNKNOWN})))
         ran(LOST, HOME / "removed-worktree")
         check("...and one whose directory is gone", (409, True), (lambda r: (r[0], "is gone" in r[1]["error"]))(hub.resume({"unit": LOST})))

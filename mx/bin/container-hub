@@ -191,10 +191,11 @@ host is at, until the session's own row takes its place there; a refused or fail
 dismissed. An ended session's row (by its arrow where it is set aside) and its box resume it the same way, under its own
 id, in the directory,
 under the account and on the model, effort and permission mode its newest transcript records; one it does not record is
-the base harness's default, and the box says which. A resume is refused, said in the box, while a process of the session runs
-on this host, and while its base harness still runs, unregistered, in a window the hub started it in, or its shell still
-loads the project's environment there: two processes of one
-session would write one transcript; and on any host but the session's owner (below). A taken-over session whose
+the base harness's default, and the box says which. A session is never opened twice: where a window has it, in this
+context or a later one and whatever base harness runs there, a resume, or a move of the context, goes to that window as
+jump does, shows its unit where it has one, and says so; one that went on on another host is shown there, where that
+host answers. A resume is refused, said in the box, while the session's base harness still runs, unregistered, in a window
+the hub started it in, or its shell still loads the project's environment there, and on any host but the session's owner (below). A taken-over session whose
 directory this host lacks resumes in a worktree made there as a fork's is. A start, resume or release runs at a time,
 but for the waits on a new window, its shell loading the project's environment and the base harness registering, during
 which others go ahead; a start waits for the one under way, the rest are refused.
@@ -3554,11 +3555,18 @@ def panes_of(key: str) -> tuple[dict | None, list[str], str]:
 
 
 def jump(body: dict) -> tuple[int, dict]:
-    """Put the tmux client the user was active in last on a pane of the unit's session: the one after the pane the
-    client shows where that is one of the session's, else its first. So jumping again walks a session running in
-    several panes, and the hub keeps no count of it."""
+    """Put the tmux client the user was active in last on a pane of the unit's session."""
     try:
-        _, panes, why = panes_of(body["unit"])
+        return on_client(*panes_of(body["unit"])[1:])
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 502, {"error": f"tmux: {e}"}
+
+
+def on_client(panes: list[str], why: str) -> tuple[int, dict]:
+    """Put the tmux client the user was active in last on one of a session's panes: the one after the pane the client
+    shows where that is one of them, else the first. So jumping again walks a session running in several panes, and
+    the hub keeps no count of it. `why` is said where there is no pane."""
+    try:
         if not panes:
             return 409, {"error": why}
         listed = tmux("list-clients", "-F", "#{client_activity}\t#{client_name}\t#{pane_id}")
@@ -3573,6 +3581,39 @@ def jump(body: dict) -> tuple[int, dict]:
     except (OSError, subprocess.TimeoutExpired) as e:
         return 502, {"error": f"tmux: {e}"}
     return 200, {"ok": True, "pane": pane, "of": len(panes), "client": client}
+
+
+def window_of(session: str) -> tuple[str, list[str], str] | None:
+    """Where on this host the session is open that `session` is a context of, by mx's record of it: the context it is
+    open in, which may be a later one and another base harness's, and the tmux panes that hold it, or none and why. None
+    where no process has it open."""
+    record = front_end.base_harness.by_context(session)
+    if record and front_end.base_harness.is_open(record):
+        held = record["held"]
+        holds = held["pane"] and front_end.base_harness.holds(held["pane"], held["pid"], tmux)
+        return held["context"], [held["pane"]] if holds else [], "" if holds else "it runs in no tmux pane"
+    return (session, *panes_of(session)[1:]) if session in registry() else None
+
+
+def gone_to(session: str) -> tuple[int, dict] | None:
+    """Go to the window that has the session open which `session` is a context of, instead of opening it a second time.
+    Answers {"open": where that is, in words, "went": {"host", "unit"}, the context it is open in}, and 409 where it is
+    open and the hub has no way there; None where no window has it. One that went on on another host is open there, where
+    that host answers."""
+    record = front_end.base_harness.by_context(session)
+    away = record and front_end.base_harness.moved_away(record, session)
+    if away and front_end.base_harness.answering(away, time.time()):
+        there = away["machine"]["host"]
+        return 200, {"ok": True, "open": f"the session went on on {there}, as {front_end.base_harness.called(away)}", "went": {"host": there, "unit": away["contexts"][-1]["id"]}}
+    if not (window := window_of(session)):
+        return None
+    context, panes, why = window
+    code, answer = on_client(panes, why)
+    said = (f"the session is open in tmux pane {answer['pane']}, where tmux client {answer['client']} is now" if code == 200
+            else f"the session is open in {f'tmux pane {panes[0]}' if panes else 'another window'}, but {answer['error']}")
+    if code != 200 and not state_file(context).exists():
+        return 409, {"error": said}
+    return 200, {"ok": True, "open": said, "went": {"host": HOST, "unit": context}}
 
 
 def close_panes(body: dict) -> tuple[int, dict]:
@@ -4302,8 +4343,8 @@ def start(body: dict) -> tuple[int, dict]:
 def resume(body: dict) -> tuple[int, dict]:
     """Resume an ended session under its own id, in a new tmux window, in the directory, under the account and on the
     model, effort and permission mode its newest transcript records. Only its session owner resumes it: a session
-    another host released to this one is taken over first, from that host's copy. Refused while a process of it runs on
-    this host. The answer says what it restored, and which it left to the base harness's default, recorded nowhere."""
+    another host released to this one is taken over first, from that host's copy. One that is open in a window already
+    is gone to there (`gone_to`), and nothing started. The answer says what it restored, and which it left to the base harness's default, recorded nowhere."""
     session = str(body["unit"])
     if why := id_refusal(session):
         return 400, {"error": "the loose pages are of no session" if session == LOOSE else why}
@@ -4322,6 +4363,8 @@ def resume(body: dict) -> tuple[int, dict]:
 def resumed(session: str, ask: str = "") -> tuple[int, dict]:
     """`resume`'s work, called under `starting`."""
     taken = take_over(session)
+    if gone := gone_to(session):
+        return gone
     if why := owner_refusal(session):
         return 409, {"error": why}
     written = front_end.newest(own_transcripts(session))
@@ -4334,9 +4377,6 @@ def resumed(session: str, ask: str = "") -> tuple[int, dict]:
             return 409, {"error": made}
     if not cwd or not os.path.isdir(cwd):
         return 409, {"error": f"the directory the session ran in, {cwd or 'which its transcript does not name'}, is gone"}
-    if entry := registry().get(session):
-        where = ", ".join(p["tmux"] for p in in_panes(entry)) or "no tmux pane"
-        return 409, {"error": f"the session still runs (in {where}); a second process of it would write its transcript twice"}
     if (pane := still_starting(session)):
         return 409, {"error": f"the hub started the session in tmux pane {pane}, where {adapter.NAME} has not registered it; "
                               "see to it there, or close that pane"}
@@ -4943,6 +4983,8 @@ def release(body: dict) -> tuple[int, dict]:
     one = body.get("unit")
     if one is not None and (why := id_refusal(str(one))):
         return 400, {"error": why}
+    if one is not None and (gone := gone_on(str(one))):
+        return 409, {"error": gone[1].get("open") or gone[1]["error"], **gone[1]}
     if not starting.acquire(blocking=False):
         return 409, {"error": BUSY}
     try:
@@ -4998,6 +5040,8 @@ def release_one(session: str, to: str, takes: list[str] | None) -> tuple[str, fl
         return f"it runs under ~/{name}, an account {to} does not have", 0.0
     if pane := still_starting(session):
         return f"the hub started it in tmux pane {pane}, where it has not registered", 0.0
+    if (window := window_of(session)) and window[0] != session:
+        return f"its session is open in a later context, {window[0][:8]}, and moves with that one", 0.0
     if entry := registry().get(session):
         if why := closed(session, entry):
             return why, 0.0
@@ -5006,6 +5050,12 @@ def release_one(session: str, to: str, takes: list[str] | None) -> tuple[str, fl
     for path in written:
         write_json(path.with_name(session + RELEASE), record)
     return "", at
+
+
+def gone_on(session: str) -> tuple[int, dict] | None:
+    """`gone_to` for a session about to be moved, unless it is open in this very context, whose window a move closes."""
+    window = window_of(session)
+    return None if window and window[0] == session else gone_to(session)
 
 
 def closed(session: str, entry: dict) -> str:
@@ -5043,6 +5093,8 @@ def move_profile(body: dict) -> tuple[int, dict]:
     try:
         if why := leave_refusal(session):
             return 409, {"error": why}
+        if gone := gone_on(session):
+            return gone
         source = front_end.newest(own_transcripts(session))
         adapter, account = front_end.of(source), account_of(to)
         left = adapter.home_of(source)
@@ -5798,7 +5850,9 @@ ROUTES = (
           doc="""{"unit", "ask"?}, from the hub tab with its X-Hub-Token: resume the unit's ended session. Answers
           as /api/start does, with "restored" ({"model", "effort", "mode"}, those its transcript
           records), "defaulted" (the names of those it does not, left to its base harness), and, for a
-          session another host released here, "taken" (that host) and "said" (the worktree made)."""),
+          session another host released here, "taken" (that host) and "said" (the worktree made). Where a
+          window has the session already, starts nothing, puts the tmux client last typed in on it, and
+          answers {"open", "went"}: where that is, in words, and {"host", "unit"}, the context it is open in."""),
     Route("POST", "/api/move-profile", lambda h: move_profile(h.json()), token=True, unforked=True,
           doc="""{"unit", "to", "ask"?}, from the hub tab with its X-Hub-Token: move the unit's idle or ended session to
           the profile whose directory is `to`, and resume it there. Answers as /api/resume does, with
