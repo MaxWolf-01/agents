@@ -1,0 +1,295 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pytest", "hypothesis", "tyro", "pyyaml", "markdown-it-py[linkify]"]
+# ///
+"""What `shown` joins, and what it says it cannot. Run: uv run test_shown.py
+
+The seams are the parts of the join, each a call over what is on record: a session's records and transcript, the run log's
+lines, a tracker's history as git prints it. The model that reads his words is stood in for at `model_call.answer`, and
+the machine's own logs by the check's. The oracle is agent/tickets/what-became-of-a-page-is-on-record.md.
+"""
+
+import json
+import subprocess
+import sys
+from contextlib import nullcontext
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import model_call
+import session_log
+import shown
+from session_checks import DRAWN
+from session_page import AGENT_REPO, pages_directory
+from shown import Reader, Round, Thing, builds, by, by_chance, how_named, named, page_of, steps, told, wilson, with_tickets
+
+DAY = datetime(2026, 12, 20, tzinfo=UTC)
+
+
+def at(hour: float) -> str:
+    return (DAY + timedelta(hours=hour)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def run(site: str, hour: float, ticket: str = "", **fields: object) -> dict:
+    return {"site": site, "at": at(hour), "ticket": ticket, "repo": "lamp", "host": "pc", "model": "opus", "ran": ["claude-haiku-5-5", "claude-opus-5-6"],
+            "effort": "medium", "session": None, "range": "", "duration_s": 60, **fields}
+
+
+def call(hour: float, tool: str, model: str = "claude-opus-5-6", effort: str = "high", **given: str) -> dict:
+    return {"type": "assistant", "timestamp": at(hour), "effort": effort,
+            "message": {"model": model, "content": [{"type": "text", "text": "…"}, {"type": "tool_use", "id": "", "name": tool, "input": given}]}}
+
+
+def says(hour: float, text: str) -> dict:
+    return {"type": "user", "timestamp": at(hour), "message": {"role": "user", "content": text}}
+
+
+@pytest.fixture
+def machine(registry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A machine with nothing on record yet, its projects and logs under `tmp_path`. Handed back: the directory of one
+    session, in the project `lamp`."""
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    for name, where in (("RUNS", "runs.jsonl"), ("WORKLOGS", "dispatch"), ("COPIES", "copies"), ("READINGS", "logs/readings.jsonl")):
+        monkeypatch.setattr(shown, name, tmp_path / where)
+    monkeypatch.setattr(shown, "ticket_log", lambda agent: "")
+    monkeypatch.setattr(shown, "ProcessPoolExecutor", lambda *_: nullcontext(SimpleNamespace(map=map)))
+    (tmp_path / "lamp" / "agent" / "tickets").mkdir(parents=True)
+    directory = pages_directory(registry.parent, DRAWN)
+    (directory / "turns").mkdir(parents=True)
+    (directory / AGENT_REPO).write_text(f"{tmp_path / 'lamp' / 'agent'}\n")
+    return directory
+
+
+def write_session(directory: Path, turns: dict[int, tuple[float, str]], *entries: dict) -> None:
+    """The session's records, each written at an hour and linking what it is given, and its transcript."""
+    for number, (hour, links) in turns.items():
+        (directory / "turns" / f"{number:02d}.md").write_text(f"---\ndate: 2026-12-20\nwritten: {at(hour)}\n---\n\n# Turn {number}\n\n{links}\n")
+    transcript = directory.parents[1] / "projects" / "-lamp" / f"{directory.name}.jsonl"
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+    transcript.write_text("".join(json.dumps(e) + "\n" for e in entries))
+
+
+def answering(monkeypatch: pytest.MonkeyPatch, reply: str) -> list[str]:
+    asked: list[str] = []
+    monkeypatch.setattr(model_call, "answer", lambda system, prompt, **how: asked.append(prompt) or f"So: {reply}")
+    return asked
+
+
+def the(kind: str, record: dict) -> list[Thing]:
+    return [t for t in record["things"] if t.kind == kind]
+
+
+# ---- pages ------------------------------------------------------------------
+
+
+def test_a_pages_rounds_carry_what_made_each_and_his_words_on_it(machine: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A page shown, sent back, changed and taken, and in between linked once more as it was, which is no round of its own."""
+    asked = answering(monkeypatch, '{"sent_back": [1], "became": "took"}')
+    page, link = str(machine / "show" / "plan.html"), "[The plan](show/plan.html)"
+    write_session(
+        machine, {1: (2, link), 2: (4, link), 3: (6, link), 4: (8, "Merged.")},
+        says(1, "draw the plan"), {"type": "user", "isMeta": True, "timestamp": at(1), "message": {"content": "Base directory: /p/mx/1.2.5/skills/show"}},
+        call(1.5, "Write", "claude-opus-5-5", "medium", file_path=page), says(3, "too crammed"), says(3.1, "Job lint ended with exit 0 after 20 s: `x`."),
+        says(5, "and the colours?"), call(5.5, "Bash", command=f"sed -i s/a/b/ {page} && cold-read {page}"), says(7, "yes, that one"))
+    (tmp_path / "runs.jsonl").write_text(json.dumps(run("cold-read", 5.51)) + "\nnot json\n")
+    record = shown.joined(DAY)
+    (thing,) = the("page", record)
+    assert (thing.name, thing.where, thing.became, thing.missing) == (f"session-pages/{DRAWN}/show/plan.html", DRAWN, "took", ())
+    assert thing.rounds == (Round(at(2), "opus 5.5", "medium", "1.2.5", "", ("too crammed", "and the colours?"), True),
+                            Round(at(6), "opus 5.6", "high", "1.2.5", "", ("yes, that one",), False))
+    assert thing.readers == (Reader("cold-read", "opus 5.6", "medium"),)
+    assert "too crammed" in asked[0] and "Turn 3" in asked[0]
+    assert shown.joined(DAY)["things"] == record["things"] and len(asked) == 1, "the same words are read once"
+
+
+def test_the_log_says_whether_a_page_shown_again_had_changed_and_by_what_it_was_made(machine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hook's line is content and version as they were, where the transcript only hints at them."""
+    answering(monkeypatch, '{"sent_back": [], "became": "took"}')
+    page, link = str(machine / "show" / "plan.html"), "[The plan](show/plan.html)"
+    write_session(machine, {1: (2, link), 2: (4, link), 3: (6, link)}, call(1, "Write", file_path=page), call(3, "Edit", file_path=page), says(7, "fine"))
+    for turn, digest in ((1, "a"), (2, "a"), (3, "b")):
+        session_log.log(DRAWN, shown=[{"path": page, "digest": digest, "cold_read": "read"}], turn=turn, model="Opus 5.6", effort="high",
+                        mx={"version": "1.2.7", "skills": "abc"})
+    (thing,) = the("page", shown.joined(DAY))
+    assert [(r.at, r.mx, r.skills) for r in thing.rounds] == [(at(2), "1.2.7", "abc"), (at(6), "1.2.7", "abc")]
+
+
+def test_a_page_in_a_tickets_directory_is_its_workers(machine: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The session that links it did not make it; the last worker that ran before it was shown did."""
+    answering(monkeypatch, '{"sent_back": [], "became": "lay"}')
+    write_session(machine, {1: (4, "[Shapes](agent/prototypes/shapes/index.html)"), 2: (8, "[Shapes](agent/prototypes/shapes/index.html)")}, says(9, "next"))
+    lines = [run("worker", 1, "shapes", effort="low"), run("worker", 3, "shapes", mx={"version": "1.2.7", "skills": "abc"}), run("worker", 6, "shapes"),
+             run("worker", 9, "shapes"), run("cold-read", 3, "shapes", about="/w/lamp-shapes/agent/prototypes/shapes/index.html")]
+    (tmp_path / "runs.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+    (thing,) = the("prototype", shown.joined(DAY))
+    assert [(r.model, r.effort, r.mx) for r in thing.rounds] == [("opus 5.6", "medium", "1.2.7"), ("opus 5.6", "medium", "")]
+    assert thing.missing == (shown.NO_MX,) and thing.readers == (Reader("cold-read", "opus 5.6", "medium"),)
+
+
+def test_what_cannot_be_joined_is_said_with_why(machine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A page of a subagent's, which no call of the session wrote; and a session whose transcript or records cannot be read."""
+    asked = answering(monkeypatch, "no idea")
+    write_session(machine, {1: (2, "[A](show/a.html)"), 2: (4, "[B](show/b.html)"), 3: (5, "Nothing more.")}, says(3, "hm"), call(3.5, "Bash", command="cold-read show/b.html"))
+    (machine / "turns" / "04.md").write_text("---\ndate: 2026-12-20\n---\n\n# Undated\n\n[C](show/c.html)\n")
+    for name, text in (("gone", "---\ndate: 2026-12-20\n---\n\n# T\n"), ("odd", "no frontmatter")):
+        (machine.parent / name / "turns").mkdir(parents=True)
+        (machine.parent / name / "turns" / "01.md").write_text(text)
+    (machine.parents[1] / "projects" / "-lamp" / "odd.jsonl").write_text("")
+    record = shown.joined(DAY)
+    a, b = the("page", record)
+    assert (a.became, a.missing) == ("", (shown.NO_READING, shown.NO_MAKER, shown.NO_MX, shown.NO_READER))
+    assert b.became == "lay" and len(asked) == 1, "silence needs no model"
+    assert record["unread_sessions"] == {"its transcript is not on this machine": 1, "a record of it does not parse": 1}
+    answering(monkeypatch, '{"sent_back": [], "became": "liked"}')
+    assert the("page", shown.joined(DAY))[0].became == "", "an outcome that is none is no reading"
+
+
+@pytest.mark.parametrize("path, page", [
+    ("/w/agents-x/agent/show/x/round-2/spec.html", "agent/show/x/round-2/spec.html"), ("/w/agent/show/x/spec.svg", ""), ("/w/docs/a.html", "")])
+def test_a_page_is_the_same_from_every_worktree(path: str, page: str) -> None:
+    assert page_of(Path(path)) == page
+
+
+def test_a_page_a_command_of_mxs_rendered_is_none(tmp_path: Path) -> None:
+    diff = tmp_path / "agent" / "show" / "x" / "diff.html"
+    diff.parent.mkdir(parents=True)
+    diff.write_text('<meta name="diffview-code" content="x">')
+    assert page_of(diff) == ""
+
+
+@pytest.mark.parametrize("command, did", [
+    ("cat > show/a.html <<'E'", {"wrote"}), ("cat show/a.html", set()), ("python3 build.py show/a.html", {"wrote"}), ("render-lint show/a.html", set()),
+    ("cd x && sed -i s/a/b/ show/a.html && cold-read show/a.html | head", {"wrote", "read cold"}), ("ls show", set())])
+def test_a_shell_command_wrote_a_page_unless_it_only_reads_it(command: str, did: set[str]) -> None:
+    assert how_named({"name": "Bash", "input": {"command": command}}, "agent/show/a.html") == did
+
+
+# ---- builds -----------------------------------------------------------------
+
+
+def commit(hour: float, slug: str, *lines: str, gone: bool = False) -> str:
+    stamp = int((DAY + timedelta(hours=hour)).timestamp())
+    head = "deleted file mode 100644\n" if gone else ""
+    return f"\x01{stamp}\n\ndiff --git a/tickets/{slug}.md b/tickets/{slug}.md\n{head}--- a/x\n+++ b/x\n@@ -1 +1 @@\n" + "".join(f"{line}\n" for line in lines)
+
+
+HISTORY = "".join([
+    commit(0, "warm-preset", "+status: open"), commit(1, "warm-preset", "-status: open", "+status: claimed"),
+    commit(3, "warm-preset", "-status: claimed", "+status: review", "+**The worker's closing comment**"),
+    commit(4, "warm-preset", "+**2026-12-20 12:00, max**: the knob sticks"), commit(5, "warm-preset", "-status: review", "+status: claimed"),
+    commit(7, "warm-preset", "-status: claimed", "+status: review"),
+    commit(8, "warm-preset", "-status: review", "+status: done", "+  - Ruled 2026-12-20: keep it"), commit(9, "warm-preset", "-status: done", gone=True),
+    commit(2, "quiet", "+status: claimed"), commit(6, "quiet", "-status: claimed", "+status: done"),
+    commit(6, "in-line", "+status: review"), commit(6, "idle", "+status: open"),
+    commit(6, "bad-idea", "+status: review"), commit(7, "bad-idea", "-status: review", gone=True),
+    commit(6, "again", "+status: review"), commit(7, "again", "-status: review", "+status: open"),
+    "\x011\n\ndiff --git a/README.md b/README.md\n+status: done\n",
+])
+
+
+def test_a_builds_rounds_are_its_reviews_and_its_outcome_its_tickets() -> None:
+    runs = [run("worker", 1, "warm-preset", mx={"version": "1.2.6", "skills": "abc"}), run("worker", 2, "warm-preset", repo="other"),
+            run("worker", 6, "warm-preset", effort="high"), run("review", 2, "warm-preset", model="gemini-4-neon", ran=["gemini-4-neon"], effort="low")]
+    worklogs = shown.started_in(f"{at(5.9)} runner: started warm-preset on claude-opus-5-6 at high effort with claude 2.1 and mx 1.2.7 (dispatch-1)\n"
+                                f"{at(5)} runner: started quiet on claude-opus-5-5 at low effort with claude 2.1 and mx 1.2.5 (dispatch-2)\n")
+    things = {t.name: t for t in builds("lamp", steps(HISTORY), runs, worklogs)}
+    assert {name: t.became for name, t in things.items()} == {
+        "warm-preset": "took", "quiet": "landed", "in-line": "waiting", "bad-idea": "dropped", "again": "sent back"}
+    warm = things["warm-preset"]
+    assert warm.rounds == (
+        Round(at(3), "opus 5.6", "medium", "1.2.6", "abc", ("**2026-12-20 12:00, max**: the knob sticks",), True),
+        Round(at(7), "opus 5.6", "high", "1.2.7", "", ("- Ruled 2026-12-20: keep it",), False))
+    assert warm.readers == (Reader("review", "gemini 4 neon", "low"),) and warm.missing == ()
+    assert (things["quiet"].rounds[0].model, things["quiet"].rounds[0].mx) == ("opus 5.5", "1.2.5"), "a run the log lost, by its worklog"
+    assert things["in-line"].missing == (shown.NO_WORKER, shown.NO_MX, shown.NO_READER)
+
+
+def test_a_review_that_named_no_ticket_is_its_worktrees_or_its_siblings() -> None:
+    runs = [run("worker", 1, "preset"), run("worker", 1, "warm-preset"), run("review", 2, session="s1", range="a..b"),
+            run("review", 2, session="s2", range="a..b"), run("review", 2, session="s3"), run("cold-read", 2, session="s1")]
+    directories = {"s1": "-home-agent-lamp-warm-preset", "s2": "-state-lamp-a--b-checkout", "s3": "-home-max-lamp"}
+    assert [r["ticket"] for r in with_tickets(runs, directories)] == ["preset", "warm-preset", "warm-preset", "warm-preset", "", ""]
+
+
+def test_a_machines_trackers_and_worker_transcripts_are_found(machine: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_session(machine, {1: (2, "Nothing shown.")})
+    monkeypatch.setattr(shown, "ticket_log", lambda agent: HISTORY)
+    copy = tmp_path / "copies" / "pc" / "agent" / ".claude" / "projects" / "-lamp-warm-preset" / "w1.jsonl"
+    copy.parent.mkdir(parents=True)
+    copy.write_text('{}\n{"timestamp": "x", "text": "/p/mx/1.2.4/skills"}\n{"text": "/p/mx/1.2.6/skills"}\n')
+    (tmp_path / "runs.jsonl").write_text(json.dumps(run("worker", 1, "warm-preset", session="w1")) + "\n")
+    (tmp_path / "dispatch" / "lamp-main").mkdir(parents=True)
+    (tmp_path / "dispatch" / "lamp-main" / "a.log").write_text(f"{at(6)} runner: started warm-preset on opus at high effort with claude 2.1 and mx 1.2.7 (d)\n")
+    warm = next(t for t in the("build", shown.joined(DAY)) if t.name == "warm-preset")
+    assert [(r.mx, r.effort) for r in warm.rounds] == [("1.2.4", "medium"), ("1.2.7", "high")] and warm.where == "lamp"
+    assert the("build", shown.joined(DAY + timedelta(days=1))) == []
+
+
+# ---- what it adds up to -----------------------------------------------------
+
+
+@pytest.mark.parametrize("given, ran, name", [
+    ("opus", ["claude-haiku-5-5", "claude-opus-5-6"], "opus 5.6"), ("Opus 5.6", [], "opus 5.6"), ("claude-opus-5-6[1m]", [], "opus 5.6"),
+    ("gemini-4-neon", ["gemini-4-neon"], "gemini 4 neon"), ("opus", [None], "opus"), ("", [], "")])
+def test_a_model_has_one_name(given: str, ran: list[str], name: str) -> None:
+    assert named(given, ran) == name
+
+
+def test_a_share_and_a_difference_say_how_sure_few_cases_allow() -> None:
+    """Wilson's interval of 1 in 10 is a textbook's; every split of 0 0 0 and 1 1 1 as uneven as theirs is 2 of 20."""
+    assert wilson(1, 10) == pytest.approx((0.018, 0.404), abs=0.001)
+    assert wilson(0, 5)[0] == 0 and wilson(5, 5)[1] == 1
+    assert by_chance([0, 0, 0], [1, 1, 1]) == pytest.approx(0.1, abs=0.01) and by_chance([1, 2], [2, 1]) == 1
+
+
+def thing(became: str = "took", rounds: int = 1, kind: str = "page", model: str = "opus 5.6", readers: tuple = (), words: tuple = ("x",)) -> Thing:
+    made = [Round(at(n), model, "medium", "1.2.6", "", words, n < rounds - 1) for n in range(rounds)]
+    return Thing(kind, "p", "s", became, tuple(made), readers, ())
+
+
+def test_only_what_his_word_or_a_landing_settled_is_compared() -> None:
+    held = [thing(rounds=3), thing("landed", rounds=2, model="opus 5.5", words=()), thing("lay"), thing("waiting"), thing("waiting", rounds=2), thing("dropped", model="")]
+    assert {name: len(of) for name, of in by(held, "model").items()} == {"opus 5.6": 2, "opus 5.5": 1, "not on record": 1}
+    readers = [thing(readers=(Reader("review", "opus 5.6", "high"),)), thing(kind="build")]
+    assert list(by(readers, "reader")) == ["opus 5.6 high", "nobody"] and list(by(readers, "kind")) == ["page", "build"]
+    lines = told(held, "model").splitlines()
+    assert lines[1].split() == ["opus", "5.6", "2", "2.50", "100%", "34%-100%", "50%"]
+    assert lines[2].split()[4] == "0%", "a build an agent sent back is not one he did"
+    assert "by chance alone" in lines[-1] and "by chance" not in told([thing()], "model")
+
+
+def test_the_command_prints_the_counts_a_comparison_or_the_whole_record(machine: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    write_session(machine, {1: (2, "[A](show/a.html)")})
+
+    def printed(*flags: str) -> str:
+        monkeypatch.setattr(sys, "argv", ["shown", *flags])
+        shown.main()
+        return capsys.readouterr().out
+
+    since = ("--since", "2026-12-20")
+    assert "1 pages: 1 lay" in printed(*since) and f"1 with {shown.NO_READER}" in printed(*since)
+    assert printed(*since, "--by", "model").startswith("made by model")
+    record = json.loads(printed(*since, "--json"))
+    assert record["since"] == at(0) and record["unjoined"]["page"][shown.NO_READER] == 1 and record["things"][0]["rounds"][0]["at"] == at(2)
+    assert json.loads(printed("--kind", "build", "--json"))["things"] == []
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_the_command_reads_a_trackers_history_as_git_prints_it(tmp_path: Path) -> None:
+    ticket = tmp_path / "tickets" / "warm-preset.md"
+    ticket.parent.mkdir()
+    for status in ("open", "review", "done"):
+        ticket.write_text(f"---\nstatus: {status}\n---\n")
+        for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", status]):
+            subprocess.run(["git", "-C", str(tmp_path), *args], check=True)
+    assert [step.status for step in steps(shown.ticket_log(tmp_path))] == ["open", "review", "done"]
+    command = Path(shown.__file__).parents[2] / "bin" / "shown"
+    assert "what became of it" in subprocess.run([command, "--help"], capture_output=True, text=True, timeout=60, check=True).stdout
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider", *sys.argv[1:]]))
