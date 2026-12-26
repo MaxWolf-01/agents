@@ -332,10 +332,13 @@ def test_a_message_sent_as_the_first_turn_ended_does_not_cost_the_list(held, mod
     held(PUMP, "the pump rattles", title="Quiet pump")
     prompts = models(quiet=80)
     directory = held(NEW, MESSAGE, records=(record("On it"),), title="New", ago=timedelta(seconds=5))
+    carried = directory / "turns" / session_page.CARRIED  # written at the pickup, before the first answer, and none of the agent's words
+    carried.write_text(record("Carried over from the context before"))
+    os.utime(carried, ((NOW - timedelta(hours=1)).timestamp(),) * 2)
     os.utime(directory / "turns" / "01.md", ((NOW - timedelta(seconds=2)).timestamp(),) * 2)
     with transcript_of(registry.parent, NEW).open("a") as f:
         f.write(json.dumps({"type": "user", "timestamp": NOW.isoformat(), "uuid": "u", "message": {"role": "user", "content": "paint the fence"}}) + "\n")
-    assert listed(opened.again(directory)) == [PUMP] and "fence" not in prompts[0][1]
+    assert listed(opened.again(directory)) == [PUMP] and "fence" not in prompts[0][1] and "Carried over" not in prompts[0][1]
 
 
 def test_a_directory_with_work_in_its_name_is_not_one_of_works(held, models, opened, project: Path) -> None:
@@ -483,6 +486,17 @@ def test_a_permission_another_session_asked_for_is_named_before_it_is_asked(late
     assert became in told and "read each one named here" in told
     assert "recap: a new kernel waits" in prompts[1][1]
     assert [(look["key"], look["picks"]) for look in looks("permissions")] == [(f"{NEW} Q4", [[f"{PUMP} Q1", 75, "same"]])]
+
+
+def test_a_question_a_later_context_took_over_is_named_once_with_what_became_of_it_there(held, models, narrated) -> None:
+    held(PUMP, "the pump rattles", title="Quiet pump", records=(record("A new kernel", ASKED),), ago=timedelta(hours=9))
+    later = held(LAMP, "carry on", title="Pump, second context", records=(answered("a"),))
+    (later / "previous").write_text(f"{PUMP}\n")
+    (later / "turns" / session_page.CARRIED).write_text(record("Carried over", ASKED))
+    models(reboot=75)
+    told = narrated()
+    assert 'Q1 of "Pump, second context"' in told and "They answered: a" in told
+    assert "Quiet pump" not in told
 
 
 def test_the_other_session_is_named_as_it_runs_and_read_in_its_transcript_where_it_has_no_page(held, models, narrated, registry: Path) -> None:

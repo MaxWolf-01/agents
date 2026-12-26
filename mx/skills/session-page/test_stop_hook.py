@@ -207,8 +207,7 @@ def test_the_end_of_a_sessions_first_turn_alone_starts_the_look_for_earlier_sess
     directory, said = first_turn
     carried = tied(directory) / "turns" / CARRIED
     carried.parent.mkdir()
-    carried.write_text("---\ndate: 2026-10-04\n---\n\n# Carried over\n")
-    os.utime(carried, (0, 0))  # as old as the page it is from
+    carried.write_text("---\ndate: 2026-10-04\nwritten: 2026-10-04T09:00:00+00:00\n---\n\n# Carried over\n")
     run(payload(directory, said, reply="On it."))
     assert looked_back == [(directory, said, True)]
     (directory / EARLIER).touch()  # as the look leaves it from its start

@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+import left_open
 import pickup
 
 HANDOFF = "---\nsession: old-1\npurpose: continuation\n---\n\n# Where things stand\n\nThe ledger's second bank is next.\n"
@@ -87,15 +88,20 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
     (before / "agent-repo").write_text(f"{agent}\n")
     (before / "index.html").touch()
     (before / "turns" / "01.md").write_text("---\ndate: 2026-10-05\n---\n\n# Two banks\n\n## To do\n\n- [A3] **Ask the bank for its statements**\n")
-    died = Path(os.environ["JOB_STATE_DIR"]) / "ledger-import" / "meta"  # a job of that session whose process is gone, as `job` is asked
-    died.parent.mkdir(parents=True)
-    died.write_text("pid=\nsession=old-1\ncmd=true\n")
+    # a job whose runner is this check's process, told by the boot and the tick it started at, as `job` records one
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    born = Path("/proc/self/stat").read_text().rpartition(")")[2].split()[19]
+    meta = Path(os.environ["JOB_STATE_DIR"]) / "ledger-import" / "meta"
+    meta.parent.mkdir(parents=True)
+    meta.write_text(f"pid={os.getpid()}\nborn={boot} {born}\nstarted=2026-10-05T08:00:00+00:00\nsession=old-1\ncmd=make ledger\n")
     (agent / "tickets" / "ledger.md").write_text("# Ledger, staged by someone else\n")
     git(agent, "add", "tickets/ledger.md")
     done = subprocess.run([pickup.__file__, "agent/handoffs/2026-10-06-ledger.md"], capture_output=True, text=True, timeout=120)
     assert done.returncode == 0 and done.stdout.endswith(f"\n{HANDOFF}"), done.stderr
     assert "- A3 **Ask the bank for its statements**" in done.stdout.removesuffix(HANDOFF)
-    assert "Still running" not in done.stdout and "Not known" not in done.stdout
+    assert "- job `ledger-import` since 2026-10-05T08:00:00+00:00: `make ledger`" in done.stdout
+    with pytest.raises(subprocess.CalledProcessError):  # a command that fails is no answer that nothing runs
+        left_open.asked("job", "log", "no-such-job", "0")
     assert "[A3]" in (pages / "new-1" / "turns" / "00.md").read_text(), "and the new page holds it"
     assert not handoff.exists()
     assert git(agent, "show", "--name-status", "--format=%s", "HEAD").split() == ["pick", "up", "handoff", "2026-10-06-ledger",

@@ -33,8 +33,11 @@ Ask = Callable[..., str]  # a command of mx's by its name and arguments, answere
 
 
 def asked(command: str, *args: str) -> str:
-    return subprocess.run([str(BIN / command), *args], capture_output=True, text=True, errors="replace", timeout=ASK_S, stdin=subprocess.DEVNULL,
-                          env={k: v for k, v in os.environ.items() if k != "COLUMNS"}).stdout
+    done = subprocess.run([str(BIN / command), *args], capture_output=True, text=True, errors="replace", timeout=ASK_S, stdin=subprocess.DEVNULL,
+                          env={k: v for k, v in os.environ.items() if k != "COLUMNS"})
+    if not done.stdout:  # `dispatch ps` exits 1 beside a whole table where one host did not answer
+        done.check_returncode()
+    return done.stdout
 
 
 @dataclass(frozen=True)
@@ -47,7 +50,7 @@ class LeftOpen:
     steps: tuple[PlanStep, ...] = ()
     running: tuple[str, ...] = ()  # the jobs and workers, a line of markdown each
     unknown: tuple[str, ...] = ()  # what could not be learned of them, a line each
-    at: datetime | None = None  # when the page's newest record was written
+    at: datetime | None = None  # when the page's newest record was written, or the session began where it has none
 
     def __bool__(self) -> bool:
         return bool(self.questions or self.todos or self.steps or self.running or self.unknown)
@@ -57,17 +60,18 @@ def left_open(session: str, ask: Ask = asked) -> LeftOpen:
     """Raises RecordError where a record of the session's page does not parse."""
     contexts = line_of(session)
     (jobs, untold), (workers, silent) = jobs_of(contexts, ask), workers_of(commands_of(contexts), ask)
-    left = LeftOpen(session, running=(*jobs, *workers), unknown=(*untold, *silent))
+    said_in = transcript(session) or Path(os.devnull)
+    left = LeftOpen(session, running=(*jobs, *workers), unknown=(*untold, *silent), at=began(said_in))
     if (directory := contexts[session]) is None:
         return left
-    page = read_session(directory, transcript(session) or Path(os.devnull))
+    page = read_session(directory, said_in)
     questions, todos = open_questions(page), open_todos(page)
     records = [*page.turns, *page.chats]
     return replace(
         left, page=directory / PAGE, questions=tuple(q for _, q in questions), todos=tuple(d for _, d in todos),
         written=tuple(as_written(turn.path, item.handle, page) for turn, item in [*questions, *todos]),
         steps=undone(tuple(moved(s, page) for s in page.plan)),
-        at=max((r.written or datetime.fromtimestamp(r.path.stat().st_mtime, UTC) for r in records), default=None))
+        at=max((r.written or datetime.fromtimestamp(r.path.stat().st_mtime, UTC) for r in records), default=left.at))
 
 
 # ---- the contexts --------------------------------------------------------------
@@ -77,7 +81,8 @@ def line_of(session: str) -> dict[str, Path | None]:
     """The session and each one before it that a handoff led on from, the newest first, with its directory where it has
     a page."""
     found: dict[str, Path | None] = {}
-    seen_from = pages_directory(account(), session)
+    # the session that asks knows the agent repo, which may hold the page of the one it asks for
+    seen_from = pages_directory(account(), session_id() or session)
     while session and session not in found:
         found[session] = located(seen_from, session)
         seen_from = found[session] or seen_from
@@ -87,6 +92,10 @@ def line_of(session: str) -> dict[str, Path | None]:
 
 def transcript(session: str) -> Path | None:
     return next((t for home in homes() if (t := transcript_of(home, session))), None)
+
+
+def began(transcript: Path) -> datetime | None:
+    return next((datetime.fromisoformat(e["timestamp"]) for e in read_transcript(transcript) if "timestamp" in e), None)
 
 
 def commands_of(sessions: Iterable[str]) -> list[str]:
@@ -189,8 +198,9 @@ def put_on_page(left: LeftOpen) -> Path | None:
         record.unlink()
         return None
     if left.steps:
-        with (directory / PLAN).open("a") as plan:
-            plan.write(plan_text(left.steps))
+        plan = directory / PLAN
+        own = plan.read_text().rstrip() if plan.exists() else ""
+        plan.write_text(f"{own}\n{plan_text(left.steps)}".lstrip("\n"))
     return record
 
 
@@ -224,6 +234,7 @@ def said(left: LeftOpen, record: str) -> str:
     }
     where = (f"This session's page holds all of it: {record} has each question and to-do whole, under its own tag, and `plan` the steps. "
              f"A turn's `answered:` or `superseded:` settles one as it does this session's own."
-             if record else "This session's page does not hold them: ask again, under its own tags, what still waits on the user.")
-    page = f"\nThe page they stood on: {left.page.as_uri()}, where `#q7` opens Q7 and `#a2` opens A2." if left.page else ""
-    return "\n\n".join(["# Left open by the context before", where + page, *(f"## {name}\n\n" + "\n".join(lines) for name, lines in listed.items() if lines)]) + "\n"
+             if record else "This session's page does not hold them: ask again, under its own tags, what still waits on the user."
+             if left.questions or left.todos else "")
+    page = f"The page they stood on: {left.page.as_uri()}, where `#q7` opens Q7 and `#a2` opens A2." if left.page else ""
+    return "\n\n".join(["# Left open by the context before", *filter(None, ["\n".join(filter(None, [where, page]))]), *(f"## {name}\n\n" + "\n".join(lines) for name, lines in listed.items() if lines)]) + "\n"

@@ -4,14 +4,14 @@
 # ///
 """Checks for `left_open.py`: what a session leaves the context that picks its handoff up. Run: uv run test_left_open.py
 
-The seams are `left_open` with `put_on_page` and `said`, and `pickup.py --preview`, over session directories, transcripts and job state in a scratch
+The seams are `left_open` with `put_on_page` and `said`, and `pickup.py --preview` and `brings`, over session directories, transcripts and job state in a scratch
 home, and the session page's own reader over what they leave.
-What `job` and `dispatch` answer is a stand-in in the shape their `--help` and tables give.
+What `job` answers is a stand-in in the shape it prints; the workers stand in a table `dispatch ps` itself draws.
 The oracle is the first two criteria of the ticket a-pickup-brings-what-was-left-open, each expected value written out by hand.
 """
 
 import json
-import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -19,9 +19,11 @@ from pathlib import Path
 
 import pytest
 
+import dispatch_table
 import pickup
 import session_page
 from left_open import left_open, put_on_page, said
+from session_plan import PlanStep
 
 OLD, NEW, NEXT = (f"{n}0000000-0000-0000-0000-000000000000" for n in "123")
 
@@ -122,7 +124,7 @@ def test_what_the_page_before_held_open_stands_on_the_new_one_under_its_numbers_
     left = left_open(OLD, no_answer)
     record = put_on_page(left)
     assert waiting(new) == ["Q3", "A2"], "the user's own answer lines settled Q4 and A1"
-    assert (new / "plan").read_text() == f"next Map its columns | waits Q3 | see {before}/show/banks.html\ndoing Import the statements\n"
+    assert page_of(new).plan == (PlanStep("next", "Map its columns", waits=("Q3",), see=(f"{before}/show/banks.html",)), PlanStep("doing", "Import the statements"))
     printed = said(left, str(record))
     for line in ("- Q3 **Which bank first?** The ledger reads one at a time.", "- A2 **Sign in to the new bank** only you can",
                  "doing Import the statements", (before / "index.html").as_uri(), str(record)):
@@ -140,6 +142,31 @@ def test_a_carried_question_is_whole_and_its_links_lead_where_they_led(session: 
     assert [link.path for link in question.links] == [f"{before}/show/banks.html"]
     assert f"[turn 01]({(before / 'index.html').as_uri()}#t01)" in question.recap
     assert f"[the plan]({home.parent}/lamp/agent/show/ledger/plan.html#banks)" in question.recap
+
+
+def test_a_blind_question_and_one_a_ticket_holds_are_carried_too(session: Session, home: Path) -> None:
+    (home.parent / "lamp" / "agent" / "tickets" / "ledger.md").write_text(
+        "---\nstatus: open\n---\n\n# Ledger\n\n## Brief\n\nx\n\n## Questions\n\n- [D1] **Which bank?**\n\n## Comments\n")
+    before = session(OLD, "---\ndate: 2026-12-20\n---\n\n# Two\n\n## Questions\n\n- [Q1] **Which reads better?**\n  - Blind: show/pick.html\n"
+                          "- [Q2] **Which bank?**\n  - Ticket: ledger D1\n  - (a) old\n  - (b) new\n")
+    (before / "show").mkdir()
+    (before / "show" / "pick.html").touch()
+    new = session(NEW, previous=OLD)
+    put_on_page(left_open(OLD, no_answer))
+    assert waiting(new) == ["Q1", "Q2"]
+    blind, on_ticket = [q for _, q in session_page.open_questions(page_of(new))]
+    assert blind.blind == f"{before}/show/pick.html" and on_ticket.ticket == "ledger D1"
+
+
+def test_a_page_kept_in_the_agent_repo_is_read_there(session: Session, home: Path) -> None:
+    """Where a session that ended before mx kept the records outside the checkout left its page."""
+    before = session(OLD, ASKED)
+    (before / "agent-repo").unlink()
+    (home.parent / "lamp" / "agent" / "sessions").mkdir()
+    shutil.move(before, home.parent / "lamp" / "agent" / "sessions" / OLD)
+    new = session(NEW, previous=OLD)
+    put_on_page(left_open(OLD, no_answer))
+    assert waiting(new) == ["Q3", "Q4", "A1", "A2"]
 
 
 def test_the_first_message_of_the_new_session_stands_on_its_own_turn_and_answers_a_carried_question(session: Session) -> None:
@@ -176,6 +203,14 @@ def test_a_page_whose_own_questions_have_the_same_tags_is_left_as_it_is(session:
     assert put_on_page(left) is None
     assert [p.name for p in (new / "turns").iterdir()] == ["01.md"] and not (new / "plan").exists()
     assert "- Q3 **Which bank first?**" in (printed := said(left, "")) and "does not hold them" in printed
+
+
+def test_the_plan_the_new_page_has_already_stands_before_what_is_carried(session: Session) -> None:
+    """The page before may hold a plan and no record yet."""
+    session(OLD, plan="next Map its columns\n", said=(prompt("2026-12-20T09:30:00+00:00", "go"),))
+    new = session(NEW, previous=OLD, plan="doing Read the handoff")
+    put_on_page(left_open(OLD, no_answer))
+    assert [s.text for s in page_of(new).plan] == ["Read the handoff", "Map its columns"]
 
 
 def test_a_page_that_continues_another_session_is_left_as_it_is(session: Session) -> None:
@@ -233,22 +268,31 @@ def test_the_jobs_of_the_session_and_of_those_before_it_that_still_run_are_named
     assert page_of(third).turns[0].lead.splitlines() == [f"- Still running: {line}" for line in left.running]
 
 
-WORKERS = """HOST          BASE           TICKET        STATE        AGE  IDLE  DETAIL
-agent@pc      lamp/master    map-columns   running       2m    2m  reading
-agent@pc      lamp/master    map           running       2m    2m  another session's
-agent@pc      lamp/master    second-bank   exited        9m    9m  exit=0
-agent@pc      lamp/master    csv-import    running       9m    1m  building
-agent@xmg19   -              -             unreachable    -     -  no answer from the host (ssh exit 255)
+def test_a_job_of_a_session_with_no_page_is_named_and_shown_as_well(session: Session, home: Path) -> None:
+    before = session(OLD, said=(prompt("2026-12-20T09:30:00+00:00", "go"),))
+    (before / "index.html").unlink()
+    job(home, "build", OLD)
+    new = session(NEW, previous=OLD)
+    left = left_open(OLD, lambda *command: job_says(*command).replace("make build", "make " + "x" * 200))
+    [line] = left.running
+    assert line.endswith("x…`") and len(line) < 200, "a long command is cut"
+    assert put_on_page(left) and line in page_of(new).turns[0].lead
+    assert line in (printed := said(left, "")) and "ask again" not in printed and "page they stood on" not in printed
 
-3 running  1 exited  1 unreachable
-"""
+
+def worker(slug: str, state: str, base: str = "lamp/master") -> str:
+    return f"agent@pc\t{base}\t{slug}\t{state}\t120\t60\tdispatch-lamp-{slug}\ty\treading"
+
+
+WORKERS = dispatch_table.table([worker("map-columns", "running"), worker("map", "running"), worker("second-bank", "exited"), worker("csv-import", "running"),
+                                dispatch_table.unanswered("agent@xmg19", 255)], 0, False)
 
 
 def test_the_workers_the_session_dispatched_that_still_run_are_named_and_so_is_a_host_that_did_not_say(session: Session) -> None:
     session(OLD, ASKED, said=(shell("for s in map-columns second-bank; do\n  dispatch ctl --account work spawn $s opus --effort high\ndone"),
                               shell("job run wait-csv -- dispatch wait csv-import --deadline 3600"), shell("tracker get map")))
     left = left_open(OLD, lambda *command: {("dispatch", "ps"): WORKERS}[command])
-    assert left.running == ("worker `map-columns` on agent@pc, cut from lamp/master", "worker `csv-import` on agent@pc, cut from lamp/master")
+    assert set(left.running) == {"worker `map-columns` on agent@pc, cut from lamp/master", "worker `csv-import` on agent@pc, cut from lamp/master"}
     assert left.unknown == ("whether a worker runs on agent@xmg19, which did not answer",)
 
 
@@ -307,5 +351,4 @@ def test_a_command_with_neither_a_handoff_nor_a_session_to_preview_is_refused(in
 
 
 if __name__ == "__main__":
-    os.environ.pop("PYTEST_ADDOPTS", None)
     sys.exit(pytest.main([__file__, "-q"]))
