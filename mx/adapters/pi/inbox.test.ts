@@ -98,18 +98,20 @@ function pi({ mode = "tui", isIdle = () => true, heard = () => {} }: { mode?: st
   jest.useFakeTimers();
   const handlers = new Map<string, (event: object, ctx: object) => unknown>();
   const sent: { content: string; turn: boolean }[] = [];
+  const queued: { content: object[]; how: object }[] = [];
   readsInbox({
     on: (event: string, handler: never) => handlers.set(event, handler),
     sendMessage: ({ content }: { content: string }, { triggerTurn }: { triggerTurn: boolean }) => {
       sent.push({ content, turn: triggerTurn });
       heard();
     },
+    sendUserMessage: (content: object[], how: object) => queued.push({ content, how }),
   } as unknown as ExtensionAPI);
   const ctx = { mode, isIdle, sessionManager: { getSessionId: () => "a", getSessionFile: () => undefined, getEntries: () => [] } };
   const on = (event: string, about: object = {}) => handlers.get(event)!(about, ctx);
   on("session_start");
   closed = () => on("session_shutdown");
-  return { on, sent, turnEnds: (outcome: string) => on("turn_end", { outcome, entries: ["another's"] }) as { entries: { content?: string }[]; continue: boolean } | undefined };
+  return { on, sent, queued, turnEnds: (outcome: string) => on("turn_end", { outcome, entries: ["another's"] }) as { entries: { content?: string }[]; continue: boolean } | undefined };
 }
 
 test("messages that came in a turn go in together at its end, beside what others put there, and the agent goes on", () => {
@@ -139,6 +141,28 @@ test("a message that came while pi was at something of its own, as compacting, w
   idle = true;
   jest.advanceTimersByTime(1000);
   expect(sent).toEqual([{ content: "1 ended", turn: true }]);
+});
+
+test("the prompt pi was started with is queued where a message's turn came first, and left to pi elsewhere", () => {
+  let idle = true;
+  const { on, queued } = pi({ isIdle: () => idle });
+  const prompt = { text: "/review it", images: [{ type: "image" }], source: "interactive" };
+  expect(on("input", prompt)).toBeUndefined();
+  idle = false;
+  expect(on("input", prompt)).toEqual({ action: "handled" });
+  expect(queued).toEqual([{ content: [{ type: "text", text: "/review it" }, { type: "image" }], how: { deliverAs: "followUp", expandPromptTemplates: true } }]);
+  for (const more of [{ streamingBehavior: "steer" }, { source: "extension" }]) expect(on("input", { ...prompt, ...more })).toBeUndefined();
+});
+
+test("a message that comes as a prompt is on its way to a turn leaves it that turn", () => {
+  const { on, sent } = pi();
+  left("1", "a", HERE);
+  jest.advanceTimersByTime(900);
+  on("input", { text: "go", source: "interactive" });
+  jest.advanceTimersByTime(900);
+  on("agent_start");
+  jest.advanceTimersByTime(5000);
+  expect(sent).toEqual([]);
 });
 
 test("a message wakes a pi whose first turn outlasted its first second and was stopped", async () => {

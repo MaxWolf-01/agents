@@ -287,6 +287,23 @@ test.concurrent("a job that ended while its session was closed reaches it once i
   }
 }, 120_000);
 
+test.concurrent("the prompt a session is resumed with is answered though a job's end came before it", async () => {
+  const pi = await Pi.of("overtaken", [], undefined, { text: "noted", delay: 5000 });
+  await pi.start();
+  await pi.type("go");
+  await pi.until("the answer", () => pi.screen().includes("done"), 20_000);
+  const [session, pid] = [pi.session(), pi.pid()];
+  tmux("kill-session", "-t", "=overtaken0");
+  await pi.until("the end of the closed pi", () => !existsSync(`/proc/${pid}`), 10_000);
+  writeFileSync(path.join(pi.home, ".local/state/mx/pi-inbox", `${session}@${pid}@0@1.json`), JSON.stringify({ id: "1", body: "Job build ended with exit 0 after 1 s" }));
+  // pi asks the extensions of its command line about a prompt first, so the message's turn has begun when mx's is asked.
+  const slow = path.join(pi.work, "slow.ts");
+  writeFileSync(slow, `export default (pi) => pi.on("input", () => new Promise((resolve) => setTimeout(resolve, 3000)));`);
+  await pi.start(["--session", session, "-e", slow, "hello again"]);
+  await pi.hears("build");
+  await pi.until("the prompt", () => pi.requests.some((r) => userText(last(r)).trim() === "hello again"), 20_000);
+}, 120_000);
+
 test.concurrent("a pi killed as it answers a job's end does not hear of it again when it is resumed", async () => {
   const pi = await Pi.of("killed", [ON_WORD], undefined, { text: "noted", delay: 60_000 });
   await pi.start();
