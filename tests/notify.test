@@ -40,7 +40,7 @@ chmod +x "$scratch/bin/ghostty"
 export PATH="$scratch/bin:$PATH"
 
 # The pid of the holder keeping a key's notification up, and whether it has ended within 5 s.
-holder() { cut -d' ' -f1 "$XDG_RUNTIME_DIR/notify/$1"; }
+holder() { ps -o ppid= -p "$(cut -d' ' -f1 "$XDG_RUNTIME_DIR/notify/$1")" | tr -d ' '; }
 ended() { waitpid --exited --timeout 5 "$1" 2>/dev/null && echo yes; }
 
 # --- raise and withdraw

@@ -13,7 +13,8 @@ It writes one JSON line per event to the file given as its argument:
 
 and prints "ready" once it holds the service's name. A test plays the user through two methods of its own, on
 interface dev.fake.Notifications: Click(u id, s action) invokes the action and closes the notification, as GNOME
-does; Dismiss(u id) closes it.
+does; Dismiss(u id) closes it. As GNOME does, it refuses a CloseNotification from anyone but the notification's
+sender for as long as that sender is on the bus.
 """
 
 import json
@@ -36,7 +37,11 @@ def main(log_path: str) -> None:
     conn.send_and_get_reply(message_bus.RequestName(NAME, 4))  # 4: do not queue behind another owner
     print("ready", flush=True)
     open_ids: set[int] = set()
+    senders: dict[int, str] = {}
     next_id = 1
+
+    def on_bus(name: str) -> bool:
+        return bool(conn.send_and_get_reply(message_bus.NameHasOwner(name)).body[0])
 
     def log(record: dict) -> None:
         with open(log_path, "a") as f:
@@ -59,12 +64,17 @@ def main(log_path: str) -> None:
             if id == next_id:
                 next_id += 1
             open_ids.add(id)
+            senders[id] = msg.header.fields[HeaderFields.sender]
             urgency = hints.get("urgency", (None, None))[1]
             log({"event": "notify", "id": id, "app": app, "summary": summary, "body": body,
                  "actions": dict(zip(actions[::2], actions[1::2])), "urgency": urgency,
                  "replaces": replaces})  # fmt: skip
             conn.send(new_method_return(msg, "u", (id,)))
         elif member == "CloseNotification":
+            sender = senders.get(msg.body[0])
+            if sender not in (None, msg.header.fields[HeaderFields.sender]) and on_bus(sender):
+                conn.send(new_error(msg, "org.freedesktop.DBus.Error.InvalidArgs", "s", ("Invalid notification ID",)))
+                continue
             closed(msg.body[0], CLOSED_BY_CALL)
             conn.send(new_method_return(msg))
         elif member == "GetCapabilities":
