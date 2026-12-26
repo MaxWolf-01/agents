@@ -174,6 +174,7 @@ def test_git_reads_a_ref_that_moved_and_a_commit_made_since_it_last_answered(tmp
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
 def test_git_finds_the_commit_that_removed_a_file_on_the_other_side_of_a_merge_that_never_held_it(tmp_path: Path) -> None:
     repo = InMemory()
     first = repo.commit("first", files={"src.txt": "a\n"})

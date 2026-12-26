@@ -631,6 +631,7 @@ Addressed: C1, C4
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
 def test_a_ticket_on_stdin_that_is_no_utf_8_is_refused_by_its_line(repo: Path) -> None:
     said = run(repo, "data", "-", "--called", "tickets/bad.md", given=b"---\nstatus: open\n---\n\xe9\n")
     assert said.code != 0 and "tickets/bad.md:4: this line holds a byte that is no UTF-8" in said.err
