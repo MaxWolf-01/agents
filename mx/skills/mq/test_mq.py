@@ -104,6 +104,22 @@ def test_a_red_check_leaves_the_target_where_it_was_and_gives_the_checks_tail(re
     assert result["reason"].endswith(": base.txt, feature.txt, moved feature.txt")
 
 
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_conflict_in_a_file_whose_name_is_no_text_is_a_conflict(repo: Path) -> None:
+    name = os.fsdecode(b"caf\xe9.txt")
+    for at in ("feature", "master"):
+        git(repo, "checkout", "-q", "-B", at, "master")
+        (repo / name).write_text(at)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", at)
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--check", "true", "--json")
+
+    assert run.returncode == 3, run.stderr
+    assert [os.fsencode(path) for path in json.loads(run.stdout)["conflicts"]] == [b"caf\xe9.txt"]
+
+
 def test_a_target_named_beside_others_in_one_rule_is_a_target_and_a_variable_is_none(tmp_path: Path) -> None:
     (tmp_path / "Makefile").write_text("lint check: deps\n\t@echo test: x\ninstall :: deps\ntest:=no\nsetup := a:b\nall::=x\n")
     assert mq.make_targets(tmp_path) == {"lint", "check", "install"}
