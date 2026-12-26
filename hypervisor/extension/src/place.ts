@@ -17,6 +17,9 @@ export const MODELS = [...new Set([...DATA.matchAll(/ model = "([^"]+)"/g)].map(
 /** The families of models the kinds choose between. */
 export const FAMILIES = [...new Set([...DATA.matchAll(/^(\w+) = \{ model/gm)].map(([, family]) => family))];
 
+/** What a delegated task is for, as mx's `model-runs run --kind` logs it. */
+export const PURPOSES = { understand: "find out how things are", make: "produce or change something", check: "judge something already made", "pass-on": "hand work or its record on" };
+
 /** The efforts work may be given. */
 export const EFFORTS = ["low", "medium", "high", "xhigh"];
 
