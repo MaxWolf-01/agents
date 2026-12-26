@@ -1333,6 +1333,26 @@ check "Ctrl-C at a run's prompt ends the command alone: the job ends with its ex
     "130|Job jt-ctrlc-asks ended with exit 130 after … s" "$(ctrlc_at_prompt jt-ctrlc-asks run)"
 check "so does it at a call's" "130|Job jt-ctrlc-call ended with exit 130 after … s" "$(ctrlc_at_prompt jt-ctrlc-call call --within 20)"
 check "and at a --tty job's" "130|Job jt-ctrlc-tty ended with exit 130 after … s" "$(ctrlc_at_prompt jt-ctrlc-tty run --tty)"
+# Stopped twice, as `job` waits for a command in another way once it was stopped before.
+as_agent "$job" run jt-ctrlz-asks -- bash -c 'stty echo < /dev/tty; read -r -p "answer: " a < /dev/tty; exit 4' >/dev/null
+await jt-ctrlz-asks "answer:"
+at_prompt=$(pgrep -P "$(runner jt-ctrlz-asks)" -f '^bash -c stty')
+in_state() { # <state>: the command at the prompt is in it within 5 s
+    for _ in $(seq 100); do [ "$(ps -o state= -p "$at_prompt")" = "$1" ] && return; sleep 0.05; done
+    fail "the command at the prompt never was in state $1"
+}
+for _ in 1 2; do
+    tmux send-keys -t "=job-jt-ctrlz-asks:" C-z
+    in_state T
+    "$job" wait jt-ctrlz-asks --deadline 1 >/dev/null
+    check "Ctrl-Z at a prompt leaves the job running, with its command stopped" "5 T" "$? $(ps -o state= -p "$at_prompt")"
+    kill -CONT -- "-$at_prompt"
+    in_state S
+done
+tmux send-keys -t "=job-jt-ctrlz-asks:" Enter
+told jt-ctrlz-asks
+check "and once the command was continued and has ended, the agent hears of that end alone, with its exit" \
+    "4|Job jt-ctrlz-asks ended with exit 4 after … s" "$(exit_in jt-ctrlz-asks)|$(heard | sed 's/: `.*//')"
 # A call with no window is a spawned session's, which no message reaches.
 asked=$(as_agent timeout 20 "$job" call jt-call-asks-spawned --no-window -- bash -c 'read -r a < /dev/tty')
 check "a call with no window whose command waits for input returns at once, and promises no message" \

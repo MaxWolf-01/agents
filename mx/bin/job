@@ -924,9 +924,9 @@ await_command() {
                 in_front=1
                 terminal_to "$command"
                 bg %?job-exec >/dev/null
-                wait "$command" ;;
-            19|20) wait -f "$command" ;;  # SIGSTOP, SIGTSTP
-            *) wait "$command" ;;
+                wait_in_loop "$command" ;;
+            19|20) wait_in_loop -f "$command" ;;  # SIGSTOP, SIGTSTP
+            *) wait_in_loop "$command" ;;
         esac
         rc=$?
     done
@@ -936,6 +936,10 @@ await_command() {
     # The hangup of a killed session went to the group that had the terminal, not to the runner.
     { : > /dev/tty; } 2>/dev/null || hand_on HUP
 }
+
+# `wait`, for a loop's body: when Ctrl-Z stops the job, bash leaves a loop whose own body waits for it, and not one that
+# calls a function for that.
+wait_in_loop() { wait "$@"; }
 
 # terminal_to <pgid>: makes that process group the foreground one of the pane's terminal. In the background, since bash
 # takes the terminal back after what it runs in front, a substitution included.
