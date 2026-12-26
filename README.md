@@ -15,6 +15,9 @@ See [mx/README.md](./mx/README.md) for details.
 /plugin install mx@MaxWolf-01
 ```
 
+Then ask Claude to run `mx-check`: it says which tools the machine lacks and what each is for.
+[On your machine](./mx/README.md#on-your-machine) says what works beyond max's own machines.
+
 **Per-project enable/disable**
 
 ```

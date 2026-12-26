@@ -38,6 +38,25 @@ Four texts on how agents verify, coordinate and build, each credited for one ide
 
 The [reading list](../resources/README.md) has everything collected in December 2026, with copies of the articles worth keeping.
 
+## On your machine
+
+mx runs on Linux, on the tools `mx-check` lists.
+It installs none of them.
+
+A worker is dispatched to the machine you are on, unless `~/.config/machines.json` lists others (`hosts --help`).
+A project needs a setup command before its first worker (`dispatch --help`, `--setup-cmd`).
+
+In a project with an `agent/` directory, every session you sit at writes its session page, which small models narrate on your subscription, and commits the page's turns to the agent repo.
+
+Some of mx is written for max and the machines they use:
+
+- **The workflow's standing instructions**, when to grill, prototype or dispatch and what may merge unasked, are in [`base-harness/AGENTS.md`](../base-harness/AGENTS.md), which the plugin does not carry. Without them the skills work when called, and some point to rules in "their global CLAUDE.md" that yours lacks. The file also describes max and max's machines, so copy its `workflow` and `git` blocks into your own `CLAUDE.md` rather than including it.
+- **[`adapters/install`](adapters/install)** links max's own instructions and settings into a base harness.
+- **`pick-model`** reads what a subscription has left from `clawd`, max's own tool. Without it, it answers with the default for the kind of work.
+- **The retro** is written about max: its texts, its timers and the areas on its page.
+- **The house style** that `/mx:show` gives a page is the look of mwolf.dev.
+- **`hosts unlock` and `hosts backups`** act on machines set up as max's are.
+
 ## Layout
 
 - [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json): the version every machine installs by; `make release-patch` in the repo root bumps it.
@@ -56,6 +75,7 @@ The [reading list](../resources/README.md) has everything collected in December 
 <details>
 <summary><b>The commands in <code>bin/</code></b></summary>
 
+- `mx-check`: the tools this machine lacks for mx, and what each is for.
 - `tracker`, `board`: the tickets and the page that shows them (`/mx:tracker`).
 - `dispatch`: the orchestrator's side of dispatch (`/mx:dispatch`).
 - `review`: the reviewers of one code review (`/mx:code-review`).

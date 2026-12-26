@@ -17,11 +17,14 @@
 
 set -uo pipefail
 
-# kind | commands, any one of which will do | what mx uses it for
+# kind | commands, any one of which will do, or a file | what mx uses it for
 tools='required|uv|every hook and most commands, which are Python scripts it runs
 required|git|the tracker, dispatch and reviews
 required|tmux|job, spawn and dispatch, which run long commands and agents in its sessions
 required|jq|dispatch, which finds the installed mx with it
+required|perl|job, which waits on and reads its logs in it
+required|pgrep|dispatch and hosts, which tell a running worker by it
+required|/proc/uptime|job, spawn and dispatch, which read /proc: they run on Linux alone
 optional|bun|the CLIs and prototypes the skills write in TypeScript
 optional|chromium google-chrome chrome|render-lint and cold-read, which look at a page in it
 optional|gh|pull requests and issues, and the links to them on the board
@@ -50,9 +53,9 @@ row() { # <kind> <tool> <where it is, or empty> <what for>
         [ "$1" = required ] || { word=optional colour=33; }
     fi
     if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
-        printf '\033[%sm%-8s\033[0m  %-8s  %s\n' "$colour" "$word" "$2" "$4"
+        printf '\033[%sm%-8s\033[0m  %-12s  %s\n' "$colour" "$word" "$2" "$4"
     else
-        printf '%-8s  %-8s  %s\n' "$word" "$2" "$4"
+        printf '%-8s  %-12s  %s\n' "$word" "$2" "$4"
     fi
 }
 
@@ -60,7 +63,11 @@ form=${1:-} missing=() rows=()
 while IFS='|' read -r kind commands use; do
     tool=${commands%% *} found=
     for command in $commands; do
-        found=$(command -v "$command") && break
+        case $command in
+            /*) [ ! -r "$command" ] || found=$command ;;
+            *)  found=$(command -v "$command") ;;
+        esac
+        [ -z "$found" ] || break
     done
     row "$kind" "$tool" "$found" "$use"
     [ -n "$found" ] || [ "$kind" = optional ] || missing+=("$tool")
