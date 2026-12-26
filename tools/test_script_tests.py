@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import script_tests
+from base_harness import LOCK
 
 ROOT = Path(__file__).resolve().parent.parent
 TAG = random.randrange(10**9)
@@ -22,7 +23,7 @@ STAND_INS = {
     "dies": "echo 'a last word'\nexit 3",
     "scenarios": "each=(\n@scenario\ndef one_that_holds\n@scenario\ndef one_that_does_not\n)\n"
                  "echo \"FAIL $1\"\n[ \"$1\" = one-that-holds ]",
-    "types-under-a-lock-of-its-own": "grep -q \" /tmp/mx-type-$(id -u).lock \" /proc/self/mountinfo",
+    "types-under-a-lock-of-its-own": '[ "$(stat -c %i "$LOCK")" != "$HOSTS_INODE" ]',
     "leaves-a-process-in-its-namespace": f"setsid sleep 600.{TAG}1 >/dev/null 2>&1 &",
     "leaves-a-process-outside-one": f"# runs outside the namespace: a stand-in\nsetsid sleep 600.{TAG}2 >/dev/null 2>&1 &",
 }
@@ -37,8 +38,9 @@ def run(at: Path, files: dict[str, str]) -> str:
         script = at / "tests" / f"{name}.test"
         script.write_text(f"#!/usr/bin/env bash\n{body}\n")
         script.chmod(0o755)
+    LOCK.touch()
     done = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-rA", "--rootdir", at, "tests"],
-                          cwd=at, env={**os.environ, "COLUMNS": "200", "PYTHONPATH": f"{ROOT / 'tools'}{os.pathsep}{ROOT / 'mx/adapters'}"}, capture_output=True, text=True, timeout=120)
+                          cwd=at, env={**os.environ, "COLUMNS": "200", "LOCK": str(LOCK), "HOSTS_INODE": str(LOCK.stat().st_ino), "PYTHONPATH": f"{ROOT / 'tools'}{os.pathsep}{ROOT / 'mx/adapters'}"}, capture_output=True, text=True, timeout=120)
     return done.stdout
 
 

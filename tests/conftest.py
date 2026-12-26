@@ -16,7 +16,6 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Iterator
-from functools import cache
 from pathlib import Path
 
 import pytest
@@ -33,20 +32,17 @@ RUNTIME_DIR = Path(f"/run/user/{os.getuid()}")
 CONTAINED = ["bwrap", "--unshare-pid", "--die-with-parent", "--dev-bind", "/", "/", "--proc", "/proc",
              *(["--perms", "0700", "--tmpfs", str(RUNTIME_DIR)] if RUNTIME_DIR.is_dir() else []),
              "--setenv", "DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null"]
-OWN = tempfile.TemporaryDirectory()
+OWN_LOCK = tempfile.NamedTemporaryFile(prefix="mx-type-")
 
 
-@cache
 def contained() -> list[str]:
     """CONTAINED, with a typing lock of this test process's own in place of the host's.
     The host's is one file for everything a user runs, so a script typing into a pane would wait on every other script's typing, and on the host's own hub's.
     A script run outside the namespace takes the host's, since only a namespace can put another in its place."""
-    from base_harness import LOCK  # here, for the runs that start a script alone
+    from base_harness import LOCK  # imported here, so that a run that starts no script does not load the adapters
 
-    own = Path(OWN.name) / LOCK.name
-    for lock in (own, LOCK):  # bwrap mounts over a file, and would make a missing one read-only
-        lock.touch()
-    return [*CONTAINED, "--bind", str(own), str(LOCK)]
+    LOCK.touch()  # bwrap would make a missing one, read-only
+    return [*CONTAINED, "--bind", OWN_LOCK.name, str(LOCK)]
 
 
 def pytest_collect_file(file_path: Path, parent: pytest.Collector) -> pytest.Collector | None:

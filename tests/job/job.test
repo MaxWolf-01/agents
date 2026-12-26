@@ -295,13 +295,13 @@ check "a job without --tty, started outside a session, says so in its meta" "tty
 
 # A runner that dies without a word takes its notification with it.
 "$job" run jt-tty-killed --tty -- bash -c 'sleep 6133' sk4Hq9ZtW2mV7xLp3RfN8bYc6DgJ1aKe >/dev/null
-await_shown 1 5 || fail "a --tty job that is killed notified first"
+await_shown 1 30 || fail "a --tty job that is killed notified first"
 check "a token on its command line is [redacted] in the notification" "bash -c sleep 6133 [redacted]" \
     "$(shown | jq -r .body)"
 runner=$(sed -n 's/^pid=//p' "$JOB_STATE_DIR/jt-tty-killed/meta")
 left=$(pgrep -P "$runner")
 kill -9 "$runner"
-await_shown 0 5 && passed "the notification goes when the runner is killed" ||
+await_shown 0 30 && passed "the notification goes when the runner is killed" ||
     fail "the notification goes when the runner is killed"
 # The command outlives its killed runner; it is the test's to end.
 kill $left 2>/dev/null

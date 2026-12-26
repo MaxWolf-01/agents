@@ -2075,12 +2075,19 @@ esac
     rule = "─" * 30
     box = lambda line: f"{rule}\n{line}\n{rule}\n"
     page(HOME / ".claude/plugins/installed_plugins.json", json.dumps({"plugins": {"mx@MaxWolf-01": [{"version": "1.0.55"}]}}))
-    first, second, processes = "%71", "%72", []
-    for session, pane_id, line in (("decafbad-0000-4000-8000-000000000012", first, "❯ "), ("deadbeef-0000-4000-8000-000000000013", second, "❯ a draft")):
+    first, second, third, processes = "%71", "%72", "%74", []
+    session_in = {first: "decafbad-0000-4000-8000-000000000012", second: "deadbeef-0000-4000-8000-000000000013",
+                  third: "decade00-0000-4000-8000-000000000019"}
+
+    def due(pane_id: str, line: str) -> None:
+        """A session due a newer mx in the pane, its input box showing the line."""
         processes.append(process := subprocess.Popen(["sleep", "600"], env=ENV))
         (fake / f"pid-{pane_id}").write_text(str(process.pid))
         (fake / f"screen-{pane_id}").write_text(box(line))
-        registered(session, pid=process.pid, started=fakes.started(process.pid), tmux=f"s:@0.{pane_id}")
+        registered(session_in[pane_id], pid=process.pid, started=fakes.started(process.pid), tmux=f"s:@0.{pane_id}")
+
+    due(first, "❯ ")
+    due(second, "❯ a draft")
     typed = lambda: (fake / "typed").read_text().splitlines() if (fake / "typed").exists() else []
     new_port = free_port()
     new_origin = f"http://127.0.0.1:{new_port}"
@@ -2088,7 +2095,7 @@ esac
 
     def start_new() -> subprocess.Popen:
         started = subprocess.Popen([new_bin / "container-hub", "--socket", str(new_socket), "--port", str(new_port),
-                                    "--state", str(SCRATCH / "new-state"), *HUB_FLAGS],
+                                    "--state", str(SCRATCH / "new-state"), "--keepalive", "300", *HUB_FLAGS],
                                    env={**ENV, "PATH": f"{fake / 'bin'}:{ENV['PATH']}"}, stdout=subprocess.DEVNULL,
                                    stderr=(SCRATCH / "new-hub.log").open("a"), start_new_session=True)
         settles("the hub from its own bin/ starts", True, lambda: started.poll() is None and answers(), within=60)
@@ -2131,11 +2138,8 @@ esac
         script = (new_bin / "container-hub").read_text().replace('{"saves": diffview is not None, "url": URL}',
                                                                  '{"saves": diffview is not None, "new": True}')
         (new_bin / "container-hub").write_text(script)
-        edited = time.monotonic()
-        ended = ends(events, 20)
-        dropped = time.monotonic() - edited
-        check("the hub's script changing on disk ends an open hub tab's event stream well before a keepalive would "
-              "find it gone", (True, True), (ended, dropped < 12))
+        check("the hub's script changing on disk ends an open hub tab's event stream, long before a keepalive would "
+              "find it gone", True, ends(events, 30))
         reconnect = urllib.request.urlopen(f"{new_origin}/events", timeout=30)
         check("...which connects again at once, and is answered by the new code", (True, (200, {"saves": True, "new": True})),
               (connected(reconnect), request("GET", "/.health", origin=new_origin)))
@@ -2189,7 +2193,7 @@ esac
         check("...and a stream opened since opens naming it", last, opened_with(events))
         events.close()
         (new_bin / "container-hub").write_text(script + "\ndef half_written(\n")
-        time.sleep(4)  # a watch round, and the wait for a whole file, twice over
+        settles("(a script that does not compile is refused)", True, lambda: "staying on the code" in (SCRATCH / "new-hub.log").read_text())
         check("a script that does not compile leaves the hub on the code it runs", (None, (200, {"saves": True, "new": True})),
               (new_hub.poll(), request("GET", "/.health", origin=new_origin)))
         (new_bin / "container-hub").write_text(script)
@@ -2201,9 +2205,9 @@ esac
         new_hub = start_new()
         both = [f"{first} /reload-plugins", f"{second} /reload-plugins"]
         settles("/reload-plugins for one mx version is typed into a session once, across a hub run again twice and restarted",
-                both, typed, within=30)
-        time.sleep(2)  # a reload typed again would come in the same look, right after
-        check("...and not again in the same look", both, typed())
+                both, typed)
+        due(third, "❯ ")  # typed into by the next look, which starts once the one that typed the second has ended
+        settles("...and not again in the same look", [*both, f"{third} /reload-plugins"], typed)
     finally:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(new_hub.pid, signal.SIGKILL)
@@ -2350,8 +2354,8 @@ def a_restart() -> None:
             heard = edited(2)
             settles("the hub's code changing meanwhile is heard", True, heard)
             told = []
-            # each a round of the disk watch, which a hub that did not wait would not live to, and each a state the tab was
-            # not told before: one written and taken back within a round is no change, and the tab hears of none
+            # Each status is a round of the disk watch, which a hub that did not wait would not live to.
+            # Each is one the tab was not told before: the hub sends no event for a status written and taken back within one round.
             for status in ("busy", "shell", "waiting"):
                 in_pane(RESTARTED, status)
                 told.append(next((event["type"] for line in tab if line.startswith(b"data:") and (event := json.loads(line[5:]))["type"] == "disk"), None))
