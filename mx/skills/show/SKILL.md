@@ -38,7 +38,7 @@ Run the test on the finished render, over every word a reader meets there, on wh
 
 The facts the reader came for are the page and no narration of it: an explanation's text, a name, a number, a source.
 
-`cold-read <page>` has a reader who did not make the page run the test on its render.
+`cold-read <page>` has a reader who did not make the page run the test on its render, and name whatever else a person would stop at there.
 
 ## On the page, on Ctrl, behind `?`
 
@@ -59,5 +59,7 @@ A figure that stands alone, with nothing to press, has neither.
 - A script a page loads from outside itself names an exact version (`pele@1.13.0`, never `@1`) and carries its `integrity` hash: a classic script in its `<script src integrity crossorigin>`, a module and every chunk it imports in an import map's `integrity` entries. Where a package ships a one-file classic build, load that: it needs one pin. Every page an agent opens is served from one local origin together with every agent directory, so a script changed at its CDN could read them all and send them off. jsDelivr lists each file's hash, which goes after `sha256-`, at `https://data.jsdelivr.com/v1/packages/npm/<package>@<version>?structure=flat`. An update is a deliberate edit of version and hash together.
 - Look at your own render before presenting: `render-lint` an HTML page first (its `--help` says what it reports; `--narrow` for an app or a page read in a narrow window or zoomed in) and fix every fatal finding, then Read the PNG, run what runs, open the page. Drive a page or a UI the user will use as they will, in a browser you script: through the task it is for, by keyboard and by pointer, hovering what they would hover, and fix the friction and the ugliness met on the way before showing it. Done means you have seen it explain the thing *and* look good; an ugly artifact obscures what it was meant to clarify.
 - Run one `/mx:writing-for-humans` pass over the artifact's text and fix what it finds.
-- `cold-read` an HTML page once it is otherwise done, and act on each word it names: strike it, show the thing, or keep it for a reason you would give the user. Where it comes back unread, run the test yourself over the words `cold-read --words` lists.
+- `cold-read` an HTML page, or an app at the address it runs on, once it is otherwise done.
+  Act on what it names, a `STOP` first: fix it, or keep the thing for a reason you would give the user.
+  Where it comes back unread, run the test yourself over the words `cold-read --words` lists.
 - Present it: open it and give one line on what it shows and its absolute path.

@@ -280,6 +280,7 @@ def test_a_reviewer_is_launched_with_none_of_the_callers_setup_and_writes_only_b
     assert (value(launched, "--model"), value(launched, "--effort")) == (one.runs[name].model, one.runs[name].effort)
     assert "--short-cache" in launched, "a reviewer writes its cache at the 5-minute rate"
     assert [value(launched, flag) for flag in ("--site", "--ticket", "--axis", "--range")] == ["review", "lamp-presets", name, one.range]
+    assert value(review.launch(a_review(built="lamp-shade"), name)[1], "--ticket") == "lamp-shade"
 
 
 def test_the_tests_reviewer_starts_in_its_checkout_and_read_in_the_tree() -> None:
@@ -889,10 +890,12 @@ while IFS= read -r call; do sh -c "$hook" <<< "$call"; done < "$FAKE_ARGV.calls"
 def test_read_runs_on_the_family_that_did_not_write_the_branch_and_tests_on_claude(repo):
     stand_in_agy(repo)
     quota(repo, gemini=10)
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "-b", "ticket/lamp-shade"], check=True)
 
     done = run(repo, "--wrote", "claude")
 
     assert done.returncode == 0, done.stderr
+    assert [line["ticket"] for line in logged(repo).values()] == ["lamp-shade"] * 2, "the branch's, in the Tests reviewer's detached checkout too"
     assert {name: (line["model"], line["effort"]) for name, line in logged(repo).items()} == \
         {"read": ("gemini-4-neon", "high"), "tests": ("opus", "medium")}
     assert "review: read runs on gemini-4-neon, the default for review" in done.stderr

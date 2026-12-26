@@ -1256,8 +1256,10 @@ def test_the_runner_passes_an_effort_to_every_attempt_medium_unless_told(
 ) -> None:
     """`model-effort-defaults`: every `claude` or `agy` a worker runs on names its effort, so no
     worker runs at whatever the host's settings say; DISPATCH_EFFORT is how the spawn sets it."""
-    model = MODELS[harness]
-    run_worker(runner, harness=harness, DISPATCH_EFFORT=given or None)
+    model, plugin = MODELS[harness], mx(tmp_path)
+    (plugin / ".claude-plugin").mkdir(exist_ok=True)
+    (plugin / ".claude-plugin" / "plugin.json").write_text('{"version": "9.8.7"}')
+    run_worker(runner, harness=harness, DISPATCH_EFFORT=given or None, DISPATCH_PLUGIN_DIR=str(plugin))
 
     attempts = [line for line in (tmp_path / "bin" / f"{harness}.calls").read_text().splitlines() if "--model" in line]
     assert attempts and all(f"--model {model} --effort {given or 'medium'} " in line for line in attempts), attempts
@@ -1266,6 +1268,7 @@ def test_the_runner_passes_an_effort_to_every_attempt_medium_unless_told(
     (logged,) = [json.loads(l) for l in (tmp_path / "logs" / "agent" / "runs.jsonl").read_text().splitlines()]
     assert (logged["site"], logged["ticket"], logged["attempt"], logged["model"], logged["effort"]) == \
         ("worker", "warm-preset", 1, model, given or "medium")
+    assert logged["mx"]["version"] == "9.8.7", "the mx it was started with"
 
 
 @pytest.mark.starts_process

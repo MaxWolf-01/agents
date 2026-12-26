@@ -66,8 +66,8 @@ def reader(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 def test_answers_are_counted_on_the_side_the_coin_put_their_question(session: Path, reader: list[str]) -> None:
     for question, critic, entry in (
-        ("Q1", "ran", {"said": ["x"]}), ("Q2", "ran", {"said": ["x"]}), ("Q3", "failed", {"why": "overloaded"}),
-        ("Q4", "not run", {"why": "coin"}), ("Q5", "not run", {"why": "coin"}), ("Q7", "not run", {"why": "coin"}),
+        ("Q1", "ran", {"said": ["x"]}), ("Q2", "ran", {"said": ["x"], "tried": {"critic": "with"}}), ("Q3", "failed", {"why": "overloaded"}),
+        ("Q4", "not run", {"tried": {"critic": "without"}}), ("Q5", "not run", {"why": "coin"}), ("Q7", "not run", {"why": "coin"}),
         ("Q9", "not run", {"why": "coin"}), ("Q8", "not run", {"why": "permission"}), ("Q6", "ran", {"said": ["x"]}),
         ("Q77", "ran", {"said": ["x"]}),
     ):

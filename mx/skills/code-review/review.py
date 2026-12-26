@@ -306,6 +306,8 @@ class Review:
     """The slug --spec gave, where it named no file."""
     spec: str = ""
     """The file that holds what the work was asked for."""
+    built: str = ""
+    """The slug of the ticket whose branch the reviewed tree has out, which the Tests reviewer's checkout does not."""
 
     # The Tests reviewer is the one that runs what it reads, so it gets a
     # checkout of the pinned tip to itself, inside its report directory: it
@@ -382,7 +384,7 @@ def launch(review: Review, name: str) -> tuple[Path, list[str]]:
     # finds runs there without a path of its own. A reviewer's calls come
     # seconds apart and it is done in minutes, hence --short-cache.
     return review.checkout if name == "tests" else review.root, [
-        "bash", str(SKILLS / "model-runs" / "model-runs"), "run", "--site", "review", "--ticket", review.ticket,
+        "bash", str(SKILLS / "model-runs" / "model-runs"), "run", "--site", "review", "--ticket", review.ticket or review.built,
         "--axis", name, "--range", review.range, "--model", run.model, "--effort", run.effort,
         "--short-cache", "--inherit", "nothing", *allowed([*git_reads, "date"]),
         "--writes", str(review.dir), *allowed(after)]
@@ -568,9 +570,10 @@ def pinned(args: Args) -> tuple[Review, str]:
 
     common = git_or_refuse("rev-parse", "--path-format=absolute", "--git-common-dir", refusal=f"cannot find the git dir of {root}")
     state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    branch = git("symbolic-ref", "-q", "--short", "HEAD") or ""
     into = reviews_dir(state, common) / span
     return Review(args, Path(root), base, head, span, into, kinds, runs, ticket,
-                  str(into / "ticket.md") if ticket else spec), context
+                  str(into / "ticket.md") if ticket else spec, branch.removeprefix("ticket/") if branch.startswith("ticket/") else ""), context
 
 
 def templates() -> dict[str, str]:

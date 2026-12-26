@@ -10,6 +10,7 @@ MODELS = {  # by the site that asks
     "narrator": "claude-opus-5-6",
     "critic": "claude-opus-5-6",
     "critic-report": "claude-opus-5-6",
+    "shown": "claude-sonnet-5-6",
     "now-line": "claude-sonnet-5-6",
 }
 UNSAVED = {"now-line"}  # the sites that ask too often to keep each call's session; agy keeps every one, so a site on a model of its leaves this set

@@ -1,8 +1,9 @@
-# land=ask: a merge that changes the path waits for max's word (claude/CLAUDE.md, git block).
+# land=ask: a merge that changes the path waits for max's word (base-harness/AGENTS.md, git block).
 # Everything here reaches every agent's prompt or permissions.
 .gitattributes land=ask
 AGENTS.md land=ask
 PRINCIPLES.md land=ask
+base-harness/** land=ask
 claude/** land=ask
 mx/skills/**/*.md land=ask
 # A README does not wait, wherever it sits.
