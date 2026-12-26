@@ -47,7 +47,7 @@ test("a session that begins as a clone, a fork or anew starts no program, for wh
 	await resumed;
 });
 
-test("a refused prompt comes back above what was typed since, and its images are asked for again", async () => {
+test("a refused prompt comes back above what was typed since, and its images go along with the next one", async () => {
 	const window = pi("s-2");
 	await window.on("session_start", { reason: "startup" });
 	assert.equal(await window.on("input", { text: "first" }), undefined);
@@ -58,11 +58,12 @@ test("a refused prompt comes back above what was typed since, and its images are
 	const began = readFileSync(`/proc/${process.ppid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19];
 	writeFileSync(file, JSON.stringify({ ...record, held: { ...record.held, pid: process.ppid, began } }));
 	window.seen.box = "typed since";
-	assert.deepEqual(await window.on("input", { text: "look at it", images: [{}] }), { action: "handled" });
+	assert.deepEqual(await window.on("input", { text: "look at it", images: ["one"] }), { action: "handled" });
 	assert.equal(window.seen.box, "look at it\ntyped since");
-	assert.match(window.seen.shown.join(), /^Not answered: session .* is open in process .* Its images have to be pasted again\.$/);
-	await window.on("input", { text: "again" });
-	assert.doesNotMatch(window.seen.shown.at(-1)!, /images/);
+	assert.match(window.seen.shown.join(), /^Not answered: session .* is open in another window.* Its images go along with your next message\.$/);
+	writeFileSync(file, JSON.stringify(record));
+	assert.deepEqual(await window.on("input", { text: "look at them", images: ["two"] }), { action: "transform", text: "look at them", images: ["one", "two"] });
+	assert.equal(await window.on("input", { text: "again" }), undefined);
 });
 
 test("that no record can be kept is told once, whichever event met it first", async () => {

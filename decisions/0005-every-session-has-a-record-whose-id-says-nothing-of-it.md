@@ -53,7 +53,7 @@ Each check is in `mx/adapters/test_record.py`, and those of a second process, of
 | A process dies with the session open | It no longer runs, so the next one goes on | `a_session_keeps_its_id_through_…_a_crash_…` |
 | A process dies between two writes of the record | The next prompt finishes what was begun | `a_process_that_dies_between_any_two_writes_…` |
 | A second window opens a session that is open | It is told before anything is typed, with the command that goes to the window that has it | `a_second_window_is_told_as_it_opens_…`, `a_second_window_is_told_so_too_where_another_program_…` |
-| A message is typed in it all the same, or in two windows at once | The first to prompt goes on; the other is refused before its model runs, told where the session is open, and has its message back | `a_second_process_is_refused_…`, `of_two_processes_that_resume_…` |
+| A message is typed in it all the same, or in two windows at once | The first to prompt goes on; the other is refused before its model runs, told where the session is open, and has its message back, its images with it | `a_second_process_is_refused_…`, `a_refused_message_is_sent_again_with_its_image_…`, `of_two_processes_that_resume_…` |
 | A script resumes a session that is open | No model runs, and the script gets no answer, the reason on stderr and a status that is not 0: 5 from `model-runs`, 1 from pi | `a_scripts_run_on_a_session_that_is_open_…`, `a_run_whose_prompt_a_hook_refused_…` |
 | The first closes, and the second, opened before its last turns, goes on | It is refused once and told that those turns are missing in it | `a_process_that_went_on_without_the_newest_turns_…` |
 | Two contexts pick up one handoff | The first joins the session, the second is a session of its own that names it | `only_the_first_to_pick_a_handoff_up_…` |
@@ -74,6 +74,7 @@ Two limits are Antigravity's (measured with 1.6.2):
   A second window is therefore told by mx's status line, which it draws at both.
   So a window that began before another process's last turns, and opened the session by `/resume` after them, is refused once though it misses none.
 - A refused message is not answered but stays in the conversation of that process.
+  Its text comes back with the Up key, and its images reach the model with the next message, since they are in the conversation.
   No answer of a hook takes a step out; the process reads the conversation's file only as it opens it, so an edit there changes nothing until then; and `/rewind` in that window writes the file anew without the turns the other process has added since.
 
 A refusal that is wrong is stepped past with `sessions free <code>`, which the refusal itself names.

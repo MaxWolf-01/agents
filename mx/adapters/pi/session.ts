@@ -8,6 +8,7 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync,
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 const MX = path.resolve(realpathSync(fileURLToPath(import.meta.url)), "../../..");
@@ -22,6 +23,8 @@ export default function (pi: ExtensionAPI) {
 	/** How the session began, until its first prompt has said so. */
 	let came: { reason?: string; previous?: string } = {};
 	let tell = "";
+	/** The images of refused prompts, which the input box cannot hold. */
+	const images: ImageContent[] = [];
 	let failed = false;
 
 	const said = (ctx: ExtensionContext, event: string, more: object = {}) => {
@@ -61,7 +64,8 @@ export default function (pi: ExtensionAPI) {
 	pi.on("input", async (event, ctx) => {
 		const { context, refuse } = await hook(ctx, "input", { prompt: event.text, ...came });
 		if (refuse) {
-			show(ctx, event.images?.length ? `${refuse} Its images have to be pasted again.` : refuse);
+			images.push(...(event.images ?? []));
+			show(ctx, images.length ? `${refuse} Its images go along with your next message.` : refuse);
 			if (!ctx.hasUI) {
 				unlist();
 				process.exit(1); // pi would print the session's last answer, as if it were this prompt's
@@ -71,6 +75,7 @@ export default function (pi: ExtensionAPI) {
 		}
 		came = {};
 		tell = context ?? tell;
+		if (images.length) return { action: "transform", text: event.text, images: [...images.splice(0), ...(event.images ?? [])] };
 	});
 	pi.on("before_agent_start", () => {
 		const content = tell;

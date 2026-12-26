@@ -6,6 +6,7 @@ What the stand-ins of `test_record.py` take for granted is held here: that each 
 no model on a refused prompt, and leaves its text where the user has it back.
 """
 
+import base64
 import fcntl
 import json
 import os
@@ -31,6 +32,9 @@ import base_harness
 ROOT = Path(__file__).resolve().parents[2]
 PI = ROOT / "hypervisor/extension/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
 KEY = "stand-in-key-0123456789"
+PNG = base64.b64decode(  # 64 by 64 blue pixels
+    "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeklEQVR4nO3PUQkAIBTAwBfJqEY0iiH8OITBAtxm7fN1wwUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSg"
+    "BQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWPHYB8ncBh25vPpkAAAAASUVORK5CYII=")
 
 pytestmark = pytest.mark.full_path
 
@@ -103,6 +107,7 @@ class Real:
     fork = "/fork"  # what forks the session in the process
     forked = ""  # what it shows once it has, before which it may empty the input box
     back = ()  # the key that brings a refused prompt back into the input box
+    attached = ""  # what stands where an image's path was pasted
 
     def __init__(self, home: Path, *resuming: str) -> None:
         self.home = home
@@ -158,6 +163,11 @@ class Real:
         """A /resume in the running process, of the context that opens with what was `said`."""
         self.types(f"/resume {context}")
 
+    def pastes_image(self, path: Path) -> None:
+        tmux("set-buffer", str(path))
+        tmux("paste-buffer", "-p", "-t", self.pane)
+        until(lambda: self.attached in self.shown(), lambda: f"the image is not in the box:\n{self.screen()}")
+
     def entry(self) -> base_harness.LiveSession | None:
         return next((s for s in base_harness.live_sessions() if s.pid == self.pid), None)
 
@@ -179,6 +189,7 @@ class Real:
 class Claude(Real):
     name = "claude"
     fork = "/branch"
+    attached = "[Image #1]"
     command = ("claude", "--model", "claude-opus-5-5", "--dangerously-skip-permissions", "--plugin-dir", str(ROOT / "mx"))
     resuming = "--resume"
     forking = ("--fork-session", "--resume")
@@ -201,6 +212,7 @@ class Claude(Real):
 class Agy(Real):
     name = "agy"
     back = ("Up",)
+    attached = "1 media attached"
     command = ("agy", "--no-server", "--dangerously-skip-permissions")
     resuming = "--conversation"
     scripted = ("--model", "gemini-3.1-pro", "--effort", "low")
@@ -240,7 +252,7 @@ class Pi(Real):
         (repo := home / "repos/github/MaxWolf-01/agents").parent.mkdir(parents=True)
         repo.symlink_to(ROOT)
         base_harness.ADAPTERS["pi"].Install().run()
-        model = {"id": "claude-opus-5-5", "name": "stand-in", "reasoning": False, "input": ["text"], "contextWindow": 200000, "maxTokens": 8000,
+        model = {"id": "claude-opus-5-5", "name": "stand-in", "reasoning": False, "input": ["text", "image"], "contextWindow": 200000, "maxTokens": 8000,
                  "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}}
         (home / ".pi/agent/models.json").write_text(json.dumps({"providers": {"stand-in": {
             "baseUrl": url, "api": "anthropic-messages", "apiKey": KEY, "models": [model]}}}))
@@ -249,6 +261,13 @@ class Pi(Real):
 
     def ready(self) -> bool:
         return "claude-opus-5-5" in self.screen() and self.state() == "idle"
+
+    def says(self, text: str) -> bool:
+        """pi is idle before the turn's end is in the record, and a process started in between misses the turn by it."""
+        answered = super().says(text)
+        idle = json.loads((base_harness.state() / f"pi/running/{self.pid}.json").read_text())["changed"]
+        until(lambda: not answered or self.record()["held"]["last"] >= idle, lambda: "the turn's end is not in the record")
+        return answered
 
     def resumes(self, context: str, said: str) -> None:
         self.types("/resume")
@@ -286,8 +305,8 @@ def host(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[...,
         monkeypatch.setenv(name, value)
     started: list[Real] = []
 
-    def begin(kind: type[Real], context: str = "", fork: bool = False) -> Real:
-        started.append(kind(own_home, *(kind.forking if fork else (kind.resuming,)), context) if context else kind(own_home))
+    def begin(kind: type[Real], context: str = "", *more: str, fork: bool = False) -> Real:
+        started.append(kind(own_home, *(kind.forking if fork else (kind.resuming,)), context, *more) if context else kind(own_home))
         return started[-1]
 
     try:
@@ -368,6 +387,29 @@ def test_a_second_process_is_refused_with_its_message_kept_and_the_session_keeps
     assert (second.record()["id"] != session, second.record()["origin"]) == (True, {"session": session, "context": left})
     second.closes()
     assert {r["state"] for r in base_harness.every_session(time.time())[1]} == {"ended"}
+
+
+@pytest.mark.starts_process
+def test_a_refused_message_is_sent_again_with_its_image_and_nothing_pasted_twice(start: Callable[..., Real], own_home: Path) -> None:
+    (image := own_home / "work/blue.png").write_bytes(PNG)
+    first = start()
+    assert first.says("said first")
+    context = first.context()
+    if first.attached:
+        second = start(context)
+        second.pastes_image(image)
+        second.types(" what is this")
+    else:  # pi takes an image by its path in the message, or beside the first one from its command line
+        second = start(context, f"@{image}", "what is this")
+    until(lambda: "Not answered: " in second.shown(), lambda: f"it is not refused:\n{second.screen()}")
+    first.closes()
+    if second.back:
+        tmux("send-keys", "-t", second.pane, *second.back)
+    until(lambda: "what is this" in second.shown().rsplit("sessions free", 1)[1], lambda: f"the message is lost:\n{second.screen()}")
+    assert not any("what is this" in said for said in Model.heard), "the model ran on it"
+    tmux("send-keys", "-t", second.pane, "Enter")
+    until(lambda: any("what is this" in said for said in Model.heard), lambda: f"it is not sent:\n{second.screen()}")
+    assert any("what is this" in said and base64.b64encode(PNG).decode() in said for said in Model.heard), "the model has no image"
 
 
 @pytest.mark.starts_process

@@ -10,7 +10,7 @@ from transcripts import loaded
 
 HOLDS = ("agy-running",)
 REGISTRY = ".local/state/mx/agy-running/*.json"
-KEPT = "Up brings your message back into the input box."
+KEPT = "Up brings your message back into the input box, and its images stay in the conversation."
 
 
 def runs_on(event) -> dict:
