@@ -848,22 +848,37 @@ job_groups() { # <pid>
 # command in the foreground, where it asks again in the pane. Any other stop is someone's to continue: `wait` would
 # return at once for as long as it lasts.
 await_command() {
+    local in_front=
     wait "$command"
     rc=$?
     while kill -0 "$command" 2>/dev/null; do
-        case $(kill -l "$rc" 2>/dev/null) in
-            TTIN|TTOU)
+        # By number: naming the signal takes a substitution, and that the terminal (terminal_to).
+        case $(( rc - 128 )) in
+            21|22)  # SIGTTIN, SIGTTOU
                 waits_on_max "$@"
-                fg %?job-exec >/dev/null
-                rc=$?
-                # The hangup of a killed session went to the group that had the terminal, not to the runner.
-                { : > /dev/tty; } 2>/dev/null || hand_on HUP
-                (exit "$rc") ;;
-            STOP|TSTP) wait -f "$command" ;;
+                # Not by `fg`: bash leaves the rest of the script when a command it has in front dies of Ctrl-C.
+                in_front=1
+                terminal_to "$command"
+                bg %?job-exec >/dev/null
+                wait "$command" ;;
+            19|20) wait -f "$command" ;;  # SIGSTOP, SIGTSTP
             *) wait "$command" ;;
         esac
         rc=$?
     done
+    [ -n "$in_front" ] || return
+    # What the command left running is not to get the pane's signals.
+    terminal_to $$
+    # The hangup of a killed session went to the group that had the terminal, not to the runner.
+    { : > /dev/tty; } 2>/dev/null || hand_on HUP
+}
+
+# terminal_to <pgid>: makes that process group the foreground one of the pane's terminal. In the background, since bash
+# takes the terminal back after what it runs in front, a substitution included.
+terminal_to() {
+    PERL_BADLANG=0 perl -e '$SIG{TTOU} = "IGNORE"; my $TIOCSPGRP = 0x5410;
+        open my $tty, "<", "/dev/tty" or exit; ioctl $tty, $TIOCSPGRP, pack "i", shift' "$1" &
+    wait "$!"
 }
 
 # The job waits on max: its meta says tty=1, and a desktop notification says so. The notification goes with the
