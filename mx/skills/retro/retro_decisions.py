@@ -441,7 +441,7 @@ def uncommittable(agent: Path, base: str | None, underway: str | None, head: str
     if head != base:
         return f"{agent}/{REPORT_PATH} was committed to while the run ran"
     if changed := status.strip():
-        return f"{', '.join(line[3:] for line in changed.splitlines())} has changes of its own in {agent}"
+        return f"{', '.join(line.split(maxsplit=1)[1] for line in changed.splitlines())} has changes of its own in {agent}"
     return ""
 
 
