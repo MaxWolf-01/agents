@@ -24,6 +24,9 @@ from base_harness import read  # noqa: E402
 
 CONTROL = set(";&|()\n")  # what ends a command, in a word of its own or several run together, as in `;` before a newline
 REDIRECTS = re.compile(r"&?[<>]+[&|]?")
+# pkill's options whose value is the word after them; `-HUP` and `-STOP` are signals
+VALUED = re.compile(r"-(?![A-Z]{2})\w*[dgGOpPstuUFr]|--(?:signal|delimiter|pgroup|group|older|pid|parent|session|terminal|euid|uid|pidfile|"
+                    "runstates|cgroup|ns|nslist|env)")
 REASON = ("`pkill -f {pattern}` would kill the shell running it (exit 144), whose command line holds the pattern. "
           "Stop a background process by its handle (`job stop <name>` for one started with `job run`, `kill $pid` "
           "with the `$!` saved after `&`), or match it by "
@@ -73,9 +76,10 @@ def self_matches(command: str, text: str) -> str | None:
         if word.rsplit("/", 1)[-1] != "pkill":
             continue
         args = arguments(words[i + 1:])
-        full = any(a.startswith("-") and not a.startswith("--") and "f" in a for a in args)
-        # The pattern comes after the options, so it is the last word that is not one.
-        pattern = next((a for a in reversed(args) if not a.startswith("-")), None)
+        full = any(a == "--full" or a.startswith("-") and not a.startswith("--") and "f" in a for a in args)
+        # The pattern is the last word that is neither an option nor the value of one.
+        pattern = next((a for before, a in reversed([*zip(["pkill", *args], args)])
+                        if not a.startswith("-") and not VALUED.fullmatch(before)), None)
         try:
             if full and pattern and re.search(pattern, text):
                 return pattern

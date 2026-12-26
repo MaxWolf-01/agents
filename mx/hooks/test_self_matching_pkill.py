@@ -21,6 +21,10 @@ from self_matching_pkill import self_matches
     "pkill -f container-hub 2>/dev/null",
     "pkill \\\n  -f container-hub",
     "sleep 1;\npkill -f container-hub;\necho done",
+    "pkill --full container-hub",
+    "pkill -f container-hub -u agent",
+    "pkill -HUP -f container-hub",
+    "pkill -f -STOP container-hub",
 ])
 def test_a_pattern_that_matches_its_own_command_line_is_found(command: str) -> None:
     assert self_matches(command, command) == "container-hub"
@@ -40,6 +44,8 @@ def test_a_pattern_that_matches_its_own_command_line_is_found(command: str) -> N
     "pkill -f '[c]ontainer-hub' 2>/dev/null",
     "pkill -f '[c]ontainer-hub' >/dev/null 2>&1 || true",
     "pkill -f '[c]ontainer-hub' &>/dev/null",
+    "pkill -f '[c]ontainer-hub' -u agent",
+    "pkill --full --signal KILL '[c]ontainer-hub' --euid agent",
 ])
 def test_a_pattern_that_cannot_match_itself_passes(command: str) -> None:
     assert self_matches(command, command) is None
