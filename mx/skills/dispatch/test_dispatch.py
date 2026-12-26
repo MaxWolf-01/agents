@@ -4413,3 +4413,15 @@ def test_a_worker_starts_in_its_worktree_whatever_the_directories_above_it_are_c
         assert said.returncode == 0, said.stderr
         state = waited(toy).parent
         assert [at.read_text().strip() for at in state.glob("*.pwd")] == [str(toy.parent / "lamp-warm-preset")]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_model_named_with_brackets_reaches_the_runner_as_named(toy: Path, staged: Path) -> None:
+    """`opus[1m]`, typed bare into a zsh pane, is a pattern that no file matches, and zsh then runs nothing."""
+    if not (zsh := shutil.which("zsh")):
+        pytest.skip("no zsh here, whose panes the check is of")
+    (staged.parent / "run-worker.sh").write_text(RUNNER.replace("printf 'stub: built %s\\n' \"$slug\"", "printf 'on %s\\n' \"$3\""))
+    said = spawn(toy, staged, "warm-preset", "Work it.\n", env=environment(toy, SHELL=zsh), model="opus[1m]")
+    assert said.returncode == 0, said.stderr
+    assert waited(toy).with_suffix(".log").read_text() == "on opus[1m]\n"

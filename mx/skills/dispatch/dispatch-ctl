@@ -369,7 +369,12 @@ spawn() {
             die "could not start the tmux session $name"
     fi
     # The pane has the tmux server's environment, not ours, so what the worker needs goes on the line.
-    run tmux -S "$own_socket" send-keys -t "$own_pane" -l "${own_env:+$own_env }DISPATCH_HARNESS=$harness DISPATCH_PERMISSION_MODE=$mode DISPATCH_EFFORT=$effort DISPATCH_CPU_WEIGHT=$cpu_weight DISPATCH_PLUGIN_DIR=$plugin_dir DISPATCH_CONTEXT=$context bash $runner $prompt $slug $model $run_id $session_id" &&
+    # Quoted, as the pane's shell reads it again: zsh runs nothing at all for `opus[1m]`, a pattern no file matches.
+    local line
+    printf -v line '%q ' DISPATCH_HARNESS="$harness" DISPATCH_PERMISSION_MODE="$mode" DISPATCH_EFFORT="$effort" \
+        DISPATCH_CPU_WEIGHT="$cpu_weight" DISPATCH_PLUGIN_DIR="$plugin_dir" DISPATCH_CONTEXT="$context" \
+        bash "$runner" "$prompt" "$slug" "$model" "$run_id" ${session_id:+"$session_id"}
+    run tmux -S "$own_socket" send-keys -t "$own_pane" -l "${own_env:+$own_env }${line% }" &&
         run tmux -S "$own_socket" send-keys -t "$own_pane" Enter ||
         die "could not type into the pane the spawn made in $name; where that pane is closed, close the session, then spawn or resume again"
 
