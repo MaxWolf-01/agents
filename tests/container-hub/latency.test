@@ -213,7 +213,7 @@ try:
         """The hub run again, handed a descriptor of what it last read, its disk watch on and its units not read anew yet."""
         again = fakes.load(w.clock, hub.STATE)
         again.BEHIND.waits, again.TRACKER, again.PACE, again.SETTLE = False, hub.TRACKER, hub.PACE, hub.SETTLE
-        again.take_up(last)
+        again.take_up(lambda: again.handed_on(last))
         assert again.WATCH.start()
         started.append(again)
         return again
