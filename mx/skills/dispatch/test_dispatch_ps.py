@@ -82,8 +82,8 @@ def tmux(tmp_path: Path, awaited: Callable[..., None]) -> Iterator[dict[str, str
     (tmp_path / "zdotdir" / ".zshenv").write_text("unsetopt GLOBAL_RCS\n")  # nor the machine's, slow in a new home
     env["ZDOTDIR"] = str(tmp_path / "zdotdir")
     yield env
-    subprocess.run(["tmux", "-S", str(sockets / f"tmux-{os.getuid()}" / "default"), "kill-server"],
-                   capture_output=True)
+    if (socket := sockets / f"tmux-{os.getuid()}" / "default").exists():
+        subprocess.run(["tmux", "-S", str(socket), "kill-server"], capture_output=True)
     awaited("tmux", kill=True, within=10)  # the server and its panes, which end on its kill but after it returns
     shutil.rmtree(sockets, ignore_errors=True)
 

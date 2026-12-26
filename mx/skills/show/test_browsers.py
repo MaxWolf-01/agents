@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from lint_pages import LINT, RESTLESS, page_of
+from lint_checks import LINT, RESTLESS, page_of
 
 BROWSERS = Path(__file__).parent / "browsers"
 REPO = Path(__file__).resolve().parents[3]

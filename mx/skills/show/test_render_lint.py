@@ -52,7 +52,7 @@ from pathlib import Path
 import pytest
 
 import browsing
-from lint_pages import LINT, NARROW, RESTLESS, WIDE, page_of
+from lint_checks import LINT, NARROW, RESTLESS, WIDE, page_of
 
 # Every check here starts a browser.
 pytestmark = pytest.mark.full_path

@@ -75,6 +75,9 @@ def test_a_page_under_no_ticket_is_of_the_ticket_its_session_committed_on_last(w
     w.committed(alpha / "agent", "drop-zone", ORCHESTRATOR)
     later = w.opened(page(w.home / "notes/later.html"), ORCHESTRATOR, cwd=str(alpha))
     assert (later["unit"], w.member_of(later)["ticket"], w.view(ORCHESTRATOR)["tree"]) == (ORCHESTRATOR, "drop-zone", "drop-zone")
+    (alpha / "agent/tickets/drop-zone.md").unlink()
+    after = w.opened(page(w.home / "notes/after.html"), ORCHESTRATOR, cwd=str(alpha))
+    assert w.member_of(after)["ticket"] == "csv-import", "that ticket retired, it is of the one before"
 
 
 # --- a unit's title

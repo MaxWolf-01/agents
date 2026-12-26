@@ -182,18 +182,14 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
     where = "the check whether it is due"
     try:
         retro_collect.refuse_unless_git(repos)
-        if unasked and placed.waited_for(run):
-            log("skipped: another retro is waiting for this run's stages")
-            sys.exit(SKIPPED)
-        due = ""
-        if after_merges and not resume:
-            due, held = gate(after_merges, retro_collect.merges(code_of(kind, repos), terms.since, trunks), terms.since, terms.until,
-                             started(log.path.read_text() if log.path.is_file() else ""), retro_collect.latest_commit(repos, terms.since))
-            if held:
-                log(f"skipped: {held}")
-                sys.exit(SKIPPED)
-        if place is not None and not resume and not placed.free_host(place):
-            log(f"skipped: no worker host on {place} was free")
+
+        def gated() -> tuple[str, str]:
+            return gate(after_merges, retro_collect.merges(code_of(kind, repos), terms.since, trunks), terms.since, terms.until,
+                        started(log.path.read_text() if log.path.is_file() else ""), retro_collect.latest_commit(repos, terms.since))
+
+        due, held = due_or_held(run, unasked, None if resume else place, gated if after_merges and not resume else None)
+        if held:
+            log(f"skipped: {held}")
             sys.exit(SKIPPED)
         log(start_line(kind, terms, bool(resume), due))
         for s in STOP:
@@ -217,10 +213,7 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
             log(f"stages done; the report is {run / 'report.md'}")
             return run
     except Stopped as stop:
-        if (run / placed.RECORD).is_file():
-            log(f"stopped: {stop.signal.name}; the stages go on on {placed.host_of(run)}, and the next run with --place brings them back")
-            sys.exit(128 + stop.signal)
-        log(f"stopped: {stop.signal.name} during {where}, which ended with it; the run's directory is {run}")
+        log(stopped_line(run, stop.signal, where))
         sys.exit(128 + stop.signal)
     except SystemExit as e:
         if isinstance(e.code, str):  # a refusal, which says why; an exit status is a line already logged
@@ -234,6 +227,23 @@ def retro(repo: Path, data: Path, homes: Sequence[Path], since: datetime | None,
         signal.signal(s, signal.SIG_IGN)
     land(agent, run, terms, kind, log)
     return run
+
+
+def due_or_held(run: Path, unasked: bool, place: str | None, gated: Callable[[], tuple[str, str]] | None) -> tuple[str, str]:
+    """Why `run` is due, empty where nobody asks, and "", or "" and why it skips. `gated` is the --after-merges gate and
+    `place` the account a new run's stages need a free host on, None where the run has none."""
+    if unasked and placed.waited_for(run):
+        return "", "another retro is waiting for this run's stages"
+    due, held = gated() if gated else ("", "")
+    if not held and place is not None and not placed.free_host(place):
+        return "", f"no worker host on {place} was free"
+    return due, held
+
+
+def stopped_line(run: Path, sig: signal.Signals, where: str) -> str:
+    if (run / placed.RECORD).is_file():
+        return f"stopped: {sig.name}; the stages go on on {placed.host_of(run)}, and the next run with --place brings them back"
+    return f"stopped: {sig.name} during {where}, which ended with it; the run's directory is {run}"
 
 
 def stages_elsewhere(kind: Kind, run: Path, place: str | None, last_try: bool, log: Log, start: Callable[[str], None]) -> None:

@@ -4,6 +4,7 @@ Run: pytest test_now_line.py (`-m full_path` for the one that starts it as the h
 
 import json
 import os
+import runpy
 import subprocess
 import sys
 from collections.abc import Callable
@@ -96,6 +97,17 @@ def test_a_call_that_gave_no_line_leaves_the_turn_as_it_was_and_says_why_in_the_
 @pytest.mark.parametrize("site", model_call.MODELS)
 def test_a_now_lines_call_alone_leaves_no_session(site: str) -> None:
     assert ("--unsaved" in model_call.command_of("the system", site, "low", 45)) == (site == "now-line")
+
+
+def test_the_hook_starts_the_script_on_the_sessions_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def in_this_process(argv: list[str], **_: object) -> None:
+        monkeypatch.setattr(sys, "argv", argv[1:])
+        runpy.run_path(argv[1], run_name="__main__")
+    monkeypatch.setattr(live_hook.subprocess, "Popen", in_this_process)
+    monkeypatch.setattr(model_call, "answer", lambda *_, **__: "Making a failed upload try again")
+    turn(tmp_path, "go")
+    ASK_NOW_LINE(tmp_path)
+    assert read(tmp_path / LIVE)["now"]["line"] == "Making a failed upload try again"
 
 
 @pytest.mark.starts_process
