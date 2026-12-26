@@ -4,6 +4,7 @@ commands; `mx/hooks/test_job_messages.py` types into the real one. Run: make tes
 
 import json
 import os
+import select
 import subprocess
 import time
 from pathlib import Path
@@ -162,6 +163,44 @@ def test_a_message_goes_once_the_registry_says_a_dialog_is_closed_where_another_
     pane.display_message = piped_already
     assert send(pane, deadline=typed_message.BACKSTOP - 2) == (SENT, "%7")  # so the registry woke it
     assert not pane.fifo, "the pipe is another's"
+
+
+def held(pane: Pane, hold: float, deadline: float = 30) -> tuple[int, str]:
+    to = {"pid": os.getpid(), "started": base_harness.began(os.getpid()), "session": SESSION, "pane": "%7"}
+    return claude_send.deliver("Job build ended.", to, deadline, pane, hold=hold)
+
+
+def test_a_message_that_can_be_taken_back_waits_for_the_turn_to_end(pane: Pane, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    register(tmp_path, status="busy")
+    wait = select.select
+
+    def turn_ends(reads: list, writes: list, others: list, seconds: float) -> tuple:
+        assert not pane.sent, "nothing is typed amid the turn"
+        monkeypatch.setattr(typed_message.select, "select", wait)
+        register(tmp_path, status="idle")
+        return wait(reads, writes, others, seconds)
+    monkeypatch.setattr(typed_message.select, "select", turn_ends)
+    began = time.monotonic()
+    assert held(pane, 20) == (SENT, "%7")
+    assert time.monotonic() - began < 20, "the registry woke it"
+
+
+def test_a_turn_that_goes_on_is_given_the_message_once_it_can_no_longer_be_taken_back(pane: Pane, tmp_path: Path) -> None:
+    register(tmp_path, status="busy")
+    assert held(pane, 0.05) == (SENT, "%7")
+    pane.box = "half typed"
+    assert held(pane, 20, deadline=0.05)[0] == DEADLINE, "it waits no longer than the message does"
+
+
+def test_a_message_is_taken_back_amid_the_turn(pane: Pane, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    register(tmp_path, pid=os.getppid(), status="busy")  # the session, resumed
+
+    def stopped(*_: object) -> tuple:
+        raise SystemExit
+    monkeypatch.setattr(typed_message.select, "select", stopped)
+    with pytest.raises(SystemExit):
+        held(pane, 20)
+    assert not pane.sent
 
 
 def test_a_session_is_found_by_its_process_then_by_its_id(pane: Pane, tmp_path: Path) -> None:

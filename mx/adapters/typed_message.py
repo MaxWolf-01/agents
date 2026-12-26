@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from base_harness import DEADLINE, NO_WAY, SENT, NotTaken, Terminal, Tmux, registries
+from base_harness import DEADLINE, NO_WAY, SENT, NotTaken, Terminal, Tmux, live_sessions, registries
 
 
 @dataclass(frozen=True)
@@ -67,6 +67,22 @@ def ends(pid: int, by: float) -> bool:
         return bool(select.select([process], [], [], max(min(CLOSING, by - time.monotonic()), 0))[0])
     finally:
         os.close(process)
+
+
+def turn_ends(address: dict, hold: float) -> None:
+    """Wait until the session at the address is in no turn, as its registry has it, for `hold` seconds at most."""
+    until, changes = time.monotonic() + hold, watching(registries())
+    try:
+        while in_turn(address) and (left := until - time.monotonic()) > 0:
+            if select.select([changes], [], [], left)[0]:
+                time.sleep(COALESCE)
+                os.read(changes, 65536)
+    finally:
+        os.close(changes)
+
+
+def in_turn(address: dict) -> bool:
+    return any(live.state == "busy" and (live.pid == address["pid"] or live.id == address["session"]) for live in live_sessions())
 
 
 IN_MODIFY, IN_CLOSE_WRITE, IN_MOVED_TO, IN_CREATE, IN_DELETE = 0x2, 0x8, 0x80, 0x100, 0x200

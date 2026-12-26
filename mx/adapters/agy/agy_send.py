@@ -27,7 +27,7 @@ from agy_sessions import registered
 from agy_type import Terminal
 from base_harness import NO_WAY, NOT_TAKEN, SENT, LiveSession, Tmux, Unreachable, began, holds, loaded_json, own_tmux, placed, runs
 from transcripts import from_the_end
-from typed_message import Place, ends, typed, watching
+from typed_message import Place, ends, turn_ends, typed, watching
 
 HOLDS = ("agentapi", "ANTIGRAVITY_AGENTAPI_EXE", "messages/undelivered")
 
@@ -44,10 +44,11 @@ def address() -> dict:
 
 
 def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux, *, sender: str = "", subject: str = "",
-            returns: bool = True) -> tuple[int, str]:
+            returns: bool = True, hold: float = 0) -> tuple[int, str]:
     pid, by, terminal = address["pid"], time.monotonic() + deadline, Terminal(tmux)
     if not pid:
         return NO_WAY, f"no agy process was found that runs session {address['session']}"
+    turn_ends(address, min(hold, deadline))
     if began(pid) == address["started"]:
         to, why = reached(address, open_in(pid))
         code, step = NO_WAY, last_step(to)

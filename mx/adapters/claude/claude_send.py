@@ -10,7 +10,7 @@ from base_harness import LiveSession, Tmux, Unreachable, began, own_tmux
 from claude_hook import session_id
 from claude_sessions import registry
 from claude_type import Terminal, runs
-from typed_message import Place, ends, typed
+from typed_message import Place, ends, turn_ends, typed
 
 HOLDS = ("messagingSocketPath",)
 
@@ -57,10 +57,12 @@ def address() -> dict:
 
 
 def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux, *, sender: str = "", subject: str = "",
-            returns: bool = True) -> tuple[int, str]:
-    """Type the message into the session's pane, as its user would: the one it is resumed in, where it was closed."""
+            returns: bool = True, hold: float = 0) -> tuple[int, str]:
+    """Type the message into the session's pane, as its user would: the one it is resumed in, where it was closed. Amid a
+    turn, Claude Code queues what is typed, and nothing takes it out of there."""
     terminal, by = Terminal(tmux), time.monotonic() + deadline
-    return typed(terminal.quoted(text), lambda: place(terminal, address, returns, by), terminal, deadline)
+    turn_ends(address, min(hold, deadline))
+    return typed(terminal.quoted(text), lambda: place(terminal, address, returns, by), terminal, max(by - time.monotonic(), 0))
 
 
 def place(terminal: Terminal, address: dict, returns: bool, by: float) -> Place:
