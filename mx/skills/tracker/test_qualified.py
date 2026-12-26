@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["pytest", "hypothesis", "tyro", "pyyaml", "markdown", "markdown-it-py[linkify]"]  # the last four: the demo tracker and the board the shared fixtures import
+# dependencies = ["pytest", "hypothesis", "tyro", "pyyaml", "markdown-it-py[linkify]"]  # the last three: the demo tracker and the board the shared fixtures import
 # ///
 """What a qualified tag names. Run: uv run test_qualified.py
 

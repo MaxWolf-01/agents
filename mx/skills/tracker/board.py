@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script --quiet
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["tyro", "pyyaml", "markdown", "markdown-it-py[linkify]"]
+# dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
 """Render the tracker board: one HTML page for a tracker's whole agent/tickets tree.
 
@@ -82,11 +82,10 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated, NoReturn
 
-import markdown
 import tyro
 
 from board_page import (  # the page: what it shows as values, their markup and its template, beside this script
-    ALONE, COPY_CAP, GRAPH_WINDOW, OVERLAY, PAGE, VIEW_JS, Absence, Artefact, Asked, Block, Briefed, Copy, Group, Mark,
+    ALONE, COPY_CAP, GRAPH_WINDOW, MARKDOWN, OVERLAY, PAGE, VIEW_JS, Absence, Artefact, Asked, Block, Briefed, Copy, Group, Mark,
     MarkKind, Pill, Row, View, Worked, absence_html, briefing_html, column_tokens, group_html, pill_html,
 )
 import briefing  # the board briefing: the session that writes it, and the cache it lives in, beside this script
@@ -1001,22 +1000,10 @@ def answers(address: str) -> bool:
     return True
 
 
-# One converter of each kind per thread, reset per text: building one costs more than most texts
-# take to convert, and one holds a conversion's state, which the briefing thread would share.
-CONVERTERS = threading.local()
-
-
-def converter(kind: str) -> markdown.Markdown:
-    if not hasattr(CONVERTERS, kind):
-        made = markdown.Markdown(extensions=["fenced_code", "tables"], tab_length=3) if kind == "body" else markdown.Markdown()
-        setattr(CONVERTERS, kind, made)
-    return getattr(CONVERTERS, kind).reset()
-
-
 @functools.lru_cache(maxsize=4096)
 def inline_md(text: str) -> str:
     """Markdown as one line of HTML: a brief or a headline carries code and emphasis, never a block."""
-    return re.sub(r"^<p>|</p>$", "", converter("inline").convert(text).strip()) if text else ""
+    return re.sub(r"^<p>|</p>$", "", MARKDOWN.render(text).strip()) if text else ""
 
 
 def ref_anchor(ref: str) -> str:
@@ -1025,7 +1012,7 @@ def ref_anchor(ref: str) -> str:
 
 @functools.lru_cache(maxsize=4096)  # a watcher's next render converts only the texts that changed
 def render_body(md: str) -> str:
-    out = converter("body").convert(md)
+    out = MARKDOWN.render(md)
     # a link to another ticket file becomes that row's anchor, wherever the writer wrote it from
     return re.sub(r'href="(?:[\w./-]*/)?([a-z0-9][\w-]*)\.md"', r'href="#t-\1"', out)
 

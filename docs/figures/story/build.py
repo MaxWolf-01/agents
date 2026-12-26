@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script --quiet
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["tyro", "markdown", "tinycss2"]
+# dependencies = ["tyro", "markdown-it-py", "tinycss2"]
 # ///
 """Render story.md into a self-contained static folder: the mx workflow told as one page whose pictures grow.
 
@@ -37,10 +37,11 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import markdown
 import tinycss2
 import tyro
+from markdown_it import MarkdownIt
 
+MARKDOWN = MarkdownIt("commonmark")
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 ASSETS = REPO / "mx" / "assets"
@@ -328,11 +329,11 @@ def renders(section: Section) -> dict[str, Path]:
 
 def inline(text: str) -> str:
     """One paragraph of markdown as inline HTML, without the <p>."""
-    return re.sub(r"^<p>|</p>$", "", markdown.markdown(text))
+    return re.sub(r"^<p>|</p>$", "", MARKDOWN.render(text).strip())
 
 
 def plain(text: str) -> str:
-    return html.unescape(re.sub(r"<[^>]+>", "", markdown.markdown(text))).replace("\n", " ")
+    return html.unescape(re.sub(r"<[^>]+>", "", MARKDOWN.render(text))).strip().replace("\n", " ")
 
 
 def slug(text: str) -> str:
@@ -378,13 +379,13 @@ def chapter(i: int, section: Section, stage_html: str) -> str:
     steps = "\n".join(
         f'<div class="beat prose" data-step="{s.number}"'
         + (f' data-region="{" ".join(f"{v:g}" for v in s.region)}"' if s.region else "")
-        + f">{markdown.markdown(s.body)}</div>"
+        + f">{MARKDOWN.render(s.body)}</div>"
         for s in section.steps)
     return f"""<section class="chapter" id="{slug(section.heading)}">
       {stage_html}
       <div class="text">
         <h2 class="v-h2"><span class="v-num">{i:02}</span> {html.escape(section.heading)}</h2>
-        <div class="prose intro">{markdown.markdown(section.intro)}</div>
+        <div class="prose intro">{MARKDOWN.render(section.intro)}</div>
         {steps}
       </div>
     </section>"""
@@ -426,7 +427,7 @@ def page(story: Story, chapters: list[str], css: str, version: str, github: str)
     <div class="hero">
       <h1 class="v-title">{html.escape(story.title)}</h1>
       <p class="v-lead">{inline(story.lead)}</p>
-      <div class="prose">{markdown.markdown(story.intro)}</div>
+      <div class="prose">{MARKDOWN.render(story.intro)}</div>
       <ol class="contents" aria-label="contents">
         {contents}
       </ol>

@@ -96,7 +96,7 @@ CONTAINED = $(LIMITED) bwrap --unshare-pid --die-with-parent --dev-bind / / --pr
 # it covers is the same on both.
 test coverage: CONTAINED += --setenv PATH "$(CURDIR)/tests/kept-out:$$PATH"
 # nice: a run fills every thread it is given, and whatever else the machine is doing should go first.
-UV_RUN = nice -n 10 uv run --quiet --with pytest --with pytest-xdist --with hypothesis --with tyro --with pyyaml --with markdown --with 'markdown-it-py[linkify]'
+UV_RUN = nice -n 10 uv run --quiet --with pytest --with pytest-xdist --with hypothesis --with tyro --with pyyaml --with 'markdown-it-py[linkify]'
 UV_PYTEST = $(UV_RUN) pytest -p no:cacheprovider
 UV_COVERAGE = $(UV_RUN) --with pytest-cov
 RUFF = uvx --quiet ruff@0.17.0
