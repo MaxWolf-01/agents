@@ -28,7 +28,7 @@ const AGAIN = 1000;
 /** What a session is given of a message `pi_send.py` wrote. */
 export type Message = { id: string; body: string };
 /** A session in the process that holds it: whether a resume would find what it holds, and which messages those are. */
-export type Holder = { session: string; pid: string; began: string; durable: boolean; holds: (id: string) => boolean };
+export type Holder = { session: string; pid: string; began: string; durable: boolean; held: Pick<Set<string>, "has"> };
 
 export function readsInbox(pi: ExtensionAPI) {
 	const inbox = path.join(process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"), "mx", "pi-inbox");
@@ -39,17 +39,21 @@ export function readsInbox(pi: ExtensionAPI) {
 	let watcher: FSWatcher | undefined;
 	let timer: NodeJS.Timeout | undefined;
 
+	const holder = ({ sessionManager }: ExtensionContext): Holder => {
+		const file = sessionManager.getSessionFile();
+		const held = sessionManager.getEntries().flatMap((entry) => (entry.type === "custom_message" && entry.customType === TYPE ? (entry.details as { ids: string[] }).ids : []));
+		return { ...own, session: sessionManager.getSessionId(), durable: !file || existsSync(file), held: new Set(held) };
+	};
 	/**
 	 * The messages that wait for the session, as the one it is given. A message is given once in the life of this
 	 * extension, whatever becomes of it, so that none is given in a loop.
 	 */
-	const unread = ({ sessionManager }: ExtensionContext) => {
-		const file = sessionManager.getSessionFile();
-		const ids = new Set(sessionManager.getEntries().flatMap((entry) => (entry.type === "custom_message" && entry.customType === TYPE ? (entry.details as { ids: string[] }).ids : [])));
-		const { messages, later } = take(inbox, { ...own, session: sessionManager.getSessionId(), durable: !file || existsSync(file), holds: (id) => ids.has(id) });
+	const unread = (ctx: ExtensionContext) => {
+		clear(inbox, holder(ctx));
+		const { messages, later } = take(inbox, holder(ctx));
 		const fresh = messages.filter(({ id }) => !given.has(id));
 		for (const { id } of fresh) given.add(id);
-		const message = fresh.length > 0 && { customType: TYPE, content: fresh.map(({ body }) => body).join("\n\n"), display: true, details: { ids: fresh.map(({ id }) => id) } };
+		const message = fresh.length ? { customType: TYPE, content: fresh.map(({ body }) => body).join("\n\n"), display: true, details: { ids: fresh.map(({ id }) => id) } } : undefined;
 		return { message, later };
 	};
 	const look = () => {
@@ -57,7 +61,7 @@ export function readsInbox(pi: ExtensionAPI) {
 		if (!ctx || !resting) return;
 		try {
 			watcher ??= watch(inbox, look);
-			const { message, later } = ctx.isIdle() ? unread(ctx) : { message: false as const, later: true };
+			const { message, later } = ctx.isIdle() ? unread(ctx) : { message: undefined, later: true };
 			if (message) pi.sendMessage(message, { triggerTurn: true });
 			if (later) timer = setTimeout(look, AGAIN);
 		} catch (error) {
@@ -74,20 +78,25 @@ export function readsInbox(pi: ExtensionAPI) {
 	pi.on("agent_start", () => {
 		resting = false;
 	});
+	// A new session's file is there from its first answer on, whose commands may run for long: a message it holds is no
+	// longer to wait for the session before.
+	pi.on("tool_execution_start", () => {
+		if (ctx) clear(inbox, holder(ctx));
+	});
 	pi.on("turn_end", (event) => {
 		const { message } = ctx && event.outcome === "completed" ? unread(ctx) : {};
 		if (message) return { entries: [...event.entries, { type: "custom_message", ...message }], continue: true };
 	});
 	pi.on("agent_settled", ({ aborted }) => {
 		resting = true;
-		if (!aborted) return look();
-		const { message } = ctx ? unread(ctx) : {};
+		const { message } = ctx && aborted ? unread(ctx) : {};
 		if (message) pi.sendMessage(message, { triggerTurn: false }); // whoever pressed Escape wants no turn
+		look();
 	});
 	pi.on("session_shutdown", () => {
 		clearTimeout(timer);
 		watcher?.close();
-		if (ctx) unread(ctx); // for the files of what it holds
+		if (ctx) clear(inbox, holder(ctx));
 		ctx = undefined;
 	});
 }
@@ -96,19 +105,15 @@ export function readsInbox(pi: ExtensionAPI) {
 export function take(inbox: string, holder: Holder): { messages: Message[]; later: boolean } {
 	const messages: Message[] = [];
 	let later = false;
-	const files = readdirSync(inbox).filter((name) => name.endsWith(".json")).map((name) => ({ name, at: name.slice(0, -".json".length).split("@") }));
-	for (const { name, at: [session, pid, started, id] } of files.sort((a, b) => (a.at[3]! < b.at[3]! ? -1 : 1))) {
+	for (const { name, session, pid, started, id } of files(inbox).sort((a, b) => (a.id < b.id ? -1 : 1))) {
 		if (pid !== holder.pid || started !== holder.began) {
 			if (session !== holder.session) continue;
-			if (began(pid!) === started) {
+			if (began(pid) === started) {
 				later = true;
 				continue;
 			}
 		}
-		if (holder.holds(id!)) {
-			if (holder.durable) rmSync(path.join(inbox, name), { force: true });
-			continue;
-		}
+		if (holder.held.has(id)) continue;
 		// Until a session is durable, a message stays with the one before it, which can be resumed.
 		const taken = path.join(inbox, `${[holder.durable ? holder.session : session, holder.pid, holder.began, id].join("@")}.json`);
 		try {
@@ -120,6 +125,18 @@ export function take(inbox: string, holder: Holder): { messages: Message[]; late
 		messages.push(JSON.parse(readFileSync(taken, "utf8")));
 	}
 	return { messages, later };
+}
+
+/** Removes the files of the messages the session holds, once a resume would find them there. */
+export function clear(inbox: string, { durable, held }: Holder) {
+	if (durable) for (const { name, id } of files(inbox)) if (held.has(id)) rmSync(path.join(inbox, name), { force: true });
+}
+
+function files(inbox: string) {
+	return readdirSync(inbox).flatMap((name) => {
+		const [, session, pid, started, id] = /^([^@]+)@([^@]+)@([^@]+)@([^@]+)\.json$/.exec(name) ?? [];
+		return session && pid && started && id ? [{ name, session, pid, started, id }] : [];
+	});
 }
 
 /** When a process started, as `base_harness.began` has it; undefined once it has ended. */

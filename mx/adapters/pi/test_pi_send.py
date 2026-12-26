@@ -15,8 +15,8 @@ ENDED = 2**22 + 1  # past the highest pid Linux gives
 MESSAGE = "Job build ended with exit 0 after 41 s."
 
 
-def to(pid: int, unattended: bool = False, terminal: bool = True) -> str:
-    return json.dumps({"base": "pi", "unattended": unattended, "pid": pid, "started": base_harness.began(pid) or "7", "session": "s", "terminal": terminal})
+def to(pid: int, unattended: bool = False, terminal: bool = True, started: str = "") -> str:
+    return json.dumps({"base": "pi", "unattended": unattended, "pid": pid, "started": started or base_harness.began(pid) or "7", "session": "s", "terminal": terminal})
 
 
 @pytest.mark.parametrize("pid, unattended", [(os.getpid(), False), (os.getpid(), True), (ENDED, False)], ids=["open", "open and unattended", "closed"])
@@ -30,8 +30,8 @@ def test_a_message_is_left_whole_under_the_name_that_says_who_has_it(own_home: P
 
 
 @pytest.mark.parametrize("address, why", [
-    (to(ENDED, unattended=True), "nobody resumes"), (to(os.getpid(), terminal=False), "without a terminal"),
-], ids=["an unattended session that ended", "a pi without a terminal"])
+    (to(ENDED, unattended=True), "nobody resumes"), (to(os.getpid(), unattended=True, started="7"), "nobody resumes"), (to(os.getpid(), terminal=False), "without a terminal"),
+], ids=["an unattended session that ended", "one whose pid is another process's now", "a pi without a terminal"])
 def test_a_message_nobody_would_read_is_left_nowhere(own_home: Path, address: str, why: str) -> None:
     code, said = base_harness.deliver(MESSAGE, address, 60)
     assert code == NO_WAY and why in said

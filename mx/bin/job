@@ -149,8 +149,8 @@
 # (default a day) and a reminder's before the next one is due, is kept in the
 # job's directory, and `job log` shows it with why: a session closed and
 # resumed within that time still gets it, while one that ran unattended is not
-# waited for once it has ended. A session with an inbox, as pi's have, finds it
-# there whenever it is resumed. A reminder still waiting as the job
+# waited for once it has ended. A session with an inbox finds it there whenever
+# it is resumed. A reminder still waiting as the job
 # ends goes with it, unless it is in an inbox. Where `session-message` is
 # missing or fails, whether an agent started the job is unknown: no message is
 # sent, and `job log` says so.

@@ -5,7 +5,6 @@ import json
 import os
 import secrets
 import time
-from pathlib import Path
 
 from base_harness import NO_WAY, SENT, LiveSession, Unreachable, began, state
 from pi_hook import print_mode, session_id
@@ -31,12 +30,9 @@ def deliver(text: str, address: dict, deadline: float, *, sender: str = "", subj
     if not returns and began(pid) != started:
         return NO_WAY, f"pi process {pid} has ended, and nobody resumes its session {session}"
     message = {"id": f"{time.time_ns()}-{secrets.token_hex(4)}", "from": sender, "to": [session], "subject": subject, "body": text}
-    inbox().mkdir(parents=True, exist_ok=True)
-    whole = inbox() / f"{message['id']}.new"
+    inbox = state() / "pi-inbox"
+    inbox.mkdir(parents=True, exist_ok=True)
+    whole = inbox / f"{message['id']}.new"
     whole.write_text(json.dumps(message))
-    whole.rename(inbox() / f"{session}@{pid}@{started}@{message['id']}.json")
+    whole.rename(inbox / f"{session}@{pid}@{started}@{message['id']}.json")
     return SENT, f"the inbox of pi session {session}"
-
-
-def inbox() -> Path:
-    return state() / "pi-inbox"

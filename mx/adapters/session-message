@@ -12,8 +12,9 @@ by. Outside a session it prints nothing.
 tell the way in to its own commands alone. A message is no draft of the user's: it never joins what they have typed,
 and waits, --deadline at most, where that is in its way, or while its base harness has the message queued and the
 agent has not been given it. A session that was closed is waited for as long: resumed in a tmux pane, it takes the
-message there. One that ran unattended ends with its turn, and is not waited for. A pi session has an inbox: the message
-is left there at once, and the session has it as soon as it is open, however long after --deadline that is.
+message there. One that ran unattended ends with its turn, and is not waited for. Where the session has an
+inbox, the message is left there at once, and the session has it as soon as it is open, however long after --deadline
+that is.
 
 Exit codes of `send`:
 
