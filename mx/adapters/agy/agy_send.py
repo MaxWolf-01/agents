@@ -72,7 +72,7 @@ def refused(text: str, to: str, deadline: float) -> str:
     """Give conversation `to` the text through agentapi; why it was not taken, else nothing."""
     try:
         run = subprocess.run([os.environ.get("ANTIGRAVITY_AGENTAPI_EXE") or "agy", "agentapi", "send-message", to, text],
-                             capture_output=True, text=True, timeout=min(max(deadline, 1), 60))
+                             capture_output=True, text=True, timeout=max(deadline, 1))
     except (OSError, subprocess.TimeoutExpired) as e:
         return f"agentapi: {e}"
     return f"agentapi: {' '.join((run.stderr or run.stdout).split())}" if run.returncode else ""

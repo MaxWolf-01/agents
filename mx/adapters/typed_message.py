@@ -24,7 +24,7 @@ class Place:
 
 COALESCE = 0.25  # seconds a wake-up waits for the rest of a burst of output (a spinner draws ~10 frames a second)
 BACKSTOP = 5.0  # seconds between looks where no pane's output is heard: another pipe reads it, or the session is closed
-CLOSING = 10.0  # seconds a session that closes has to end its process, once its pane or its conversation is gone
+CLOSING = 600.0  # seconds a session that closes has, on a busy machine, to end its process, once its pane or its conversation is gone
 STOPS = {signal.SIGTERM, signal.SIGHUP}
 
 

@@ -1,7 +1,7 @@
 // Whose a message in the inbox is, when its file goes, and what a pi session is given at the end of a turn; `job.full.ts`
 // has the real pi. Run: make test TESTS=mx/adapters/pi/inbox.test.ts
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -98,18 +98,20 @@ function pi({ mode = "tui", isIdle = () => true, heard = () => {} }: { mode?: st
   jest.useFakeTimers();
   const handlers = new Map<string, (event: object, ctx: object) => unknown>();
   const sent: { content: string; turn: boolean }[] = [];
+  const queued: { content: object[]; how: object }[] = [];
   readsInbox({
     on: (event: string, handler: never) => handlers.set(event, handler),
     sendMessage: ({ content }: { content: string }, { triggerTurn }: { triggerTurn: boolean }) => {
       sent.push({ content, turn: triggerTurn });
       heard();
     },
+    sendUserMessage: (content: object[], how: object) => queued.push({ content, how }),
   } as unknown as ExtensionAPI);
   const ctx = { mode, isIdle, sessionManager: { getSessionId: () => "a", getSessionFile: () => undefined, getEntries: () => [] } };
   const on = (event: string, about: object = {}) => handlers.get(event)!(about, ctx);
   on("session_start");
   closed = () => on("session_shutdown");
-  return { on, sent, turnEnds: (outcome: string) => on("turn_end", { outcome, entries: ["another's"] }) as { entries: { content?: string }[]; continue: boolean } | undefined };
+  return { on, sent, queued, turnEnds: (outcome: string) => on("turn_end", { outcome, entries: ["another's"] }) as { entries: { content?: string }[]; continue: boolean } | undefined };
 }
 
 test("messages that came in a turn go in together at its end, beside what others put there, and the agent goes on", () => {
@@ -139,6 +141,48 @@ test("a message that came while pi was at something of its own, as compacting, w
   idle = true;
   jest.advanceTimersByTime(1000);
   expect(sent).toEqual([{ content: "1 ended", turn: true }]);
+});
+
+test("the prompt pi was started with is queued where a message's turn came first, and left to pi elsewhere", () => {
+  let idle = true;
+  const { on, queued } = pi({ isIdle: () => idle });
+  const prompt = { text: "/review it", images: [{ type: "image" }], source: "interactive" };
+  expect(on("input", prompt)).toBeUndefined();
+  idle = false;
+  expect(on("input", prompt)).toEqual({ action: "handled" });
+  expect(queued).toEqual([{ content: [{ type: "text", text: "/review it" }, { type: "image" }], how: { deliverAs: "followUp", expandPromptTemplates: true } }]);
+  for (const more of [{ streamingBehavior: "steer" }, { source: "extension" }]) expect(on("input", { ...prompt, ...more })).toBeUndefined();
+});
+
+test("a message that comes as a prompt is on its way to a turn leaves it that turn, and has its own where none came", () => {
+  const { on, sent } = pi();
+  jest.advanceTimersByTime(1000);
+  on("input", { text: "go", source: "interactive" });
+  left("1", "a", HERE);
+  on("input", { text: "and lint", source: "interactive" });
+  jest.advanceTimersByTime(900);
+  on("agent_start");
+  jest.advanceTimersByTime(5000);
+  expect(sent).toEqual([]);
+  on("agent_settled", { aborted: false });
+  expect(sent).toEqual([{ content: "1 ended", turn: true }]);
+  left("2", "a", HERE);
+  on("input", { text: "go", source: "interactive" });
+  jest.advanceTimersByTime(1000);
+  expect(sent.length).toBe(2);
+});
+
+test("a message that lands between a prompt and its turn starts none, though the inbox tells of it", async () => {
+  const { on, sent } = pi();
+  jest.advanceTimersByTime(1000); // the inbox is watched
+  on("input", { text: "go", source: "interactive" });
+  const { promise, resolve: told } = Promise.withResolvers<void>();
+  const beside = watch(inbox, () => told());
+  left("1", "a", HERE);
+  await promise;
+  await new Promise((resolve) => setImmediate(resolve));
+  beside.close();
+  expect(sent).toEqual([]);
 });
 
 test("a message wakes a pi whose first turn outlasted its first second and was stopped", async () => {

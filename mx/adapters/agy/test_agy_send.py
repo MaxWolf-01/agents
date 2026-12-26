@@ -350,6 +350,17 @@ def test_what_agy_refuses_is_said(own_home: Path, holding: str) -> None:
     assert base_harness.deliver("Job build ended.", holding, 0) == (3, 'agentapi: {"error": "connection refused"}')
 
 
+def test_agentapi_has_as_long_as_the_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    def takes_two_minutes(command: list[str], timeout: float, **_: object) -> subprocess.CompletedProcess:
+        if timeout < 120:
+            raise subprocess.TimeoutExpired(command, timeout)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", takes_two_minutes)
+    assert agy_send.refused(END, FIRST, 3600) == ""
+    assert "timed out after 60 seconds" in agy_send.refused(END, FIRST, 60)
+
+
 def test_a_command_with_no_agy_above_it_has_a_session_no_message_reaches(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", FIRST)
     assert base_harness.deliver("Job build ended.", base_harness.address(), 5) == (3, f"no agy process was found that runs session {FIRST}")

@@ -36,6 +36,8 @@ class Pane:
         self.sent: list[str] = []
         self.ran = 0  # commands an Enter approved
         self.loses = 0  # how many Enters the session loses
+        self.lags = 0  # screens it takes to draw what was typed or sent
+        self.behind, self.drew = 0, ""
         self.opens_at = ""  # the tmux command a dialog opens under
         self.copy_mode, self.refuses, self.buffer = False, "", ""
 
@@ -56,7 +58,8 @@ class Pane:
 
     def styled_box(self) -> str:
         sign, grey = THEMES[self.theme]
-        shown = self.box
+        shown = self.drew if self.behind else self.box
+        self.behind = max(self.behind - 1, 0)
         if not shown and self.hint:
             shown = f"\x1b[{grey}m{self.hint}\x1b[39m"
         elif self.selected:
@@ -78,6 +81,7 @@ class Pane:
 
     def paste_buffer(self, args, given) -> None:
         assert not self.copy_mode and "-p" in args  # without it a newline sends what is before it
+        self.behind, self.drew = self.lags, self.box
         if self.opens_at == "paste-buffer":
             self.dialog = True
         elif self.buffer.startswith("/") and self.buffer.endswith(".png"):
@@ -98,7 +102,8 @@ class Pane:
             self.loses -= 1
         elif self.box.split()[-1:] and self.box.split()[-1].startswith("@") and not self.box.endswith(" "):
             self.box += "completed "
-        else:
+        elif self.box or self.attached:
+            self.behind, self.drew = self.lags, self.box
             self.sent.append(self.box if not self.attached else f"{self.attached} attached")
             self.box, self.attached = "", 0
 
@@ -106,6 +111,7 @@ class Pane:
 @pytest.fixture
 def pane(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Pane:
     monkeypatch.setattr(operation_type, "TAKEN_WAIT", 0.06)
+    monkeypatch.setattr(operation_type, "LATE_WAIT", 0.12)
     monkeypatch.setattr(operation_type, "LOCK", own_home / "lock")
     return Pane()
 
@@ -206,6 +212,15 @@ def test_an_enter_agy_loses_goes_once_more_while_the_session_is_idle(pane: Pane,
     session("busy")
     pane.loses = 1
     assert "after Enter was pressed 1 time(s)" in terminal.paste("%7", "more")
+
+
+@pytest.mark.parametrize("idle", [True, False])
+def test_a_session_slow_to_draw_is_waited_for(pane: Pane, monkeypatch: pytest.MonkeyPatch, idle: bool) -> None:
+    monkeypatch.setattr(operation_type, "LATE_WAIT", 30)
+    monkeypatch.setattr(agy_send.Terminal, "idle_in", lambda self, pane: idle)
+    pane.lags = 6
+    assert agy_send.Terminal(pane).paste("%7", "go on") == ""
+    assert pane.sent == ["go on"]
 
 
 @pytest.mark.starts_process

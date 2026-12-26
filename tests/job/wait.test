@@ -21,7 +21,7 @@ server=$(tmux display-message -p "#{pid}")
 cleanup() {
     # By its pid: a host may refuse a bare kill-server.
     kill "$server"
-    pkill -KILL -f "tee -a $JOB_STATE_DIR/" 2>/dev/null
+    pkill -KILL -f " $JOB_STATE_DIR/[^ ]*/log " 2>/dev/null
     pkill -f "^sleep [0-9]*\.$$\$" 2>/dev/null
     rm -rf "$scratch"
 }
@@ -141,6 +141,14 @@ for i in 1 2 3 4 5 6; do
     [[ $(said "wait-race-$i") == "done  exit=$i "* ]] || wrong+=" wait $i:$(said "wait-race-$i")"
 done
 check "a call says its command's exit, and a wait beside it from the job's first moment on the same, though the call removes the job" "" "$wrong"
+
+# A writer without a processor for a moment leaves its file empty that long.
+: > "$scratch/files/unwritten.status"
+begin unwritten on_files unwritten --deadline 20
+waiter_of unwritten >/dev/null
+sleep 0.5
+finished 0 > "$scratch/files/unwritten.status"; since=$(now)
+ends unwritten 0 "$since" "a status file is read once its line is in it"
 
 # --- within a second of what it waits for
 

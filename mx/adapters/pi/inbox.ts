@@ -15,8 +15,8 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 
 const TYPE = "mx-message";
 /**
- * Milliseconds from a session's start to its first message: pi says nowhere that it has sent the prompt of its command
- * line, which it cannot while a turn runs.
+ * Milliseconds a session's first message leaves the prompt of pi's command line to go first, so that one turn answers
+ * both: pi says nowhere that it has none, or has sent it.
  */
 const STARTING = 1000;
 /**
@@ -75,7 +75,25 @@ export function readsInbox(pi: ExtensionAPI) {
 		mkdirSync(inbox, { recursive: true });
 		timer = setTimeout(look, STARTING);
 	});
+	// pi refuses a prompt that finds a turn running and does not say how it is to be queued: one of its command line that
+	// comes after the message.
+	pi.on("input", ({ text, images = [], source, streamingBehavior }) => {
+		if (!ctx || source === "extension" || streamingBehavior) return;
+		if (ctx.isIdle()) {
+			// The prompt's turn is about to start, unless another extension takes the prompt.
+			resting = false;
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				resting = true;
+				look();
+			}, STARTING);
+			return;
+		}
+		pi.sendUserMessage([{ type: "text", text }, ...images], { deliverAs: "followUp", expandPromptTemplates: true });
+		return { action: "handled" };
+	});
 	pi.on("agent_start", () => {
+		clearTimeout(timer);
 		resting = false;
 	});
 	// A new session's file is there from its first answer on, whose commands may run for long: a message it holds is no
