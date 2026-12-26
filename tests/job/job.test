@@ -195,6 +195,20 @@ sed -i '/^born=/d' "$JOB_STATE_DIR/jt-unborn/meta"
 "$job" stop jt-unborn >/dev/null
 check "while stop ends a running job whose meta holds none" 0 $?
 
+# --- an ended job costs probe a look at its record
+
+# On a PATH that finds no command, and with each line traced under the pid of the shell that runs it: a process started
+# for a job is a command not found or a second pid.
+mkdir "$scratch/records"
+for each in jt-ok jt-quiet; do
+    timeout 10 tail --pid="$(sed -n 's/^pid=//p' "$JOB_STATE_DIR/$each/meta")" -f /dev/null
+    cp -r "$JOB_STATE_DIR/$each" "$scratch/records/"
+done
+listed=$(JOB_STATE_DIR=$scratch/records PATH=/nonexistent PS4='+ $BASHPID ' "$BASH" -x "$job" probe 2>"$scratch/trace")
+check "probe lists a job that ended and one that is gone from their records, and starts no process for either" \
+    "jt-ok done  $(cat "$JOB_STATE_DIR/jt-ok/status")|jt-quiet gone  (runner died without a status line)|1 shell" \
+    "$(paste -sd'|' <<<"$listed")|$(sed -n 's/^+* \([0-9]*\) .*/\1/p' "$scratch/trace" | sort -u | wc -l) shell"
+
 # --- a command that dies at once is a failed start, not a started job
 
 # A server on a taken port exits in its first moments; reporting it started

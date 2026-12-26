@@ -1329,15 +1329,24 @@ PERL
 cmd_probe() {
     [ -d "$state_root" ] || { echo "no jobs under $state_root"; return; }
     shopt -s nullglob
-    found=0
+    local found=0 d pid lives state ended
     for d in "$state_root"/*/; do
         found=1
-        n=$(basename "$d")
-        paths "$n"
-        case $(job_state "$status" "$meta") in
-            done)    echo "$n done  $(cat "$status")"; shown "$n" & ;;
-            running) echo "$n running  since $(metaval started "$meta")  log: $({ tail -1 "$log" 2>/dev/null || echo -; } | redact)" ;;
-            gone)    echo "$n gone  (runner died without a status line)" ;;
+        d=${d%/}
+        paths "${d##*/}"
+        pid= lives=
+        { read -r pid < "$meta"; } 2>/dev/null
+        # Asked before the status line is looked for: a runner that has ended wrote it before.
+        [ ! -d "/proc/${pid#pid=}" ] || lives=1
+        if [ -f "$status" ]; then state=done
+        elif [ -z "$lives" ]; then state=gone
+        else state=$(job_state "$status" "$meta"); fi
+        case $state in
+            done)    IFS= read -r ended < "$status"
+                     echo "$name done  $ended"
+                     [ -z "$lives" ] || { shown "$name" & } ;;
+            running) echo "$name running  since $(metaval started "$meta")  log: $({ tail -1 "$log" 2>/dev/null || echo -; } | redact)" ;;
+            gone)    echo "$name gone  (runner died without a status line)" ;;
         esac
     done
     wait
