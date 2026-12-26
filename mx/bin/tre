@@ -93,7 +93,7 @@ def apply_limit(output: str, limit: int) -> str:
         is_entry = has_connector(plain, depth)
 
         if not is_entry:
-            # Root ".", blank line, or final summary — flush everything
+            # A listed directory's own line, blank line, or final summary — flush everything
             if suppress_at is not None:
                 emit_summary(suppress_at)
                 cleanup(suppress_at)
@@ -101,6 +101,7 @@ def apply_limit(output: str, limit: int) -> str:
             for d in sorted(suppressed_count, reverse=True):
                 emit_summary(d)
                 cleanup(d)
+            sibling_count.clear()  # the next directory listed starts its own count
             result.append(line)
             continue
 

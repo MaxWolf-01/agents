@@ -53,7 +53,7 @@ def listing(*roots: list) -> str:
 
 
 @checked(100)
-@given(st.lists(trees, min_size=1, max_size=1), st.integers(1, 5))
+@given(st.lists(trees, min_size=1, max_size=2), st.integers(1, 5))
 def test_a_limit_leaves_each_directorys_first_entries_and_counts_the_rest(roots: list, limit: int):
     expected = [line for root in roots for line in [".", *cut(root, limit)]] + ["", "2 directories, 3 files", ""]
     assert tre.strip_ansi(tre.apply_limit(listing(*roots), limit)).split("\n") == expected
