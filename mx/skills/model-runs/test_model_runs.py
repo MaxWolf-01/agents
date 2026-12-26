@@ -509,6 +509,13 @@ def test_a_run_held_to_commands_has_the_tools_it_asked_for_and_no_other(tmp_path
     assert listed(tmp_path, "--command", "date", "--subagents", "haiku")["--tools"] == held["--tools"] | {"Agent"}
 
 
+def test_a_run_held_to_reading_alone_is_allowed_nothing_else(tmp_path: Path) -> None:
+    """claude takes the word after `--allowedTools` as its value even where that is a flag, and every word up to the next flag."""
+    held = launched(tmp_path, *ON_CLAUDE, "--reads", ".").argv
+    assert "--allowedTools" not in held, "with nothing to allow, it would swallow --tools and allow Write and Edit"
+    assert held[held.index("--tools") + 1] == "Read,Grep,Glob,Write,Edit"
+
+
 @pytest.mark.starts_process
 def test_a_bare_run_hands_claude_the_flags_that_load_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
