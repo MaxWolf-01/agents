@@ -21,6 +21,7 @@ ASKED = {
     "another given its pid": (HERE | {"started": "200", "session": "other"}, HERE, False),
     "of another base harness": (HERE | {"base": "pi"}, HERE, False),
     "another of a process that has several open": (HERE | {"session": "other", "alone": False}, HERE | {"alone": True}, False),
+    "another, left alone in a process that had several open": (HERE | {"session": "other", "alone": True}, HERE | {"alone": False}, False),
     "one whose process is not known": (HERE | {"pid": 0, "started": None, "session": "other"}, HERE | {"pid": 0, "started": None}, False),
     "none": (None, HERE, False),
 }

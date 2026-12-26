@@ -187,9 +187,11 @@ def test_a_message_that_can_be_taken_back_waits_for_the_turn_to_end(pane: Pane, 
 
 def test_a_turn_that_goes_on_is_given_the_message_once_it_can_no_longer_be_taken_back(pane: Pane, tmp_path: Path) -> None:
     register(tmp_path, status="busy")
+    began = time.monotonic()
     assert held(pane, 0.05) == (SENT, "%7")
     pane.box = "half typed"
-    assert held(pane, 20, deadline=0.05)[0] == DEADLINE, "it waits no longer than the message does"
+    assert held(pane, 20, deadline=0.05)[0] == DEADLINE
+    assert time.monotonic() - began < 20, "it waits no longer than the message does"
 
 
 def test_a_message_is_taken_back_amid_the_turn(pane: Pane, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

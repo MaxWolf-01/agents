@@ -1370,10 +1370,11 @@ for each in wait log probe stop bare; do told "jt-s-$each"; done
 check "no message of an end that the agent was shown is sent, or kept, while it is amid its turn" "|" \
     "$(heard)|$(for each in $shown_ones; do kept_in "jt-s-$each"; done)"
 touch "$scratch/ends-deadline"
+as_agent "$job" run jt-s-wait -- sleep 2 >/dev/null
 "$fake" registry "$home" "$apane" s-1 idle
-for each in $others; do told "jt-s-$each"; done
-check "one is once the turn is over where the wait ended before the job, was another session's or was killed, and where its output went elsewhere, was cut or was too long to print" \
-    "$(for each in $others; do echo "Job jt-s-$each ended with exit 0"; done | sort)" "$(heard | grep '^Job' | sed 's/ after .*//' | sort)"
+for each in wait $others; do told "jt-s-$each"; done
+check "one is once the turn is over where the job runs anew under its name, and where the wait ended before the job, was another session's or was killed, and where its output went elsewhere, was cut or was too long to print" \
+    "$(for each in wait $others; do echo "Job jt-s-$each ended with exit 0"; done | sort)" "$(heard | grep '^Job' | sed 's/ after .*//' | sort)"
 
 # --- the jobs a session started that still run
 
