@@ -1374,9 +1374,9 @@ def collect_source(spec: str, context: int) -> dict:
         detail = f"{abbreviated(repo, worktree_left(range_))}{'...' if range_.endswith('...') else '..'}worktree"
         rev = None
     else:
-        commits = collect_commits(repo, range_, context)
-        detail = abbreviated(repo, range_)
         rev = re.split(r"\.{2,3}", range_)[-1] or "HEAD"
+        commits = collect_commits(repo, f"{base}..{rev}", context)   # to git log, A...B is the commits of both sides
+        detail = abbreviated(repo, range_)
     files = with_blobs(raw)
     texts = blob_texts(root, {f["blobs"][0] for f in opening(files)} | history_starts(commits))
     for f in files:
