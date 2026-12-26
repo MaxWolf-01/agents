@@ -157,6 +157,15 @@ def test_a_connection_that_is_gone_is_no_items_fault(desk, monkeypatch: pytest.M
     assert desk.ends("posts", one=True) == 4 and [list(p) for p in desk.printed] == [["title"]]
 
 
+def test_a_list_that_is_refused_is_named_and_the_last_one_stands_where_there_is_one(desk) -> None:
+    assert "no list: https://api.github.com/users/max/repos" in desk.ends("reviews", left=True)
+    repos(desk, blob("a.py"))
+    desk.left("reviews")
+    older(desk, "reviews", 1)
+    desk.web = {}
+    assert desk.left("reviews") == {"new": 0, "backfill": 1}
+
+
 def test_an_item_another_call_holds_is_passed_over(desk) -> None:
     repos(desk, blob("a.py", size=9000), blob("b.py"))
     desk.left("reviews")

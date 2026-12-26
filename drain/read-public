@@ -83,6 +83,8 @@ def main(args: Args) -> None:
     except Offline as e:
         print(f"read-public: {e}", file=sys.stderr)
         sys.exit(OFFLINE)
+    except Failed as e:
+        sys.exit(f"read-public: no list: {e}")
 
 
 @dataclass(frozen=True)
@@ -178,10 +180,11 @@ def listed(name: str, job: Job, now: float) -> list[Item]:
                 return read_list(path)
         try:
             items = job.items(now)
-        except Offline:
-            if path.exists():
-                return read_list(path)
-            raise
+        except (Offline, Failed):
+            if not path.exists():
+                raise
+            os.utime(path)  # the last list stands for another hour, or every call would wait for the same refusal
+            return read_list(path)
         write(path, json.dumps([asdict(i) for i in items]))
         return items
 
