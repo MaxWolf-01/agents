@@ -79,9 +79,10 @@ def test_a_line_that_dies_costs_no_reading_and_no_message_is_asked_about_twice(r
     """max's first run lost its line and ended with 240 of 1,739 messages as if it were done."""
     asked: list[str] = []
     waited: list[float] = []
+    last = rm.shown(message(39))  # in the third batch, whichever of the three asks first
 
     def ask(step: rm.Step, prompt: str) -> str | None:
-        if len(asked) >= 2 and len(waited) < 3:
+        if last in prompt and len(waited) < 3:
             return None
         asked.append(step.key(prompt))
         return model(step, prompt)

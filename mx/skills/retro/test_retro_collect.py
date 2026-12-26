@@ -238,7 +238,7 @@ def test_a_session_that_ran_in_a_temporary_directory_is_in_no_part_of_a_run(
     """max's own run of 2026-12-26 counted about 400 messages of such sessions, which tests had started, as his."""
     monkeypatch.setattr(retro_collect, "TEMPORARY", TEMPORARY)
     mine = Transcript(projects, "/home/u/tmp/agents", SINCE + DAY).says("ship it")
-    for cwd in ("/var/tmp/pytest-of-max/pytest-3/x", "/tmp/pytest-of-max/pytest-1", "/var/tmp/handoff-repro", str(tmp_path / "gone")):
+    for cwd in ("/var/tmp/pytest-of-max/pytest-3/x", "/tmp/pytest-of-max/pytest-1", "/var/tmp/no-such-repro", str(tmp_path / "gone")):
         Transcript(projects, cwd, SINCE + DAY).says("Run exactly these Bash commands, one per response")
     run = collect(tmp_path)
     assert [json.loads(row)["id"] for row in (run / "sessions.jsonl").read_text().splitlines()] == [mine.sid]
