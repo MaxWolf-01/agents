@@ -719,16 +719,72 @@ def test_a_fork_from_the_copy_of_another_machine_names_its_origin(machine: Calla
     assert base_harness.by_context(fork.context)["origin"] == {"session": session, "context": wrote.context}
 
 
-def test_a_handoff_written_on_another_machine_is_gone_on_from_as_a_fork(machine: Callable[[str], Machine], kind: type[Harness]) -> None:
+def test_a_handoff_written_on_another_machine_takes_the_session_over_from_there(machine: Callable[[str], Machine], kind: type[Harness]) -> None:
     lamp, desk = machine("lamp"), machine("desk")
-    wrote = lamp.start(kind)
+    before, wrote, reader = lamp.start(kind), lamp.start(kind), desk.start(kind)
+    lamp.sits()
+    before.titles(before.context, "Ledger import")
+    before.turn()
+    wrote.turn()
+    given_up = one(wrote.context)["id"]
+    wrote.picks_up(before.context)
+    session = one(wrote.context)
+    desk.pulls(lamp)
+    desk.sits()
+    reader.turn()
+    assert session["id"] in reader.picks_up(wrote.context)
+    record = one(given_up)
+    assert (record["id"], record["code"], record["names"], record["machine"]) == (session["id"], session["code"], ["Ledger import"], {"host": "desk", "moves": 1})
+    assert contexts(record) == [(before.context, "new"), (wrote.context, "handoff"), (reader.context, "handoff")]
+    assert reader.turn().refused == ""
+    lamp.sits()
+    wrote.clear()
+    assert wrote.turn().shown == ""  # it has not heard of it
+    assert one(wrote.context)["id"] == session["id"]
+    lamp.pulls(desk)
+    assert "is on desk" in wrote.turn().shown, "though in a context the desk never heard of"
+    assert base_harness.by_context(wrote.context)["origin"]["session"] == session["id"]
+
+
+@pytest.mark.parametrize("how", ["does not answer", "went on since"])
+def test_a_handoff_of_a_machine_that_does_not_answer_or_of_a_session_that_went_on_there_is_gone_on_from_as_a_fork(
+        machine: Callable[[str], Machine], kind: type[Harness], how: str) -> None:
+    lamp, desk = machine("lamp"), machine("desk")
+    wrote, reader = lamp.start(kind), desk.start(kind)
+    lamp.sits()
+    wrote.turn()
+    handed, session = wrote.context, one(wrote.context)["id"]
+    if how == "went on since":
+        wrote.clear()
+        wrote.turn()
+    desk.pulls(lamp, at=time.time() - 3600 if how == "does not answer" else None)
+    desk.sits()
+    reader.turn()
+    assert f"comes from {session}" in reader.picks_up(handed)
+    assert one(session)["machine"] == {"host": "lamp", "moves": 0}
+
+
+def test_of_two_machines_that_took_a_session_over_at_once_every_machine_says_the_same_one_has_it(machine: Callable[[str], Machine]) -> None:
+    lamp, desk, tower = machine("lamp"), machine("desk"), machine("tower")
+    wrote, at_desk, at_tower = lamp.start(Claude), desk.start(Claude), tower.start(Claude)
+    lamp.sits()
     wrote.turn()
     session = one(wrote.context)["id"]
-    desk.sits()
-    desk.pulls(lamp)
-    reader = desk.start(kind)
-    reader.turn()
-    assert f"comes from {session}" in reader.picks_up(wrote.context)
+    for there, reader in ((desk, at_desk), (tower, at_tower)):
+        there.pulls(lamp)
+        there.sits()
+        reader.turn()
+        assert session in reader.picks_up(wrote.context)
+    desk.pulls(tower)
+    tower.pulls(desk)
+    lamp.pulls(desk)
+    lamp.pulls(tower)
+    went_on = []
+    for there, process in ((desk, at_desk), (tower, at_tower), (lamp, wrote)):
+        there.sits()
+        assert one(session)["machine"]["host"] == "tower"
+        went_on.append("a session of its own" not in process.turn().shown)
+    assert went_on == [False, True, False]
 
 
 def test_a_session_moved_and_then_joined_to_another_is_not_gone_on_with_where_it_came_from(machine: Callable[[str], Machine]) -> None:

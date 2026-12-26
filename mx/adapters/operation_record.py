@@ -446,7 +446,8 @@ def picked_up(context: str, before: str, fork: bool, now: float) -> dict | None:
     """The record of the session that goes on in `context`, which picked up a handoff written in the context `before`: a
     continuation joins the session that wrote it, whose id its own then leads to. One handoff is all a context goes on
     from, and only the first to pick one up goes on as its session; any other, and a fork, names it as where it came from.
-    None outside a base harness, and where the records are off."""
+    A session of another machine is taken over from there where that machine answers. None outside a base harness, and
+    where the records are off."""
     adapter, pid = harness_process()
     if not (context and pid) or off():
         return None
@@ -459,6 +460,8 @@ def picked_up(context: str, before: str, fork: bool, now: float) -> dict | None:
         same = bool(wrote) and wrote["id"] == own["id"] and not fork
         if before == context or mine and same or any(c["why"] in ("handoff", "fork") for c in mine):
             return own
+        if away and not fork and away["contexts"][-1]["id"] == before and (copied := answering(away, now)):
+            wrote, away = brought(away, copied), None
         went_on = {"contexts": [context_of(adapter, context, now, "fork" if fork else "handoff"), *mine[1:]], "held": holder(pid, context, now)}
         joins = not fork and not away and wrote and wrote["contexts"][-1]["id"] == before
         if mine and rest:  # cleared from a session that has nothing to do with the handoff, which goes on without this context
@@ -491,6 +494,12 @@ def brought(record: dict, copied: Path) -> dict:
         if once := record_in(copied, id):
             written(records() / f"{id}.json", json.dumps(once))
     return save(record | {"held": None, "machine": {"host": host(), "moves": moves}})
+
+
+def answering(record: dict, now: float) -> Path | None:
+    """The copy of the records of the machine that has a session, where it answers."""
+    return next((home / IN_A_HOME for home in copied_homes() if now - pulled_at(home) < ANSWERS_WITHIN and
+                 record_in(home / IN_A_HOME, record["id"]) == record), None)
 
 
 def let_go(id: str) -> dict | None:
