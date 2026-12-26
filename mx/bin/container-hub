@@ -649,8 +649,8 @@ class Looks:
 
 looking = threading.local()
 """Of the read under way in this thread: its Looks (`current`) and its reader (`reader`), where the disk watch records
-them (WATCH.reading), and whether it went without an answer of a child process that is still to come (`unanswered`), for
-whoever clears that before the read."""
+them (WATCH.reading), and whether it went without an answer of a child process that is still to come (`unanswered`), or
+rests on one that may be another at the next read (`passing`), for whoever clears that before the read."""
 
 
 def looked(path: Path | str, names: str | None = None) -> None:
@@ -685,12 +685,45 @@ def recording():
         looking.current = outer
 
 
+KEPT_SHARED: dict = {}
+"""The memo of the disk watch's reads of the hub: what units share, by its key (once), kept from one read to the next until
+a notice names something it was read from (Watch.read_shared)."""
+READ_BY: dict = {}
+"""How each of KEPT_SHARED is read."""
+BEFORE: dict = {}
+"""What each value let go of KEPT_SHARED was, until it is read again: what the readers of it last had."""
+PASSING: dict[object, bool] = {}
+"""The keys of KEPT_SHARED whose value stands for one read alone, as one that rests on an answer of a child process still to come
+does (Behind.get), each with whether it went without one (`looking.unanswered`)."""
+
+
 def once(memo: dict, key, read):
-    """read(), once per read of the hub, of what units share: the disk watch reads it as a reader of its own, a change
-    to which reads again every reader that asked for it (WATCH.users)."""
+    """read(), once per `memo`, of what units share. In the disk watch's own reads (KEPT_SHARED) it is a reader of its own, and
+    one that gives another value than before has every other reader that asked for it (WATCH.users) read again."""
+    if memo is not KEPT_SHARED:
+        if key not in memo:
+            memo[key] = read()
+        return memo[key]
     WATCH.used(("shared", key))
     if key not in memo:
-        memo[key] = WATCH.read(("shared", key), read)
+        PASSING.pop(key, None)
+        outer = getattr(looking, "passing", False), getattr(looking, "unanswered", False)
+        looking.passing = looking.unanswered = False
+        try:
+            value = WATCH.read(("shared", key), read)
+            passing, unanswered = looking.passing, looking.unanswered
+        finally:
+            looking.passing, looking.unanswered = outer
+        if key in BEFORE:
+            if (before := BEFORE.pop(key)) == value:
+                value = before  # the one object, so that the next comparison is of itself
+            else:
+                WATCH.dirty |= WATCH.users.get(("shared", key), set()) - {getattr(looking, "reader", None)}
+        memo[key], READ_BY[key] = value, read
+        if passing:
+            PASSING[key] = unanswered
+    if key in PASSING:
+        looking.passing, looking.unanswered = True, getattr(looking, "unanswered", False) or PASSING[key]
     return memo[key]
 
 
@@ -758,6 +791,7 @@ class Behind:
                 self.tell(key)
             if stamp is not None and (held and held[0] == stamp or self.retry_waits(key, stamp)):
                 return held[1] if held else default
+            looking.passing = True  # until the answer for `stamp` is in, or its failure
             if not (wait or self.waits):
                 if not held:
                     looking.unanswered = True
@@ -1089,13 +1123,15 @@ def transcripts_of(session: str, memo: dict) -> list[Path]:
     return TRANSCRIPTS.get(session, [])
 
 
-def look_for_transcripts() -> None:
+def look_for_transcripts() -> list[dict]:
+    """`looked_at`, looked for again."""
     global looked_at, TRANSCRIPTS
     held = [front_end.at(home).transcripts(home) for home in accounts()]
     if len(held) == len(looked_at) and all(now is before for now, before in zip(held, looked_at)):
-        return
+        return looked_at
     looked_at, TRANSCRIPTS = held, by_session(held)
     transcripts.update({session: paths[0] if len(paths) == 1 else front_end.newest(paths) for session, paths in TRANSCRIPTS.items()})
+    return looked_at
 
 
 def by_session(held: list[dict]) -> dict[str, list[Path]]:
@@ -2965,10 +3001,10 @@ def read_hub(unless_quiet: bool = False) -> tuple[dict, dict[str, str]]:
     """What a read of the hub gives (LAST), ROWS brought up to what the disk watch heard since the last one;
     `unless_quiet`, the last read's where it heard nothing."""
     global LAST, LAST_FROM
-    heard = WATCH.heard()
-    if unless_quiet and heard == set():
-        return LAST
     try:
+        heard = WATCH.heard()
+        if unless_quiet and heard == set():
+            return LAST
         began = time.time()
         LAST = read_changed(heard)
         if not STALE:
@@ -2983,7 +3019,10 @@ def read_hub(unless_quiet: bool = False) -> tuple[dict, dict[str, str]]:
 def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     """Every unit, read again where `heard` is None, else where it names the unit, what the units share that the unit
     reads changed, or the unit is new; the others as ROWS has them. Of the units in STALE, one."""
-    memo, again, moved = {}, set(), set()
+    if heard is None:
+        forget_shared()
+    KEPT_SHARED.pop("stamps", None)
+    memo, again, moved = KEPT_SHARED, set(), set()
     if heard is None or REGISTRY in heard or UNITS in heard or "live" not in COMMON:
         live, before = WATCH.read(REGISTRY, registry), COMMON.get("live", {})
         WATCH.processes(REGISTRY, {int(p["pid"]) for e in live.values() for p in e["processes"]})
@@ -3069,7 +3108,7 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     gone = (KEPT.keys() | ROWS.keys() | UNLISTED.keys()) - set(keys)
     if heard is None and not part:  # and what units shared that none reads any more, and the answers none asked for
         gone |= {r for r in WATCH.held if type(r) is tuple and r[0] == "shared" and r[1] not in memo}
-        for key in BEHIND.prune():
+        for key in BEHIND.prune():  # each of KEPT_SHARED was asked for anew
             WATCH.users.pop(("behind", key), None)
             if key[0] == "pane":
                 PANES_HELD.pop(key[1], None)
@@ -3084,6 +3123,11 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     return {"units": rail_order(units), "usage": limits, "spender": COMMON["spender"],
             "agent_hours": (hours := COMMON["agent_hours"]) and hours | {"purposes": COMMON["purposes"]},
             "judged": COMMON["judged"]}, details
+
+
+def forget_shared() -> None:
+    for held in (KEPT_SHARED, READ_BY, BEFORE, PASSING):
+        held.clear()
 
 
 def unit_names() -> list[str]:
@@ -6883,18 +6927,43 @@ class Watch:
         print(f"watching the disk by reading it every {PACE:g} s: {why}", file=sys.stderr, flush=True)
 
     def heard(self) -> set | None:
-        """The readers to read again, as the notices since the last read say, with the users of what they share: None
-        for every one."""
+        """The readers to read again, as the notices since the last read say, with the users of what they share that is
+        no longer what it was: None for every one."""
         if not self.on:
             return None
         self.drain()
         self.fresh.clear()
-        while grown := {u for r in self.dirty for u in self.users.get(r, ())} - self.dirty:
-            self.dirty |= grown
-        whole, dirty = self.whole, self.dirty - {OWN_CODE}
-        self.whole, self.dirty = False, self.dirty & {OWN_CODE}  # which is watch_step's to take
+        whole, dirty, code = self.whole, self.dirty - {OWN_CODE}, self.dirty & {OWN_CODE}
+        self.whole = False
+        try:
+            if not whole:
+                dirty = self.read_shared(dirty)
+        finally:
+            self.dirty = code  # which is watch_step's to take
+        self.settled()
         self.reads += bool(whole or dirty)
         return None if whole else dirty
+
+    def read_shared(self, dirty: set) -> set:
+        """The readers in `dirty` that are no shared value, with those that asked for one that is another now: each shared
+        value named there is read again here, and one that is what it was, as after a write that changes nothing it is
+        read from, has nobody read again."""
+        for key in PASSING.keys() & KEPT_SHARED.keys():
+            BEFORE[key] = KEPT_SHARED.pop(key)
+        again: set = set()
+        while dirty:
+            keys = [r[1] for r in dirty if type(r) is tuple and r[0] == "shared"]
+            again |= {r for r in dirty if type(r) is not tuple or r[0] != "shared"}
+            self.dirty = {u for r in dirty if type(r) is tuple and r[0] == "behind" for u in self.users.get(r, ())}
+            for key in KEPT_SHARED.keys() & keys:  # all let go before any is read, which may ask for another of them
+                BEFORE[key] = KEPT_SHARED.pop(key)
+            for key in READ_BY.keys() & keys:
+                try:
+                    once(KEPT_SHARED, key, READ_BY[key])  # which has its users read again where it changed
+                except Exception:  # as the read of each unit that asks for it finds, and says
+                    self.dirty |= self.users.get(("shared", key), set())
+            dirty = self.dirty - again
+        return again
 
     def used(self, shared) -> None:
         """The reader under way asked for what units share: read again once it changes."""
@@ -6921,7 +6990,7 @@ class Watch:
         self.keep(reader, looks)
 
     def settled(self) -> None:
-        """The read is done: the readers of each directory first watched while it ran are read once more."""
+        """A read is done: the readers of each directory first watched while it ran are read once more."""
         for d in self.fresh:
             self.dirty |= self.readers_of(d)
         self.fresh.clear()
@@ -6963,6 +7032,9 @@ class Watch:
         self.held.pop(reader, None)
         self.seen.pop(reader, None)
         self.users.pop(reader, None)
+        if type(reader) is tuple and reader[0] == "shared":
+            for held in (KEPT_SHARED, READ_BY, BEFORE, PASSING):
+                held.pop(reader[1], None)
         for users in self.users.values():
             users.discard(reader)
         self.dirty.discard(reader)
