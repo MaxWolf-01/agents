@@ -81,8 +81,9 @@ profile keeps its own choice, and leaves a hidden account's units out of everyth
 
 Membership, minimized pages, visits and dismissals live in one JSON file per unit under --state, and beside them which
 mx each running session had a reload typed in for (below) in `reloaded.json`, what the last start picked in
-`last-start.json`, what each peer last answered (below) under `peers/`, and the search's index of the transcripts in
-`session-index.json`. Everything else is read from disk, so the hub's state can go and only those marks go with it, but
+`last-start.json`, what each peer last answered (below) under `peers/`, the search's index of the transcripts in
+`session-index.json`, and what the hub last read of all the units in `last-read.json.gz`, written as it changes, once a
+minute at most. Everything else is read from disk, so the hub's state can go and only those marks go with it, but
 for one: `fork-sources.json` names the sessions whose transcripts this host keeps only because a fork started from them
 (below), and with it gone the hub takes each for a session of its own, to resume under its id. The hub keeps each unit
 as it last read it, with the stat of every file it read it from, and reads again only the units one of whose files has
@@ -206,7 +207,7 @@ the hub's log.
 A unit's box can also hand its session off to a new session in the same pane, from the session's handoff
 (/mx:handoff). It does so where the session runs idle in a pane the box can type into, in a project with an agent
 repo. A session idle but for a command or an agent it left running in the background counts: a /clear keeps those
-running. The handoff is the continuation handoff a /clear would hand the new session. It sits in the agent repo of the
+running. The handoff is the one a /clear would hand the new session. It sits in the agent repo of the
 session's working directory, and mx's own hook (`handoff/checkpoint.py`) finds it.
 
 The box offers one of three things, the handoff linked beside it where there is one:
@@ -323,8 +324,9 @@ changing on disk it runs again, in the same process and on the same sockets. It 
 under way, such as a hand-off or a paste, and answers other requests meanwhile. An answer still going out to a client, or one
 a peer owes, is cut off after half a second; the peer goes on with what it was asked. A request made as it starts waits for
 the new code, and every event stream is back within a second. The new code answers with each unit as the hub last read it until it has read
-that unit anew, one after another, those heard to have changed first; a hub started any other way reads them all before its
-first answer. Code that does not compile it leaves on disk, and says so once in its log. The pages' code
+that unit anew, one after another, those heard to have changed first. A hub started any other way, at a boot or after a
+crash, does the same from what the hub before it kept in --state, each session shown running or ended as it is now; with
+nothing kept, or what another version kept, it reads every unit before its first answer. Code that does not compile it leaves on disk, and says so once in its log. The pages' code
 (container-hub.html, diffview.html) it reads at every request. Each event stream opens by naming the version of the code a hub tab and a diffview page are served now,
 and names it again once the pages' code changes on disk; a page that runs other code reloads, once that loses nothing
 being typed, and a hub tab's frames reload with it. A diffview page is served on the template on disk, whichever one
@@ -346,10 +348,10 @@ shows every limit, each a meter in the tone of its pace with a tick at the share
 would stand spread evenly over the window; and under them, while the quota spender runs on a host the hub reads, what it
 is doing (`quota-spender --help`). The keys are behind the ? at the rail's foot (ctrl+alt+?), as a card over the tab.
 
-The homepage draws the agent hours by week that --agent-hours counts, a line per figure and a bar per week split by the kind
-of run, as the host that reads the most homes last counted them, each hour anew. Beside them stand the tickets that took
-the most work in the last 7 days, each a link to its file on that host. Ctrl+alt+y, or a click on "table", turns the
-charts into a table that copies as text with the tickets.
+The homepage draws the agent hours by week that --agent-hours counts: a line per figure, what the hours went on by week
+and by role, what they were for by the last sample sorted (--sort-purposes), and the tickets that took the most work in
+the last 7 days, each a link to its file. The host that reads the most homes counts them, each hour anew. Ctrl+alt+y, or
+a click on "table", turns the charts into tables that copy as text with the tickets.
 
 The start form offers the profiles ~/.config/container-hub/profiles.json declares: {"default": NAME, "profiles": {NAME:
 {"dir": its account directory, "paths": [the directories whose projects start under it], "colour": blue, violet, cyan,
@@ -453,6 +455,7 @@ front_end, ADAPTER_CODE = load_adapters()
 SKILLS = (HERE.parent / "skills").resolve()
 TRACKER = SKILLS / "tracker" / "tracker.py"
 TOKENS = SKILLS / "show" / "house-style" / "tokens.css"
+FONTS = SKILLS / "show" / "fonts"
 
 
 def load_skills() -> tuple[Any, Any]:
@@ -562,9 +565,20 @@ class Args:
     """The command, as a shell would split it, that prints the agent hours by week as JSON, which the homepage draws; with
     none, it draws none. The JSON: {"at": epoch seconds, "read": ["<machine>/<user>", ...], "note": how they are counted,
     "figures": [{"key", "head", "label", "says", "chart": whether to draw it over time, "band": [low key, high key] or
-    null}, ...], "last_7_days": WEEK, "weeks": [WEEK, ...] oldest first, "split": {"label", "says", "of": the keys of the
-    figures it adds up from}, "tickets": [{"title", "slug", "repo", "path", "hours", "became"}, ...]}, a WEEK
-    {"from": epoch, "to": epoch, and each figure's number under its key}, "agent_hours" among them."""
+    null}, ...], "last_7_days": WEEK, "weeks": [WEEK, ...] oldest first, "activity": what the hours went on, {"roles":
+    [{"key", "name"}, ...], "groups": [{"key", "name", "work": false for hours that stood still, "parts": [{"key",
+    "name"}, ...]}, ...], "sleep_known_since": epoch, or null where the hours a host slept through are never known},
+    "tickets": [{"title", "slug", "repo", "path", "hours", "became"}, ...]}, a WEEK {"from": epoch, "to": epoch,
+    "activity": {role key: {part key: hours}}, and each figure's number under its key}, "agent_hours" among them. Without
+    "activity", it draws the figures and the tickets alone."""
+    sort_purposes: str = ""
+    """The command, as a shell would split it, that starts a sorting of a sample of the agents' hours by what they were for
+    and returns at once, which a press on the homepage runs; with none, the homepage has no button for it. Started again
+    before the first says it is running, it has to start no second one. What it sorts is read from
+    ~/.local/state/sort-purposes/state.json, with or without the command, and drawn beside the "activity" of --agent-hours:
+    {"result": {"at", "runs": {"worker": how many, "session": how many}, "cost": USD, "purposes": [{"key", "name", "says"},
+    ...], "hours": {"worker" or "session": {purpose key: hours}}} or null, "failed": {"at", "why"} or null, "running":
+    {"pid", "started": that process's start time in /proc, "at"} or null}, each "at" in epoch seconds."""
 
 
 # --------------------------------------------------------------------------
@@ -1228,6 +1242,42 @@ def spender_state() -> dict | None:
     return state if isinstance(state, dict) and state.get("mode") not in (None, "off") else None
 
 
+SORT_PURPOSES = ""
+"""The command that starts a sorting of the agents' hours by purpose (--sort-purposes)."""
+PURPOSES_STATE = HOME / ".local/state/sort-purposes/state.json"
+"""What the agents' hours were for, as the last sample sorted says (--sort-purposes)."""
+
+
+def purposes_state() -> dict | None:
+    """That state, and whether a press can start a sorting here ("can_sort"); None where neither is there. A sorting whose
+    process is gone, killed before it could say so, is not running."""
+    try:
+        state = json.loads(PURPOSES_STATE.read_text()) if stamp(PURPOSES_STATE) else {}
+    except (OSError, ValueError):
+        state = {}
+    if not state and not SORT_PURPOSES:
+        return None
+    if running := state.get("running"):
+        try:
+            said = Path(f"/proc/{running['pid']}/stat").read_text().rsplit(")", 1)[1].split()
+        except OSError:
+            said = None
+        running = running if said and said[0] != "Z" and said[19] == running["started"] else None  # Z: dead, and not yet reaped
+    return {"result": state.get("result"), "failed": state.get("failed"), "running": running, "can_sort": bool(SORT_PURPOSES)}
+
+
+def sort_purposes(run=subprocess.run) -> tuple[int, dict]:
+    if not SORT_PURPOSES:
+        return 409, {"error": f"{HOST} sorts no hours by purpose: its hub has no --sort-purposes"}
+    if (state := purposes_state()) and state["running"]:
+        return 409, {"error": "a sorting is under way"}
+    try:
+        ran = run(shlex.split(SORT_PURPOSES), capture_output=True, text=True, timeout=ASK_WAIT, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 502, {"error": f"the sorting did not start: {e}"}
+    return (502, {"error": f"the sorting did not start: {ran.stderr.strip()[-300:]}"}) if ran.returncode else (200, {"ok": True})
+
+
 def agent_hours() -> dict | None:
     """What --agent-hours says, None without one, until it first has and where no agent worked in the last 7 days. Asked again
     as each hour begins, by the clock: every line any session writes moves the count, and a week's figure needs no
@@ -1617,6 +1667,14 @@ def takes_gzip(accepted: str | None) -> bool:
 MARKDOWN_SUFFIXES = (".md", ".markdown")
 
 
+def house_font(name: str) -> tuple[int, bytes, str]:
+    """The answer to a request for one of the house fonts' files: its status, its body and its type."""
+    font = FONTS / name
+    if not re.fullmatch(r"[\w-]+\.(css|woff2)", name) or not font.is_file():
+        return 404, b"no such house font", "text/plain"
+    return 200, font.read_bytes(), "text/css; charset=utf-8" if font.suffix == ".css" else "font/woff2"
+
+
 def markdown_page(path: Path, body: bytes) -> bytes:
     """A markdown file as a page in the house style: its frontmatter as the YAML it is, then its text rendered,
     titled by its first heading, with a button and the key y that copy the file as written. Raw HTML in it shows as
@@ -1645,10 +1703,8 @@ MARKDOWN.linkify.set({"fuzzy_link": False, "fuzzy_email": False})  # `container-
 MARKDOWN.validateLink = lambda url: url.strip().lower().startswith("file:") or validateLink(url)
 MARKDOWN.add_render_rule("link_open", file_links)
 
-# The fonts are for print until they load, as in the hub tab (container-hub.html), so a fonts host that never
-# answers holds no page.
 MARKDOWN_PAGE = """<!doctype html><meta charset="utf-8"><title>__TITLE__</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400;1,6..72,600&family=IBM+Plex+Mono:wght@400;500&display=swap" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="/static/fonts/fonts.css">
 <link rel="stylesheet" href="/static/tokens.css">
 <style>
   :root { --size-body: 16px; }
@@ -1975,6 +2031,7 @@ def refresh_life() -> None:
         changed = (items, failed) != (LIFE["items"], LIFE["failed"])
         LIFE.update(items=items, failed=failed, at=time.time())
         if changed:
+            NEWS.set()
             broadcast({"type": "life"})
     finally:
         life_asking.release()
@@ -2037,9 +2094,13 @@ def read_json(path: Path):
 
 def write_json(path: Path, data) -> None:
     """Atomically, and before the request is answered: a crash keeps everything already answered."""
+    write_whole(path, (json.dumps(data, indent=1) + "\n").encode())
+
+
+def write_whole(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{threading.get_ident()}.tmp")
-    tmp.write_text(json.dumps(data, indent=1) + "\n")
+    tmp.write_bytes(data)
     os.replace(tmp, path)
 
 
@@ -2411,18 +2472,13 @@ def unit_view(key: str, live: dict[str, dict], memo: dict, unkept: dict | None =
              or (f"session {session[:8]}" if session else "loose pages"))
     board = tracker.agent / "board.html" if tracker else None
     prompted = transcript_read(session, memo).prompted if session else None
-    cwd = (entry or {}).get("cwd")
     dismissed = bool(data.get("dismissed")) and data["dismissed"] >= (prompted or 0)
     return {"unit": key, "session": session, "account": account, "title": title,
-            "short": (entry or {}).get("name") or (session or "")[:8],
             "tree": tree, "repo": tracker.repo if tracker else "",
-            "state": state, "waiting_for": (entry or {}).get("waiting_for"), "pane": (entry or {}).get("tmux") or None,
-            "untyped": untyped(entry) if entry else None,
-            "panes": list({p["pane"]: p["tmux"] for p in in_panes(entry)}.values()) if entry else [],
+            "state": state, **in_registry(session, entry, tracker.repo if tracker else ""),
             "last": last, "number": None,
             "dismissed": dismissed, "unlisted": dismissed and bool(data.get("unlisted")),
             "pinned": data.get("pinned"), "started": data.get("started") or 0, "prompted": prompted,
-            "project": tracker.repo if tracker else Path(cwd).name.lstrip(".") if cwd else "",
             "first": min((m["first"] for m in kept), default=0), "visited": data.get("visited") or 0,
             "status_line": said["status_line"], "needs_you": needs_you(state, said, data.get("visited") or 0),
             "asks": said["asks"] if state in LIVE_STATES else [],
@@ -2433,6 +2489,17 @@ def unit_view(key: str, live: dict[str, dict], memo: dict, unkept: dict | None =
             "board": page_of_path(board).url if board and board.is_file() else None,
             "worked_on": [s for s in committed if tracker.tickets[s]["status"] != "done"],  # what is done is worked on no more
             "session_page": session_entry(session_page) or {"url": stand_in_url(key), "id": member_id(stand_in_url(key))}}
+
+
+def in_registry(session: str | None, entry: dict | None, repo: str) -> dict:
+    """What a unit shows of its session's registry entry as it stands, None where no process of the session runs; its
+    project is its tracker's repo, where it has one."""
+    cwd = (entry or {}).get("cwd")
+    return {"short": (entry or {}).get("name") or (session or "")[:8],
+            "waiting_for": (entry or {}).get("waiting_for"), "pane": (entry or {}).get("tmux") or None,
+            "untyped": untyped(entry) if entry else None,
+            "panes": list({p["pane"]: p["tmux"] for p in in_panes(entry)}.values()) if entry else [],
+            "project": repo or (Path(cwd).name.lstrip(".") if cwd else "")}
 
 
 def found_view(session: str, live: dict[str, dict], memo: dict) -> dict | None:
@@ -2556,14 +2623,15 @@ def page_says(directory: Path | None) -> dict:
     the newest turn record was written, and the status line, the newest turn's headline: a turn record's H1, or
     the first line of a chat turn's reply. A record's time is its file's, which the transcript would only confirm
     at the cost of reading all of it. Read again only once a record, or the session.md the reader also reads and may
-    refuse, has changed."""
+    refuse, has changed, or the page was rendered: what a later session took over is read from that session's records, and
+    its pickup renders this page."""
     if not directory:
         return NOTHING_SAID
     try:
         records = {p: p.stat() for p in sorted((directory / "turns").glob("*.md"))}
     except OSError:  # one gone between the glob and the stat: read at the next look
         return PAGE_SAYS.get(directory, ((), NOTHING_SAID))[1]
-    signature = (stamp(directory / "session.md"), *((p.name, st.st_mtime_ns, st.st_size) for p, st in records.items()))
+    signature = (stamp(directory / "session.md"), stamp(directory / "index.html"), *((p.name, st.st_mtime_ns, st.st_size) for p, st in records.items()))
     if (hit := PAGE_SAYS.get(directory)) and hit[0] == signature:
         return hit[1]
     written = lambda t: datetime.fromtimestamp(records[t.path].st_mtime, UTC) if t.path in records else None
@@ -2677,40 +2745,134 @@ ROWS: dict[str, tuple[dict | None, str | None]] = {}
 """Each unit as the last read of it showed it, None once gone, with the digest of its details: what a read gives for a
 unit the disk watch heard nothing of since."""
 LAST: tuple[dict, dict[str, str]] | None = None
-"""What the last read of the hub gave, which a hub running again hands on (hand_on)."""
+"""What the last read of the hub gave, which a hub running again hands on (hand_on), and any other start finds in
+--state (keep_reads)."""
+LAST_FROM: tuple[float, dict] = 0.0, {}
+"""When that read began, by time.time(), and the running sessions it read; while units are in STALE, those of the read
+that hub gave."""
 UNHEARD, AHEAD, ASKED = "unheard", "ahead", "asked"
 STALE: dict[str, str] = {}
-"""The units whose row is still the one the hub before this one handed on, in the order they are read anew (read_anew),
+"""The units whose row is still the one the hub before this one handed on or kept, in the order they are read anew (read_anew),
 each UNHEARD of since; or heard to have changed, and so read AHEAD of the others; or ASKED, heard to have changed and
 read, but for an answer of git's or the tracker's still to come."""
 
 
+KEEP_EVERY = 60.0
+"""Seconds from one write of the last read to --state to the next, at least."""
+READ_VERSION = 1
+"""The shape of the last read as --state keeps it; one kept in another is let go. A field of a unit's row that comes,
+goes or changes its meaning makes another."""
+NEWS = threading.Event()
+"""Set once a read, or a look at the life items, may have changed what keep_reads keeps."""
+
+
+def last_read() -> dict:
+    at, live = LAST_FROM  # before LAST: a read that ends in between is no older than they are
+    return {"at": at, "live": live, "read": LAST, "life": LIFE}
+
+
 def hand_on() -> int:
-    """A descriptor to read LAST from, and the life items, for take_up in the hub this one runs again as."""
+    """A descriptor to read the last read from, for take_up in the hub this one runs again as."""
     fd = os.memfd_create("container-hub-last")
     with os.fdopen(fd, "w", closefd=False) as f:
-        json.dump({"read": LAST, "life": LIFE}, f)
+        json.dump(last_read(), f)
     os.lseek(fd, 0, os.SEEK_SET)
     return fd
 
 
-def take_up(fd: int) -> None:
-    """Start from what the hub before this one last read (hand_on). It ran other code, so what this one cannot make a
-    rail of is let go, and everything read before the first answer."""
-    global LAST
+def kept_read_file() -> Path:
+    return STATE / "last-read.json.gz"
+
+
+def keep_reads() -> None:
+    """Keep the last read in --state as it changes, for a hub started after this one is gone, however it went."""
+    kept = None
+    while True:
+        NEWS.wait()
+        NEWS.clear()
+        try:
+            if (now := keep_read(kept)) is kept:
+                continue
+            kept = now
+        except OSError as e:
+            print(f"keeping what the hub last read: {e}", file=sys.stderr, flush=True)
+            NEWS.set()  # tried again, whether or not anything changes
+        time.sleep(KEEP_EVERY)  # what changes meanwhile goes in one write
+
+
+def keep_read(kept: tuple | None) -> tuple | None:
+    """Write the last read where it differs from the one `kept`, and return the one kept now. None is written while part
+    of it is itself what was kept (STALE)."""
+    with reading:  # a read under way takes its last unit from STALE before LAST is its own
+        said, now = last_read(), (LAST, LIFE["items"], LIFE["failed"])
+        if STALE or not LAST or now == kept:
+            return kept
+    write_whole(kept_read_file(), gzip.compress(json.dumps({"version": READ_VERSION, **said}).encode(), 6, mtime=0))
+    return now
+
+
+def last_kept() -> dict | None:
+    """What keep_reads kept, None where nothing is."""
     try:
-        with os.fdopen(fd) as f:
-            handed = json.load(f)
-        view, details = handed["read"]
-        units = rail_order([dict(u) for u in view["units"]])
+        kept = json.loads(gzip.decompress(kept_read_file().read_bytes()))
+    except FileNotFoundError:
+        return None
+    if kept["version"] != READ_VERSION:
+        raise ValueError(f"version {kept['version']}")
+    return kept
+
+
+def take_up(fd: int | None = None) -> None:
+    """Start from what a hub before this one last read, handed on in `fd` (hand_on) or else kept, each session's unit as
+    the registry has it now. What this one cannot make a rail of, a torn file or other code's, is let go, and
+    everything read before the first answer."""
+    global LAST, LAST_FROM
+    try:
+        if fd is None:
+            last = last_kept()
+        else:
+            with os.fdopen(fd) as f:
+                last = json.load(f)
+        if last is None:
+            return
+        view, details = last["read"]
+        live, rows, moved, marked = registry(), {}, set(), set()
+        at, before = last.get("at", time.time()), last.get("live", live)  # a hub from before these hands on what it just read
+        for unit in view["units"]:
+            key, session = unit["unit"], unit["session"]
+            if (state := stamp(state_file(key))) is None:  # gone since
+                continue
+            if state[1] > at * 1e9:
+                marked.add(key)
+            if live.get(session) != before.get(session):
+                moved.add(key)
+                unit = as_registered(unit, live.get(session))
+            rows[key] = {**unit, "number": None}, details[key]
+        view = {**view, "units": rail_order([dict(row) for row, _ in rows.values()])}
+        details = {key: details[key] for key in rows}
         view_digest_of(view, details)
-        rows = {u["unit"]: ({**u, "number": None}, details[u["unit"]]) for u in units}
-        LIFE.update({k: handed["life"][k] for k in LIFE})
+        LIFE.update({k: last["life"][k] for k in LIFE})
     except Exception as e:  # any shape another version's code may give it
         return print(f"starting from nothing: what the hub last read is not to be read ({type(e).__name__}: {e})", file=sys.stderr, flush=True)
-    LAST = view, details
+    LAST, LAST_FROM = (view, details), (at, live)
+    COMMON["live"] = live
     ROWS.update(rows)
-    STALE.update(dict.fromkeys(rows, UNHEARD))
+    running = {key for key, (row, _) in rows.items() if row["session"] in live}
+    for key in (*moved, *running, *rows):  # the order they are read anew in
+        STALE.setdefault(key, AHEAD if key in marked else UNHEARD)
+
+
+def as_registered(row: dict, entry: dict | None) -> dict:
+    """A unit's row with what its session's registry entry says since the row was read. Whether a `busy` session's turn is
+    over only its transcript says, which its read anew reads."""
+    status = entry["status"] if entry else "ended"
+    state = "idle" if status in ("background", "starting") else status
+    same, quiet = state == row["state"], status not in RUNNING  # quiet: no run of its own is left, which no transcript need say
+    return {**row, **in_registry(row["session"], entry, row["repo"]), "state": state, "account": entry["account"] if entry else row["account"],
+            "needs_you": row["needs_you"] if same else None, "handoff": row["handoff"] if same else None,
+            "asks": row["asks"] if entry else [], "context": row["context"] if entry else None, "tty_job": row["tty_job"] if entry else None,
+            "background": [] if quiet else row["background"],
+            "runs": [] if not entry else still_runs(row["session"], entry, {}) if quiet else row["runs"]}
 
 
 def read_anew() -> None:
@@ -2734,12 +2896,16 @@ def read_anew() -> None:
 def read_hub(unless_quiet: bool = False) -> tuple[dict, dict[str, str]]:
     """What a read of the hub gives (LAST), ROWS brought up to what the disk watch heard since the last one;
     `unless_quiet`, the last read's where it heard nothing."""
-    global LAST
+    global LAST, LAST_FROM
     heard = WATCH.heard()
     if unless_quiet and heard == set():
         return LAST
     try:
+        began = time.time()
         LAST = read_changed(heard)
+        if not STALE:
+            LAST_FROM = began, COMMON["live"]
+        NEWS.set()
         return LAST
     except BaseException:  # what it took is read again, with everything else
         WATCH.whole = True
@@ -2749,11 +2915,12 @@ def read_hub(unless_quiet: bool = False) -> tuple[dict, dict[str, str]]:
 def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     """Every unit, read again where `heard` is None, else where it names the unit, what the units share that the unit
     reads changed, or the unit is new; the others as ROWS has them. Of the units in STALE, one."""
-    memo, again = {}, set()
+    memo, again, moved = {}, set(), set()
     if heard is None or REGISTRY in heard or UNITS in heard or "live" not in COMMON:
         live, before = WATCH.read(REGISTRY, registry), COMMON.get("live", {})
         WATCH.processes(REGISTRY, {int(p["pid"]) for e in live.values() for p in e["processes"]})
-        again |= {s for s in live.keys() | before.keys() if live.get(s) != before.get(s)}
+        moved = {s for s in live.keys() | before.keys() if live.get(s) != before.get(s)}
+        again |= moved
         COMMON["live"] = live
         # a unit it makes is one of this read's, though the watch hears of its state file only by the next read
         if adopt_running(live):
@@ -2773,6 +2940,9 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
         COMMON["agent_hours"] = WATCH.read(HOURS, agent_hours)
     if heard is None or JUDGED in heard or "judged" not in COMMON:
         COMMON["judged"] = WATCH.read(JUDGED, judgments)
+    if heard is None or PURPOSES in heard or "purposes" not in COMMON:
+        COMMON["purposes"] = purposes = WATCH.read(PURPOSES, purposes_state)
+        WATCH.processes(PURPOSES, {purposes["running"]["pid"]} if purposes and purposes["running"] else set())
     if heard is None or JOBS in heard or "jobs" not in COMMON:
         (jobs, runners), before = WATCH.read(JOBS, tty_jobs), COMMON.get("jobs", {})
         WATCH.processes(JOBS, runners)
@@ -2789,8 +2959,7 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     for key in STALE.keys() - set(keys):
         STALE.pop(key)
     if part := bool(STALE):
-        if heard is not None:
-            STALE.update(dict.fromkeys(again & STALE.keys(), AHEAD))
+        STALE.update(dict.fromkeys((moved if heard is None else again) & STALE.keys(), AHEAD))
         anew = next((k for k, how in list(STALE.items()) if how == AHEAD), next(iter(STALE)))
         if STALE[anew] == AHEAD:
             STALE[anew] = ASKED
@@ -2836,7 +3005,8 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     WATCH.settled()
     limits = [{**row, **COMMON["plans"].get(row["account"], {})} for row in usage(COMMON["inputs"])]
     return {"units": rail_order(units), "usage": limits, "spender": COMMON["spender"],
-            "agent_hours": COMMON["agent_hours"], "judged": COMMON["judged"]}, details
+            "agent_hours": (hours := COMMON["agent_hours"]) and hours | {"purposes": COMMON["purposes"]},
+            "judged": COMMON["judged"]}, details
 
 
 def unit_names() -> list[str]:
@@ -3681,9 +3851,9 @@ def left_running(entry: dict, memo: dict) -> list[dict]:
 
 
 REQUESTS = {
-    "write": "/mx:handoff continuation: write the continuation handoff for the session that takes over from this one, "
+    "write": "/mx:handoff Write the handoff for the session that takes over from this one, "
              "and commit it",
-    "update": "/mx:handoff continuation: update the continuation handoff you wrote, {path}, to where the work stands now, "
+    "update": "/mx:handoff Update the handoff you wrote, {path}, to where the work stands now, "
               "and commit it; if nothing has changed, add a line saying it is still current, so that it is committed after this "
               "message",
 }
@@ -3723,7 +3893,7 @@ def unheard(entry: dict) -> bool:
 
 
 def handoff_state(entry: dict, memo: dict) -> dict | None:
-    """The session's continuation handoff, and so what may be done with it: the newest one naming it, in the agent repo
+    """The session's handoff, and so what may be done with it: the newest one naming it, in the agent repo
     of its working directory (where the mx plugin's own hook, `checkpoint.py started`, looks) or any other its
     transcript names. It is handed off from while it is committed and unedited since, which `pickup.py` asks; it is
     behind where the user prompted the session after its last commit. None where neither has one, outside any project
@@ -4758,6 +4928,8 @@ def release(body: dict) -> tuple[int, dict]:
     if not starting.acquire(blocking=False):
         return 409, {"error": BUSY}
     try:
+        if one is None:
+            read_anew()  # it goes by each unit's own state, never by what a hub before this one read
         units = hub_view()["units"]
         titles = {u["session"]: u["title"] for u in units if u["session"]}
         if one is not None:
@@ -5571,6 +5743,10 @@ ROUTES = (
           session. Answers {"closed": [panes], "left"?: [the jobs it started, which still run]}; 409
           {"error": why, "runs"?: [what still runs, in words]} where it closes none, as for a session at
           work or with something left running in the background, unless "force"."""),
+    Route("POST", "/api/sort-purposes", lambda h: sort_purposes(), token=True,
+          doc="""from the hub tab with its X-Hub-Token: start a sorting of the agents' hours by purpose, whose state
+          "agent_hours" then shows. Answers {"ok"}; 409 {"error": why} where one is under way or this hub starts none, 502
+          where it did not start."""),
     Route("GET", "/api/move-targets", lambda h: (200, move_targets()),
           doc="""where this host offers a session a move: {"profiles", "slots"}, "profiles" as /api/start gives
           them and "slots" {"held", "slots"}, the tmux-job slots its workers hold of all it has, or null where
@@ -5654,7 +5830,8 @@ ROUTES = (
           account's plan, where a session has any, with the "name" of its profile and whether its
           plan is "shared" where it is a declared one's; "spender", the quota spender's state where it
           runs on this host (`quota-spender --help`), else null; "agent_hours", what this host
-          counts (--agent-hours), null before it has or where there are none;
+          counts (--agent-hours), null before it has or where there are none, with "purposes", null where this host sorts
+          none: the "result", "failed" and "running" that --sort-purposes says, and "can_sort", whether /api/sort-purposes starts one;
           "accounts", what each account's directory is called; "host", this host's name, and "peers", the hosts it relays.
           "queue", what the user marked of what waits on them (POST
           /api/queue), by item; "life", the life items lifelog lists where this hub reads it
@@ -5738,6 +5915,8 @@ ROUTES = (
     Route("GET", TRELLIS_PATH + "/<name>", lambda h: h.trellis()),
     Route("GET", "/static/tokens.css", lambda h: h.house_tokens(),
           doc="""the house tokens: the one palette every page the hub writes links."""),
+    Route("GET", "/static/fonts/<name>", lambda h: h.send(*house_font(h.rest)),
+          doc="""the house fonts: `fonts.css` and the files it names."""),
     Route("GET", "/static/streams.js", lambda h: h.send(200, STREAMS.read_bytes().replace(b"__KEEPALIVE__", str(KEEPALIVE).encode()),
                                                           "text/javascript; charset=utf-8")),
 )
@@ -5975,10 +6154,10 @@ class Handler(BaseHTTPRequestHandler):
     def file(self) -> None:
         parts = urllib.parse.urlsplit(self.path)
         target = Path(urllib.parse.unquote(parts.path.removeprefix("/f"))).resolve()
-        if not (how := serving(target)):
-            return self.send(403, b"not a page the hub serves", "text/plain")
-        if how == "rendered" and not renders_with(self.headers.get("Sec-Fetch-Dest"), target):
-            return self.send(403, b"served only as what a page renders with, never to a script", "text/plain")
+        how, dest = serving(target), self.headers.get("Sec-Fetch-Dest")
+        if not how or (how == "rendered" and not renders_with(dest, target)):
+            only = "" if not how or dest == "document" else " but as what a page renders with, never to a script"
+            return self.send(403, f"the hub does not serve {target}{only}".encode(), "text/plain; charset=utf-8")
         if diffview and (page := diffview.page_beside(target, TOLD)) and page.is_file():
             TOLD_PAGES.follow(page)
         if diffview and (page := diffview.page_beside(target, (".watch.json",))) and page.is_file():
@@ -6415,10 +6594,10 @@ BACKSTOP = 600.0
 notice named, a look the read path makes without noting it."""
 
 REGISTRY, STATUSLINES, JOBS, UNITS, OWN_CODE = ("registry",), ("statusline",), ("jobs",), ("units",), ("code",)
-SPENDER, HOURS, JUDGED, PLANS = ("spender",), ("agent-hours",), ("judged",), ("plans",)
+SPENDER, HOURS, PURPOSES, JUDGED, PLANS = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("plans",)
 """The readers that are no unit: the session registry, the statusline inputs, the jobs and the names of the units'
-state files, which the units share, the quota spender's state, the agent hours, the queue's judgments, the declared plans, and the hub's own
-code. Every other reader is a unit, by its key."""
+state files, which the units share, the quota spender's state, the agent hours, what they were for, the queue's
+judgments, the declared plans, and the hub's own code. Every other reader is a unit, by its key."""
 
 IN_MODIFY, IN_ATTRIB, IN_CLOSE_WRITE, IN_MOVED_FROM, IN_MOVED_TO, IN_CREATE, IN_DELETE = 0x2, 0x4, 0x8, 0x40, 0x80, 0x100, 0x200
 IN_DELETE_SELF, IN_MOVE_SELF, IN_UNMOUNT, IN_Q_OVERFLOW, IN_IGNORED, IN_ONLYDIR, IN_ISDIR = (
@@ -6958,7 +7137,7 @@ def run_again(held: dict[str, int]) -> None:
 
 
 def main(args: Args) -> None:
-    global STATE, TOKEN, TMUX_SOCKET, CLEAR_WAIT, START_WAIT, KEEPALIVE, RELOADS_UNREAD, URL, TAILNET, HOST, COPIES, PULL, AGENT_HOURS
+    global STATE, TOKEN, TMUX_SOCKET, CLEAR_WAIT, START_WAIT, KEEPALIVE, RELOADS_UNREAD, URL, TAILNET, HOST, COPIES, PULL, AGENT_HOURS, SORT_PURPOSES
     global JUDGMENTS, REVIEW
     if (handed := os.environ.get(LISTENING, "")).isdigit() and args.port is None:
         # a hub from before the socket ran this code on its unit's bare argv, handing over its port alone: keep it
@@ -6978,7 +7157,7 @@ def main(args: Args) -> None:
     STATE = args.state.expanduser().resolve()
     HOST = args.host
     COPIES = args.copies.expanduser().absolute()
-    PULL, AGENT_HOURS = args.pull, args.agent_hours
+    PULL, AGENT_HOURS, SORT_PURPOSES = args.pull, args.agent_hours, args.sort_purposes
     JUDGMENTS = args.judgments.expanduser().absolute() if args.judgments else None
     if args.lifelog:
         LIFELOG[:] = ["uv", "run", "--quiet", "--project", str(args.lifelog.expanduser()), "lifelog"]
@@ -7021,12 +7200,12 @@ def main(args: Args) -> None:
         RELOADS_UNREAD = True
         print(f"reloading mx in no session: {reloads_file()} could not be read ({e})", file=sys.stderr, flush=True)
     servers, held = listen(args)
-    if LAST_READ in held:
-        take_up(held.pop(LAST_READ))
+    take_up(held.pop(LAST_READ, None))
     with reading:
         WATCH.start()
     if STALE:
         threading.Thread(target=read_anew, daemon=True).start()
+    threading.Thread(target=keep_reads, daemon=True).start()
     threading.Thread(target=watch_disk, args=(servers,), daemon=True).start()
     if not REVIEW:
         threading.Thread(target=keep_plugins_current, daemon=True).start()

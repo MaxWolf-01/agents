@@ -43,7 +43,7 @@ def reported(agent: Path, state: str = "live", runs: int = 1) -> None:
     for back in reversed(range(runs)):
         until = FIRST - back * WEEK
         tip = (held.commit(f"retro: a run\n\nRetro-since: {retro_run.stamp(until - WEEK)}\nRetro-until: {retro_run.stamp(until)}", *tip,
-                           files={**files, "retro/report.md": f"# Workflow retro: agents\n\nRun {until.date()}\n", "retro/report.html": "a page"},
+                           files={**files, "retro/report.md": f"# Workflow retro: agents\n\nRun {until.date()}\n", "retro/report.html": "a page", "retro/prompting.json": "{}"},
                            at=at(until)),)
     held.tips["refs/heads/main"] = held.commit("verdict", *tip, files={
         "retro/report.md": f"# Workflow retro: agents\n\nRun {FIRST.date()}\n\n" + SLOW_SUITE.format(state=state, history="; answered C2 2026-10-12: kept")},
@@ -98,8 +98,8 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
 
     run = retro_run.run_retro(worktree, tmp_path / "data", [tmp_path / ".claude"], SINCE, until=FIRST)
 
-    assert ran(stub) == ["read fresh", "follow up", "go deep", "lens pass", "synthesize"]
-    assert git(agent, "show", "--name-only", "--format=", "HEAD").split() == ["retro/report.html", "retro/report.md"]
+    assert ran(stub) == ["read fresh", "follow up", "go deep", "lens pass", "how max prompts", "synthesize"]
+    assert git(agent, "show", "--name-only", "--format=", "HEAD").split() == ["retro/prompting.json", "retro/report.html", "retro/report.md"]
     assert git(agent, "diff", "--cached", "--name-only").split() == ["tickets/a.md"], \
         "the session's staged ticket is neither committed nor unstaged"
     assert git(agent, "show", "HEAD:retro/report.md") == (run / "report.md").read_text()
@@ -109,6 +109,10 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
     assert git(agent, "rev-parse", branch) == ticket_branch, "the report went to the main checkout, not the ticket's branch"
 
     assert [b["digests"] for b in json.loads((run / "batches.json").read_text())] == [[f"sessions/{read.sid}.md"]]
+    assert [b["digests"] for b in json.loads((run / "prompting/batches.json").read_text())] == [[f"prompting/{read.sid}.md"]]
+    assert "MAX: why is the suite so slow" in (run / f"prompting/{read.sid}.md").read_text()
+    assert [(line["key"], line["n"], line["example"]["text"]) for line in json.loads(git(agent, "show", "HEAD:retro/prompting.json"))["does"] if line["n"]] == [
+        ("asks", 1, "why is the suite so slow")]
     assert json.loads((run / "run.json").read_text())["code"] == {"agents-ticket": str(worktree)}, "not that of the repo `retro/repos` lists"
     assert re.findall(r"^- ([\d.]+) \w{10} \(.*\): (.*)$", (run / "versions.md").read_text(), re.M) == [("1.0.0", "mx v1.0.0")]
     assert (run / "permissions/claude/auto-mode.json").is_file()
@@ -147,7 +151,7 @@ def test_a_comment_that_takes_an_entry_up_is_filed_as_an_open_ticket_the_entry_n
     assert told[:2] == ["tell", "--ping"] and "parallel-suite (F1, C1)" in told[2] and f"workflow retro of {repo} filed tickets in {agent / 'tickets'}," in told[2]
     assert last_logged(tmp_path) == "told the hypervisor of parallel-suite (F1, C1)"
     assert git(agent, "show", "--name-only", "--format=", "HEAD").split() == [
-        "retro/report.html", "retro/report.html.state.json", "retro/report.md"]
+        "retro/prompting.json", "retro/report.html", "retro/report.html.state.json", "retro/report.md"]
     assert "definitely fix this please" in git(agent, "show", "HEAD:retro/report.html"), "the page bakes the comments in"
 
     assert "previous" not in (stub / "read fresh.seen").read_text()
@@ -172,10 +176,11 @@ def test_a_repo_retro_reads_every_repo_its_tracker_plans_and_keeps_one_report(tm
 
     run = retro_run.run_retro(code, tmp_path / "data", [projects.parent], until=FIRST, after_merges=1, first_weeks=1)
 
-    assert ran(stub) == ["read fresh", "follow up", "lens pass", "synthesize"]
+    assert ran(stub) == ["read fresh", "follow up", "lens pass", "how max prompts", "synthesize"]
     log = (tmp_path / "data/dotfiles/runs.log").read_text()
     assert "started: repo retro of " in log and "; due: 1 merges into its trunks since 2026-10-05T02:00:00Z\n" in log
     assert {p.stem for p in (run / "sessions").glob("*.md")} == {t.sid for t in counted}
+    assert {Path(p).stem for b in json.loads((run / "prompting/batches.json").read_text()) for p in b["digests"]} == {t.sid for t in counted}
     assert not (run / "permissions").exists(), "the permission data is the workflow retro's"
     assert sorted(p.name for p in (run / "git").glob("*.md")) == ["dotfiles.md", "quartz.md"]
     assert "backup: retry once" in (run / "git/dotfiles.md").read_text() and "THEME-TOGGLE-REPORT" in (run / "git/dotfiles.md").read_text()
@@ -215,7 +220,9 @@ def test_a_resumed_run_keeps_its_period_and_runs_only_the_stages_that_left_out_a
     assert last_logged(tmp_path) == f"stages done; the report is {run / 'report.md'}"
     assert git(repo / "agent", "rev-parse", "HEAD") == head, "a run of its stages alone commits nothing"
     assert resume() == run
-    assert ran(stub) == ["follow up", "go deep", "lens pass", "synthesize"], "the stage that wrote what it owes ran once"
+    assert ran(stub) == ["follow up", "go deep", "lens pass", "how max prompts", "synthesize"], "the stage that wrote what it owes ran once"
+    logged = [json.loads(line)["because"] for line in (tmp_path / "runs.jsonl").read_text().splitlines()]
+    assert logged == ["first", "first", "cut-off", "first", "first", "first", "first"], "the stages it had not come to run for the first time"
     message = git(repo / "agent", "log", "-1", "--format=%B")
     assert f"Retro-since: {retro_run.stamp(SINCE)}\nRetro-until: {retro_run.stamp(FIRST)}" in message
     args = (stub / "synthesize.argv").read_text().splitlines()
@@ -233,7 +240,7 @@ def test_a_run_stopped_or_killed_ends_the_stage_it_is_in(
     """Started with no --homes, it has read the sessions of the profiles under the home by then."""
     monkeypatch.setenv("STUB_HANG", "1")
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
-    read = Transcript(tmp_path / ".claude/projects", str(repo), SINCE + timedelta(days=1)).says("why is the suite so slow")
+    read = Transcript(tmp_path / ".claude/projects", "/home/u/elsewhere", SINCE + timedelta(days=1)).says("why is the suite so slow")
     pids = stub / "read fresh.pids"
     run = subprocess.Popen([sys.executable, retro_run.__file__, str(repo), "--since", SINCE.isoformat(),
                             "--data", str(tmp_path / "data")],
@@ -276,7 +283,7 @@ def land(tmp_path: Path, repo: Path, report: str = "", asked: str = "[]", base: 
     """Land a run whose period ended a week after FIRST and whose stages are done; its run directory."""
     run = tmp_path / "data/agents/runs" / dirname(FIRST + WEEK)
     run.mkdir(parents=True, exist_ok=True)
-    for name, text in {"report.md": f"# Workflow retro: agents\n\nRun 2026-10-19\n\n{report}", "changes.md": "- F1 new\n", "take-ups.json": asked}.items():
+    for name, text in {"report.md": f"# Workflow retro: agents\n\nRun 2026-10-19\n\n{report}", "changes.md": "- F1 new\n", "take-ups.json": asked, "prompting.json": '{"weeks": []}'}.items():
         (run / name).write_text(text)
     agent = repo / "agent"
     terms = Terms(repo, FIRST, FIRST + WEEK, "", [], retro_run.blob(agent, "retro/report.md") if base == "at HEAD" else base)
@@ -361,7 +368,7 @@ def test_a_commit_that_fails_leaves_the_agent_repo_as_it_was_and_max_s_comments_
         land(tmp_path, repo)
     assert failed.value.code == 1 and last_logged(tmp_path).startswith("not committed: git commit failed")
     assert git(agent, "rev-parse", "HEAD") == head
-    assert not (agent / "retro/report.md").exists() and not (agent / "retro/report.html").exists()
+    assert not any((agent / "retro" / name).exists() for name in ("report.md", "report.html", "prompting.json"))
     assert git(agent, "diff", "--cached", "--name-only").split() == ["tickets/a.md"], "the comments are not left staged"
     assert (agent / "retro/report.html.state.json").read_text() == '{"comments": []}'
 

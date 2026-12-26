@@ -224,9 +224,10 @@ def repo(tmp_path: Path) -> Path:
     return tmp_path / "lamp"
 
 
-def handoff(repo: Path, name: str, session: str, purpose: str = "continuation") -> Path:
+def handoff(repo: Path, name: str, session: str, said: str = "") -> Path:
+    """`said` is a line that older handoffs carried in their frontmatter."""
     path = repo / "agent" / "handoffs" / name
-    path.write_text(f"---\nsession: {session}\npurpose: {purpose}\n---\n\n# Where things stand\n")
+    path.write_text(f"---\nsession: {session}\n{said}---\n\n# Where things stand\n")
     return path
 
 
@@ -236,17 +237,18 @@ def pickup_line(path: Path) -> str:
     return line.replace("<base directory>", str(Path(checkpoint.__file__).parent)).replace("<absolute path>", str(path))
 
 
-def test_the_continuation_a_session_left_is_the_last_it_wrote_and_no_other_sessions(repo: Path) -> None:
+def test_the_handoff_a_session_left_is_the_last_it_wrote_and_no_other_sessions(repo: Path) -> None:
     handoffs = repo / "agent" / "handoffs"
     handoff(repo, "2026-09-26-other.md", "someone-else")
     handoff(repo, "2026-09-26-prefix.md", "old-10")
     cites = handoff(repo, "2026-09-26-cites.md", "someone-else")
     cites.write_text(cites.read_text() + "\nContinues from session: old-1, whose handoff this cites.\n")
     # no frontmatter, so the session it names in its text is no claim to have written it
-    (handoffs / "notes.md").write_text("Notes on old-1.\nsession: old-1\npurpose: continuation\n")
-    fork = handoff(repo, "2026-09-27-flaky-e2e.md", "old-1", purpose="fork")
+    (handoffs / "notes.md").write_text("Notes on old-1.\nsession: old-1\n")
+    fork = handoff(repo, "2026-09-27-flaky-e2e.md", "old-1", "purpose: fork\n")
     assert checkpoint.continuation(handoffs, "old-1") is None
-    older = handoff(repo, "2026-09-26-older.md", "old-1")
+    older = handoff(repo, "2026-09-26-older.md", "old-1", "purpose: continuation\n")
+    assert checkpoint.continuation(handoffs, "old-1") == older.resolve()
     mine = handoff(repo, "2026-09-20-effort.md", "old-1")  # the newest written, whatever its name says
     now = mine.stat().st_mtime
     os.utime(older, (now - 100, now - 100))
@@ -298,7 +300,7 @@ def test_a_clear_with_no_continuation_or_no_project_hands_the_fresh_session_noth
     for cwd in (repo, tmp_path / "bare", tmp_path):
         hook("ended", {"session_id": "old-1", "reason": "clear"}, "4242")
         assert hook("started", {"session_id": "new-1", "source": "clear", "cwd": str(cwd)}, "4242") == {}
-    assert [l["why"] for l in logged(tmp_path) if l["hook"] == "started"] == ["no continuation of the ended session", "no handoffs directory", "no handoffs directory"]
+    assert [l["why"] for l in logged(tmp_path) if l["hook"] == "started"] == ["no handoff of the ended session", "no handoffs directory", "no handoffs directory"]
     assert f"no agent repo found from {tmp_path}" in hook.stderr
 
 

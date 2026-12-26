@@ -43,6 +43,9 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     tokens = tmp_path / "mx" / "skills" / "show" / "house-style" / "tokens.css"
     tokens.parent.mkdir(parents=True)
     tokens.write_text(":root { --ground: light-dark(#fff, #000); }\n")
+    fonts = tmp_path / "mx" / "skills" / "show" / "fonts"
+    fonts.mkdir()
+    (fonts / "fonts.css").write_text("/* the faces */\n")
     for stem in FIGURES:
         (figures / f"{stem}.html").write_text(f"<p>{stem}</p>\n")
     monkeypatch.setattr(render, "RENDERER", figures / "render.py")
@@ -50,6 +53,7 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(render, "README", tmp_path / "mx" / "README.md")
     monkeypatch.setattr(render, "ASSETS", assets)
     monkeypatch.setattr(render, "TOKENS", tokens)
+    monkeypatch.setattr(render, "FONTS", fonts)
     monkeypatch.setattr(rendered_from, "ROOT", tmp_path)
     monkeypatch.setattr(rendered_from, "ASSETS", assets)
     assert run() == list(FIGURES)
@@ -68,8 +72,9 @@ def test_an_edit_to_one_figure_rewrites_that_figure_alone(checkout: Path) -> Non
     assert run() == []
 
 
-def test_an_edit_to_the_house_tokens_rewrites_every_figure(checkout: Path) -> None:
-    (checkout / "mx/skills/show/house-style/tokens.css").write_text(":root { --ground: light-dark(#eee, #111); }\n")
+@pytest.mark.parametrize("source", ["house-style/tokens.css", "fonts/fonts.css"])
+def test_an_edit_to_the_house_tokens_or_fonts_rewrites_every_figure(checkout: Path, source: str) -> None:
+    (checkout / "mx/skills/show" / source).write_text(":root { --ground: light-dark(#eee, #111); }\n")
 
     assert run() == list(FIGURES)
 

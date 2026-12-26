@@ -51,7 +51,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "adapters")]
+sys.path[:0] = [str(Path(__file__).resolve().parent), *(str(Path(__file__).resolve().parents[2] / at) for at in ("adapters", "skills/show"))]
 
 import session_log  # noqa: E402
 from base_harness import on_the_hub, read  # noqa: E402
@@ -60,9 +60,9 @@ from installed import mx_at  # noqa: E402
 from live_hook import locked, no_turn  # noqa: E402
 from session_dir import left_alone, session_directory  # noqa: E402
 from session_page import (  # noqa: E402
-    EARLIER, NOTES, PAGE, Question, RecordError, Session, Turn, carry_earlier_records, chat_path, chat_record, check_written, holds_secret, inline,
-    linked_by, linked_files, made_page, make_session_directory, note_account, numbered, open_questions, open_todos, read_session, read_stamped,
-    strip_tags, write_page, written_this_turn,
+    CARRIED, EARLIER, NOTES, PAGE, Question, RecordError, Session, Turn, carry_earlier_records, chat_path, chat_record, check_written, holds_secret,
+    inline, linked_by, linked_files, made_page, make_session_directory, note_account, numbered, open_questions, open_todos, own_records, read_session,
+    read_stamped, strip_tags, write_page, written_this_turn,
 )
 
 Verb = Literal["render", "send back", "allow"]
@@ -301,7 +301,6 @@ def end_turn(hook: dict, opens: Callable[[str], str], looks: Callable[[Path, Pat
     session_log.log(event.session, verb=decision.verb, why=decision.why, directory=directory and str(directory))
     if decision.verb == "render":
         make_session_directory(event.cwd, event.session)
-        first = not (directory / PAGE).exists()
         if decision.chat:
             decision.chat[0].parent.mkdir(parents=True, exist_ok=True)
             decision.chat[0].write_text(decision.chat[1])
@@ -316,8 +315,12 @@ def end_turn(hook: dict, opens: Callable[[str], str], looks: Callable[[Path, Pat
 
         with locked(directory):  # a render for an answer that just came in (answer_hook.py) never lands over this one
             session = read_session(directory, event.transcript)
+            page = directory / PAGE
+            # a pickup renders the page before the session's first turn, for what it carries (`pickup.py`)
+            begun = min((t.written for t in (*session.turns, *session.chats) if t.written and t.path.name != CARRIED), default=None)
+            first = not page.exists() or begun is not None and page.stat().st_mtime < begun.timestamp()
             write_page(session, datetime.now(), before=serve_links)
-        if len(session.turns) + len(session.chats) == 1 and not (directory / EARLIER).exists():
+        if len(own_records(directory)) == 1 and not (directory / EARLIER).exists():
             looks(directory, event.transcript)
         opened = ("not opened: the hub shows it" if unit
                   else opens(str(directory / PAGE)) if first else "not reopened: no hub answers")

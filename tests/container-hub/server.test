@@ -503,10 +503,10 @@ def continuing_from_a_handoff() -> None:
     handoff = handoffs / "2026-10-07-hand-off.md"
     h0 = int(clock.now) - 1000  # every prompt and commit below at a time of its own, a whole second apart
 
-    def commit_handoff(at: int, text: str = "# Hand the work on\n", path: Path = handoff, purpose: str = "continuation",
+    def commit_handoff(at: int, text: str = "# Hand the work on\n", path: Path = handoff,
                        session: str = CONTINUER) -> None:
         """The session writes its handoff and commits it at `at`, as the committer date has it."""
-        path.write_text(f"---\nsession: {session}\npurpose: {purpose}\n---\n\n{text}")
+        path.write_text(f"---\nsession: {session}\n---\n\n{text}")
         git(kappa / "agent", "add", "handoffs")
         git(kappa / "agent", "commit", "-q", "-m", "handoff", at=at)
 
@@ -606,7 +606,7 @@ while data := os.read(0, 4096):
         idle_in_pane()
         prompt(h0)  # the request, as the session receives it
         check("a click asks the session to write its handoff, and types nothing else",
-              ((200, {"asked": "write", "pane": pane}), True), (asked("write"), one_request(b"write", b"commit")))
+              ((200, {"asked": "write", "pane": pane}), True), (asked("write"), one_request(b"Write", b"commit")))
         check("...its log naming the request it typed, and where", [f"hand-off of {CONTINUER}, offered write: the write request into {pane}; done"], logged)
         typed_in.write_bytes(b"")
         commit_handoff(h0 + 10)
@@ -619,8 +619,8 @@ while data := os.read(0, 4096):
         transcript_line(h0 + 24, "<task-notification>done</task-notification>")  # as an earlier Claude Code writes one
         check("...and stays fresh through a tool's result, a hook's or a skill's text, a task notification and a subagent's prompt",
               "hand-off", (offered() or {}).get("offer"))
-        commit_handoff(h0 + 25, "# A side quest\n", handoffs / "2026-10-07-side-quest.md", "fork")
-        check("...and a fork's handoff the session committed since is not one to hand off from", {"offer": "hand-off", **offer, "behind": False}, offered())
+        commit_handoff(h0 + 25, "# A side quest\n", handoffs / "2026-10-07-side-quest.md", "another")
+        check("...and a handoff another session wrote since is not one to hand off from", {"offer": "hand-off", **offer, "behind": False}, offered())
         handoff.write_text(handoff.read_text() + "\nOne more thing.\n")
         check("a handoff edited since it was committed is offered to update, not to hand off from", {"offer": "update", **offer}, offered())
         git(kappa / "agent", "checkout", "--", "handoffs")
@@ -632,9 +632,9 @@ while data := os.read(0, 4096):
         check("...and a click that hands off from what was fresh when the box offered it is refused, nothing typed",
               (409, True, b""), (status_code, "changed since" in answer.get("error", ""), got()))
         check("a click asks the session to update its handoff, by its path, and types "
-              "nothing else", ((200, {"asked": "update", "pane": pane}), True), (asked("update"), one_request(b"update", str(handoff.resolve()).encode())))
+              "nothing else", ((200, {"asked": "update", "pane": pane}), True), (asked("update"), one_request(b"Update", str(handoff.resolve()).encode())))
         typed_in.write_bytes(b"")
-        prompt(h0 + 31, "/mx:handoff continuation: update it")
+        prompt(h0 + 31, "/mx:handoff Update it")
         behind = lambda: (offered() or {}).get("behind")
         check("...which brings it up to date of itself no more than the prompt it is", True, behind())
         commit_handoff(h0 + 40, "# Hand the work on, updated\n")
@@ -1302,6 +1302,13 @@ def pages_and_the_server() -> None:
     check("the house tokens every hub page links are the house style's own, as a stylesheet",
           (200, "text/css; charset=utf-8", (READER.parents[1] / "show/house-style/tokens.css").read_bytes()),
           (tokens_served.status, tokens_served.headers["Content-Type"], tokens_served.read()))
+    fonts_served = {name: urllib.request.urlopen(f"{ORIGIN}/static/fonts/{name}", timeout=10) for name in ("fonts.css", "newsreader-latin-opsz-normal.woff2")}
+    check("...and so are the house fonts",
+          {name: (kind, (READER.parents[1] / "show/fonts" / name).read_bytes())
+           for name, kind in (("fonts.css", "text/css; charset=utf-8"), ("newsreader-latin-opsz-normal.woff2", "font/woff2"))},
+          {name: (r.headers["Content-Type"], r.read()) for name, r in fonts_served.items()})
+    check("nothing else beside them is served there", [404, 404],
+          [request("GET", f"/static/fonts/{path}")[0] for path in ("OFL-Newsreader.txt", "../house-style/tokens.css")])
     settles("a unit is read at its address, as the module left it, once the tracker and git have answered the hub's first read",
             (200, "map-columns"), lambda: (lambda r: (r[0], r[1].get("tree")))(http_view(WORKER)))
     check("a unit there is none of is not found", 404, http_view("no-such-unit")[0])
@@ -2266,13 +2273,16 @@ def a_restart() -> None:
     theta = repo("theta", [("restart", None, RESTARTED)])
     handoff = theta / "agent/handoffs/2026-12-25-restart.md"
     handoff.parent.mkdir()
-    handoff.write_text(f"---\nsession: {RESTARTED}\npurpose: continuation\n---\n\n# Hand the work on\n")
+    handoff.write_text(f"---\nsession: {RESTARTED}\n---\n\n# Hand the work on\n")
     git(theta / "agent", "add", "handoffs")
     git(theta / "agent", "commit", "-q", "-m", "handoff")
     typed_in = SCRATCH / "typed-across"
     tmux("-f", "/dev/null", "new-session", "-d", "-s", "restart", "-x", "100", "-y", "20", shlex.join(["exec", sys.executable, str(recorder), str(typed_in)]))
     pane, pane_pid = tmux("display-message", "-p", "-t", "restart:", "#{pane_id} #{pane_pid}").split()
     in_pane = lambda session, status="idle": registered(session, status, pid=int(pane_pid), started=start_of(pane_pid), tmux=f"restart:@0.{pane}", cwd=theta)
+    # on a newer mx than any installed, or the hub would type /reload-plugins in beside what is checked
+    for session in (RESTARTED, AFTER):
+        page(HOME / ".claude/plugins/data/mx-MaxWolf-01/sessions" / session, "99.0.0\n")
     in_pane(RESTARTED)
     silent = socket.socket(socket.AF_UNIX)  # a peer that answers a request for its token and nothing else
     silent.bind(str(SCRATCH / "silent-peer.sock"))
@@ -2306,10 +2316,11 @@ def a_restart() -> None:
         return lambda: restarts() > said
 
     edited(0)
-    again = subprocess.Popen([script, "--socket", str(SCRATCH / "again.sock"), "--port", str(port), "--state", str(SCRATCH / "again-state"),
-                              "--peer", f"silent={SCRATCH / 'silent-peer.sock'}", "--tmux-socket", str(TMUX_SOCKET), "--clear-wait", "60"],
-                             env={**ENV, "PATH": f"{gated.parent}:{ENV['PATH']}"}, stdout=subprocess.DEVNULL, stderr=log.open("w"),
-                             start_new_session=True)
+    started = lambda: subprocess.Popen([script, "--socket", str(SCRATCH / "again.sock"), "--port", str(port), "--state", str(SCRATCH / "again-state"),
+                                        "--peer", f"silent={SCRATCH / 'silent-peer.sock'}", "--tmux-socket", str(TMUX_SOCKET), "--clear-wait", "60"],
+                                       env={**ENV, "PATH": f"{gated.parent}:{ENV['PATH']}"}, stdout=subprocess.DEVNULL, stderr=log.open("a"),
+                                       start_new_session=True)
+    again = started()
     held: list[socket.socket] = []
     try:
         settles("a hub from its own bin/ starts", 0, answers, within=60)
@@ -2385,6 +2396,25 @@ def a_restart() -> None:
         check("the paste under way is typed whole, and its Enter", (True, 200, True, True),
               (half_typed, status, all(i.encode() in typed_in.read_bytes() for i in images), typed_in.read_bytes().endswith(b"\r")))
         settles("...and then the new code answers", 3, answers)
+
+        # --- a-hub-started-anew-answers-at-once: killed, and started as its service starts it, while git answers nothing
+        ask("POST", "/api/open", {"target": str(page(theta / "agent/show/restart/after.html")), "session": AFTER})  # or its unit goes with it
+        kept = SCRATCH / "again-state/last-read.json.gz"
+        states = lambda units: {u["unit"]: (u["tree"], u["state"]) for u in units if u["unit"] in (RESTARTED, AFTER)}
+        left = {RESTARTED: ("restart", "ended"), AFTER: ("restart", "idle")}
+        settles("the hub keeps what it reads", left, lambda: kept.exists() and states(json.loads(gzip.decompress(kept.read_bytes()))["read"][0]["units"]),
+                within=hub.KEEP_EVERY + 30)
+        os.killpg(again.pid, signal.SIGKILL)
+        again.wait()
+        for entry in (HOME / ".claude/sessions").glob("*.json"):
+            if json.loads(entry.read_text())["sessionId"] == AFTER:
+                entry.unlink()
+        with git_held.open() as holding:
+            fcntl.flock(holding, fcntl.LOCK_EX)
+            again = started()
+            settles("killed, and started anew, it answers", 3, answers, within=60)
+            check("...with each unit as it was last read, and a session that ended meanwhile as ended",
+                  {RESTARTED: ("restart", "ended"), AFTER: ("restart", "ended")}, states(ask("GET", "/api/hub")[2]["units"]))
     finally:
         for one in (*held, silent):
             one.close()

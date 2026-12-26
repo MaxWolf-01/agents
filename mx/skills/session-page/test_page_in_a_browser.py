@@ -22,10 +22,16 @@ import json
 import os
 import re
 import shutil
+import socket
 import struct
+import subprocess
+import tempfile
 import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -524,6 +530,29 @@ with sync_playwright() as pw:
             inner = next(f for f in page.frames if f.url.endswith("/" + Path(page_url).name))
             page.wait_for_function("window.restaged", timeout=60000)  # the page has read what the hub kept
             out["loaded"] = inner.evaluate(SHOWN)
+            if args.get("went_on"):
+                out["elsewhere"], out["saved"] = page.evaluate("[window.elsewhere, window.saved.at(-1)]")
+                out["followed"] = inner.evaluate('''(tag) => { let to = null
+                  document.querySelector(".t-on").addEventListener("click", (e) => { e.preventDefault(); to = e.target.href })
+                  const a = document.querySelector(".turn-body").appendChild(Object.assign(document.createElement("a"), {href: tag}))
+                  a.click()
+                  return to }''', args["went_on"])
+                # and those staged in another browser, once the hub tab tells the page, `there` being what the other page's session has
+                out["later"] = []
+                for there, here in args["later"]:
+                    page.evaluate("([there, here]) => { window.elsewhere = there; window.kept = here; window.moved = window.saved.length }", [there, here])
+                    inner.evaluate("window.waitingChanged()")
+                    page.wait_for_function('''window.saved.length > window.moved
+                      || document.querySelector("iframe").contentDocument.body.textContent.includes("still staged here: no unit")''', timeout=60000)
+                    out["later"].append([page.evaluate("window.elsewhere"), inner.evaluate(SHOWN)["badge"]])
+                # and with no hub, where the browser keeps what is staged
+                page.goto(page.url.rsplit("/", 1)[0] + "/" + Path(page_url).name)
+                [own, other] = page.evaluate('''([doc]) => { const key = (s) => "session-page:staged:" + s
+                  const keys = [document.getElementById("session-id").dataset.copy, document.querySelector(".t-on").dataset.to].map(key)
+                  localStorage.setItem(keys[0], JSON.stringify(doc)); return keys }''', [args["later"][0][1]])
+                page.reload()
+                page.wait_for_function("(key) => localStorage.getItem(key)", arg=other, timeout=60000)
+                out["alone"] = [json.loads(page.evaluate("(key) => localStorage.getItem(key)", key))["staged"] for key in (own, other)]
             if args.get("send"):
                 inner.focus("#open-questions")
                 out["steps"] = []
@@ -1024,6 +1053,52 @@ with sync_playwright() as pw:
         page.tap("#t01 .turn-log")
         page.wait_for_function("document.querySelector('#log .which')", timeout=60000)
         out["log"] = page.text_content("#log .which")
+
+    elif scenario == "served":
+        # each link clicked on a page opened alone, at each address, on a desktop and on a phone, and what it opened
+        SCREENS = {"desktop": {"viewport": {"width": 1280, "height": 800}},
+                   "phone": {"viewport": {"width": 390, "height": 844}, "has_touch": True, "is_mobile": True}}
+        for address in args["addresses"]:
+            for screen, options in SCREENS.items():
+                context = browser.new_context(reduced_motion="reduce", **options)
+                serve(context, default_root())
+                for name, (view, *before, link) in args["links"].items():
+                    page = context.new_page()
+                    page.goto(address)
+                    click = page.tap if screen == "phone" else page.click
+                    if screen == "phone" and page.evaluate("document.body.dataset.view") != view:
+                        click("#view-toggle")
+                    for selector in before:
+                        click(selector)
+                    if page.get_attribute(link, "target") == "_blank":
+                        with context.expect_page(timeout=60000) as tab:
+                            click(link)
+                        went = tab.value
+                    else:
+                        with page.expect_navigation(timeout=60000):
+                            click(link)
+                        went = page
+                    went.wait_for_load_state()
+                    out.setdefault(f"{address} {screen}", {})[name] = [went.url, went.title() or went.inner_text("body")]
+                    went.close()
+                    page.close()
+                context.close()
+        context = browser.new_context(viewport={"width": 1280, "height": 800}, reduced_motion="reduce")
+        context.grant_permissions(["clipboard-read", "clipboard-write"])
+        serve(context, default_root())
+        page = context.new_page()
+        page.goto(args["addresses"][-1])
+        page.focus("#artefacts a.artefact")
+        page.evaluate("navigator.clipboard.writeText('')")
+        page.keyboard.press("c")
+        page.wait_for_function("navigator.clipboard.readText().then((t) => t !== '')", timeout=60000)
+        out["copied"] = page.evaluate("navigator.clipboard.readText()")
+        # a hub tab as the page meets one: it defines wcCatch before it frames the page
+        page.route("**/hub-tab", lambda route: route.fulfill(content_type="text/html", body=f'''<!doctype html>
+            <script>window.wcCatch = () => {{}}</script><iframe src="{args["addresses"][0]}"></iframe>'''))
+        page.goto(args["addresses"][0].split("/f/")[0] + "/hub-tab")
+        page.wait_for_load_state()
+        out["in the hub tab"] = page.frames[1].get_attribute("#artefacts a.artefact", "href")
     browser.close()
 print(json.dumps(out))
 """
@@ -1115,12 +1190,14 @@ def hub_tab(page: Path, kept: dict) -> str:
     under way would be, and hands the page back the lines it sent, the box's own words after them."""
     tab = page.parent / "tab.html"
     tab.write_text("""<!doctype html><meta charset="utf-8"><script>
-window.saved = []; window.sent = null; window.words = "and go"; window.kept = KEPT;
+window.wcCatch = () => {}; window.saved = []; window.sent = null; window.words = "and go"; window.kept = KEPT; window.elsewhere = {};
 window.hubWaiting = {
   holds: () => true,
   restaged: () => { window.restaged = true },
   load: async () => ({ ok: true, staged: window.kept }),
   save: async (w, doc) => { window.saved.push(doc); return { ok: true } },
+  stagedOf: async (w, session) => window.elsewhere ? { ok: true, staged: window.elsewhere[session] ?? null } : { ok: false, error: "no unit" },
+  stageOn: async (w, session, doc) => { window.elsewhere[session] = doc; return { ok: true } },
   words: () => window.words,
   send: async (w) => {
     const batch = w.waitingBatch().split("\\n").filter((l) => !l.startsWith("A1:")).join("\\n")
@@ -1661,7 +1738,7 @@ def test_the_page_is_whole_with_every_outside_request_unanswered(rendered: tuple
     seen = probe(page, "unanswered", width=width, tasks=QUESTIONS,
                  faces=["400 17px Newsreader", "600 17px Newsreader", "italic 400 17px Newsreader", "400 12px IBM Plex Mono", "500 12px IBM Plex Mono"])
     assert seen["tasks"] and seen["timeline"] == 4
-    serif, mono = "200 800", ("400", "500")
+    serif, mono = "400 600", ("400", "500")
     assert seen["faces"] == [[["normal", serif, "loaded"]], [["normal", serif, "loaded"]], [["italic", serif, "loaded"]],
                              *([["normal", weight, "loaded"]] for weight in mono)]
 
@@ -1949,6 +2026,27 @@ def test_in_a_hub_tab_the_staging_is_the_hubs_and_the_send_takes_the_lines_it_se
 
 
 @pytest.mark.starts_process
+def test_what_was_staged_on_an_item_that_went_on_to_another_page_is_staged_there(waiting_page: Path, tmp_path: Path) -> None:
+    """a-pickup-brings-what-was-left-open, its third round: an answer given on the page before reaches the session that holds
+    the question now. A link to the question here leads to its card there."""
+    directory, onward = waiting_page.parent, waiting_page.parent.with_name("b" * 8)
+    (onward / "turns").mkdir(parents=True)
+    (onward / "previous").write_text(f"{directory.name}\n")
+    (onward / "turns" / "00.md").write_text("---\ndate: 2026-09-23\n---\n\n# Carried over\n\n## Questions\n\n- [Q1] **Which?**\n  - (a) one\n  - (b) two\n")
+    waiting_page.write_text(render_session(directory, tmp_path / "transcript.jsonl"))
+    kept = {"staged": {"Q1": {"pick": "b", "note": "and soon"}, "A1": {"act": "done"}}, "sent": {}}
+    later = {"staged": {"Q1": {"act": "wait what"}, "A1": {"act": "done"}}, "sent": {}}
+    newer, sent = ({onward.name: {"staged": staged, "sent": went, "said": {}}} for staged, went in (({"Q1": {"pick": "a"}}, {}), ({}, {"Q1": 1})))
+    seen = probe(waiting_page, "framed", root=str(directory), tab=hub_tab(waiting_page, kept), went_on="#q1",
+                 later=[[newer, later], [sent, later], [None, later]])
+    assert seen["elsewhere"] == {onward.name: {"staged": {"Q1": {"pick": "b", "note": "and soon"}}, "sent": {}, "said": {}}}
+    assert seen["saved"]["staged"] == {"A1": {"act": "done"}} and seen["loaded"]["staged"] == ["A1"], "what stayed here is staged here"
+    assert seen["followed"] == f"{(onward / PAGE).as_uri()}#q1"
+    assert seen["later"] == [[newer, "1"], [sent, "1"], [None, "2"]], "what is staged or sent there already is the newer, and what cannot go there stays"
+    assert seen["alone"] == [{"A1": {"act": "done"}}, {"Q1": {"act": "wait what"}}]
+
+
+@pytest.mark.starts_process
 @pytest.mark.parametrize("width", [1400, 700, 530])
 def test_the_list_of_earlier_sessions_opens_walks_copies_and_closes_by_key_and_says_so_to_the_hub(waiting_page: Path, tmp_path: Path, width: int) -> None:
     """what-a-new-session-is-told-of-earlier-ones: `e` or a click opens it, j and k walk it, Enter opens a session's page,
@@ -2086,6 +2184,69 @@ def test_on_a_phone_an_artefact_and_a_turns_tool_calls_open_by_touch_and_the_pag
     assert seen["now"] == "Taking up your message", seen
     assert seen["opened"].endswith("agent/show/lint/texts.html"), seen
     assert seen["log"].startswith("01 "), seen
+
+
+@pytest.fixture
+def hubs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """The origin of a hub that relays another, "laptop", both of them on this check's files."""
+    home = tmp_path / "home"
+    home.mkdir()
+    for variable, kind in (("UV_CACHE_DIR", "cache"), ("UV_PYTHON_INSTALL_DIR", "python")):
+        monkeypatch.setenv(variable, subprocess.run(["uv", kind, "dir"], capture_output=True, text=True, check=True).stdout.strip())
+    monkeypatch.setenv("HOME", str(home))
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    with tempfile.TemporaryDirectory(prefix="hub.") as sockets:  # a unix socket's path has to be short
+        peer = f"{sockets}/laptop.sock"
+        with hub(tmp_path, "laptop", "--socket", peer, "--url", "http://laptop.invalid"), \
+             hub(tmp_path, "pc", "--socket", f"{sockets}/pc.sock", "--port", str(port), "--peer", f"laptop={peer}"):
+            yield f"http://127.0.0.1:{port}"
+
+
+@contextmanager
+def hub(tmp_path: Path, host: str, *flags: str) -> Iterator[None]:
+    command = [str(SHOW.parents[1] / "bin" / "container-hub"), "--host", host, "--state", str(tmp_path / f"{host}-state"), *flags]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as process:
+        try:
+            assert process.stdout.readline().startswith("container-hub on "), f"the hub of {host} did not start"
+            yield
+        finally:
+            process.terminate()
+
+
+@pytest.mark.starts_process
+def test_a_page_opened_alone_over_a_hubs_address_opens_its_links_from_that_hub(tmp_path: Path, hubs: str) -> None:
+    """session-page-links-open-outside-the-hub-too: each kind of link to a file opens it, on a desktop and on a phone, from
+    the hub and through a peer's relay; one the hub refuses says so; c still copies a file's path; and in the hub
+    tab, which follows file:// links itself, a link stays as written."""
+    show, refused = tmp_path / "agent" / "show" / "lint", tmp_path / "elsewhere" / "notes ü.txt"
+    refused.parent.mkdir()
+    (tmp_path / "agent" / "tickets").mkdir(parents=True)  # what a hub knows an agent repo by
+    refused.write_text("no agent opened this")
+    page = waiting(tmp_path, WAITING.replace("  - (a) Push now\n", "  - [The stack](agent/show/lint/diff.html): what would go\n  - (a) Push now\n", 1)
+                   + f"\n## Details\n\nIt is in `agent/show/lint/named.html`, and [the notes](<{refused}>) say why.\n")
+    (show / "named.html").write_text("<title>named</title>")
+    before = tmp_path / "agent" / "sessions" / "a1111111-0000-4000-8000-000000000000" / PAGE
+    before.parent.mkdir()
+    before.write_text("<title>earlier</title>")
+    (page.parent / "earlier.json").write_text(json.dumps({"sessions": [
+        {"id": before.parent.name, "title": "Before", "last": "2026-12-01T10:00+01:00", "line": "What it came to.", "why": "It matters.",
+         "page": str(before), "text": str(before.parent / "turns")}]}))
+    page.write_text(render_session(page.parent, tmp_path / "transcript.jsonl"))
+    links = {"question": ["tasks", ".t-row[data-handle=Q1] .t-h", "#card-dialog .links a"], "turn": ["tasks", "#artefacts a.artefact"],
+             "text": ["turns", "#t01 a.path"], "earlier": ["turns", "#earlier-open", "a.earlier-line"],
+             "refused": ["turns", '#t01 a:text-is("the notes")']}
+    bases = [hubs, f"{hubs}/h/laptop"]
+    seen = probe(page, "served", addresses=[f"{base}/f{quote(str(page))}" for base in bases], links=links)
+    opened = {"question": (show / "diff.html", "diff"), "turn": (show / "texts.html", "texts"), "text": (show / "named.html", "named"),
+              "earlier": (before, "earlier"), "refused": (refused, f"the hub does not serve {refused}")}
+    for base in bases:
+        for screen in ("desktop", "phone"):
+            assert seen[f"{base}/f{quote(str(page))} {screen}"] == {
+                name: [f"{base}/f{quote(str(file))}", said] for name, (file, said) in opened.items()}
+    assert seen["copied"] == str(show / "texts.html")
+    assert seen["in the hub tab"] == (show / "texts.html").as_uri()
 
 
 @pytest.mark.starts_process

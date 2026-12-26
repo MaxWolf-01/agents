@@ -44,7 +44,7 @@ from session_checks import (
     WOKEN, view_of, with_write, write_tickets,
 )
 from session_checks import record as drawn_record
-from session_page import AGENT_REPO, EARLIER, LOG, PAGE, PREVIOUS, SESSIONS, pages_directory
+from session_page import AGENT_REPO, CARRIED, EARLIER, LOG, PAGE, PREVIOUS, SESSIONS, pages_directory
 from stop_hook import decide
 
 
@@ -199,12 +199,15 @@ def test_a_sessions_first_turn_that_ends_on_a_reply_starts_its_page_with_that_re
     assert opened == [str(directory / PAGE)]
 
 
-@pytest.mark.starts_process
 def test_the_end_of_a_sessions_first_turn_alone_starts_the_look_for_earlier_sessions(
     first_turn: tuple[Path, Path], run: Callable[[dict], None], looked_back: list,
 ) -> None:
-    """what-a-new-session-is-told-of-earlier-ones: after the first turn, once the page stands, and never again."""
+    """what-a-new-session-is-told-of-earlier-ones: after the first turn, once the page stands, and never again;
+    what the session's page took over from the context before is no turn of its own."""
     directory, said = first_turn
+    carried = tied(directory) / "turns" / CARRIED
+    carried.parent.mkdir()
+    carried.write_text("---\ndate: 2026-10-04\nwritten: 2026-10-04T09:00:00+00:00\n---\n\n# Carried over\n")
     run(payload(directory, said, reply="On it."))
     assert looked_back == [(directory, said, True)]
     (directory / EARLIER).touch()  # as the look leaves it from its start
@@ -356,6 +359,34 @@ def test_the_page_opens_on_the_first_render_where_no_hub_answers_and_never_where
     assert opened == [page] * opens
     said = [(entry["page"], entry["opened"]) for entry in logged(attended, "opened")]
     assert said == [(page, "started a browser")] * opens + [(page, why)] * (3 - opens)
+
+
+def test_the_page_a_pickup_rendered_before_the_first_turn_opens_at_the_end_of_it(
+    worked_example: Path, unrecorded: Path, opened: list[str], run: Callable[[dict], None], attended: Path,
+) -> None:
+    """The page is there already, with what the session carries, and nobody was shown it."""
+    page, only = worked_example / PAGE, worked_example / "turns" / "01.md"
+    for record in session_page.own_records(worked_example):
+        if record != only:
+            record.unlink()
+    page.write_text("rendered by the pickup")
+    os.utime(page, (0, 0))
+    run(payload(worked_example, unrecorded) | {"last_assistant_message": ""})
+    assert opened == [str(page)]
+    os.utime(only, (page.stat().st_mtime + 1,) * 2)  # a later turn rewrites the only record
+    run(payload(worked_example, unrecorded) | {"last_assistant_message": ""})
+    assert opened == [str(page)], "and no second time"
+
+
+def test_a_first_turn_that_ends_with_no_words_after_a_pickup_renders_the_page(
+    worked_example: Path, unrecorded: Path, run: Callable[[dict], None],
+) -> None:
+    for record in session_page.own_records(worked_example):
+        record.unlink()
+    (worked_example / "turns" / CARRIED).write_text("---\ndate: 2026-10-07\n---\n\n# Carried over\n")
+    (worked_example / PAGE).write_text("rendered by the pickup")
+    run(payload(worked_example, unrecorded) | {"last_assistant_message": ""})
+    assert "Carried over" in (worked_example / PAGE).read_text()
 
 
 def test_a_render_opens_no_artefact_the_turns_record_links(
@@ -1371,7 +1402,7 @@ def test_the_hook_as_claude_code_runs_it_opens_a_first_turns_page_and_starts_its
 # page from it.
 
 BEFORE = "46944b2a-c996-4889-b308-48c1d884a675"  # the session that wrote the handoff
-CONTINUATION = f"session: {BEFORE}\npurpose: continuation"
+CONTINUATION = f"session: {BEFORE}"  # as the skill has a handoff say it
 
 
 def carrying(front: str) -> str:
@@ -1409,7 +1440,9 @@ def handed_over(first_turn: tuple[Path, Path], run: Callable[[dict], None], caps
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", FRESH)
 
     def read(front: str) -> Path:
-        read.said = pickup.link(carrying(front))
+        read.said, page = pickup.link(carrying(front))
+        if page:
+            read.said += pickup.render(page)
         run(payload(directory, said, reply="On it."))
         capsys.readouterr()
         return before
@@ -1422,11 +1455,11 @@ def links_to(page: Path) -> list[str]:
     return list(dict.fromkeys(re.findall(r'href="file://[^"]*/([^"/]+)/index\.html"', page.read_text())))
 
 
-def test_a_session_that_picked_up_a_continuation_handoff_links_to_the_page_before_and_back(
+def test_a_session_that_picked_up_a_handoff_links_to_the_page_before_and_back(
     handed_over: Callable[[str], Path], first_turn: tuple[Path, Path],
 ) -> None:
     """pages-link-across-handoffs#P1, read through the pickup command: the session that picked up a
-    continuation handoff gets `previous`, naming the session that wrote the handoff; its page links
+    handoff gets `previous`, naming the session that wrote the handoff; its page links
     to that one's, and that one's, rendered again, links forward; each link resolves on disk."""
     directory, _ = first_turn
     (directory.parent / BEFORE / "session.md").write_text("# Ledger: the second bank\n")
@@ -1467,10 +1500,11 @@ def test_a_continuation_links_to_the_page_before_wherever_that_session_keeps_it(
 
 
 NO_LINK = {
+    "a handoff that names no session": "title: the ledger",
     "a fork's handoff": f"session: {BEFORE}\npurpose: fork",
-    "a handoff the session wrote itself": f"session: {FRESH}\npurpose: continuation",
-    "a session id that is no id": "session: ../../etc\npurpose: continuation",
-    "frontmatter that is not YAML": f"session: [{BEFORE}\npurpose: continuation",
+    "a handoff the session wrote itself": f"session: {FRESH}",
+    "a session id that is no id": "session: ../../etc",
+    "frontmatter that is not YAML": f"session: [{BEFORE}",
 }
 
 
@@ -1506,7 +1540,7 @@ def test_a_handoff_picked_up_without_the_command_links_nothing(
     handed_over: Callable[[str], Path], first_turn: tuple[Path, Path], run: Callable[[dict], None],
 ) -> None:
     """handoff-pickup-command's Decisions: the Stop hook reads no pickup out of the transcript, so a
-    continuation handoff read and `git rm`'d by hand writes no `previous`."""
+    handoff read and `git rm`'d by hand writes no `previous`."""
     directory, said = first_turn
     before = handed_over(f"session: {BEFORE}\npurpose: fork")
     handoff = project_of(directory) / "agent" / "handoffs" / "2026-10-06-ledger.md"
@@ -1536,10 +1570,10 @@ def test_a_predecessor_with_no_page_is_recorded_and_not_linked(
     or from another machine: `previous` names it, the page links nowhere, and the pickup says why."""
     directory, _ = first_turn
     gone = "0d1e2f3a-0000-0000-0000-000000000000"
-    handed_over(f"session: {gone}\npurpose: continuation")
+    handed_over(f"session: {gone}")
     assert (directory / PREVIOUS).read_text().strip() == gone
     assert links_to(directory / PAGE) == []
-    assert "no session directory" in handed_over.said
+    assert "no page here" in handed_over.said
 
 
 def test_a_handoff_two_sessions_picked_up_links_forward_to_both(
@@ -1554,7 +1588,7 @@ def test_a_handoff_two_sessions_picked_up_links_forward_to_both(
     theirs.write_text(json.dumps(FIRST_PROMPT | {"sessionId": second}) + "\n")
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", second)
     after = tied(directory.parent / second)
-    pickup.link(carrying(CONTINUATION))
+    pickup.render(pickup.link(carrying(CONTINUATION))[1])
     run(payload(after, theirs, reply="On it."))
     assert links_to(before / PAGE) == sorted([FRESH, second])
 

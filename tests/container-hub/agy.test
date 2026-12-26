@@ -185,7 +185,7 @@ try:
     offer = w.view(STARTED)["handoff"]
     check("an idle Antigravity session is offered to write its handoff", "write", (offer or {}).get("offer"))
     handoff = lamp / "agent/handoffs/2026-12-22-lamp.md"
-    fakes.page(handoff, f"---\nsession: {STARTED}\npurpose: continuation\n---\n\nThe lamp.\n")
+    fakes.page(handoff, f"---\nsession: {STARTED}\n---\n\nThe lamp.\n")
     w.git(lamp / "agent", "add", "handoffs")
     w.git(lamp / "agent", "commit", "-q", "-m", "handoff")
     offer = w.view(STARTED)["handoff"]

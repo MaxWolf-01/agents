@@ -11,7 +11,8 @@ it cites through the tables at the top of this script; and, from the git history
 changed in each entry since the newest committed version that differs from it, and each entry's State
 across every committed version. Comments typed on the page are kept beside it, in
 `<page>.state.json`, which the container hub writes; a state file found there is baked in, so the page
-shows its comments read-only anywhere.
+shows its comments read-only anywhere. Where `prompting.json` stands beside the report, as a run leaves it, what it
+holds of a month of max's messages opens the page, each bar opening the messages behind it and each line an example.
 
 Example:
 
@@ -26,6 +27,7 @@ import re
 import subprocess
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 import tyro
@@ -445,25 +447,25 @@ def overview(entries: list[Entry]) -> tuple[str, str]:
             last_group = e.group
             flat.append(row(e, None))
         flat.append("</section>")
-    for kind, label, by in (
-        ("finding", "Findings", "lens"),
-        ("candidate", "Candidates", "code lens"),
-        ("dismissed", "Dismissed", None),
+    for kind, label, by_lens in (
+        ("finding", "Findings", True),
+        ("candidate", "Candidates", True),
+        ("dismissed", "Dismissed", False),
     ):
         es = [e for e in entries if e.kind == kind]
         if not es:
             continue
         grouped.append(f'<section class="grp"><h2 class="sec">{label} <span class="n">{len(es)}</span></h2>')
-        if by is None:
+        if not by_lens:
             grouped += [row(e, None, True) for e in es]
         else:
             groups: dict[str, list[Entry]] = {}
             for e in es:
                 first = re.split(r",|\s+and\s+", e.lens)[0].strip() or "no lens"
                 groups.setdefault("\0" + e.group if e.group else first, []).append(e)
-            for name, ges in groups.items():
+            for name, ges in sorted(groups.items(), key=lambda group: group[0].lower() != PROMPTING):  # under its part
                 label = (
-                    md.renderInline(name[1:]) if name.startswith("\0") else f"{by} <b>{html.escape(name)}</b>"
+                    md.renderInline(name[1:]) if name.startswith("\0") else f"<b>{html.escape(name)}</b>"
                 )
                 grouped.append(f'<div class="sub"><h3 class="gh">{label} <span class="n">{len(ges)}</span></h3>')
                 grouped += [row(e, None if name.startswith("\0") else name, True) for e in ges]
@@ -695,6 +697,87 @@ def repo_root(report: Path) -> Path:
 
 
 # ---------------------------------------------------------------------------------------------------
+# How max prompts: what `prompting.month` drew up of a month of his messages. The patterns are findings of their own lens.
+
+CHARTS = "prompting.json"  # beside the report
+PROMPTING = "prompting"
+SMALL = {"annoyed": ("Annoyed or angry", "%"), "swearing": ("Swearing", "%"), "pleased": ("Pleased", "%"), "words": ("Words in a typical message", ""),
+         "off": ('"Wait what", "what do you mean", "tldr"', "%"), "none": ("Took none of the options offered", "%")}
+LINES = {
+    "does": {"asks": "ask for facts, evidence or more detail", "answers": "answer a question", "supplies": "bring something the agent lacked",
+             "idea": "give an idea or a direction", "starts": "start a new piece of work", "corrects": "say that something is wrong",
+             "go": "wave it through", "taste": "judge looks or quality", "clarify": "ask what the agent meant"},
+    "steer": {"better": "the agent changed course, and it held", "same": "nothing changed", "worse": "it made things worse", "unclear": "cannot be told"},
+    "guessed": {"no": "no, something else", "part": "partly", "same": "yes"},
+    "level": {"detail": "one concrete thing", "design": "the shape or approach", "intent": "what it is for"},
+}
+
+
+def of_prompting(e: Entry) -> bool:
+    return e.kind == "finding" and e.lens.lower().startswith(PROMPTING)
+
+
+def day_of(iso: str) -> str:
+    day = date.fromisoformat(iso[:10])
+    return f"{day.day} {day:%b}"
+
+
+def small_chart(chart: dict, weeks: list[str]) -> str:
+    """A bar per week, which opens the messages behind it; empty where no week has one."""
+    label, unit = SMALL[chart["key"]]
+    if not (top := max((bar["value"] for bar in chart["bars"] if bar), default=0)):
+        return ""
+    bars = "".join(
+        f'<button class="hp-bar" data-chart="{chart["key"]}" data-week="{i}"{"" if bar["opens"] else " disabled"}><b>{bar["value"]:.0f}{unit}</b>'
+        f'<i style="--share:{bar["value"] / top:.3f}"></i><span>{day_of(week)}</span></button>' if bar else
+        f'<span class="hp-bar"><span>{day_of(week)}</span></span>' for i, (week, bar) in enumerate(zip(weeks, chart["bars"])))
+    return f'<div><h4>{html.escape(label)}</h4><div class="hp-bars">{bars}</div></div>'
+
+
+def said_lines(title: str, lines: list[tuple[str, dict]], of: int | None = None, note: str = "") -> str:
+    """Lines with a bar each, and under each line, folded, an example in his words; empty where no line counts a message."""
+    if not (top := max((line["n"] for _, line in lines), default=0)):
+        return ""
+    out = []
+    for name, line in lines:
+        inner = (f'<span>{html.escape(name)}</span><span class="hp-tr"><i style="width:{100 * line["n"] / top:.0f}%"></i></span><b>{line["n"]}</b>')
+        if q := line["example"]:
+            guess = f'<p class="hp-guess">An agent guessed: {html.escape(q["guess"])}</p>' if q.get("guess") else ""
+            inner = (f'<details><summary class="hp-line">{inner}</summary>{guess}<blockquote>{html.escape(q["text"])}'
+                     f'<footer>{day_of(q["at"])}, {html.escape(q["session"])}</footer></blockquote></details>')
+        else:
+            inner = f'<div class="hp-line">{inner}</div>'
+        out.append(inner)
+    count = f' <span class="n">{of:,} messages</span>' if of is not None else ""
+    return f'<h3>{title}{count}</h3>{"".join(out)}{note}'
+
+
+def prompting_block(drawn: dict | None, entries: list[Entry]) -> str:
+    """The part on how max prompts; empty where no message was read, so a report from before it has none."""
+    if not (drawn or {}).get("messages"):
+        return ""
+    part = {key: [(names[line["key"]], line) for line in drawn[key]] for key, names in LINES.items()}
+    total = {key: sum(line["n"] for _, line in lines) for key, lines in part.items()}
+    groups = {key: [(g["name"], g) for g in drawn["groups"].get(key, [])] for key in ("annoyed", "supplies", "again")}
+    unread = f', {drawn["unread"]} more could not be read' if drawn["unread"] else ""
+    agree = drawn["agree"]
+    checked = (f'<p class="hp-s">A small model sorted these. A stronger one sorted {agree["of"]} of them again and said the same of the mood in {agree["mood"]} %, '
+               f'of what the message does in {agree["does"]} %, of what became of the steering in {agree["steer"]} %, of the level in {agree["level"]} %.</p>' if agree else "")
+    none = "" if any(map(of_prompting, entries)) else '<p class="hp-none">This run found nothing worth changing in how you prompt.</p>'
+    turns = '<p class="hp-s">Read from the next few turns alone: what you took back days later is not in it.</p>'
+    columns = "".join(f"<div>{column}</div>" for key, title in (("annoyed", "What set you off"), ("supplies", "What you had to bring"), ("again", "What you had to say again"))
+                      if (column := said_lines(title, groups[key], sum(g["n"] for _, g in groups[key]))))
+    return (
+        f'<section class="hp" id="prompting"><h2 class="sec">A month of your messages, read one by one</h2>'
+        f'<p class="hp-s">{drawn["messages"]:,} messages, {day_of(drawn["from"])} to {day_of(drawn["to"])}{unread}. Open a line for an example.</p>{none}'
+        f'<div class="hp-small">{"".join(small_chart(chart, drawn["weeks"]) for chart in drawn["small"])}</div>'
+        f'<div class="hp-two"><div>{said_lines("What your messages do", part["does"])}{said_lines("At which level you talk", part["level"])}</div>'
+        f'<div>{said_lines("What became of your steering", part["steer"], total["steer"], turns)}'
+        f'{said_lines("Could an agent have guessed it?", part["guessed"], total["guessed"])}</div></div>'
+        f'<div class="hp-three">{columns}</div>{checked}</section>')
+
+
+# ---------------------------------------------------------------------------------------------------
 # Comments: the page's state file, and the ones a run has yet to answer.
 
 ANSWERED = re.compile(r"\banswered (C\d+)\b")
@@ -737,14 +820,25 @@ def open_comments(text: str, committed: list[Version], state: dict | None) -> st
 
 def render(report: Path, page: Path) -> None:
     """Write the page of `report` to `page`."""
-    saved_at = state_file(page)
+    saved_at, charts = state_file(page), report.with_name(CHARTS)
     page.write_text(page_of(report.read_text(), versions(report), json.loads(saved_at.read_text()) if saved_at.is_file() else None,
-                            repo_root(report), page.resolve()))
+                            repo_root(report), page.resolve(), json.loads(charts.read_text()) if charts.is_file() else None))
 
 
-def page_of(text: str, committed: list[Version], saved: dict | None, root: Path, page: Path) -> str:
+def area_filters(areas: Counter[str]) -> str:
+    """A filter per area: those of more than one entry, and the others behind one control."""
+    listed = sorted(areas.items(), key=lambda kv: (kv[0] == "no area", -kv[1], kv[0]))
+    several, single = ([f'<button class="pill" data-area="{html.escape(a)}">{html.escape(a)} <span class="n">{n}</span></button>'
+                        for a, n in listed if (n > 1) == wanted] for wanted in (True, False))
+    more = (f'<span class="more-filters">{"".join(single)}</span><button class="pill" id="more" aria-expanded="false" '
+            f'title="Areas with one entry each">{len(single)} more</button>') if single else ""
+    return "".join(several) + more
+
+
+def page_of(text: str, committed: list[Version], saved: dict | None, root: Path, page: Path,
+            charts: dict | None = None) -> str:
     """The page at `page` of a report with this `text`, given its committed versions, the comments
-    saved on the page and the root of the repo its artefacts' paths start from."""
+    saved on the page, the root of the repo its artefacts' paths start from and what a run read of how max prompts."""
     title, run_line, intro, sections, entries = load(text)
     by_id = {e.id: e for e in entries if e.id}
     ids = set(by_id)
@@ -768,10 +862,7 @@ def page_of(text: str, committed: list[Version], saved: dict | None, root: Path,
     grouped, flat = overview(entries)
     areas = Counter(e.area for e in entries)
     states = Counter(e.state_class for e in entries)
-    area_pills = "".join(
-        f'<button class="pill" data-area="{html.escape(a)}">{html.escape(a)} <span class="n">{n}</span></button>'
-        for a, n in sorted(areas.items(), key=lambda kv: (kv[0] == "no area", -kv[1], kv[0]))
-    )
+    area_pills = area_filters(areas)
     state_order = ["live", "back", "to take up", "taken up", "fix landed", "held", "dismissed"]
     state_pills = "".join(
         f'<button class="pill" data-state="{html.escape(s)}">{html.escape(s)} <span class="n">{n}</span></button>'
@@ -780,7 +871,7 @@ def page_of(text: str, committed: list[Version], saved: dict | None, root: Path,
 
     header = (
         f'<header class="head"><div><h1 class="ttl">{html.escape(title)}</h1>'
-        f'<p class="v-meta">{md.renderInline(run_line)}</p></div>'
+        f'<p class="v-meta">{md.renderInline(re.sub(r"[. ]*ids:.*", "", run_line))}</p></div>'
         f'<span class="tools"><button class="chrome" id="scheme" title="Switch day and night">{SUN}{MOON}</button></span></header>'
         + (changes_block(changes, prev_run) if changes else "")
     )
@@ -800,10 +891,13 @@ def page_of(text: str, committed: list[Version], saved: dict | None, root: Path,
         data[a] = {"id": e.id, "title": plain(e.title), "kind": "dropped", "rank": 0, "group": "",
                    "prev": prev_html(e, ids), "prevRun": prev_run, "line": lines.get(e.id, []), "art": []}
     page_data = {"entries": data, "run": run_date(run_line), "title": title, "key": str(page),
+                 "weeks": [day_of(w) for w in (charts or {}).get("weeks", [])],
+                 "small": {c["key"]: {"title": SMALL[c["key"]][0], "bars": c["bars"]} for c in (charts or {}).get("small", [])},
                  "saved": saved, "answered": sorted(answered_in([t for v in committed for t in (v.text, v.message)] + [text]))}
     return (
         TEMPLATE.replace("__TITLE__", html.escape(f"{title}, {run_date(run_line)}"))
         .replace("__HEADER__", header)
+        .replace("__PROMPTING__", prompting_block(charts, entries))
         .replace("__AREAS__", area_pills)
         .replace("__STATES__", state_pills)
         .replace("__GROUPED__", grouped)

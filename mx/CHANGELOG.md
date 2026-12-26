@@ -1,3 +1,26 @@
+## 1.2.10
+
+- The retro reads how max prompts, and how OptChat's memory evolves
+- chore(license): MITNC-1.1, with a notice naming Anthropic
+  The license goes from MITNC-1.0, which excluded Anthropic by name, to MITNC-1.1, which excludes any AI lab that restricts the public's research or gates its best models while its own use stays free. Below the unchanged 1.1 text stands a notice that the copyright holder regards Anthropic as such a lab, with the source. Notices for third-party parts stay as they were, and copies released before this stay under MITNC-1.0.
+- Session page links open outside the hub too
+- A call's output always arrives whole
+- A sync that times out ends whole
+- A pane that asks max says which session asks
+  When a job an agent started waits on max, its pane prints `Asked by session <id>`: above the prompt of a `--tty` job, on a line of its own under the prompt of a command that asked for the terminal itself. The hub's search finds the session by that id. The desktop notification stays as it is; the ticket asks-show-in-the-top-bar replaces it.
+- A hub started anew answers at once
+
+## 1.2.9
+
+- Pages load without Google's fonts
+- fix(session-page): the Stop hook runs again outside pytest
+  The Stop hook puts skills/show on its own sys.path, so it finds cold_stamp when Claude Code starts it. In mx 1.2.8 that import failed at the end of every turn, and no session page was rendered. make check now loads every Python hook in hooks.json outside pytest, whose pythonpath had hidden the missing directory.
+
+## 1.2.8
+
+- Pages show instead of narrating
+- What became of a page is on record
+
 ## 1.2.7
 
 - A folded rail leaves no strip at the window's edge

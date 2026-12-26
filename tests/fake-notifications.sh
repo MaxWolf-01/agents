@@ -30,7 +30,7 @@ CONF
     read -r -t 30 -u "$ready" _ || { fail "the fake notification service starts"; finish; }
 }
 
-# Also ends every notify holder still up under $XDG_RUNTIME_DIR, by the pid its key's file names.
+# Also ends every notify holder still up under $XDG_RUNTIME_DIR, by ending the notify-send its key's file names.
 fake_notifications_stop() {
     local held
     for held in "${XDG_RUNTIME_DIR:-/nonexistent}"/notify/*; do

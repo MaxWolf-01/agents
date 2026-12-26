@@ -37,7 +37,8 @@ RENDERER = Path(__file__)
 HERE = RENDERER.parent
 README = HERE.parents[1] / "mx" / "README.md"
 ASSETS = README.parent / "assets"
-TOKENS = README.parent / "skills" / "show" / "house-style" / "tokens.css"  # every figure here links it
+TOKENS = README.parent / "skills" / "show" / "house-style" / "tokens.css"  # every figure here links it, and FONTS
+FONTS = README.parent / "skills" / "show" / "fonts"
 CHROMIUM = shutil.which("chromium")
 SCHEMES = {"light": "-light.png", "dark": ".png"}
 
@@ -87,7 +88,7 @@ def render(camera: Callable[[], ContextManager[Shoot]] | None = None) -> None:
             for scheme, suffix in SCHEMES.items():
                 shoot(html, scheme, ASSETS / (html.stem + suffix))
     for html in figures:
-        rendered_from.record(html.stem, RENDERER, RENDERER, html, TOKENS)  # an edit to this script redraws it too
+        rendered_from.record(html.stem, RENDERER, RENDERER, html, TOKENS, *sorted(FONTS.glob("*.css")), *sorted(FONTS.glob("*.woff2")))  # an edit to this script redraws it too
 
 
 @contextmanager

@@ -62,6 +62,7 @@ with tempfile.TemporaryDirectory(prefix="session-index-") as tmp:
         return argv[argv.index(option) + 1] if option in argv else ""
 
     check("the call is one bare answer under the tool's own site", ("run", "session-index", True), (argv[0], asked("--site"), "--bare" in argv))
+    check("saying what it is for and why it started", ("pass-on", "first"), (asked("--kind"), asked("--because")))
     check("on the model it was told to", "some-model", asked("--model"))
     check("told how to name and tag", True, asked("--system-prompt").startswith("Name and tag this") and "infra: system config" in asked("--system-prompt"))
     check("its session is not kept, or the next run would name it, and is not the caller's", {"--unsaved", "--apart"}, {"--unsaved", "--apart"} & set(argv))

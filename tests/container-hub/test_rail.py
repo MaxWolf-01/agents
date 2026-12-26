@@ -321,6 +321,22 @@ def test_a_question_or_a_to_do_stays_open_until_a_later_turn_settles_it(asker: A
     assert asker.needs() == (0, 1, False), "a to-do needs the user with no question open"
 
 
+def test_a_question_a_later_session_took_over_needs_the_user_there_alone(asker: Asker) -> None:
+    """a-pickup-brings-what-was-left-open: one question, one state, whichever page shows it. The pickup renders both pages,
+    and no record of the page before changes."""
+    w = asker.w
+    assert asker.needs() == (1, 0, False)
+    after = asker.kept.with_name(STRANGER)
+    page(after / "agent-repo", (asker.kept / "agent-repo").read_text())
+    page(after / "previous", f"{ASKER}\n")
+    w.turn_record(after, 0, "What was left open", questions=("Q1",), at=w.clock.tick())
+    w.opened(page(after / "index.html"), STRANGER)
+    w.registered(STRANGER)
+    os.utime(asker.kept / "index.html", (w.clock.tick(),) * 2)
+    assert asker.needs() is None
+    assert w.view(STRANGER)["needs_you"]["questions"] == 1
+
+
 def test_a_session_that_comes_to_need_the_user_keeps_its_place(asker: Asker) -> None:
     w = asker.w
     asker.turn(2, "Imported", answered={"Q1": "a"})

@@ -524,10 +524,7 @@ FRONT = "show/share-a-view-by-link/link-resolves.html"  # the page the shot brin
 
 SHOW_HEAD = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>{title}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400;1,6..72,600&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<style>{tokens}
+<style>{house}
   body {{ font-size: 18px; padding: 24px 28px 40px; }}
   h1 {{ font-size: 1.35rem; line-height: 1.3; margin: 0 0 4px; color: var(--strong); font-weight: 600; }}
   .meta {{ font: 14px/1.5 var(--font-mono); color: var(--muted); margin: 0 0 18px; }}
@@ -574,7 +571,7 @@ def lane(x: int, tag: str, head: str, steps: list[list[str]], pick: bool) -> str
     return "".join(out)
 
 
-LINK_RESOLVES = SHOW_HEAD.format(title="How a shared link resolves", tokens="__TOKENS__") + """
+LINK_RESOLVES = SHOW_HEAD.format(title="How a shared link resolves", house="__HOUSE__") + """
 <h1>How a shared link resolves</h1>
 <p class="meta">share-a-view-by-link · Q1, the two answers side by side</p>
 <svg viewBox="0 0 520 430" role="img" aria-label="Two flows from the sender's share to what the reader sees">
@@ -603,7 +600,7 @@ was the moment Sam shared it.</p>
 </body></html>
 """
 
-WHAT_A_VIEW_HOLDS = SHOW_HEAD.format(title="What a view holds", tokens="__TOKENS__") + """
+WHAT_A_VIEW_HOLDS = SHOW_HEAD.format(title="What a view holds", house="__HOUSE__") + """
 <h1>What a view holds</h1>
 <p class="meta">saved-views · Q1 and Q2</p>
 <table>
@@ -616,7 +613,7 @@ WHAT_A_VIEW_HOLDS = SHOW_HEAD.format(title="What a view holds", tokens="__TOKENS
 </body></html>
 """
 
-WAVES = SHOW_HEAD.format(title="csv-import waves", tokens="__TOKENS__") + """
+WAVES = SHOW_HEAD.format(title="csv-import waves", house="__HOUSE__") + """
 <h1>The csv-import waves</h1>
 <p class="meta">csv-import · dispatch</p>
 <table>
@@ -628,7 +625,7 @@ WAVES = SHOW_HEAD.format(title="csv-import waves", tokens="__TOKENS__") + """
 </body></html>
 """
 
-RUNS = SHOW_HEAD.format(title="Four hundred runs", tokens="__TOKENS__") + """
+RUNS = SHOW_HEAD.format(title="Four hundred runs", house="__HOUSE__") + """
 <h1>Four hundred runs under load</h1>
 <p class="meta">flaky-upload-test</p>
 <table>
@@ -639,7 +636,7 @@ RUNS = SHOW_HEAD.format(title="Four hundred runs", tokens="__TOKENS__") + """
 </body></html>
 """
 
-THREE_CHARTS = SHOW_HEAD.format(title="Three charts", tokens="__TOKENS__") + """
+THREE_CHARTS = SHOW_HEAD.format(title="Three charts", house="__HOUSE__") + """
 <h1>Three ways to draw a month against its budget</h1>
 <p class="meta">budget-chart · September</p>
 <p>Bars against a budget line; a bullet per category; the month's running total against the budget's.</p>

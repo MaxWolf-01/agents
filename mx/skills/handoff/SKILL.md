@@ -1,51 +1,51 @@
 ---
 name: handoff
-description: "Compact the current conversation into a handoff file a fresh session starts from. Use when a context checkpoint says to write one, when the session is full or ending, or to fork a side-quest out of it."
-argument-hint: "What will the next session be used for?"
+description: "Compact the current conversation into a handoff file a fresh session starts from. Use when a context checkpoint says to write one, or when the session is full or ending."
+argument-hint: "What the next session does first"
 ---
 
-A handoff is the conversation compacted into one file a fresh session starts from, written by the session that holds the context and read by the user before anything replaces it.
+A handoff is the conversation compacted into one file a fresh session goes on from, read by the user before anything replaces it. `<base directory>` is this skill's directory.
 
-## Purpose
+Write it without asking first, since the user's read is the check. A context checkpoint, a message sent once per mark, says when:
 
-A handoff requires a **purpose**: what the next session should do. The purpose sets the scope:
+- the first: write it at the next phase boundary and tell the user it is there.
+- the second: write it now and tell the user to `/clear`.
 
-- **Continuation**: this session is full or ending, and the next one inherits the thread. Walk the conversation start to end before writing; early decisions and corrections weigh as much as the last few turns. A context checkpoint, a message saying where the context stands sent once per mark, means this purpose; once a mark says to write, write the file without asking first, since the user's read before the next session starts is the check. Each mark asks for something else:
-  - the first: write the handoff at the next phase boundary and tell the user it is there.
-  - the second: write it now and tell the user to `/clear`.
-- **Fork**: a side-quest surfaced (a bug, a refactor, an idea out of scope here). Carry only the slice that pertains to it, and note in this session that it is now out of scope. Before writing, tell the user in a few lines the purpose, the scope and what only this conversation knows that you would carry over: their reply is the mandate, and a purpose you inferred is a proposal until they confirm it.
+## A home for each thread
+
+A handoff points to a thread's home and never is one: what stands only there lasts one context.
+First run `<base directory>/pickup.py --preview <this session's id>`, which prints what the next session is brought anyway: correct your page where that is wrong, and leave it out of the file.
+Then walk the conversation start to end, the handoff you picked up included, and give each thread without a home its own (`/mx:tracker`):
+
+- a decision, rejection or preference: the ticket it rules, in the user's words, with their reason; where that is retired, the open ticket it still binds, else the ADR or file it rules.
+- a call of yours they have not confirmed: its ticket, marked as yours.
+- a side-quest, an idea they raised beside the work, a promise, a wait on something outside: its own ticket, since a line in another leaves with that one. What waits for the same moment is one ticket; what you noticed yourself is one only if you would do it unasked.
+- commit your edits, and move a file still needed out of `/tmp`, into a repo or beside your page.
+
+Done when each thread that must outlast the next context is finished or has a home.
+A dispatched worker writes no ticket, so its handoff carries what would go on one.
 
 ## What it carries
 
-Complete on these seven even at the cost of length; everything else short:
+Write what the next context needs and neither the preview, the tracker, git nor `dispatch ctl probe` shows, with the path of each thread's home:
 
-1. **Asked, decided, ruled out.** Every request, decision, rejection, preference and boundary, stated exactly, with the user's reason where they gave one. The user's words stay close to verbatim; a decision you proposed and they never confirmed is marked as your proposal. An idea they explored without asking for it is carried too, as exploration, with where it is kept or why it was left aside.
-2. **Options set aside.** Every approach raised, tried or dropped, and why.
-3. **Difficulties.** What went wrong and how it was handled or left.
-4. **Where things stand.** What is done, landed, merged, pushed; what sits on which branch or worktree, unmerged.
-5. **What is open.** Questions waiting on the user, work promised, jobs still running, the next step.
-6. **What is hard to reconstruct.** Names, numbers, paths, commands, exact wording, measurements: kept exactly.
-7. **Peers.** Every session this one exchanged messages with: its name, its role, and what it expects from this session; and this session's own name. `/clear` keeps that name and a new process gets a new one, so a next session answering to a different name sends each peer that name as its first act after reading the file.
-
-Condense your own explanations and reasoning to what they concluded. What already lives in an artefact (a ticket, an ADR, research, a commit, a diff) gets a pointer to it by path, never a copy of what it says.
-
-Two sections close the file:
-
-- **Suggested skills**: the skills the next session should invoke, and when.
-- **Sources**: the tickets, ADRs, research, key code files and external docs the next session needs, each with a one-line why, the ones that shaped your thinking marked MUST READ. When in doubt, MUST READ: you have context the next session does not.
+1. **What comes first.** The next context's first step, and the skills and files it starts from, those that shaped your thinking marked MUST READ.
+2. **Every open thread.** What the user approved of it, and what holds it ("after this has landed", "let's postpone this"), each in their words, or that nothing does. What nothing holds, the next context starts or dispatches at once, to brainstorm, prototype or build. What they have not approved it builds to be shown, and lands only on their yes. Each of N successors is told which threads are its own.
+3. **What you understood.** How the user wants the work done, which calls are yours and unconfirmed, what you doubt.
+4. **What was tried and dropped, and what went wrong**, with the reason, and each trap ahead, with the way around it.
+5. **Peers**, if there were any. This session's name (`<base directory>/../../adapters/sessions list`), and what each session it exchanged messages with, by name, expects of it. A new process, unlike `/clear`, gets a new name, which the next session then sends each peer first.
 
 ## The file
 
-A handoff file, with a descriptive slug, goes in the agent repo of the project the work is in, committed in its main checkout as a ticket file is. A dispatched worker's goes to `agent/show/<slug>/handoff.md` on its agent branch instead, beside its report, so the orchestrator's fetch brings it home with the branch; its contract says when it writes one, and nobody `/clear`s it, so the rest of this section is for a session. The frontmatter carries this session's id:
+A handoff, with a descriptive slug, goes in the agent repo of the project the work is in, committed in its main checkout as a ticket is. A dispatched worker's goes to `agent/show/<slug>/handoff.md` on its agent branch instead; the rest is for a session. Its frontmatter:
 
 ```markdown
 ---
 session: <the id `session-page --id` prints>
-purpose: continuation | fork
 ---
 ```
 
-For a continuation from the current live session, the user only needs to `/clear`, then send any message: in a project whose agent repo holds the handoff, the plugin's `SessionStart` hook puts the line below in the fresh session's context, and the session acts on it at its first turn, which only the user's message starts. Give the user that line verbatim, with this skill's base directory and the handoff's path filled in, so they can also continue from a fresh session started any other way (N such lines if you split the handoff into N successors):
+To continue from this live session, the user only needs to `/clear`, then send any message: where the project's agent repo holds the handoff, a hook gives the fresh session the line below. Give the user that line verbatim, both paths filled in, for a session started any other way (one for each of N successors):
 ```
 Continue from <absolute path>: first run `<base directory>/pickup.py <absolute path>`, which prints the handoff in full, retires it and links the session pages.
 ```

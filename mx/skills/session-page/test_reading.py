@@ -858,7 +858,7 @@ def test_a_steps_line_names_what_it_acted_on(tool: str, input: dict, line: tuple
 
 # ---- the sessions a handoff links ------------------------------------------
 
-# A chain of sessions, each picking up the one before's continuation handoff, and one more that
+# A chain of sessions, each picking up the one before's handoff, and one more that
 # picked up the first's under another account: the first is continued twice, in two places.
 CHAIN = [f"00000000-0000-0000-0000-{n:012d}" for n in range(1, 25)]
 SPLIT = "0a0b0c0d-0000-0000-0000-000000000000"
