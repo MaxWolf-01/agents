@@ -559,6 +559,16 @@ def test_a_run_reads_its_output_by_the_adapters_it_started_on(tmp_path: Path) ->
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.parametrize("command", [("report", "--since"), ("report", "--repo", "lamp", "--site"), ("run", "--site"), ("run", "--site", "review", "--about")], ids=" ".join)
+def test_a_field_given_no_value_is_refused(tmp_path: Path, command: tuple[str, ...]) -> None:
+    (tmp_path / "runs.jsonl").write_text(stream(logged(id="a")))
+    done = subprocess.run([str(SCRIPT), *command], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+                          env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
+    assert (done.returncode, done.stderr) == (1, f"model-runs: {command[-1]} takes a value\n")
+
+
+@pytest.mark.starts_process
 def test_a_staged_copy_reports_and_pulls_with_the_adapters_beside_it(tmp_path: Path) -> None:
     staged, scratch = tmp_path / "staged", tmp_path / "scratch"
     staged.mkdir(), scratch.mkdir()

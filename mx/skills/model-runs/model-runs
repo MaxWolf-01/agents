@@ -174,6 +174,8 @@ run() {
     while [ $# -gt 0 ]; do
         case $1 in --*=*) set -- "${1%%=*}" "${1#*=}" "${@:2}" ;; esac
         case $1 in
+            # Without a value `shift 2` shifts nothing, and this loop would go round for ever.
+            --site|--ticket|--axis|--attempt|--range|--about|--mx) [ $# -gt 1 ] || die "$1 takes a value" ;;&
             --site)    site=${2:-};    shift 2 ;;
             --ticket)  ticket=${2:-};  shift 2 ;;
             --axis)    axis=${2:-};    shift 2 ;;
@@ -259,6 +261,7 @@ report() {
     local since= repo= site= json=
     while [ $# -gt 0 ]; do
         case $1 in
+            --since|--repo|--site) [ $# -gt 1 ] || die "$1 takes a value" ;;&  # as in run
             --since) since=${2:-}; shift 2 ;;
             --repo)  repo=${2:-};  shift 2 ;;
             --site)  site=${2:-};  shift 2 ;;
