@@ -530,9 +530,8 @@ def test_the_script_prints_what_changed_or_given_a_page_writes_it(agent: Path) -
     assert "SAVED" in page.read_text() and '"../show/a.svg"' in page.read_text()
 
 
-# The page in headless Chromium, served as the container hub serves it: `/.health` says it saves, and a
-# POST to `<page>.state.json` writes that file. It prints what each step saw.
-PROBE = r"""
+# The page as the container hub serves it: `/.health` says it saves, and a POST to `<page>.state.json` writes that file.
+HUB = r"""
 import json, os, shutil, sys, threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -556,6 +555,9 @@ class Hub(SimpleHTTPRequestHandler):
 
 server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Hub, directory=str(root)))
 threading.Thread(target=server.serve_forever, daemon=True).start()
+"""
+# The page in headless Chromium. It prints what each step saw.
+PROBE = HUB + r"""
 seen = {}
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which("chromium"),
@@ -627,6 +629,44 @@ with sync_playwright() as pw:
 server.shutdown()
 print(json.dumps(seen))
 """
+
+
+# Adds a comment to the first entry, and waits for the page to say that it does not save, or for the file to hold it.
+ADDING = HUB + r"""
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(executable_path=shutil.which("chromium"),
+                                 args=[f"--mx-run={os.environ.get('MX_RUN') or os.getcwd()}"])
+    page = browser.new_page()
+    page.goto(f"http://127.0.0.1:{server.server_port}/{page_path}")
+    page.wait_for_selector(".row")
+    page.keyboard.press("j")
+    page.wait_for_selector("#cm .new textarea")
+    page.keyboard.press("m")
+    page.keyboard.type("one more")
+    page.keyboard.press("Control+Enter")
+    page.wait_for_function("document.querySelector('#toast') || !localStorage.length")
+    print(json.dumps(page.locator("#toast").all_text_contents()))
+    browser.close()
+server.shutdown()
+"""
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_comment_is_saved_however_much_the_file_holds(agent: Path) -> None:
+    """A browser sends no more than 64 KiB of a request that is to outlive its page, and a save holds every comment."""
+    for tool in ("uv", "chromium"):
+        if not shutil.which(tool):
+            pytest.skip(f"no {tool} to drive the page with")
+    (agent / "retro/report.md").write_text(SECOND)
+    report_page.render(agent / "retro/report.md", agent / "retro/report.html")
+    held, state = [{"id": f"C{n}", "entry": "F1", "at": "2026-10-12T02:00:00Z", "report": "2026-10-12", "text": "x" * 700}
+                   for n in range(1, 101)], agent / "retro/report.html.state.json"
+    state.write_text(json.dumps({"writer": "w", "savedAt": 1, "since": None, "comments": held}))
+    done = browsing.run(["probe", agent, "retro/report.html"], code=ADDING)
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert json.loads(done.stdout) == []
+    assert [c["text"] for c in json.loads(state.read_text())["comments"][100:]] == ["one more"]
 
 
 @pytest.mark.starts_process
