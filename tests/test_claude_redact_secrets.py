@@ -122,8 +122,9 @@ def test_whatever_a_rules_pattern_matches_holds_one_of_its_markers(rule):
     holds()
 
 
-generated_value = st.text(ALNUM + "-_+/", min_size=20, max_size=60).filter(
-    lambda v: v[0].isalnum() and v[-1].isalnum() and any(c.isdigit() for c in v) and any(c.islower() for c in v) and len(set(v)) >= 12
+# no character twice, or a drawn value could be as repetitive as the words the rule leaves alone
+generated_value = st.lists(st.sampled_from(ALNUM + "-_+/"), min_size=20, max_size=60, unique=True).map("".join).filter(
+    lambda v: v[0].isalnum() and v[-1].isalnum() and any(c.isdigit() for c in v) and any(c.islower() for c in v)
     and not v.lower().startswith(("your", "my", "sk-")))
 
 
