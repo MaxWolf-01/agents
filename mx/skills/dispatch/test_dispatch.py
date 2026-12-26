@@ -1418,9 +1418,9 @@ def test_a_worker_runs_under_its_run_id_whatever_run_spawned_it(tmp_path: Path, 
 
 @pytest.mark.starts_process
 @pytest.mark.parametrize("harness", ["claude", "agy"])
-def test_a_worker_is_marked_as_spawned_and_on_claude_code_waits_out_an_outage(tmp_path: Path, runner: Path, harness: str) -> None:
+def test_a_worker_is_marked_as_spawned(tmp_path: Path, runner: Path, harness: str) -> None:
     """MX_SPAWNED keeps a worker's long shell calls blocking (dotfiles' bin/claude-shell), since nothing wakes a `-p`
-    session once its turn ends."""
+    session once its turn ends. On Claude Code it waits out an outage too."""
     seen = tmp_path / "spawned"
 
     run_worker(runner, claude=f'#!/bin/sh\n[ "$1" = --version ] && exit 0\necho "$MX_SPAWNED,$CLAUDE_CODE_RETRY_WATCHDOG" >> {seen}\n',
