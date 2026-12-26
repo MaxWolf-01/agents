@@ -18,8 +18,7 @@ rest as it stands then. A reader that gives no answer is asked once more, with t
 
 Each run reads the page anew. It leaves one `<meta name="cold-read">` line in a file, which holds for the page's content
 as it stands: `read`, or `unread: <why>` where the page did not render or the reader gave no answer. Any later change to
-the page voids it. A page that changed while it was read is left as it is. An address gets no mark, nor does a file
-read with --unmarked.
+the page voids it. A page that changed while it was read is left as it is. An address gets no mark.
 
 A finding is one thing in one place, under one of these kinds:
 
@@ -186,8 +185,6 @@ class Args:
     """The HTML file to read, or the address of an app that is running."""
     words: bool = False
     """List the page's words and have nobody read them."""
-    unmarked: bool = False
-    """Leave the file as it is, with no mark of the read."""
     json: bool = False
     """Print one JSON object."""
 
@@ -326,7 +323,7 @@ def main(args: Args, browse: Callable[[str, Path], list[dict]] = chromium,
             unread = str(e)
     if file and file.read_text() != html:
         unread = "the page changed while it was read"
-    elif file and not (args.words or args.unmarked):
+    elif file and not args.words:
         file.write_text(marked(html, f"unread: {unread}" if unread else "read"))
     if args.json:
         print(json.dumps({"page": args.page, "unread": unread, "screens": screens, "findings": findings}, indent=1))

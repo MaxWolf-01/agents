@@ -194,11 +194,6 @@ def test_a_page_nobody_could_read_says_why_and_exits_2(page: Path, capsys: pytes
     assert read_as(page.read_text()) == "unread: the page was still moving after 20s"
 
 
-def test_an_unmarked_read_leaves_the_page_as_it_is(page: Path, capsys: pytest.CaptureFixture) -> None:
-    code, said = run(page, capsys, screens(words("Two banks")), Reader(answer(found(1))), unmarked=True)
-    assert (code, said["unread"], page.read_text()) == (1, "", PAGE)
-
-
 def test_words_lists_them_and_leaves_the_page_and_the_reader_alone(page: Path, capsys: pytest.CaptureFixture) -> None:
     assert main(Args(str(page), words=True), lambda path, shots: screens(words("Two banks", "Seen", "Seen"), look=words("Hub rail")), Reader()) == 0
     out, err = capsys.readouterr()
