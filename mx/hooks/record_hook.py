@@ -5,9 +5,9 @@
 # ///
 """Keep mx's record of the session a hook's event happens in (`operation_record.py`), from its first prompt on.
 
-It reads the hook's JSON on stdin: a prompt, a turn's end, and a start that follows a `/clear`, a fork, a compaction or a resume. A session is
-told its id where that is new to its context. A prompt in a process that does not go on with the session is refused, and
-the user told why.
+It reads the hook's JSON on stdin: a prompt, a turn's end, and a start that follows a `/clear`, a fork, a compaction or a
+resume. A session is told its id where that is new to its context. A prompt in a process that does not go on with the
+session is refused, and the user told why.
 
 Whatever fails here, the session goes on without its record, and the user is told once. A file `off` beside the records
 stops all of it.

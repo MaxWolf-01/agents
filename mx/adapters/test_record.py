@@ -312,7 +312,8 @@ def test_a_short_form_is_drawn_anew_while_a_session_known_here_begins_the_same(h
     assert [base_harness.short(one(c.context)["id"]) for c in (claude, other)] == ["k7m4x", "k7m4y"]
     assert len(base_harness.meant("k7m4", every())) == 2
     monkeypatch.setattr(operation_record.secrets, "choice", lambda signs: signs[0])
-    assert base_harness.new_id() == base_harness.save({"id": base_harness.new_id(), "contexts": [{"id": "every-short-form-is-taken"}]})["id"]
+    only = base_harness.save({"id": base_harness.new_id(), "contexts": [{"id": "c-1"}]})["id"]
+    assert base_harness.new_id() == only  # where every short form is taken, the drawing ends all the same
 
 
 ID = st.text("km47", min_size=16, max_size=16).filter(lambda id: id[0] in "km")
@@ -544,7 +545,8 @@ def test_a_damaged_entry_names_no_running_pi(here: Machine) -> None:
     pi = here.start(Pi)
     (base_harness.state() / "pi" / "running" / f"{pi.pid + 1}.json").write_text("{")
     assert [s.id for s in base_harness.live_sessions()] == [pi.context]
-    assert not base_harness.ADAPTERS["pi"].owns_line({"type": "session"}) and [*base_harness.recorded_sessions(base_harness.state() / "pi")] == []
+    adapter, home = base_harness.ADAPTERS["pi"], base_harness.state() / "pi"
+    assert (adapter.owns_line({"type": "session"}), [*adapter.recorded(home)], adapter.transcript_of(home, pi.context), adapter.title(home, [])) == (False, [], None, "")
 
 
 def test_the_status_line_opens_on_the_short_form(here: Machine) -> None:

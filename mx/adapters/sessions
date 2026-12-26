@@ -42,7 +42,7 @@ Examples:
 
     sessions list --background | jq -r '.[] | select(.state == "idle") | .name'
     sessions id
-    sessions records k7m4x | jq '.sessions[0].works'
+    sessions records k7m4x | jq '.sessions[0].contexts'
     echo "the migration is merged" | sessions tell --to k7m4x --sender hypervisor
     echo "fix the board" | sessions open --name board-fix --dir ~/repos/agents --model gemini-4-neon --effort high
     sessions one-shot --model opus --account work --kind make
