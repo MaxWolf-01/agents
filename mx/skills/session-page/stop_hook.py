@@ -306,7 +306,7 @@ def end_turn(hook: dict, opens: Callable[[str], str], looks: Callable[[Path, Pat
             decision.chat[0].write_text(decision.chat[1])
         # a pickup renders the page before the session's first turn, for what it carries (`pickup.py`)
         page = directory / PAGE
-        first = not page.exists() or page.stat().st_mtime_ns < min(r.stat().st_mtime_ns for r in own_records(directory))
+        first = not page.exists() or page.stat().st_mtime_ns < min((r.stat().st_mtime_ns for r in own_records(directory)), default=0)
         note_account(directory)
         unit = hub_unit(event.session) if on_the_hub() else ""
         came: dict[str, list[str]] = {}

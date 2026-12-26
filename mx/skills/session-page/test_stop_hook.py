@@ -374,6 +374,17 @@ def test_the_page_a_pickup_rendered_before_the_first_turn_opens_at_the_end_of_it
     assert opened == [str(page)]
 
 
+def test_a_first_turn_that_ends_with_no_words_after_a_pickup_renders_the_page(
+    worked_example: Path, unrecorded: Path, opened: list[str], run: Callable[[dict], None],
+) -> None:
+    for record in session_page.own_records(worked_example):
+        record.unlink()
+    (worked_example / "turns" / CARRIED).write_text("---\ndate: 2026-10-07\n---\n\n# Carried over\n")
+    (worked_example / PAGE).write_text("rendered by the pickup")
+    run(payload(worked_example, unrecorded) | {"last_assistant_message": ""})
+    assert "Carried over" in (worked_example / PAGE).read_text()
+
+
 def test_a_render_opens_no_artefact_the_turns_record_links(
     worked_example: Path, unrecorded: Path, opened: list[str], capsys: pytest.CaptureFixture, run: Callable[[dict], None],
     attended: Path,

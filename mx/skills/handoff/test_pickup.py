@@ -117,6 +117,8 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
     awaited("pickup.py render")
     assert re.search(r'data-to="new-1">Went on in .*>A3</a>', (before / "index.html").read_text()), "the page before says where its to-do went"
     assert "Ask the bank for its statements" in (pages / "new-1" / "index.html").read_text(), "and the new one is there with it"
+    previewed = subprocess.run([pickup.__file__, "--preview", "old-1"], capture_output=True, text=True, timeout=120).stdout
+    assert "ledger-import" in previewed and "second-bank" in previewed and "A3" not in previewed, "the new page has the to-do, the rest still runs"
     [again] = re.findall(r"read it again with `(.+?)`", done.stderr)
     assert subprocess.run(again, shell=True, capture_output=True, text=True).stdout == HANDOFF, "git still has what the Bash tool may have cut short"
 

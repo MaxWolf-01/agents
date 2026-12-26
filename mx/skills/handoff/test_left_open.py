@@ -251,8 +251,10 @@ def test_the_page_before_follows_a_question_to_the_page_that_holds_it_now(sessio
     held = page_of(first).taken
     assert held == {"Q3": third, "Q4": second, "A1": third, "A2": third}, "the second context answered Q4"
     assert (waiting(first), waiting(second), waiting(third)) == ([], [], ["Q3", "A1", "A2"])
+    assert pickup.earlier(third, second) == [first], "whose page the pickup renders too, to link to the third"
     (first / "previous").write_text(f"{NEXT}\n")
-    assert waiting(first) == [], "a session resumed on the handoff of a later one is no loop"
+    (first / "turns" / "00.md").write_text("---\ndate: 2026-12-22\n---\n\n# Carried over\n\n## Questions\n\n- [Q9] **And then?**\n  - (a) this\n  - (b) that\n")
+    assert waiting(first) == ["Q9"], "a session resumed on the handoff of a later one is no loop"
 
 
 def test_a_second_session_on_the_same_handoff_gets_what_no_page_holds_yet(session: Session, home: Path) -> None:
@@ -315,10 +317,10 @@ def test_a_session_that_left_nothing_open_gives_nothing(session: Session) -> Non
 # ---- what still runs ---------------------------------------------------------------
 
 
-def job(home: Path, name: str, session: str, ended: bool = False) -> None:
+def job(home: Path, name: str, session: str, ended: bool = False, day: int = 20) -> None:
     directory = home.parent / "jobs" / name
     directory.mkdir(parents=True)
-    (directory / "meta").write_text(f"pid=1\nstarted=2026-12-20T08:00:00+00:00\nsession={session}\nagent=x\ncmd=make {name}\nsession={OLD}\n")
+    (directory / "meta").write_text(f"pid=1\nstarted=2026-12-{day}T08:00:00+00:00\nsession={session}\nagent=x\ncmd=make {name}\nsession={OLD}\n")
     if ended:
         (directory / "status").write_text("exit=0\n")
 
@@ -335,12 +337,12 @@ def test_the_jobs_of_the_session_and_of_those_before_it_that_still_run_are_named
     session(OLD, ASKED)
     session(NEW, "---\ndate: 2026-12-21\n---\n\n# On\n", previous=OLD)
     for name, starter in {"build": NEW, "died": NEW, "earlier": OLD, "theirs": NEXT}.items():
-        job(home, name, starter)
+        job(home, name, starter, day=19 if name == "earlier" else 20)
     job(home, "over", NEW, ended=True)
     (home.parent / "jobs" / ".outputs").mkdir()
     third = session(NEXT, previous=NEW)
     left = left_open(NEW, answers)
-    assert left.running == ("job `build` since 2026-12-20T08:00:00+00:00: `make build`", "job `earlier` since 2026-12-20T08:00:00+00:00: `make earlier`")
+    assert left.running == ("job `build` since 2026-12-20T08:00:00+00:00: `make build`", "job `earlier` since 2026-12-19T08:00:00+00:00: `make earlier`")
     put_on_page(left)
     assert page_of(third).turns[0].lead.splitlines() == [f"- Still running: {line}" for line in left.running]
 

@@ -35,6 +35,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import chain, takewhile
 from pathlib import Path
 from typing import Annotated
 
@@ -44,11 +45,12 @@ import yaml
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "session-page"), str(Path(__file__).resolve().parents[2] / "adapters")]
 import session_log  # noqa: E402
 from base_harness import session_id, transcript_of  # noqa: E402
-from left_open import CARRIED, Ask, asked, left_open, put_on_page, said  # noqa: E402
+from left_open import CARRIED, Ask, asked, left_open, line_of, put_on_page, said  # noqa: E402
 from live_hook import locked  # noqa: E402
 from session_dir import left_alone  # noqa: E402
 from session_page import (  # noqa: E402
-    PAGE, PAGES, PREVIOUS, RecordError, account, located, make_session_directory, read_session, write_page,
+    PAGE, PAGES, PREVIOUS, RecordError, account, located, make_session_directory, read_session, successors, taken_over, took_over,
+    write_page,
 )
 
 
@@ -63,7 +65,8 @@ class Args:
 
 def main() -> None:
     if sys.argv[1:2] == ["render"]:  # the detached child, told the directory of each page
-        for directory in map(Path, sys.argv[2:]):
+        directories = [Path(d) for d in sys.argv[2:]]
+        for directory in chain(directories, earlier(*directories) if len(directories) > 1 else ()):
             session_log.log(directory.name, picked_up=render(directory))
         return None
     args = tyro.cli(Args, description=__doc__)
@@ -165,6 +168,11 @@ def start_render(*directories: Path) -> None:
     """In a process of its own, since reading a long session's transcript and rendering its page takes seconds."""
     subprocess.Popen([sys.executable, __file__, "render", *map(str, directories)],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def earlier(new: Path, before: Path) -> list[Path]:
+    """The pages before `before` an item stood on that the page in `new` holds now, each of which links to it there."""
+    return list(takewhile(lambda d: d and new in taken_over(took_over(successors(d))).values(), [*line_of(before.name).values()][1:]))
 
 
 def render(directory: Path) -> str:

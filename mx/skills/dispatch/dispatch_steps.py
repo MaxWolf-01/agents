@@ -848,22 +848,22 @@ LAST = {"spawn": "started", "resume": "resumed", "wait": "waited"}
 def registered(here: Here, host: str, sub: str, name: str, command: Steps[int]) -> Steps[int]:
     """<command>, which runs dispatch-ctl's <sub> on <host>, with what it makes known of <name>'s run on the register: a
     start once it took, a wait as it begins, and the end that a wait or a stop saw."""
-    def note(last: str) -> Edit:
+    def note(last: str) -> Steps[None]:
+        at = yield Now()
+
         def noted(text: str) -> str:
             theirs = here.caller.session or "-"
             kept = [line for line in text.splitlines() if not (of_run(line, here, name) and line.startswith(f"{theirs}\t"))]
             return "".join(f"{line}\n" for line in [*kept, "\t".join((theirs, last, at, host, str(here.state), here.base, name))])
-        return Edit(here.caller.home / REGISTER, noted)
+        yield Edit(here.caller.home / REGISTER, noted)
 
-    at = yield Now()
     if sub == "wait":
-        yield note(LAST[sub])
+        yield from note(LAST[sub])
     rc = yield from command
     if rc == 0 and sub in ("spawn", "resume"):
-        yield note(LAST[sub])
+        yield from note(LAST[sub])
     if (sub, rc) in (("wait", 0), ("wait", 1), ("stop", 0)):  # a wait's 1 is a run that is gone
-        at = yield Now()
-        yield note("ended")
+        yield from note("ended")
     return rc
 
 
@@ -877,8 +877,7 @@ def runs_of(register: str, sessions: Sequence[str]) -> list[list[str]]:
     lines = [line.split("\t") for line in register.splitlines()]
     theirs = {tuple(run) for session, _, _, _, *run in lines if session in sessions}
     newest = {tuple(run): (at, last, host) for _, last, at, host, *run in lines}  # the file's order is that of time
-    return [[host, base, slug, last, at] for (_, base, slug), (at, last, host) in sorted(newest.items(), key=lambda one: one[1], reverse=True)
-            if (_, base, slug) in theirs]
+    return [[host, *run[1:], last, at] for run, (at, last, host) in sorted(newest.items(), key=lambda one: one[1], reverse=True) if run in theirs]
 
 
 def ticket_host(here: Here, slug: str) -> Steps[str]:

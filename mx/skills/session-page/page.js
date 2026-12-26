@@ -304,12 +304,13 @@ const passOn = async () => {
       const theirs = hub ? await hub.stagedOf(window, session) : { ok: true, staged: JSON.parse(localStorage.getItem(stagedKey(session)) || "null") }
       if (!theirs.ok) throw new Error(theirs.error)
       const doc = { staged: {}, sent: {}, said: {}, ...theirs.staged }
-      for (const h of went) if (!doc.sent[h]) doc.staged[h] = { ...st(h), ...doc.staged[h] }
+      for (const h of went) if (!doc.sent[h] && !doc.staged[h]) doc.staged[h] = st(h)
       const kept = hub ? await hub.stageOn(window, session, doc) : localStorage.setItem(stagedKey(session), JSON.stringify(doc))
       if (kept && !kept.ok) throw new Error(kept.error)
     } catch (e) { say(`${went.join(", ")} still staged here: ${e.message}`); continue }
     for (const h of went) delete state.staged[h]
     persist()
+    if (loaded) { draw(); if (hub) hub.restaged(window) }
     say(`${went.join(", ")}: staged on the page ${went.length > 1 ? "they" : "it"} went on to`)
   }
 }

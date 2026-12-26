@@ -42,7 +42,7 @@ import shutil
 import sys
 import textwrap
 import urllib.parse
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -1679,9 +1679,9 @@ def waits(q: Question | TicketQuestion, settled: dict[str, Settled]) -> bool:
     return q.handle not in settled and (q.open if isinstance(q, TicketQuestion) else not q.ruled)
 
 
-def held_here(turn: Turn, settled: dict[str, Settled]) -> list[Question | TicketQuestion | ToDo]:
-    """What the turn put to the user, but for what a later session took over, which its own page shows."""
-    return [i for i in (*turn.questions, *turn.todos) if i.handle not in settled or settled[i.handle].how != "taken over"]
+def held_here(items: Iterable[Question | TicketQuestion | ToDo], settled: dict[str, Settled]) -> list[Question | TicketQuestion | ToDo]:
+    """The items but for what a later session took over, which its own page shows."""
+    return [i for i in items if i.handle not in settled or settled[i.handle].how != "taken over"]
 
 
 @dataclass(frozen=True)
@@ -2313,7 +2313,7 @@ def card_dialog(v: View) -> str:
     what scrolls in it, would hold a dialog inside its own edges."""
     settled = v.session.settled
     cards = [todo_card(t, i, outcome(i, settled)) if isinstance(i, ToDo) else decide_card(t, i, outcome(i, settled))
-             for t in v.session.turns for i in held_here(t, settled)]
+             for t in v.session.turns for i in held_here((*t.questions, *t.todos), settled)]
     return f"""<div class="card-dialog" id="card-dialog" hidden><div class="d-card">{"".join(cards)}
   <section class="review" id="review" aria-label="the batch" tabindex="-1" hidden></section>
 </div></div>"""
@@ -2323,7 +2323,7 @@ def answered_list(session: Session) -> str:
     """Every question and to-do that waits on the user no longer, the one asked last first, folded to its count. One
     that waits has its row here too, hidden, which page.js shows once the answer is sent."""
     items = [(i, outcome(i, session.settled)) for t in reversed(session.turns)
-             for i in sorted(reversed(held_here(t, session.settled)), key=lambda i: isinstance(i, ToDo))]
+             for i in held_here((*reversed(t.questions), *reversed(t.todos)), session.settled)]
     if not items:
         return ""
     count = sum(out is not None for _, out in items)
@@ -2530,7 +2530,7 @@ def options(q: Question, answer: str | None = None) -> str:
 def turn_section(r: Row, settled: dict[str, Settled]) -> str:
     t = r.turn
     lead = f'<div class="prose lead">{block(t.lead)}</div>' if t.lead else ""
-    asked = "".join(asked_item(i, out) for i in held_here(t, settled) if (out := outcome(i, settled)) is not None)
+    asked = "".join(asked_item(i, out) for i in held_here((*t.questions, *t.todos), settled) if (out := outcome(i, settled)) is not None)
     asked = f'<div class="asked">{asked}</div>' if asked else ""
     return f"""
 <details class="turn blk" id="t{r.key}" data-block{ended(r)}{' open' if r.open else ''}>

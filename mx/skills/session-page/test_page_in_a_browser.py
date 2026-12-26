@@ -537,6 +537,11 @@ with sync_playwright() as pw:
                   const a = document.querySelector(".turn-body").appendChild(Object.assign(document.createElement("a"), {href: tag}))
                   a.click()
                   return to }''', args["went_on"])
+                # and one staged in another browser, once the hub tab tells the page
+                page.evaluate("(d) => { window.kept = d; window.moved = window.saved.length }", args["later"])
+                inner.evaluate("window.waitingChanged()")
+                page.wait_for_function("window.saved.length > window.moved", timeout=60000)
+                out["later"] = [page.evaluate("window.elsewhere"), inner.evaluate(SHOWN)["badge"]]
             if args.get("send"):
                 inner.focus("#open-questions")
                 out["steps"] = []
@@ -2019,10 +2024,12 @@ def test_what_was_staged_on_an_item_that_went_on_to_another_page_is_staged_there
     (onward / "turns" / "00.md").write_text("---\ndate: 2026-09-23\n---\n\n# Carried over\n\n## Questions\n\n- [Q1] **Which?**\n  - (a) one\n  - (b) two\n")
     waiting_page.write_text(render_session(directory, tmp_path / "transcript.jsonl"))
     kept = {"staged": {"Q1": {"pick": "b", "note": "and soon"}, "A1": {"act": "done"}}, "sent": {}}
-    seen = probe(waiting_page, "framed", root=str(directory), tab=hub_tab(waiting_page, kept), went_on="#q1")
+    seen = probe(waiting_page, "framed", root=str(directory), tab=hub_tab(waiting_page, kept), went_on="#q1",
+                 later={"staged": {"Q1": {"act": "wait what"}, "A1": {"act": "done"}}, "sent": {}})
     assert seen["elsewhere"] == {onward.name: {"staged": {"Q1": {"pick": "b", "note": "and soon"}}, "sent": {}, "said": {}}}
     assert seen["saved"]["staged"] == {"A1": {"act": "done"}} and seen["loaded"]["staged"] == ["A1"], "what stayed here is staged here"
     assert seen["followed"] == f"{(onward / PAGE).as_uri()}#q1"
+    assert seen["later"] == [seen["elsewhere"], "1"], "what is staged there already is the newer, and stands whole"
 
 
 @pytest.mark.starts_process
