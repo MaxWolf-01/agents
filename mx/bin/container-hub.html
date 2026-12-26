@@ -3515,7 +3515,7 @@ function answerer(i, { after = () => {} } = {}) {
     placeholder: i.kind === "question" ? (i.options?.length ? "a letter picks an option, or your own words" : "your answer") : "how it went" });
   field.value = Q.drafts.get(i.id) ?? "";
   field.addEventListener("input", () => Q.drafts.set(i.id, field.value));
-  const go = async () => { if (await sendTo(i, field.value)) after(); };
+  const go = async () => { if (await sendTo(i, field.value)) after(i); };
   field.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); go(); }
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); field.closest("[data-keys]")?.focus(); }
@@ -3535,10 +3535,10 @@ function answerer(i, { after = () => {} } = {}) {
     failed && qel("p", { className: "q-said bad" }, `not sent: ${failed}`),
     qel("div", { className: "q-acts" },
       can && qbutton("send", "send", "types what the field holds into the session's pane, and presses Enter", go, { cls: "solid", key: "ctrl+enter" }),
-      i.kind === "todo" && can && qbutton("done", "done", `tells the session it is done: types "${i.handle}: done"`, async () => { if (await sendTo(i, `${i.handle}: done`)) after(); }, { key: "o" }),
+      i.kind === "todo" && can && qbutton("done", "done", `tells the session it is done: types "${i.handle}: done"`, async () => { if (await sendTo(i, `${i.handle}: done`)) after(i); }, { key: "o" }),
       i.kind !== "life" && qbutton("enter", "switch in", "into the session: its page, and its box to type in", () => switchIn(i), { key: "enter" }),
       i.kind !== "life" && qbutton("pane", "pane", "moves your terminal to the session's tmux pane", () => toPane(i), { cls: "ghost", key: "g" }),
-      qbutton("x", "let go", `off the list until it changes${i.kind === "life" ? "" : "; the session is not told"}`, () => { dismiss(i); after(); }, { cls: "ghost", key: "x" })));
+      qbutton("x", "let go", `off the list until it changes${i.kind === "life" ? "" : "; the session is not told"}`, () => { after(i); dismiss(i); }, { cls: "ghost", key: "x" })));
 }
 
 // The keys of a list: j k move, Enter switches in, a letter picks an option, r goes to the field, o tells a to-do's
@@ -3554,10 +3554,10 @@ function listKeys(e, list, { field, after = () => {} } = {}) {
     Enter: () => i && switchIn(i),
     g: () => i && i.kind !== "life" && toPane(i),
     v: () => i && openLink(i),
-    x: () => { if (!i) return; Q.sel = (list[at + 1] ?? list[at - 1])?.id; dismiss(i); after(); },
+    x: () => { if (!i) return; after(i); dismiss(i); },
     u: () => undoDismiss(),
     r: () => field()?.focus(),
-    o: () => i?.kind === "todo" && typeable(i) && sendTo(i, `${i.handle}: done`).then((ok) => ok && after()),
+    o: () => i?.kind === "todo" && typeable(i) && sendTo(i, `${i.handle}: done`).then((ok) => ok && after(i)),
     p: () => queueView(Q.view === "plan" ? "next" : "plan"),
     1: () => place(0), 2: () => place(1), 3: () => place(2), 4: () => place(3), 0: () => place(null),
   }[e.key];
@@ -3634,9 +3634,11 @@ function queueEntry(h, picked) {
   h("div", { className: "sep" })];
 }
 
-// Once an item is answered or let go, the one after it is in hand, the keyboard on the list.
-const advance = (list, root) => () => {
-  const at = list().findIndex((x) => x.id === Q.sel);
+// Once `i` is answered, or as it is let go, the one after it is in hand, the keyboard on the list; unless you went on to
+// another before the answer came.
+const advance = (list, root) => (i) => {
+  if (Q.sel !== i.id) return;
+  const at = list().findIndex((x) => x.id === i.id);
   Q.sel = (list()[at + 1] ?? list()[at - 1])?.id;
   drawQueue(true);
   root()?.focus();

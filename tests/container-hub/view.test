@@ -5455,6 +5455,62 @@ def a_key_held_down_confirms_nothing(w: World) -> None:
     settles("a second press closes it", 1, lambda: w.posted("close-panes"))
 
 
+QUEUE_OF_THREE = """---
+date: 2026-12-17
+---
+
+# Three calls
+
+## Questions
+
+- [Q1] **The first call?** One.
+  - (a) yes
+  - (b) no
+  - Recap: nothing yet.
+- [Q2] **The second call?** Two.
+  - (a) yes
+  - (b) no
+  - Recap: nothing yet.
+- [Q3] **The third call?** Three.
+  - (a) yes
+  - (b) no
+  - Recap: nothing yet.
+"""
+
+
+def three_waiting(w: World) -> "Pane":
+    """ANSWERING asks three questions, each judged worth starting now, in the order asked; the queue is open over its unit."""
+    p = w.pane()
+    record = w.agent / "sessions" / ANSWERING / "turns" / "01.md"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(QUEUE_OF_THREE)
+    (w.scratch / "judgments.json").write_text(json.dumps(
+        {f"{ANSWERING}/Q{n}": {"urgent": 3, "important": 4 - n if n > 1 else 3, "why": "", "step": ""} for n in (1, 2, 3)}))
+    w.view.wait_for_function("wc.state.units.some((u) => u.asks?.length === 3) && Object.keys(wc.state.judged ?? {}).length === 3", timeout=10000)
+    w.view.keyboard.press("Control+Alt+Space")
+    settles("three questions wait on you, the first in hand", ["The first call?", 3],
+            lambda: [in_hand(w), w.view.locator("#queue-overlay .q-card").count()])
+    return p
+
+
+def in_hand(w: World):
+    return w.view.evaluate("document.querySelector('#queue-overlay .q-card.current h3')?.textContent ?? null")
+
+
+@scenario
+def letting_go_moves_on_by_one(w: World) -> None:
+    """x lets the item in hand go, and the one right after it is in hand next, whether by its key or its button."""
+    three_waiting(w)
+    w.view.keyboard.press("x")
+    settles("x on the first puts the second in hand", "The second call?", lambda: in_hand(w))
+    w.view.keyboard.press("u")
+    settles("u brings it back, in hand", "The first call?", lambda: in_hand(w))
+    w.view.keyboard.press("j")
+    settles("j moves on to the second", "The second call?", lambda: in_hand(w))
+    w.view.locator("#queue-overlay .q-card.current .q-btn", has_text="let go").click()
+    settles("its let go button puts the third in hand", "The third call?", lambda: in_hand(w))
+
+
 # ---- running them
 
 def run(browser, scratch: Path, name: str) -> None:
