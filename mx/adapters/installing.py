@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -25,7 +26,7 @@ def tilde(path: Path) -> str:
     return f"~/{path.relative_to(Path.home())}" if path.is_relative_to(Path.home()) else str(path)
 
 
-def there(files: tuple[Path, ...], is_kind=Path.is_file) -> list[Path]:
+def there(files: tuple[Path, ...], is_kind: Callable[[Path], bool] = Path.is_file) -> list[Path]:
     """The paths a user gave, made absolute. One that is not there stops the install before it changes anything."""
     paths = [path.expanduser().absolute() for path in files]
     if missing := [path for path in paths if not is_kind(path)]:

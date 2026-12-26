@@ -23,7 +23,7 @@ for (const file of files) writeFileSync(file, `private: ${path.basename(file)}\n
 let asked = (_: Request) => {};
 const anthropic = await standInAnthropic((request) => (asked(request), { text: "ok" }));
 const env = { ...process.env, HOME: home, PI_CODING_AGENT_DIR: path.join(home, ".pi/agent"), PI_OFFLINE: "1" };
-const pi = [process.execPath, PI, "--no-session", "--model", "stand-in/claude-opus-5-5"];
+const pi = [PI, "--no-session", "--model", "stand-in/claude-opus-5-5"];
 const tmux = (...args: string[]) => execFileSync("tmux", ["-L", path.basename(home), ...args], { env, encoding: "utf8", stdio: "pipe" });
 
 after(async () => {
@@ -49,13 +49,13 @@ test("a session in pi's TUI loads every file --also named that is still there, a
 	rmSync(path.join(home, "gone.md"));
 	standInModels(env.PI_CODING_AGENT_DIR, anthropic.url);
 
-	const tui = await promptOf(() => tmux("new-session", "-d", "-c", home, "-e", `HOME=${home}`, "-e", `PI_CODING_AGENT_DIR=${env.PI_CODING_AGENT_DIR}`, "-e", "PI_OFFLINE=1", ...pi, "hello"));
-	const at = ["<workflow>", "private: one.md", "private: two.md"].map((text) => tui.indexOf(text));
-	assert.ok(at[0]! >= 0 && at[0]! < at[1]! && at[1]! < at[2]!, `where each stands in the prompt: ${at}`);
+	const tui = await promptOf(() => tmux("new-session", "-d", "-c", home, "-e", `HOME=${home}`, "-e", `PI_CODING_AGENT_DIR=${env.PI_CODING_AGENT_DIR}`, "-e", "PI_OFFLINE=1", process.execPath, ...pi, "hello"));
+	const [core, one, two] = ["<workflow>", "private: one.md", "private: two.md"].map((text) => tui.indexOf(text));
+	assert.ok(core >= 0 && core < one && one < two, `where each stands in the prompt: ${[core, one, two]}`);
 
 	let ended: Promise<unknown> | undefined;
 	const subagent = await promptOf(() => {
-		ended = once(spawn(pi[0]!, [...pi.slice(1), "--mode", "json", "-p", "hello"], { env, cwd: home, stdio: "ignore" }), "exit");
+		ended = once(spawn(process.execPath, [...pi, "--mode", "json", "-p", "hello"], { env, cwd: home, stdio: "ignore" }), "exit");
 	});
 	await ended;
 	assert.match(subagent, /<workflow>/);
