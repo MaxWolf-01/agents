@@ -47,3 +47,11 @@ def test_one_unit_that_cannot_be_read_leaves_every_other_on_the_rail(w: InProces
     else:
         w.hub.state_file(STRANGER).write_text('{"key": "%s", "session": null}' % STRANGER)
     assert titles(w).keys() == ({ORCHESTRATOR} if breaks.startswith("a state") else {ORCHESTRATOR, STRANGER})
+
+
+# --- links
+
+def test_one_link_the_hub_cannot_read_leaves_a_pages_others_their_answer(w: InProcess) -> None:
+    (directory := w.home / "work").mkdir()
+    odd = ["http://[host]:8377/", "~nobody-here/x", f"/{'x' * 300}/y"]
+    assert w.hub.copying({"targets": [*odd, str(directory)]}, w.origins) == (200, {"copies": [str(directory)]})

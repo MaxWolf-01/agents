@@ -1388,10 +1388,18 @@ def read_target(target: str, cwd: str | None, origins: tuple[str, ...]) -> Page:
         return Page(url=diff_url(Path(tracker), ticket), agent=Path(tracker).parent, slug=ticket, kind="diff")
     if parts.scheme:
         return page_of_url(target)
-    path = Path(target).expanduser()
+    path = expanded(target)
     if not path.is_absolute():
         path = Path(cwd or ".") / path
     return page_of_path(path)
+
+
+def expanded(path: str) -> Path:
+    """The path, its ~ the home directory it names; a ~name of no user of this host is a name like any other."""
+    try:
+        return Path(path).expanduser()
+    except RuntimeError:
+        return Path(path)
 
 
 def page_of_url(url: str) -> Page:
@@ -1714,7 +1722,7 @@ def shared_file() -> Path:
 def share(body: dict) -> tuple[int, dict]:
     """Serve a page, or a directory of them, for a local tool. Kept on disk, so a page left open in a tab
     still saves once the hub has restarted."""
-    path = Path(body["path"]).expanduser().resolve()
+    path = expanded(body["path"]).resolve()
     if not path.exists():
         return 404, {"error": f"{path} does not exist"}
     if path.is_dir() and too_broad(path):
@@ -2204,8 +2212,15 @@ def copies(path: Path) -> bool:
 
 def copying(body: dict, origins: tuple[str, ...]) -> tuple[int, dict]:
     """Which of a page's links a click copies, so the hub tab draws them as the code they are rather than as links."""
-    pages = [(t, read_target(t, None, origins)) for t in body["targets"]]
-    return 200, {"copies": [t for t, p in pages if p.path and p.path.exists() and copies(p.path)]}
+    return 200, {"copies": [t for t in body["targets"] if click_copies(t, origins)]}
+
+
+def click_copies(target: str, origins: tuple[str, ...]) -> bool:
+    try:
+        page = read_target(target, None, origins)
+    except ValueError:  # no address, such as a URL whose host is a placeholder in brackets, which no click opens either
+        return False
+    return bool(page.path and page.path.exists() and copies(page.path))
 
 
 def framing_refusal(url: str, tab: str) -> str | None:
@@ -4211,7 +4226,7 @@ def recent_projects() -> list[dict]:
 def start(body: dict) -> tuple[int, dict]:
     """Start a session on the base harness its model runs on, in a new tmux window, with its first prompt typed once it is
     idle, or handed over on the command line where the base harness picks the session's id at that prompt."""
-    project = Path(str(body.get("project") or "")).expanduser()
+    project = expanded(str(body.get("project") or ""))
     if not project.is_absolute() or not project.is_dir():
         return 400, {"error": f"{project} is no directory to start a session in" if str(project) != "." else "no project"}
     picked = {k: str(body.get(k) or "") for k in CHOICES}
@@ -4980,7 +4995,7 @@ def move_profile(body: dict) -> tuple[int, dict]:
     session = str(body["unit"])
     if why := id_refusal(session):
         return 400, {"error": "the loose pages are of no session" if session == LOOSE else why}
-    to = Path(str(body.get("to") or "")).expanduser()
+    to = expanded(str(body.get("to") or ""))
     if not to.is_absolute() or not is_account(to):
         return 400, {"error": f"{to} is no profile of this host's"}
     if not starting.acquire(blocking=False):
@@ -5591,7 +5606,7 @@ def no_page(h: "Handler") -> bool:
 
 def typed_dir(asked: str) -> bool:
     """Whether a path typed into the start form, ~ expanded, is a directory here."""
-    return bool(asked) and Path(asked).expanduser().is_dir()
+    return bool(asked) and expanded(asked).is_dir()
 
 
 def unit_answer(key: str) -> tuple[int, dict]:
