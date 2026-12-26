@@ -238,7 +238,7 @@ def evidence(drawn: dict) -> str:
         lines("What his messages do", "does", f"{twice('does')} A message may do two things."),
         lines("At which level he talks", "level", twice("level")),
         "## The rest, by week\n\nCounted by script but for pleased, on which a mood's agreement bears: " + twice("mood")
-        + "\nThe last is of his answers to questions with options, not of his messages.\n\n" + table(shares, "-")
+        + "\nThe last is of his answers to questions with options, not of his messages; `-` stands where a week holds too few.\n\n" + table(shares, "-")
         + cases((label, sorted((q for bar in chart["bars"] if bar for q in bar["opens"]), key=lambda q: q["at"], reverse=True)[:CASES])
                 for (label, _), chart in charts if chart["key"] != "words")))
 
