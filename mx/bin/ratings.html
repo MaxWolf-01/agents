@@ -167,7 +167,7 @@ $("stage").classList.toggle("swipe", swipe);
 
 let at = Math.max(0, items.findIndex(it => !(it.sha in ratings)));
 let busy = false;
-let last = -1;   // the item rated last on this page, which U takes back
+let last = -1, before = null;   // the item rated last on this page, which U takes back, and the rating it had until then
 
 for (const v of values) {
   const b = document.createElement("button");
@@ -287,7 +287,7 @@ function fly(direction) {
   return new Promise(done => setTimeout(done, 160));   // the length of the CSS transition above
 }
 
-async function rate(rating) {
+async function rate(rating, undoing = false) {
   if (busy) return;
   busy = true;
   if (!$("notebox").hidden) await keepNote();
@@ -297,11 +297,12 @@ async function rate(rating) {
     const r = await fetch("/rate", { method: "POST", body: JSON.stringify({ sha: item.sha, rating }) });
     if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
     $("error").textContent = "";
-    if (rating === null) {
-      delete ratings[item.sha];
+    if (rating === null || undoing) {
+      if (rating === null) delete ratings[item.sha]; else ratings[item.sha] = rating;
       if (last === at) last = -1;
     } else {
       last = at;
+      before = ratings[item.sha] ?? null;
       ratings[item.sha] = rating;
       await fly(values.find(v => v.value === rating).fly);
       // On to the next unrated one; once every one is rated, on to the next in order.
@@ -357,10 +358,16 @@ function toUnrated() {
   const next = nextUnrated(at);
   if (next >= 0) step(next - at);
 }
-function undo() {
+async function undo() {
   if (last < 0 || busy) return;
+  if (!$("notebox").hidden) {   // the comment being written is on the item shown, not on the one gone back to
+    busy = true;
+    await keepNote();
+    busy = false;
+    if (!$("notebox").hidden) return;
+  }
   at = last;
-  rate(null);
+  rate(before, true);
 }
 
 // Dragging the card: on the swipe scale it rates in the direction it is let go,
