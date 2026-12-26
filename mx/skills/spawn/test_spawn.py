@@ -3,10 +3,12 @@ job that already ended, and a stand-in `claude` that notes how it was started an
 names. The oracle is the spawner-starts-every-subagent ticket: the report's path printed at start, the subagent run as
 job NAME with MX_SPAWNED and MX_ORIGIN_SESSION, --fork from the caller's session, --continue from NAME's."""
 
+import importlib.util
 import json
 import os
 import shutil
 import subprocess
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 import pytest
@@ -84,7 +86,7 @@ def after(argv: list[str], flag: str) -> str:
 @pytest.mark.starts_process
 def test_a_spawn_prints_its_report_path_and_the_subagent_runs_as_job_name_and_writes_there(stub: Path) -> None:
     (stub / "elsewhere").mkdir()
-    done = spawn(stub, "survey", "Count the files.", "--model", "opus", "--effort", "low", "--cwd", "../elsewhere", **AGYS_SHELL)
+    done = spawn(stub, "survey", "Count the files.", "--kind", "make", "--model", "opus", "--effort", "low", "--cwd", "../elsewhere", **AGYS_SHELL)
     assert done.returncode == 0, done.stderr
     told = dict(line.split(None, 1) for line in done.stdout.splitlines()[1:])
     report = Path(told["report"])
@@ -104,18 +106,27 @@ def test_a_spawn_prints_its_report_path_and_the_subagent_runs_as_job_name_and_wr
     assert message.startswith("Count the files.") and message.rstrip().endswith(f"Your report goes to {report}.")
     assert env["MX_SPAWNED"] == "1" and env["MX_ORIGIN_SESSION"] == CALLER
     assert not {**CALLERS_SHELL, **AGYS_SHELL}.keys() & env.keys(), "the subagent is a session of its own"
-    assert json.loads((stub / "runs.jsonl").read_text())["site"] == "spawn", "the run is logged by model-runs"
+    line = json.loads((stub / "runs.jsonl").read_text())
+    assert (line["site"], line["kind"], line["because"]) == ("spawn", "make", "first"), "the run is logged by model-runs"
+
+
+def test_a_continued_run_says_why_it_goes_on(capsys: pytest.CaptureFixture) -> None:
+    loader = SourceFileLoader("spawn", str(SPAWN))
+    script = importlib.util.module_from_spec(importlib.util.spec_from_loader("spawn", loader))
+    loader.exec_module(script)
+    assert script.main(script.Args("p", "y", model="opus", effort="low", kind="make", continue_=True)) == 1
+    assert "say why with --because" in capsys.readouterr().err
 
 
 @pytest.mark.starts_process
 def test_a_spawned_caller_passes_on_the_session_the_user_talks_to(stub: Path) -> None:
-    launched(stub, "inner", "x", "--model", "opus", "--effort", "low", MX_ORIGIN_SESSION="origin-id")
+    launched(stub, "inner", "x", "--kind", "make", "--model", "opus", "--effort", "low", MX_ORIGIN_SESSION="origin-id")
     assert started(stub)[1]["MX_ORIGIN_SESSION"] == "origin-id"
 
 
 @pytest.mark.starts_process
 def test_the_subagent_is_told_the_shared_part_of_the_worker_contract_and_has_no_agent_tool(stub: Path) -> None:
-    launched(stub, "p", "x", "--model", "opus", "--effort", "low")
+    launched(stub, "p", "x", "--kind", "make", "--model", "opus", "--effort", "low")
     argv = started(stub)[0]
     prompt = Path(after(argv, "--append-system-prompt-file")).read_text()
     contract = (MX / "skills/dispatch/worker-prompt.md").read_text()
@@ -133,27 +144,28 @@ def test_the_subagent_is_told_the_shared_part_of_the_worker_contract_and_has_no_
 
 @pytest.mark.starts_process
 def test_a_fork_starts_from_the_callers_session_as_one_of_its_own(stub: Path) -> None:
-    done = spawn(stub, "--fork", "page", "Build it.", "--model", "opus", "--effort", "medium")
+    done = spawn(stub, "--fork", "page", "Build it.", "--kind", "make", "--model", "opus", "--effort", "medium")
     assert done.returncode == 0, done.stderr
     argv = started(stub)[0]
     assert after(argv, "--resume") == CALLER and "--fork-session" in argv
     assert after(argv, "--session-id") != CALLER
-    alone = spawn(stub, "--fork", "page2", "x", "--model", "opus", "--effort", "low", CLAUDE_CODE_SESSION_ID="")
+    alone = spawn(stub, "--fork", "page2", "x", "--kind", "make", "--model", "opus", "--effort", "low", CLAUDE_CODE_SESSION_ID="")
     assert alone.returncode == 1 and "needs the caller's session" in alone.stderr, alone.stderr
-    on_agy = spawn(stub, "--fork", "page3", "x", "--model", "opus", "--effort", "low", CLAUDE_CODE_SESSION_ID="", **AGYS_SHELL)
+    on_agy = spawn(stub, "--fork", "page3", "x", "--kind", "make", "--model", "opus", "--effort", "low", CLAUDE_CODE_SESSION_ID="", **AGYS_SHELL)
     assert on_agy.returncode == 1 and "on the base harness opus runs on" in on_agy.stderr, on_agy.stderr
 
 
 @pytest.mark.starts_process
 def test_continue_resumes_the_names_latest_session_as_its_next_run(stub: Path) -> None:
-    first = json.loads(launched(stub, "survey", "Count.", "--model", "opus", "--effort", "low", "--json").stdout)
-    second = spawn(stub, "--continue", "survey", "Now sum.", "--model", "opus", "--effort", "low", "--json")
+    first = json.loads(launched(stub, "survey", "Count.", "--kind", "make", "--model", "opus", "--effort", "low", "--json").stdout)
+    second = spawn(stub, "--continue", "--because", "comments", "survey", "Now sum.", "--kind", "make", "--model", "opus", "--effort", "low", "--json")
     assert second.returncode == 0, second.stderr
     told = json.loads(second.stdout)
     argv, _, message = started(stub, 1)
     assert after(argv, "--resume") == first["session"] == told["session"] and "--fork-session" not in argv
     assert told["run"].endswith("/survey/2") and message.startswith("Now sum.")
     assert Path(first["report"]).exists() and Path(told["report"]).exists(), "each run keeps its own report"
+    assert [json.loads(line)["because"] for line in (stub / "runs.jsonl").read_text().splitlines()] == ["first", "comments"]
 
 
 @pytest.mark.starts_process
@@ -161,13 +173,13 @@ def test_continue_takes_the_highest_numbered_run_however_many_there_are(stub: Pa
     for n, session in ((2, "two"), (10, "ten")):
         (stub / "state" / "survey" / str(n)).mkdir(parents=True)
         (stub / "state" / "survey" / str(n) / "session").write_text(session + "\n")
-    told = json.loads(launched(stub, "--continue", "survey", "More.", "--model", "opus", "--effort", "low", "--json").stdout)
+    told = json.loads(launched(stub, "--continue", "--because", "comments", "survey", "More.", "--kind", "make", "--model", "opus", "--effort", "low", "--json").stdout)
     assert after(started(stub)[0], "--resume") == "ten" and told["run"].endswith("/survey/11")
 
 
 @pytest.mark.starts_process
 def test_continue_with_no_run_of_that_name_starts_nothing(stub: Path) -> None:
-    done = spawn(stub, "--continue", "nobody", "x", "--model", "opus", "--effort", "low")
+    done = spawn(stub, "--continue", "--because", "comments", "nobody", "x", "--kind", "make", "--model", "opus", "--effort", "low")
     assert done.returncode == 1 and "no run of nobody" in done.stderr
     assert not (stub / "claude").exists()
 
@@ -175,7 +187,7 @@ def test_continue_with_no_run_of_that_name_starts_nothing(stub: Path) -> None:
 @pytest.mark.starts_process
 def test_a_run_that_wrote_no_report_ends_non_zero_and_says_so(stub: Path) -> None:
     (stub / "silent").touch()
-    launched(stub, "quiet", "x", "--model", "opus", "--effort", "low")
+    launched(stub, "quiet", "x", "--kind", "make", "--model", "opus", "--effort", "low")
     assert (stub / "jobs" / "quiet" / "exit").read_text().strip() == "1"
     assert (stub / "jobs" / "quiet" / "log").read_text().splitlines()[-1].startswith("no report at ")
 
@@ -186,7 +198,7 @@ def test_a_run_whose_claude_failed_ends_with_claudes_exit_report_or_not(stub: Pa
     (stub / "fails").write_text("3")
     if silent:
         (stub / "silent").touch()
-    launched(stub, "broke", "x", "--model", "opus", "--effort", "low")
+    launched(stub, "broke", "x", "--kind", "make", "--model", "opus", "--effort", "low")
     assert (stub / "jobs" / "broke" / "exit").read_text().strip() == "3"
     last = (stub / "jobs" / "broke" / "log").read_text().splitlines()[-1]
     assert last.startswith("no report at " if silent else "report: ")
@@ -195,7 +207,7 @@ def test_a_run_whose_claude_failed_ends_with_claudes_exit_report_or_not(stub: Pa
 @pytest.mark.starts_process
 def test_a_name_whose_job_runs_is_refused_with_jobs_reason_and_leaves_no_run(stub: Path) -> None:
     (stub / "refuse").touch()
-    done = spawn(stub, "busy", "x", "--model", "opus", "--effort", "low")
+    done = spawn(stub, "busy", "x", "--kind", "make", "--model", "opus", "--effort", "low")
     assert done.returncode == 1 and "job 'busy' is running" in done.stderr
     assert not any((stub / "state" / "busy").iterdir())
 
@@ -204,17 +216,17 @@ def test_a_name_whose_job_runs_is_refused_with_jobs_reason_and_leaves_no_run(stu
 @pytest.mark.parametrize("args, why", [
     (("p", "x", "--base", "pi"), "pi-moves-long-calls-to-job"),
     (("../up", "x"), "bad name"),
-    (("--fork", "--continue", "p", "x"), "give one"),
+    (("--fork", "--continue", "--because", "comments", "p", "x"), "give one"),
 ])
 def test_a_spawn_it_cannot_start_as_asked_starts_nothing(stub: Path, args: tuple, why: str) -> None:
-    done = spawn(stub, *args, "--model", "opus", "--effort", "low")
+    done = spawn(stub, *args, "--kind", "make", "--model", "opus", "--effort", "low")
     assert done.returncode == 1 and why in done.stderr
     assert not (stub / "claude").exists() and not (stub / "up").exists()
 
 
 @pytest.mark.starts_process
 def test_an_agent_definition_is_passed_on(stub: Path) -> None:
-    launched(stub, "a", "x", "--model", "opus", "--effort", "low", "--agent", "mx:reader")
+    launched(stub, "a", "x", "--kind", "make", "--model", "opus", "--effort", "low", "--agent", "mx:reader")
     assert after(started(stub)[0], "--agent") == "mx:reader"
 
 
@@ -227,12 +239,12 @@ def test_an_isolated_host_runs_its_subagents_with_permissions_bypassed(stub: Pat
     # environment, which the checks running beside this one import from.
     uv = {name: subprocess.run(["uv", what, "dir"], capture_output=True, text=True, check=True).stdout.strip()
           for name, what in (("UV_CACHE_DIR", "cache"), ("UV_PYTHON_INSTALL_DIR", "python"))}
-    launched(stub, "a", "x", "--model", "opus", "--effort", "low", HOME=str(home), **uv)
+    launched(stub, "a", "x", "--kind", "make", "--model", "opus", "--effort", "low", HOME=str(home), **uv)
     assert after(started(stub)[0], "--permission-mode") == "bypassPermissions"
     for n, text in enumerate(["---\nhost: laptop\n---\n\nisolated: true\n", "# A host\n\nisolated: true\n",
                               "---\nisolated: true \n---\n"], 1):
         (home / "HOST.md").write_text(text)
-        launched(stub, f"b{n}", "x", "--model", "opus", "--effort", "low", HOME=str(home), **uv)
+        launched(stub, f"b{n}", "x", "--kind", "make", "--model", "opus", "--effort", "low", HOME=str(home), **uv)
         assert after(started(stub, n)[0], "--permission-mode") == "auto", text
 
 
@@ -273,7 +285,7 @@ def logged_in(tmp_path: Path) -> Path:
 
 
 def spawned(env: dict, cwd: Path, *args: str) -> dict:
-    done = subprocess.run([str(SPAWN), *args, "--model", "sonnet", "--effort", "low", "--json"], capture_output=True,
+    done = subprocess.run([str(SPAWN), *args, "--kind", "make", "--model", "sonnet", "--effort", "low", "--json"], capture_output=True,
                           text=True, env=env, cwd=cwd, timeout=60)
     assert done.returncode == 0, done.stderr
     told = json.loads(done.stdout)
@@ -299,7 +311,7 @@ def test_a_real_subagent_reports_from_its_own_session_runs_long_calls_in_place_a
                  if '"entrypoint"' in line)
     assert first["entrypoint"].startswith("sdk"), "the hub makes no unit of a session with an sdk entrypoint"
 
-    again = spawned(env, tmp_path, "--continue", "real-first", "Which codeword did your first report hold? "
+    again = spawned(env, tmp_path, "--continue", "--because", "comments", "real-first", "Which codeword did your first report hold? "
                     "This report holds it.")
     assert "apricot" in Path(again["report"]).read_text().lower()
 
@@ -342,8 +354,8 @@ def test_an_interactive_session_spawns_a_subagent_and_hears_once_when_it_ends(tm
                 env={"SPAWN_STATE_DIR": str(state), "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"),
                      "PATH": f"{logged_in(tmp_path)}:{os.environ['PATH']}"})
     try:
-        s.turn("Run exactly this Bash command and no other: `spawn heard 'Your report holds the word fig.' --model "
-               "sonnet --effort low`. Then reply with one word, and stop.")
+        s.turn("Run exactly this Bash command and no other: `spawn heard 'Your report holds the word fig.' --kind make "
+               "--model sonnet --effort low`. Then reply with one word, and stop.")
         at = s.until(lambda: notice_in(s.lines(), "heard"), 400, "the subagent's end notice", "heard")
         returned = next(n for n, line in enumerate(s.lines()) if '"tool_result"' in line and "spawned heard" in line)
         assert returned < at, "spawn returned, with its report's path, before its subagent ended"

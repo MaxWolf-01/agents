@@ -127,11 +127,11 @@ export async function look(config: SessionConfig, { session }: { session?: strin
  * `task` checked, and where it runs resolved: refused now, not once it runs. `says` is where it goes and why, and `run`
  * runs it in a one-shot session, in `dir` or max's home, and answers with what the session answered.
  */
-export async function delegation(config: SessionConfig, { task, dir, ...work }: { task: string; dir?: string } & Work, signal?: AbortSignal): Promise<{ says: string; run: (signal?: AbortSignal) => Promise<string> }> {
+export async function delegation(config: SessionConfig, { task, dir, purpose, ...work }: { task: string; dir?: string; purpose: string } & Work, signal?: AbortSignal): Promise<{ says: string; run: (signal?: AbortSignal) => Promise<string> }> {
 	if (!task.trim()) throw new Error("the task is empty");
 	const cwd = dir === undefined ? config.home : await directory(config.home, dir);
 	const { args, says } = await place(config.home, work, "task", signal);
-	const { argv, env: differs } = JSON.parse(await adapters(config.home, ["one-shot", ...args])) as Opening;
+	const { argv, env: differs } = JSON.parse(await adapters(config.home, ["one-shot", ...args, "--kind", purpose])) as Opening;
 	// Marked as spawned, so its long shell calls block: its run ends with its turn.
 	const env: NodeJS.ProcessEnv = { ...process.env, MX_SPAWNED: "1" };
 	for (const [name, value] of Object.entries(differs)) {

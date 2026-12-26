@@ -237,6 +237,8 @@ def test_a_tracker_state_or_change_note_past_the_argument_limit_reaches_the_mode
         said = ping(Briefing("where things stand", START, "abc-123", START, START, 3), told, tmp_path, START + timedelta(minutes=20))
     assert said and said.text == "Two builds wait on your ruling.", briefing.SILENT
     assert told in received.read_text()
+    logged = json.loads((tmp_path / "runs.jsonl").read_text())
+    assert (logged["kind"], logged["because"]) == ("pass-on", "first" if run == "first" else None)
 
 
 def test_the_cache_file_reads_back_what_it_was_written_with(tmp_path: Path) -> None:

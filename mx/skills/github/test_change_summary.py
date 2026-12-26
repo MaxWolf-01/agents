@@ -60,8 +60,8 @@ class Model:
     def __init__(self, *texts: str) -> None:
         self.texts, self.asked = list(texts), []
 
-    def __call__(self, system: str, prompt: str) -> str:
-        self.asked.append((system, prompt))
+    def __call__(self, system: str, prompt: str, because: str) -> str:
+        self.asked.append((system, prompt, because))
         return self.texts[len(self.asked) - 1]
 
 
@@ -96,7 +96,7 @@ def test_the_tool_asks_a_bare_model_and_prints_its_paragraph(tmp_path: Path) -> 
     assert (tmp_path / "within").read_text() == "", "the call is a session of its own"
     assert (tmp_path / "cwd").read_text().strip() != str(tmp_path) and (tmp_path / "ls").read_text() == "", "no project file is in reach"
     [logged] = [json.loads(line) for line in (tmp_path / "runs.jsonl").read_text().splitlines()]
-    assert (logged["site"], logged["model"], logged["end"]) == ("change-summary", "sonnet", "success"), "the call left no line in the model-runs log"
+    assert (logged["site"], logged["kind"], logged["because"], logged["model"], logged["end"]) == ("change-summary", "pass-on", "first", "sonnet", "success"), "the call left no line in the model-runs log"
 
 
 FIXTURE = """# Tells
@@ -139,14 +139,15 @@ def test_opus_at_medium_unless_the_environment_says_another(monkeypatch: pytest.
 def test_a_paragraph_at_the_cap_is_kept() -> None:
     model = Model(words(150))
     assert summarize(DIFF, model) == words(150)
-    assert [prompt for _, prompt in model.asked] == [DIFF]
+    assert [prompt for _, prompt, _ in model.asked] == [DIFF]
 
 
 def test_a_paragraph_past_the_cap_is_asked_for_again() -> None:
     model = Model(words(151), "A shorter paragraph.")
     assert summarize(DIFF, model) == "A shorter paragraph."
-    (first, _), (again, prompt) = model.asked
+    (first, *_), (again, prompt, _) = model.asked
     assert prompt.startswith(DIFF) and "151 words" in prompt and again == first
+    assert [because for *_, because in model.asked] == ["first", "checks"]
 
 
 def test_a_paragraph_still_past_the_cap_after_the_retry_fails_with_it() -> None:
@@ -165,7 +166,7 @@ def test_an_empty_diff_fails_before_any_model_call(monkeypatch: pytest.MonkeyPat
 
 # Each is a `model-runs` that gives no paragraph, and what the failure says of it.
 NO_PARAGRAPH = {
-    "a call that failed": ("echo rate limited >&2; exit 3", "exited 3: rate limited"),
+    "a call that failed": ('echo "rate limited: $*" >&2; exit 3', "exited 3: rate limited: .*--because checks"),
     "a call that failed and said so on stdout": ("echo credit is out; exit 1", "exited 1: credit is out"),
     "an empty answer": ("echo", "no paragraph"),
     "a call past its timeout": ("exec sleep infinity", "timed out"),
@@ -179,7 +180,7 @@ def test_a_model_that_gives_no_paragraph_fails_with_its_reason(tmp_path: Path, s
     stand_in.write_text(f"#!/bin/sh\n{script}\n")
     stand_in.chmod(0o755)
     with pytest.raises(Failure, match=why):
-        ask("opus", "medium", "A system prompt.", DIFF, model_runs=stand_in, timeout=0.5 if "sleep" in script else 60)
+        ask("opus", "medium", "A system prompt.", DIFF, "checks", model_runs=stand_in, timeout=0.5 if "sleep" in script else 60)
 
 
 if __name__ == "__main__":

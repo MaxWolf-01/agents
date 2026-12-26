@@ -505,11 +505,18 @@ def test_a_resumed_worker_is_sent_the_message_alone_unless_its_context_changed(l
     assert "DISPATCH_HARNESS=claude DISPATCH_DEFAULT_HARNESS=claude" in started(world)[0]
 
 
+def test_a_resume_whose_options_are_refused_leaves_the_ticket_and_the_host_as_they_were() -> None:
+    world = on_far(tickets=[a_ticket(SLUG, "review")], answers={"dispatch-ctl resume-options": Done(1, "dispatch-ctl: a resume says why\n")})
+    assert world.play("ctl", "resume", SLUG, "opus", "--because", "first") == 1
+    assert world.said == ["a resume says why"] and world.ticket(SLUG)["status"] == "review"
+    assert world.ran == [f"bash /mx/skills/dispatch/dispatch-ctl resume-options {SLUG} opus --because first"]
+
+
 def test_a_resume_fetches_and_imports_the_round_then_claims_a_ticket_in_review_again() -> None:
     world = resuming(tickets=[a_ticket(SLUG, "review")])
     assert world.play("ctl", "resume", SLUG, "opus") == 0
     order = [next(at for at, line in enumerate(world.ran) if part in line) for part in
-             (" fetch ", "tracker import", "tracker set", "dispatch-ctl resume")]
+             (" fetch ", "tracker import", "tracker set", "dispatch-ctl resume ")]
     assert order == sorted(order) and world.ticket(SLUG)["status"] == "claimed"
     assert world.play("ctl", "resume", SLUG, "opus") == 0
     assert not any("tracker set" in line for line in world.ran), "a claimed one is claimed already"

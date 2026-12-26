@@ -622,11 +622,58 @@
   #home .agent-hours .line { fill: none; stroke: var(--body); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
   #home .agent-hours .point { fill: var(--body); }
   #home .agent-hours .now { fill: var(--accent); stroke: var(--ground); stroke-width: 2; }
-  #home .agent-hours .beside { display: flex; flex-wrap: wrap; gap: 1.6em 3em; align-items: start; margin-top: 2em; }
-  #home .agent-hours .split { flex: 0 1 19em; }
-  #home .agent-hours .beside .scroll { flex: 1 1 30em; min-width: 0; margin-top: 0; }
-  #home .agent-hours .rest { fill: var(--rest); }
-  #home .agent-hours .legend { margin-top: 0.7em; }
+  #home .agent-hours .scroll:has(.worked) { margin-top: 2em; }
+  /* what the hours went on: a bar a week and a bar a role, the hours that stood still drawn beside the work */
+  #home .went { container-type: inline-size; margin-top: 2em; padding: 1.3em 1.4em; border: 1px solid var(--edge); border-radius: 5px; }
+  #home .went .views { display: flex; flex-wrap: wrap; gap: 0.3em 1.6em; }
+  #home .went .views button { font: 400 0.72em/1.6 var(--font-mono); color: var(--muted); border-bottom: 1px solid transparent; transition: color 150ms; }
+  #home .went .views button:hover { color: var(--accent); }
+  #home .went .views button[aria-pressed=true] { color: var(--strong); border-color: var(--accent); }
+  #home .went .purpose { display: grid; grid-template-columns: 10em 1fr; gap: 0.5em 1em; align-items: center; margin-top: 1.6em; }
+  #home .went .purpose .legend { grid-column: 2; margin: 0; }
+  #home .went .purpose .legend b { font-weight: 400; color: var(--strong); }
+  #home .went .foot { margin-top: 1.6em; }
+  #home .went .start:disabled { opacity: 0.45; cursor: default; }
+  #home .went .choices { display: flex; flex-wrap: wrap; gap: 0.5em; margin-top: 0.7em; }
+  #home .went .choices button { padding: 0.15em 0.9em; border: 1px solid var(--edge); border-radius: 999px; font: 0.72em/1.6 var(--font-mono); color: var(--muted); transition: color 150ms, border-color 150ms; }
+  #home .went .choices button:hover { border-color: var(--accent); color: var(--accent); }
+  #home .went .choices button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--ground); }
+  #home .went .legend { margin-top: 1em; }
+  #home .went .columns { position: relative; display: flex; height: 190px; margin: 1.8em 0 0 2.4em; }
+  #home .went .tick { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid color-mix(in srgb, var(--edge) 60%, transparent); }
+  #home .went .tick:first-child { border-color: var(--muted); }
+  #home .went .tick span { position: absolute; right: 100%; top: 0; transform: translate(-0.7em, -50%); }
+  #home .went .column { position: relative; flex: 1; display: flex; justify-content: center; align-items: flex-end; gap: 3px; border-radius: 5px; }
+  #home .went .column:hover { background: var(--wash-ink); }
+  #home .went .stack { position: relative; display: flex; flex-direction: column-reverse; width: 1.5em; height: 100%; }
+  #home .went .stack.still { width: 0.5em; margin-right: -0.7em; }
+  #home .went .stack i { flex: none; box-sizing: border-box; min-height: 3px; border-top: 2px solid var(--ground); border-radius: 2px; }
+  #home .went .stack b { font: 400 0.72em/1.4 var(--font-mono); color: var(--muted); align-self: center; padding-bottom: 0.2em; }
+  #home .went .column > .q { position: absolute; top: 100%; margin-top: 0.4em; white-space: nowrap; }
+  #home .went .reading { position: absolute; z-index: 3; bottom: calc(100% + 0.4em); left: 50%; display: none; padding: 0.5em 0.8em; border: 1px solid var(--edge); border-radius: 5px; background: var(--ground); font-size: 0.85em; line-height: 1.5; white-space: nowrap; pointer-events: none; }
+  #home .went .column .reading { bottom: auto; top: 0; left: calc(50% + 1.6em); }
+  #home .went .column:nth-last-child(-n + 3) .reading { left: auto; right: calc(50% + 1.6em); }
+  #home .went :is(:hover, :focus-visible) > .reading { display: block; }
+  #home .went .reading span { display: flex; align-items: center; gap: 0.5em; }
+  #home .went .reading span b { min-width: 2.8em; text-align: right; font: 400 0.9em/1.5 var(--font-mono); color: var(--strong); }
+  #home .went .swatch { flex: none; width: 0.7em; height: 0.7em; border-radius: 2px; }
+  #home .went .roles { margin-top: 3em; }
+  #home .went .role { display: grid; grid-template-columns: 10em 3.4em 1fr; gap: 1em; align-items: center; width: 100%; padding: 0.35em 0.25em; border-radius: 5px; text-align: left; color: var(--body); }
+  #home .went .role:hover { background: var(--wash-ink); color: var(--accent); }
+  #home .went .role > .q { text-align: right; white-space: nowrap; }
+  #home .went .bar { display: flex; gap: 2px; height: 18px; }
+  #home .went .bar > span { position: relative; border-radius: 3px; min-width: 1px; }
+  #home .went .bar > .still { margin-left: 8px; }
+  #home .went .parts:not([hidden]) { display: grid; grid-template-columns: max-content max-content max-content; gap: 0.2em 1.3em; padding: 0.4em 0 0.9em 15.6em; font-size: 0.92em; }
+  #home .went .parts .q { text-align: right; }
+  #home .went .parts > span:nth-child(3n + 1) { display: inline-flex; align-items: center; gap: 0.5em; }
+  @container (max-width: 34em) {
+    #home .went .role { grid-template-columns: 7.5em 3.4em 1fr; gap: 0.6em; }
+    #home .went .parts:not([hidden]) { padding-left: 0.3em; }
+    #home .went .purpose { grid-template-columns: 1fr; }
+    #home .went .purpose .legend { grid-column: 1; }
+    #home .went .column:nth-last-child(even) > .q { display: none; }
+  }
   #home .agent-hours .worked { width: 100%; }
   #home .agent-hours .worked :is(th, td):is(:first-child, :last-child) { text-align: left; white-space: normal; }
   #home .agent-hours .worked td { vertical-align: baseline; }
@@ -3834,8 +3881,8 @@ function numbers(h) {
 }
 
 // ---- the agent hours by week, as the hub's --agent-hours counts them (`container-hub --help`): the figures it marks for it a line each, a point a
-// week, or every figure as a table; and the tickets that took the most of them. What the figures are, and the kinds the
-// hours split into, is its to say.
+// week, or every figure as a table; what the hours went on, by week and by role; and the tickets that took the most of
+// them. What the figures, the roles and the parts are is its to say.
 
 let hoursTable = false;
 const oneDecimal = (n) => n?.toFixed(1) ?? "–";
@@ -3848,19 +3895,22 @@ function agentHours(h) {
     ...[["last 7 days", found.last_7_days], ...found.weeks.toReversed().map((w) => [dayOf(w.from), w])]
       .map(([name, w]) => [name, ...found.figures.map((f) => oneDecimal(w[f.key]))])];
   const tickets = [["ticket", "repo", "hours", ""], ...found.tickets.map((t) => [t.title, t.repo, oneDecimal(t.hours), t.became])];
-  const text = [rows, tickets].map((t) => t.map((r) => r.join("\t")).join("\n")).join("\n\n");
+  const went = wentTables(found);
+  const text = [rows, ...went, tickets].map((t) => t.map((r) => r.join("\t")).join("\n")).join("\n\n");
   const cells = (tag, row) => h("tr", {}, ...row.map((textContent, i) => h(tag, { textContent, title: (tag === "th" && found.figures[i - 1]?.says) || "" })));
+  const plainRow = (tag, row) => h("tr", {}, ...row.map((textContent) => h(tag, { textContent })));
   const counted = new Date(found.at * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   return [h("section", { className: "agent-hours" },
     h("div", { className: "foot" }, h("h3", { textContent: "agent hours by week" }),
       h("button", { className: "q link turn", dataset: { cap: "y" }, textContent: hoursTable ? "charts" : "table", onclick: turnHours,
         title: hoursTable ? "the figures over time (ctrl+alt+y)" : "every figure of every week, to copy as text (ctrl+alt+y)" }),
-      ...(hoursTable ? [h("button", { className: "q link copy", textContent: "copy", title: "both tables as tab-separated text",
+      ...(hoursTable ? [h("button", { className: "q link copy", textContent: "copy", title: "every table here as tab-separated text",
         onclick: (e) => copy(text, window, e.currentTarget, "the agent hours by week") })] : [])),
     ...(hoursTable ? [h("div", { className: "scroll" }, h("table", { className: "weeks" }, h("thead", {}, cells("th", rows[0])), h("tbody", {}, ...rows.slice(1).map((r) => cells("td", r))))),
+      ...went.map(([head, ...body]) => h("div", { className: "scroll" }, h("table", { className: "went-table" }, h("thead", {}, plainRow("th", head)), h("tbody", {}, ...body.map((r) => plainRow("td", r)))))),
       mostWorked(h, found)]
       : [h("div", { className: "lines" }, ...found.figures.filter((f) => f.chart).map((f) => weekLine(h, found, f))),
-        h("div", { className: "beside" }, weekSplit(h, found), mostWorked(h, found))]),
+        wentOn(h, found), mostWorked(h, found)]),
     h("p", { className: "q", textContent: `${found.note} Counted ${counted} from ${found.read.join(", ")}.` }))];
 }
 
@@ -3903,34 +3953,140 @@ function weekLine(h, found, f, W = 260, H = 64) {
     h("div", { className: "said" }, h("b", { textContent: oneDecimal(found.last_7_days[f.key]) }), h("span", { className: "q", textContent: "last 7 days" })), plot);
 }
 
-// The agent hours of each week as one bar, split by kind from the baseline up in the legend's order, the last kind the
-// rest; the legend has each kind's last 7 days.
-function weekSplit(h, found, W = 260, H = 84) {
-  const { label, says, of } = found.split, weeks = found.weeks, bw = W / weeks.length;
-  const kinds = of.map((key) => found.figures.find((f) => f.key === key));
-  const top = Math.max(...weeks.map((w) => of.reduce((sum, key) => sum + w[key], 0))) || 1;
-  const fill = (k) => (k === kinds.length - 1 ? "var(--rest)" : `var(--series-${k % 5 + 1})`);
-  const plot = h("div");
-  plot.innerHTML = `<svg viewBox="0 0 ${W} ${H + 18}" role="img"><line class="base" x1="0" x2="${W}" y1="${H}" y2="${H}"/>`
-    + weeks.map((w, i) => {
-      let y = H;
-      const bar = of.map((key, k) => {
-        const tall = w[key] / top * (H - 14);
-        y -= tall;
-        return tall > 0 ? `<rect x="${i * bw + 4}" y="${y}" width="${bw - 8}" height="${Math.max(0.5, tall - 1)}" fill="${fill(k)}"/>` : "";
-      }).join("");
-      const sum = of.reduce((a, key) => a + w[key], 0);
-      return bar + (sum ? `<text x="${(i + 0.5) * bw}" y="${y - 4}" text-anchor="middle">${Math.round(sum)}</text>` : "")
-        + `<rect class="week" x="${i * bw}" y="0" width="${bw}" height="${H}"><title></title></rect>`;
-    }).join("")
-    + `<text x="0" y="${H + 14}">${dayOf(weeks[0].from)}</text><text x="${W}" y="${H + 14}" text-anchor="end">this week</text></svg>`;
-  plot.firstChild.setAttribute("aria-label", `${label}, by week`);
-  plot.querySelectorAll(".week title").forEach((t, i) => {
-    t.textContent = [`week from ${dayOf(weeks[i].from)}`, ...kinds.map((f) => `${f.label}: ${oneDecimal(weeks[i][f.key])}`)].join("\n");
+// What the agent hours went on: a bar a week, of every role or of one, and a bar a role over the last 7 days that opens
+// into its parts. Hours that stood still are no work: they are in no bar's number, and stand beside it.
+let hoursOf = "all"; // the role the weeks are of
+const openRoles = new Set();
+const GROUP_INKS = { tests: "--accent", model: "--series-2", programs: "--series-1", waiting: "--series-4", still: "--edge" };
+const inkOf = (g) => `var(${GROUP_INKS[g.key] ?? "--rest"})`;
+const inGroup = (g, parts) => g.parts.reduce((sum, p) => sum + (parts[p.key] ?? 0), 0);
+const hoursOver = (groups, parts) => groups.reduce((sum, g) => sum + inGroup(g, parts), 0);
+/** A week's hours by part, of the roles named. */
+const partsOf = (week, roles) => roles.reduce((all, r) => {
+  for (const [part, hours] of Object.entries(week.activity[r.key] ?? {})) all[part] = (all[part] ?? 0) + hours;
+  return all;
+}, {});
+
+let wentView = "did"; // or "for", what the hours were for
+
+function wentOn(h, found) {
+  if (!found.activity) return ""; // a host on an older agent-hours counted
+  const view = (key, name) => h("button", { textContent: name, ariaPressed: String(wentView === key), dataset: { view: key }, onclick: () => {
+    wentView = key;
+    render();
+    $("home").querySelector(`.went [data-view="${key}"]`).focus({ preventScroll: true });
+  } });
+  const heading = found.purposes ? h("div", { className: "views" }, view("did", "what the agent hours went on"), view("for", "what they were for"))
+    : h("h3", { textContent: "what the agent hours went on" });
+  return h("div", { className: "went" }, heading, ...(found.purposes && wentView === "for" ? wentFor(h, found) : wentDid(h, found)));
+}
+
+// What a random sample of the last week's runs was for, as a model sorted their steps, and the button that has it sort
+// another, whose price stands beside it. From the press until the hub hears the sorting run, the tab holds the button.
+let sortAsked = 0; // when a sorting was asked for, in ms, and the hub had not yet said it runs
+const SORT_HEARD_MS = 20_000; // backstop: a sorting that never said it runs gives the button back
+
+function wentFor(h, found) {
+  const { result, failed, running, can_sort } = found.purposes;
+  if (running || (failed?.at ?? 0) * 1000 > sortAsked || (result?.at ?? 0) * 1000 > sortAsked) sortAsked = 0;
+  const when = (at) => DAY_CLOCK.format(at * 1000), names = Object.fromEntries(found.activity.roles.map((r) => [r.key, r.name]));
+  const inks = (result?.purposes ?? []).map((p, i) => (p.key === "unclear" ? "var(--rest)" : `var(--series-${i + 1})`));
+  const rows = Object.entries(result?.hours ?? {}).map(([role, hours]) => {
+    const whole = Object.values(hours).reduce((a, b) => a + b, 0) || 1;
+    const shown = result.purposes.map((p, i) => ({ ...p, ink: inks[i], share: (hours[p.key] ?? 0) / whole })).filter((p) => p.share >= 0.005);
+    return h("div", { className: "purpose", dataset: { role } }, h("span", { textContent: names[role] ?? role }),
+      h("span", { className: "bar" }, ...shown.map((p) => h("span", { style: `width:${p.share * 100}%;background:${p.ink}` }))),
+      h("span", { className: "legend q" }, ...shown.map((p) => h("span", { title: p.says }, h("i", { className: "swatch", style: `background:${p.ink}` }), `${p.name} `, h("b", { textContent: `${Math.round(p.share * 100)}%` })))));
   });
-  return h("figure", { className: "split" }, h("h3", { textContent: label, title: says }), plot,
-    h("div", { className: "legend q", title: "hours in the last 7 days" }, ...kinds.map((f, k) => h("span", { title: f.says }, h("i", { style: `background:${fill(k)}` }),
-      `${f.label} ${oneDecimal(found.last_7_days[f.key])}`))));
+  const busy = running || sortAsked;
+  return [...rows,
+    h("p", { className: "q sum", textContent: result
+      ? `Shares of the hours at work in ${result.runs.worker + result.runs.session} runs drawn at random from the 7 days before ${when(result.at)}: ${result.runs.worker} of workers, ${result.runs.session} sessions with you. Sonnet read their steps. In a comparison it gave 92% of the time the purpose a stronger model did.`
+      : "No sample has been sorted yet." }),
+    ...(failed ? [h("p", { className: "q failed", textContent: `The sorting of ${when(failed.at)} failed: ${failed.why}.${result ? " What stands here is the one before it." : ""}` })] : []),
+    ...(can_sort ? [h("div", { className: "foot" }, h("button", { className: "start", disabled: !!busy, textContent: busy ? "sorting" : "sort a fresh sample", onclick: () => sortPurposes(found.host),
+      title: "Sonnet reads the steps of about 30 of the last week's finished runs and sessions, which takes a few minutes. It also runs by itself once a week." }),
+    h("span", { className: "q price", textContent: running ? `at work since ${when(running.at)}` : busy ? "starting" : result ? `costs about $${result.cost.toFixed(2)}, as the last one did, and never over $2` : "costs under $2" }))] : [])];
+}
+
+async function sortPurposes(host) {
+  if (sortAsked) return;
+  const asked = sortAsked = Date.now();
+  render();
+  setTimeout(() => { if (sortAsked === asked) { sortAsked = 0; render(); } }, SORT_HEARD_MS);
+  const said = await post(host, "/api/sort-purposes", {});
+  if (said.ok) return;
+  if (sortAsked === asked) sortAsked = 0;
+  note(said.error);
+  render();
+}
+
+function wentDid(h, found) {
+  const { groups, roles } = found.activity, work = groups.filter((g) => g.work), still = groups.filter((g) => !g.work);
+  const lately = found.last_7_days, all = partsOf(lately, roles), known = found.activity.sleep_known_since;
+  const swatch = (g) => h("i", { className: "swatch", style: `background:${inkOf(g)}` });
+  const reading = (title, rows) => h("span", { className: "reading" }, h("span", { className: "q", textContent: title }),
+    ...rows.map(([g, hours, says]) => h("span", {}, swatch(g), h("b", { textContent: oneDecimal(hours) }), says)));
+  const worked = roles.filter((r) => lately.activity[r.key] || found.weeks.some((w) => w.activity[r.key]));
+  const choice = (key, name) => h("button", { textContent: name, ariaPressed: String(hoursOf === key), dataset: { role: key }, onclick: () => {
+    hoursOf = key;
+    render();
+    $("home").querySelector(`.went [data-role="${key}"]`).focus({ preventScroll: true });
+  } });
+
+  const weeks = found.weeks.map((w) => ({ from: w.from, parts: partsOf(w, roles.filter((r) => hoursOf === "all" || r.key === hoursOf)) }));
+  const most = Math.max(...weeks.map(({ parts }) => Math.max(hoursOver(work, parts), hoursOver(still, parts)))) || 1;
+  const step = [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200].find((n) => most / n <= 4) ?? 500, top = Math.ceil(most / step) * step;
+  const stack = (of, parts, className) => h("span", { className }, ...of.filter((g) => inGroup(g, parts)).map((g) =>
+    h("i", { style: `height:${inGroup(g, parts) / top * 100}%;background-color:${inkOf(g)}` })));
+  const column = ({ from, parts }) => {
+    const bar = stack(work, parts, "stack"), sum = hoursOver(work, parts);
+    if (sum) bar.append(h("b", { textContent: sum < 9.95 ? oneDecimal(sum) : Math.round(sum) }));
+    return h("div", { className: "column", tabIndex: 0 }, bar, stack(still, parts, "stack still"), h("span", { className: "q", textContent: dayOf(from) }),
+      reading(`week from ${dayOf(from)}`, groups.filter((g) => inGroup(g, parts)).map((g) => [g, inGroup(g, parts), g.name])));
+  };
+
+  const widest = Math.max(...worked.map((r) => hoursOver(groups, lately.activity[r.key] ?? {}))) || 1;
+  const role = (r) => {
+    const parts = lately.activity[r.key], whole = hoursOver(groups, parts), share = (hours) => `${Math.round(hours / whole * 100)}%`;
+    const detail = h("div", { className: "parts", hidden: !openRoles.has(r.key) }, ...groups.flatMap((g) => g.parts.filter((p) => parts[p.key] / whole >= 0.005).flatMap((p) => [
+      h("span", {}, swatch(g), p.name), h("span", { className: "q", textContent: `${oneDecimal(parts[p.key])} h` }), h("span", { className: "q", textContent: share(parts[p.key]) })])));
+    return [h("button", { className: "role", ariaExpanded: String(openRoles.has(r.key)), onclick: (e) => {
+      detail.hidden = !detail.hidden;
+      openRoles[detail.hidden ? "delete" : "add"](r.key);
+      e.currentTarget.ariaExpanded = String(!detail.hidden);
+    } }, h("span", { textContent: r.name }), h("span", { className: "q", textContent: `${oneDecimal(hoursOver(work, parts))} h` }),
+    h("span", { className: "bar" }, ...groups.filter((g) => inGroup(g, parts) / widest >= 0.002).map((g) =>
+      h("span", { className: g.work ? "" : "still", style: `width:${inGroup(g, parts) / widest * 100}%;background:${inkOf(g)}` },
+        reading(r.name, [[g, inGroup(g, parts), `${g.name}, ${share(inGroup(g, parts))}`]]))))), detail];
+  };
+
+  const stood = still.flatMap((g) => g.parts).filter((p) => all[p.key]).map((p) => `${oneDecimal(all[p.key])} ${p.name[0].toLowerCase()}${p.name.slice(1)}`);
+  return [h("div", { className: "choices" }, choice("all", "All"), ...worked.map((r) => choice(r.key, r.name))),
+    h("div", { className: "legend q" }, ...groups.filter((g) => inGroup(g, all) || weeks.some((w) => inGroup(g, w.parts))).map((g) => h("span", {}, swatch(g), g.name))),
+    h("div", { className: "columns" }, ...Array.from({ length: Math.round(top / step) + 1 }, (_, i) =>
+      h("div", { className: "tick", style: `bottom:${i * step / top * 100}%` }, h("span", { className: "q", textContent: String(i * step) }))), ...weeks.map(column)),
+    h("div", { className: "roles" }, h("h3", { textContent: "last 7 days, by who the agent was" }), ...worked.filter((r) => lately.activity[r.key]).flatMap(role)),
+    h("p", { className: "q sum", textContent: `The last 7 days' ${oneDecimal(lately.agent_hours)} agent hours are ${oneDecimal(hoursOver(work, all))} at work and ${oneDecimal(hoursOver(still, all))} standing still${stood.length ? ` (${stood.join(", ")})` : ""}.`
+      + (known === null || known > found.weeks[0].from ? ` When ${found.host} slept is known ${known === null ? "for no week" : `from ${dayOf(known)} on`}; hours it slept through before count as the call that was open.` : "") })];
+}
+
+/** The same as tables: the groups by week, the last 7 days on top, the last 7 days' parts by role, and the sample's hours
+ * by purpose. */
+function wentTables(found) {
+  if (!found.activity) return [];
+  const { groups, roles } = found.activity, parts = groups.flatMap((g) => g.parts), lately = found.last_7_days;
+  const row = (name, week) => { const of = partsOf(week, roles); return [name, ...groups.map((g) => oneDecimal(inGroup(g, of))), oneDecimal(week.agent_hours)]; };
+  const of = (r) => lately.activity[r.key] ?? {};
+  return [[["agent hours, week from", ...groups.map((g) => g.name), "all"], row("last 7 days", lately), ...found.weeks.toReversed().map((w) => row(dayOf(w.from), w))],
+    [["agent hours, last 7 days", ...roles.map((r) => r.name)], ...parts.map((p) => [p.name, ...roles.map((r) => oneDecimal(of(r)[p.key] ?? 0))]),
+      ["all", ...roles.map((r) => oneDecimal(hoursOver(groups, of(r))))]], ...purposesTable(found)];
+}
+function purposesTable(found) {
+  const sorted = found.purposes?.result;
+  if (!sorted) return [];
+  const roles = Object.keys(sorted.hours), name = (role) => found.activity.roles.find((r) => r.key === role)?.name ?? role;
+  return [[[`hours of a sample, ${dayOf(sorted.at)}`, ...roles.map(name)], ...sorted.purposes.map((p) => [p.name, ...roles.map((r) => oneDecimal(sorted.hours[r][p.key] ?? 0))])]];
 }
 
 // The tickets that took the most of the workers' hours in the last 7 days, each a link to its file on the host that

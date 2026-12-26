@@ -1,4 +1,4 @@
-"""Checks for cold-read and the mark it leaves.
+"""Checks for cold-read, over pages and texts, and the mark it leaves.
 
 The seam is `main`, with a stand-in for the browser, which hands it a page's screens, and one for the reader, which
 hands it an answer; the page's words themselves are read in Chromium, a full-path check. The oracle is
@@ -59,13 +59,14 @@ def judged(entry: int, verdict: str, least: str = "", instead: str = "") -> dict
 
 class Reader:
     """Answers each call with the next answers, or raises them where they are why there are none; keeps the prompts it was
-    given and the pictures it could open."""
+    given, the pictures it could open and why it was asked."""
 
     def __init__(self, *answers: dict | Unread) -> None:
-        self.answers, self.prompts, self.pictures = list(answers), [], []
+        self.answers, self.prompts, self.pictures, self.reasons = list(answers), [], [], []
 
-    def __call__(self, prompt: str, shots: Path) -> list[dict]:
+    def __call__(self, prompt: str, shots: Path, because: str) -> list[dict]:
         self.prompts.append(prompt)
+        self.reasons.append(because)
         self.pictures.append(sorted(p.name for p in shots.iterdir()))
         given = self.answers.pop(0)
         if isinstance(given, Unread):
@@ -106,13 +107,17 @@ def test_the_stops_come_first_and_ten_are_named_none_of_them_one_the_reader_woul
     assert [f["where"] for f in said["findings"]] == ["stop", *(f"said {n}" for n in range(9))]
 
 
-def test_an_edit_made_while_the_page_is_read_survives_and_the_page_counts_as_unread(page: Path, capsys: pytest.CaptureFixture) -> None:
-    def read(prompt: str, shots: Path) -> list[dict]:
+@pytest.mark.parametrize("name, kind", [("index.html", "page"), ("banks.md", "document")])
+def test_an_edit_made_while_a_file_is_read_survives_and_the_file_counts_as_unread(name: str, kind: str, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    page = tmp_path / name
+    page.write_text(PAGE)
+
+    def read(prompt: str, shots: Path, because: str) -> list[dict]:
         page.write_text(PAGE.replace("Two", "Three"))
         return []
 
     code, said = run(page, capsys, screens(words("Two banks")), read)
-    assert (code, said["unread"]) == (2, "the page changed while it was read")
+    assert (code, said["unread"]) == (2, f"the {kind} changed while it was read")
     assert page.read_text() == PAGE.replace("Two", "Three")
 
 
@@ -141,6 +146,7 @@ def test_a_reader_that_gives_no_answer_is_asked_again_with_the_words_alone(page:
     code, said = run(page, capsys, screens(words("Two banks")), read, pictures=("1.jpg",))
     assert (code, said["unread"], len(said["findings"])) == (1, "", 1)
     assert read.pictures == [["1.jpg"], []] and "1.jpg" not in read.prompts[1] and "1. [text] Two banks" in read.prompts[1]
+    assert read.reasons == ["first", "cut-off"]
     assert read_as(page.read_text()) == "read"
 
 
@@ -214,6 +220,83 @@ def test_findings_are_printed_with_where_they_stand_and_what_to_put_instead(page
     assert "2 findings, 1 of them a stop" in err
 
 
+def no_browser(page: str, shots: Path) -> list[dict]:
+    raise AssertionError("a text is not rendered")
+
+
+@pytest.mark.parametrize("name, text, third", [
+    ("uploads.md", "# Uploads\n\n\fThey retry.\r\n", "\fThey retry."),
+    ("panel.html", "<p>\n\n  {{ said }}</p>", "  {{ said }}</p>"),
+    ("retry", "#!/bin/sh\n\n  exec true\n", "  exec true"),
+])
+def test_a_text_is_read_by_its_own_line_numbers_and_left_as_it_is(name: str, text: str, third: str, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    file = tmp_path / name
+    file.write_bytes(text.encode())
+    read = Reader(answer(found(3, where="'it'"), found(0, where="the whole"), found(99, where="past the end"), found(99, where="")))
+    assert main(Args(str(file), json=True), no_browser, read) == 1
+    said = json.loads(capsys.readouterr().out)
+    assert [(f["where"], f["element"], f["text"]) for f in said["findings"]] == [("line 3, 'it'", "line 3", third), ("the whole", "", ""), ("past the end", "", "")]
+    assert name in read.prompts[0] and f"\n3. {third}" in read.prompts[0]
+    assert file.read_bytes() == text.encode()
+
+
+@pytest.mark.parametrize("name, content, why", [
+    ("core", b"a\0b", "not UTF-8 text"), ("old.html", "<p>Zwei Bänke</p>".encode("latin-1"), "not UTF-8 text"), ("rows.csv", b"a,b", "data"),
+    ("figure.svg", b"<svg/>", "a drawing"), ("empty.html", b" \n", "the file is empty"), ("show", None, "a directory"),
+    ("bundle.js", b"x" * 200_001, "its first line alone"),
+])
+def test_a_file_it_cannot_read_comes_back_unread_saying_why_and_unchanged(name: str, content: bytes | None, why: str, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    file = tmp_path / name
+    file.mkdir() if content is None else file.write_bytes(content)
+    code, said = run(file, capsys, [], Reader())
+    assert code == 2 and said["unread"].startswith(why)
+    assert content is None or file.read_bytes() == content
+
+
+def test_a_text_the_reader_answers_nothing_on_is_asked_of_once_and_unread_saying_why(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    file = tmp_path / "notes.md"
+    file.write_text("Two banks\n")
+    code, said = run(file, capsys, [], Reader(Unread("the reader gave no answer: exit 124"), answer(found(1))))
+    assert (code, said["findings"], said["unread"]) == (2, [], "the reader gave no answer: exit 124")
+
+
+def test_a_long_text_is_read_in_whole_lines_and_says_how_many_are_left(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    file = tmp_path / "long.py"
+    file.write_text(("x" * 99_999 + "\n") * 5)
+    read = Reader(answer())
+    _, said = run(file, capsys, [], read)
+    assert (len(said["screens"][0]["words"]), said["screens"][0]["more"]) == (2, 3)
+    assert read.prompts[0].endswith("3 more lines are not listed")
+
+
+@pytest.mark.parametrize("name, told, test, kinds", [
+    ("notes.md", "COLD-READER-DOCUMENT.md", "**Em dash overuse.**", ["unclear", "strike", "too much", "tell", "place", "missing"]),
+    ("Panel.tsx", "COLD-READER-SOURCE.md", "## The strike test", ["unclear", "mark", "control", "strike", "too much", "place", "missing"]),
+])
+def test_a_text_gets_the_reader_of_its_kind_and_is_on_no_side_of_the_trial(
+    name: str, told: str, test: str, kinds: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
+) -> None:
+    """In a directory whose pages are on the trial."""
+    file = tmp_path / "agent" / "show" / "banks" / name
+    file.parent.mkdir(parents=True)
+    file.write_text("Two banks\n")
+    ran = []
+
+    def model(command: list[str], **how) -> SimpleNamespace:
+        ran.append(command)
+        return SimpleNamespace(stdout=json.dumps({"structured_output": answer(found(1))}), stderr="", returncode=0)
+
+    monkeypatch.setattr(cold_read, "reader", partial(cold_read.reader, run=model))
+    assert main(Args(str(file)), no_browser) == 1
+    given = dict(zip(ran[0], ran[0][1:]))
+    assert SCRIPT.with_name(told).read_text() in given["--system-prompt"] and test in given["--system-prompt"]
+    assert "## The cold reader" in given["--system-prompt"] and "## One home per fact" in given["--system-prompt"]
+    assert "## Wordings the user judges" not in given["--system-prompt"] and "--tried" not in ran[0]
+    assert "`chat`" not in given["--system-prompt"]
+    assert json.loads(given["--schema"])["properties"]["findings"]["items"]["properties"]["kind"]["enum"] == kinds
+    assert "line 1, the count" in capsys.readouterr().out
+
+
 @pytest.fixture
 def coin(monkeypatch: pytest.MonkeyPatch) -> dict[str, bool]:
     """How the coin falls for each thing it is tossed on."""
@@ -242,11 +325,12 @@ def test_the_coin_decides_which_reader_a_page_gets_and_the_run_log_names_it(
         return SimpleNamespace(stdout=json.dumps({"structured_output": answers}), stderr="", returncode=0)
 
     page = str(tmp_path / where / "index.html")
-    assert cold_read.reader("the words", tmp_path, page, model) == findings
+    assert cold_read.reader("the words", tmp_path, "cut-off", page, model) == findings
     given = dict(zip(ran["command"], ran["command"][1:]))
     assert "## The strike test" in given["--system-prompt"] and "## Produce and present" not in given["--system-prompt"]
     assert SCRIPT.with_name(told).read_text() in given["--system-prompt"] and form in json.loads(given["--schema"])["properties"]
     assert ran["input"] == "the words" and given["--about"] == page
+    assert (given["--kind"], given["--because"]) == ("check", "cut-off")
     assert given.get("--tried") == (side and f"page-reader={side}")
 
 
@@ -280,7 +364,7 @@ def test_the_maker_is_told_nothing_of_the_side(tmp_path: Path, coin: dict[str, b
 @pytest.mark.parametrize("stdout, stderr, said", [("", "usage limit reached\n", "usage limit reached"), ('{"result": "no"}', "", '{"result": "no"}'), ("", "", "exit 1")])
 def test_a_reader_that_gave_no_findings_leaves_the_page_unread_saying_why(stdout: str, stderr: str, said: str, tmp_path: Path) -> None:
     with pytest.raises(Unread, match=said.replace("{", "\\{")):
-        cold_read.reader("", tmp_path, str(tmp_path / "page.html"), lambda command, **how: SimpleNamespace(stdout=stdout, stderr=stderr, returncode=1))
+        cold_read.reader("", tmp_path, "first", str(tmp_path / "page.html"), lambda command, **how: SimpleNamespace(stdout=stdout, stderr=stderr, returncode=1))
 
 
 def test_a_usage_error_and_a_run_that_fails_exit_3_and_help_0(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

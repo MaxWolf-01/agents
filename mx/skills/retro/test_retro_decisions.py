@@ -155,7 +155,7 @@ def test_a_resume_of_a_run_it_cannot_continue_is_refused_naming_it(change: dict,
 
 def asked(stage: decide.Stage, within: Reach, need: str) -> list[str]:
     """The values of one need on a stage's command line."""
-    return [arg.split("=", 1)[1] for arg in decide.launch(stage, RUN, within) if arg.startswith(f"--{need}=")]
+    return [arg.split("=", 1)[1] for arg in decide.launch(stage, RUN, within, "first") if arg.startswith(f"--{need}=")]
 
 
 def refused(command: str, stage: decide.Stage, within: Reach) -> bool:
@@ -182,7 +182,7 @@ def test_a_stage_writes_in_its_run_directory_alone_and_runs_no_command_but_gits_
             assert refused(f"git -C {d} {command}", stage, within), command
         assert refused(f"git -C {d} log -p -- a", stage, within) == stage.fresh
     assert refused(f"rm -rf {RUN}", stage, within) and refused("git -C /elsewhere log", stage, within)
-    line = decide.launch(stage, RUN, within)
+    line = decide.launch(stage, RUN, within, "first")
     assert line[line.index("--inherit") + 1] == "nothing"
 
 
@@ -247,7 +247,7 @@ def test_every_stage_runs_on_its_own_model_unless_the_run_names_one() -> None:
     own, named = (decide.stages_to_run(WORKFLOW, False, {}.get, *given) for given in (("", ""), ("claude-sonnet-5-5", "medium")))
     assert [(s.model, s.effort) for s in own] == [(s.model, s.effort) for s in WORKFLOW.stages]
     assert {(s.model, s.effort) for s in named} == {("claude-sonnet-5-5", "medium")}
-    line = decide.launch(named[-1], RUN, KINDS[WORKFLOW])
+    line = decide.launch(named[-1], RUN, KINDS[WORKFLOW], "first")
     assert [line[line.index(flag) + 1] for flag in ("--model", "--subagents", "--effort")] == ["claude-sonnet-5-5", "claude-sonnet-5-5", "medium"]
 
 
@@ -273,6 +273,13 @@ def test_a_resumed_run_runs_the_stages_that_left_out_a_file(lost: list[str], run
 
 def test_a_resumed_run_runs_synthesis_again_where_its_output_failed_its_check() -> None:
     assert names(decide.stages_to_run(WORKFLOW, True, (WRITTEN | synthesis("live", [FAST])).get, "", "")) == ["synthesize"]
+
+
+def test_a_stage_run_again_says_whether_the_one_before_it_was_cut_off_or_failed_its_check() -> None:
+    synthesis = WORKFLOW.stages[-1]
+    cut_off = {name: text for name, text in WRITTEN.items() if name != "report.md"}
+    assert [decide.why_started(synthesis, ran, read.get) for ran, read in ((False, cut_off), (True, cut_off), (True, WRITTEN | {"take-ups.json": "{"}))] == \
+        ["first", "cut-off", "checks"]
 
 
 def test_a_stage_that_failed_reads_apart_from_one_that_left_out_a_file_and_one_whose_output_fails_its_check() -> None:
