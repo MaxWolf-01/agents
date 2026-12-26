@@ -7,8 +7,9 @@ from pathlib import Path
 
 from base_harness import claimed
 from operation_hook import state
+from use_kept import keep_use
 
-ADAPTER_DEFINES = ("owns_status", "status", "account_of", "named_account")
+ADAPTER_DEFINES = ("owns_status", "status", "account_of", "named_account", "plan_of_limit")
 KEPT_FOR = 7 * 86400  # seconds a session's status is kept after its status line last ran
 WEEK, FIVE_HOURS = 7 * 86400, 5 * 3600  # in seconds
 
@@ -57,7 +58,7 @@ def read_status(payload: dict) -> tuple[object, Status]:
 
 
 def keep_status(adapter, status: Status, now: float) -> None:
-    """Keep `status` as the session's last:
+    """Keep limits that are new in the log of each plan's use, and `status` as the session's last:
 
         {"harness": str, "session": str, "home": str, "account": str, "at": float, "model": str, "effort": str,
          "context": {"used": float, "tokens": int},
@@ -74,6 +75,10 @@ def keep_status(adapter, status: Status, now: float) -> None:
     last = loaded_json(path)
     plan = {"harness": adapter.name, "home": str(status.home), "account": adapter.named_account() or adapter.account_of(status.home)}
     limits, limits_at = dated_limits(status, last, plan.items() <= last.items(), now)
+    if limits_at == now:
+        for limit in status.limits:
+            if account := adapter.plan_of_limit(limit, plan["account"]):
+                keep_use(f"{adapter.name}/{account}", [limit], now)
     write_whole(path, plan | {
         "session": status.session, "at": now, "model": status.model, "effort": status.effort,
         "context": {"used": status.context_used, "tokens": status.context_tokens},

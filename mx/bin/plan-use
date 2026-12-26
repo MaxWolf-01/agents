@@ -1,0 +1,115 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["tyro"]
+# ///
+"""How much of each plan's windows a span of time took, over their resets, as JSON.
+
+It reads what this host kept of the readings made on it anyway, and makes none. Use between a window's last reading and
+its reset is in no reading, nor is use before the first reading of a window that had begun before the span.
+
+JSON schema, with used in points, each a percent of one window, so that a span over a reset can take more than 100, and
+first and last the times of the span's first and last kept reading (one that repeats the reading before it is not kept):
+
+    [{"plan": "claude/personal", "window": "week|5h", "used": 63.0, "first": "ISO time", "last": "ISO time"}]
+
+Examples:
+
+    plan-use
+    plan-use --since 2026-12-21 --until 2026-12-28 | jq '.[] | select(.window == "week")'
+"""
+
+import json
+import sys
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from itertools import groupby
+from pathlib import Path
+from typing import Annotated
+
+import tyro
+from tyro.conf import arg
+
+sys.dont_write_bytecode = True  # its cache would land in mx's directory
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters"))
+from base_harness import FIVE_HOURS, WEEK  # noqa: E402
+from use_kept import use_log  # noqa: E402
+
+LENGTH = {"week": WEEK, "5h": FIVE_HOURS}
+SAME_RESET = 300  # seconds two readings of one reset may lie apart
+
+
+@dataclass(frozen=True)
+class Args:
+    since: Annotated[str, arg(metavar="ISO")] = ""
+    """Where the span starts, in local time where it names no zone; a week before its end by default."""
+
+    until: Annotated[str, arg(metavar="ISO")] = ""
+    """Where it ends; now by default."""
+
+
+def main() -> None:
+    args = tyro.cli(Args, description=__doc__)
+    until = epoch(args.until) if args.until else time.time()
+    print(json.dumps(used(kept(), epoch(args.since) if args.since else until - WEEK, until)))
+
+
+def epoch(said: str) -> float:
+    try:
+        return datetime.fromisoformat(said).timestamp()
+    except ValueError:
+        sys.exit(f"plan-use: {said} is no ISO time, as 2026-12-21 or 2026-12-21T09:00 is")
+
+
+def kept() -> list[dict]:
+    """The log's readings, less a line a power loss cut off."""
+    try:
+        lines = use_log().read_text().splitlines()
+    except FileNotFoundError:
+        return []
+    return [json.loads(line) for line in lines if line.endswith("}")]
+
+
+def used(readings: list[dict], since: float, until: float) -> list[dict]:
+    of = lambda r: (r["plan"], r["window"])
+    rows = []
+    for (plan, window), group in groupby(sorted(readings, key=of), of):
+        until_then = sorted((r for r in group if r["at"] <= until), key=lambda r: r["at"])
+        inside = [r["at"] for r in until_then if r["at"] >= since]
+        if inside:
+            rows.append({"plan": plan, "window": window,
+                         "used": round(sum(taken(p, since, LENGTH[window]) for p in periods(until_then)), 1),
+                         "first": iso(inside[0]), "last": iso(inside[-1])})
+    return rows
+
+
+def periods(readings: list[dict]) -> list[list[dict]]:
+    """The readings by the reset they run to, less those of a window nothing was used of yet, which has none."""
+    found: list[list[dict]] = []
+    for r in sorted((r for r in readings if r["resets_at"]), key=lambda r: r["resets_at"]):
+        if found and r["resets_at"] - found[-1][-1]["resets_at"] <= SAME_RESET:
+            found[-1].append(r)
+        else:
+            found.append([r])
+    return found
+
+
+def taken(period: list[dict], since: float, length: int) -> float:
+    """The points used of one period from `since` on. Sessions report late, so a lower reading after a higher one is an
+    old one, and the use at a time is the highest read until then."""
+    inside = [r for r in period if r["at"] >= since]
+    if not inside:
+        return 0
+    before = [r["used"] for r in period if r["at"] < since]
+    began_inside = period[0]["resets_at"] - length >= since
+    start = max(before) if before else 0 if began_inside else min(inside, key=lambda r: r["at"])["used"]
+    return max(start, *(r["used"] for r in inside)) - start
+
+
+def iso(at: float) -> str:
+    return datetime.fromtimestamp(at).astimezone().isoformat(timespec="seconds")
+
+
+if __name__ == "__main__":
+    main()

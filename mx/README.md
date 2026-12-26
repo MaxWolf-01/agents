@@ -68,6 +68,7 @@ The [reading list](../resources/README.md) has everything collected in December 
 - `glossary-lint`: check a `GLOSSARY.md` (`/mx:domain-modelling`).
 - `change-summary`: a cold reader's summary of a diff, for a PR (`/mx:github`).
 - `pick-model`: the model, effort and subscription a piece of work goes to, by its kind and what each subscription has left.
+- `plan-use`: how much of each subscription a span of time took, from the readings made on this host.
 - `model-runs`, `retro`: the log of model runs, and the retro that reads it.
 - `job`: run a long command in tmux and be told how it ended (`/mx:tmux`).
 - `container-hub`: the hub tab. `container-hub --port 8377` serves it at http://127.0.0.1:8377, and `container-hub open` hands it a page.

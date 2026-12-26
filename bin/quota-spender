@@ -541,6 +541,7 @@ class Account:
             self.reading = read_week(self.token)
             self.unread = None
             self.log({"type": "snapshot", "used": self.reading["used"]}, now)
+            keep_week(self.name, self.reading)
         except UsageUnread as e:
             self.unread = f"no usage reading: {e}"
             if e.token_refused:
@@ -629,6 +630,16 @@ def read_week(token: str, api: str = API) -> dict:
     except OSError as e:
         raise UsageUnread(f"the Messages call failed: {e}") from None
     return week_from_headers({k.lower(): v for k, v in headers.items()})
+
+
+def keep_week(account: str, week: dict) -> None:
+    """Keep the reading in mx's log of each plan's use."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mx/adapters"))
+    sys.dont_write_bytecode = True  # its cache would land in mx's directory
+    from base_harness import keep_plan, running
+
+    claude = running(PING["model"])
+    keep_plan(claude.name, claude.of_token(account, None, week, week["five_hour"] or {}))
 
 
 def week_from_headers(headers: dict[str, str]) -> dict:

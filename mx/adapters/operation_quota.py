@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from base_harness import implementing, running
 from operation_status import Limit
+from use_kept import keep_use
 
 ADAPTER_DEFINES = ("plans", "plan_of")
 
@@ -34,7 +35,19 @@ def plans(week_of: Callable[[str], dict | None]) -> list[tuple[str, Plan]]:
     `week_of` reads the week of an account the caller holds a token of: its percent `used`, when it `resets_at` (ISO),
     `five_hour`, the same two of its 5-hour window, or why it is `unread`, None where the account has none, and the
     `org` the token belongs to; or None where the caller holds none. It raises Unread where it cannot."""
-    return [(adapter.name, plan) for adapter in implementing("quota") for plan in adapter.plans(week_of)]
+    return [(adapter.name, plan) for adapter in implementing("quota") for plan in read_plans(adapter, week_of)]
+
+
+def read_plans(adapter, week_of: Callable[[str], dict | None]) -> list[Plan]:
+    """The plans of one base harness, as `plans` has them, each reading kept."""
+    read = adapter.plans(week_of)
+    for plan in read:
+        keep_plan(adapter.name, plan)
+    return read
+
+
+def keep_plan(harness: str, plan: Plan) -> None:
+    keep_use(f"{harness}/{plan.account}", [limit for limit in plan.limits if not limit.models], plan.read)
 
 
 def subscription(model: str, account: str) -> str:
