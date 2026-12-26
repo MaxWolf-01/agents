@@ -861,11 +861,11 @@ copier='use strict;
 call_tells() { [ "$call" = 1 ] && [ -e "/proc/$JOB_CALLER/exe" ] && mkdir "$dir/claim" 2>/dev/null; }
 
 # learn_agent on the runner's side. An answer that takes as long as a message may is not waited for: KILL, as the reminder
-# has its children ignore TERM.
+# has its children ignore TERM. MX_ASKS_FOR is what `job rm` finds it by.
 learn_as_caller() {
     local above
     read -r above 2>/dev/null < "$dir/above" || above=$(above_process "$JOB_CALLER")
-    learn_agent as_caller timeout -s KILL "$message_wait" env MX_ABOVE="$above"
+    learn_agent as_caller timeout -s KILL "$message_wait" env MX_ASKS_FOR="$dir" MX_ABOVE="$above"
 }
 
 # learn_as_caller in the reminder: for a run, and for a call that left its command running, killed or not, and has not
@@ -1458,14 +1458,10 @@ cmd_stop() {
 cmd_rm() {
     paths "${1:-}"
     [ -d "$dir" ] || die "no job '$name'"
-    local at sessions=
-    for at in "$meta" "$dir/prev/meta"; do
-        [ "$(job_state "" "$at")" != running ] || sessions+=,$(ps -o sid= -p "$(metaval pid "$at")" | tr -d ' ')
-    done
     forget
     # `timeout` puts what still asks for the agent in a process group of its own, which the session's hangup does not reach.
-    # After the job's files are gone, since a runner that finds them asks again.
-    [ -z "$sessions" ] || pkill -HUP -s "${sessions#,}" -f 'session-message address'
+    # After the job's files are gone, since a runner that finds them asks again. A run that was replaced asks for `prev/`.
+    pkill -HUP -f " MX_ASKS_FOR=${dir//[^[:alnum:]\/_-]/.}[/ ]"
     echo "removed $name"
 }
 
