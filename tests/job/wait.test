@@ -21,7 +21,7 @@ server=$(tmux display-message -p "#{pid}")
 cleanup() {
     # By its pid: a host may refuse a bare kill-server.
     kill "$server"
-    pkill -KILL -f "tee -a $JOB_STATE_DIR/" 2>/dev/null
+    pkill -KILL -f " $JOB_STATE_DIR/[^ ]*/log " 2>/dev/null
     pkill -f "^sleep [0-9]*\.$$\$" 2>/dev/null
     rm -rf "$scratch"
 }
