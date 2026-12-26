@@ -108,7 +108,7 @@ def main() -> int:
     if not command:
         sys.exit("a command to run comes after the options; --help shows some")
     # A git hook or alias exports the checkout it runs in, and every git here would act on that one.
-    for name in subprocess.run(["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True).stdout.split():
+    for name in on_host.git(Path.cwd(), "rev-parse", "--local-env-vars").split():
         if not name.startswith("GIT_CONFIG"):
             os.environ.pop(name, None)
     if outside := [path for path in options.bring if Path(path).is_absolute() or ".." in Path(path).parts]:
@@ -318,12 +318,12 @@ def bring(asked: Asked, top: Path, host: str, tree: str, number: int) -> None:
 
 def placed(asked: Asked, upcoming: Next, patient: bool) -> dict | None:
     """The reading (`hosts place --json`) of the machine the run goes to; None where none takes it, now or, if `patient`, within the hour."""
-    since, asking = time.monotonic(), [HOSTS, "place", asked.account, "--json", *(word for need in upcoming.needs for word in ("--needs", need))]
+    since, asking = time.monotonic(), ["place", asked.account, "--json", *(word for need in upcoming.needs for word in ("--needs", need))]
     while True:
-        answer = subprocess.run(asking, capture_output=True, text=True)
+        answer = hosts(*asking)
         if answer.returncode == 0:
             return json.loads(answer.stdout)[0]
-        if answer.returncode == NO_LIST and subprocess.run([HOSTS, "targets"], capture_output=True).returncode == NO_LIST:
+        if answer.returncode == NO_LIST and hosts("targets").returncode == NO_LIST:
             return this_machine(asked, upcoming.needs)
         if answer.returncode not in (UNPLACED, WAITS):
             sys.exit(f"`hosts place` failed: {answer.stderr.strip()}")
@@ -339,12 +339,19 @@ def placed(asked: Asked, upcoming: Next, patient: bool) -> dict | None:
 
 def this_machine(asked: Asked, needs: Sequence[str]) -> dict | None:
     """This machine, if it offers `needs`; `--or-here` takes it however many of its slots are held."""
-    offers = subprocess.run([HOSTS, "offers", *(need for need in needs if "=" not in need)], stdout=subprocess.PIPE, text=True, check=True).stdout.split()
+    answer = hosts("offers", *(need for need in needs if "=" not in need))
+    if answer.returncode:
+        sys.exit(f"`hosts offers` failed: {answer.stderr.strip()}")
+    offers = answer.stdout.split()
     most = max((int(word[4:-1]) for word in offers if word.startswith("mem=")), default=0)
     if held_to(needs) > most or any(need not in offers for need in needs if "=" not in need):
         say(f"this machine does not offer {' '.join(needs)}")
         return None
     return {"target": on_host.this_host(), "offers": [word for word in offers if "=" not in word], "most_kb": most * 1048576, "slot": not asked.or_here}
+
+
+def hosts(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([HOSTS, *args], capture_output=True, text=True)
 
 
 def show(new: bytes) -> None:

@@ -24,6 +24,7 @@ import pytest
 
 import on_host
 import placed
+import prompting
 import retro_decisions
 import retro_run
 from retro_checks import FIRST, SINCE, SLOW_SUITE, Transcript, git, last_logged
@@ -281,6 +282,7 @@ def test_a_placed_runs_stages_get_what_they_read_and_no_more_and_its_report_is_c
     assert "claude-sonnet-5-5" in (stub / "lens pass.argv").read_text().split()
     assert git(agent, "show", "HEAD:retro/report.md") == (run / "report.md").read_text()
     assert list((run / "sessions").glob("*.md")), "the digests were collected here"
+    assert (run / prompting.READINGS).read_text(), "what the models made there of max's messages is here for the next run"
     log = (run.parents[1] / "runs.log").read_text()
     assert [log.count(line) for line in ("synthesize done", " started: ", "committed ")] == [1, 1, 1]
     assert list((worker / ".cache/mx-runs").iterdir()) == [], "nothing of the run stays on the host"

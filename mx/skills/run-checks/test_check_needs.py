@@ -2,9 +2,11 @@
 process on a scratch project."""
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
+import check_needs
 from one_machine import one_machine
 
 TESTS = """
@@ -91,6 +93,35 @@ def test_a_file_that_skips_itself_as_it_is_imported_is_reported(ran, pytester: p
     pytester.makepyfile(test_f="import pytest; pytest.importorskip('no_such_module')")
     _, report = ran("", "test_f.py")
     assert [line["test"] for line in report] == ["test_f.py"] and "no_such_module" in report[0]["skipped"]
+
+
+def test_a_pytest_that_a_test_starts_reports_nothing_and_runs_all_it_was_given(ran, pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> None:
+    report, only = pytester.path / "report", pytester.path / "only"
+    report.write_text("")
+    only.write_text("elsewhere.py::test\n")
+    for name, value in dict(CHECK_OFFERS="gpu mem=8G", CHECK_ONLY=str(only), PYTEST_CURRENT_TEST="a test (call)").items():
+        monkeypatch.setenv(name, value)
+    pytester.runpytest_inprocess("-p", "check_needs", "-p", "no:cacheprovider").assert_outcomes(passed=4, skipped=1, xfailed=1)
+    assert report.read_text() == ""
+
+
+def test_each_of_several_workers_collects_the_tests_and_one_reports_them(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CHECK_REPORT", str(tmp_path / "report"))
+    monkeypatch.setenv("CHECK_OFFERS", "gpu")
+    test = SimpleNamespace(nodeid="t.py::test", iter_markers=lambda name: [pytest.mark.needs("gpu").mark])
+    for worker in ("gw0", "gw1"):
+        config = SimpleNamespace(option=SimpleNamespace(collectonly=False), workerinput={"workerid": worker})
+        check_needs.Needs(config).pytest_collection_finish(SimpleNamespace(items=[test]))
+    assert [json.loads(line) for line in (tmp_path / "report").read_text().splitlines()] == [dict(test="t.py::test", needs=["gpu"], here=True)]
+
+
+def test_a_machine_is_asked_what_it_offers_where_no_run_says(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CHECK_OFFERS", raising=False)
+    monkeypatch.setattr(check_needs.subprocess, "run", lambda command, **_: SimpleNamespace(stdout="gpu\nmem=8G\n"))
+    assert check_needs.offered() == {"gpu", "mem=8G"}
+    monkeypatch.setattr(check_needs, "__file__", str(tmp_path / "copied/to/here/check_needs.py"))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert check_needs.offered() == set(), "a machine without `hosts` offers its commands alone"
 
 
 @pytest.mark.starts_process

@@ -6,13 +6,18 @@ misses = 2077
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/bin/hosts"]
-misses = 160
+misses = 136
 held_by = ["tests/hosts/*.test"]
 
 # What is left talks to git and to other hosts.
 ["mx/skills/retro/placed.py"]
-misses = 92
+misses = 52
 held_by = ["mx/skills/retro/test_placed.py"]
+
+# What is left follows a run's output as it comes.
+["mx/skills/run-checks/on_host.py"]
+misses = 18
+held_by = ["mx/skills/run-checks/test_run_checks.py"]
 
 # What is left performs the steps: git, ssh, and the terminal.
 ["mx/skills/dispatch/dispatch.py"]

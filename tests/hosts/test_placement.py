@@ -158,3 +158,47 @@ def test_a_locked_home_is_drawn_on_a_terminal(monkeypatch: pytest.MonkeyPatch, n
     said = hosts.render(LOCKED, {"host": "box", "user": "agent"}, answer("locked=1"))
     assert drawn.format("  /home locked: no worker can run until `hosts unlock box`") in said
     assert not no_color or "\033" not in said
+
+
+# --- what `hosts place` and `hosts offers` print, given what the machines answer
+
+UP = ["held=1", "slots=6", "arch=x86_64", "memtotal_kb=16777216", "memavail_kb=9000000", "pressure=2.50"]
+
+
+def test_a_placement_prints_the_hosts_that_take_the_spawn_or_why_none_does(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    monkeypatch.setattr(hosts, "worker_entries", lambda: [entry(account="personal", isolated=True), entry(user="work", account="work")])
+    monkeypatch.setattr(hosts, "probe", lambda said, needs=(): answer(*UP, *(f"command={need}" for need in needs if need == "nix")))
+
+    def placed(*needs: str, account: str = "personal", as_json: bool = False) -> tuple[int, str, str]:
+        with pytest.raises(SystemExit) as done:
+            hosts.Place(account, needs, as_json).run()
+        return done.value.code, *capsys.readouterr()
+
+    assert placed("nix")[:2] == (0, "agent@box\tisolated\n")
+    code, out, _ = placed("nix", as_json=True)
+    assert code == 0 and [(one["target"], one["offers"]) for one in json.loads(out)] == [("agent@box", ["docker", "nix", "x86_64"])]
+    code, out, said = placed("notify-send")
+    assert (code, out) == (1, "") and "no host on account personal that offers notify-send" in said
+    monkeypatch.setattr(hosts, "probe", lambda said, needs=(): answer(*UP, "held=6"))
+    assert placed("a b")[0] == 2
+
+
+def test_a_machine_offers_what_is_read_off_it_and_what_its_entry_says(tmp_path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    monkeypatch.setattr(hosts, "here", lambda: "agent@box")
+    monkeypatch.setattr(hosts, "worker_entries", lambda: [entry(withholds=["kvm"])])
+    monkeypatch.setattr(hosts, "probe", lambda said, words: answer(*UP, "kvm=1", *(f"command={word}" for word in words)))
+    (tmp_path / "list.json").touch()
+    for listed, offered in (("list.json", "docker nix x86_64 mem=16G"), ("none.json", "kvm nix x86_64 mem=16G")):
+        monkeypatch.setattr(hosts, "MACHINES", tmp_path / listed)
+        hosts.Offers(("nix",)).run()
+        assert capsys.readouterr().out.split() == offered.split()
+
+
+def test_this_machine_is_asked_without_ssh_and_only_words_are_looked_up_as_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[list[str]] = []
+    monkeypatch.setattr(hosts, "here", lambda: "agent@box")
+    monkeypatch.setattr(hosts.subprocess, "run", lambda command, **_: asked.append(command) or hosts.subprocess.CompletedProcess(command, 0, "arch=x86_64\n", "said"))
+    assert [read.get("arch") for read in hosts.probe_all([entry(), entry(host="far")], ("nix", "mem=4G"))] == ["x86_64", "x86_64"]
+    here, far = sorted(asked, key=lambda command: command[0])
+    assert here[-4:] == far[-4:] == ["bash", "-s", "--", "nix"]
+    assert (here[0], far[0], far[-5]) == ("env", "ssh", "agent@far")

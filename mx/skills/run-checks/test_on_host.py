@@ -3,9 +3,10 @@ the checks of those who send them: test_placed.py, test_run_checks.py and test_d
 
 import fcntl
 import os
+import shlex
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,110 @@ def test_what_uv_set_to_run_a_script_leaves_its_environment_and_the_callers_stay
     env = {"VIRTUAL_ENV": "/cache/mq-1", "UV": "/bin/uv", "UV_RUN_RECURSION_DEPTH": "1", "UV_OFFLINE": "1", "PATH": "/cache/mq-1/bin:/home/me/bin:/usr/bin"}
     on_host.leave_uvs_environment(env)
     assert env == {"UV_OFFLINE": "1", "PATH": "/home/me/bin:/usr/bin"}
+
+
+class Commands:
+    """Stands in for `on_host.ran`: what each step's command prints, by a word of it, and the commands it was given."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, prints: dict[str, str] | None = None) -> None:
+        self.prints, self.given = prints or {}, []
+        monkeypatch.setattr(on_host, "ran", self.ran)
+
+    def ran(self, step: str, command: Sequence[str], check: bool = True, given: str = "", env: dict[str, str] | None = None) -> str:
+        self.given.append((step, list(command), given))
+        return next((said for word, said in self.prints.items() if word in f"{step} {' '.join(command)}"), "")
+
+    def fed(self, word: str) -> list[str]:
+        """What the commands of the steps with this word read."""
+        return [given for step, command, given in self.given if word in f"{step} {' '.join(command)}"]
+
+    def pushed(self) -> list[list[str]]:
+        """The refspecs of each push."""
+        return [command[command.index("--no-verify") + 2:] for _, command, _ in self.given if "push" in command]
+
+
+COPIES = ".cache/mx-kept/a.git\ttip shared stranger\nrepos/dispatch/b.git\tstranger\n"
+
+
+def test_a_host_takes_from_its_copies_what_the_repo_here_knows_and_lacks_the_rest(monkeypatch: pytest.MonkeyPatch) -> None:
+    commands = Commands(monkeypatch, {"list its copies": COPIES, "--batch-check": "tip commit\nshared commit\nstranger missing\n", "--is-shallow": "false\n",
+                        "what its copies hold": ".cache/mx-runs/t/repos/0.git\tshared\n", "--disk-usage": "1234\n"})
+    assert on_host.lacking("u@box", "t", [on_host.Sent(Path("/r"), "src", "c0ffee")]) == [1234]
+    (wanted,) = commands.fed("what its copies hold")
+    bare, copy, common = wanted.rstrip("\n").split("\t")
+    assert (bare, copy, set(common.split())) == (".cache/mx-runs/t/repos/0.git", ".cache/mx-kept/a.git", {"tip", "shared"}), "b.git holds nothing of it"
+    assert commands.fed("--disk-usage") == ["^shared\n"], "only what the fetch brought is counted as there"
+
+
+def test_a_shallow_repo_takes_nothing_from_a_hosts_copies(monkeypatch: pytest.MonkeyPatch) -> None:
+    commands = Commands(monkeypatch, {"list its copies": COPIES, "--is-shallow": "true\n", "--disk-usage": "9\n"})
+    assert on_host.lacking("u@box", "t", [on_host.Sent(Path("/r"), "src", "c0ffee")]) == [9]
+    assert commands.fed("what its copies hold") == [""] and commands.fed("--disk-usage") == [""]
+
+
+@pytest.mark.parametrize(("shallow", "head", "pushes"), [
+    ("false", "c0ffee", [["+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*", "c0ffee:refs/sent/head"]]),
+    ("false", "refs/heads/main", [["+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"]]),
+    ("true", "c0ffee", [["+refs/heads/main:refs/heads/main"], ["+refs/tags/v1:refs/tags/v1"], ["c0ffee:refs/sent/head"]])])
+def test_a_repo_is_sent_with_its_branches_its_tags_and_the_commit_no_branch_holds(
+        monkeypatch: pytest.MonkeyPatch, shallow: str, head: str, pushes: list[list[str]]) -> None:
+    commands = Commands(monkeypatch, {"--is-shallow": shallow, "--git-common-dir": "/home/me/r/.git\n", "for-each-ref": "refs/heads/main\nrefs/tags/v1\n"})
+    on_host.send("u@box", "t", [on_host.Sent(Path("/home/me/r/worktree"), "src", head)])
+    assert commands.pushed() == pushes
+    branch = head if head.startswith("refs/") else ""
+    assert commands.fed("rebuild") == [f"src\t/home/me/r\t%home%me%r\t{branch}\n"], "a worktree's copy is its main checkout's"
+
+
+@pytest.mark.parametrize(("said", "fills"), [("empty\n", True), ("", False)])
+def test_a_bare_repo_is_filled_from_the_copies_until_a_push_has_reached_it(monkeypatch: pytest.MonkeyPatch, said: str, fills: bool) -> None:
+    commands = Commands(monkeypatch, {"--is-shallow": "false"})
+    commands.prints["make repos/dispatch/b.git"] = said
+    on_host.bare_repo("u@box", Path("/r"), "repos/dispatch/b.git")
+    assert bool(commands.fed("what its copies hold")) == fills
+
+
+def test_a_bare_repos_home_is_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+    Commands(monkeypatch, {"--git-common-dir": "/srv/r.git\n"})
+    assert on_host.home_of(Path("/srv/r.git")) == Path("/srv/r.git")
+
+
+@pytest.mark.parametrize("slot", [True, False])
+def test_a_run_takes_a_slot_of_its_machine_unless_it_is_told_not_to(monkeypatch: pytest.MonkeyPatch, slot: bool) -> None:
+    commands = Commands(monkeypatch)
+    on_host.start("u@box", "t", "echo it", "a word", slot=slot)
+    assert commands.fed("write script") == ["echo it"]
+    (run,) = commands.fed("start the run")
+    assert ("host-slots take" in run) == slot
+
+
+def test_a_run_is_removed_only_where_its_host_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    commands = Commands(monkeypatch, {"remove the tree": "removed\n"})
+    assert on_host.remove("u@box", "t")
+    commands.prints = {}
+    assert not on_host.remove("u@box", "t")
+
+
+def test_another_host_is_reached_over_ssh_and_this_one_without(monkeypatch: pytest.MonkeyPatch) -> None:
+    here = on_host.this_host()
+    assert on_host.reaching(here, "echo hi", "a b") == ["bash", "-c", "echo hi", "mx", "a b"]
+    *_, host, line = on_host.reaching("u@box", "echo hi", "a b")
+    assert (host, shlex.split(line)) == ("u@box", ["bash", "-c", "echo hi", "mx", "a b"])
+    assert on_host.address(here, "x") == str(Path.home() / "x") and on_host.address("u@box", "x") == "u@box:x"
+    commands = Commands(monkeypatch)
+    on_host.make("u@box", "t", replacing="r")
+    on_host.copy("bring it", "u@box:x", "x")
+    assert [command[0] for _, command, _ in commands.given] == ["ssh", "rsync"]
+
+
+def test_a_step_that_fails_ends_the_call_by_its_name_and_reason(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    done = subprocess.CompletedProcess([], 1, "out", "one\n\ntwo\n")
+    monkeypatch.setattr(on_host.subprocess, "run", lambda *_, **__: done)
+    with pytest.raises(SystemExit, match="could not send it: one; two"):
+        on_host.ran("send it", ["git"])
+    assert on_host.ran("send it", ["git"], check=False) == "out" and capsys.readouterr().err == "one\n\ntwo\n"
+    done.stderr = ""
+    with pytest.raises(SystemExit, match="could not send it: exited 1"):
+        on_host.ran("send it", ["git"])
 
 
 def test_a_wait_outlasts_a_connection_that_drops_after_hours_and_ends_after_an_hour_of_silence() -> None:

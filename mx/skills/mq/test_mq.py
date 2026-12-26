@@ -537,6 +537,7 @@ def test_a_killed_callers_request_holds_nobody_up(repo: Path, tmp_path: Path) ->
         run = queue(repo, "merge", "next", "--into", "master", "--check", "true")
         gate.write_text("")
         held_open_by_the_check.read()
+        killed.stderr.read()  # to its end, once what runs the check has ended too
 
     assert json.loads(listed_after_the_kill) == [], "a request with no caller is in no list"
     assert run.returncode == 0 and "running now: next into master" in run.stderr
