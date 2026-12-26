@@ -907,6 +907,10 @@ with sync_playwright() as pw:
         page.click("#rest-landed > summary")
         page.reload()
         out["rests"] = page.evaluate("[...document.querySelectorAll('.rest')].map((d) => [d.id, d.open])")
+        file = Path(args["file"])
+        file.write_text(file.read_text().replace('<details class="rest" id="rest-next">', '<details class="rest" id="rest-new" open><summary>New</summary></details><details class="rest" id="rest-next">'))
+        page.reload()
+        out["new"] = page.evaluate("document.querySelector('#rest-new').open")
     elif scenario == "folds":
         context, page = open_page(args["width"], 1400)
         HEADS = [".said.more", "#rest-next", "#rest-landed", ".past-list", "#artefacts .chats"]
@@ -1833,8 +1837,9 @@ def folded_page(page: Path, second: str) -> list[str]:
 @pytest.mark.starts_process
 def test_a_chat_turn_folded_in_the_timeline_is_marked_on_the_fold(waiting_page: Path) -> None:
     ids = folded_page(waiting_page, filler(2))
-    seen = probe(waiting_page, "chats")
+    seen = probe(waiting_page, "chats", file=str(waiting_page))
     assert seen["rests"] == [["rest-next", False], ["rest-landed", True]], "each fold as the reader left it"
+    assert seen["new"], "a fold the reader has not met is as the page was rendered"
     assert seen["log"] == "chat Noted.", "the log's head names a chat turn by its first line"
     assert seen["folded"] == {"open": False, "marked": ["2 chat replies"], "turn": ids[1]}
     assert seen["opened"] == {"open": True, "marked": ["2 chat replies"], "turn": ids[1]}

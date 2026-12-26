@@ -312,6 +312,13 @@ button.id:hover { color: var(--accent); }
 /* what a later session took over, which its page holds now */
 .t-on { margin: 0.2rem 0 0.9rem; color: var(--muted); font-size: 0.86rem; line-height: 1.5; }
 .t-on a { color: var(--accent); }
+/* a thread the context before left without a home: its title, the user's words, and the priority it was filed at or why it was dropped */
+.t-thread { display: grid; gap: 0.1rem; margin: 0.3rem 0 0.7rem; color: var(--body); font-size: 0.93rem; line-height: 1.4; overflow-wrap: anywhere; }
+.t-thread a { color: var(--accent); text-decoration: none; }
+.t-thread a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.t-thread q { font-style: italic; font-size: 0.86rem; }
+.t-thread span, .t-thread-head { color: var(--muted); font-size: 0.86rem; }
+.t-thread-head { margin: 0.6rem 0 0.2rem; }
 /* what was answered: folded to its count under what waits, a row its tag, its words and its answer */
 .past-list { margin-top: 0.9rem; }
 .past-list[hidden] { display: none; }

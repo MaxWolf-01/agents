@@ -1,0 +1,392 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pytest", "tyro", "pyyaml", "markdown-it-py[linkify]"]
+# ///
+"""Checks for `thread_reader.py` and for the pickup that starts it. Run: uv run test_thread_reader.py
+
+The seams are `read_and_file` and `pickup.read_for_threads`, over a session's directory and transcript in a scratch home, and
+the page of the session that picked the handoff up. git, the model and `tracker` stand in at `subprocess.run`; the last check
+runs all of it, with a `claude` on PATH that answers at once.
+The oracle is the acceptance criteria of the ticket a-reader-files-threads-without-a-home.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+import agent_repo
+import found_threads
+import pickup
+import session_page
+import thread_reader as reader
+from session_checks import text_of
+
+OLD, NEW, THIRD = (f"{n}0000000-0000-0000-0000-000000000000" for n in "123")
+AT = 1_798_000_000
+LAMP = """---
+status: open
+---
+
+# Lamp dims
+
+## Brief
+
+The lamp dims
+at dusk.
+"""
+THREAD = {"thread": "The user wants the lamp to answer to its name.", "words": "what if the lamp had a name", "why": "never answered", "nearest": "lamp-dims",
+          "why_not": "it is about dusk", "tracker": "lamp", "title": "The lamp's name", "priority": 3, "why_priority": "a happy aside", "size": "S"}
+
+
+class Machine:
+    """What git, `model-runs` and `tracker` answer, as `subprocess.run` hands it on."""
+
+    def __init__(self) -> None:
+        self.held = {"tickets/lamp-dims.md": LAMP, "tickets/no-heading.md": "Fix it", "decisions/0001-one-lamp.md": "# One lamp", "research/deep/er/x.md": "# No"}
+        self.answer: dict = {"employers_work": False, "threads": [THREAD]}
+        self.model: Callable[[], tuple[int, str, str]] = lambda: (0, json.dumps({"structured_output": self.answer, "total_cost_usd": 0.2}), "")
+        self.refuses = ""
+        self.commit = "c0ffee"
+        self.given = self.system = ""
+        self.schema: dict = {}
+        self.filed: list[tuple[Path, list[str], str]] = []
+
+    def run(self, argv: list[str], input: str | bytes = "", cwd: Path | None = None, **_: object) -> subprocess.CompletedProcess:
+        def done(out: str = "", code: int = 0, err: str = "") -> subprocess.CompletedProcess:
+            return subprocess.CompletedProcess(argv, code, out, err)
+        program, *args = argv
+        if program == str(reader.TRACKER):
+            self.filed.append((cwd, args, input))
+            return done("", 1, self.refuses) if self.refuses else done(f"{cwd}/agent/tickets/{args[1]}.md\n")
+        if program == str(reader.MODEL_RUNS):
+            self.given, self.schema, self.system = input, json.loads(args[args.index("--schema") + 1]), args[args.index("--system-prompt") + 1]
+            code, out, err = self.model()
+            return done(out, code, err)
+        assert program == "git", f"nothing here is to run {argv}"
+        match args[2:]:
+            case ["show", "beef:handoffs/2026-12-23-lamp.md"]:
+                return done("The dimmer is next. \"Paint it red\", he said.")
+            case ["rev-list", *_]:
+                return done(f"{self.commit}\n")
+            case ["ls-tree", *_]:
+                return done("\n".join(self.held))
+            case ["log", *_]:
+                return done("tickets/old-lamp.md\ntickets/lamp-dims.md\n")
+            case ["cat-file", *_]:
+                texts = [self.held[name.partition(":")[2]].encode() for name in input.decode().splitlines()]
+                return subprocess.CompletedProcess(argv, 0, b"".join(b"sha blob %d\n%s\n" % (len(t), t) for t in texts), b"")
+        return done("", 128, "fatal: no such path")
+
+
+@pytest.fixture
+def machine(monkeypatch: pytest.MonkeyPatch) -> Machine:
+    machine = Machine()
+    monkeypatch.setattr(subprocess, "run", machine.run)
+    monkeypatch.setattr(agent_repo, "main_checkout", lambda start: None)
+    monkeypatch.setattr(reader.time, "time", lambda: AT + 20000.0)
+    return machine
+
+
+@pytest.fixture
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The account the sessions run on, beside two projects; NEW picked up OLD's handoff and is the one the check runs in."""
+    for project in ("lamp", "kettle", "work/shop"):
+        (tmp_path / project / "agent" / "tickets").mkdir(parents=True)
+    for variable in ("DISPATCH_WORKLOG", "CLAUDE_CODE_SESSION_ATTENDED", "ANTIGRAVITY_CONVERSATION_ID", "MX_THREAD_READER"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", NEW)
+    monkeypatch.setenv("JOB_STATE_DIR", str(tmp_path / "jobs"))
+    monkeypatch.setattr(reader, "WORK", tmp_path / "work")
+    for session, before in ((OLD, ""), (NEW, OLD), (THIRD, OLD)):
+        directory = tmp_path / "claude" / "session-pages" / session
+        (directory / "turns").mkdir(parents=True)
+        (directory / "agent-repo").write_text(f"{tmp_path / 'lamp' / 'agent'}\n")
+        transcript = tmp_path / "claude" / "projects" / "-lamp" / f"{session}.jsonl"
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        transcript.write_text("")
+        if before:
+            (directory / "previous").write_text(f"{before}\n")
+    for session in (OLD, NEW):
+        (tmp_path / "claude" / "session-pages" / session / "index.html").write_text("the page as it opened")
+    return tmp_path / "claude"
+
+
+def said(home: Path, *entries: tuple) -> None:
+    """Writes OLD's transcript: (minute, "user" or "assistant", text or content blocks), each made in the lamp project."""
+    lines = [{"type": who, "timestamp": f"2026-12-23T08:{minute:02d}:00+00:00", "uuid": str(minute), "cwd": "" if who == "assistant" else str(home.parent / "lamp"),
+              "message": {"role": who, "content": text if who == "user" or isinstance(text, list) else [{"type": "text", "text": text}]}} for minute, who, text in entries]
+    (home / "projects" / "-lamp" / f"{OLD}.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+
+
+HANDOFF = ("beef", "handoffs/2026-12-23-lamp.md")
+
+
+def read(home: Path) -> str:
+    return reader.read_and_file(OLD, home.parent / "lamp" / "agent", *HANDOFF)
+
+
+def tasks(home: Path, session: str = NEW) -> str:
+    """The tasks column of the session's page, as drawn anew."""
+    page = session_page.render_session(home / "session-pages" / session, home / "projects" / "-lamp" / f"{session}.jsonl")
+    return page[page.index('<section class="tasks"'):page.index('<aside class="column"')]
+
+
+LAMP_TALK = ((1, "user", "Fix the dimmer. Oh, and what if the lamp had a name?"), (2, "assistant", "I will look."), (3, "assistant", "The dimmer works."), (4, "user", "good"))
+
+
+# ---- what the model is given --------------------------------------------------------
+
+
+def test_the_model_reads_the_users_messages_each_reply_before_one_the_handoff_and_the_trackers_the_session_touched(home: Path, machine: Machine) -> None:
+    command = [{"type": "tool_use", "name": "Bash", "input": {"command": f"cat {home.parent}/kettle/src/boil.py ~/nowhere /{'x' * 5000}"}}]
+    said(home, (0, "user", "Continue from /x/agent/handoffs/a.md: first run `pickup.py`"), (0, "user", "/model opus"), *LAMP_TALK, (5, "assistant", command),
+         (6, "assistant", "z" * 5000))
+    read(home)
+    talk = re.search(r"<messages>\n(.*)\n</messages>", machine.given, re.S)[1].split("\n\n")
+    assert talk[:3] == ["[2026-12-23T08:01] USER: Fix the dimmer. Oh, and what if the lamp had a name?", "[2026-12-23T08:03] AGENT: The dimmer works.",
+                        "[2026-12-23T08:04] USER: good"]
+    assert len(talk) == 4 and talk[3].endswith("zzz […]") and len(talk[3]) < 1300, "the last thing the agent wrote, cut short"
+    assert "The dimmer is next." in machine.given
+    assert re.findall(r'<tracker name="(\w+)">', machine.given) == ["lamp", "kettle"] == machine.schema["properties"]["threads"]["items"]["properties"]["tracker"]["enum"]
+    assert "- lamp-dims (open): The lamp dims at dusk." in machine.given and "- no-heading (?): . Fix it" in machine.given
+    assert "\nold-lamp\n" in machine.given, "a ticket that left, and not one that is back"
+    assert "- decisions/0001-one-lamp.md: One lamp" in machine.given and "research/deep" not in machine.given
+    assert machine.system == reader.INSTRUCTIONS.read_text()
+
+
+def test_a_message_later_than_the_time_asked_about_is_not_read(home: Path, machine: Machine) -> None:
+    said(home, *LAMP_TALK)
+    third_minute = 1_798_012_980.0  # 2026-12-23T08:03:00Z
+    found = reader.read_session_of(OLD, reader.handoff_at(home.parent / "lamp" / "agent", *HANDOFF), third_minute)
+    assert [text for _, text in found.typed] == [LAMP_TALK[0][2]]
+
+
+def test_a_tracker_with_no_commit_yet_is_empty_and_two_of_one_name_are_told_apart(home: Path, machine: Machine) -> None:
+    machine.commit = ""
+    assert reader.tracker_text("lamp", home.parent / "lamp" / "agent", AT) == '<tracker name="lamp">\n</tracker>'
+    one, other = home.parent / "a" / "lamp" / "agent", home.parent / "b" / "lamp" / "agent"
+    assert reader.named_apart([one, other, one]) == {"lamp": one, str(other.parent): other}
+
+
+# ---- what becomes of a thread --------------------------------------------------------
+
+
+def test_a_thread_is_filed_open_in_its_project_with_the_users_words_and_a_priority_with_its_reason(home: Path, machine: Machine) -> None:
+    said(home, *LAMP_TALK)
+    printed = read(home)
+    [(project, args, brief)] = machine.filed
+    assert project == home.parent / "lamp"
+    assert args == ["new", "the-lamps-name", "--status", "open", "--priority", "3", "--size", "S", "--title", "The lamp's name", "--brief", "-"]
+    assert 'The user, 2026-12-23, session 10000000: "what if the lamp had a name"' in brief
+    assert "Priority 3: a happy aside" in brief and "`lamp-dims`: it is about dusk" in brief
+    assert f"- the-lamps-name, in {project}\n" in printed and "tracker drop" in printed
+
+
+def test_the_new_page_shows_what_was_filed_and_what_was_dropped_with_the_reason(home: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    said(home, *LAMP_TALK)
+    machine.answer["threads"] = [THREAD, THREAD | {"title": "Red lamp", "words": "Paint it red", "nearest": None}, THREAD | {"title": "Made up", "words": "sing to me"}]
+    printed = read(home)
+    assert "Red lamp" not in printed and '- Made up: "sing to me"' in printed, "the words stand in the handoff for one, and nowhere for the other"
+    assert "The nearest ticket" not in machine.filed[1][2] and 'The user, session 10000000: "Paint it red"' in machine.filed[1][2]
+    assert "threads you left" in (home / "session-pages" / NEW / "index.html").read_text(), "a page that is there is drawn again"
+    assert not (home / "session-pages" / THIRD / "index.html").exists(), "one that is not comes with its first turn"
+    tickets = home.parent / "lamp" / "agent" / "tickets"
+    (tickets / "the-lamps-name.md").write_text(LAMP)
+    monkeypatch.setattr(subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, "drop red-lamp: it is\nred already\n\nSession: 1\n", ""))
+    for session in (NEW, THIRD):
+        shown = tasks(home, session)
+        assert "threads you left: 1 filed, 2 dropped" in text_of(shown)
+        filed, dropped = shown.split("dropped, and why")
+        assert f'<a href="{(tickets / "the-lamps-name.md").as_uri()}">' in filed and "what if the lamp had a name" in filed and "priority 3: a happy aside" in filed
+        assert "Paint it red" in dropped and "<span>it is red already</span>" in dropped and "typed no such words" in dropped
+
+
+def test_an_employers_session_is_filed_in_no_tracker_but_the_employers(home: Path, machine: Machine) -> None:
+    said(home, *LAMP_TALK, (5, "assistant", [{"type": "tool_use", "name": "Read", "input": {"file_path": f"{home.parent}/work/shop/till.py"}}]))
+    machine.answer = {"employers_work": True, "threads": [THREAD, THREAD | {"tracker": "shop"}]}
+    printed = read(home)
+    assert [project for project, *_ in machine.filed] == [home.parent / "work" / "shop"]
+    assert "your employer's work, which goes into no other tracker" in printed
+
+
+def test_a_ticket_the_tracker_refuses_is_said_with_its_words(home: Path, machine: Machine) -> None:
+    said(home, *LAMP_TALK)
+    machine.refuses = "the-lamps-name.md is already a ticket"
+    assert '"what if the lamp had a name"' in (printed := read(home)) and "is already a ticket" in printed
+    assert "is already a ticket" in tasks(home)
+
+
+def test_a_ticket_taken_out_with_no_commit_has_no_reason(home: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    said(home, *LAMP_TALK)
+    read(home)
+    monkeypatch.setattr(subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, "", ""))
+    assert "<span>no reason given</span>" in tasks(home)
+
+
+def test_nothing_found_is_said_and_shows_nothing(home: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    said(home, *LAMP_TALK)
+    machine.answer["threads"] = []
+    monkeypatch.setattr(sys, "argv", ["thread_reader.py", OLD, str(home.parent / "lamp" / "agent"), *HANDOFF])
+    reader.main()
+    assert "left no thread" in capsys.readouterr().out and "threads" not in text_of(tasks(home))
+
+
+# ---- a reading that fails, and a second one ------------------------------------------
+
+FAILURES = {"the model's run fails": ((3, "", "no network"), "no network"),
+            "the model answers in another shape": ((0, json.dumps({"result": "I cannot"}), ""), "I cannot")}
+
+
+@pytest.mark.parametrize("answers, why", FAILURES.values(), ids=FAILURES)
+def test_a_reading_that_fails_is_said_and_can_be_run_again(home: Path, machine: Machine, answers: tuple[int, str, str], why: str) -> None:
+    said(home, *LAMP_TALK)
+    well, machine.model = machine.model, lambda: answers
+    with pytest.raises(SystemExit, match=why):
+        read(home)
+    assert why in tasks(home) and machine.filed == []
+    machine.model = well
+    read(home)
+    assert len(machine.filed) == 1
+    with pytest.raises(SystemExit, match="was read already"):
+        read(home)
+
+
+def test_a_session_with_no_transcript_or_no_page_here_is_said(home: Path, machine: Machine) -> None:
+    (home / "projects" / "-lamp" / f"{OLD}.jsonl").unlink()
+    with pytest.raises(SystemExit, match="no transcript"):
+        read(home)
+    with pytest.raises(SystemExit, match="no page"):
+        reader.read_and_file("4", home, *HANDOFF)
+
+
+def test_a_handoff_the_commit_does_not_hold_is_said_on_the_page(home: Path, machine: Machine) -> None:
+    said(home, *LAMP_TALK)
+    with pytest.raises(SystemExit, match="no such path"):
+        reader.read_and_file(OLD, home.parent / "lamp" / "agent", "beef", "handoffs/x.md")
+    assert "no such path" in tasks(home)
+
+
+# ---- the pickup ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def started() -> Callable:
+    """Stands in for `pickup.start_job`, and keeps the commands it was given; the job starts unless told why not."""
+    def starts(name: str, *command: str) -> Callable[[], str]:
+        starts.commands.append((name, *command))
+        return lambda: starts.why
+    starts.commands, starts.why = [], ""
+    return starts
+
+
+def test_a_context_is_read_once_whichever_of_its_handoffs_is_picked_up_first(home: Path, machine: Machine, started, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(pickup, "git", lambda *_: subprocess.CompletedProcess([], 0, "beef\n", ""))
+    one = home.parent / "lamp" / "agent" / "handoffs" / "one.md"
+    told, wait = pickup.read_for_threads(one, OLD, started)
+    wait()
+    assert started.commands == [("threads-of-10000000", str(pickup.READER), OLD, str(one.parents[1]), "beef", "handoffs/one.md")]
+    assert "`job log threads-of-10000000 all`" in told and "is being read for your threads" in tasks(home)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", THIRD)
+    assert pickup.read_for_threads(one.with_name("two.md"), OLD, started)[0] == "" and len(started.commands) == 1
+    assert "looked for already" in capsys.readouterr().err
+
+
+def test_a_reader_that_does_not_start_is_said_and_the_handoff_stands(home: Path, machine: Machine, started, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(pickup, "git", lambda *_: subprocess.CompletedProcess([], 0, "beef\n", ""))
+    started.why = "no tmux"
+    _, wait = pickup.read_for_threads(home.parent / "lamp" / "agent" / "handoffs" / "one.md", OLD, started)
+    wait()
+    assert "no tmux" in capsys.readouterr().err and "no tmux" in tasks(home)
+
+
+@pytest.mark.parametrize("before, off", [("", ""), (THIRD, ""), (OLD, "off")], ids=["it names no session", "this session continues another", "switched off"])
+def test_nothing_is_read(home: Path, started, monkeypatch, capsys, before: str, off: str) -> None:
+    monkeypatch.setenv("MX_THREAD_READER", off)
+    told, wait = pickup.read_for_threads(home / "one.md", before, started)
+    wait()
+    assert (told, started.commands) == ("", [])
+    assert bool(capsys.readouterr().err) == bool(off), "that it is switched off is said"
+
+
+def test_a_context_with_no_page_here_is_not_read_and_that_is_said(home: Path, started, monkeypatch, capsys) -> None:
+    (home / "session-pages" / NEW / "previous").write_text("elsewhere\n")
+    assert pickup.read_for_threads(home / "one.md", "elsewhere", started)[0] == ""
+    assert "has no page here" in capsys.readouterr().err
+
+
+STARTS = {"started": (lambda: ("", ""), 0, ""), "refused": (lambda: ("", "no tmux"), 1, "failed: no tmux")}
+
+
+@pytest.mark.parametrize("answers, code, why", [*STARTS.values(), (None, 0, "did not return")], ids=[*STARTS, "no answer in time"])
+def test_the_pickup_says_why_a_job_did_not_start(monkeypatch, answers, code: int, why: str) -> None:
+    class Job:
+        returncode = code
+
+        def communicate(self, timeout: float) -> tuple[str, str]:
+            if answers is None:
+                raise subprocess.TimeoutExpired("job", timeout)
+            return answers()
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *_, **__: Job())
+    came = pickup.start_job("threads-of-1", "true")()
+    assert why in came and bool(came) == bool(why)
+
+
+# ---- all of it -----------------------------------------------------------------------
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_pickup_files_the_thread_and_the_new_page_has_it(home: Path, tmp_path: Path, awaited: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scripts themselves, with a `claude` that answers at once and a `session-message` that writes down what it is sent, up to the ticket's commit and the reason it is dropped for."""
+    said(home, *LAMP_TALK)
+    agent, project = tmp_path / "lamp" / "agent", tmp_path / "lamp"
+    for who in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{who}_NAME", "t")
+        monkeypatch.setenv(f"GIT_{who}_EMAIL", "t@t")
+    (agent / "handoffs").mkdir()
+    (agent / "handoffs" / "lamp.md").write_text(f"---\nsession: {OLD}\n---\n\nThe dimmer is next.\n")
+    (agent / "tickets" / "lamp-dims.md").write_text(LAMP.replace("status: open", "status: open\npriority: 2\nsize: S") + "\n## Acceptance criteria\n\n## Comments\n")
+    for args in (["init", "-q", str(project)], ["init", "-q", str(agent)], ["-C", str(agent), "add", "."], ["-C", str(agent), "commit", "-q", "-m", "hand off"]):
+        subprocess.run(["git", *args], check=True)
+    result = {"type": "result", "subtype": "success", "result": "", "structured_output": {"employers_work": False, "threads": [THREAD | {"title": "The lamp has a name"}]},
+              "total_cost_usd": 0.2, "session_id": "s"}
+    (tmp_path / "result.json").write_text(json.dumps(result))
+    (tmp_path / "bin").mkdir()
+    stand_ins = {"claude": f"cat >/dev/null; cat {tmp_path}/result.json",
+                 "session-message": f"[ $1 = address ] && printf '%s\\n' an-id an-address || echo \"$2\" >>{tmp_path}/heard"}
+    for program, does in stand_ins.items():
+        (tmp_path / "bin" / program).write_text(f"#!/bin/sh\n{does}\n")
+        (tmp_path / "bin" / program).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{os.environ['PATH']}")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("MODEL_RUNS_LOG", str(tmp_path / "runs.jsonl"))
+    monkeypatch.setenv("JOB_TMUX_SOCKET", str(tmp_path / "tmux.sock"))
+    monkeypatch.chdir(project)
+    done = subprocess.run([pickup.__file__, "agent/handoffs/lamp.md"], capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0 and "job `threads-of-10000000`" in done.stdout and done.stdout.endswith("The dimmer is next.\n"), done.stderr
+    job = str(pickup.BIN / "job")
+    waited = subprocess.run([job, "wait", "threads-of-10000000", "--deadline", "100"], capture_output=True, text=True, timeout=120)
+    assert waited.returncode == 0, waited.stdout + waited.stderr + (home / "session-pages" / OLD / found_threads.THREADS).read_text()
+    ticket = agent / "tickets" / "the-lamp-has-a-name.md"
+    assert "- the-lamp-has-a-name, in " in subprocess.run([job, "log", "threads-of-10000000", "all"], capture_output=True, text=True).stdout
+    assert "status: open\npriority: 3" in ticket.read_text()
+    assert "threads you left: 1 filed" in text_of(tasks(home))
+    subprocess.run([str(reader.TRACKER), "drop", ticket.stem, "--message", f"drop {ticket.stem}: it is called Lucy"], check=True, capture_output=True)
+    assert "it is called Lucy" in text_of(tasks(home))
+    awaited("__exec")
+    assert "Job threads-of-10000000 ended with exit 0" in (tmp_path / "heard").read_text()
+    awaited("tmux", kill=True)
+    awaited()
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__, "-q"]))

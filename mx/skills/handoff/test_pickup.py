@@ -56,6 +56,7 @@ def agent(tmp_path: Path, template: Path, monkeypatch: pytest.MonkeyPatch) -> Pa
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "new-1")
     monkeypatch.setenv("JOB_STATE_DIR", str(tmp_path / "jobs"))
+    monkeypatch.setenv("MX_THREAD_READER", "off")
     for who in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv(f"GIT_{who}_NAME", "t")
         monkeypatch.setenv(f"GIT_{who}_EMAIL", "t@t")
@@ -73,9 +74,13 @@ def pages(tmp_path: Path) -> Path:
     return tmp_path / "claude-config" / "session-pages"
 
 
+def no_job(name: str, *command: str) -> Callable[[], str]:
+    pytest.fail(f"nothing here is to start a job: {name}")
+
+
 @pytest.fixture
 def picked_up(in_process: Callable[..., subprocess.CompletedProcess]) -> Callable[[Path], subprocess.CompletedProcess]:
-    return lambda path: in_process(lambda: sys.exit(1 if pickup.pick_up(path, lambda *pages: None) else 0))
+    return lambda path: in_process(lambda: sys.exit(1 if pickup.pick_up(path, lambda *pages: None, no_job) else 0))
 
 
 @pytest.mark.starts_process

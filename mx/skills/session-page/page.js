@@ -706,6 +706,7 @@ const place = () => {
     card: open && current() ? current().dataset.card : null,
     pastOpen: !!pastList && pastList.open,
     rests: rests.filter((d) => d.open).map((d) => d.id),
+    folds: rests.map((d) => d.id),
     folded: !!waiting && waiting.classList.contains("folded"),
     timelineFolded: !!column && column.classList.contains("folded"),
     earlier: !!earlier && !earlier.hidden && entryAt,
@@ -726,7 +727,8 @@ const restore = (s) => {
   mark()
   if (waiting) { pending = s.card; fold(!!s.folded) }
   if (pastList) pastList.open = !!s.pastOpen
-  rests.forEach((d) => { d.open = (s.rests || []).includes(d.id) })
+  // a fold the save did not know stays as rendered
+  rests.forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) })
   if (foldTimelineButton) foldTimeline(!!s.timelineFolded)
   const anchor = s.anchor && document.getElementById(s.anchor)
   const go = () => { pane.scrollTop = follows || s.top || !anchor ? 0 : offsetIn(anchor) + s.into; reach() }

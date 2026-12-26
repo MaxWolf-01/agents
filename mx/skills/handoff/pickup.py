@@ -21,6 +21,9 @@ questions, to-dos and plan steps its page holds open, its jobs that still run, a
 seen end (`left_open.py`). A page this session links from takes them over, unless a record of its own already uses one of
 their tags, and is rendered with them at once. No host but this machine is asked for any of it.
 
+A job then reads that session for the threads the user raised in it that have no home, and files a ticket for each
+(`thread_reader.py`), once for a session whichever of its handoffs is picked up first. MX_THREAD_READER=off turns it off.
+
 What it did is said on stderr, before the handoff, with the command that shows the handoff again
 from git. Exits 1, saying why and having done nothing, where the file is no handoff directly under
 an `agent/handoffs/`, or one never committed or edited since; and where git refuses the removal or
@@ -33,6 +36,7 @@ Examples:
     pickup.py --preview 46944b2a-c996-4889-b308-48c1d884a675
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -50,13 +54,24 @@ import yaml
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "session-page"), str(Path(__file__).resolve().parents[2] / "adapters")]
 import session_log  # noqa: E402
 from base_harness import called, picked_up, session_id, transcript_of, within  # noqa: E402
-from left_open import CARRIED, Ask, asked, left_open, line_of, put_on_page, said  # noqa: E402
+import found_threads  # noqa: E402
+from left_open import ASK_S, BIN, CARRIED, Ask, asked, left_open, line_of, put_on_page, said  # noqa: E402
 from live_hook import locked  # noqa: E402
 from session_dir import left_alone  # noqa: E402
 from session_page import (  # noqa: E402
-    PAGE, PAGES, PREVIOUS, RecordError, account, goes_on_in, make_session_directory, read_session, taken_over, took_over,
-    went_on_from, write_page,
+    PAGE, PAGES, PREVIOUS, RecordError, account, goes_on_in, located, make_session_directory, pages_directory, predecessor, read_session,
+    taken_over, took_over, went_on_from, write_page,
 )
+
+
+READER = Path(__file__).resolve().with_name("thread_reader.py")
+READER_OFF = "MX_THREAD_READER"
+READING = """# Threads without a home
+
+The job `{name}` reads what the user typed in the context before for threads that have no home, and files a ticket for each.
+It takes about half a minute and holds nothing up. Once its end reaches you, do what `job log {name} all` says.
+
+"""
 
 
 @dataclass
@@ -79,11 +94,12 @@ def main() -> None:
         sys.exit("pickup.py takes a handoff, or --preview with a session's id")
     if args.preview:
         return preview(args.preview)
-    sys.exit(1 if pick_up(args.handoff.resolve(), start_render) else 0)
+    sys.exit(1 if pick_up(args.handoff.resolve(), start_render, start_job) else 0)
 
 
-def pick_up(handoff: Path, renders: Callable[..., object]) -> bool:
-    """Whether git refused to remove the handoff. `renders` renders the pages in the directories it is given."""
+def pick_up(handoff: Path, renders: Callable[..., object], starts: Callable[..., Callable[[], str]]) -> bool:
+    """Whether git refused to remove the handoff. `renders` renders the pages in the directories it is given; `starts` starts
+    a job, by its name and command, and hands back what tells why it did not start."""
     if handoff.parent.parts[-2:] != ("agent", "handoffs") or not handoff.is_file():
         sys.exit(f"{handoff} is no file directly under an agent/handoffs/ directory")
     if refused := uncommitted(handoff):
@@ -95,10 +111,12 @@ def pick_up(handoff: Path, renders: Callable[..., object]) -> bool:
     brought, record = brings(text)
     if pages := [d for d in (record and record.parents[1], before) if d]:
         renders(*pages)
+    reading, started = read_for_threads(handoff, continues(text), starts)
     retired, failed = retire(handoff)
     say(f"retired: {retired}")
     # the status comes first: a tool that cuts a long output short keeps its start
-    print(brought + text, end="" if text.endswith("\n") else "\n", flush=True)
+    print(brought + reading + text, end="" if text.endswith("\n") else "\n", flush=True)
+    started()
     return failed
 
 
@@ -127,6 +145,48 @@ def brings(text: str, ask: Ask = asked) -> tuple[str, Path | None]:
         return "", None
     record = put_on_page(left)
     return f"{told}\n" if (told := said(left, str(record or ""))) else "", record
+
+
+def read_for_threads(handoff: Path, before: str, starts: Callable[..., Callable[[], str]]) -> tuple[str, Callable[[], None]]:
+    """Have the session `before`, whose handoff this one picks up, read for the user's threads without a home; what this
+    session is told of it, and the wait for the job to have started, which says where it did not."""
+    nothing = "", lambda: None
+    own = session_id()
+    if not before or not own or predecessor(pages_directory(account(), own)) != before:
+        return nothing
+    if os.environ.get(READER_OFF) == "off":
+        say("threads: not looked for: switched off")
+        return nothing
+    if (directory := located(pages_directory(account(), own), before)) is None:
+        say(f"threads: not looked for: session {before} has no page here")
+        return nothing
+    try:
+        (directory / found_threads.THREADS).touch(exist_ok=False)
+    except FileExistsError:
+        say("threads: looked for already, at an earlier pickup from the same session")
+        return nothing
+    name = f"threads-of-{before[:8]}"
+    came = starts(name, str(READER), before, str(handoff.parents[1]), git(handoff, "rev-parse", "HEAD").stdout.strip(), f"handoffs/{handoff.name}")
+
+    def started() -> None:
+        if why := came():
+            found_threads.write(directory, [], failed=why)
+            say(f"threads: not looked for: {why}")
+
+    return READING.format(name=name), started
+
+
+def start_job(name: str, *command: str) -> Callable[[], str]:
+    job = subprocess.Popen([str(BIN / "job"), "run", name, "--", *command], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+
+    def came() -> str:
+        try:
+            said = job.communicate(timeout=ASK_S)[1].strip()
+        except subprocess.TimeoutExpired:
+            return f"`job run {name}` did not return within {ASK_S} s"
+        return f"`job run {name}` failed: {said[-300:]}" if job.returncode else ""
+
+    return came
 
 
 def say(line: str) -> None:
