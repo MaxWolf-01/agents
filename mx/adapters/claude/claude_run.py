@@ -70,9 +70,13 @@ def bare_flags() -> list[str]:
 
 def inherited(source: str, ask: Ask) -> list[str]:
     """Of this machine: all the user's own sessions load, the project's settings and AGENTS.md or CLAUDE.md, or nothing.
-    Short of the first, never the user's settings, an MCP server or auto memory."""
+    Short of the first, never the user's settings, an MCP server or auto memory, nor the user's CLAUDE.md, which Claude
+    Code also takes for a project's in any directory under the home, and reads in place of a project's AGENTS.md
+    (https://code.claude.com/docs/en/memory, AGENTS.md)."""
     users = source == "user"
     settings = ({} if users else {"autoMemoryEnabled": False}) | ({"permissions": {"deny": ["Agent"]}} if "no-subagents" in ask else {})
+    if source == "project":
+        settings["claudeMdExcludes"] = [str(Path.home() / ".claude/CLAUDE.md")]
     return ["--setting-sources", {"user": "user,project,local", "project": "project", "nothing": ""}[source],
             *([] if users else ["--strict-mcp-config"]),
             *(["--plugin-dir", ask.get("plugin")] if "plugin" in ask else []),

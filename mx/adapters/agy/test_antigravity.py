@@ -17,6 +17,7 @@ import pytest
 from hypothesis import given, strategies as st
 
 import base_harness
+import agy_also
 import agy_when
 from base_harness import context_tokens, read, read_transcript
 from session_page import said, turn_starts
@@ -361,3 +362,10 @@ def test_the_hook_that_runs_is_given_the_event_and_its_status_is_passed_on(tmp_p
 def test_a_hook_is_not_run_on_an_event_that_is_not_its_own(tmp_path: Path, in_process: Callable[..., subprocess.CompletedProcess]) -> None:
     in_process(agy_when.main, "context-new", "touch", str(tmp_path / "ran"), stdin=json.dumps(payload("SessionStart", conversationId="sub-1")))
     assert not (tmp_path / "ran").exists()
+
+
+def test_a_file_of_the_users_is_given_whole_to_the_model(tmp_path: Path, in_process: Callable[..., subprocess.CompletedProcess]) -> None:
+    (file := tmp_path / "private.md").write_text("the lamp is Ada's\n")
+    said = in_process(agy_also.main, str(file), stdin=json.dumps(payload("SessionStart")))
+    [step] = json.loads(said.stdout)["injectSteps"]
+    assert step["systemMessage"]["systemMessage"].endswith("\n\nthe lamp is Ada's\n")
