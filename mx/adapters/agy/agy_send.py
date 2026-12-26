@@ -7,8 +7,8 @@ message is accepted as well where nobody would see it: for a conversation that d
 
 That agy accepted a message says only that it is in agy's own queue, an empty file per message in the conversation's
 `messages/undelivered`. A step of the conversation takes it out and writes it to the transcript, after the database the
-conversation is resumed from. What is still queued as the process ends comes with the first turn after a resume, and
-not at all once its file is gone.
+conversation is resumed from. What is still queued as the process ends comes with the first turn after a resume, beside
+whatever is typed there, and not at all once its file is gone.
 
 A process that resumes the session has another address and another token, so what reaches the session there is typed.
 """
@@ -44,7 +44,7 @@ def address() -> dict:
 
 
 def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux, *, returns: bool = True) -> tuple[int, str]:
-    pid, by = address["pid"], time.monotonic() + deadline
+    pid, by, terminal = address["pid"], time.monotonic() + deadline, Terminal(tmux)
     if not pid:
         return NO_WAY, f"no agy process was found that runs session {address['session']}"
     if began(pid) == address["started"]:
@@ -55,7 +55,7 @@ def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux, *,
             try:
                 ended = ends_unread(text, to, step, pid, by)
             except SystemExit:  # a stop, which leaves it queued
-                return code, why
+                ended = False
         else:
             ended = returns and ends(pid, by)
         if to and has_read(text, to, step):
@@ -63,9 +63,7 @@ def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux, *,
         if not ended:
             return code, why
         if to:
-            withdraw(text, to)
-            address = address | {"session": to}
-    terminal = Terminal(tmux)
+            address, terminal = address | {"session": to}, Resumed(tmux, queued(text, to))
     return typed(terminal.quoted(text), lambda: place(address, tmux, returns), terminal, max(by - time.monotonic(), 0))
 
 
@@ -93,8 +91,8 @@ def ends_unread(text: str, to: str, step: int, pid: int, by: float) -> bool:
             if has_read(text, to, step):
                 return False
             ready, _, _ = select.select([changes, process], [], [], max(by - time.monotonic(), 0))
-            if process in ready or not ready:
-                return bool(ready)
+            if process in ready or time.monotonic() >= by:
+                return process in ready
             os.read(changes, 65536)
     finally:
         os.close(changes)
@@ -104,19 +102,35 @@ def ends_unread(text: str, to: str, step: int, pid: int, by: float) -> bool:
 def has_read(text: str, to: str, step: int) -> bool:
     """Whether a step of conversation `to` after `step` gave the model the text."""
     since = takewhile(lambda line: line["step_index"] > step, from_the_end(transcript(to)))
-    return any(line["type"] == "SYSTEM_MESSAGE" and text in line["content"] for line in since)
+    return any(line["type"] == "SYSTEM_MESSAGE" and f" content={text}" in line.get("content", "") for line in since)
 
 
 def last_step(to: str) -> int:
     return next((line["step_index"] for line in from_the_end(transcript(to))), -1)
 
 
-def withdraw(text: str, to: str) -> None:
-    """Take the text out of what agy has queued for conversation `to`."""
+def queued(text: str, to: str) -> Path | None:
+    """The file by which agy has the text queued for conversation `to`."""
     messages = transcript(to).parents[1] / "messages"
-    for queued in (messages / "undelivered").glob("*"):
-        if loaded_json(messages / f"{queued.name}.json").get("content") == text:
-            queued.unlink(missing_ok=True)
+    return next((entry for entry in (messages / "undelivered").glob("*")
+                 if loaded_json(messages / f"{entry.name}.json").get("content") == text), None)
+
+
+class Resumed(Terminal):
+    """The terminal of a resumed session, for a message agy may still have queued."""
+
+    def __init__(self, tmux: Tmux, entry: Path | None) -> None:
+        super().__init__(tmux)
+        self.entry = entry
+
+    def paste(self, pane: str, text: str) -> str:
+        """Whoever takes the message out of the queue gives it to the session: agy, at a turn that came first, or this."""
+        try:
+            if self.entry:
+                self.entry.unlink()
+        except FileNotFoundError:
+            return ""
+        return super().paste(pane, text)
 
 
 def transcript(conversation: str) -> Path:

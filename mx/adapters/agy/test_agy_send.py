@@ -39,7 +39,7 @@ class Agy:
         api.write_text(f"""#!/bin/sh
 printf "%s|" "$@" >> {self.received}
 mkdir -p "{logs}"
-printf '{{"step_index":0,"type":"SYSTEM_MESSAGE","content":"%s"}}\\n' "$4" >> "{logs}/{LOG.name}"
+printf '{{"step_index":0,"type":"SYSTEM_MESSAGE","content":"[Message] content=%s"}}\\n' "$4" >> "{logs}/{LOG.name}"
 """)
         api.chmod(0o755)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTIGRAVITY"))} | {
@@ -189,14 +189,17 @@ class Taking:
         monkeypatch.setattr(agy_send, "refused", lambda text, to, deadline: self.takes(text))
         wait = select.select
 
-        def then(*given: object) -> tuple:
-            """What happens once the sender waits."""
-            happens, self.next = self.next, lambda: None
+        def then(reads: list, writes: list, others: list, seconds: float) -> tuple:
+            happens, self.next = self.next, None
+            if not happens:
+                return wait(reads, writes, others, seconds)
             happens()
-            return wait(*given)
+            woken = wait(reads, writes, others, 0)
+            assert woken[0], "nothing woke the sender"
+            return woken
         monkeypatch.setattr(select, "select", then)
 
-    next = staticmethod(lambda: None)
+    next: Callable[[], None] | None = None  # what happens once the sender waits
 
     def takes(self, text: str) -> str:
         name = str(len(list(self.messages.glob("*.json"))))
@@ -237,18 +240,24 @@ def stopped(_: Taking) -> None:
     raise SystemExit
 
 
+def read_and_stopped(agy: Taking) -> None:
+    agy.reads()
+    raise SystemExit
+
+
 def gone(_: int) -> int:
     raise ProcessLookupError
 
 
 def quoted(agy: Taking) -> None:
-    agy.step("GENERIC", f"what a command printed: {END}")
+    agy.step("GENERIC", f"a command printed [Message] content={END}")
+    agy.step("SYSTEM_MESSAGE", f"injected by a PostInvocation hook: {END}")
 
 
 @pytest.mark.parametrize("before", [[], [END]], ids=["its first step", "after one that says the same"])
 def test_a_message_is_sent_once_the_conversation_holds_it(taking: Taking, holding: str, before: list[str]) -> None:
     for said in before:
-        taking.step("SYSTEM_MESSAGE", said)
+        taking.step("SYSTEM_MESSAGE", f"[Message] content={said}")
     taking.next = taking.reads
     assert base_harness.deliver(END, holding, 20) == (SENT, FIRST)
     assert taking.transcript.read_text().count(END) == len(before) + 1
@@ -264,22 +273,66 @@ def test_a_message_agy_has_not_read_stays_queued_while_it_runs(taking: Taking, h
     assert taking.queued() == [END]
 
 
-@pytest.mark.parametrize("waited", [True, False], ids=["as the sender waits", "before it does"])
-def test_a_message_agy_ended_without_reading_is_for_the_resumed_session_alone(
-        taking: Taking, holding: str, monkeypatch: pytest.MonkeyPatch, waited: bool) -> None:
+def ends_first(agy: Taking, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "pidfd_open", gone)
+
+
+def ends_later(agy: Taking, monkeypatch: pytest.MonkeyPatch) -> None:
+    agy.next = agy.ends
+
+
+def refuses_and_ends(agy: Taking, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(agy_send, "refused", lambda text, to, deadline: "agentapi: connection reset")
+    monkeypatch.setattr(agy_send, "ends", lambda pid, by: True)
+
+
+CLOSES = {"as the sender waits": ends_later, "before it does": ends_first, "refusing the message": refuses_and_ends}
+
+
+@pytest.fixture
+def pasted(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """What is typed, into a box that is empty."""
+    said: list[tuple[str, str]] = []
+    monkeypatch.setattr(agy_send.Terminal, "holds_nothing", lambda self, pane: True)
+    monkeypatch.setattr(agy_send.Terminal, "paste", lambda self, pane, text: said.append((pane, text)) or "")
+    return said
+
+
+def own_address(session: str = FIRST) -> dict:
+    return {"pid": os.getpid(), "started": base_harness.began(os.getpid()), "session": session, "alone": True}
+
+
+@pytest.mark.parametrize("session", [FIRST, SECOND], ids=["the session's own", "after a /clear"])
+@pytest.mark.parametrize("closes", CLOSES.values(), ids=CLOSES)
+def test_a_message_agy_closed_on_is_typed_into_the_resumed_session_alone(
+        taking: Taking, running: Callable[..., None], pasted: list, monkeypatch: pytest.MonkeyPatch, closes: Callable, session: str) -> None:
     """agy gives a resumed session what it still has queued, beside what is typed there."""
     taking.takes("another job's")
+    closes(taking, monkeypatch)
+    running()
+    assert agy_send.deliver(END, own_address(session), 20, pane_of(os.getpid())) == (SENT, "%7")
+    assert (pasted, taking.queued()) == ([("%7", END)], ["another job's"])
+
+
+def test_a_message_the_resumed_sessions_first_turn_brought_is_not_typed(
+        taking: Taking, running: Callable[..., None], pasted: list, monkeypatch: pytest.MonkeyPatch) -> None:
     taking.next = taking.ends
-    if not waited:
-        monkeypatch.setattr(os, "pidfd_open", gone)
-    typed = []
-    monkeypatch.setattr(agy_send, "typed", lambda text, *_: typed.append((text, taking.queued())) or (SENT, "%7"))
-    assert base_harness.deliver(END, holding, 20) == (SENT, "%7")
-    assert typed == [(END, ["another job's"])]
+    running()
+    monkeypatch.setattr(agy_send.Terminal, "holds_nothing", lambda self, pane: taking.reads() or True)
+    assert agy_send.deliver(END, own_address(), 20, pane_of(os.getpid())) == (SENT, "%7")
+    assert pasted == []
 
 
-def test_a_message_agy_read_as_it_ended_is_not_typed_again(taking: Taking, holding: str) -> None:
-    taking.next = lambda: (taking.reads(), taking.ends())
+@pytest.mark.parametrize("returns", [True, False], ids=["not resumed by the deadline", "ran unattended"])
+def test_a_message_no_resumed_session_was_there_for_stays_queued(taking: Taking, returns: bool) -> None:
+    taking.next = taking.ends
+    assert agy_send.deliver(END, own_address(), 0, pane_of(1), returns=returns)[0] == NO_WAY
+    assert taking.queued() == [END]
+
+
+@pytest.mark.parametrize("next", [lambda agy: (agy.reads(), agy.ends()), read_and_stopped], ids=["agy ends", "the sender is stopped"])
+def test_a_message_read_just_before_the_wait_is_cut_short_is_sent(taking: Taking, holding: str, next: Callable[[Taking], None]) -> None:
+    taking.next = lambda: next(taking)
     assert base_harness.deliver(END, holding, 20) == (SENT, FIRST)
 
 

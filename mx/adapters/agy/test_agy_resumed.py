@@ -142,25 +142,39 @@ def closes_then_ends(sessions: Sessions, own_home: Path, session: str) -> None:
 MOMENTS = {"as its job ends": ends_then_closes, "amid a turn, its message queued": closes_amid_a_turn, "before its job ends": closes_then_ends}
 
 
-@pytest.mark.starts_process
-@pytest.mark.parametrize("closing", MOMENTS.values(), ids=MOMENTS)
-def test_a_session_closed_around_its_jobs_end_hears_of_it_once(sessions: Sessions, own_home: Path, closing: Callable[..., None]) -> None:
-    job = own_home / "jobs/resumed-check"
+def with_a_job(sessions: Sessions, own_home: Path) -> tuple[dict[str, str], Path]:
+    """What the job's meta says once a session has started it, and the session's transcript."""
+    meta = own_home / "jobs/resumed-check/meta"
     sessions.start()
     sessions.until(lambda: sessions.terminal.holds_nothing(sessions.pane), "input box")
     assert sessions.terminal.paste(sessions.pane, "start the job") == ""
-    sessions.until((job / "meta").exists, "job")
-    meta = dict(line.split("=", 1) for line in (job / "meta").read_text().splitlines())
-    sessions.until(lambda: any("functionResponse" in said for said in Model.heard), "end of the call")
+    sessions.until(meta.exists, "job")
+    said = dict(line.split("=", 1) for line in meta.read_text().splitlines())
+    sessions.until(lambda: any("functionResponse" in heard for heard in Model.heard), "end of the call")
+    return said, own_home / ".gemini/antigravity-cli/brain" / said["session"] / LOG
+
+
+@pytest.mark.starts_process
+def test_a_running_session_is_told_of_its_jobs_end_once_its_conversation_holds_it(sessions: Sessions, own_home: Path) -> None:
+    meta, transcript = with_a_job(sessions, own_home)
+    (sessions.cwd / "go").touch()
+    sessions.until(lambda: not Path("/proc", meta["pid"]).exists(), "end of the job's runner")
+    assert transcript.read_text().count(NOTICE) == 1
+    assert not (own_home / "jobs/resumed-check/kept").exists()
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("closing", MOMENTS.values(), ids=MOMENTS)
+def test_a_session_closed_around_its_jobs_end_hears_of_it_once(sessions: Sessions, own_home: Path, closing: Callable[..., None]) -> None:
+    meta, transcript = with_a_job(sessions, own_home)
     closing(sessions, own_home, meta["session"])
     subprocess.run(["job", "wait", "resumed-check", "--deadline", "30"], check=True, capture_output=True)
     sessions.until(lambda: not Path("/proc", sessions.pid).exists(), "end of agy")
     sessions.start("--conversation", meta["session"])
     sessions.until(lambda: not Path("/proc", meta["pid"]).exists(), "end of the job's runner")
-    transcript = own_home / ".gemini/antigravity-cli/brain" / meta["session"] / LOG
     sessions.until(lambda: NOTICE in transcript.read_text(), "end notice before any prompt")
     sessions.until(lambda: sessions.terminal.holds_nothing(sessions.pane), "input box")
     assert sessions.terminal.paste(sessions.pane, "anything else?") == ""  # its turn brings what agy still has queued
     sessions.until(lambda: any("anything else?" in said for said in Model.heard), "turn after it")
     assert max(said.count(NOTICE) for said in Model.heard if "anything else?" in said) == 1
-    assert not (job / "kept").exists()
+    assert not (own_home / "jobs/resumed-check/kept").exists()
