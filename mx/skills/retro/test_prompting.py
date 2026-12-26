@@ -105,7 +105,7 @@ ANSWERS = [{"at": f"2026-12-21T1{n}:00:00Z", "session": SID, "question": "Ship?"
 
 
 def drawn() -> dict:
-    again = {19: MONTH[19] | {"level": "design"}, 23: MONTH[23], 24: MONTH[24] | {"mood": "pleased", "does": ["go"]}}
+    again = {19: MONTH[19] | {"level": "design", "does": ["corrects"]}, 23: MONTH[23], 24: MONTH[24] | {"mood": "pleased", "does": ["go"]}}
     return prompting.month(MONTH, ANSWERS, again, {23: {"guess": "Make it round.", "hit": "no"}}, GROUPS, unread=2)
 
 
@@ -143,9 +143,11 @@ def test_a_month_without_a_message_draws_nothing_and_says_so_to_synthesis() -> N
     assert prompting.evidence(empty).startswith("# He wrote no message in the month\n") and prompting.misquoted({prompting.CHARTS: json.dumps(empty)}.get) == []
 
 
-def test_a_quote_on_the_page_that_no_message_of_his_holds_is_named() -> None:
-    held = prompting.conversation(SID, "/repo", [(m["at"], "MAX", m["text"]) for m in MONTH], UNTIL - prompting.READ)
-    files = {prompting.CHARTS: json.dumps(drawn()), f"prompting/{SID}.md": held,
+@pytest.mark.parametrize("pasted", ["here is the log:\n[09:12] server started\n[09:13] it crashed", "my notes:\n## 2026-12-20\nit crashed"])
+def test_a_quote_on_the_page_that_no_message_of_his_holds_is_named_and_a_pasted_log_is_his(pasted: str) -> None:
+    month = [*MONTH, one(30, text=pasted, does=["supplies"], mood="annoyed")]
+    held = prompting.conversation(SID, "/repo", [(m["at"], "MAX", m["text"]) for m in month], UNTIL - prompting.READ)
+    files = {prompting.CHARTS: json.dumps(prompting.month(month, ANSWERS, {}, {}, GROUPS)), f"prompting/{SID}.md": held,
              prompting.BATCHES: json.dumps([{"name": "month-01", "digests": [f"prompting/{SID}.md"]}])}
     assert prompting.misquoted(files.get) == [], "an answer read from the page's record is not looked for among his messages"
     [wrong] = set(prompting.misquoted((files | {f"prompting/{SID}.md": held.replace("here is my face", "here is my hand")}).get))

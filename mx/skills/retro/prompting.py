@@ -196,7 +196,8 @@ def misquoted(read: Callable[[str], str | None]) -> list[str]:
 
 
 def conversation(sid: str, project: str, talk: Talk, since: datetime) -> str:
-    """A session's conversation from `since` on, under a heading per day; empty where he wrote nothing in it."""
+    """A session's conversation from `since` on, under a heading per day; empty where he wrote nothing in it. A message's
+    further lines are indented, so that a log or a heading pasted in one is not read as the next message or day."""
     kept = [one for one in talk if datetime.fromisoformat(one[0]) >= since]
     if not any(who.startswith("MAX") and own(text) for _, who, text in kept):
         return ""
@@ -207,7 +208,7 @@ def conversation(sid: str, project: str, talk: Talk, since: datetime) -> str:
             lines.append(f"\n## {day}\n")
         if who.startswith("MAX") and text:
             who, text = (who, words) if (words := own(text)) else ("NOT HIS WORDS", text)
-        lines.append(f"[{at[11:16]}] {who}{f': {text}' if text else ''}")
+        lines.append(f"[{at[11:16]}] {who}{f': {text}' if text else ''}".replace("\n", "\n  "))
     return "\n".join(lines) + "\n"
 
 

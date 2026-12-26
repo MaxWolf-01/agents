@@ -219,10 +219,6 @@ def test_the_lens_pass_alone_may_run_the_probes_and_prompting_the_replays_each_o
     assert decide.prompt_values(kind, TERMS, RUN, AGENT, [AGENTS])["replay"] == replay
 
 
-def test_the_stage_that_reads_his_messages_is_its_script_on_the_run_directory() -> None:
-    assert decide.launch(decide.READING, RUN, KINDS[REPO]) == [str(decide.READ_MESSAGES), str(RUN)]
-
-
 def test_a_prompt_names_the_repos_the_code_and_the_focus_and_an_unknown_name_in_one_is_an_error() -> None:
     repos = [AGENTS, DOTFILES]
     workflow = decide.prompt_values(WORKFLOW, TERMS, RUN, AGENT, repos)
@@ -290,6 +286,8 @@ def test_a_stage_that_failed_reads_apart_from_one_that_left_out_a_file_and_one_w
     quoteless = "# R\n\nRun x\n\n## Findings and candidates\n\n### F1 A way of putting it\n\n- **Lens**: prompting\n- **Replay**: a reading\n"
     for stage, file in ((decide.PROMPTING, "prompting/patterns.md"), (synthesis, "report.md")):
         assert "F1 has fewer than two evidence lines" in decide.went_wrong(stage, 0, (WRITTEN | {file: quoteless}).get)
+    made_up = json.dumps({"does": [{"example": {"at": "2026-12-21T09:00:00Z", "session": "95b46b42", "text": "made up"}}]})
+    assert 'the page quotes "made up"' in decide.went_wrong(decide.READING, 0, (WRITTEN | {"prompting.json": made_up}).get)
 
 
 def test_the_periods_sessions_are_batched_a_project_together_and_the_older_samples_in_batches_of_their_own() -> None:

@@ -63,13 +63,15 @@ def reading(run: Path, ask: rm.Ask = model, sleep: Callable[[float], None] = lam
 
 def test_every_message_is_read_a_sample_twice_and_one_that_is_no_case_is_counted_in_no_group(
         run: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(rm, "SAMPLE", 30)
-    holds(run, [message(n, f"steer {n}" if n < 20 else f"bad {n}") for n in range(40)])
+    monkeypatch.setattr(rm, "SAMPLE", 40)
+    said = [message(n, f"steer {n}" if n < 20 else f"bad {n}") for n in range(40)]
+    said[0]["before"] = "Done."  # nothing to guess from
+    holds(run, said)
     assert rm.write(run, reading(run)) == "read 40 messages, 0 left unread"
     drawn = json.loads((run / prompting.CHARTS).read_text())
-    assert drawn["agree"] == {"of": 30, "mood": 100, "does": 100, "steer": 100, "level": 100}
+    assert drawn["agree"] == {"of": 40, "mood": 100, "does": 100, "steer": 100, "level": 100}
     assert drawn["groups"]["annoyed"][0]["n"] == 19 and set(drawn["groups"]) == {"annoyed"}
-    assert drawn["guessed"][0]["n"] == sum(m["text"].startswith("steer") for m in rm.sampled([message(n, f"steer {n}" if n < 20 else f"bad {n}") for n in range(40)]))
+    assert drawn["guessed"][0]["n"] == 19
     assert "it was bad, 19 messages" in (run / prompting.FOR_SYNTHESIS).read_text()
 
 
@@ -89,12 +91,40 @@ def test_a_line_that_dies_costs_no_reading_and_no_message_is_asked_about_twice(r
     assert waited == [60, 120, 300]
     with (run / prompting.READINGS).open("a") as kept:
         kept.write('{"key": "cut o')  # a run killed while it wrote
-    assert reading(run, lambda *_: pytest.fail("asked")).answers(rm.SORT, [rm.shown(message(n)) for n in range(40)]) == got
+    more = [rm.shown(message(n)) for n in range(41)]
+    assert reading(run).answers(rm.SORT, more)[:40] == got
+    assert reading(run, lambda *_: pytest.fail("asked")).answers(rm.SORT, more)[:40] == got, "what was kept after the cut line too"
+
+
+def test_a_month_with_one_message_more_keeps_the_sample_but_for_one() -> None:
+    said = [message(n) for n in range(300)]
+    kept = [m for m in rm.sampled([*said, message(300)]) if m in rm.sampled(said)]
+    assert len(rm.sampled(said)) == 150 and len(kept) >= 149
+
+
+def test_an_answer_that_skips_and_reorders_messages_gives_each_its_own(run: Path) -> None:
+    calls = []
+
+    def ask(step: rm.Step, prompt: str) -> str:
+        calls.append(prompt)
+        got = json.loads(model(step, prompt).splitlines()[1])["m"]
+        return json.dumps({"m": got[::-1][:-1] if len(calls) == 1 else got})
+
+    got = reading(run, ask).answers(rm.SORT, ["fine", "bad", "fine too", "bad too", "well"])
+    assert [one["mood"] for one in got] == ["neutral", "annoyed", "neutral", "annoyed", "neutral"]
+    assert calls[1] == "### 1\nfine", "the one left out is asked about alone"
+
+
+def test_a_group_named_as_if_he_were_not_reading_is_named_again(run: Path) -> None:
+    names = iter(("A log on his laptop", "A log on your laptop"))
+    ask = lambda step, prompt: json.dumps({"sorted": [{"groups": [{"name": next(names), "ids": [0], "best": 0}], "no_case": []}]})
+    [got] = reading(run, ask).answers(rm.grouping("supplies", 1), ["[0] here is the log"])
+    assert got["groups"][0]["name"] == "A log on your laptop"
 
 
 def test_a_line_that_stays_dead_ends_the_reading_and_says_how_much_is_left(run: Path) -> None:
     calls, waited = [], []
-    with pytest.raises(rm.Dead, match="no answer for 4 hours; 400 of 400 left"):
+    with pytest.raises(SystemExit, match="no answer for 4 hours; 400 of 400 left"):
         reading(run, lambda *_: calls.append(1), waited.append).answers(rm.SORT, [str(n) for n in range(400)])
     assert sum(waited) >= rm.GIVE_UP
     assert len(calls) < 2 * rm.BESIDE * (len(waited) + 1), "it stops asking a dead line instead of asking for every batch"
@@ -108,11 +138,23 @@ def test_a_message_whose_answers_cannot_be_used_is_unread_after_three_and_too_ma
     assert str(ended.value.code) == "2 of 2 stayed unread after 3 answers each" and len(calls) == 3
 
 
-def test_a_few_unread_messages_are_said_on_the_page_and_the_rest_are_kept(run: Path) -> None:
+@pytest.mark.parametrize(("mumbled", "passes"), [(2, True), (3, False)])
+def test_a_few_messages_may_stay_unread_and_the_page_is_told_and_more_fail_the_reading(run: Path, mumbled: int, passes: bool) -> None:
+    holds(run, [message(n, f"mumble {n}" if n < mumbled else "") for n in range(41)])
+
     def ask(step: rm.Step, prompt: str) -> str:
-        return model(step, prompt).replace('"does": ["corrects"]', '"does": ["sings"]', 1) if "message 7\n" in prompt and prompt.index("MAX:") == prompt.index("MAX: message 7\n") else model(step, prompt)
-    holds(run, [message(7), *(message(n) for n in range(8, 48))])
-    assert rm.write(run, reading(run, ask)) == "read 40 messages, 1 left unread"
+        got = json.loads(model(step, prompt).splitlines()[1])
+        for one, text in zip(got["m"], re.split(r"^### \d+\n", prompt, flags=re.M)[1:]):
+            one["does"] = ["sings"] if "mumble" in text else one["does"]
+        return json.dumps(got)
+
+    if passes:
+        rm.write(run, reading(run, ask))
+        drawn = json.loads((run / prompting.CHARTS).read_text())
+        assert (drawn["messages"], drawn["unread"]) == (39, 2)
+    else:
+        with pytest.raises(SystemExit, match="3 of 41 stayed unread"):
+            rm.write(run, reading(run, ask))
 
 
 @pytest.mark.parametrize(("got", "right"), [
@@ -131,24 +173,28 @@ def test_a_grouping_has_each_message_in_one_place_and_names_that_speak_to_him(go
 
 
 @pytest.mark.parametrize(("status", "answer"), [(0, "{}"), (1, None)])
-def test_a_model_run_that_failed_is_no_answer(monkeypatch: pytest.MonkeyPatch, status: int, answer: str | None) -> None:
-    monkeypatch.setattr(subprocess, "Popen", lambda command, **_: SimpleNamespace(communicate=lambda prompt: ("{}", None), returncode=status))
+def test_a_model_run_that_failed_is_no_answer_and_says_why(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], status: int, answer: str | None) -> None:
+    monkeypatch.setattr(subprocess, "Popen", lambda command, **_: SimpleNamespace(communicate=lambda prompt: ("{}", "overloaded\n"), returncode=status))
     assert rm.ask_model(rm.SORT, "prompt") == answer
+    assert capsys.readouterr().err == ("" if answer else "no answer: overloaded\n")
 
 
-def test_the_command_reads_nothing_where_he_wrote_nothing_and_a_dead_line_is_its_exit(
+def test_the_command_reads_nothing_where_he_wrote_nothing(
         run: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     holds(run, [])
     monkeypatch.setattr(sys, "argv", ["read_messages.py", str(run)])
     runpy.run_path(rm.__file__, run_name="__main__")
     assert capsys.readouterr().out == "read 0 messages, 0 left unread\n" and (run / prompting.FOR_SYNTHESIS).is_file()
 
-    def dead(*_: object) -> str:
-        raise rm.Dead("no answer for 4 hours")
-    monkeypatch.setattr(rm, "write", dead)
-    with pytest.raises(SystemExit) as ended:
+
+def test_the_command_ends_on_a_dead_line_and_draws_nothing(run: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["read_messages.py", str(run)])
+    monkeypatch.setattr(rm, "GIVE_UP", 0)
+    monkeypatch.setattr(subprocess, "Popen", lambda command, **_: SimpleNamespace(communicate=lambda prompt: ("", "no network"), returncode=1))
+    with pytest.raises(SystemExit, match="40 of 40 left"):
         rm.main()
-    assert ended.value.code == "no answer for 4 hours"
+    assert not (run / prompting.CHARTS).exists()
 
 
 @pytest.mark.starts_process

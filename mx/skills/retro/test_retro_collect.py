@@ -258,6 +258,21 @@ def test_an_unprompted_project_or_home_stays_out_of_how_max_prompts_and_in_the_r
     assert {p.stem for p in (run / "sessions").glob("*.md")} == {mine.sid, near.sid, inside.sid, profile.sid, wordless.sid}
 
 
+def test_a_run_holds_his_answers_of_the_month_alone(tmp_path: Path, projects: Path) -> None:
+    asked = UNTIL - timedelta(days=40)
+    t = Transcript(projects, "/home/u/repos/agents", asked).says("ask me")
+    t.at = asked + 2 * DAY
+    t.says("Q1: a")
+    t.at = SINCE + DAY
+    t.says("Q2: b")
+    turns = tmp_path / ".claude/session-pages" / t.sid / "turns"
+    turns.mkdir(parents=True)
+    (turns / "01.md").write_text(f"---\ndate: {asked.date()}\nwritten: {asked:%Y-%m-%dT%H:%M:%SZ}\n---\n\n# A turn\n\n## Questions\n\n" + "".join(
+        f"- [Q{n}] **Question {n}?**\n  - (a) Yes\n  - (b) No\n" for n in (1, 2)))
+    [answer] = json.loads((collect(tmp_path) / "prompting/answers.json").read_text())
+    assert (answer["session"], answer["question"], answer["text"]) == (t.sid, "Question 2?", "b")
+
+
 def test_a_run_takes_over_what_the_last_one_that_read_his_messages_kept(tmp_path: Path, projects: Path) -> None:
     Transcript(projects, "/home/u/repos/agents", SINCE + DAY).says("ship it")
     run = collect(tmp_path)

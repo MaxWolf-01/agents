@@ -130,10 +130,6 @@ Ask = Callable[[Step, str], str | None]
 """What the model answers to a prompt under a step's system prompt; None where the call brought no answer."""
 
 
-class Dead(Exception):
-    """The line brought no answer for as long as a reading waits."""
-
-
 class Reading:
     """The answers so far, and the asking for those still missing. Several steps may ask at once."""
 
@@ -143,10 +139,14 @@ class Reading:
         self.pool = ThreadPoolExecutor(BESIDE)
         self.got: dict[str, object] = {}
         self.silent = 0  # calls in a row that brought no answer
-        for line in kept.read_text().splitlines() if kept.is_file() else ():
+        written = kept.read_text() if kept.is_file() else ""
+        if written and not written.endswith("\n"):  # the line a killed run was writing
+            with kept.open("a") as f:
+                f.write("\n")
+        for line in written.splitlines():
             try:
                 one = json.loads(line)
-            except ValueError:  # the line a killed run was writing
+            except ValueError:
                 continue
             self.got[one["key"]] = one["got"]
 
@@ -167,7 +167,7 @@ class Reading:
                 waited, pause = 0.0, iter(PAUSES)
                 continue
             if waited >= GIVE_UP:
-                raise Dead(f"no answer for {waited / 3600:.0f} hours; {len(todo)} of {len(text)} left")
+                sys.exit(f"no answer for {waited / 3600:.0f} hours; {len(todo)} of {len(text)} left")
             seconds = next(pause, PAUSES[-1])
             print(f"no answer to {len(batches)} calls, trying again in {seconds} s", file=sys.stderr, flush=True)
             self.sleep(seconds)
@@ -215,9 +215,12 @@ def ask_model(step: Step, prompt: str) -> str | None:
     with STARTING:
         run = subprocess.Popen([str(MODEL_RUNS), "run", "--site", "retro-read-messages", "--model", step.model, "--effort", step.effort, "--bare",
                                 "--apart", "--unsaved", "--timeout", str(step.timeout), "--system-prompt", step.system],
-                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-    answer, _ = run.communicate(prompt)
-    return answer if run.returncode == 0 else None
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    answer, said = run.communicate(prompt)
+    if run.returncode != 0:
+        print(f"no answer: {said.strip()[-300:]}", file=sys.stderr, flush=True)
+        return None
+    return answer
 
 
 # ── the reading ──────────────────────────────────────────────────────────────
@@ -292,10 +295,7 @@ def main() -> None:
         Args:
             run: The retro's run directory.
         """
-        try:
-            print(write(run, Reading(run / prompting.READINGS, ask_model)))
-        except Dead as dead:
-            sys.exit(str(dead))
+        print(write(run, Reading(run / prompting.READINGS, ask_model)))
 
     if os.getpgrp() == os.getppid():  # uv's, which a stage starts in a group of its own
         signal.signal(signal.SIGTERM, stop)  # pragma: no cover: test_a_reading_that_is_stopped_ends_its_model_runs holds it
