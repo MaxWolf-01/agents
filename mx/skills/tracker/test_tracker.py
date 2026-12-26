@@ -2799,58 +2799,112 @@ def test_a_remote_that_answers_nothing_is_given_up_on_and_the_commit_waits(
         machines: tuple[Machine, Machine, Path], monkeypatch: pytest.MonkeyPatch, awaited: Callable[..., None]) -> None:
     """A captive portal answers nothing rather than refusing (`in_step.NETWORK_SECONDS`): the push,
     or the fetch where nothing waits, is given up on once that long has passed, with the ssh under
-    git and what that ssh started."""
+    git and what that ssh started, git itself having ended before it or not."""
     laptop, pc, origin = machines
     before = upstream(origin, "agent")
     monkeypatch.setattr(in_step, "NETWORK_SECONDS", 1)
     for machine in (laptop, pc):
         git(machine.agent, "remote", "set-url", "origin", "ssh://portal.invalid/agent.git")
-        git(machine.agent, "config", "core.sshCommand", "sleep 600; :")
     ticket(laptop.tickets, "on-the-train")
     git(laptop.agent, "add", "-A")
     git(laptop.agent, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "file on-the-train")
-    for machine, waits in ((laptop, "1 commit(s) of main wait here"), (pc, "")):
+    for machine, ssh, waits in ((laptop, "sleep 600; :", True), (pc, "sleep 600; :", False), (pc, "sleep 600 >/dev/null & exit 1; :", False)):
+        git(machine.agent, "config", "core.sshCommand", ssh)
         said = run(machine.code, "sync")
-        assert said.code == 0 and "did not answer (no answer in 1s)" in said.err and waits in said.err, said.said
+        assert said.code == 0 and "did not answer (no answer in 1s)" in said.err, said.said
+        assert ("1 commit(s) of main wait here" in said.err) == waits, said.said
         awaited("sleep 600", within=10)
     assert upstream(origin, "agent") == before
+
+
+@dataclass(frozen=True)
+class SlowLine:
+    """The laptop's agent repo behind an ssh that reaches origin at once and holds what git sends until
+    the gate opens, keeping a copy of what each connection carried."""
+
+    agent: Path
+    gate: Path
+    carried: Path
+
+    def committed(self, name: str, size: int) -> None:
+        (self.agent / name).write_bytes(random.Random(0).randbytes(size))
+        git(self.agent, "add", "-A")
+        git(self.agent, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", name)
+
+    def sizes(self) -> list[int]:
+        return sorted(path.stat().st_size for path in self.carried.iterdir())
+
+    def opens(self) -> None:
+        with open(self.gate, "w"):  # returns once a held connection reads it
+            self.gate.unlink()
+
+
+@pytest.fixture
+def slow(machines: tuple[Machine, Machine, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SlowLine:
+    laptop, _, origin = machines
+    monkeypatch.setattr(in_step, "NETWORK_SECONDS", 1)
+    line, ssh = SlowLine(laptop.agent, tmp_path / "gate", tmp_path / "carried"), tmp_path / "ssh"
+    os.mkfifo(line.gate)
+    line.carried.mkdir()
+    ssh.write_text(f'#!/bin/sh\nfor last; do :; done\nout=$(mktemp {line.carried}/XXXXXX)\n{{ [ -p {line.gate} ] && cat {line.gate}; tee "$out"; }} | sh -c "$last"\n')
+    ssh.chmod(0o755)
+    git(line.agent, "push", "-q", "origin", "main:scratch")
+    git(line.agent, "branch", "-q", "--track", "scratch", "origin/scratch")
+    git(line.agent, "remote", "set-url", "origin", f"ssh://slow.invalid{origin}/agent.git")
+    git(line.agent, "config", "core.sshCommand", str(ssh))
+    git(line.agent, "config", "ssh.variant", "simple")
+    return line
 
 
 @pytest.mark.full_path
 @pytest.mark.starts_process
 def test_a_push_still_sending_goes_on_alone_and_takes_what_is_committed_meanwhile(
-        machines: tuple[Machine, Machine, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[..., None]) -> None:
-    """The ssh stand-in reaches origin at once and holds what git sends until the gate opens, as a slow
-    line does, keeping a copy of what each connection carried."""
+        machines: tuple[Machine, Machine, Path], slow: SlowLine, awaited: Callable[..., None]) -> None:
     laptop, _, origin = machines
-    monkeypatch.setattr(in_step, "NETWORK_SECONDS", 1)
-    gate, carried, ssh = tmp_path / "gate", tmp_path / "carried", tmp_path / "ssh"
-    os.mkfifo(gate)
-    carried.mkdir()
-    ssh.write_text(f'#!/bin/sh\nfor last; do :; done\nout=$(mktemp {carried}/XXXXXX)\n{{ [ -p {gate} ] && cat {gate}; tee "$out"; }} | sh -c "$last"\n')
-    ssh.chmod(0o755)
-    git(laptop.agent, "remote", "set-url", "origin", f"ssh://slow.invalid{origin}/agent.git")
-    git(laptop.agent, "config", "core.sshCommand", str(ssh))
-    git(laptop.agent, "config", "ssh.variant", "simple")
-
-    def committed(name: str, size: int) -> None:
-        (laptop.agent / name).write_bytes(random.Random(0).randbytes(size))
-        git(laptop.agent, "add", "-A")
-        git(laptop.agent, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", name)
-
-    committed("large", 1_000_000)
+    slow.committed("large", 1_000_000)
     for name in ("second", "third"):
         said = run(laptop.code, "sync")
         assert said.code == 0 and "still being sent" in said.err, said.said
-        assert len(list(carried.iterdir())) <= 1, "one push at a time"
-        committed(name, 100)
-    with open(gate, "w"):  # opens once the held connection reads it, and closes it
-        gate.unlink()
+        assert len(slow.sizes()) == 1, "one push at a time"
+        slow.committed(name, 100)
+    slow.opens()
     awaited("in_step.py")
     assert upstream(origin, "agent") == tip(laptop.agent, "main")
-    sizes = sorted(path.stat().st_size for path in carried.iterdir())
-    assert len(sizes) == 2 and sizes[0] < 10_000 and sizes[1] > 1_000_000, sizes
+    small, large = slow.sizes()
+    assert small < 10_000 and large > 1_000_000
     assert run(laptop.code, "sync") == Run(0, "", "")
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_branch_checked_out_while_another_is_being_sent_is_pushed_beside_it(
+        machines: tuple[Machine, Machine, Path], slow: SlowLine, awaited: Callable[..., None]) -> None:
+    laptop, _, origin = machines
+    slow.committed("large", 1_000_000)
+    run(laptop.code, "sync")
+    git(laptop.agent, "checkout", "-q", "scratch")
+    slow.committed("small", 100)
+    run(laptop.code, "sync")
+    slow.opens()
+    awaited("in_step.py")
+    for branch in ("main", "scratch"):
+        assert git(origin / "agent.git", "rev-parse", branch).strip() == tip(laptop.agent, branch)
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_push_whose_sync_was_stopped_goes_on(machines: tuple[Machine, Machine, Path], slow: SlowLine, awaited: Callable[..., None]) -> None:
+    """Ctrl-C ends the sync, whose end of the pusher's output closes before the pusher answers."""
+    laptop, _, origin = machines
+    slow.committed("large", 1_000_000)
+    pusher = subprocess.Popen([sys.executable, in_step.__file__, str(laptop.agent), "main", "origin", "refs/heads/main", "0.5"], stdout=subprocess.PIPE)
+    pusher.stdout.close()
+    with pytest.raises(subprocess.TimeoutExpired):  # past the moment it answers
+        pusher.wait(2)
+    slow.opens()
+    assert pusher.wait(60) == 0
+    awaited()
+    assert upstream(origin, "agent") == tip(laptop.agent, "main")
 
 
 def test_a_sync_whose_push_goes_on_says_so_and_how_the_one_before_it_failed() -> None:
@@ -2904,6 +2958,7 @@ class HeldPush:
     top: Path
     pushes: list[tuple[bool, int, str]]
     counts: list[int] = field(default_factory=list)
+    branch: str = "ticket/lamp"
 
     def send(self, seconds: float, goes_on: Callable[[], None]) -> subprocess.CompletedProcess:
         slow, code, stderr = self.pushes.pop(0)
@@ -2912,6 +2967,8 @@ class HeldPush:
         return subprocess.CompletedProcess(["push"], code, "", stderr)
 
     def ahead(self) -> int:
+        with in_step.pushing(self.top, self.branch) as held:
+            assert held, "a commit that found the lock held after this count would wait for nobody"
         return self.counts.pop(0)
 
 
@@ -2930,20 +2987,20 @@ def test_a_pusher_that_goes_on_pushes_until_nothing_waits_and_leaves_its_failure
     assert told((True, 1, "remote: too large")) == [in_step.Sending()]
     assert told((True, 0, ""), counts=(0,)) == [in_step.Sending("remote: too large")]
     assert told((True, 0, ""), counts=(0,)) == [in_step.Sending()], "a failure is said once"
-    with in_step.pushing(tmp_path):
+    with in_step.pushing(tmp_path, HeldPush.branch):
         assert told() == [in_step.Sending()], "another pusher is at it"
 
 
-def test_a_pusher_that_died_before_it_answered_is_a_push_that_failed() -> None:
+def test_a_sync_waits_for_no_pusher_that_goes_on_and_says_why_one_died(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stand-in's output has closed, and it has nothing else to wait on."""
+    def pushed(output: str) -> object:
+        monkeypatch.setattr(in_step.subprocess, "Popen", lambda *_, **__: SimpleNamespace(stdout=io.StringIO(output)))
+        return in_step.Checkout(Path("/lamp/agent"), "main", "origin", "refs/heads/main").push()
+
+    assert pushed('{"before": "late"}') == in_step.Sending("late")
     for left, why in (("", "it was killed"), ("Traceback:\nOSError: no space\n", "OSError: no space")):
         with pytest.raises(in_step.Failed, match=why):
-            in_step.told(left)
-
-
-def test_a_sync_does_not_wait_for_a_pusher_that_goes_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The stand-in has told and closed its output, and holds nothing to wait on."""
-    monkeypatch.setattr(in_step.subprocess, "Popen", lambda *_, **__: SimpleNamespace(stdout=io.StringIO('{"before": "late"}')))
-    assert in_step.Checkout(Path("/lamp/agent"), "main", "origin", "refs/heads/main").push() == in_step.Sending("late")
+            pushed(left)
 
 
 @pytest.mark.starts_process

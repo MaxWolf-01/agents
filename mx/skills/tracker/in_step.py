@@ -24,10 +24,11 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Literal, Protocol
+from urllib.parse import quote
 
 # Set for every git command a sync runs: the merge it makes fires the merge hook, which would
 # otherwise start a sync of the checkout this one holds the lock of.
@@ -204,11 +205,14 @@ class Checkout:
         out by the time a later round of it runs."""
         args = (*NETWORK_CONFIG, "push", "--progress", "--porcelain", self.remote, f"refs/heads/{self.branch}:{self.into}")
         with tempfile.TemporaryFile("w+") as out, started(self.top, *args, stdout=out, stderr=subprocess.PIPE, start_new_session=True) as push:
-            said, given_up = attended(reading(push.stderr), time.monotonic, seconds, goes_on)
-            if given_up:
-                end(push)
-                return subprocess.CompletedProcess(args, 124, "", given_up)
-            code = push.wait()
+            try:
+                said, given_up = attended(reading(push.stderr), time.monotonic, seconds, goes_on)
+                if given_up:
+                    return subprocess.CompletedProcess(args, 124, "", given_up)
+                code = push.wait()
+            finally:
+                if push.returncode is None:
+                    end(push)
             out.seek(0)
             return subprocess.CompletedProcess(args, code, out.read(), said.decode(errors="replace"))
 
@@ -222,8 +226,19 @@ class Checkout:
         return tried(self.top, "diff", "--name-only", "--diff-filter=U").stdout.split()
 
 
-def pusher(up: Checkout, seconds: float, tell: Callable[[subprocess.CompletedProcess | Sending], None]) -> None:
-    """Push `up` as the only pusher of its repo, and `tell` the sync that waits how that went, or that
+class Sender(Protocol):
+    """A checkout's branch as its pusher asks it."""
+
+    top: Path
+    branch: str
+
+    def ahead(self) -> int: ...
+
+    def send(self, seconds: float, goes_on: Callable[[], None]) -> subprocess.CompletedProcess: ...
+
+
+def pusher(up: Sender, seconds: float, tell: Callable[[subprocess.CompletedProcess | Sending], None]) -> None:
+    """Push `up` as the only pusher of its branch, and `tell` the sync that waits how that went, or that
     the push goes on without it. One that goes on pushes until nothing waits. It counts what waits
     after letting go of the lock: whoever found the lock held had committed by then."""
     alone = False
@@ -235,7 +250,7 @@ def pusher(up: Checkout, seconds: float, tell: Callable[[subprocess.CompletedPro
             tell(Sending(before))
 
     while True:
-        with pushing(up.top) as failure:
+        with pushing(up.top, up.branch) as failure:
             if failure is None:
                 return goes_on("")
             before = failure.read()
@@ -250,9 +265,11 @@ def pusher(up: Checkout, seconds: float, tell: Callable[[subprocess.CompletedPro
 
 
 def tell(answer: subprocess.CompletedProcess | Sending) -> None:
-    """Answer the sync that started this pusher, which reads to the end of its output."""
-    print(json.dumps({"before": answer.before} if isinstance(answer, Sending) else
-                     {"args": answer.args, "returncode": answer.returncode, "stdout": answer.stdout, "stderr": answer.stderr}), flush=True)
+    """Answer the sync that started this pusher, which reads to the end of its output. Where Ctrl-C
+    ended that sync, nobody reads, and the push goes on all the same."""
+    with suppress(BrokenPipeError):
+        print(json.dumps({"before": answer.before} if isinstance(answer, Sending) else
+                         {"args": answer.args, "returncode": answer.returncode, "stdout": answer.stdout, "stderr": answer.stderr}), flush=True)
     nowhere = os.open(os.devnull, os.O_WRONLY)
     os.dup2(nowhere, 1)
     os.dup2(nowhere, 2)
@@ -310,10 +327,10 @@ def locked(top: Path) -> Iterator[None]:
 
 
 @contextmanager
-def pushing(top: Path) -> Iterator[IO[str] | None]:
-    """One pusher of a repo at a time on this machine, or None where another is at it. The lock's file
+def pushing(top: Path, branch: str) -> Iterator[IO[str] | None]:
+    """One pusher of a branch at a time on this machine, or None where another is at it. The lock's file
     holds how the last push that went on failed."""
-    with (common_dir(top) / "tracker-push.lock").open("a+") as held:
+    with (common_dir(top) / f"tracker-push-{quote(branch, safe='')}.lock").open("a+") as held:
         try:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -344,7 +361,7 @@ def tried(top: Path, *args: str, timeout: float | None = None) -> subprocess.Com
         except subprocess.TimeoutExpired:
             return subprocess.CompletedProcess(args, 124, "", f"no answer in {timeout:.0f}s")
         finally:  # Ctrl-C too, which a session of its own does not hear
-            if timeout and process.poll() is None:
+            if timeout and process.returncode is None:
                 end(process)
         return subprocess.CompletedProcess(args, process.returncode, out, err)
 
@@ -356,7 +373,8 @@ def started(top: Path, *args: str, **how) -> subprocess.Popen:
 
 
 def end(process: subprocess.Popen) -> None:
-    """Kill a command that leads a session of its own, with the ssh and the pack-objects under it."""
+    """Kill a command that leads a session of its own, with the ssh and the pack-objects under it. One
+    that has ended by itself still holds the session's number until it is waited for here."""
     os.killpg(process.pid, signal.SIGKILL)
     process.wait()
 
