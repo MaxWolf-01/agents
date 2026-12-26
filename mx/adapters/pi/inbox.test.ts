@@ -28,7 +28,7 @@ afterEach(() => {
 
 /** Leaves a message as `pi_send.py` does, for `session` in a process. */
 function left(id: string, session: string, { pid, began }: { pid: string; began: string }) {
-  writeFileSync(path.join(inbox, `${session}@${pid}@${began}@${id}.json`), JSON.stringify({ id, from: "job build", to: [session], subject: "", body: `${id} ended` }));
+  writeFileSync(path.join(inbox, `${session}@${pid}@${began}@${id}.json`), JSON.stringify({ id, body: `${id} ended` }));
 }
 const holder = (session: string, at: { pid: string; began: string }, more: Partial<Holder> = {}): Holder => ({ session, ...at, durable: true, holds: () => false, ...more });
 const taken = (by: Holder) => take(inbox, by).messages.map(({ id }) => id);

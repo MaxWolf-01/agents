@@ -9,8 +9,8 @@ from operation_sessions import LiveSession
 
 ADAPTER_DEFINES = ("send", "address", "deliver")
 
-# How a message to an address went: taken or in the session's inbox, no way to the session, still in its way as the deadline passed, or handed
-# over but not taken.
+# How a message to an address went: taken or in the session's inbox, no way to the session, still in its way as the
+# deadline passed, or handed over but not taken.
 SENT, NO_WAY, DEADLINE, NOT_TAKEN = 0, 3, 5, 6
 
 

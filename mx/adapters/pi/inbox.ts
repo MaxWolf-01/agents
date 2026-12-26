@@ -14,12 +14,19 @@ import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 const TYPE = "mx-message";
-/** Milliseconds from a session's start to its first message: pi says nowhere that it has sent the prompt of its command line, which it cannot while a turn runs. */
+/**
+ * Milliseconds from a session's start to its first message: pi says nowhere that it has sent the prompt of its command
+ * line, which it cannot while a turn runs.
+ */
 const STARTING = 1000;
-/** Milliseconds between looks while a message waits for what no event tells of: another process to end, or pi to finish compacting. */
+/**
+ * Milliseconds between looks while a message waits for what no event tells of: another process to end, or pi to finish
+ * compacting.
+ */
 const AGAIN = 1000;
 
-export type Message = { id: string; from: string; to: string[]; subject: string; body: string };
+/** What a session is given of a message `pi_send.py` wrote. */
+export type Message = { id: string; body: string };
 /** A session in the process that holds it: whether a resume would find what it holds, and which messages those are. */
 export type Holder = { session: string; pid: string; began: string; durable: boolean; holds: (id: string) => boolean };
 
@@ -32,7 +39,10 @@ export function readsInbox(pi: ExtensionAPI) {
 	let watcher: FSWatcher | undefined;
 	let timer: NodeJS.Timeout | undefined;
 
-	/** The messages that wait for the session, as the one it is given. A message is given once in the life of this extension, whatever becomes of it, so that none is given in a loop. */
+	/**
+	 * The messages that wait for the session, as the one it is given. A message is given once in the life of this
+	 * extension, whatever becomes of it, so that none is given in a loop.
+	 */
 	const unread = ({ sessionManager }: ExtensionContext) => {
 		const file = sessionManager.getSessionFile();
 		const ids = new Set(sessionManager.getEntries().flatMap((entry) => (entry.type === "custom_message" && entry.customType === TYPE ? (entry.details as { ids: string[] }).ids : [])));
