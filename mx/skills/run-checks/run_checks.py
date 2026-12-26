@@ -7,7 +7,7 @@
 
     run-checks [options] <command> [args...]
 
-The options end at the command's first word, or at `--`. `hosts place` picks the machine, this one among them, and says what a need may be; while each that offers it is full or down, it is asked again for an hour, or not at all once a run of the call has failed. With `--or-here` nothing is asked again: where no machine is free or answers, the command runs on this one, if it offers what is needed, however many of its slots are held. With `--here` it runs on this one without looking for another. Without a machines list (`hosts --help`) this machine is the only one.
+The options end at the command's first word, or at `--`. `hosts place` picks the machine, this one among them, and says what a need may be; while each that offers it is full or down, it is asked again for an hour, or not at all once a run of the call has failed. With `--or-here` this machine is not kept waiting for another: where none is free or answers, the command runs on this one, if it offers what is needed, however many of its slots are held. With `--here` it runs on this one without looking for another. Without a machines list (`hosts --help`) this machine is the only one.
 
 The command runs in a fresh clone of the commit there, with every branch and tag of this repo and none of its uncommitted or ignored files, in that user's login environment, and in this one's where the machine is this one. What it prints is printed here as it comes. It has a TMPDIR of its own, and what it left running is ended with it. A run placed for `gpu` goes through that machine's `gpu-run`; one placed for `mem=<N>G` may use that much memory and no more.
 
@@ -92,7 +92,7 @@ class Options:
     """A file or directory the command writes, by its path in the repo, copied to the same path here afterwards; a later run's, for the tests the first machine left, to that path with the run's number after it, `.2` for the second. Repeatable."""
 
     or_here: FlagCreatePairsOff[bool] = False
-    """Wait for no machine: where none is free or answers, run on this one."""
+    """Where no machine is free or answers, run on this one, if it offers what is needed, and wait for none."""
 
     here: FlagCreatePairsOff[bool] = False
     """Run on this machine, however many of its slots are held. A test that needs what it lacks still goes to one that has it."""
