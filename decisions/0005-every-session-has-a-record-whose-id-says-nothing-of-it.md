@@ -17,26 +17,25 @@ Four things are kept apart, so that changing one touches no other:
 
 - **What names a session** is a random id, made where the session starts.
 - **What the user calls it** is its code, and beside it the name that follows the work.
-  The code is the shortest start of the id, four signs or more, that is no other session's code in any record the machine can read.
+  The code is the shortest start of the id, four signs or more, that has been no other session's code, on this machine or in its copies of others.
   It is settled as the session is made, kept in the record, and never changes.
 - **Who holds it** is the process that last went on with it.
 - **Which machine has it** is the one whose directory its record is in, with a count of its moves.
 
-Every session mx's hooks run in has a record, a worker's and a print-mode run's too.
-An id costs a small file and nothing else, while a rule for who deserves one would tie the id to a role.
-No record is ever deleted, that of a session joined to another at a pickup included, so a code once given is not given again.
-What a prompt waits for therefore reads only the records written since its process began, and a new session those whose id begins with the same four signs.
+The rules that follow from it:
 
-A record is one JSON file in the state directory of the machine the session runs on.
-Beside the records, a small file per context, and per id given up at a pickup, names the session it leads to.
-Only that machine's hooks and mx's commands write there, under one lock.
-Other machines read it from the copies that `session-copies` pulls every two minutes.
-
-One process at a time goes on with a session.
-Whether another has it open is worked out at each prompt from whether that process runs, so nothing has to be cleaned up after one that died.
-
-A session stays itself through every handoff, from one base harness to another and from one machine to another.
-A handoff written on another machine takes the session over from there as a move does, where the copy of that machine is less than five minutes old and the session has not gone on since.
+- **Every session mx's hooks run in has a record**, a worker's and a print-mode run's too.
+  An id costs a small file and nothing else, while a rule for who deserves one would tie the id to a role.
+- **A record is one JSON file** in the state directory of the machine the session runs on.
+  Beside the records, a small file per context, per code, and per id given up at a pickup, names the session it leads to.
+- **Only that machine's hooks and mx's commands write there**, under one lock.
+  Other machines read it from the copies that `session-copies` pulls every two minutes.
+- **No record and no code's file is ever deleted**, so a code once given is not given again, and one given up at a pickup still leads on.
+  What a prompt waits for therefore reads only the records written since its process began, and a new session looks its code up file by file.
+- **One process at a time goes on with a session.**
+  Whether another has it open is worked out at each prompt from whether that process runs, so nothing has to be cleaned up after one that died.
+- **A session stays itself through every handoff**, from one base harness to another and from one machine to another.
+  A handoff written on another machine takes the session over from there as a move does, where the copy of that machine is less than five minutes old and the session has not gone on since.
 
 ## 3 Non-goals
 
@@ -63,7 +62,7 @@ Each check is in `mx/adapters/test_record.py`, and those of a second process, of
 | Two machines pick up one handoff of a third at once | Both have the session until they hear of each other; then every machine calls the same one newer, by the name of the host, and the other goes on as a fork | `of_two_machines_that_took_a_session_over_at_once_…` |
 | Two machines that had not heard of each other give one code to two sessions | Neither changes; the code names both, and one more sign of the id decides | `two_sessions_two_machines_gave_one_code_…` |
 | A machine does not answer | A reader shows the last copy and names the machine | `a_reader_on_any_machine_…` |
-| A record, or what leads to it, is damaged, or holds what no record does | The session keeps its id where either can still be read, and the record is begun anew | `a_damaged_record_…`, `a_record_whose_content_is_wrong_…` |
+| A record, or what leads to it, is damaged, or holds what no record does | The session keeps its id and its code where either can still be read, and the record is begun anew | `a_damaged_record_…`, `a_session_whose_record_is_damaged_keeps_its_code_…`, `a_record_whose_content_is_wrong_…` |
 | An older mx and a newer one share the directory | Each fills in the fields it misses and keeps those it does not know. A field keeps its shape for good, and what needs another is a new field | `an_older_and_a_newer_mx_…` |
 | An older mx, which kept no record, has the session open | The base harness's own list of its processes says so, and the second is refused | `a_session_an_older_mx_has_open_…` |
 | The record cannot be read or written, or a lock hangs | After 4 seconds at most the session goes on without it, and the user is told once | `where_the_record_fails_…` |

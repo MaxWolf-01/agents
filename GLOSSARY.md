@@ -227,9 +227,9 @@ _Avoid_: session (for what ends at a `/clear`), context (bare, where a ticket co
 What names one session for good, on every machine and base harness, and says nothing of it. An id given up where two sessions turn out to be one leads to the other.
 _Avoid_: session number, the base harness's session id (a context's)
 
-**Code**:
+**Session code**:
 What the user and agents call a session by: the start of its session id, settled when the session is made.
-_Avoid_: short form, short id, handle, number
+_Avoid_: short form, short id, handle, number, code (bare, where source code could be meant)
 
 **Session record**:
 What mx keeps of a session on the machine it runs on: its id, its code, its names, every context it has had, and which process goes on with it.
