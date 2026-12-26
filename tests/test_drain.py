@@ -951,7 +951,7 @@ def test_a_job_that_cannot_count_what_is_left_is_broken_and_its_budget_not_dry(d
         desktop.own.says("set", budget, "--rate", "1000000", "--who", "hypervisor")
     if planned:
         desktop.own.says("plan", json.dumps({BUDGET: [{"job": "stand-in"}], "claude/personal": [{"job": "stand-in", "items": 1}]}))
-        put("told", about="dry", upto=0, budgets=["claude/personal"], said="")
+        put("told", about="dry", upto=len(desktop.own.says("log").splitlines()), budgets=["claude/personal"], said="")
     # The first items run before the first count; they set aside a job whose every item fails.
     for i in range(3 if one == "fails" else 0):
         put("start", run=f"early {i}", budget=BUDGET, job="stand-in", entry=None)
@@ -1002,6 +1002,20 @@ def test_the_hypervisor_is_told_once_of_what_others_changed_and_once_a_plan_that
     assert len(desktop.paid) == 2
     assert "max set agy/gemini: rate 0.0 -> 1000000.0" in change and 'max set the prompt to "mostly videos"' in change
     assert "rate 0.0 -> 3.0" not in change and f"{BUDGET} is open and nothing is left to do on it" in dry
+
+
+def test_a_plan_written_while_the_hypervisor_is_told_of_the_one_before_is_told_dry_too(desktop: Desktop) -> None:
+    def tell(command: list[str]) -> tuple[int, str, str]:
+        desktop.told.append(command[-1])
+        if len(desktop.told) == 1:
+            desktop.own.says("plan", json.dumps({BUDGET: [{"job": "stand-in", "items": 2}]}), "--who", "hypervisor")
+        return 0, "", ""
+
+    desktop.answers["tell"] = tell
+    desktop.own.says("set", BUDGET, "--rate", "1000000", "--until", "97", "--who", "hypervisor")
+    desktop.own.says("plan", json.dumps({BUDGET: []}), "--who", "hypervisor")
+    desktop.stand.run(lambda: desktop.stand.now > 1_800_020_000)
+    assert len(desktop.paid) == 2 and len(desktop.told) == 2
 
 
 def test_a_drain_whose_commands_all_fail_says_so_and_starts_nothing(desktop: Desktop) -> None:

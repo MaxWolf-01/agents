@@ -404,6 +404,7 @@ class State:
     in_a_row: dict = field(default_factory=dict)  # by job: items set aside since one was last done
     lines: int = 0
     news: list = field(default_factory=list)  # (line, at, what changed) the hypervisor was not told of
+    planned: int = 0  # the line the plan was written in
     dry_told: set = field(default_factory=set)  # budgets it was told have nothing left, since the plan was written
     untold: str | None = None  # why the last message did not get through
 
@@ -423,7 +424,7 @@ class State:
         self.prompt = e["to"]
 
     def on_plan(self, e: dict) -> None:
-        self.plan, self.made, self.dry_told = e["to"], {}, set()
+        self.plan, self.planned, self.made, self.dry_told = e["to"], self.lines, {}, set()
         for run in self.runs.values():
             run.entry = None  # a place in the plan before
 
@@ -479,7 +480,8 @@ class State:
 
     def on_told(self, e: dict) -> None:
         self.untold = None
-        self.dry_told |= set(e["budgets"])
+        if e["upto"] >= self.planned:  # else it told of the plan before, which was replaced while it was on its way
+            self.dry_told |= set(e["budgets"])
         if e["about"] == "change":
             self.news = [n for n in self.news if n[0] > e["upto"]]
 
