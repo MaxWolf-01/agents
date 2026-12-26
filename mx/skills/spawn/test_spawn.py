@@ -41,6 +41,8 @@ printf '%s\\n' "$as" > "$STUB/jobs/$name/as"
 (cd "$cwd" && "$@") > "$STUB/jobs/$name/log" 2>&1
 echo $? > "$STUB/jobs/$name/exit"
 echo "started $name"
+cat "$STUB/untold" 2>/dev/null
+exit 0
 """
 # A stand-in `claude`: notes its argv, environment and message, writes the report the message names unless told not
 # to, and answers as `claude -p --output-format stream-json` does, which model-runs reads.
@@ -182,6 +184,12 @@ def test_continue_with_no_run_of_that_name_starts_nothing(stub: Path) -> None:
     done = spawn(stub, "--continue", "nobody", "x", "--model", "opus", "--effort", "low")
     assert done.returncode == 1 and "no run of nobody" in done.stderr
     assert not (stub / "claude").exists()
+
+
+@pytest.mark.starts_process
+def test_a_spawn_whose_end_no_message_will_tell_says_so(stub: Path) -> None:
+    (stub / "untold").write_text("no message will say when it ends: no adapter answers\n")
+    assert launched(stub, "survey", "Count the files.", "--model", "opus", "--effort", "low").stdout.splitlines()[-1] == "no message will say when it ends: no adapter answers"
 
 
 @pytest.mark.starts_process

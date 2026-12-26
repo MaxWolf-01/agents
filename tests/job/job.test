@@ -750,10 +750,12 @@ told jt-any
 check "a job tells the agent that started it, on any base harness, by the address that one gave" \
     'session=s-any|token|Job jt-any ended with exit 0 after … s: `true`. `job log jt-any` shows its output.|--to|{"base": "any", "to": "it'"'"'s \"here\""}|--deadline|7|--sender|job jt-any|--subject|Job jt-any ended with exit 0|' \
     "$(grep '^session=' "$JOB_STATE_DIR/jt-any/meta")|$(heard "$scratch/heard")"
-FAILS="no adapter answers" stood_in "$job" run jt-failing -- true >/dev/null
+started=$(FAILS="no adapter answers" stood_in "$job" run jt-failing -- sleep 2)
 told jt-failing
 check "a job that cannot tell whether an agent started it says so in its log, and why" \
     "|session-message address: no adapter answers" "$(heard "$scratch/heard")|$(unknown_in jt-failing)"
+check "and the run that started it says that no message will come" \
+    "no message will say when it ends: session-message address: no adapter answers" "$(sed 1d <<<"$started")"
 SLOW=60 stood_in "$job" run jt-unanswered -- true >/dev/null
 told jt-unanswered
 check "and runs all the same where the answer does not come" "0|session-message address gave no answer in 5 s" \
@@ -1033,6 +1035,8 @@ PATH=${without%:} as_agent "$job" run jt-untold -- true >/dev/null
 told jt-untold
 check "a job started where session-message is missing says so" \
     "|no session-message on PATH, which mx has in its bin/" "$(heard)|$(unknown_in jt-untold)"
+check "but the run that started one says nothing of messages" 1 "$(PATH=${without%:} as_agent "$job" run jt-untold-run -- sleep 6157 | wc -l)"
+"$job" rm jt-untold-run >/dev/null
 
 as_agent "$job" call jt-call-told --within 10 -- true >/dev/null
 check "a call that ends in its window sends no message: it returned the output" "" "$(heard)"

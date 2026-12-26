@@ -154,7 +154,7 @@
 # inbox finds it there whenever it is resumed. A reminder still waiting as the
 # job ends goes with it, unless it is in an inbox. Where `session-message` is
 # missing or fails, whether an agent started the job is unknown: no message is
-# sent, and `job log` says so.
+# sent, and `job log` says so, as `run` does where it fails.
 #
 # Sessions start on the caller's tmux server. JOB_TMUX_SOCKET names another by
 # its socket, for a caller whose own tmux commands are kept off it, as a
@@ -326,6 +326,9 @@ cmd_run() {
         return
     fi
     echo "started $name  pid=$(metaval pid "$meta")  (tmux attach -t $session)"
+    # Where mx is not installed nobody expects a message, and nothing is said.
+    local unknown=$(metaval unknown "$meta")
+    [[ $unknown != "session-message "* ]] || echo "no message will say when it ends: $unknown"
 }
 
 cmd_call() {
