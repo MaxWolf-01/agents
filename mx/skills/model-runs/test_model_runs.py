@@ -537,7 +537,7 @@ def test_a_bare_run_runs_from_its_sites_own_empty_directory_every_time(tmp_path:
 def test_only_an_unwaited_run_outlasts_an_outage_even_where_it_starts_inside_another(tmp_path: Path) -> None:
     outer, waited = launched(tmp_path, *ON_CLAUDE, "--unwaited").env, launched(tmp_path, *ON_CLAUDE).env
     assert outer["CLAUDE_CODE_RETRY_WATCHDOG"] == "1"
-    assert int(outer["CLAUDE_CODE_MAX_RETRIES"]) * 32 > 12 * 3600, "a night offline, at the shortest delay measured late in an outage"
+    assert 17 * 3600 < int(outer["CLAUDE_CODE_MAX_RETRIES"]) * 36 < 23 * 3600, "the hours --help names, at the mean delay measured"
     assert 5 * 3600_000 < int(outer["CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS"]) < 24 * 3600_000, "a session limit's reset, and no week"
     inside = {name: value for name, value in (outer | waited).items() if value is not None}
     assert not [name for name in inside if "RETR" in name], "a call somebody waits on takes nothing from the run it is started in"
@@ -970,7 +970,7 @@ def test_an_agy_run_that_nothing_would_hold_is_refused(tmp_path: Path, monkeypat
 def test_an_agy_run_skips_its_permissions_on_an_isolated_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / "HOST.md").write_text("---\nisolated: true\n---\n")
-    run = launched(tmp_path / "scratch", "--model", "gemini-4-neon", "--permissions", "skip", "--resume", "c-1", "--inherit", "project")
+    run = launched(tmp_path / "scratch", "--model", "gemini-4-neon", "--permissions", "skip", "--resume", "c-1", "--inherit", "project", "--unwaited")
     assert "--dangerously-skip-permissions" in run.argv and run.argv[run.argv.index("--conversation") + 1] == "c-1"
     assert run.cwd is None and "HOME" not in run.env
 

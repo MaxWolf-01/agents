@@ -43,7 +43,8 @@ them and its output in <reviewer>.log, and the reports' paths are this
 script's own output: the reports of the reviewers that finished. Exit 1 names
 each reviewer that died or left no report, with the last line its reviewer
 printed, which is where a usage limit or a crash says itself, and the command
-that re-runs them. One review of a range runs at a time: a second is refused
+that re-runs them. In an unattended session (MX_SPAWNED) a reviewer waits out
+an outage or a usage limit first, as `model-runs run --unwaited` does. One review of a range runs at a time: a second is refused
 while the first, or anything it started, is alive.
 
 A reviewer starts from none of the caller's setup: no settings files, MCP
@@ -308,6 +309,8 @@ class Review:
     """The file that holds what the work was asked for."""
     built: str = ""
     """The slug of the ticket whose branch the reviewed tree has out, which the Tests reviewer's checkout does not."""
+    unattended: bool = False
+    """Whether an unattended session asked for it."""
 
     # The Tests reviewer is the one that runs what it reads, so it gets a
     # checkout of the pinned tip to itself, inside its report directory: it
@@ -386,7 +389,7 @@ def launch(review: Review, name: str) -> tuple[Path, list[str]]:
     return review.checkout if name == "tests" else review.root, [
         "bash", str(SKILLS / "model-runs" / "model-runs"), "run", "--site", "review", "--ticket", review.ticket or review.built,
         "--axis", name, "--range", review.range, "--model", run.model, "--effort", run.effort,
-        "--short-cache", "--unwaited", "--inherit", "nothing", *allowed([*git_reads, "date"]),
+        "--short-cache", *(["--unwaited"] if review.unattended else []), "--inherit", "nothing", *allowed([*git_reads, "date"]),
         "--writes", str(review.dir), *allowed(after)]
 
 
@@ -573,7 +576,8 @@ def pinned(args: Args) -> tuple[Review, str]:
     branch = git("symbolic-ref", "-q", "--short", "HEAD") or ""
     into = reviews_dir(state, common) / span
     return Review(args, Path(root), base, head, span, into, kinds, runs, ticket,
-                  str(into / "ticket.md") if ticket else spec, branch.removeprefix("ticket/") if branch.startswith("ticket/") else ""), context
+                  str(into / "ticket.md") if ticket else spec, branch.removeprefix("ticket/") if branch.startswith("ticket/") else "",
+                  bool(os.environ.get("MX_SPAWNED"))), context
 
 
 def templates() -> dict[str, str]:

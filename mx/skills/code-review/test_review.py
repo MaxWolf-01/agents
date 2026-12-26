@@ -279,7 +279,8 @@ def test_a_reviewer_is_launched_with_none_of_the_callers_setup_and_writes_only_b
     assert [value for flag, value in zip(launched, launched[1:]) if flag == "--writes"] == [str(one.dir)]
     assert (value(launched, "--model"), value(launched, "--effort")) == (one.runs[name].model, one.runs[name].effort)
     assert "--short-cache" in launched, "a reviewer writes its cache at the 5-minute rate"
-    assert "--unwaited" in launched, "it waits out an outage"
+    assert "--unwaited" not in launched, "somebody waits for it"
+    assert "--unwaited" in review.launch(a_review(unattended=True), name)[1], "it waits out an outage as its caller does"
     assert [value(launched, flag) for flag in ("--site", "--ticket", "--axis", "--range")] == ["review", "lamp-presets", name, one.range]
     assert value(review.launch(a_review(built="lamp-shade"), name)[1], "--ticket") == "lamp-shade"
 

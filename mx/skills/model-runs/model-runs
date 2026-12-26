@@ -89,15 +89,12 @@
 #     --short-cache     the calls come close together, so the prompt cache need not outlive a few minutes
 #     --apart           a session of its own, though the caller runs in one:
 #                       the variables that name the caller's are kept from it
-#     --unwaited        nobody waits for the answer. On Claude Code the run then
-#                       goes on retrying for about 19 hours without network,
-#                       where one without it gives up after 3 to 7 minutes.
-#                       At a spent usage limit it waits for a reset up to 6
-#                       hours away, which any session limit's is, and goes on;
-#                       with the reset further off, as a weekly limit's can
-#                       be, it ends at once with the limit's message, as
-#                       every run without --unwaited does. A spent spend
-#                       limit ends it too. agy runs the same either way
+#     --unwaited        nobody waits for the answer: on Claude Code the run
+#                       retries through about 20 hours without network, where
+#                       it otherwise gives up after 3 to 7 minutes, and waits
+#                       for a usage limit that resets within 6 hours. A later
+#                       reset or a spent spend limit ends it at once, with the
+#                       limit's message. agy runs the same either way
 #   On agy a run held by --writes starts in an empty directory, since agy runs
 #   the hooks of the tree it starts in. A listed command runs in the directory
 #   this one was called from, its words taken literally, and a git option that

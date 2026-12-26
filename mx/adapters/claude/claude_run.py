@@ -14,6 +14,7 @@ HOLDS = (
     "--setting-sources", "--strict-mcp-config", "--permission-mode", "--allowedTools", "--disallowedTools", "--json-schema",
     "--session-id", "--fork-session", "--plugin-dir", "--no-session-persistence", "FORCE_PROMPT_CACHING_5M",
     "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDECODE", "CLAUDE_CODE_RETRY_WATCHDOG", "CLAUDE_CODE_MAX_RETRIES",
+    "CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS",
 )
 # What Claude Code sets in its shells for the session they belong to.
 SESSION_VARIABLES = (
@@ -37,7 +38,7 @@ CARRIED = ("plugin", "command-timeout", "subagents", "no-subagents", "short-cach
 # How long a run nobody waits on goes on retrying (https://code.claude.com/docs/en/errors#tune-retry-behavior).
 OUTLASTS = {
     "CLAUDE_CODE_RETRY_WATCHDOG": "1",
-    "CLAUDE_CODE_MAX_RETRIES": "2000",  # 30 to 40 s apart, so about 19 hours without network
+    "CLAUDE_CODE_MAX_RETRIES": "2000",  # 32 to 40 s apart once an outage lasts, so about 20 hours of it
     "CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS": "21600000",  # 6 hours: past any reset of the 5-hour session limit
 }
 # `--tools ""` and `--setting-sources ""` name what to load, and `--safe-mode` turns every customisation off, so a
