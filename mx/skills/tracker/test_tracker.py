@@ -3193,6 +3193,17 @@ def test_an_open_question_holds_done_and_the_agent_branchs_merge_with_it(lamp: P
     assert lamp.land("one-flow").after.status == "done"
 
 
+def test_a_landing_keeps_what_changed_on_the_ticket_while_its_agent_branch_merged(lamp: Project) -> None:
+    """The sync after that merge brings in what the other machine pushed, this ticket's own file among it."""
+    path = lamp.ticket("pick-a-format", status="review")
+    lamp.code.tips["refs/heads/ticket/pick-a-format"] = lamp.code.tips["refs/heads/main"]
+    lamp.report("pick-a-format", "## Comments\n\nTOML it is.\n")
+    moved = lambda: lamp.texts.update({path: lamp.texts[path].replace("priority: 1", "priority: 4")})  # noqa: E731
+    made = lamp.land("pick-a-format", merge=True, meanwhile=moved)
+    assert (made.merging, made.after.status, made.after.meta["priority"]) == (True, "done", 4)
+    assert "TOML it is." in lamp.text("pick-a-format")
+
+
 def test_a_round_with_no_code_merges_its_agent_branch_only_when_told(lamp: Project) -> None:
     """Its code branch committed nothing, so no code merge says the build was read: the agent branch
     waits for --merge, which is refused while a branch that did commit has not merged."""

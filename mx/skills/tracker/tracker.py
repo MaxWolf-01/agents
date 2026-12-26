@@ -631,16 +631,21 @@ def accept(slug: Annotated[str, tyro.conf.Positional]) -> int:
     if not tracker.children(slug):
         return land_round(slug, merge=True, accepting=True)
 
-    def merge_own(slug: str) -> Tracker:
-        merge_agent(tracker.agent, slug)
-        return writing()  # what another session wrote while the merge ran is in it
-
-    taken = ruled_whole(parent, tracker, merge_own, noted)
+    taken = ruled_whole(parent, tracker, merging_own(tracker), noted)
     save(tracker, f"{slug} landed, ruled whole", taken)
     for one in taken:
         tracker = tracker.with_ticket(one)
     printed(tracker, reversed(taken))
     return 0
+
+
+def merging_own(tracker: Tracker) -> Callable[[str], Tracker]:
+    """What lands a round's agent branch, given its ticket, and answers with the tracker as it then stands: what
+    another session wrote while the merge ran is in it, and what the sync after it brought from the other machine."""
+    def merge_own(slug: str) -> Tracker:
+        merge_agent(tracker.agent, slug)
+        return writing()
+    return merge_own
 
 
 def ruled_whole(parent: Ticket, tracker: Tracker, merge_own: Callable[[str], Tracker], say: Callable[[str], None]) -> list[Ticket]:
@@ -654,6 +659,8 @@ def ruled_whole(parent: Ticket, tracker: Tracker, merge_own: Callable[[str], Tra
             refuse_open(one)  # the done this merge brings would be refused, and the merge stand
         tracker = merge_own(parent.slug)
     with standing(tracker.agent if taking.merging else None, parent.slug):
+        if taking.merging:
+            start = taken_in(tracker.ticket(parent.slug), tracker, lambda _: None)[0]
         return accepted(start, replace(taking, ruled=[tracker.ticket(one.slug) for one in taking.ruled]), tracker)
 
 
@@ -711,7 +718,7 @@ def land_round(slug: str, merge: bool = False, dry_run: bool = False, accepting:
     """`land`, and `accept` of a ticket ruled alone, which also refuses what leaves it short of done."""
     tracker = here() if dry_run else writing()
     ticket = tracker.ticket(slug)
-    made = landing(ticket, tracker, noted, merge, accepting, None if dry_run else merge_agent)
+    made = landing(ticket, tracker, noted, merge, accepting, None if dry_run else merging_own(tracker))
     if made.after != ticket and not dry_run:
         save(tracker, made.message, [made.after])
     printed(tracker.with_ticket(made.after), [made.after], merged=all(one.merged for one in made.branches), merging=made.merging,
@@ -728,18 +735,21 @@ class Landing:
 
 
 def landing(ticket: Ticket, tracker: Tracker, say: Callable[[str], None], merge: bool = False, accepting: bool = False,
-            merge_agent: Callable[[Repo, str], None] | None = None) -> Landing:
-    """The ticket's round taken whole. `merge_agent` lands its agent branch, once nothing known holds
-    the ticket back; without one, the landing is what it would be with that branch as it stands."""
+            merge_own: Callable[[str], Tracker] | None = None) -> Landing:
+    """The ticket's round taken whole. `merge_own` lands its agent branch, once nothing known holds
+    the ticket back, and answers with the tracker as it then stands; without one, the landing is what
+    it would be with that branch as it stands."""
     start, message = taken_in(ticket, tracker, say)
     found = round_to_land(start, tracker, merge, accepting)
-    branches, merges_now = found.branches, found.merging and merge_agent is not None
+    branches, merges_now = found.branches, found.merging and merge_own is not None
     if merges_now:
-        merge_agent(tracker.agent, start.slug)
-        branches = round_of(start, tracker)
-    if branches and not any(one.range for one in branches):
-        say(f"no branch of {start.slug} carries a commit, so this round built nothing to review")
+        tracker = merge_own(start.slug)
     with standing(tracker.agent if merges_now else None, start.slug):
+        if merges_now:
+            start, message = taken_in(tracker.ticket(start.slug), tracker, lambda _: None)
+            branches = round_of(start, tracker)
+        if branches and not any(one.range for one in branches):
+            say(f"no branch of {start.slug} carries a commit, so this round built nothing to review")
         after, said = landed_as(start, branches, tracker, accepting)
     return Landing(after, said or message, branches, found.merging)
 
