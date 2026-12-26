@@ -65,6 +65,10 @@ check "raising a key that is up replaces its notification" "second" "$(shown | j
 "$notify" withdraw nt-twice
 await_shown 0 5 || fail "the replaced key's notification goes on withdraw"
 
+"$notify" raise nt-escapes 'C:\new' 'sudo grep "\.py$" a\tb'
+check "a command is shown as it is, its backslashes too" '"C:\\new" "sudo grep \"\\.py$\" a\\tb"' "$(shown | jq -r '"\(.summary | tojson) \(.body | tojson)"')"
+"$notify" withdraw nt-escapes
+await_shown 0 5 || fail "that one goes on withdraw"
 "$notify" raise nt-key.new "the key that is another with .new"
 "$notify" raise nt-key "the other"
 "$notify" withdraw nt-key

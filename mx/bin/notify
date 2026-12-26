@@ -88,7 +88,8 @@ cmd_hold() {
     local args=(--app-name=notify --urgency=critical --print-id --wait)
     # A pane id (%12) means nothing to read; a session name does.
     [ -z "$tmux" ] || args+=("--action=go=Go to $([[ $tmux == %* ]] && echo the pane || echo "$tmux")")
-    exec {out}< <(exec notify-send "${args[@]}" -- "$summary" "$body" 2>"$err")
+    # notify-send reads escapes in a body (not in a summary): without this max would read `grep .py$` for `grep \.py$`.
+    exec {out}< <(exec notify-send "${args[@]}" -- "$summary" "${body//\\/\\\\}" 2>"$err")
     sender=$!
     # notify-send that cannot reach the service prints id 0 and waits forever,
     # having said why on stderr.
