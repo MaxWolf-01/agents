@@ -82,14 +82,15 @@ def nearest(present: list, processes: Iterable[tuple[int, list[str]]]) -> object
 
 
 def above(pid: int | None = None) -> Iterator[tuple[int, list[str]]]:
-    """Each process above this one, or above `pid`, nearest first, with its command line."""
+    """Each process above this one, or above `pid`, nearest first, with its command line. Neither its words nor its name,
+    which the kernel cuts to 15 bytes, has to be UTF-8."""
     pid = pid or os.getpid()
     while True:
         try:
-            pid = int(Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[1])
+            pid = int(Path(f"/proc/{pid}/stat").read_text(errors="replace").rpartition(")")[2].split()[1])
             if pid <= 1:
                 return
-            yield pid, Path(f"/proc/{pid}/cmdline").read_text().split("\0")[:-1]
+            yield pid, Path(f"/proc/{pid}/cmdline").read_text(errors="replace").split("\0")[:-1]
         except OSError:  # it has ended
             return
 

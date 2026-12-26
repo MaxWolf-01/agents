@@ -240,6 +240,19 @@ def test_a_command_agy_runs_finds_the_agy_above_it(own_home: Path) -> None:
     assert done.stdout.strip() == "agy-1 True"
 
 
+@pytest.mark.starts_process
+@pytest.mark.parametrize("name, argument", [("prüfung-der-sätze.sh", b"x"), ("check.sh", b"caf\xe9")],
+                         ids=["a name the kernel cuts inside a letter", "a word in Latin-1"])
+def test_a_process_above_whose_name_or_words_are_no_utf8_hides_none(tmp_path: Path, name: str, argument: bytes) -> None:
+    """The kernel keeps 15 bytes of a process's name."""
+    asks = "import os, base_harness; print(base_harness.began(os.getppid()), [pid for pid, _ in base_harness.above()])"
+    script = tmp_path / name
+    script.write_text(f"#!/bin/sh\n{sys.executable} -c {shlex.quote(asks)}; :\n")
+    script.chmod(0o755)
+    done = subprocess.run([os.fsencode(script), argument], capture_output=True, text=True, env=os.environ | {"PYTHONPATH": str(ADAPTERS)})
+    assert done.stderr == "" and f" {os.getpid()}," in done.stdout
+
+
 # ---- what agy runs ----------------------------------------------------------
 
 

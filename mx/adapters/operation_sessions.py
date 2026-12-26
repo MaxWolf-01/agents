@@ -128,7 +128,7 @@ def placed(session: LiveSession) -> LiveSession:
 def began(pid: int) -> str | None:
     """When the process started, which tells it from a later one given its pid; None once it has ended."""
     try:
-        return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[19]
+        return Path(f"/proc/{pid}/stat").read_text(errors="replace").rpartition(")")[2].split()[19]
     except OSError:
         return None
 
