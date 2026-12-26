@@ -1458,7 +1458,14 @@ cmd_stop() {
 cmd_rm() {
     paths "${1:-}"
     [ -d "$dir" ] || die "no job '$name'"
+    local at sessions=
+    for at in "$meta" "$dir/prev/meta"; do
+        [ "$(job_state "" "$at")" != running ] || sessions+=,$(ps -o sid= -p "$(metaval pid "$at")" | tr -d ' ')
+    done
     forget
+    # `timeout` puts what still asks for the agent in a process group of its own, which the session's hangup does not reach.
+    # After the job's files are gone, since a runner that finds them asks again.
+    [ -z "$sessions" ] || pkill -HUP -s "${sessions#,}" -f 'session-message address'
     echo "removed $name"
 }
 
