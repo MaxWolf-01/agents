@@ -4,16 +4,16 @@ description: "Compact the current conversation into a handoff file a fresh sessi
 argument-hint: "What will the next session be used for?"
 ---
 
-A handoff is the conversation compacted into one file a fresh session starts from, read by the user before anything replaces it. `<base directory>` is this skill's.
+A handoff is the conversation compacted into one file a fresh session starts from, read by the user before anything replaces it. `<base directory>` is this skill's directory.
 
 ## Purpose
 
 Its **purpose**, what the next session should do, sets the scope:
 
-- **Continuation**: this session is full or ending. A context checkpoint, a message sent once per mark, means this purpose; write the file without asking first, since the user's read is the check. Each mark asks for something else:
-  - the first: write the handoff at the next phase boundary and tell the user it is there.
+- **Continuation**: this session is full or ending. A context checkpoint, a message sent once per mark, means this purpose; write the file without asking first, since the user's read is the check. Each mark asks for its own:
+  - the first: write it at the next phase boundary and tell the user it is there.
   - the second: write it now and tell the user to `/clear`.
-- **Fork**: a side-quest surfaced (a bug, a refactor, an idea out of scope here). Carry only its slice, and note in this session that it is now out of scope. Before writing, tell the user in a few lines its purpose, scope and what you would carry over: their reply is the mandate.
+- **Fork**: a side-quest surfaced (a bug, a refactor, an idea). Carry only its slice, and note in this session that it is now out of scope. Before writing, tell the user in a few lines its purpose, scope and what you would carry over: their reply is the mandate.
 
 ## A home for each thread
 
@@ -24,14 +24,14 @@ Then walk the conversation start to end (for a fork, its slice), the handoff you
 - a decision, rejection or preference: the ticket it rules, in the user's words, with their reason; where that is retired, the open ticket it still binds, else the ADR or file it rules.
 - a call of yours they have not confirmed: its ticket, marked as yours.
 - an idea they raised beside the work, a promise, a wait on something outside: its own ticket, since a line in another leaves with that one. What waits for the same moment is one ticket; what you noticed yourself is one only if you would do it unasked.
-- your edits: a commit. A file under `/tmp` still needed: a repo, or beside your page.
+- commit your edits, and move a file still needed out of `/tmp`, into a repo or beside your page.
 
 Done when each thread that must outlast the next context is finished or has a home.
 A dispatched worker writes no ticket, so its handoff carries what would go on one.
 
 ## What it carries
 
-What the next context needs and neither the preview nor the tracker, git or `dispatch ctl probe` shows, with the path of each thread's home:
+Write what the next context needs and neither the preview, the tracker, git nor `dispatch ctl probe` shows, with the path of each thread's home:
 
 1. **What comes first.** The next context's purpose and first step, and the skills and files it starts from, those that shaped your thinking marked MUST READ. Beside each piece of work, the user's words that said yes to building it, or "no yes yet: ask before building". A fork names its open questions; each of N successors, which open items are its own.
 2. **What you understood.** How the user wants the work done, which calls are yours and unconfirmed, what you doubt.
@@ -40,7 +40,7 @@ What the next context needs and neither the preview nor the tracker, git or `dis
 
 ## The file
 
-A handoff, with a descriptive slug, goes in the agent repo of the project the work is in, committed in its main checkout as a ticket is. A dispatched worker's goes to `agent/show/<slug>/handoff.md` on its agent branch instead; the rest is for a session. The frontmatter:
+A handoff, with a descriptive slug, goes in the agent repo of the project the work is in, committed in its main checkout as a ticket is. A dispatched worker's goes to `agent/show/<slug>/handoff.md` on its agent branch instead; the rest is for a session. Its frontmatter:
 
 ```markdown
 ---

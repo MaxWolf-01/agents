@@ -292,7 +292,7 @@ class Earlier:
         title, name = self.title.lower(), names.get(self.id, "")
         return len(title.split()) > 2 and title in message.lower() or bool(name) and re.search(rf"\b{re.escape(name)}\b", message) is not None
 
-    @property
+    @functools.cached_property
     def records(self) -> list[Path]:
         """The numbered records of its own turns."""
         return [path for path in numbered(self.directory / "turns") if path.name != CARRIED]
@@ -303,7 +303,7 @@ class Earlier:
 
     @property
     def newest(self) -> str:
-        return self.headlines[-1] if self.records else ""
+        return heading(self.records[-1]) if self.records else ""
 
     @property
     def thing(self) -> Thing:

@@ -4,7 +4,7 @@
 # ///
 """Checks for `left_open.py`: what a session leaves the context that picks its handoff up. Run: uv run test_left_open.py
 
-The seams are `left_open` with `put_on_page` and `said`, and `pickup.py --preview` and `brings`, over session directories, transcripts and job state in a scratch
+The seams are `answer_of`, `left_open` with `put_on_page` and `said`, and `pickup.py --preview` and `brings`, over session directories, transcripts and job state in a scratch
 home, and the session page's own reader over what they leave.
 What `job` answers is a stand-in in the shape it prints; the workers stand in a table `dispatch ps` itself draws.
 The oracle is the first two criteria of the ticket a-pickup-brings-what-was-left-open, each expected value written out by hand.
@@ -22,7 +22,7 @@ import pytest
 import dispatch_table
 import pickup
 import session_page
-from left_open import left_open, put_on_page, said
+from left_open import answer_of, left_open, put_on_page, said
 from session_plan import PlanStep
 
 OLD, NEW, NEXT = (f"{n}0000000-0000-0000-0000-000000000000" for n in "123")
@@ -171,14 +171,16 @@ def test_a_question_a_step_waits_on_is_carried_with_what_its_ticket_says_until_t
     printed = said(left := left_open(OLD, no_answer), "")
     assert "- Q15 **Which bank?** (ledger D1, ruled 2026-12-25: moved, unruled, to second-bank)" in printed
     assert "Which colour" not in printed and "Which parser" not in printed, "one nothing waits on, and one the user answered"
-    assert put_on_page(left) and [q.tag for q in page_of(second).turns[0].questions] == ["Q15"]
+    assert put_on_page(left) and waiting(second) == ["Q15"]
+    assert "ruled 2026-12-25: moved, unruled, to second-bank" in page_of(second).turns[0].questions[0].detail
     session(NEXT, previous=NEW)
     assert "- Q15 **Which bank?**" in said(left_open(NEW, no_answer), ""), "and on to the context after"
+    session(OLD.replace("1", "4"), asked, plan="wait Map its columns | waits Q15\n")
     ticket = home.parent / "lamp" / "agent" / "tickets" / "ledger.md"
     ticket.write_text("---\nstatus: done\n---\n\n# Ledger\n\n## Brief\n\nx\n\n## Questions\n\n- [D1] **Which bank?**\n\n## Comments\n")
-    assert "(ledger D1, its ticket done with it unruled)" in said(left_open(NEW, no_answer), "")
+    assert "(ledger D1, its ticket done with it unruled)" in said(left_open(OLD.replace("1", "4"), no_answer), "")
     ticket.unlink()
-    assert "(ledger D1, no longer in the tracker)" in said(left_open(NEW, no_answer), "")
+    assert "(ledger D1, no longer in the tracker)" in said(left_open(OLD.replace("1", "4"), no_answer), "")
 
 
 def test_a_page_kept_in_the_agent_repo_is_read_there(session: Session, home: Path) -> None:
@@ -315,8 +317,16 @@ def test_the_workers_the_session_dispatched_that_still_run_are_named_and_so_is_a
     session(OLD, ASKED, said=(shell("for s in map-columns second-bank; do\n  dispatch ctl --account work spawn $s opus --effort high\ndone"),
                               shell("job run wait-csv -- dispatch wait csv-import --deadline 3600"), shell("tracker get map")))
     left = left_open(OLD, lambda *command: {("dispatch", "ps"): WORKERS}[command])
-    assert set(left.running) == {"worker `map-columns` on agent@pc, cut from lamp/master", "worker `csv-import` on agent@pc, cut from lamp/master"}
+    assert sorted(left.running) == ["worker `csv-import` on agent@pc, cut from lamp/master", "worker `map-columns` on agent@pc, cut from lamp/master"]
     assert left.unknown == ("whether a worker runs on agent@xmg19, which did not answer",)
+
+
+def test_a_failed_command_is_no_answer_unless_it_printed_one() -> None:
+    """`dispatch ps` exits 1 beside its table where one host did not answer."""
+    assert answer_of(subprocess.CompletedProcess(["dispatch", "ps"], 1, WORKERS)) == WORKERS
+    assert answer_of(subprocess.CompletedProcess(["job", "probe"], 0, "")) == ""
+    with pytest.raises(subprocess.CalledProcessError):
+        answer_of(subprocess.CompletedProcess(["dispatch", "ps"], 1, ""))
 
 
 def test_a_command_that_does_not_answer_in_time_is_said_and_holds_up_nothing_else(session: Session, home: Path) -> None:

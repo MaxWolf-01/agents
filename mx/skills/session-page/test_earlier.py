@@ -158,6 +158,7 @@ def why_none() -> str:
 def test_the_page_lists_the_earlier_sessions_on_its_subject_the_most_relevant_first(held, models, opened) -> None:
     directory = held(PUMP, "/model", "the pump rattles", "and at night?", title="Quiet pump", ago=timedelta(days=3),
                      records=(record("The pump rattles"), record("A worn bearing makes the noise", "\nIt was not replaced.\n")))
+    (directory / "turns" / session_page.CARRIED).write_text(record("Carried over from the context before"))
     held(HOOVER, "the pump and the hoover", ai_title="Hoover", ago=timedelta(days=15))
     held(LAMP, "dim the lamp", title="Lamp")
     prompts = models(quiet=80, hoover=95)
@@ -171,6 +172,7 @@ def test_the_page_lists_the_earlier_sessions_on_its_subject_the_most_relevant_fi
     writer = prompts[-1][1]
     for part in (MESSAGE, "It could be the bearing.", "typed since: and at night?", "It was not replaced."):
         assert part in writer
+    assert "Carried over" not in "".join(prompt for _, prompt in prompts), "what a session took over is no turn of its own"
     assert hoover.count("line 1") + pump.count("line 1") == 1 and '<a href="a.md"' not in page, "the entry is one link"
     assert [model for model, _ in prompts] == ["claude-haiku-5-5", "claude-sonnet-5-6"]
     [look] = looks()

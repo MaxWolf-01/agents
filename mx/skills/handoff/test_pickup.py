@@ -23,7 +23,6 @@ from pathlib import Path
 
 import pytest
 
-import left_open
 import pickup
 
 HANDOFF = "---\nsession: old-1\npurpose: continuation\n---\n\n# Where things stand\n\nThe ledger's second bank is next.\n"
@@ -100,8 +99,6 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
     assert done.returncode == 0 and done.stdout.endswith(f"\n{HANDOFF}"), done.stderr
     assert "- A3 **Ask the bank for its statements**" in done.stdout.removesuffix(HANDOFF)
     assert "- job `ledger-import` since 2026-10-05T08:00:00+00:00: `make ledger`" in done.stdout
-    with pytest.raises(subprocess.CalledProcessError):  # a command that fails is no answer that nothing runs
-        left_open.asked("job", "log", "no-such-job", "0")
     assert "[A3]" in (pages / "new-1" / "turns" / "00.md").read_text(), "and the new page holds it"
     assert not handoff.exists()
     assert git(agent, "show", "--name-status", "--format=%s", "HEAD").split() == ["pick", "up", "handoff", "2026-10-06-ledger",

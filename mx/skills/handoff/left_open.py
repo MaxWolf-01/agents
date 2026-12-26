@@ -27,14 +27,18 @@ from transcripts import SHELLS
 BIN = Path(__file__).resolve().parents[2] / "bin"
 ASK_S = 20  # for one command's answer, since a worker host that is off holds `dispatch ps` until ssh gives up
 DISPATCHED = re.compile(r"\bdispatch\s+(?:ctl\s(?:[^\n]*\s)?(?:spawn|resume)|wait)\s")
+TICKET_LINE = re.compile(r"\s+- Ticket:")
 BLIND_PATH = re.compile(r"^(\s+- Blind:\s*)(\S+)", re.M)
 
 Ask = Callable[..., str]  # a command of mx's by its name and arguments, answered with its stdout
 
 
 def asked(command: str, *args: str) -> str:
-    done = subprocess.run([str(BIN / command), *args], capture_output=True, text=True, errors="replace", timeout=ASK_S, stdin=subprocess.DEVNULL,
-                          env={k: v for k, v in os.environ.items() if k != "COLUMNS"})
+    return answer_of(subprocess.run([str(BIN / command), *args], capture_output=True, text=True, errors="replace", timeout=ASK_S,
+                                    stdin=subprocess.DEVNULL, env={k: v for k, v in os.environ.items() if k != "COLUMNS"}))
+
+
+def answer_of(done: subprocess.CompletedProcess) -> str:
     if not done.stdout:  # `dispatch ps` exits 1 beside a whole table where one host did not answer
         done.check_returncode()
     return done.stdout
@@ -73,7 +77,7 @@ def left_open(session: str, ask: Ask = asked) -> LeftOpen:
     records = [*page.turns, *page.chats]
     return replace(
         left, page=directory / PAGE, questions=tuple(q for _, q in questions), todos=tuple(d for _, d in todos),
-        written=tuple(as_written(turn.path, item.handle, page) for turn, item in [*questions, *todos]),
+        written=tuple(as_written(turn.path, item, page) for turn, item in [*questions, *todos]),
         steps=steps, at=max((r.written or datetime.fromtimestamp(r.path.stat().st_mtime, UTC) for r in records), default=left.at))
 
 
@@ -158,11 +162,16 @@ def workers_of(commands: list[str], ask: Ask) -> Runs:
 # ---- what the page holds open ----------------------------------------------------
 
 
-def as_written(record: Path, handle: str, page: Session) -> str:
-    """The question or to-do as its record has it, each link leading where it led on that session's page."""
+def as_written(record: Path, asked: Question | TicketQuestion | ToDo, page: Session) -> str:
+    """The question or to-do as its record has it, each link leading where it led on that session's page. One its ticket no
+    longer holds open is the session's own from here on, with what the ticket says of it: the new page would show it as
+    answered."""
     _, sections = split_sections(record, FRONTMATTER.sub("", record.read_text(), count=1), 1, {LEAD, "Questions", "To do", "Links", "Details"})
     items = (item for name in ("Questions", "To do") if name in sections for item in re.split(r"^(?=- \[)", sections[name][1], flags=re.M))
-    item = next(item for item in items if item.startswith(f"- [{handle}]"))
+    item = next(item for item in items if item.startswith(f"- [{asked.handle}]"))
+    if ticket := on_ticket(asked):
+        first, *rest = item.splitlines()
+        item = "\n".join([first + ticket, *(line for line in rest if not TICKET_LINE.match(line))])
     item = LINK_TARGET.sub(lambda m: f"]({absolute(m[1], page)})", item)
     return BLIND_PATH.sub(lambda m: m[1] + absolute(m[2], page), item).rstrip()
 
@@ -240,13 +249,15 @@ def said(left: LeftOpen, record: str) -> str:
              if record else "This session's page does not hold them: ask again, under its own tags, what still waits on the user."
              if left.questions or left.todos else "")
     page = f"The page they stood on: {left.page.as_uri()}, where `#q7` opens Q7 and `#a2` opens A2." if left.page else ""
-    return "\n\n".join(["# Left open by the context before", *filter(None, ["\n".join(filter(None, [where, page]))]), *(f"## {name}\n\n" + "\n".join(lines) for name, lines in listed.items() if lines)]) + "\n"
+    parts = ["# Left open by the context before", "\n".join(filter(None, [where, page])),
+             *(f"## {name}\n\n" + "\n".join(lines) for name, lines in listed.items() if lines)]
+    return "\n\n".join(filter(None, parts)) + "\n"
 
 
-def on_ticket(q: Question | TicketQuestion) -> str:
+def on_ticket(q: Question | TicketQuestion | ToDo) -> str:
     """What the ticket of a question it no longer holds open says of it."""
-    if isinstance(q, TicketQuestion) or not q.ruled:
+    if not isinstance(q, Question) or not q.ruled:
         return ""
     if q.named is None:
         return f" ({q.ticket}, no longer in the tracker)"
-    return f" ({q.ticket}, " + (f"ruled {q.named.ruled}: {q.named.answer})" if q.named.ruled else "its ticket done with it unruled)")
+    return f" ({q.ticket}, " + (f"ruled {q.named.ruled}: {' '.join(q.named.answer.split())})" if q.named.ruled else "its ticket done with it unruled)")
