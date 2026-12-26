@@ -747,7 +747,8 @@ class Log:
         size = os.fstat(self.fd).st_size
         if size and os.pread(self.fd, 1, size - 1) != b"\n":
             line = b"\n" + line
-        os.write(self.fd, line)
+        while line:  # a disk that fills up takes a part of it, and raises only on the next write
+            line = line[os.write(self.fd, line):]
         os.fsync(self.fd)
         self.read()
         return event

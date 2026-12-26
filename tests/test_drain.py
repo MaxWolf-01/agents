@@ -587,6 +587,26 @@ def test_a_line_a_power_loss_cut_off_takes_no_other_with_it(own) -> None:
     assert own.says("prompt") == "second\n" and len(own.says("log").splitlines()) == 2
 
 
+def test_a_line_the_disk_took_a_part_of_is_finished_or_an_error(own) -> None:
+    write = os.write
+    own.monkeypatch.setattr(os, "write", lambda fd, line: write(fd, line[:40]))
+    own.says("prompt", "mostly videos")
+    assert own.says("prompt") == "mostly videos\n"
+    parts = iter([40])
+
+    def full(fd: int, line: bytes) -> int:
+        if not (part := next(parts, 0)):
+            raise OSError(28, "No space left on device")
+        return write(fd, line[:part])
+
+    own.monkeypatch.setattr(os, "write", full)
+    with pytest.raises(OSError, match="No space left"):
+        own.says("prompt", "none of it")
+    own.monkeypatch.setattr(os, "write", write)
+    own.says("prompt", "papers")
+    assert own.says("prompt") == "papers\n"
+
+
 def test_the_meter_reads_each_budget_through_its_base_harness_and_a_claude_week_no_login_reads_by_its_setup_token(own) -> None:
     sys.path.insert(0, str(drain.REPO / "mx/adapters"))
     import base_harness
