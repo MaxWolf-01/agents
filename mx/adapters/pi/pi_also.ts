@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -16,7 +16,7 @@ export default function (pi: ExtensionAPI) {
 		const core = contextFiles.findIndex((file) => file.path === path.join(AGENT, "AGENTS.md"));
 		if (mode !== "tui" || core < 0) return;
 		const listed = readFileSync(path.join(AGENT, "mx-also.txt"), "utf8").split("\n").filter(Boolean);
-		const files = listed.map((file) => file.replace(/^~(?=\/)/, homedir()));
+		const files = listed.map((file) => file.replace(/^~(?=\/)/, homedir())).filter((file) => existsSync(file));
 		contextFiles.splice(core + 1, 0, ...files.map((file) => ({ path: file, content: readFileSync(file, "utf8") })));
 	});
 }

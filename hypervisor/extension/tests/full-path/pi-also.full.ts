@@ -17,12 +17,12 @@ const PI = path.join(EXTENSION, "node_modules/@earendil-works/pi-coding-agent/di
 const home = realpathSync(mkdtempSync(path.join(tmpdir(), "pi-also-")));
 mkdirSync(path.join(home, "repos/github/MaxWolf-01"), { recursive: true });
 symlinkSync(REPO, path.join(home, "repos/github/MaxWolf-01/agents"));
-const files = ["one", "two"].map((name) => path.join(home, `${name}.md`));
+const files = ["one", "gone", "two"].map((name) => path.join(home, `${name}.md`));
 for (const file of files) writeFileSync(file, `private: ${path.basename(file)}\n`);
 
 let asked = (_: Request) => {};
 const anthropic = await standInAnthropic((request) => (asked(request), { text: "ok" }));
-const env = { ...process.env, HOME: home, PI_OFFLINE: "1" };
+const env = { ...process.env, HOME: home, PI_CODING_AGENT_DIR: path.join(home, ".pi/agent"), PI_OFFLINE: "1" };
 const pi = [process.execPath, PI, "--no-session", "--model", "stand-in/claude-opus-5-5"];
 const tmux = (...args: string[]) => execFileSync("tmux", ["-L", path.basename(home), ...args], { env, encoding: "utf8", stdio: "pipe" });
 
@@ -44,11 +44,12 @@ async function promptOf(start: () => void): Promise<string> {
 	return JSON.stringify(await request);
 }
 
-test("a session in pi's TUI loads every file --also named, after max's own instructions, and a subagent's loads none", async () => {
+test("a session in pi's TUI loads every file --also named that is still there, after max's own instructions, and a subagent's loads none", async () => {
 	for (const file of files) execFileSync(path.join(REPO, "mx/adapters/install"), ["pi", "--also", file], { env, stdio: "pipe" });
-	standInModels(path.join(home, ".pi/agent"), anthropic.url);
+	rmSync(path.join(home, "gone.md"));
+	standInModels(env.PI_CODING_AGENT_DIR, anthropic.url);
 
-	const tui = await promptOf(() => tmux("new-session", "-d", "-c", home, "-e", `HOME=${home}`, "-e", "PI_OFFLINE=1", ...pi, "hello"));
+	const tui = await promptOf(() => tmux("new-session", "-d", "-c", home, "-e", `HOME=${home}`, "-e", `PI_CODING_AGENT_DIR=${env.PI_CODING_AGENT_DIR}`, "-e", "PI_OFFLINE=1", ...pi, "hello"));
 	const at = ["<workflow>", "private: one.md", "private: two.md"].map((text) => tui.indexOf(text));
 	assert.ok(at[0]! >= 0 && at[0]! < at[1]! && at[1]! < at[2]!, `where each stands in the prompt: ${at}`);
 
