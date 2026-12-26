@@ -25,7 +25,7 @@ Where the user criticises one merged child, run the ruling on that child:
 
 ## The close-out
 
-Frontier empty, and every child `done` or merged into your branch:
+This tree's frontier empty, and every child `done` or merged into your branch:
 
 1. Run the full suite on your branch, and the full-path checks the tree's changes reach, on a host that has what they drive (`/mx:testing`).
 2. **The review one level up**: a `/mx:code-review` of your branch against the branch it cut from, with the ticket's context as its spec, since incoherence between children shows only in the whole.

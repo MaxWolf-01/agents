@@ -4,7 +4,7 @@
 
 Every landing (`/mx:dispatch`) comes with its review page and one show, a build that puts no call to the user included; a typo or a rename goes without one, and the landing says so in a line.
 The show is for the user's understanding of what was built, and is built around the calls the landing puts to them, where there are any.
-Whether the tests are green is not the show's to demonstrate.
+Whether the tests are green or it runs is not the show's to demonstrate, and a build that does not run has no show.
 Its reader has the product sense and none of the weeds: technical, did not build it, wants to understand it, told accurately and never sold.
 
 - **One per landing.** A tree's show covers every child ticket in review, in the parent ticket's directory; a tick that brings another to review rebuilds it rather than adding a second. A standalone ticket's goes to its own.
@@ -17,8 +17,9 @@ It is usually the output of a run of the full-path checks the change reaches (`/
 ## Who builds it
 
 Every artifact is built by a subagent or a fork, never by the session answering the user, so its render and debug loop stays out of that session's context.
+The prompt says who reads the page and the questions they bring, in the order the page answers them (`PAGES.md`, Build).
 
-- **A subagent**: its prompt names the artifact, its output path, the sources on disk to read, who reads the page and the questions they bring, in the order the page answers them (`PAGES.md`, Build). It runs at medium effort, since its own render checks its work.
+- **A subagent**: its prompt also names the artifact, its output path and the sources on disk to read. It runs at medium effort, since its own render checks its work.
 - **A fork** (`spawn --fork`), where the conversation itself is the source the artifact needs and no file carries it.
 
 The builder hands back the path once it has done all of Produce and present (`SKILL.md`), with every place where drawing the thing showed its source to be unclear or to contradict itself: those go back into the design before the page is shown.

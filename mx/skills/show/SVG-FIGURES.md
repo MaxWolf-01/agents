@@ -46,7 +46,7 @@ The exception is geometry that carries meaning: in a radial layout, the spokes i
 
 **Budget the figure before drawing it.** Past around 9 nodes and 12 connectors, draw two figures, an overview and a detail. Type-specific ceilings bite earlier: 5 sequence lifelines, 5 swimlane lanes, 6 layers, 3 venn circles, 4 tree or org-chart levels, 5 radar axes.
 
-**Lint the render, then look at it, before showing anyone.** `render-lint figure.html --crops /tmp/lint` writes a PNG per finding, so a 5px overflow that a page-sized screenshot hides is plain in its crop. Then Read the whole figure for what geometry cannot judge (rhythm, weight, dead space, whether it explains the thing), and expect to go round two or three times:
+**Lint the render, then look at it, before showing anyone.** `render-lint figure.html --crops /tmp/lint` writes a PNG per finding, so a 5px overflow that a page-sized screenshot hides is plain in its crop. Then Read the whole figure for what the lint does not measure (boxes that overlap, a line through a label, a label swallowed by a box) and what no geometry judges (rhythm, weight, dead space, whether it explains the thing), and expect to go round two or three times:
 
 ```bash
 chromium --headless --mx-run="${MX_RUN:-$PWD}" --disable-gpu --hide-scrollbars --window-size=1400,900 \
@@ -95,4 +95,4 @@ These compose over any node-and-arrow layout, and most good figures are two or t
 Monochrome icons in `icons/`, one per file and named by it: outlined generics from Tabler and filled brand marks from Simple Icons, their licences in `icons/LICENSES.md`.
 Paste the paths inline inside a `<g transform="translate(x,y) scale(s)">`, so the file stays self-contained; all are 24×24, and a Simple Icon needs `fill="currentColor"` set, as SVG defaults to black.
 
-An icon earns its place when it names a **third-party system** and the mark reads faster than the word: a Postgres elephant beats the string "PostgreSQL" at 9px. Your own components get a name, not a picture.
+An icon earns its place when it names a **third-party system** and the mark reads faster than the word: a Postgres elephant beats the string "PostgreSQL" at 9px. Your own components get a name, not a picture. Decoration is wrong only where it competes with the focal node.

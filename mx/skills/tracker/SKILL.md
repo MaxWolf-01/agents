@@ -16,7 +16,7 @@ The body is yours to write, in the shape below; [SLICING.md](SLICING.md) is how 
 
 ## The ticket file
 
-`tracker new --help` says what each frontmatter field holds. Three are judgments:
+The frontmatter's fields are `tracker get --help`'s, and `tracker new --help` says what the ones a ticket is filed with hold. Three are judgments:
 
 - **priority**: your reading of how soon the ticket matters to the user, never their chore to rank.
 - **size**: the user's own time on it, never the agent's. XS under 15 minutes, S about 20, M about an hour, L half a day, XL several sessions.
@@ -77,7 +77,7 @@ From its review page the user can still amend, redo or reject a single child.
 - **open**: ruled, and not yet built. A ticket the user asked for in conversation is ruled already, and so is a child of a ticket being cut; silence is not a ruling.
 - **claimed**: a session holds it, a worker resumed to revise included. Where several run at once, one agent is the sole claim-writer.
 - **review**: the work is finished and waits for the user's **ruling**.
-- **done**: the user's accept, given or standing, and nothing less, with the work on the branch that accept merges into: for a child, the branch above its parent. A ticket with no code is done on the user's ruling once every child is; a `needs-user` ticket with no branch, at the ruling itself.
+- **done**: the user's accept, given or standing, and nothing less, with the work on the branch that accept merges into: for a child, the branch above its parent. A ticket with no code is done on the user's ruling once every child is; a `needs-user` ticket with no branch, at the ruling itself; both pass through `claimed` and `review` to get there.
 
 The ruling has four outcomes, which `/mx:dispatch` runs: **accept** the build, **amend** it with the user's comments, **redo** it from the ticket, or **reject** the ticket with it.
 A build that carries no call of the user's merges into its parent ticket's branch on their **standing yes**, with nothing put to them; a yes they gave at the start of a tree ("all your calls, just go") carries one with calls that far too.
@@ -105,7 +105,7 @@ A ruling that comes after the landing: an amend is a new ticket; a reject is a `
 
 ## Supersede
 
-Agents read whatever exists as current truth, so a superseded file is deleted, or, where a reader still needs its reasoning, **tombstoned** with one line at the very top: `> Historical artifact as of <date>, superseded by <successor>. Not current; kept as the reasoning trail.`
+Agents read whatever exists as current truth, so a superseded file is **tombstoned** with one line at the very top (`> Historical artifact as of <date>, superseded by <successor>. Not current; kept as the reasoning trail.`) or, with no reader value left, deleted.
 
 A later decision that overturns a ticket's answer amends it in place while nothing is built on it, the changed claim marked inline (`(amended <date>, was <old>)`).
 Once code reads the answer, leave it, file a ticket that supersedes it, and put a one-line forward pointer on the old one.
@@ -123,4 +123,4 @@ A prototype answers a design question, which makes its work a ticket's, and leav
 
 The board is the tracker as one page (`board --help`), which the human runs as `board`.
 After changing tracker state, render it once: `board --no-watch --no-open`.
-An executable file in a ticket's show directory (`/mx:show`, A runnable artifact) gets a button there that carries the command to run it.
+An executable file in a ticket's show directory (`/mx:show`, A runnable artifact) gets a button there that carries the command to run it from the code repo's root.

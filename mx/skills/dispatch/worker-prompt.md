@@ -36,7 +36,7 @@ Whatever process you start stops once the step that needed it is done, since oth
 A missing system dependency, an absent global tool or a service that isn't running is a blocker; so is a decision the ticket leaves open that an assumption cannot carry: a design choice, a hack, a deviation from what the ticket is for.
 
 **A decision you make alone is an assumption**, recorded in your name until the user rules on it; an implementation call stays yours.
-A call your own ticket's call mark gives to the agent is one too, and its bullet names that mark; an ancestor's is not yours to record.
+A call your own ticket marks as the agent's (`my call`) is one too, even where your build never questioned it, and its bullet names that mark; an ancestor's is not yours to record.
 Anchor each by its path from your worktree root, a listed repo beside it by the `../` path your prompt gives: one in a code repo is shown on the review page at its line, one under `agent/` in the ticket alone.
 
 ```

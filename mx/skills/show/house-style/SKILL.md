@@ -61,7 +61,7 @@ Roles, so a page asks for a heading rather than a size:
 
 ## Habits
 
-1. **Separate with space, not with boxes.** A hairline only where two things would otherwise touch, a filled block only where something must be found, a number only where the content is a sequence.
+1. **Separate with space, not with boxes.** A hairline only where two things would otherwise touch or a shadow would go, a filled block only where something must be found, a number only where the content is a sequence.
 2. **Labels in sentence case, never small caps.**
 3. **One accent, one job.** Links and the primary action wear it and nothing else does: one meaning, however many marks carry it.
 4. **Progressive disclosure: the screen holds what is read every time.** A chart or a table few read, the tail of a long list: each sits one hover, click or key away, where the reader is; what the page is waits behind `?` (On the page, on Ctrl, behind `?` in [`SKILL.md`](../SKILL.md)). A long list shows its first rows and a button for the next ones, and a thing already on the page opens its own details, so no second section repeats it. Decluttering moves a needed fact to a better place rather than deleting it.

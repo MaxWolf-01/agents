@@ -48,7 +48,7 @@ Two exceptions to vertical slicing:
 ## 3. File them
 
 `tracker new <slug> --parent <the ticket being cut> --status open --priority <1 to 5> --size <XS to XL>` per child, in dependency order.
-`open`, since how a ticket is cut is your call; the size is, for most children, the time to read the closing comment and the show.
+`open`, since how a ticket is cut is your call; the priority comes from what the user has said about the work and the child's place in it; the size is, for most children, the time to read the closing comment and the show.
 
 The brief names the calls of the parent ticket this child rests on, by their call marks, so its worker knows what it builds on and files none of them again.
 

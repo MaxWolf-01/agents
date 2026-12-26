@@ -63,7 +63,7 @@ What the strike test struck and somebody may still look for goes behind `?`.
 Before you present it, in order:
 
 1. `render-lint` an HTML page (`--narrow` for an app or a page read in a narrow window or zoomed in) and fix every fatal finding.
-2. Read the PNG in both schemes, and run what runs. Drive a page or a UI the user will use as they will, in a browser you script: through the task it is for, by keyboard and by pointer, hovering what they would hover, and fix the friction and the ugliness you meet. Done means you have seen it explain the thing *and* look good.
+2. Read the PNG in both schemes, run the strike test over it, and run what runs. Drive a page or a UI the user will use as they will, in a browser you script: through the task it is for, by keyboard and by pointer, hovering what they would hover, and fix the friction and the ugliness you meet. Done means you have seen it explain the thing *and* look good.
 3. Run one `/mx:writing-for-humans` pass over its text.
-4. `cold-read` an HTML page, or an app at the address it runs on. Act on what it names, a `STOP` first: fix it, or keep the thing for a reason you would give the user. Where it comes back unread, run the strike test yourself over the words `cold-read --words` lists.
+4. `cold-read` an HTML page, or an app at the address it runs on. Act on what it names, a `STOP` first: fix it, or keep the thing for a reason you would give the user. Where it comes back unread, go over the words `cold-read --words` lists yourself.
 5. Open it, and give one line on what it shows and its absolute path.

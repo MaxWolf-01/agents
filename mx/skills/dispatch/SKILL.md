@@ -47,9 +47,11 @@ This step is done when every exited worker is landed, resumed, or reset.
 - **None, and it is Ship, Show, or Ask with their word already given** (their global CLAUDE.md, its git block) → run the Accept (The ruling) without asking, a Show marked unseen first (`/mx:tracker`, Landing without the user). `dispatch accept` refuses an open question, so answer each before it: `tracker rule <slug> D<n> "accepted unasked: <what the build does>"`.
 - **None, and it is Ask without their word** → it waits in `review`.
 
+Either way it is announced and shown, by steps 2 and 3 below.
+
 **Putting the calls to the user**, there or at a close-out:
 
-1. Each becomes a `## Questions` item on its ticket (`/mx:tracker`, Questions), or a proposed ticket where none holds it: the call its headline; its detail the choice the build made, the alternative, and the assumption id or line it shaped.
+1. Each that is not one yet becomes a `## Questions` item on its ticket (`/mx:tracker`, Questions), or a proposed ticket where none holds it: the call its headline; its detail the choice the build made, the alternative, and the assumption id or line it shaped.
 2. Announce those, and only those, on [the session page](../session-page/RULES.md), each as a question of the session's own, written for what the user knows now, with its `Ticket:` sub-item. Its card shows the choice in the smallest artefact that makes it visible (a figure, the output before and after, the review page line it shaped) and links the review page.
    With none, one line announces the build: the closing comment's first line, and that it merged, or that its merge is all it asks and what made it Ask.
 3. Build or rebuild the landing's show (`/mx:show`'s `WORKFLOW.md`, A landing's show), linked beside the review page.
@@ -59,12 +61,12 @@ This step is done when every exited worker is landed, resumed, or reset.
 - fixable now → fix it between waves, in a commit naming what it answers. A check that flaked or hung always is: make it wait on an event instead of a clock, or delete it (`/mx:testing`).
 - work to do, a script that broke included → an `open` ticket with its blocking edges, dispatched at once.
 - work the user may not want at all, friction included → a **proposed ticket** naming that call, for their triage (`/mx:triage`). Friction's says where the fix lives (the plugin, for the workflow's own).
-- a question only the user can answer → as in step 1 above.
+- a question only the user can answer → step 1 of Putting the calls to the user.
 - nothing statable → named as left when you announce the build.
 
 ### 2. Plan the wave
 
-Read `tracker frontier`. A ticket carrying `needs-user` wants the user's own session: write the ask as a `## Questions` item on it, leave it unclaimed, and name it in your status line once. Everything else, research and prototypes included, goes to a worker.
+Read `tracker frontier` for this ticket and its descendants. A ticket carrying `needs-user` wants the user's own session: write the ask as a `## Questions` item on it, leave it unclaimed, and name it in your status line once. Everything else, research and prototypes included, goes to a worker.
 
 Spawn together only tickets whose edits stay disjoint in the code as it stands now, and serialize a doubtful pair.
 File overlap is the mechanical test; **coherence** is the deeper one: tickets that share one *surface* (one UI, one document, one API façade), built in isolation, pass locally and clash as a whole even where their files barely overlap, so a shared surface goes to one worker at a time.
@@ -76,7 +78,7 @@ Tell the user each call the build rests on that they may want to set: an answer 
 
 For each ticket in the wave:
 
-1. `pick-model <kind> --runs worker` names the worker's model and effort. Give it the spawn's `--account`, and `--model` only for one the user named or you have a reason for. Exit 3 is a wait: leave the ticket `open` and tell the user when the subscription resets. Where the run leaves the default, your status line says so and why.
+1. `pick-model <kind> --runs worker` names the worker's model and effort. Give it the spawn's `--account`, and `--model` only for one the user named or you have a reason for. Exit 3 is a wait: leave the ticket `open` and tell the user when the subscription resets. Where the run is not on the default, by your choice or `pick-model`'s, your status line says so and why.
 2. `dispatch claim <slug>`.
 3. `dispatch prompt <slug> < <file>`, the message under Worker contract.
 4. `dispatch ctl [--account <name>] [--needs <capability>]... spawn <slug> <model> --effort <level> [--cpu-weight <n>]`, model and effort always given:
@@ -88,7 +90,7 @@ For each ticket in the wave:
 
 ### 4. Stop or sleep
 
-**Status is a render, not prose**: a line or two per tick in chat; the board (`/mx:tracker`) is the standing view, and what waits on the user sits on the tickets as `## Questions` items they can act on without a chat round-trip.
+**Status is a render, not prose**: a line or two per tick in chat; the board (`/mx:tracker`) is the standing view, and what waits on the user sits on the tickets as `## Questions` items they can act on without a chat round-trip, anything too long for one (the kickoff prompt of a session only they can start) in the ticket's body.
 
 - **The ticket landed, or waits in `review`** → the loop ends; a ticket with children ends at its close-out (TREE.md).
 - **Nothing left but what waits on the user** → report which questions and rulings wait, and stop the loop; the answers reopen it.
