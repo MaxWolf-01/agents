@@ -470,7 +470,7 @@ def chromium(args: Args) -> list[dict]:  # pragma: no cover: drives Chromium, wh
 
                 serve(context, args.cache)
             try:
-                for f in measure(page, spec, args, TimeoutError):
+                for f in measure(page, spec, args, TimeoutError, before=len(findings)):
                     findings.append({"file": str(spec), "crop": None} | f)
             finally:
                 page.close()
@@ -498,8 +498,10 @@ def main(args: Args, browse: Callable[[Args], list[dict]] = chromium) -> int:
 
 
 def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
-            clock: Callable[[], float] = time.monotonic) -> list[dict]:
-    """What one address, in a tab of its own, holds at each width it comes to rest at (`at_widths`)."""
+            clock: Callable[[], float] = time.monotonic, before: int = 0) -> list[dict]:
+    """What one address, in a tab of its own, holds at each width it comes to rest at (`at_widths`).
+    `before` is how many findings the run has made on other pages: a crop is named by its number in
+    the run, since many a page is called index.html."""
     path = str(spec).partition("#")[0].partition("?")[0]
     found: list[dict] = []
     made: set[tuple] = set()
@@ -512,7 +514,7 @@ def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
             f["width"] = width
             if args.crops:
                 b, m = f["box"], 24
-                out = args.crops / f"{Path(path).stem}-{len(found) + 1:02d}-{f['kind']}.png"
+                out = args.crops / f"{Path(path).stem}-{before + len(found) + 1:02d}-{f['kind']}.png"
                 page.screenshot(path=str(out), full_page=True, clip={"x": max(0, b["x"] - m), "y": max(0, b["y"] - m), "width": b["w"] + 2 * m, "height": b["h"] + 2 * m})
                 f["crop"] = str(out)
             found.append(f)

@@ -105,11 +105,11 @@ def finding(kind: str, el: str, text: str = "Row label") -> dict:
     return {"kind": kind, "where": "html", "el": el, "text": text, "by": 3, "box": {"x": 40, "y": 600, "w": 120, "h": 18}}
 
 
-def lint(tab: Tab, spec: str = "page.html", **flags) -> list[dict]:
+def lint(tab: Tab, spec: str = "page.html", before: int = 0, **flags) -> list[dict]:
     """measure() on the tab, opened as wide as --width says, the way chromium() opens it."""
     args = Args(files=[Path(spec)], **flags)
     tab.viewport_size = {"width": args.width, "height": 900}
-    return measure(tab, Path(spec), args, Slow, lambda: tab.real)
+    return measure(tab, Path(spec), args, Slow, lambda: tab.real, before)
 
 
 def widths_read(tab: Tab) -> list[int]:
@@ -200,6 +200,12 @@ def test_each_finding_gets_a_crop_of_its_box_with_a_margin_around_it(tmp_path):
         clip, box = crop["clip"], f["box"]
         assert clip["x"] < box["x"] and clip["y"] < box["y"]
         assert clip["x"] + clip["width"] > box["x"] + box["w"] and clip["y"] + clip["height"] > box["y"] + box["h"]
+
+
+def test_pages_of_one_name_get_crops_of_their_own(tmp_path):
+    first = lint(Tab({1400: [A, B]}), "a/index.html", crops=tmp_path)
+    second = lint(Tab({1400: [A]}), "b/index.html", before=len(first), crops=tmp_path)
+    assert len({f["crop"] for f in first + second}) == 3
 
 
 def found_in(*kinds: str) -> list[dict]:
