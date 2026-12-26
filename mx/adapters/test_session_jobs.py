@@ -1,4 +1,4 @@
-"""Which running jobs each running session has. Run: make test, or pytest on this file."""
+"""Which running jobs each session has. Run: make test, or pytest on this file."""
 
 import pytest
 
@@ -20,8 +20,7 @@ def had(jobs: list[dict], *held: tuple[str, int, str | None]) -> dict[str, list[
 
 def test_a_session_has_the_jobs_it_and_the_agents_spawned_for_it_started() -> None:
     jobs = [job("build", "main", 7), job("survey", "sub", 8, origin=address("main", 7)), job("other", "stranger", 9), job("shell", None)]
-    found = had(jobs, ("main", 7, "100"), ("idle", 6, "100"))
-    assert (found["main"], "idle" in found) == (["build", "survey (untold)"], False)
+    assert had(jobs, ("main", 7, "100"), ("idle", 6, "100")) == {"main": ["build", "survey (untold)"], "sub": ["survey"], "stranger": ["other"]}
 
 
 def test_a_cleared_session_keeps_its_jobs_under_its_new_id() -> None:

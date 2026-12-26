@@ -664,7 +664,7 @@ waits_on_max() {
 remind() {
     local marks i
     read -ra marks <<<"${remind_at:-3600 14400 43200 86400}"
-    [ "$call" = 0 ] || marks=("${remind_call_at:-300}" "${marks[@]}")
+    [ "$call" = 0 ] || mapfile -t marks < <(printf '%s\n' "${remind_call_at:-300}" "${marks[@]}" | sort -nu)
     for i in "${!marks[@]}"; do
         sleep "$(( (w = started + marks[i] - $(now)) > 0 ? w : 0 ))"
         # A call that has not returned holds its agent, and tells it of the job itself.

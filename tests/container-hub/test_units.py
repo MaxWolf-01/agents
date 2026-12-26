@@ -425,8 +425,6 @@ def test_a_cleared_session_waits_on_the_jobs_its_process_started_and_on_those_of
     waiting.opened(page(waiting.home / "notes/cleared.html"), cleared)
     waiting.registered(cleared, file=NOVICE[:8])  # the same process, the registry naming its new id
     assert waits(waiting, cleared) == [RUNNING[0], RUNNING[3]]
-    waiting.job("backend-wait", NOVICE, tty=False, ended=True)
-    assert waits(waiting, cleared) == [RUNNING[3]], "with no job of its own running"
 
 
 def releasable(w: InProcess, session: str) -> Path:

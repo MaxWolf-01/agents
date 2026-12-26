@@ -1,4 +1,4 @@
-"""Which running jobs each running session has, from what `job running --json` lists (`job --help`).
+"""Which running jobs each session has, from what `job running --json` lists (`job --help`).
 
 A job names the session that started it, and the one its starter was spawned for, by the address each had then (`session-message address`).
 A clear gives the session another id while its process and its jobs run on, so a job is had by the session the address's process holds now, where a message goes too, and by the session of the address's id where the process has ended.

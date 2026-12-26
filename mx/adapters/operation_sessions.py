@@ -158,5 +158,5 @@ def origin_session() -> str:
     """The session the reader of a page made here goes back to: the one that started this subagent, else this one."""
     origin = os.environ.get("MX_ORIGIN_SESSION", "")
     if origin.startswith("{"):  # its address; an mx before it was one passes the bare id on
-        return json.loads(origin)["session"]
+        origin = json.loads(origin)["session"]
     return origin or session_id()
