@@ -1,3 +1,9 @@
+## 1.2.4
+
+- A sandbox past its memory raises no notice
+- Session copies cost a slow line little
+- Merge queue setup that rewrites a tracked file is red
+
 ## 1.2.3
 
 - Merge queue check sees the project's environment
