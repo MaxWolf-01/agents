@@ -113,6 +113,9 @@ prompt=$(cat)
 if [[ $prompt = hang:* ]]; then sleep 300 & echo "$$ $!" > "$STUB_LOG/reader.tmp" && mv "$STUB_LOG/reader.tmp" "$STUB_LOG/reader.pids"; wait; fi
 if [[ $prompt = look:* ]]; then ls -A "$HOME" > "$STUB_LOG/reader-saw"; ls "$HOME/agents/mx" >> "$STUB_LOG/reader-saw"; pwd >> "$STUB_LOG/reader-saw"
     echo looked > "$(sed -n 's/^Your report goes to \(.*\)\.$/\1/p' <<< "$prompt")"; echo '{"type": "result", "subtype": "success"}'; exit; fi
+case "$prompt" in "### 1"*)  # read-messages, whose models sort his messages; every one is a plain question here
+    jq -nc --argjson n "$(grep -c '^### [0-9]' <<< "$prompt")" '{type: "result", subtype: "success", result: ({m: [range($n) | {n: (. + 1), does: ["asks"], level: "none", mood: "neutral", steer: "none", again: false}]} | tojson)}'
+    exit 0;; esac
 stage=$(head -1 <<< "$prompt" | sed 's/.*: //')
 printf '%s\n' "$@" > "$STUB_LOG/$stage.argv"
 env > "$STUB_LOG/$stage.env"
@@ -132,6 +135,7 @@ case $stage in
     "follow up") echo "follow-up" > follow-up.md ;;
     "go deep") mkdir -p deep && for f in leading-words permissions; do echo "deep" > "deep/$f.md"; done ;;
     "lens pass") mkdir -p lens-pass && for f in architecture bloat tests footguns escaped-defects; do echo "lens" > "lens-pass/$f.md"; done ;;
+    "how max prompts") echo "## Findings and candidates" > prompting/patterns.md ;;
     synthesize) eval "${STUB_BEFORE_SYNTHESIS:-}"; printf '# Workflow retro: %s\n\n%s\n' "$(basename "$PWD")" "${STUB_REPORT:-}" > report.md && echo "- F1 sharpened: seen again $(basename "$PWD")" > changes.md && printf '%s\n' "${STUB_TAKE_UPS:-[]}" > take-ups.json && { grep -o '^- C[0-9]*' previous/comments.md 2>/dev/null | sed 's/$/ read as context/' >> changes.md; true; } ;;
 esac
 # the end of a turn, as claude reports it

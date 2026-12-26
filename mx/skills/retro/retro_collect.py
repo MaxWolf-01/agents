@@ -28,6 +28,10 @@ every git work tree: `retro_run.py`'s collect stage. What it writes there:
   `auto-mode.failed` saying why there is none.
 - `touched.md`: the files the period's commits touched in the repos whose code the lens pass
   reads.
+- `prompting/`, how max prompted in the last month: each session's conversation, his messages and, between them, the
+  agent's first and last text, in `batches.json`'s batches; `messages.jsonl`, each message of his with what stood around
+  it; `answers.json`, his answers to the session page's questions; and `readings.jsonl`, what the last run's models said of
+  the messages, so that none is read twice.
 
 Digests are cached per session in the cache directory and digested again only once the
 transcript or its session page changed.
@@ -43,8 +47,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -56,12 +61,14 @@ sys.path.insert(0, str(HERE.parent / "session-page"))
 import session_page  # noqa: E402  what counts as the user's own message, as the session page reads it
 from base_harness import Session, permissions, read_transcript, recorded_sessions, title as kept_title  # noqa: E402
 from transcripts import flat  # noqa: E402
+import prompting  # noqa: E402
 import tracker  # noqa: E402  a ticket file and the repo list, as the tracker reads them
 from history import Repo, first_parents  # noqa: E402
 
 SAMPLE_SIZE = 20
 SAMPLE_WINDOW = (timedelta(weeks=2), timedelta(weeks=8))  # how far before the period's end
 PASTE_CLIP = 600  # pasted text in a message of max's
+REPLY_CLIP = 1200  # the agent's text in a conversation of the prompting stage's
 # A denial in a transcript that predates `toolDenialKind`: the harness's own wordings, not a shell's "Permission denied".
 DENIAL = re.compile(r"^(Permission to use \S+ has been denied|The user doesn't want to proceed)")
 CLASSIFIER_ALLOWED = "[classifier allowed]"  # a digest's mark on a call auto mode's classifier let run
@@ -79,12 +86,14 @@ IN_FLIGHT = tuple(s for s in tracker.STATUSES if s not in ("proposed", "done")) 
 
 def collect_sessions(since: datetime, until: datetime, run: Path, cache: Path, homes: list[Path],
                      repos: list[Path], sample_seed: int | None = None, agent: Path | None = None,
-                     worked: Worked | None = None) -> None:
+                     worked: Worked | None = None, unprompted: Sequence[Path] = ()) -> None:
     """The digests, the git records, the versions and the tickets, written into `run`: of every
-    session, or of the sessions alone that worked where `worked` says."""
+    session, or of the sessions alone that worked where `worked` says. What it writes of how max prompts leaves
+    out the sessions of the `unprompted` directories, each a project's, one above it, or one of `homes`."""
     digests = interactive_digests(homes, cache, repos, min(since, until - SAMPLE_WINDOW[1]))
     period, older = chosen(digests, since, until, worked)
     write_digests(run, since, period, weighted_sample(older, SAMPLE_SIZE, random.Random(sample_seed)))
+    write_prompting(run, until, read_for_prompting(chosen(digests, until - prompting.READ, until, worked)[0], homes, unprompted))
     collect_git(since, run, repos, until)
     collect_todos(run, repos)
     (run / "versions.md").write_text(versions(since, until, period, repos))
@@ -117,6 +126,30 @@ def write_digests(run: Path, since: datetime, period: list[Digest], sample: list
             rows.append(dict(id=d.sid, set=where, profile=d.profile, project=d.cwd, start=stamp(d.start),
                              end=stamp(d.end), messages=d.messages))
     (run / "sessions.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+def read_for_prompting(digests: list[Digest], homes: Sequence[Path], left_out: Sequence[Path]) -> list[Digest]:
+    """The digests but those of a project in a directory of `left_out`, or of a home that is one."""
+    out = {real_path(str(p)) for p in left_out}
+    profiles = {home.name for home in homes if real_path(str(home)) in out}
+    return [d for d in digests if d.profile not in profiles and not within(d.cwd, out)]
+
+
+def write_prompting(run: Path, until: datetime, digests: list[Digest]) -> None:
+    """`prompting/`, of the month's sessions, and what the last run that read his messages kept of their readings."""
+    since = until - prompting.READ
+    shutil.rmtree(run / "prompting", ignore_errors=True)  # a run again into the same directory replaces them
+    (run / "prompting").mkdir()
+    for d in digests:
+        if text := prompting.conversation(d.sid, d.cwd, d.talk, since):
+            (run / "prompting" / f"{d.sid}.md").write_text(text)
+    said = [m for d in digests for m in prompting.messages(d.sid, d.talk, since)]
+    (run / prompting.MESSAGES).write_text("".join(json.dumps(m, ensure_ascii=False) + "\n" for m in said))
+    answers = [{**a, "session": d.sid} for d in digests for a in d.answers if parse_time(a["at"]) >= since]
+    (run / prompting.ANSWERS).write_text(json.dumps(answers, ensure_ascii=False) + "\n")
+    earlier = sorted(kept for kept in run.parent.glob(f"*/{prompting.READINGS}") if kept.parent.parent != run)
+    if earlier:
+        shutil.copy(earlier[-1], run / prompting.READINGS)
 
 
 def collect_touched(since: datetime, until: datetime, run: Path, repos: list[Path]) -> None:
@@ -300,13 +333,22 @@ def plan(listed: Mapping[Path, dict], own_tracker: set[Path]) -> Plan:
 
 
 def interactive_digests(homes: list[Path], cache: Path, repos: list[Path], since: datetime) -> list[Digest]:
-    """The digest of every interactive session whose transcript was written to since `since`."""
+    """The digest of every interactive session whose transcript was written to since `since`, but one that ran in a
+    temporary directory, where a test or a repro starts sessions nobody types in."""
     recorded = [s for home in homes for s in recorded_sessions(home) if s.transcript.stat().st_mtime >= since.timestamp()]
-    return [d for d in digest_all(recorded, cache, repos) if d.interactive and d.text]
+    return [d for d in digest_all(recorded, cache, repos) if d.interactive and d.text and not within(d.cwd, TEMPORARY)]
 
 
 def real_path(path: str) -> Path:
     return Path(os.path.realpath(os.path.expanduser(path)))
+
+
+TEMPORARY = {real_path(p) for p in ("/tmp", "/var/tmp", tempfile.gettempdir())}
+
+
+def within(path: str, directories: Collection[Path]) -> bool:
+    """Whether `path` is one of `directories`, each a real path, or inside one."""
+    return bool(path) and any(real_path(path).is_relative_to(d) for d in directories)
 
 
 @dataclass(frozen=True)
@@ -377,6 +419,8 @@ class Digest:
     days: dict[str, int] = field(default_factory=dict)  # each day's heading: where in `text` it starts
     paths: dict[str, list[str]] = field(default_factory=dict)  # day: the working directories and the paths its tool calls named
     page_at: int = 0  # where in `text` the days end and the session page's records begin
+    talk: list[list[str]] = field(default_factory=list)  # the conversation alone (`prompting.Talk`), of the agent's texts between two messages the first and the last
+    answers: list[dict] = field(default_factory=list)  # what max answered to the session page's questions with options (`answered`)
 
     def since(self, start: datetime) -> str:
         """The digest from the day `start` falls on: its header, a line naming the days before,
@@ -438,7 +482,7 @@ class _Inline:
         return map(f, *items)
 
 
-CACHE_FORMAT = 12  # raised when what a cached digest holds changes, so every cached digest is redone
+CACHE_FORMAT = 14  # raised when what a cached digest holds changes, so every cached digest is redone
 
 
 def cache_key(transcript: Path, records: list[Path]) -> list:
@@ -473,10 +517,41 @@ def first_cwd(transcript: Path) -> str:
 def digest(session: Session, records: list[Path]) -> Digest | None:
     entries = read_transcript(session.transcript)
     return digest_of(session.id, session.home.name, kept_title(session.transcript, entries), entries,
-                     {f"{r.parent.name + '/' if r.parent.name == 'turns' else ''}{r.name}": r.read_text() for r in records})
+                     {f"{r.parent.name + '/' if r.parent.name == 'turns' else ''}{r.name}": r.read_text() for r in records},
+                     answered(entries, [r for r in records if r.parent.name == "turns"]))
 
 
-def digest_of(sid: str, profile: str, title: str, entries: list[dict], records: Mapping[str, str]) -> Digest | None:
+def answered(entries: list[dict], records: list[Path]) -> list[dict]:
+    """What max answered to each question with options that a turn's record asks: when, the question, his words and which of
+    `prompting.KINDS` they are. His words are the first line of his that names the question after it was asked, a
+    "wait what" too, else what a later record says he answered."""
+    turns = []
+    for record in records:
+        try:
+            turns.append(session_page.read_turn(record))
+        except session_page.RecordError:  # one an earlier mx wrote, whose questions no chart counts
+            continue
+    if not turns:
+        return []
+    wrote = session_page.written_at(entries, records[0].parent.parent, turns)
+    at = {t.number: min(filter(None, (wrote.get(t.number), t.written)), default=None) for t in turns}
+    typed = [(when, tag, words) for when, text in session_page.said(entries) for tag, words in session_page.ANSWER_LINE.findall(text)]
+    out = []
+    for turn in turns:
+        for q in turn.questions:
+            if not getattr(q, "options", ()) or (asked := at[turn.number]) is None:
+                continue
+            line = next(((when, words) for when, tag, words in typed if tag == q.tag and when > asked), None)
+            record = next(((at[t.number], t.answered[q.tag]) for t in turns
+                           if q.tag in t.answered and not prompting.UNANSWERED.match(t.answered[q.tag])), None)
+            when, words = line or record or (None, "")
+            if when:
+                out.append({"at": stamp(when), "question": q.headline, "text": words, "typed": line is not None,
+                            "took": prompting.took(line[1] if line else "", record[1] if record else "", [o.letter for o in q.options])})
+    return out
+
+
+def digest_of(sid: str, profile: str, title: str, entries: list[dict], records: Mapping[str, str], answers: list[dict] | None = None) -> Digest | None:
     """A session as the retro reads it, from its transcript's entries in the common shape: the user's
     messages, the model's text, every tool call's input, errors, denials and hook send-backs, each
     under its time, then the session page's `records`, by file name. None for a transcript with no
@@ -495,6 +570,14 @@ def digest_of(sid: str, profile: str, title: str, entries: list[dict], records: 
     messages = 0
     paths: dict[str, set[str]] = {}
     local = session_page.local_commands(entries)
+    talk: list[list[str]] = []
+
+    def says(at: datetime | None, who: str, text: str) -> None:
+        if at is None:
+            return
+        if who == "A" and [one[1] for one in talk[-2:]] == ["A", "A"]:
+            talk.pop()
+        talk.append([stamp(at), who, clip(text, REPLY_CLIP) if who == "A" else text])
 
     def put(at: datetime | None, text: str) -> None:
         nonlocal day
@@ -518,6 +601,7 @@ def digest_of(sid: str, profile: str, title: str, entries: list[dict], records: 
             for block in message.get("content") or []:
                 if block.get("type") == "text" and block.get("text", "").strip():
                     put(at, f"A: {block['text'].strip()}")
+                    says(at, "A", block["text"].strip())
                 elif block.get("type") == "tool_use":
                     calls[block.get("id", "")] = block.get("name", "?")
                     if at:
@@ -543,6 +627,7 @@ def digest_of(sid: str, profile: str, title: str, entries: list[dict], records: 
             elif a.get("type") == "queued_command" and a.get("commandMode", "prompt") == "prompt" and "peers" not in e and (t := said(a.get("prompt"))):
                 messages += 1
                 put(at, f"MAX (queued while the agent worked): {t}")
+                says(at, "MAX (queued while the agent worked)", t)
         elif kind == "user" and session_page.prompted(e):
             content = e.get("message", {}).get("content")
             for block in content if isinstance(content, list) else []:
@@ -562,6 +647,7 @@ def digest_of(sid: str, profile: str, title: str, entries: list[dict], records: 
             text = flat(content)
             if text.lstrip().startswith("[Request interrupted"):
                 put(at, "MAX INTERRUPTED")
+                says(at, "MAX INTERRUPTED", "")
                 continue
             if not (t := said(content)):
                 continue
@@ -572,6 +658,7 @@ def digest_of(sid: str, profile: str, title: str, entries: list[dict], records: 
                 if parents[parent] > 1:
                     tag = "MAX REWOUND and re-sent (the agent's turn after the first send was abandoned)"
             put(at, f"{tag}: {t}")
+            says(at, tag, t)
 
     interactive = any(e.get("entrypoint") == "cli" for e in entries)
     cwd = next((e["cwd"] for e in entries if isinstance(e.get("cwd"), str) and e["cwd"]), "")
@@ -587,7 +674,8 @@ def digest_of(sid: str, profile: str, title: str, entries: list[dict], records: 
                   messages=messages, text=text,
                   versions=versions, models=models, days={d: starts[i] for d, i in headings.items()} if interactive else {},
                   page_at=starts[-1] - 1 if interactive else 0,
-                  paths={day: sorted(named) for day, named in paths.items()} if interactive else {})
+                  paths={day: sorted(named) for day, named in paths.items()} if interactive else {},
+                  talk=talk if interactive else [], answers=answers or [])
 
 
 def named_paths(value: object, field: str = "") -> Iterable[str]:
