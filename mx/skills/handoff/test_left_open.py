@@ -179,6 +179,13 @@ def test_a_page_whose_own_questions_have_the_same_tags_is_left_as_it_is(session:
     assert "- Q3 **Which bank first?**" in (printed := said(left, "")) and "does not hold them" in printed
 
 
+def test_a_page_that_continues_another_session_is_left_as_it_is(session: Session) -> None:
+    session(OLD, ASKED, plan=PLAN)
+    new = session(NEW, previous=NEXT)
+    assert put_on_page(left_open(OLD, no_answer)) is None
+    assert list((new / "turns").iterdir()) == [] and not (new / "plan").exists()
+
+
 def test_a_second_handoff_of_the_same_session_brings_nothing_twice(session: Session) -> None:
     session(OLD, ASKED, plan=PLAN)
     new = session(NEW, previous=OLD)
@@ -286,6 +293,13 @@ def test_a_page_before_that_does_not_parse_holds_no_handoff_up(
     assert pickup.brings(f"---\nsession: {OLD}\npurpose: continuation\n---\n\n# Next\n") == ""
     assert "left open: not known" in capsys.readouterr().err
     assert "does not parse" in in_process(pickup.main, "--preview", OLD).stderr
+
+
+def test_a_fork_brings_nothing(session: Session) -> None:
+    """Its side-quest is out of the scope of what that page holds."""
+    session(OLD, ASKED)
+    session(NEW)
+    assert pickup.brings(f"---\nsession: {OLD}\npurpose: fork\n---\n\n# Aside\n") == ""
 
 
 def test_a_command_with_neither_a_handoff_nor_a_session_to_preview_is_refused(in_process: Callable[..., subprocess.CompletedProcess]) -> None:

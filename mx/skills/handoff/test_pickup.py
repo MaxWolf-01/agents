@@ -13,6 +13,7 @@ What counts as left open, and how the new page holds it, is `test_left_open.py`'
 How the pages then link is the session page's checks (`../session-page/test_stop_hook.py`, under pages across handoffs).
 """
 
+import os
 import re
 import shutil
 import subprocess
@@ -86,11 +87,15 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
     (before / "agent-repo").write_text(f"{agent}\n")
     (before / "index.html").touch()
     (before / "turns" / "01.md").write_text("---\ndate: 2026-10-05\n---\n\n# Two banks\n\n## To do\n\n- [A3] **Ask the bank for its statements**\n")
+    died = Path(os.environ["JOB_STATE_DIR"]) / "ledger-import" / "meta"  # a job of that session whose process is gone, as `job` is asked
+    died.parent.mkdir(parents=True)
+    died.write_text("pid=\nsession=old-1\ncmd=true\n")
     (agent / "tickets" / "ledger.md").write_text("# Ledger, staged by someone else\n")
     git(agent, "add", "tickets/ledger.md")
     done = subprocess.run([pickup.__file__, "agent/handoffs/2026-10-06-ledger.md"], capture_output=True, text=True, timeout=120)
     assert done.returncode == 0 and done.stdout.endswith(f"\n{HANDOFF}"), done.stderr
     assert "- A3 **Ask the bank for its statements**" in done.stdout.removesuffix(HANDOFF)
+    assert "Still running" not in done.stdout and "Not known" not in done.stdout
     assert "[A3]" in (pages / "new-1" / "turns" / "00.md").read_text(), "and the new page holds it"
     assert not handoff.exists()
     assert git(agent, "show", "--name-status", "--format=%s", "HEAD").split() == ["pick", "up", "handoff", "2026-10-06-ledger",
