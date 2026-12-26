@@ -61,8 +61,8 @@ from live_hook import locked, no_turn  # noqa: E402
 from session_dir import left_alone, session_directory  # noqa: E402
 from session_page import (  # noqa: E402
     EARLIER, NOTES, PAGE, Question, RecordError, Session, Turn, carry_earlier_records, chat_path, chat_record, check_written, holds_secret, inline,
-    linked_by, linked_files, made_page, make_session_directory, note_account, numbered, open_questions, open_todos, read_session, read_stamped,
-    strip_tags, write_page, written_this_turn,
+    linked_by, linked_files, made_page, make_session_directory, note_account, numbered, open_questions, open_todos, own_records, read_session,
+    read_stamped, strip_tags, write_page, written_this_turn,
 )
 
 Verb = Literal["render", "send back", "allow"]
@@ -317,7 +317,7 @@ def end_turn(hook: dict, opens: Callable[[str], str], looks: Callable[[Path, Pat
         with locked(directory):  # a render for an answer that just came in (answer_hook.py) never lands over this one
             session = read_session(directory, event.transcript)
             write_page(session, datetime.now(), before=serve_links)
-        if len(session.turns) + len(session.chats) == 1 and not (directory / EARLIER).exists():
+        if len(own_records(directory)) == 1 and not (directory / EARLIER).exists():
             looks(directory, event.transcript)
         opened = ("not opened: the hub shows it" if unit
                   else opens(str(directory / PAGE)) if first else "not reopened: no hub answers")

@@ -8,8 +8,8 @@
 The directory is `session-pages/<session-id>/` under `base_harness.home`, outside every checkout: a copy of it
 pulled from another host never stands in the way of a `git pull` there. It holds `session.md`, one
 `turns/NN.md` per turn the agent recorded and one `turns/chat-<time>.md` per turn the Stop hook
-recorded from a chat reply, in the shape RULES.md gives them; `previous`, which the handoff skill's
-`pickup.py` writes where the session picked up another's continuation handoff; `forked-from.json`
+recorded from a chat reply, in the shape RULES.md gives them; `previous` and `turns/00.md` (`CARRIED`), which the
+handoff skill's `pickup.py` writes where the session picked up another's continuation handoff; `forked-from.json`
 (`FORKED_FROM`), where the session forks a copy pulled from another host; `agent-repo`, the
 agent repo whose `sessions/` the SessionEnd hook commits the records into, from which a record's
 paths are read; and `account`, a file naming the account whose token the session runs on, where
@@ -82,6 +82,9 @@ LOG = "tool-calls.js"
 # handoff skill's `pickup.py` writes once. The link forward from that session's page is read from
 # it, not written.
 PREVIOUS = "previous"
+# Under a session's `turns/`, the record of what the page of the session before left open, which `pickup.py` writes and no
+# turn of the session's own does. Its questions and to-dos keep their tags, so the session's own number on from them.
+CARRIED = "00.md"
 # Each `previous` this process has read, by path: the file's identity, size and change times as it
 # was read, and the session it named. `successors` asks every session beside the one being read
 # for its `previous`, so without it a process reading N sessions reads each of those files N times.
@@ -727,6 +730,11 @@ def read_turns(turns: Path) -> list[Turn]:
 
 def numbered(turns: Path) -> list[Path]:
     return sorted((p for p in turns.glob("*.md") if re.fullmatch(r"\d+\.md", p.name)), key=lambda p: int(p.stem))
+
+
+def own_records(directory: Path) -> list[Path]:
+    """Every record the session's own turns left in its `directory`, numbered and chat ones."""
+    return sorted(p for p in (directory / "turns").glob("*.md") if p.name != CARRIED)
 
 
 def read_turn(path: Path) -> Turn:
@@ -1788,8 +1796,8 @@ def shown_links(turn: Turn, root: Path, directory: Path) -> tuple[Shown, ...]:
 
 
 def unanswered(t: Turn | Chat) -> bool:
-    """Whether the transcript shows the turn and no message of the user's before it."""
-    return t.written is not None and not t.messages
+    """Whether the transcript shows the turn and no message of the user's before it, on a turn of the session's own."""
+    return t.written is not None and not t.messages and t.path.name != CARRIED
 
 
 def when(t: Turn | Chat) -> str:

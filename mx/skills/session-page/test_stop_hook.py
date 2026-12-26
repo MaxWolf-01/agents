@@ -44,7 +44,7 @@ from session_checks import (
     WOKEN, view_of, with_write, write_tickets,
 )
 from session_checks import record as drawn_record
-from session_page import AGENT_REPO, EARLIER, LOG, PAGE, PREVIOUS, SESSIONS, pages_directory
+from session_page import AGENT_REPO, CARRIED, EARLIER, LOG, PAGE, PREVIOUS, SESSIONS, pages_directory
 from stop_hook import decide
 
 
@@ -199,12 +199,16 @@ def test_a_sessions_first_turn_that_ends_on_a_reply_starts_its_page_with_that_re
     assert opened == [str(directory / PAGE)]
 
 
-@pytest.mark.starts_process
 def test_the_end_of_a_sessions_first_turn_alone_starts_the_look_for_earlier_sessions(
     first_turn: tuple[Path, Path], run: Callable[[dict], None], looked_back: list,
 ) -> None:
-    """what-a-new-session-is-told-of-earlier-ones: after the first turn, once the page stands, and never again."""
+    """what-a-new-session-is-told-of-earlier-ones: after the first turn, once the page stands, and never again;
+    what the session's page took over from the context before is no turn of its own."""
     directory, said = first_turn
+    carried = tied(directory) / "turns" / CARRIED
+    carried.parent.mkdir()
+    carried.write_text("---\ndate: 2026-10-04\n---\n\n# Carried over\n")
+    os.utime(carried, (0, 0))  # as old as the page it is from
     run(payload(directory, said, reply="On it."))
     assert looked_back == [(directory, said, True)]
     (directory / EARLIER).touch()  # as the look leaves it from its start

@@ -60,7 +60,7 @@ from live_hook import locked  # noqa: E402
 from narrator import cards_of  # noqa: E402
 from session_dir import left_alone, pages_directory  # noqa: E402
 from session_page import (  # noqa: E402
-    EARLIER, FRONTMATTER, NOTES, PAGE, EarlierNote, Question, RecordError, Session, local_commands, located, message_text, numbered,
+    EARLIER, FRONTMATTER, NOTES, PAGE, EarlierNote, Question, RecordError, Session, local_commands, located, message_text, numbered, own_records,
     predecessor, read_session, read_transcript, read_turn, registered_names, said, title_of, write_page,
 )
 from session_plan import read_plan  # noqa: E402
@@ -187,7 +187,7 @@ def main() -> None:
     except FileExistsError:
         return
     # a message sent as the turn ended is the next turn's
-    ended = datetime.fromtimestamp(min(path.stat().st_mtime for path in (directory / "turns").glob("*.md")), UTC)
+    ended = datetime.fromtimestamp(min(path.stat().st_mtime for path in own_records(directory)), UTC)
     entries = [e for e in read_transcript(transcript) if "timestamp" not in e or datetime.fromisoformat(e["timestamp"]) <= ended]
     cwd, _ = opening_of(transcript) or ("", "")
     if why := no_look(entries, cwd):
@@ -223,7 +223,7 @@ def no_look(entries: list[dict], cwd: str) -> str:
 def list_earlier(directory: Path, transcript: Path, entries: list[dict], cwd: str) -> list[EarlierNote] | None:
     """WRITER's note on each earlier session that matters to this one, the most relevant first, as `EARLIER` holds it."""
     message = "\n\n".join(text for _, text in said(entries) if not OWN.match(text))
-    answer = "\n\n".join(FRONTMATTER.sub("", path.read_text(), count=1).strip() for path in sorted((directory / "turns").glob("*.md")))
+    answer = "\n\n".join(FRONTMATTER.sub("", path.read_text(), count=1).strip() for path in own_records(directory))
     top = f"# His message, typed in {place(cwd)}\n\n{message[:3000]}\n\n# The agent's first answer\n\n{answer[:6000]}"
 
     def search(about: dict) -> list[EarlierNote]:

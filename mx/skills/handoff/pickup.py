@@ -12,6 +12,10 @@ session's page is then rendered again from its transcript, so that it links forw
 handoff, one this session wrote itself, and the pickup of a dispatched worker or a print-mode
 session link nothing.
 
+Before a continuation handoff another session wrote comes what that session left open, where it left anything: the
+questions, to-dos and plan steps its page holds open, and its jobs and dispatched workers that still run
+(`left_open.py`). A page this session links from takes them over, unless a record of its own already uses one of their tags.
+
 What it did is said on stderr, before the handoff, with the command that shows the handoff again
 from git. Exits 1, saying why and having done nothing, where the file is no handoff directly under
 an `agent/handoffs/`, or one never committed or edited since; and where git refuses the removal or
@@ -20,6 +24,8 @@ the commit anyway, after printing and linking the handoff.
 Examples:
 
     pickup.py /home/u/lamp/agent/handoffs/2026-10-06-ledger.md
+
+    pickup.py --preview 46944b2a-c996-4889-b308-48c1d884a675
 """
 
 import re
@@ -35,6 +41,7 @@ import yaml
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "session-page"), str(Path(__file__).resolve().parents[2] / "adapters")]
 from base_harness import session_id, transcript_of  # noqa: E402
+from left_open import CARRIED, left_open, put_on_page, said  # noqa: E402
 from session_dir import left_alone  # noqa: E402
 from session_page import (  # noqa: E402
     PAGE, PAGES, PREVIOUS, RecordError, account, located, make_session_directory, read_session, write_page,
@@ -43,23 +50,59 @@ from session_page import (  # noqa: E402
 
 @dataclass
 class Args:
-    handoff: Annotated[Path, tyro.conf.Positional]
+    handoff: Annotated[Path | None, tyro.conf.Positional, tyro.conf.arg(metavar="HANDOFF")] = None
     """The handoff file, in an `agent/handoffs/` directory."""
+    preview: Annotated[str, tyro.conf.arg(metavar="SESSION-ID")] = ""
+    """In place of a handoff: print what the pickup of one by this session would print before it, as things stand now,
+    and change nothing."""
 
 
 def main() -> None:
-    handoff = tyro.cli(Args, description=__doc__).handoff.resolve()
+    args = tyro.cli(Args, description=__doc__)
+    if (args.handoff is None) == (not args.preview):
+        sys.exit("pickup.py takes a handoff, or --preview with a session's id")
+    if args.preview:
+        return preview(args.preview)
+    handoff = args.handoff.resolve()
     if handoff.parent.parts[-2:] != ("agent", "handoffs") or not handoff.is_file():
         sys.exit(f"{handoff} is no file directly under an agent/handoffs/ directory")
     if refused := uncommitted(handoff):
         sys.exit(f"pickup.py: nothing done: {refused}")
     text = handoff.read_text()
     say(f"linked: {link(text)}")
+    brought = brings(text)
     retired, failed = retire(handoff)
     say(f"retired: {retired}")
     # the status comes first: a tool that cuts a long output short keeps its start
-    print(text, end="" if text.endswith("\n") else "\n", flush=True)
+    print(brought + text, end="" if text.endswith("\n") else "\n", flush=True)
     sys.exit(1 if failed else 0)
+
+
+def preview(session: str) -> None:
+    try:
+        left = left_open(session)
+    except RecordError as e:
+        sys.exit(f"pickup.py: the page of {session} does not parse: {e}")
+    if left.page is None:
+        say(f"no page of session {session} on this host")
+    elif not left:
+        say(f"session {session} left nothing open")
+    print(said(left, f"`turns/{CARRIED}` in this session's directory"), end="")
+
+
+def brings(text: str) -> str:
+    """What the session the handoff continues left open, put on this session's page where it can be, as the text that goes
+    before the handoff. A page that cannot be read keeps no handoff from being picked up."""
+    before = continues(text)
+    if not before or before == session_id():
+        return ""
+    try:
+        left = left_open(before)
+    except (RecordError, OSError) as e:
+        say(f"left open: not known: {e}")
+        return ""
+    record = put_on_page(left)
+    return f"{told}\n" if (told := said(left, str(record or ""))) else ""
 
 
 def say(line: str) -> None:

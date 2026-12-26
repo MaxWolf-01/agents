@@ -7,7 +7,9 @@
 The seam is the command: the handoff's path as its argument, the session id and Claude Code's config directory in the
 environment, in a throwaway project whose code repo holds its agent repo.
 The oracle is the ticket handoff-pickup-command's Decisions: the handoff is printed in full, its removal is committed
-alone in the agent repo, and `previous` is written for a continuation another session wrote.
+alone in the agent repo, and `previous` is written for a continuation another session wrote; and the first criterion of
+a-pickup-brings-what-was-left-open: what the session before left open is printed, and nothing where there is none.
+What counts as left open, and how the new page holds it, is `test_left_open.py`'s.
 How the pages then link is the session page's checks (`../session-page/test_stop_hook.py`, under pages across handoffs).
 """
 
@@ -52,6 +54,7 @@ def agent(tmp_path: Path, template: Path, monkeypatch: pytest.MonkeyPatch) -> Pa
         monkeypatch.delenv(variable, raising=False)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "new-1")
+    monkeypatch.setenv("JOB_STATE_DIR", str(tmp_path / "jobs"))
     for who in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv(f"GIT_{who}_NAME", "t")
         monkeypatch.setenv(f"GIT_{who}_EMAIL", "t@t")
@@ -75,12 +78,20 @@ def picked_up(in_process: Callable[..., subprocess.CompletedProcess]) -> Callabl
 
 
 @pytest.mark.starts_process
-def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(agent: Path, handoff: Path, pages: Path) -> None:
+def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
+        agent: Path, handoff: Path, pages: Path) -> None:
     """The script itself, run as the agent runs it."""
+    before = pages / "old-1"
+    (before / "turns").mkdir(parents=True)
+    (before / "agent-repo").write_text(f"{agent}\n")
+    (before / "index.html").touch()
+    (before / "turns" / "01.md").write_text("---\ndate: 2026-10-05\n---\n\n# Two banks\n\n## To do\n\n- [A3] **Ask the bank for its statements**\n")
     (agent / "tickets" / "ledger.md").write_text("# Ledger, staged by someone else\n")
     git(agent, "add", "tickets/ledger.md")
     done = subprocess.run([pickup.__file__, "agent/handoffs/2026-10-06-ledger.md"], capture_output=True, text=True, timeout=120)
-    assert (done.returncode, done.stdout) == (0, HANDOFF), done.stderr
+    assert done.returncode == 0 and done.stdout.endswith(f"\n{HANDOFF}"), done.stderr
+    assert "- A3 **Ask the bank for its statements**" in done.stdout.removesuffix(HANDOFF)
+    assert "[A3]" in (pages / "new-1" / "turns" / "00.md").read_text(), "and the new page holds it"
     assert not handoff.exists()
     assert git(agent, "show", "--name-status", "--format=%s", "HEAD").split() == ["pick", "up", "handoff", "2026-10-06-ledger",
                                                                                  "D", "handoffs/2026-10-06-ledger.md"]
