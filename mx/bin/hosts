@@ -55,6 +55,9 @@ MACHINES = Path(
 # Trust on first use: without it a machine that has never reached the host reports it down rather than new.
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=accept-new"]
 WATCH_SECONDS = 10
+# A probe takes a second or two. One that has not ended by then is of a host that went away or hangs, a mount or a GPU
+# driver that never answers for one.
+PROBE_SECONDS = float(os.environ.get("HOSTS_PROBE_SECONDS") or 30)
 # A worker fits where this much memory is free for workers: its own few hundred MB, and room for the checks it
 # runs.
 WORKER_KB = 2 * 1048576
@@ -68,7 +71,7 @@ class View:
     """Every worker user, with its machine's live state; or, named, one worker user's whole record.
 
     Probes run in parallel with a connect timeout, so an unreachable host costs that timeout and delays none of the
-    others. An unreachable host's description still prints, from the `record` in the machines list: you read a
+    others; one that connects and then does not finish within 30 s is unreachable too. An unreachable host's description still prints, from the `record` in the machines list: you read a
     description when a machine is down and you need to know whether it was the one you wanted.
 
     JSON (--json): a list of the readings placement decides from, null where a host did not answer, each with
@@ -333,8 +336,13 @@ def parse(out: str) -> dict[str, list[str]]:
 def probe(entry: dict) -> Answer:
     # stderr is kept, not discarded: an unauthorized key and a machine that is off both produce no output, and only
     # the error tells you which one you are looking at. One of them you can fix in a minute.
-    done = subprocess.run(["ssh", *SSH_OPTS, target(entry), "bash", "-s"], input=REMOTE_PROBE,
-                          capture_output=True, text=True, check=False)
+    try:
+        done = subprocess.run(["ssh", *SSH_OPTS, target(entry), "bash", "-s"], input=REMOTE_PROBE,
+                              capture_output=True, text=True, errors="replace", check=False, timeout=PROBE_SECONDS)
+    except subprocess.TimeoutExpired:
+        return Answer({}, f"it did not answer the probe within {PROBE_SECONDS:g} s")
+    if done.returncode:  # the probe exits 0, so this one was cut off, and the half it said would read as a host without slots
+        return Answer({}, done.stderr or f"the probe was cut off (exit {done.returncode})")
     return Answer(parse(done.stdout), done.stderr)
 
 

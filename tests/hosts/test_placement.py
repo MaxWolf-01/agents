@@ -34,6 +34,27 @@ def r(target: str, *, account="personal", isolated=True, state="up", held=0, slo
                    pressure, list(withholds), placement)
 
 
+# --- what a probe that did not end well reads as
+
+
+@pytest.mark.parametrize(("said", "error"), [
+    (hosts.subprocess.CompletedProcess([], 255, "uptime=1d 2h\ncores=8\n", "client_loop: Broken pipe"), "client_loop: Broken pipe"),
+    (hosts.subprocess.TimeoutExpired("ssh", 30), "it did not answer the probe within 30 s"),
+], ids=["cut off halfway", "never ended"])
+def test_a_host_whose_probe_did_not_end_is_waited_for_not_ruled_out(monkeypatch: pytest.MonkeyPatch, said: object, error: str) -> None:
+    def run(*_, timeout: float, **__):
+        if isinstance(said, Exception):
+            raise said
+        return said
+
+    monkeypatch.setattr(hosts.subprocess, "run", run)
+    listed = entry(account="personal")
+    answered = hosts.probe(listed)
+    reading = hosts.reading(listed, answered)
+    assert (reading.state, answered.error) == ("unreachable", error)
+    assert hosts.place([reading], "personal", ()) == ([], 3)
+
+
 # --- a reading, from a probe's answer
 
 
