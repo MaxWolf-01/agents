@@ -27,7 +27,7 @@ from hypothesis import strategies as st
 
 import retro_collect
 from history import InMemory
-from retro_checks import SINCE, Transcript, ticket
+from retro_checks import SINCE, Transcript, git, ticket
 from retro_collect import Digest, Worked
 
 UNTIL = datetime(2026, 10, 12, tzinfo=UTC)
@@ -484,6 +484,25 @@ def test_a_file_of_any_name_is_collected(tmp_path: Path) -> None:
     assert "### show/größe/report.md (" in record and "FRICTION: an umlaut" in record
     assert "- 1 größe tabelle.py\n" in (tmp_path / "run/touched.md").read_text()
     assert (tmp_path / "run/proposed/größe.md").exists()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_ticket_and_a_report_that_are_not_utf_8_are_collected(tmp_path: Path) -> None:
+    repo = repo_of(tmp_path / "proj", [("a file", {"a.py": "1"}, SINCE - DAY)])
+    agent = repo_of(repo / "agent", [("a commit", {"notes.md": ""}, SINCE - DAY)])
+    git(agent, "reset", "-q", "--hard", "main")
+    for path, text in (("tickets/one.md", ticket("proposed")), ("show/one/report.md", "FRICTION: ")):
+        (agent / path).parent.mkdir(parents=True)
+        (agent / path).write_bytes(text.encode() + b"a caf\xe9\n")
+    git(agent, "add", "-A")
+    git(agent, "commit", "-q", "-m", "latin-1")
+
+    record = retro_collect.git_record(repo, SINCE)
+    retro_collect.collect_tickets(tmp_path / "run", agent)
+
+    assert "- one (" in record and "FRICTION: a caf\N{REPLACEMENT CHARACTER}" in record
+    assert "a caf\N{REPLACEMENT CHARACTER}" in (tmp_path / "run/proposed/one.md").read_text()
 
 
 def a_commit(subject: str, when: datetime = SINCE + DAY, sha: str = "0123456789abcdef") -> dict:

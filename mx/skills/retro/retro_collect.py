@@ -741,7 +741,8 @@ SEP, END = "\x1f", "\x1e"
 
 
 def git(repo: Path, *args: str, given: str | None = None) -> str:
-    return subprocess.run(["git", "-C", str(repo), *args], input=given, capture_output=True, text=True, check=True).stdout
+    """What git prints. A byte that is no UTF-8, which a diff or a file of any age may hold, reads as a replacement character."""
+    return subprocess.run(["git", "-C", str(repo), *args], input=given, capture_output=True, text=True, errors="replace", check=True).stdout
 
 
 def commits(repo: Path, since: datetime, *paths: str, until: datetime | None = None) -> list[dict]:
