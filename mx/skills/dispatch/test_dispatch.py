@@ -4449,3 +4449,23 @@ def test_a_model_named_with_brackets_reaches_the_runner_as_named(toy: Path, stag
     said = spawn(toy, staged, "warm-preset", "Work it.\n", env=environment(toy, SHELL=zsh), model="opus[1m]")
     assert said.returncode == 0, said.stderr
     assert waited(toy).with_suffix(".log").read_text() == "on opus[1m]\n"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_cleanup_deletes_what_a_build_left_read_only_and_fails_where_the_worktree_stays(toy: Path, staged: Path) -> None:
+    """A Go module cache is read-only directories. A locked worktree git keeps, and a cleanup that said it was gone
+    would have the next spawn start its worker in what is left of it."""
+    tree = toy.parent / "lamp-warm-preset"
+    env = environment(toy)
+    forked.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", check=True, env=env)
+    leaves = "mkdir -p cache/module && touch cache/module/file && chmod 555 cache/module"
+    spawned = dispatched(toy, staged, env, "ctl", "--host", HERE, "--setup-cmd", leaves, "spawn", "warm-preset", "sonnet")
+    assert spawned.returncode == 0, spawned.stderr
+    waited(toy)
+    git(toy, "worktree", "lock", str(tree))
+    kept = dispatched(toy, staged, env, "ctl", "cleanup", "warm-preset")
+    assert kept.returncode == 1 and f"{tree} could not be deleted whole" in kept.stderr, kept.stderr
+    git(toy, "worktree", "unlock", str(tree))
+    cleaned = dispatched(toy, staged, env, "ctl", "cleanup", "warm-preset", "--force")
+    assert cleaned.returncode == 0 and not tree.exists(), cleaned.stderr

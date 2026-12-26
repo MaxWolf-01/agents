@@ -35,7 +35,8 @@
 #                 kills its session and the worker's `job`s, removes the ticket's
 #                 worktrees and bare-repo branches, forgets the run. Exit 1,
 #                 nothing touched: the worktree holds a repo no spawn cut or
-#                 an uncommitted change; --force deletes them.
+#                 an uncommitted change; --force deletes them. Exit 1 too
+#                 where git could not delete the worktree (named).
 # init, bare      `dispatch`'s staging.
 # A host needs git, tmux and jq; spawn also uv and the model's base harness
 # (`adapters/runs-on`), logged in; exit 1 says what it lacks.
@@ -588,6 +589,7 @@ move each out of the worktree, or commit it and \`dispatch fetch $slug\`, then c
     # A subshell, so a host with no `job` still loses its worktrees.
     ( remove_jobs )
     remove_worktrees
+    [ ! -e "$worktree" ] || die "$worktree could not be deleted whole, as the lines above say; once what holds it is out of the way, \`dispatch ctl cleanup $slug --force\` deletes it"
     echo "cleaned $name"
 }
 
@@ -647,8 +649,15 @@ remove_jobs() {
 # worktree the branch was never in this run, and stays.
 drop_listed() { # <git dir> <worktree>
     cut_at "$1" "$2" || return 0
-    run git -C "$1" worktree remove --force "$2"
+    remove_tree "$1" "$2"
     drop_branch "$1"
+}
+
+# Removes a worktree of <git dir>. What a build leaves in directories nobody may write to, as Go's module cache is, git cannot
+# delete.
+remove_tree() { # <git dir> <worktree>
+    find "$2" -type d ! -perm -u=rwx -exec chmod u+rwx {} + 2> /dev/null
+    run git -C "$1" worktree remove --force "$2"
 }
 
 # Removes the ticket's worktrees and branches (`drop_branch`), nested ones first; the bare repos
@@ -660,9 +669,9 @@ remove_worktrees() {
         run rm "$repos_record"
     fi
     rm -f "$set_up_record"
-    [ -d "$agent_worktree" ] && run git -C "$agent_dir" worktree remove --force "$agent_worktree"
+    [ -d "$agent_worktree" ] && remove_tree "$agent_dir" "$agent_worktree"
     drop_branch "$agent_dir"
-    [ -d "$worktree" ] && run git -C "$git_dir" worktree remove --force "$worktree"
+    [ -d "$worktree" ] && remove_tree "$git_dir" "$worktree"
     drop_branch "$git_dir"
 }
 
