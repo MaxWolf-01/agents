@@ -6,7 +6,7 @@ from pathlib import Path
 
 from agy_transcript import SENT_BACK, from_agy_tool, translated
 from base_harness import Call, Kind, above
-from transcripts import from_the_end, parsed
+from transcripts import from_the_end, loaded
 
 HOLDS = (
     "conversationId", "rootConversationId", "transcriptPath", "lastUserInput", "invocationNum", "terminationReason",
@@ -71,7 +71,7 @@ class Event:
 
     @property
     def again(self) -> bool:
-        started_or_sent = (e for e in reversed(translated(parsed(self.transcript.read_text().splitlines())))
+        started_or_sent = (e for e in reversed(translated(loaded(self.transcript.read_bytes().splitlines())))
                            if e.get("subtype") == SENT_BACK or e["type"] == "user" and isinstance(e["message"]["content"], str))
         return next(started_or_sent, {}).get("subtype") == SENT_BACK
 

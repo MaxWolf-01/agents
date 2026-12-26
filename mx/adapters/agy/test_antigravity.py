@@ -148,6 +148,14 @@ def test_a_turn_stays_sent_back_while_tasks_finish_and_the_next_one_is_not(tmp_p
         assert read(payload("PostInvocation", tmp_path / "t")).again is again
 
 
+def test_a_turn_is_told_from_the_one_sent_back_before_it_whatever_its_prompt_holds(tmp_path: Path) -> None:
+    """U+0085 ends a line to `str.splitlines` and not to JSON, and agy may be halfway through a letter as the hook reads."""
+    lines = TRANSCRIPT.read_text().splitlines()
+    asked = json.dumps(json.loads(lines[0]) | {"content": "one\x85two"}, ensure_ascii=False)
+    (tmp_path / "t").write_bytes("\n".join([*lines[:5], asked, lines[4], '{"content": "ü']).encode()[:-1])
+    assert read(payload("PostInvocation", tmp_path / "t")).again is False
+
+
 def test_a_turn_whose_start_the_transcript_does_not_hold_was_never_sent_back(tmp_path: Path) -> None:
     (tmp_path / "t").write_text(TRANSCRIPT.read_text().splitlines(keepends=True)[2])
     assert read(payload("PostInvocation", tmp_path / "t")).again is False
