@@ -1124,12 +1124,11 @@ def tty_jobs() -> tuple[dict[str, dict], set[int]]:
     when it started in seconds since the epoch; and the pids of their runners. Which jobs wait, and the meta that says
     so: `job --help`."""
     found, pids = {}, set()
-    for job in running_jobs():
+    for job in sorted(running_jobs(), key=lambda job: job["at"], reverse=True):
         if not job["tty"] or not job["session"]:
             continue
         pids.add(job["pid"])
-        if job["session"] not in found or job["at"] < found[job["session"]]["at"]:
-            found[job["session"]] = {k: job[k] for k in ("job", "command", "at")}
+        found[job["session"]] = {k: job[k] for k in ("job", "command", "at")}
     return found, pids
 
 

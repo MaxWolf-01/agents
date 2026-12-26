@@ -88,6 +88,9 @@ NO_CALLER_PATHS = $(addprefix --unsetenv ,TMUX TMUX_PANE TMUX_TMPDIR JOB_TMUX_SO
 GIT_SETTINGS = --setenv GIT_CONFIG_COUNT 2 --setenv GIT_CONFIG_KEY_0 commit.gpgsign --setenv GIT_CONFIG_VALUE_0 false \
   --setenv GIT_CONFIG_KEY_1 maintenance.auto --setenv GIT_CONFIG_VALUE_1 false
 CONTAINED = $(LIMITED) bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc $(NO_CALLER_PATHS) $(NO_USER_BUS) $(GIT_SETTINGS)
+# The fast suite finds stand-ins that fail for the programs that are signed in on one machine and missing on the next, so what
+# it covers is the same on both.
+test coverage: CONTAINED += --setenv PATH "$(CURDIR)/tests/kept-out:$$PATH"
 # nice: a run fills every thread it is given, and whatever else the machine is doing should go first.
 UV_RUN = nice -n 10 uv run --quiet --with pytest --with pytest-xdist --with hypothesis --with tyro --with pyyaml --with markdown --with 'markdown-it-py[linkify]'
 UV_PYTEST = $(UV_RUN) pytest -p no:cacheprovider

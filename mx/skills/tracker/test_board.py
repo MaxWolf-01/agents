@@ -2195,6 +2195,15 @@ def test_the_page_says_why_github_did_not_answer_in_ghs_own_words(
     assert gh_marks(reading)["acme/backend#317"] == ("unknown", board.UNKNOWN_REF)
 
 
+def test_an_answer_that_is_no_json_is_none_and_says_what_gh_said(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What gh does signed out: nothing on stdout, and how to sign in on stderr."""
+    signed_out = subprocess.CompletedProcess(["gh"], 4, "", "\nTo get started with GitHub CLI, please run:  gh auth login\n")
+    monkeypatch.setattr(github, "shutil", SimpleNamespace(which=lambda tool: tool))
+    monkeypatch.setattr(github, "subprocess", SimpleNamespace(run=lambda *_, **__: signed_out, TimeoutExpired=subprocess.TimeoutExpired))
+    answer = github.ask(["acme/backend#4"])
+    assert answer.states == {} and "(To get started with GitHub CLI, please run:  gh auth login)" in answer.missing
+
+
 @pytest.mark.starts_process
 def test_a_reference_filed_after_the_last_query_is_asked_about_at_once(
     referenced: Project, tmp_path: Path, path_with: Callable[..., Path]

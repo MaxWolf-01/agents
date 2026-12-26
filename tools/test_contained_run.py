@@ -233,13 +233,25 @@ def test_an_interrupted_suite_ends_the_stages_beside_pytest(tmp_path: Path, awai
     awaited(f"sleep {tag}", within=30)
 
 
+FAST_AND_FULL = f"""
+import shutil
+import pytest
+
+def test_fast():
+    assert {{shutil.which(name) for name in ("gh", "claude", "agy")}} == {{f"{ROOT}/tests/kept-out/{{name}}" for name in ("gh", "claude", "agy")}}
+
+@pytest.mark.full_path
+def test_full(): assert False
+"""
+
+
 @pytest.mark.starts_process
 @pytest.mark.parametrize(("named", "installs"), [("{tmp}/test_kinds.py", False), ("tools/none.test.ts", True),
                                                  ("hypervisor/extension/none.test.ts", True)])
 def test_the_suite_held_to_named_files_runs_their_fast_checks_and_installs_node_modules_for_a_ts_file_alone(
         tmp_path: Path, named: str, installs: bool) -> None:
     """Every node_modules is out of date here, and the npm that would install it is a stand-in that fails."""
-    (tmp_path / "test_kinds.py").write_text("import pytest\n\ndef test_fast(): pass\n\n@pytest.mark.full_path\ndef test_full(): assert False\n")
+    (tmp_path / "test_kinds.py").write_text(FAST_AND_FULL)
     (tmp_path / "npm").write_text(f"#!/bin/sh\necho asked >> {tmp_path}/npm-asked\nexit 1\n")
     (tmp_path / "npm").chmod(0o755)
     run = subprocess.run(["make", "-s", "-W", "package-lock.json", "-W", "hypervisor/extension/package-lock.json", "test", "JOBS=0",
