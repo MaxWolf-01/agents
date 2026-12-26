@@ -359,7 +359,7 @@ def agent_repo(own_home: Path) -> Path:
     (work / "pickup").symlink_to(ROOT / "mx/skills/handoff/pickup.py")
     (work / "hand-off").write_text("""#!/bin/sh -e
 mkdir -p agent/handoffs
-printf -- '---\\nsession: %s\\npurpose: continuation\\n---\\n\\n# Next\\n\\nGo on.\\n' "$(session-page --id)" > "agent/handoffs/$1.md"
+printf -- '---\\nsession: %s\\n---\\n\\n# Next\\n\\nGo on.\\n' "$(session-page --id)" > "agent/handoffs/$1.md"
 git -C agent add handoffs
 git -C agent commit -qm "hand off $1"
 """)

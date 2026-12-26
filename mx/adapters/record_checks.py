@@ -126,7 +126,7 @@ class Harness:
     def picks_up(self, wrote: str) -> str:
         """What `pickup.py` says it recorded of a handoff the context `wrote` left."""
         said: list[str] = []
-        self.calls(lambda: said.append(pickup.recorded(f"---\nsession: {wrote}\npurpose: continuation\n---\n\n# Next\n")))
+        self.calls(lambda: said.append(pickup.recorded(f"---\nsession: {wrote}\n---\n\n# Next\n")))
         return said[0]
 
     def killed(self) -> None:

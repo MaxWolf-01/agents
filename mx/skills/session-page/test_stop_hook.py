@@ -1512,7 +1512,7 @@ def test_a_handoff_that_went_through_a_base_harness_with_no_pages_links_the_page
     render = lambda: session_page.write_page(session_page.read_session(before, transcript_of(BEFORE)), datetime.now())
     render()
     assert links_to(before / PAGE) == []
-    handed_over(f"session: {between}\npurpose: continuation")
+    handed_over(f"session: {between}")
     assert (directory / PREVIOUS).read_text().strip() == between
     assert links_to(directory / PAGE) == [BEFORE]
     assert links_to(before / PAGE) == [FRESH]
