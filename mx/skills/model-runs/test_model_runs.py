@@ -516,6 +516,13 @@ def test_a_run_held_to_reading_alone_is_allowed_nothing_else(tmp_path: Path) -> 
     assert held[held.index("--tools") + 1] == "Read,Grep,Glob,Write,Edit"
 
 
+@pytest.mark.parametrize("prompt", ["- rebase onto the branch\n- rerun the check", "--help", "continue"])
+def test_a_prompt_that_opens_with_a_dash_is_no_option(tmp_path: Path, prompt: str) -> None:
+    argv = launched(tmp_path, *ON_CLAUDE, "--resume", "s-1").argv
+    asked = launch(Ask((("model", "opus"), ("inherit", "nothing"), ("resume", "s-1"), ("prompt", prompt)), "x", tmp_path)).argv
+    assert asked == [*argv, "--", prompt]
+
+
 @pytest.mark.starts_process
 def test_a_bare_run_hands_claude_the_flags_that_load_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
