@@ -12,6 +12,7 @@ agent/tickets/loose-work-retired.md, whose artefacts of work done without a tick
 and are committed as it ends, read off git's own record of the commit and of `git status`.
 """
 
+import errno
 import io
 import itertools
 import json
@@ -477,6 +478,28 @@ def test_more_artefacts_than_a_command_line_takes_are_committed(agent: Path, wor
     assert said.startswith("committed "), said[:300]
     assert len(committed(agent)) == len(RECORDS) + many
     assert end_hook.commit_records(worked_example).startswith("nothing changed")
+
+
+@pytest.mark.starts_process
+def test_a_copy_cut_short_leaves_nothing_in_the_checkout(agent: Path, worked_example: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A disk that fills as the second end of a session copies: one record changed, one new, and the copy of the last stops."""
+    assert end_hook.commit_records(worked_example).startswith("committed ")
+    (worked_example / RECORDS[0]).write_text("changed\n")
+    (worked_example / "show").mkdir()
+    for name in ("a.html", "b.html"):
+        (worked_example / "show" / name).write_text("new\n")
+    whole = shutil.copy2
+
+    def fills_up(src: Path, to: Path) -> None:
+        whole(src, to)
+        if src.name == "b.html":
+            to.write_text("n")
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copy2", fills_up)
+    with pytest.raises(OSError):
+        end_hook.commit_records(worked_example)
+    assert in_status(agent) == []
 
 
 if __name__ == "__main__":
