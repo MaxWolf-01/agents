@@ -15,7 +15,7 @@ keyword stays part of the text.
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -79,6 +79,23 @@ def step_of(line: str) -> PlanStep:
         else:
             text = f"{text} | {f}"
     return PlanStep(state, text, tuple(named["waits"]), tuple(named["settles"]), tuple(see), tuple(jobs), landed)  # type: ignore[arg-type]
+
+
+def undone(steps: tuple[PlanStep, ...]) -> tuple[PlanStep, ...]:
+    """The steps not done, each under the nearest step above it that is not done either."""
+    kept: list[PlanStep] = []
+    for s in steps:
+        under = undone(s.under)
+        kept += under if s.state == "done" else [replace(s, under=under)]
+    return tuple(kept)
+
+
+def plan_text(steps: tuple[PlanStep, ...], depth: int = 0) -> str:
+    """The steps as a plan's lines, which `read_plan` reads back as they are."""
+    def line(s: PlanStep) -> str:
+        fields = [("waits", s.waits), ("settles", s.settles), ("see", s.see), *(("job", (job,)) for job in s.jobs), ("landed", (s.landed,) * bool(s.landed))]
+        return " | ".join([f"{s.state} {s.text}", *(f"{keyword} {' '.join(values)}" for keyword, values in fields if values)])
+    return "".join(f"{'  ' * depth}{line(s)}\n{plan_text(s.under, depth + 1)}" for s in steps)
 
 
 def walk(steps: tuple[PlanStep, ...]):

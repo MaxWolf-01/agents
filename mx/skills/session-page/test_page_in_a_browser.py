@@ -530,6 +530,29 @@ with sync_playwright() as pw:
             inner = next(f for f in page.frames if f.url.endswith("/" + Path(page_url).name))
             page.wait_for_function("window.restaged", timeout=60000)  # the page has read what the hub kept
             out["loaded"] = inner.evaluate(SHOWN)
+            if args.get("went_on"):
+                out["elsewhere"], out["saved"] = page.evaluate("[window.elsewhere, window.saved.at(-1)]")
+                out["followed"] = inner.evaluate('''(tag) => { let to = null
+                  document.querySelector(".t-on").addEventListener("click", (e) => { e.preventDefault(); to = e.target.href })
+                  const a = document.querySelector(".turn-body").appendChild(Object.assign(document.createElement("a"), {href: tag}))
+                  a.click()
+                  return to }''', args["went_on"])
+                # and those staged in another browser, once the hub tab tells the page, `there` being what the other page's session has
+                out["later"] = []
+                for there, here in args["later"]:
+                    page.evaluate("([there, here]) => { window.elsewhere = there; window.kept = here; window.moved = window.saved.length }", [there, here])
+                    inner.evaluate("window.waitingChanged()")
+                    page.wait_for_function('''window.saved.length > window.moved
+                      || document.querySelector("iframe").contentDocument.body.textContent.includes("still staged here: no unit")''', timeout=60000)
+                    out["later"].append([page.evaluate("window.elsewhere"), inner.evaluate(SHOWN)["badge"]])
+                # and with no hub, where the browser keeps what is staged
+                page.goto(page.url.rsplit("/", 1)[0] + "/" + Path(page_url).name)
+                [own, other] = page.evaluate('''([doc]) => { const key = (s) => "session-page:staged:" + s
+                  const keys = [document.getElementById("session-id").dataset.copy, document.querySelector(".t-on").dataset.to].map(key)
+                  localStorage.setItem(keys[0], JSON.stringify(doc)); return keys }''', [args["later"][0][1]])
+                page.reload()
+                page.wait_for_function("(key) => localStorage.getItem(key)", arg=other, timeout=60000)
+                out["alone"] = [json.loads(page.evaluate("(key) => localStorage.getItem(key)", key))["staged"] for key in (own, other)]
             if args.get("send"):
                 inner.focus("#open-questions")
                 out["steps"] = []
@@ -1167,12 +1190,14 @@ def hub_tab(page: Path, kept: dict) -> str:
     under way would be, and hands the page back the lines it sent, the box's own words after them."""
     tab = page.parent / "tab.html"
     tab.write_text("""<!doctype html><meta charset="utf-8"><script>
-window.wcCatch = () => {}; window.saved = []; window.sent = null; window.words = "and go"; window.kept = KEPT;
+window.wcCatch = () => {}; window.saved = []; window.sent = null; window.words = "and go"; window.kept = KEPT; window.elsewhere = {};
 window.hubWaiting = {
   holds: () => true,
   restaged: () => { window.restaged = true },
   load: async () => ({ ok: true, staged: window.kept }),
   save: async (w, doc) => { window.saved.push(doc); return { ok: true } },
+  stagedOf: async (w, session) => window.elsewhere ? { ok: true, staged: window.elsewhere[session] ?? null } : { ok: false, error: "no unit" },
+  stageOn: async (w, session, doc) => { window.elsewhere[session] = doc; return { ok: true } },
   words: () => window.words,
   send: async (w) => {
     const batch = w.waitingBatch().split("\\n").filter((l) => !l.startsWith("A1:")).join("\\n")
@@ -1998,6 +2023,27 @@ def test_in_a_hub_tab_the_staging_is_the_hubs_and_the_send_takes_the_lines_it_se
     assert (after["shown"], after["staged"], after["row"], after["badge"]) == (
         ["A1"], ["A1"], "A1", "1"), after
     assert after["inBand"] and after["scroll"] == 0, after
+
+
+@pytest.mark.starts_process
+def test_what_was_staged_on_an_item_that_went_on_to_another_page_is_staged_there(waiting_page: Path, tmp_path: Path) -> None:
+    """a-pickup-brings-what-was-left-open, its third round: an answer given on the page before reaches the session that holds
+    the question now. A link to the question here leads to its card there."""
+    directory, onward = waiting_page.parent, waiting_page.parent.with_name("b" * 8)
+    (onward / "turns").mkdir(parents=True)
+    (onward / "previous").write_text(f"{directory.name}\n")
+    (onward / "turns" / "00.md").write_text("---\ndate: 2026-09-23\n---\n\n# Carried over\n\n## Questions\n\n- [Q1] **Which?**\n  - (a) one\n  - (b) two\n")
+    waiting_page.write_text(render_session(directory, tmp_path / "transcript.jsonl"))
+    kept = {"staged": {"Q1": {"pick": "b", "note": "and soon"}, "A1": {"act": "done"}}, "sent": {}}
+    later = {"staged": {"Q1": {"act": "wait what"}, "A1": {"act": "done"}}, "sent": {}}
+    newer, sent = ({onward.name: {"staged": staged, "sent": went, "said": {}}} for staged, went in (({"Q1": {"pick": "a"}}, {}), ({}, {"Q1": 1})))
+    seen = probe(waiting_page, "framed", root=str(directory), tab=hub_tab(waiting_page, kept), went_on="#q1",
+                 later=[[newer, later], [sent, later], [None, later]])
+    assert seen["elsewhere"] == {onward.name: {"staged": {"Q1": {"pick": "b", "note": "and soon"}}, "sent": {}, "said": {}}}
+    assert seen["saved"]["staged"] == {"A1": {"act": "done"}} and seen["loaded"]["staged"] == ["A1"], "what stayed here is staged here"
+    assert seen["followed"] == f"{(onward / PAGE).as_uri()}#q1"
+    assert seen["later"] == [[newer, "1"], [sent, "1"], [None, "2"]], "what is staged or sent there already is the newer, and what cannot go there stays"
+    assert seen["alone"] == [{"A1": {"act": "done"}}, {"Q1": {"act": "wait what"}}]
 
 
 @pytest.mark.starts_process

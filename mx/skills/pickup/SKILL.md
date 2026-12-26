@@ -4,4 +4,4 @@ description: "Start this session from a handoff file. Use when the user gives a 
 argument-hint: "<handoff path>"
 ---
 
-Run `<this skill's base directory>/../handoff/pickup.py <the handoff's absolute path>` first and read the handoff from its output: the script retires the file.
+Run `<this skill's base directory>/../handoff/pickup.py <the handoff's absolute path>` first and read all it prints, what the context before left open and then the handoff: the script retires the file.

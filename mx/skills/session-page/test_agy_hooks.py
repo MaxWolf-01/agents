@@ -270,7 +270,7 @@ def test_a_fresh_session_after_a_clear_is_handed_the_handoff_the_last_one_wrote(
     """agy starts a new conversation on /clear, in the same process, and says nothing of the old one's end."""
     handoff = agy.project / "agent" / "handoffs" / "2026-12-18-bank.md"
     handoff.parent.mkdir()
-    handoff.write_text(f"---\nsession: {SESSION}\npurpose: continuation\n---\n\nThe second bank is next.\n")
+    handoff.write_text(f"---\nsession: {SESSION}\n---\n\nThe second bank is next.\n")
     answers = []
     for mode, event, session in (("started", "SessionStart", SESSION), ("ended", "Stop", SESSION), ("started", "SessionStart", BEFORE)):
         monkeypatch.setattr(sys, "argv", ["checkpoint.py", mode, "4242"])
@@ -307,9 +307,10 @@ def test_a_page_whose_agy_transcript_is_gone_is_linked_to_and_left_as_it_was(
 
 
 def picked_up(agy: Agy, before: str, monkeypatch: pytest.MonkeyPatch) -> str:
-    """What a pickup says of its link, in `agy`'s session on a continuation `before` wrote."""
+    """What a pickup says of its link, in `agy`'s session on a handoff `before` wrote, and of the page before."""
     monkeypatch.chdir(agy.project)
-    return pickup.link(f"---\nsession: {before}\npurpose: continuation\n---\n\nGo on.\n")
+    said, page = pickup.link(f"---\nsession: {before}\n---\n\nGo on.\n")
+    return said + pickup.render(page)
 
 
 @pytest.mark.starts_process

@@ -924,7 +924,9 @@ def test_a_parent_ruled_whole_lands_its_tree_on_its_accept(toy: Path, staged: Pa
         if slug != "preset-format":  # a wait looks every 10 s, so one waits on a run still going and the others on one that ended
             state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-lamp-ui"
             ended(toy, lambda: next(iter(state.glob(f"dispatch-lamp-{slug}-*.status")), None))
-        assert run(worktree, "wait", slug, "--deadline", "60").returncode == 0
+        assert run(worktree, "wait", slug, "--deadline", "60", CLAUDE_CODE_SESSION_ID="orchestrator-1").returncode == 0
+        [theirs] = [line for line in run(worktree, "ps", "--session", "orchestrator-1").stdout.splitlines() if f"\t{slug}\t" in line]
+        assert "\tended\t" in theirs, "the session is the one the environment names"
         assert run(worktree, "fetch", slug).returncode == 0
         said = run(worktree, "review", slug)
         assert said.returncode == 0, said.stderr
@@ -3491,6 +3493,11 @@ def test_a_file_step_makes_its_directory_and_an_edit_of_none_starts_from_nothing
     assert dispatch.act(dispatch_steps.Read(runs), shell) == "one\ntwo\n"
     dispatch.act(dispatch_steps.Write(tmp_path / "prompts" / "main" / "p.md", "Work it.\n"), shell)
     assert (tmp_path / "prompts" / "main" / "p.md").read_text() == "Work it.\n"
+
+
+def test_the_time_of_a_step_is_the_clocks_in_utc(shell: dispatch.Shell, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shell.clock, "now", lambda: 86400.5)
+    assert dispatch.act(dispatch_steps.Now(), shell) == "1970-01-02T00:00:00+00:00"
 
 
 def test_a_terminal_answers_its_size_and_a_file_none(shell: dispatch.Shell, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

@@ -2876,6 +2876,9 @@ def a_batch_staged_on_the_session_page_goes_from_its_review(w: World) -> None:
     kept = {"staged": {"Q1": {"pick": "a", "note": "after Friday"}, "A1": {"act": "done"}}, "seen": [], "sent": {}}
     check("what the page stages is kept by the hub and read back as kept", [True, kept],
           v.evaluate(f"(doc => {page}.parent.hubWaiting.save({page}, doc).then(() => {page}.parent.hubWaiting.load({page})).then((r) => [r.ok, r.staged]))({json.dumps(kept)})"))
+    onward = {"staged": {"Q1": {"pick": "b"}}, "seen": [], "sent": {}}
+    check("what is staged on an item another session's page took over is kept with that session, and with this one as it was", [True, onward, kept],
+          v.evaluate(f"(doc => {page}.parent.hubWaiting.stageOn({page}, {json.dumps(ORCHESTRATOR)}, doc).then((r) => Promise.all([r.ok, {page}.parent.hubWaiting.stagedOf({page}, {json.dumps(ORCHESTRATOR)}).then((r) => r.staged), {page}.parent.hubWaiting.load({page}).then((r) => r.staged)])))({json.dumps(onward)})"))
     p.focus()
     in_box = lambda: v.evaluate(f"document.activeElement === {BOX}.querySelector('textarea')")
     settles("the box says what is staged, and how to send it with its words or without",
@@ -3541,7 +3544,7 @@ def continuing_from_a_handoff(w: World) -> None:
     def commit_handoff(at: int, text: str) -> None:
         """The session writes its handoff and commits it at `at`."""
         handoff.parent.mkdir(exist_ok=True)
-        handoff.write_text(f"---\nsession: {ANSWERING}\npurpose: continuation\n---\n\n{text}")
+        handoff.write_text(f"---\nsession: {ANSWERING}\n---\n\n{text}")
         w.git(w.agent, "add", "handoffs")
         w.git(w.agent, "commit", "-q", "-m", "handoff", at=at)
 
