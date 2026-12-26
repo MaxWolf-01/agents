@@ -633,6 +633,9 @@ def cli() -> None:
         args = tyro.cli(Args, description=__doc__)
     except SystemExit as stop:  # argparse answers a usage error with 2, which a page holds here
         raise SystemExit(3 if stop.code else 0) from None
+    if not args.files:  # tyro takes a list of none, as an unset variable or an empty glob leaves it
+        print("no page to measure", file=sys.stderr)
+        sys.exit(3)
     try:
         code = main(args)
     except Exception:
