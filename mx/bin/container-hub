@@ -3657,6 +3657,19 @@ def under_way(kind: str, keeps: type, body: dict) -> tuple[int, dict]:
     return 200, {"ok": True}
 
 
+NAME_MAX = 255
+"""The bytes a file's name may have, on every file system the hub meets."""
+
+
+def shortened(name: str, most: int) -> str:
+    """The name in at most that many bytes, cut before its suffix, which says what the file is."""
+    if len(name.encode()) <= most:
+        return name
+    suffix = Path(name).suffix
+    suffix = suffix if len(suffix.encode()) < 20 else ""
+    return name.removesuffix(suffix).encode()[:most - len(suffix.encode())].decode(errors="ignore") + suffix
+
+
 def drop(key: str | None, name: str, data: bytes) -> tuple[int, dict]:
     """A file pasted or dropped into a unit's box, or, with no unit, into the first prompt of a session to start, saved
     where the session can read it, under the name it had."""
@@ -3667,7 +3680,8 @@ def drop(key: str | None, name: str, data: bytes) -> tuple[int, dict]:
     directory.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     for n in itertools.count(1):
-        path = directory / (f"{stamp}-{stem}" if n == 1 else f"{stamp}-{n}-{stem}")
+        lead = f"{stamp}-" if n == 1 else f"{stamp}-{n}-"
+        path = directory / (lead + shortened(stem, NAME_MAX - len(lead)))
         try:
             with path.open("xb") as f:  # made here or refused: several files of one name come in one second, and at once
                 f.write(data)

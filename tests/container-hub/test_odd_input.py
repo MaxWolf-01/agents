@@ -74,6 +74,12 @@ def test_files_of_one_name_dropped_at_once_are_each_kept(w: InProcess, monkeypat
     assert [path for n, path in saved if Path(path).read_bytes() != n] == [] and len({path for _, path in saved}) == 100
 
 
+@pytest.mark.parametrize("name", ["a" * 251 + ".pdf", "ü" * 125 + ".pdf", "名" * 83 + ".pdf"])
+def test_a_file_dropped_under_the_longest_name_a_disk_takes_is_saved(w: InProcess, name: str) -> None:
+    code, said = w.hub.drop(None, name, b"x")
+    assert code == 200 and Path(said["path"]).read_bytes() == b"x" and said["path"].endswith(".pdf")
+
+
 # --- links
 
 def test_one_link_the_hub_cannot_read_leaves_a_pages_others_their_answer(w: InProcess) -> None:
