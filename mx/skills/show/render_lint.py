@@ -531,6 +531,8 @@ def address(spec: Path | str) -> str:
     """Where a tab opens `spec`: a file, with the query and the fragment that follow its path, or an address as it stands."""
     if str(spec).startswith(("http://", "https://")):
         return str(spec)
+    if Path(spec).is_file():  # its name may hold a `#` or a `?`
+        return Path(spec).resolve().as_uri()
     head, mark, fragment = str(spec).partition("#")
     path, _, query = head.partition("?")
     return Path(path).resolve().as_uri() + (f"?{query}" if query else "") + mark + fragment

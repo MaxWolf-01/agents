@@ -144,6 +144,8 @@ def test_a_query_and_a_fragment_go_on_the_address(tmp_path):
     tab = Tab()
     lint(tab, f"{tmp_path}/page.html?theme=night#row-3")
     assert tab.url == (tmp_path / "page.html").as_uri() + "?theme=night#row-3"
+    (tmp_path / "c# or f?.html").write_text("")
+    assert render_lint.address(tmp_path / "c# or f?.html") == (tmp_path / "c# or f?.html").as_uri(), "a file's own name is no query"
     assert render_lint.address("http://127.0.0.1:5199/?view=list#row-3") == "http://127.0.0.1:5199/?view=list#row-3", "an app's stands as it is"
 
 
