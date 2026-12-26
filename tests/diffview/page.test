@@ -1358,6 +1358,7 @@ def retry(w: World) -> None:
 def offer(w: World) -> None:
     """A page rendered without a summary, by a diffview that recorded no size yet, no watcher running: it offers one,
     and the hub that serves it writes it, for the diff the page shows or not at all."""
+    stop_hub()   # one a watcher started has the watcher's PATH
     w.served()
     repo, out = w.repo, w.pages / "offer.html"
     (repo / "a.txt").write_text("one\n")

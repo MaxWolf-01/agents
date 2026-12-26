@@ -3110,6 +3110,7 @@ function render() {
 /* the bar is one row: while its controls do not fit beside a readable title, the lowest-ranked one left folds behind ⋯ */
 function fitTop() {
   const top = document.querySelector(".top");
+  if (!top) return;   // the window resized before the page is drawn
   const ranked = [...top.querySelectorAll("[data-fold]")].sort((a, b) => a.dataset.fold - b.dataset.fold);
   const more = top.classList.contains("more");
   top.classList.remove("compact", "more");

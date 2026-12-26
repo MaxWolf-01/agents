@@ -789,8 +789,6 @@ def starting_and_resuming() -> None:
     (fake_bin / "claude").write_text(f"""#!{sys.executable}
 import json, os, select, sys, time, tty
 args = sys.argv[1:]
-if "-p" in args:
-    sys.exit("no summaries here")
 account = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
 with open({str(launched)!r}, "a") as f:
     f.write(json.dumps({{"args": args, "account": account, "cwd": os.getcwd(),
@@ -1241,9 +1239,15 @@ def pages_and_the_server() -> None:
         except ValueError:
             return status, raw
 
+    model = SCRATCH / "no-model" / "claude"   # what the hub's own calls of a model reach
+    model.parent.mkdir()
+    model.write_text("#!/bin/sh\necho no summaries here >&2\nexit 1\n")
+    model.chmod(0o755)
+
     def start() -> subprocess.Popen:
         started = subprocess.Popen([BIN / "container-hub", "--port", str(PORT), "--tailnet", LAPTOP, "--state", str(hub.STATE), *HUB_FLAGS],
-                                   env=ENV, stdout=subprocess.DEVNULL, stderr=(SCRATCH / "hub.log").open("a"), start_new_session=True)
+                                   env={**ENV, "PATH": f"{model.parent}:{ENV['PATH']}"}, stdout=subprocess.DEVNULL,
+                                   stderr=(SCRATCH / "hub.log").open("a"), start_new_session=True)
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline and started.poll() is None:
             try:  # the socket listens once the port does
