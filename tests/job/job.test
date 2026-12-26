@@ -995,13 +995,22 @@ check "a call left running reminds the agent once at a mark of its own and at th
     'Job jt-call-reminded is still running, 2 s after it started
 Job jt-call-reminded is still running, 4 s after it started
 Job jt-call-reminded ended with exit 0 after … s' "$(heard | sed 's/: `.*//')"
-mkdir "$scratch/sleeps"
-printf '#!/bin/sh\necho "$1" >> "%s"\nexec "%s" "$1"\n' "$scratch/slept" "$(type -P sleep)" > "$scratch/sleeps/sleep"
-chmod +x "$scratch/sleeps/sleep"
-PATH=$scratch/sleeps:$PATH as_agent "$job" call jt-call-default --within 1 -- timeout 2 tail -f /dev/null >/dev/null
+# minutes_left <job>: until the timer goes off that a process of the job has set, as the kernel tells it, rounded up.
+minutes_left() {
+    local sid left
+    sid=$(ps -o sid= -p "$(runner "$1")" | tr -d ' ')
+    for _ in $(seq 100); do
+        left=$(ps -o pid= -s "$sid" | while read -r pid; do sed -n 's/^it_value: (\([0-9]*\),.*/\1/p' "/proc/$pid/fdinfo/"* 2>/dev/null; done | sort -n | tail -n 1)
+        [ "${left:-0}" = 0 ] || break
+        sleep 0.1
+    done
+    echo $(( (${left:-0} + 60) / 60 ))
+}
+as_agent "$job" call jt-call-default --within 0 -- sleep "6153.$$" >/dev/null
+check "which is 5 minutes after its start unless it is given" 5 "$(minutes_left jt-call-default)"
+"$job" stop jt-call-default >/dev/null
 told jt-call-default
 heard >/dev/null
-check "which is 5 minutes after its start unless it is given" yes "$(head -n 1 "$scratch/slept" | grep -qxE '299|300' && echo yes)"
 # jt-held-beside, started after it, has had its reminder by the time the held call's command ends.
 JOB_REMIND_CALL_AT=1 JOB_REMIND_AT=30 as_agent "$job" call jt-call-held --no-window -- "$scratch/until-told" "$received" &
 held=$!
