@@ -73,9 +73,9 @@ if [ ! -x "$retro" ]; then
     "$run_log" "$unit" fail --reason "no retro at $retro"
     exit 1
 fi
-if [ "$repos_mode" = 1 ] && [ ! -f "$list" ]; then
-    echo "workflow-retro: no list of repo retros at $list" >&2
-    "$run_log" "$unit" fail --reason "no list of repo retros at $list"
+if [ "$repos_mode" = 1 ] && ! { [ -f "$list" ] && [ -r "$list" ]; }; then
+    echo "workflow-retro: no list of repo retros to read at $list" >&2
+    "$run_log" "$unit" fail --reason "no list of repo retros to read at $list"
     exit 1
 fi
 

@@ -180,7 +180,13 @@ check "a refused repo stops no later one" "ok | committed 5a6b7c8 in /w/yapit/ag
 "$wrapper" --run-log "$run_log" --repos "$work/no-such-list" "$agents" >/dev/null 2>&1
 check "no list of repo retros exits 1" 1 $?
 check "no list of repo retros is a fail in the repo-retros log, naming where it looked" \
-    "fail | no list of repo retros at $work/no-such-list | null" "$(logged repo-retros)"
+    "fail | no list of repo retros to read at $work/no-such-list | null" "$(logged repo-retros)"
+if [ "$(id -u)" != 0 ]; then
+    echo "$work/.dotfiles" >"$work/locked-list"
+    chmod 0 "$work/locked-list"
+    "$wrapper" --run-log "$run_log" --repos "$work/locked-list" "$agents" >/dev/null 2>&1
+    check "and so is a list that may not be read" "1 fail | no list of repo retros to read at $work/locked-list | null" "$? $(logged repo-retros)"
+fi
 
 "$wrapper" --run-log "$run_log" --repos "$list" "$work/nowhere" >/dev/null 2>&1
 check "no retro to run the repo retros with is a fail in the repo-retros log" \
