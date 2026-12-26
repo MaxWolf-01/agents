@@ -145,34 +145,36 @@ body.open #sheet{opacity:1;pointer-events:auto}
 .crow .mv{font-family:var(--font-mono);font-size:.72rem;color:var(--muted);white-space:nowrap}
 
 /* How max prompts */
-.hp{margin:1.8rem 0 1.4rem;container-type:inline-size}
-.hp h3{font-weight:400;font-size:.95rem;line-height:1.35;color:var(--muted);margin:.2rem 0 .9rem}
-.hp-two{display:grid;grid-template-columns:1.35fr 1fr;gap:3rem}
-.hp-two>div{display:flex;flex-direction:column}
-.hp button{font:400 .75rem/1 var(--font-mono);color:var(--body);border:0;background:none;padding:0;cursor:pointer}
-.hp button:disabled{cursor:default}
-.hp-bars{display:flex;gap:2px;flex:1;min-height:9.5rem}
-.hp .hp-bar{flex:1;max-width:3.4rem;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:.3rem}
+.hp{margin:1.8rem 0 2.4rem;container-type:inline-size}
+.hp h3{font-size:1.05rem;font-weight:600;line-height:1.35;color:var(--strong);margin:1.9rem 0 .6rem}
+.hp h4{font-weight:400;font-size:.95rem;line-height:1.35;color:var(--body);margin:0 0 .6rem}
+.hp-s{font-size:.88rem;color:var(--muted);margin:.5rem 0}
+.hp-small{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.8rem 2.6rem;margin:1.4rem 0 .6rem}
+.hp-small>div{display:flex;flex-direction:column;justify-content:space-between}
+.hp-bars{display:flex;gap:2px;height:6.2rem}
+.hp .hp-bar{flex:1;max-width:3.4rem;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:.3rem;font:400 .75rem/1 var(--font-mono);color:var(--body);border:0;background:none;padding:0}
+.hp button.hp-bar:enabled{cursor:pointer}
 .hp-bar b{font-weight:400}
 .hp-bar i{--share:0;width:70%;max-width:24px;height:calc((100% - 2.4rem) * var(--share));min-height:1px;background:var(--accent);opacity:.45;border-radius:4px 4px 0 0;transition:opacity 150ms}
 .hp-bar:last-child i,.hp-bar.sel i,.hp-bar:hover:enabled i{opacity:1}
 .hp-bar span{white-space:nowrap;font-size:.68rem;color:var(--muted)}
-.hp-row{display:grid;grid-template-columns:3.6rem 1fr;gap:.6rem;align-items:center;margin:.3rem 0;font:400 .75rem var(--font-mono);color:var(--muted)}
-.hp-stack{display:flex;gap:2px}
-.hp .hp-seg{flex-basis:0;min-width:1.4rem;padding:.3rem 0;border-radius:2px;color:var(--strong)}
-.hp-seg:hover,.hp-seg.sel{outline:2px solid var(--accent);outline-offset:1px}
-.hp .k0{background:color-mix(in srgb,var(--muted) 16%,var(--ground))}
-.hp .k1{background:color-mix(in srgb,var(--muted) 42%,var(--ground))}
-.hp .k2{background:var(--accent)}
-.hp .hp-seg.k2{color:var(--ground)}
-.hp-key{display:flex;flex-wrap:wrap;gap:.2rem 1.1rem;font-size:.85rem;color:var(--muted);margin:.7rem 0 0}
-.hp-key span{display:inline-flex;align-items:center;gap:.4rem}
-.hp-key i{width:.7rem;height:.7rem;border-radius:2px}
+.hp-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 3.5rem}
+.hp-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 2.6rem}
+.hp-line{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 2.2rem;gap:.8rem;align-items:center;padding:.22rem 0;font-size:.95rem;line-height:1.35;color:var(--body);list-style:none}
+.hp-three .hp-line{grid-template-columns:minmax(0,1fr) 4rem 2rem}
+.hp summary.hp-line{font-size:.95rem;color:var(--body);margin:0}
+.hp summary.hp-line::-webkit-details-marker{display:none}
+.hp summary.hp-line:hover,.hp details[open]>summary.hp-line{color:var(--accent)}
+.hp-line b{font:400 .8rem var(--font-mono);color:var(--muted);text-align:right}
+.hp-tr i{display:block;height:.5rem;min-width:1px;background:var(--series-5);border-radius:2px}
+.hp blockquote{margin:.1rem 0 .7rem;padding-left:.8rem;border-left:2px solid var(--edge);font-size:.9rem;font-style:normal;color:var(--body);white-space:pre-line;overflow-wrap:anywhere}
+.hp blockquote footer{color:var(--muted);font:400 .72rem var(--font-mono);margin-top:.2rem}
+.hp-guess{font-size:.9rem;color:var(--muted);margin:.2rem 0 .4rem}
 .hp-none{margin:1.2rem 0 0}
 .said{margin-top:1.1rem}
 .said .txt{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:.1rem}
 .said .q{color:var(--muted);margin-top:.1rem}
-@container (max-width:44rem){.hp-two{grid-template-columns:minmax(0,1fr);gap:1.8rem}.hp-bars{flex:none;height:9.5rem}}
+@container (max-width:44rem){.hp-small{grid-template-columns:repeat(2,minmax(0,1fr))}.hp-two,.hp-three{grid-template-columns:minmax(0,1fr)}}
 
 /* Comments */
 .row .cc{font-family:var(--font-mono);font-size:.68rem;color:var(--muted);margin-left:.5em;white-space:nowrap}
@@ -357,20 +359,19 @@ function artefact(x) {
 
 /* the messages a bar of the charts counts */
 function openBar(b) {
-  const w = DATA.weeks[b.dataset.week], of = b.dataset.of;
-  const listed = of === 'off' ? w.off : w.answers[of];
+  const chart = DATA.small[b.dataset.chart], shown = chart.bars[b.dataset.week];
   current = null;
   if (ENTRIES[location.hash.slice(1)]) history.replaceState(null, '', location.pathname + location.search);
   mark('');
   b.classList.add('sel');
-  $('pos').textContent = `week of ${w.name}`;
-  sheetBody.innerHTML = `<h3>${of === 'off' ? `${listed.length} of ${w.said} messages` : `${esc(DATA.took[of])}: ${listed.length}`}</h3>`
-    + listed.map(m => `<div class="said"><div class="v-meta">${when(m.at)} ${esc(m.session)}</div>`
+  $('pos').textContent = `week of ${DATA.weeks[b.dataset.week]}`;
+  sheetBody.innerHTML = `<h3>${esc(chart.title)}</h3><p class="v-meta">${shown.opens.length} of ${shown.of}</p>`
+    + shown.opens.map(m => `<div class="said"><div class="v-meta">${when(m.at)} ${esc(m.session)}</div>`
       + (m.question ? `<div class="q">${esc(m.question)}</div>` : '') + `<div class="txt">${esc(m.text)}</div></div>`).join('');
   sheetBody.scrollTop = 0;
   body.classList.add('open');
 }
-const bars = [...document.querySelectorAll('.hp button:enabled')];
+const bars = [...document.querySelectorAll('.hp-bar:enabled')];
 for (const b of bars) b.onclick = () => openBar(b);
 
 function close() {
@@ -405,7 +406,7 @@ const above = () => (current ? $('prev') : row());
 const outsideSheet = at => () => (focused().closest('#sheet') ? null : at());
 const filter = () => focused().closest('.line .pill');
 const nextFilter = n => () => { const ps = [...filter().closest('.line').querySelectorAll('.pill')].filter(p => p.offsetParent); ps[ps.indexOf(filter()) + n]?.focus(); };
-const bar = () => focused().closest('.hp button');
+const bar = () => focused().closest('.hp-bar');
 const nextBar = n => () => bars[bars.indexOf(bar()) + n]?.focus();
 const typing = () => focused().closest('input, textarea');
 const editing = () => focused().closest('.ed');

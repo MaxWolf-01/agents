@@ -1,5 +1,5 @@
-"""Checks for how a retro reads max's prompting (retro-reads-how-max-prompts), each rule called with values: what its two
-charts count, what the prompting stage is given, what keeps a prompting finding from the report, and when a replay's
+"""Checks for how a retro reads max's prompting (retro-reads-how-max-prompts), each rule called with values: what the
+page's part on it draws, what the prompting stage is given, what keeps a prompting finding from the report, and when a replay's
 verdict lets advice through. The oracles are the ticket's decisions and sessions written by hand.
 Run: make test, or pytest on this file with tyro, pyyaml and markdown-it-py[linkify].
 """
@@ -22,18 +22,19 @@ UNTIL = datetime(2026, 12, 23, 12, tzinfo=UTC)  # a Wednesday
 SID = "95b46b42-1111-2222-3333-444455556666"
 
 
-# ── the charts ───────────────────────────────────────────────────────────────
+# ── his messages ─────────────────────────────────────────────────────────────
 
 
-def test_a_week_counts_his_messages_and_holds_those_in_which_something_was_off() -> None:
-    talk = [("2026-12-20T23:59:00Z", "MAX", "Q7: Wait, what"), ("2026-12-21T00:01:00Z", "MAX", "build it"),
-            ("2026-12-21T09:00:00Z", "A", "wait what do you mean, I asked"), ("2026-12-21T09:01:00Z", "MAX (queued while the agent worked)", "tldr?"),
-            ("2026-12-21T09:02:00Z", "MAX INTERRUPTED", ""), ("2026-12-21T09:03:00Z", "MAX", "/clear"),
-            ("2026-12-21T09:04:00Z", "MAX", "Job suite ended with exit 0 after 3m: `make test`."), ("2026-12-22T09:00:00Z", "MAX", "wait for what he says")]
-    weeks = prompting.charts([(SID, talk)], [], UNTIL)["weeks"]
-    assert [(w["week"], w["said"], [m["text"] for m in w["off"]]) for w in weeks] == [
-        ("2026-12-14", 1, ["Q7: Wait, what"]), ("2026-12-21", 3, ["tldr?"])]
-    assert weeks[1]["off"] == [{"at": "2026-12-21T09:01:00Z", "session": "95b46b42", "text": "tldr?"}]
+def test_each_message_of_his_comes_with_what_stood_before_it_and_the_four_turns_after() -> None:
+    talk = [("2026-12-20T23:59:00Z", "MAX", "too old"), ("2026-12-21T09:00:00Z", "A", "x" * 800 + " Shall I?"),
+            ("2026-12-21T09:01:00Z", "MAX (queued while the agent worked)", "yes"), ("2026-12-21T09:02:00Z", "MAX INTERRUPTED", ""),
+            ("2026-12-21T09:03:00Z", "MAX", "/clear"), ("2026-12-21T09:04:00Z", "MAX", "Job suite ended with exit 0 after 3m: `make test`."),
+            ("2026-12-21T09:05:00Z", "A", "Done. " + "y" * 400), ("2026-12-21T09:06:00Z", "MAX", "good")]
+    first, last = prompting.messages(SID, talk, datetime(2026, 12, 21, tzinfo=UTC))
+    assert (first["at"], first["session"], first["text"]) == ("2026-12-21T09:01:00Z", SID, "yes")
+    assert first["before"].endswith("x Shall I?") and len(first["before"]) == 700
+    assert first["after"].splitlines() == ["MAX: /clear", "MAX: Job suite ended with exit 0 after 3m: `make test`.", "AGENT: Done. " + "y" * 294]
+    assert (last["text"], last["after"]) == ("good", "")
 
 
 PICKUP = ("Continue from /r/agent/handoffs/x.md: first run `/p/handoff/pickup.py /r/agent/handoffs/x.md`, which prints the handoff in full, "
@@ -43,22 +44,11 @@ PICKUP = ("Continue from /r/agent/handoffs/x.md: first run `/p/handoff/pickup.py
 def test_the_line_a_handoff_gives_him_to_paste_is_not_his_and_what_he_writes_under_it_is() -> None:
     talk = [("2026-12-21T09:00:00Z", "MAX", PICKUP), ("2026-12-21T09:01:00Z", "MAX", f"{PICKUP}\n\nwait what, which one?"),
             ("2026-12-21T09:02:00Z", "MAX", "Continue from where you were")]
-    [week] = prompting.charts([(SID, talk)], [], UNTIL)["weeks"]
-    assert (week["said"], [m["text"] for m in week["off"]]) == (2, ["wait what, which one?"])
+    assert [m["text"] for m in prompting.messages(SID, talk, UNTIL - prompting.READ)] == ["wait what, which one?", "Continue from where you were"]
     assert prompting.conversation(SID, "/repo", talk[:1], UNTIL - prompting.READ) == ""
     text = prompting.conversation(SID, "/repo", talk, UNTIL - prompting.READ)
     assert f"[09:00] NOT HIS WORDS: {PICKUP}\n[09:01] MAX: wait what, which one?\n" in text
     assert not any("pickup.py" in his for his in prompting.HIS.findall(text)), "no finding can quote it as his"
-
-
-def test_the_charts_reach_twelve_weeks_back_and_no_further_than_the_period() -> None:
-    days = ("2026-09-27", "2026-09-28", "2026-12-24")
-    talk = [(f"{day}T09:00:00Z", "MAX", "wait what " + "x" * 700) for day in days]
-    answers = [(SID, {"at": f"{day}T09:00:00Z", "question": "Ship?", "text": "a", "took": "as it stood"}) for day in days]
-    [week] = prompting.charts([(SID, talk)], answers, UNTIL)["weeks"]
-    assert (week["week"], week["said"], len(week["answers"]["as it stood"])) == ("2026-09-28", 1, 1)
-    assert week["off"][0]["text"].endswith("xx […]") and len(week["off"][0]["text"]) < 700
-    assert prompting.charted_from(UNTIL) == datetime(2026, 9, 28, tzinfo=UTC)
 
 
 @pytest.mark.parametrize(("typed", "recorded", "kind"), [
@@ -88,12 +78,78 @@ def test_each_answered_question_with_options_is_read_from_his_line_or_else_from_
     t.at = datetime(2026, 12, 21, 10, tzinfo=UTC)
     t.says("Q1: a, and quickly")
     assert retro_collect.answered(t.entries, records) == [
-        {"at": "2026-12-21T10:01:00Z", "question": "Question 1?", "text": "a, and quickly", "took": "added to"},
-        {"at": "2026-12-21T11:00:00Z", "question": "Question 2?", "text": "b", "took": "as it stood"}]
+        {"at": "2026-12-21T10:01:00Z", "question": "Question 1?", "text": "a, and quickly", "typed": True, "took": "added to"},
+        {"at": "2026-12-21T11:00:00Z", "question": "Question 2?", "text": "b", "typed": False, "took": "as it stood"}]
     assert retro_collect.answered(t.entries, records[2:]) == []
-    week = prompting.charts([], [(SID, a) for a in retro_collect.answered(t.entries, records)], UNTIL)["weeks"][0]
-    assert {kind: [a["text"] for a in held] for kind, held in week["answers"].items()} == {
-        "as it stood": ["b"], "added to": ["a, and quickly"], "none": []}
+
+
+# ── the part of the page ─────────────────────────────────────────────────────
+
+
+def one(n: int, day: str = "2026-12-21", text: str = "", **said: object) -> dict:
+    """A message as the small model sorted it; a plain one where nothing else is said."""
+    return {"at": f"{day}T09:{n:02d}:00Z", "session": SID, "text": text or f"message number {n}", "before": "", "after": "",
+            "does": ["asks"], "level": "detail", "mood": "neutral", "steer": "none", "again": False, **said}
+
+
+MONTH = [*(one(n, "2026-12-14") for n in range(19)),  # a week too thin for a bar
+         one(0, text="wait what the fuck", mood="annoyed", does=["corrects", "asks"], steer="better"),
+         one(1, text="why is it slow again", mood="angry", again=True, steer="better"),
+         one(2, text="here is the log you wanted", does=["supplies"]), one(3, text="here is my face", does=["supplies"]),
+         one(4, text="the shape should be flat", level="design", steer="same"), *(one(n) for n in range(5, 25))]
+GROUPS = {"annoyed": {"groups": [{"name": "it was slow", "ids": [1], "best": 1}], "no_case": [0]},
+          "supplies": {"groups": [{"name": "a face, his alone", "ids": [1], "best": 1, "fetchable": False},
+                                  {"name": "a log, fetchable", "ids": [0], "best": 0, "fetchable": True}], "no_case": []}}
+ANSWERS = [{"at": f"2026-12-21T1{n}:00:00Z", "session": SID, "question": "Ship?", "text": f"answer {n}", "typed": False, "took": took}
+           for n, took in enumerate(["none", "none", "as it stood", "added to", "as it stood"])]
+
+
+def drawn() -> dict:
+    again = {19: MONTH[19] | {"level": "design"}, 23: MONTH[23], 24: MONTH[24] | {"mood": "pleased", "does": ["go"]}}
+    return prompting.month(MONTH, ANSWERS, again, {23: {"guess": "Make it round.", "hit": "no"}}, GROUPS, unread=2)
+
+
+def test_a_week_has_a_bar_per_chart_that_opens_the_messages_it_counts_unless_it_is_too_thin() -> None:
+    part = drawn()
+    assert (part["messages"], part["unread"], part["from"], part["to"], part["weeks"]) == (44, 2, "2026-12-14", "2026-12-21", ["2026-12-21"])
+    bars = {chart["key"]: chart["bars"][0] for chart in part["small"]}
+    assert {key: (bar["value"], bar["of"], len(bar["opens"])) for key, bar in bars.items()} == {
+        "annoyed": (8.0, 25, 2), "swearing": (4.0, 25, 1), "pleased": (0.0, 25, 0), "words": (3, 25, 5), "off": (4.0, 25, 1), "none": (40.0, 5, 2)}
+    assert bars["none"]["opens"][0] == {"at": "2026-12-21T10:00:00Z", "session": "95b46b42", "text": "answer 0", "question": "Ship?", "typed": False}
+    assert prompting.month(MONTH, ANSWERS[:4], {}, {}, {})["small"][-1]["bars"] == [None], "four answers are too few"
+
+
+def test_a_line_counts_its_messages_and_shows_one_both_readers_sorted_alike() -> None:
+    part = drawn()
+    assert {line["key"]: line["n"] for line in part["does"]}["asks"] == 42 and part["does"][0]["key"] == "asks"
+    assert {line["key"]: line["n"] for line in part["steer"]} == {"better": 2, "same": 1, "worse": 0, "unclear": 0}
+    assert {line["key"]: line["example"] and line["example"]["text"] for line in part["level"]} == {
+        "detail": "message number 5", "design": "the shape should be flat", "intent": None}
+    assert part["guessed"][0]["n"] == 1 and part["guessed"][0]["example"]["guess"] == "Make it round."
+    assert part["agree"] == {"of": 3, "mood": 67, "does": 67, "steer": 100, "level": 67}
+
+
+def test_a_message_that_is_no_case_is_in_no_group_and_synthesis_gets_what_agents_can_change() -> None:
+    part = drawn()
+    assert [(g["name"], g["n"], g["example"]["text"]) for g in part["groups"]["annoyed"]] == [("it was slow", 1, "why is it slow again")]
+    said = prompting.evidence(part)
+    assert '- it was slow, 1 messages\n  - "why is it slow again" (95b46b42, 2026-12-21)' in said
+    assert "here is the log you wanted" in said and "here is my face" not in said, "his alone to bring"
+
+
+def test_a_month_without_a_message_draws_nothing_and_says_so_to_synthesis() -> None:
+    empty = prompting.month([], [], {}, {}, {})
+    assert (empty["messages"], empty["weeks"], empty["agree"]) == (0, [], {})
+    assert prompting.evidence(empty).startswith("# He wrote no message in the month\n") and prompting.misquoted({prompting.CHARTS: json.dumps(empty)}.get) == []
+
+
+def test_a_quote_on_the_page_that_no_message_of_his_holds_is_named() -> None:
+    held = prompting.conversation(SID, "/repo", [(m["at"], "MAX", m["text"]) for m in MONTH], UNTIL - prompting.READ)
+    files = {prompting.CHARTS: json.dumps(drawn()), f"prompting/{SID}.md": held,
+             prompting.BATCHES: json.dumps([{"name": "month-01", "digests": [f"prompting/{SID}.md"]}])}
+    assert prompting.misquoted(files.get) == [], "an answer read from the page's record is not looked for among his messages"
+    [wrong] = set(prompting.misquoted((files | {f"prompting/{SID}.md": held.replace("here is my face", "here is my hand")}).get))
+    assert wrong == 'the page quotes "here is my face", which no message of his in session 95b46b42 holds on 2026-12-21'
 
 
 # ── what the stage reads ─────────────────────────────────────────────────────

@@ -311,40 +311,61 @@ def test_an_entry_opens_on_its_plain_top_with_its_evidence_and_references_folded
     assert re.search(r'never arrives.*<details class="rec">.*taken up as jarvis-retries', data["entries"]["f3"]["prev"], re.S)
 
 
-def week(monday: str, said: int, off: int, **answers: int) -> dict:
-    """A week as `prompting.charts` counts it, each message and answer numbered."""
-    def held(n: int, **more: str) -> list[dict]:
-        return [{"at": f"{monday}T09:00:00Z", "session": "95b46b42", "text": f"wait what {i}", **more} for i in range(n)]
-    return {"week": monday, "said": said, "off": held(off),
-            "answers": {kind: held(answers.get(kind.split()[0], 0), question="Ship it?") for kind in report_page.TOOK}}
+def said(text: str, **more: object) -> dict:
+    return {"at": "2026-10-19T09:00:00Z", "session": "95b46b42", "text": text, **more}
 
 
-CHARTS = {"weeks": [week("2026-10-05", 19, 5), week("2026-10-12", 100, 0, none=4), week("2026-10-19", 50, 5, added=2, none=3)]}
+def lines(*counted: tuple[str, int]) -> list[dict]:
+    return [{"key": key, "n": n, "example": said(f"an example of {key}") if n else None} for key, n in counted]
 
 
-def test_the_page_opens_on_the_charts_of_how_he_prompts_and_leaves_out_a_week_too_thin_to_read(report: Report) -> None:
+# As `prompting.month` returns it, of three weeks.
+CHARTS = {"from": "2026-10-05", "to": "2026-10-23", "messages": 1739, "unread": 3, "weeks": ["2026-10-05", "2026-10-12", "2026-10-19"],
+          "small": [{"key": "annoyed", "bars": [{"value": 5.0, "of": 40, "opens": [said("no"), said("not that")]}, {"value": 0.0, "of": 30, "opens": []},
+                                                {"value": 10.0, "of": 50, "opens": [said(f"wait what {n}") for n in range(5)]}]},
+                    {"key": "pleased", "bars": [{"value": 0.0, "of": 40, "opens": []}] * 3},
+                    {"key": "none", "bars": [None, None, {"value": 40.0, "of": 5, "opens": [said("neither", question="Ship it?")] * 2}]}],
+          "does": lines(("asks", 30), ("corrects", 15)), "steer": lines(("better", 20), ("same", 5), ("worse", 0), ("unclear", 0)),
+          "level": lines(("detail", 9), ("design", 3), ("intent", 0)),
+          "guessed": [{"key": "no", "n": 4, "example": said("make it <flat>", guess="Make it round.")}, *lines(("part", 1), ("same", 0))],
+          "groups": {"annoyed": [{"name": "it built <something> else", "n": 7, "example": said("not that"), "fetchable": False, "cases": []}]},
+          "agree": {"of": 150, "mood": 95, "does": 97, "steer": 80, "level": 76}}
+
+
+def test_the_page_opens_on_a_month_of_his_messages_each_bar_with_those_behind_it(report: Report) -> None:
     report.charts = CHARTS
     page, data = rendered(report)
     part = page[page.index('id="prompting"'):page.index("</section>", page.index('id="prompting"'))]
     assert page.index('id="prompting"') < page.index('id="v-grouped"')
-    assert re.findall(r'data-week="(\d)" data-of="off"( disabled)? title="([^"]*)"><b>(\d+%)', part) == [
-        ("1", " disabled", "Week of 12 Oct: 0 of 100 messages", "0%"), ("2", "", "Week of 19 Oct: 5 of 50 messages", "10%")]
-    assert re.findall(r'data-week="(\d)" data-of="(added to|none|as it stood)"[^>]*>(\d+)<', part) == [("2", "added to", "2"), ("2", "none", "3")]
-    assert len(data["weeks"][2]["off"]) == 5, "what a bar opens"
+    assert "1,739 messages, 5 Oct to 23 Oct, 3 more could not be read." in part
+    assert re.findall(r'data-chart="(\w+)" data-week="(\d)"( disabled)?><b>(\d+%?)', part) == [
+        ("annoyed", "0", "", "5%"), ("annoyed", "1", " disabled", "0%"), ("annoyed", "2", "", "10%"), ("none", "2", "", "40%")], \
+        "a chart in which no week has anything is left out"
+    assert len(data["small"]["annoyed"]["bars"][2]["opens"]) == 5 and data["weeks"][2] == "19 Oct", "what a bar opens"
     assert "found nothing worth changing" in part
 
 
-def test_the_patterns_lead_the_findings_as_a_lens_of_their_own_and_a_report_with_no_counts_has_no_part(report: Report) -> None:
+def test_a_line_opens_an_example_in_his_words_and_a_guessed_one_the_guess_beside_it(report: Report) -> None:
+    report.charts = CHARTS
+    page, _ = rendered(report)
+    assert '<h3>What set you off <span class="n">7 messages</span></h3><details><summary class="hp-line"><span>it built &lt;something&gt; else</span>' in page
+    assert "An agent guessed: Make it round.</p><blockquote>make it &lt;flat&gt;<footer>19 Oct, 95b46b42</footer>" in page
+    assert '<div class="hp-line"><span>it made things worse</span>' in page, "a line that counts nothing has nothing to open"
+    assert "What you had to bring" not in page
+    assert "sorted 150 of them again and said the same of the mood in 95 %, of what the message does in 97 %" in page
+    report.charts = CHARTS | {"agree": {}, "unread": 0}
+    assert "sorted 150" not in (page := rendered(report)[0]) and "could not be read" not in page
+
+
+def test_the_patterns_lead_the_findings_as_a_lens_of_their_own_and_a_report_with_no_message_read_has_no_part(report: Report) -> None:
     report.text = SECOND.replace("### F3 Jarvis loses messages\n\n- **Lens**: max", "### F3 Name the word that lost you\n\n- **Lens**: prompting")
     report.charts = CHARTS
     page, _ = rendered(report)
     assert "found nothing worth changing" not in page
     assert page.index("<b>prompting</b>") < page.index('<a class="row" id="f3"') < page.index("<b>agents</b>")
-    for none in (None, {"weeks": []}, {"weeks": [week("2026-10-05", 19, 5)]}):
+    for none in (None, {"messages": 0, "weeks": [], "small": []}):
         report.charts = none
         assert 'id="prompting"' not in rendered(report)[0]
-    report.charts = {"weeks": [week("2026-10-05", 0, 0, none=5)]}
-    assert "What you did with" in rendered(report)[0] and 'class="hp-bars"' not in rendered(report)[0]
 
 
 # A report in the shapes a run writes besides one `###` per entry: a top recommendation, a finding with no
@@ -642,8 +663,8 @@ def test_the_page_in_a_browser_opens_entries_shows_their_timeline_and_artefacts_
     alone, every, picked = seen["areas"]
     assert alone < every and picked == alone + 1, "a chosen area stays in sight once the rest fold away"
     assert seen["by weight"] == [True, "by weight"]
-    assert seen["bar of messages"] == ["week of 19 Oct", "5 of 50 messages", 5]
-    assert seen["bar"] == ["week of 19 Oct", "took one and said more: 2", 2] and seen["bar closed"] == 0
+    assert seen["bar of messages"] == ["week of 5 Oct", "Annoyed or angry", 2]
+    assert seen["bar"] == ["week of 19 Oct", "Annoyed or angry", 5] and seen["bar closed"] == 0
     assert seen["errors"] == []
 
 

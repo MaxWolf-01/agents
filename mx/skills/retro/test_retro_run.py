@@ -111,7 +111,8 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
     assert [b["digests"] for b in json.loads((run / "batches.json").read_text())] == [[f"sessions/{read.sid}.md"]]
     assert [b["digests"] for b in json.loads((run / "prompting/batches.json").read_text())] == [[f"prompting/{read.sid}.md"]]
     assert "MAX: why is the suite so slow" in (run / f"prompting/{read.sid}.md").read_text()
-    assert [w["said"] for w in json.loads(git(agent, "show", "HEAD:retro/prompting.json"))["weeks"]] == [1]
+    assert [(line["key"], line["n"], line["example"]["text"]) for line in json.loads(git(agent, "show", "HEAD:retro/prompting.json"))["does"] if line["n"]] == [
+        ("asks", 1, "why is the suite so slow")]
     assert json.loads((run / "run.json").read_text())["code"] == {"agents-ticket": str(worktree)}, "not that of the repo `retro/repos` lists"
     assert re.findall(r"^- ([\d.]+) \w{10} \(.*\): (.*)$", (run / "versions.md").read_text(), re.M) == [("1.0.0", "mx v1.0.0")]
     assert (run / "permissions/claude/auto-mode.json").is_file()

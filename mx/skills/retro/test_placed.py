@@ -127,7 +127,7 @@ def done(run: Path) -> None:
     for stage in retro_decisions.WORKFLOW.stages:
         for name in stage.owes:
             (run / name).parent.mkdir(exist_ok=True)
-            (run / name).write_text("[]")
+            (run / name).write_text("{}" if name == "prompting.json" else "[]")
 
 
 def test_a_run_skips_where_another_waits_for_it_or_it_is_not_due_or_no_host_is_free(a_run: Path, monkeypatch: pytest.MonkeyPatch) -> None:

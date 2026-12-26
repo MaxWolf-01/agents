@@ -108,6 +108,9 @@ SLOW_SUITE = ("## Findings\n\n### F1 The suite is slow\n\n- **State**: {state}\n
 STUB = r"""#!/usr/bin/env bash
 [ "$1" = auto-mode ] && { echo '{"allow": []}'; exit 0; }
 prompt=$(cat)
+case "$prompt" in "### 1"*)  # read-messages, whose models sort his messages; every one is a plain question here
+    jq -nc --argjson n "$(grep -c '^### [0-9]' <<< "$prompt")" '{type: "result", subtype: "success", result: ({m: [range($n) | {n: (. + 1), does: ["asks"], level: "none", mood: "neutral", steer: "none", again: false}]} | tojson)}'
+    exit 0;; esac
 stage=$(head -1 <<< "$prompt" | sed 's/.*: //')
 printf '%s\n' "$@" > "$STUB_LOG/$stage.argv"
 env > "$STUB_LOG/$stage.env"

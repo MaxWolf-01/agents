@@ -28,9 +28,10 @@ every git work tree: `retro_run.py`'s collect stage. What it writes there:
   `auto-mode.failed` saying why there is none.
 - `touched.md`: the files the period's commits touched in the repos whose code the lens pass
   reads.
-- `prompting.json`: what the page's charts of how max prompts draw, of the last twelve weeks' sessions, and
-  `prompting/`, the last month's conversations, which the prompting stage reads: of each session his messages and, between
-  them, the agent's first and last text, in `batches.json`'s batches.
+- `prompting/`, how max prompted in the last month: each session's conversation, his messages and, between them, the
+  agent's first and last text, in `batches.json`'s batches; `messages.jsonl`, each message of his with what stood around
+  it; `answers.json`, his answers to the session page's questions; and `readings.jsonl`, what the last run's models said of
+  the messages, so that none is read twice.
 
 Digests are cached per session in the cache directory and digested again only once the
 transcript or its session page changed.
@@ -89,10 +90,10 @@ def collect_sessions(since: datetime, until: datetime, run: Path, cache: Path, h
     """The digests, the git records, the versions and the tickets, written into `run`: of every
     session, or of the sessions alone that worked where `worked` says. What it writes of how max prompts leaves
     out the sessions of the `unprompted` directories, each a project's, one above it, or one of `homes`."""
-    digests = interactive_digests(homes, cache, repos, min(since, until - SAMPLE_WINDOW[1], prompting.charted_from(until)))
+    digests = interactive_digests(homes, cache, repos, min(since, until - SAMPLE_WINDOW[1]))
     period, older = chosen(digests, since, until, worked)
     write_digests(run, since, period, weighted_sample(older, SAMPLE_SIZE, random.Random(sample_seed)))
-    write_prompting(run, until, read_for_prompting(chosen(digests, prompting.charted_from(until), until, worked)[0], homes, unprompted))
+    write_prompting(run, until, read_for_prompting(chosen(digests, until - prompting.READ, until, worked)[0], homes, unprompted))
     collect_git(since, run, repos, until)
     collect_todos(run, repos)
     (run / "versions.md").write_text(versions(since, until, period, repos))
@@ -135,14 +136,20 @@ def read_for_prompting(digests: list[Digest], homes: Sequence[Path], left_out: S
 
 
 def write_prompting(run: Path, until: datetime, digests: list[Digest]) -> None:
-    """`prompting.json` and `prompting/<id>.md`, of the sessions of the weeks the charts cover."""
-    charts = prompting.charts([(d.sid, d.talk) for d in digests], [(d.sid, a) for d in digests for a in d.answers], until)
-    (run / prompting.CHARTS).write_text(json.dumps(charts, ensure_ascii=False) + "\n")
+    """`prompting/`, of the month's sessions, and what the last run that read his messages kept of their readings."""
+    since = until - prompting.READ
     shutil.rmtree(run / "prompting", ignore_errors=True)  # a run again into the same directory replaces them
     (run / "prompting").mkdir()
     for d in digests:
-        if text := prompting.conversation(d.sid, d.cwd, d.talk, until - prompting.READ):
+        if text := prompting.conversation(d.sid, d.cwd, d.talk, since):
             (run / "prompting" / f"{d.sid}.md").write_text(text)
+    said = [m for d in digests for m in prompting.messages(d.sid, d.talk, since)]
+    (run / prompting.MESSAGES).write_text("".join(json.dumps(m, ensure_ascii=False) + "\n" for m in said))
+    answers = [{**a, "session": d.sid} for d in digests for a in d.answers if parse_time(a["at"]) >= since]
+    (run / prompting.ANSWERS).write_text(json.dumps(answers, ensure_ascii=False) + "\n")
+    earlier = sorted(kept for kept in run.parent.glob(f"*/{prompting.READINGS}") if kept.parent.parent != run)
+    if earlier:
+        shutil.copy(earlier[-1], run / prompting.READINGS)
 
 
 def collect_touched(since: datetime, until: datetime, run: Path, repos: list[Path]) -> None:
@@ -475,7 +482,7 @@ class _Inline:
         return map(f, *items)
 
 
-CACHE_FORMAT = 13  # raised when what a cached digest holds changes, so every cached digest is redone
+CACHE_FORMAT = 14  # raised when what a cached digest holds changes, so every cached digest is redone
 
 
 def cache_key(transcript: Path, records: list[Path]) -> list:
@@ -539,7 +546,7 @@ def answered(entries: list[dict], records: list[Path]) -> list[dict]:
                            if q.tag in t.answered and not prompting.UNANSWERED.match(t.answered[q.tag])), None)
             when, words = line or record or (None, "")
             if when:
-                out.append({"at": stamp(when), "question": q.headline, "text": words,
+                out.append({"at": stamp(when), "question": q.headline, "text": words, "typed": line is not None,
                             "took": prompting.took(line[1] if line else "", record[1] if record else "", [o.letter for o in q.options])})
     return out
 

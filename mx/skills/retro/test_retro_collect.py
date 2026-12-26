@@ -207,6 +207,11 @@ def test_a_digest_draws_no_line_for_what_claude_code_writes_beside_the_conversat
     assert '→ Read {"file_path": "/home/u/repos/untimed/a.py"}' in digested, "a call with no time is listed, untimed"
 
 
+def prompted(run: Path) -> list[dict]:
+    """The messages of his a run is to read."""
+    return [json.loads(line) for line in (run / "prompting/messages.jsonl").read_text().splitlines()]
+
+
 def test_the_period_holds_its_interactive_sessions_alone(tmp_path: Path, projects: Path) -> None:
     mine = Transcript(projects, "/home/u/repos/agents", SINCE + timedelta(days=2)).says("ship it")
     worker = Transcript(projects, "/home/u/repos/agents", SINCE + timedelta(days=2), entrypoint="sdk-cli").says("WORKER")
@@ -223,9 +228,9 @@ def test_the_period_holds_its_interactive_sessions_alone(tmp_path: Path, project
     assert {(r["id"], r["set"]) for r in rows} == {(mine.sid, "sessions"), (older.sid, "sample")}
     assert "UNTIMED" not in everything(run)
     assert not any(s in everything(run) for s in ("WORKER", worker.sid))
-    assert not any(before.sid in p.read_text() for p in run.rglob("*") if p.is_file() and p.parent.name != "prompting" and p.name != "prompting.json")
+    assert not any(before.sid in p.read_text() for p in run.rglob("*") if p.is_file() and p.parent.name != "prompting")
     assert {p.stem for p in (run / "prompting").glob("*.md")} == {mine.sid, before.sid, older.sid}, "the month's conversations, the period's or not"
-    assert [w["said"] for w in json.loads((run / "prompting.json").read_text())["weeks"]] == [1, 1, 1]
+    assert {m["text"] for m in prompted(run)} == {"ship it", "last week", "a month ago"}
 
 
 def test_a_session_that_ran_in_a_temporary_directory_is_in_no_part_of_a_run(
@@ -248,15 +253,18 @@ def test_an_unprompted_project_or_home_stays_out_of_how_max_prompts_and_in_the_r
             (projects, "/home/u/work/helferline/app", "INSIDE"), (homes[1] / "projects", "/home/u/repos/agents", "PROFILE")))
     run = collect(tmp_path, homes=homes, unprompted=[Path("/home/u/work"), homes[1]])
     assert {p.stem for p in (run / "prompting").glob("*.md")} == {mine.sid, near.sid}
-    [week] = json.loads((run / "prompting.json").read_text())["weeks"]
-    assert (week["said"], {m["text"] for m in week["off"]}) == (2, {"wait what mine", "wait what near"})
+    assert {m["text"] for m in prompted(run)} == {"wait what mine", "wait what near"}
     assert {p.stem for p in (run / "sessions").glob("*.md")} == {mine.sid, near.sid, inside.sid, profile.sid}
 
 
-def test_the_oldest_week_of_the_charts_is_whole_whatever_day_the_run_falls_on(tmp_path: Path, projects: Path) -> None:
-    Transcript(projects, "/home/u/repos/agents", datetime(2026, 7, 20, 9, tzinfo=UTC)).says("wait what")  # a Monday
-    run = collect(tmp_path, until=datetime(2026, 10, 18, 12, tzinfo=UTC))  # the Sunday twelve weeks and six days later
-    assert [(w["week"], w["said"], len(w["off"])) for w in json.loads((run / "prompting.json").read_text())["weeks"]] == [("2026-07-20", 1, 1)]
+def test_a_run_takes_over_what_the_last_one_that_read_his_messages_kept(tmp_path: Path, projects: Path) -> None:
+    Transcript(projects, "/home/u/repos/agents", SINCE + DAY).says("ship it")
+    run = collect(tmp_path)
+    assert not (run / "prompting/readings.jsonl").exists()
+    for name, kept in (("2026-01-01T000000Z", "older"), ("2026-01-02T000000Z", "newer")):
+        (run.parent / name / "prompting").mkdir(parents=True)
+        (run.parent / name / "prompting/readings.jsonl").write_text(kept)
+    assert (collect(tmp_path) / "prompting/readings.jsonl").read_text() == "newer"
 
 
 def test_a_session_that_started_before_the_period_holds_only_the_periods_days() -> None:
