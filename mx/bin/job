@@ -85,7 +85,10 @@
 #          their own state (dispatch-ctl); <name> resolves to exactly that.
 #   probe  one line per job: running, done (with its exit code), or gone
 #   log    the job's command, status line and last [lines] (default 20) of
-#          its log, or `all` of it; --prev reads the previous run's instead
+#          its log, or `all` of it; --prev reads the previous run's instead.
+#          Here and wherever else job prints the log's last lines, one that was
+#          redrawn in place, as a progress bar is, reads as it last stood, and
+#          one past 1000 characters is cut there; `all` leaves both whole
 #   stop   TERM the job, which still gets to write its status line. TERM, like
 #          Ctrl-C in the job's pane, reaches the command itself, and the
 #          status line holds whatever exit the command made of it. Refused,
@@ -231,7 +234,13 @@ metaval() { sed -n "s/^$1=//p" "$2" 2>/dev/null | head -1; }
 # token, a line of a private key) is printed as [redacted]. A git commit id,
 # 40 lowercase hex digits, and a UUID, cut into short runs by its dashes, stay.
 redact() {
-    perl -pe 's{(?<![A-Za-z0-9+/=_])(?=[A-Za-z0-9+/=_]*\d)(?=[A-Za-z0-9+/=_]*[A-Za-z])[A-Za-z0-9+/=_]{32,}}{$& =~ /^[0-9a-f]{40}$/ ? $& : "[redacted]"}ge'
+    perl -pe 's{(?<![A-Za-z0-9+/=_])(?=[A-Za-z0-9+/=_]*\d)(?=[A-Za-z0-9+/=_]*[A-Za-z])[A-Za-z0-9+/=_]{32,}}{$& =~ /^[0-9a-f]{40}$/ ? $& : "[redacted]"}ge' "$@"
+}
+# last_lines <count> <log>: the log's last lines as job prints them, each as a terminal would show it: of one that a
+# progress bar redrew in place, what stands last, and of a longer one than anybody reads, its first 1000 characters.
+last_lines() {
+    tail -n "$1" "$2" | redact | perl -pe 'my $end = s/\r*\n\z// ? "\n" : ""; s/\r+\z//; s/^.*\r//s;
+        if (length > 1000) { my $all = length; $_ = substr $_, 0, 1000; s/[\xC0-\xFF][\x80-\xBF]*\z//; $_ .= "… ($all bytes)" } $_ .= $end'
 }
 exit_of() { sed -n 's/.*exit=\([0-9]*\).*/\1/p' "$@"; }
 
@@ -288,7 +297,7 @@ cmd_run() {
     if [ -f "$status" ]; then
         if [ "$(exit_of "$status")" != 0 ]; then
             echo "job: $name failed at once  $(cat "$status")" >&2
-            echo "-- log, last line: $(tail -n 1 "$log" | redact)" >&2
+            echo "-- log, last line: $(last_lines 1 "$log")" >&2
             exit 1
         fi
         echo "done $name  $(cat "$status")"
@@ -833,7 +842,7 @@ verdict() { # <state> <detail> <log>
     echo "$1  $2"
     if [ -s "$3" ]; then
         echo "-- log tail"
-        tail -n 10 "$3" | redact
+        last_lines 10 "$3"
     fi
 }
 
@@ -1033,7 +1042,7 @@ cmd_probe() {
         paths "$n"
         case $(job_state "$status" "$meta") in
             done)    echo "$n done  $(cat "$status")" ;;
-            running) echo "$n running  since $(metaval started "$meta")  log: $({ tail -1 "$log" 2>/dev/null || echo -; } | redact)" ;;
+            running) echo "$n running  since $(metaval started "$meta")  log: $(last_lines 1 "$log" 2>/dev/null || echo -)" ;;
             gone)    echo "$n gone  (runner died without a status line)" ;;
         esac
     done
@@ -1057,13 +1066,15 @@ cmd_log() {
     [ -f "$status" ] && cat "$status"
     if [ -f "$log" ]; then
         total=$(awk 'END { print NR }' "$log")
-        [ "$lines" = all ] && lines=$total
+        local print=(last_lines "$lines" "$log")
+        [ "$lines" = all ] && lines=$total print=(redact "$log")
         if [ "$total" -gt "$lines" ]; then
             echo "-- log, last $lines of $total lines; all of it: job log $name all$prev, or the file $log"
         else
             echo "-- log, all $total lines"
         fi
-        tail -n "$lines" "$log" | redact
+        # What follows starts a line of its own, after a last one left without a newline.
+        "${print[@]}" | sed '$a\'
     else
         echo "(no log)"
     fi

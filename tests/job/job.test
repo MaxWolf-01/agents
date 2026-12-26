@@ -592,6 +592,20 @@ JOB_STATE_DIR="$scratch/100%H#S" "$job" run jt-percent --tty -- echo shown >/dev
 JOB_STATE_DIR="$scratch/100%H#S" "$job" wait jt-percent --deadline 20 >/dev/null
 check "a --tty job's output is in its log, whatever its directory's name" shown "$(tr -d '\r' < "$scratch/100%H#S/jt-percent/log")"
 
+# --- a progress bar, which is one line however long it runs
+
+"$job" run jt-bar -- bash -c 'for i in $(seq 3000); do printf "\rstep %s of 3000" "$i"; done; echo >&2; printf "\rwarm\r"; echo; for i in $(seq 3000); do printf "long "; done; echo; printf "\rstep 1\rstep 2 of 9"; sleep 60' >/dev/null
+"$job" wait jt-bar --watch 'step 2 of 9' >/dev/null
+check "probe shows a bar as it stands" "log: step 2 of 9" "$("$job" probe | grep -o 'log: .*')"
+check "log and a wait's tail do, and cut a line nobody reads whole" "step 3000 of 3000 warm 1000 step 2 of 9" \
+    "$("$job" log jt-bar 4 | sed '1d; /^-- /d' | sed 's/^\(long .*\)… (15000 bytes)$/\1/; s/^long .*/echo "&" | tr -d "\\n" | wc -c/e' | xargs)"
+check "log all leaves it whole" yes "$([ "$("$job" log jt-bar all | wc -c)" -gt 60000 ] && echo yes || echo no)"
+"$job" rm jt-bar >/dev/null
+
+"$job" run jt-open -- bash -c 'printf "no newline"' >/dev/null
+printf 'at 9:00  not sent: gone\nthe message\n' > "$JOB_STATE_DIR/jt-open/kept"
+check "what log prints after an unfinished last line starts a line" 1 "$("$job" log jt-open | grep -cx -- '-- messages not delivered')"
+
 # --- a name with a dot in it
 
 target=$("$job" run jt-dot.ted -- sleep 60 | sed -n 's/.*(tmux attach -t \(.*\))$/\1/p')
