@@ -365,17 +365,21 @@ def test_the_page_a_pickup_rendered_before_the_first_turn_opens_at_the_end_of_it
     worked_example: Path, unrecorded: Path, opened: list[str], run: Callable[[dict], None], attended: Path,
 ) -> None:
     """The page is there already, with what the session carries, and nobody was shown it."""
-    page = worked_example / PAGE
+    page, only = worked_example / PAGE, worked_example / "turns" / "01.md"
+    for record in session_page.own_records(worked_example):
+        if record != only:
+            record.unlink()
     page.write_text("rendered by the pickup")
-    before = min(r.stat().st_mtime_ns for r in session_page.own_records(worked_example)) - 1
-    os.utime(page, ns=(before, before))
-    for _ in range(2):
-        run(payload(worked_example, unrecorded))
+    os.utime(page, (0, 0))
+    run(payload(worked_example, unrecorded) | {"last_assistant_message": ""})
     assert opened == [str(page)]
+    os.utime(only, (page.stat().st_mtime + 1,) * 2)  # a later turn rewrites the only record
+    run(payload(worked_example, unrecorded) | {"last_assistant_message": ""})
+    assert opened == [str(page)], "and no second time"
 
 
 def test_a_first_turn_that_ends_with_no_words_after_a_pickup_renders_the_page(
-    worked_example: Path, unrecorded: Path, opened: list[str], run: Callable[[dict], None],
+    worked_example: Path, unrecorded: Path, run: Callable[[dict], None],
 ) -> None:
     for record in session_page.own_records(worked_example):
         record.unlink()

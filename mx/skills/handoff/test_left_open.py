@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -56,6 +57,7 @@ written: 2026-12-20T09:00:00+00:00
 - [A1] **Ask the bank for its statements**
 - [A2] **Sign in to the new bank** only you can
 """
+ASKED_LATER = "---\ndate: 2026-12-21\n---\n\n# More\n\n## Questions\n\n- [Q5] **And the third bank?**\n  - (a) yes\n  - (b) no\n"
 PLAN = "done  Read the old ledger | landed 2026-12-19 10:00\n  next  Map its columns | waits Q3 | see show/banks.html\ndoing Import the statements\ndone  Pick a parser\n"
 
 
@@ -227,7 +229,6 @@ def column(directory: Path) -> str:
 
 def test_what_was_taken_over_waits_on_the_new_page_alone_and_the_page_before_says_where_it_went(session: Session) -> None:
     before = session(OLD, ASKED, plan=PLAN)
-    asked_later = "---\ndate: 2026-12-21\n---\n\n# More\n\n## Questions\n\n- [Q5] **And the third bank?**\n  - (a) yes\n  - (b) no\n"
     assert "Went on" not in column(before)
     new = session(NEW, previous=OLD)
     put_on_page(left_open(OLD, no_runs))
@@ -237,7 +238,7 @@ def test_what_was_taken_over_waits_on_the_new_page_alone_and_the_page_before_say
     assert re.findall(r'href="([^"]+)" data-handle="(\w+)"', shown) == [(f"{(new / 'index.html').as_uri()}#{tag.lower()}", tag) for tag in ("Q3", "Q4", "A1", "A2")]
     assert "2 plan steps" in shown and "Import the statements" not in shown
     assert "Which bank first?" not in strip_tags(shown), "its words are the new page's to show"
-    (before / "turns" / "02.md").write_text(asked_later)
+    (before / "turns" / "02.md").write_text(ASKED_LATER)
     assert waiting(before) == ["Q5"], "what the session asks after that is its own"
     assert "And the third bank?" in column(before)
 
@@ -248,20 +249,22 @@ def test_the_page_before_follows_a_question_to_the_page_that_holds_it_now(sessio
     second = put_on_page(left_open(OLD, no_runs)).parents[1]
     third = session(NEXT, previous=NEW)
     put_on_page(left_open(NEW, no_runs))
-    held = page_of(first).taken
-    assert held == {"Q3": third, "Q4": second, "A1": third, "A2": third}, "the second context answered Q4"
+    held = {tag: Path(at).parent.name for at, tag in re.findall(r'href="file://([^"#]+)#\w+" data-handle="(\w+)"', column(first))}
+    assert held == {"Q3": NEXT, "Q4": NEW, "A1": NEXT, "A2": NEXT}, "the second context answered Q4"
     assert (waiting(first), waiting(second), waiting(third)) == ([], [], ["Q3", "A1", "A2"])
-    assert pickup.earlier(third, second) == [first], "whose page the pickup renders too, to link to the third"
     (first / "previous").write_text(f"{NEXT}\n")
     (first / "turns" / "00.md").write_text("---\ndate: 2026-12-22\n---\n\n# Carried over\n\n## Questions\n\n- [Q9] **And then?**\n  - (a) this\n  - (b) that\n")
     assert waiting(first) == ["Q9"], "a session resumed on the handoff of a later one is no loop"
 
 
-def test_a_second_session_on_the_same_handoff_gets_what_no_page_holds_yet(session: Session, home: Path) -> None:
-    session(OLD, ASKED, plan=PLAN)
-    session(NEW, previous=OLD)
+def test_a_second_session_on_the_same_handoff_gets_what_no_page_holds_yet(session: Session) -> None:
+    before = session(OLD, ASKED, plan=PLAN)
+    new = session(NEW, previous=OLD)
     put_on_page(left_open(OLD, no_runs))
-    session(NEXT, previous=OLD)
+    (before / "turns" / "02.md").write_text(ASKED_LATER)
+    third = session(NEXT, previous=OLD)
+    put_on_page(left_open(OLD, no_runs))
+    assert (waiting(before), waiting(new), waiting(third)) == ([], ["Q3", "Q4", "A1", "A2"], ["Q5"])
     assert not left_open(OLD, no_runs)
 
 
@@ -372,11 +375,13 @@ def test_the_workers_no_context_saw_end_are_named_with_what_is_known_of_them_her
 
 def test_a_command_that_does_not_answer_in_time_is_said_and_holds_up_nothing_else(session: Session, home: Path) -> None:
     def silent(*command: str) -> str:
+        both.wait()
         raise subprocess.TimeoutExpired(command, 5)
 
     session(OLD, ASKED)
     job(home, "build", OLD)
     new = session(NEW, previous=OLD)
+    both = threading.Barrier(2, timeout=60)  # which neither passes unless they are asked at once
     left = left_open(OLD, silent)
     assert left.unknown == ("whether job `build` still runs: `job` gave no answer (TimeoutExpired)",
                             "which workers still run: `dispatch ps --session` gave no answer (TimeoutExpired)")

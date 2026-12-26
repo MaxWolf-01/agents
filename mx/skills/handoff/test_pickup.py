@@ -87,6 +87,13 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
     (before / "agent-repo").write_text(f"{agent}\n")
     (before / "index.html").touch()
     (before / "turns" / "01.md").write_text("---\ndate: 2026-10-05\n---\n\n# Two banks\n\n## To do\n\n- [A3] **Ask the bank for its statements**\n")
+    first = pages / "old-0"  # whose to-do the session before took over, and left open too
+    (first / "turns").mkdir(parents=True)
+    (first / "agent-repo").write_text(f"{agent}\n")
+    (first / "index.html").touch()
+    (first / "turns" / "01.md").write_text("---\ndate: 2026-10-04\n---\n\n# One bank\n\n## To do\n\n- [A1] **Open an account**\n")
+    (before / "turns" / "00.md").write_text("---\ndate: 2026-10-04\n---\n\n# Carried over\n\n## To do\n\n- [A1] **Open an account**\n")
+    (before / "previous").write_text("old-0\n")
     # a job whose runner is this check's process, told by the boot and the tick it started at, as `job` records one
     boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
     born = Path("/proc/self/stat").read_text().rpartition(")")[2].split()[19]
@@ -96,7 +103,8 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
     transcript = tmp_path / "claude-config" / "projects" / "-lamp" / "old-1.jsonl"
     transcript.parent.mkdir(parents=True)
     transcript.write_text("")
-    transcript.with_name("new-1.jsonl").write_text("")
+    for other in ("old-0", "new-1"):
+        transcript.with_name(f"{other}.jsonl").write_text("")
     monkeypatch.setenv("HOME", str(tmp_path))
     register = tmp_path / ".local" / "state" / "dispatch" / "sessions"
     register.parent.mkdir(parents=True)
@@ -115,7 +123,8 @@ def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
     assert git(agent, "status", "--porcelain", "--untracked-files=no").splitlines() == ["M  tickets/ledger.md"], "what was staged stays staged"
     assert (pages / "new-1" / "previous").read_text() == "old-1\n"
     awaited("pickup.py render")
-    assert re.search(r'data-to="new-1">Went on in .*>A3</a>', (before / "index.html").read_text()), "the page before says where its to-do went"
+    assert re.search(r'data-to="new-1">Went on in .*>A1</a>, .*>A3</a>', (before / "index.html").read_text()), "the page before says where its to-do went"
+    assert re.search(r'data-to="new-1">Went on in .*>A1</a>', (first / "index.html").read_text()), "and the one before it, where its own is now"
     assert "Ask the bank for its statements" in (pages / "new-1" / "index.html").read_text(), "and the new one is there with it"
     previewed = subprocess.run([pickup.__file__, "--preview", "old-1"], capture_output=True, text=True, timeout=120).stdout
     assert "ledger-import" in previewed and "second-bank" in previewed and "A3" not in previewed, "the new page has the to-do, the rest still runs"

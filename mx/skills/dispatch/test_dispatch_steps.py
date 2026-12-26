@@ -205,6 +205,9 @@ def test_a_run_is_found_by_each_session_that_had_a_part_in_it_with_what_was_last
     assert sessions_runs(world, "first") == sessions_runs(world, "second") == sessions_runs(world, "first", "second") == [
         f"{FAR} main {SLUG} waited 2026-10-06T09:00:00+00:00"], "it runs on past the deadline"
     assert sessions_runs(world, "third") == []
+    world.session, world.answers["dispatch-ctl wait"] = "", 0
+    world.play("wait", SLUG)
+    assert [row.split()[3] for row in sessions_runs(world, "first")] == ["ended"], "as the user saw from a shell of theirs"
 
 
 @pytest.mark.parametrize("command, code, last", [
@@ -221,17 +224,18 @@ def test_a_wait_is_on_the_register_while_it_waits() -> None:
     seen = []
     world.answers["dispatch-ctl wait"] = lambda: seen.append(next(text for at, text in world.files.items() if at.name == "sessions")) or Done(0)
     world.play("wait", SLUG)
-    assert seen[0].startswith("first\twaited\t")
+    assert [last for *_, last, _ in steps.runs_of(seen[0], ["first"])] == ["waited"]
 
 
-def test_a_run_that_did_not_start_is_on_no_register_and_a_resumed_one_is() -> None:
-    world = resuming(session="first")
-    world.answers["dispatch-ctl resume"] = 1
-    world.play("ctl", "resume", SLUG, "opus")
+@pytest.mark.parametrize("sub, last", [("spawn", "started"), ("resume", "resumed")])
+def test_a_run_is_on_the_register_once_it_started(sub: str, last: str) -> None:
+    world = {"spawn": spawning, "resume": resuming}[sub](session="first")
+    world.answers[f"dispatch-ctl {sub}"] = 1
+    world.play("ctl", "--host", FAR, sub, SLUG, "opus")
     assert sessions_runs(world, "first") == []
-    del world.answers["dispatch-ctl resume"]
-    assert world.play("ctl", "resume", SLUG, "opus") == 0
-    assert [row.split()[3] for row in sessions_runs(world, "first")] == ["resumed"]
+    del world.answers[f"dispatch-ctl {sub}"]
+    assert world.play("ctl", "--host", FAR, sub, SLUG, "opus") == 0
+    assert [row.split()[3] for row in sessions_runs(world, "first")] == [last]
 
 
 def test_a_run_cleaned_up_leaves_the_register_and_one_of_its_slug_elsewhere_stays() -> None:
