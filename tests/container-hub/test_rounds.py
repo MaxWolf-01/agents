@@ -100,3 +100,19 @@ def test_a_tracker_that_failed_is_asked_again_once_its_retry_comes_with_nothing_
     w.clock.tick(w.hub.RETRY_FIRST)
     assert units_read(w) == {ONE}
     assert [t["status"] for t in w.view(ONE)["tickets"]] == ["review"]
+
+
+def test_a_transcript_that_grows_builds_its_unit_again_only_where_it_says_something_new(w: InProcess, agent: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    built, unit_view = [], w.hub.unit_view
+    monkeypatch.setattr(w.hub, "unit_view", lambda key, *rest: (built.append(key), unit_view(key, *rest))[1])
+    transcript = w.home / ".claude/projects/-alpha" / f"{ONE}.jsonl"
+
+    def grows(line: dict) -> None:
+        with transcript.open("a") as f:
+            f.write(json.dumps(line, separators=(",", ":")) + "\n")
+
+    grows({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "a step"}]}})
+    assert (units_read(w), built) == ({ONE}, [])
+    grows({"type": "ai-title", "aiTitle": "The columns"})
+    assert (units_read(w), built) == ({ONE}, [ONE])
+    assert w.view(ONE)["title"] == "The columns"

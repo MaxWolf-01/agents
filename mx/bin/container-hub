@@ -3333,22 +3333,20 @@ CWDS: dict[Path, tuple] = {}
 
 
 def transcript_inputs(session: str, memo: dict) -> tuple:
-    """A session's transcript, and those its resume command is read from: the stamp of each, what its adapter reads
-    beside it, and the directory each records with whether it is there, which the command goes to."""
-    path = transcripts.get(session)
-    if (at := path and stamp(path)) is None:
-        path = transcript(session, memo)
-        at = path and stamp(path)
-    written = []
-    for p in transcripts_of(session, memo):
-        p_at = at if p == path else stamp(p)
+    """What a unit's view reads of its session's transcripts: the newest and what it says, the directory each records with
+    whether it is there, and the command that resumes the session, which goes to one. What they say rather than their
+    stamps: a transcript grows at every step of a turn, and mostly says what it did."""
+    said, written = transcript_read(session, memo), []
+    paths = transcripts_of(session, memo)
+    for p in paths:
         hit = CWDS.get(p)
         adapter = hit[2] if hit else front_end.of(p)
-        rests = p_at, adapter.beside(p)
+        rests = stamp(p), adapter.beside(p)
         if not hit or hit[0] != rests:
             hit = CWDS[p] = rests, adapter.started_in(p)[0], adapter
-        written.append((str(p), *rests, hit[1], bool(hit[1]) and is_dir(hit[1])))
-    return path and str(path), at, tuple(written)
+        written.append((str(p), hit[1], bool(hit[1]) and is_dir(hit[1])))
+    path = transcripts.get(session)
+    return path and str(path), said, tuple(written), front_end.resume_line(session, paths)
 
 
 WATCHED: dict[str, tuple] = {}
