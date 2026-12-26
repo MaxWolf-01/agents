@@ -11,8 +11,7 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "forceConsistentCasingInFileNames": true,
-    "types": ["node"],
-    "paths": { "@earendil-works/*": ["./node_modules/@earendil-works/*/dist/index.d.ts"] }
+    "types": ["node"]
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "../../mx/adapters/pi/*.ts"]
+  "include": ["src/**/*.ts", "tests/**/*.ts"]
 }
