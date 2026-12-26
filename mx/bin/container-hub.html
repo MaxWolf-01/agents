@@ -2001,8 +2001,11 @@ function openBoard(url, U, focus = true) {
 // A browser tab cannot open file:// from an http page; the hub of the host the file is on serves the same file.
 const tabUrl = (href, host) => (href.startsWith("file://") ? `${location.origin}${base(host)}/f${new URL(href).pathname}` : href);
 
-// A page on its own, where the browser's zoom, save and print act on it rather than on the hub tab.
-const openInTab = (url, host) => window.open(tabUrl(new URL(url, location.href).href, host), "_blank");
+// A page on its own, where the browser's zoom, save and print act on it rather than on the hub tab. An image its page holds
+// in itself opens from a copy, since a browser opens no tab at a data: address.
+const openInTab = (url, host) => (url.startsWith("data:")
+  ? fetch(url).then((r) => r.blob()).then((b) => window.open(URL.createObjectURL(b), "_blank"))
+  : window.open(tabUrl(new URL(url, location.href).href, host), "_blank"));
 function openFocusedInTab() {
   const view = focusedPage();
   if (!view) return note("focus a page first (click it, or ctrl+alt+h/l)");
@@ -2556,6 +2559,7 @@ function look(url, alt, U, from) {
   el.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     if (e.key === "Escape") unlook();
+    else if (e.key === "p" && url.startsWith("data:")) note("the image is part of its page, with no address to keep it by; o opens it as a browser tab");
     else if (e.key === "p") { unlook(); route(new URL(url, location.href).href, U); }
     else if (e.key === "o") { unlook(); openInTab(url, hostOf(U)); }
     else return;

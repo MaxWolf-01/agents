@@ -5680,6 +5680,35 @@ def a_box_at_half_height_stays_so(w: World) -> None:
     settles("...and after it was resized with the sidebar folded away", True, lambda: tall() > 300)
 
 
+@scenario
+def an_embedded_image_looked_at(w: World) -> None:
+    """An image a page holds in itself (a data: URL), as a self-contained page writes its figures, opens as a browser tab as
+    any image does, though a browser opens no tab at such an address."""
+    v = w.view
+    w.enter()
+    w.focus("map-columns")
+    frame = w.frame_of("map-columns")
+    frame.evaluate("""() => { const c = Object.assign(document.createElement("canvas"), { width: 200, height: 100 });
+        c.getContext("2d").fillRect(0, 0, 200, 100);
+        document.body.prepend(Object.assign(document.createElement("img"), { id: "held", src: c.toDataURL() })); }""")
+    frame.wait_for_function("document.getElementById('held').complete")
+
+    def opened(act) -> list:
+        """The image the tab that `act` opens shows, by its width."""
+        try:
+            with w.context.expect_page(timeout=5000) as tab:
+                act()
+        except PlaywrightError:
+            return ["no tab"]
+        until(lambda: tab.value.evaluate("document.readyState === 'complete'"), "the tab to load")
+        width = tab.value.evaluate("[...document.images].map((i) => i.naturalWidth)")
+        tab.value.close()
+        return width
+    frame.click("#held")
+    check("o opens it as a browser tab", [200], opened(lambda: v.keyboard.press("o")))
+    check("...and so does a ctrl+click", [200], opened(lambda: frame.click("#held", modifiers=["Control"])))
+
+
 # ---- running them
 
 def run(browser, scratch: Path, name: str) -> None:
