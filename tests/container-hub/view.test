@@ -2767,7 +2767,8 @@ def a_batch_staged_on_the_session_page_goes_from_its_review(w: World) -> None:
     n = len(p.arrived())
     v.evaluate(f"{page}.answer = null")
     v.keyboard.press("Enter")
-    settles("...a batch with the box empty goes alone", b"\x1b[200~Q1: a, after Friday\rA1: done\x1b[201~\r", after(n))
+    settles("...a batch with the box empty goes alone", (b"\x1b[200~Q1: a, after Friday\rA1: done\x1b[201~\r", True),
+            lambda: (after(n)(), in_page(f"{page}.answer?.ok ?? null")))
     v.evaluate(f"{page}.batch = ''; {page}.answer = null")
     v.keyboard.press("Enter")
     settles("...and with nothing staged and nothing typed, nothing goes", [False, "nothing to send"],
