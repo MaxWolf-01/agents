@@ -296,6 +296,7 @@ printf '\0binary' > "$textrepo/data.bin"
 edit base
 sed -i 's/^30\r$/thirty\r/' "$textrepo/crlf.txt"
 sed -i 's/^30$/thirty/' "$textrepo/odd.txt"
+echo changed > "$textrepo/still.txt"   # and back again in the last commit, so the history and the note both open its text
 edit "two edits"
 git -C "$textrepo" mv moved.txt renamed.txt
 sed -i '/^40$/d; 1i first' "$textrepo/renamed.txt"
@@ -304,6 +305,7 @@ rm "$textrepo/gone.txt"
 seq 1 5 > "$textrepo/fresh.txt"
 edit "rename, delete, add"
 sed -i 's/^50\r$/fifty\r/' "$textrepo/crlf.txt"
+git -C "$textrepo" checkout -q HEAD~2 -- still.txt
 edit "one more"
 echo '{"notes": [{"id": 1, "path": "still.txt", "line": 1, "text": "left alone"}]}' > "$work/still.json"
 

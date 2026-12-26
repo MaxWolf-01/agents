@@ -1493,7 +1493,8 @@ def attach_untouched(sources: list[dict], notes: list[dict], context: int) -> No
             f = {"path": path, "oldPath": None, "status": "untouched", "adds": 0, "dels": 0, "binary": lines is None,
                  "lang": None, "hunks": hunks}
             if lines is not None:
-                f["text"], f["length"] = f"{s['spec']}:{path}", len(lines)
+                # the history may open this very text already, under its blob
+                f["text"], f["length"] = next((key for key, text in s["_texts"].items() if text == lines), f"{s['spec']}:{path}"), len(lines)
                 s["_texts"][f["text"]] = lines
             f["lang"] = guess_lang(f)
             s["files"].append(f)

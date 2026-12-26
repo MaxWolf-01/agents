@@ -466,7 +466,7 @@ def order(w: World) -> None:
     check("J walks the files in that order", listed, walked)
     check("and the tree marks the file J lands on, not the one above it on screen", [[rel] for rel in listed], marked)
     heads = [line.split(" b/", 1)[1] for line in yanked(page, "p").splitlines() if line.startswith("diff --git ")]
-    check("y copies them in that order", tree, heads)
+    check("p copies them in that order", tree, heads)
     page.keyboard.press("g")
     check("d goes a directory at a time, the untouched section on its own, and stops at the last",
           ["b.txt", "a/x.txt", "c/d.txt", "c/e/f.txt", "n/file2.txt", "c/w.txt", "c/w.txt"], walk(page, "d", 7))
@@ -587,8 +587,6 @@ def mouse(w: World) -> None:
     number(20).hover(); number(19).hover()
     check("dragging over line numbers shows the lines it takes in, upwards too", ["19", "20", "21", "22"], page.locator("td.no.csel").all_inner_texts())
     page.mouse.up()
-    check("and lets go into a comment on them" + ("" if page.locator(".cbox[data-editing]").count() else ", or the reason a page opened as a file takes none"),
-          True, page.locator(".cbox[data-editing]").count() == 1 or "read-only" in page.locator("#toast").inner_text())
 
     page.locator('.fcard[data-key="0:a.txt"] .fhead input').check()
     check("the viewed box marks the file without taking the focus", (["a.txt", 0], True),
@@ -779,10 +777,21 @@ def keys(w: World) -> None:
     page.keyboard.press("j")
     check("on a hunk: the keys that widen it, and none of an annotation's", (["[", "]", "{", "}"], []),
           (sorted({"[", "{", "]", "}"} & set(keys := held())), sorted({"e", "r"} & set(keys))))
+    page.keyboard.down("Control")
+    page.wait_for_selector(".key-layer:popover-open")
+    row = page.locator('[data-opens="] 0:k.txt:0"]').bounding_box()
+    chip = page.locator(".key-layer kbd:visible", has_text=re.compile(r"^\]$")).bounding_box()
+    page.keyboard.up("Control")
+    check("each at the gap it opens", True, row["y"] - chip["height"] < chip["y"] < row["y"] + row["height"])
     page.keyboard.press("m")
     check("on a focused comment, its edit and resolve keys show", True, {"e", "r"} <= set(held()))
     page.hover("#split-btn")
     check("a control's tooltip names its key", True, eventually(lambda: page.locator(".tool:has(#split-btn) .tip kbd:visible").all_inner_texts() == ["s"]))
+
+    check("every icon of the bar has its key in its tooltip, but for the scheme, which has none", ["scheme"],
+          page.locator(".top .icon-button:visible").evaluate_all("els => els.filter(e => !e.closest('.tool').querySelector('.tip kbd')).map(e => e.id)"))
+    check("the bar is one row at 1280, every control in it", (True, 0),
+          (page.evaluate("document.querySelector('.top').offsetHeight < 60 && document.querySelector('.top').scrollWidth <= innerWidth"), page.locator("#more-btn:visible").count()))
 
     page.keyboard.press("?")
     check("? opens the list of every key", True, page.locator(".page-card").is_visible())
@@ -826,13 +835,23 @@ def keys(w: World) -> None:
     page.keyboard.press("v"); page.keyboard.press("v")
     check("and so does v again", [], picked())
     page.keyboard.press("o"); page.keyboard.press("c")
-    check("c on a folded file comments on the whole file, and opens it", (-1, "file", 0, 0), says("the file"))
+    check("c on a folded file comments on the whole file, and opens it", ((-1, "file", 0, 0), 0), (says("the file"), page.locator(".fcard.collapsed").count()))
     page.keyboard.press("a"); page.keyboard.press("c")
     check("c on a note replies to it", ((1, "new", 50, 50), 1), (says("a reply"), next(c.get("re") for c in comments() if c["text"] == "a reply")))
     page.keyboard.press("x")
     check("x marks the file viewed", 1, page.locator(".fcard.viewed").count())
     page.keyboard.press("x")
     check("and x again takes it back", 0, page.locator(".fcard.viewed").count())
+
+    number = lambda n: page.locator(f'tbody.hunk[data-hi="0"] td.no[data-side="new"][data-no="{n}"]')
+    number(12).hover()
+    page.mouse.down()
+    number(11).hover(); number(9).hover()
+    page.mouse.up()
+    check("a drag over line numbers comments on the lines it took in", (0, "new", 9, 12), says("dragged"))
+    number(8).click()
+    number(11).click(modifiers=["Shift"])
+    check("a Shift-click takes the comment being written on to that line", (0, "new", 8, 11), says("shifted"))
     page.close()
 
 
@@ -884,8 +903,9 @@ def whole(w: World) -> None:
     check("and a reply to that goes on from there", [["c2", "0"], ["a1", "1"], ["c4", "2"], ["c3", "0"]],
           page.locator(".whole > *").evaluate_all("els => els.map(e => [e.dataset.ann, e.style.getPropertyValue('--depth')])"))
     page.keyboard.press("Backspace")
+    check("Backspace deletes it", 3, page.locator(".whole > *").count())
     page.keyboard.press("u")
-    check("Backspace and u delete it and bring it back", 4, page.locator(".whole > *").count())
+    check("and u brings it back", 4, page.locator(".whole > *").count())
     page.close()
 
 
@@ -975,7 +995,7 @@ def thread(w: World) -> None:
     page.keyboard.type("answers A5")
     page.keyboard.press("Control+Enter")
     written = lambda: next((c for c in json.loads(state.read_text())["comments"] if c["text"] == "answers A5"), None)
-    check("n on a nested note writes the reply at the thread's lines", True,
+    check("c on a nested note writes the reply at the thread's lines", True,
           eventually(lambda: (c := written()) is not None and (c["side"], c["start"], c["end"], c["re"]) == ("new", 3, 3, 5)))
     check("and shows it right under that note", ["A5:1", "C4:2"], shown()[4:6])
     page.close()
@@ -1032,7 +1052,7 @@ def readonly(w: World) -> None:
 @scenario
 def bullets(w: World) -> None:
     """The text of a markdown notes file that is no note nor Addressed line is one block of agent notes above the
-    first section, its line breaks kept, and N hides it with the other notes. Where the bullets and the Addressed
+    first section, its line breaks kept, and . hides it with the other notes. Where the bullets and the Addressed
     line land is tests/diffview/notes.test's, held against the JSON they stand for."""
     repo, root, browser = threes(w.root), w.root, w.browser
     out = root / "bullets.html"
@@ -1046,7 +1066,7 @@ def bullets(w: World) -> None:
         "(m => [...m.children].findIndex(e => e.matches('.agent-text')) < [...m.children].findIndex(e => e.matches('.src-hdr, .fcard')))"
         "(document.querySelector('.main'))"))
     page.keyboard.press(".")
-    check("N hides it with the other agent notes", False, page.locator(".agent-text").is_visible())
+    check(". hides it with the other agent notes", False, page.locator(".agent-text").is_visible())
     page.close()
 
 
@@ -1092,7 +1112,7 @@ def gap(w: World) -> None:
     before = shape()
     page.keyboard.press("j")
     page.keyboard.press("]")   # 20 lines below the first hunk: the whole gap and beyond
-    page.wait_for_function("TEXTS")   # unpacked for the first gap opened
+    page.wait_for_function("document.querySelectorAll('tr.gap').length === 2")
     check("a fully opened gap leaves the gaps above and below, and the lower hunk's header a 2px hairline",
           (3, True, (2, 2)), (before[0], before[1] > 2, shape()))
     page.close()
@@ -1163,8 +1183,9 @@ def rewrite(w: World) -> None:
     shim.mkdir()
     mode = root / "summary-mode"
     mode.write_text("summary one")
+    os.mkfifo(go := Path(f"{mode}.go"))   # what a slow model waits on
     (shim / "claude").write_text('#!/usr/bin/env bash\nm=$(cat "$MODE_FILE")\n'
-                                 'case "$m" in fail) echo shim refused >&2; exit 1;; slow*) sleep 4; m=${m#slow };; esac\n'
+                                 'case "$m" in fail) echo shim refused >&2; exit 1;; slow*) echo > "$MODE_FILE.asked"; read -r _ < "$MODE_FILE.go"; m=${m#slow };; esac\n'
                                  'cat >/dev/null\n' + result_line("$m"))
     (shim / "claude").chmod(0o755)
     env = {**HUB_ENV, "PATH": f"{shim}:{os.environ['PATH']}", "MODE_FILE": str(mode)}
@@ -1212,8 +1233,9 @@ def rewrite(w: World) -> None:
         check("↻ then says how far the diff has moved", True, "the diff is now +4 −2" in title())
         mode.write_text("slow summary two")   # the model takes a while, and the tree moves on meanwhile
         page.click(".summary .rewrite")
-        time.sleep(2.5)   # past the watcher's 2 s tick, so the sources are read and the model is "writing"
+        check("↻ asks the model again", True, eventually(Path(f"{mode}.asked").exists))
         (repo / "a.txt").write_text(original + "line 81 appended\nline 82 appended\n")
+        go.write_text("\n")
         check("↻ has the watcher write the summary again", True, w.printed("summary rewritten"))
         second = landed()
         check("the new summary records the diff the model saw, not the one after it", ("summary two", 4), (second.get("summary"), second.get("for", {}).get("adds")))
@@ -1980,7 +2002,7 @@ def images(w: World) -> None:
     page.keyboard.type("the strip is new")
     page.keyboard.press("Control+Enter")
     first = (saved(lambda cs: len(cs) == 1) or [{}])[0]
-    check("n on an image card comments on the whole file, above the image", ("file", -1, 1),
+    check("c on an image card comments on the whole file, above the image", ("file", -1, 1),
           (first.get("side"), first.get("hi"), card("wide.png").locator(".fbody > .cbox.file + .imgblock").count()))
     exported = yanked(page, "y")
     check("the export describes each version where a line comment quotes lines", True,
@@ -2049,7 +2071,7 @@ def a_review_page(w: World) -> None:
     check("the hunk header is git's, function context included", "@@ −17 +17  line 16", header(0))
     page.keyboard.press("j")          # focus hunk 0
     page.keyboard.press("[")          # 20 above, but only 16 exist
-    page.wait_for_function("TEXTS")   # unpacked for the first gap opened
+    page.wait_for_selector('tbody.hunk[data-key="0:a.txt"][data-hi="0"] td.no[data-side="new"][data-no="1"]')
     check("[ opens the whole leading gap when it is under 20 lines", 1, hunk_nos(0, "new")[0])
     check("leading gap row is gone", 2, len(gaps()))
     check("a widened hunk keeps the name git gave it", "@@ −17 +17  line 16", header(0))
@@ -2086,7 +2108,7 @@ def a_review_page(w: World) -> None:
     check("a comment on an expanded line exports with its line and text", True, "new line 3" in md and "  line 3" in md)
     raw = yanked(page, "p")
     check("p says it copied", 1, page.locator("#diff-btn.done").count())
-    check("y copies a patch with git's file and hunk headers", ["diff --git a/a.txt b/a.txt", "--- a/a.txt", "+++ b/a.txt", "@@ -1,43 +1,44 @@ line 16"], raw.splitlines()[:4])
+    check("p copies a patch with git's file and hunk headers", ["diff --git a/a.txt b/a.txt", "--- a/a.txt", "+++ b/a.txt", "@@ -1,43 +1,44 @@ line 16"], raw.splitlines()[:4])
     check("a hunk widened on the page is counted as shown", True, "@@ -44,20 +45,20 @@ line 56" in raw)
     check("the untouched file is not part of the plain diff", False, "b.txt" in raw)
     (root / "copied.patch").write_text(raw)
@@ -2097,7 +2119,7 @@ def a_review_page(w: World) -> None:
     check("and an untouched file with a note on it, the note under the note's last line", True,
           "diff --git a/b.txt b/b.txt\n# untouched" in ann and " other 6\n## A1 · agent · new L5–6\n#  read this, left it alone\n other 7\n" in ann)
     page.keyboard.press(".")
-    check("notes hidden with a stay out, and take the untouched file with them", False, "b.txt" in yanked(page, "Y"))
+    check("notes hidden with . stay out, and take the untouched file with them", False, "b.txt" in yanked(page, "Y"))
     page.keyboard.press(".")
     # an added and a deleted file: without their mode lines git reads /dev/null as a path and the patch fails
     (repo / "c.txt").write_text("fresh\n")

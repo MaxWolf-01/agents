@@ -1594,6 +1594,7 @@ function gutterClick(file, td, shift) {
     openBox.querySelector(".cref").textContent = editorRef(file, { side, start, end },
       openBox.dataset.re ? +openBox.dataset.re : null, openBox.dataset.existingId ? +openBox.dataset.existingId : null);
     highlightSel(tbody, side, start, end);
+    openBox.querySelector("textarea").focus({ preventScroll: true });
     return;
   }
   commentOn({ fileKey: file.key, hi, side, start: no, end: no });
