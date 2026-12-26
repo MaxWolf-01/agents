@@ -496,6 +496,7 @@ def test_a_file_of_any_name_is_collected(tmp_path: Path) -> None:
     retro_collect.collect_tickets(tmp_path / "run", agent)
 
     assert "### show/two words/report.md (" in record and "FRICTION: a space" in record
+    assert "- größe (" in record
     assert "### show/größe/report.md (" in record and "FRICTION: an umlaut" in record
     assert "- 1 größe tabelle.py\n" in (tmp_path / "run/touched.md").read_text()
     assert (tmp_path / "run/proposed/größe.md").exists()

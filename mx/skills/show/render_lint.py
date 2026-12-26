@@ -502,7 +502,7 @@ def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
     """What one address, in a tab of its own, holds at each width it comes to rest at (`at_widths`).
     `before` is how many findings the run has made on other pages: a crop is named by its number in
     the run, since many a page is called index.html."""
-    path = str(spec).partition("#")[0].partition("?")[0]
+    path = str(spec) if Path(spec).is_file() else str(spec).partition("#")[0].partition("?")[0]
     found: list[dict] = []
     made: set[tuple] = set()
     for width, restless in at_widths(page, spec, args, slow, clock):

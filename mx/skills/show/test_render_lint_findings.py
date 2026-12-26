@@ -212,6 +212,13 @@ def test_pages_of_one_name_get_crops_of_their_own(tmp_path):
     assert len({f["crop"] for f in first + second}) == 3
 
 
+def test_a_crop_is_named_after_its_page_whatever_the_name_holds(tmp_path):
+    (page := tmp_path / "a#1" / "draft?.html").parent.mkdir()
+    page.touch()
+    (crop,) = [Path(f["crop"]).name for f in lint(Tab({1400: [A]}), str(page), crops=tmp_path)]
+    assert crop.startswith("draft?-01-")
+
+
 def test_a_finding_past_the_pages_edge_is_reported_without_a_crop(tmp_path):
     """The browser refuses a picture of nothing, and the page's other findings are not lost with it."""
     past = [A | {"el": side, "box": A["box"] | at} for side, at in

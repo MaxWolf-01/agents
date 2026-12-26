@@ -44,25 +44,19 @@ def main(pages: tuple[Path, ...] = (), /) -> None:
     if not pages:
         sys.stdout.write(css)
         return
-    try:
-        texts = {page: GOOGLES.sub("", page.read_text()) for page in pages}
-    except OSError as e:
-        sys.exit(str(e))
-    except UnicodeDecodeError:
-        sys.exit(f"{next(page for page in pages if not is_utf_8(page))}: not UTF-8")
+    texts = {}
+    for page in pages:
+        try:
+            texts[page] = GOOGLES.sub("", page.read_text())
+        except OSError as e:
+            sys.exit(str(e))
+        except UnicodeDecodeError:
+            sys.exit(f"{page}: not UTF-8")
     if bare := [str(page) for page, text in texts.items() if not PLACE.search(text)]:
         sys.exit(f'{", ".join(bare)}: nowhere to write the house CSS; put <link rel="stylesheet" href="tokens.css"> '
                  "in the head, before the page's own styles")
     for page, text in texts.items():
         page.write_text(filled(text, css))
-
-
-def is_utf_8(page: Path) -> bool:
-    try:
-        page.read_text()
-    except UnicodeDecodeError:
-        return False
-    return True
 
 
 def house_css() -> str:

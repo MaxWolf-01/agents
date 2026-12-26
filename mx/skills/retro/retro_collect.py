@@ -779,7 +779,7 @@ def commit_record(repo: Path, since: datetime, rows: list[dict]) -> str:
 
 def ticket_record(agent: Path, since: datetime, until: datetime | None) -> str:
     """An agent repo's tickets in the period, and each worker report as committed."""
-    changed = [(c, git(agent, "show", "--format=", "--no-renames", c["sha"], "--", "tickets"))
+    changed = [(c, git(agent, "-c", "core.quotePath=false", "show", "--format=", "--no-renames", c["sha"], "--", "tickets"))
                for c in reversed(commits(agent, since, "tickets", until=until))]
     reports = [(c, path, git(agent, "show", f"{c['sha']}:{path}")) for c in reversed(commits(agent, since, "show/*/report.md", until=until))
                for path in git(agent, "show", "--format=", "--name-only", "-z", "--diff-filter=AM", c["sha"], "--", "show/*/report.md").split("\0") if path]

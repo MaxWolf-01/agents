@@ -225,7 +225,7 @@ def data(source: Annotated[str, tyro.conf.Positional] = "", called: str = "") ->
     if source == "-" or (source and source.endswith(".md")):
         alone = source == "-"
         path = Path(called or "<stdin>") if alone else Path(source)
-        text = sys.stdin.read() if alone else text_at(path)
+        text = sys.stdin.buffer.read().decode(errors="surrogateescape") if alone else text_at(path)
         ticket = read(path, text)
         # a file read by path is read in the tracker its directory holds, so its references resolve
         beside = {} if alone else {one: text_at(one) for one in sorted(path.parent.glob("*.md"))}
@@ -633,9 +633,7 @@ def accept(slug: Annotated[str, tyro.conf.Positional]) -> int:
 
     taken = ruled_whole(parent, tracker, merging_own(tracker), noted)
     save(tracker, f"{slug} landed, ruled whole", taken)
-    for one in taken:
-        tracker = tracker.with_ticket(one)
-    printed(tracker, reversed(taken))
+    printed(here(), reversed(taken))  # read again: the merge and its sync may have changed any ticket
     return 0
 
 
@@ -719,9 +717,10 @@ def land_round(slug: str, merge: bool = False, dry_run: bool = False, accepting:
     tracker = here() if dry_run else writing()
     ticket = tracker.ticket(slug)
     made = landing(ticket, tracker, noted, merge, accepting, None if dry_run else merging_own(tracker))
-    if made.after != ticket and not dry_run:
+    if not dry_run:
         save(tracker, made.message, [made.after])
-    printed(tracker.with_ticket(made.after), [made.after], merged=all(one.merged for one in made.branches), merging=made.merging,
+    # read again after a landing: its merge and the sync after that may have changed any ticket
+    printed(tracker.with_ticket(made.after) if dry_run else here(), [made.after], merged=all(one.merged for one in made.branches), merging=made.merging,
             round=[{"repo": one.repo, "tip": one.tip, "merged": one.merged, "range": one.range} for one in made.branches])
     return 0
 

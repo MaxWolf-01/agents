@@ -75,12 +75,12 @@ class Run:
         return self.out + self.err
 
 
-def run(at: Path, *argv: str, given: str = "") -> Run:
+def run(at: Path, *argv: str, given: str | bytes = "") -> Run:
     """The command line, run in `at`: the tracker is found from the working directory, as it is for
     an agent typing this in the repo."""
     out, err, before, stdin = io.StringIO(), io.StringIO(), Path.cwd(), sys.stdin
     os.chdir(at)
-    sys.stdin = io.StringIO(given)
+    sys.stdin = io.TextIOWrapper(io.BytesIO(given if isinstance(given, bytes) else given.encode()))
     try:
         with redirect_stdout(out), redirect_stderr(err):
             code = tr.cli(argv)
@@ -628,6 +628,12 @@ Addressed: C1, C4
     assert read["resolved"] == ["C1", "C4"]
     assert [note["text"] for note in read["assumptions"]] == ["the call and why."]
     assert [s["heading"] for s in read["sections"]] == ["Brief", "Properties", "Acceptance criteria", "Questions", "Comments"]
+
+
+@pytest.mark.starts_process
+def test_a_ticket_on_stdin_that_is_no_utf_8_is_refused_by_its_line(repo: Path) -> None:
+    said = run(repo, "data", "-", "--called", "tickets/bad.md", given=b"---\nstatus: open\n---\n\xe9\n")
+    assert said.code != 0 and "tickets/bad.md:4: this line holds a byte that is no UTF-8" in said.err
 
 
 @pytest.mark.starts_process
