@@ -52,9 +52,9 @@ test("a refused prompt comes back above what was typed since, and its images are
 	await window.on("session_start", { reason: "startup" });
 	assert.equal(await window.on("input", { text: "first" }), undefined);
 	const id = readFileSync(path.join(RECORDS, "ids", "s-2"), "utf8");
-	assert.equal(window.seen.footer, id.slice(0, 5));
 	const file = path.join(RECORDS, `${id}.json`);
 	const record = JSON.parse(readFileSync(file, "utf8"));
+	assert.equal(window.seen.footer, record.code);
 	const began = readFileSync(`/proc/${process.ppid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19];
 	writeFileSync(file, JSON.stringify({ ...record, held: { ...record.held, pid: process.ppid, began } }));
 	window.seen.box = "typed since";
