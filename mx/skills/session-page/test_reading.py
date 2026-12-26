@@ -969,5 +969,17 @@ def test_a_previous_rewritten_in_place_within_its_filesystems_clock_tick_is_read
     monkeypatch.setattr(os, "stat", lambda path, *a, **k: kept if os.fspath(path) == os.fspath(moved) else stat(path, *a, **k))
     assert handoffs_of(chain, said) == moved_on(before)
 
+def test_a_disk_that_fills_as_a_record_is_stamped_leaves_the_record(worked_example: Path, unrecorded: Path, full_disk: Callable[[], None]) -> None:
+    record = worked_example / "turns" / "05.md"
+    record.write_text(RECORD_05)
+    session = read_session(worked_example, unrecorded)
+    stood = record.read_text()
+    full_disk()
+    with pytest.raises(OSError):
+        stamp_written(session)
+    assert record.read_text() == stood and [p.name for p in record.parent.glob("*.part")] == []
+
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

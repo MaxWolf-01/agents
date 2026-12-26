@@ -282,9 +282,17 @@ def write_page(session: "Session", now: datetime, before: Callable[[str], object
     before(rendered)
     keep_images((image for steps in session.log.values() for step in steps for image in step.images), session.directory)
     for name, text in ((LOG, log_script(session)), (PAGE, rendered)):
-        part = session.directory / f"{name}.part"
+        write_whole(session.directory / name, text)
+
+
+def write_whole(path: Path, text: str) -> None:
+    """Write `path` in one step: a write cut short, by a disk that fills, leaves the file as it was."""
+    part = path.with_name(f"{path.name}.part")
+    try:
         part.write_text(text)
-        part.replace(session.directory / name)
+        part.replace(path)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = ()) -> "Session":
@@ -787,7 +795,7 @@ def stamp_written(session: "Session") -> list[Path]:
         if turn.written is None:
             text = turn.path.read_text()
             end = text.index("\n---\n", 3) + 1
-            turn.path.write_text(f"{text[:end]}{STAMP}: {changed.isoformat()}\n{text[end:]}")
+            write_whole(turn.path, f"{text[:end]}{STAMP}: {changed.isoformat()}\n{text[end:]}")
             stamped.append(turn.path)
     return stamped
 

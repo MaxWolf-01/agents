@@ -664,5 +664,17 @@ def test_an_answer_that_holds_three_dashes_reaches_the_record_whole(
     assert session_page.read_turn(n.record).answered["Q7"] == ("keep both ---" if words[0] == "k" else "this\n---\nor that")
 
 
+def test_a_disk_that_fills_as_the_narrator_asks_leaves_the_notes(
+    notes: Path, worked_example: Path, unrecorded: Path, model: Callable[..., list[str]], full_disk: Callable[[], None],
+) -> None:
+    model(ASKS)
+    stood = notes.read_text()
+    full_disk()
+    with pytest.raises(OSError):
+        narrate(worked_example, unrecorded)
+    assert notes.read_text() == stood
+
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider", "-m", "not full_path", *sys.argv[1:]]))

@@ -2,6 +2,7 @@
 stubbed, and the worked example the seams read. The stubs sit at `model_call.answer` and
 `earlier.ask`, the two calls that reach a model, and where a hook starts a process that makes one."""
 
+import errno
 import json
 import os
 import shutil
@@ -104,3 +105,15 @@ def unrecorded(worked_example: Path, transcript: Path, tmp_path: Path) -> Path:
     spoken = tmp_path / "spoken.jsonl"
     spoken.write_text(transcript.read_text() + json.dumps(SPOKEN_AFTER) + "\n")
     return spoken
+
+
+@pytest.fixture
+def full_disk(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
+    """Fills the disk: from the call on, a file written as text gets half of it, and the write raises."""
+    whole = Path.write_text
+
+    def fills_up(path: Path, text: str, *args: object, **rest: object) -> int:
+        whole(path, text[: len(text) // 2], *args, **rest)
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    return lambda: monkeypatch.setattr(Path, "write_text", fills_up)
