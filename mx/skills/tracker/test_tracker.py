@@ -339,6 +339,14 @@ def test_a_write_replaces_a_list_written_as_one_item_per_line_whole(lamp: Projec
     assert "# as triaged\npriority: 1\n" in lamp.text("one-flow")
 
 
+def test_a_field_written_twice_is_set_once(lamp: Project) -> None:
+    """YAML reads the last of the two, which a merge of two branches that each added the field leaves."""
+    path = lamp.ticket("one-flow", unseen="true")
+    lamp.texts[path] = lamp.texts[path].replace("unseen: true\n", "unseen: true\npriority: 3\n")
+    assert lamp.set("one-flow", "priority=2") == "" and lamp.tracker.ticket("one-flow").meta["priority"] == 2
+    assert lamp.text("one-flow").count("priority:") == 1
+
+
 def test_a_parent_that_closes_a_cycle_is_refused(lamp: Project) -> None:
     lamp.ticket("one-flow", parent="map-columns")
     lamp.ticket("map-columns", parent="one-flow")
