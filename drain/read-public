@@ -263,6 +263,7 @@ What you would have to see another file to know, say so there. Style, naming and
 Number them, the worst first, at most eight. Where you find none, answer: No defects found."""
 
 HOLD = """You are given a source file and what a reviewer says is wrong with it. Try to refute each finding from the file itself: a guard elsewhere, a caller that never passes that input, a wrong claim about the language or a library.
+One falls too where it needs a constant or a setting other than the file has, or where a comment or a docstring there says the behaviour is meant.
 Answer with the findings that stand, the worst first, each whole and corrected where the reviewer had a detail wrong: a heading that names the defect and its function, then Trigger, What goes wrong, Fix.
 Under the last heading, "Refuted", give each finding that fell one line with the reason. Where none stands, open with: No defects found."""
 
