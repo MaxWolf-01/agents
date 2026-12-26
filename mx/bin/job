@@ -95,8 +95,8 @@
 #          spawned for it ($MX_ORIGIN_SESSION). --json prints an array, the
 #          empty one where none runs:
 #            [{"job": str, "pid": int, "started": ISO 8601 str, "tty": bool,
-#              "until_stopped": bool, "session": str|null, "origin": str|null,
-#              "agent": object|null, "as": str|null, "command": str}]
+#              "until_stopped": bool, "session": str|null, "agent": object|null,
+#              "origin": object|null, "as": str|null, "command": str}]
 #          each key but "job" and "command" as meta (below) has it, null for
 #          empty. "command", and a call's "as", have their secret-shaped tokens
 #          redacted
@@ -178,8 +178,8 @@
 #            started it) and agent (the address a message reaches that
 #            session by, as `session-message` prints it), both empty when no
 #            agent did, unknown (why that could not be told, else empty),
-#            origin (the caller's $MX_ORIGIN_SESSION: the session an agent was
-#            spawned for), call (1 for `job call`), as (the text given with
+#            origin (the caller's $MX_ORIGIN_SESSION: the address of the
+#            session an agent was spawned for, or its bare id), call (1 for `job call`), as (the text given with
 #            --as, on one line, a call's line ends as `;`, else empty), and
 #            cmd last.
 #            A job waits on max while its meta says tty=1, it has no
@@ -1000,13 +1000,14 @@ cmd_running() {
             my ($head, $command) = split /^cmd=/m, do { local $/; <$in> }, 2;
             my %m = $head =~ /^(\w+)=(.*)$/mg;
             next if !defined $command || $m{call} && !-d "$root/$name/claim";
-            next if length $of && !grep { ($_ // "") eq $of } @m{qw(session origin)};
+            my ($agent, $origin) = map { my $at = eval { decode_json($_ // "") }; ref $at eq "HASH" ? $at : undef } @m{qw(agent origin)};
+            $origin //= {session => $m{origin}} if length($m{origin} // "");
+            next if length $of && !grep { ($_ // "") eq $of } $m{session}, $origin && $origin->{session};
             chomp $command;
-            my $agent = eval { decode_json($m{agent}) };
-            my %given = map { $_ => length($m{$_} // "") ? $m{$_} : undef } qw(session origin as);
+            my %given = map { $_ => length($m{$_} // "") ? $m{$_} : undef } qw(session as);
             $given{as} = redact($given{as}) if $m{call} && defined $given{as};
             push @jobs, {%given, job => $name, pid => 0 + $m{pid}, started => $m{started}, command => redact($command),
-                         (map { $_ => $m{$_} ? JSON::PP::true : JSON::PP::false } qw(tty until_stopped)), agent => ref $agent eq "HASH" ? $agent : undef};
+                         (map { $_ => $m{$_} ? JSON::PP::true : JSON::PP::false } qw(tty until_stopped)), agent => $agent, origin => $origin};
         }
         @jobs = sort { epoch($a->{started}) <=> epoch($b->{started}) } @jobs;
         if ($json) { print JSON::PP->new->canonical->latin1->encode(\@jobs), "\n"; exit }

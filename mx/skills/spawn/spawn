@@ -19,8 +19,8 @@ A run's directory is $SPAWN_STATE_DIR/NAME/N (default ~/.local/state/spawn), N c
 - run          the command the job runs, the model run and its environment written out
 
 The subagent reads the project's settings and none of the user's, loads the mx plugin this script belongs to, and has
-no Agent tool. It runs with MX_SPAWNED=1, so its long calls run in place, and MX_ORIGIN_SESSION, the session the
-user talks to, which a spawned caller passes on. A classifier judges its calls, or nothing does where ~/HOST.md's front matter says `isolated:
+no Agent tool. It runs with MX_SPAWNED=1, so its long calls run in place, and MX_ORIGIN_SESSION, the address (`session-message
+address`) of the session the user talks to, which a spawned caller passes on. A classifier judges its calls, or nothing does where ~/HOST.md's front matter says `isolated:
 true`. Every run goes through `model-runs run --site spawn`.
 
 Where $SPAWN_NEEDS is set, the subagent is held: that is a JSON list of flags for `model-runs run`, such as
@@ -60,7 +60,7 @@ import tyro
 HERE = Path(__file__).resolve().parent
 MX = HERE.parent.parent
 sys.path.insert(0, str(MX / "adapters"))
-from base_harness import isolated, session_id, to_fork  # noqa: E402
+from base_harness import address, isolated, session_id, to_fork  # noqa: E402
 
 NAME = re.compile(r"[A-Za-z0-9._-]+")
 # The worker contract's blocks every spawned agent shares; the rest of it is a dispatched worker's alone.
@@ -130,7 +130,7 @@ def main(args: Args) -> int:
     needs = [*which, "--model", args.model, "--effort", args.effort, *limits(held, run, isolated()),
              "--no-subagents", "--apart", "--append-system-prompt-file", str(run / "prompt.md"),
              *(["--agent", args.agent] if args.agent else []), *(["--short-cache"] if args.short_cache else [])]
-    origin = os.environ.get("MX_ORIGIN_SESSION") or caller
+    origin = os.environ.get("MX_ORIGIN_SESSION") or address()
     (run / "run").write_text(launch(run, needs, origin))
     (run / "run").chmod(0o755)
 

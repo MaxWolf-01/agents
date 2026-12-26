@@ -842,7 +842,11 @@ def test_the_session_id_copies_whole_from_the_meta_line(worked_example: Path, tr
     assert f'data-copy="{SESSION}"' in button and button.endswith(f">{SESSION[:8]}</button>")
 
 
-@pytest.mark.parametrize("origin, named", [("", SESSION), ("b52e7d10-9a3c-4f68-8e17-3c9b2a5d4e81",) * 2], ids=["in a session", "in a subagent"])
+SPAWNER = "b52e7d10-9a3c-4f68-8e17-3c9b2a5d4e81"
+
+
+@pytest.mark.parametrize("origin, named", [("", SESSION), (f'{{"base": "claude", "pid": 7, "session": "{SPAWNER}"}}', SPAWNER), (SPAWNER, SPAWNER)],
+                         ids=["in a session", "in a subagent", "in a subagent an older mx started"])
 def test_a_page_made_here_names_the_session_its_reader_resumes_and_the_command_that_does(
     origin: str, named: str, registry: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:

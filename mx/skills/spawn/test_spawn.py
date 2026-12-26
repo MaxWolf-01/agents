@@ -112,7 +112,8 @@ def test_a_spawn_prints_its_report_path_and_the_subagent_runs_as_job_name_and_wr
     assert after(argv, "--plugin-dir") == str(MX) and settings["autoMemoryEnabled"] is False
     assert settings["claudeMdExcludes"] == [str(Path.home() / ".claude/CLAUDE.md")], "the user's own instructions stay out"
     assert message.startswith("Count the files.") and message.rstrip().endswith(f"Your report goes to {report}.")
-    assert env["MX_SPAWNED"] == "1" and env["MX_ORIGIN_SESSION"] == CALLER
+    origin = json.loads(env["MX_ORIGIN_SESSION"])
+    assert (env["MX_SPAWNED"], origin["session"], origin["pid"]) == ("1", CALLER, 4242), "the caller's address, its process in it"
     assert not {**CALLERS_SHELL, **AGYS_SHELL}.keys() & env.keys(), "the subagent is a session of its own"
     assert json.loads((stub / "runs.jsonl").read_text())["site"] == "spawn", "the run is logged by model-runs"
 
@@ -340,7 +341,7 @@ def test_a_real_subagent_reports_from_its_own_session_runs_long_calls_in_place_a
                    "`echo origin-$MX_ORIGIN_SESSION`. Your report holds the codeword apricot and what each printed.")
     report = Path(told["report"]).read_text()
     assert "apricot" in report and "slept-1" in report, "the long call ran in place: its output came back"
-    assert f"origin-{CALLER}" in report
+    assert CALLER in report, "the caller's address"
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
     first = next(json.loads(line) for line in next(config.glob(f"projects/*/{told['session']}.jsonl")).open()
                  if '"entrypoint"' in line)

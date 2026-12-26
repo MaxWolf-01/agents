@@ -37,6 +37,7 @@ def asked(w: fakes.World) -> dict:
     own = os.getpid(), fakes.SELF_STARTED
     w.job("a-wait", one, agent=own, until_stopped=True, command="job wait b\n --deadline 5", started="2026-11-01T09:00:00+00:00")
     w.job("b-call", one, tty=False, call=True, returned=True, as_="make test", origin=other, started="2026-11-01T09:01:00+00:00")
+    w.job("b-of-a-spawned-agent", other, tty=False, origin=one, origin_agent=own, started="2026-11-01T09:01:30+00:00")
     w.job("c-call-in-its-window", one, call=True)
     w.job("d-ended", one, ended=True)
     w.job("e-killed", one, pid=fakes.NO_PROCESS)
@@ -65,7 +66,7 @@ def test_git_the_tracker_and_diffview_answer_the_hub_as_their_stand_ins_do(tmp_p
             told.append(asked(world(scratch=scratch)))
     stood_in, real = told
     assert stood_in == real
-    assert [job["job"] for job in real["jobs"]] == ["a-wait", "b-call", "f-ownerless"]
+    assert [job["job"] for job in real["jobs"]] == ["a-wait", "b-call", "b-of-a-spawned-agent", "f-ownerless"]
     assert real["log"] == {SESSIONS[0]: ["csv-import", "map-columns"], SESSIONS[1]: ["map-columns", "csv-import"]}
     assert (real["served"], real["diffs"]) == (["whole", None], [(True, 200), (False, 502)])
 

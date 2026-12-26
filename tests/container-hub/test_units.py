@@ -382,7 +382,7 @@ def waiting(w: InProcess) -> InProcess:
     w.job("review-watch", NOVICE, tty=False, command="diffview a..b --watch --open", until_stopped=True, started="2026-10-12T13:27:00+00:00")
     w.job("make-1a2b3c", NOVICE, tty=False, command="bash -c 'eval make test'", as_="make test", call=True, returned=True,
           started="2026-10-12T13:26:00+00:00")
-    w.job("docs-survey", "5ba5ba5b-0000-4000-8000-00000000000a", tty=False, origin=NOVICE, command="make docs", as_="subagent docs",
+    w.job("docs-survey", "5ba5ba5b-0000-4000-8000-00000000000a", tty=False, origin=NOVICE, origin_agent=(os.getpid(), SELF_STARTED), command="make docs", as_="subagent docs",
           started="2026-10-12T13:28:00+00:00")
     return w
 
@@ -424,6 +424,8 @@ def test_a_cleared_session_waits_on_the_jobs_its_process_started_and_on_those_of
     waiting.opened(page(waiting.home / "notes/cleared.html"), cleared)
     waiting.registered(cleared, file=NOVICE[:8])  # the same process, the registry naming its new id
     assert waits(waiting, cleared) == [RUNNING[0], RUNNING[3]]
+    waiting.job("backend-wait", NOVICE, tty=False, ended=True)
+    assert waits(waiting, cleared) == [RUNNING[3]], "with no job of its own running"
 
 
 # --- a file pasted or dropped into a unit's box

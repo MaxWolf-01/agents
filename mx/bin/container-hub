@@ -55,8 +55,8 @@ A session's jobs are those it started that still run, and those of an agent spaw
 (`job --help`) for them, of the job state directory of the user it runs as ($JOB_STATE_DIR, else `~/.local/state/jobs`).
 Where that fails or does not answer, the hub tab and the session page say that the jobs could not be read, and why, over
 those last read.
-They stay the session's across a /clear, which gives it another id: a job goes by the process that started it, while
-that holds a session.
+They stay the session's across a /clear, which gives it another id: a job goes by the process of the session it was
+started in, or for, while that holds a session.
 An idle session needs you when its session page has a question or a to-do
 no later turn answered or superseded, or a turn record written since you last visited its unit; a session idle on a
 worker or a run, whose turns since were chat turns, does not. Its detail on hover holds its status line: the headline of
@@ -1177,7 +1177,7 @@ def listed_jobs() -> list[dict]:
 
 
 def session_jobs(jobs: list[dict], live: dict[str, dict]) -> dict[str, list[dict]]:
-    """The running jobs of each running session (mx's `adapters/session_jobs.py`)."""
+    """The running jobs of each session, running or ended (mx's `adapters/session_jobs.py`)."""
     return front_end.session_jobs(jobs, [front_end.Held(s, int(p["pid"]), p["began"]) for s, e in live.items() for p in e["processes"]])
 
 
@@ -2887,7 +2887,7 @@ def with_live(view: dict, live: dict[str, dict], contexts: dict[str, dict], jobs
     """A unit's kept view with what every read adds to it: the handoff its box offers rests on a tmux pane as much as
     on disk, so it is never kept."""
     s = view["session"]
-    own = jobs.get(s, [])
+    own = jobs.get(s, []) if s in live else []
     waiting = next((j for j in own if j["tty"]), None)
     return {**view, "context": contexts.get(s) if s in live else None,
             "tty_job": waiting and {"job": waiting["job"], "command": said_command(waiting), "at": waiting["at"]},
@@ -7131,7 +7131,7 @@ def open_pages(args: Open) -> int:
         hub = str(json.loads(health).get("url") or "").rstrip("/") if status == 200 else ""
     except ValueError:
         hub = ""
-    session = front_end.base_harness.origin_session() if front_end else os.environ.get("MX_ORIGIN_SESSION") or ""
+    session = front_end.base_harness.origin_session() if front_end else ""
     missing = 0
     for given in args.targets:
         path = Path(given).expanduser()

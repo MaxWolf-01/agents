@@ -220,21 +220,22 @@ def kept_status(home: Path, session: str, account: Path | str, at: float, contex
 
 def job(home: Path, name: str, session: str | None, tty: bool = True, pid: int | None = None,
         started: str = "2026-11-01T09:00:00+00:00", command: str = "sudo apt-get install -y pcscd", ended: bool = False,
-        origin: str = "", agent: tuple[int, str] | None = None, call: bool = False, returned: bool = False, as_: str = "",
+        origin: str = "", origin_agent: tuple[int, str] | None = None, agent: tuple[int, str] | None = None, call: bool = False, returned: bool = False, as_: str = "",
         until_stopped: bool = False) -> Path:
     """A job as `job` leaves it in the job state directory under `home`: the meta its runner writes on entry (`cmd_exec`
     in mx/bin/job, whose shape this copies), naming
     the session that started it (none where `session` is None), the one its starter was spawned for (`origin`), the pid
-    and start of the process that session ran in (`agent`), and whether it runs `--tty` and `--until-stopped`; the status line it
+    and start of the process each ran in (`agent`, `origin_agent`; without the second, `origin` is a bare id), and whether it runs `--tty` and `--until-stopped`; the status line it
     writes on exit where the job has `ended`; and the claim a `call` makes once it has `returned` without its job.
     Its runner is this test's own process unless `pid` names another."""
     d = home / ".local/state/jobs" / name
-    address = json.dumps({"base": "claude", "unattended": False, "pid": agent[0], "started": agent[1], "session": session, "pane": ""}) if agent else ""
+    address = lambda of, ran_in: json.dumps({"base": "claude", "unattended": False, "pid": ran_in[0], "started": ran_in[1], "session": of, "pane": ""})
     (d / "status").unlink(missing_ok=True)
     if returned:
         (d / "claim").mkdir(parents=True, exist_ok=True)
     page(d / "meta", f"pid={pid or os.getpid()}\nborn={born(pid or os.getpid())}\nstarted={started}\ncwd={home}\nawake=0\ntty={int(tty)}\nuntil_stopped={int(until_stopped)}\n"
-                     f"session={session or ''}\nagent={address}\nunknown=\norigin={origin}\ncall={int(call)}\nas={as_}\ncmd={command}\n")
+                     f"session={session or ''}\nagent={address(session, agent) if agent else ''}\nunknown=\n"
+                     f"origin={address(origin, origin_agent) if origin_agent else origin}\ncall={int(call)}\nas={as_}\ncmd={command}\n")
     if ended:
         page(d / "status", "exit=0 ended=2026-11-01T09:01:00Z secs=60\n")
     return d
@@ -719,7 +720,8 @@ def listed_jobs(jobs: Path) -> list[dict]:
         if ended or said["call"] == "1" and not (meta.parent / "claim").exists():
             continue
         listed.append({"job": meta.parent.name, "pid": pid, "tty": said["tty"] == "1", "until_stopped": said["until_stopped"] == "1", "agent": said["agent"] and json.loads(said["agent"]),
-                       "command": command.removesuffix("\n"), **{key: said[key] for key in ("started", "session", "origin", "as")}})
+                       "origin": said["origin"] and (json.loads(said["origin"]) if said["origin"].startswith("{") else {"session": said["origin"]}),
+                       "command": command.removesuffix("\n"), **{key: said[key] for key in ("started", "session", "as")}})
     return listed
 
 

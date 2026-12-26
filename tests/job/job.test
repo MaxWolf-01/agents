@@ -958,14 +958,15 @@ check "a call with no window whose command waits for input returns at once, and 
 
 # --- the jobs a session started that still run
 
-# session_job <session> <origin> <args>...: job, run by a command of <session>, an agent spawned for <origin> or none.
+# session_job <session> <origin> <args>...: job, run by a command of <session>, an agent spawned for the session at <origin> or none.
 session_job() {
     HOME=$home CLAUDE_PID=$apid TMUX_PANE=$apane CLAUDE_CODE_SESSION_ID=$1 env ${2:+MX_ORIGIN_SESSION="$2"} "$job" "${@:3}"
 }
 session_job s-mine "" run jt-r-run -- bash -c 'sleep 6201' sk4Hq9ZtW2mV7xLp3RfN8bYc6DgJ1aKe >/dev/null
 session_job s-mine "" call jt-r-call --within 1 --as $'nap sk4Hq9ZtW2mV7xLp3RfN8bYc6DgJ1aKe\nwake \\\n up' -- sleep 6202 >/dev/null
-session_job s-sub s-mine run jt-r-spawned --as "$as_text" -- sleep 6203 >/dev/null
-session_job s-other "" run jt-r-other --until-stopped -- sleep 6204 >/dev/null
+origin='{"pid":4,"session":"s-mine"}'
+session_job s-sub "$origin" run jt-r-spawned --as "$as_text" -- sleep 6203 >/dev/null
+session_job s-other s-bare run jt-r-other --until-stopped -- sleep 6204 >/dev/null
 session_job s-mine "" run jt-r-ended -- true >/dev/null
 session_job s-mine "" call jt-r-window --no-window -- sleep 6205 >/dev/null 2>&1 &
 window=$!
@@ -974,10 +975,12 @@ listed() { "$job" running --json "$@" | jq -c 'sort_by(.job)[] | [.job, .session
 check "a session's running jobs: a run, a call that returned without its job, and the run of an agent spawned for it; the lines of a call's text kept apart; not a call that has not returned, a job that ended, nor another session's" \
     "[\"jt-r-call\",\"s-mine\",null,$apid,false,\"nap [redacted]; wake up\",\"sleep 6202\"]
 [\"jt-r-run\",\"s-mine\",null,$apid,false,null,\"bash -c sleep 6201 [redacted]\"]
-[\"jt-r-spawned\",\"s-sub\",\"s-mine\",$apid,false,\"$as_text\",\"sleep 6203\"]" \
+[\"jt-r-spawned\",\"s-sub\",$origin,$apid,false,\"$as_text\",\"sleep 6203\"]" \
     "$(listed --session s-mine)"
 check "and without a session, every session's" "jt-r-call jt-r-other jt-r-run jt-r-spawned" \
     "$("$job" running --json | jq -r 'map(.job) | sort | join(" ")')"
+check "and that of an agent an older mx spawned, which names its session by the id alone" 'jt-r-other {"session":"s-bare"}' \
+    "$("$job" running --json --session s-bare | jq -r '.[] | "\(.job) \(.origin)"')"
 check "the one started as running until it is stopped is listed so" "jt-r-other" \
     "$("$job" running --json | jq -r '.[] | select(.until_stopped).job')"
 check "and for a person one line each, the oldest first, named as --as says" \
