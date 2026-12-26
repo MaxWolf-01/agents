@@ -487,6 +487,7 @@ def test_an_id_given_up_at_a_pickup_finds_its_session_through_every_move(machine
         after.sits()
         after.pulls(before)
         base_harness.arrived(session, base_harness.roots()[1])
+        assert base_harness.arrived("a session an older mx kept no record of", base_harness.roots()[1]) is None
         assert (one(given_up)["id"], one(given_up)["machine"]["host"]) == (session, after.host)
 
 
