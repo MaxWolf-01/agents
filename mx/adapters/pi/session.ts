@@ -39,6 +39,7 @@ export default function (pi: ExtensionAPI) {
 			const printed = await run(ctx, said(ctx, event, more));
 			const answer: Answer = printed.trim() ? JSON.parse(printed) : {};
 			if (answer.called && ctx.hasUI) ctx.ui.setStatus("mx", answer.called);
+			if (answer.shown) show(ctx, answer.shown);
 			return answer;
 		} catch (error) {
 			if (!failed) show(ctx, `mx keeps no record of this session for now, and it goes on without: ${error}`);
@@ -53,12 +54,12 @@ export default function (pi: ExtensionAPI) {
 		const previous = event.previousSessionFile ?? parent;
 		came = { reason: parent ? "fork" : event.reason, previous: previous && idOf(previous) };
 		list(ctx, "idle");
-		const resumed = event.reason === "startup" && ctx.sessionManager.getEntries().some((entry) => entry.type === "message"); // as `--session` leaves it
+		const resumed = event.reason === "startup" && !parent && ctx.sessionManager.getEntries().some((entry) => entry.type === "message"); // as `--session` leaves it
 		if (ctx.hasUI) ctx.ui.setStatus("mx", undefined);
 		if (resumed || event.reason === "resume") await hook(ctx, "session_start", { reason: "resume" });
 	});
 	pi.on("input", async (event, ctx) => {
-		const { context, shown, refuse } = await hook(ctx, "input", { prompt: event.text, ...came });
+		const { context, refuse } = await hook(ctx, "input", { prompt: event.text, ...came });
 		if (refuse) {
 			show(ctx, event.images?.length ? `${refuse} Its images have to be pasted again.` : refuse);
 			if (!ctx.hasUI) {
@@ -69,7 +70,6 @@ export default function (pi: ExtensionAPI) {
 			return { action: "handled" };
 		}
 		came = {};
-		if (shown) show(ctx, shown);
 		tell = context ?? tell;
 	});
 	pi.on("before_agent_start", () => {
