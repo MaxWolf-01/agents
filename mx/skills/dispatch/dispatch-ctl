@@ -259,7 +259,7 @@ bare() {
 # the new record drops. Refuses, changing nothing, when a dropped one holds an uncommitted change
 # or a commit its base lacks.
 relist() {
-    local part n dir from at kept= held=
+    local part n dir from at changed made kept= held=
     part=$(mktemp "$repos_record.XXXXXX")
     set -- "${repos_given[@]}"
     while [ $# -gt 0 ]; do
@@ -272,7 +272,8 @@ relist() {
     if [ -f "$repos_record" ]; then
         while IFS=$'\t' read -r -u 3 n dir from at; do
             grep -qxF -- "$at" <<< "$kept" || ! cut_at "$dir" "$at" ||
-                { [ -z "$(git -C "$at" status --porcelain)" ] && [ -z "$(git -C "$dir" rev-list -1 "$from..$branch" 2>/dev/null)" ]; } ||
+                # A read that fails, as one of a base that is gone does, says nothing of what is there, so it counts as work.
+                { changed=$(git -C "$at" status --porcelain) && made=$(git -C "$dir" rev-list -1 "$from..$branch") && [ -z "$changed$made" ]; } ||
                 held+=" $n"
         done 3< "$repos_record"
         if [ -n "$held" ]; then

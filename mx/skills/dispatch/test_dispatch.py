@@ -2849,6 +2849,11 @@ def test_a_respawn_holds_only_the_listed_repos_its_ticket_names_now(toy: Path, s
     said = respawn("Backend", refused=True)
     assert "no longer names jarvis, whose worktree here carries work" in said.stderr, said.stderr
     assert git(hosted / "jarvis-warm-preset", "log", "-1", "--format=%s").strip() == "ticket/warm-preset: warm.rs"
+    # Nor is it dropped where the host's repo lost the base that would say what is the ticket's.
+    trunk = git(hosted / "lamp-jarvis.git", "rev-parse", "main").strip()
+    git(hosted / "lamp-jarvis.git", "update-ref", "-d", "refs/heads/main")
+    assert "jarvis, whose worktree here carries work" in respawn("Backend", refused=True).stderr
+    git(hosted / "lamp-jarvis.git", "update-ref", "refs/heads/main", trunk)
     git(hosted / "jarvis-warm-preset", "reset", "-q", "--hard", "HEAD~1")  # fetched, and let go
 
     respawn("Backend")
