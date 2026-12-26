@@ -4849,10 +4849,11 @@ def closed(session: str, entry: dict) -> str:
 
 def move_profile(body: dict) -> tuple[int, dict]:
     """Move the unit's session to another profile of this host (`to`, its directory) and resume it there: an idle
-    one's panes closed and its process waited out first, an ended one as it is; refused as a release refuses it, but for a running job, which stays on this host with it. The
-    target gets a copy of the session's newest transcript, the directory beside it and its page directory, the
-    transcript made the newest so that every resume picks it; nothing under the profile it leaves is touched. Answers
-    as /api/resume does, with "moved" (the target's account) once the copy is made, whether or not the resume ran."""
+    one's panes closed and its process waited out first, an ended one as it is; refused as a release refuses it, but for
+    a running job, which stays on this host with it. The target gets a copy of the session's newest transcript, the
+    directory beside it and its page directory, the transcript made the newest so that every resume picks it; nothing
+    under the profile it leaves is touched. Answers as /api/resume does, with "moved" (the target's account) once the
+    copy is made, whether or not the resume ran."""
     session = str(body["unit"])
     if why := id_refusal(session):
         return 400, {"error": "the loose pages are of no session" if session == LOOSE else why}
