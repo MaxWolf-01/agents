@@ -371,11 +371,8 @@ cmd_call() {
     trap - INT TERM HUP
     if [ -z "$moved" ]; then
         rc=${detail#exit=} rc=${rc%% *}
-        # The job is forgotten as `forget` does it, the session's end beside the rest.
-        own_tmux kill-session -t "$session_id" 2>/dev/null &
         output "exit $rc, " ""
-        rm -rf "$dir"
-        wait "$!"
+        forget
         exit "$rc"
     fi
     # The line starts a line of its own, after a prompt left without a newline.
@@ -419,22 +416,14 @@ start() {
     # on the line the session starts with or in `tmux new-session -e`: a dev shell's environment, or a command line of
     # a few kilobytes, outgrows what tmux takes.
     ( umask 077; printf '%s\0' "${caller_env[@]}" > "$dir/env"; printf '%s\0' "$as" "$@" > "$dir/argv" )
-    # A run's agent is asked for here, since a session is known by the processes above this one, and beside the
-    # session's start, which takes less long. The runner reads the answer. A call asks once it returns without its job.
-    # Open for reading too, so neither end waits for the other to come.
-    local asked= said
-    if [ "$call" = 0 ]; then
-        mkfifo "$dir/agent"
-        exec {said}<>"$dir/agent"
-        started_by >&"$said" 2>/dev/null &
-        asked=$!
-    fi
+    [ "$call" = 1 ] || mkfifo "$dir/agent"
 
     # The session's leader is a shell that gives the runner a process group of its own and the terminal, resumes it
-    # where Ctrl-Z stopped it, and becomes the user's login shell for whoever is still attached after the end. That one
-    # is not there from the start, since it reads its startup files first. tmux starts the leader with the signals
-    # ignored that stop a command asking for the terminal, which a shell cannot undo.
-    line=$(printf 'JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_UNTIL_STOPPED=%q JOB_CALL=%q %q %q __exec %q; while fg; do :; done 2>/dev/null; exec -l "$SHELL"' \
+    # where Ctrl-Z stopped it (148 is 128 and SIGTSTP), and becomes the user's login shell for whoever is still attached
+    # after the end. `resume` calls itself, as bash leaves a loop whose job is stopped. The login shell is not there from
+    # the start, since it reads its startup files first. tmux starts the leader with the signals ignored that stop a
+    # command asking for the terminal, which a shell cannot undo.
+    line=$(printf 'resume() { [ $? != 148 ] || { fg; resume; }; }; JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_UNTIL_STOPPED=%q JOB_CALL=%q %q %q __exec %q; resume >/dev/null 2>&1; exec -l "$SHELL"' \
         "$state_root" "$awake" "$tty" "$until_stopped" "$call" "$BASH" "$self" "$name")
     tmux new-session -d -P -F '#{pid} #{session_id} #{pane_id} #{socket_path}' -s "$session" -c "$cwd" \
         /usr/bin/env --default-signal=TTIN,TTOU "$BASH" -mc "$line" > "$session_file" || {
@@ -442,6 +431,15 @@ start() {
         die "could not create tmux session $session"
     }
     own_session
+    # A run's agent is asked for here, since a session is known by the processes above this one, and the runner reads the
+    # answer. A call asks once it returns without its job.
+    # Open for reading too, so neither end waits for the other to come.
+    local asked= said
+    if [ "$call" = 0 ]; then
+        exec {said}<>"$dir/agent"
+        started_by >&"$said" 2>/dev/null &
+        asked=$!
+    fi
 
     # The runner writes meta within its first moments; its absence means the
     # line never ran, after a dead shell or a bad path.
@@ -534,8 +532,9 @@ as_caller() { PERL_BADLANG=0 perl -e "$in_env" <(printf '%s\0' "${caller_env[@]}
 cmd_exec() {
     paths "$1"; shift
     awake=${JOB_AWAKE:-0} tty=${JOB_TTY:-0} until_stopped=${JOB_UNTIL_STOPPED:-0} call=${JOB_CALL:-0}
-    # Before anything can take the name: from then on the file is another run's.
-    own_session
+    # What own_session reads, as tmux tells it to the pane: this runner can be here before the file is written.
+    session_id=\$${TMUX##*,} socket=${TMUX%,*} pane_id=$TMUX_PANE
+    server_pid=${socket##*,} socket=${socket%,*}
     load_caller_env
     caller_var PATH PATH
     mapfile -d '' -t argv < "$dir/argv"
@@ -583,13 +582,12 @@ cmd_exec() {
         rc=$?
         own_tmux pipe-pane -t "$pane_id"
     else
-        # $! is unset after a process substitution on a command's own redirect
-        # inside a function, hence the exec. tee is not a pipeline stage, which
-        # would hold the job open while a child the command left behind writes.
-        # bash starts tee with SIGINT ignored, and the trap ignores `job stop`'s
-        # TERM too, so a command printing on its way out does not die of SIGPIPE.
-        exec {out}> >(trap '' TERM; exec tee -a "$log")
-        copy=$!
+        # tee is not a pipeline stage, which would hold the job open while a child the command left behind writes.
+        # bash starts it with SIGINT ignored, and the trap ignores `job stop`'s TERM too, so a command printing on its
+        # way out does not die of SIGPIPE. The pipe from it carries nothing: it is at its end once tee has ended.
+        exec {pane}>&1
+        coproc { trap '' TERM; exec tee -a "$log" {held}>&1 >&"$pane" {pane}>&-; }
+        exec {copied}<&"${COPROC[0]}"- {out}>&"${COPROC[1]}"- {pane}>&-
         # The redirects sit inside nosleep so systemd-inhibit's own failure
         # message stays out of the log. The command does not get tee's fd: a
         # daemon it starts with its output sent elsewhere would hold tee open.
@@ -602,7 +600,7 @@ cmd_exec() {
         # hangup, when its session is killed, reach the foreground group
         # alone, the runner's, which hands them on.
         set -m
-        "${wrap[@]}" bash -c 'PERL_BADLANG=0 exec perl -e "$@" </dev/null 2>&1' job-exec "$in_env" "$dir/env" "$@" >&"$out" {out}>&- &
+        "${wrap[@]}" bash -c 'PERL_BADLANG=0 exec perl -e "$@" </dev/null 2>&1' job-exec "$in_env" "$dir/env" "$@" >&"$out" {out}>&- {copied}<&- &
         command=$!
         exec {out}>&-
         trap 'hand_on INT' INT
@@ -613,8 +611,7 @@ cmd_exec() {
         set +m
         # The runner gives tee up to 2 s to copy the last lines before the status
         # line says the job is done, without waiting on a child still writing.
-        ends_in 2
-        ! kill -0 "$copy" 2>/dev/null || until_event pid "$copy" ends "$ends"
+        read -r -t 2 -u "$copied"
     fi
     [ -z "$reminder" ] || kill_tree "$reminder"
     # `job rm` leaves a command its time to end on the hangup, and the name, its notification too, may be another run's by then.
@@ -732,8 +729,8 @@ commands_on_one_line() { printf '%s' "$1" | sed -z 's/\\\n/ /g; s/\n\+$//; s/\n\
 # stdin on one line, a backtick that would end a message's code span early made a quote.
 one_line() { sed -z "s/[\n\t ]\+/ /g; s/\`/'/g"; }
 
-# The command as a message names it: by its --as text, for a call as for a command without one its secret-shaped
-# tokens redacted and cut at 60 characters.
+# The command as a message names it. A run's --as text stands as given. A call's, and a command without one, has its
+# secret-shaped tokens redacted and is cut at 60 characters.
 said_command() {
     local one LC_ALL=C.UTF-8  # characters are cut, whatever locale the tmux server has
     [ "$call" = 1 ] || [ -z "$label" ] || { printf '%s' "$label"; return; }
