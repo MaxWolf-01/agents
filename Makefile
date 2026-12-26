@@ -41,6 +41,10 @@ check: packages node_modules
 	@jq -e . $(HOOKS) >/dev/null
 	@jq -r '.hooks[][].hooks[].command' $(HOOKS) | tr -d '"' | sed 's|$${CLAUDE_PLUGIN_ROOT}|mx|' | cut -d' ' -f1 | \
 	  while read -r c; do [ -x "$$c" ] || { echo "$(HOOKS): $$c is not an executable file"; exit 1; }; done
+	@# Loaded outside pytest, whose pythonpath (pytest.ini) finds a module that the hook's own sys.path does not.
+	@jq -r '.hooks[][].hooks[].command' $(HOOKS) | tr -d '"' | sed 's|$${CLAUDE_PLUGIN_ROOT}|mx|' | cut -d' ' -f1 | grep '\.py$$' | sort -u | \
+	  while read -r c; do PYTHONDONTWRITEBYTECODE=1 $(UV_RUN) python -c 'import runpy, sys; runpy.run_path(sys.argv[1], run_name="loaded")' "$$c" </dev/null || \
+	    { echo "$(HOOKS): $$c does not load on its own"; exit 1; }; done
 	@jq -e . $(AGY_HOOKS) >/dev/null
 	@jq -r '.. | .command? // empty' $(AGY_HOOKS) | while read -r line; do \
 	  scripts=$$(echo "$$line" | grep -oE '(^| )\./[^ ]+') || { echo "$(AGY_HOOKS): no ./script in: $$line"; exit 1; }; \
