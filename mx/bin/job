@@ -708,6 +708,7 @@ remind() {
     [ "$call" = 0 ] || mapfile -t marks < <(printf '%s\n' "${remind_call_at:-300}" "${marks[@]}" | sort -nu)
     for i in "${!marks[@]}"; do
         sleep "$(( (w = started + marks[i] - EPOCHSECONDS) > 0 ? w : 0 ))"
+        kill -0 $$ 2>/dev/null || return  # the runner was killed
         # A call that has not returned holds its agent, and tells it of the job itself.
         [ "$call" = 0 ] || [ -d "$dir/claim" ] || continue
         [ "$call" = 0 ] || agent=$(metaval agent "$meta")
