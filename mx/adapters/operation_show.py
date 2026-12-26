@@ -40,6 +40,20 @@ class Indexed(NamedTuple):
         return self.given or self.made or ""
 
 
+class Reply(NamedTuple):
+    """One reply of a model, and the tokens its request took, each counted under one of them."""
+
+    id: str  # the same in every transcript that holds it, as a fork's holds those before the fork
+    at: float
+    model: str  # by the name its maker lists it under
+    input: int
+    cache_read: int
+    write_5m: int  # to the cache, to be kept for 5 minutes
+    write_1h: int  # for an hour
+    output: int
+    fast: bool = False  # whether it was asked for at the maker's faster, dearer speed
+
+
 class Copied(NamedTuple):
     """What another host is given of the homes in a user's home directory, to read their sessions by."""
 
@@ -77,6 +91,7 @@ class Shows(Protocol):
         """Every transcript by its session: the same object until one comes or goes, so a caller compares by identity."""
     def written(self, home: Path, session: str) -> list[Path]: ...  # The session's, looked for anew.
     def reading(self, transcript: Path) -> "SessionState | None": ...  # None where the transcript is gone.
+    def replies(self, transcript: Path) -> list[Reply]: ...  # Its session's, each once, its subagents' among them.
     def indexed(self, transcript: Path, st: os.stat_result, held: "Indexed") -> "Indexed":
         """`held` read on to what the file holds at `st`."""
     def beside(self, transcript: Path) -> str:

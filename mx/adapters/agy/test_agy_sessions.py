@@ -345,6 +345,17 @@ def test_a_front_end_finds_every_session_but_a_subagents(home: Path) -> None:
     assert front_end.written(FIRST) == [transcript]
 
 
+def test_a_sessions_replies_are_its_own_and_its_subagents_by_the_name_of_the_model(home: Path) -> None:
+    transcript, beside = conversation(home, FIRST), conversation(home, SECOND, parent=FIRST)
+    said = lambda step, **more: json.dumps({"step_index": step, "type": "PLANNER_RESPONSE", "created_at": "2026-12-18T09:53:31Z",
+                                            "model": "gemini-4-neon-low", **more}) + "\n"
+    transcript.write_text(said(2, input_tokens=15655, cache_read_tokens=0, output_tokens=359) + said(4, content="no tokens told"))
+    beside.write_text(said(1, model="gemini-4-carbon", input_tokens=10, cache_read_tokens=20, output_tokens=30))
+    of = lambda path: [(r.id, r.model, r.input, r.cache_read, r.output) for r in front_end.of(path).replies(path)]
+    assert of(transcript) == [(f"{FIRST}/2", "gemini-4-neon", 15655, 0, 359), *of(beside)]
+    assert of(beside) == [(f"{SECOND}/1", "gemini-4-carbon", 10, 20, 30)]
+
+
 def test_a_front_end_is_told_when_a_session_was_last_prompted(home: Path) -> None:
     transcript = conversation(home, FIRST)
     prompted = lambda: front_end.of(transcript).reading(transcript).prompted

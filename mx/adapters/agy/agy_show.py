@@ -12,8 +12,8 @@ from pathlib import Path
 import agy
 import agy_sessions
 from agy_sessions import EFFORTS, PICK_FLAGS
-from agy_transcript import transcript_of
-from base_harness import Indexed, SessionState, flags, loaded_json
+from agy_transcript import agy_time, transcript_of, usage
+from base_harness import Indexed, Reply, SessionState, flags, loaded_json
 from looks import globbed, looked, stamp
 from transcripts import loaded
 
@@ -73,6 +73,23 @@ def transcripts(home: Path) -> dict[str, list[Path]]:
 
 def written(home: Path, session: str) -> list[Path]:
     return [path] if (path := transcript_of(home, session)) else []
+
+
+def replies(transcript: Path) -> list[Reply]:
+    """agy says nothing of what it wrote to a cache."""
+    sessions, parents = [agy.conversation_of(transcript)], kept("parent_conversation_id")
+    for session in sessions:  # which grows by each one's subagents
+        sessions += [child for child, parent in parents.items() if parent == session]
+    found = []
+    for session in sessions:
+        path = transcript_of(agy.home(), session)
+        for line in loaded(path.read_text(errors="replace").splitlines()) if path else ():
+            if used := usage(line):
+                model, count = line.get("model") or "", lambda name, used=used: used.get(name) or 0
+                found.append(Reply(f"{session}/{line['step_index']}", datetime.fromisoformat(agy_time(line, line["created_at"])).timestamp(),
+                                   model.removesuffix(f"-{agy_sessions.effort_in(model)}"), count("input_tokens"),
+                                   count("cache_read_input_tokens"), 0, 0, count("output_tokens")))
+    return found
 
 
 rows: dict[str, tuple[tuple, dict[str, str]]] = {}
