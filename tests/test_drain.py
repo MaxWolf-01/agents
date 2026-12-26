@@ -406,6 +406,19 @@ def test_a_limit_ends_with_its_week_unless_it_was_set_for_every_week(tmp_path: P
     assert drain.decide(log.state, {}, "agy/3p", now + 60).why.startswith("the week has reset")
 
 
+@pytest.mark.parametrize(("back", "used", "rate"), [(9 * 86400, 30, 0), (2 * 86400, 50, 25)], ids=["a week later", "in the same week"])
+def test_a_limit_set_while_no_loop_ran_ends_with_its_week_all_the_same(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, back: float, used: float, rate: float) -> None:
+    monkeypatch.setattr(drain, "DIR", tmp_path)
+    monkeypatch.setattr(drain, "LOG", tmp_path / "log.jsonl")
+    with drain.Log() as log:
+        now = time.time()
+        log.append("reading", "loop", read_at=now - 3 * 86400, budgets={BUDGET: {"used": 90, "resets_at": now - 86400, "five_hour": None}})
+        drain.limit(log, BUDGET, "max", "", rate=25.0)
+        reset = now + 6 * 86400 + (WEEK if back > 6 * 86400 else 0)
+        drain.expire(log, now + back, {BUDGET: {"used": used, "resets_at": reset, "five_hour": None}})
+        assert log.state.limits[BUDGET].rate == rate
+
+
 # --- one process, a log of its own
 
 

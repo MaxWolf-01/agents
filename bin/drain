@@ -765,10 +765,15 @@ def expire(log: Log, now: float, read: dict[str, dict] | None = None) -> None:
     `read`: the new week may begin before the reset that the last reading gave."""
     state = log.state
     for budget, limits in state.limits.items():
-        before, new = state.readings.get(budget) or {"resets_at": None}, (read or {}).get(budget, {})
-        reset = before["resets_at"]
-        over = reset and (reset <= now or "used" in new and next_week(before, new))
-        if limits.rate and not limits.every_week and over and state.set_at[budget] < reset:
+        if not limits.rate or limits.every_week:
+            continue
+        before, new = state.readings.get(budget) or {"resets_at": None, "at": 0}, (read or {}).get(budget, {})
+        reset, set_at = before["resets_at"], state.set_at[budget]
+        over = reset and set_at < reset and (reset <= now or "used" in new and next_week(before, new))
+        # No loop ran from before it was set until after its week: no reading gave that week's reset, but it was set over a
+        # week ago and the week that runs now began since.
+        missed = before["at"] < set_at < now - WEEK and new.get("resets_at") and set_at < new["resets_at"] - WEEK
+        if over or missed:
             limit(log, budget, "loop", "the week it was set for has reset", rate=0.0)
 
 
