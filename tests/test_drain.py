@@ -819,6 +819,23 @@ def test_a_loop_started_again_over_items_whose_runners_died_does_each_item_once(
     assert Counter(e["outcome"] for e in desktop.log("end"))["lost"] == 3
 
 
+def test_a_clock_set_back_leaves_no_reading_to_count_for_longer(desktop: Desktop) -> None:
+    desktop.own.says("set", BUDGET, "--rate", "1")
+    desktop.stand.run(lambda: desktop.stand.now > 1_800_001_000)
+    desktop.stand.now -= 20_000
+    assert says_of(desktop.own).startswith("no reading of the week in the last 15 minutes")
+    was = drain.Loop.loop
+
+    def on(loop: drain.Loop) -> None:
+        loop.asked = {("meter", "agy"): 1_800_001_000.0, ("meter", "claude"): 1_800_001_000.0}
+        was(loop)
+
+    desktop.own.monkeypatch.setattr(drain.Loop, "loop", on)
+    desktop.stand.run(lambda: desktop.stand.now > 1_799_983_000)
+    reads = [e["read_at"] for e in desktop.log("reading") if e["read_at"] < 1_800_000_000]
+    assert len(reads) > 5
+
+
 def test_what_an_item_costs_paces_the_next_and_the_cap_ends_it(desktop: Desktop) -> None:
     desktop.own.says("set", BUDGET, "--rate", "4", "--until", "17")
     desktop.stand.run(lambda: desktop.stand.now > 1_800_010_000)

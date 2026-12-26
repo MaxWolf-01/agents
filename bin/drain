@@ -625,7 +625,7 @@ def closed(state: State, budget: str, now: float) -> Wait | None:
         return Wait("paused")
     if limits.rate <= 0:
         return Wait("off: its rate is 0")
-    if not reading or now - reading["at"] >= FRESH:
+    if not reading or not -60 < now - reading["at"] < FRESH:  # one of a time to come was read before the clock was set back
         return Wait("no reading of the week in the last 15 minutes" + (f": {e}" if (e := state.unread.get(budget)) else ""))
     if reading["resets_at"] and reading["resets_at"] <= now:
         return Wait("the week has reset; waiting for its first reading")
@@ -930,6 +930,8 @@ class Loop:
 
     def step(self, now: float) -> float | None:
         """Does everything that is due, and says when something next is."""
+        # What was asked at a time to come was asked before the clock was set back, and would not be due until then.
+        self.asked = {key: at for key, at in self.asked.items() if at <= now}
         with self.log as log:
             expire(log, now)
             self.bury()
