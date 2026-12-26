@@ -109,14 +109,16 @@ def pick_up(handoff: Path, renders: Callable[..., object], starts: Callable[...,
     say(f"linked: {linked}")
     say(f"recorded: {recorded(text)}")
     brought, record = brings(text)
-    if pages := [d for d in (record and record.parents[1], before) if d]:
-        renders(*pages)
+    own = record and record.parents[1]
     reading, started = read_for_threads(handoff, continues(text), starts)
+    if pages := [d for d in (own, before) if d]:
+        renders(*pages)
     retired, failed = retire(handoff)
     say(f"retired: {retired}")
     # the status comes first: a tool that cuts a long output short keeps its start
     print(brought + reading + text, end="" if text.endswith("\n") else "\n", flush=True)
-    started()
+    if not started() and own:
+        renders(own)  # drawn above as a page whose reader runs
     return failed
 
 
@@ -147,10 +149,10 @@ def brings(text: str, ask: Ask = asked) -> tuple[str, Path | None]:
     return f"{told}\n" if (told := said(left, str(record or ""))) else "", record
 
 
-def read_for_threads(handoff: Path, before: str, starts: Callable[..., Callable[[], str]]) -> tuple[str, Callable[[], None]]:
+def read_for_threads(handoff: Path, before: str, starts: Callable[..., Callable[[], str]]) -> tuple[str, Callable[[], bool]]:
     """Have the session `before`, whose handoff this one picks up, read for the user's threads without a home; what this
-    session is told of it, and the wait for the job to have started, which says where it did not."""
-    nothing = "", lambda: None
+    session is told of it, and the wait for the job to have started, which answers False, having said why, where it did not."""
+    nothing = "", lambda: True
     own = session_id()
     if not before or not own or predecessor(pages_directory(account(), own)) != before:
         return nothing
@@ -166,12 +168,13 @@ def read_for_threads(handoff: Path, before: str, starts: Callable[..., Callable[
         say("threads: looked for already, at an earlier pickup from the same session")
         return nothing
     name = f"threads-of-{before[:8]}"
-    came = starts(name, str(READER), before, str(handoff.parents[1]), git(handoff, "rev-parse", "HEAD").stdout.strip(), f"handoffs/{handoff.name}")
+    came = starts(name, str(READER), str(directory), str(handoff.parents[1]), git(handoff, "rev-parse", "HEAD").stdout.strip(), f"handoffs/{handoff.name}")
 
-    def started() -> None:
+    def started() -> bool:
         if why := came():
             found_threads.write(directory, [], failed=why)
             say(f"threads: not looked for: {why}")
+        return not why
 
     return READING.format(name=name), started
 

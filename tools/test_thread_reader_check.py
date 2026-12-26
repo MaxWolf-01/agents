@@ -75,7 +75,7 @@ def given(home: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 def test_a_session_is_read_as_it_stood_at_its_last_handoff_and_each_thread_is_judged(given: list[str]) -> None:
-    checked = checking.check("1aaaaaaa", VERDICTS)
+    checked = checking.check("1a", [*VERDICTS, VERDICTS[0] | {"session": "2bbbbbbb"}])
     assert not checked["failed"], checked
     assert "handoff c2:handoffs/last.md" in given[0] and "what if the lamp" in given[0] and "later than" not in given[0]
     assert [(t["is"], t["verdict"], t["users_words"]) for t in checked["raised"]] == [

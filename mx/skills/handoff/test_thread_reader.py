@@ -13,6 +13,7 @@ The oracle is the acceptance criteria of the ticket a-reader-files-threads-witho
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
 from collections.abc import Callable
@@ -48,11 +49,12 @@ class Machine:
     """What git, `model-runs` and `tracker` answer, as `subprocess.run` hands it on."""
 
     def __init__(self) -> None:
-        self.held = {"tickets/lamp-dims.md": LAMP, "tickets/no-heading.md": "Fix it", "decisions/0001-one-lamp.md": "# One lamp", "research/deep/er/x.md": "# No"}
+        self.held = {"tickets/lamp-dims.md": LAMP, "tickets/no-brief.md": "---\nstatus: claimed\n---\n\n# Fix it\n\nIt hums.", "decisions/0001-one-lamp.md": "# One lamp", "research/deep/er/x.md": "# No"}
         self.answer: dict = {"employers_work": False, "threads": [THREAD]}
         self.model: Callable[[], tuple[int, str, str]] = lambda: (0, json.dumps({"structured_output": self.answer, "total_cost_usd": 0.2}), "")
         self.refuses = ""
-        self.commit = "c0ffee"
+        self.later: float | None = None  # when a commit that takes lamp-dims out was made
+        self.empty = ""  # the name of a project whose tracker has no commit
         self.given = self.system = ""
         self.schema: dict = {}
         self.filed: list[tuple[Path, list[str], str]] = []
@@ -72,10 +74,11 @@ class Machine:
         match args[2:]:
             case ["show", "beef:handoffs/2026-12-23-lamp.md"]:
                 return done("The dimmer is next. \"Paint it red\", he said.")
-            case ["rev-list", *_]:
-                return done(f"{self.commit}\n")
-            case ["ls-tree", *_]:
-                return done("\n".join(self.held))
+            case ["rev-list", "-1", before, "HEAD"]:
+                gone = self.later and int(before.removeprefix("--before=")) >= self.later
+                return done("" if self.empty and f"/{self.empty}/" in args[1] else "beefed\n" if gone else "c0ffee\n")
+            case ["ls-tree", *_, commit, "--", "tickets", "decisions", "research"]:
+                return done("\n".join(name for name in self.held if commit == "c0ffee" or name != "tickets/lamp-dims.md"))
             case ["log", *_]:
                 return done("tickets/old-lamp.md\ntickets/lamp-dims.md\n")
             case ["cat-file", *_]:
@@ -129,7 +132,7 @@ HANDOFF = ("beef", "handoffs/2026-12-23-lamp.md")
 
 
 def read(home: Path) -> str:
-    return reader.read_and_file(OLD, home.parent / "lamp" / "agent", *HANDOFF)
+    return reader.read_and_file(home / "session-pages" / OLD, home.parent / "lamp" / "agent", *HANDOFF)
 
 
 def tasks(home: Path, session: str = NEW) -> str:
@@ -155,24 +158,34 @@ def test_the_model_reads_the_users_messages_each_reply_before_one_the_handoff_an
     assert len(talk) == 4 and talk[3].endswith("zzz […]") and len(talk[3]) < 1300, "the last thing the agent wrote, cut short"
     assert "The dimmer is next." in machine.given
     assert re.findall(r'<tracker name="(\w+)">', machine.given) == ["lamp", "kettle"] == machine.schema["properties"]["threads"]["items"]["properties"]["tracker"]["enum"]
-    assert "- lamp-dims (open): The lamp dims at dusk." in machine.given and "- no-heading (?): . Fix it" in machine.given
+    assert "- lamp-dims (open): The lamp dims at dusk." in machine.given and re.search("^- no-brief .*It hums", machine.given, re.M)
     assert "\nold-lamp\n" in machine.given, "a ticket that left, and not one that is back"
     assert "- decisions/0001-one-lamp.md: One lamp" in machine.given and "research/deep" not in machine.given
     assert machine.system == reader.INSTRUCTIONS.read_text()
 
 
-def test_a_message_later_than_the_time_asked_about_is_not_read(home: Path, machine: Machine) -> None:
+def test_a_session_is_read_as_it_and_its_trackers_stood_at_the_time_asked_about(home: Path, machine: Machine) -> None:
     said(home, *LAMP_TALK)
     third_minute = 1_798_012_980.0  # 2026-12-23T08:03:00Z
     found = reader.read_session_of(OLD, reader.handoff_at(home.parent / "lamp" / "agent", *HANDOFF), third_minute)
     assert [text for _, text in found.typed] == [LAMP_TALK[0][2]]
+    assert "- lamp-dims (open)" in machine.given
+    machine.later = third_minute + 60
+    reader.read_session_of(OLD, reader.handoff_at(home.parent / "lamp" / "agent", *HANDOFF), third_minute)
+    assert "- lamp-dims (open)" in machine.given, "a later commit took it out"
+    read(home)
+    assert "- lamp-dims (open)" not in machine.given
 
 
-def test_a_tracker_with_no_commit_yet_is_empty_and_two_of_one_name_are_told_apart(home: Path, machine: Machine) -> None:
-    machine.commit = ""
-    assert reader.tracker_text("lamp", home.parent / "lamp" / "agent", AT) == '<tracker name="lamp">\n</tracker>'
-    one, other = home.parent / "a" / "lamp" / "agent", home.parent / "b" / "lamp" / "agent"
-    assert reader.named_apart([one, other, one]) == {"lamp": one, str(other.parent): other}
+def test_two_projects_of_one_name_are_told_apart_and_a_tracker_with_no_commit_is_read_as_empty(home: Path, machine: Machine) -> None:
+    other = home.parent / "attic" / "lamp"
+    (other / "agent" / "tickets").mkdir(parents=True)
+    said(home, *LAMP_TALK, (5, "assistant", [{"type": "tool_use", "name": "Read", "input": {"file_path": f"{other}/wick.py"}}]))
+    machine.empty = "attic"
+    machine.answer["threads"] = [THREAD | {"tracker": str(other)}]
+    read(home)
+    assert [project for project, *_ in machine.filed] == [other]
+    assert f'<tracker name="{other}">\n</tracker>' in machine.given and "- lamp-dims (open)" in machine.given
 
 
 # ---- what becomes of a thread --------------------------------------------------------
@@ -191,9 +204,11 @@ def test_a_thread_is_filed_open_in_its_project_with_the_users_words_and_a_priori
 
 def test_the_new_page_shows_what_was_filed_and_what_was_dropped_with_the_reason(home: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
     said(home, *LAMP_TALK)
-    machine.answer["threads"] = [THREAD, THREAD | {"title": "Red lamp", "words": "Paint it red", "nearest": None}, THREAD | {"title": "Made up", "words": "sing to me"}]
+    machine.answer["threads"] = [THREAD, THREAD | {"title": "Red lamp", "words": "Paint it red", "nearest": None}, THREAD | {"title": "Made up", "words": "sing to me"},
+                                 THREAD | {"title": "The agent's", "words": "The dimmer is next"}, THREAD | {"title": "None", "words": "…"}]
     printed = read(home)
     assert "Red lamp" not in printed and '- Made up: "sing to me"' in printed, "the words stand in the handoff for one, and nowhere for the other"
+    assert len(machine.filed) == 2, "neither the agent's own words nor none are the user's"
     assert "The nearest ticket" not in machine.filed[1][2] and 'The user, session 10000000: "Paint it red"' in machine.filed[1][2]
     assert "threads you left" in (home / "session-pages" / NEW / "index.html").read_text(), "a page that is there is drawn again"
     assert not (home / "session-pages" / THIRD / "index.html").exists(), "one that is not comes with its first turn"
@@ -202,7 +217,7 @@ def test_the_new_page_shows_what_was_filed_and_what_was_dropped_with_the_reason(
     monkeypatch.setattr(subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, "drop red-lamp: it is\nred already\n\nSession: 1\n", ""))
     for session in (NEW, THIRD):
         shown = tasks(home, session)
-        assert "threads you left: 1 filed, 2 dropped" in text_of(shown)
+        assert "threads you left: 1 filed, 4 dropped" in text_of(shown)
         filed, dropped = shown.split("dropped, and why")
         assert f'<a href="{(tickets / "the-lamps-name.md").as_uri()}">' in filed and "what if the lamp had a name" in filed and "priority 3: a happy aside" in filed
         assert "Paint it red" in dropped and "<span>it is red already</span>" in dropped and "typed no such words" in dropped
@@ -223,6 +238,15 @@ def test_a_ticket_the_tracker_refuses_is_said_with_its_words(home: Path, machine
     assert "is already a ticket" in tasks(home)
 
 
+@pytest.mark.parametrize("message", ["retire the-lamps-name: finished\n", "retire 4 finished trees\n\nthe-lamps-name\n"])
+def test_a_ticket_that_was_built_and_retired_is_shown_as_finished_and_not_as_dropped(home: Path, machine: Machine, monkeypatch, message: str) -> None:
+    said(home, *LAMP_TALK)
+    read(home)
+    monkeypatch.setattr(subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, message, ""))
+    shown = text_of(tasks(home))
+    assert "threads you left: 1 filed" in shown and "dropped" not in shown and "finished" in shown
+
+
 def test_a_ticket_taken_out_with_no_commit_has_no_reason(home: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
     said(home, *LAMP_TALK)
     read(home)
@@ -233,8 +257,8 @@ def test_a_ticket_taken_out_with_no_commit_has_no_reason(home: Path, machine: Ma
 def test_nothing_found_is_said_and_shows_nothing(home: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     said(home, *LAMP_TALK)
     machine.answer["threads"] = []
-    monkeypatch.setattr(sys, "argv", ["thread_reader.py", OLD, str(home.parent / "lamp" / "agent"), *HANDOFF])
-    reader.main()
+    monkeypatch.setattr(sys, "argv", ["thread_reader.py", str(home / "session-pages" / OLD), str(home.parent / "lamp" / "agent"), *HANDOFF])
+    runpy.run_path(reader.__file__, run_name="__main__")
     assert "left no thread" in capsys.readouterr().out and "threads" not in text_of(tasks(home))
 
 
@@ -258,18 +282,16 @@ def test_a_reading_that_fails_is_said_and_can_be_run_again(home: Path, machine: 
         read(home)
 
 
-def test_a_session_with_no_transcript_or_no_page_here_is_said(home: Path, machine: Machine) -> None:
+def test_a_session_with_no_transcript_is_said(home: Path, machine: Machine) -> None:
     (home / "projects" / "-lamp" / f"{OLD}.jsonl").unlink()
     with pytest.raises(SystemExit, match="no transcript"):
         read(home)
-    with pytest.raises(SystemExit, match="no page"):
-        reader.read_and_file("4", home, *HANDOFF)
 
 
 def test_a_handoff_the_commit_does_not_hold_is_said_on_the_page(home: Path, machine: Machine) -> None:
     said(home, *LAMP_TALK)
     with pytest.raises(SystemExit, match="no such path"):
-        reader.read_and_file(OLD, home.parent / "lamp" / "agent", "beef", "handoffs/x.md")
+        reader.read_and_file(home / "session-pages" / OLD, home.parent / "lamp" / "agent", "beef", "handoffs/x.md")
     assert "no such path" in tasks(home)
 
 
@@ -281,8 +303,8 @@ def started() -> Callable:
     """Stands in for `pickup.start_job`, and keeps the commands it was given; the job starts unless told why not."""
     def starts(name: str, *command: str) -> Callable[[], str]:
         starts.commands.append((name, *command))
-        return lambda: starts.why
-    starts.commands, starts.why = [], ""
+        return lambda: starts.wait()
+    starts.commands, starts.why, starts.wait = [], "", lambda: starts.why
     return starts
 
 
@@ -291,7 +313,7 @@ def test_a_context_is_read_once_whichever_of_its_handoffs_is_picked_up_first(hom
     one = home.parent / "lamp" / "agent" / "handoffs" / "one.md"
     told, wait = pickup.read_for_threads(one, OLD, started)
     wait()
-    assert started.commands == [("threads-of-10000000", str(pickup.READER), OLD, str(one.parents[1]), "beef", "handoffs/one.md")]
+    assert started.commands == [("threads-of-10000000", str(pickup.READER), str(home / "session-pages" / OLD), str(one.parents[1]), "beef", "handoffs/one.md")]
     assert "`job log threads-of-10000000 all`" in told and "is being read for your threads" in tasks(home)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", THIRD)
     assert pickup.read_for_threads(one.with_name("two.md"), OLD, started)[0] == "" and len(started.commands) == 1
@@ -299,11 +321,20 @@ def test_a_context_is_read_once_whichever_of_its_handoffs_is_picked_up_first(hom
 
 
 def test_a_reader_that_does_not_start_is_said_and_the_handoff_stands(home: Path, machine: Machine, started, monkeypatch, capsys) -> None:
-    monkeypatch.setattr(pickup, "git", lambda *_: subprocess.CompletedProcess([], 0, "beef\n", ""))
+    handoff = home.parent / "lamp" / "agent" / "handoffs" / "one.md"
+    handoff.parent.mkdir()
+    handoff.write_text(f"---\nsession: {OLD}\n---\n\nThe dimmer is next.\n")
+    monkeypatch.setattr(pickup, "git", lambda *_: subprocess.CompletedProcess([], 0, "", ""))
+    monkeypatch.setattr(pickup, "brings", lambda text: ("", home / "session-pages" / NEW / "turns" / "00.md"))
     started.why = "no tmux"
-    _, wait = pickup.read_for_threads(home.parent / "lamp" / "agent" / "handoffs" / "one.md", OLD, started)
-    wait()
-    assert "no tmux" in capsys.readouterr().err and "no tmux" in tasks(home)
+    printed, drawn = [], []
+    waits = started.wait
+    started.wait = lambda: printed.append(capsys.readouterr().out) or waits()
+    assert not pickup.pick_up(handoff, lambda *pages: drawn.append((tasks(home), pages[0].name)), started)
+    assert printed[0].endswith("The dimmer is next.\n"), "before anything waits on the job"
+    assert "no tmux" in capsys.readouterr().err
+    [(first, _), (last, whose)] = drawn
+    assert "is being read for your threads" in first and "no tmux" in last and whose == NEW, "the page is drawn again with why"
 
 
 @pytest.mark.parametrize("before, off", [("", ""), (THIRD, ""), (OLD, "off")], ids=["it names no session", "this session continues another", "switched off"])

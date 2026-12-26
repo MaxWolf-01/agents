@@ -72,13 +72,15 @@ def main() -> None:
     if not (sessions := args.sessions or tuple(dict.fromkeys(row["session"] for row in verdicts))):
         sys.exit("name a session, or --verdicts")
     with ThreadPoolExecutor(5) as pool:
-        checked = list(pool.map(lambda s: check(s, [v for v in verdicts if s.startswith(v["session"])]), sessions * args.runs))
+        checked = list(pool.map(lambda s: check(s, verdicts), sessions * args.runs))
     print(json.dumps(checked, ensure_ascii=False, indent=1) if args.json else "\n".join(report(checked, verdicts, args.trial, args.runs)))
 
 
-def check(session: str, verdicts: list[dict]) -> dict:
+def check(session: str, judged: list[dict]) -> dict:
+    """What the reader finds in the session on this host whose id opens with `session`, held against those of the verdicts that are its."""
     try:
         whole, transcript = recorded(session)
+        verdicts = [v for v in judged if whole.startswith(v["session"])]
         handoff, at = last_handoff(whole, reader.touched(read_transcript(transcript)))
         found = reader.read_session_of(whole, handoff, at)
         same = pair(found.threads, verdicts) if found.threads and verdicts else [None] * len(found.threads)
@@ -86,7 +88,7 @@ def check(session: str, verdicts: list[dict]) -> dict:
         return {"session": session, "failed": str(e) or repr(e), "employers_work": False, "trackers": [], "cost_usd": 0, "missed": [], "raised": []}
     raised = [{"is": NEW if n is None else kind(verdicts[n]), "verdict": None if n is None else verdicts[n]["thread"], "users_words": reader.theirs(t["words"], found), **t}
               for t, n in zip(found.threads, same)]
-    return {"session": session, "failed": "", "employers_work": found.employers_work, "trackers": list(found.projects), "cost_usd": found.cost,
+    return {"session": whole, "failed": "", "employers_work": found.employers_work, "trackers": list(found.projects), "cost_usd": found.cost,
             "missed": [v["thread"] for n, v in enumerate(verdicts) if kind(v) == KNOWN and n not in same], "raised": raised}
 
 

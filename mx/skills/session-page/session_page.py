@@ -2349,7 +2349,7 @@ def threads_list(threads: Threads | None) -> str:
         title = f'<a href="{esc(Path(t.ticket).as_uri())}">{esc(t.title)}</a>' if t.ticket and not t.left else esc(t.title)
         return f'<p class="t-thread">{title}<q>{esc(t.words)}</q><span>{esc(t.left or t.note)}</span></p>'
 
-    tickets, others = [t for t in threads.found if t.ticket and not t.left], [t for t in threads.found if not t.ticket or t.left]
+    tickets, others = [t for t in threads.found if not t.dropped], [t for t in threads.found if t.dropped]
     says = ", ".join(f"{len(some)} {became}" for some, became in ((tickets, "filed"), (others, "dropped")) if some)
     dropped = '<p class="t-thread-head v-meta">dropped, and why</p>' if tickets and others else ""
     return rest_of("threads", f"threads you left: {says}", "".join(map(row, tickets)) + dropped + "".join(map(row, others)), opened=True)

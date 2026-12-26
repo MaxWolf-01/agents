@@ -23,6 +23,11 @@ class Thread:
     note: str = ""  # its priority and the reason for it, or why no ticket was filed
     left: str = ""  # what the commit says that took the ticket out of its tracker; empty while it is there
 
+    @property
+    def dropped(self) -> bool:
+        """Whether it has no ticket, or one that left unfinished: `tracker retire` words the commit that takes out a finished one."""
+        return not self.ticket or bool(self.left) and not self.left.startswith("retire ")
+
 
 @dataclass(frozen=True)
 class Threads:

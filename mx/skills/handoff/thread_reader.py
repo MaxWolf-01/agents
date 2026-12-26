@@ -19,7 +19,7 @@ reading succeeded is refused.
 
 Examples:
 
-    thread_reader.py 46944b2a-c996-4889-b308-48c1d884a675 ~/lamp/agent 3f2a91c handoffs/2026-10-06-ledger.md
+    thread_reader.py ~/.claude/session-pages/46944b2a-c996-4889-b308-48c1d884a675 ~/lamp/agent 3f2a91c handoffs/2026-10-06-ledger.md
 """
 
 import json
@@ -39,10 +39,10 @@ import tyro
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / beside) for beside in ("skills/session-page", "skills/tracker", "adapters")]
 import found_threads  # noqa: E402
 from agent_repo import TICKETS, tickets_at  # noqa: E402
-from base_harness import home as account, homes, read_transcript, transcript_of  # noqa: E402
+from base_harness import homes, read_transcript, transcript_of  # noqa: E402
 from earlier import OWN  # noqa: E402
 from found_threads import THREADS, Thread  # noqa: E402
-from session_page import PAGE, located, pages_directory, said, successors  # noqa: E402
+from session_page import PAGE, said, successors  # noqa: E402
 
 INSTRUCTIONS = Path(__file__).with_name("READER.md")
 MODEL_RUNS = Path(__file__).resolve().parents[1] / "model-runs" / "model-runs"
@@ -54,6 +54,7 @@ OPENING = 260  # characters of a ticket's brief
 RETIRED_DAYS = 40  # how long a ticket that left its tracker is still listed
 WORK = Path.home() / "work"  # where the projects of the user's employer are
 PICKED_UP = "Continue from "  # what the line a pickup starts on opens with, which no user worded
+QUOTED = re.compile(r'"[^"\n]+"|“[^”]+”|^>.*', re.M)
 NAMED = re.compile(r"(?<![\w.~/-])(?:~|/)[\w.@+/-]+")  # an absolute path in a tool call's input
 
 
@@ -79,8 +80,8 @@ class Found:
 
 @dataclass(frozen=True)
 class Args:
-    session: Annotated[str, tyro.conf.Positional]
-    """The id of the session that wrote the handoff."""
+    directory: Annotated[Path, tyro.conf.Positional]
+    """The directory of the session that wrote the handoff, which holds its page and is named by its id."""
     repo: Annotated[Path, tyro.conf.Positional]
     """The agent repo that holds the handoff."""
     commit: Annotated[str, tyro.conf.Positional]
@@ -91,14 +92,12 @@ class Args:
 
 def main() -> None:
     args = tyro.cli(Args, description=__doc__)
-    print(read_and_file(args.session, args.repo, args.commit, args.name))
+    print(read_and_file(args.directory, args.repo, args.commit, args.name))
 
 
-def read_and_file(session: str, repo: Path, commit: str, name: str) -> str:
+def read_and_file(directory: Path, repo: Path, commit: str, name: str) -> str:
     """What was made of the session's threads, as the session that picked the handoff up reads it."""
-    directory = located(pages_directory(account(), session), session)
-    if directory is None:
-        sys.exit(f"thread_reader.py: session {session} has no page on this host, so what is found could not be shown")
+    session = directory.name
     before = found_threads.read(directory)
     if before and before.ended and not before.failed:
         sys.exit(f"thread_reader.py: session {session} was read already: {directory / THREADS}")
@@ -285,7 +284,8 @@ def filed(thread: dict, found: Found) -> Thread:
 
 
 def theirs(words: str, found: Found) -> bool:
-    return any(squeezed(words) in squeezed(text) for text in (*(text for _, text in found.typed), found.handoff.text))
+    """Whether the user typed the words, or the handoff has them in quotes."""
+    return bool(said := squeezed(words)) and any(said in squeezed(text) for text in (*(text for _, text in found.typed), *QUOTED.findall(found.handoff.text)))
 
 
 def brief(thread: dict, found: Found) -> str:
