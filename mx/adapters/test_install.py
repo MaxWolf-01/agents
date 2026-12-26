@@ -220,6 +220,7 @@ def test_pi_lists_each_file_given_for_its_extension(home: Path) -> None:
 def test_each_skill_of_a_directory_is_linked_into_the_profile(home: Path) -> None:
     (home / "skills/mine").mkdir(parents=True)
     (home / "skills/README.md").touch()
+    (home / "skills/.git").mkdir()  # linked, it would make the profile's own skills directory that repo
     Claude(skills=(Path("~/skills"),)).place()
     linked = home / ".claude/skills"
     assert [p.name for p in linked.iterdir()] == ["mine"]

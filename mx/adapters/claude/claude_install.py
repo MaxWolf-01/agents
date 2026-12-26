@@ -36,7 +36,7 @@ class Install:
         for name in ("settings.json", "commands", "output-styles", *(["mcp.json"] if home == default() else [])):
             link(home / name, source / name)
         import_into(home / "CLAUDE.md", [source / "CLAUDE.md", *also])
-        for skill in (skill for directory in skills for skill in sorted(directory.glob("*/"))):
+        for skill in (skill for directory in skills for skill in sorted(directory.glob("[!.]*/"))):
             link(home / "skills" / skill.name, skill)
         return home
 
