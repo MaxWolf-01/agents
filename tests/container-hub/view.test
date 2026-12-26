@@ -268,13 +268,14 @@ exit 1
         answer = self.api("/api/open", {"target": str(target), "session": session, **extra})
         return f"{answer['unit']}~{answer['id']}"
 
-    def listen(self) -> list[dict]:
-        """What the hub tells its listeners from now on, as it tells them, the way a hub tab hears it."""
+    def listen(self, path: str = "/events") -> list[dict]:
+        """What the hub tells its listeners from now on, as it tells them, the way a hub tab hears it; at another path,
+        what a peer tells through its relay."""
         events, listening = [], threading.Event()
 
         def stream() -> None:
             try:
-                with urllib.request.urlopen(self.origin + "/events") as r:
+                with urllib.request.urlopen(self.origin + path) as r:
                     for line in r:
                         listening.set()
                         if line.startswith(b"data:"):
@@ -2372,6 +2373,127 @@ def a_reload_while_the_hub_restarts(w: World) -> None:
     w.start_hub()
     settles("once the hub answers, the reloaded tab is in the unit, its session page in the sidebar",
             [ORCHESTRATOR, w.session_url(w.pages[0])], lambda: [w.current(page), w.sidebar_url(page)], within=20)
+    page.close()
+
+
+class Details:
+    """The details of units a page asks for, each held until its unit is given."""
+
+    def __init__(self, page, *given: str):
+        self.page, self.given, self.asked, self.held = page, set(given), [], {}
+        page.route("**/api/u/*", self.answer)
+
+    def answer(self, route) -> None:
+        self.asked.append(unit := route.request.url.rpartition("/")[2])
+        if unit in self.given:
+            route.continue_()
+        else:
+            self.held.setdefault(unit, []).append(route)
+
+    def give(self, *units: str) -> None:
+        self.given.update(units)
+        for route in [route for unit in units for route in self.held.pop(unit, [])]:
+            route.continue_()
+
+    def awaited(self, unit: str | None = None) -> str:
+        """The unit whose details the page waits for, or that one's, once it asks."""
+        until(lambda: (unit in self.held if unit else self.held) or self.page.evaluate("false"), "the tab to ask for a unit's details")
+        return unit or next(iter(self.held))
+
+
+@scenario
+def a_tab_draws_before_every_detail_is_read(w: World) -> None:
+    """a-tab-draws-before-every-detail-is-read: while the hub gives the details of the unit you are in and of no other,
+    a tab opened afresh shows every session of this host, and a click on one shows its page once its own come. Each
+    unit's are read once, and again only where they changed: after the stream was cut, too."""
+    many = [session_id(n) for n in range(0x10, 0x16)]
+    for n, session in enumerate(many):
+        w.registered(session, w.t0 - 300 - n)
+        w.opened(w.page(f"show/unit-{n}/index.html", f"<h1>unit {n}</h1>"), session)
+    w.enter()
+    w.view.goto("about:blank")  # so that no other tab reads
+    page, indexed = w.context.new_page(), []
+    details = Details(page, ORCHESTRATOR)
+    page.on("requestfinished", lambda r: r.url.endswith("/api/hub") and indexed.append(r))
+    page.on("pageerror", lambda e: w.errors.append(str(e)))
+    click = lambda session: page.locator(f'#units button[data-session="{session}"] .name').click()
+    shown = lambda session: w.frame_at(f"/unit-{many.index(session)}/index.html", page).inner_text("h1")
+    asked_for = lambda: page.evaluate("fetch('/api/hub').then((r) => r.json())") and details.asked  # past what the read before asks for
+
+    page.goto(w.origin + "/", wait_until="commit")
+    page.wait_for_function("document.querySelectorAll('#units .nav[data-session]').length === 7", timeout=20000)
+    w.frame_at("/map-columns/index.html", page)
+    waited_on = details.awaited()
+    check("with no other unit's details in, a fresh tab shows every session, and the pages of the unit it is in, whose "
+          "details it asked for first", ([ORCHESTRATOR], ORCHESTRATOR), (details.asked[:1], w.current(page)))
+    clicked = next(s for s in reversed(many) if s != waited_on)
+    click(clicked)
+    details.give(details.awaited(clicked))
+    check("a click on a session whose details are not in shows its page, the others' still on their way", f"unit {many.index(clicked)}", shown(clicked))
+    details.give(waited_on)
+    details.awaited()
+    click(waited_on)
+    check("...as does one on a session whose details came before the others'", f"unit {many.index(waited_on)}", shown(waited_on))
+    details.give(*many)
+    settles("the others' pages join the layout once theirs come", 7, lambda: page.evaluate("new Set(ws.views().map(v => v.params.group)).size"))
+    until(lambda: len(indexed) >= 2 or page.evaluate("false"), "the tab to read the hub again once its event stream has opened")
+    check("the tab read the details of each unit once", sorted([ORCHESTRATOR, *many]), sorted(asked_for()))
+
+    first, second = many[2:4]
+    details.asked.clear()
+    details.given -= {first, second}
+    w.kill_hub()
+    for session in (first, second):
+        fakes.page(w.home / ".claude/session-pages" / session / "index.html", "<!doctype html><h1>its turns</h1>")
+    settles("the tab says the hub is down", True, lambda: page.evaluate("document.getElementById('status').classList.contains('lost')"))
+    reads = []  # the tab's reads of the hub once it is back, the first alone answered: no event of the hub's names the two
+    page.route("**/api/hub", lambda route: reads.append(route) or (len(reads) == 1 and route.continue_()))
+    w.start_hub()
+    details.awaited(first)
+    click(second)
+    details.give(details.awaited(second))
+    settles("the hub back, a click on a session whose details changed meanwhile shows them, another's still on their way",
+            True, lambda: (w.sidebar_url(page) or "").endswith(f"/{second}/index.html"))
+    details.give(first)
+    page.unroute("**/api/hub")
+    for route in reads[1:]:
+        route.continue_()
+    settles("...and that one's come too", True,
+            lambda: page.evaluate(f"wc.state.units.find((u) => u.unit === {json.dumps(first)}).session_page.url").endswith("/index.html"))
+    # ORCHESTRATOR's change with the tracker's answer, which a hub started anew has yet to ask for
+    check("...the tab having read each of the two once, and none that stayed as it was", [first, second],
+          sorted(unit for unit in asked_for() if unit != ORCHESTRATOR))
+    page.close()
+
+
+@scenario
+def an_account_hidden_while_its_details_come(w: World) -> None:
+    """The details of a unit whose account was hidden after the tab asked for them hold up no other unit's."""
+    waiting, work = session_id(0x10), "77777777-0000-4000-8000-000000000077"
+    w.registered(waiting, w.t0 - 300)
+    w.opened(w.page("show/unit-0/index.html", "<h1>unit 0</h1>"), waiting)
+    w.registered(work, w.t0 - 307, account=".claude-work")
+    w.opened(w.page("show/unit-7/index.html", "<h1>unit 7</h1>"), work)
+    fakes.kept_status(w.home, work, w.home / ".claude-work", time.time(), limits=[fakes.week_limit(10, time.time() + 3700)])
+    w.view.goto("about:blank")
+    page, indexed = w.context.new_page(), []
+    details = Details(page, ORCHESTRATOR)
+    page.on("requestfinished", lambda r: r.url.endswith("/api/hub") and indexed.append(r))
+    page.on("pageerror", lambda e: w.errors.append(str(e)))
+    page.goto(w.origin + "/", wait_until="commit")
+    details.awaited(waiting)
+    until(lambda: len(indexed) >= 2 or page.evaluate("false"), "the tab to read the hub again once its event stream has opened")
+    page.locator(f'#units button[data-session="{work}"] .name').click()
+    details.awaited(work)
+    before = len(indexed)
+    w.opened(w.page("show/map-columns/news.html", "<h1>news</h1>"))
+    until(lambda: len(indexed) > before or page.evaluate("false"), "the tab to read the hub after the details were asked for")
+    details.give(waiting)
+    page.locator("#limits").click()
+    page.locator('#usage button.account:text-is("work")').click()
+    settles("the account hidden, its session leaves the rail", False, lambda: work in w.rail_units(page))
+    details.give(work)
+    check("the other session's page joins the layout", "unit 0", w.frame_at("/unit-0/index.html", page).inner_text("h1"))
     page.close()
 
 
@@ -5013,6 +5135,41 @@ def a_peer_whose_units_details_do_not_come(w: World) -> None:
         settles("...and the laptop's, whose index answers", len(FAR), lambda: page.evaluate(f"{ON_RAIL}('laptop')"), within=3)
         soon("...a click on one of this host's shows its page", gone_to(page, SECOND, ORCHESTRATOR), clicks)
         soon("...and an event of this host is on its rail", told_of_pc(w, page), told)
+        page.close()
+
+
+@scenario
+def a_peer_of_another_version(w: World) -> None:
+    """The laptop's hub names no digest of its units' details, as one of another version does not: the tab reads again
+    those its events name, each of two changed at once, though a newer event cuts the reading of them short."""
+    with slow_line(w):
+        page, holding, held = w.context.new_page(), set(), []
+
+        def without_digests(route) -> None:
+            if route.request.url.rpartition("/")[2] in holding:
+                return held.append(route)
+            answer = route.fetch()
+            body = {k: v for k, v in answer.json().items() if k != "digest"}
+            if "units" in body:
+                body["units"] = [{k: v for k, v in u.items() if k != "digest"} for u in body["units"]]
+            route.fulfill(response=answer, json=body)
+
+        page.route(re.compile(r"/h/laptop/api/(hub|u/.*)$"), without_digests)
+        page.on("pageerror", lambda e: w.errors.append(str(e)))
+        page.goto(w.origin + "/", wait_until="commit")
+        page.wait_for_function(f"window.wc && ws.views().filter(v => v.params.group.startsWith('laptop/')).length === {len(FAR)}", timeout=30000)
+        paged = lambda n: page.evaluate(f"wc.state.units.find((u) => u.unit === 'laptop/{FAR[n]}').session_page.url").endswith(f"/{FAR[n]}/index.html")
+        rendered = lambda n: fakes.page(w.scratch / "laptop/home/.claude/session-pages" / FAR[n] / "index.html", "<!doctype html><h1>its turns</h1>")
+        events = w.listen("/h/laptop/events")
+        holding.add(FAR[1])
+        rendered(1), rendered(3)
+        until(lambda: held or page.evaluate("false"), "the tab to ask for the details of the first unit named")
+        rendered(5)
+        until(lambda: any(FAR[5] in e.get("units", ()) for e in events) or page.evaluate("false"), "the laptop to tell of the third")
+        holding.clear()
+        for route in held:
+            without_digests(route)
+        settles("each unit's session page is in the tab once it is written", [True] * 3, lambda: [paged(n) for n in (1, 3, 5)], within=20)
         page.close()
 
 

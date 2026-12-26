@@ -499,10 +499,12 @@ def test_a_units_view_and_the_rail_are_a_function_of_what_is_on_disk_and_the_tim
     """The world's sessions run, and open and close its pages, at times a fixed clock gives, and leave session pages,
     transcripts and statusline files behind them. Read again with nothing changed, the hub builds no unit again. Then
     every kind of change in CHANGES happens, one at a time in some order, and the clock moves on. After each, the hub
-    that kept what it read before shows what a hub loaded anew on the same state shows, and a hub tab listening all
-    along is told what it is due (event_due). That hub hears the disk (its WATCH on): once it has read the world, a
-    read with nothing changed reads no unit, and each read after a change reads only the units the kernel's notices
-    name, so a change whose files the watch does not listen to shows. No session here runs in a tmux pane, so no unit
+    that kept what it read before shows what a hub loaded anew on the same state shows, and so does each unit asked for
+    alone before anything else is read. A hub tab listening all along is told what it is due (event_due). That hub hears
+    the disk (its WATCH on): once it has read the world, a read with nothing changed reads no unit, and each read after a
+    change reads only the units the kernel's notices name, so a change whose files the watch does not listen to shows.
+    Asked for each unit alone, it reads the hub once where something changed or a read of everything is due, else not
+    at all. No session here runs in a tmux pane, so no unit
     offers a handoff."""
 
     @checked(8)
@@ -523,6 +525,8 @@ def test_a_units_view_and_the_rail_are_a_function_of_what_is_on_disk_and_the_tim
              ["watch", "status"], random.Random(55))
     def same(world, steps, every, again, rng):
         hub = fresh_hub(w)  # whose view is this world's alone
+        numberless = lambda view: {u["unit"]: {**u, "number": None} for u in view["units"]}
+        alone = lambda view, hub=hub: {u["unit"]: hub.module.unit_read(u["unit"]) for u in view["units"]}
         placed = place(world, w)
         registry = running(placed, rng)
         lived(placed, rng)
@@ -549,15 +553,26 @@ def test_a_units_view_and_the_rail_are_a_function_of_what_is_on_disk_and_the_tim
             with fakes.Reads(hub.module) as read:
                 assert hub.view() == first
                 assert len(read.heard) == 1 and not read, f"read {read} with nothing changed"
+                assert alone(first) == numberless(first)
+                assert len(read.heard) == 1 and not read, f"asked for each unit alone, read {read} with nothing changed"
+                hub.module.WATCH.whole = True  # as the backstop, or a notice lost, has it
+                assert alone(first) == numberless(first)
+                assert first["units"] == [] or None in read.heard, "asked for a unit alone, left a read of everything that is due"
             done, heard, before = [], hub.module.view_digest(), first
             for what in [*every, *again]:
                 change(hub, placed, registry, what, rng)
                 done.append(what)
                 hub.clock.tick(rng.randrange(1, 10**5))
                 with fakes.Reads(hub.module) as read:
+                    by_itself = alone(before)
                     warm = hub.view()
-                cold = hub.restarted().view()
-                assert hub.module.WATCH.on and len(read.heard) == 1 and None not in read.heard, f"after {done}: read it all"
+                    again_read = len(read.heard)
+                    alone(warm)
+                    assert len(read.heard) <= again_read + 1, f"after {done}: a read of the hub for each unit asked for alone"
+                anew = hub.restarted()
+                cold = anew.view()
+                assert hub.module.WATCH.on and None not in read.heard, f"after {done}: read it all"
+                assert by_itself == alone(before, anew), f"after {done}"
                 assert warm == cold, f"after {done}\n      kept {json.dumps(warm, sort_keys=True)}\n      anew {json.dumps(cold, sort_keys=True)}"
                 now = hub.module.view_digest()
                 told, due = hub.module.disk_event(heard, now), event_due(hub, before, warm)
