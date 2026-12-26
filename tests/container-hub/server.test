@@ -2350,7 +2350,9 @@ def a_restart() -> None:
             heard = edited(2)
             settles("the hub's code changing meanwhile is heard", True, heard)
             told = []
-            for status in ("busy", "idle", "busy"):  # each a round of the disk watch, which a hub that did not wait would not live to
+            # each a round of the disk watch, which a hub that did not wait would not live to, and each a state the tab was
+            # not told before: one written and taken back within a round is no change, and the tab hears of none
+            for status in ("busy", "shell", "waiting"):
                 in_pane(RESTARTED, status)
                 told.append(next((event["type"] for line in tab if line.startswith(b"data:") and (event := json.loads(line[5:]))["type"] == "disk"), None))
             check("...the hub serving on, on the code it runs, while the hand-off is under way, a tab told what changes on disk",
