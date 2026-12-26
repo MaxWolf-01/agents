@@ -277,12 +277,14 @@ def render_session(directory: Path, transcript: Path, now: datetime | None = Non
 def write_page(session: "Session", now: datetime, before: Callable[[str], object] = lambda rendered: None) -> None:
     """Write the session's page and its tool-call log (`LOG`), with the images it shows, into its
     directory, the page last, so a page the hub reloads as it is written finds the log rendered with it, and whatever
-    `before` did with the rendered page."""
+    `before` did with the rendered page. Each lands whole, so a render cut short leaves the page that stood."""
     rendered = page(session, now)
     before(rendered)
     keep_images((image for steps in session.log.values() for step in steps for image in step.images), session.directory)
-    (session.directory / LOG).write_text(log_script(session))
-    (session.directory / PAGE).write_text(rendered)
+    for name, text in ((LOG, log_script(session)), (PAGE, rendered)):
+        part = session.directory / f"{name}.part"
+        part.write_text(text)
+        part.replace(session.directory / name)
 
 
 def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = ()) -> "Session":

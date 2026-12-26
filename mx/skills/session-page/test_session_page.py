@@ -21,6 +21,7 @@ test_reading.py checks.
 """
 
 import base64
+import errno
 import html
 import json
 import os
@@ -1348,6 +1349,23 @@ def test_a_transcript_that_holds_half_an_emoji_renders(worked_example: Path, tra
     record_5.write_text("---\ndate: 2026-09-23\nwritten: 2026-09-23T01:37:00+00:00\n---\n\n# Round 4\n")
     write_page(read_session(worked_example, longer), NOW)
     assert "the suite passed \ufffd" in (worked_example / LOG).read_text()
+
+
+def test_a_render_cut_short_leaves_the_page_that_stood(worked_example: Path, transcript: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A disk that fills, or a hook ended at its limit, as the page is written."""
+    session = read_session(worked_example, transcript)
+    write_page(session, NOW)
+    stood = {name: (worked_example / name).read_text() for name in (PAGE, LOG)}
+    whole = Path.write_text
+
+    def fills_up(path: Path, text: str, *args: object, **rest: object) -> int:
+        whole(path, text[: len(text) // 2], *args, **rest)
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", fills_up)
+    with pytest.raises(OSError):
+        write_page(session, NOW + timedelta(hours=1))
+    assert {name: (worked_example / name).read_text() for name in stood} == stood
 
 
 if __name__ == "__main__":
