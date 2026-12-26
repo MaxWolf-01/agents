@@ -103,6 +103,7 @@ def test_a_spawn_prints_its_report_path_and_the_subagent_runs_as_job_name_and_wr
     assert settings["claudeMdExcludes"] == [str(Path.home() / ".claude/CLAUDE.md")], "the user's own instructions stay out"
     assert message.startswith("Count the files.") and message.rstrip().endswith(f"Your report goes to {report}.")
     assert env["MX_SPAWNED"] == "1" and env["MX_ORIGIN_SESSION"] == CALLER
+    assert env["CLAUDE_CODE_RETRY_WATCHDOG"] == "1", "it waits out an outage"
     assert not {**CALLERS_SHELL, **AGYS_SHELL}.keys() & env.keys(), "the subagent is a session of its own"
     assert json.loads((stub / "runs.jsonl").read_text())["site"] == "spawn", "the run is logged by model-runs"
 

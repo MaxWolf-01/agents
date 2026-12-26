@@ -13,7 +13,7 @@ from base_harness import Ask, Launch, Reading, Refused
 HOLDS = (
     "--setting-sources", "--strict-mcp-config", "--permission-mode", "--allowedTools", "--disallowedTools", "--json-schema",
     "--session-id", "--fork-session", "--plugin-dir", "--no-session-persistence", "FORCE_PROMPT_CACHING_5M",
-    "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDECODE",
+    "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDECODE", "CLAUDE_CODE_RETRY_WATCHDOG", "CLAUDE_CODE_MAX_RETRIES",
 )
 # What Claude Code sets in its shells for the session they belong to.
 SESSION_VARIABLES = (
@@ -33,7 +33,13 @@ FLAGS = {
 HOLDS_TO = ("reads", "hides", "writes", "command", "refuse", "web")
 RULES = {"command": "Bash({})", "refuse": "Bash({})", "writes": "Edit(/{}/**)", "hides": "Read(/{}/**)"}
 # The needs another need's flags or the environment carry.
-CARRIED = ("plugin", "command-timeout", "subagents", "no-subagents", "short-cache", "apart")
+CARRIED = ("plugin", "command-timeout", "subagents", "no-subagents", "short-cache", "apart", "unwaited")
+# How long a run nobody waits on goes on retrying (https://code.claude.com/docs/en/errors#tune-retry-behavior).
+OUTLASTS = {
+    "CLAUDE_CODE_RETRY_WATCHDOG": "1",
+    "CLAUDE_CODE_MAX_RETRIES": "2000",  # at up to 38 s apart, about 19 hours without network
+    "CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS": "21600000",  # 6 hours: past any reset of the 5-hour session limit
+}
 # `--tools ""` and `--setting-sources ""` name what to load, and `--safe-mode` turns every customisation off, so a
 # tool or customisation a later Claude Code adds stays out too.
 BARE = ["--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--disable-slash-commands"]
@@ -106,6 +112,8 @@ def environment(ask: Ask) -> dict[str, str | None]:
     # FORCE_PROMPT_CACHING_5M (undocumented in Claude Code 2.1.309) writes the cache at the 5-minute rate, 1.25x input
     # instead of the 1-hour 2x. A tool call over 5 minutes makes the next call write its context again.
     env: dict[str, str | None] = {"FORCE_PROMPT_CACHING_5M": "1"} if "short-cache" in ask else {}
+    # Unset on any other run, which may be started from inside one that has them.
+    env |= OUTLASTS if "unwaited" in ask else dict.fromkeys(OUTLASTS)
     if "subagents" in ask:
         # Print mode otherwise stops a subagent still running 10 minutes after the last turn.
         env |= {"CLAUDE_CODE_SUBAGENT_MODEL": ask.get("subagents"), "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0"}

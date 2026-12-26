@@ -118,7 +118,7 @@ def main(args: Args) -> int:
     (run / "prompt.md").write_text(prompt)
     needs = [*which, "--model", args.model, "--effort", args.effort,
              "--permissions", "skip" if isolated() else "auto", "--inherit", "project", "--plugin", str(MX),
-             "--no-subagents", "--apart", "--append-system-prompt-file", str(run / "prompt.md"),
+             "--no-subagents", "--apart", "--unwaited", "--append-system-prompt-file", str(run / "prompt.md"),
              *(["--agent", args.agent] if args.agent else [])]
     origin = os.environ.get("MX_ORIGIN_SESSION") or caller
     (run / "run").write_text(launch(run, needs, origin))

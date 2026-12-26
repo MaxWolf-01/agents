@@ -386,7 +386,7 @@ def launch(review: Review, name: str) -> tuple[Path, list[str]]:
     return review.checkout if name == "tests" else review.root, [
         "bash", str(SKILLS / "model-runs" / "model-runs"), "run", "--site", "review", "--ticket", review.ticket or review.built,
         "--axis", name, "--range", review.range, "--model", run.model, "--effort", run.effort,
-        "--short-cache", "--inherit", "nothing", *allowed([*git_reads, "date"]),
+        "--short-cache", "--unwaited", "--inherit", "nothing", *allowed([*git_reads, "date"]),
         "--writes", str(review.dir), *allowed(after)]
 
 

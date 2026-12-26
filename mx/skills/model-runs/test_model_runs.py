@@ -534,6 +534,15 @@ def test_a_bare_run_runs_from_its_sites_own_empty_directory_every_time(tmp_path:
         launched(tmp_path, *bare, site="../elsewhere")
 
 
+def test_only_an_unwaited_run_outlasts_an_outage_even_where_it_starts_inside_another(tmp_path: Path) -> None:
+    outer, waited = launched(tmp_path, *ON_CLAUDE, "--unwaited").env, launched(tmp_path, *ON_CLAUDE).env
+    assert outer["CLAUDE_CODE_RETRY_WATCHDOG"] == "1"
+    assert int(outer["CLAUDE_CODE_MAX_RETRIES"]) * 32 > 12 * 3600, "a night offline, at the shortest delay measured late in an outage"
+    assert 5 * 3600_000 < int(outer["CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS"]) < 24 * 3600_000, "a session limit's reset, and no week"
+    inside = {name: value for name, value in (outer | waited).items() if value is not None}
+    assert not [name for name in inside if "RETR" in name], "a call somebody waits on takes nothing from the run it is started in"
+
+
 @pytest.mark.starts_process
 def test_a_run_starts_with_the_signals_and_the_directory_its_caller_would_have_given_it(tmp_path: Path) -> None:
     fake_claude(tmp_path, stream(INIT, RESULT), f'cp /proc/$$/status "{tmp_path}/status"; tr "\\0" "\\n" < /proc/$$/environ > "{tmp_path}/environ"')
