@@ -1,0 +1,234 @@
+"""drain/read-public: what it lists, does once and keeps, with the web and the model stood in for.
+Run: make test, or pytest on this file."""
+
+import fcntl
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from check import bin_module
+
+ROOT = Path(__file__).resolve().parent.parent
+public = bin_module("read-public", where=ROOT / "drain")
+API, RAW = "https://api.github.com", "https://raw.githubusercontent.com/max"
+REPO = {"name": "tool", "fork": False, "archived": False, "pushed_at": "2999-01-01T00:00:00Z", "default_branch": "main", "size": 9}
+FEED = """<rss xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><link>https://b.example</link>
+<item><title>Old</title><link>http://b.example/old</link><pubDate>Mon, 06 Jan 2020 10:00:00 GMT</pubDate></item>
+<item><title>Kites &amp; wind</title><link> https://b.example/kites </link><dc:date>2999-01-01</dc:date></item>
+<item><title>No link</title></item></channel></rss>"""
+ATOM = """<feed xmlns="http://www.w3.org/2005/Atom"><entry><title type="html">Atoms</title><updated>2021-01-01T00:00:00Z</updated>
+<link rel="edit" href="https://a.example/edit"/><link href="https://a.example/atoms"/></entry></feed>"""
+
+
+def blob(path: str, sha: str = "1", size: int = 5000, mode: str = "100644") -> dict:
+    return {"path": path, "type": "blob", "sha": sha, "size": size, "mode": mode}
+
+
+@pytest.fixture
+def desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
+    """`web` answers a URL with a text or raises what it holds, `asked` keeps what the model was given, `one` and `left` call a job."""
+    desk = SimpleNamespace(web={}, asked=[], answers=iter(()), home=tmp_path, monkeypatch=monkeypatch)
+
+    def fetch(url: str, headers: dict | None = None) -> bytes:
+        said = desk.web.get(url.partition("?")[0], public.Failed(f"{url}: HTTP 404"))
+        if isinstance(said, Exception):
+            raise said
+        return said if isinstance(said, bytes) else (said if isinstance(said, str) else json.dumps(said)).encode()
+
+    def ask(system: str, text: str) -> str:
+        desk.asked.append(text)
+        said = next(desk.answers, "It adds nothing.")
+        if isinstance(said, Exception):
+            raise said
+        return said
+
+    def run(job: str, **which: bool) -> list[dict]:
+        public.main(public.Args(job, "agy/gemini", **which))
+        return [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+    def ends(job: str, **which: bool) -> int | str:
+        with pytest.raises(SystemExit) as e:
+            run(job, **which)
+        desk.printed = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        return e.value.code
+
+    for name, value in {"DIR": tmp_path, "OWNER": "max", "fetch": fetch, "ask": ask}.items():
+        monkeypatch.setattr(public, name, value)
+    monkeypatch.delenv("DRAIN_ASIDE", raising=False)
+    desk.one, desk.left, desk.ends = lambda job: run(job, one=True), lambda job: run(job, left=True)[0], ends
+    desk.results = lambda job: [p.read_text() for p in (tmp_path / "results" / job).glob("*")]
+    return desk
+
+
+def older(desk, job: str, days: float) -> None:
+    """Has the job's list and results be `days` older."""
+    for path in [desk.home / f"read-public/{job}/list.json", *(desk.home / "results" / job).glob("*")]:
+        at = path.stat().st_mtime - days * 86400
+        os.utime(path, (at, at))
+
+
+def repos(desk, *files: dict, **repo: object) -> None:
+    desk.web |= {f"{API}/users/max/repos": [REPO | repo], f"{API}/repos/max/tool/git/trees/main": {"tree": list(files)}}
+    desk.web |= {f"{RAW}/tool/main/{f['path']}": f"text of {f['path']}" for f in files}
+
+
+def test_a_review_is_kept_with_what_stood_the_second_run_and_the_largest_file_goes_first(desk) -> None:
+    repos(desk, blob("small.py"), blob("bin/large", size=9000, mode="100755"))
+    assert desk.left("reviews") == {"new": 0, "backfill": 2}
+    desk.answers = iter(["1. It crashes. 2. It leaks.", "It crashes.\n\nRefuted: it does not leak."])
+    said = desk.one("reviews")
+    assert said == [{"title": "tool bin/large"}, {"item": "tool:bin/large", "title": "tool bin/large"}]
+    assert "text of bin/large" in desk.asked[1] and "It leaks." in desk.asked[1]
+    (kept,) = desk.results("reviews")
+    assert kept.startswith('---\nitem: "tool:bin/large"\n') and kept.endswith("---\n\nIt crashes.\n\nRefuted: it does not leak.\n")
+    assert desk.left("reviews") == {"new": 0, "backfill": 1}
+
+
+def test_a_file_without_a_defect_takes_one_run(desk) -> None:
+    repos(desk, blob("small.py"))
+    desk.answers = iter(["No defects found."])
+    desk.one("reviews")
+    assert len(desk.asked) == 1 and desk.ends("reviews", one=True) == 3
+
+
+def test_a_file_that_changed_is_read_again_after_30_days_and_is_new(desk) -> None:
+    repos(desk, blob("a.py"), blob("b.py"))
+    desk.one("reviews"), desk.one("reviews")
+    repos(desk, blob("a.py", sha="2"), blob("b.py"))
+    older(desk, "reviews", 1)
+    assert desk.left("reviews") == {"new": 0, "backfill": 0}
+    older(desk, "reviews", 31)
+    assert desk.left("reviews") == {"new": 1, "backfill": 0}
+
+
+@pytest.mark.parametrize("repo", [{"fork": True}, {"archived": True}, {"pushed_at": "2020-01-01T00:00:00Z"}, {"size": 0}])
+def test_a_repo_that_is_not_his_work_of_now_is_not_read(desk, repo: dict) -> None:
+    repos(desk, blob("a.py"), **repo)
+    assert desk.left("reviews") == {"new": 0, "backfill": 0}
+
+
+def test_only_source_a_person_wrote_is_reviewed(desk) -> None:
+    read = [blob("src/a.ts"), blob("bin/tool", mode="100755")]
+    repos(desk, *read, blob("notes.md"), blob("LICENSE"), blob("tests/check.py"), blob("src/a.test.ts"), blob("vendor/x.js"), blob("tiny.py", size=10),
+          blob("huge.py", size=10**6), blob("link.py", mode="120000"), {"path": "src", "type": "tree", "sha": "1", "mode": "040000"})
+    desk.left("reviews")
+    assert [i["id"] for i in json.loads((desk.home / "read-public/reviews/list.json").read_text())] == ["tool:src/a.ts", "tool:bin/tool"]
+
+
+def feeds(desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    desk.web |= {f"{RAW}/dotfiles/HEAD/nix/home/newsboat.nix": '{ url = "https://b.example/rss"; }\n{ url = "https://a.example/atom"; }\n{ url = "https://gone.example/"; }\n(feed "https://c.example/x.rss")',
+                 "https://b.example/rss": FEED, "https://a.example/atom": ATOM}
+    text = "Kites fly in wind. " * 40
+    monkeypatch.setitem(sys.modules, "trafilatura", SimpleNamespace(extract=lambda page, **_: text if b"kites" in page else ""))
+
+
+def test_the_newest_post_goes_first_and_a_quote_that_is_not_in_it_is_marked(desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    feeds(desk, monkeypatch)
+    desk.web["https://b.example/kites"] = "a page of kites"
+    assert desk.left("posts") == {"new": 1, "backfill": 2}, "the feed that is gone holds up no other"
+    desk.answers = iter(['It adds one thing.\n> "Kites fly … in Wind"\n> Kites sink.'])
+    assert desk.one("posts")[1] == {"item": "https://b.example/kites", "title": "Kites & wind"}
+    assert desk.results("posts")[0].endswith('> "Kites fly … in Wind"\n> Kites sink. (not in the text)\n')
+
+
+def test_a_page_with_no_text_fails_naming_its_item_and_one_set_aside_is_passed_over(desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    feeds(desk, monkeypatch)
+    desk.web["https://b.example/kites"] = "enable JavaScript"
+    assert "only 0 characters" in desk.ends("posts", one=True)
+    assert desk.printed[-1]["item"] == "https://b.example/kites" and desk.results("posts") == [] == desk.asked
+    monkeypatch.setenv("DRAIN_ASIDE", '["https://b.example/kites"]')
+    assert desk.left("posts") == {"new": 0, "backfill": 2}
+
+
+def test_a_connection_that_is_gone_is_no_items_fault(desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    desk.web[f"{RAW}/dotfiles/HEAD/nix/home/newsboat.nix"] = public.Offline("gone")
+    assert desk.ends("posts", left=True) == 4
+    feeds(desk, monkeypatch)
+    desk.left("posts")
+    older(desk, "posts", 1)
+    desk.web = {"https://b.example/kites": public.Offline("gone")} | dict.fromkeys([f"{RAW}/dotfiles/HEAD/nix/home/newsboat.nix"], public.Offline("gone"))
+    assert desk.left("posts") == {"new": 1, "backfill": 2}, "the last list stands"
+    assert desk.ends("posts", one=True) == 4 and [list(p) for p in desk.printed] == [["title"]]
+
+
+def test_an_item_another_call_holds_is_passed_over(desk) -> None:
+    repos(desk, blob("a.py", size=9000), blob("b.py"))
+    desk.left("reviews")
+    claims = desk.home / "read-public/reviews/claims"
+    claims.mkdir()
+    with (claims / public.file_name("tool:a.py")).open("w") as claim:
+        fcntl.flock(claim, fcntl.LOCK_EX)
+        assert desk.one("reviews")[1]["item"] == "tool:b.py"
+        assert desk.ends("reviews", one=True) == 3
+    assert desk.one("reviews")[1]["item"] == "tool:a.py"
+
+
+def test_a_model_run_that_fails_keeps_nothing(desk) -> None:
+    repos(desk, blob("a.py"))
+    desk.answers = iter(["1. It crashes.", public.Failed("signed out")])
+    assert "signed out" in desk.ends("reviews", one=True) and desk.printed[-1]["item"] == "tool:a.py" and desk.results("reviews") == []
+
+
+def test_the_papers_of_the_digest_are_read_page_by_page_and_the_key_goes_to_it_alone(desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert "needs $SCHOLAR_INBOX__REST_API_KEY" in desk.ends("papers", left=True)
+    monkeypatch.setenv("SCHOLAR_INBOX__REST_API_KEY", "secret")
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    paper = {"title": "On kites", "digest_date": today, "ranking_score": 0.2, "arxiv_id": "2612.1"}
+    desk.web["https://api.scholar-inbox.com/v1/digest"] = {"papers": [paper, paper | {"arxiv_id": "2612.2", "ranking_score": 0.9}, paper | {"arxiv_id": None}]}
+    desk.web["https://arxiv.org/pdf/2612.2"] = b"%PDF"
+    seen, fetch = {}, public.fetch
+    monkeypatch.setattr(public, "fetch", lambda url, headers=None: (seen.__setitem__(url.split("/")[2], headers), fetch(url, headers))[1])
+    monkeypatch.setitem(sys.modules, "pypdf", SimpleNamespace(PdfReader=lambda file: SimpleNamespace(
+        pages=[SimpleNamespace(extract_text=lambda: "wind " * 1000)] * 2)))
+    assert desk.left("papers") == {"new": 2, "backfill": 0}
+    assert desk.one("papers")[1]["item"] == "2612.2", "the one the digest ranks higher"
+    assert "[page 2]" in desk.asked[0] and "secret" not in desk.asked[0]
+    assert seen == {"api.scholar-inbox.com": {"X-API-Key": "secret"}, "arxiv.org": None}
+
+
+@pytest.mark.parametrize(("answer", "why"), [
+    (urllib.error.HTTPError("https://x", 404, "", None, None), public.Failed), (urllib.error.HTTPError("https://x", 429, "", None, None), public.Offline),
+    (urllib.error.HTTPError("https://x", 503, "", None, None), public.Offline), (urllib.error.URLError("no route"), public.Offline)])
+def test_what_a_server_refuses_is_the_items_fault_and_a_line_that_is_down_is_not(monkeypatch: pytest.MonkeyPatch, answer: Exception, why: type) -> None:
+    def urlopen(request, timeout):
+        assert request.full_url == "https://x/page"
+        raise answer
+
+    monkeypatch.setattr(public.urllib.request, "urlopen", urlopen)
+    with pytest.raises(why):
+        public.fetch("http://x/page")
+
+
+@pytest.mark.parametrize(("code", "said", "web", "why"), [(0, "an answer", None, None), (1, "", None, public.Failed), (0, " ", None, public.Failed),
+                                                          (1, "", public.Offline("gone"), public.Offline)])
+def test_the_model_gets_the_text_and_no_tool_and_a_run_that_failed_gives_no_answer(monkeypatch: pytest.MonkeyPatch, code, said, web, why) -> None:
+    def run(command, input, **_):
+        assert input == "the text" and {"--bare", "gemini-4-neon"} <= set(command)
+        return SimpleNamespace(returncode=code, stdout=said, stderr="")
+
+    def fetch(url: str) -> None:
+        if web:
+            raise web
+
+    monkeypatch.setattr(public.subprocess, "run", run)
+    monkeypatch.setattr(public, "fetch", fetch)
+    if why is None:
+        assert public.ask("the prompt", "the text") == said
+    else:
+        with pytest.raises(why):
+            public.ask("the prompt", "the text")
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_by_its_path_it_counts_what_the_web_has_for_it(tmp_path: Path) -> None:
+    done = subprocess.run([ROOT / "drain/read-public", "reviews", "--left", "--budget", "agy/gemini"], env={**os.environ, "DRAIN_DIR": str(tmp_path)},
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["backfill"] > 100

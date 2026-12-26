@@ -230,14 +230,16 @@ class Week:
     """A budget's week run forward by a stand-in clock: an item of each job costs its points and lasts its seconds, its
     points are used evenly while it runs, and max uses `his` points an hour beside them. The meter says nothing in
     `silent` and takes `lag` seconds to answer, and an item started in `offline` finds no connection when it is done and
-    costs nothing."""
+    costs nothing. `before` points were used when it begins, and where `five` is given, so many fill a five-hour window."""
 
     def __init__(self, rate: float, until: float, costs: dict[str, tuple[float, float]], his: float = 0,
-                 silent: tuple[float, float] = (0, 0), offline: tuple[float, float] = (0, 0), lag: float = 0):
+                 silent: tuple[float, float] = (0, 0), offline: tuple[float, float] = (0, 0), lag: float = 0,
+                 before: float = 0, five: float | None = None):
         self.state, self.jobs = drain.State(), {name: drain.Job(name, ("x",), (BUDGET,)) for name in costs}
         self.now, self.costs, self.his, self.silent, self.offline = 1000.0, costs, his, silent, offline
         self.lag, self.asked = lag, None  # the reading the meter has yet to give
         self.gone: set[str] = set()
+        self.before, self.five, self.window = before, five, (self.now, before)  # when the five-hour window began, and what was used by then
         self.starts: list[tuple[str, float]] = []
         off = {"rate": 0.0, "until": 100.0, "paused": False, "every_week": False}
         self.fold("limit", budget=BUDGET, **{"from": off, "to": {**off, "rate": rate, "until": until}})
@@ -246,8 +248,15 @@ class Week:
         self.state.fold({"at": self.now, "who": "loop", "type": kind, "why": "", **fields})
 
     def used(self) -> float:
-        return self.his * (self.now - 1000) / 3600 + sum(
+        return self.before + self.his * (self.now - 1000) / 3600 + sum(
             self.costs[job][0] * min((self.now - at) / self.costs[job][1], 1) for job, at in self.starts)
+
+    def five_hour(self) -> dict | None:
+        if self.five is None:
+            return None
+        if self.now >= self.window[0] + 5 * 3600:
+            self.window = (self.now, self.used())
+        return {"used": (self.used() - self.window[1]) / self.five * 100, "resets_at": self.window[0] + 5 * 3600}
 
     def points(self, since: float = 0, until: float = float("inf")) -> float:
         """What the items started in a time cost once they have ended."""
@@ -259,7 +268,7 @@ class Week:
         for run in [r for r in self.state.runs.values() if self.now - r.since >= self.costs[r.job][1]]:
             self.fold("end", run=run.run, outcome="offline" if run.run in self.gone else "done", item=run.run)
         if self.now % 120 == 0 and not self.silent[0] <= self.now <= self.silent[1]:
-            self.asked = {"read_at": self.now, "budgets": {BUDGET: {"used": self.used(), "resets_at": WEEK, "five_hour": None}}}
+            self.asked = {"read_at": self.now, "budgets": {BUDGET: {"used": self.used(), "resets_at": WEEK, "five_hour": self.five_hour()}}}
         if self.asked and self.now >= self.asked["read_at"] + self.lag:
             self.fold("reading", **self.asked)
             self.asked = None
@@ -307,6 +316,15 @@ def test_two_jobs_that_cost_unlike_amounts_keep_to_the_rate_together(rate, one, 
     # An hour may hold beside its rate the item at each end of it, and what the readings had yet to tell apart.
     for _, at in week.starts:
         assert week.points(at, at + 3600) <= rate * 1.1 + 2
+
+
+def test_a_week_at_half_a_day_before_its_reset_ends_above_90_inside_the_five_hour_limit() -> None:
+    # What Gemini showed on 2026-12-26: a review is about 0.2 points in 500 s, and a five-hour window holds a quarter of the week.
+    week = Week(1000, 97, {"reviews": (0.2, 500)}, before=50, five=25)
+    for _ in range(8640):
+        week.step()
+        assert week.five_hour()["used"] < 100
+    assert 90 < week.used() <= 97
 
 
 class Past:
@@ -942,6 +960,42 @@ def test_a_limit_ends_with_its_week_where_the_next_one_shows_before_the_reset_wa
     desktop.stand.run(lambda: desktop.stand.now > reset + 3600)
     budgets = json.loads(desktop.own.says("status", "--json"))["budgets"]
     assert (budgets[BUDGET]["rate"], budgets["agy/3p"]["rate"]) == (0, 5)
+
+
+def test_a_week_that_lapsed_says_what_held_its_last_day(desktop: Desktop) -> None:
+    began = desktop.stand.now
+    reset = began + 86400
+    desktop.answers["meter"] = lambda command: (0, json.dumps({b: {
+        "used": 0 if desktop.stand.now >= reset else 10 + 2 * len(desktop.paid), "resets_at": reset if desktop.stand.now < reset else reset + WEEK,
+        "five_hour": {"used": 90, "resets_at": began + 6 * 3600}} for b in command[1:]}), "")
+    desktop.own.says("set", BUDGET, "--rate", "1000000", "--until", "97")
+    desktop.stand.run(lambda: desktop.stand.now > reset + 600)
+    last = json.loads(desktop.own.says("status", "--json"))["budgets"][BUDGET]["last_week"]
+    assert last["used"] == 26 and list(last["held"])[:2] == ["no work", "the 5-hour limit"]
+    assert last["held"]["the 5-hour limit"] == pytest.approx(6, abs=0.2) and sum(last["held"].values()) == pytest.approx(24, abs=0.3)
+    assert "the week before ended at 26.0; its last day was held by no work for 1" in desktop.own.says("status")
+
+
+def test_the_results_of_a_job_are_listed_the_last_first_and_printed_whole(own) -> None:
+    kept = own.home / "state/results/posts"
+    kept.mkdir(parents=True)
+    for at, name in enumerate(("one", "two"), 1_800_000_000):
+        (kept / f"{name}.md").write_text(f'---\nitem: "https://x/{name}"\ntitle: "Post: {name}"\n---\n\nIt says {name}.\n')
+        os.utime(kept / f"{name}.md", (at, at))
+    (kept / ".half-written").write_text("---\n")
+    assert [json.loads(line)["title"] for line in own.says("results", "posts", "--json").splitlines()] == ["Post: two", "Post: one"]
+    assert own.says("results", "posts").splitlines()[1].endswith("  https://x/one  Post: one")
+    assert own.says("results", "posts", "https://x/two").endswith("\n\nIt says two.\n")
+    assert "has no result of three" in own.refuses("results", "posts", "three")
+
+
+def test_every_job_of_this_repo_loads_and_one_that_reads_public_text_alone_runs_on_gemini(own) -> None:
+    own.monkeypatch.setattr(drain, "JOBS", drain.REPO / "drain/jobs")
+    jobs, errors = drain.load_jobs()
+    assert errors == [] and {name for name, job in jobs.items() if job.budgets == (BUDGET,)} == {"reviews", "posts", "papers"}
+    for name in ("reviews", "posts", "papers"):
+        script, said = jobs[name].command[-2:]
+        assert said == name and os.access(script, os.X_OK) and Path(script).is_absolute()
 
 
 @pytest.mark.parametrize(("week", "why"), [*((week, "the meter said ") for week in (

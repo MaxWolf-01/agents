@@ -1,0 +1,375 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["tyro", "trafilatura", "pypdf"]
+# ///
+"""Three jobs of the drain that read public text with Gemini: the code of max's public repos, the posts of his feeds, and
+the papers of his scholar inbox.
+
+Each item is fetched from the web without a login, and the model run is given that text alone and no tool, so nothing
+private can reach it. The one key it holds, $SCHOLAR_INBOX__REST_API_KEY, lists the papers and goes nowhere else.
+
+    reviews   a source file of a public repo of $READ_PUBLIC_OWNER (default MaxWolf-01) that is no fork and was pushed to in the last 180
+              days: its defects, each held against the file by a second run. A file that changed is read again after 30 days.
+    posts     a post of the feeds in the newsboat.nix of that owner's dotfiles
+    papers    a paper on arXiv of the last 30 days' digests
+
+`--left` and `--one` are the drain's (`drain --help`, A job). A result is a file of $DRAIN_DIR/results/<job>/, which
+`drain results` lists and prints. What is new came up in the last seven days.
+
+Examples:
+
+    drain/read-public reviews --left --budget agy/gemini
+    drain/read-public posts --one --budget agy/gemini
+"""
+
+import fcntl
+import hashlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+from collections.abc import Callable
+from contextlib import suppress
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path, PurePosixPath
+from typing import Annotated, Literal
+from urllib.parse import quote
+
+import tyro
+from tyro.conf import Positional
+
+MODEL_RUNS = Path(__file__).resolve().parents[1] / "mx/bin/model-runs"
+DIR = Path(os.environ.get("DRAIN_DIR") or Path.home() / ".local/state/drain")
+OWNER = os.environ.get("READ_PUBLIC_OWNER") or "MaxWolf-01"
+MODEL, EFFORT = "gemini-4-neon", "high"
+DAY = 86400
+LIST_EVERY = 3600  # seconds a list counts; no feed, repo or digest tells when it has more
+RUN_WITHIN = 1500
+NOTHING, OFFLINE = 3, 4  # exit codes the drain knows
+
+
+@dataclass
+class Args:
+    job: Positional[Literal["reviews", "posts", "papers"]]
+    budget: Literal["agy/gemini"]
+    """The budget it runs on."""
+    left: bool = False
+    """Count what is left."""
+    one: bool = False
+    """Do one item."""
+
+
+def main(args: Args) -> None:
+    if args.left == args.one:
+        sys.exit("read-public: --left or --one")
+    job, now = JOBS[args.job], time.time()
+    try:
+        due = [i for i in listed(args.job, job, now) if is_due(args.job, i, now) and i.id not in aside()]
+        if args.left:
+            new = sum(i.at >= now - 7 * DAY for i in due)
+            print(json.dumps({"new": new, "backfill": len(due) - new}))
+        else:
+            do_one(args.job, job, sorted(due, key=lambda i: (-i.at, -i.weight)))
+    except Offline as e:
+        print(f"read-public: {e}", file=sys.stderr)
+        sys.exit(OFFLINE)
+
+
+@dataclass(frozen=True)
+class Item:
+    id: str
+    title: str
+    url: str
+    at: float = 0  # when it came up, 0 where it was there before the first list
+    weight: float = 0  # the greater goes first among those that came up together
+    version: str = ""
+
+
+@dataclass(frozen=True)
+class Job:
+    items: Callable[[float], list[Item]]
+    text: Callable[[Item], str]
+    read: Callable[[Item, str], str]
+
+
+def aside() -> list[str]:
+    return json.loads(os.environ.get("DRAIN_ASIDE") or "[]")
+
+
+# --- one item
+
+
+def do_one(name: str, job: Job, due: list[Item]) -> None:
+    claims = DIR / "read-public" / name / "claims"
+    claims.mkdir(parents=True, exist_ok=True)
+    for item in due:
+        # The kernel lets the claim go when this process ends, however it ends.
+        with (claims / file_name(item.id)).open("w") as claim:
+            try:
+                fcntl.flock(claim, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            if not is_due(name, item, time.time()):
+                continue
+            print(json.dumps({"title": item.title}), flush=True)
+            try:
+                keep(name, item, job.read(item, job.text(item)))
+            except Failed as e:
+                print(json.dumps({"item": item.id, "title": item.title}), flush=True)
+                sys.exit(f"read-public: {e}")
+            print(json.dumps({"item": item.id, "title": item.title}))
+            return
+    sys.exit(NOTHING)
+
+
+def file_name(id: str) -> str:
+    return f"{re.sub(r'[^A-Za-z0-9.]+', '-', id)[-80:].strip('-.')}-{hashlib.sha256(id.encode()).hexdigest()[:8]}.md"
+
+
+def result(name: str, item: Item) -> Path:
+    return DIR / "results" / name / file_name(item.id)
+
+
+def is_due(name: str, item: Item, now: float) -> bool:
+    try:
+        with result(name, item).open() as f:
+            head = f.read(4000)
+            read_at = os.fstat(f.fileno()).st_mtime
+    except FileNotFoundError:
+        return True
+    return f"\nversion: {json.dumps(item.version)}\n" not in head and read_at < now - 30 * DAY
+
+
+def keep(name: str, item: Item, said: str) -> None:
+    """The head's values are JSON, which is YAML too."""
+    head = {"item": item.id, "title": item.title, "url": item.url, "version": item.version, "model": f"{MODEL} {EFFORT}"}
+    write(result(name, item), "---\n" + "".join(f"{k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in head.items()) + f"---\n\n{said.strip()}\n")
+
+
+def write(path: Path, text: str) -> None:
+    """Whole or not at all."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=".", delete=False) as f:
+        f.write(text)
+    os.replace(f.name, path)
+
+
+# --- the list
+
+
+def listed(name: str, job: Job, now: float) -> list[Item]:
+    """The job's items, asked for again once the list is an hour old. One process asks, and the others wait for its list."""
+    path = DIR / "read-public" / name / "list.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with suppress(FileNotFoundError):
+            if path.stat().st_mtime > now - LIST_EVERY:
+                return read_list(path)
+        try:
+            items = job.items(now)
+        except Offline:
+            if path.exists():
+                return read_list(path)
+            raise
+        write(path, json.dumps([asdict(i) for i in items]))
+        return items
+
+
+def read_list(path: Path) -> list[Item]:
+    return [Item(**i) for i in json.loads(path.read_text())]
+
+
+# --- the web and the model
+
+
+class Offline(Exception):
+    """The connection is gone or a server refuses for now, which is no item's fault."""
+
+
+class Failed(Exception):
+    pass
+
+
+def fetch(url: str, headers: dict[str, str] | None = None) -> bytes:
+    if not url.startswith("https://"):
+        url = "https://" + url.removeprefix("http://")
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (read-public)", **(headers or {})}), timeout=60) as answer:
+            return answer.read()
+    except urllib.error.HTTPError as e:
+        raise (Offline if e.code == 429 or e.code >= 500 else Failed)(f"{url}: HTTP {e.code}") from None
+    except (OSError, ValueError) as e:
+        raise Offline(f"{url}: {e}") from None
+
+
+def ask(system: str, text: str) -> str:
+    run = subprocess.run([MODEL_RUNS, "run", "--site", "drain", "--model", MODEL, "--effort", EFFORT, "--timeout", str(RUN_WITHIN),
+                          "--bare", "--system-prompt", system], input=text, capture_output=True, text=True)
+    if run.returncode or not run.stdout.strip():
+        fetch("https://api.github.com/zen")  # raises where the connection is what failed
+        raise Failed(run.stderr.strip()[-1500:] or f"the model run exited {run.returncode} and said nothing")
+    return run.stdout
+
+
+# --- reviews
+
+SOURCE = {".py", ".ts", ".tsx", ".js", ".mjs", ".sh", ".bash", ".zsh", ".nix", ".rs", ".go", ".java", ".lua", ".c", ".cpp"}
+NOT_READ = re.compile(r"(^|/)(tests?|fixtures?|vendor|node_modules|dist|build|old|archive|resources|prototypes?|examples?)/|(^|/)(test_|conftest)|\.(test|full|min|d)\.")
+
+
+def repo_files(now: float) -> list[Item]:
+    path = DIR / "read-public/reviews/list.json"
+    before = {(i.id, i.version): i.at for i in read_list(path)} if path.exists() else None
+    found = []
+    for repo in json.loads(fetch(f"https://api.github.com/users/{OWNER}/repos?per_page=100&type=owner")):
+        if repo["fork"] or repo["archived"] or stamp(repo["pushed_at"]) < now - 180 * DAY or not repo["size"]:
+            continue
+        name, branch = repo["name"], repo["default_branch"]
+        for f in json.loads(fetch(f"https://api.github.com/repos/{OWNER}/{name}/git/trees/{branch}?recursive=1"))["tree"]:
+            if not is_source(f):
+                continue
+            id, version = f"{name}:{f['path']}", f["sha"]
+            found.append(Item(id, f"{name} {f['path']}", f"https://raw.githubusercontent.com/{OWNER}/{name}/{branch}/{quote(f['path'])}",
+                              0 if before is None else before.get((id, version), now), f["size"], version))
+    return found
+
+
+def is_source(f: dict) -> bool:
+    if f["type"] != "blob" or not 2_000 <= f["size"] <= 150_000 or f["mode"] == "120000" or NOT_READ.search(f["path"]):
+        return False
+    suffix = PurePosixPath(f["path"]).suffix
+    return suffix in SOURCE or not suffix and f["mode"] == "100755"
+
+
+FIND = """You review one source file of a public repository. Read the whole file before you judge any part of it.
+Report the defects that somebody who uses the program or calls its code meets: a wrong result, a crash, lost data, a hang, a hole in its security.
+For each: the lines as they stand, the input or the sequence of events that triggers it in ordinary use, what goes wrong, and the smallest fix.
+An input counts where the program can really be given it, so a config that its writer would have to break on purpose does not.
+What you would have to see another file to know, say so there. Style, naming and missing tests are no defects.
+Number them, the worst first, at most eight. Where you find none, answer: No defects found."""
+
+HOLD = """You are given a source file and what a reviewer says is wrong with it. Try to refute each finding from the file itself: a guard elsewhere, a caller that never passes that input, a wrong claim about the language or a library.
+Answer with the findings that stand, the worst first, each whole and corrected where the reviewer had a detail wrong: a heading that names the defect and its function, then Trigger, What goes wrong, Fix.
+Under the last heading, "Refuted", give each finding that fell one line with the reason. Where none stands, open with: No defects found."""
+
+
+def review(item: Item, text: str) -> str:
+    file = f"The file {item.id.replace(':', ', ', 1)}:\n\n{text}"
+    found = ask(FIND, file)
+    return ask(HOLD, f"{file}\n\n---\n\nThe reviewer's findings:\n\n{found}") if "No defects found" not in found[:200] else found
+
+
+# --- posts and papers
+
+
+def posts(now: float) -> list[Item]:
+    urls = re.findall(r'\{ url = "(https?://[^"]+)"', fetch(f"https://raw.githubusercontent.com/{OWNER}/dotfiles/HEAD/nix/home/newsboat.nix").decode())
+    found: dict[str, Item] = {}
+    for url in urls:
+        try:
+            found |= {i.id: i for i in entries(fetch(url))}
+        except (Failed, Offline, ET.ParseError) as e:
+            print(f"read-public: passed over a feed: {url}: {e}", file=sys.stderr)
+    if not found:
+        raise Offline("no feed could be read")
+    return list(found.values())
+
+
+def entries(feed: bytes) -> list[Item]:
+    """The posts of an RSS or an Atom feed."""
+    found = []
+    for e in ET.fromstring(feed).iter():
+        if (kind := e.tag.rpartition("}")[2]) not in ("item", "entry"):
+            continue
+        said: dict[str, ET.Element] = {}
+        for child in e:
+            tag = child.tag.rpartition("}")[2]
+            if tag != "link" or child.get("rel", "alternate") == "alternate":
+                said.setdefault(tag, child)
+        link = said.get("link")
+        url = "" if link is None else (link.get("href") if kind == "entry" else link.text) or ""
+        when = next((said[t].text for t in ("pubDate", "published", "updated", "date") if t in said), None)
+        if url.strip().startswith("http"):
+            title = " ".join("".join(said["title"].itertext()).split()) if "title" in said else ""
+            found.append(Item(url.strip(), title or url.strip(), url.strip(), stamp(when)))
+    return found
+
+
+def stamp(when: str | None) -> float:
+    """A date as feeds and digests write it, 0 where it is none."""
+    for read in (datetime.fromisoformat, parsedate_to_datetime):
+        with suppress(ValueError, TypeError):
+            at = read((when or "").strip())
+            return (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).timestamp()
+    return 0.0
+
+
+def post_text(item: Item) -> str:
+    import trafilatura
+
+    return long_enough(trafilatura.extract(fetch(item.url), output_format="markdown", include_tables=True) or "", 400)
+
+
+def papers(now: float) -> list[Item]:
+    if not (key := os.environ.get("SCHOLAR_INBOX__REST_API_KEY")):
+        sys.exit("read-public: papers needs $SCHOLAR_INBOX__REST_API_KEY")
+    day = lambda at: time.strftime("%Y-%m-%d", time.gmtime(at))
+    digest = json.loads(fetch(f"https://api.scholar-inbox.com/v1/digest?start_date={day(now - 30 * DAY)}&end_date={day(now)}&top_k=300", {"X-API-Key": key}))
+    return [Item(p["arxiv_id"], p["title"], f"https://arxiv.org/abs/{p['arxiv_id']}", stamp(p["digest_date"]), p["ranking_score"] or 0)
+            for p in digest["papers"] if p["arxiv_id"]]
+
+
+def paper_text(item: Item) -> str:
+    import pypdf
+
+    pages = pypdf.PdfReader(io.BytesIO(fetch(f"https://arxiv.org/pdf/{item.id}"))).pages
+    return long_enough("\n\n".join(f"[page {n}]\n{page.extract_text()}" for n, page in enumerate(pages, 1)), 5000)
+
+
+def long_enough(text: str, least: int) -> str:
+    if len(text) < least:
+        raise Failed(f"only {len(text)} characters of text could be read")
+    return text
+
+
+CLAIMS = """Somebody who knows the field well decides from your answer whether to read this text, and which part of it, in less time than the text takes. Read all of it first.
+Open with one sentence: what it adds that a well-read person in its field does not know already, or that it adds nothing.
+Then the claims that add something, at most seven, the ones that add most first, each in one sentence of your own that can be wrong, followed on a line of its own by the words that carry it, at most 25 of them, copied exactly: > the quote
+Then "Against it", at most four lines: where its evidence does not carry its claim, and what it leaves unsaid that would change it.
+A text that adds nothing gets the first sentence alone."""
+PAPER = """
+The text is a paper with its pages marked: put the page after each claim, and under "Against it" judge the experiments, the baselines, the ablations that are missing and what the numbers do not show."""
+
+
+def claims(more: str = "") -> Callable[[Item, str], str]:
+    return lambda item, text: marked(ask(CLAIMS + more, f"{item.title}\n{item.url}\n\n{text}"), text)
+
+
+def marked(said: str, text: str) -> str:
+    """The answer, with a word after each quote that does not stand in the text."""
+    plain = lambda s: re.sub(r"[\W_]+", "", s).lower()
+    whole = plain(text)
+    held = lambda quote: all(plain(part) in whole for part in re.split(r"\[?(?:\.\.\.|…)\]?", quote))
+    return "\n".join(line if not line.lstrip().startswith(">") or held(line) else f"{line} (not in the text)" for line in said.splitlines())
+
+
+JOBS = {
+    "reviews": Job(repo_files, lambda item: fetch(item.url).decode(errors="replace"), review),
+    "posts": Job(posts, post_text, claims()),
+    "papers": Job(papers, paper_text, claims(PAPER)),
+}
+
+
+if __name__ == "__main__":
+    main(tyro.cli(Args, description=__doc__))
