@@ -27,6 +27,7 @@ worker's records sit in its own worktree, and committing them would put them in 
 Every decision, and what came of the commit, is one JSON line in `session_log.LOG`.
 """
 
+import contextlib
 import json
 import os
 import shutil
@@ -117,11 +118,13 @@ def commit_records(directory: Path) -> str:
     wanted = {f"{session_id}/{record}" for record in records}
     # what git cannot put back: each untracked path the copy writes, as it was, None where it was not there
     untracked = {path: (sessions / path).read_bytes() if (sessions / path).is_file() else None for path in wanted - tracked}
+    for path in tracked - wanted:  # first, since a file may stand now where a directory stood, or the other way round
+        (sessions / path).unlink(missing_ok=True)
+        with contextlib.suppress(OSError):  # up to the first that still holds something
+            os.removedirs((sessions / path).parent)
     for record in records:
         (sessions / session_id / record).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(directory / record, sessions / session_id / record)
-    for path in tracked - wanted:
-        (sessions / path).unlink(missing_ok=True)
     paths = sorted(wanted | tracked)
     message = f"session {session_id}: its records"
     deadline = time.monotonic() + LOCK_WAIT
@@ -130,7 +133,9 @@ def commit_records(directory: Path) -> str:
         if done.returncode == 0:
             if git(sessions, "diff", "--cached", "--quiet", "--", *paths).returncode == 0:
                 return "nothing changed since the last commit"
-            done = git(sessions, "commit", "--quiet", "-m", message, "--trailer", f"Session: {session_id}", "--", *paths)
+            # less a file that is a directory now, which commit refuses; the paths under it take it out of the index
+            files = [path for path in paths if not (sessions / path).is_dir()]
+            done = git(sessions, "commit", "--quiet", "-m", message, "--trailer", f"Session: {session_id}", "--", *files)
             if done.returncode == 0:
                 return "committed " + " ".join(f"{sessions.name}/{path}" for path in paths) + without
         if "index.lock" not in done.stderr or time.monotonic() > deadline:

@@ -433,5 +433,33 @@ def test_an_artefact_whose_name_is_no_utf_8_is_committed_with_the_rest(agent: Pa
     assert in_status(agent) == []
 
 
+@pytest.mark.starts_process
+@pytest.mark.parametrize("before, after", [("demo", "demo/index.html"), ("demo/index.html", "demo")])
+def test_an_artefact_that_became_a_directory_or_was_one_is_committed_as_it_is(
+    agent: Path, worked_example: Path, before: str, after: str,
+) -> None:
+    show, kept = worked_example / "show", agent / "sessions" / worked_example.name / "show"
+
+    def make(path: str) -> None:
+        shutil.rmtree(show, ignore_errors=True)
+        (show / path).parent.mkdir(parents=True)
+        (show / path).write_text(f"{path}\n")
+        said = end_hook.commit_records(worked_example)
+        assert said.startswith("committed "), said
+
+    make(before)
+    make(after)
+    assert [path.relative_to(kept).as_posix() for path in kept.rglob("*") if path.is_file()] == [after]
+    assert git(agent, "ls-files", f"sessions/{worked_example.name}/show").split() == [f"sessions/{worked_example.name}/show/{after}"]
+    refusing(agent)
+    (worked_example / "show" / after).unlink()
+    if "/" in after:
+        (show / "demo").rmdir()
+    (show / before).parent.mkdir(exist_ok=True)
+    (show / before).write_text("refused\n")
+    assert "failed" in end_hook.commit_records(worked_example)
+    assert (kept / after).read_text() == f"{after}\n" and in_status(agent) == [], "a refused commit puts the copy back"
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
