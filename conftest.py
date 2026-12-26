@@ -101,7 +101,7 @@ def starts_no_process_unmarked(request: pytest.FixtureRequest) -> Iterator[None]
         first, *others = dict.fromkeys(starts)
         way = ("a full-path check may, so mark it" if test.get_closest_marker("full_path") else
                "no fast test gains that mark: write a decision so that a call tests it, and hold that a command's parts are "
-               "joined in one full-path check, marked full_path and starts_process (/mx:testing, The seam)")
+               "joined in one full-path check, marked full_path and starts_process (/mx:testing, Two kinds of run)")
         pytest.fail("\n  ".join([f"starts a process and is not marked starts_process: {first}; {way}", *others]), pytrace=False)
     if marked and not starts and passed:
         pytest.fail("starts no process any more: take its @pytest.mark.starts_process off, or this case out of the mark's cases",
