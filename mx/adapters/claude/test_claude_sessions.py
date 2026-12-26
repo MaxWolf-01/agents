@@ -264,6 +264,11 @@ def test_a_directory_claude_code_was_never_trusted_in_may_hold_the_prompt(profil
     assert str(ledger) in base_harness.interactive("x", ledger, "").warning
     config.write_text(json.dumps({"projects": {str(tmp_path): {"hasTrustDialogAccepted": True}}}))
     assert base_harness.interactive("x", ledger, "").warning == "", "a directory below a trusted one is trusted"
+    ledger.mkdir()
+    monkeypatch.chdir(ledger)
+    assert base_harness.interactive("x", Path("."), "").warning == "", "the directory as the caller's shell names it"
+    (elsewhere := tmp_path.with_name("elsewhere")).symlink_to(ledger)
+    assert base_harness.interactive("x", elsewhere, "").warning == "", "Claude Code records where a link leads"
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(profile))
     assert "trust dialog" in base_harness.interactive("x", ledger, "").warning, "a profile named in the environment keeps a config of its own"
     config.rename(profile / ".claude.json")

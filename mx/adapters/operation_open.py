@@ -31,7 +31,7 @@ def interactive(name: str, directory: Path, prompt: str, model: str = "", effort
     is `prompt`. An empty `model`, `effort` or `account` is the one the environment has."""
     adapter = running(model)
     env = environment(adapter, account)
-    return Opening(adapter.interactive(name, prompt, model, effort), adapter.held_by(alone=False), env, adapter.held_up(directory, env))
+    return Opening(adapter.interactive(name, prompt, model, effort), adapter.held_by(alone=False), env, adapter.held_up(directory.absolute(), env))
 
 
 def one_shot(model: str, effort: str = "", account: str = "", writes: str = "", commands: tuple[str, ...] = ()) -> Opening:
