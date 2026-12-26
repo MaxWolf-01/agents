@@ -115,13 +115,12 @@ class Showing:
     skills: str
     digest: str  # of its content; empty where the log has none
     written: tuple[datetime, ...]  # when a call of its session wrote it, up to `at`
-    read: tuple[datetime, ...]  # when a call of its session had it read cold
 
 
 NO_MAKER = "no model: no call of the session that showed it wrote it"
 NO_WORKER = "no model: no worker run of its ticket is in the run log"
 NO_MX = "no mx version: neither a log nor its transcript names one"
-NO_READER = "no reader: none is on record"
+NO_READER = "no reader: no line of the run log names it"
 NO_READING = "no outcome: the model gave no reading of his words"
 
 
@@ -191,12 +190,11 @@ def showings(session: Session, entries: list[dict], versions: list[tuple[datetim
         for page in dict.fromkeys(filter(None, map(page_of, linked_by(session, turn, there=False)))):
             line = logged.get((session.id, turn.number, page), {})
             mx = line.get("mx") or {}
-            did = [(when, how) for when, call in calls if when <= at for how in how_named(call, page)]
             out.append(Showing(
                 page, session.id, turn.number, at, turn.headline, words,
                 named(ran[0] or line.get("model", "")), ran[1] or line.get("effort", ""),
                 mx.get("version") or last(versions, at) or "", mx.get("skills", ""), line.get("digest", ""),
-                tuple(when for when, how in did if how == "wrote"), tuple(when for when, how in did if how == "read cold")))
+                tuple(when for when, call in calls if when <= at and wrote(call, page))))
     return out
 
 
@@ -213,16 +211,14 @@ def calls_in(entries: list[dict]) -> Iterable[tuple[datetime, dict]]:
                     yield moment(entry["timestamp"]), block
 
 
-def how_named(call: dict, page: str) -> set[str]:
-    """What a tool call did to the page: `wrote` it, had it `read cold`, both, or nothing the join needs."""
+def wrote(call: dict, page: str) -> bool:
+    """Whether a tool call wrote the page, or ran a command that names it and is none that only reads."""
     name, given = page.rpartition("/")[2], call.get("input") or {}
     if call["name"] in WRITES:
-        return {"wrote"} if str(given.get(WRITES[call["name"]], "")).endswith(page) else set()
+        return str(given.get(WRITES[call["name"]], "")).endswith(page)
     command = str(given.get(SHELLS.get(call["name"], ""), ""))
     segments = [s.strip() for s in re.split(r"&&|\|\||[;|\n]", command) if name in s]
-    first = {s.split()[0].rpartition("/")[2] for s in segments}
-    wrote = first - set(READS) or any(re.search(rf">\s*\S*{re.escape(name)}", s) for s in segments)
-    return {how for how, did in (("wrote", wrote), ("read cold", "cold-read" in first)) if did}
+    return any(s.split()[0].rpartition("/")[2] not in READS or re.search(rf">\s*\S*{re.escape(name)}", s) for s in segments)
 
 
 def versions_in(lines: Iterable[str]) -> list[tuple[datetime, str]]:
@@ -258,7 +254,7 @@ def page_thing(page: str, told: list[Showing], runs: list[dict], reading: Callab
         missing += [NO_MX] * (not made[2])
         rounds.append(Round(stamp(one.at), *made, one.words, bool(read) and n in read["sent_back"]))
         before = one.at
-    readers = page_readers(page, merged, runs)
+    readers = readers_of([run for run in runs if run["site"] == "cold-read" and run.get("about", "").endswith(page)])
     missing += [NO_READER] * (not readers)
     return Thing("prototype" if page.startswith("agent/prototypes/") else "page", page, told[0].session, read["became"] if read else "",
                  tuple(rounds), readers, tuple(dict.fromkeys(missing)))
@@ -270,18 +266,6 @@ def changed(before: Showing, now: Showing, works: list[dict]) -> bool:
     if before.digest and now.digest:
         return before.digest != now.digest
     return any(before.at < when for when in now.written) or any(before.at < moment(run["at"]) <= now.at for run in works)
-
-
-def page_readers(page: str, told: list[Showing], runs: list[dict]) -> tuple[Reader, ...]:
-    """The cold reads of the page: those whose line names it, and, for a line from before lines did, those within ten
-    minutes of a call that had it read, where they all ran alike."""
-    cold = [run for run in runs if run["site"] == "cold-read"]
-    found = [run for run in cold if str(run.get("about", "")).endswith(page)]
-    for one in told:
-        for when in one.read:
-            near = [run for run in cold if "about" not in run and when - timedelta(seconds=5) <= moment(run["at"]) <= when + timedelta(minutes=10)]
-            found += near[:1] if len({(run["model"], run["effort"]) for run in near}) == 1 else []
-    return readers_of(found)
 
 
 def readers_of(runs: list[dict]) -> tuple[Reader, ...]:

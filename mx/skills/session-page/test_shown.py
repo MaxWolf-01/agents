@@ -24,7 +24,7 @@ import session_log
 import shown
 from session_checks import DRAWN
 from session_page import AGENT_REPO, pages_directory
-from shown import Reader, Round, Thing, builds, by, by_chance, how_named, named, page_of, steps, told, wilson, with_tickets
+from shown import Reader, Round, Thing, builds, by, by_chance, named, page_of, steps, told, wilson, with_tickets, wrote
 
 DAY = datetime(2026, 12, 20, tzinfo=UTC)
 
@@ -94,7 +94,7 @@ def test_a_pages_rounds_carry_what_made_each_and_his_words_on_it(machine: Path, 
         says(1, "draw the plan"), {"type": "user", "isMeta": True, "timestamp": at(1), "message": {"content": "Base directory: /p/mx/1.2.5/skills/show"}},
         call(1.5, "Write", "claude-opus-5-5", "medium", file_path=page), says(3, "too crammed"), says(3.1, "Job lint ended with exit 0 after 20 s: `x`."),
         says(5, "and the colours?"), call(5.5, "Bash", command=f"sed -i s/a/b/ {page} && cold-read {page}"), says(7, "yes, that one"))
-    (tmp_path / "runs.jsonl").write_text(json.dumps(run("cold-read", 5.51)) + "\nnot json\n")
+    (tmp_path / "runs.jsonl").write_text(json.dumps(run("cold-read", 5.51, about=page)) + "\nnot json\n")
     record = shown.joined(DAY)
     (thing,) = the("page", record)
     assert (thing.name, thing.where, thing.became, thing.missing) == (f"session-pages/{DRAWN}/show/plan.html", DRAWN, "took", ())
@@ -161,10 +161,10 @@ def test_a_page_a_command_of_mxs_rendered_is_none(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("command, did", [
-    ("cat > show/a.html <<'E'", {"wrote"}), ("cat show/a.html", set()), ("python3 build.py show/a.html", {"wrote"}), ("render-lint show/a.html", set()),
-    ("cd x && sed -i s/a/b/ show/a.html && cold-read show/a.html | head", {"wrote", "read cold"}), ("ls show", set())])
-def test_a_shell_command_wrote_a_page_unless_it_only_reads_it(command: str, did: set[str]) -> None:
-    assert how_named({"name": "Bash", "input": {"command": command}}, "agent/show/a.html") == did
+    ("cat > show/a.html <<'E'", True), ("cat show/a.html", False), ("python3 build.py show/a.html", True), ("render-lint show/a.html", False),
+    ("cd x && sed -i s/a/b/ show/a.html && cold-read show/a.html | head", True), ("ls show", False)])
+def test_a_shell_command_wrote_a_page_unless_it_only_reads_it(command: str, did: bool) -> None:
+    assert wrote({"name": "Bash", "input": {"command": command}}, "agent/show/a.html") == did
 
 
 # ---- builds -----------------------------------------------------------------
