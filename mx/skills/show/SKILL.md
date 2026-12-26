@@ -60,6 +60,7 @@ A figure that stands alone, with nothing to press, has neither.
 - Look at your own render before presenting: `render-lint` an HTML page first (its `--help` says what it reports; `--narrow` for an app or a page read in a narrow window or zoomed in) and fix every fatal finding, then Read the PNG, run what runs, open the page. Drive a page or a UI the user will use as they will, in a browser you script: through the task it is for, by keyboard and by pointer, hovering what they would hover, and fix the friction and the ugliness met on the way before showing it. Done means you have seen it explain the thing *and* look good; an ugly artifact obscures what it was meant to clarify.
 - Run one `/mx:writing-for-humans` pass over the artifact's text and fix what it finds.
 - `cold-read` an HTML page, or an app at the address it runs on, once it is otherwise done.
+  It takes a document and a component's or any other source file too, which it reads as text: a component's look is read only at an address that shows it.
   Act on what it names, a `STOP` first: fix it, or keep the thing for a reason you would give the user.
   Where it comes back unread, run the test yourself over the words `cold-read --words` lists.
 - Present it: open it and give one line on what it shows and its absolute path.

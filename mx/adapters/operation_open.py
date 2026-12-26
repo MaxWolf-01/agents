@@ -34,7 +34,7 @@ def interactive(name: str, directory: Path, prompt: str, model: str = "", effort
     return Opening(adapter.interactive(name, prompt, model, effort), adapter.held_by(alone=False), env, adapter.held_up(directory, env))
 
 
-def one_shot(model: str, effort: str = "", account: str = "", writes: str = "", commands: tuple[str, ...] = ()) -> Opening:
+def one_shot(model: str, effort: str = "", account: str = "", writes: str = "", commands: tuple[str, ...] = (), kind: str = "") -> Opening:
     """A `model-runs` run that answers the prompt on its stdin and ends. `writes` and `commands`, the needs of
     `model-runs`, gate it; without them it loads what the user's own sessions do. Refused where only its instructions
     would hold it, since nobody is there to be asked."""
@@ -50,7 +50,8 @@ def one_shot(model: str, effort: str = "", account: str = "", writes: str = "", 
     else:
         may = ["--inherit", "user", "--permissions", adapter.UNATTENDED]
     chosen = ["--model", model, *(["--effort", effort] if effort else [])]
-    return Opening([str(MODEL_RUNS), "run", "--site", "one-shot", *chosen, *may], held, env)
+    what_for = [*(["--kind", kind] if kind else []), "--because", "first"]
+    return Opening([str(MODEL_RUNS), "run", "--site", "one-shot", *what_for, *chosen, *may], held, env)
 
 
 def environment(adapter: object, account: str) -> dict[str, str | None]:

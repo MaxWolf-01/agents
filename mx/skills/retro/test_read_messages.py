@@ -46,7 +46,7 @@ def sort_of(text: str) -> dict:
             "steer": "better" if "steer" in text else "none", "again": False}
 
 
-def model(step: rm.Step, prompt: str) -> str:
+def model(step: rm.Step, prompt: str, because: str = "first") -> str:
     """A model that answers every step as asked, in a sentence or two around its JSON."""
     asked = re.split(r"^### \d+\n", prompt, flags=re.M)[1:]
     if step.field == "sorted":
@@ -79,22 +79,46 @@ def test_a_line_that_dies_costs_no_reading_and_no_message_is_asked_about_twice(r
     """max's first run lost its line and ended with 240 of 1,739 messages as if it were done."""
     asked: list[str] = []
     waited: list[float] = []
+    reasons: list[str] = []
     last = rm.shown(message(39))  # in the third batch, whichever of the three asks first
 
-    def ask(step: rm.Step, prompt: str) -> str | None:
-        if last in prompt and len(waited) < 3:
-            return None
+    def ask(step: rm.Step, prompt: str, because: str) -> str | None:
+        if last in prompt:
+            reasons.append(because)
+            if len(waited) < 3:
+                return None
         asked.append(step.key(prompt))
         return model(step, prompt)
 
     got = reading(run, ask, waited.append).answers(rm.SORT, [rm.shown(message(n)) for n in range(40)])
     assert all(got) and len(asked) == 3 == len(set(asked)), "three batches, the third after the line came back"
     assert waited == [60, 120, 300]
+    assert reasons == ["first", *["cut-off"] * 4], "a batch asked for again says the call before brought no answer"
     with (run / prompting.READINGS).open("a") as kept:
         kept.write('{"key": "cut o')  # a run killed while it wrote
     more = [rm.shown(message(n)) for n in range(41)]
     assert reading(run).answers(rm.SORT, more)[:40] == got
     assert reading(run, lambda *_: pytest.fail("asked")).answers(rm.SORT, more)[:40] == got, "what was kept after the cut line too"
+
+
+def test_a_call_says_what_became_of_the_last_one_on_its_messages(run: Path) -> None:
+    asked: dict[str, list[str]] = {}
+
+    def ask(step: rm.Step, prompt: str, because: str) -> str | None:
+        asked.setdefault(prompt, []).append(because)
+        return ["no JSON", None, model(step, prompt)][len(asked[prompt]) - 1]
+
+    reading(run, ask, lambda _: None).answers(rm.SORT, ["fine"])
+    assert asked.popitem()[1] == ["first", "checks", "cut-off"]
+    waited: list[float] = []
+
+    def dead(step: rm.Step, prompt: str, because: str) -> str | None:
+        asked.setdefault(prompt, []).append(because)
+        return model(step, prompt) if waited else None
+
+    many = [rm.shown(message(n)) for n in range(rm.SORT.batch * 4 * rm.BESIDE)]
+    reading(run, dead, waited.append).answers(rm.SORT, many)
+    assert {tuple(reasons) for reasons in asked.values()} == {("first", "cut-off"), ("first",)}, "a batch the dead line was not asked about is asked first"
 
 
 def test_a_month_with_one_message_more_keeps_the_sample_but_for_one() -> None:
@@ -106,19 +130,19 @@ def test_a_month_with_one_message_more_keeps_the_sample_but_for_one() -> None:
 def test_an_answer_that_skips_and_reorders_messages_gives_each_its_own(run: Path) -> None:
     calls = []
 
-    def ask(step: rm.Step, prompt: str) -> str:
-        calls.append(prompt)
+    def ask(step: rm.Step, prompt: str, because: str) -> str:
+        calls.append((prompt, because))
         got = json.loads(model(step, prompt).splitlines()[1])["m"]
         return json.dumps({"m": got[::-1][:-1] if len(calls) == 1 else got})
 
     got = reading(run, ask).answers(rm.SORT, ["fine", "bad", "fine too", "bad too", "well"])
     assert [one["mood"] for one in got] == ["neutral", "annoyed", "neutral", "annoyed", "neutral"]
-    assert calls[1] == "### 1\nfine", "the one left out is asked about alone"
+    assert calls[0][1] == "first" and calls[1] == ("### 1\nfine", "checks"), "the one left out is asked about alone, for what the first answer lacked"
 
 
 def test_a_group_named_as_if_he_were_not_reading_is_named_again(run: Path) -> None:
     names = iter(("A log on his laptop", "A log on your laptop"))
-    ask = lambda step, prompt: json.dumps({"sorted": [{"groups": [{"name": next(names), "ids": [0], "best": 0}], "no_case": []}]})
+    ask = lambda step, prompt, because: json.dumps({"sorted": [{"groups": [{"name": next(names), "ids": [0], "best": 0}], "no_case": []}]})
     [got] = reading(run, ask).answers(rm.grouping("supplies", 1), ["[0] here is the log"])
     assert got["groups"][0]["name"] == "A log on your laptop"
 
@@ -143,7 +167,7 @@ def test_a_message_whose_answers_cannot_be_used_is_unread_after_three_and_too_ma
 def test_a_few_messages_may_stay_unread_and_the_page_is_told_and_more_fail_the_reading(run: Path, mumbled: int, passes: bool) -> None:
     holds(run, [message(n, f"mumble {n}" if n < mumbled else "") for n in range(41)])
 
-    def ask(step: rm.Step, prompt: str) -> str:
+    def ask(step: rm.Step, prompt: str, because: str) -> str:
         got = json.loads(model(step, prompt).splitlines()[1])
         for one, text in zip(got["m"], re.split(r"^### \d+\n", prompt, flags=re.M)[1:]):
             one["does"] = ["sings"] if "mumble" in text else one["does"]
@@ -176,8 +200,10 @@ def test_a_grouping_has_each_message_in_one_place_and_names_that_speak_to_him(go
 @pytest.mark.parametrize(("status", "answer"), [(0, "{}"), (1, None)])
 def test_a_model_run_that_failed_is_no_answer_and_says_why(
         monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], status: int, answer: str | None) -> None:
-    monkeypatch.setattr(subprocess, "Popen", lambda command, **_: SimpleNamespace(communicate=lambda prompt: ("{}", "overloaded\n"), returncode=status))
-    assert rm.ask_model(rm.SORT, "prompt") == answer
+    ran = []
+    monkeypatch.setattr(subprocess, "Popen", lambda command, **_: ran.append(command) or SimpleNamespace(communicate=lambda prompt: ("{}", "overloaded\n"), returncode=status))
+    assert rm.ask_model(rm.SORT, "prompt", "checks") == answer
+    assert "--kind understand --because checks" in " ".join(ran[0])
     assert capsys.readouterr().err == ("" if answer else "no answer: overloaded\n")
 
 

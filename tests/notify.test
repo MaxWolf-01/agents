@@ -40,7 +40,7 @@ chmod +x "$scratch/bin/ghostty"
 export PATH="$scratch/bin:$PATH"
 
 # The pid of the holder keeping a key's notification up, and whether it has ended within 5 s.
-holder() { cut -d' ' -f1 "$XDG_RUNTIME_DIR/notify/$1"; }
+holder() { ps -o ppid= -p "$(cut -d' ' -f1 "$XDG_RUNTIME_DIR/notify/$1")" | tr -d ' '; }
 ended() { waitpid --exited --timeout 5 "$1" 2>/dev/null && echo yes; }
 
 # --- raise and withdraw
@@ -50,6 +50,9 @@ check "raise exits 0 once the notification is up" 0 $?
 check "one notification is on screen" 1 "$(shown | grep -c .)"
 check "with the summary and body given" "Touch a YubiKey for pc|Confirm user presence" "$(shown | jq -r '.summary + "|" + .body')"
 check "and critical urgency, which keeps it on screen" 2 "$(shown | jq -r .urgency)"
+gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
+    --method org.freedesktop.Notifications.CloseNotification "$(shown | jq -r .id)" >/dev/null 2>&1
+check "the service refuses to close it for another program, as GNOME does" "1 1" "$? $(shown | grep -c .)"
 "$notify" withdraw nt-touch
 await_shown 0 5 && passed "withdraw takes it down" || fail "withdraw takes it down"
 check "and the notification was closed by notify, not by the user" caller \

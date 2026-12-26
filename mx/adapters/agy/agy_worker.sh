@@ -47,6 +47,9 @@ harness_version() { agy --version 2> /dev/null | head -1; }
 harness_prepare() {
     # Pinned before HOME moves, so every attempt's line lands in the one log.
     export MODEL_RUNS_LOG=${MODEL_RUNS_LOG:-$HOME/logs/agent/runs.jsonl}
+    # agy puts none of a plugin's commands on PATH, and the hook that writes `Session:` on a commit asks mx which
+    # session it is in (dotfiles' git/hooks/claude-session-trailer).
+    export MX_ADAPTERS=$view/adapters
     agy_home=$here/$run_id.home
     local entry config=$agy_home/.gemini/config
     mkdir -p "$config/plugins" "$config/agents"
