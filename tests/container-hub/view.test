@@ -5437,6 +5437,24 @@ cd {home} && HOME={home} USER={user} exec sh -c "$*"
         laptop.wait()
 
 
+# ---- what a wrong key, a late answer or a refusal may not do
+
+@scenario
+def a_key_held_down_confirms_nothing(w: World) -> None:
+    """ctrl+alt+x held a moment too long repeats, which is no second press: the session's pane is not closed."""
+    p = w.pane()
+    v = w.view
+    for key in ("Control", "Alt", "x", "x", "x"):
+        v.keyboard.down(key)
+    for key in ("x", "Alt", "Control"):
+        v.keyboard.up(key)
+    v.wait_for_timeout(1000)
+    check("the pane is open, and closing it still waits to be confirmed", (True, 0, True),
+          (p.id in w.tmux("list-panes", "-a", "-F", "#{pane_id}").split(), w.posted("close-panes"), v.evaluate(f"{BOX}.querySelector('.close').classList.contains('armed')")))
+    v.keyboard.press("Control+Alt+x")
+    settles("a second press closes it", 1, lambda: w.posted("close-panes"))
+
+
 # ---- running them
 
 def run(browser, scratch: Path, name: str) -> None:

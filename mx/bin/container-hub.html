@@ -2032,18 +2032,19 @@ function framedKeys() {
 function keyCell(tag, text) { return Object.assign(document.createElement(tag), { textContent: text }); }
 
 // The keys card, a row each, and what onKey does for a key a row names in its acts: ctrl+alt and that key, with shift
-// held or not as the row's shift says, either where it says nothing. A row with keys of its own the card only lists.
+// held or not as the row's shift says, either where it says nothing. A row with keys of its own the card only lists. A
+// key held down acts once, but one that steps, whose row says it repeats.
 const KEYS = [
   { keys: "ctrl+alt+1…9", words: "the orchestrator with that number on the rail: 1 to 5 the places pinned on top, the rest numbered on down the list" },
   { acts: { p: armPin }, then: ", then 1…5", words: "pin the orchestrator you are in to that place on top of the rail, as the pin on its row does; then 0, unpin it" },
   { acts: { e: enterSections }, words: "the keyboard to the rail's section headings, at the section you are in: ↑ ↓ (j k) to another, enter or space folds it to its heading and the count of its rows, and back, as a click on it does; esc, back where you were" },
   { acts: { v: toggleViewPanel }, words: "the rail's view, the keyboard on it: its order, the sessions at work on top, grouped by host or project, hosts or projects left out. ← → (h l) to a control, enter or space or its letter toggles it, esc back where you were; again, it folds away" },
   { acts: { f: startSearch }, words: 'find a session of any host, ended ones and those the rail does not list too, by its title as fzf would, or by its short id or session id, whole (hbrd finds "Hub redesign"; a space starts another term; a title holding the word typed comes first); ↑ ↓ pick, enter goes there and keeps the query, esc clears' },
-  { acts: { j: () => stepUnit(1), k: () => stepUnit(-1) }, words: "the next, previous orchestrator down the rail, past nine too" },
+  { acts: { j: () => stepUnit(1), k: () => stepUnit(-1) }, repeats: true, words: "the next, previous orchestrator down the rail, past nine too" },
   { acts: { enter: nextNewUnit }, words: "next orchestrator with something new" },
   { acts: { d: toggleAside }, shift: false, words: "set the orchestrator you are in aside, at the rail's foot and out of the numbers, and close its session; one with something still running is left running unless you press again within a few seconds. It stays aside until you resume, pin or prompt it; again, back, its session resumed where it was closed" },
   { acts: { d: toggleListed }, shift: true, words: "take the orchestrator you are in, set aside, off the rail's list, as the icon on its row does; its page and transcript stay, and the search still finds it. Again, back on the list" },
-  { acts: { h: () => focusPane(-1), l: () => focusPane(1) }, shift: false, words: "the keyboard to the pane left, right; left of the panes is the session page" },
+  { acts: { h: () => focusPane(-1), l: () => focusPane(1) }, shift: false, repeats: true, words: "the keyboard to the pane left, right; left of the panes is the session page" },
   { acts: { s: toggleSession }, words: "fold the session page's sidebar away, and back" },
   { acts: { q: toggleQuestions }, words: "show or fold the questions waiting on you at the session page's top, as q does inside it, from the box too" },
   { acts: { n: toNewestTurn }, words: "the session page's newest turn, as n does inside it, from the box too, the keyboard staying there" },
@@ -2053,7 +2054,7 @@ const KEYS = [
   { acts: { g: () => paneKey(jumpTo) }, words: 'the tmux client you typed in last to the session\'s pane, as "jump" over the box does; again, to its next pane where it runs in several. The terminal\'s window you raise yourself' },
   { acts: { x: () => paneKey(closePanes) }, words: 'close every tmux pane the session runs in, shell and all, as "close" over the box and the ✕ on its row on the rail do; again to confirm. One at work, or with something running in the background, is told what still runs, and killed only by the second press' },
   { acts: { z: () => toggleMaximize() }, words: "the focused panel over the whole window, the sidebars out of sight, and back, as a double-click on a panel's tabs does for that panel; with the keyboard in the session page or its box, the session page over the whole window. Moving the keyboard to another pane, ctrl+alt+a or s, or another orchestrator brings everything back" },
-  { acts: { u: () => cycleTab(-1), i: () => cycleTab(1) }, shift: false, words: "previous, next tab in the panel" },
+  { acts: { u: () => cycleTab(-1), i: () => cycleTab(1) }, shift: false, repeats: true, words: "previous, next tab in the panel" },
   { acts: { u: () => { $("limits").focus(); showLimits(); } }, shift: true, words: "every limit of every plan, as a click on the rings beside the hub's name shows them, tab then to an account's name, which hides its orchestrators; again, or esc, away" },
   { acts: { w: closeFocused }, shift: false, words: "minimize the page (–); the session page still lists it" },
   { keys: "click its line", words: "in the session page's artefact column: the page back in its pane, or, for one that refuses to be framed (↗), a browser tab" },
@@ -2102,6 +2103,7 @@ function onKey(e) {
   const letter = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code.startsWith("Key") ? e.code.slice(3).toLowerCase() : null;
   const name = letter ?? e.key.toLowerCase();
   const row = KEYS.find((k) => k.acts?.[name] && (k.shift ?? e.shiftKey) === e.shiftKey);
+  const held = e.repeat && !row?.repeats; // a key held down repeats: that steps on, and is no second press to confirm by
   if (/^Digit\d$/.test(e.code) && !e.shiftKey) {
     const n = Number(e.code.slice(5));
     const u = numbered().find((x) => x.number === n);
@@ -2109,7 +2111,7 @@ function onKey(e) {
     else if (n === 0) goHome();
     else if (u) frameUnit(u.unit);
     else note(n <= 5 ? `nothing is pinned to ${n}` : `nothing on ${n}`);
-  } else if (row) row.acts[name]();
+  } else if (row) held || row.acts[name]();
   // ? is shift+ß on a German layout, the key US layouts have - on, and ctrl+alt can act as AltGr there and type \
   else if (e.key === "?" || (e.shiftKey && e.code === "Minus" && e.key !== "_")) toggleKeys();
   // By the character, not the key's position: + and - have keys of their own on a German layout.
@@ -3560,7 +3562,7 @@ function listKeys(e, list, { field, after = () => {} } = {}) {
     1: () => place(0), 2: () => place(1), 3: () => place(2), 4: () => place(3), 0: () => place(null),
   }[e.key];
   const opt = !act && i?.options?.find((o) => o.letter === e.key);
-  if (act) act();
+  if (act) { if (!e.repeat || ["j", "k", "ArrowDown", "ArrowUp"].includes(e.key)) act(); } // held down, x would let go of one after another
   else if (opt) { const f = field(); if (f) { f.value = `${answerOf(i, opt.letter)} `; Q.drafts.set(i.id, f.value); f.focus(); } }
   else return;
   e.preventDefault();
@@ -4871,7 +4873,7 @@ function boxOf(U) {
     if (e.key === "Escape" && !e.ctrlKey && reviewing(U)) return e.preventDefault(), closeReview(box);
     if (e.key !== "Enter" || !(enterSends() || e.ctrlKey)) return;
     e.preventDefault();
-    sendBox(box, e.ctrlKey);
+    if (!e.repeat) sendBox(box, e.ctrlKey); // held down, it would send the review it opened before you read it
   });
   takesFiles(area, (files) => attach(box, files));
   showBox(box, unit(U));
