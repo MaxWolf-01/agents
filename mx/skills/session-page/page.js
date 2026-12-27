@@ -989,11 +989,10 @@ if (earlier) {
   if (saved && Number.isInteger(saved.earlier)) showEarlier(true, true)
 }
 
+// ---- copying
+
 // Each link's file:// URL as rendered, kept before the hub rewrites it to /f/ for http, so c still copies its path.
-const written = new Map()
-for (const a of document.querySelectorAll('a[href^="file:" i]')) {
-  try { written.set(a, new URL(a.href)) } catch {}
-}
+const written = new Map([...document.querySelectorAll('a[href^="file:" i]')].map((a) => [a, a.href]))
 
 // c copies the link or code under the pointer, or the link Tab focused: a path written as code as the turn
 // shows it, `:line` and all, since a click opens the file and the browser's own copy gives its URL;
@@ -1004,7 +1003,7 @@ const LINK = "a.path, a[href]:not([href^='#'])"
 const copyable = (el) => el && el.closest ? el.closest(LINK) || el.closest("pre, code") : null
 const copyText = (el) => {
   if (!el.matches("a") || el.matches(".path")) return el.textContent.replace(/\n$/, "")
-  const url = written.get(el) ?? new URL(el.href)
+  const url = new URL(written.get(el) ?? el.href)
   return url.protocol === "file:" ? decodeURIComponent(url.pathname) : el.href
 }
 const copyableAt = () => copyable([...document.querySelectorAll(":hover")].at(-1)) || copyable(document.activeElement)
