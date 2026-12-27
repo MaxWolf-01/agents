@@ -53,12 +53,6 @@ def test_one_unit_that_cannot_be_read_leaves_every_other_on_the_rail(w: InProces
 
 # --- names
 
-def test_a_page_named_outside_ascii_in_a_tickets_show_directory_counts_for_its_ticket(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
-    said = {"for-each-ref": "1f\n", "log": f'\x1e1798315270\x1f{ORCHESTRATOR}\n\n"show/csv/\\303\\234bersicht.html"\n'}  # as git 2.56.1 prints them
-    monkeypatch.setattr(w.hub, "git", lambda _, command, *args, **how: said[command])
-    assert w.hub.read_log(w.home, w.home) == ("1f\n", {ORCHESTRATOR: ["csv"]})
-
-
 def test_a_markdown_files_link_keeps_its_fragment_and_its_spaces(w: InProcess) -> None:
     text = b"[a](/home/x/notes.md#plan) [b](</home/x/a b.md>) [c](~/n%C3%BC.md) [d](/x/c%23.md)"
     html = w.hub.markdown_page(Path("n.md"), text).decode()
@@ -104,7 +98,7 @@ def test_one_link_the_hub_cannot_read_leaves_a_pages_others_their_answer(w: InPr
     assert w.hub.copying({"targets": [*odd, str(directory)]}, w.origins) == (200, {"copies": [str(directory)]})
 
 
-def test_the_hubs_own_root_is_no_page_of_a_unit(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_hubs_own_root_is_no_page_of_a_unit(w: InProcess) -> None:
     (cwd := w.home / "work").mkdir()
     for root in (w.origins[0], w.origins[0] + "/"):
         with pytest.raises(ValueError):
@@ -182,6 +176,29 @@ def test_a_session_whose_copy_here_stopped_halfway_is_taken_over_whole_at_the_ne
     assert (pages_of(w, STRANGER) / "session.md").read_text() == "# From pc\n"
 
 
+def test_a_move_to_another_profile_that_stopped_halfway_is_made_whole_at_the_next_try(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+    other = w.home / ".claude-other"
+    for account in (w.home / ".claude", other):
+        (account / "projects").mkdir(parents=True, exist_ok=True)
+    said = fakes.transcript(STRANGER, w.home, branch="HEAD")
+    page(w.home / ".claude/projects/-x" / f"{STRANGER}.jsonl", said)
+    page(pages_of(w, STRANGER) / "session.md", "# Moved\n")
+    monkeypatch.setattr(w.hub, "launch", lambda *_, **how: (200, {"pane": "%1"}))
+
+    def full(source, to, **how):
+        Path(to).mkdir(parents=True)
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as disk:
+        disk.setattr(shutil, "copytree", full)
+        with pytest.raises(OSError):
+            w.hub.move_profile({"unit": STRANGER, "to": str(other)})
+    code, answer = w.hub.move_profile({"unit": STRANGER, "to": str(other)})
+    assert answer.get("moved") == str(other), (code, answer)
+    assert (other / "session-pages" / STRANGER / "session.md").read_text() == "# Moved\n"
+    assert [path.read_text() for path in other.glob("projects/*/*.jsonl")] == [said]
+
+
 # --- a hub too slow for `container-hub open`
 
 def test_a_page_the_hub_takes_too_long_over_says_so_before_xdg_open(w: InProcess, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
@@ -209,6 +226,17 @@ def test_a_session_forked_here_can_still_be_released_to_this_host(w: InProcess, 
 
 
 # --- what only the process itself shows
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_page_named_outside_ascii_in_a_tickets_show_directory_counts_for_its_ticket(tmp_path: Path) -> None:
+    with fakes.process_kept():
+        w = fakes.World(scratch=tmp_path)
+        page((repo := tmp_path / "agent") / "show/csv/Übersicht.html", "x")
+        for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", f"x\n\nSession: {ORCHESTRATOR}"]):
+            subprocess.run(["git", "-C", str(repo), *args], check=True)
+        assert w.hub.read_log(repo, repo)[1] == {ORCHESTRATOR: ["csv"]}
+
 
 @pytest.mark.full_path
 @pytest.mark.starts_process

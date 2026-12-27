@@ -104,10 +104,11 @@ foot, the session sidebar's in its session page's bar, beside the session's cont
 has a bar, else in a row over the page. Each browser profile keeps its own zooms. A unit with nothing open beside its
 session page shows the session page over the workspace's width too.
 
-The hub tab is day or night as the system is, until the sun or moon at the rail's foot pins the other; picking the
-system's scheme again unpins it, and each browser profile keeps its own pin. Every page in the tab follows the tab:
-a framed page's prefers-color-scheme is the tab's scheme, and a page served here gets `data-theme="day|night"` on its
-root too, at its load and at every switch. A page's own scheme switch still flips that page until it loads again.
+The sun or moon at the rail's foot (ctrl+alt+shift+i) opens a card of the house's colour schemes, for the hub tab as for
+every page of the house: a pick is kept for its kind of page (the hub, the diffs, the session pages, the boards, the
+reports) in each browser profile, until the card's button uses it on every page. A page in the tab with no pick of day
+or night follows the tab, as does its prefers-color-scheme; the tab with none follows the system. A page rendered by an
+mx that had no schemes gets the tab's `data-theme="day|night"` on its root, at its load and at every switch.
 
 A page on another origin (a running app, a local server) is framed in its pane where it allows framing, and the hub
 tab's keys and link handling do not reach inside it. A page refuses framing by its X-Frame-Options, or by a
@@ -331,7 +332,7 @@ the new code, and every event stream is back within a second. The new code answe
 that unit anew, one after another, those heard to have changed first. A hub started any other way, at a boot or after a
 crash, does the same from what the hub before it kept in --state, each session shown running or ended as it is now; with
 nothing kept, or what another version kept, it reads every unit before its first answer. Code that does not compile it leaves on disk, and says so once in its log. The pages' code
-(container-hub.html, diffview.html) it reads at every request. Each event stream opens by naming the version of the code a hub tab and a diffview page are served now,
+(container-hub.html, diffview.html and the house fonts, tokens and keys it takes in) it reads at every request. Each event stream opens by naming the version of the code a hub tab and a diffview page are served now,
 and names it again once the pages' code changes on disk; a page that runs other code reloads, once that loses nothing
 being typed, and a hub tab's frames reload with it. A diffview page is served on the template on disk, whichever one
 its file was rendered with.
@@ -462,15 +463,23 @@ TOKENS = SKILLS / "show" / "house-style" / "tokens.css"
 FONTS = SKILLS / "show" / "fonts"
 
 
+def from_skills(*names: str) -> tuple[Any, ...]:
+    """These modules, each given as `<skill>/<module>`."""
+    path = sys.path[:]
+    sys.path[:0] = [str((SKILLS / name).parent) for name in names]
+    try:
+        return tuple(importlib.import_module(Path(name).name) for name in names)
+    finally:
+        sys.path[:] = path
+
+
+house_css, = from_skills("show/house_css")
+
+
 def load_skills() -> tuple[Any, Any]:
     """The session page's reader, by whose rules the rail counts a question open as the page shows it, and the handoff
     hooks, whose code finds the handoff a /clear picks up."""
-    path = sys.path[:]
-    sys.path[:0] = [str(SKILLS / "session-page"), str(SKILLS / "handoff")]
-    try:
-        return importlib.import_module("session_page"), importlib.import_module("checkpoint")
-    finally:
-        sys.path[:] = path
+    return from_skills("session-page/session_page", "handoff/checkpoint")
 
 
 page_reader, handoff_hooks = load_skills() if sys.argv[1:2] != ["open"] else (None, None)  # `open` reads no session
@@ -919,7 +928,7 @@ def tracker_at(agent: Path | None, wait: bool = False) -> Tracker | None:
 
 
 def tracker_data(agent: Path) -> dict:
-    run = subprocess.run([TRACKER, "data"], cwd=agent.parent, capture_output=True, text=True, check=False, timeout=ASK_WAIT)
+    run = subprocess.run([TRACKER, "data"], cwd=agent.parent, capture_output=True, text=True, check=False, timeout=ASK_WAIT, env=git_env())
     if run.returncode != 0:
         raise RuntimeError(f"tracker data in {agent.parent} failed: {run.stderr.strip()[:300]}")
     return json.loads(run.stdout)
@@ -942,9 +951,22 @@ def tracker_of(agent: Path, memo: dict) -> Tracker | None:
 TICKET_PATH = re.compile(r"(?:tickets/([^/]+)\.md|(?:show|prototypes)/([^/]+)/.*|diffviews/([^/]+)\.html)$")
 
 
+# git runs commands a repo's own config names, and the hub runs git in repos it does not trust. A clone brings no .git/config,
+# but it can hold a directory shaped as a bare repo, config and all, which git reads as one unless told not to: git_env.
+# A repo unpacked from an archive does bring its .git/config. For the hub's own reads these switch off what they would run of it.
+GIT_UNTRUSTED = ("-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat", "-c", "log.showSignature=false")
+
+
+def git_env() -> dict[str, str]:
+    """The environment for git, and for what runs git for the hub: no bare repo is read that was not named as one."""
+    n = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+    return {**os.environ, "GIT_CONFIG_COUNT": str(n + 1), f"GIT_CONFIG_KEY_{n}": "safe.bareRepository", f"GIT_CONFIG_VALUE_{n}": "explicit"}
+
+
 def git(cwd: Path, *args: str, timeout: float | None = None, strict: bool = False) -> str:
     """git's output, "" where it fails; `strict`, a failure raised instead, for an answer "" would read as empty."""
-    run = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, check=False, timeout=timeout)
+    run = subprocess.run(["git", "-C", str(cwd), *GIT_UNTRUSTED, *args], capture_output=True, text=True, check=False, timeout=timeout,
+                         env=git_env())
     if strict and run.returncode != 0:
         raise RuntimeError(f"git {args[0]} in {cwd} failed: {run.stderr.strip()[:300]}")
     return run.stdout if run.returncode == 0 else ""
@@ -965,22 +987,15 @@ def read_log(agent: Path, repo: Path) -> tuple[str, dict[str, list[str]]]:
     if (held := BEHIND.peek(("log", repo))) and held[1][0] == refs:  # packed by a gc, or in a repo no stamp tells of
         return held[1]
     by: dict[str, list[tuple[int, str]]] = {}
-    out = git(agent, "log", "--all", "--format=%x1e%ct%x1f%(trailers:key=Session,valueonly,separator=%x20)", "--name-only",
+    out = git(agent, "-c", "core.quotePath=false", "log", "--all", "--format=%x1e%ct%x1f%(trailers:key=Session,valueonly,separator=%x20)", "--name-only",
               timeout=ASK_WAIT, strict=True)
     for record in out.split("\x1e")[1:]:
         head, _, names = record.partition("\n")
         when, _, sids = head.partition("\x1f")
-        slugs = [next(g for g in m.groups() if g) for n in names.split("\n") if (m := TICKET_PATH.match(unquoted(n.strip())))]
+        slugs = [next(g for g in m.groups() if g) for n in names.split("\n") if (m := TICKET_PATH.match(n.strip()))]
         for sid in sids.split():
             by.setdefault(sid, []).extend((int(when), s) for s in slugs)
     return refs, {sid: list(dict.fromkeys(s for _, s in sorted(pairs, key=lambda p: -p[0]))) for sid, pairs in by.items()}
-
-
-def unquoted(name: str) -> str:
-    """A path as git names it, out of the quotes and the octal bytes it writes one outside ASCII in."""
-    if not name.startswith('"'):
-        return name
-    return re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8) & 255]), name[1:-1].encode()).decode(errors="replace")
 
 
 def refs_stamp(agent: Path) -> tuple | None:
@@ -1700,7 +1715,8 @@ def retired(path: Path) -> tuple[Path, bytes, str] | None:
         sha = git(agent, "log", "-1", "--format=%h", "--diff-filter=D", "--", str(rel)).strip()
         if not sha:
             continue
-        shown = subprocess.run(["git", "-C", str(agent), "cat-file", "blob", f"{sha}^:{rel}"], capture_output=True, check=False)
+        shown = subprocess.run(["git", "-C", str(agent), *GIT_UNTRUSTED, "cat-file", "blob", f"{sha}^:{rel}"], capture_output=True, check=False,
+                               env=git_env())
         if shown.returncode == 0:
             return rel, shown.stdout, sha
     return None
@@ -1800,6 +1816,7 @@ MARKDOWN.add_render_rule("link_open", file_links)
 MARKDOWN_PAGE = """<!doctype html><meta charset="utf-8"><title>__TITLE__</title>
 <link rel="stylesheet" href="/static/fonts/fonts.css">
 <link rel="stylesheet" href="/static/tokens.css">
+<script src="/static/schemes.js"></script>
 <style>
   :root { --size-body: 16px; }
   main { padding: 1.5rem 1.75rem 4rem; }
@@ -2670,6 +2687,7 @@ def stand_in_page(view: dict) -> bytes:
 
 STAND_IN_PAGE = """<!doctype html><meta charset="utf-8"><title>__TITLE__</title>
 <link rel="stylesheet" href="/static/tokens.css">
+<script src="/static/schemes.js"></script>
 <style>
   body { margin: 0; background: var(--ground); color: var(--body); font: 15px/1.6 Newsreader, Georgia, serif; }
   .bar { display: flex; align-items: center; min-height: 2.3rem; padding: 0 1.25rem; border-bottom: 1px solid var(--edge);
@@ -3543,6 +3561,7 @@ def listing(directory: Path) -> bytes:
 
 LISTING = """<!doctype html><meta charset="utf-8"><title>__TITLE__</title>
 <link rel="stylesheet" href="/static/tokens.css">
+<script src="/static/schemes.js"></script>
 <style>
   body { margin: 0; padding: 3rem 2rem; background: var(--ground); color: var(--body); font: 15px/1.6 "IBM Plex Mono", ui-monospace, monospace; }
   h1 { font: 600 17px/1.4 Newsreader, Georgia, serif; margin: 0 0 1rem; }
@@ -4671,7 +4690,7 @@ def registered(session: str, adapter, shell: int | None) -> tuple[dict | None, s
     deadline, seen = time.monotonic() + START_WAIT, None
     while True:
         live = registry()
-        seen = live.get(session) if shell is None else next((e for e in live.values() if shell in (e["pid"], *(pid for pid, _ in front_end.base_harness.above(e["pid"])))), None)
+        seen = live.get(session) if shell is None else next((e for e in live.values() if shell in (e["pid"], *front_end.base_harness.parents(e["pid"]))), None)
         if seen and (shell is not None or seen["status"] not in ("starting", *RUNNING)):
             return seen, ""
         if time.monotonic() > deadline:
@@ -4967,7 +4986,7 @@ def fetch(repo: Path, branch: str) -> str:
     """Fetch the branch from the repo's origin: "" where it was, else a note that the branch is as last fetched."""
     try:
         run = subprocess.run(["git", "-C", str(repo), "fetch", "--quiet", "origin", branch], capture_output=True, text=True,
-                             timeout=FETCH_WAIT, check=False)
+                             timeout=FETCH_WAIT, check=False, env=git_env())
         why = run.stderr.strip()[-200:] if run.returncode else ""
     except subprocess.TimeoutExpired:
         why = f"no answer within {FETCH_WAIT} s"
@@ -5011,7 +5030,7 @@ def fork_directory(cwd: str, branch: str) -> tuple[Path | None, str]:
     pushed = bool(git(repo, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}^{{commit}}"))
     local = bool(git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}"))
     behind = local and pushed and subprocess.run(["git", "-C", top, "merge-base", "--is-ancestor", f"refs/heads/{branch}",
-                                                  f"refs/remotes/origin/{branch}"], capture_output=True, check=False).returncode == 0
+                                                  f"refs/remotes/origin/{branch}"], capture_output=True, check=False, env=git_env()).returncode == 0
     if local and pushed and not behind:
         return None, (f"{cwd} is not on this host, and {top}'s {branch} has commits origin/{branch} does not, so the fork "
                       f"would not start from what the session pushed{stale}")
@@ -5021,11 +5040,12 @@ def fork_directory(cwd: str, branch: str) -> tuple[Path | None, str]:
         add = ["worktree", "add", "--track", "-b", branch, str(path), f"origin/{branch}"]
     else:
         return None, f"{cwd} is not on this host, and neither {top} nor its origin has the session's branch {branch}{stale}"
-    made = subprocess.run(["git", "-C", top, *add], capture_output=True, text=True, check=False)
+    made = subprocess.run(["git", "-C", top, *add], capture_output=True, text=True, check=False, env=git_env())
     if made.returncode != 0:
         return None, f"git could not make a worktree of {branch} at {cwd}: {made.stderr.strip()[-300:]}"
     if behind:
-        ff = subprocess.run(["git", "-C", str(path), "merge", "--ff-only", "--quiet", f"origin/{branch}"], capture_output=True, text=True, check=False)
+        ff = subprocess.run(["git", "-C", str(path), "merge", "--ff-only", "--quiet", f"origin/{branch}"], capture_output=True, text=True, check=False,
+                            env=git_env())
         if ff.returncode != 0:
             return None, f"made a worktree of {branch} at {cwd}, but could not bring it up to origin/{branch}: {ff.stderr.strip()[-200:]}"
     return path, f"made a worktree of {branch} at {cwd}{stale}"
@@ -5273,11 +5293,11 @@ def move_profile(body: dict) -> tuple[int, dict]:
             return 409, {"error": f"the hub started the session in tmux pane {pane}, where it has not registered"}
         if (entry := registry().get(session)) and (why := closed(session, entry)):
             return 409, {"error": why}
-        local = adapter.bring(source, Path(account))
-        os.utime(local)  # copy2 kept the source's time; the copy is what the session continues from
         others = [d for d in (left / PAGES / session, *page_dirs(session)) if account_of(d.parents[1]) != account]
         if pages := next((d for d in others if d.is_dir()), None):
             shutil.copytree(pages, Path(account) / PAGES / session, dirs_exist_ok=True)
+        local = adapter.bring(source, Path(account))  # after the pages: with it there, the session runs under the target already
+        os.utime(local)  # copy2 kept the source's time; the copy is what the session continues from
         transcripts[session] = local
         print(f"moved {session} from {left} to {account}", file=sys.stderr, flush=True)
         code, answer = resumed(session, str(body.get("ask") or ""))
@@ -5433,7 +5453,7 @@ def render_diff(tracker_root: Path, ticket: str) -> tuple[Path | None, int, str]
 def run_diffview(args: list[str], cwd: Path) -> str:
     """How the run failed, empty where it did not."""
     try:
-        run = subprocess.run([str(HERE / "diffview"), *args], cwd=cwd, capture_output=True, text=True, check=False, timeout=300)
+        run = subprocess.run([str(HERE / "diffview"), *args], cwd=cwd, capture_output=True, text=True, check=False, timeout=300, env=git_env())
     except subprocess.TimeoutExpired:
         return "took over 300 s"
     return f"failed: {run.stderr.strip()[-500:]}" if run.returncode else ""
@@ -5752,6 +5772,7 @@ def unreachable_page(host: str, read: float | None, why: str, slow: bool) -> byt
 UNREACHABLE_PAGE = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="hub-unreachable" content="__HOST__"><title>__SILENT__</title>
 <link rel="stylesheet" href="/static/tokens.css">
+<script src="/static/schemes.js"></script>
 <style>
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--ground); color: var(--body);
     font: 15px/1.6 Newsreader, Georgia, serif; }
@@ -6154,8 +6175,8 @@ ROUTES = (
           (/events/pages), until the page is deleted."""),
     Route("POST", "/f/<file>", lambda h: h.save(),
           doc="""<page>.state.json: a diffview page saving its comments. <page>.summary.json: a page
-          asking for its summary again: of its diffview watcher, or, with none running, of the hub
-          itself where the first attempt failed; 409 where neither can"""),
+          asking for its summary again: of its diffview watcher, or, with none running and no summary yet, of
+          the hub itself; 409 where neither can"""),
     Route("GET", "/events/pages", lambda h: h.stream(pages=True),
           doc="""an event stream of the "page" events alone, for a diffview page in no hub tab:
           {"type": "page", "url", "saved": true} once the page's state file is written, and
@@ -6167,7 +6188,9 @@ ROUTES = (
           answering for one that is down"""),
     Route("GET", TRELLIS_PATH + "/<name>", lambda h: h.trellis()),
     Route("GET", "/static/tokens.css", lambda h: h.house_tokens(),
-          doc="""the house tokens: the one palette every page the hub writes links."""),
+          doc="""the house tokens and every colour scheme: the one palette every page the hub writes links."""),
+    Route("GET", "/static/schemes.js", lambda h: h.send(200, house_css.SCRIPTS["schemes"].read_bytes(), "text/javascript; charset=utf-8"),
+          doc="""what every page the hub writes wears its colour scheme by."""),
     Route("GET", "/static/fonts/<name>", lambda h: h.send(*house_font(h.rest)),
           doc="""the house fonts: `fonts.css` and the files it names."""),
     Route("GET", "/static/streams.js", lambda h: h.send(200, STREAMS.read_bytes().replace(b"__KEEPALIVE__", str(KEEPALIVE).encode()),
@@ -6392,7 +6415,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(502, f"trellis could not be served: {e}".encode(), "text/plain")
 
     def house_tokens(self) -> None:
-        self.send(200, TOKENS.read_bytes(), "text/css; charset=utf-8")
+        self.send(200, house_css.house_tokens().encode(), "text/css; charset=utf-8")
 
     def stand_in(self) -> None:
         view = unit_read(urllib.parse.unquote(self.rest))
@@ -6432,7 +6455,7 @@ class Handler(BaseHTTPRequestHandler):
             page = diffview.page_beside(target)
             if diffview.request_summary(page) or diffview.retry_summary(page):
                 return self.send(204, b"", "text/plain")
-            return self.send(409, b"no diffview watcher runs for this page, and its summary has not failed", "text/plain")
+            return self.send(409, b"this page has a summary, and no diffview watcher runs to write it again", "text/plain")
         if not servable(target) or not diffview.is_state_file(target):
             return self.send(403, b"forbidden", "text/plain")
         code, body = diffview.write_state(target, raw)
@@ -7289,7 +7312,7 @@ SCRIPT = Path(__file__).resolve()
 CODE = (SCRIPT, HERE / "diffview", *ADAPTER_CODE, *SKILL_CODE)
 TAB = HERE / "container-hub.html"
 STREAMS = HERE / "container-hub-streams.js"
-PAGE_CODE = (TAB, STREAMS, HERE / "diffview.html")
+PAGE_CODE = (TAB, STREAMS, HERE / "diffview.html", TOKENS, *sorted(house_css.SCHEMES.glob("*.css")), FONTS / "fonts.css", *house_css.SCRIPTS.values())
 """The pages' code, which the hub reads at each request: a change to it is told to every event stream (tell_code)."""
 LOADED = tuple(map(stamp, CODE))
 LISTENING = "CONTAINER_HUB_LISTENING"

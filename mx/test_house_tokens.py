@@ -1,32 +1,39 @@
-"""The house tokens are declared in one file, `mx/skills/show/house-style/tokens.css`, which every page
-this repo renders reads. Run: pytest test_house_tokens.py, or `make check`.
+"""The house's colours are declared in the schemes under `mx/skills/show/house-style/schemes/` alone, and every page this repo
+renders takes them from there. Run: pytest test_house_tokens.py, or `make check`.
 
-A copy of the tokens drifts from them, whole or in part. A colour token is a light-dark() pair of
-values, and a pair of the house's own anywhere else is a copy of that token, however it is spaced
-or minified; an override that changes either value is the page's own colour.
+A colour written anywhere else is one no scheme reaches.
 """
 
 import re
-import subprocess
 from pathlib import Path
 
-import pytest
+import house_css
 
 ROOT = Path(__file__).resolve().parent.parent
-TOKENS = Path("mx/skills/show/house-style/tokens.css")
-PAIR = re.compile(r"light-dark\(((?:[^()]|\([^()]*\))*)\)")
+WRITTEN = {str(path.relative_to(ROOT)): path.read_bytes().decode(errors="ignore")
+           for folder in ("mx", "docs", "bin") for path in (ROOT / folder).rglob("*")
+           if path.suffix in {"", ".css", ".html", ".js", ".md", ".py"} and path.is_file()
+           and path.parent != house_css.SCHEMES and not path.name.startswith("test_")}
+OWN = {
+    "mx/bin/ratings.html": "the page white of what it frames, and a sample of the day and the night an image is judged on",
+    "mx/bin/container-hub": "a strip in a page of any origin, which may hold no tokens",
+}
+COLOUR = re.compile(r"(?<![\w&])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b(?!-)|\b(?:rgb|hsl|hwb|oklch|oklab)a?\([\d.]", re.I)
+NO_COLOUR = re.compile(r"var\(--[\w-]+,[^()]*\)|mask(?:-image)?:.*")  # what stands in on a page with no tokens, and what a mask is drawn in
 
 
-def pairs(css: str) -> set[str]:
-    return {re.sub(r"\b0\.", ".", re.sub(r"\s+", "", pair)).lower() for pair in PAIR.findall(css) if "," in pair}
+def test_a_page_that_takes_the_tokens_holds_no_colour_of_its_own() -> None:
+    pages = {name: text for name, text in WRITTEN.items() if name not in OWN and not name.endswith(".md") and re.search(r"var\(--(?:ground|edge|body|accent)\b", text)}
+    assert {"mx/bin/diffview.html", "mx/bin/container-hub.html", "mx/skills/tracker/board_page.py", "mx/skills/session-page/log.css"} <= {*pages}
+    own = {name: found for name, text in pages.items() if (found := COLOUR.findall(NO_COLOUR.sub("", text)))}
+    assert own == {}, "take a token (show/house-style/SKILL.md, Colour); a colour of the page's own stays as it is in every scheme"
 
 
-@pytest.mark.starts_process
-def test_only_tokens_css_declares_the_house_tokens() -> None:
-    house = pairs((ROOT / TOKENS).read_text())
-    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, text=True,
-                             check=True).stdout.split("\0")
-    copies = {name: sorted(found) for name in tracked if name and Path(name) != TOKENS and (ROOT / name).is_file()
-              if (found := house & pairs((ROOT / name).read_bytes().decode(errors="ignore")))}
-    assert copies == {}, ("these copy the house tokens: link or read tokens.css instead, and redeclare after it only "
-                          "the tokens the page changes (show/house-style/SKILL.md)")
+def test_only_the_schemes_declare_the_house_colours() -> None:
+    declared = {(half, colour): value.lower() for scheme in house_css.SCHEMES.glob("house-*.css")
+                for half, colour, value in re.findall(r"--(day|night)-([\w-]+):\s*(#\w{6})", scheme.read_text())}
+    pairs = {(value, declared["night", colour]) for (half, colour), value in declared.items() if half == "day"}
+    assert len(pairs) > 10
+    copies = [name for name, text in WRITTEN.items() if re.search(r"--(?:day|night)-[\w-]+:\s*#[0-9a-f]{3,8}\b", text, re.I)
+              or pairs & {*re.findall(r"light-dark\(\s*(#\w{6})\s*,\s*(#\w{6})\s*\)", text.lower())}]
+    assert copies == [], "these copy a scheme: link or read tokens.css instead, and redeclare after it only the tokens the page changes"

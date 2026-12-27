@@ -30,7 +30,7 @@ import pytest
 
 import base_harness
 from base_harness import Ask, Launch, Refused, launch
-from model_runs import Conclusion, concluded, lacking, repo_of, report
+from model_runs import Conclusion, concluded, end_line, lacking, repo_of, report
 
 SCRIPT = Path(__file__).resolve().parent / "model-runs"
 # A run on Claude Code and one on agy that ask for nothing the check is about.
@@ -567,6 +567,24 @@ def test_a_run_reads_its_output_by_the_adapters_it_started_on(tmp_path: Path) ->
                           env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"})
     assert (staged / "adapters.tar").read_text() == "another\n"
     assert done.returncode == 0 and lines(tmp_path)[0]["end"] == "success", done.stderr
+
+
+def test_a_line_cut_off_at_the_logs_end_is_ended_and_nothing_else_is(tmp_path: Path) -> None:
+    log = tmp_path / "runs.jsonl"
+    for held, after in ((b"", b""), (b'{"id":"a"}\n', b'{"id":"a"}\n'), (b'{"id":"a"}\n{"id":"b', b'{"id":"a"}\n{"id":"b\n')):
+        log.write_bytes(held)
+        end_line(str(log))
+        assert log.read_bytes() == after
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.parametrize("command", [("report", "--since"), ("report", "--repo", "lamp", "--site"), ("run", "--site"), ("run", "--site", "review", "--about")], ids=" ".join)
+def test_a_field_given_no_value_is_refused(tmp_path: Path, command: tuple[str, ...]) -> None:
+    (tmp_path / "runs.jsonl").write_text(stream(logged(id="a")))
+    done = subprocess.run([str(SCRIPT), *command], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+                          env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
+    assert (done.returncode, done.stderr) == (1, f"model-runs: {command[-1]} takes a value\n")
 
 
 @pytest.mark.starts_process

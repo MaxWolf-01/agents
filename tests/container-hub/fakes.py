@@ -656,7 +656,7 @@ class Git:
         match args:
             case ("for-each-ref", "--format=%(objectname)"):
                 return "".join(f"{one.sha}\n" for one in commits[-1:])
-            case ("log", "--all", "--format=%x1e%ct%x1f%(trailers:key=Session,valueonly,separator=%x20)", "--name-only"):
+            case ("-c", "core.quotePath=false", "log", "--all", "--format=%x1e%ct%x1f%(trailers:key=Session,valueonly,separator=%x20)", "--name-only"):
                 return "".join(f"\x1e{one.at}\x1f{' '.join(re.findall(r'^Session: (.+)$', one.message, re.M))}\n\n"
                                + "".join(f"{path}\n" for path in one.paths) for one in reversed(commits))
             case ("ls-files", "--error-unmatch", "--", path):
