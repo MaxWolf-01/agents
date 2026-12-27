@@ -153,13 +153,19 @@ def test_operation_send_deliver_dekker_stopped_and_wake_via_record(
     (d / "told").unlink()
 
     # Reminder with job_dir deposits without writing `mailed`, and wake=False skips waking.
-    assert operation_send.deliver("still running", addr, msg_id="jid-1:remind:300", about="job:build", job_dir=d, wake=False)[0] == SENT
+    assert operation_send.deliver("still running", addr, msg_id="jid-1:remind:300", about="job:jid-1", job_dir=d, wake=False)[0] == SENT
     assert not (d / "mailed").exists()
+    # Reminder skipped when `told` already exists.
+    (d / "told").write_text("told\n")
+    assert operation_send.deliver("still running", addr, msg_id="jid-1:remind:400", about="job:jid-1", job_dir=d, wake=False) == (SENT, "already shown")
+    (d / "told").unlink()
 
     # Normal delivery with job_dir writes `mailed` and wakes via session record across handoff to pi!
     make_record(SESSION, CTX1, CTX2, harness="pi", pid=os.getpid())
-    assert operation_send.deliver("hi", addr, msg_id="jid-1", about="job:build", job_dir=d) == (SENT, f"the mailbox of session {SESSION}")
+    assert operation_send.deliver("hi", addr, msg_id="jid-1", about="job:jid-1", job_dir=d) == (SENT, f"the mailbox of session {SESSION}")
     assert (d / "mailed").exists()
+    # Second deliver on same job_dir sees `mailed` and does not wake again.
+    assert operation_send.deliver("hi", addr, msg_id="jid-1", about="job:jid-1", job_dir=d) == (SENT, "already mailed")
     assert operation_send.wake_session(SESSION, {"base": "pi", "pid": os.getpid()}, "hi", "jid-1")[0] is True
     assert operation_send.wake_session("unknown-session", None, "hi") == (False, "session is closed")
     assert operation_send.wake_session("unknown-session", {"base": "unknown"}, "hi") == (False, "session is closed")
@@ -210,3 +216,118 @@ def test_session_message_script_shown_and_sweep(own_home: Path, tmp_path: Path, 
     monkeypatch.setattr(base_harness, "wake_session", lambda *a: (False, "closed"))
     assert mod["run_sweep"]() == 0
     assert "swept 1" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        "runner_then_sweep",
+        "sweep_then_runner",
+        "runner_then_hook_before_wake",
+        "hook_between_deposit_and_sweep",
+        "self_hook_before_runner",
+        "runner_before_self_hook",
+    ],
+)
+def test_sweep_runner_and_session_hook_race_never_doubles_wake_or_delivery(
+    own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, order: str
+) -> None:
+    """Whichever of the job runner, a sweep, and the session's own hook arrives first, the session hears the end once."""
+    jobs = tmp_path / "jobs"
+    monkeypatch.setenv("JOB_STATE_DIR", str(jobs))
+    rec = make_record(SESSION, CTX1, harness="claude", pid=os.getpid())
+    claude_dir = own_home / ".claude" / "projects" / "proj"
+    claude_dir.mkdir(parents=True)
+    transcript = claude_dir / f"{CTX1}.jsonl"
+    transcript.write_text("")
+    now = 1_800_000_005.0
+    status_line = f"exit=0 ended={mailbox.iso(now)} secs=5\n"
+    d = make_job(jobs, "build", status=status_line, job_id="jid-race", session=SESSION)
+    addr = json.dumps({"base": "claude", "pid": os.getpid(), "started": base_harness.began(os.getpid()), "session": CTX1, "pane": "%7"})
+    body = "Job build ended with exit 0 after 5 s: `echo hi`. `job log build` shows its output."
+
+    wakes: list[str] = []
+    deliveries: list[str] = []
+
+    claude_adapter = next(a for a in base_harness.implementing("send") if a.name == "claude")
+    monkeypatch.setattr(claude_adapter, "wake", lambda text, _addr, mid="": (wakes.append(mid) or True, "%7"))
+
+    def run_hook(prompt: str = "hi") -> None:
+        ctx, _ = mailbox.for_session_hook(
+            SESSION, CTX1, transcript, rec, prompt=prompt, now=now + 1, jobs_dir=jobs,
+            wake_fn=lambda sid, ag, m: operation_send.wake_session(sid, ag, m["body"], m["id"]),
+        )
+        if ctx:
+            deliveries.append(ctx)
+            with transcript.open("a") as f:
+                f.write(json.dumps({"content": ctx}) + "\n")
+        # Turn end clears delivered mail.
+        ctx_end, _ = mailbox.for_session_hook(SESSION, CTX1, transcript, rec, now=now + 2, jobs_dir=jobs)
+        assert ctx_end == ""
+
+    def run_sweep() -> None:
+        mailbox.sweep_jobs(
+            jobs, now=now, current_boot="boot-old",
+            wake_fn=lambda sid, ag, m: operation_send.wake_session(sid, ag, m["body"], m["id"]),
+        )
+
+    def run_runner() -> None:
+        operation_send.deliver(body, addr, sender="job build", subject="Job build ended with exit 0", msg_id="jid-race", about="job:jid-race", job_dir=d)
+
+    if order == "runner_then_sweep":
+        run_runner()
+        run_sweep()
+        assert wakes == ["jid-race"]
+        run_hook(prompt=body)
+        assert len(deliveries) == 1 and deliveries[0] == "[mx-mail:jid-race]"
+        run_hook("next")
+        assert len(deliveries) == 1
+
+    elif order == "sweep_then_runner":
+        run_sweep()
+        run_runner()
+        assert wakes == ["jid-race"]
+        run_hook(prompt=body)
+        assert len(deliveries) == 1 and deliveries[0] == "[mx-mail:jid-race]"
+
+    elif order == "runner_then_hook_before_wake":
+        # Runner claims `mailed`, then session's hook reads + records it in transcript BEFORE runner reaches wake_session.
+        m = mailbox.job_end_message("build", mailbox.parse_meta(d / "meta"), status_line, "jid-race", now)
+        assert mailbox.deliver_job_end(d, SESSION, m, now)[0] is True
+        run_hook("user typed first")
+        assert len(deliveries) == 1 and "Job build ended with exit 0" in deliveries[0]
+        # Delayed wake from runner now sees the message already delivered and does NOT wake the idle session!
+        assert operation_send.wake_session(SESSION, json.loads(addr), body, "jid-race") == (False, "already delivered")
+        assert wakes == []
+
+    elif order == "hook_between_deposit_and_sweep":
+        # Runner deposits and dies before `mailed`; session reads & records it in transcript (without sweeping `jobs`),
+        # then sweep runs later: sweep writes `mailed`, sees transcript already holds id, and suppresses any wake!
+        m = mailbox.job_end_message("build", mailbox.parse_meta(d / "meta"), status_line, "jid-race", now)
+        mailbox.deposit(SESSION, m)
+        ctx = mailbox.format_mail([m])
+        deliveries.append(ctx)
+        transcript.write_text(json.dumps({"content": ctx}) + "\n")
+        mailbox.clear_delivered([mailbox.mail_dir(SESSION)], [transcript])
+        assert not (d / "mailed").exists()
+        run_sweep()
+        assert (d / "mailed").exists()
+        assert wakes == []  # transcript already holds jid-race, so wake_session suppresses the wake and clears the file
+        assert list(mailbox.mail_dir(SESSION).glob("*.json")) == []
+
+    elif order == "self_hook_before_runner":
+        # Session's own hook sweeps and delivers directly; runner runs right after and sees `mailed`.
+        run_hook("user typed")
+        assert len(deliveries) == 1 and "Job build ended with exit 0" in deliveries[0]
+        run_runner()
+        assert wakes == []
+
+    elif order == "runner_before_self_hook":
+        # Runner wakes idle session; session processes wake prompt (hook sees body in prompt, emits mark only) and clears mail;
+        # a subsequent sweep or late wake does nothing.
+        run_runner()
+        assert wakes == ["jid-race"]
+        run_hook(prompt=body)
+        run_sweep()
+        assert wakes == ["jid-race"]
+        assert len(deliveries) == 1

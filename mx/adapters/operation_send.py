@@ -73,8 +73,12 @@ def wake_session(session_id: str, fallback_address: dict | None, text: str, msg_
     """Wake an idle session on this machine once, without waiting.
 
     Where a session record says which base harness and process currently holds the session (including after a `/clear`,
-    resume or handoff), that adapter wakes it; otherwise falls back to `fallback_address`.
+    resume or handoff), that adapter wakes it; otherwise falls back to `fallback_address`. Skips waking when `msg_id`
+    is no longer unread in the session's mailbox or already stands in its transcript.
     """
+    fallback_ctx = str(fallback_address.get("session") or "") if fallback_address else ""
+    if msg_id and not mailbox.is_unread(session_id, msg_id, fallback_ctx):
+        return False, "already delivered"
     rec = record_in(records(), session_id)
     if rec and is_open(rec):
         held = rec["held"]
@@ -123,24 +127,20 @@ def deliver(
     target = mailbox.resolve_session(raw_session)
     if not target:
         return NO_WAY, "no session id in address"
-    if not about and sender.startswith("job "):
-        about = f"job:{sender[4:]}"
     if not msg_id:
         msg_id = f"{time.time_ns()}-{secrets.token_hex(4)}"
-    if job_dir is not None:
-        if (job_dir / "told").exists():
-            return SENT, "already shown"
-        if mailbox.is_stopped() and not mailbox.is_reminder(msg_id):
-            return SENT, "deliveries stopped; end kept in job directory"
+    if not about and sender.startswith("job "):
+        about = f"job:{mailbox.job_id_of(msg_id)}"
     at = time.time()
     message = {"id": msg_id, "about": about, "from": sender, "subject": subject, "body": text, "at": at, "wake": wake}
-    mailbox.deposit(target, message)
-    if job_dir is not None:
-        if (job_dir / "told").exists():
-            mailbox.remove_message(target, msg_id, raw_session)
+    if job_dir is not None and not mailbox.is_reminder(msg_id):
+        claimed, reason = mailbox.deliver_job_end(job_dir, target, message, at, raw_session=raw_session)
+        if not claimed:
+            return SENT, reason
+    else:
+        if job_dir is not None and (job_dir / "told").exists():
             return SENT, "already shown"
-        if not mailbox.is_reminder(msg_id):
-            mailbox.write_mailed(job_dir, target, msg_id, at)
+        mailbox.deposit(target, message)
     if wake and not mailbox.is_stopped():
         wake_session(target, to, text, msg_id)
     return SENT, f"the mailbox of session {target}"

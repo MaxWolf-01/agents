@@ -4,9 +4,10 @@ A session's mailbox is `state() / "mail" / <session id>/`, one JSON file per unr
 
     {"id": str, "about": str, "from": str, "subject": str, "body": str, "at": float, "wake": bool}
 
-Messages about the same topic (`about`, such as `job:<name>`) share one filename, so a later reminder or end replaces
-an earlier unread message atomically. A message stays in the mailbox until its `id` stands in the session's transcript
-(or 30 days pass, when `job log` notes the expiry).
+Messages about the same job run (`about`, such as `job:<job id>`) share one filename, so a later reminder or end
+replaces an earlier unread message of that run atomically while leaving unread ends of earlier runs of the same name
+intact. A message stays in the mailbox until its `id` stands in the session's transcript (or 30 days pass, when
+`job log` notes the expiry).
 
 Only the standard library, since every prompt hook imports this.
 """
@@ -134,19 +135,38 @@ def is_reminder(msg_id: str) -> bool:
     return ":remind:" in msg_id
 
 
+def is_again(msg_id: str) -> bool:
+    return ":again:" in msg_id
+
+
 def job_id_of(msg_id: str) -> str:
     return msg_id.partition(":")[0]
 
 
+def job_name_of(msg: dict) -> str | None:
+    """The job name a message belongs to, from `from` (`job <name>`) or legacy `about` (`job:<name>`)."""
+    sender = str(msg.get("from", ""))
+    if sender.startswith("job "):
+        return sender.removeprefix("job ")
+    about = str(msg.get("about", ""))
+    if about.startswith("job:"):
+        return about.removeprefix("job:")
+    return None
+
+
 def should_replace(existing: dict, incoming: dict) -> bool:
     """Whether `incoming` replaces `existing` in the same slot."""
-    if existing.get("id") == incoming.get("id"):
+    cur_id, new_id = str(existing.get("id", "")), str(incoming.get("id", ""))
+    if cur_id == new_id:
         return False
-    if job_id_of(str(existing.get("id", ""))) == job_id_of(str(incoming.get("id", ""))):
-        if is_reminder(str(incoming.get("id", ""))) and not is_reminder(str(existing.get("id", ""))):
+    if is_reminder(new_id):
+        if not is_reminder(cur_id):
             return False
-        if is_reminder(str(incoming.get("id", ""))) and is_reminder(str(existing.get("id", ""))):
-            return float(incoming.get("at", 0)) >= float(existing.get("at", 0))
+        return float(incoming.get("at", 0)) >= float(existing.get("at", 0))
+    if is_again(cur_id):
+        if not is_again(new_id):
+            return False
+        return float(incoming.get("at", 0)) >= float(existing.get("at", 0))
     return True
 
 
@@ -277,18 +297,41 @@ def clear_delivered(folders: list[Path], transcripts: list[Path]) -> list[tuple[
         return []
     already = seen_in_transcripts(transcripts, (msg["id"] for _, msg in entries))
     remaining: list[tuple[Path, dict]] = []
-    touched: set[Path] = set()
+    by_folder: dict[Path, list[tuple[Path, dict]]] = {}
     for path, msg in entries:
         if msg["id"] in already:
-            path.unlink(missing_ok=True)
-            touched.add(path.parent)
+            by_folder.setdefault(path.parent, []).append((path, msg))
         else:
             remaining.append((path, msg))
-    for folder in touched:
-        fsync_dir(folder)
+    for folder, stale in by_folder.items():
+        if not folder.is_dir():
+            continue
+        with locked_dir(folder):
+            for path, _ in stale:
+                # Re-check under the lock so a concurrent `mail again` replacement is never unlinked.
+                if (current := load_message(path)) is not None and current["id"] in already:
+                    path.unlink(missing_ok=True)
+            fsync_dir(folder)
         with contextlib.suppress(OSError):
             folder.rmdir()
     return remaining
+
+
+def is_unread(session_id: str, msg_id: str, context_id: str = "") -> bool:
+    """Whether `msg_id` still waits in `session_id`'s mailbox and is not yet recorded in its transcript(s)."""
+    folders = mailboxes_for(session_id, context_id)
+    if not folders:
+        return False
+    rec = record_in(records(), session_id) or (by_context(context_id) if context_id else None) or by_context(session_id)
+    transcripts = transcripts_of_session(None, rec)
+    if not transcripts:
+        for cid in dict.fromkeys(filter(None, (context_id, session_id))):
+            for home in dict.fromkeys(homes()):
+                if (found := transcript_of(home, cid)) and found.is_file():
+                    transcripts.append(found)
+                    break
+    remaining = clear_delivered(folders, transcripts)
+    return any(msg["id"] == msg_id for _, msg in remaining)
 
 
 def expire_mail(now: float | None = None, jobs_dir: Path | None = None, ttl: float = MAIL_TTL) -> list[dict]:
@@ -323,10 +366,9 @@ def expire_mail(now: float | None = None, jobs_dir: Path | None = None, ttl: flo
 
 def note_job_expired(jobs_dir: Path, msg: dict, now: float) -> None:
     """Record on the job's directory that its unread mail expired after 30 days, for `job log`."""
-    about = str(msg.get("about", ""))
-    if not about.startswith("job:"):
+    name = job_name_of(msg)
+    if not name:
         return
-    name = about.removeprefix("job:")
     target_id = job_id_of(str(msg["id"]))
     for candidate in (jobs_dir / name, jobs_dir / name / "prev"):
         meta = parse_meta(candidate / "meta")
@@ -358,18 +400,26 @@ def for_session_hook(
     incremental: bool = True,
     now: float | None = None,
     jobs_dir: Path | None = None,
+    wake_fn: "WakeFn | None" = None,
 ) -> tuple[str, str]:
     """Check the session's mailbox for a hook event.
 
-    Always sweeps local cut-off / unmailed jobs (when not stopped), expires old mail, and clears messages already in
-    the session's transcript(s). Returns `(context, shown)`: `context` is non-empty when `deliver` is True and unread
-    messages remain (and deliveries are not stopped); `shown` summarizes waiting mail when `deliver` is False (such as
-    at session start, where injecting context before the first prompt would double it).
+    Always sweeps local cut-off / unmailed jobs (when not stopped), waking other live idle sessions whose jobs were
+    swept, expires old mail, and clears messages already in the session's transcript(s). Returns `(context, shown)`:
+    `context` is non-empty when `deliver` is True and unread messages remain (and deliveries are not stopped); `shown`
+    summarizes waiting mail when `deliver` is False (such as at session start, where injecting context before the first
+    prompt would double it).
     """
     at = time.time() if now is None else now
     jroot = jobs_root() if jobs_dir is None else jobs_dir
+    canonical = resolve_session(session_id or context_id)
     if not is_stopped():
-        sweep_jobs(jroot, now=at, wake_fn=None, incremental=incremental)
+        other_wake = (
+            (lambda target, agent, msg: wake_fn(target, agent, msg) if target != canonical else None)
+            if wake_fn is not None
+            else None
+        )
+        sweep_jobs(jroot, now=at, wake_fn=other_wake, incremental=incremental)
     expire_mail(now=at, jobs_dir=jroot)
     folders = mailboxes_for(session_id, context_id)
     if not folders:
@@ -520,7 +570,7 @@ def job_end_message(name: str, meta: dict[str, str], status_text: str, msg_id: s
     body = f"{subject} after {span(secs)}{lost}: `{said_command(meta)}`. `job log {name}` shows its output."
     return {
         "id": msg_id,
-        "about": f"job:{name}",
+        "about": f"job:{job_id_of(msg_id)}",
         "from": f"job {name}",
         "subject": subject,
         "body": body,
@@ -534,7 +584,7 @@ def job_cut_off_message(name: str, meta: dict[str, str], why: str, msg_id: str, 
     body = f"{subject} ({why}): `{said_command(meta)}`. `job log {name}` shows its output."
     return {
         "id": msg_id,
-        "about": f"job:{name}",
+        "about": f"job:{job_id_of(msg_id)}",
         "from": f"job {name}",
         "subject": subject,
         "body": body,
@@ -548,6 +598,37 @@ def write_mailed(job_dir: Path, session_id: str, msg_id: str, at: float, cut_off
     if cut_off:
         payload["cut_off"] = cut_off
     write_atomic(job_dir / "mailed", json.dumps(payload) + "\n")
+
+
+def deliver_job_end(
+    job_dir: Path,
+    session_id: str,
+    msg: dict,
+    at: float,
+    *,
+    cut_off: str = "",
+    raw_session: str = "",
+) -> tuple[bool, str]:
+    """Claim `job_dir`, deposit `msg` into `session_id`'s mailbox, and write `mailed` under `job_dir`'s lock.
+
+    Returns `(True, "")` when this caller deposited and wrote `mailed` (so it alone wakes an idle session),
+    or `(False, reason)` when already shown, already mailed, untold, or deliveries are stopped.
+    """
+    with locked_dir(job_dir):
+        if (job_dir / "told").exists():
+            return False, "already shown"
+        if (job_dir / "mailed").exists() or (job_dir / "untold").exists():
+            return False, "already mailed"
+        if is_stopped():
+            return False, "deliveries stopped; end kept in job directory"
+        if cut_off:
+            write_atomic(job_dir / "cut_off", json.dumps({"at": at, "why": cut_off}) + "\n")
+        deposit(session_id, msg)
+        if (job_dir / "told").exists():
+            remove_message(session_id, msg["id"], raw_session)
+            return False, "already shown"
+        write_mailed(job_dir, session_id, msg["id"], at, cut_off=cut_off)
+        return True, ""
 
 
 def job_needs_delivery(job_dir: Path, meta: dict[str, str], current_boot: str, now: float, ttl: float = MAIL_TTL) -> tuple[str, dict] | None:
@@ -637,15 +718,10 @@ def sweep_jobs(
         kind, msg = due
         session, agent = job_session(meta)
         target = resolve_session(session)
-        why = ""
-        if kind == "cut_off":
-            why = cut_off_reason(job_dir, meta, boot)
-            write_atomic(job_dir / "cut_off", json.dumps({"at": at, "why": why}) + "\n")
-        deposit(target, msg)
-        if (job_dir / "told").exists():
-            remove_message(target, msg["id"])
+        why = cut_off_reason(job_dir, meta, boot) if kind == "cut_off" else ""
+        claimed, _ = deliver_job_end(job_dir, target, msg, at, cut_off=why)
+        if not claimed:
             continue
-        write_mailed(job_dir, target, msg["id"], at, cut_off=why)
         delivered.append(msg | {"session": target, "agent": agent})
         if wake_fn is not None and msg.get("wake"):
             wake_fn(target, agent, msg)
@@ -728,7 +804,7 @@ def waiting_mail(
                 items.append({
                     "id": msg["id"],
                     "about": about,
-                    "job": about.removeprefix("job:") if about.startswith("job:") else None,
+                    "job": job_name_of(msg),
                     "session": folder.name,
                     "code": code,
                     "where": "mailbox",

@@ -132,7 +132,7 @@ def command():
         id: str = ""
         """Durable message id used for deduplication in the session's transcript."""
         about: str = ""
-        """Topic key (such as `job:<name>`); a newer message replaces an earlier unread one with the same topic."""
+        """Topic key (such as `job:<job id>`); a newer message replaces an earlier unread one for the same run."""
         job_dir: Path | None = None
         """Job directory for atomic `told` check and `mailed` confirmation."""
         wake: bool = True

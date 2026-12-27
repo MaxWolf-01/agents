@@ -76,14 +76,15 @@ def wake_fn(session_id: str, agent: dict | None, msg: dict) -> None:
     base_harness.wake_session(session_id, agent, msg["body"], msg["id"])
 
 
-def wake_waiting_mailboxes() -> int:
+def wake_waiting_mailboxes(skip: set[str] | None = None) -> int:
     """Wake any idle sessions that have unread `wake: true` mail waiting in their mailboxes."""
     root = mailbox.mail_root()
     if not root.is_dir():
         return 0
+    already = skip or set()
     woken = 0
     for folder in sorted(root.iterdir()):
-        if not folder.is_dir():
+        if not folder.is_dir() or folder.name in already:
             continue
         msgs = [msg for _, msg in mailbox.list_messages([folder]) if msg.get("wake")]
         if msgs:
@@ -112,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         mailbox.start_deliveries()
         delivered = mailbox.sweep_jobs(wake_fn=wake_fn)
         mailbox.expire_mail()
-        woken = wake_waiting_mailboxes()
+        woken = wake_waiting_mailboxes(skip={m["session"] for m in delivered})
         print(f"deliveries started ({len(delivered)} swept, {woken} woken)")
         return 0
     if args.action == "again":

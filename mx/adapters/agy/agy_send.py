@@ -11,7 +11,7 @@ from agy_type import Terminal
 from base_harness import LiveSession, Tmux, Unreachable, began, holds, own_tmux, placed, proc, runs
 
 HOLDS = ("agentapi", "ANTIGRAVITY_AGENTAPI_EXE")
-WAKE_TIMEOUT = 5.0
+WAKE_TIMEOUT = 3.0
 
 
 def send(session: LiveSession, text: str, sender: str) -> None:
