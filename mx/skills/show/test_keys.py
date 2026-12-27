@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+import house_css
+
 pytestmark = pytest.mark.full_path
 
 KEYS = Path(__file__).with_name("house-style") / "keys.js"
@@ -156,7 +158,7 @@ print(json.dumps(seen))
 def test_the_keys_shown_the_keys_that_act_and_the_keys_listed_are_the_pages_one_list(browser, playwright, tmp_path):
     command, env = playwright
     page = tmp_path / "page.html"
-    page.write_text(PAGE % ((KEYS.parent / "tokens.css").read_text(), KEYS.read_text()))
+    page.write_text(PAGE % (house_css.house_tokens(), KEYS.read_text()))
     done = subprocess.run([*command, browser, page.as_uri(), (KEYS.parent / "demo.html").as_uri()], input=PROBE, capture_output=True, text=True, timeout=120, env=env)
     assert done.returncode == 0, done.stderr[-2000:]
     seen = json.loads(done.stdout)

@@ -10,24 +10,30 @@ from pathlib import Path
 import house_css
 
 ROOT = Path(__file__).resolve().parent.parent
-PAGES = ["mx/bin/container-hub.html", "mx/bin/diffview.html", "mx/skills/retro/report_page.html", "mx/skills/session-page/log.css",
-         "mx/skills/session-page/log.js", "mx/skills/session-page/page.css", "mx/skills/session-page/page.js", "mx/skills/show/blind_test.py",
-         "mx/skills/show/house-style/demo.html", "mx/skills/show/house-style/keys.js", "mx/skills/show/house-style/schemes.js",
-         "mx/skills/show/house-style/tokens.css", "mx/skills/tracker/board_page.py", "docs/how-a-ui-behaves.html"]
-COLOUR = re.compile(r"(?<![\w&])#(?:[0-9a-f]{6}|[0-9a-f]{3})\b(?!-)|\b(?:rgb|hsl|oklch|oklab)a?\([\d.]", re.I)
-MASK = re.compile(r"mask-image:.*")  # what a mask is drawn in is no colour
+WRITTEN = {str(path.relative_to(ROOT)): path.read_bytes().decode(errors="ignore")
+           for folder in ("mx", "docs", "bin") for path in (ROOT / folder).rglob("*")
+           if path.suffix in {"", ".css", ".html", ".js", ".md", ".py"} and path.is_file()
+           and path.parent != house_css.SCHEMES and not path.name.startswith("test_")}
+OWN = {
+    "mx/bin/ratings.html": "the page white of what it frames, and a sample of the day and the night an image is judged on",
+    "mx/bin/container-hub": "a strip in a page of any origin, which may hold no tokens",
+}
+COLOUR = re.compile(r"(?<![\w&])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b(?!-)|\b(?:rgb|hsl|hwb|oklch|oklab)a?\([\d.]", re.I)
+NO_COLOUR = re.compile(r"var\(--[\w-]+,[^()]*\)|mask(?:-image)?:.*")  # what stands in on a page with no tokens, and what a mask is drawn in
 
 
-def test_a_page_holds_no_colour_of_its_own() -> None:
-    assert COLOUR.findall("a { color: #a8432a } b { color: rgb(160 60 40 / 0.09) } i { color: #c55 }") != []
-    own = {page: found for page in PAGES if (found := COLOUR.findall(MASK.sub("", (ROOT / page).read_text())))}
+def test_a_page_that_takes_the_tokens_holds_no_colour_of_its_own() -> None:
+    pages = {name: text for name, text in WRITTEN.items() if name not in OWN and not name.endswith(".md") and re.search(r"var\(--(?:ground|edge|body|accent)\b", text)}
+    assert {"mx/bin/diffview.html", "mx/bin/container-hub.html", "mx/skills/tracker/board_page.py", "mx/skills/session-page/log.css"} <= {*pages}
+    own = {name: found for name, text in pages.items() if (found := COLOUR.findall(NO_COLOUR.sub("", text)))}
     assert own == {}, "take a token (show/house-style/SKILL.md, Colour); a colour of the page's own stays as it is in every scheme"
 
 
 def test_only_the_schemes_declare_the_house_colours() -> None:
-    declares = re.compile(r"--(?:day|night)-[\w-]+:\s*#[0-9a-f]{6};")
-    written = [path for folder in ("mx", "docs", "bin") for path in (ROOT / folder).rglob("*")
-               if path.suffix in {"", ".css", ".html", ".js", ".md", ".py"} and path.is_file()
-               and path.parent != house_css.SCHEMES and not path.name.startswith("test_")]
-    copies = [str(path.relative_to(ROOT)) for path in written if declares.search(path.read_bytes().decode(errors="ignore"))]
+    declared = {(half, colour): value.lower() for scheme in house_css.SCHEMES.glob("house-*.css")
+                for half, colour, value in re.findall(r"--(day|night)-([\w-]+):\s*(#\w{6})", scheme.read_text())}
+    pairs = {(value, declared["night", colour]) for (half, colour), value in declared.items() if half == "day"}
+    assert len(pairs) > 10
+    copies = [name for name, text in WRITTEN.items() if re.search(r"--(?:day|night)-[\w-]+:\s*#[0-9a-f]{3,8}\b", text, re.I)
+              or pairs & {*re.findall(r"light-dark\(\s*(#\w{6})\s*,\s*(#\w{6})\s*\)", text.lower())}]
     assert copies == [], "these copy a scheme: link or read tokens.css instead, and redeclare after it only the tokens the page changes"

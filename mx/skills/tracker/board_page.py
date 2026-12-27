@@ -493,16 +493,8 @@ STYLE = house_css() + r"""
   /* the row's fixed columns, each as wide as the widest mark that lands in it (board.columns) */
 ${columns}
 
-  /* What a row asks wears a hue each, the priority ramps on the first, a question's tag takes the same red as the
-     answer it waits for, and the user's time has the last to itself. */
-  :root {
-    --c-pink: var(--magenta);
-    --c-gold: var(--yellow);
-    --c-rose: var(--red);
-    --c-purple: var(--purple);
-    --c-time: var(--cyan);
-  }
-
+  /* What a row asks wears a hue each: magenta, which the priority ramps on, yellow, purple, and red, which a question's
+     tag takes from the answer it waits for. Cyan is the user's time and nothing else. */
   * { box-sizing: border-box; }
   html { scrollbar-color: var(--edge) var(--ground); }
   p { margin: 0; }
@@ -661,7 +653,7 @@ ${columns}
   .qs { display: grid; gap: .15rem; justify-items: start; padding: .2rem 0 .1rem; min-width: 0; }
   .ticket[open] > summary .qs { display: none; }
   .q { display: flex; gap: .5rem; align-items: baseline; max-width: 100%; min-width: 0; }
-  .qtag, .asked .tag { flex: none; font-family: var(--font-mono); font-size: .74rem; color: var(--c-rose); }
+  .qtag, .asked .tag { flex: none; font-family: var(--font-mono); font-size: .74rem; color: var(--red); }
   .qhead { color: var(--body); font-size: .88rem; min-width: 0; }
   .copier { flex: none; font-family: var(--font-mono); font-size: .72rem; color: var(--muted);
     border: 1px solid var(--edge); border-radius: 4px; padding: 0 .35rem; cursor: copy; overflow: visible; }
@@ -672,20 +664,20 @@ ${columns}
   .asks { grid-area: asks; --c: var(--muted); color: var(--c); justify-self: start; max-width: 100%;
     background: color-mix(in srgb, var(--c) 12%, transparent);
     border: 1px solid color-mix(in srgb, var(--c) 38%, transparent); border-radius: 4px; padding: 0 .4rem; }
-  .a-review { --c: var(--c-gold); }
-  .a-answer { --c: var(--c-rose); }
-  .a-session { --c: var(--c-purple); }
+  .a-review { --c: var(--yellow); }
+  .a-answer { --c: var(--red); }
+  .a-session { --c: var(--purple); }
   .a-build { background: none; border-color: transparent; padding-left: 0; }
   .a-whole { --c: var(--muted); }
   .kin { color: var(--muted); }
   /* the rows folded under a parent ticket's row, set in by the rule the opened body carries: a
      row's fixed columns leave the name no width to give up to a deeper indent on a narrow window */
   .kids { margin-left: .5rem; border-left: 1px solid var(--edge); }
-  .time { grid-area: time; color: var(--c-time); justify-self: end; font-variant-numeric: tabular-nums; }
+  .time { grid-area: time; color: var(--cyan); justify-self: end; font-variant-numeric: tabular-nums; }
   /* the priority is a ramp, not a set of categories: one hue, strongest at p1 */
-  .pri { grid-area: pri; color: var(--c-pink); justify-self: start; padding: 0 .45rem; border-radius: 999px;
-    background: color-mix(in srgb, var(--c-pink) 16%, transparent); }
-  .pri.p3 { background: color-mix(in srgb, var(--c-pink) 8%, transparent); }
+  .pri { grid-area: pri; color: var(--magenta); justify-self: start; padding: 0 .45rem; border-radius: 999px;
+    background: color-mix(in srgb, var(--magenta) 12%, transparent); }
+  .pri.p3 { background: color-mix(in srgb, var(--magenta) 8%, transparent); }
   .pri.p4, .pri.p5 { color: var(--muted); background: none; padding-left: 0; }
   /* the blockers' column is as fixed as the rest, so a long reference wraps within
      it rather than widening it and pulling the time and the priority out of line */
@@ -700,8 +692,8 @@ ${columns}
      underlined. A reference GitHub was not asked about keeps the muted link it has always been. */
   .gh { color: var(--muted); }
   .gh.pr-open, .gh.issue-open { color: var(--accent); }
-  .gh.pr-changes { color: var(--c-rose); }
-  .gh.pr-merged { color: var(--c-purple); }
+  .gh.pr-changes { color: var(--red); }
+  .gh.pr-merged { color: var(--purple); }
   .gh.pr-draft { text-decoration: underline dotted; text-underline-offset: 3px; }
   .gh.pr-closed, .gh.issue-closed { text-decoration: line-through; }
 
@@ -1064,7 +1056,10 @@ ${viewjs}
   let gwin = null;  // the window of its own, while one is open
   let fullKey = null;
 
-  const worn = () => (({ theme, day, night }) => ({ theme, day, night }))(document.documentElement.dataset);
+  function worn() {
+    const { theme, day, night } = document.documentElement.dataset;
+    return { theme, day, night };
+  }
 
   // The whole of what a full size view shows, drawing included, so the window of its own is sent a
   // picture rather than a source it has no engine to draw.

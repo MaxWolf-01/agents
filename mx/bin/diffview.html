@@ -527,7 +527,7 @@ let S;
 function initState(stored, reading) {
   S = {
     split: innerWidth >= 1000, wrap: true, filterMode: "path",   // two columns of code need the width; s toggles
-    imageView: "2-up",                  // one view for every image on the page; i cycles it
+    imageView: "2-up",                  // one view for every image on the page; l cycles it
     viewed: new Set(reading.viewed || []),
     comments: stored.comments || [],   // {id, fileKey, hi, side:'old'|'new'|'hunk'|'file'|'diff', start, end, text, excerpt, re?}; a 'file' comment has hi -1, a 'diff' one no file either
     focus: -1,                          // index into HUNKS
@@ -1239,7 +1239,7 @@ function restoreAnchor(fileKey, hi, a) {
 
 /* ================= images =================
    An image's versions come baked into the page as data URIs, and the browser measures them as
-   they decode. The view is one setting for the whole page (1 to 4 pick it, i cycles it); the slider and the
+   they decode. The view is one setting for the whole page (1 to 4 pick it, l cycles it); the slider and the
    zoom belong to each card. The overlaid views need both versions on screen, so a card missing
    one shows 2-up whatever the setting.
    A card draws every version at one scale, top-left corners together, and scrolls them as one: a

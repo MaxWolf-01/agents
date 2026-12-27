@@ -5,6 +5,8 @@ origin, and one opened as a file. The browsers are conftest.py's. Run: make test
 import json
 import shutil
 import subprocess
+import urllib.parse
+from pathlib import Path
 
 import pytest
 
@@ -76,7 +78,11 @@ with sync_playwright() as pw:
     report.keyboard.press("Escape")
     seen["picked by key"] = worn(report)
     report.keyboard.press("i")
-    seen["i"] = [worn(report), report.evaluate("localStorage.getItem('scheme:report')")]
+    seen["i"] = worn(report)
+    report.emulate_media(color_scheme="dark")
+    report.wait_for_function("worn() === 'night: slate'")
+    report.emulate_media(color_scheme="light")
+    report.wait_for_function("worn() === 'day: house'")
     report.keyboard.press("i")
     seen["i again"] = worn(report)
 
@@ -115,6 +121,14 @@ with sync_playwright() as pw:
     hub.reload()
     settle("night: house", "day: house", "night: house")
     seen["reloaded in its frame"] = [framed(), hub.frames[1].evaluate("[first, ...changes]")]
+    second = hub.frame_locator("iframe").nth(1)
+    second.locator("#scheme").click()
+    second.locator(sample("Soot")).click()
+    seen["a night picked by night in a frame"] = [framed()[2], worn(opened(f"{origin}/report.html"))]
+    hub.bring_to_front()
+    second.locator(".every").click()
+    settle("night: soot", "night: soot", "night: soot")
+    seen["used on every page from a frame"] = [framed(), worn(opened(f"{origin}/other.html"))]
 
     file = opened((Path(root) / "diff.html").as_uri())
     file.click("#scheme")
@@ -137,7 +151,7 @@ def test_a_scheme_is_shown_picked_kept_and_followed(browser, playwright, tmp_pat
     command, env = playwright
     house = tmp_path / "house-style"
     shutil.copytree(house_css.TOKENS.parent, house)
-    frames = '<iframe src="diff.html" width="600" height="400"></iframe><iframe src="report.html"></iframe>'
+    frames = '<iframe src="diff.html" width="600" height="400"></iframe><iframe src="report.html" width="600" height="400"></iframe>'
     for kind, inside in (("diff", ""), ("report", ""), ("other", ""), ("hub", frames)):
         (tmp_path / f"{kind}.html").write_text(PAGE % (kind, inside))
     (tmp_path / "alone.html").write_text(house_css.filled(PAGE % ("diff", ""), house_css.house_tokens()))
@@ -159,7 +173,7 @@ def test_a_scheme_is_shown_picked_kept_and_followed(browser, playwright, tmp_pat
     assert seen["arrowed"] == ["House, by night", "night: house"]
     assert seen["escaped"] == ["day: house", 0]
     assert seen["picked by key"] == "night: slate"
-    assert seen["i"] == ["day: house", '{"night":"slate"}'], "the system's half of the day is no pick"
+    assert seen["i"] == "day: house", "and the system's own half of the day is no pick, so the page follows the system from it"
     assert seen["i again"] == "night: slate"
 
     assert (seen["the button says"], seen["then"]) == ("Use Slate on every page", "Slate is on every page")
@@ -171,7 +185,76 @@ def test_a_scheme_is_shown_picked_kept_and_followed(browser, playwright, tmp_pat
     assert seen["but for one with a pick"] == ["night: house", "day: house", "night: house"]
     assert seen["reloaded in its frame"] == [["night: house", "day: house", "night: house"], ["day: house"]]
 
+    assert seen["a night picked by night in a frame"] == ["night: soot"] * 2, "the pick holds outside the frame, where the system has day"
+    assert seen["used on every page from a frame"] == [["night: soot"] * 3, "night: soot"]
     assert seen["as a file"][0] == "day: house"
     assert {"House, by night", "House, by day"} <= set(seen["as a file"][1])
     assert seen["alone, as a file"] == ["night: soot", "day: house"], "kept while the page is open"
     assert seen["threw"] == []
+
+
+REAL = r"""
+import functools, http.server, json, sys, threading
+from playwright.sync_api import sync_playwright
+
+root, *paths = sys.argv[1:]
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args): pass
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=root))
+threading.Thread(target=server.serve_forever, daemon=True).start()
+seen = {}
+with sync_playwright() as pw:
+    context = pw.chromium.launch().new_context(viewport={"width": 700, "height": 700}, color_scheme="light")
+    context.set_default_timeout(10_000)
+    for path in paths:
+        page, threw = context.new_page(), []
+        page.on("pageerror", lambda e: threw.append(str(e)))
+        worn = lambda: page.evaluate("(({ theme, day, night }) => [theme, theme === 'day' ? day : night, getComputedStyle(document.body).backgroundColor])(document.documentElement.dataset)")
+        opens = lambda: page.evaluate("[...document.querySelectorAll('details.ticket')].filter((row) => row.open).length")
+        page.goto(f"http://127.0.0.1:{server.server_port}/{path}")
+        did = [worn()]
+        page.keyboard.press("j")  # an item in hand, which Enter acts on
+        page.click("#scheme")
+        page.click('.scheme-card [aria-label="Slate, by night"]')
+        page.keyboard.press("Escape")
+        page.reload()
+        did.append(worn())
+        page.keyboard.press("j")
+        before = opens()
+        page.keyboard.press("I")
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("Enter")
+        page.keyboard.press("Escape")
+        did += [worn(), opens() - before]
+        page.keyboard.press("i")
+        did += [worn(), threw]
+        seen[path] = did
+        page.close()
+print(json.dumps(seen))
+"""
+
+
+@pytest.mark.starts_process
+def test_every_page_has_the_card_and_keeps_a_pick_of_its_own(playwright, tmp_path, board):
+    import report_page
+    import session_page
+
+    command, env = playwright
+    skills = house_css.HERE.parent
+    fixtures = skills / "session-page/fixtures"
+    (tmp_path / "old.py").write_text("one = 1\n")
+    (tmp_path / "new.py").write_text("one = 2\n")
+    subprocess.run([str(skills.parent / "bin/diffview"), f"{tmp_path}/old.py={tmp_path}/new.py", "-o", str(tmp_path / "diffview.html"), "--no-open", "--no-auto-summary"], check=True, capture_output=True, timeout=120)
+    (tmp_path / "session.html").write_text(session_page.render_session(fixtures / "session", fixtures / "transcript.jsonl"))
+    (tmp_path / "report.html").write_text(report_page.page_of(REPORT, [], None, tmp_path, tmp_path / "report.html"))
+    for name in ("house-style", "fonts"):
+        shutil.copytree(house_css.HERE / name, tmp_path / name)
+    paths = ["diffview.html", "session.html", "report.html", "house-style/demo.html", str(Path(urllib.parse.urlparse(board).path).relative_to(tmp_path))]
+    done = subprocess.run([*command, str(tmp_path), *paths], input=REAL, capture_output=True, text=True, timeout=120, env=env)
+    assert done.returncode == 0, done.stderr[-3000:]
+    house, slate, soot = ["day", "house", "rgb(244, 228, 205)"], ["night", "slate", "rgb(11, 15, 20)"], ["night", "soot", "rgb(11, 11, 11)"]
+    # each page begins in the house, so no page before it left its pick on it
+    assert json.loads(done.stdout) == {path: [house, slate, soot, 0, house, []] for path in paths}
+
+
+REPORT = "# Workflow retro: herbarium\n\nRun 2026-12-25, over 2026-12-23 to 2026-12-25.\n\n## Findings\n\n- **F1 (new).** Sheets lose their labels.\n"

@@ -94,20 +94,6 @@ with sync_playwright() as pw:
 
 
 @pytest.fixture
-def board(tmp_path: Path) -> str:
-    subprocess.run([str(SHOW.parent / "tracker/demo_tracker.py"), str(tmp_path / "demo")], check=True, capture_output=True, timeout=120)
-    tickets = tmp_path / "demo/agent/tickets"
-    bin_dir = tmp_path / "bin"  # no model writes this board's briefing, and GitHub is not asked
-    bin_dir.mkdir()
-    for tool in ("claude", "gh"):
-        (bin_dir / tool).write_text("#!/bin/sh\nexit 1\n")
-        (bin_dir / tool).chmod(0o755)
-    subprocess.run([str(MX / "bin/board"), str(tickets), "--no-watch", "--no-open"], check=True, capture_output=True, timeout=120,
-                   env=os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"})
-    return (tickets.parent / "board.html").as_uri()
-
-
-@pytest.fixture
 def blind_test(tmp_path: Path) -> str:
     pairs = tmp_path / "blind.json"
     pairs.write_text(json.dumps({"question": "Q1", "title": "t", "options": {"a": "x", "b": "y"}, "pairs": [{"a": "one", "b": "two"}]}))

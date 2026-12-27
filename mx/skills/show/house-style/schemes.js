@@ -12,7 +12,9 @@
    day or night follows the frame. */
 {
   const root = document.documentElement, OWN = `scheme:${root.dataset.kind ?? "page"}`, EVERY = "scheme"
-  const system = matchMedia("(prefers-color-scheme: dark)") // in a frame, the frame's color-scheme
+  const DARK = "(prefers-color-scheme: dark)", half = (query) => (query.matches ? "night" : "day")
+  const around = matchMedia(DARK) // in a frame, the frame's color-scheme
+  const system = (() => { try { return top.matchMedia(DARK) } catch { return around } })()
   let store = {} // of a page opened as a file, and of one the browser keeps nothing for: a pick lasts while it is open
   try { if (location.protocol !== "file:") store = localStorage } catch {}
   let asked = ["day", "night"].find((half) => half === new URLSearchParams(location.search).get("theme"))
@@ -23,30 +25,30 @@
   const read = (key) => { try { return JSON.parse(store[key]) ?? {} } catch { return {} } }
   const worn = (own = read(OWN)) => {
     const { mode, ...every } = read(EVERY)
-    const beneath = (top === window && mode) || (system.matches ? "night" : "day")
-    return { mode: beneath, day: "house", night: "house", ...every, ...own }
+    return { mode: (top === window && mode) || half(around), day: "house", night: "house", ...every, ...own }
   }
   const kept = () => ({ ...worn(), ...(asked && { mode: asked }) })
   // What a page would wear anyway is no pick, so that it goes on following the system, the frame or every page's pick.
-  const write = (key, record, anyway) => {
-    const picks = Object.entries(record).filter(([part, pick]) => pick !== anyway[part])
+  const write = (key, record, anyway = {}) => {
+    const picks = Object.entries(record).filter(([part, pick]) => pick && pick !== anyway[part])
     if (picks.length) store[key] = JSON.stringify(Object.fromEntries(picks))
     else delete store[key]
   }
   const pick = (change) => {
-    write(OWN, { ...read(OWN), ...change }, worn({}))
+    const anyway = worn({}), outside = read(EVERY).mode ?? half(system)
+    write(OWN, { ...read(OWN), ...change }, { ...anyway, mode: anyway.mode === outside && outside }) // in a frame, a half of the day that holds only there is a pick
     asked = undefined
     wear({})
   }
   const others = () => Object.keys(store).filter((key) => key.startsWith("scheme:"))
-  const onEveryPage = ({ mode, [mode]: name } = kept()) => {
-    const every = worn({})
+  const onEveryPage = () => {
+    const { mode, [mode]: name } = kept(), every = worn({})
     return every.mode === mode && every[mode] === name && !others().some((key) => read(key).mode || read(key)[mode])
   }
   const useOnEveryPage = () => {
     const { mode, [mode]: name } = kept()
-    write(EVERY, { ...read(EVERY), mode, [mode]: name }, { mode: system.matches ? "night" : "day", day: "house", night: "house" })
-    for (const key of others()) write(key, { ...read(key), mode: undefined, [mode]: undefined }, {})
+    write(EVERY, { ...read(EVERY), mode, [mode]: name }, { mode: half(system), day: "house", night: "house" })
+    for (const key of others()) write(key, { ...read(key), mode: undefined, [mode]: undefined })
     asked = undefined
     wear({})
   }
@@ -60,7 +62,7 @@
     if (JSON.stringify(root.dataset) !== was) dispatchEvent(new Event("schemechange"))
   }
   wear()
-  system.addEventListener("change", () => wear())
+  around.addEventListener("change", () => wear())
   addEventListener("storage", ({ key }) => { if (!key || key.startsWith(EVERY)) wear() })
 
   /* The card */
@@ -137,6 +139,7 @@
     })
     card.addEventListener("keydown", (e) => {
       const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key], all = samples()
+      if (["Enter", " "].includes(e.key)) return e.stopPropagation() // the button's own, and no key of the page's
       if (e.key === "Escape") card.hidePopover()
       else if (step) all.at((all.indexOf(document.activeElement) + step) % all.length).focus()
       else return
