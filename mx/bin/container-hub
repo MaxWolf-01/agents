@@ -658,8 +658,9 @@ class Looks:
 
 looking = threading.local()
 """Of the read under way in this thread: its Looks (`current`) and its reader (`reader`), where the disk watch records
-them (WATCH.reading), and whether it went without an answer of a child process that is still to come (`unanswered`), for
-whoever clears that before the read."""
+them (WATCH.read), and whether it went without an answer of a child process that is still to come (`unanswered`), or
+rests on one that may be another at the next read (`passing`), for whoever clears that before the read. `memo` is
+KEPT_SHARED while the thread reads for the disk watch, for the reads the adapters make (looks.once)."""
 
 
 def looked(path: Path | str, names: str | None = None) -> None:
@@ -670,6 +671,7 @@ def looked(path: Path | str, names: str | None = None) -> None:
 
 if front_end:
     front_end.looks.heard = looked
+    front_end.looks.kept = lambda key, read: once(getattr(looking, "memo", {}), key, read)
     stamp, globbed, WILDCARD = front_end.looks.stamp, front_end.looks.globbed, front_end.looks.WILDCARD
     STATUSLINE = front_end.base_harness.statuses()
 elif sys.argv[1:2] == ["open"]:  # which hands a page to xdg-open all the same
@@ -694,12 +696,45 @@ def recording():
         looking.current = outer
 
 
+KEPT_SHARED: dict = {}
+"""The memo of the disk watch's reads of the hub: what units share, by its key (once), kept from one read to the next until
+a notice names something it was read from (Watch.read_shared)."""
+READ_BY: dict = {}
+"""How each of KEPT_SHARED is read."""
+BEFORE: dict = {}
+"""What each value let go of KEPT_SHARED was, until it is read again: what the readers of it last had."""
+PASSING: dict[object, bool] = {}
+"""The keys of KEPT_SHARED whose value stands for one read alone, as one that rests on an answer of a child process still to come
+does (Behind.get), each with whether it went without one (`looking.unanswered`)."""
+
+
 def once(memo: dict, key, read):
-    """read(), once per read of the hub, of what units share: the disk watch reads it as a reader of its own, a change
-    to which reads again every reader that asked for it (WATCH.users)."""
+    """read(), once per `memo`, of what units share. In the disk watch's own reads (KEPT_SHARED) it is a reader of its own, and
+    one that gives another value than before has every other reader that asked for it (WATCH.users) read again."""
+    if memo is not KEPT_SHARED:
+        if key not in memo:
+            memo[key] = read()
+        return memo[key]
     WATCH.used(("shared", key))
     if key not in memo:
-        memo[key] = WATCH.read(("shared", key), read)
+        PASSING.pop(key, None)
+        outer = getattr(looking, "passing", False), getattr(looking, "unanswered", False)
+        looking.passing = looking.unanswered = False
+        try:
+            value = WATCH.read(("shared", key), read)
+            passing, unanswered = looking.passing, looking.unanswered
+        finally:
+            looking.passing, looking.unanswered = outer
+        if key in BEFORE:
+            if (before := BEFORE.pop(key)) == value:
+                value = before  # the one object, so that the next comparison is of itself
+            else:
+                WATCH.dirty |= WATCH.users.get(("shared", key), set()) - {getattr(looking, "reader", None)}
+        memo[key], READ_BY[key] = value, read
+        if passing:
+            PASSING[key] = unanswered
+    if key in PASSING:
+        looking.passing, looking.unanswered = True, getattr(looking, "unanswered", False) or PASSING[key]
     return memo[key]
 
 
@@ -767,6 +802,7 @@ class Behind:
                 self.tell(key)
             if stamp is not None and (held and held[0] == stamp or self.retry_waits(key, stamp)):
                 return held[1] if held else default
+            looking.passing = True  # until the answer for `stamp` is in, or its failure
             if not (wait or self.waits):
                 if not held:
                     looking.unanswered = True
@@ -908,7 +944,7 @@ def read_tracker(agent: Path) -> Tracker:
 
 
 def tracker_of(agent: Path, memo: dict) -> Tracker | None:
-    """tracker_at, once per read of the hub."""
+    """tracker_at, by `once`."""
     return once(memo, (agent, "tracker"), lambda: tracker_at(agent))
 
 
@@ -938,10 +974,15 @@ def git(cwd: Path, *args: str, timeout: float | None = None, strict: bool = Fals
 
 def session_log(agent: Path, memo: dict, wait: bool = False) -> tuple[str, dict[str, list[str]]]:
     """The refs of an agent repo, as `git for-each-ref` lists them, and the tickets each session's commits there
-    touched, the most recent first, from the `Session:` trailers on every branch: once per read of the hub, as git last
+    touched, the most recent first, from the `Session:` trailers on every branch, as git last
     gave them (BEHIND), asked again once a file git keeps the refs in has changed. One repo's worktrees share it."""
-    repo = git_dir(agent) or agent
-    return once(memo, (repo, "log"), lambda: BEHIND.get(("log", repo), refs_stamp(agent), lambda: read_log(agent, repo), ("", {}), wait))
+    repo = once(memo, (agent, "repo"), lambda: git_dir(agent) or agent)
+
+    def read() -> tuple[str, dict[str, list[str]]]:
+        if repo != agent and git_dir(agent) is None:  # each unit that asks for the log then does so through its own worktree
+            raise FileNotFoundError(f"{agent}, the worktree the log of {repo} was read through, is gone")
+        return BEHIND.get(("log", repo), refs_stamp(agent), lambda: read_log(agent, repo), ("", {}), wait)
+    return once(memo, (repo, "log"), read)
 
 
 def read_log(agent: Path, repo: Path) -> tuple[str, dict[str, list[str]]]:
@@ -996,8 +1037,9 @@ def git_dir(agent: Path) -> Path | None:
 
 
 def session_tickets(agent: Path, session: str, memo: dict, wait: bool = False) -> list[str]:
-    """The tickets a session's commits in an agent repo touched, the most recent first (session_log)."""
-    return session_log(agent, memo, wait)[1].get(session, [])
+    """The tickets a session's commits in an agent repo touched, the most recent first (session_log): a reader of the log
+    of its own, so that a commit has the unit of the session that made it read again alone."""
+    return once(memo, (agent, "log", session), lambda: session_log(agent, memo, wait)[1].get(session, []))
 
 
 RUNNING = ("busy", "background")
@@ -1093,24 +1135,34 @@ def transcript(session: str, memo: dict) -> Path | None:
     if session in transcripts and stamp(transcripts[session]) is None:  # cleaned away, or moved to another account
         del transcripts[session]
     if session not in transcripts:
-        # one look per read of the hub, however many sessions have no transcript, as one cleaned away has none
-        once(memo, "transcripts", look_for_transcripts)
+        look_for_transcript(session, memo)
     return transcripts.get(session)
 
 
 def transcripts_of(session: str, memo: dict) -> list[Path]:
-    """Every transcript of a session, as one look per read of the hub finds them."""
-    once(memo, "transcripts", look_for_transcripts)
-    return TRANSCRIPTS.get(session, [])
+    """Every transcript of a session."""
+    return look_for_transcript(session, memo)[0]
 
 
-def look_for_transcripts() -> None:
+def look_for_transcript(session: str, memo: dict) -> tuple[list[Path], Path | None]:
+    """Every transcript of a session, and the newest: a reader of the look of its own, so that a transcript that comes or
+    goes has its session's unit read again alone. One look serves every session, however many have no
+    transcript, as one cleaned away has none."""
+    def found() -> tuple[list[Path], Path | None]:
+        once(memo, "transcripts", look_for_transcripts)
+        return TRANSCRIPTS.get(session, []), transcripts.get(session)
+    return once(memo, ("transcripts", session), found)
+
+
+def look_for_transcripts() -> list[dict]:
+    """`looked_at`, looked for again."""
     global looked_at, TRANSCRIPTS
     held = [front_end.at(home).transcripts(home) for home in accounts()]
     if len(held) == len(looked_at) and all(now is before for now, before in zip(held, looked_at)):
-        return
+        return looked_at
     looked_at, TRANSCRIPTS = held, by_session(held)
     transcripts.update({session: paths[0] if len(paths) == 1 else front_end.newest(paths) for session, paths in TRANSCRIPTS.items()})
+    return looked_at
 
 
 def by_session(held: list[dict]) -> dict[str, list[Path]]:
@@ -1145,25 +1197,25 @@ statusline_read: dict[Path, tuple] = {}
 """Each file statusline_inputs read, by its stamp then."""
 
 
-def statusline_inputs() -> list[dict]:
+def statusline_inputs(memo: dict) -> list[dict]:
     """What each session's statusline last showed, one `<session id>.json` each, whatever base harness the session runs
-    on; `keep_status` in mx's `adapters/operation_status.py` has the shape."""
-    global statusline_read
-    found, kept = [], {}
-    for path in globbed(STATUSLINE, "*.json"):
-        at = stamp(path)
-        if (hit := statusline_read.get(path)) and hit[0] == at:
-            data = hit[1]
-        else:
-            try:
-                data = json.loads(path.read_text())
-            except (OSError, ValueError):
-                continue
-        kept[path] = at, data
-        if isinstance(data, dict):
-            found.append(data)
-    statusline_read = kept
-    return found
+    on; `keep_status` in mx's `adapters/operation_status.py` has the shape. A render has its own file read again alone."""
+    paths = once(memo, "statuslines", lambda: sorted(globbed(STATUSLINE, "*.json")))
+    for gone in statusline_read.keys() - set(paths):
+        del statusline_read[gone]
+    found = [once(memo, (path, "statusline"), lambda path=path: statusline_input(path)) for path in paths]
+    return [data for data in found if isinstance(data, dict)]
+
+
+def statusline_input(path: Path):
+    """What one statusline file holds, None where it does not read."""
+    at = stamp(path)
+    if not ((hit := statusline_read.get(path)) and hit[0] == at):
+        try:
+            hit = statusline_read[path] = at, json.loads(path.read_text())
+        except (OSError, ValueError):
+            return None
+    return hit[1]
 
 
 def running_jobs(wait: bool = False) -> list[dict]:
@@ -2983,10 +3035,10 @@ def read_hub(unless_quiet: bool = False) -> tuple[dict, dict[str, str]]:
     """What a read of the hub gives (LAST), ROWS brought up to what the disk watch heard since the last one;
     `unless_quiet`, the last read's where it heard nothing."""
     global LAST, LAST_FROM
-    heard = WATCH.heard()
-    if unless_quiet and heard == set():
-        return LAST
     try:
+        heard = WATCH.heard()
+        if unless_quiet and heard == set():
+            return LAST
         began = time.time()
         LAST = read_changed(heard)
         if not STALE:
@@ -3001,19 +3053,26 @@ def read_hub(unless_quiet: bool = False) -> tuple[dict, dict[str, str]]:
 def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     """Every unit, read again where `heard` is None, else where it names the unit, what the units share that the unit
     reads changed, or the unit is new; the others as ROWS has them. Of the units in STALE, one."""
-    memo, again, moved = {}, set(), set()
+    for held in (KEPT_SHARED, READ_BY, BEFORE, PASSING) if heard is None else ():
+        held.clear()
+    KEPT_SHARED.pop("stamps", None)
+    memo, again, moved = KEPT_SHARED, set(), set()
     if heard is None or REGISTRY in heard or UNITS in heard or "live" not in COMMON:
-        live, before = WATCH.read(REGISTRY, registry), COMMON.get("live", {})
+        looking.memo = memo
+        try:
+            live, before = WATCH.read(REGISTRY, registry), COMMON.get("live", {})
+        finally:
+            del looking.memo
         WATCH.processes(REGISTRY, {int(p["pid"]) for e in live.values() for p in e["processes"]})
         moved = {s for s in live.keys() | before.keys() if live.get(s) != before.get(s)}
         again |= moved
         COMMON["live"] = live
         # a unit it makes is one of this read's, though the watch hears of its state file only by the next read
-        if adopt_running(live):
+        if adopt_running(live if heard is None or UNITS in heard else {s: live[s] for s in moved if s in live}):
             COMMON.pop("names", None)
     live = COMMON["live"]
     if heard is None or STATUSLINES in heard or "inputs" not in COMMON:
-        inputs = WATCH.read(STATUSLINES, statusline_inputs)
+        inputs = WATCH.read(STATUSLINES, lambda: statusline_inputs(memo))
         contexts, before = context_use(inputs), COMMON.get("contexts", {})
         again |= {s for s in contexts.keys() | before.keys() if contexts.get(s) != before.get(s)}
         COMMON.update(inputs=inputs, contexts=contexts)
@@ -3061,9 +3120,7 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     for key in keys:
         if key in again:
             try:
-                with WATCH.reading(key):
-                    view, digest = kept_view(key, live, memo)
-                    read = view and with_live(view, live, contexts, jobs, COMMON["unread"], memo), digest
+                read = WATCH.read(key, lambda key=key: unit_row(key, live, contexts, jobs, memo))
                 if key in STALE and looking.unanswered:
                     STALE[key] = STALE.pop(key)  # the last in line: what it had stands until the answer comes
                 else:
@@ -3087,7 +3144,7 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     gone = (KEPT.keys() | ROWS.keys() | UNLISTED.keys()) - set(keys)
     if heard is None and not part:  # and what units shared that none reads any more, and the answers none asked for
         gone |= {r for r in WATCH.held if type(r) is tuple and r[0] == "shared" and r[1] not in memo}
-        for key in BEHIND.prune():
+        for key in BEHIND.prune():  # each of KEPT_SHARED was asked for anew
             WATCH.users.pop(("behind", key), None)
             if key[0] == "pane":
                 PANES_HELD.pop(key[1], None)
@@ -3097,11 +3154,18 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
         ROWS.pop(key, None)
         UNLISTED.pop(key, None)
         WATCH.drop(key)
+        WATCH.drop(("shared", (key, "trackers")))
     WATCH.settled()
     limits = [{**row, **COMMON["plans"].get(row["account"], {})} for row in usage(COMMON["inputs"])]
     return {"units": rail_order(units), "usage": limits, "spender": COMMON["spender"],
             "agent_hours": (hours := COMMON["agent_hours"]) and hours | {"purposes": COMMON["purposes"]},
             "judged": COMMON["judged"]}, details
+
+
+def unit_row(key: str, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, list[dict]], memo: dict) -> tuple[dict | None, str | None]:
+    """A unit as ROWS holds it."""
+    view, digest = kept_view(key, live, memo)
+    return view and with_live(view, live, contexts, jobs, COMMON["unread"], memo), digest
 
 
 def unit_names() -> list[str]:
@@ -3130,7 +3194,7 @@ def unit_read(key: str) -> dict | None:
         if key in STALE and looking.unanswered:  # no digest, so that a tab given this is told again once the answers are in
             ROWS[key] = ROWS[key][0], None
         view = view or found_view(key, live, memo)
-        return view and with_live(view, live, context_use(statusline_inputs()), session_jobs(running_jobs(), live), jobs_unread(), memo)
+        return view and with_live(view, live, context_use(statusline_inputs(memo)), session_jobs(running_jobs(), live), jobs_unread(), memo)
 
 
 def with_live(view: dict, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, list[dict]],
@@ -3168,9 +3232,12 @@ def kept_view(key: str, live: dict[str, dict], memo: dict) -> tuple[dict | None,
     seen = unit_inputs(key, live, memo)
     if (hit := KEPT.get(key)) and hit[0] == seen:
         return hit[1:]
-    view = unit_view(key, live, memo)
+    with WATCH.building():
+        view = unit_view(key, live, memo)
     if view is None and key in live and adopt_running({key: live[key]}):
-        seen, view = unit_inputs(key, live, memo), unit_view(key, live, memo)
+        seen = unit_inputs(key, live, memo)
+        with WATCH.building():
+            view = unit_view(key, live, memo)
     digest = view and hashlib.sha1(json.dumps([view[k] for k in DETAIL], sort_keys=True).encode()).hexdigest()
     view = view and {**view, "digest": digest}
     KEPT[key] = seen, view, digest
@@ -3185,17 +3252,27 @@ def unit_inputs(key: str, live: dict[str, dict], memo: dict) -> tuple:
     """Everything unit_view reads a unit from, as cheaply as a change shows: a stamp for each file, and the value of
     what the units share (the registry, the trackers, the tickets the session committed on). It may hold more than unit_view reads,
     which costs a build too many, but never less, which would keep a view gone stale."""
-    at, data, plan = unit_plan(key)
-    if data is None:
+    at, plan, trackers = once(memo, (key, "trackers"), lambda: trackers_read(key, memo))
+    if plan is None:
         return (at,)
-    session, roots, files, dirs = plan
-    return (at,
-            tuple((root, is_dir(root), tracker_reads(tracker_of(agent, memo), session and session_tickets(agent, session, memo), root, data),
-                   is_file(board)) for root, agent, board in roots),
+    session, _, files, dirs = plan
+    return (at, trackers,
             tuple((stamp_once(f, memo), watched(record)) for f, record in files),
             tuple(page_dir_inputs(*d, memo) for d in dirs),
             live.get(session) if session else None,
             session and transcript_inputs(session, memo))
+
+
+def trackers_read(key: str, memo: dict) -> tuple[tuple | None, tuple | None, tuple]:
+    """A unit's state file (its stamp, the paths it names), and what the unit's view reads of each tracker its pages sit in: a
+    reader of the trackers and the logs of its own, so that a ticket no page or commit of the unit names has the unit read
+    again no more than any other file does."""
+    at, data, plan = unit_plan(key)
+    if data is None:
+        return at, None, ()
+    session, roots, _, _ = plan
+    return at, plan, tuple((root, is_dir(root), tracker_reads(tracker_of(agent, memo), session and session_tickets(agent, session, memo), root, data),
+                            is_file(board)) for root, agent, board in roots)
 
 
 def tracker_reads(tracker: Tracker | None, committed: list[str] | None, root: str, data: dict) -> tuple | None:
@@ -3278,22 +3355,21 @@ CWDS: dict[Path, tuple] = {}
 
 
 def transcript_inputs(session: str, memo: dict) -> tuple:
-    """A session's transcript, and those its resume command is read from: the stamp of each, what its adapter reads
-    beside it, and the directory each records with whether it is there, which the command goes to."""
-    path = transcripts.get(session)
-    if (at := path and stamp(path)) is None:
-        path = transcript(session, memo)
-        at = path and stamp(path)
-    written = []
-    for p in transcripts_of(session, memo):
-        p_at = at if p == path else stamp(p)
+    """What a unit's view reads of its session's transcripts: the newest and what it says, the directory each records with
+    whether it is there, and the one the session is resumed from, with the command that does. What they say rather than their
+    stamps: a transcript grows at every step of a turn, and mostly says what it did."""
+    said, written = transcript_read(session, memo), []
+    paths = transcripts_of(session, memo)
+    for p in paths:
         hit = CWDS.get(p)
         adapter = hit[2] if hit else front_end.of(p)
-        rests = p_at, adapter.beside(p)
+        rests = stamp(p), adapter.beside(p)
         if not hit or hit[0] != rests:
             hit = CWDS[p] = rests, adapter.started_in(p)[0], adapter
-        written.append((str(p), *rests, hit[1], bool(hit[1]) and is_dir(hit[1])))
-    return path and str(path), at, tuple(written)
+        written.append((str(p), hit[1], bool(hit[1]) and is_dir(hit[1])))
+    last = front_end.newest(paths) if len(paths) > 1 else next(iter(paths), None)
+    path, adapter = transcripts.get(session), last and CWDS[last][2]
+    return path and str(path), said, tuple(written), last and (str(last), adapter.resume_in_a_shell(session, adapter.home_of(last)))
 
 
 WATCHED: dict[str, tuple] = {}
@@ -6662,12 +6738,26 @@ def view_digest() -> dict:
 
 
 def view_digest_of(view: dict, details: dict[str, str]) -> dict:
-    index = rail_index(view)
-    numbers = {"usage": index.pop("usage"), "spender": index.pop("spender", None), "agent_hours": index.pop("agent_hours", None),
-               "accounts": account_names(view), "rows": {u["unit"]: {k: u.pop(k) for k in ROW} for u in index["units"]}}
-    units = sorted(({k: v for k, v in u.items() if k != "number"} for u in index["units"]), key=lambda u: u["unit"])
-    index = [units, index.get("judged")]
+    global ROW_DIGESTS
+    ROW_DIGESTS = held = {u["unit"]: row_digest(u) for u in view["units"]}
+    numbers = {"usage": view["usage"], "spender": view.get("spender"), "agent_hours": view.get("agent_hours"),
+               "accounts": account_names(view), "rows": {key: rows for key, (_, _, rows) in held.items()}}
+    index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("judged")]
     return {"index": hashlib.sha1(json.dumps(index, sort_keys=True).encode()).hexdigest(), "numbers": numbers, "units": details}
+
+
+ROW_DIGESTS: dict[str, tuple[dict, str, dict]] = {}
+"""Each unit as view_digest_of last digested it, unnumbered, with the digest of its row of the rail's index but for its
+numbers (ROW), and those: a round digests the units it read again alone."""
+
+
+def row_digest(unit: dict) -> tuple[dict, str, dict]:
+    unit = {**unit, "number": None}
+    if (held := ROW_DIGESTS.get(unit["unit"])) and held[0] == unit:
+        return held
+    row = rail_index({"units": [unit]})["units"][0]
+    numbers = {k: row.pop(k) for k in ROW}
+    return unit, hashlib.sha1(json.dumps(row, sort_keys=True).encode()).hexdigest(), numbers
 
 
 ROW = ("context", "visited", "needs_you", "agent_opened_at")
@@ -6892,45 +6982,73 @@ class Watch:
         print(f"watching the disk by reading it every {PACE:g} s: {why}", file=sys.stderr, flush=True)
 
     def heard(self) -> set | None:
-        """The readers to read again, as the notices since the last read say, with the users of what they share: None
-        for every one."""
+        """The readers to read again, as the notices since the last read say, with the users of what they share that is
+        no longer what it was: None for every one."""
         if not self.on:
             return None
         self.drain()
         self.fresh.clear()
-        while grown := {u for r in self.dirty for u in self.users.get(r, ())} - self.dirty:
-            self.dirty |= grown
-        whole, dirty = self.whole, self.dirty - {OWN_CODE}
-        self.whole, self.dirty = False, self.dirty & {OWN_CODE}  # which is watch_step's to take
+        whole, dirty, code = self.whole, self.dirty - {OWN_CODE}, self.dirty & {OWN_CODE}
+        self.whole = False
+        try:
+            if not whole:
+                dirty = self.read_shared(dirty)
+        finally:
+            self.dirty = code  # which is watch_step's to take
+        self.settled()
         self.reads += bool(whole or dirty)
         return None if whole else dirty
+
+    def read_shared(self, dirty: set) -> set:
+        """The readers in `dirty` that are no shared value and no answer, with those that asked for one that is another now: each shared
+        value named there is read again here, and one that is what it was, as after a write that changes nothing it is
+        read from, has nobody read again."""
+        for key in PASSING.keys() & KEPT_SHARED.keys():
+            BEFORE[key] = KEPT_SHARED.pop(key)
+        again: set = set()
+        while dirty:
+            keys = [r[1] for r in dirty if type(r) is tuple and r[0] == "shared"]
+            again |= {r for r in dirty if type(r) is not tuple or r[0] not in ("shared", "behind")}
+            self.dirty = {u for r in dirty if type(r) is tuple and r[0] == "behind" for u in self.users.get(r, ())}
+            for key in KEPT_SHARED.keys() & keys:  # all let go before any is read, which may ask for another of them
+                BEFORE[key] = KEPT_SHARED.pop(key)
+            for key in READ_BY.keys() & keys:
+                try:
+                    once(KEPT_SHARED, key, READ_BY[key])  # which has its users read again where it changed
+                except Exception:  # as the read of each unit that asks for it finds, and says
+                    self.dirty |= self.users.get(("shared", key), set())
+            dirty = self.dirty - again
+        return again
 
     def used(self, shared) -> None:
         """The reader under way asked for what units share: read again once it changes."""
         if (reader := getattr(looking, "reader", None)) is not None and self.on:
             self.users.setdefault(shared, set()).add(reader)
 
-    def read(self, reader, read):
-        """read(), listening for changes to what it looked at, as `reader`'s."""
-        with self.reading(reader):
-            return read()
-
     @contextmanager
-    def reading(self, reader):
-        """The block, listening for changes to what it looked at, as `reader`'s."""
-        if not self.on:
-            yield
-            return
-        outer, looking.reader = getattr(looking, "reader", None), reader
+    def building(self):
+        """The block builds a view of what unit_inputs has read already, and asks for what units share as no reader of it."""
+        outer, looking.reader = getattr(looking, "reader", None), None
         try:
-            with recording() as looks:
-                yield
+            yield
         finally:
             looking.reader = outer
+
+    def read(self, reader, read):
+        """read(), listening for changes to what it looked at, as `reader`'s."""
+        if not self.on:
+            return read()
+        outer = getattr(looking, "reader", None), getattr(looking, "current", None)
+        looking.reader, looking.current = reader, (looks := Looks())
+        try:
+            got = read()
+        finally:
+            looking.reader, looking.current = outer
         self.keep(reader, looks)
+        return got
 
     def settled(self) -> None:
-        """The read is done: the readers of each directory first watched while it ran are read once more."""
+        """A read is done: the readers of each directory first watched while it ran are read once more."""
         for d in self.fresh:
             self.dirty |= self.readers_of(d)
         self.fresh.clear()
@@ -6972,6 +7090,9 @@ class Watch:
         self.held.pop(reader, None)
         self.seen.pop(reader, None)
         self.users.pop(reader, None)
+        if type(reader) is tuple and reader[0] == "shared":
+            for held in (KEPT_SHARED, READ_BY, BEFORE, PASSING):
+                held.pop(reader[1], None)
         for users in self.users.values():
             users.discard(reader)
         self.dirty.discard(reader)

@@ -15,7 +15,11 @@ kind of read, prints each one's cProfile to stderr, then samples where /api/hub'
 while the big agent repo takes commits. `tab` starts the hub as `run` does, reads the details of every live session's
 unit one after another, then opens hub tabs afresh in headless Chromium, at the homepage and in a unit by turns: from
 the index's answer to every live session on the rail, what it asked for and in which order, and a click on the last
-session of the rail right after, to its session page.
+session of the rail right after, to its session page. `rounds` loads the hub into this process and gives it one kind of
+change at a time, as the sessions running there make them, with a tab listening: the CPU the disk watch takes from the
+change until the tab has heard all of it and nothing is left to read, in this process and in the child processes it asks,
+and the CPU of the /api/hub the tab asks for then. At the end the units it holds are compared with those of a hub loaded
+anew on the same disk, and a difference fails the run.
 
 JSON schema (run), seconds throughout; an answer that is no 200 or lists fewer units than the first counts as an error:
 
@@ -34,6 +38,12 @@ JSON schema (tab), a list for the runs in turn; "details_ok" is false where an a
      "tabs": [{"at": "homepage|unit", "rail": float, "click": float, "asked": int, "units": int, "own_first": bool | null,
                "read": float}]}
 
+JSON schema (rounds), milliseconds of CPU; "rounds" is how many rounds of the watch a change took, "idle" is one look that
+finds nothing changed, and "whole" a read of every unit:
+
+    {"hub": "str", "units": int, "live": int, "changes": {"idle|statusline|...": {"cpu": {"median": float, "min": float, "p90": float},
+     "children": float, "rounds": float, "answer": float, "runs": int}}}
+
 Examples:
 
     tests/container-hub/churn-bench build --world /tmp/hub-world
@@ -41,6 +51,9 @@ Examples:
     tests/container-hub/churn-bench run --world /tmp/hub-world --hub ../base/mx/bin/container-hub --churn 60 > before.json
     tests/container-hub/churn-bench profile --world /tmp/hub-world --times 7 2> profile.txt
     tests/container-hub/churn-bench tab --world /tmp/hub-world --times 5 > tab.json
+    tests/container-hub/churn-bench build --world /tmp/hub-100 --sessions 100 --commits 1500 --tickets 300 --pack-mb 24
+    tests/container-hub/churn-bench rounds --world /tmp/hub-100 --live 100 > rounds.json
+    tests/container-hub/churn-bench rounds --world /tmp/hub-100 --live 100 --only state --top 20 2> state.txt
 """
 
 import cProfile
@@ -142,6 +155,24 @@ class Tab:
     """Sessions with a running process."""
     times: int = 5
     """Rounds of the details, and tabs opened at the homepage and in a unit each."""
+
+
+@dataclass
+class Rounds:
+    """Time what one change costs the disk watch, by its kind, in CPU."""
+
+    world: Path
+    """A directory `build` made."""
+    hub: Path = HERE.parents[1] / "mx/bin" / "container-hub"
+    """The hub to load."""
+    live: int = 100
+    """Sessions with a running process."""
+    times: int = 15
+    """Changes of each kind."""
+    only: tuple[str, ...] = ()
+    """The kinds to time; all of them where none is named."""
+    top: int = 0
+    """Functions listed on stderr for each kind, by their own time over a run of their own under cProfile; 0 for none."""
 
 
 def sid(i: int) -> str:
@@ -291,18 +322,27 @@ def summary(lat: list[tuple[float, bool]]) -> dict:
             "errors": sum(not good for _, good in lat)}
 
 
+GROWS = ("projects", "session-pages")
+
+
 @contextmanager
 def staged(world: Path, live: int):
-    """The world as a hub starts on it: a fresh copy of its state, the big agent repo at its built commit, and the
-    first `live` sessions running, every one with a statusline file. Yields the copy's directory, the hub's environment
+    """The world as a hub starts on it: a fresh copy of its state, the big agent repo at its built commit, the
+    transcripts and session pages as built, and the first `live` sessions running, every one with a statusline file. Yields the copy's directory, the hub's environment
     and what `build` recorded."""
     sys.path[:0] = [str(HERE), str(HERE.parent)]
     import fakes  # noqa: E402
 
     meta = json.loads((world / "world.json").read_text())
     home, agent = world / "home", Path(meta["agent"])
-    scratch = world / "run"
+    scratch, built = world / "run", world / "built"
     shutil.rmtree(scratch, ignore_errors=True)
+    if not built.exists():
+        for grows in GROWS:
+            shutil.copytree(home / ".claude" / grows, built / grows)
+    for grows in GROWS:  # which `rounds` writes in
+        shutil.rmtree(home / ".claude" / grows)
+        shutil.copytree(built / grows, home / ".claude" / grows)
     shutil.copytree(world / "state", scratch / "state", symlinks=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "MX_", "GIT_", "XDG_", "CONTAINER_HUB", "TMUX", "JOB_", "DISPATCH_"))}
     env.update(HOME=str(home), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
@@ -470,11 +510,7 @@ def profile(p: Profile) -> None:
     with staged(world, p.live) as (scratch, env, meta):
         os.environ.clear()
         os.environ.update(env)
-        loader = SourceFileLoader("container_hub", str(p.hub.resolve()))
-        hub = sys.modules["container_hub"] = importlib.util.module_from_spec(importlib.util.spec_from_loader("container_hub", loader))
-        sys.dont_write_bytecode = True
-        loader.exec_module(hub)
-        hub.STATE, hub.URL, hub.TMUX_SOCKET = (scratch / "state").resolve(), "http://127.0.0.1:18377", scratch / "no-tmux.sock"
+        hub = loaded(p.hub, scratch, "container_hub")
         hub.WATCH.start()
         keys = sorted(hub.unit_names())[:: max(1, len(hub.unit_names()) // 20)]
 
@@ -507,6 +543,135 @@ def profile(p: Profile) -> None:
             print(stats.getvalue().split("ncalls", 1)[-1], file=sys.stderr)
         found["churn"] = sampled(hub, served, Path(meta["agent"]), meta, env, p)
         print(json.dumps({"hub": str(p.hub), "reads": found}))
+
+
+def loaded(path: Path, scratch: Path, name: str):
+    """The hub at `path` as a module of this process, on the staged world's state."""
+    loader = SourceFileLoader(name, str(path.resolve()))
+    hub = sys.modules[name] = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    sys.dont_write_bytecode = True
+    loader.exec_module(hub)
+    hub.STATE, hub.URL, hub.TMUX_SOCKET = (scratch / "state").resolve(), "http://127.0.0.1:18377", scratch / "no-tmux.sock"
+    return hub
+
+
+def rounds(r: Rounds) -> None:
+    import queue
+
+    with staged(r.world.resolve(), r.live) as (scratch, env, meta):
+        os.environ.clear()
+        os.environ.update(env)
+        import fakes  # noqa: E402  (staged put it on the path)
+
+        hub, home, agent = loaded(r.hub, scratch, "container_hub"), Path(env["HOME"]), Path(meta["agent"])
+        hub.WATCH.start()
+        tab = queue.Queue()
+        hub.seen_by[tab] = hub.view_digest()
+        hub.join(tab)
+
+        def settle() -> int:
+            """Rounds, as watch_step makes them but without its waits, until nothing is left to read or to be answered."""
+            made = 0
+            while True:
+                with hub.reading:
+                    hub.WATCH.drain()
+                if hub.WATCH.due() is not None:
+                    waits = hub.WATCH.dirty | set()
+                    hub.watch_round(frozenset())
+                    made += 1
+                    if made > 50:
+                        sys.exit(f"the watch never settles: round after round reads {sorted(map(str, waits))[:5]}")
+                elif hub.BEHIND.asking:
+                    hub.BEHIND.settled()
+                else:
+                    return made
+
+        for _ in range(3):
+            settle()
+        registry = {json.loads(p.read_text())["sessionId"]: p for p in (home / ".claude" / "sessions").glob("*.json")}
+        transcripts = {p.stem: p for p in (home / ".claude" / "projects").glob("*/*.jsonl")}
+        pages = home / ".claude" / "session-pages"
+
+        def grown(session: str, *lines: dict) -> None:
+            with transcripts[session].open("a") as f:
+                f.write("".join(json.dumps(line) + "\n" for line in lines))
+
+        def state(session: str, status: str) -> None:
+            entry = json.loads(registry[session].read_text())
+            registry[session].write_text(json.dumps({**entry, "status": status, "statusUpdatedAt": int(time.time() * 1000)}))
+
+        said = {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "y" * 400}]}}
+
+        def statusline(n: int) -> None:
+            fakes.kept_status(home, sid(n % r.live), home / ".claude", time.time(), context=(41 + n % 50, 80000 + n))
+
+        def step(n: int) -> None:  # one step of a turn: the transcript grows, the statusline renders
+            grown(sid(n % r.live), said)
+            statusline(n)
+
+        def turn(n: int) -> None:  # a turn's end: its record, its page, its transcript's last line, its state
+            session = sid(n % r.live)
+            grown(session, said, fakes.TURN_END)
+            fakes.page(pages / session / "turns" / f"{10 + n // r.live:02d}.md", f"---\ndate: 2026-10-07\n---\n\n# turn {n}\n")
+            with (pages / session / "index.html").open("a") as f:
+                f.write(f"<!-- {n} -->")
+            state(session, "idle")
+
+        def ticket(n: int) -> None:  # written, not committed: every unit of its repo reads the tracker
+            slug = meta["slugs"][n]
+            (agent / "tickets" / f"{slug}.md").write_text(ticket_text(slug, ("claimed", "review")[n % 2], f"\n{n} {time.time()}\n"))
+
+        def commit(n: int) -> None:
+            ticket(n)
+            git(agent, "add", "tickets", env=env)
+            git(agent, "commit", "-q", "-m", f"round {n}", "-m", f"Session: {sid(n % r.live)}", env=env)
+
+        # a read of every unit comes before the changes, since after them it would mend what a round had missed
+        changes = {"idle": lambda n: None, "whole": lambda n: setattr(hub.WATCH, "whole", True), "statusline": statusline, "transcript": lambda n: grown(sid(n % r.live), said), "step": step,
+                   "steps10": lambda n: [step(10 * n + i) for i in range(10)],
+                   "state": lambda n: state(sid(n % r.live), ("busy", "idle")[n // r.live % 2]), "turn": turn, "ticket": ticket, "commit": commit}
+        zipped = getattr(hub, "gzipped_json", lambda body: gzip.compress(body, 6, mtime=0))
+        children = lambda: sum(os.times()[2:4])
+        found = {}
+        for name, change in changes.items():
+            if r.only and name not in r.only:
+                continue
+            times, asked, made, answers = [], [], [], []
+            for n in range(r.times):
+                change(n)
+                cpu, child = time.process_time(), children()
+                made.append(settle())
+                times.append(time.process_time() - cpu)
+                asked.append(children() - child)
+                cpu = time.process_time()
+                zipped(json.dumps({**hub.rail_index(hub.hub_view()), "host": "bench", "peers": []}).encode())
+                answers.append(time.process_time() - cpu)
+            ms = lambda seconds: round(1000 * seconds, 2)
+            found[name] = {"cpu": {"median": ms(statistics.median(times)), "min": ms(min(times)), "p90": ms(sorted(times)[int(0.9 * len(times))])},
+                           "children": ms(statistics.median(asked)), "rounds": round(statistics.mean(made), 2),
+                           "answer": ms(statistics.median(answers)), "runs": len(times)}
+            print(f"{name:11} {found[name]}", file=sys.stderr, flush=True)
+            if r.top:
+                stats, profiler = io.StringIO(), cProfile.Profile(time.thread_time)
+                for n in range(r.times, 2 * r.times):
+                    change(n)
+                    profiler.runcall(settle)
+                pstats.Stats(profiler, stream=stats).sort_stats("tottime").print_stats(r.top)
+                print(f"== {name}, {r.times} changes{stats.getvalue()}", file=sys.stderr)
+        units = compared(hub, loaded(r.hub, scratch, "container_hub_anew"))
+    print(json.dumps({"hub": str(r.hub), "units": units, "live": r.live, "changes": found}))
+
+
+def compared(hub, anew) -> int:
+    """How many units the hub holds, each as the hub started anew on the same disk has it; ends the run where one is not."""
+    anew.hub_read()  # which asks every child process at once, rather than waiting on each in turn
+    anew.BEHIND.settled()
+    held, fresh = ({u["unit"]: u for u in json.loads(json.dumps(h.hub_read()[0]))["units"]} for h in (hub, anew))
+    if wrong := sorted(k for k in held.keys() | fresh.keys() if held.get(k) != fresh.get(k)):
+        k = wrong[0]
+        differ = [f for f in fresh[k] if held[k].get(f) != fresh[k][f]] if k in held and k in fresh else "the unit"
+        sys.exit(f"after every change {len(wrong)} units differ from a hub's started anew; {k}: {differ}")
+    return len(held)
 
 
 def sampled(hub, served, agent: Path, meta: dict, env: dict, p: "Profile") -> dict:
@@ -572,7 +737,7 @@ def sampled(hub, served, agent: Path, meta: dict, env: dict, p: "Profile") -> di
 
 
 if __name__ == "__main__":
-    match tyro.extras.subcommand_cli_from_dict({"build": Build, "run": Run, "profile": Profile, "tab": Tab}, description=__doc__):
+    match tyro.extras.subcommand_cli_from_dict({"build": Build, "run": Run, "profile": Profile, "tab": Tab, "rounds": Rounds}, description=__doc__):
         case Build() as b:
             build(b)
         case Run() as r:
@@ -581,3 +746,5 @@ if __name__ == "__main__":
             profile(p)
         case Tab() as t:
             tab(t)
+        case Rounds() as r:
+            rounds(r)
