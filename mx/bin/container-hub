@@ -1681,8 +1681,8 @@ def serving(path: Path) -> Literal["whole", "rendered"] | None:
     # what diffview keeps beside a page goes where the page goes, so a page served on its own still saves
     if diffview and diffview.is_beside_page(path) and servable(diffview.page_beside(path)):
         return "whole"
-    if any(path.is_relative_to(d) for d in SHARED) or any(
-            not too_broad(base := f if f.is_dir() else f.parent) and path.is_relative_to(base) for f in OPENED):
+    if any(path.is_relative_to(d) for d in tuple(SHARED)) or any(
+            not too_broad(base := f if f.is_dir() else f.parent) and path.is_relative_to(base) for f in tuple(OPENED)):  # another request may open a page meanwhile
         return "rendered"
     return None
 
@@ -3010,7 +3010,7 @@ def as_registered(row: dict, entry: dict | None) -> dict:
             "needs_you": row["needs_you"] if same else None, "handoff": row["handoff"] if same else None,
             "asks": row["asks"] if entry else [], "context": row["context"] if entry else None, "tty_job": row["tty_job"] if entry else None,
             "background": [] if quiet else row["background"],
-            "runs": [] if not entry else still_runs(row["session"], entry, {}) if quiet else row["runs"]}
+            "runs": [] if not entry else still_runs(entry, {}) if quiet else row["runs"]}
 
 
 def read_anew() -> None:
