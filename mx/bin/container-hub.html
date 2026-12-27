@@ -5321,7 +5321,7 @@ const RUNS_STYLE = `
   #hub-runs ul { margin: 0.45rem 0 0; padding: 0; list-style: none; }
   #hub-runs li { margin: 0 0 0.5rem; }
   #hub-runs li .age { display: block; margin-top: 0.1rem; }
-  #hub-runs code { display: block; margin-top: 0.05rem; padding: 0; background: none; font-size: 0.78rem; color: var(--muted, gray); overflow-wrap: anywhere; }
+  #hub-runs code { display: block; margin-top: 0.05rem; padding: 0; background: none; font-size: 0.8rem; color: var(--muted, gray); overflow-wrap: anywhere; }
   #hub-runs .watching { margin-top: 0.2rem; }
   #hub-runs .unread { color: var(--red, var(--accent-2)); }`;
 
@@ -5370,7 +5370,7 @@ function showRuns(U, doc = sessionDoc(U)) {
 // runs on, its context use, and the sidebar's zoom. They keep their size at any zoom, so a click on + never moves the next one's target. A page with no
 // bar (a page of an older mx) leaves them in the row over the sidebar.
 const TOOLS_STYLE = `
-  .hub-tools { display: inline-flex; align-items: center; gap: 16px; margin-right: 8px; font: 400 11px/1 "IBM Plex Mono", ui-monospace, monospace;
+  .hub-tools { display: inline-flex; align-items: center; gap: 16px; min-width: 0; margin-right: 8px; font: 400 12.5px/1 "IBM Plex Mono", ui-monospace, monospace;
     color: var(--muted, gray); white-space: nowrap; }
   .hub-tools .ctx { display: inline-flex; align-items: center; gap: 6px; }
   .hub-tools .meter { position: relative; display: inline-block; width: 40px; height: 4px; border-radius: 2px; background: var(--edge, #8884); overflow: hidden; }
@@ -5378,6 +5378,10 @@ const TOOLS_STYLE = `
   .hub-tools [data-tone="ahead"] .meter .fill { background: var(--accent-2, olive); }
   .hub-tools [data-tone="over"] .meter .fill { background: var(--red, var(--accent-2)); }
   .hub-tools .ctx .pct { color: var(--body, inherit); }
+  /* the bar keeps to its page: the meter gives way first, whose number stays, then the model */
+  .hub-tools > * { flex: none; }
+  .hub-tools > .ran { flex: 0 1 auto; min-width: 0; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 740px) { .hub-tools .meter { display: none; } }
   .hub-tools .ran:empty, .hub-tools .state[hidden] { display: none; }
   .hub-tools .state { color: var(--body, inherit); }
   .hub-tools .state::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%;
@@ -5704,15 +5708,15 @@ const placeStyle = (doc) => `:root { ${["--series-2", "--series-4", "--accent-2"
   .hub-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ink, var(--muted, gray)); flex: none; }
   .hub-place { position: fixed; z-index: 50; box-sizing: border-box; min-width: 300px; max-width: calc(100vw - 12px); padding: 6px;
     border: 1px solid var(--edge, #8884); border-radius: 8px; background: var(--over, Canvas);
-    box-shadow: 0 8px 28px color-mix(in srgb, var(--strong, black) 16%, transparent); font: 12px/1.4 "IBM Plex Mono", ui-monospace, monospace; color: var(--body, inherit); }
-  .hub-place .head { padding: 6px 8px 3px; font-size: 10.5px; color: var(--muted, gray); }
+    box-shadow: 0 8px 28px color-mix(in srgb, var(--strong, black) 16%, transparent); font: 13px/1.4 "IBM Plex Mono", ui-monospace, monospace; color: var(--body, inherit); }
+  .hub-place .head { padding: 6px 8px 3px; font-size: 12.5px; color: var(--muted, gray); }
   .hub-place .row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; padding: 5px 8px;
     border: 0; border-radius: 5px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
   .hub-place .row > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hub-place .row:hover, .hub-place .row:focus-visible { background: color-mix(in srgb, var(--accent, green) 10%, transparent); outline: none; }
   .hub-place .row[aria-current] { cursor: default; color: var(--muted, gray); }
   .hub-place .row[aria-current]:hover { background: none; }
-  .hub-place .row .right { display: inline-flex; align-items: center; gap: 8px; color: var(--muted, gray); font-size: 11px; white-space: nowrap; }
+  .hub-place .row .right { display: inline-flex; align-items: center; gap: 8px; color: var(--muted, gray); font-size: 12.5px; white-space: nowrap; }
   .hub-place .row.armed, .hub-place .row.armed .right { color: var(--red, var(--accent-2)); font-weight: 600; }
   .hub-place .win { display: inline-flex; align-items: center; gap: 6px; }
   .hub-place .meter { position: relative; display: inline-block; width: 40px; height: 4px; border-radius: 2px; background: var(--edge, #8884); overflow: hidden; }

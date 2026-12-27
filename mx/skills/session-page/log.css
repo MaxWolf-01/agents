@@ -3,11 +3,11 @@
 
 .log { position: fixed; z-index: 40; top: var(--bar); left: 0; right: 0; bottom: 0; display: none; flex-direction: column; box-sizing: border-box;
   background: var(--over); color: var(--body); border-left: 1px solid var(--edge);
-  font: 400 0.78rem/1.45 var(--font-mono); }
+  font: 400 0.8rem/1.45 var(--font-mono); }
 .log.open { display: flex; }
 .log-head { flex: none; display: flex; align-items: center; gap: 0.6rem; padding: 0.55rem 0.9rem; border-bottom: 1px solid var(--edge); }
 .log-head .which { flex: 1; min-width: 0; color: var(--strong); font: 400 0.95rem/1.35 var(--font-body); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.log-head .which .v-num { margin-right: 0.35rem; color: var(--muted); font-size: 0.78rem; }
+.log-head .which .v-num { margin-right: 0.35rem; color: var(--muted); font-size: 0.8rem; }
 /* the turn under way, by the mark it has in the timeline */
 .log-head .now-line::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 0.5rem; border-radius: 50%; background: var(--accent); }
 .log-head .took { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -46,7 +46,7 @@
 .log .step .at { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
 .log .step .took { text-align: right; }
 .log .step .subject { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--body); }
-.log .step .size { display: grid; grid-template-columns: 1fr 1fr; justify-items: start; gap: 0.6em; align-self: center; color: var(--muted); opacity: 0.7; font-size: 0.7rem; }
+.log .step .size { display: grid; grid-template-columns: 1fr 1fr; justify-items: start; gap: 0.6em; align-self: center; color: var(--muted); opacity: 0.7; font-size: 0.8rem; }
 .log .step .took { flex: none; color: var(--muted); opacity: 0.7; }
 .log .step .failed { flex: none; color: var(--red); }
 .log .step .took.running { color: var(--accent); opacity: 1; }
@@ -59,17 +59,17 @@
 .kind { display: inline-flex; }
 .log .ico { flex: none; width: 13px; height: 13px; transform: translateY(2px); color: var(--muted); }
 .log .detail { padding: 0 0.9rem 0.6rem 2.3rem; }
-.log .detail .label { color: var(--muted); font-size: 0.7rem; margin: 0.4rem 0 0.15rem; }
-.log .detail .path { color: var(--muted); font-size: 0.72rem; margin: 0.35rem 0 0.2rem; overflow-wrap: anywhere; }
+.log .detail .label { color: var(--muted); font-size: 0.8rem; margin: 0.4rem 0 0.15rem; }
+.log .detail .path { color: var(--muted); font-size: 0.8rem; margin: 0.35rem 0 0.2rem; overflow-wrap: anywhere; }
 .log .detail pre.code { margin: 0 0 0.25rem; padding: 0.45rem 0.6rem; max-height: 24rem; overflow: auto; background: var(--ground-2); border-radius: var(--radius);
-  white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 0.72rem; line-height: 1.5; border-left: 2px solid transparent; }
+  white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 0.8rem; line-height: 1.5; border-left: 2px solid transparent; }
 .log .detail pre.code code { padding: 0; background: none; font-size: inherit; }
 .log .detail pre.del { background: var(--del-wash); border-left-color: var(--del); }
 .log .detail pre.add { background: var(--add-wash); border-left-color: var(--add); }
 /* an image a result held: its height is set before it loads, so the steps under it stay where they are as the log is drawn again */
 .log .detail .image { display: block; width: fit-content; max-width: 100%; margin: 0.4rem 0 0.25rem; }
 .log .detail .image img { display: block; height: 11rem; max-width: 100%; object-fit: scale-down; object-position: left top; }
-.log .detail .more { margin: 0 0 0.3rem; border: none; background: none; color: var(--accent); font: inherit; font-size: 0.72rem; cursor: pointer; padding: 0; }
+.log .detail .more { margin: 0 0 0.3rem; border: none; background: none; color: var(--accent); font: inherit; font-size: 0.8rem; cursor: pointer; padding: 0; }
 
 /* highlight.js tokens, each in the hue diffview gives it */
 .log :is(.hljs-comment, .hljs-quote) { color: var(--faint); }
