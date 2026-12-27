@@ -41,7 +41,8 @@ attach() { # <scenario>
     fail "a client attaches for $1"
 }
 looks() { tmux switch-client -c "$client" -t "=$1"; }
-types() { local key; for key; do tmux send-keys -K -c "$client" "$key"; done; }
+# Into the terminal the client runs in, one key at a time: tmux takes a burst for a paste, which passes its key tables by.
+types() { local key; for key; do tmux send-keys -t "=max-$scenario:" "$key"; sleep 0.05; done; }
 
 waits() { [ -n "$(sed -n 's/^waits=//p' "$JOB_STATE_DIR/$1/meta")" ] && echo yes || echo no; }
 # The deadlines are backstops for a mark that never comes or goes.
@@ -180,7 +181,7 @@ calls() {
 # Its touches are seen by something else, as ssh-sk-askpass sees those another host asks for.
 deploys() {
     local n ssh bystander
-    run ja-deploy 'for n in 1 2 3; do ssh pc done-$n; echo "switched $n"; done; when never'
+    run ja-deploy 'for n in 1 2 3; do ssh pc done-$n; echo "switched $n"; done; read -r -p "reboot? " a; echo "said $a"; when never'
     for n in 1 2 3; do
         for _ in $(seq 100); do ssh=$(pgrep -f "bin/ssh pc done-$n\$") && break; sleep 0.1; done
         [ "$n" != 1 ] || until_waits ja-deploy yes "ssh -t raises the mark as it takes the terminal"
@@ -198,6 +199,11 @@ deploys() {
     looks job-ja-deploy
     types p Enter
     until_waits ja-deploy no "which Enter clears"
+    go done-3
+    until_log ja-deploy "reboot?"
+    until_waits ja-deploy yes "a prompt of the deploy's own, once its ssh's have ended, raises the mark"
+    types y Enter
+    until_waits ja-deploy no "and its answer clears it"
     "$job" touch waits $$ pc >/dev/null
     check "a touch asked from outside a job marks none" "1 no" "$? $(waits ja-deploy)"
 

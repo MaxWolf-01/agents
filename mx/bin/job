@@ -155,8 +155,8 @@
 #            settings (a sudo or ssh prompt), which it does from the background,
 #            so that the kernel stops it; it is then given the terminal. Ends at
 #            Enter in the pane, typed in a tmux client: `tmux send-keys` passes
-#            unseen. An ssh -t begins one as it starts. Once it is answered, a
-#            local prompt after it in the same job is not seen
+#            unseen; or as the process that asked ends. An ssh -t begins one as it
+#            starts, whether or not anything behind it asks
 #   touch    begins and ends with `job touch`, or as a sudo of the command waits
 #            for a key on this host, where /etc/pam.d/sudo names pam_u2f:
 #            pam_u2f then holds open /run/user/<uid>/pam-u2f-authpending, or the
@@ -767,7 +767,8 @@ cmd_exec() {
     # at their default in a job it starts. The pane's Ctrl-C and its
     # hangup, when its session is killed, reach the foreground group
     # alone, the runner's, which hands them on.
-    trap typed_enter USR1
+    trap 'entered=1; ask_over' USR1
+    trap 'left=1; ask_over' USR2
     set -m
     if [ "$tty" = 1 ]; then
         "${wrap[@]}" env PERL_BADLANG=0 perl -e "$in_env" "$dir/env" "$@" {said}<&- &
@@ -784,7 +785,8 @@ cmd_exec() {
     # bash says of a job that it was stopped, which is not for the pane.
     await_command "$@" 2>/dev/null
     # What the command left running stays when the session closes.
-    trap : INT HUP USR1
+    trap : INT HUP USR1 USR2
+    [ -z "$asker_watch" ] || kill_tree "$asker_watch"
     set +m
     if [ "$tty" = 1 ]; then printf '\e]job %s ended\a' $$; else echo >&"$tell"; fi
     # A signal the runner traps ends a read early, with a code past 128.
@@ -959,7 +961,7 @@ job_groups() { # <pid>
 
 # Waits for $command to end, its exit in rc. `wait` returns early, while the command lives, with 128 and either the
 # signal that stopped it or one the runner traps. A stop for the terminal is an ask: it marks the job as waiting on max and
-# puts the command in the foreground, where it asks again in the pane. Any other stop but the runner's own (typed_enter)
+# puts the command in the foreground, where it asks again in the pane. Any other stop but the runner's own (ask_over)
 # is someone's to continue: `wait` would return at once for as long as it lasts.
 await_command() {
     in_front=
@@ -1015,7 +1017,7 @@ terminal_to() {
 # What the job waits for is in its meta: `waits`, since when, and `asks`, `typed` or `touch`, whichever asked last. An
 # answer ends the wait only where it answers that one: a password asked for once a touch was given up outlasts the touch.
 
-listens= nudged= in_front= busy= entered= introduced= asker=  # the runner's
+listens= nudged= in_front= busy= entered= left= introduced= asker= asker_watch=  # the runner's
 
 # mark_up <typed|touch> <host> <command>: the job waits on max, for <command> to go on on <host>.
 mark_up() {
@@ -1067,22 +1069,26 @@ introduce() {
 
 # The command, which <command>... started, was stopped as it asked for the terminal.
 asked() {
-    busy=1 entered=
+    local pid
+    busy=1
+    [ -z "$asker_watch" ] || kill_tree "$asker_watch"
+    entered= left=
     introduce
     listen
-    asker=$(asker "$@")
+    read -r pid asker < <(asker)
+    asker=${asker:-$*}
     mark_up typed "$HOSTNAME" "$asker"
+    asker_watch=
+    [ -z "$pid" ] || { await_asker "$pid" >/dev/null 2>&1 & asker_watch=$!; }
     busy=
-    [ -z "$entered" ] || typed_enter
+    [ -z "$entered$left" ] || ask_over
 }
 
-# The command line of the process that asks: the last started of those stopped, less what waits for a child stopped too.
+# The pid and the command line of the process that asks: the last started of those stopped, less what waits for a child stopped too.
 asker() {
-    local said
-    said=$(ps --sort=start_time -s "$(ps -o sid= -p $$ | tr -d ' ')" -ww -o pid=,ppid=,stat=,args= |
+    ps --sort=start_time -s "$(ps -o sid= -p $$ | tr -d ' ')" -ww -o pid=,ppid=,stat=,args= |
         awk '$3 ~ /^T/ { over[$2]; pid[++n] = $1; $1 = $2 = $3 = ""; sub(/^ +/, ""); line[n] = $0 }
-             END { while (n && pid[n] in over) n--; print line[n] }')
-    printf '%s' "${said:-$*}"
+             END { while (n && pid[n] in over) n--; if (n) print pid[n], line[n] }'
 }
 
 # Has Enter in the job's pane tell the runner, which gets SIGUSR1 for it. A session with a key table of its own does
@@ -1103,29 +1109,38 @@ KEYS
     rm -f "$dir/keys"
 }
 
-# On Enter in the pane: a typed ask is answered. Then the runner takes the terminal back, so that the next prompt is
-# stopped again, unless the command holds it raw, as ssh does, or hides what is typed: it then asks again already.
+# On Enter in the pane (`entered`), and once the process that asked has ended (`left`): a typed ask is over. The runner
+# takes the terminal back, so that the next prompt is stopped again, unless the command holds it raw, as ssh does and sudo
+# under a command, until it ends, or hides what is typed: it then asks again already.
 # What it runs, it runs beside itself, as bash gives the terminal to what it runs in front.
-typed_enter() {
-    entered=1
+ask_over() {
     [ -z "$busy" ] || return
     busy=1
-    while [ -n "$entered" ]; do
-        entered=
-        beside mark_down typed
+    local enter
+    while [ -n "$entered$left" ]; do
+        enter=$entered entered= left=
+        [ -z "$enter" ] || beside mark_down typed
         [ -n "$in_front" ] || continue
         beside take_terminal
         case $? in
             0)  in_front=
+                [ -n "$enter" ] || beside mark_down typed
                 # A read under way is not stopped by losing the terminal. Stopped and continued it starts again, and is.
                 nudged=1
                 kill -STOP -- "-$command" 2>/dev/null
                 kill -CONT -- "-$command" 2>/dev/null ;;
-            2)  beside mark_up typed "$HOSTNAME" "$asker" ;;
+            2)  beside asks_again ;;
         esac
     done
     busy=
-    [ -z "$entered" ] || typed_enter
+    [ -z "$entered$left" ] || ask_over
+}
+asks_again() { [ "$(metaval asks "$meta")" = typed ] || mark_up typed "$HOSTNAME" "$asker"; }
+
+# Tells the runner of the end of process <pid>, which asked.
+await_asker() { # <pid>
+    until_event pid "$1"
+    kill -USR2 $$
 }
 
 # beside <command>...: runs it in the background and waits for its end, whatever the runner traps meanwhile.
