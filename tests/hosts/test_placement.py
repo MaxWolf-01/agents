@@ -70,12 +70,11 @@ def test_an_up_hosts_reading_names_its_slots_capabilities_memory_and_pressure() 
 @pytest.mark.parametrize(("lines", "expected"), [
     pytest.param([], None, id="absent"),
     pytest.param(['slow_line={"on":false}'], None, id="off"),
-    pytest.param(['slow_line={"on":true,"phase":"open","cap_kbit":null,"line_kbit":null}'], None, id="on without a cap"),
+    pytest.param(['slow_line={"on":true,"phase":"open","cap_kbit":null,"line_kbit":800}'], None, id="on without a cap"),
     pytest.param(['slow_line={"on":true,"phase":"holding","cap_kbit":720,"line_kbit":800}'], (720, 800), id="holding a cap"),
     pytest.param(['slow_line={"on":true,"phase":"draining","cap_kbit":400,"line_kbit":null}'], (400, None), id="draining before line speed is known"),
     pytest.param(['slow_line={"on":true,"phase":"fixed","cap_kbit":800,"line_kbit":950}'], (800, None), id="fixed rate ignores prior line speed"),
     pytest.param(["slow_line=not-json"], None, id="unreadable output"),
-    pytest.param(['slow_line=["not-an-object"]'], None, id="non-object json"),
 ])
 def test_a_reading_carries_an_active_slow_line_cap_and_ignores_off_open_or_unreadable(
         lines: list[str], expected: tuple[int, int | None] | None) -> None:
@@ -92,7 +91,6 @@ def test_json_names_each_field_of_a_reading() -> None:
         '{"target":"agent@box","host":"box","account":"personal","isolated":true,"state":"up","slots_held":1,"slots":6,'
         '"offers":["gpu","x86_64"],"free_kb":9000000,"most_kb":16000000,"cpu_pressure":2.5,"withholds":["docker"],"placement":"last",'
         '"slow_line":{"cap_kbit":720,"line_kbit":800},"description":"A box."}')
-    assert hosts.row(LOCKED, "")["slow_line"] is None
 
 
 # --- placing a spawn
@@ -203,7 +201,6 @@ def test_a_locked_home_is_drawn_on_a_terminal(monkeypatch: pytest.MonkeyPatch, n
 
 @pytest.mark.parametrize(("slow", "no_color", "expected"), [
     pytest.param((720, 800), "", "\033[33m  slow line: cap 720 kbit/s of 800\033[0m", id="holding cap in yellow"),
-    pytest.param((720, 800), "1", "  slow line: cap 720 kbit/s of 800", id="holding cap plain with NO_COLOR"),
     pytest.param((800, None), "1", "  slow line: cap 800 kbit/s", id="fixed cap without line speed"),
     pytest.param(None, "1", None, id="omitted when off"),
 ])

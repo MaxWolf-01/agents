@@ -397,10 +397,6 @@ def reading(entry: dict, answer: Answer) -> Reading:
     )
 
 
-def positive_int(value: object) -> int | None:
-    return value if type(value) is int and value > 0 else None
-
-
 def parse_slow_line(raw: str | None) -> SlowLine | None:
     """The host's active upload cap from `slow-line status --json`, None when off, uncapped, or unreadable."""
     if not raw:
@@ -409,12 +405,9 @@ def parse_slow_line(raw: str | None) -> SlowLine | None:
         data = json.loads(raw)
     except ValueError:
         return None
-    if not isinstance(data, dict) or data.get("on") is not True:
+    if not data.get("on") or not (cap := data.get("cap_kbit")):
         return None
-    cap = positive_int(data.get("cap_kbit"))
-    if cap is None:
-        return None
-    line = None if data.get("phase") == "fixed" else positive_int(data.get("line_kbit"))
+    line = None if data.get("phase") == "fixed" else data.get("line_kbit")
     return SlowLine(cap_kbit=cap, line_kbit=line)
 
 
