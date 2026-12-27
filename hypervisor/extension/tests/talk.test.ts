@@ -8,7 +8,7 @@ import { EventEmitter, once } from "node:events";
 import { test, type TestContext } from "node:test";
 import vm from "node:vm";
 import { WebSocket } from "ws";
-import { type Decision, type Event, start, type State, step } from "../src/talk/core.ts";
+import { type Decision, type Effect, type Event, start, type State, step } from "../src/talk/core.ts";
 import { asked, decide } from "../src/talk/decide.ts";
 import { startTalk, type View } from "../src/talk/run.ts";
 import { serve } from "../src/talk/server.ts";
@@ -255,10 +255,29 @@ const heard = (lines: string[], more: Partial<State> = {}): State => ({
 });
 
 test("words the voice hands over are read again even where they were read as an aside", () => {
-	let state = heard(["Hm.", "Only show it."], { line: "open", heard: 2, read: 1, reading: 2, seen: 1 });
+	let state = heard(["Hm.", "Only show it."], { line: "open", heard: 2, read: 1, reading: 2, seen: 1, fresh: 2 });
 	[state] = step(state, { type: "decided", heard: 2, decision: { answers: false, aside: true, wants: "nothing" } }, 10);
 	[state] = step(state, { type: "handed", ask: "ask1" }, 20);
 	assert.match(JSON.stringify(asked(state).input), /latest words, which the questions are about: 2 .{0,3}Only show it\./);
+});
+
+test("words read as an aside and handed over turn out to answer the second item: the first one's answer goes its own way, and nothing of it reaches the second", () => {
+	const reads = (state: State, ...events: Event[]) => events.reduce<[State, Effect[]]>(([state, all], event) => { const [next, effects] = step(state, event, 10); return [next, [...all, ...effects]]; }, [state, []]);
+	const answer = { item: "a", words: "Release it.", asked: "" };
+	const lines = ["Release it.", "And show the date."];
+	const open = { line: "open", heard: 2, read: 1, reading: 2, seen: 1, fresh: 2 } as const;
+	const events: Event[] = [
+		{ type: "decided", heard: 2, decision: { answers: false, aside: true, wants: "nothing" } },
+		{ type: "handed", ask: "ask1" },
+		{ type: "decided", heard: 2, decision: { answers: true, item: "b", from: 1, wants: "nothing" } },
+	];
+	const [waited, told] = reads(heard(lines, { ...open, taken: 1, lasting: [1], pending: { answer, after: 1 } }), ...events);
+	assert.ok(told.some((effect) => effect.type === "instruct" && effect.text.includes('Nothing was sent on "Merge the form?"')), "what waited for his yes is told as not sent");
+	const [held, sent] = reads(heard(lines, { ...open, holding: { answer, from: 1, to: 1, due: 9000 } }), ...events);
+	assert.deepEqual(sent.flatMap((effect) => (effect.type === "deliver" ? [[effect.answer.item, effect.answer.words]] : [])), [["a", "Release it."]]);
+	for (const state of [waited, held]) assert.deepEqual([state.holding?.answer.item, state.holding?.answer.words], ["b", "And show the date."]);
+	const [, gone] = step({ ...waited, read: 2 }, { type: "tick" }, 9000);
+	assert.deepEqual(gone.map(({ type }) => type), ["deliver"], "and the second, which a revert undoes, waits for no yes");
 });
 
 test("a question goes to the mind with the item it is about, and its answer over a later line names no ask of the one it was asked on", () => {

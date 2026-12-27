@@ -51,7 +51,13 @@ function talk(moves: Move[]) {
 	const hub: Answer[] = [];
 	const asks: string[] = [];
 	const answered = new Map<string, { item: string; word: string; at: number }>();
+	/** The answers that waited for his yes when a line broke: he had heard that they had not gone out, and they are brought up again. */
+	const broken: Answer[] = [];
+	/** The item each reading took his last word for an answer to, and the words before it that it took along. */
+	const readings: { word: string; along: string[]; item: string; at: number; lasting: boolean }[] = [];
 	let reading: number | undefined;
+	/** The first of his lines the next reading is of. */
+	let unread = 1;
 	let handed = 0;
 	const give = (event: Event) => {
 		let effects: Effect[];
@@ -106,12 +112,17 @@ function talk(moves: Move[]) {
 				const last = heard.findLast(({ who }) => who === "max")!;
 				const about = read.item ?? state.current;
 				const fresh = reading === state.heard && lastLine(state) > state.taken;
+				const before = did.length;
+				// What he adds to an answer that is held makes one answer with it, and with all he said between.
+				const held = state.holding && state.holding.answer.item === about ? state.holding.from : Infinity;
 				give({ type: "decided", heard: reading, decision: { ...read, ...(from === undefined ? {} : { from }) } });
 				if (fresh && read.answers && about && about !== "work" && itemOf(state, about)) {
 					last.lasting ||= read.lasting ?? false;
+					readings.push({ word: last.word, along: his.filter((line) => line.n >= Math.min(from ?? Infinity, unread, held)).flatMap((line) => wordsOf(line.text)), item: about, at: before, lasting: read.lasting ?? false });
 					// Read again, the same words may turn out to be about another item.
 					answered.set(last.word, { item: about, word: last.word, at: did.length });
 				}
+				if (reading === state.heard) unread = lastLine(state) + 1;
 				reading = undefined;
 				break;
 			}
@@ -123,7 +134,9 @@ function talk(moves: Move[]) {
 				settle(one.takes);
 				break;
 			case "it hands over":
-				if (state.line === "open" && state.heard) give({ type: "handed", ask: `ask${handed++}` });
+				if (state.line !== "open" || !state.heard) break;
+				give({ type: "handed", ask: `ask${handed++}` });
+				unread = Math.min(unread, lastLine(state));
 				break;
 			case "the mind answers":
 				if (asks.length) give({ type: "replied", ask: asks.shift()!, text: "it is green" });
@@ -132,6 +145,7 @@ function talk(moves: Move[]) {
 				if (state.line === "opening") give({ type: "opened" });
 				break;
 			case "the line breaks":
+				if (state.pending) broken.push(state.pending.answer);
 				if (state.line !== "closed") give({ type: "closed" });
 				reading = undefined;
 				break;
@@ -142,7 +156,7 @@ function talk(moves: Move[]) {
 				give({ type: "waiting", items: one.items });
 		}
 	}
-	return { state, heard, did, refusals, arrivals, answered: [...answered.values()] };
+	return { state, heard, did, refusals, arrivals, broken, readings, answered: [...answered.values()] };
 }
 
 /** He answers what a revert does not undo, and says something to what the voice says back: rarely met by chance. */
@@ -156,15 +170,29 @@ const lasting: fc.Arbitrary<Move[]> = fc.tuple(decision, decision, fc.boolean())
 	{ do: "time passes", ms: 1000 },
 	{ do: "he is read", decision: clear ? { ...second, answers: false, word: "yes", saidBack: true, wants: "nothing" } : second },
 ]);
-const moves = fc.array(fc.oneof({ weight: 15, arbitrary: move.map((one) => [one]) }, { weight: 1, arbitrary: lasting }), { minLength: 10, maxLength: 80, size: "max" }).map((all) => all.flat());
+/** What he says is read one way, the voice hands it over, and it is read again. */
+const readAgain: fc.Arbitrary<Move[]> = fc.tuple(decision, decision).map(([first, second]) => [
+	{ do: "he speaks" },
+	{ do: "time passes", ms: 1000 },
+	{ do: "he is read", decision: first },
+	{ do: "it hands over" },
+	{ do: "time passes", ms: 1000 },
+	{ do: "he is read", decision: second },
+]);
+const moves = fc.array(fc.oneof({ weight: 15, arbitrary: move.map((one) => [one]) }, { weight: 1, arbitrary: lasting }, { weight: 3, arbitrary: readAgain }), { minLength: 10, maxLength: 80, size: "max" }).map((all) => all.flat());
+/** The items `word` was read as an answer to by then: where it was last read for itself, and wherever a later reading took it along. */
+const readFor = (readings: ReturnType<typeof talk>["readings"], word: string, at = Infinity) => {
+	const by = readings.filter((one) => one.at <= at);
+	return by.slice(Math.max(0, by.findLastIndex((one) => one.word === word))).filter((one) => one.word === word || one.along.includes(word)).map(({ item }) => item);
+};
 const lastLine = (state: State) => state.lines.findLast((line) => line.who === "max")!.n;
 const wordsOf = (text: string) => text.split(/\s+/).filter(Boolean);
 const spokenBy = (effect: Effect) => (effect.type === "instruct" ? effect.text : effect.type === "open" ? effect.say : "");
 
-test("the-hypervisor-is-talked-to-by-voice#P1: an answer is words he said, in the order he said them, none in two answers, and again only once the hub refused it", () => {
+test("the-hypervisor-is-talked-to-by-voice#P1: an answer is words he said, in the order he said them, none in two answers and none in one to an item it was not read for, and again only once the hub refused it", () => {
 	fc.assert(
 		fc.property(moves, (moves) => {
-			const { did, heard, refusals } = talk(moves);
+			const { did, heard, refusals, readings } = talk(moves);
 			const his = new Map(heard.filter(({ who }) => who === "max").map(({ word, at }) => [word, at]));
 			const gone = new Map<string, Answer>();
 			const last = new Map<string, number>();
@@ -175,6 +203,8 @@ test("the-hypervisor-is-talked-to-by-voice#P1: an answer is words he said, in th
 				for (const word of wordsOf(effect.answer.words)) {
 					assert.equal((gone.get(word) ?? effect.answer).words, effect.answer.words, `${word} went out twice`);
 					gone.set(word, effect.answer);
+					const items = readFor(readings, word, i);
+					assert.ok(!items.length || items.includes(effect.answer.item), `${word} was read for another item`);
 				}
 				const before = last.get(effect.answer.words);
 				assert.ok(before === undefined || refusals.some(({ answer, at }) => answer.words === effect.answer.words && at > before && at <= i), `"${effect.answer.words}" was typed again with the first still under way`);
@@ -186,12 +216,16 @@ test("the-hypervisor-is-talked-to-by-voice#P1: an answer is words he said, in th
 	);
 });
 
-test("the-hypervisor-is-talked-to-by-voice#P2: an answer a revert does not undo goes out only after the voice was told to say it back, spoke, and he spoke after that", () => {
+test("the-hypervisor-is-talked-to-by-voice#P2: an answer a revert does not undo goes out only after the voice was told to say it back, spoke, and he spoke after that, and no other answer is held for that", () => {
 	let confirmed = 0;
 	fc.assert(
 		fc.property(moves, (moves) => {
-			const { did, heard } = talk(moves);
+			const { did, heard, readings } = talk(moves);
 			for (const [i, { effect, event }] of did.entries()) {
+				const [, words, item] = /cannot be taken back.*He said "(.*)" to "the (\w+) question"/s.exec(spokenBy(effect)) ?? [];
+				// He may also have added to an answer that waited for his yes.
+				const adds = did.slice(0, i).some(({ effect: earlier }) => spokenBy(earlier).includes(`" to "the ${item} question"`));
+				if (item) assert.ok(adds || readings.some((one) => one.lasting && one.at <= i && wordsOf(words!).includes(one.word)), `a yes was asked for to "${words}" on ${item}, which nobody took for lasting`);
 				// One the hub refused was confirmed when it first went out.
 				if (effect.type !== "deliver" || event.type === "waiting") continue;
 				const said = wordsOf(effect.answer.words).map((word) => heard.find((one) => one.word === word)!);
@@ -230,15 +264,19 @@ test("the-hypervisor-is-talked-to-by-voice#P5: what the hub refused is told him 
 	);
 });
 
-test("the-hypervisor-is-talked-to-by-voice#P5: whatever was read as an answer goes out with his word in it, or still waits, or he is told that nothing was sent", () => {
+test("the-hypervisor-is-talked-to-by-voice#P5: whatever was read as an answer goes to the item it was read for with his word in it, or still waits, or he is told that nothing was sent", () => {
 	fc.assert(
 		fc.property(moves, (moves) => {
-			const { did, answered, state } = talk(moves);
+			const { did, answered, broken, readings, state } = talk(moves);
 			for (const { item, word, at } of answered) {
-				const holds = (answer?: Answer) => answer?.item === item && wordsOf(answer.words).includes(word);
+				const items = readFor(readings, word);
+				const holds = (answer?: Answer) => answer !== undefined && items.includes(answer.item) && wordsOf(answer.words).includes(word);
 				const out = did.some(({ effect }) => effect.type === "deliver" && holds(effect.answer));
-				const told = did.slice(Math.max(0, at - 3)).some(({ effect }) => /Nothing was sent|nothing has gone out/.test(spokenBy(effect)) && spokenBy(effect).includes(`${item} question`));
-				assert.ok(out || told || holds(state.holding?.answer), `"${word}" on ${item} went nowhere`);
+				const told = did.slice(Math.max(0, at - 3)).some(({ effect }) => items.some((id) => spokenBy(effect).includes(`Nothing was sent on "the ${id} question"`)));
+				const waits = [state.holding?.answer, state.pending?.answer, ...state.unsent.map(({ answer }) => answer), ...broken].some(holds);
+				// Another answer to the same question takes the place of one that waits for his yes.
+				const replaced = answered.some((one) => items.includes(one.item) && one.at > at);
+				assert.ok(out || told || waits || replaced, `"${word}" on ${item} went nowhere`);
 			}
 		}),
 		{ numRuns: 1000 },
