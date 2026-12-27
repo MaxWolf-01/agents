@@ -135,14 +135,8 @@ def test_one_no_audit_hook_hears_of_is_killed_too(ran) -> None:
 @pytest.mark.starts_process
 @pytest.mark.parametrize("test", ["test_that_ends_what_it_started", "test_that_kills_a_process_group_and_moves_on",
                                   "test_using_a_process_a_module_fixture_holds[1]",
-                                  "test_using_a_process_a_module_fixture_holds[2]"])
+                                  "test_using_a_process_a_module_fixture_holds[2]",
+                                  "test_is_told_nothing_of_its_caller"])  # whom a job it starts would else tell of its end
 def test_a_test_that_leaves_nothing_running_passes(ran, test: str) -> None:
     report, _ = ran
     assert outcome(report, test) == "PASSED", report
-
-
-@pytest.mark.starts_process
-def test_a_test_is_told_nothing_of_who_runs_the_suite(ran) -> None:
-    """A job it starts would else take the agent running the suite for its own, and wait to tell it of its end."""
-    report, _ = ran
-    assert outcome(report, "test_is_told_nothing_of_its_caller") == "PASSED", report
