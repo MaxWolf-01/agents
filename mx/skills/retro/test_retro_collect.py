@@ -27,7 +27,7 @@ from hypothesis import strategies as st
 
 import retro_collect
 from history import InMemory
-from retro_checks import SINCE, Transcript, ticket
+from retro_checks import SINCE, Transcript, git, ticket
 from retro_collect import Digest, Worked
 
 UNTIL = datetime(2026, 10, 12, tzinfo=UTC)
@@ -298,6 +298,21 @@ def test_a_session_that_started_before_the_period_holds_only_the_periods_days() 
     assert "MAX: before" not in digested and "the day before" not in digested
 
 
+def test_a_message_before_the_times_step_back_over_midnight_stays_in_the_period() -> None:
+    """Entries written together carry the times they began at, so one can follow a later one."""
+    t = session(start=SINCE - DAY).says("the day before")
+    t.at = SINCE + timedelta(minutes=1)
+    t.says("just after midnight")
+    t.at = SINCE - timedelta(minutes=5)
+    t.says("just before midnight")
+    t.at = SINCE + timedelta(minutes=9)
+    t.says("later on")
+
+    digested = digest(t).since(SINCE)
+
+    assert "MAX: just after midnight" in digested and "MAX: later on" in digested and "MAX: the day before" not in digested
+
+
 def marked(tmp_path: Path, t: Transcript) -> None:
     """Mark the session's cached digest, so a digest read from the cache is told from one made anew."""
     cached = tmp_path / "data" / "cache" / f".claude-{t.sid}.json"
@@ -464,6 +479,46 @@ def test_git_holds_only_the_periods_commits_and_its_tickets(tmp_path: Path) -> N
     retro_collect.git(repo, "read-tree", "HEAD")  # the index names the files a repo tracks
     retro_collect.collect_touched(SINCE, UNTIL, tmp_path / "run", [repo])
     assert re.findall(r"^- .*$", (tmp_path / "run/touched.md").read_text(), re.M) == ["- 2 a.py"]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_file_of_any_name_is_collected(tmp_path: Path) -> None:
+    hour = timedelta(hours=1)
+    repo = repo_of(tmp_path / "proj", [("a file", {"größe tabelle.py": "1"}, SINCE + hour)])
+    agent = repo_of(repo / "agent", [("reports", {
+        "show/two words/report.md": "FRICTION: a space\n", "show/größe/report.md": "FRICTION: an umlaut\n",
+        "tickets/größe.md": ticket("proposed")}, SINCE + hour)])
+
+    record = retro_collect.git_record(repo, SINCE, UNTIL)
+    retro_collect.git(repo, "read-tree", "HEAD")
+    retro_collect.collect_touched(SINCE, UNTIL, tmp_path / "run", [repo])
+    retro_collect.collect_tickets(tmp_path / "run", agent)
+
+    assert "### show/two words/report.md (" in record and "FRICTION: a space" in record
+    assert "- größe (" in record
+    assert "### show/größe/report.md (" in record and "FRICTION: an umlaut" in record
+    assert "- 1 größe tabelle.py\n" in (tmp_path / "run/touched.md").read_text()
+    assert (tmp_path / "run/proposed/größe.md").exists()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_ticket_and_a_report_that_are_not_utf_8_are_collected(tmp_path: Path) -> None:
+    repo = repo_of(tmp_path / "proj", [("a file", {"a.py": "1"}, SINCE - DAY)])
+    agent = repo_of(repo / "agent", [("a commit", {"notes.md": ""}, SINCE - DAY)])
+    git(agent, "reset", "-q", "--hard", "main")
+    for path, text in (("tickets/one.md", ticket("proposed")), ("show/one/report.md", "FRICTION: ")):
+        (agent / path).parent.mkdir(parents=True)
+        (agent / path).write_bytes(text.encode() + b"a caf\xe9\n")
+    git(agent, "add", "-A")
+    git(agent, "commit", "-q", "-m", "latin-1")
+
+    record = retro_collect.git_record(repo, SINCE)
+    retro_collect.collect_tickets(tmp_path / "run", agent)
+
+    assert "- one (" in record and "FRICTION: a caf\N{REPLACEMENT CHARACTER}" in record
+    assert "a caf\N{REPLACEMENT CHARACTER}" in (tmp_path / "run/proposed/one.md").read_text()
 
 
 def a_commit(subject: str, when: datetime = SINCE + DAY, sha: str = "0123456789abcdef") -> dict:

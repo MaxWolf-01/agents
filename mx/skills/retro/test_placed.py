@@ -428,6 +428,16 @@ def test_the_check_that_meets_a_run_another_retro_waits_for_is_a_skip(mine: Path
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+def test_a_new_tree_clears_the_repos_older_ones_and_no_other_repos(tmp_path: Path) -> None:
+    trees, older, other = tmp_path / placed.TREES, "web-2026-10-05T020000Z", "web-2-2026-10-05T020000Z"
+    for tree in (older, other):
+        (trees / tree).mkdir(parents=True)
+    subprocess.run(["bash", "-c", placed.CLEAR, "clear", "web", "web-2026-10-12T020000Z"], env=os.environ | {"HOME": str(tmp_path)}, check=True)
+    assert sorted(p.name for p in trees.iterdir()) == [other, "web-2026-10-12T020000Z"]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
 def test_a_send_that_fails_leaves_nothing_on_the_host(stub: Path, worker: Path, mine: Path) -> None:
     run = left(mine)
     (run / placed.RECORD).unlink()

@@ -174,6 +174,18 @@ def test_git_reads_a_ref_that_moved_and_a_commit_made_since_it_last_answered(tmp
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
+def test_git_finds_the_commit_that_removed_a_file_on_the_other_side_of_a_merge_that_never_held_it(tmp_path: Path) -> None:
+    repo = InMemory()
+    first = repo.commit("first", files={"src.txt": "a\n"})
+    filed = repo.commit("filed", first, files={"lamp": "warm\n"}, at=1)
+    retired = repo.commit("retired", filed, files={"lamp": None}, at=2)
+    here = repo.commit("here", first, files={"src.txt": "b\n"}, at=3)
+    repo.tips["refs/heads/main"] = repo.commit("merge", here, retired, files={"src.txt": "b\n"}, at=4)
+    assert Git(repo.write(tmp_path)).wrote("main", "lamp", removed=True) == retired
+
+
+@pytest.mark.starts_process
 def test_an_annotated_tag_stands_for_the_commit_it_tags(tmp_path: Path) -> None:
     repo = InMemory()
     repo.tips["refs/heads/main"] = first = repo.commit("first")
