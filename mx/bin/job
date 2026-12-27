@@ -1075,19 +1075,20 @@ asked() {
     entered= left=
     introduce
     listen
-    read -r pid asker < <(asker)
+    read -r pid asker < <(last_started T)
     asker=${asker:-$*}
     mark_up typed "$HOSTNAME" "$asker"
-    asker_watch=
-    [ -z "$pid" ] || { await_asker "$pid" >/dev/null 2>&1 & asker_watch=$!; }
+    await_asker "$pid" >/dev/null 2>&1 &
+    asker_watch=$!
     busy=
     [ -z "$entered$left" ] || ask_over
 }
 
-# The pid and the command line of the process that asks: the last started of those stopped, less what waits for a child stopped too.
-asker() {
+# last_started <T|+>: the pid and the command line of the process that asks: of the command's that are stopped, or that hold
+# the terminal, the last started, less what waits for a child that does too.
+last_started() {
     ps --sort=start_time -s "$(ps -o sid= -p $$ | tr -d ' ')" -ww -o pid=,ppid=,stat=,args= |
-        awk '$3 ~ /^T/ { over[$2]; pid[++n] = $1; $1 = $2 = $3 = ""; sub(/^ +/, ""); line[n] = $0 }
+        awk -v is="$1" 'index($3, is) { over[$2]; pid[++n] = $1; $1 = $2 = $3 = ""; sub(/^ +/, ""); line[n] = $0 }
              END { while (n && pid[n] in over) n--; if (n) print pid[n], line[n] }'
 }
 
@@ -1098,10 +1099,8 @@ listen() {
     listens=1
     {
         own_tmux list-keys -T root 2>/dev/null | sed 's/ -T root / -T job /'
-        cat <<'KEYS'
-bind-key -T job Enter { send-keys Enter ; if-shell -F "#{&&:#{==:#{pane_id},#{@job_pane}},#{==:#{pane_in_mode},0}}" { run-shell -b "kill -USR1 #{@job_runner}" } }
-bind-key -T job KPEnter { send-keys KPEnter ; if-shell -F "#{&&:#{==:#{pane_id},#{@job_pane}},#{==:#{pane_in_mode},0}}" { run-shell -b "kill -USR1 #{@job_runner}" } }
-KEYS
+        printf 'bind-key -T job %s { send-keys %s ; if-shell -F "#{&&:#{==:#{pane_id},#{@job_pane}},#{==:#{pane_in_mode},0}}" { run-shell -b "kill -USR1 #{@job_runner}" } }\n' \
+            Enter Enter KPEnter KPEnter
         printf "set-option -t '%s' @job_%s '%s'\n" "$session_id" pane "$pane_id" "$session_id" runner $$
         printf "set-option -t '%s' key-table job\n" "$session_id"
     } > "$dir/keys"
@@ -1129,17 +1128,22 @@ ask_over() {
                 nudged=1
                 kill -STOP -- "-$command" 2>/dev/null
                 kill -CONT -- "-$command" 2>/dev/null ;;
+            1)  # What asked can have ended with the terminal raw in another's hands, as one ssh -t after another.
+                [ -n "$enter" ] || { await_asker "" >/dev/null 2>&1 & asker_watch=$!; } ;;
             2)  beside asks_again ;;
         esac
     done
     busy=
     [ -z "$entered$left" ] || ask_over
 }
-asks_again() { [ "$(metaval asks "$meta")" = typed ] || mark_up typed "$HOSTNAME" "$asker"; }
+asks_again() { [ -n "$(metaval waits "$meta")" ] || mark_up typed "$HOSTNAME" "$asker"; }
 
-# Tells the runner of the end of process <pid>, which asked.
+# Tells the runner of the end of process <pid>, which asked, or, where none is given, of what holds the terminal.
 await_asker() { # <pid>
-    until_event pid "$1"
+    local pid=$1
+    [ -n "$pid" ] || read -r pid _ < <(last_started +)
+    [ -n "$pid" ] || return
+    until_event pid "$pid"
     kill -USR2 $$
 }
 
@@ -1736,20 +1740,10 @@ cmd_touch() {
             paths "$pid"
             own_session && runner=$(metaval pid "$meta") && runner_lives "$meta" || return 0
             # sudo goes on to the password then, and an ssh that holds the pane's terminal stops for none.
-            if [ "$1" = missed ] && [ "$(ps -o tpgid= -p "$runner" | tr -d ' ')" != "$runner" ]; then
-                still_typed
-            else
-                mark_down touch
-            fi ;;
+            [ "$1" = made ] || [ "$(ps -o tpgid= -p "$runner" | tr -d ' ')" = "$runner" ] || set_meta asks typed
+            mark_down touch ;;
         *) die "touch takes waits, made or missed" ;;
     esac
-}
-
-still_typed() {
-    local lock
-    lock_marks
-    [ "$(metaval asks "$meta")" != touch ] || set_meta asks typed
-    exec {lock}>&-
 }
 
 cmd_stop() {

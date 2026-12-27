@@ -1,0 +1,262 @@
+"""A job waits on max from its asks to his answers: the mark in its meta, which the hub draws, and its notification are
+up between the two and at no other time.
+
+A stand-in `notify` records what it is told, a stand-in `ssh` holds the terminal raw, and a stand-in `sudo` holds
+pam_u2f's file open while "the key" waits. max is a tmux client attached in a pane, whose keys are typed into its terminal.
+"""
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+
+JOB = Path(__file__).resolve().parents[2] / "mx/bin/job"
+HOST = socket.gethostname()
+HOLDS = 2  # seconds for which a state that nothing should end is watched
+
+pytestmark = [pytest.mark.full_path, pytest.mark.skipif(not (shutil.which("tmux") and shutil.which("perl")), reason="needs tmux and perl")]
+
+
+def until[T](what: str, look: Callable[[], T], within: float = 15) -> T:
+    """The first true answer of `look`. What is looked at tells nobody of a change: a pane, a file another process writes."""
+    end = time.monotonic() + within
+    while not (seen := look()):
+        assert time.monotonic() < end, f"not within {within} s: {what}"
+        time.sleep(0.05)
+    return seen
+
+
+class Desk:
+    """A tmux server, a job directory and the client max sits at."""
+
+    def __init__(self, at: Path) -> None:
+        self.at, self.jobs, self.told = at, at / "jobs", at / "notified"
+        bin = at / "bin"
+        for d in (bin, self.jobs, at / "tmux"):
+            d.mkdir()
+        self.told.touch()
+        (at / "touch-file").touch()
+        perl = shutil.which("perl")
+        for name, script in {
+            "notify": f'open my $f, ">>", "{self.told}"; print $f join("\\0", @ARGV), "\\n";',
+            # sudo <go> <command>...: the key is touched, or gives up, once <go> is there.
+            "sudo": f'my $go = "{at}/" . shift; $0 = "sudo @ARGV"; open my $f, "<", $ENV{{JOB_TOUCH_FILE}} or die;'
+                    " select undef, undef, undef, 0.05 until -e $go; close $f; exec @ARGV;",
+            # ssh <host> <go>: ends once <go> is there.
+            "ssh": f'system "stty raw -echo < /dev/tty"; select undef, undef, undef, 0.05 until -e "{at}/$ARGV[1]"; system "stty sane < /dev/tty";',
+        }.items():
+            (bin / name).write_text(f"#!{perl}\n{script}\n")
+            (bin / name).chmod(0o755)
+        strange = ("TMUX", "TMUX_PANE", "JOB_TMUX_SOCKET", "MX_ORIGIN_SESSION")
+        self.env = {k: v for k, v in os.environ.items() if k not in strange} | {
+            "PATH": f"{bin}:{os.environ['PATH']}", "TMUX_TMPDIR": str(at / "tmux"), "JOB_STATE_DIR": str(self.jobs),
+            "JOB_TOUCH_FILE": str(at / "touch-file"), "SHELL": shutil.which("bash") or ""}
+        self.tmux("new-session", "-d", "-s", "home")
+        self.server = self.tmux("display-message", "-p", "#{pid}")
+        self.tmux("new-session", "-d", "-s", "max", "-x", "120", "-y", "30", "env -u TMUX tmux attach -t home")
+        self.client = self.tmux("display-message", "-p", "-t", "=max:", "#{pane_tty}")
+        until("a client attaches", lambda: self.client in self.tmux("list-clients", "-F", "#{client_name}").splitlines())
+
+    def ran(self, *command: str) -> subprocess.CompletedProcess:
+        return subprocess.run(command, env=self.env, capture_output=True, text=True, timeout=60, check=False)
+
+    def tmux(self, *args: str) -> str:
+        return self.ran("tmux", *args).stdout.strip()
+
+    def job(self, *args: str) -> subprocess.CompletedProcess:
+        return self.ran(str(JOB), *args)
+
+    def run(self, name: str, script: str) -> None:
+        """A --tty job of a bash script, in which `when <go>` waits for a file; max has its session open."""
+        when = f'when() {{ until [ -e "{self.at}/$1" ]; do sleep 0.05; done; }}; '
+        assert self.job("run", name, "--tty", "--", "bash", "-c", when + script).returncode == 0
+        self.looks(f"job-{name}")
+
+    def looks(self, session: str) -> None:
+        self.tmux("switch-client", "-c", self.client, "-t", f"={session}")
+
+    def types(self, *keys: str) -> None:
+        for key in keys:  # one at a time: tmux takes a burst for a paste, which passes its key tables by
+            self.tmux("send-keys", "-t", "=max:", key)
+            time.sleep(0.05)
+
+    def go(self, name: str) -> None:
+        (self.at / name).touch()
+
+    def meta(self, name: str, key: str) -> str:
+        return next(line.removeprefix(f"{key}=") for line in (self.jobs / name / "meta").read_text().splitlines() if line.startswith(f"{key}="))
+
+    def waits(self, name: str) -> bool:
+        return bool(self.meta(name, "waits"))
+
+    def logged(self, name: str, text: str) -> None:
+        until(f"{name} says {text!r}", lambda: text in (self.jobs / name / "log").read_text())
+
+    def raised(self) -> list[list[str]]:
+        """The summary and the body of each notification so far."""
+        return [said[-2:] for line in self.told.read_text().splitlines() if (said := line.split("\0"))[0] == "raise"]
+
+    def shown(self) -> list[str] | None:
+        """The one up, as every raise here is of one job's key."""
+        lines = [line.split("\0") for line in self.told.read_text().splitlines()]
+        return lines[-1][-2:] if lines and lines[-1][0] == "raise" else None
+
+    def begins(self, name: str, why: str) -> None:
+        until(f"{name} waits: {why}", lambda: self.waits(name) and self.shown())
+
+    def ends(self, name: str, why: str) -> None:
+        until(f"{name} waits no more: {why}", lambda: not self.waits(name) and not self.shown())
+
+    def stays(self, name: str, waiting: bool) -> None:
+        time.sleep(HOLDS)
+        assert (self.waits(name), bool(self.shown())) == (waiting, waiting)
+
+
+@pytest.fixture
+def desk(awaited: Callable[..., None]) -> Iterator[Desk]:
+    at = Path(tempfile.mkdtemp(prefix="asks."))  # tmp_path is too deep for tmux's socket
+    desk = Desk(at)
+    yield desk
+    for name in desk.jobs.iterdir():
+        desk.job("rm", name.name)
+    os.kill(int(desk.server), 15)  # by its pid: a host may refuse a bare kill-server
+    awaited(within=20)
+    shutil.rmtree(at)
+
+
+@pytest.mark.starts_process
+def test_a_job_waits_only_from_each_ask_to_its_answer(desk: Desk) -> None:
+    desk.tmux("bind-key", "-n", "M-x", "set-option", "-g", "@bound", "yes")
+    desk.run("build", 'echo building; when ask; read -r -s -p "password: " a; echo; echo "got ${#a}"; when again; read -r -p "reboot? " b; echo "said $b"; when end')
+    desk.logged("build", "building")
+    assert (desk.waits("build"), desk.raised()) == (False, [])
+    desk.go("ask")
+    desk.begins("build", "it asks for a password")
+    summary, body = desk.shown()
+    assert summary == "job-build waits for you"
+    assert body.startswith(f"{HOST}: bash -c ")
+    assert [j["waits"] for j in json.loads(desk.job("running", "--json").stdout)] == [desk.meta("build", "waits")]
+
+    desk.looks("home")
+    desk.looks("job-build")
+    desk.types("M-x", "s", "e", "c")
+    assert desk.tmux("show-options", "-gv", "@bound") == "yes", "max's own bindings work in the job's session"
+    desk.tmux("copy-mode", "-t", "=job-build:")
+    desk.types("Enter")
+    desk.tmux("send-keys", "-t", "=job-build:", "-X", "cancel")
+    desk.stays("build", waiting=True)
+
+    desk.types("Enter")
+    desk.ends("build", "Enter")
+    desk.logged("build", "got 3")
+    desk.stays("build", waiting=False)
+    desk.go("again")
+    desk.begins("build", "its second prompt")
+    desk.types("y", "Enter")
+    desk.ends("build", "Enter")
+    desk.logged("build", "said y")
+    assert len(desk.raised()) == 2
+    desk.go("end")
+    assert desk.job("wait", "build", "--deadline", "10").returncode == 0
+    assert (desk.jobs / "build/log").read_text().replace("\r", "").splitlines() == ["building", "password: ", "got 3", "reboot? y", "said y"]
+
+
+@pytest.mark.starts_process
+def test_prompts_in_a_row_are_an_ask_each(desk: Desk) -> None:
+    desk.run("plain", 'read -r -p "first " a; read -r -p "second " b; echo "$a$b"; read -r -s -p "new: " c; read -r -s -p "retype: " d; echo "$c$d"; when never')
+    for prompt, key in (("first", "f"), ("second", "s"), ("new:", "n"), ("retype:", "r")):
+        desk.logged("plain", prompt)
+        desk.begins("plain", prompt)
+        desk.stays("plain", waiting=True)
+        desk.types(key, "Enter")
+    desk.logged("plain", "nr")
+    desk.ends("plain", "the last answer")
+
+
+@pytest.mark.starts_process
+def test_a_wrong_password_ends_the_ask_until_sudo_asks_again(desk: Desk) -> None:
+    desk.run("wrong", 'for n in 1 2; do stty -echo < /dev/tty; read -r -p "[sudo] password: " a; stty echo < /dev/tty; echo; [ "$a" = r ] && break; sleep 2; echo Sorry; done; echo in; when never')
+    desk.begins("wrong", "sudo asks")
+    desk.types("w", "Enter")
+    desk.ends("wrong", "Enter, though the password is wrong")
+    desk.begins("wrong", "sudo asks again")
+    desk.types("r", "Enter")
+    desk.ends("wrong", "the right password")
+    desk.logged("wrong", "in")
+
+
+@pytest.mark.starts_process
+def test_a_local_sudo_waits_for_a_touch(desk: Desk) -> None:
+    desk.job("run", "bystander", "--", "sleep", "300")
+    desk.run("apt", 'when ask; sudo touched true; echo in; when again; sudo gave-up true; read -r -s -p "password: " a; echo got; when never')
+    assert not desk.waits("apt")
+    desk.go("ask")
+    desk.begins("apt", "its sudo waits for a touch")
+    assert desk.shown() == ["job-apt waits for you", f"{HOST}: sudo true"]
+    assert not desk.waits("bystander"), "the touch is not for another job"
+    desk.go("touched")
+    desk.ends("apt", "the touch")
+    assert len(desk.raised()) == 1
+    desk.go("again")
+    desk.begins("apt", "a touch again")
+    desk.go("gave-up")
+    desk.logged("apt", "password:")
+    desk.stays("apt", waiting=True)
+    assert desk.meta("apt", "asks") == "typed"
+    desk.types("p", "Enter")
+    desk.ends("apt", "Enter")
+
+
+@pytest.mark.starts_process
+def test_a_call_whose_sudo_waits_for_a_touch_returns_saying_so(desk: Desk) -> None:
+    said = desk.job("call", "apt", "--within", "20", "--", "sudo", "never", "true")
+    assert (said.returncode, said.stdout.startswith("job apt waits for a touch of the user's security key: ")) == (0, True), said.stdout
+
+
+@pytest.mark.starts_process
+def test_a_deploy_shows_one_notification_at_a_time(desk: Desk) -> None:
+    """Its touches are told by `job touch`, as ssh-sk-askpass tells those another host asks for."""
+    desk.run("deploy", 'for n in 1 2 3; do ssh pc done-$n; echo "switched $n"; done; read -r -p "reboot? " a; echo "said $a"; when never')
+    for n in (1, 2, 3):
+        ssh = until(f"ssh {n}", lambda n=n: desk.ran("pgrep", "-f", f"{desk.at}/bin/ssh pc done-{n}$").stdout.strip())
+        if n == 1:
+            desk.begins("deploy", "ssh -t takes the terminal")
+        assert desk.job("touch", "waits", ssh, "pc").stdout == "deploy\n"
+        summary, body = desk.shown()
+        assert summary == "job-deploy waits for you"
+        assert body.startswith("pc: ") and body.endswith(f"/ssh pc done-{n}")
+        desk.job("touch", "made", "deploy")
+        assert not desk.waits("deploy")
+        assert not desk.shown()
+        if n < 3:
+            desk.go(f"done-{n}")
+            desk.logged("deploy", f"switched {n}")
+    desk.job("touch", "waits", ssh, "pc")
+    desk.job("touch", "missed", "deploy")
+    assert desk.waits("deploy"), "the host asks for the password next, in an ssh that holds the terminal"
+    desk.types("p", "Enter")
+    desk.ends("deploy", "Enter")
+    desk.go("done-3")
+    desk.logged("deploy", "reboot?")
+    desk.begins("deploy", "a prompt of its own, its ssh's ended")
+    desk.types("y", "Enter")
+    desk.ends("deploy", "Enter")
+
+
+@pytest.mark.starts_process
+def test_a_touch_is_the_job_s_that_started_what_asks(desk: Desk) -> None:
+    desk.job("run", "timer", "--", "sleep", "300")
+    asking = until("the job's sleep", lambda: desk.ran("pgrep", "-P", desk.meta("timer", "pid"), "-x", "sleep").stdout.strip())
+    outside = desk.job("touch", "waits", str(os.getpid()), "pc")
+    assert (outside.returncode, outside.stdout, desk.raised()) == (1, "", [])
+    desk.job("touch", "waits", asking, "pc")
+    assert desk.shown() == ["job-timer waits for you", "pc: sleep 300"]
+    desk.job("touch", "missed", "timer")
+    assert not desk.waits("timer"), "it holds no terminal, so no password is asked for"
