@@ -1,24 +1,33 @@
 /* The keys of a page, from one list: it binds them, shows each at its control while Ctrl is held, and lists them
    in the card behind `?`, whose button it puts beside the scheme toggle. The page binds no key elsewhere.
+   Ctrl and Alt held together show them too.
 
      <template id="about"><p>What the page is, in a sentence or two.</p><details>…</details></template>
 
      pageKeys([  // a second argument names the page for the container hub, its title otherwise
        { key: "e", does: "export the sheet", at: "#export" },
-       { key: ["j", "ArrowDown"], does: "next sheet", at: () => row(), run: () => step(1) },
+       { key: ["j", "k"], short: "sheet", does: "next or previous sheet", group: "move", at: true, run: (e) => step(e.key === "j" ? 1 : -1) },
      ])
 
-   key   an event's `key`, or several; "ctrl+Enter" is the one chord
-   does  what it does, in a few words
-   at    where it shows: a selector for a control the page always has, or a function giving the element, where there
-         is one now; the key works while that element is visible and enabled
-   run   what it does, given the event; without one it clicks the element, or focuses a field */
+   key    an event's `key`, or several, a key and its opposite say; "ctrl+Enter" is the one chord
+   does   what it does, as the card says it
+   short  the same in one to three words, for a held Ctrl; `does` where left out
+   group  what it acts on, in a word: the heading it stands under in the card and on a held Ctrl
+   at     the control it shows at: a selector for one the page always has, or a function giving the element, where there
+          is one now; the key works while that element is visible and enabled. true, or a function answering true, is a key
+          that works now and has no control
+   run    what it does, given the event; without one it clicks the element, or focuses a field
+
+   With Ctrl held a key shows to the right of its control, which keeps 1.5rem free there; inside data-keys="below", for
+   controls that stand closer, it hangs under its control. A key with no control in sight stands in a panel along the
+   window's foot, in columns by group.
+   A letter the browser takes on Ctrl acts only without Ctrl, and shows dashed. */
 {
-  // With Ctrl held, Chromium or Firefox closes, opens or quits on these before the page hears of it.
+  // With Ctrl held, Chromium or Firefox closes, opens or quits on these, most before the page hears of it.
   const BROWSERS_OWN = ["w", "t", "n", "q", "W", "N", "P"]
   const WHILE_TYPING = ["Escape", "ctrl+Enter"]
-  const LABELS = { " ": "space", Enter: "enter", "ctrl+Enter": "ctrl+enter", Escape: "esc", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" }
-  // Not Alt: Firefox opens its menu bar on a lone one. Not Ctrl+Alt: that is the container hub's, which frames pages.
+  const LABELS = { " ": "space", Enter: "⏎", "ctrl+Enter": "ctrl+enter", Escape: "esc", Backspace: "⌫", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" }
+  // Not Alt: Firefox opens its menu bar on a lone one.
   const HOLD = /Mac|iP/.test(navigator.platform) ? "Meta" : "Control"
   const FIELD = "textarea, select, input:not([type=checkbox], [type=radio], [type=range], [type=button], [type=submit])"
 
@@ -26,8 +35,18 @@
     .key-chip, .page-card kbd { padding: 0 0.35rem; border: 1px solid var(--edge); border-radius: 3px; background: var(--ground-2); color: var(--strong); font: 400 0.8125rem/1.5 var(--font-mono); white-space: nowrap; }
     .key-layer { position: fixed; inset: 0; width: auto; height: auto; margin: 0; padding: 0; border: 0; background: none; color: var(--body); overflow: visible; pointer-events: none; }
     .key-spot { position: absolute; display: flex; gap: 0.125rem; }
-    .key-strip { position: absolute; inset: auto 0 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; padding: 0.625rem 1rem; border-top: 1px solid var(--edge); background: var(--ground); }
-    .key-strip span { display: inline-flex; align-items: baseline; gap: 0.375rem; }
+    .key-chip.after { border-style: dashed; background: var(--ground); color: var(--muted); }
+    .key-panel { position: absolute; inset: auto 0 0; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem 1.5rem; padding: 0.625rem 1rem; border-top: 1px solid var(--edge); background: var(--ground); }
+    .key-panel:not(:has(section)) { justify-content: start; }
+    .key-panel[hidden] { display: none; }
+    .key-panel.narrow:has(section) { display: block; columns: 9rem; column-gap: 1rem; }
+    .key-panel section { break-inside: avoid; padding-bottom: 0.25rem; }
+    .key-panel section > div { display: flex; gap: 1.25rem; }
+    .key-panel section > div > div { display: grid; grid-template-columns: max-content max-content; align-content: start; gap: 0.125rem 0.5rem; }
+    .key-panel section > div > div > span { display: contents; }
+    .key-panel span { display: inline-flex; align-items: baseline; gap: 0.375rem; }
+    .key-panel span > span { gap: 0.125rem; }
+    .key-panel h4, .page-card h4 { margin: 0 0 0.25rem; color: var(--muted); font: 400 0.8125rem/1.5 var(--font-mono); }
     .page-card { box-sizing: border-box; width: min(46rem, 100vw - 2rem); max-height: calc(100dvh - 4rem); padding: 1.5rem; overflow-y: auto; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--ground); color: var(--body); }
     .page-card::backdrop { background: color-mix(in srgb, var(--strong) 40%, transparent); }
     .page-card > button { float: right; display: inline-flex; margin-left: 1rem; padding: 0.25rem; border: 0; background: none; color: var(--muted); cursor: pointer; }
@@ -36,10 +55,13 @@
     .page-card summary { color: var(--muted); cursor: pointer; }
     .page-card summary:hover { color: var(--accent); }
     .page-card dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr)); gap: 0.375rem 2rem; margin: 1.25rem 0; }
+    .page-card .key-groups { columns: 18rem; column-gap: 2rem; margin: 1.25rem 0; }
+    .page-card section { break-inside: avoid; padding-bottom: 1rem; }
+    .page-card section dl { grid-template-columns: 1fr; margin: 0; }
     .page-card dl div { display: flex; gap: 0.75rem; align-items: baseline; }
     .page-card dt { display: flex; flex: none; gap: 0.125rem; min-width: 3rem; }
     .page-card dd { margin: 0; }
-    @media (hover: none) { .page-card dl { display: none; } }
+    @media (hover: none) { .page-card :is(dl, .key-groups) { display: none; } }
   }`
 
   const node = (tag, className, ...inside) => {
@@ -48,6 +70,13 @@
     return el
   }
   const chip = (key) => node("kbd", "key-chip", LABELS[key] ?? key)
+  const chipOnCtrl = (key) => {
+    const el = chip(key)
+    el.classList.toggle("after", BROWSERS_OWN.includes(key))
+    return el
+  }
+  /* entries under the group each names, in the order the groups first come up; those that name none come last */
+  const grouped = (entries) => [...Map.groupBy(entries, ({ group }) => group ?? "")].sort(([a], [b]) => !a - !b)
 
   window.pageKeys = (page, title = document.title) => {
     const words = document.querySelector("template#about")?.content.cloneNode(true)
@@ -64,22 +93,27 @@
     button.setAttribute("aria-label", "about this page, and its keys")
     button.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/></svg>`
 
-    const list = [...page, { key: "?", does: "about this page, and its keys", at: () => (card.open ? close : button) }]
+    const group = page.find(({ at }) => at === "#scheme")?.group
+    const list = [...page, { key: "?", short: "about", does: "about this page, and its keys", group, at: () => (card.open ? close : button) }]
       .map(({ key, ...rest }) => ({ ...rest, keys: [key].flat() }))
-    for (const { keys, does, at } of list) for (const key of keys) {
+    for (const { keys, does, at, run } of list) for (const key of keys) {
       if (!key || !does || !at) throw new Error(`pageKeys: ${key || does} needs a key, what it does and where it shows`)
       if (typeof at === "string" && !document.querySelector(at)) throw new Error(`pageKeys: ${key} has nothing at ${at}`)
-      if (BROWSERS_OWN.includes(key)) throw new Error(`pageKeys: ${key} is the browser's while Ctrl is held; take another key`)
+      if (at === true && !run) throw new Error(`pageKeys: ${key} has no control to press, so it needs a run`)
       if (key.includes("+") && key.length > 1 && key !== "ctrl+Enter") throw new Error(`pageKeys: ${key} is a chord, and ctrl+Enter is the only one`)
     }
-    const listed = [...list, { keys: [HOLD === "Meta" ? "cmd" : "ctrl"], does: "held, shows each key in its place" }]
+    const listed = [...list, { keys: [HOLD === "Meta" ? "cmd" : "ctrl"], does: "held, shows each key in its place", group }]
 
+    const rows = (entries) => node("dl", "v-small", ...entries.map(({ keys, does }) => node("div", "", node("dt", "", ...keys.map(chip)), node("dd", "", does))))
+    const keyList = (entries) => entries.some((entry) => entry.group)
+      ? node("div", "key-groups", ...grouped(entries).map(([name, its]) => node("section", "", node("h4", "", name), rows(its))))
+      : rows(entries)
     const more = [...words.children].filter((el) => el.matches("details"))
     more.forEach((el) => el.remove())
     const card = node("dialog", "page-card",
       close,
       node("div", "prose", words),
-      node("dl", "v-small", ...listed.map(({ keys, does }) => node("div", "", node("dt", "", ...keys.map(chip)), node("dd", "", does)))),
+      keyList(listed),
       node("div", "prose v-small", ...more))
     card.setAttribute("aria-label", title)
     document.body.append(card)
@@ -101,7 +135,7 @@
       title, keys: listed.map(({ keys, does }) => ({ keys: keys.map((k) => LABELS[k] ?? k).join(" "), does })),
     })), { type: "application/json", id: "page-keys" }))
 
-    /* The keys that work now, each with its entry and the element it shows at. What is shown and what acts both read
+    /* The keys that work now, each with its entry and the element it shows at, true for none. What is shown and what acts both read
        this, so neither can hold a key the other lacks. */
     const working = () => {
       const now = new Map()
@@ -110,9 +144,9 @@
       const typing = focused?.isContentEditable || focused?.matches(FIELD)
       const pressable = focused?.matches("button, a[href], summary")
       for (const entry of list) {
-        const el = typeof entry.at === "function" ? entry.at() : document.querySelector(entry.at)
-        if (!el || el.matches(":disabled") || !el.checkVisibility({ visibilityProperty: true })) continue
-        if (modal && !modal.contains(el)) continue
+        const el = typeof entry.at === "function" ? entry.at() : typeof entry.at === "string" ? document.querySelector(entry.at) : entry.at
+        if (!el || (el !== true && (el.matches(":disabled") || !el.checkVisibility({ visibilityProperty: true })))) continue
+        if (modal && (el === true || !modal.contains(el))) continue
         for (const key of entry.keys) {
           if (now.has(key) || (typing && !WHILE_TYPING.includes(key)) || (pressable && [" ", "Enter"].includes(key))) continue
           now.set(key, { entry, el })
@@ -133,27 +167,53 @@
       cancelAnimationFrame(frame)
       if (shown()) layer.hidePopover()
     }
+    /* The keys with no control in sight: in columns by group, or on a page that names none, one after the other. */
+    const panel = (entries) => {
+      const narrow = innerWidth < 960
+      const el = node("div", `key-panel v-small${narrow ? " narrow" : ""}`)
+      const item = ({ keys, short, does }, more = "") => node("span", "", node("span", "", ...keys.map(chipOnCtrl)), node("span", "", (short ?? does) + more))
+      const [after, now] = [true, false].map((own) => entries.filter(({ keys }) => BROWSERS_OWN.includes(keys[0]) === own))
+      if (!list.some((entry) => entry.group)) {
+        el.append(...now.map((entry) => item(entry)), ...after.map((entry) => item(entry, ", without ctrl")))
+        return el
+      }
+      const section = (name, its) => {
+        const columns = []
+        for (let at = 0; at < its.length; at += narrow ? its.length : 4) columns.push(node("div", "", ...its.slice(at, narrow ? undefined : at + 4).map((entry) => item(entry))))
+        return node("section", "", node("h4", "", name), node("div", "", ...columns))
+      }
+      el.append(...grouped(now).map(([name, its]) => section(name, its)), ...(after.length ? [section("without ctrl", after)] : []))
+      return el
+    }
     const show = () => {
-      const spots = new Map()
+      const spots = new Map(), away = new Map() // the keys at each control in sight, and of each entry with none
+      const put = (map, at, key) => map.set(at, [...(map.get(at) ?? []), key])
       for (const [key, { entry, el }] of working()) {
-        if (!spots.has(el)) spots.set(el, [])
-        spots.get(el).push({ key, does: entry.does })
+        const box = el !== true && (el.getClientRects()[0] ?? el.getBoundingClientRect())
+        if (box && el.contains(document.elementFromPoint(Math.min(box.right, innerWidth) - 3, (box.top + box.bottom) / 2))) put(spots, el, { key, entry })
+        // a letter that acts only without ctrl is told in words beside its control
+        if (!spots.get(el)?.some((spot) => spot.key === key) || BROWSERS_OWN.includes(key)) put(away, entry, key)
       }
-      const strip = node("div", "key-strip v-small")
-      const placed = []
-      for (const [el, keys] of spots) {
-        const box = el.getClientRects()[0] ?? el.getBoundingClientRect()
-        const right = Math.min(box.right, innerWidth), middle = (box.top + box.bottom) / 2
-        if (el.contains(document.elementFromPoint(right - 3, middle))) placed.push({ right, middle, spot: node("div", "key-spot", ...keys.map(({ key }) => chip(key))) })
-        else strip.append(...keys.map(({ key, does }) => node("span", "", chip(key), does)))
+      const place = (placed) => {
+        const foot = panel([...away].map(([entry, keys]) => ({ ...entry, keys })))
+        layer.replaceChildren(...placed.map(({ spot }) => spot), foot)
+        foot.hidden = !foot.childElementCount
+        if (shown()) layer.hidePopover()
+        layer.showPopover() // above a dialog that opened since
+        return foot.hidden ? innerHeight : foot.offsetTop
       }
-      layer.replaceChildren(...placed.map(({ spot }) => spot), ...(strip.childElementCount ? [strip] : []))
-      if (shown()) layer.hidePopover()
-      layer.showPopover() // above a dialog that opened since
-      for (const { right, middle, spot } of placed) {
-        const beside = right + 2, over = right - spot.offsetWidth - 4
-        spot.style.left = `${beside + spot.offsetWidth + 4 > innerWidth ? over : beside}px`
-        spot.style.top = `${middle - spot.offsetHeight / 2}px`
+      let placed = [...spots].map(([el, its]) => ({ its, box: el.getClientRects()[0], below: !!el.closest("[data-keys=below]"), spot: node("div", "key-spot", ...its.map(({ key }) => chipOnCtrl(key))) }))
+      const top = place(placed)
+      const [seen, covered] = [false, true].map((under) => placed.filter(({ box }) => (box.top + box.bottom) / 2 + 20 > top === under))
+      if (covered.length) {
+        for (const { its } of covered) for (const { key, entry } of its) if (!away.get(entry)?.includes(key)) put(away, entry, key)
+        place(placed = seen)
+      }
+      for (const { box, below, spot } of placed) {
+        const right = Math.min(box.right, innerWidth), middle = (box.top + box.bottom) / 2, wide = spot.offsetWidth, last = innerWidth - wide - 4
+        const left = below ? (box.left + right) / 2 - wide / 2 : right + 2 > last ? right - wide - 4 : right + 2
+        spot.style.left = `${Math.max(4, Math.min(left, last))}px`
+        spot.style.top = `${below ? middle + 8 : middle - spot.offsetHeight / 2}px`
       }
     }
     const redraw = () => {
@@ -163,15 +223,17 @@
     }
 
     addEventListener("keydown", (e) => {
-      if (e.key === HOLD) {
-        if (!e.repeat && !e.altKey && !e.shiftKey) { clearTimeout(timer); timer = setTimeout(show, 400) }
+      const held = e.ctrlKey || e.metaKey
+      if (e.key === HOLD || (e.key === "Alt" && held)) {
+        if (!e.repeat && !e.shiftKey && !shown()) { clearTimeout(timer); timer = setTimeout(show, 400) }
         return
       }
       clearTimeout(timer)
       if (e.key === "Shift") return
-      const held = e.ctrlKey || e.metaKey
       const copies = held && e.key === "c" && !getSelection().isCollapsed
-      const now = copies || e.defaultPrevented || e.isComposing || e.altKey ? new Map() : working()
+      const others = copies || (held ? BROWSERS_OWN.includes(e.key) : e.altKey) // the browser's, or with Alt alone its menus'
+      // The container hub, which frames pages, prevents every Ctrl+Alt chord before the page hears it.
+      const now = others || e.defaultPrevented || e.isComposing ? new Map() : working()
       const hit = (held && e.key === "Enter" && now.get("ctrl+Enter")) || ((!held || shown()) && now.get(e.key))
       if (!hit) return hide()
       e.preventDefault()

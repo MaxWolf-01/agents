@@ -589,14 +589,24 @@ await_answer() {
     answered || until_event file "$dir/agent" ends "$1" pid "${2-}"
 }
 
-# Prints the processes above process <pid>, nearest first.
+# Prints the processes above process <pid>, nearest first. Above another job's runner are those above that job's caller,
+# not tmux: that job, with its record of them, can be gone while this one runs.
 above_process() { # <pid>
-    local at=$1 key over above=
+    local at=$1 key over above= argv env kv jobs calling
     while [ "$at" != 0 ]; do
         over=0
         while read -r key over _ && [ "$key" != PPid: ]; do over=0; done 2>/dev/null < "/proc/$at/status"
         at=$over
-        [ "$at" = 0 ] || above+="${above:+ }$at"
+        [ "$at" != 0 ] || break
+        above+="${above:+ }$at"
+        argv=() env=()
+        { mapfile -d '' -t argv < "/proc/$at/cmdline"; } 2>/dev/null
+        [[ ${argv[2]-} == __exec && ${argv[1]-} == */job ]] || continue
+        { mapfile -d '' -t env < "/proc/$at/environ"; } 2>/dev/null
+        jobs= calling=0
+        for kv in "${env[@]}"; do case $kv in JOB_STATE_DIR=*) jobs=${kv#*=} ;; JOB_CALLER=*) calling=${kv#*=} ;; esac; done
+        if read -r over 2>/dev/null < "$jobs/${argv[3]}/above" && [ -n "$over" ]; then above+=" $over"; break; fi
+        at=$calling
     done
     echo "$above"
 }

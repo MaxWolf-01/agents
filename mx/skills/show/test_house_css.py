@@ -124,6 +124,15 @@ WORKS = {
 }
 
 
+def test_a_page_that_is_not_utf_8_is_named_and_none_is_written(tmp_path: Path) -> None:
+    link = '<link rel="stylesheet" href="tokens.css">'
+    (tmp_path / "good.html").write_text(link)
+    (tmp_path / "latin.html").write_bytes(link.encode() + b"caf\xe9")
+    with pytest.raises(SystemExit, match="latin.html: not UTF-8"):
+        house_css.main((tmp_path / "good.html", tmp_path / "latin.html"))
+    assert (tmp_path / "good.html").read_text() == link
+
+
 def test_a_page_that_is_not_there_is_named(tmp_path: Path) -> None:
     with pytest.raises(SystemExit, match="gone.html"):
         house_css.main((tmp_path / "gone.html",))

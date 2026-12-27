@@ -1236,9 +1236,15 @@ def pages_and_the_server() -> None:
         except ValueError:
             return status, raw
 
+    model = SCRATCH / "no-model" / "claude"   # what the hub's own calls of a model reach
+    model.parent.mkdir()
+    model.write_text("#!/bin/sh\necho no summaries here >&2\nexit 1\n")
+    model.chmod(0o755)
+
     def start() -> subprocess.Popen:
         started = subprocess.Popen([BIN / "container-hub", "--port", str(PORT), "--tailnet", LAPTOP, "--state", str(hub.STATE), *HUB_FLAGS],
-                                   env=ENV, stdout=subprocess.DEVNULL, stderr=(SCRATCH / "hub.log").open("a"), start_new_session=True)
+                                   env={**ENV, "PATH": f"{model.parent}:{ENV['PATH']}"}, stdout=subprocess.DEVNULL,
+                                   stderr=(SCRATCH / "hub.log").open("a"), start_new_session=True)
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline and started.poll() is None:
             try:  # the socket listens once the port does
@@ -1437,6 +1443,10 @@ def pages_and_the_server() -> None:
     # a ticket's recorded code range, rendered on first open
     status_code, body = request("GET", recorded["url"])
     check("a ticket's recorded code range is served from its render", (200, True), (status_code, b"notes.txt" in body))
+    render = next((hub.STATE / "diffs").glob("map-columns-*.html"))
+    check("...and the hub is asked for the summary it has none of", 204, request("POST", served(render) + ".summary.json", {}, {"Origin": ORIGIN})[0])
+    settles("...which it runs a model for, and says how that went", "no summaries here",
+            lambda: (json.loads(sidecar.read_text())["error"] if (sidecar := Path(f"{render}.summary.json")).exists() else "")[-17:])
 
     # what a local tool shares: a directory of pages, or a page, served without joining a unit
     rendered_dir = page(SCRATCH / "rendered pages" / "nested" / "review.html")  # a space, which a url spells encoded
@@ -1643,7 +1653,11 @@ def pages_and_the_server() -> None:
     check("a page with no state written yet answers null, and one with no summary written yet the same", [(200, None), (200, None)],
           [request("GET", served(pages / f"fresh.html.{kind}.json")) for kind in ("state", "summary")])
     check("a url beside no page is not found", 404, request("GET", served(pages / "nopage.html.state.json"))[0])
-    check("a page no diffview watches asking for a new summary is told none runs", 409, request("POST", diff_url + ".summary.json", {}, {"Origin": ORIGIN})[0])
+    summary = Path(f"{code_diff}.summary.json")
+    summary.write_text(json.dumps({"summary": "the import reads a header"}))
+    check("a page with a summary, asking for a new one with no diffview watching, is told none runs", 409,
+          request("POST", diff_url + ".summary.json", {}, {"Origin": ORIGIN})[0])
+    summary.unlink()
     watch_record = Path(f"{code_diff}.watch.json")
     for garbage in ("not json", "[1]"):
         watch_record.write_text(garbage)

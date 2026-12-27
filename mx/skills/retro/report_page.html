@@ -502,7 +502,10 @@ function persist() {
   const blob = {writer: WRITER, savedAt: LAST_SAVED, since: SINCE, comments: clone(C)};
   try { localStorage.setItem(LOCAL_KEY, JSON.stringify({...blob, landed: LANDED})); } catch (e) {}
   INFLIGHT++;
-  fetch(STATE_URL, {method: 'POST', body: JSON.stringify(blob), keepalive: true})
+  // A browser fails a save that is to outlive the page once 64 KiB of them are under way; a larger one goes without,
+  // and the copy above brings back what a reload cuts off.
+  const whole = JSON.stringify(blob), outlives = new Blob([whole]).size * INFLIGHT < 60000;
+  fetch(STATE_URL, {method: 'POST', body: whole, keepalive: outlives})
     .then(res => {
       if (res.status === 409) return takeFile().then(persist);
       if (!res.ok) throw new Error(res.status);

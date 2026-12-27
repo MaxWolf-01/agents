@@ -44,10 +44,14 @@ def main(pages: tuple[Path, ...] = (), /) -> None:
     if not pages:
         sys.stdout.write(css)
         return
-    try:
-        texts = {page: GOOGLES.sub("", page.read_text()) for page in pages}
-    except OSError as e:
-        sys.exit(str(e))
+    texts = {}
+    for page in pages:
+        try:
+            texts[page] = GOOGLES.sub("", page.read_text())
+        except OSError as e:
+            sys.exit(str(e))
+        except UnicodeDecodeError:
+            sys.exit(f"{page}: not UTF-8")
     if bare := [str(page) for page, text in texts.items() if not PLACE.search(text)]:
         sys.exit(f'{", ".join(bare)}: nowhere to write the house CSS; put <link rel="stylesheet" href="tokens.css"> '
                  "in the head, before the page's own styles")
