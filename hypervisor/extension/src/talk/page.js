@@ -254,9 +254,10 @@ const ICONS = {
 	asks: "M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
 	sending: "M12 6v6l4 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
 	sent: "M20 6 9 17l-5-5",
+	back: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
 	unsent: "M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z",
 };
-const FATES = { asks: "waits for your yes", unsent: "did not arrive" };
+const FATES = { asks: "waits for your yes", back: "taken back", unsent: "did not arrive" };
 
 const make = (tag, props, ...inside) => {
 	const node = Object.assign(document.createElement(tag), props);

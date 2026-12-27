@@ -3,23 +3,27 @@
 
 import http from "node:http";
 import { type HubConfig, type Item, plain, relayed } from "../queue.ts";
-import type { Answer } from "./core.ts";
+import { type Answer, HYPERVISOR } from "./core.ts";
 
 /** The hub waits on the session's screen to take the text, twice, before it answers. */
 const TYPE_MS = 60_000;
 
 /** An answer as its session reads it: his words, that they were spoken, and what they were said to. */
-function spokenAnswer(handle: string | undefined, { words, asked, confirmed }: Answer): string {
+function spokenAnswer(handle: string | undefined, { words, asked, confirmed, instead, takesBack }: Answer): string {
+	if (takesBack) return `max takes this back, which was typed here from a talk with him by voice: "${words}". He says that it was not meant for you: do nothing on it, and undo what you began because of it.${handle === undefined ? "" : ` ${handle} is still open.`}`;
 	const note = [
 		"max said this aloud, in a talk; the wording is the transcription's, so a name or a term in it may be misheard.",
 		asked && `What he heard just before: "${asked}"`,
+		instead && `It was first taken for an answer to "${instead}", and he did not mean it for that.`,
 		confirmed && `Before it was sent he was told: "${confirmed.saidBack}" He said: "${confirmed.yes}"`,
 	];
 	return `${handle === undefined ? "" : `${handle}: `}${words}\n\n(${note.filter(Boolean).join(" ")})`;
 }
 
-/** Gives `answer` to the session that asked, or for an item no session asked to the hypervisor's window; throws with why it did not get there. */
-export async function deliver(config: HubConfig, tell: (text: string) => Promise<void>, item: Item, answer: Answer): Promise<void> {
+/** Gives `answer` to the session that asked, or to the hypervisor's window what is for the hypervisor or on an item no session asked; throws with why it did not get there. */
+export async function deliver(config: HubConfig, tell: (text: string) => Promise<void>, item: Item | undefined, answer: Answer): Promise<void> {
+	if (answer.item === HYPERVISOR.id) return tell(`In a talk by voice, max said to you: ${spokenAnswer(undefined, answer)}`);
+	if (!item) throw new Error("nothing waits on it any more");
 	if (!item.asked) return tell(`On "${item.title}" (${item.id}): ${spokenAnswer(undefined, answer)}`);
 	const { unit, handle, peer } = item.asked;
 	const { token } = (await ask(config, "GET", "/api/token")) as { token: string };

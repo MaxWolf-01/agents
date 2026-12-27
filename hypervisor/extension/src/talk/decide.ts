@@ -17,7 +17,11 @@ const SAID_BACK = 0.5;
 const YES = 0.7;
 /** From how likely on words are an answer: more is asked where the voice, which heard their tone, did not take them for one. */
 const HANDED = 0.4;
-const UNHANDED = 0.75;
+const UNHANDED = 0.5;
+/** An item less likely than this may as well be another. */
+const SURE = 0.6;
+/** What he wants of the assistant is done from how likely on: a lone "wait" is none of it. */
+const WANTED = 0.5;
 
 interface Question {
 	type: "choice" | "predicate";
@@ -54,12 +58,12 @@ export function asked(state: State) {
 	const lines = state.lines.slice(-LINES);
 	const his = lines.filter((line) => line.who === "max" && line.n > state.taken && !state.asides.includes(line.n));
 	const context = [
-		"max is playing a driving game while a voice assistant tells him what waits on him and takes his answers, each of which goes to the agent session that asked. The transcript numbers the lines; a transcription wrote them, so some words are misheard.",
+		"max is playing a driving game while a voice assistant tells him what waits on him and takes his answers, each of which goes to the agent session that asked. He also speaks to the assistant about his work at large, and thinks aloud. The transcript numbers the lines; a transcription wrote them, so some words are misheard.",
 		"The items:",
 		...told.map((item, i) => `${i + 1}. ${item.title}${item === hand ? " (the one in hand)" : open.includes(item) ? "" : " (answered already; he may add to it)"}${item === hand ? "" : `\n${item.material.slice(0, GLIMPSE)}`}`),
 		items.length > told.length && `More of them, by name alone:\n${items.slice(told.length).map((item, i) => `${told.length + i + 1}. ${item.title}`).join("\n")}`,
 		hand && `The one in hand, whole:\n${hand.material}`,
-		state.pending && `His answer "${state.pending.answer.words}" is held back until he says yes to it. The assistant was told after line ${state.pending.after} to say back what will be done.`,
+		state.pending && `His answer "${state.pending.answer.words}" is held back until he says yes to it. The assistant was told after line ${state.pending.after} ${toAsk(state)}.`,
 	];
 	const transcript = lines.map((line) => `${line.n} ${line.who === "max" ? `max${line.n > state.taken ? "" : " (passed on already)"}` : "assistant"}: ${line.text.trim()}`);
 	const latest = his.at(-1);
@@ -67,11 +71,12 @@ export function asked(state: State) {
 		{
 			type: "choice",
 			name: "holds",
-			instructions: "What do max's latest words hold for a session that asked, be it of the item in hand or of another he names?",
+			instructions: "What are max's latest words, together with what he said right before them?",
 			choices: [
-				{ value: "answer", description: "An answer: approval such as \"looks good\" or \"merge it\", a refusal, a choice between the options, word that it is done already or when he will do it, or a point or wish about the work itself; also where more comes with it, such as \"next\" or a goodbye." },
+				{ value: "answer", description: "An answer to what one of the items asks: approval such as \"looks good\" or \"merge it\", a refusal, a choice between the options, word that it is done already, or a point or wish about that item's work; also where more comes with it, such as \"next\" or a goodbye. A yes at the start of talk about something else answers nothing." },
+				{ value: "hypervisor", description: "Something for the assistant to take along that answers no item: an idea, a wish, a plan or an order of his own, that something no item asks about is done or has changed, or thinking aloud about his work, his day, his tools, or how he and the assistant work together. Long and wandering talk is this, whatever words of an item stand in it. A question, or that he does an item himself later, is none of it." },
 				{ value: "sound", description: "Only a sign that he listens or thinks: mhm, okay, hm, let me think." },
-				{ value: "assistant", description: "Only something for the assistant: any question, such as what it looks like or whether it works, or not now, in ten minutes, skip it, next, show me, that is all, bye." },
+				{ value: "assistant", description: "Only something for the assistant: any question, such as what it looks like or whether it works, or not now, in ten minutes, skip it, next, show me, that is all, bye; that he does it himself later; or that what was passed on was not meant for them." },
 				{ value: "game", description: "Only something said at the game or to somebody else in the room, such as a shout or an insult at another driver: get out of the way, come on, you idiot." },
 			],
 		},
@@ -82,9 +87,11 @@ export function asked(state: State) {
 			choices: [
 				{ value: "nothing", description: "Nothing: he only answers, reacts, makes a sound, or speaks to the game." },
 				{ value: "next", description: "To skip or leave this one, or to be told of the next. Work that is to be done next is none of it." },
-				{ value: "later", description: "To be left alone by the assistant for now: not now, later, he has to concentrate on the game. That he does the work itself later, such as \"I'll reboot later\", is an answer and none of it, and thinking the question over is nothing." },
+				{ value: "later", description: "To be left alone by the assistant for now: not now, later, he has to concentrate on the game. That one item can wait is none of it, and thinking the question over is nothing." },
+				{ value: "putoff", description: "To have this one item rest until there is a reason to bring it up: he does it himself later, when it is convenient, tonight, at his desk." },
+				{ value: "undo", description: "To take back what was passed on: no, that was not for them; I did not mean that one; do not send that; you got that wrong, that was meant for you." },
 				{ value: "show", description: "To have the page opened: show me, open it, let me see it." },
-				{ value: "ask", description: "To be told something: any question, how it looks or works included, or something to look up; also where he first cut the assistant off with a stop or a wait." },
+				{ value: "ask", description: "To be told something: any question, how it looks or works and what his agents do or which of them are stuck included, or something to look up; also where he first cut the assistant off with a stop or a wait." },
 				{ value: "end", description: "To end the talk: that is all, goodbye, bye, stop listening, also after an answer. A stop before a question only cuts the assistant off." },
 			],
 		},
@@ -94,8 +101,8 @@ export function asked(state: State) {
 		{ type: "choice", name: "minutes", instructions: "If he wants to be left alone, for how many minutes does he say?", choices: [{ value: "unsaid", description: "He names no time." }, ...MINUTES.map((minutes) => ({ value: String(minutes) }))] },
 		...(state.pending
 			? [
-					{ type: "choice" as const, name: "word", instructions: "What do max's latest words say to going ahead with the held answer?", choices: [{ value: "yes", description: "A yes to it: yes, go ahead, do it, okay." }, { value: "no", description: "Only no, wait, or stop, without what is to be done instead." }, { value: "changed", description: "Another answer in its place, such as no, do this first, or more to it." }, { value: "goodbye", description: "That is it, that is all, or bye, with no yes to it." }, { value: "game", description: "A shout or a cheer at what happens in the game, even one with a yes or a go in it." }, { value: "neither", description: "Anything else, such as a question or a sound." }] },
-					{ type: "predicate" as const, name: "said_back", instructions: `Did the assistant, after line ${state.pending.after} and before max's latest words, say in its own words what will be done, naming it, so that a yes from him is a yes to that?` },
+					{ type: "choice" as const, name: "word", instructions: `What do max's latest words say to ${state.pending.unmeant ? `whether the held answer is meant for "${itemOf(state, state.pending.answer.item)?.title}"` : "going ahead with the held answer"}?`, choices: [{ value: "yes", description: "A yes to it: yes, go ahead, do it, okay, for that one." }, { value: "no", description: "Only no, wait, or stop, without what is to be done instead." }, { value: "changed", description: "Another answer in its place, such as no, do this first, or more to it." }, { value: "goodbye", description: "That is it, that is all, or bye, with no yes to it." }, { value: "game", description: "A shout or a cheer at what happens in the game, even one with a yes or a go in it." }, { value: "neither", description: "Anything else, such as a question or a sound." }] },
+					{ type: "predicate" as const, name: "said_back", instructions: `Did the assistant, after line ${state.pending.after} and before max's latest words, ${toAsk(state)}, naming it in its own words, so that a yes from him is a yes to that?` },
 				]
 			: []),
 	];
@@ -103,25 +110,28 @@ export function asked(state: State) {
 	return { items: items.map(({ id }) => id), input: [text("developer", context), text("user", [...transcript, latest && `\nmax's latest words, which the questions are about: ${latest.n} "${latest.text.trim()}"`])], questions };
 }
 
-function read(answers: Read[], items: string[], { handed, pending }: State): Decision {
-	const of = (name: string) => answers.find((answer) => answer.name === name);
+/** What the voice was told to ask before the held answer goes out. */
+const toAsk = ({ pending, items }: State) => [pending!.lasting && "say back what will be done", pending!.unmeant && `ask whether it is meant for "${items.find(({ id }) => id === pending!.answer.item)?.title}"`].filter(Boolean).join(" and ");
+
+function read(answered: Read[], items: string[], { handed, pending }: State): Decision {
+	const of = (name: string) => answered.find((answer) => answer.name === name);
 	const named = of("item")?.choice;
 	const item = named === "none" ? null : named && items[Number(named) - 1];
 	const from = of("from")?.choice;
 	const minutes = Number(of("minutes")?.choice);
 	const word = of("word")?.choice;
-	const holds = of("holds");
-	const answer = holds?.probabilities?.find(({ value }) => value === "answer")?.probability ?? 0;
-	const yes = of("word")?.probabilities?.find(({ value }) => value === "yes")?.probability ?? 0;
+	const holds = of("holds")?.choice;
+	const likely = (name: string, value = of(name)?.choice) => of(name)?.probabilities?.find((one) => one.value === value)?.probability ?? 0;
+	// While one is held for his yes, words are a new answer only where they change it, or are for another. The voice, which
+	// heard them, hands over what it took for something to pass on.
+	const own = word !== undefined && holds !== "hypervisor" && (!item || item === pending?.answer.item);
+	const answers = own ? word === "changed" : holds === "answer" && likely("holds") >= (handed === undefined ? UNHANDED : HANDED);
 	return {
-		// While one is held for his yes, words are a new answer only where they change it, or answer another item. The voice,
-		// which heard them, hands over what it took for something to pass on.
-		answers: word && (!item || item === pending?.answer.item) ? word === "changed" : holds?.choice === "answer" && answer >= (handed === undefined ? UNHANDED : HANDED),
-		aside: holds?.choice === "assistant" || holds?.choice === "game",
-		wants: (of("wants")?.choice ?? "nothing") as Decision["wants"],
+		holds: answers ? "answer" : holds === "hypervisor" ? "hypervisor" : holds === "assistant" || holds === "game" ? "aside" : "nothing",
+		wants: (likely("wants") >= WANTED ? of("wants")!.choice : "nothing") as Decision["wants"],
 		lasting: (of("lasting")?.probability ?? 0) >= LASTING,
-		saidBack: (of("said_back")?.probability ?? 0) >= SAID_BACK && yes >= YES,
-		...(item || item === null ? { item } : {}),
+		saidBack: (of("said_back")?.probability ?? 0) >= SAID_BACK && likely("word", "yes") >= YES,
+		...(item || item === null ? { item, unsure: likely("item") < SURE } : {}),
 		...(from ? { from: Number(from) } : {}),
 		...(minutes ? { minutes } : {}),
 		...(word === "yes" || word === "no" ? { word } : {}),

@@ -2,6 +2,7 @@
 // and the code he calls one by. All of it is the hub's.
 
 import type { Session } from "../queue.ts";
+import { spelt } from "./names.ts";
 import { namesWork } from "./outward.ts";
 
 /** How many of the sessions that want nothing of him are listed, the latest used first. */
@@ -66,9 +67,6 @@ export function named(sessions: Session[], said: string): Session[] {
 }
 
 const wordsOf = (text: string) => [...new Set(text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])];
-const DIGITS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
-/** A code as it was said, "K seven, M four", as it is written: k7m4. */
-const spelt = (said: string) => (said.toLowerCase().match(/[a-z]+|\d/g) ?? []).map((part) => (DIGITS.includes(part) ? DIGITS.indexOf(part) : part)).join("");
 
 /** One session, with all the hub has of it. */
 export function whole(session: Session, now: number): string {

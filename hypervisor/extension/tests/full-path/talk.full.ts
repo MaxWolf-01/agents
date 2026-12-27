@@ -75,7 +75,7 @@ test("what max says to a question arrives as a prompt in the session that asked 
 			tell: async () => {},
 			mind: { see() {}, radar: async () => "", brief: async () => "", answer: async () => "", close() {} },
 			voice: { open: async ({ say }, _, hears) => ((line = hears), bring(say), { instruct: bring, know() {}, tell() {}, close: () => hears.closed("closed") }) },
-			decide: async () => ({ answers: true, wants: "nothing" }),
+			decide: async () => ({ holds: "answer", wants: "nothing" }),
 			prompt: "",
 			pageOf: (href) => href,
 		},
