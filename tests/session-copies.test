@@ -207,11 +207,6 @@ def run_cases(work: Path) -> None:
     check("an entry whose pid another process holds now is no running session", False,
           (copy / f"sessions/{pid}.json").exists())
 
-    transcript = ".gemini/antigravity-cli/brain/5e55-3/.system_generated/logs/transcript_full.jsonl"
-    write(homes / "gemini/agent" / transcript, "{}\n")
-    pull("agent@gemini")
-    check("a home in which agy alone ever ran is pulled", {transcript}, tree(root / "gemini/agent"))
-
     # --- a peer that does not answer is a skip, and its copy stays
 
     before, last_pull = tree(root / "peer"), (root / "peer/agent.pulled.json").read_text()
@@ -313,6 +308,10 @@ def run_cases(work: Path) -> None:
     pull("agent@peer")
     check("a home that holds mx's records of sessions and no account is pulled", ("ok", True),
           (last_run()["outcome"], (root / "peer/agent/.local/state/mx/sessions/k7m4xffffffffff2.json").exists()))
+    transcript = ".gemini/antigravity-cli/brain/5e55-3/.system_generated/logs/transcript_full.jsonl"
+    write(homes / "gemini/agent" / transcript, "{}\n")
+    pull("agent@gemini")
+    check("a home in which agy alone ever ran is pulled", {transcript}, tree(root / "gemini/agent"))
 
     # --- this host is never a source
 

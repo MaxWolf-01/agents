@@ -10,9 +10,8 @@ the machine's name in the machines list (`hosts --help`), where an unnamed one l
 directory in the home the login lands in, the pull copies the transcripts, the session pages and the registry entry of
 each session whose process runs, and beside them the home's model run log (`logs/agent/runs.jsonl`, which `agent-hours`
 counts) and mx's record of every session, into `<root>/<name>/<user>/`, laid out as they are in the source's home.
-Of an Antigravity session it copies the transcript and mx's note of where it ran, and none of the files beside the transcript.
-What is copied of a base harness's sessions, its adapter in mx says; of one whose adapter names nothing, the records and the
-registry entries alone are copied. Nothing else of the home comes along: no
+What is copied of a base harness's sessions, its adapter in mx says (`COPIED`); of one whose adapter names nothing, the
+records and the registry entries alone are copied. Nothing else of the home comes along: no
 credentials, settings, plugins or registry keys, and no `.git` directory anywhere. A copy mirrors its source: what
 the source deleted, the next pull deletes. Each pull that finishes records beside the copy, in
 `<root>/<name>/<user>.pulled.json`, when it read the source and where the source's home is there: {"at", "home"},
@@ -147,8 +146,8 @@ def pull_one(name: str, source: str, root: Path, front_end: ModuleType) -> tuple
     """(outcome, reason) of pulling one source into its copy."""
     try:
         at = time.time()
-        copied = [adapter.COPIED for adapter in front_end.SHOWN.values() if adapter.COPIED]
-        homes = [*(f"{c.homes}/" for c in copied), f"{front_end.base_harness.IN_A_HOME}/"]
+        copied = [adapter.COPIED for adapter in front_end.SHOWN.values()]
+        homes = [*(f"{c.ran}/" for c in copied), f"{front_end.base_harness.IN_A_HOME}/"]
         user, home, there, processes = probe(source, " ".join(homes))
         if not there:
             raise Skipped(f"{source} has none of {', '.join(f'~/{h}' for h in homes)}")
@@ -209,8 +208,8 @@ def unreachable(source: str, code: int, stderr: str) -> Skipped | None:
 
 
 def rsync_filter(copied: list, base_harness: ModuleType) -> str:
-    """The account directories and the parts of each that are copied, mx's session records with every registry their
-    state is read from, and the model run log. A trailing slash matches a directory alone, so an account directory that is
+    """What each adapter names of its sessions, mx's session records with every registry their state is read from, and the
+    model run log. A trailing slash matches a directory alone, so an account directory that is
     a link to another is not copied twice."""
     rules = ["- .git", "+ /logs/", "+ /logs/agent/", "+ /logs/agent/runs.jsonl"]
     for part in (f"{base_harness.IN_A_HOME}/***", *(adapter.REGISTRY for adapter in base_harness.implementing("record")),

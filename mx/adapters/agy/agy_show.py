@@ -156,7 +156,7 @@ def resumed(session: str, home: Path, picked: dict[str, str]) -> str:
 
 
 def forked(session: str, source: str, home: Path, picked: dict[str, str]) -> str:
-    raise NotImplementedError("an Antigravity session is not copied, so none is forked from a copy")
+    raise NotImplementedError("an Antigravity session is not forked from a copy, as homes_in finds none in one")
 
 
 def resume_in_a_shell(session: str, home: Path) -> str:

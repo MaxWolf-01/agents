@@ -39,7 +39,7 @@ class Copied(NamedTuple):
     """What another host is given of a user's sessions, to read them by.
     Every path is from the user's home directory."""
 
-    homes: str  # the glob of the directories one of which is there wherever a session ran
+    ran: str  # the glob of a directory that is in every home where a session ran
     parts: tuple[str, ...]  # what is copied, as rsync's patterns: `***` is a directory's whole tree
 
 
@@ -48,7 +48,7 @@ class Shows(Protocol):
     `transcript` one it claims, and `picked` what the user picked of `model`, `effort` and `mode`, empty for the default."""
 
     NAME: str  # as the user knows it
-    COPIED: "Copied | None"  # what another host is given to read its sessions by; None where they are not copied
+    COPIED: Copied  # what another host is given to read its sessions by
     HOME_VARIABLES: tuple[str, ...]  # the environment variables that pick the home a session runs under
     OFFERED: tuple[str, ...]  # its models a front end offers; it may take others
     EFFORTS: tuple[str, ...]
