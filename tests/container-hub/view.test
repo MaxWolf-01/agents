@@ -17,7 +17,7 @@ desktop: this is no substitute for driving the view in Brave.
 Examples:
 
     tests/container-hub/view.test
-    tests/container-hub/view.test maximize theme-switch
+    tests/container-hub/view.test maximize scheme-card
     tests/container-hub/view.test --shuffle 7
 """
 
@@ -55,8 +55,9 @@ import fakes  # noqa: E402  (the fixtures a hub's world is written with)
 from check import BIN, SCENARIOS, Skip, check, chromium, fail, finish, free_port, needs, scenario, settles, skip, until  # noqa: E402
 from fakes import SELF_STARTED, started  # noqa: E402
 
-sys.path.insert(0, fakes.ADAPTERS)
+sys.path[:0] = [fakes.ADAPTERS, str(BIN.parent / "skills" / "show")]
 import front_end  # noqa: E402
+from house_css import SCRIPTS, house_tokens  # noqa: E402
 
 ORCHESTRATOR = "aaaaaaaa-0000-4000-8000-000000000001"
 SECOND = "bbbbbbbb-0000-4000-8000-000000000002"  # an orchestrator of another subtree of the same tree
@@ -1577,22 +1578,44 @@ def sidebar_zoom(w: World) -> None:
 
 
 @scenario
-def theme_switch(w: World) -> None:
-    """hub-theme-switch: the switch at the rail's foot pins the other scheme on the tab and every page in it, a reload
-    keeps it, and picked again it gives the tab back to the system's (day under playwright). Playwright's emulated
-    scheme pins every frame's prefers-color-scheme, so a framed page following the frame's color-scheme shows only in
-    a browser without it."""
+def scheme_card(w: World) -> None:
+    """hub-scheme-card: the card at the rail's foot switches the tab by day and by night, and every page in it that has no
+    pick of its own; a pick made on a page in the tab is kept from the tab, for every page of its kind, over a reload."""
+    v = w.view
+    v.emulate_media(color_scheme="null")  # an emulated scheme reaches into every frame, over the tab's
+    w.page(f"sessions/{ORCHESTRATOR}/index.html", f"""<!doctype html><html data-kind="session-page"><style>{house_tokens()}
+        body {{ background: var(--ground); color: var(--body) }}</style><script>{SCRIPTS["schemes"].read_text()}</script>
+        <button id="scheme">scheme</button><h1>session</h1>""")
     w.enter()
-    schemes = lambda page=w.view: page.evaluate(  # the tab's pin, and its session page's
-        f"[localStorage.getItem('hub:theme'), {SIDEBAR_PAGE}.contentDocument.documentElement.dataset.theme]")
-    check("the tab starts on the system's scheme", [None, "day"], schemes())
-    w.view.click("#scheme")
-    settles("the switch pins night on the tab and its session page", ["night", "night"], reading(schemes))
+    settles("the session page is on screen", True, reading(lambda: v.evaluate(f"!!{SIDEBAR_PAGE}?.contentDocument?.getElementById('scheme')")))
+    worn = lambda page=v: page.evaluate(f"""[document, {SIDEBAR_PAGE}.contentDocument].map((d) => {{
+        const {{ theme, day, night }} = d.documentElement.dataset; return `${{theme}} ${{theme === "day" ? day : night}}` }})""")
+    sample = lambda scheme, half: f'.scheme-card [aria-label="{scheme}, by {half}"]'
+    check("the tab and its session page start on the system's half of the day", ["day house"] * 2, worn())
+    v.click("#scheme")
+    card = v.locator(".scheme-card").bounding_box()
+    check("the card at the rail's foot is whole in the window", (True, True, True),
+          (card["x"] >= 0, card["y"] >= 0, card["y"] + card["height"] <= VIEWPORT["height"]))
+    old = w.frame_of("csv-import").locator("html")  # a page with no schemes.js, as an mx before it rendered them
+    settles("a page rendered before there were schemes has the tab's day", "day", reading(lambda: old.get_attribute("data-theme")))
+    v.click(sample("Soot", "night"))
+    settles("...and its night from the switch on", "night", reading(lambda: old.get_attribute("data-theme")))
+    settles("a pick is the tab's, its session page following it by night in the house", ["night soot", "night house"], reading(worn))
+    v.keyboard.press("Escape")
+    v.keyboard.press("Control+Alt+Shift+I")
+    settles("ctrl+alt+shift+i opens the card, the keyboard on the scheme worn", "Soot, by night",
+            reading(lambda: v.evaluate("document.activeElement.ariaLabel")))
+    v.keyboard.press("Escape")
+    page = v.frame_locator("#session-frames > .current iframe")
+    page.locator("#scheme").click()
+    page.locator(sample("Slate", "night")).hover()
+    settles("on the session page's own card a scheme shows on it alone", ["night soot", "night slate"], reading(worn))
+    page.locator(sample("House", "day")).click()
+    settles("...and its pick of day holds against the tab's night", ["night soot", "day house"], reading(worn))
     kept = w.fresh_tab(f"window.wc && {SIDEBAR_PAGE}?.contentDocument?.readyState === 'complete'")
-    settles("a reloaded hub tab keeps the pin", ["night", "night"], reading(lambda: schemes(kept)))
+    kept.emulate_media(color_scheme="null")
+    settles("a reloaded hub tab keeps both", ["night soot", "day house"], reading(lambda: worn(kept)))
     kept.close()
-    w.view.click("#scheme")
-    settles("day, the system's scheme, is no pin", [None, "day"], reading(schemes))
 
 
 @scenario

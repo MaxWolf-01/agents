@@ -697,6 +697,38 @@ with sync_playwright() as pw:
                 out["met"] += [f"{width} {theme}: {m}" for m in met]
                 out["views"].append({"width": width, **view})
                 context.close()
+    elif scenario == "small_text":
+        # every text the page holds that is under 12.5 px, a key's chip and a count's badge left out
+        SMALL = '''() => {
+          const small = {}, note = (el, text, size) => { if (parseFloat(size) < 12.5) small[`${el.localName}.${el.className?.baseVal ?? el.className}: ${text}`] = size }
+          for (const el of document.body.querySelectorAll("*:not(script, style, kbd, kbd *, .key-over, .rv b, .pn b)")) {
+            const text = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data.trim()).join(" ").trim()
+            if (text) note(el, text.slice(0, 40), getComputedStyle(el).fontSize)
+            for (const part of ["::before", "::after"]) {
+              const style = getComputedStyle(el, part), says = /^"(.*\\S.*)"$/.exec(style.content)
+              if (says) note(el, says[1], style.fontSize)
+            }
+          }
+          return small }'''
+        out["small"], out["held"] = {}, []
+        for width in args["widths"]:
+            context, page = open_page(width, 900)
+            context.grant_permissions(["clipboard-read", "clipboard-write"])
+            page.click("#session-id")
+            page.wait_for_selector(".copied-tip")
+            out["small"] |= page.evaluate(SMALL)
+            page.keyboard.press("l")
+            page.wait_for_function("document.querySelector('#log .stretch')", timeout=60000)
+            page.click("#log [data-level=steps]")
+            page.evaluate("document.querySelectorAll('#log .step > button').forEach((b) => b.click())")
+            page.wait_for_selector("#log .detail .more", timeout=10000)
+            page.hover("#log .levels [data-tip]")
+            page.wait_for_selector(".tip.on", timeout=10000)
+            out["small"] |= page.evaluate(SMALL)
+            page.keyboard.press("?")
+            out["small"] |= page.evaluate(SMALL)
+            out["held"].append(page.evaluate("[...document.querySelectorAll('.rail .sent, .rail .spent, .opttab th, #log .size, #log .label, .turn code')].map((el) => el.className || el.localName)"))
+            context.close()
     elif scenario == "log":
         # the drawer as the reader sees it: open or not, the turn it names, each step's line
         context, page = open_page(1280, 800)
@@ -1646,6 +1678,25 @@ def worked(transcript: Path, out: Path) -> Path:
     ]
     out.write_text(transcript.read_text() + "".join(line + "\n" for line in lines))
     return out
+
+
+@pytest.mark.starts_process
+def test_no_text_is_smaller_than_twelve_and_a_half_pixels(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path) -> None:
+    """A key's chip and a count's badge aside, whatever the page holds at a wide window and on a phone: its bar, its turns and
+    the column beside them, the cards with their option table, the log with its steps open, a tooltip."""
+    page, _ = rendered
+    record = page.parent / "turns" / "03.md"
+    asked = WAITING.partition("## Questions\n\n")[2].partition("  - (b)")[0].replace("[Q1]", "[Q90]")
+    record.write_text(record.read_text().replace("## Questions\n\n", "## Questions\n\n" + asked + "  - (b) Wait\n", 1))
+    spoken = worked(transcript, tmp_path / "t.jsonl")
+    usage = {"input_tokens": 5, "cache_read_input_tokens": 123456, "cache_creation_input_tokens": 45678, "output_tokens": 12345}
+    spoken.write_text(spoken.read_text() + json.dumps({"type": "assistant", "timestamp": "2026-09-23T01:24:00Z", "message": {
+        "id": "m", "role": "assistant", "content": [{"type": "text", "text": "done"}], "usage": usage}}) + "\n")
+    write_page(read_session(page.parent, spoken), datetime.now())
+    seen = probe(page, "small_text", widths=(WIDTHS[0], WIDTHS[-1]))
+    for held in seen["held"]:
+        assert {"sent", "spent", "th", "size", "label", "code"} <= set(held), f"not the page meant: {held}"
+    assert seen["small"] == {}
 
 
 @pytest.mark.starts_process

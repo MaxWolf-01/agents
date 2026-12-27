@@ -5,14 +5,6 @@ const root = document.documentElement
 const reduce = matchMedia("(prefers-reduced-motion: reduce)")
 const behavior = () => (reduce.matches ? "auto" : "smooth")
 
-const scheme = document.getElementById("scheme")
-const setTheme = (night) => {
-  root.dataset.theme = night ? "night" : "day"
-  scheme.setAttribute("aria-label", night ? "switch to day" : "switch to night")
-}
-scheme.addEventListener("click", () => setTheme(root.dataset.theme !== "night"))
-setTheme(root.dataset.theme === "night")
-
 const help = document.getElementById("help")
 const toggleHelp = (on = help.hidden) => { help.hidden = !on }
 document.getElementById("keys").addEventListener("click", () => toggleHelp())
@@ -1065,6 +1057,8 @@ document.addEventListener("keydown", (e) => {
     case "y": copyTurn(focused || blocks[0]); break
     case "Y": copySession("session"); break
     case "M": copySession("session-meta"); break
+    case "i": flipScheme(); break
+    case "I": document.getElementById("scheme").click(); break
     case "c": { const el = copyableAt(); if (el) write(copyText(el), el); else say("no link or code under the pointer"); break }
     default: {
       if (!/^[1-9]$/.test(e.key)) return
