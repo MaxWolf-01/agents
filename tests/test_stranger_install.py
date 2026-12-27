@@ -100,7 +100,7 @@ def test_the_readmes_steps_alone_lead_to_a_dispatched_worker_and_a_missing_tool_
     code, said = sam(SPAWN)
     assert code == 0, said
     code, said = sam("dispatch ctl wait first --deadline 120 && dispatch ctl log first")
-    assert code == 0 and "exited" in said and "crash" not in said, said
+    assert code == 0 and " exit=0 " in said, said
 
 
 def answers(port: int) -> None:
