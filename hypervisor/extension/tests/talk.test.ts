@@ -202,6 +202,19 @@ test("he hears what his answer was passed on to, and takes it back: its session 
 	await talk.over;
 });
 
+test("what he adds to an answer that waits for his yes joins it whole, also where a reading in between failed and he said an aside", () => {
+	const reads = (holds: Decision["holds"], more: object = {}): Event => ({ type: "decided", heard: 0, decision: { holds, wants: "nothing", ...more } });
+	const events: [Event, number][] = [
+		[{ type: "heard", text: "Release it." }, 0], [reads("answer", { lasting: true }), 1000],
+		[{ type: "handed", ask: "ask1" }, 1100], [{ type: "misread", heard: 0 }, 1200], [{ type: "tick" }, 9000],
+		[{ type: "said", text: "It goes to every machine. Go ahead?" }, 10_000],
+		[{ type: "heard", text: "Watch the road!" }, 12_000], [reads("aside"), 13_000],
+		[{ type: "heard", text: "And have them write the notes." }, 15_000], [reads("answer"), 16_000],
+	];
+	const state = events.reduce((state, [event, at]) => step(state, "heard" in event ? { ...event, heard: state.heard } : event, at)[0], heard([], { line: "open", current: "b" }));
+	assert.equal(state.holding?.answer.words, "Release it. And have them write the notes.");
+});
+
 test("what he takes back while the hub still has it is taken back once it has arrived, and goes nowhere where it does not", () => {
 	const answer = { item: "a", words: "Merge it.", asked: "" };
 	const [undone, first] = step(heard(["Merge it.", "No, not for them."], { line: "open", heard: 2, reading: 2, taken: 1, sending: [answer] }), { type: "decided", heard: 2, decision: { holds: "aside", wants: "undo" } }, 10);

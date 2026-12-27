@@ -305,7 +305,7 @@ function after(state: State, event: Event, now: number): [State, Effect[]] {
 /** After a reading of his lines from `fresh` on: they are read, and those that were an aside are part of no answer to come. One that is held keeps its own. */
 function seen([state, effects]: [State, Effect[]], aside?: boolean): [State, Effect[]] {
 	const { n } = lastOf(state, "max")!;
-	const passed = state.lines.filter((line) => line.who === "max" && line.n >= state.fresh && line.n > (state.holding?.to ?? 0)).map((line) => line.n);
+	const passed = state.lines.filter((line) => line.who === "max" && line.n >= state.fresh && line.n > Math.max(state.taken, state.holding?.to ?? 0)).map((line) => line.n);
 	return [{ ...state, seen: n, fresh: n + 1, asides: aside ? [...state.asides, ...passed] : state.asides }, effects];
 }
 const same = (a: Answer, b: Answer) => a.item === b.item && a.words === b.words && a.takesBack === b.takesBack;
