@@ -4183,6 +4183,35 @@ row_of = lambda what, then: f"(d => d.querySelector('#hub-place .row[data-what=\
 
 
 @scenario
+def the_place_menu_goes_with_its_page(w: World) -> None:
+    """The place menu opened in the row over the sidebar, before the session page is there, is the page's once that has
+    loaded: one menu, which esc closes."""
+    v, held = w.view, []
+    ended, other = session_id(0x40), (w.home / ".claude-other").resolve()
+    w.opened(w.page("show/spent/index.html", "<h1>spent</h1>"), ended)
+    fakes.page(w.home / ".claude/projects/-alpha" / f"{ended}.jsonl",
+               json.dumps({"type": "user", "cwd": str(w.code), "entrypoint": "cli", "sessionId": ended}) + "\n")
+    (other / "projects").mkdir(parents=True)
+    page = f"**/pages/{ended}*"  # the stand-in for its session page
+    v.route(page, lambda route: held.append(route))
+    v.locator(f'button[data-session="{ended}"] .name').first.click()
+    until(lambda: w.current() == ended and held, "the session page on its way")
+    menus = lambda: v.evaluate("""[document, ...[...document.querySelectorAll('#session-frames iframe')].map((f) => f.contentDocument)]
+        .map((d) => d?.querySelectorAll('#hub-place').length ?? 0)""")
+    settles("the menu opens in the row over the sidebar", ["profile", "claude*", "other", "host"],
+            lambda: [row.rstrip("*") if i > 2 else row for i, row in enumerate(v.evaluate(MENU) or [])][:4])
+    check("...there alone", 1, menus()[0])
+    for route in held:
+        route.continue_()
+    v.unroute(page)
+    settles("once the page has loaded, the one menu is the page's", (True, [0, 1]),
+            lambda: (v.evaluate(f"{PLACE} !== document"), [menus()[0], sum(menus()[1:])]))
+    v.evaluate(f"{PLACE}.querySelector('#hub-place .row:not([aria-current])').focus()")
+    v.keyboard.press("Escape")
+    settles("...which esc closes", 0, lambda: sum(menus()))
+
+
+@scenario
 def a_session_moved_to_another_profile(w: World) -> None:
     """move-a-session-to-another-profile: an ended session's session page names where it runs, its profile and its host,
     in a chip whose menu, in a session pane at its narrow width, offers each profile of its host with its week's usage

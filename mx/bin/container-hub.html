@@ -5834,7 +5834,13 @@ function drawPlace(U, doc, where) {
   }
   const chip = label.querySelector(".hub-chip");
   chip.setAttribute("aria-expanded", String(open));
-  if (open) drawMenu(U, doc, chip);
+  if (open) {
+    if (moveMenu.doc !== doc) { // opened before the page was there, or in the one it was: it goes along
+      moveMenu.doc.getElementById("hub-place")?.remove();
+      moveMenu.doc = doc;
+    }
+    drawMenu(U, doc, chip);
+  }
 }
 const dotOf = (el, colour) => { const d = el("span", { className: "hub-dot" }); return colour ? inked(d, colour) : d; };
 // A profile of `host` by its directory, as its hub names and colours it; named by its directory where it declares none.
