@@ -1,0 +1,464 @@
+"""Full-path checks of durable job mail across real Claude Code, Antigravity, and pi sessions in tmux, against a local
+stand-in model endpoint (zero credentials required). Run: make test-full-path TESTS=mx/adapters/test_mail_full_path.py
+
+Covers:
+- AC 1: Closed session hears of its job's end when resumed, once, on Claude Code, Antigravity, and pi.
+- AC 2: Killed tmux server tells unended job as cut off and unmailed ended job as ended.
+- AC 3: Session that went through `/clear` (or `/new`) or a handoff (`pickup.py`) hears of its job's end.
+- AC 8: Idle session is woken immediately with no waiting process left beside the job.
+"""
+
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import suppress
+from functools import partial
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+import base_harness
+import mailbox
+
+ROOT = Path(__file__).resolve().parents[2]
+PI = ROOT / "hypervisor/extension/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
+KEY = "stand-in-key-0123456789"
+
+pytestmark = pytest.mark.full_path
+
+
+class Model(BaseHTTPRequestHandler):
+    """Runs the shell command named after `run: ` in the last turn, and answers anything else with `noted`."""
+
+    heard: list[str] = []
+
+    def do_GET(self) -> None:
+        self.answer("application/json", "{}")
+
+    do_HEAD = do_GET
+
+    def do_POST(self) -> None:
+        asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        anthropic = "/v1/messages" in self.path
+        turns = asked.get("messages" if anthropic else "contents") or [{}]
+        if asked.get("tools"):
+            self.heard.append(json.dumps(turns))
+        last_one = json.dumps(turns[-1])
+        ran = "tool_result" in last_one or "functionResponse" in last_one
+        if not ran and turns[-1].get("role") == "user":
+            trailing = []
+            for turn in reversed(turns):
+                if turn.get("role") != "user":
+                    break
+                trailing.append(json.dumps(turn))
+            last = "\n".join(reversed(trailing))
+        else:
+            last = last_one
+        command = m[1] if (m := re.search(r"run: ((?:\./|job |sh )[^\n\"\\]+)", last)) and not ran else ""
+        if not anthropic:
+            part = (
+                {"functionCall": {"name": "run_command", "args": {"CommandLine": command, "WaitMsBeforeAsync": 10000, "toolSummary": "Run it"}}}
+                if command else {"text": "noted"}
+            )
+            said = {"candidates": [{"content": {"role": "model", "parts": [part]}, "finishReason": "STOP", "index": 0}],
+                    "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 5, "totalTokenCount": 105}}
+            return self.answer("text/event-stream", f"data: {json.dumps(said)}\r\n\r\n") if "stream" in self.path else self.answer("application/json", json.dumps(said))
+        shell = next((tool["name"] for tool in asked.get("tools") or [] if tool["name"].lower() == "bash"), "")
+        block, delta = (
+            ({"type": "tool_use", "id": f"toolu_{len(self.heard)}", "name": shell, "input": {}},
+             {"type": "input_json_delta", "partial_json": json.dumps({"command": command})})
+            if command and shell else ({"type": "text", "text": ""}, {"type": "text_delta", "text": "noted"})
+        )
+        usage = {"input_tokens": 17, "cache_read_input_tokens": 4321, "cache_creation_input_tokens": 0, "output_tokens": 5}
+        events = [
+            {"type": "message_start", "message": {"id": f"msg_{len(self.heard)}", "type": "message", "role": "assistant", "model": asked.get("model"), "content": [], "stop_reason": None, "usage": usage}},
+            {"type": "content_block_start", "index": 0, "content_block": block}, {"type": "content_block_delta", "index": 0, "delta": delta},
+            {"type": "content_block_stop", "index": 0},
+            {"type": "message_delta", "delta": {"stop_reason": "tool_use" if block["type"] == "tool_use" else "end_turn"}, "usage": {"output_tokens": 5}},
+            {"type": "message_stop"},
+        ]
+        self.answer("text/event-stream", "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events))
+
+    def answer(self, kind: str, text: str) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(text.encode())))
+        self.end_headers()
+        with suppress(BrokenPipeError, ConnectionResetError):
+            self.wfile.write(text.encode())
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+
+def tmux(*args: str) -> str:
+    return subprocess.run(["tmux", *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def until[T](done: Callable[[], T], what: Callable[[], str], seconds: float = 30) -> T:
+    """Polls until a real base harness's screen, transcript, or state file reflects an action."""
+    deadline = time.monotonic() + seconds
+    while not (got := done()):
+        assert time.monotonic() < deadline, what()
+        time.sleep(0.1)
+    return got
+
+
+class Real:
+    name = ""
+    clear = "/clear"
+    command: tuple[str, ...] = ()
+    resuming = ""
+
+    def __init__(self, home: Path, *resuming: str) -> None:
+        self.home = home
+        self.pane = tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-x", "150", "-y", "50", "-c", str(home / "work"), shlex.join([*self.command, *resuming]))
+        self.pid = int(tmux("display-message", "-p", "-t", self.pane, "#{pane_pid}"))
+        until(self.ready, lambda: f"{self.name} did not start:\n{self.screen()}")
+
+    @classmethod
+    def sets_up(cls, home: Path, url: str) -> dict[str, str]: ...
+    def ready(self) -> bool: ...
+
+    def screen(self) -> str:
+        return tmux("capture-pane", "-p", "-J", "-S", "-200", "-t", self.pane)
+
+    def shown(self) -> str:
+        return " ".join(re.sub(r"[│▎∷⚠]", " ", self.screen()).split())
+
+    def types(self, text: str) -> None:
+        tmux("send-keys", "-t", self.pane, "-l", text)
+        until(lambda: text in self.shown(), lambda: f"{text!r} is not in the box:\n{self.screen()}")
+        tmux("send-keys", "-t", self.pane, "Enter")
+
+    def says(self, text: str) -> None:
+        heard = len(Model.heard)
+        self.types(text)
+        until(lambda: any(text in said for said in Model.heard[heard:]), lambda: f"model did not hear {text!r}:\n{self.screen()}")
+        until(lambda: self.state() in ("idle", "background"), lambda: f"turn did not end (state={self.state()!r}):\n{self.screen()}")
+
+    def entry(self) -> base_harness.LiveSession | None:
+        return next((s for s in base_harness.live_sessions() if s.pid == self.pid), None)
+
+    def state(self) -> str:
+        return entry.state if (entry := self.entry()) else ""
+
+    def context(self) -> str:
+        return until(self.entry, lambda: f"no registry entry:\n{self.screen()}").id
+
+    def record(self) -> dict:
+        return until(lambda: base_harness.by_context(self.context()), lambda: f"no record:\n{self.screen()}")
+
+    def closes(self) -> None:
+        with suppress(subprocess.CalledProcessError):
+            tmux("kill-pane", "-t", self.pane)
+        until(lambda: base_harness.began(self.pid) is None, lambda: f"{self.name} pid {self.pid} still runs")
+
+
+class Claude(Real):
+    name = "claude"
+    command = ("claude", "--model", "claude-opus-5-5", "--dangerously-skip-permissions", "--plugin-dir", str(ROOT / "mx"))
+    resuming = "--resume"
+
+    @classmethod
+    def sets_up(cls, home: Path, url: str) -> dict[str, str]:
+        (home / ".claude").mkdir()
+        (home / ".claude/settings.json").write_text(json.dumps({
+            "skipDangerousModePermissionPrompt": True, "statusLine": {"type": "command", "command": str(ROOT / "mx/adapters/status-line")}}))
+        (home / ".claude.json").write_text(json.dumps({
+            "hasCompletedOnboarding": True, "theme": "dark", "customApiKeyResponses": {"approved": [KEY[-20:]], "rejected": []},
+            "projects": {str(home / "work"): {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}}}))
+        return {"ANTHROPIC_BASE_URL": url, "ANTHROPIC_API_KEY": KEY, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1"}
+
+    def ready(self) -> bool:
+        return self.state() == "idle" and "❯" in self.screen()
+
+
+class Agy(Real):
+    name = "agy"
+    command = ("agy", "--no-server", "--dangerously-skip-permissions")
+    resuming = "--conversation"
+
+    @classmethod
+    def sets_up(cls, home: Path, url: str) -> dict[str, str]:
+        own = home / ".gemini/antigravity-cli"
+        (own / "cache").mkdir(parents=True)
+        (own / "cache/onboarding.json").write_text('{"consumerOnboardingComplete": true, "onboardingComplete": true}')
+        (own / "settings.json").write_text(json.dumps({"modelProvider": "gemini", "trustedWorkspaces": [str(home / "work")],
+                                                        "statusLine": {"type": "command", "command": str(ROOT / "agy/statusline.sh")}}))
+        (home / ".gemini/config/plugins").mkdir(parents=True)
+        shutil.copytree(ROOT / "mx", home / ".gemini/config/plugins/mx", ignore=shutil.ignore_patterns("node_modules", "__pycache__", ".hypothesis"))
+        return {"GEMINI_API_KEY": KEY, "GOOGLE_GEMINI_BASE_URL": url}
+
+    def ready(self) -> bool:
+        return "ctx" in self.screen()
+
+
+class Pi(Real):
+    name = "pi"
+    clear = "/new"
+    command = ("node", str(PI), "--offline", "--model", "stand-in/claude-opus-5-5")
+    resuming = "--session"
+
+    @classmethod
+    def sets_up(cls, home: Path, url: str) -> dict[str, str]:
+        (repo := home / "repos/github/MaxWolf-01/agents").parent.mkdir(parents=True)
+        repo.symlink_to(ROOT)
+        base_harness.ADAPTERS["pi"].Install().run()
+        model = {"id": "claude-opus-5-5", "name": "stand-in", "reasoning": False, "input": ["text", "image"], "contextWindow": 200000, "maxTokens": 8000,
+                 "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}}
+        (home / ".pi/agent/models.json").write_text(json.dumps({"providers": {"stand-in": {
+            "baseUrl": url, "api": "anthropic-messages", "apiKey": KEY, "models": [model]}}}))
+        (home / ".pi/agent/settings.json").write_text(json.dumps({"quietStartup": True}))
+        return {}
+
+    def ready(self) -> bool:
+        return "claude-opus-5-5" in self.screen() and self.state() == "idle"
+
+    def says(self, text: str) -> None:
+        super().says(text)
+        if base_harness.records().is_dir():
+            idle = json.loads((base_harness.state() / f"pi/running/{self.pid}.json").read_text())["changed"]
+            until(lambda: self.record()["held"]["last"] >= idle, lambda: "pi turn end not recorded")
+
+
+THERE = {Claude: shutil.which("claude"), Agy: shutil.which("agy"), Pi: PI.exists() and shutil.which("node")}
+HARNESSES = [pytest.param(kind, id=kind.name, marks=pytest.mark.skipif(not there, reason=f"needs {kind.name}")) for kind, there in THERE.items()]
+
+
+@pytest.fixture(params=HARNESSES)
+def kind(request: pytest.FixtureRequest) -> type[Real]:
+    return request.param
+
+
+@pytest.fixture
+def env_setup(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[..., None]) -> Iterator[tuple[Callable[..., Real], Path, Path]]:
+    """Starts a stand-in model server, isolated tmux server, isolated `JOB_STATE_DIR`, and helper scripts in `work/`."""
+    Model.heard.clear()
+    model = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    threading.Thread(target=model.serve_forever, daemon=True).start()
+    work = own_home / "work"
+    work.mkdir()
+    jobs = own_home / "jobs"
+    jobs.mkdir()
+    sockets = tempfile.mkdtemp(prefix="mail-")
+    job_sock = Path(sockets) / "jobs.sock"
+    for name in [n for n in os.environ if n.startswith(("CLAUDE", "ANTIGRAVITY", "ANTHROPIC", "PI_", "MX_", "TMUX", "DISPATCH", "JOB_"))]:
+        monkeypatch.delenv(name)
+    (opener := own_home / "bin/xdg-open").parent.mkdir()
+    opener.write_text("#!/bin/sh\n")
+    opener.chmod(0o755)
+    # Helper scripts that the stand-in model invokes by short `run: ./script ...` prompts.
+    (work / "start-job").write_text("#!/bin/sh -e\nexec job run \"$1\" -- sh -c 'until [ -e \"$0\" ]; do sleep 0.1; done' \"$2\"\n")
+    (work / "start-job").chmod(0o755)
+    (work / "start-sleep").write_text("#!/bin/sh -e\nexec job run \"$1\" -- sh -c 'echo $$ > \"$0\"; exec sleep 300' \"$2\"\n")
+    (work / "start-sleep").chmod(0o755)
+    (work / "start-true").write_text("#!/bin/sh -e\nexec job run \"$1\" -- true\n")
+    (work / "start-true").chmod(0o755)
+    (work / "agent/tickets").mkdir(parents=True)
+    (own_home / ".gitconfig").write_text("[user]\n\tname = a\n\temail = a@b.c\n")
+    subprocess.run(["git", "init", "-q", str(work / "agent")], check=True)
+    (work / "pickup").symlink_to(ROOT / "mx/skills/handoff/pickup.py")
+    (work / "hand-off").write_text(
+        "#!/bin/sh -e\nmkdir -p agent/handoffs\n"
+        "printf -- '---\\nsession: %s\\n---\\n\\n# Next\\n\\nGo on.\\n' \"$(session-page --id)\" > \"agent/handoffs/$1.md\"\n"
+        "git -C agent add handoffs\ngit -C agent commit -qm \"hand off $1\"\n"
+    )
+    (work / "hand-off").chmod(0o755)
+
+    env = {
+        "TMUX_TMPDIR": sockets,
+        "JOB_STATE_DIR": str(jobs),
+        "JOB_TMUX_SOCKET": str(job_sock),
+        "PATH": f"{ROOT / 'mx/bin'}:{opener.parent}:{os.environ['PATH']}",
+    }
+    for k in (k for k, there in THERE.items() if there):
+        env |= k.sets_up(own_home, f"http://127.0.0.1:{model.server_port}")
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    started: list[Real] = []
+
+    def begin(k: type[Real], context: str = "") -> Real:
+        started.append(k(own_home, k.resuming, context) if context else k(own_home))
+        return started[-1]
+
+    try:
+        yield begin, jobs, job_sock
+    finally:
+        for one in started:
+            one.closes()
+        subprocess.run(["tmux", "kill-server"], capture_output=True)
+        subprocess.run(["tmux", "-S", str(job_sock), "kill-server"], capture_output=True)
+        model.shutdown()
+        model.server_close()
+        awaited(within=20)
+        shutil.rmtree(sockets, ignore_errors=True)
+
+
+def await_agent_known(jobs: Path, name: str) -> int:
+    """Waits until `job`'s meta has `agent=` populated and returns its runner PID."""
+    until(lambda: (jobs / name / "agent").exists(), lambda: f"agent never learned for {name}; dirs={[p.name for p in jobs.iterdir()]}; last_heard={Model.heard[-2:]}")
+    meta = mailbox.parse_meta(jobs / name / "meta")
+    assert meta and meta.get("agent")
+    return int(meta["pid"])
+
+
+def await_runner_gone(pid: int) -> None:
+    until(lambda: base_harness.began(pid) is None, lambda: f"runner pid {pid} still alive (waiting process left?)")
+
+
+@pytest.mark.starts_process
+def test_closed_session_hears_its_jobs_end_once_on_resume(
+    env_setup: tuple[Callable[..., Real], Path, Path], kind: type[Real], own_home: Path
+) -> None:
+    """AC 1 & AC 8: closed session hears of its job's end once on resume, with no waiting process beside the job."""
+    begin, jobs, _ = env_setup
+    start = partial(begin, kind)
+    work = own_home / "work"
+
+    first = start()
+    first.says("said first")
+    session_id, ctx = first.record()["id"], first.context()
+    first.says(f"run: ./start-job closed-job {work / 'go-closed'}")
+    runner_pid = await_agent_known(jobs, "closed-job")
+    first.closes()
+
+    (work / "go-closed").write_text("")
+    until(lambda: (jobs / "closed-job" / "mailed").exists(), lambda: "closed-job was never mailed")
+    await_runner_gone(runner_pid)
+    assert len(mailbox.list_messages([mailbox.mail_dir(session_id)])) == 1
+
+    resumed = start(ctx)
+    if kind is Pi:
+        until(lambda: any("Job closed-job ended with exit 0" in s for s in Model.heard), lambda: f"pi did not hear end:\n{resumed.screen()}")
+        until(lambda: not mailbox.list_messages([mailbox.mail_dir(session_id)]), lambda: "pi mailbox not cleared")
+    else:
+        resumed.says("continue after resume")
+        assert any("Job closed-job ended with exit 0" in s for s in Model.heard), f"{kind.name} did not hear end"
+        until(lambda: not mailbox.list_messages([mailbox.mail_dir(session_id)]), lambda: f"{kind.name} mailbox not cleared")
+
+    # Follow-up turn must NOT deliver a second copy.
+    resumed.says("follow up check")
+    assert Model.heard[-1].count("Job closed-job ended with exit 0") == 1, "end message appeared more than once"
+
+
+@pytest.mark.starts_process
+def test_killed_tmux_server_tells_cut_off_and_written_end_on_resume(
+    env_setup: tuple[Callable[..., Real], Path, Path], kind: type[Real]
+) -> None:
+    """AC 2: after killing the job tmux server, an unended job is told as cut off and an unmailed ended job as ended."""
+    begin, jobs, job_sock = env_setup
+    start = partial(begin, kind)
+
+    first = start()
+    first.says("said first")
+    session_id, ctx = first.record()["id"], first.context()
+
+    # Start a running job, then stop deliveries and start a second job that ends AFTER `job run` returns (so `shown` does not suppress it) without `mailed`.
+    sleep_pid_file = first.home / "work" / "sleep.pid"
+    unsent_go = first.home / "work" / "go-unsent"
+    first.says(f"run: ./start-sleep cut-job {sleep_pid_file}")
+    cut_pid = await_agent_known(jobs, "cut-job")
+    until(sleep_pid_file.exists, lambda: "sleep pid file not written")
+    mailbox.stop_deliveries()
+    first.says(f"run: ./start-job unsent-job {unsent_go}")
+    unsent_pid = await_agent_known(jobs, "unsent-job")
+    unsent_go.write_text("")
+    until(lambda: (jobs / "unsent-job" / "status").exists(), lambda: "unsent-job wrote no status")
+    await_runner_gone(unsent_pid)
+    assert not (jobs / "unsent-job" / "mailed").exists()
+    assert not (jobs / "unsent-job" / "told").exists()
+
+    # Hard-kill the job tmux server, runner, and its sleep command (as OOM / SIGKILL / power cut does) so no status line is written.
+    server_pid = int((jobs / "cut-job" / "tmux").read_text().split()[0])
+    sleep_pid = int(sleep_pid_file.read_text().strip())
+    for pid in (cut_pid, server_pid, sleep_pid):
+        with suppress(ProcessLookupError):
+            os.kill(pid, 9)
+    await_runner_gone(cut_pid)
+    await_runner_gone(server_pid)
+    await_runner_gone(sleep_pid)
+    assert not (jobs / "cut-job" / "status").exists()
+    first.closes()
+    mailbox.start_deliveries()
+
+    resumed = start(ctx)
+    if kind is Pi:
+        until(
+            lambda: any("Job cut-job was cut off" in s and "Job unsent-job ended with exit 0" in s for s in Model.heard),
+            lambda: f"pi missed recovery messages:\n{resumed.screen()}\nheard: {Model.heard[-2:]}",
+        )
+    else:
+        resumed.says("check after tmux crash")
+        assert any("Job cut-job was cut off" in s for s in Model.heard), "cut-off job not told"
+        assert any("its tmux server died" in s for s in Model.heard), "cut-off reason missing"
+        assert any("Job unsent-job ended with exit 0" in s for s in Model.heard), "written end not told"
+    until(lambda: not mailbox.list_messages([mailbox.mail_dir(session_id)]), lambda: "mailbox not cleared after recovery")
+
+
+@pytest.mark.starts_process
+def test_idle_wake_clear_and_handoff_deliver_job_ends(
+    env_setup: tuple[Callable[..., Real], Path, Path], kind: type[Real], own_home: Path
+) -> None:
+    """AC 3 & AC 8: idle session is woken without a waiting process; ends also reach across /clear and handoff."""
+    begin, jobs, _ = env_setup
+    start = partial(begin, kind)
+    work = own_home / "work"
+
+    first = start()
+    first.says("said first")
+    session_id = first.record()["id"]
+
+    # 1. Idle session wake (AC 8): job ends while session is idle, wakes without any user prompt, runner exits immediately.
+    first.says(f"run: ./start-job idle-job {work / 'go-idle'}")
+    idle_pid = await_agent_known(jobs, "idle-job")
+    until(lambda: first.state() == "idle", lambda: f"{kind.name} never went idle")
+    if kind is Agy:
+        until(lambda: base_harness.ADAPTERS["agy"].terminal().holds_nothing(first.pane), lambda: f"agy input box not ready:\n{first.screen()}")
+    (work / "go-idle").write_text("")
+    await_runner_gone(idle_pid)
+    until(lambda: any("Job idle-job ended with exit 0" in s for s in Model.heard), lambda: f"idle {kind.name} not woken:\n{first.screen()}")
+    until(lambda: first.state() in ("idle", "background") and not mailbox.list_messages([mailbox.mail_dir(session_id)]), lambda: "idle wake did not finish cleanly")
+    assert Model.heard[-1].count("Job idle-job ended with exit 0") == 1, "idle wake doubled the end message"
+
+    # 2. Across /clear (or /new on pi) (AC 3).
+    first.says(f"run: ./start-job clear-job {work / 'go-clear'}")
+    clear_pid = await_agent_known(jobs, "clear-job")
+    old_ctx = first.context()
+    first.types(first.clear)
+    until(lambda: first.context() != old_ctx, lambda: f"{kind.name} did not clear:\n{first.screen()}")
+    (work / "go-clear").write_text("")
+    await_runner_gone(clear_pid)
+    if kind is Pi:
+        until(lambda: any("Job clear-job ended with exit 0" in s for s in Model.heard), lambda: f"pi missed mail after /new:\n{first.screen()}")
+    else:
+        # Either woken automatically in the cleared process or delivered on first prompt in the new context.
+        if not any("Job clear-job ended with exit 0" in s for s in Model.heard):
+            first.says("after clear")
+        assert any("Job clear-job ended with exit 0" in s for s in Model.heard), f"{kind.name} missed mail after /clear"
+    until(lambda: first.state() in ("idle", "background") and not mailbox.list_messages([mailbox.mail_dir(session_id)]), lambda: "clear mail not cleared")
+
+    # 3. Across handoff (`pickup.py`) (AC 3).
+    # On pi after `/new`, wait until the new context's record exists before running a new job, or start the job on the new context.
+    first.says(f"run: ./start-job handoff-job {work / 'go-handoff'}")
+    handoff_pid = await_agent_known(jobs, "handoff-job")
+    first.says("run: ./hand-off next")
+    first.closes()
+
+    second = start()
+    second.says("before pickup")
+    second.says("run: ./pickup agent/handoffs/next.md")
+    until(lambda: second.record()["id"] == session_id, lambda: f"pickup did not link to {session_id}")
+    (work / "go-handoff").write_text("")
+    await_runner_gone(handoff_pid)
+    until(lambda: any("Job handoff-job ended with exit 0" in s for s in Model.heard), lambda: f"{kind.name} missed mail after handoff:\n{second.screen()}")
+    until(lambda: second.state() in ("idle", "background") and not mailbox.list_messages([mailbox.mail_dir(session_id)]), lambda: "handoff mail not cleared")

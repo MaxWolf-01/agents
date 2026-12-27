@@ -38,14 +38,16 @@ def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux) -> t
         entry = next((s for s in live_list if s.pid == pid), None)
         if entry and entry.state not in ("idle", "background"):
             return False, f"agy process {pid} is {entry.state}"
-        to, why = reached(address, open_in(pid))
+        held = open_in(pid)
+        to, why = reached(address, held)
         if to:
             tagged = f"{text}\n[mx-mail:{msg_id}]" if msg_id else text
             if not (err := refused(tagged, to, WAKE_TIMEOUT)):
                 return True, to
             why = err
-        # Fall through to tmux pane wake only if agentapi was unavailable, not if no conversation matched.
-        if not to:
+        # Fall through to tmux pane wake when agentapi failed or no presence lock exists (e.g. `--no-server`);
+        # only stop early when presence locks exist for other conversations in this process.
+        if not to and held:
             return False, why
     for live in live_list:
         if live.id == session and live.interactive and runs(live) and live.state in ("idle", "background"):
