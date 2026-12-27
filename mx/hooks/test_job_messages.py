@@ -4,6 +4,7 @@ interactive Claude Code session running this checkout's mx plugin in a tmux serv
 
 import json
 import re
+import sys
 import time
 from pathlib import Path
 
@@ -117,15 +118,24 @@ def test_a_session_that_saw_a_jobs_end_gets_no_message_of_it(tmp_path: Path, job
 @pytest.mark.starts_process
 def test_a_session_whose_every_line_moves_to_job_starts_as_in_place(tmp_path: Path, jobs: Path) -> None:
     """Claude Code's own lines run under `job call` too: its shell snapshot is built, its environment reads give the
-    session its own pane, and a `cd` carries to the next call."""
+    session its own pane, a `cd` carries to the next call, and what runs in a call finds the session it is in."""
     (tmp_path / "sub").mkdir()
+    who = tmp_path / "who"
+    who.write_text(f"""#!{sys.executable}
+import os, sys
+sys.path.insert(0, {str(Path(__file__).parents[1] / "adapters")!r})
+import base_harness
+adapter, pid = base_harness.harness_process()
+print(adapter and adapter.name, str(pid) == os.environ["CLAUDE_PID"])
+""")
+    who.chmod(0o755)
     path, log = logged_job(tmp_path)
     s = Session(tmp_path, jobs, "--permission-mode", "default", "--allowedTools", "Bash", env={"PATH": path})
     try:
         s.turn("Run exactly these Bash commands, each as its own call after the one before has returned, and no other "
-               "command: `cd sub`, then `echo \"$TMUX_PANE\"; pwd; declare -F pkill`. Then reply with one line.")
+               "command: `cd sub`, then `echo \"$TMUX_PANE\"; pwd; declare -F pkill; ../who`. Then reply with one line.")
         # pkill is a function of Claude Code's shell snapshot, which a call has only where the snapshot was built.
-        assert json.dumps(f"{s.pane}\n{tmp_path / 'sub'}\npkill") in results(s.lines()), results(s.lines())
+        assert json.dumps(f"{s.pane}\n{tmp_path / 'sub'}\npkill\nclaude True") in results(s.lines()), results(s.lines())
         assert "a shell call" in log.read_text().splitlines(), "Claude Code's own lines ran under `job call`"
     finally:
         s.close()
