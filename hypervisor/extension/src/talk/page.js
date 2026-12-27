@@ -251,7 +251,7 @@ function draw(now) {
 	$("answers").replaceChildren(
 		...view.answers.toReversed().map(({ item, words, fate, why }) => {
 			const icon = make("span", { innerHTML: `<svg viewBox="0 0 24 24"><path d="${ICONS[fate]}"/></svg>` });
-			return make("li", { className: fate }, icon, make("div", {}, make("div", { textContent: `“${words}”` }), make("p", { className: "v-small", textContent: item }), ...(FATES[fate] ? [make("p", { className: "v-small fate", textContent: why ? `${FATES[fate]}: ${why}` : FATES[fate] })] : [])));
+			return make("li", { className: fate }, icon, make("div", {}, make("div", { textContent: `"${words}"` }), make("p", { className: "v-small", textContent: item }), ...(FATES[fate] ? [make("p", { className: "v-small fate", textContent: why ? `${FATES[fate]}: ${why}` : FATES[fate] })] : [])));
 		}),
 	);
 }
