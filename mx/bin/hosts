@@ -304,8 +304,8 @@ if command -v host-slots >/dev/null 2>&1 && read -r held slots < <(host-slots co
   echo "held=$held"
   echo "slots=$slots"
 fi
-if command -v slow-line >/dev/null 2>&1 && slow_line=$(slow-line status --json 2>/dev/null) && [ -n "$slow_line" ]; then
-  printf 'slow_line=%s\n' "${slow_line//$'\n'/ }"
+if command -v slow-line >/dev/null 2>&1 && slow_line=$(slow-line status --json 2>/dev/null); then
+  echo "slow_line=$slow_line"
 fi
 tmux list-panes -a -F 'worker=#{session_name}|#{pane_current_path}' 2>/dev/null | grep '^worker=dispatch-' | sort -u
 exit 0
@@ -398,7 +398,7 @@ def reading(entry: dict, answer: Answer) -> Reading:
 
 
 def positive_int(value: object) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+    return value if type(value) is int and value > 0 else None
 
 
 def parse_slow_line(raw: str | None) -> SlowLine | None:

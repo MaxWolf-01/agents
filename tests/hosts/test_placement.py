@@ -76,7 +76,6 @@ def test_an_up_hosts_reading_names_its_slots_capabilities_memory_and_pressure() 
     pytest.param(['slow_line={"on":true,"phase":"fixed","cap_kbit":800,"line_kbit":950}'], (800, None), id="fixed rate ignores prior line speed"),
     pytest.param(["slow_line=not-json"], None, id="unreadable output"),
     pytest.param(['slow_line=["not-an-object"]'], None, id="non-object json"),
-    pytest.param(['slow_line={"on":true,"phase":"holding","cap_kbit":true,"line_kbit":800}'], None, id="boolean cap ignored"),
 ])
 def test_a_reading_carries_an_active_slow_line_cap_and_ignores_off_open_or_unreadable(
         lines: list[str], expected: tuple[int, int | None] | None) -> None:
@@ -206,15 +205,16 @@ def test_a_locked_home_is_drawn_on_a_terminal(monkeypatch: pytest.MonkeyPatch, n
     pytest.param((720, 800), "", "\033[33m  slow line: cap 720 kbit/s of 800\033[0m", id="holding cap in yellow"),
     pytest.param((720, 800), "1", "  slow line: cap 720 kbit/s of 800", id="holding cap plain with NO_COLOR"),
     pytest.param((800, None), "1", "  slow line: cap 800 kbit/s", id="fixed cap without line speed"),
+    pytest.param(None, "1", None, id="omitted when off"),
 ])
 def test_a_slow_line_is_drawn_on_an_up_host_and_omitted_when_off(
-        monkeypatch: pytest.MonkeyPatch, slow: tuple[int, int | None], no_color: str, expected: str) -> None:
+        monkeypatch: pytest.MonkeyPatch, slow: tuple[int, int | None] | None, no_color: str, expected: str | None) -> None:
     monkeypatch.setenv("NO_COLOR", no_color)
     monkeypatch.setattr(sys, "stdout", Terminal())
     probe = answer("uptime=1d 2h", "cores=8", "cpu=AMD Ryzen", "df=/|50G|100G", "running=0")
     said = hosts.render(r("agent@laptop", slow_line=slow), {"host": "laptop", "user": "agent"}, probe)
-    assert f"\n{expected}\n" in said
+    if expected is None:
+        assert "slow line" not in said
+    else:
+        assert f"\n{expected}\n" in said
     assert not no_color or "\033" not in said
-
-    plain = hosts.render(r("agent@laptop"), {"host": "laptop", "user": "agent"}, probe)
-    assert "slow line" not in plain

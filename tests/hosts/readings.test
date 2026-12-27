@@ -29,11 +29,9 @@ case \$target in
     agent-hl@pc) PROCESSES=$scratch/agent-hl HELD_OF='2 6' HOME=$scratch/home exec bash -s ;;
     *@pc) HELD_OF="\${PC_HELD_OF:-2 6}" HOME=$scratch/home exec bash -s ;;
     *@zephylux)
-        if [ -n "\${ZEPHYLUX_SLOW_JSON:-}" ]; then
-            PATH="$scratch/slow-bin:\$PATH" SLOW_LINE_JSON="\$ZEPHYLUX_SLOW_JSON" SLOW_LINE_EXIT="\${ZEPHYLUX_SLOW_EXIT:-0}" \
-                HELD_OF="\${ZEPHYLUX_HELD_OF:-}" HOME=$scratch/home exec bash -s
-        fi
-        HELD_OF="\${ZEPHYLUX_HELD_OF:-}" HOME=$scratch/home exec bash -s ;;
+        [ -z "\${ZEPHYLUX_SLOW_JSON:-}" ] || PATH="$scratch/slow-bin:\$PATH"
+        SLOW_LINE_JSON="\${ZEPHYLUX_SLOW_JSON:-}" SLOW_LINE_EXIT="\${ZEPHYLUX_SLOW_EXIT:-0}" \
+            HELD_OF="\${ZEPHYLUX_HELD_OF:-}" HOME=$scratch/home exec bash -s ;;
     *) HOME=$scratch/home exec bash -s ;;
 esac
 EOF
