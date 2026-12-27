@@ -501,11 +501,22 @@ def test_message_arriving_in_turn_end_gap_wakes_session(
     first.says(f"run: ./start-job gap-job {work / 'go-gap'}")
     gap_pid = await_agent_known(jobs, "gap-job")
 
-    swept_before = mailbox.last_swept()[1]
+    last_before = first.record()["held"]["last"]
     arm.write_text("")
     first.types("enter turn-end gap")
+    def record_hook_running() -> bool:
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            with suppress(OSError):
+                if "record_hook.py" in (entry / "cmdline").read_text(errors="replace"):
+                    return True
+        return False
     try:
-        until(lambda: entered.exists() and mailbox.last_swept()[1] > swept_before, lambda: f"{gap_kind.name} never reached turn-end gap:\n{first.screen()}")
+        until(
+            lambda: entered.exists() and first.record()["held"]["last"] > last_before and not record_hook_running(),
+            lambda: f"{gap_kind.name} never reached turn-end gap:\n{first.screen()}",
+        )
         assert first.state() == "busy", f"expected busy in turn-end gap, got {first.state()!r}"
 
         # End the job inside the gap: record_hook.py already looked, and the harness is still `busy`.

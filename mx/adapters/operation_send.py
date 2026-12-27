@@ -19,7 +19,7 @@ from operation_sessions import LiveSession, began, live_sessions, registries
 ADAPTER_DEFINES = ("send", "address", "wake")
 
 # How a message to an address went: in the session's mailbox, or no way to reach the session.
-SENT, NO_WAY, DEADLINE, NOT_TAKEN = 0, 3, 5, 6
+SENT, NO_WAY, NOT_TAKEN = 0, 3, 6
 
 # Turn-end hooks (`stop_hook.py` timeout 30 s) run while the session still shows `busy`; a message deposited after
 # `record_hook.py` looked would otherwise leave the session idle once those hooks finish.

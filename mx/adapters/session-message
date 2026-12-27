@@ -16,8 +16,6 @@ in the mailbox until the session starts, prompts, or ends its turn.
 
 `shown` marks a job's end as already shown directly to the session that started it and removes its unread mail.
 
-`sweep` delivers any unmailed ended or cut-off jobs on this machine into their sessions' mailboxes and expires old mail.
-
 Exit codes of `send`:
 
     0  the message is in the session's mailbox (or held in the job directory while deliveries are stopped)
@@ -27,7 +25,6 @@ Examples:
 
     session-message address
     session-message send 'Job build ended with exit 0.' --to "$(session-message address | tail -n 1)" --sender 'job build'
-    session-message sweep
 """
 
 import json
@@ -80,14 +77,6 @@ def mark_shown(job_dir: Path, to: str, msg_id: str, reads_stdout: bool) -> int:
     parsed = json.loads(to)
     raw = str(parsed.get("session") or meta.get("session") or "")
     mailbox.remove_message(mailbox.resolve_session(raw), target_id, raw)
-    return 0
-
-
-def run_sweep() -> int:
-    wake = lambda session_id, agent, msg: base_harness.wake_session(session_id, agent, msg["body"], msg["id"])
-    delivered = mailbox.sweep_jobs(wake_fn=wake)
-    mailbox.expire_mail()
-    print(f"swept {len(delivered)}")
     return 0
 
 
@@ -157,14 +146,8 @@ def command():
         def run(self) -> int:
             return mark_shown(self.job_dir, self.to, self.id, self.reads_stdout)
 
-    @dataclass
-    class Sweep:
-        """Deliver unmailed ended or cut-off jobs on this machine and expire mail older than 30 days."""
-
-        run = staticmethod(run_sweep)
-
     return tyro.extras.subcommand_cli_from_dict(
-        {"address": Address, "is": Is, "send": Send, "shown": Shown, "sweep": Sweep},
+        {"address": Address, "is": Is, "send": Send, "shown": Shown},
         description=__doc__,
     )
 

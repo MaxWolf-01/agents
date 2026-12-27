@@ -195,7 +195,7 @@ def test_is_at_matches_same_lasting_session_across_clear_and_handoff(own_home: P
     assert base_harness.is_at(theirs) is True
 
 
-def test_session_message_script_shown_and_sweep(own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+def test_session_message_script_shown(own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     mod = runpy.run_path(str(Path(__file__).with_name("session-message")))
     jobs = tmp_path / "jobs"
     monkeypatch.setenv("JOB_STATE_DIR", str(jobs))
@@ -213,12 +213,6 @@ def test_session_message_script_shown_and_sweep(own_home: Path, tmp_path: Path, 
         runpy.run_path(str(Path(__file__).with_name("session-message")), run_name="__main__")
     assert exited3.value.code == 0
     assert (d / "told").exists() and not mailbox.mail_dir(CTX1).exists()
-
-    # `sweep` delivers unmailed jobs.
-    make_job(jobs, "lint", status=f"exit=1 ended={mailbox.iso(1_800_000_005.0)} secs=5\n", job_id="jid-lint")
-    monkeypatch.setattr(base_harness, "wake_session", lambda *a: (False, "closed"))
-    assert mod["run_sweep"]() == 0
-    assert "swept 1" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

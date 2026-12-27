@@ -730,7 +730,8 @@ def sweep_jobs(
         delivered.append(msg | {"session": target, "agent": agent})
         if wake_fn is not None and msg.get("wake"):
             wake_fn(target, agent, msg)
-    write_atomic(swept_file(), json.dumps({"boot": boot, "at": at}) + "\n")
+    if not skip_old_ended or delivered:
+        write_atomic(swept_file(), json.dumps({"boot": boot, "at": at}) + "\n")
     return delivered
 
 
