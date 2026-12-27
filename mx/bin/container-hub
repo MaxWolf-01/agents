@@ -359,9 +359,10 @@ the last 7 days, each a link to its file. The host that reads the most homes cou
 a click on "table", turns the charts into tables that copy as text with the tickets.
 
 The start form offers the profiles ~/.config/container-hub/profiles.json declares: {"default": NAME, "profiles": {NAME:
-{"dir": its account directory, "paths": [the directories whose projects start under it], "colour": blue, violet, cyan,
-rose or olive, "hidden": whether the form leaves it out}, ...}}, `~` the home directory. Without that file, each account
-directory with sessions is a profile.
+{"dir": its account directory, "paths": [the directories whose projects start under it], "words": [what tells a text
+on the work of the employer whose profile it is, its name alone where left out: mx/skills/handoff/employers.py],
+"colour": blue, violet, cyan, rose or olive, "hidden": whether the form leaves it out}, ...}}, `~` the home directory.
+Without that file, each account directory with sessions is a profile.
 
 Examples:
 

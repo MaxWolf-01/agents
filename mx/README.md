@@ -258,7 +258,7 @@ The workflow's own machinery.
 | [`/mx:triage`](skills/triage/SKILL.md) | the proposed tickets grouped by cause, and only the design calls put to you |
 | [`/mx:retro`](skills/retro/SKILL.md) | the repo's living report, kept by a retro that runs once its repos have taken enough merges |
 | [`/mx:handoff`](skills/handoff/SKILL.md) | compact the session into a file a fresh one starts from |
-| [`/mx:pickup`](skills/pickup/SKILL.md) | start a session from a handoff |
+| [`/mx:pickup`](skills/pickup/SKILL.md) | start a session from a handoff; what you raised in the one before and nobody took up becomes a ticket |
 | [`/mx:wrap`](skills/wrap/SKILL.md) | close a session |
 | [`/mx:codex`](skills/codex/SKILL.md) | a second opinion from a different model family |
 | [`/mx:tmux`](skills/tmux/SKILL.md) | run what might not come back on its own in tmux |
