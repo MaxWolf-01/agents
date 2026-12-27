@@ -317,11 +317,8 @@ def clear_delivered(folders: list[Path], transcripts: list[Path]) -> list[tuple[
     return remaining
 
 
-def is_unread(session_id: str, msg_id: str, context_id: str = "") -> bool:
-    """Whether `msg_id` still waits in `session_id`'s mailbox and is not yet recorded in its transcript(s)."""
-    folders = mailboxes_for(session_id, context_id)
-    if not folders:
-        return False
+def session_transcripts(session_id: str, context_id: str = "") -> list[Path]:
+    """Transcripts of `session_id` (and `context_id` when unrecorded), newest context first."""
     rec = record_in(records(), session_id) or (by_context(context_id) if context_id else None) or by_context(session_id)
     transcripts = transcripts_of_session(None, rec)
     if not transcripts:
@@ -330,7 +327,15 @@ def is_unread(session_id: str, msg_id: str, context_id: str = "") -> bool:
                 if (found := transcript_of(home, cid)) and found.is_file():
                     transcripts.append(found)
                     break
-    remaining = clear_delivered(folders, transcripts)
+    return transcripts
+
+
+def is_unread(session_id: str, msg_id: str, context_id: str = "") -> bool:
+    """Whether `msg_id` still waits in `session_id`'s mailbox and is not yet recorded in its transcript(s)."""
+    folders = mailboxes_for(session_id, context_id)
+    if not folders:
+        return False
+    remaining = clear_delivered(folders, session_transcripts(session_id, context_id))
     return any(msg["id"] == msg_id for _, msg in remaining)
 
 

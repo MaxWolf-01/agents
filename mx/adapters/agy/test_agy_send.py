@@ -85,8 +85,8 @@ def test_a_message_goes_to_the_session_a_subagents_command_was_started_in(agy: A
     agy.runs("exec 9>&-")
     assert agy.send(address, "m2") == (SENT, f"the mailbox of session {FIRST}")
     assert agy.received.read_text() == (
-        f"agentapi|send-message|{FIRST}|{END}\n[mx-mail:m1]|"
-        f"agentapi|send-message|{SECOND}|{END}\n[mx-mail:m2]|"
+        f"agentapi|send-message|{FIRST}|{agy_send.WAKE_NUDGE}|"
+        f"agentapi|send-message|{SECOND}|{agy_send.WAKE_NUDGE}|"
     )
 
 
@@ -153,7 +153,9 @@ def test_wake_skips_busy_or_waiting_process_and_wakes_idle_via_agentapi_or_pane(
     monkeypatch.setattr(agy_send.Terminal, "holds_nothing", lambda self, pane: False)
     assert agy_send.wake(END, holding, "m1", tmux=pane_of(os.getpid())) == (False, "the input box in tmux pane %7 holds something")
 
-    # Process running with no matching open conversation skips waking.
+    # Process running with other open conversations stops early; empty presence locks fall through to tmux pane.
+    monkeypatch.setattr(agy_send, "open_in", lambda pid: [SECOND, SUBAGENT])
+    assert agy_send.wake(END, holding, "m1", tmux=pane_of(os.getpid()))[0] is False
     monkeypatch.setattr(agy_send, "open_in", lambda pid: [])
     assert agy_send.wake(END, holding, "m1", tmux=pane_of(os.getpid()))[0] is False
 

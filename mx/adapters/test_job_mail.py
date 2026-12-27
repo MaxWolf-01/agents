@@ -3,10 +3,13 @@
 Run: make test TESTS=mx/adapters/test_job_mail.py
 """
 
+import contextlib
 import json
 import os
 import runpy
 import sys
+import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -331,3 +334,159 @@ def test_sweep_runner_and_session_hook_race_never_doubles_wake_or_delivery(
         run_sweep()
         assert wakes == ["jid-race"]
         assert len(deliveries) == 1
+
+
+def _write_claude_reg(home: Path, pid: int, ctx: str, status: str | None) -> Path:
+    reg_dir = home / ".claude" / "sessions"
+    reg_dir.mkdir(parents=True, exist_ok=True)
+    entry: dict[str, object] = {"pid": pid, "sessionId": ctx, "tmux": "work:@0.%7", "entrypoint": "cli"}
+    if status is not None:
+        entry["status"] = status
+    path = reg_dir / f"{pid}.json"
+    tmp = path.with_suffix(".new")
+    tmp.write_text(json.dumps(entry))
+    tmp.replace(path)
+    return path
+
+
+@contextlib.contextmanager
+def _sync_select(monkeypatch: pytest.MonkeyPatch) -> Iterator[threading.Event]:
+    entered = threading.Event()
+    real_select = operation_send.select.select
+
+    def watching(*args: object) -> object:
+        entered.set()
+        return real_select(*args)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(operation_send.select, "select", watching)
+        yield entered
+
+
+def test_wake_in_turn_end_gap_waits_on_event_for_idle_or_read(
+    own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A message arriving while a session is busy or starting waits on kernel events until idle, read, dialog, or deadline."""
+    pid = os.getpid()
+    started = base_harness.began(pid)
+    make_record(SESSION, CTX1, harness="claude", pid=pid)
+    claude_dir = own_home / ".claude" / "projects" / "proj"
+    claude_dir.mkdir(parents=True)
+    transcript = claude_dir / f"{CTX1}.jsonl"
+    transcript.write_text("")
+    addr = {"base": "claude", "pid": pid, "started": started, "session": CTX1, "pane": "%7"}
+    claude_adapter = next(a for a in base_harness.implementing("send") if a.name == "claude")
+
+    wakes: list[str] = []
+
+    def fake_wake(text: str, target_addr: dict, mid: str = "") -> tuple[bool, str]:
+        entry = operation_send._live_entry(target_addr)
+        if entry is None:
+            return False, "the session in tmux pane %7 is starting"
+        if entry.state not in ("idle", "background"):
+            return False, f"the session in tmux pane %7 is {entry.state}"
+        wakes.append(mid)
+        return True, "%7"
+
+    monkeypatch.setattr(claude_adapter, "wake", fake_wake)
+
+    # 1. Turn-end gap: session is `busy` (turn-end hook already looked), then flips to `idle` -> wakes on inotify.
+    mailbox.deposit(SESSION, {"id": "m-gap", "about": "job:m-gap", "from": "job b", "subject": "s", "body": "ended", "at": 1.0, "wake": True})
+    _write_claude_reg(own_home, pid, CTX1, "busy")
+    with _sync_select(monkeypatch) as entered:
+        t = threading.Thread(target=lambda: (entered.wait(15), _write_claude_reg(own_home, pid, CTX1, "idle")))
+        t.start()
+        try:
+            assert operation_send.wake_session(SESSION, addr, "ended", "m-gap", wait=15.0) == (True, "%7")
+        finally:
+            entered.set()
+            t.join(15)
+    assert wakes == ["m-gap"]
+
+    # 2. Message read while busy: turn-end hook writes `[mx-mail:m-read]` to transcript -> stops waiting without waking.
+    mailbox.deposit(SESSION, {"id": "m-read", "about": "job:m-read", "from": "job b", "subject": "s", "body": "ended", "at": 2.0, "wake": True})
+    _write_claude_reg(own_home, pid, CTX1, "busy")
+    with _sync_select(monkeypatch) as entered:
+        def write_transcript() -> None:
+            if entered.wait(15):
+                with transcript.open("a") as f:
+                    f.write(json.dumps({"content": "[mx-mail:m-read]"}) + "\n")
+        t = threading.Thread(target=write_transcript)
+        t.start()
+        try:
+            assert operation_send.wake_session(SESSION, addr, "ended", "m-read", wait=15.0) == (False, "already delivered")
+        finally:
+            entered.set()
+            t.join(15)
+    assert wakes == ["m-gap"]
+
+    # 3. Starting session (no registry file yet -> `is starting`) creates registry file as `idle` -> wakes on inotify.
+    (own_home / ".claude" / "sessions" / f"{pid}.json").unlink()
+    mailbox.deposit(SESSION, {"id": "m-start", "about": "job:m-start", "from": "job b", "subject": "s", "body": "ended", "at": 3.0, "wake": True})
+    with _sync_select(monkeypatch) as entered:
+        t = threading.Thread(target=lambda: (entered.wait(15), _write_claude_reg(own_home, pid, CTX1, "idle")))
+        t.start()
+        try:
+            assert operation_send.wake_session(SESSION, addr, "ended", "m-start", wait=15.0) == (True, "%7")
+        finally:
+            entered.set()
+            t.join(15)
+    assert wakes == ["m-gap", "m-start"]
+
+    # 4. Session moves from `busy` to `waiting` (dialog) -> stops immediately without waiting for deadline.
+    mailbox.deposit(SESSION, {"id": "m-dlg", "about": "job:m-dlg", "from": "job b", "subject": "s", "body": "ended", "at": 4.0, "wake": True})
+    _write_claude_reg(own_home, pid, CTX1, "busy")
+    with _sync_select(monkeypatch) as entered:
+        t = threading.Thread(target=lambda: (entered.wait(15), _write_claude_reg(own_home, pid, CTX1, "waiting")))
+        t.start()
+        try:
+            assert operation_send.wake_session(SESSION, addr, "ended", "m-dlg", wait=15.0) == (False, "session is waiting")
+        finally:
+            entered.set()
+            t.join(15)
+
+    # 5. Session stays `busy` past deadline -> times out cleanly and keeps unread message in mailbox.
+    _write_claude_reg(own_home, pid, CTX1, "busy")
+    ok, why = operation_send.wake_session(SESSION, addr, "ended", "m-dlg", wait=0.05)
+    assert ok is False and "busy" in why
+    assert mailbox.is_unread(SESSION, "m-dlg", CTX1) is True
+
+    # 6. `wait=0` does not wait; non-busy failure (waiting) does not wait.
+    assert operation_send.wake_session(SESSION, addr, "ended", "m-dlg", wait=0) == (False, "the session in tmux pane %7 is busy")
+    _write_claude_reg(own_home, pid, CTX1, "waiting")
+    assert operation_send.wake_session(SESSION, addr, "ended", "m-dlg", wait=5.0) == (False, "the session in tmux pane %7 is waiting")
+
+
+def test_wait_and_wake_edge_cases(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Covers inotify failure, closed/missing target during wait, dead pid fallback, and zero-remaining deadline."""
+    pid = os.getpid()
+    started = base_harness.began(pid)
+    addr = {"base": "claude", "pid": pid, "started": started, "session": CTX1, "pane": "%7"}
+    _write_claude_reg(own_home, pid, CTX1, "busy")
+
+    # inotify unavailable + no pid -> fds empty -> returns last_why immediately.
+    with monkeypatch.context() as mp:
+        mp.setattr(operation_send, "_inotify_init", lambda _libc: -1)
+        assert operation_send._wait_and_wake(SESSION, addr, CTX1, "hi", "", 0, "busy", 1.0) == (False, "busy")
+
+    # Target disappears while waiting (no record, no fallback).
+    assert operation_send._wait_and_wake("missing-session", None, "", "hi", "", pid, "busy", 1.0) == (False, "session is closed")
+
+    # Session closes (no registry entry, dead pid) before select -> returns last_why immediately.
+    dead_addr = {"base": "claude", "pid": DEAD_PID, "started": "1", "session": "other-ctx", "pane": "%7"}
+    assert operation_send._wait_and_wake("missing-session", dead_addr, "other-ctx", "hi", "", DEAD_PID, "was busy", 1.0) == (False, "was busy")
+
+    # Immediate deadline exhaustion (`wait=0` inside `_wait_and_wake`).
+    assert operation_send._wait_and_wake(SESSION, addr, CTX1, "hi", "", pid, "still busy", 0.0) == (False, "still busy")
+
+    # Unrecorded fallback by context id in `_live_entry` and `inotify` not in `ready` (e.g. pidfd readable).
+    assert operation_send._live_entry({"pid": DEAD_PID, "started": "1", "session": CTX1}) is not None
+    monkeypatch.setattr(operation_send.select, "select", lambda fds, *_: ([fds[-1]], [], []))
+    monkeypatch.setattr(operation_send, "_busy_or_starting", lambda _a, _w: (True, pid))
+    calls = {"n": 0}
+    real_monotonic = operation_send.time.monotonic
+    def step_clock() -> float:
+        calls["n"] += 1
+        return real_monotonic() + (10.0 if calls["n"] > 2 else 0.0)
+    monkeypatch.setattr(operation_send.time, "monotonic", step_clock)
+    assert operation_send._wait_and_wake(SESSION, addr, CTX1, "hi", "", pid, "still busy", 1.0) == (False, "still busy")

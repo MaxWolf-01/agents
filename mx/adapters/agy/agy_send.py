@@ -12,6 +12,9 @@ from base_harness import LiveSession, Tmux, Unreachable, began, holds, own_tmux,
 
 HOLDS = ("agentapi", "ANTIGRAVITY_AGENTAPI_EXE")
 WAKE_TIMEOUT = 3.0
+# agy runs PreInvocation before writing an agentapi message into transcript_full.jsonl, so PreInvocation delivers the
+# waiting mail from the mailbox and agentapi only wakes the idle turn.
+WAKE_NUDGE = "New mail arrived."
 
 
 def send(session: LiveSession, text: str, sender: str) -> None:
@@ -28,9 +31,9 @@ def address() -> dict:
 def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux) -> tuple[bool, str]:
     """Wake an idle agy session once, without waiting.
 
-    Where the original process still holds the session and is idle, `agentapi` sends the message with its `[mx-mail:]`
-    mark so `PreInvocation` sees it in the transcript and does not double it. Otherwise, if an idle resumed process
-    sits in a tmux pane with an empty input box, types `text` there once.
+    Where the original process still holds the session and is idle, `agentapi` wakes it with `WAKE_NUDGE` when `msg_id`
+    names a mailbox message (delivered by `PreInvocation`), or `text` directly otherwise. Otherwise, if an idle resumed
+    process sits in a tmux pane with an empty input box, types `text` there once.
     """
     pid, session = int(address.get("pid") or 0), str(address.get("session") or "")
     live_list = list(registered(home()))
@@ -41,8 +44,8 @@ def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux) -> t
         held = open_in(pid)
         to, why = reached(address, held)
         if to:
-            tagged = f"{text}\n[mx-mail:{msg_id}]" if msg_id else text
-            if not (err := refused(tagged, to, WAKE_TIMEOUT)):
+            payload = WAKE_NUDGE if msg_id else text
+            if not (err := refused(payload, to, WAKE_TIMEOUT)):
                 return True, to
             why = err
         # Fall through to tmux pane wake when agentapi failed or no presence lock exists (e.g. `--no-server`);

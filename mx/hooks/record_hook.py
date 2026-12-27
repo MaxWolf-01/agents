@@ -47,7 +47,7 @@ def main(deadline: float = DEADLINE) -> None:
 
 def wake_other(session_id: str, agent: dict | None, msg: dict) -> None:
     with suppress(Exception):
-        wake_session(session_id, agent, msg["body"], msg["id"])
+        wake_session(session_id, agent, msg["body"], msg["id"], wait=0)
 
 
 def kept(event) -> dict[str, str]:

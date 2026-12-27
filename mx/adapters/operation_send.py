@@ -1,22 +1,31 @@
 """Give a session a message from outside it: store it in the session's mailbox and wake the session if idle."""
 
 import contextlib
+import ctypes
 import json
 import os
 import secrets
+import select
 import time
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import mailbox
 from base_harness import holding, implementing
 from operation_hook import current
 from operation_record import by_context, is_open, record_in, records
-from operation_sessions import LiveSession, began
+from operation_sessions import LiveSession, began, live_sessions, registries
 
 ADAPTER_DEFINES = ("send", "address", "wake")
 
 # How a message to an address went: in the session's mailbox, or no way to reach the session.
 SENT, NO_WAY, DEADLINE, NOT_TAKEN = 0, 3, 5, 6
+
+# Turn-end hooks (`stop_hook.py` timeout 30 s) run while the session still shows `busy`; a message deposited after
+# `record_hook.py` looked would otherwise leave the session idle once those hooks finish.
+TURN_END_WAIT = 35.0
+# IN_MODIFY | IN_ATTRIB | IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR
+_IN_WATCH = 0x2 | 0x4 | 0x8 | 0x40 | 0x80 | 0x100 | 0x200 | 0x400 | 0x800 | 0x1000000
 
 
 class Unreachable(Exception):
@@ -69,16 +78,7 @@ def reads(fd: int) -> bool:
     return False
 
 
-def wake_session(session_id: str, fallback_address: dict | None, text: str, msg_id: str = "") -> tuple[bool, str]:
-    """Wake an idle session on this machine once, without waiting.
-
-    Where a session record says which base harness and process currently holds the session (including after a `/clear`,
-    resume or handoff), that adapter wakes it; otherwise falls back to `fallback_address`. Skips waking when `msg_id`
-    is no longer unread in the session's mailbox or already stands in its transcript.
-    """
-    fallback_ctx = str(fallback_address.get("session") or "") if fallback_address else ""
-    if msg_id and not mailbox.is_unread(session_id, msg_id, fallback_ctx):
-        return False, "already delivered"
+def _resolve_target(session_id: str, fallback_address: dict | None) -> tuple[object | None, dict | None]:
     rec = record_in(records(), session_id)
     if rec and is_open(rec):
         held = rec["held"]
@@ -90,13 +90,139 @@ def wake_session(session_id: str, fallback_address: dict | None, text: str, msg_
             }
             if fallback_address and fallback_address.get("base") == harness_name and fallback_address.get("pid") == held["pid"]:
                 current_addr = fallback_address | current_addr
-            return adapter.wake(text, current_addr, msg_id)
+            return adapter, current_addr
     if fallback_address:
         base = fallback_address.get("base")
         adapter = next((a for a in implementing("send") if a.name == base), None)
         if adapter is not None:
-            return adapter.wake(text, fallback_address, msg_id)
-    return False, "session is closed"
+            return adapter, fallback_address
+    return None, None
+
+
+def _live_entry(addr: dict) -> LiveSession | None:
+    pid, started, ctx = int(addr.get("pid") or 0), addr.get("started"), str(addr.get("session") or "")
+    live = live_sessions()
+    if pid and (now_began := began(pid)) is not None and (not started or now_began == started):
+        if entry := next((s for s in live if s.pid == pid), None):
+            return entry
+    return next((s for s in live if ctx and s.id == ctx), None)
+
+
+def _busy_or_starting(addr: dict, why: str) -> tuple[bool, int]:
+    entry = _live_entry(addr)
+    if entry is not None:
+        return entry.state in ("busy", "starting"), entry.pid
+    pid = int(addr.get("pid") or 0)
+    if pid and began(pid) is not None and why.endswith((" is busy", " is starting")):
+        return True, pid
+    return False, 0
+
+
+def _watch_dirs(session_id: str, fallback_ctx: str) -> list[Path]:
+    dirs: list[Path] = [records()]
+    for reg in registries():
+        dirs.append(reg if reg.is_dir() else reg.parent)
+    dirs.extend(mailbox.mailboxes_for(session_id, fallback_ctx))
+    dirs.extend(t.parent for t in mailbox.session_transcripts(session_id, fallback_ctx))
+    return [d for d in dict.fromkeys(dirs) if d.is_dir()]
+
+
+def _inotify_init(libc: ctypes.CDLL) -> int:
+    return int(libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC))
+
+
+@contextlib.contextmanager
+def _event_watch(dirs: Iterable[Path], pid: int) -> Iterator[tuple[int, list[int]]]:
+    """Watch `dirs` with inotify and `pid` with pidfd; yields `(inotify_fd, selectable_fds)`."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    ifd = _inotify_init(libc)
+    fds: list[int] = []
+    try:
+        if ifd >= 0:
+            fds.append(ifd)
+            for directory in dict.fromkeys(dirs):
+                libc.inotify_add_watch(ifd, os.fsencode(directory), _IN_WATCH)
+        if pid > 0:
+            with contextlib.suppress(OSError):
+                fds.append(os.pidfd_open(pid))
+        yield ifd, fds
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+def _drain_inotify(fd: int) -> None:
+    with contextlib.suppress(BlockingIOError):
+        while True:
+            os.read(fd, 65536)
+
+
+def _wait_and_wake(
+    session_id: str,
+    fallback_address: dict | None,
+    fallback_ctx: str,
+    text: str,
+    msg_id: str,
+    pid: int,
+    last_why: str,
+    wait: float,
+) -> tuple[bool, str]:
+    """Wait on kernel events for a busy or starting session to go idle or read `msg_id`, bounded by `wait`."""
+    deadline = time.monotonic() + wait
+    with _event_watch(_watch_dirs(session_id, fallback_ctx), pid) as (ifd, fds):
+        if not fds:
+            return False, last_why
+        while True:
+            if msg_id and not mailbox.is_unread(session_id, msg_id, fallback_ctx):
+                return False, "already delivered"
+            adapter, addr = _resolve_target(session_id, fallback_address)
+            if adapter is None or addr is None:
+                return False, "session is closed"
+            entry = _live_entry(addr)
+            if entry is not None and entry.state in ("idle", "background"):
+                return adapter.wake(text, addr, msg_id)
+            still_busy, _ = _busy_or_starting(addr, last_why)
+            if not still_busy:
+                return False, last_why if entry is None else f"session is {entry.state}"
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False, last_why
+            ready = select.select(fds, [], [], left)[0]
+            if not ready:
+                return False, last_why
+            if ifd in ready:
+                _drain_inotify(ifd)
+
+
+def wake_session(
+    session_id: str,
+    fallback_address: dict | None,
+    text: str,
+    msg_id: str = "",
+    *,
+    wait: float = TURN_END_WAIT,
+) -> tuple[bool, str]:
+    """Wake an idle session on this machine once, or wait for a busy/starting session through its turn-end hook gap.
+
+    Where a session record says which base harness and process currently holds the session (including after a `/clear`,
+    resume or handoff), that adapter wakes it; otherwise falls back to `fallback_address`. Skips waking when `msg_id`
+    is no longer unread in the session's mailbox or already stands in its transcript. When the session is `busy` or
+    `starting`, waits on kernel events (inotify + pidfd) until it becomes idle, reads the message, exits, or `wait`
+    seconds pass.
+    """
+    fallback_ctx = str(fallback_address.get("session") or "") if fallback_address else ""
+    if msg_id and not mailbox.is_unread(session_id, msg_id, fallback_ctx):
+        return False, "already delivered"
+    adapter, addr = _resolve_target(session_id, fallback_address)
+    if adapter is None or addr is None:
+        return False, "session is closed"
+    ok, why = adapter.wake(text, addr, msg_id)
+    if ok or wait <= 0:
+        return ok, why
+    busy, pid = _busy_or_starting(addr, why)
+    if not busy:
+        return False, why
+    return _wait_and_wake(session_id, fallback_address, fallback_ctx, text, msg_id, pid, why, wait)
 
 
 def deliver(

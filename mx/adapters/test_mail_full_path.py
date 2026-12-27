@@ -462,3 +462,61 @@ def test_idle_wake_clear_and_handoff_deliver_job_ends(
     await_runner_gone(handoff_pid)
     until(lambda: any("Job handoff-job ended with exit 0" in s for s in Model.heard), lambda: f"{kind.name} missed mail after handoff:\n{second.screen()}")
     until(lambda: second.state() in ("idle", "background") and not mailbox.list_messages([mailbox.mail_dir(session_id)]), lambda: "handoff mail not cleared")
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("gap_kind", [p for p in HARNESSES if p.values[0] in (Claude, Agy)])
+def test_message_arriving_in_turn_end_gap_wakes_session(
+    env_setup: tuple[Callable[..., Real], Path, Path], gap_kind: type[Real], own_home: Path
+) -> None:
+    """A job end deposited after the turn-end hook looked and before the session shows idle still wakes it once."""
+    begin, jobs, _ = env_setup
+    work = own_home / "work"
+    arm, entered, release = work / "gap-arm", work / "in-gap", work / "gap-release"
+    hook = work / "gap-hook"
+    hook.write_text(
+        f"#!/bin/sh\n"
+        f'if [ -e "{arm}" ]; then\n'
+        f'  touch "{entered}"\n'
+        f'  until [ -e "{release}" ]; do sleep 0.05; done\n'
+        f"fi\n"
+        f'if [ "$#" -gt 0 ]; then exec "$@"; fi\n'
+    )
+    hook.chmod(0o755)
+
+    if gap_kind is Claude:
+        settings_path = own_home / ".claude/settings.json"
+        settings = json.loads(settings_path.read_text())
+        settings["hooks"] = {"Stop": [{"hooks": [{"type": "command", "command": str(hook), "timeout": 30}]}]}
+        settings_path.write_text(json.dumps(settings))
+    else:
+        hooks_path = own_home / ".gemini/config/plugins/mx/hooks.json"
+        hooks = json.loads(hooks_path.read_text())
+        hooks["sessions"]["Stop"][0]["command"] = f"env -u CLAUDE_CODE_SESSION_ID {hook} ./adapters/agy/agy_registry.py"
+        hooks_path.write_text(json.dumps(hooks))
+
+    first = begin(gap_kind)
+    first.says("said first")
+    session_id = first.record()["id"]
+    first.says(f"run: ./start-job gap-job {work / 'go-gap'}")
+    gap_pid = await_agent_known(jobs, "gap-job")
+
+    swept_before = mailbox.last_swept()[1]
+    arm.write_text("")
+    first.types("enter turn-end gap")
+    try:
+        until(lambda: entered.exists() and mailbox.last_swept()[1] > swept_before, lambda: f"{gap_kind.name} never reached turn-end gap:\n{first.screen()}")
+        assert first.state() == "busy", f"expected busy in turn-end gap, got {first.state()!r}"
+
+        # End the job inside the gap: record_hook.py already looked, and the harness is still `busy`.
+        (work / "go-gap").write_text("")
+        until(lambda: (jobs / "gap-job" / "mailed").exists(), lambda: "gap-job was never mailed")
+        assert first.state() == "busy"
+    finally:
+        arm.unlink(missing_ok=True)
+        release.write_text("")
+
+    await_runner_gone(gap_pid)
+    until(lambda: any("Job gap-job ended with exit 0" in s for s in Model.heard), lambda: f"{gap_kind.name} left asleep after turn-end gap:\n{first.screen()}")
+    until(lambda: first.state() in ("idle", "background") and not mailbox.list_messages([mailbox.mail_dir(session_id)]), lambda: "gap wake did not clear mail")
+    assert Model.heard[-1].count("Job gap-job ended with exit 0") == 1, "turn-end gap wake doubled the end message"

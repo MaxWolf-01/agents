@@ -1047,7 +1047,8 @@ def test_record_hook_delivers_mail_on_prompt_and_turn_end_and_sweeps_for_pi_and_
         f"awake=0\ntty=0\nuntil_stopped=0\nonly_failure=0\nsession={session_id}\nagent=\nunknown=\norigin=\ncall=0\nas=\ncmd=true\n"
     )
     woken: list[str] = []
-    def boom_wake(sid: str, _a: dict | None, _t: str, _mid: str = "") -> tuple[bool, str]:
+    def boom_wake(sid: str, _a: dict | None, _t: str, _mid: str = "", *, wait: float = 0) -> tuple[bool, str]:
+        assert wait == 0
         woken.append(sid)
         raise RuntimeError("wake failed")
     here.patch.setattr(record_hook, "wake_session", boom_wake)
