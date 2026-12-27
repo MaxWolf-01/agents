@@ -235,6 +235,14 @@ _Avoid_: short form, short id, handle, number, code (bare, where source code cou
 What mx keeps of a session on the machine it runs on: its id, its code, its names, every context it has had, and which process goes on with it.
 _Avoid_: registry entry (a base harness's of a process), transcript
 
+**Pause**:
+The time from a session's last call of its model to the next, or to the end of its context.
+_Avoid_: idle time, gap, break
+
+**Renewal**:
+A reading of an idle session's whole context that keeps its prompt cache alive and leaves nothing in the session.
+_Avoid_: refresh, ping, keep-alive
+
 **Smart zone**:
 The stretch of a context window within which reasoning stays sharp; the limit is a fraction of the window, not a feeling.
 _Avoid_: context budget, token budget

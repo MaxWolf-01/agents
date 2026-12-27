@@ -186,7 +186,7 @@ class Claude(Harness):
     def registers(self, status: str) -> None:
         entry = self.pages() / "sessions" / f"{self.pid}.json"
         entry.parent.mkdir(parents=True, exist_ok=True)
-        entry.write_text(json.dumps({"pid": self.pid, "sessionId": self.context, "status": status, "procStart": self.began, "kind": "interactive"}))
+        entry.write_text(json.dumps({"pid": self.pid, "sessionId": self.context, "status": status, "procStart": self.began, "kind": "interactive", "cwd": str(self.machine.cwd)}))
 
     def event(self, event: str, matched: str = "", deadline: float = 4, **fields: object) -> Said:
         manifest = json.loads((MX / "hooks" / "hooks.json").read_text())["hooks"][event]
