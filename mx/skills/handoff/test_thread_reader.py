@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pytest", "tyro", "pyyaml", "markdown-it-py[linkify]"]
+# dependencies = ["hypothesis", "pytest", "tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
 """Checks for `thread_reader.py` and for the pickup that starts it. Run: uv run test_thread_reader.py
 
@@ -20,6 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from hypothesis import given, strategies as st
 
 import agent_repo
 import found_threads
@@ -54,6 +55,7 @@ class Machine:
         self.model: Callable[[], tuple[int, str, str]] = lambda: (0, json.dumps({"structured_output": self.answer, "total_cost_usd": 0.2}), "")
         self.refuses = ""
         self.later: float | None = None  # when a commit that takes lamp-dims out was made
+        self.refused = ""  # the name of a project whose agent repo git does not read
         self.empty = ""  # the name of a project whose tracker has no commit
         self.given = self.system = ""
         self.schema: dict = {}
@@ -71,6 +73,8 @@ class Machine:
             code, out, err = self.model()
             return done(out, code, err)
         assert program == "git", f"nothing here is to run {argv}"
+        if self.refused and f"/{self.refused}/" in args[1]:
+            return done("", 128, "fatal: detected dubious ownership")
         match args[2:]:
             case ["show", "beef:handoffs/2026-12-23-lamp.md"]:
                 return done("The dimmer is next. \"Paint it red\", he said.")
@@ -106,6 +110,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", NEW)
     monkeypatch.setenv("JOB_STATE_DIR", str(tmp_path / "jobs"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr(reader, "WORK", tmp_path / "work")
     for session, before in ((OLD, ""), (NEW, OLD), (THIRD, OLD)):
         directory = tmp_path / "claude" / "session-pages" / session
@@ -177,6 +182,38 @@ def test_a_session_is_read_as_it_and_its_trackers_stood_at_the_time_asked_about(
     assert "- lamp-dims (open)" not in machine.given
 
 
+ANYTHING = st.recursive(st.none() | st.integers() | st.text(), lambda inner: st.lists(inner, max_size=3) | st.dictionaries(st.text(), inner, max_size=3))
+PATHS = st.sampled_from(["~nobody-here/x", "~", "/" + "x" * 5000, "/etc/shadow/x", "~root/.ssh/id", "//", "~\ud800/x", "/proc/1/cwd/x", "/dev/null/x", "/x\0y"])
+
+
+@given(calls=st.lists(PATHS | ANYTHING | st.dictionaries(st.sampled_from(["file_path", "path", "command", "cwd"]), PATHS | ANYTHING), max_size=6), cwd=PATHS | ANYTHING)
+def test_no_path_a_tool_call_names_costs_the_reading(tmp_path_factory: pytest.TempPathFactory, calls: list, cwd: object) -> None:
+    """Reached the user: `~name/x`, where no such user is, stopped 6 of 22 readings."""
+    lamp = tmp_path_factory.getbasetemp() / "a-lamp"
+    (lamp / "agent" / "tickets").mkdir(parents=True, exist_ok=True)
+    blocks = [{"type": "tool_use", "name": "Bash", "input": call} for call in calls]
+    entries = [{"type": "assistant", "cwd": cwd, "message": {"content": blocks + calls}}, {"type": "assistant", "cwd": str(lamp)}]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(agent_repo, "main_checkout", lambda start: None)
+        assert reader.touched(entries) == [lamp / "agent"], "each of the other paths is in no project"
+
+
+def test_text_that_no_pipe_takes_costs_no_reading(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Half of a character of two, as a string cut short ends in."""
+    given = []
+    monkeypatch.setattr(subprocess, "run", lambda argv, input, errors="strict", **_: given.append(input.encode(errors=errors)) or subprocess.CompletedProcess(argv, 0, '{"structured_output": {"a": 1}}', ""))
+    assert reader.answer_to("the lamp \ud83d", "", {}) == ({"a": 1}, 0)
+    assert given == [b"the lamp ?"]
+
+
+def test_a_tracker_that_cannot_be_read_is_said_and_costs_no_other(home: Path, machine: Machine) -> None:
+    said(home, *LAMP_TALK, (5, "assistant", [{"type": "tool_use", "name": "Read", "input": {"file_path": f"{home.parent}/kettle/boil.py"}}]))
+    machine.refused = "kettle"
+    printed = read(home)
+    assert re.findall(r'<tracker name="(\w+)">', machine.given) == ["lamp"] and len(machine.filed) == 1
+    assert "kettle" in printed and "dubious ownership" in printed
+
+
 def test_two_projects_of_one_name_are_told_apart_and_a_tracker_with_no_commit_is_read_as_empty(home: Path, machine: Machine) -> None:
     other = home.parent / "attic" / "lamp"
     (other / "agent" / "tickets").mkdir(parents=True)
@@ -196,10 +233,17 @@ def test_a_thread_is_filed_open_in_its_project_with_the_users_words_and_a_priori
     printed = read(home)
     [(project, args, brief)] = machine.filed
     assert project == home.parent / "lamp"
-    assert args == ["new", "the-lamps-name", "--status", "open", "--priority", "3", "--size", "S", "--title", "The lamp's name", "--brief", "-"]
-    assert 'The user, 2026-12-23, session 10000000: "what if the lamp had a name"' in brief
+    assert args == ["new", "the-lamps-name", "--status", "open", "--unchecked", "--priority", "3", "--size", "S", "--title", "The lamp's name", "--brief", "-"]
+    assert 'The user, 2026-12-23, context 10000000: "what if the lamp had a name"' in brief
     assert "Priority 3: a happy aside" in brief and "`lamp-dims`: it is about dusk" in brief
-    assert f"- the-lamps-name, in {project}\n" in printed and "tracker drop" in printed
+    assert f"- the-lamps-name, in {project}\n" in printed and "tracker drop" in printed and "`Unchecked:`" in printed
+
+
+def test_a_context_is_named_by_the_code_of_its_session_too_where_that_has_one(home: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    said(home, *LAMP_TALK)
+    monkeypatch.setattr(reader, "by_context", lambda context: {"code": "K7Q"} if context == OLD else None)
+    read(home)
+    assert 'The user, 2026-12-23, session K7Q, context 10000000: "what if' in machine.filed[0][2]
 
 
 def test_the_new_page_shows_what_was_filed_and_what_was_dropped_with_the_reason(home: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -209,7 +253,7 @@ def test_the_new_page_shows_what_was_filed_and_what_was_dropped_with_the_reason(
     printed = read(home)
     assert "Red lamp" not in printed and '- Made up: "sing to me"' in printed, "the words stand in the handoff for one, and nowhere for the other"
     assert len(machine.filed) == 2, "neither the agent's own words nor none are the user's"
-    assert "The nearest ticket" not in machine.filed[1][2] and 'The user, session 10000000: "Paint it red"' in machine.filed[1][2]
+    assert "The nearest ticket" not in machine.filed[1][2] and 'The user, context 10000000: "Paint it red"' in machine.filed[1][2]
     assert "threads you left" in (home / "session-pages" / NEW / "index.html").read_text(), "a page that is there is drawn again"
     assert not (home / "session-pages" / THIRD / "index.html").exists(), "one that is not comes with its first turn"
     tickets = home.parent / "lamp" / "agent" / "tickets"
@@ -384,13 +428,12 @@ def test_a_pickup_files_the_thread_and_the_new_page_has_it(home: Path, tmp_path:
     (tmp_path / "result.json").write_text(json.dumps(result))
     (tmp_path / "bin").mkdir()
     stand_ins = {"claude": f"cat >/dev/null; cat {tmp_path}/result.json",
-                 "session-message": f"[ $1 = address ] && printf '%s\\n' an-id an-address || echo \"$2\" >>{tmp_path}/heard"}
+                 "session-message": f"case $1 in address) printf '%s\\n' an-id an-address;; is) exit 1;; send) echo \"$2\" >>{tmp_path}/heard;; esac"}
     for program, does in stand_ins.items():
         (tmp_path / "bin" / program).write_text(f"#!/bin/sh\n{does}\n")
         (tmp_path / "bin" / program).chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{os.environ['PATH']}")
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("MODEL_RUNS_LOG", str(tmp_path / "runs.jsonl"))
     monkeypatch.setenv("JOB_TMUX_SOCKET", str(tmp_path / "tmux.sock"))
     monkeypatch.chdir(project)
@@ -401,7 +444,7 @@ def test_a_pickup_files_the_thread_and_the_new_page_has_it(home: Path, tmp_path:
     assert waited.returncode == 0, waited.stdout + waited.stderr + (home / "session-pages" / OLD / found_threads.THREADS).read_text()
     ticket = agent / "tickets" / "the-lamp-has-a-name.md"
     assert "- the-lamp-has-a-name, in " in subprocess.run([job, "log", "threads-of-10000000", "all"], capture_output=True, text=True).stdout
-    assert "status: open\npriority: 3" in ticket.read_text()
+    assert "status: open\npriority: 3" in ticket.read_text() and "\nUnchecked: " in ticket.read_text()
     assert "threads you left: 1 filed" in text_of(tasks(home))
     subprocess.run([str(reader.TRACKER), "drop", ticket.stem, "--message", f"drop {ticket.stem}: it is called Lucy"], check=True, capture_output=True)
     assert "it is called Lucy" in text_of(tasks(home))

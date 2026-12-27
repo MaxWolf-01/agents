@@ -3,18 +3,19 @@
 # requires-python = ">=3.11"
 # dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
-"""File a ticket for each thread the user raised in a session that has no home as its handoff is picked up.
+"""File a ticket for each thread the user raised in a context that has no home as its handoff is picked up.
 
-A model (READER.md is its system prompt) reads what the user typed in the session, the last thing the agent wrote before each
-of those messages, the handoff, and the tracker of every project the session touched: where it worked, and the paths its tool
+A model (READER.md is its system prompt) reads what the user typed in the context, the last thing the agent wrote before each
+of those messages, the handoff, and the tracker of every project the context touched: where it worked, and the paths its tool
 calls name. Of a ticket it sees the title and the opening of the brief, of the rest of a tracker the titles.
 
 Each thread it names becomes an open ticket in the tracker it belongs to, with the user's words, a priority and the reason for
-it. A session it takes for the user's work for an employer gets tickets under ~/work alone. A thread that gets no ticket is
-kept with the reason. What was found goes to stdout and into the session's directory (`found_threads.py`), from which the
-page of each session that picked the handoff up shows it, and those pages are rendered again.
+it. Until somebody has looked whether the ticket should be there, the tracker lets nobody claim it (`tracker new --unchecked`).
+A context about the user's work for an employer gets tickets in the employer's projects alone. A thread that gets no ticket is kept with the reason.
+What was found goes to stdout and into the context's directory (`found_threads.py`), from which the
+page of each context that picked the handoff up shows it, and those pages are rendered again.
 
-`pickup.py` starts it, once for a session. A reading that fails files nothing, exits 1 and can be run again; a session whose
+`pickup.py` starts it, once for a context. A reading that fails files nothing, exits 1 and can be run again; a context whose
 reading succeeded is refused.
 
 Examples:
@@ -42,17 +43,18 @@ from agent_repo import TICKETS, tickets_at  # noqa: E402
 from base_harness import homes, read_transcript, transcript_of  # noqa: E402
 from earlier import OWN  # noqa: E402
 from found_threads import THREADS, Thread  # noqa: E402
-from session_page import PAGE, said, successors  # noqa: E402
+from operation_record import by_context  # noqa: E402
+from session_page import PAGE, goes_on_in, said  # noqa: E402
 
 INSTRUCTIONS = Path(__file__).with_name("READER.md")
 MODEL_RUNS = Path(__file__).resolve().parents[1] / "model-runs" / "model-runs"
 TRACKER = Path(__file__).resolve().parents[1] / "tracker" / "tracker.py"
 MODEL, EFFORT = "claude-sonnet-5-6", "low"  # of the five tried in agent/prototypes/what-a-handoff-has-to-carry/ANSWER.md, in the agent repo
 TIMEOUT_S = 300
+WORK = Path.home() / "work"  # where an employer's projects are
 REPLY = 1200  # characters of what the agent wrote before each message
 OPENING = 260  # characters of a ticket's brief
 RETIRED_DAYS = 40  # how long a ticket that left its tracker is still listed
-WORK = Path.home() / "work"  # where the projects of the user's employer are
 PICKED_UP = "Continue from "  # what the line a pickup starts on opens with, which no user worded
 QUOTED = re.compile(r'"[^"\n]+"|“[^”]+”|^>.*', re.M)
 NAMED = re.compile(r"(?<![\w.~/-])(?:~|/)[\w.@+/-]+")  # an absolute path in a tool call's input
@@ -72,8 +74,9 @@ class Found:
     session: str
     handoff: Handoff
     threads: list[dict]  # as READER.md lists their fields
-    employers_work: bool
+    employers_work: bool  # whether the session is about the user's work for an employer
     projects: dict[str, Path]  # each agent repo it was shown, by the name it was shown under
+    unread: dict[str, str]  # why it was not shown a project's, by that name
     typed: list[tuple[datetime, str]]  # what the user typed
     cost: float
 
@@ -110,13 +113,13 @@ def read_and_file(directory: Path, repo: Path, commit: str, name: str) -> str:
     kept = [filed(t, found) for t in found.threads]
     found_threads.write(directory, kept)
     shown_again(directory)
-    return told(kept, session)
+    return told(kept, found.unread)
 
 
 def shown_again(directory: Path) -> None:
     from pickup import render
 
-    for there in successors(directory).values():
+    for there in goes_on_in(directory).values():
         if (there / PAGE).exists():  # one with no page yet gets it as its first turn ends
             render(there)
 
@@ -126,16 +129,21 @@ def shown_again(directory: Path) -> None:
 
 def read_session_of(session: str, handoff: Handoff, at: float) -> Found:
     """What the model finds in the session as it stood at the time `at`, the trackers read as they stood then too."""
-    transcript = next((t for home in homes() if (t := transcript_of(home, session))), None)
+    home, transcript = next(((home, t) for home in homes() if (t := transcript_of(home, session))), (None, None))
     if transcript is None:
         raise RuntimeError(f"no transcript of {session} on this host")
     entries = [e for e in read_transcript(transcript) if "timestamp" not in e or datetime.fromisoformat(e["timestamp"]).timestamp() <= at]
     typed = typed_in(entries)
-    projects = named_apart([handoff.repo, *touched(entries)])
-    given = "\n\n".join([*(tracker_text(name, repo, int(at)) for name, repo in projects.items()), f"<handoff>\n{handoff.text.strip()}\n</handoff>",
-                         "<messages>\n" + "\n\n".join(talk(typed, replies(entries))) + "\n</messages>"])
-    answer, cost = ask(given, list(projects))
-    return Found(session, handoff, answer["threads"], answer["employers_work"], projects, typed, cost)
+    lines = talk(typed, replies(entries))
+    projects, trackers, unread = named_apart([handoff.repo, *touched(entries)]), {}, {}
+    for name, repo in projects.items():
+        try:
+            trackers[name] = tracker_text(name, repo, int(at))
+        except Exception as e:  # it costs the reading no other project
+            unread[name] = str(e)
+    given = "\n\n".join([*trackers.values(), f"<handoff>\n{handoff.text.strip()}\n</handoff>", "<messages>\n" + "\n\n".join(map(shown, lines)) + "\n</messages>"])
+    answer, cost = ask(given, list(trackers))
+    return Found(session, handoff, answer["threads"], answer["employers_work"], {name: projects[name] for name in trackers}, unread, typed, cost)
 
 
 def handoff_at(repo: Path, commit: str, name: str) -> Handoff:
@@ -153,37 +161,56 @@ def replies(entries: list[dict]) -> list[tuple[datetime, str]]:
             for b in e["message"].get("content") or [] if isinstance(b, dict) and b.get("type") == "text" and b["text"].strip()]
 
 
-def talk(typed: list[tuple[datetime, str]], replied: list[tuple[datetime, str]]) -> Iterator[str]:
+def talk(typed: list[tuple[datetime, str]], replied: list[tuple[datetime, str]]) -> list[tuple[datetime, str, str]]:
     """The user's messages, each after the last thing the agent wrote before it, and the last thing it wrote at all."""
     lines = sorted([(at, "USER", text) for at, text in typed] + [(at, "AGENT", text) for at, text in replied], key=lambda line: line[0])
-    for (at, who, text), (_, then, _) in zip(lines, [*lines[1:], (None, "USER", "")]):
-        if who == "USER" or then == "USER":
-            cut = who == "AGENT" and len(text) > REPLY
-            yield f"[{at:%Y-%m-%dT%H:%M}] {who}: {text[:REPLY] + ' […]' if cut else text}"
+    return [line for line, (_, then, _) in zip(lines, [*lines[1:], (None, "USER", "")]) if "USER" in (line[1], then)]
+
+
+def shown(line: tuple[datetime, str, str]) -> str:
+    at, who, text = line
+    return f"[{at:%Y-%m-%dT%H:%M}] {who}: {text[:REPLY] + ' […]' if who == 'AGENT' and len(text) > REPLY else text}"
 
 
 def touched(entries: list[dict]) -> list[Path]:
     """The agent repo of each project the session worked in or named a path of in a tool call, in the order it came to them."""
-    named = dict.fromkeys(path for e in entries for path in paths_in(e))
-    tops = dict.fromkeys(top for path in named if (top := project_top(Path(path).expanduser())))
-    return list(dict.fromkeys(tickets.parent for top in tops if (tickets := tickets_at(top))))
+    tops = dict.fromkeys(top for path in named_in(entries) if (top := project_top(path)))
+    return list(dict.fromkeys(repo for top in tops if (repo := agent_repo_of(top))))
 
 
-def paths_in(entry: dict) -> Iterator[str]:
-    if isinstance(entry.get("cwd"), str) and entry["cwd"]:
-        yield entry["cwd"]
-    content = entry.get("message", {}).get("content") if entry.get("type") == "assistant" else None
-    for block in content if isinstance(content, list) else ():
-        if block.get("type") == "tool_use":
-            given = block.get("input") or {}
-            for key in ("file_path", "path", "command"):
-                yield from NAMED.findall(str(given.get(key) or ""))
+def worked_in(entries: list[dict]) -> list[str]:
+    return list(dict.fromkeys(e["cwd"] for e in entries if isinstance(e.get("cwd"), str)))
 
 
-def project_top(path: Path) -> Path | None:
+def named_in(entries: list[dict]) -> list[str]:
+    """Each directory the session worked in, and each path its tool calls name, whatever else these hold and wherever one leads."""
+    contents = [m["content"] for e in entries if e.get("type") == "assistant" and isinstance(m := e.get("message"), dict) and isinstance(m.get("content"), list)]
+    inputs = [block["input"] for content in contents for block in content if isinstance(block, dict) and isinstance(block.get("input"), dict)]
+    named = [*worked_in(entries), *(path for given in inputs for key in ("file_path", "path", "command") for path in NAMED.findall(str(given.get(key))))]
+    return list(dict.fromkeys(filter(os.path.isabs, map(expanded, named))))
+
+
+# What a tool call names can be no path: `~` and a user who is not there, more than a name may hold, a place that is closed.
+# pathlib raises for one or another of these, where `os.path` answers.
+
+
+def expanded(path: str) -> str:
+    try:
+        return os.path.expanduser(path)
+    except ValueError:  # it holds what no user's name can
+        return ""
+
+
+def project_top(path: str) -> Path | None:
     """The nearest directory at or above `path` that is a checkout or holds a tracker."""
-    # by os's own calls, which answer False for a path too long to be one
-    return next((d for d in (path, *path.parents) if os.path.exists(d / ".git") or os.path.isdir(d / TICKETS)), None)
+    return next((d for d in (Path(path), *Path(path).parents) if os.path.exists(d / ".git") or os.path.isdir(d / TICKETS)), None)
+
+
+def agent_repo_of(top: Path) -> Path | None:
+    try:
+        return tickets.parent if (tickets := tickets_at(top)) else None
+    except OSError:
+        return None
 
 
 def named_apart(repos: Iterable[Path]) -> dict[str, Path]:
@@ -250,7 +277,7 @@ def answer_to(given: str, instructions: str, shape: dict, *about: str) -> tuple[
     done = subprocess.run(
         [str(MODEL_RUNS), "run", *about, "--model", MODEL, "--effort", EFFORT, "--bare", "--apart", "--unsaved", "--short-cache",
          "--timeout", str(TIMEOUT_S), "--json", "--schema", json.dumps(shape), "--system-prompt", instructions],
-        input=given, capture_output=True, text=True)
+        input=given, capture_output=True, text=True, errors="replace")  # half a character, as a cut string ends in, is one no pipe takes
     if done.returncode:
         raise RuntimeError(f"{MODEL} exited {done.returncode}: {(done.stderr.strip() or done.stdout.strip())[-500:]}")
     result = json.loads(done.stdout)
@@ -297,13 +324,19 @@ def brief(thread: dict, found: Found) -> str:
     on = next((f"{at.astimezone():%Y-%m-%d}, " for at, text in found.typed if squeezed(words) in squeezed(text)), "")
     near = f"\nThe nearest ticket then was `{thread['nearest']}`: {line(thread['why_not'])}" if thread["nearest"] else ""
     return (f"{line(thread['thread'])}\n"
-            f"The user, {on}session {found.session[:8]}: \"{words}\"\n"
+            f"The user, {on}{called(found.session)}: \"{words}\"\n"
             f"Priority {thread['priority']}: {line(thread['why_priority'])}\n\n"
             f"The thread reader filed it, without asking the user, as the handoff `{Path(found.handoff.name).stem}` was picked up: {line(thread['why'])}{near}\n")
 
 
+def called(context: str) -> str:
+    """The context by its own id, which its transcript is found by, after what the user calls its session."""
+    record = by_context(context)
+    return f"{'session ' + record['code'] + ', ' if record else ''}context {context[:8]}"
+
+
 def new_ticket(project: Path, thread: dict, slug: str, text: str) -> str:
-    done = subprocess.run([str(TRACKER), "new", slug, "--status", "open", "--priority", str(thread["priority"]), "--size", thread["size"],
+    done = subprocess.run([str(TRACKER), "new", slug, "--status", "open", "--unchecked", "--priority", str(thread["priority"]), "--size", thread["size"],
                            "--title", line(thread["title"]), "--brief", "-"], cwd=project, input=text, capture_output=True, text=True)
     if done.returncode:
         raise RuntimeError(f"`tracker new {slug}` in {project}: {(done.stderr.strip() or done.stdout.strip())[-300:]}")
@@ -322,20 +355,21 @@ def squeezed(text: str) -> str:
     return re.sub(r"\W+", " ", text).strip().lower()
 
 
-def told(kept: list[Thread], session: str) -> str:
-    """What the session that picked the handoff up reads of it."""
-    if not kept:
-        return f"Session {session[:8]} left no thread of the user's without a home."
+def told(kept: list[Thread], unread: dict[str, str]) -> str:
+    """What the context that picked the handoff up reads of it."""
     tickets, without = [t for t in kept if t.ticket], [t for t in kept if not t.ticket]
-    parts = []
+    parts = [] if kept else ["The context before left no thread of the user's without a home."]
     if tickets:
-        parts.append("\n".join([f"Filed, each a thread the user raised in session {session[:8]} that had no home:", "", *(f"- {Path(t.ticket).stem}, in {Path(t.ticket).parents[2]}" for t in tickets), "",
-                                "Read each ticket. Where you know that its thread is finished or has a home, take it out, in the project it is in, with "
+        parts.append("\n".join(["Filed, each a thread the user raised in the context before that had no home:", "", *(f"- {Path(t.ticket).stem}, in {Path(t.ticket).parents[2]}" for t in tickets), "",
+                                "Read each ticket. Where its thread is finished or has a home, take the ticket out, in the project it is in, with "
                                 "`tracker drop <slug> --message \"drop <slug>: <why>\"`: this session's page shows the user that reason. "
-                                "Correct a title, brief or priority that is wrong in the file."]))
+                                "Else correct a title, brief or priority that is wrong, take out the line that opens with `Unchecked:`, and commit the file: "
+                                "while that line stands, nobody can claim the ticket."]))
     if without:
         parts.append("\n".join(["Named, and not filed:", "", *(f"- {t.title}: \"{t.words}\" ({t.note})" for t in without), "",
                                 "Give each its home (`/mx:tracker`), unless the reason stands."]))
+    if unread:
+        parts.append("\n".join(["Trackers that could not be read, so that a thread may have its home there and none was filed there:", "", *(f"- {name}: {why}" for name, why in unread.items())]))
     return "\n\n".join(parts)
 
 
