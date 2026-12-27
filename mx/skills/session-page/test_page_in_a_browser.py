@@ -107,6 +107,14 @@ with sync_playwright() as pw:
         page.mouse.wheel(0, dy)
         settle(page)
 
+    # a file given to the note field: pasted, pasted as a phone's clipboard holds it, its items alone, or dropped
+    GIVE = '''(field, [how, name]) => { const data = new DataTransfer()
+      data.items.add(new File(["bytes"], name))
+      const event = how === "drop" ? new DragEvent("drop", {dataTransfer: data, bubbles: true, cancelable: true})
+        : new ClipboardEvent("paste", {clipboardData: data, bubbles: true, cancelable: true})
+      if (how === "paste-items") Object.defineProperty(event, "clipboardData", {value: {files: [], items: [...data.items].map((x) => ({kind: x.kind, getAsFile: () => x.getAsFile()}))}})
+      field.dispatchEvent(event) }'''
+
     # the address of a page served from this machine; the cache keeps it by its port, which an earlier run may have had
     def fresh(port, tab):
         base = f"http://127.0.0.1:{port}/"
@@ -504,6 +512,18 @@ with sync_playwright() as pw:
         page.click("#open-questions .t-row[data-handle=Q1] .qt")
         out["plain"] = page.evaluate('''(() => { const r = document.querySelector(".d-card").getBoundingClientRect()
           return {left: r.left, right: r.right, shown: document.querySelector(".card:not([hidden])").id} })()''')
+    elif scenario == "files_alone":
+        context, page = open_page(1280, 900)
+        page.focus("#open-questions")
+        page.keyboard.press("]")
+        page.keyboard.press("n")
+        page.keyboard.type("mine")
+        out["said"] = []
+        for how in ("paste", "drop"):
+            page.evaluate("document.getElementById('toast').textContent = ''")
+            page.locator(".note-in").evaluate(GIVE, [how, "a.png"])
+            out["said"].append(page.text_content("#toast"))
+        out["note"], out["buttons"] = page.locator(".note-in").input_value(), page.locator(".note-box button").count()
     elif scenario == "framed":
         # the page in a frame of a hub tab: what it staged comes from the hub, every change goes back to it, and the
         # send is the hub's, after which the lines it sent leave the tasks
@@ -524,12 +544,84 @@ with sync_playwright() as pw:
                   picked: r ? [...r.querySelectorAll(".pill.on")].map((p) => p.dataset.pick) : [],
                   card: c ? c.id : null, staged: c && !c.querySelector(".staged").hidden ? c.querySelector(".staged").textContent : null} })()'''
         try:
-            context, page = open_page(1280, 900, fresh(server.server_address[1], args["tab"]))
+            context, page = open_page(args.get("width", 1280), 900, fresh(server.server_address[1], args["tab"]))
             # the frame's script runs as it parses; its load waits on fonts, which the page cache answers for the tab alone
             page.wait_for_function("document.querySelector('iframe')?.contentDocument?.getElementById('open-questions')", timeout=60000)
             inner = next(f for f in page.frames if f.url.endswith("/" + Path(page_url).name))
             page.wait_for_function("window.restaged", timeout=60000)  # the page has read what the hub kept
             out["loaded"] = inner.evaluate(SHOWN)
+            if args.get("files"):
+                note = inner.locator(".note-in")
+                give = lambda how, name: note.evaluate(GIVE, [how, name])
+                asked = lambda n: page.wait_for_function("(n) => window.dropped.length === n", arg=n, timeout=60000)
+                answer = lambda n, r: page.evaluate("([n, r]) => window.dropped[n].answer(r)", [n, r])
+                toast = lambda words: inner.wait_for_function("(w) => document.getElementById('toast').textContent.includes(w)", arg=words, timeout=60000)
+                holds = lambda words: inner.wait_for_function("(w) => document.querySelector('.note-in').value === w", arg=words, timeout=60000)
+                fits = lambda: inner.evaluate('''(() => { const f = document.querySelector(".note-in").getBoundingClientRect(), u = document.querySelector(".note-box .ib").getBoundingClientRect()
+                  return {sideways: document.documentElement.scrollWidth > innerWidth, inside: f.left >= 0 && u.right <= innerWidth && f.right <= u.left && f.width > 200,
+                          size: getComputedStyle(document.querySelector(".note-in")).fontSize} })()''')
+                def pick(name):
+                    with page.expect_file_chooser(timeout=60000) as chooser:
+                        inner.click(".note-box .ib")
+                    # the picker takes the focus from the page
+                    note.evaluate("(f) => f.dispatchEvent(new FocusEvent('focusout', {bubbles: true}))")
+                    out["open_under_picker"] = note.count() == 1
+                    chooser.value.set_files({"name": name, "mimeType": "image/jpeg", "buffer": b"jpeg"})
+                inner.focus("#open-questions")
+                page.keyboard.press("]")
+                page.keyboard.press("n")
+                page.keyboard.type("see  here")
+                note.evaluate("(f) => f.setSelectionRange(4, 4)")
+                give("paste", "a.png")
+                asked(1)
+                page.keyboard.type("both ")  # typed while the hub saves it
+                answer(0, {"ok": True, "path": "/drops/a.png"})
+                holds("see both /drops/a.png here")
+                out["fits"] = [fits()]
+                give("paste-items", "b.png")
+                asked(2)
+                answer(1, {"ok": False, "error": "over the size cap"})
+                toast("b.png not saved: over the size cap")
+                out["after_refusal"] = note.input_value()
+                note.evaluate("(f) => f.setSelectionRange(0, 0)")
+                give("drop", "c.txt")
+                asked(3)
+                answer(2, {"ok": True, "path": "/drops/c.txt"})
+                holds("/drops/c.txt see both /drops/a.png here")
+                # the note left while a file is saved: the path goes after the note kept
+                give("paste", "d.png")
+                asked(4)
+                out["held"] = inner.evaluate("window.reloadWouldLose()")
+                page.keyboard.press("Enter")
+                out["held_closed"] = [note.count(), inner.evaluate("window.reloadWouldLose()")]
+                answer(3, {"ok": True, "path": "/drops/d.png"})
+                inner.wait_for_function("!window.reloadWouldLose()", timeout=60000)
+                # an edit dropped takes its file with it
+                page.keyboard.press("n")
+                give("paste", "e.png")
+                asked(5)
+                page.keyboard.press("Escape")
+                answer(4, {"ok": True, "path": "/drops/e.png"})
+                inner.wait_for_function("!window.reloadWouldLose()", timeout=60000)
+                out["inline"] = inner.evaluate("window.waitingBatch()")
+                # and in the to-do's card, from the picker
+                page.keyboard.press("]")
+                page.keyboard.press("Enter")
+                page.keyboard.press("n")
+                out["fits"].append(fits())
+                pick("f.jpg")
+                asked(6)
+                answer(5, {"ok": True, "path": "/drops/f.jpg"})
+                holds("/drops/f.jpg")
+                # left for another window, as to drag a file in, the note stays; left for elsewhere in the page, it is kept and closes
+                page.evaluate("document.hasFocus = () => false")
+                note.evaluate("(f) => f.dispatchEvent(new FocusEvent('focusout', {bubbles: true}))")
+                out["window_left"] = note.count()
+                page.evaluate("delete document.hasFocus")
+                note.evaluate("(f) => f.blur()")
+                out["left"] = note.count()
+                out["batch"] = inner.evaluate("window.waitingBatch()")
+                out["dropped"] = page.evaluate("window.dropped.map((d) => [d.name, d.size])")
             if args.get("went_on"):
                 out["elsewhere"], out["saved"] = page.evaluate("[window.elsewhere, window.saved.at(-1)]")
                 out["followed"] = inner.evaluate('''(tag) => { let to = null
@@ -1222,7 +1314,7 @@ def hub_tab(page: Path, kept: dict) -> str:
     under way would be, and hands the page back the lines it sent, the box's own words after them."""
     tab = page.parent / "tab.html"
     tab.write_text("""<!doctype html><meta charset="utf-8"><script>
-window.wcCatch = () => {}; window.saved = []; window.sent = null; window.words = "and go"; window.kept = KEPT; window.elsewhere = {};
+window.wcCatch = () => {}; window.saved = []; window.dropped = []; window.sent = null; window.words = "and go"; window.kept = KEPT; window.elsewhere = {};
 window.hubWaiting = {
   holds: () => true,
   restaged: () => { window.restaged = true },
@@ -1231,6 +1323,7 @@ window.hubWaiting = {
   stagedOf: async (w, session) => window.elsewhere ? { ok: true, staged: window.elsewhere[session] ?? null } : { ok: false, error: "no unit" },
   stageOn: async (w, session, doc) => { window.elsewhere[session] = doc; return { ok: true } },
   words: () => window.words,
+  drop: (w, file) => new Promise((answer) => window.dropped.push({ name: file.name, size: file.size, answer })),
   send: async (w) => {
     const batch = w.waitingBatch().split("\\n").filter((l) => !l.startsWith("A1:")).join("\\n")
     window.sent = batch + "\\n\\n" + window.words
@@ -2210,6 +2303,28 @@ def test_a_change_staged_in_another_browser_shows_without_a_reload_and_leaves_a_
     assert seen["noting"] == "mine\ntoo", seen
     assert seen["saved"]["staged"] == {"Q1": {"pick": "a", "note": "mine\ntoo"}}, seen["saved"]
     assert (seen["emptied"]["staged"], seen["emptied"]["badge"]) == ([], ""), seen["emptied"]
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("width", (1400, 530, 400))
+def test_a_note_takes_files_pasted_dropped_and_uploaded(waiting_page: Path, width: int) -> None:
+    """question-fields-take-pasted-and-uploaded-files: each file's path lands at the note's cursor and in what is staged."""
+    seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, {"staged": {}, "sent": {}}), files=True, width=width)
+    kept = "/drops/c.txt see both /drops/a.png here"
+    assert seen["after_refusal"] == "see both /drops/a.png here", "a refusal leaves the words"
+    assert seen["held"] and seen["held_closed"] == [0, True], "no reload while a file is being saved, its note closed or not"
+    assert seen["inline"] == f"Q1: {kept} /drops/d.png", "a note closed meanwhile takes the path at its end, an edit dropped takes none"
+    assert seen["open_under_picker"] and (seen["window_left"], seen["left"]) == (1, 0), seen
+    assert seen["batch"] == f"Q1: {kept} /drops/d.png\nA1: /drops/f.jpg"
+    assert seen["dropped"] == [["a.png", 5], ["b.png", 5], ["c.txt", 5], ["d.png", 5], ["e.png", 5], ["f.jpg", 4]]
+    for fit in seen["fits"]:
+        assert not fit["sideways"] and fit["inside"] and (width > 640 or fit["size"] == "16px"), seen["fits"]
+
+
+@pytest.mark.starts_process
+def test_a_page_no_hub_frames_says_where_a_note_takes_files(waiting_page: Path) -> None:
+    seen = probe(waiting_page, "files_alone")
+    assert seen == {"said": ["open this page in the hub to attach files"] * 2, "note": "mine", "buttons": 0}
 
 
 @pytest.mark.starts_process

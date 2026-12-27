@@ -311,7 +311,7 @@ button.id:hover { color: var(--accent); }
 .pill.on { color: var(--ground); background: var(--accent); border-color: var(--accent); }
 .t-type { display: inline-flex; color: var(--muted); }
 /* a row's note field, under the row and as wide as the column's content, lined up with the row's left edge */
-.note-in.t-note { margin: 0.2rem 0 0.4rem; width: 100%; }
+.note-box.t-note { margin: 0.2rem 0 0.4rem; }
 /* what a later session took over, which its page holds now */
 .t-on { margin: 0.2rem 0 0.9rem; color: var(--muted); font-size: 0.86rem; line-height: 1.5; }
 .t-on a { color: var(--accent); }
@@ -402,6 +402,10 @@ button.id:hover { color: var(--accent); }
 .staged { margin-top: 0.7rem; color: var(--accent); max-width: var(--measure); white-space: pre-wrap; }
 .note-in { display: block; width: 100%; box-sizing: border-box; padding: 0.3rem 0.55rem; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--ground); color: var(--strong); font: inherit; resize: none; max-height: 50vh; overflow-y: auto; }
 .note-in:focus { outline: none; }
+.note-box { display: flex; align-items: flex-start; gap: 0.35rem; }
+.note-box .note-in { flex: 1; min-width: 0; }
+.note-box .ib { flex: none; }
+.note-box .ib:focus-visible { outline: 2px solid var(--accent); }
 .review { flex: none; }
 .review:focus { outline: none; }
 .review h3 { margin-bottom: 0.5rem; font-size: 1.22rem; }
@@ -519,6 +523,8 @@ body[data-view="turns"] .view-toggle .to-turns, body[data-view="tasks"] .view-to
   .bar .newest, .view-toggle { display: inline-flex; }
   .card { grid-template-columns: 2.1rem minmax(0, 1fr); }
   .card-dialog { padding: 0; }
+  .note-in { font-size: 16px; } /* iOS zooms the page into a field of smaller type */
+  .note-box .ib { width: 2.25rem; height: 2.25rem; }
   .d-card { min-height: 100%; border: 0; border-radius: 0; padding: 1rem; }
   .t-row .t-acts { opacity: 1; }
   /* a row's words take the screen's width, its controls a line of their own under them */

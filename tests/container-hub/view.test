@@ -4001,6 +4001,67 @@ def files_into_the_queues_field(w: World) -> None:
         context.close()
 
 
+# The session page of the directory given, as the mx plugin renders it, its transcript one that wrote record 01.
+RENDER = """
+import json, sys, tempfile
+from pathlib import Path
+sys.path[:0] = [sys.argv[1], sys.argv[2]]
+from session_page import PAGE, render_session
+directory = Path(sys.argv[3])
+with tempfile.TemporaryDirectory() as scratch:
+    transcript = Path(scratch) / "transcript.jsonl"
+    write = {"type": "tool_use", "id": "toolu_1", "name": "Write", "input": {"file_path": str(directory / "turns" / "01.md")}}
+    transcript.write_text(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [write]}, "timestamp": "2026-12-17T01:36:00.000Z"}) + chr(10))
+    (directory / PAGE).write_text(render_session(directory, transcript))
+"""
+
+
+@scenario
+def files_into_a_note_of_the_session_page(w: World) -> None:
+    """question-fields-take-pasted-and-uploaded-files: a file given to a note on the mx plugin's own session page is
+    saved by the hub for that session, at the desk and on a phone."""
+    p = w.pane()
+    directory = w.agent / "sessions" / ANSWERING
+    (directory / "turns").mkdir(parents=True, exist_ok=True)
+    (directory / "turns" / "01.md").write_text(QUEUE_RECORD.format(todo="Upload the raw logs"))
+    skills = BIN.parent / "skills"
+    subprocess.run(["uv", "run", "--quiet", "--no-project", "--with", "tyro", "--with", "pyyaml", "--with", "markdown-it-py[linkify]", "python", "-c", RENDER,
+                    str(skills / "session-page"), str(skills / "show"), str(directory)], check=True, env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"})
+    w.opened(p.session_page, ANSWERING)
+    png = b"\x89PNG"
+
+    def through(tab, where: str) -> None:
+        tab.wait_for_function(f"!!{SIDEBAR_PAGE}?.contentWindow.waitingBatch", timeout=30000)
+        page = w.frame_at(f"/{ANSWERING}/index.html", tab)
+        page.wait_for_function("loaded")
+        page.click('.t-row[data-handle="Q1"] [data-act=note]')
+        note = page.locator(".note-in")
+        for how in ("drop", "paste-items"):
+            note.evaluate(GIVE_FILE, [how, f"{how}.png"])
+            settles(f"{where}, a file given by {how} goes into the note as the path the hub saved it under", True,
+                    lambda: f"<{how}.png>" in dropped_into(w, note.input_value())[0])
+        with tab.expect_file_chooser() as chooser:
+            page.click(".note-box .ib")
+        chooser.value.set_files({"name": "picked.png", "mimeType": "image/png", "buffer": png})
+        settles("...and one picked with upload, each saved with what it held", ("<drop.png> <paste-items.png> <picked.png>", [png] * 3),
+                lambda: dropped_into(w, note.input_value()))
+        check("...nothing wider than the window", True, page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        note.press("Enter")
+        check("...and the note staged with them", "Q1: <drop.png> <paste-items.png> <picked.png>", dropped_into(w, page.evaluate("waitingBatch()"))[0])
+        page.click('.t-row[data-handle="Q1"] .qt')
+        tab.keyboard.press("u")
+        settles("...until it is cleared", "", lambda: page.evaluate("waitingBatch()"))
+        page.evaluate("saving")  # the hub has it, for the next tab to read
+
+    through(w.view, "at the desk")
+    ph = phone_tab(w)
+    try:
+        ph.locator(f'#units button[data-session="{ANSWERING}"] .name').tap()
+        through(ph, "on a phone")
+    finally:
+        ph.context.close()
+
+
 # ---- pages on another origin, and links
 
 @scenario

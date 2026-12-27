@@ -2210,6 +2210,7 @@ ICONS = {
 "doing": '<span class="ring" aria-hidden="true"></span>',
     "open": svg('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
     "note": svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'),
+    "attach": svg('<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>', 15),
     "send": svg('<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/>'
                 '<path d="m21.854 2.147-10.94 10.939"/>'),
     "play": svg('<polygon points="6 3 20 12 6 21 6 3"/>'),
@@ -2357,7 +2358,8 @@ def card_dialog(v: View) -> str:
              for t in v.session.turns for i in held_here((*t.questions, *t.todos), settled)]
     return f"""<div class="card-dialog" id="card-dialog" hidden><div class="d-card">{"".join(cards)}
   <section class="review" id="review" aria-label="the batch" tabindex="-1" hidden></section>
-</div></div>"""
+</div></div>
+<template id="note-upload"><button type="button" class="ib" aria-label="Upload a file"{tip("Upload a file" + chr(10) + "Its path goes into the note at the cursor, as a pasted or dropped file's does.")}>{ICONS["attach"]}</button></template>"""
 
 
 def answered_list(session: Session) -> str:
