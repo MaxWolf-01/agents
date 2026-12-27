@@ -4026,8 +4026,8 @@ function wentOn(h, found) {
     render();
     $("home").querySelector(`.went [data-view="${key}"]`).focus({ preventScroll: true });
   } });
-  const heading = found.purposes ? h("div", { className: "views" }, view("did", "what the agent hours went on"), view("for", "what they were for"))
-    : h("h3", { textContent: "what the agent hours went on" });
+  const did = `what the agent hours ${found.cost && measure === "dollars" ? "cost" : "went on"}`;
+  const heading = found.purposes ? h("div", { className: "views" }, view("did", did), view("for", "what they were for")) : h("h3", { textContent: did });
   const sorted = found.purposes && wentView === "for";
   const measured = (key, title) => h("button", { textContent: key, title, ariaPressed: String(measure === key), dataset: { measure: key }, onclick: () => {
     measure = key;

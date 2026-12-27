@@ -1041,6 +1041,7 @@ def the_dollars_beside_the_agent_hours(w: World) -> None:
     settles("a click draws the same weeks and roles in dollars, the role picked and the one opened as they were, and keeps the keyboard",
             (["no prices", "$1.25"], [["Workers", "$9.00", "$10 an hour"], ["Sessions with you", "$22", "$22 an hour"], ["Reviews", "$0.05", "no price"]], ["Workers"], "dollars"),
             lambda: (bars(), role(), went(".choices [aria-pressed=true]"), v.evaluate("document.activeElement.textContent")))
+    check("...under a heading that says so", "what the agent hours cost", went(".heads > :first-child")[0])
     check("...a week's bar split by what the tokens did", [2, ["$1.00Put out", "$0.25Read again"]], w.homepage(
         "(c => [c.querySelectorAll('.stack i').length, [...c.querySelectorAll('.reading > span:not(.q)')].map(e => e.textContent)])([...h.querySelectorAll('.went .column')].find(c => c.querySelector('.stack i')))"))
     check("...and a role's", (["Put out", "Read first", "Read again", "Only the price known"], ["6.00Put out, 67%", "2.50Read again, 28%", "0.50Only the price known, 6%"]),
