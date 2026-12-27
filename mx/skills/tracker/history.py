@@ -76,7 +76,7 @@ class Repo(Protocol):
 
     def wrote(self, tip: str, path: str, removed: bool = False) -> str | None:
         """The newest commit in `tip`'s history that changed the file at `path`, as `git log -- <path>`
-        walks it; with `removed`, the newest that took it out."""
+        walks it; with `removed`, the newest on any side of any merge that took it out."""
 
 
 # ---- the questions ---------------------------------------------------------
@@ -265,7 +265,8 @@ class Git:
         return must(self.run(self.top, "diff", "--name-only", "--no-renames", one, other, "--", under)).splitlines()
 
     def wrote(self, tip: str, path: str, removed: bool = False) -> str | None:
-        only = ("--diff-filter=D",) if removed else ()
+        # without --full-history git follows one side alone of a merge whose sides agree on the file, both lacking it
+        only = ("--full-history", "--diff-filter=D") if removed else ()
         return self.run(self.top, "log", "-1", *only, "--format=%H", tip, "--", path).stdout.strip() or None
 
 
@@ -353,10 +354,10 @@ class InMemory:
         while queued:
             sha = heapq.heappop(queued)[-1]
             text, parents = self.trees[sha].get(path), self.graph[sha].parents
-            alike = [one for one in parents if self.trees[one].get(path) == text][:1]  # git follows one parent that has the file as it is
+            alike = [one for one in parents if self.trees[one].get(path) == text][:1]
             if not alike and (parents or text is not None) and (not removed or (text is None and len(parents) == 1)):
                 return sha
-            for one in alike or parents:
+            for one in parents if removed else alike or parents:  # git follows one parent that has the file as it is
                 if one not in seen:
                     seen.add(one)
                     heapq.heappush(queued, (-self.graph[one].committed, len(seen), one))

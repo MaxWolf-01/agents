@@ -8,7 +8,7 @@ How each part wears the tokens; `demo.html` renders every part that has a look, 
 - **Button**: quiet (hairline, body ink) is the default; solid (accent fill, ground text) for the one primary action on the page; ghost (muted text) for the rest. Hover turns the accent; radius `--radius`; disabled at 45% opacity.
 - **Icon**: in the ink of its control.
 - **Tooltip**: an overlay just below its control, centred on it.
-- **Keys** and the **`?` card**: [`keys.js`](keys.js) draws both, each key a small mono chip to the right of its control, so a control keeps 1.5rem free there, and one whose control is out of sight in a strip along the window's bottom edge.
+- **Keys** and the **`?` card**: [`keys.js`](keys.js) draws both, each key a small mono chip to the right of its control, so a control keeps 1.5rem free there; in a denser bar, `data-keys="below"` hangs it under its icon. A key with no control in sight stands in a panel along the window's bottom edge. A page of more than about eight such keys gives each a `group`, which makes the panel and the card columns under headings, and a `short` of one to three words; a key and its opposite are one entry.
 - **Pill**: a mono word in a hairline capsule, the only fully rounded shape; active is accent fill with ground text.
 - **Input, textarea, select**: hairline on `ground-2`, radius `--radius`, focus turns the border accent. Label and hint are `v-meta`; an error is `v-meta` in accent-2.
 - **Switch**: a hairline track and a hollow dot; checked is an accent-filled track with a ground dot, so on reads from across the page.

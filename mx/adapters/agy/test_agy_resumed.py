@@ -2,9 +2,11 @@
 resumed: a real agy in a tmux server of the test's own, on a stand-in for the Gemini API, so with no account. Run: make
 test-full-path."""
 
+import contextlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -110,7 +112,11 @@ def sessions(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[
                         "JOB_STATE_DIR": str(own_home / "jobs"), "PATH": f"{ROOT / 'mx/bin'}:{os.environ['PATH']}"}.items():
         monkeypatch.setenv(name, value)
     yield Sessions(work)
+    panes = subprocess.run(["tmux", "list-panes", "-a", "-F", "#{pane_pid}"], capture_output=True, text=True).stdout.split()
     subprocess.run(["tmux", "kill-server"], capture_output=True)
+    for pid in map(int, panes):  # agy can outlive the hangup of its terminal
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
     model.shutdown()
     model.server_close()
     try:

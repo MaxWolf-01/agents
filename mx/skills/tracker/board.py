@@ -174,6 +174,7 @@ def main(args: Args) -> None:
 def started(args: Args, tickets_root: Path, repo: Path, out: Path) -> "Watch":
     """A start of the board's own. A restart on new code skips it (`taken`): its tab is open, and a
     tracker that refuses must not end it."""
+    drawn = tracker_snapshot(tickets_root, repo)  # before the render, so what moves during it is a change
     try:
         render(tickets_root, repo, out)
     except tracker.Refused as refused:
@@ -183,7 +184,7 @@ def started(args: Args, tickets_root: Path, repo: Path, out: Path) -> "Watch":
         address = served(tickets_root.parent, out)
         browser = os.environ.get("DIFFVIEW_BROWSER") or "xdg-open"
         subprocess.Popen([browser, address or str(out)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return Watch(Seen(), Briefer(repo, out), address)
+    return Watch(Seen(drawn=drawn), Briefer(repo, out), address)
 
 
 def project(tickets_root: Path) -> Path:
@@ -473,7 +474,9 @@ class Seen:
     session is pinged about; `briefing` is when the cache file the rendered page holds was written;
     `asked` is when GitHub's answer beside the board was got, and `armed` the answer the render that
     asked again has been done for. `quiet` is what the last run of the model that answered nothing
-    said: it writes no cache file, so nothing else here moves with it.
+    said: it writes no cache file, so nothing else here moves with it. `drawn` is the tracker as the
+    page drawn at the start read it, which the first pass draws again where it has moved since: the
+    browser and the server beside it are started in between, which can take a minute.
     """
 
     snapshot: tuple | None = None
@@ -482,6 +485,7 @@ class Seen:
     asked: datetime.datetime | None = None
     armed: datetime.datetime | None = None
     quiet: str = ""
+    drawn: tuple | None = None
 
 
 def look(seen: Seen, session: "Briefer", tickets_root: Path, repo: Path, out: Path) -> Seen:
@@ -509,6 +513,8 @@ def look(seen: Seen, session: "Briefer", tickets_root: Path, repo: Path, out: Pa
             # quiet since the last one is the board a returning user opens
             current = tracker_statuses(tickets_root, repo)
             session.opened(snapshot, current, None if briefing.Briefing.read(cache) else now())
+            if seen.drawn is not None and snapshot != seen.drawn:
+                render(tickets_root, repo, out)
     elif written != seen.briefing or quiet != seen.quiet or lapsed:
         render(tickets_root, repo, out)  # nothing under the tracker moved, so no status did either
         if lapsed:
@@ -682,7 +688,7 @@ def changed_note(before: tuple, after: tuple, code: Path) -> str:
             ("changed", {p for p in since.keys() & was.keys() if since[p] != was[p]}),
         ) if paths
     ]
-    if before[1] != after[1]:
+    if before[1:heads] != after[1:heads]:  # a watcher restarted before its first pass succeeded has told nothing: ()
         said.append(f"the repo has moved on: {git_log(code).strip().splitlines()[0]} is its last commit")
     return "\n".join(said) or "something under the tracker was touched without changing"
 
@@ -1821,13 +1827,13 @@ def render_page(reading: Reading, stamp: str, stamp_src: str) -> str:
     board = view(reading.tickets, reading.gh)
     graphs = ""
     for p in board.pills:
-        inner = (f'<pre class="mermaid" data-key="g:{p.tree}">{p.graph}</pre>' if p.graph
+        inner = (f'<pre class="mermaid" data-key="g:{p.tree}">{html.escape(p.graph)}</pre>' if p.graph
                  else f'<div class="gnote">nothing in {html.escape(p.tree)} waits on anything</div>')
         graphs += f'<div class="g" data-tree="{html.escape(p.tree)}" hidden>{inner}</div>'
     whole = board_graph(reading.tickets)
     graphs += '<div class="g" data-tree="*" hidden>' + (
         f'<pre class="mermaid" data-key="g:*"></pre><div class="gnote" hidden>every ticket with an edge is in a hidden tree</div>'
-        f'<script type="application/json" class="parts">{json.dumps(whole).replace("</", "<\\/")}</script>'
+        f'<script type="application/json" class="parts">{json.dumps(whole).replace("</", "<\\/").replace("<!--", "\\u003c!--")}</script>'
         if whole else '<div class="gnote">nothing waits on anything</div>'
     ) + "</div>"
 
