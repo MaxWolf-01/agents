@@ -287,7 +287,7 @@ class Proxy:
 def older_hub(scratch: Path) -> Path:
     """A bin/ whose hub sends its keepalive as a comment, which no page hears, as hubs once did."""
     older = fakes.own_bin(scratch / "older", "container-hub", "container-hub.html", "container-hub-streams.js", "diffview", "diffview.html")
-    module = older / "container-hub"
+    module = older.parent / "hub/server.py"
     code = module.read_text()
     event = """return b'event: keepalive\\ndata: {"type": "keepalive"}\\n\\n'"""
     assert code.count(event) == 1

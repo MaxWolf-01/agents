@@ -9,7 +9,6 @@ import atexit
 import contextlib
 import http.client
 import importlib.machinery
-import importlib.util
 import itertools
 import json
 import os
@@ -35,7 +34,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
-from check import BIN, bin_module, uv_homes  # tests/ is on sys.path in every test that imports this
+from check import BIN, uv_homes  # tests/ is on sys.path in every test that imports this
 
 MX = BIN.parent
 ADAPTERS = str(MX / "adapters")
@@ -45,9 +44,6 @@ import operation_record  # noqa: E402
 
 READER = MX / "skills/session-page/session_page.py"
 """The session page's reader, which the hub loads."""
-
-UNCUT = ("server",)
-"""The modules whose code is the hub's script still: each name is the script, loaded."""
 
 
 def compiled_once(compile_source):
@@ -70,14 +66,6 @@ if TYPE_CHECKING:
     from hub import server
 
 importlib.machinery.SourceFileLoader.source_to_code = compiled_once(importlib.machinery.SourceFileLoader.source_to_code)
-
-if importlib.util.find_spec("markdown_it"):  # what a check that starts a hub's process alone has no packages for
-    import hub
-
-    script = bin_module("container-hub", "container_hub_uncut")
-    for name in UNCUT:
-        sys.modules[f"hub.{name}"] = script
-        setattr(hub, name, script)
 
 TICKET = "---\nstatus: {status}\n{parent}priority: 2\nsize: S\n---\n\n# {title}\n\n## Brief\n\n{brief}\n\n## Acceptance criteria\n\n## Comments\n"
 

@@ -2163,7 +2163,7 @@ esac
         serving, bound = server_of(new_hub), new_socket.stat().st_ino
         events = urllib.request.urlopen(f"{new_origin}/events", timeout=30)
         connected(events)
-        module = new_bin / "container-hub"
+        module = new_bin.parent / "hub/server.py"
         code = module.read_text().replace('"url": h.hub.serving.url}', '"new": True}')
         module.write_text(code)
         check("the hub's code changing on disk ends an open hub tab's event stream, long before a keepalive would "
@@ -2310,7 +2310,7 @@ def a_restart() -> None:
     silent.listen(16)
     unread_page = page(HOME / "notes" / "unread.html", "<!doctype html>" + "x" * 30_000_000)
     script = fakes.own_bin(SCRATCH / "again", "container-hub", "container-hub.html", "container-hub-streams.js", "diffview", "diffview.html") / "container-hub"
-    module = script
+    module = script.parents[1] / "hub/server.py"
     git_held = SCRATCH / "git-held"  # a lock git waits for, and the tracker, which asks git
     git_held.touch()
     gated = page(SCRATCH / "gated/git", f"#!/usr/bin/env bash\nflock -s {shlex.quote(str(git_held))} true\nexec {shutil.which('git')} \"$@\"\n")
@@ -2332,8 +2332,7 @@ def a_restart() -> None:
         """The hub's code become edit n, in one step; and whether the hub has said since that it heard."""
         said = restarts()
         whole = module.with_name("server.new")
-        whole.write_text((BIN / "container-hub").read_text().replace('"url": h.hub.serving.url}', f'"url": h.hub.serving.url, "edit": {n}}}'))
-        whole.chmod(0o755)
+        whole.write_text((fakes.MX / "hub/server.py").read_text().replace('"url": h.hub.serving.url}', f'"url": h.hub.serving.url, "edit": {n}}}'))
         whole.replace(module)
         return lambda: restarts() > said
 

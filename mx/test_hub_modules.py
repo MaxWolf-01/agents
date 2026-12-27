@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 
 HUB = Path(__file__).resolve().parent / "hub"
-ORDER = ("unix_http", "loads", "disk", "kept", "sources", "pages", "owner", "peers", "panes", "handoff", "starts", "moves",
-         "queue", "units", "search", "reports", "serving")
-"""The modules, from the one that imports no other to the one that may import them all; the rest of the hub is its script still."""
+ORDER = ("unix_http", "loads", "disk", "kept", "sources", "pages", "owner", "peers", "panes", "handoff", "starts", "moves", "queue", "units",
+         "search", "reports", "serving", "server")
+"""The modules, from the one that imports no other to the one that may import them all."""
 
 
 def imported(tree: ast.Module) -> Iterator[str]:
