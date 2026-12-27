@@ -1044,7 +1044,7 @@ remind() {
         next=${marks[i+1]-}
         left=$(( next ? started + next - EPOCHSECONDS : message_wait ))
         # The next one is due already, and says all that this one would.
-        [ "$left" -gt 0 ] || continue
+        [ -z "$next" ] || [ "$left" -gt 0 ] || continue
         message "Job $name is still running" ", $(span "${marks[i]}") after it started: \`$(said_command)\`. \`job log $name\` shows its output. $(next_reminder "$next")" "$left"
     done
     [ "$event" = gone ] || until_runner_ends
