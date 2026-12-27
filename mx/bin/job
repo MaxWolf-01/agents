@@ -151,31 +151,31 @@
 # while it runs, once at each of $JOB_REMIND_AT, seconds after its start
 # (default 50 min, 4 h, 12 h and 24 h), but for a `run --until-stopped`. A call
 # still running at $JOB_REMIND_CALL_AT (default 5 min) is told of there first,
-# where it has left its job running. The first is at 50 min because a message
+# where it has left its job running. The marks begin at 50 min because a message
 # has the agent read its whole context: a prompt cache that lives an hour still
 # holds it 50 min after the call that started the job, and once that cache has
-# ended the same message costs up to 40 times as much. Each says when the next
-# one comes, by the job's age and by the clock, or that it is the last. Of marks
-# that have all passed by the time one can be told, as after a suspend, only the
-# latest is. A job whose runner was killed, so that no status line will come,
-# tells that in place of its end. A message names the job, its command shortened
-# (or `run`'s --as text) and its exit or its age, and never holds anything of
-# its log. One that does not reach the agent, the end's within $JOB_MESSAGE_WAIT
-# seconds (default a day) and a reminder's before the next one is due, is kept
-# in the job's directory, and `job log` shows it with why: a session closed and
-# resumed within that time still gets it, while one that ran unattended is not
-# waited for once it has ended. A session with an inbox finds it there whenever
-# it is resumed. A reminder still waiting as the job ends goes with it, unless
-# it is in an inbox. An agent that has been shown the end gets no message of it:
-# `wait`, `log`, `probe`, `stop` or `run` printed the job's name and its whole
-# status line, and that was in what the agent's call returned or, on a base
-# harness that runs no `call`, on the command's own stdout. So the end's message
-# is held back while the agent is amid a turn, for up to 30 s; one already in an
-# inbox is taken out again. A call that was left running and does nothing but
-# `job wait` for jobs of the same agent, and show what came of them, sends no
-# message of its own end once those have ended and tell it themselves. An end
-# that is not told for that or for --only-failure is noted in `job log`, with
-# why. Which agent started the job is asked of `session-message` beside the
+# ended the same message costs up to 40 times as much. Each reminder says when
+# the next one comes, by the job's age and by the clock, or that it is the last.
+# Of marks that have all passed by the time one can be told, as after a suspend,
+# only the latest is. A job whose runner was killed, so that no status line will
+# come, tells that in place of its end. A message names the job, its command
+# shortened (or `run`'s --as text) and its exit or its age, and never holds
+# anything of its log. One that does not reach the agent, the end's within
+# $JOB_MESSAGE_WAIT seconds (default a day) and a reminder's before the next one
+# is due, is kept in the job's directory, and `job log` shows it with why: a
+# session closed and resumed within that time still gets it, while one that ran
+# unattended is not waited for once it has ended. A session with an inbox finds
+# it there whenever it is resumed. A reminder still waiting as the job ends goes
+# with it, unless it is in an inbox. An agent that has been shown the end gets
+# no message of it: `wait`, `log`, `probe`, `stop` or `run` printed the job's
+# name and its whole status line, and that was in what the agent's call returned
+# or, on a base harness that runs no `call`, on the command's own stdout. So the
+# end's message is held back while the agent is amid a turn, for up to 30 s; one
+# already in an inbox is taken out again. A call that was left running and does
+# nothing but `job wait` for jobs of the same agent, and show what came of them,
+# sends no message of its own end once those have ended and tell it themselves.
+# An end that is not told for that or for --only-failure is noted in `job log`,
+# with why. Which agent started the job is asked of `session-message` beside the
 # command, and an answer counts however long it takes, up to $JOB_MESSAGE_WAIT.
 # Where `session-message` is missing or fails, whether an agent started the job
 # is unknown: no message is sent, and `job log` says so. `run` and a call that
