@@ -1,17 +1,15 @@
-"""The container hub's module, loaded in a test's process, the clock it reads there, and the world it reads: a scratch
-HOME of repos, tickets, sessions and pages.
+"""A container hub made in a test's process, the clock it reads there, and the world it reads: a scratch HOME of repos,
+tickets, sessions and pages.
 
-mx/bin/container-hub reads the wall clock through its `time` module, and a test hands it a Clock instead. HOME the
-module reads once, as it loads, so a test moves HOME before it loads one. The rest that main() sets from its flags
-before it serves, the test sets as it needs: `load` sets the state directory, and a test that types into tmux sets
-TMUX_SOCKET and CLEAR_WAIT. A module loaded anew on the same state is the hub restarted, as far as what it keeps on
-disk goes: main()'s own start-up (each unit's opened pages served again) runs only in a hub process.
+A hub reads HOME once, as it is made, so a test moves HOME before it makes one.
+One made anew on the same state is the hub restarted, as far as what it keeps on disk goes: the script's own start-up (each unit's opened pages served again) runs only in a hub process.
 """
 
 import atexit
 import contextlib
 import http.client
 import importlib.machinery
+import importlib.util
 import itertools
 import json
 import os
@@ -33,6 +31,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
@@ -40,19 +39,20 @@ from check import BIN, bin_module, uv_homes  # tests/ is on sys.path in every te
 
 MX = BIN.parent
 ADAPTERS = str(MX / "adapters")
-sys.path.insert(0, ADAPTERS)
+sys.path[:0] = [ADAPTERS, str(MX)]
 import base_harness  # noqa: E402
 import operation_record  # noqa: E402
 
 READER = MX / "skills/session-page/session_page.py"
 """The session page's reader, which the hub loads."""
 
-LOADS = itertools.count()
+UNCUT = ("kept", "sources", "pages", "owner", "peers", "panes", "handoff", "starts", "moves", "queue", "units", "search", "reports", "serving", "server")
+"""The modules whose code is the hub's script still: each name is the script, loaded."""
 
 
 def compiled_once(compile_source):
-    """A loader's source_to_code, compiled once per source text. A test loads the hub anew for every restart it
-    plays, and the hub loads diffview and mx's adapters as it does: compiled every time, that was most of
+    """A loader's source_to_code, compiled once per source text. A test makes the hub anew for every restart it
+    plays, and each hub loads diffview and mx's adapters: compiled every time, that was most of
     a property's run. The hub writes no bytecode, so nothing else would keep them."""
     codes = {}
 
@@ -67,8 +67,17 @@ def compiled_once(compile_source):
 
 if TYPE_CHECKING:
     import forked
+    from hub import server
 
 importlib.machinery.SourceFileLoader.source_to_code = compiled_once(importlib.machinery.SourceFileLoader.source_to_code)
+
+if importlib.util.find_spec("markdown_it"):  # what a check that starts a hub's process alone has no packages for
+    import hub
+
+    script = bin_module("container-hub", "container_hub_uncut")
+    for name in UNCUT:
+        sys.modules[f"hub.{name}"] = script
+        setattr(hub, name, script)
 
 TICKET = "---\nstatus: {status}\n{parent}priority: 2\nsize: S\n---\n\n# {title}\n\n## Brief\n\n{brief}\n\n## Acceptance criteria\n\n## Comments\n"
 
@@ -91,15 +100,23 @@ class Clock:
         return getattr(time, name)
 
 
-def load(clock: Clock, state: Path):
-    """mx/bin/container-hub as a module of its own, on its clock, keeping its units under `state`. Its reads wait on the
-    child processes they ask (BEHIND.waits), since a check reads right after the write it checks; latency.test's do
-    not. It counts no agent hours, which a clock moved on would ask for at every hour."""
-    module = bin_module("container-hub", f"container_hub_{next(LOADS)}")
-    module.time, module.STATE = clock, state
-    module.BEHIND.waits = True
-    module.read_agent_hours = lambda: None
-    return module
+SETTINGS = {"url": "http://127.0.0.1:18377", "tailnet": "", "host": "", "peers": {}, "tmux_socket": None,
+            "clear_wait": 30.0, "start_wait": 30.0, "keepalive": 15.0, "pull": "", "agent_hours": "", "sort_purposes": "", "judgments": None,
+            "lifelog": (), "review": False}
+
+
+def load(clock: Clock, state: Path, **settings) -> "server.Hub":
+    """A hub on `clock`, keeping its units under `state`, made from these settings over a hub's that reaches no peer and pulls nothing.
+    Its reads wait on the child processes they ask (Behind.waits), since a check reads right after the write it checks; latency.test's do not.
+    It counts no agent hours, which a clock moved on would ask for at every hour."""
+    from hub.loads import load_programs
+    from hub.server import Hub, Settings  # which a check that starts a hub's process alone has no packages for
+
+    hub = Hub(Settings(**{**SETTINGS, "copies": Path.home() / ".local/share/session-copies", **settings, "state": state}),
+              load_programs(), SimpleNamespace(files=(), changed=lambda: False), clock)
+    hub.disk.behind.waits = True
+    hub.sources.read_agent_hours = lambda: None
+    return hub
 
 
 def ticket_text(slug: str, status: str = "open", parent: str | None = None, title: str | None = None,
@@ -132,10 +149,11 @@ def scrubbed(home: Path, **extra: str) -> dict[str, str]:
 
 
 def own_bin(plugin: Path, *names: str) -> Path:
-    """A bin/ of its own at `plugin`, holding these scripts of mx/bin/ to edit, with mx's adapters and skills beside it."""
+    """A bin/ of its own at `plugin`, holding these scripts of mx/bin/ to edit, with mx's adapters, skills and the hub's modules beside it."""
     (plugin / "bin").mkdir(parents=True)
     (plugin / "adapters").symlink_to(ADAPTERS)
     (plugin / "skills").symlink_to(MX / "skills")
+    shutil.copytree(MX / "hub", plugin / "hub", ignore=shutil.ignore_patterns("__pycache__"))
     for name in names:
         shutil.copy2(BIN / name, plugin / "bin" / name)
     return plugin / "bin"
@@ -442,9 +460,9 @@ TURN_END = {"type": "system", "subtype": "turn_duration", "durationMs": 1000}
 
 
 class World:
-    """A HOME of its own, under which the hub's module is loaded, on a clock that reads an hour ahead of the wall
+    """A HOME of its own, under which a hub is made, on a clock that reads an hour ahead of the wall
     clock, so a file the test writes without pinning its time was written before anything the hub stamps with its
-    clock. The module runs in this process, so what it runs (git, tracker, tmux, diffview) gets the world's
+    clock. The hub runs in this process, so what it runs (git, tracker, tmux, diffview) gets the world's
     environment: making a world moves this process into it.
 
     Every tmux call, the hub's and the test's, goes through a tmux that passes on, where the world has a server, only
@@ -488,18 +506,15 @@ exit 1
         self.clock = Clock(self.t0)
         self.commits = itertools.count(int(self.t0) - 100_000, 10)
         """When each fixture commit is made: ten seconds after the one before, so their order never rests on the wall clock."""
-        (state := (self.scratch / "state").resolve()).mkdir()
-        self.hub = self.loaded(state)
+        self.hub = self.loaded((self.scratch / "state").resolve())
         WORLDS.append(self)
 
     def environment(self) -> dict[str, str]:
         return scrubbed(self.home, TMPDIR=str(self.temp))
 
-    def loaded(self, state: Path):
-        """The hub's module on `state`: the hub restarted, where it has run there before."""
-        hub = load(self.clock, state)
-        hub.TMUX_SOCKET, hub.URL = self.tmux_socket, self.origins[0]
-        return hub
+    def loaded(self, state: Path, **settings) -> "server.Hub":
+        """A hub on `state`: the hub restarted, where it has run there before."""
+        return load(self.clock, state, **{"tmux_socket": self.tmux_socket, "url": self.origins[0], **settings})
 
     def refused(self) -> str:
         """Every tmux call that named no server of the world's."""
@@ -593,14 +608,14 @@ exit 1
 
     def opened(self, target, session: str | None = None, **body) -> dict:
         """What the hub answers an agent that opens a page, as container-hub open asks it."""
-        return self.hub.open_page({"target": str(target), **({"session": session} if session else {}), **body}, self.origins, from_page=False)[1]
+        return self.hub.serving.open_page({"target": str(target), **({"session": session} if session else {}), **body}, self.origins, from_page=False)[1]
 
     def clicked(self, target, unit: str, **body) -> dict:
         """What the hub answers the hub tab for a link clicked in a page of the unit."""
-        return self.hub.open_page({"target": str(target), "unit": unit, "by": "user", **body}, self.origins, from_page=True)[1]
+        return self.hub.serving.open_page({"target": str(target), "unit": unit, "by": "user", **body}, self.origins, from_page=True)[1]
 
     def rail(self) -> list[dict]:
-        return self.hub.hub_view()["units"]
+        return self.hub.units.hub_view()["units"]
 
     def view(self, key: str) -> dict | None:
         """A unit as the hub tab reads it (/api/u/<key>), None once it is gone."""
@@ -689,11 +704,11 @@ class InProcess(World):
     def environment(self) -> dict[str, str]:
         return moved(self.home, TMPDIR=str(self.temp))
 
-    def loaded(self, state: Path):
-        hub = super().loaded(state)
-        hub.git, hub.tracker_data, hub.run_diffview, hub.dispatched = self.answers, tracker_data, self.diffview, self.workers.__contains__
-        hub.listed_jobs = lambda: listed_jobs(hub.JOB_STATE)
-        weakref.finalize(hub.BEHIND, os.close, hub.BEHIND.wake)
+    def loaded(self, state: Path, **settings) -> "server.Hub":
+        hub = super().loaded(state, **settings)
+        hub.sources.git, hub.sources.tracker_data, hub.serving.run_diffview, hub.sources.dispatched = self.answers, tracker_data, self.diffview, self.workers.__contains__
+        hub.sources.listed_jobs = lambda: listed_jobs(hub.sources.job_state)
+        weakref.finalize(hub.disk.behind, os.close, hub.disk.behind.wake)
         return hub
 
     def init(self, repo: Path) -> None:
@@ -758,8 +773,9 @@ def listed_jobs(jobs: Path) -> list[dict]:
 @contextmanager
 def process_kept() -> Iterator[None]:
     """What a world changes of this process, as it was once this ends: the environment, the import path, and the modules under
-    mx/ the hub loads, each a set of its own, which another test of this process may hold."""
-    under_mx = lambda: {name for name, module in list(sys.modules.items()) if (getattr(module, "__file__", None) or "").startswith(f"{MX}{os.sep}")}
+    mx/ each hub loads a set of its own of, which another test of this process may hold: the hub's own are every hub's."""
+    under_mx = lambda: {name for name, module in list(sys.modules.items()) if name.partition(".")[0] != "hub"
+                        and (getattr(module, "__file__", None) or "").startswith(f"{MX}{os.sep}")}
     env, path, temp, writes = dict(os.environ), sys.path[:], tempfile.tempdir, sys.dont_write_bytecode
     modules = {name: sys.modules.pop(name) for name in under_mx()}
     try:
@@ -778,15 +794,15 @@ class Reads(list):
     """The keys of the units the hub reads while this is entered, and what the disk watch had heard (`heard`) at each
     read of the hub: None where it read every unit."""
 
-    def __init__(self, module):
+    def __init__(self, hub: "server.Hub"):
         super().__init__()
-        self.module, self.heard = module, []
+        self.hub, self.heard = hub, []
 
     def __enter__(self) -> "Reads":
-        self.kept_view, self.read_changed = self.module.kept_view, self.module.read_changed
-        self.module.kept_view = lambda key, *rest: (self.append(key), self.kept_view(key, *rest))[1]
-        self.module.read_changed = lambda heard: (self.heard.append(heard), self.read_changed(heard))[1]
+        self.kept_view, self.read_changed = self.hub.units.kept_view, self.hub.units.read_changed
+        self.hub.units.kept_view = lambda key, *rest: (self.append(key), self.kept_view(key, *rest))[1]
+        self.hub.units.read_changed = lambda heard: (self.heard.append(heard), self.read_changed(heard))[1]
         return self
 
     def __exit__(self, *_) -> None:
-        self.module.kept_view, self.module.read_changed = self.kept_view, self.read_changed
+        self.hub.units.kept_view, self.hub.units.read_changed = self.kept_view, self.read_changed

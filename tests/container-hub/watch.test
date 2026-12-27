@@ -27,9 +27,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import fakes  # noqa: E402  (the hub's module in this process, its clock, and the world it reads)
-from check import BIN, check, finish  # noqa: E402
+import fakes  # noqa: E402  (a hub in this process, its clock, and the world it reads)
+from check import BIN, bin_module, check, finish  # noqa: E402
 from fakes import page  # noqa: E402
+from hub import disk as hub_disk  # noqa: E402
+from hub.disk import IN_Q_OVERFLOW, Inotify  # noqa: E402
+from hub.units import rail_index  # noqa: E402
 
 READER = "aaaaaaaa-0000-4000-8000-000000000001"  # an orchestrator with pages open, its process this one
 EXITING = "bbbbbbbb-0000-4000-8000-000000000002"  # its process one of its own, which exits
@@ -65,20 +68,20 @@ class Watched:
 
     def __init__(self, world: fakes.World, start: bool = True):
         self.w, self.hub = world, world.hub
-        self.hub.PACE, self.hub.SETTLE = 0.05, 0.01
+        self.hub.disk.PACE, self.hub.disk.SETTLE = 0.05, 0.01
         self.reads = 0
-        read_hub = self.hub.read_hub
+        read_hub = self.hub.units.read_hub
 
         def counted(**how):
             self.reads += 1
             return read_hub(**how)
 
-        self.hub.read_hub = counted
+        self.hub.units.read_hub = counted
         if start:
-            assert self.hub.WATCH.start()
+            assert self.hub.disk.watch.start()
         self.tab = queue.Queue()
-        self.hub.seen_by[self.tab] = self.hub.view_digest()
-        self.hub.join(self.tab)
+        self.hub.kept.seen_by[self.tab] = self.hub.units.view_digest()
+        self.hub.kept.join(self.tab)
 
     def step(self, times: int = 1) -> bool:
         """The watch loop's next `times` waits; True where one found the hub's code changed."""
@@ -90,9 +93,9 @@ class Watched:
         quiet = 0
         for _ in range(200):
             self.step()
-            with self.hub.reading:
-                self.hub.WATCH.drain()
-            quiet = quiet + 1 if self.hub.WATCH.due() is None else 0
+            with self.hub.disk.reading:
+                self.hub.disk.watch.drain()
+            quiet = quiet + 1 if self.hub.disk.watch.due() is None else 0
             if quiet == 2:
                 self.heard()
                 return
@@ -140,7 +143,7 @@ try:
 
     fakes.recorded(w.home, "k7m4xffffffffff2", READER)
     told = watched.until_told()
-    check("a record mx begins of a session is heard, and its unit shows what it is called", (True, "k7m4"), (bool(told), w.hub.unit_read(READER)["called"]))
+    check("a record mx begins of a session is heard, and its unit shows what it is called", (True, "k7m4"), (bool(told), w.hub.units.unit_read(READER)["called"]))
     watched.settled()
 
     page(w.home / ".claude/projects/-alpha/notes.txt", "a file no unit is read from, beside the transcripts")
@@ -169,17 +172,17 @@ try:
 
     watched.settled()
     w.opened(page(alpha / "agent/show/map-columns/later.html"), READER)  # its unit's state written, and nothing after
-    w.hub.hub_view()  # the tab's own request, which reads the hub before the watch loop's round does
+    w.hub.units.hub_view()  # the tab's own request, which reads the hub before the watch loop's round does
     watched.step(20)
     check("a change a request read first still reaches the listening tab", True,
           {"type": "disk", "units": [READER]} in watched.heard())
 
     watched.settled()
     late = queue.Queue()
-    w.hub.seen_by[late] = w.hub.view_digest()  # what a tab read while a round told the others what changed next
+    w.hub.kept.seen_by[late] = w.hub.units.view_digest()  # what a tab read while a round told the others what changed next
     pages[1].unlink()
     watched.settled()
-    w.hub.join(late)
+    w.hub.kept.join(late)
     watched.step(20)
     check("a tab that joins with what it read before a round is told what that round told the others", True,
           {"type": "disk", "units": [READER]} in [late.get() for _ in range(late.qsize())])
@@ -188,7 +191,7 @@ try:
 
     def full_read() -> tuple[list, dict]:
         """The usage, and of each unit what a numbers event lays over its row, as a full read of /api/hub gives them."""
-        index = w.hub.rail_index(w.hub.hub_view())
+        index = rail_index(w.hub.units.hub_view())
         return index["usage"], {u["unit"]: {k: u[k] for k in ("context", "visited", "needs_you", "agent_opened_at")}
                                 for u in index["units"]}
 
@@ -203,7 +206,7 @@ try:
     watched.settled()
     check("...the agents' opens since the last visit counted on the row", True, len(full_read()[1][READER]["agent_opened_at"]) > 0)
     w.clock.now += 10
-    w.hub.mark("visit", {"unit": READER})
+    w.hub.kept.mark("visit", {"unit": READER})
     told = [watched.tab.get()] + watched.until_told()
     usage, rows = full_read()
     check("a visit tells the tab when the unit was visited, then the numbers, the visit's row in them as a full read gives it",
@@ -220,7 +223,7 @@ try:
     fakes.page(spender, json.dumps(spending))
     told = watched.until_told()
     check("the quota spender's new state tells the tab the numbers, its state among them, as a full read gives it",
-          ([("numbers", spending)], spending), ([(e["type"], e.get("spender")) for e in told], w.hub.hub_view()["spender"]))
+          ([("numbers", spending)], spending), ([(e["type"], e.get("spender")) for e in told], w.hub.units.hub_view()["spender"]))
     watched.settled()
     fakes.page(spender, json.dumps(spending | {"mode": "off"}))
     check("a spender that stopped leaves the numbers", [("numbers", None)],
@@ -228,7 +231,7 @@ try:
 
     watched.settled()
     counted = {"at": w.clock.now, "read": ["laptop/max"], "last_7_days": {}, "weeks": []}
-    w.hub.read_agent_hours = lambda: counted
+    w.hub.sources.read_agent_hours = lambda: counted
     w.clock.now = (w.clock.now // 3600 + 1) * 3600 - 1
     check("the agent hours are not counted again within the hour", [], idle(watched)[1])
     w.clock.now += 1
@@ -260,21 +263,21 @@ try:
         writer = threading.Thread(target=at_work)
         start = time.monotonic()
         writer.start()
-        while time.monotonic() - start < 20 * w.hub.PACE:
+        while time.monotonic() - start < 20 * w.hub.disk.PACE:
             watched.step()
         stop.set()
         writer.join()
         elapsed = time.monotonic() - start
     check("a transcript written every few milliseconds for 20 rounds' time is read once a round at most, and is read",
-          (True, True, {READER}), (len(read.heard) <= elapsed / w.hub.PACE + 1, len(read.heard) >= 1, set(read)))
+          (True, True, {READER}), (len(read.heard) <= elapsed / w.hub.disk.PACE + 1, len(read.heard) >= 1, set(read)))
 
     watched.settled()
-    real_read = w.hub.WATCH.notices.read
-    w.hub.WATCH.notices.read = lambda: [(-1, w.hub.IN_Q_OVERFLOW, ""), *real_read()]  # what the kernel says once its queue is full
+    real_read = w.hub.disk.watch.notices.read
+    w.hub.disk.watch.notices.read = lambda: [(-1, IN_Q_OVERFLOW, ""), *real_read()]  # what the kernel says once its queue is full
     with fakes.Reads(w.hub) as read:
         page(pages[1], "<!doctype html><p>written while notices were lost</p>")
         watched.step(5)
-        w.hub.WATCH.notices.read = real_read
+        w.hub.disk.watch.notices.read = real_read
     check("notices the kernel lost make the next read read every unit", [None], read.heard[:1])
 
     # --- a watched directory goes, and another comes in its place
@@ -307,25 +310,25 @@ try:
     check("...and its turn records moved away are heard", True, bool(watched.until_told()))
     check("...and shown gone", "", w.view(ENDED)["status_line"])
     watched.settled()
-    watches = len(w.hub.WATCH.wds)
-    w.hub.state_file(ENDED).unlink()
+    watches = len(w.hub.disk.watch.wds)
+    w.hub.kept.state_file(ENDED).unlink()
     watched.settled()
-    check("a unit that goes takes the watches its directories alone needed with it", True, len(w.hub.WATCH.wds) < watches)
+    check("a unit that goes takes the watches its directories alone needed with it", True, len(w.hub.disk.watch.wds) < watches)
 
     w.opened(page(alpha / "agent/show/map-columns/raced.html"), RACED)
     watched.settled()
     raced = w.home / ".claude/session-pages" / RACED
-    add, title = w.hub.WATCH.notices.add, lambda text: f"---\nsession: {RACED}\n---\n\n# {text}\n"
+    add, title = w.hub.disk.watch.notices.add, lambda text: f"---\nsession: {RACED}\n---\n\n# {text}\n"
 
     def written_first(directory: str) -> int:  # the write between the read's look at the page and its watch
         if directory == str(raced) and "Read" in (raced / "session.md").read_text():
             (raced / "session.md").write_text(title("Written as it was first watched"))
         return add(directory)
 
-    w.hub.WATCH.notices.add = written_first
+    w.hub.disk.watch.notices.add = written_first
     page(raced / "session.md", title("Read"))
     watched.settled()
-    w.hub.WATCH.notices.add = add
+    w.hub.disk.watch.notices.add = add
     check("a page written between the read's look at it and its directory's first watch is read again",
           "Written as it was first watched", w.view(RACED)["title"])
 
@@ -333,9 +336,9 @@ try:
 
     watched.settled()
     w.hub.BACKSTOP = 0.3
-    w.hub.WATCH.checked = time.monotonic()
-    unheard, listen = str(alpha / "agent/show/map-columns"), w.hub.WATCH.listen
-    w.hub.WATCH.listen = lambda path, names: None if unheard in (path, os.path.dirname(path)) else listen(path, names)
+    w.hub.disk.watch.checked = time.monotonic()
+    unheard, listen = str(alpha / "agent/show/map-columns"), w.hub.disk.watch.listen
+    w.hub.disk.watch.listen = lambda path, names: None if unheard in (path, os.path.dirname(path)) else listen(path, names)
     with transcript.open("a") as f:  # its unit read again, listening for its pages no more: a look the read misses
         f.write(fakes.transcript(READER, alpha).splitlines()[0] + "\n")
     watched.settled()
@@ -347,7 +350,7 @@ try:
     check("...but by the backstop's read of every unit, which tells the tab", [{"type": "disk", "units": [READER]}], told)
     check("...and logs the unit, so the look the watch missed shows", True,
           any(f"heard nothing of a change to unit {READER}" in line for line in said()))
-    w.hub.BACKSTOP, w.hub.WATCH.listen = 600.0, listen
+    w.hub.BACKSTOP, w.hub.disk.watch.listen = 600.0, listen
 
     # --- a session's process exits, leaving its registry file behind
 
@@ -402,7 +405,7 @@ try:
     # what the many shell commands of every agent cost, each a call that mostly returns within its window
     w.job("standing", READER, tty=False, pid=runner.pid)
     jobs = fakes.Job(w.home / "counted/job")
-    w.hub.HERE, here = jobs.calls.parent, w.hub.HERE
+    w.hub.sources.bin, here = jobs.calls.parent, w.hub.sources.bin
     watched.settled()
     jobs.asked()
     for n in range(5):
@@ -419,7 +422,7 @@ try:
     check("`job running` starting to fail is heard: the tab is told, and the unit says so, its last read jobs standing",
           ([{"type": "disk", "units": []}], "job: broken", ["standing"]),
           (told, w.view(READER)["jobs_unread"], [r["what"] for r in w.view(READER)["background"]]))
-    w.hub.BEHIND.waits = False  # as the hub reads, the answer coming in after the read that asked for it
+    w.hub.disk.behind.waits = False  # as the hub reads, the answer coming in after the read that asked for it
     jobs.refuses("job: broken otherwise")
     jobs.hangs(True)
     w.job("broken-by-another", READER, tty=False, pid=runner.pid)
@@ -427,13 +430,13 @@ try:
     jobs.hangs(False)
     check("...as is its failing for another reason", ([{"type": "disk", "units": []}], "job: broken otherwise"),
           (watched.until_told(), w.view(READER)["jobs_unread"]))
-    w.hub.BEHIND.waits = True
+    w.hub.disk.behind.waits = True
     w.job("broken-by-another", READER, tty=False, pid=runner.pid, ended=True)
     w.job("broken-by", READER, tty=False, pid=runner.pid, ended=True)
     check("...until the jobs are again those it last listed", ([{"type": "disk", "units": []}], None),
           (watched.until_told(), w.view(READER)["jobs_unread"]))
     jobs.refuses(None)
-    w.hub.HERE = here
+    w.hub.sources.bin = here
     w.job("standing", READER, tty=False, pid=runner.pid, ended=True)
     watched.settled()
     runner = sleeper()
@@ -470,19 +473,19 @@ try:
     check("an idle session whose pane does not hold it has its pane asked again only once its wait is up", calls, asked())
     tries = []
     for _ in range(4):
-        w.clock.tick(w.hub.PACE)
+        w.clock.tick(w.hub.disk.PACE)
         watched.settled()
         tries.append(asked() - calls)
     check("...the wait twice as long each time", [1, 1, 2, 2], tries)
 
     held = {"tmux": "held:@0.%3", "pid": 1, "procStart": "1"}
-    pane_in, said_tmux = w.hub.pane_in, []
-    w.hub.pane_in = lambda entry: (said_tmux.append(entry) or "%3", "")
-    first = w.hub.pane_held(held)
+    pane_in, said_tmux = w.hub.panes.pane_in, []
+    w.hub.panes.pane_in = lambda entry: (said_tmux.append(entry) or "%3", "")
+    first = w.hub.handoff.pane_held(held)
     w.clock.tick(10 ** 6)
     check("a pane found holding its session's process is asked of tmux once for that process's life", (True, True, 1),
-          (first, w.hub.pane_held(held), len(said_tmux)))
-    w.hub.pane_in = pane_in
+          (first, w.hub.handoff.pane_held(held), len(said_tmux)))
+    w.hub.panes.pane_in = pane_in
 
     # --- ...and where a session's directory has no agent repo, whether it has one since
 
@@ -508,8 +511,8 @@ try:
     opened = page(gamma / "agent/show/map-columns/p.html")
     w.opened(opened, READER)
     w.registered(READER)
-    w.hub.PACE, w.hub.SETTLE = 0.05, 0.01
-    assert w.hub.WATCH.start()
+    w.hub.disk.PACE, w.hub.disk.SETTLE = 0.05, 0.01
+    assert w.hub.disk.watch.start()
 
     over = threading.Event()
 
@@ -521,8 +524,8 @@ try:
     loop.start()
     time.sleep(0.3)  # the loop waits with no tab listening, as long as it takes
     tab = queue.Queue()
-    w.hub.seen_by[tab] = w.hub.view_digest()
-    w.hub.join(tab)
+    w.hub.kept.seen_by[tab] = w.hub.units.view_digest()
+    w.hub.kept.join(tab)
     time.sleep(0.3)  # and with the tab, until a change
     while not tab.empty():
         tab.get()
@@ -533,50 +536,49 @@ try:
     except queue.Empty:
         told, at = None, None
     check("a tab that joins the loop's wait is told of the next change", {"type": "disk", "units": [READER]}, told)
-    check("...within PACE and SETTLE of it, and a little time to read", True, at is not None and at < w.hub.PACE + w.hub.SETTLE + 0.5)
+    check("...within PACE and SETTLE of it, and a little time to read", True, at is not None and at < w.hub.disk.PACE + w.hub.disk.SETTLE + 0.5)
     over.set()
     loop.join()  # a hub loaded while another one reads loses modules to it: both keep mx's in sys.modules under the same names
 
     # --- the hub's own code changed on disk (P3)
 
+    script_module = bin_module("container-hub")
     w = fakes.World()
     names = ("container-hub", "diffview", "container-hub.html", "container-hub-streams.js", "diffview.html")
     code = fakes.own_bin(w.scratch / "plugin", *names)
-    w.hub.SCRIPT = code / "container-hub"
     adapter = w.scratch / "front_end.py"  # not beside the hub, which would import it
     skills = fakes.MX / "skills"
     check("the hub's code is that of the session page's reader, the handoff hooks and the tracker too", set(),
-          {fakes.READER, skills / "handoff/checkpoint.py", skills / "tracker/tracker.py"} - set(w.hub.CODE))
+          {fakes.READER, skills / "handoff/checkpoint.py", skills / "tracker/tracker.py"} - set(script_module.own_code(w.hub.programs).files))
     own_skills = w.scratch / "plugin/skills"
     own_skills.unlink()
     shutil.copytree(skills, own_skills)
     reader = own_skills / "session-page/session_page.py"
-    w.hub.CODE = (code / "container-hub", code / "diffview", adapter, reader)
-    w.hub.LOADED = tuple(map(w.hub.stamp, w.hub.CODE))
-    w.hub.TAB, w.hub.STREAMS, w.hub.diffview.TEMPLATE = (
+    w.hub.own_code = script_module.Code(w.hub.disk.stamp, (code / "container-hub", code / "diffview", adapter, reader))
+    w.hub.tab, w.hub.streams, w.hub.programs.diffview.TEMPLATE = (
         code / "container-hub.html", code / "container-hub-streams.js", code / "diffview.html")
-    house = w.hub.diffview.house_css()
+    house = w.hub.programs.diffview.house_css()
     house.TOKENS, house.SCHEMES = Path(shutil.copy2(house.TOKENS, code)), Path(shutil.copytree(house.SCHEMES, code / "schemes"))
     house.SCRIPTS = {name: Path(shutil.copy2(file, code)) for name, file in house.SCRIPTS.items()}
-    w.hub.PAGE_CODE = (w.hub.TAB, w.hub.STREAMS, w.hub.diffview.TEMPLATE, house.TOKENS, house.SCHEMES / "soot.css", *house.SCRIPTS.values())
-    w.hub.PAGES_TOLD = tuple(map(w.hub.stamp, w.hub.PAGE_CODE))
+    w.hub.page_code = (w.hub.tab, w.hub.streams, w.hub.programs.diffview.TEMPLATE, house.TOKENS, house.SCHEMES / "soot.css", *house.SCRIPTS.values())
+    w.hub.pages_told = tuple(map(w.hub.disk.stamp, w.hub.page_code))
     watched = Watched(w)
-    w.hub.listeners.clear()  # code changing is heard with no tab listening
+    w.hub.kept.listeners.clear()  # code changing is heard with no tab listening
     check("code that has not changed runs on", False, watched.step(5))
     (code / "container-hub").write_text((BIN / "container-hub").read_text() + "\ndef broken(:\n")
     check("the hub's code changed on disk but not compiling is not run", False, watched.step(3))
     check("...and the log says why", True, any("container-hub does not compile" in line for line in said()))
     (code / "container-hub").write_text((BIN / "container-hub").read_text() + "\n# changed\n")
     check("the hub's code changed on disk and compiling is run, as soon as the change is heard", True, watched.step(3))
-    w.hub.LOADED = tuple(map(w.hub.stamp, w.hub.CODE))
+    w.hub.own_code.loaded = w.hub.own_code.on_disk()
     (code / "container-hub").write_text((BIN / "container-hub").read_text() + "\n# changed again\n")
-    noticed = w.hub.WATCH.wait(5)
-    w.hub.hub_view()
+    noticed = w.hub.disk.watch.wait(5)
+    w.hub.units.hub_view()
     check("...a read of the units that takes the kernel's notice of it first notwithstanding", (True, True), (noticed, watched.step(3)))
-    w.hub.LOADED = tuple(map(w.hub.stamp, w.hub.CODE))
+    w.hub.own_code.loaded = w.hub.own_code.on_disk()
     adapter.write_text("changed = True\n")
     check("...and so is that of mx's adapters, which it reads sessions through", True, watched.step(3))
-    w.hub.LOADED = tuple(map(w.hub.stamp, w.hub.CODE))
+    w.hub.own_code.loaded = w.hub.own_code.on_disk()
     whole = reader.read_text()
     reader.write_text(whole + "\nimport iniconfig\n")  # a package neither this test nor the hub names
     check("a session page's reader changed to one a new hub could not load leaves the hub on the code it runs", False, watched.step(3))
@@ -585,12 +587,12 @@ try:
     script.write_text(script.read_text().replace('# dependencies = ["tyro", ', '# dependencies = ["iniconfig", "tyro", ', 1))
     check("...until the hub's script names the package it lacked", True, watched.step(3))
     shutil.copy2(BIN / "container-hub", script)
-    w.hub.LOADED = tuple(map(w.hub.stamp, w.hub.CODE))
+    w.hub.own_code.loaded = w.hub.own_code.on_disk()
     reader.write_text(whole + "\n# changed\n")
     check("the session page's reader changed to one that loads is run", True, watched.step(3))
     shutil.rmtree(own_skills)
     own_skills.symlink_to(skills)
-    w.hub.LOADED = tuple(map(w.hub.stamp, w.hub.CODE))
+    w.hub.own_code.loaded = w.hub.own_code.on_disk()
     adapters = w.scratch / "plugin/adapters"
     for name, front_end, why in (("without", None, "No module named 'front_end'"), ("broken", "import no_such_module\n", "No module named"),
                                  ("short", "looks = None\n", "has no attribute 'heard'")):
@@ -605,9 +607,9 @@ try:
         check("...and the log says why", True, re.search(rf"its mx does not load.*{re.escape(why)}", "\n".join(said()), re.DOTALL) is not None)
     adapters.unlink()
     adapters.symlink_to(fakes.ADAPTERS)
-    w.hub.LOADED = tuple(map(w.hub.stamp, w.hub.CODE))
+    w.hub.own_code.loaded = w.hub.own_code.on_disk()
     pages = queue.Queue()  # hub-pages-reload-on-new-code: the pages' code changing is told, and runs nothing again
-    w.hub.page_listeners.append(pages)
+    w.hub.kept.page_listeners.append(pages)
     for name, kind in (("container-hub.html", "hub"), ("container-hub-streams.js", "hub"), ("diffview.html", "diffview"),
                        ("tokens.css", "diffview"), ("schemes/soot.css", "diffview"), ("schemes.js", "diffview"), ("keys.js", "diffview")):
         was = w.hub.code_versions()
@@ -620,14 +622,14 @@ try:
               (told and told["type"], told is not None and told[kind] != was[kind], told and told[other]))
     watched.step(3)
     check("...once", True, pages.empty())
-    w.hub.page_listeners.remove(pages)
+    w.hub.kept.page_listeners.remove(pages)
     os.rename(code, code.with_name("code.old"))
     watched.step(3)
     code.mkdir()
     for name in names:
         shutil.copy2(BIN / name, code / name)
-    w.hub.LOADED = tuple(map(w.hub.stamp, w.hub.CODE))
-    watched.step(int(3 * w.hub.PACE / 0.05) + 3)
+    w.hub.own_code.loaded = w.hub.own_code.on_disk()
+    watched.step(int(3 * w.hub.disk.PACE / 0.05) + 3)
     (code / "container-hub").write_text((BIN / "container-hub").read_text() + "\n# changed in the new directory\n")
     check("...and so is code changed in a directory made in place of the one it was in", True, watched.step(3))
 
@@ -643,8 +645,8 @@ try:
         def __init__(self):
             raise OSError(errno.ENOSYS, "Function not implemented")
 
-    w.hub.Inotify = NoInotify
-    check("a host with no inotify starts no watch", False, w.hub.WATCH.start())
+    hub_disk.Inotify = NoInotify
+    check("a host with no inotify starts no watch", False, w.hub.disk.watch.start())
     polled = Watched(w, start=False)
     before = polled.reads
     polled.step(3)
@@ -654,16 +656,18 @@ try:
     lines = [line for line in said() if line.startswith("watching the disk")]
     check("...and the log says why, once", ["watching the disk by reading it every 2 s: inotify: [Errno 38] Function not implemented"],
           lines)
+    hub_disk.Inotify = Inotify
 
     w = fakes.World()
     gamma = w.repo("gamma", [("map-columns", None, READER)])
     opened = page(gamma / "agent/show/map-columns/p.html")
     w.opened(opened, READER)
     w.registered(READER)
-    code_dirs = {str(p.parent) for p in w.hub.CODE}
+    w.hub.own_code = script_module.own_code(w.hub.programs)
+    code_dirs = {str(p.parent) for p in w.hub.own_code.files}
     added = []
 
-    class FewWatches(w.hub.Inotify):
+    class FewWatches(Inotify):
         """The kernel's watches nearly all taken by other programs: those of the hub's code fit, those of the disk
         do not."""
 
@@ -674,10 +678,10 @@ try:
                 added.append(directory)
             return super().add(directory)
 
-    w.hub.Inotify = FewWatches
+    hub_disk.Inotify = FewWatches
     before_lines = len(said())
     watched = Watched(w)
-    check("a hub that runs out of watches stops asking for them", False, w.hub.WATCH.on)
+    check("a hub that runs out of watches stops asking for them", False, w.hub.disk.watch.on)
     watched.step()
     check("...says so in its log", [True], [line.startswith("watching the disk by reading it every 0.05 s: ran out of watches")
                                             for line in said()[before_lines:] if line.startswith("watching the disk")])
@@ -685,18 +689,20 @@ try:
     check("...hears a change by reading the disk", [{"type": "disk", "units": [READER]}], watched.until_told())
     watched.step(6)
     check("...and reads it so for the rest of its life, having said so once", (False, 1),
-          (w.hub.WATCH.on, sum(line.startswith("watching the disk") for line in said()[before_lines:])))
+          (w.hub.disk.watch.on, sum(line.startswith("watching the disk") for line in said()[before_lines:])))
+
+    hub_disk.Inotify = Inotify
 
     # --- hub-pages-told-not-polled: a diffview page is told when what is kept beside it changes, and of nothing else
 
     w = fakes.World()
-    w.hub.SETTLE = 0.01
+    w.hub.disk.SETTLE = 0.01
     reviews = w.home / "repos/delta/agent/diffviews"
     review, other = page(reviews / "review.html"), page(reviews / "other.html")
     told_tab = queue.Queue()
-    with w.hub.lock:
-        w.hub.page_listeners.append(told_tab)
-    w.hub.TOLD_PAGES.follow(review)
+    with w.hub.kept.lock:
+        w.hub.kept.page_listeners.append(told_tab)
+    w.hub.followed.follow(review)
     record = Path(f"{review}.watch.json")
     url = fakes.served(review)
 
@@ -714,26 +720,26 @@ try:
     def watch_of(events: list[dict]) -> list[tuple]:
         return [(e["url"], e["watch"]["g"], e["watch"]["alive"]) for e in events if "watch" in e]
 
-    held = w.hub.diffview.publish_watch(review, {"g": "build 1", "watches": []}, None)  # a watcher's first build
+    held = w.hub.programs.diffview.publish_watch(review, {"g": "build 1", "watches": []}, None)  # a watcher's first build
     check("a watcher's record written is told to the page, with its watcher running", [(url, "build 1", True)],
           watch_of(told())[:1])
     told()
-    held = w.hub.diffview.publish_watch(review, {"g": "build 2", "watches": []}, held)
+    held = w.hub.programs.diffview.publish_watch(review, {"g": "build 2", "watches": []}, held)
     check("...and each newer build it writes", (url, "build 2", True), watch_of(told())[-1])
     told()
     check("...and nothing more while the watcher runs and writes nothing", [], told(within=0.5))
     os.close(held)  # the watcher's exit, a kill's included: its record closed, which it held open and locked
     check("a watcher exiting is told to the page, as stopped", (url, "build 2", False), (watch_of(told()) or [None])[-1])
-    w.hub.diffview.write_state(Path(f"{review}.state.json"), b'{"savedAt": 1, "writer": "w", "comments": []}')
+    w.hub.programs.diffview.write_state(Path(f"{review}.state.json"), b'{"savedAt": 1, "writer": "w", "comments": []}')
     check("a review saved, by this page or another, is told to the page", [{"type": "page", "url": url, "saved": True}], told())
-    w.hub.diffview.write_state(Path(f"{other}.state.json"), b'{"savedAt": 1, "writer": "w", "comments": []}')
+    w.hub.programs.diffview.write_state(Path(f"{other}.state.json"), b'{"savedAt": 1, "writer": "w", "comments": []}')
     page(reviews / "review.html.bak", "beside the page")
     record.with_name(record.name + ".123.tmp").write_text("{}")
     check("nothing is told of a page no browser asked of, nor of a file beside the page diffview keeps nothing in",
           [], told(within=1))
     review.unlink()
     page(review)
-    w.hub.diffview.write_state(Path(f"{review}.state.json"), b'{"savedAt": 2, "writer": "w", "comments": []}')
+    w.hub.programs.diffview.write_state(Path(f"{review}.state.json"), b'{"savedAt": 2, "writer": "w", "comments": []}')
     check("...nor of a page deleted since, until a browser asks of it again", [], told(within=1))
 
     # --- hub-pages-told-not-polled: the reload check runs once a file a session's due reload is read from changes
@@ -747,9 +753,9 @@ try:
     w.registered(PANED, pid=session.pid, started=fakes.started(session.pid))
     watched = Watched(w)
     checks = []
-    look = w.hub.reload_round
-    w.hub.reload_round = lambda: (checks.append(1), look())[1]
-    threading.Thread(target=w.hub.keep_plugins_current, daemon=True).start()
+    look = w.hub.handoff.reload_round
+    w.hub.handoff.reload_round = lambda: (checks.append(1), look())[1]
+    threading.Thread(target=w.hub.handoff.keep_plugins_current, daemon=True).start()
     looked = lambda n: next((True for _ in range(100) if (watched.step() or True) and len(checks) >= n), False)
     check("the hub looks at every session for a reload at its start", True, looked(1))
     watched.step(20)
@@ -760,7 +766,7 @@ try:
     watched.step(5)
     page(plugins / "data/mx-MaxWolf-01/sessions" / PANED, "1.0.56\n")
     check("...and a session recording the mx it runs", True, looked(len(checks) + 1))
-    w.hub.reload_into = lambda *_: ""  # a session due one whose box holds a draft
+    w.hub.handoff.reload_into = lambda *_: ""  # a session due one whose box holds a draft
     w.registered(PANED, pid=session.pid, started=fakes.started(session.pid))
     installed("1.0.57")
     looked(len(checks) + 1)

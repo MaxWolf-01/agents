@@ -287,10 +287,11 @@ class Proxy:
 def older_hub(scratch: Path) -> Path:
     """A bin/ whose hub sends its keepalive as a comment, which no page hears, as hubs once did."""
     older = fakes.own_bin(scratch / "older", "container-hub", "container-hub.html", "container-hub-streams.js", "diffview", "diffview.html")
-    script = (older / "container-hub").read_text()
+    module = older / "container-hub"
+    code = module.read_text()
     event = """return b'event: keepalive\\ndata: {"type": "keepalive"}\\n\\n'"""
-    assert script.count(event) == 1
-    (older / "container-hub").write_text(script.replace(event, r"return b': keepalive\n\n'"))
+    assert code.count(event) == 1
+    module.write_text(code.replace(event, r"return b': keepalive\n\n'"))
     return older
 
 
