@@ -366,15 +366,26 @@ try:
           ([{"type": "disk", "units": []}], written), (watched.until_told(), registry_file.stat().st_mtime_ns))
     check("...which shows its session ended", "ended", w.view(EXITING)["state"])
 
-    # --- hub-shows-a-waiting-prompt: a --tty job a session started is heard as it starts and as it ends
+    # --- hub-shows-a-waiting-prompt: a job a session started is heard as it asks, as it is answered and as it ends
 
     watched.settled()
     runner = sleeper()
+    w.job("apt", READER, waits=False, pid=runner.pid)
+    watched.until_told()
+    watched.settled()
     w.job("apt", READER, pid=runner.pid)
-    check("a --tty job started is heard: the tab is told the rail changed, where the session's unit waits on you",
+    check("a job that asks is heard: the tab is told the rail changed, where the session's unit waits on you",
           ([{"type": "disk", "units": []}], "apt"), (watched.until_told(), (w.view(READER)["tty_job"] or {}).get("job")))
     watched.settled()
-    check("...and while it runs, the hub reads nothing", (0, []), idle(watched))
+    check("...and while it waits, the hub reads nothing", (0, []), idle(watched))
+    w.job("apt", READER, waits=False, pid=runner.pid)
+    check("its answer is heard, and the unit waits no more though the job runs on",
+          ([{"type": "disk", "units": []}], None, ["apt"]),
+          (watched.until_told(), w.view(READER)["tty_job"], [r["what"] for r in w.view(READER)["background"]]))
+    watched.settled()
+    w.job("apt", READER, pid=runner.pid)
+    watched.until_told()
+    watched.settled()
     w.job("apt", READER, pid=runner.pid, ended=True)
     check("its status line written is heard, and the unit waits no more",
           ([{"type": "disk", "units": []}], None), (watched.until_told(), w.view(READER)["tty_job"]))
@@ -388,7 +399,7 @@ try:
     w.job("pin", READER, pid=runner.pid, ended=True)
     watched.until_told()
     watched.settled()
-    call = w.job("make-1a2b3c", READER, tty=False, pid=runner.pid, call=True)
+    call = w.job("make-1a2b3c", READER, waits=False, pid=runner.pid, call=True)
     watched.until_told()
     watched.settled()
     before = w.view(READER)["background"]
@@ -396,25 +407,25 @@ try:
     check("a call that returns without its job is heard, and the unit waits on the job from then",
           ([{"type": "disk", "units": []}], [], ["make-1a2b3c"]),
           (watched.until_told(), before, [r["what"] for r in w.view(READER)["background"]]))
-    w.job("make-1a2b3c", READER, tty=False, pid=runner.pid, ended=True)
+    w.job("make-1a2b3c", READER, waits=False, pid=runner.pid, ended=True)
     watched.until_told()
     watched.settled()
     # what the many shell commands of every agent cost, each a call that mostly returns within its window
-    w.job("standing", READER, tty=False, pid=runner.pid)
+    w.job("standing", READER, waits=False, pid=runner.pid)
     jobs = fakes.Job(w.home / "counted/job")
     w.hub.HERE, here = jobs.calls.parent, w.hub.HERE
     watched.settled()
     jobs.asked()
     for n in range(5):
-        call = w.job(f"ls-{n}", READER, tty=False, pid=runner.pid, call=True)
+        call = w.job(f"ls-{n}", READER, waits=False, pid=runner.pid, call=True)
         watched.settled()
-        w.job(f"ls-{n}", READER, tty=False, pid=runner.pid, call=True, ended=True)
+        w.job(f"ls-{n}", READER, waits=False, pid=runner.pid, call=True, ended=True)
         watched.settled()
         shutil.rmtree(call)
         watched.settled()
     check("calls that end within their window ask `job running` nothing", 0, jobs.asked())
     jobs.refuses("job: broken")
-    w.job("broken-by", READER, tty=False, pid=runner.pid)
+    w.job("broken-by", READER, waits=False, pid=runner.pid)
     told = watched.until_told()
     check("`job running` starting to fail is heard: the tab is told, and the unit says so, its last read jobs standing",
           ([{"type": "disk", "units": []}], "job: broken", ["standing"]),
@@ -422,19 +433,19 @@ try:
     w.hub.BEHIND.waits = False  # as the hub reads, the answer coming in after the read that asked for it
     jobs.refuses("job: broken otherwise")
     jobs.hangs(True)
-    w.job("broken-by-another", READER, tty=False, pid=runner.pid)
+    w.job("broken-by-another", READER, waits=False, pid=runner.pid)
     watched.settled()
     jobs.hangs(False)
     check("...as is its failing for another reason", ([{"type": "disk", "units": []}], "job: broken otherwise"),
           (watched.until_told(), w.view(READER)["jobs_unread"]))
     w.hub.BEHIND.waits = True
-    w.job("broken-by-another", READER, tty=False, pid=runner.pid, ended=True)
-    w.job("broken-by", READER, tty=False, pid=runner.pid, ended=True)
+    w.job("broken-by-another", READER, waits=False, pid=runner.pid, ended=True)
+    w.job("broken-by", READER, waits=False, pid=runner.pid, ended=True)
     check("...until the jobs are again those it last listed", ([{"type": "disk", "units": []}], None),
           (watched.until_told(), w.view(READER)["jobs_unread"]))
     jobs.refuses(None)
     w.hub.HERE = here
-    w.job("standing", READER, tty=False, pid=runner.pid, ended=True)
+    w.job("standing", READER, waits=False, pid=runner.pid, ended=True)
     watched.settled()
     runner = sleeper()
     killed = w.job("unlock", READER, pid=runner.pid)

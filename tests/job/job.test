@@ -131,8 +131,8 @@ check "rm closes its session" "" "$(tmux list-sessions -F '#S' | grep -x job-jt-
 mkdir "$scratch/raises" && mkfifo "$scratch/raised"
 printf '#!/bin/sh\n[ "$1" != raise ] || echo "${TMUX%%%%,*}" > "%s"\n' "$scratch/raised" > "$scratch/raises/notify"
 chmod +x "$scratch/raises/notify"
-apart env PATH="$scratch/raises:$PATH" TMUX="$scratch/own/tmux-$(id -u)/default,1,0" "$job" run jt-apart-tty --tty -- sleep 60 >/dev/null &
-check "a --tty job's notification has a button to that server" "$TMUX_TMPDIR/tmux-$(id -u)/default" "$(timeout 10 cat "$scratch/raised")"
+apart env PATH="$scratch/raises:$PATH" TMUX="$scratch/own/tmux-$(id -u)/default,1,0" "$job" run jt-apart-tty --tty -- bash -c 'read -r' >/dev/null &
+check "the notification of a job that asks has a button to that server" "$TMUX_TMPDIR/tmux-$(id -u)/default" "$(timeout 10 cat "$scratch/raised")"
 wait $!
 apart "$job" stop jt-apart-tty >/dev/null
 
@@ -421,13 +421,12 @@ kill "$(cat "$JOB_STATE_DIR/daemon.pid")"
 CLAUDE_CODE_SESSION_ID=2feeb721-0000-4000-8000-000000000001 "$job" run jt-tty --tty -- bash -c '[ -t 0 ] && [ -t 1 ] && echo on-a-terminal; read -r -s -p "passphrase: " pw; echo; echo "read ${#pw} characters"; until [ -e "$1" ]; do sleep 0.1; done; exit 7' _ "$scratch/pane-read" >/dev/null
 "$job" wait jt-tty --watch 'passphrase:' --deadline 10 >/dev/null
 check "a --tty job shows its prompt" 3 $?
-check "its meta says it is a --tty job of the session that started it" \
-    "tty=1 session=2feeb721-0000-4000-8000-000000000001" \
-    "$(grep -E '^(tty|session)=' "$JOB_STATE_DIR/jt-tty/meta" | paste -sd' ')"
+await_shown 1 30 || fail "a --tty job that asks notifies"
+check "its meta says which session started it" "session=2feeb721-0000-4000-8000-000000000001" "$(grep '^session=' "$JOB_STATE_DIR/jt-tty/meta")"
 check "its pane says which session asks, above the prompt" "Asked by session 2feeb721-0000-4000-8000-000000000001" \
     "$(pane jt-tty | grep -B 9 passphrase: | grep '^Asked by')"
-check "a notification says it waits for max" "job jt-tty waits for you" "$(shown | jq -r .summary)"
-check "naming its command" yes "$(shown | jq -r .body | grep -qF 'read -r -s -p' && echo yes)"
+check "a notification names its tmux session" "job-jt-tty waits for you" "$(shown | jq -r .summary)"
+check "and the host and the command that asks" yes "$(shown | jq -r .body | grep -qF "$HOSTNAME: bash -c [ -t 0 ]" && echo yes)"
 check "with a button that goes to its tmux session" '{"go":"Go to job-jt-tty"}' "$(shown | jq -c .actions)"
 tmux send-keys -t "=job-jt-tty:" -l hunter2
 tmux send-keys -t "=job-jt-tty:" Enter
@@ -439,13 +438,12 @@ check "a --tty job waits to its command's exit" 1 $?
 check "and its status line keeps the command's own code" \
     "7" "$(sed -n 's/.*exit=\([0-9]*\).*/\1/p' "$JOB_STATE_DIR/jt-tty/status")"
 check "and the notification went when it ended" "" "$(shown)"
-check "a job without --tty, started outside a session, says so in its meta" "tty=0 session=" \
-    "$(grep -E '^(tty|session)=' "$JOB_STATE_DIR/jt-ok/meta" | paste -sd' ')"
+check "a job started outside a session says so in its meta" "session=" "$(grep '^session=' "$JOB_STATE_DIR/jt-ok/meta")"
 
 # A runner that dies without a word takes its notification with it.
-"$job" run jt-tty-killed --tty -- bash -c 'sleep 6133' sk4Hq9ZtW2mV7xLp3RfN8bYc6DgJ1aKe >/dev/null
-await_shown 1 30 || fail "a --tty job that is killed notified first"
-check "a token on its command line is [redacted] in the notification" "bash -c sleep 6133 [redacted]" \
+"$job" run jt-tty-killed --tty -- bash -c 'read -r; sleep 6133' sk4Hq9ZtW2mV7xLp3RfN8bYc6DgJ1aKe >/dev/null
+await_shown 1 30 || fail "a job that is killed notified first"
+check "a token on its command line is [redacted] in the notification" "$HOSTNAME: bash -c read -r; sleep 6133 [redacted]" \
     "$(shown | jq -r .body)"
 runner=$(sed -n 's/^pid=//p' "$JOB_STATE_DIR/jt-tty-killed/meta")
 left=$(pgrep -P "$runner")
@@ -467,6 +465,7 @@ read 7 characters" "$(tr -d '\r' < "$JOB_STATE_DIR/jt-tty/log")"
 # The kernel stops a command that reads from a terminal it does not hold, or changes its settings: the job is then
 # marked as waiting on max, its prompt is answered in its pane, and a call returns at once.
 exit_in() { sed -n 's/.*exit=\([0-9]*\).*/\1/p' "$JOB_STATE_DIR/$1/status"; }
+waits() { [ -n "$(sed -n 's/^waits=//p' "$JOB_STATE_DIR/$1/meta")" ] && echo yes || echo no; }  # whether <job> waits on max
 asks_line() { # <job>
     echo "job $1 waits for input in its pane, which \`tmux attach -t job-$1\` reaches: \`job wait $1\` waits for its end, \`job log $1\` reads its output, \`job stop $1\` ends it"
 }
@@ -482,8 +481,8 @@ check "with its output so far, its prompt included, and a line of its own saying
     "before
 answer: 
 $(asks_line jt-asks)" "$asked"
-check "its meta marks it as a job waiting on max, as a --tty job's does" tty=1 "$(grep '^tty=' "$JOB_STATE_DIR/jt-asks/meta")"
-check "and a notification says so" "job jt-asks waits for you" "$(shown | jq -r .summary)"
+check "its meta marks it as a job waiting on max" yes "$(waits jt-asks)"
+check "and a notification says so" "job-jt-asks waits for you" "$(shown | jq -r .summary)"
 await() { # <job> <text>: the job's pane shows <text> within 5 s
     for _ in $(seq 50); do pane "$1" | grep -qF -- "$2" && return; sleep 0.1; done
     fail "$1's pane never showed '$2'"
@@ -497,12 +496,12 @@ answer: answered yes" "$(exit_in jt-asks)|$(cat "$JOB_STATE_DIR/jt-asks/log")"
 check "and the notification went when it ended" "" "$(shown)"
 
 # A program that turns off the terminal's echo for a password changes its settings, and is stopped for that.
-marked() { # <job>: its meta's tty line once it says tty=1, or after 5 s
-    for _ in $(seq 50); do grep -qx tty=1 "$JOB_STATE_DIR/$1/meta" && break; sleep 0.1; done
-    grep '^tty=' "$JOB_STATE_DIR/$1/meta"
+marked() { # <job> [no]: whether it waits on max, once it does (or, with `no`, does not), or after 10 s
+    for _ in $(seq 100); do [ "$(waits "$1")" = "${2:-yes}" ] && break; sleep 0.1; done
+    waits "$1"
 }
 "$job" run jt-asks-run -- bash -c 'echo -n "password: " >&2; stty -echo < /dev/tty; read -r a < /dev/tty; stty echo < /dev/tty; echo "read ${#a}"' >/dev/null
-check "a run whose command changes the terminal's settings is marked as waiting on max" tty=1 "$(marked jt-asks-run)"
+check "a run whose command changes the terminal's settings is marked as waiting on max" yes "$(marked jt-asks-run)"
 await jt-asks-run "password:"
 tmux send-keys -t "=job-jt-asks-run:" -l hunter2
 tmux send-keys -t "=job-jt-asks-run:" Enter
@@ -511,7 +510,7 @@ check "and what is typed in the pane reaches it" "password: read 7" "$(cat "$JOB
 
 # The asking can be a process the command started, as with a shell call's own bash, and it can be stopped there.
 "$job" call jt-asks-deep --within 20 -- bash -c 'sleep 6138 & bash -c "read -r a < /dev/tty"' >/dev/null
-check "a command whose child reads from the terminal is caught as well" tty=1 "$(grep '^tty=' "$JOB_STATE_DIR/jt-asks-deep/meta")"
+check "a command whose child reads from the terminal is caught as well" yes "$(waits jt-asks-deep)"
 "$job" stop jt-asks-deep >/dev/null
 check "and job stop ends the job that asked, and what it started" "done|" \
     "$("$job" probe | awk '$1 == "jt-asks-deep" { print $2 }')|$(pgrep -f 'sleep 6138'; pgrep -fx 'bash -c read -r a < /dev/tty')"
@@ -557,8 +556,8 @@ fi
 # less pages only to a terminal, and a job's output is a pipe, so it asks for nothing.
 "$job" run jt-less -- less /etc/hostname >/dev/null
 "$job" wait jt-less --deadline 10 >/dev/null
-check "less runs to its end, with its output and no notice of waiting on max" "0|$(cat /etc/hostname)|tty=0|" \
-    "$?|$(cat "$JOB_STATE_DIR/jt-less/log")|$(grep '^tty=' "$JOB_STATE_DIR/jt-less/meta")|$(shown)"
+check "less runs to its end, with its output and no notice of waiting on max" "0|$(cat /etc/hostname)|no|" \
+    "$?|$(cat "$JOB_STATE_DIR/jt-less/log")|$(waits jt-less)|$(shown)"
 
 # Killing a job's session hangs up its pane, which ends the command and what it started.
 "$job" run jt-hangup -- bash -c 'sleep 6143 & sleep 6144' >/dev/null
@@ -1060,12 +1059,12 @@ exec {held}< "$both"
 flock "$held"
 touch "$scratch/ask"
 for _ in $(seq 100); do [ "$(grep -c -- "-> .*:$(stat -c %i "$both") " /proc/locks)" = 2 ] && break; sleep 0.1; done
-written() { sed -n 's/^\(tty=.\|agent={\?\).*/\1/p' "$both/meta" | xargs; }
+written() { sed -n 's/^\(waits=2\?\|agent={\?\).*/\1/p' "$both/meta" | xargs; }
 before=$(written)
 exec {held}<&-
 wait "$calling"
-for _ in $(seq 100); do [ "$(written)" != "$before" ] && [[ $(written) == tty=1* ]] && break; sleep 0.1; done
-check "what the call and the runner write of a job at the same time both stands" "tty=0 agent=|tty=1 agent={" "$before|$(written)"
+for _ in $(seq 100); do [ "$(written)" != "$before" ] && [[ $(written) == waits=2* ]] && break; sleep 0.1; done
+check "what the call and the runner write of a job at the same time both stands" "waits= agent=|waits=2 agent={" "$before|$(written)"
 "$job" rm jt-both-write >/dev/null
 # killed <job> <as called>...: starts the job, kills its runner once the call or run has returned, and gives what its agent
 # hears, with the message's subject, by the time nothing of the runner is left.
@@ -1495,11 +1494,11 @@ session_job s-mine "" run jt-r-ended -- true >/dev/null
 session_job s-mine "" call jt-r-window --no-window -- sleep 6205 >/dev/null 2>&1 &
 window=$!
 "$job" wait --status "$JOB_STATE_DIR/jt-r-window/meta" --log /dev/null --deadline 20 >/dev/null
-listed() { "$job" running --json "$@" | jq -c 'sort_by(.job)[] | [.job, .session, .origin, .agent.pid, .tty, .as, .command]'; }
+listed() { "$job" running --json "$@" | jq -c 'sort_by(.job)[] | [.job, .session, .origin, .agent.pid, .waits, .as, .command]'; }
 check "a session's running jobs: a run, a call that returned without its job, and the run of an agent spawned for it; the lines of a call's text kept apart; not a call that has not returned, a job that ended, nor another session's" \
-    "[\"jt-r-call\",\"s-mine\",null,$apid,false,\"nap [redacted]; wake up\",\"sleep 6202\"]
-[\"jt-r-run\",\"s-mine\",null,$apid,false,null,\"bash -c sleep 6201 [redacted]\"]
-[\"jt-r-spawned\",\"s-sub\",$origin,$apid,false,\"$as_text\",\"sleep 6203\"]" \
+    "[\"jt-r-call\",\"s-mine\",null,$apid,null,\"nap [redacted]; wake up\",\"sleep 6202\"]
+[\"jt-r-run\",\"s-mine\",null,$apid,null,null,\"bash -c sleep 6201 [redacted]\"]
+[\"jt-r-spawned\",\"s-sub\",$origin,$apid,null,\"$as_text\",\"sleep 6203\"]" \
     "$(listed --session s-mine)"
 check "and without a session, every session's" "jt-r-call jt-r-other jt-r-run jt-r-spawned" \
     "$("$job" running --json | jq -r 'map(.job) | sort | join(" ")')"

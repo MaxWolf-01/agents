@@ -19,7 +19,7 @@
     --size-body: 15px;
     --alarm: light-dark(#a8432a, #e07a5f);
     --slow: light-dark(#948055, #bda773); /* a peer that answers too slowly: Flexoki's yellow 700 and 400, half their chroma */
-    --tty-job: light-dark(#7b3f9e, #b98ad8); /* a job waiting on what you type into it, and nothing else */
+    --tty-job: light-dark(#7b3f9e, #b98ad8); /* a job waiting on you, and nothing else */
   }
 
   /* thin, quiet scrollbars, as diffview has them; the same rule goes into every page in the hub tab */
@@ -1486,7 +1486,7 @@ const needs = (u) => {
   return n && (n.questions || n.todos || unseen) ? [n.questions && `${n.questions} open question${n.questions === 1 ? "" : "s"}`,
     n.todos && `${n.todos} to-do${n.todos === 1 ? "" : "s"}`, unseen && "a turn record you have not seen"].filter(Boolean) : null;
 };
-// A session's `job run --tty` job that waits on what you type into it, in words: where its status line goes, on the rail.
+// A session's job that waits on you, in words: where its status line goes, on the rail.
 const waitsWords = (u) => `job ${u.tty_job.job} waits for you: ${u.tty_job.command}`;
 const saidLine = (u) => (u.tty_job ? waitsWords(u) : u.status_line);
 // A session's running jobs, runs and watchers apart (container-hub's docstring defines both).
@@ -2918,7 +2918,7 @@ function startRow(s) {
 }
 
 // What a row says of its unit, each an icon and a number or a word, its meaning in its title. Beside its title, what
-// asks for you: a --tty job waiting on you, its open questions and to-dos, the pages agents opened since you were last
+// asks for you: a job waiting on you, its open questions and to-dos, the pages agents opened since you were last
 // in it, the runs it waits on, a handoff it is ready for. Under it, in columns that line up from row to row: when its
 // last turn ended, its context use, its host where there are several, and its session's name, which a click copies.
 // The rest of the unit is in its detail, beside the rail on hover.

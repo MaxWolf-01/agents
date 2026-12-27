@@ -25,7 +25,7 @@ over anything a click in the hub tab copies.
 The hub tab (`/`) shows every unit, switched between on its rail, whose order nothing but you changes, a click least of
 all. On top are the units pinned to places 1 to 5 (ctrl+alt+p then a number, or the pin on a row), each numbered by its
 place. Under them the other units whose sessions run, in the order the hub first saw them, the oldest first; a new one
-joins at the foot. Only a session blocked in its terminal (red) or with a `--tty` job waiting on you (purple) rises,
+joins at the foot. Only a session blocked in its terminal (red) or with a job waiting on you (purple) rises,
 to the top of that list, and goes back to its place once it no longer waits. They are numbered on from the highest
 place pinned. A unit whose session's process has exited leaves the numbers for the ended list, and gets one again
 when the session is resumed; a pinned one keeps its place, ended or not, until it is unpinned.
@@ -46,9 +46,9 @@ folds the section to its heading and the count of its rows, which each browser p
 
 A unit's mark on the rail is its session's state: a turning three-quarter ring while it works (still where motion is
 reduced), red while it is blocked in its terminal, and while it is idle, a filled dot where it needs you, a filled sand
-one where it waits on a run and does not need you, and a hollow one otherwise. Whatever its state, a session with a `job
-run --tty` job of its own running needs you, for the job waits on what you type into it (a password, a PIN, a touch):
-its mark is a purple dot, the job's name under its title and its command in its status line, until the job ends.
+one where it waits on a run and does not need you, and a hollow one otherwise. Whatever its state, a session with a job
+of its own that waits on you (`job --help`, Asks: a password, a touch) needs you: its mark is a purple dot, the job's
+name under its title and its command in its status line, from the ask to your answer.
 A session whose turn ended with a job of its own still running is idle, waiting on it. A job started as one that runs
 until it is stopped (`job run --until-stopped`: a server, `diffview --watch`) is a watcher, and any other is a run. Only
 a run fills the dot. The session page shows each run at the top of
@@ -1036,8 +1036,8 @@ def rail_order(units: list[dict]) -> list[dict]:
 
 
 def rises(unit: dict) -> bool:
-    """Whether a unit rises to the top of the unpinned list: its session blocked in its terminal, or a `--tty` job of
-    its own waiting on what you type into it."""
+    """Whether a unit rises to the top of the unpinned list: its session blocked in its terminal, or a job of its own
+    waiting on you."""
     return unit["state"] == "waiting" or bool(unit["tty_job"])
 
 
@@ -3076,9 +3076,9 @@ def with_live(view: dict, live: dict[str, dict], contexts: dict[str, dict], jobs
     on disk, so it is never kept."""
     s = view["session"]
     own = jobs.get(s, []) if s in live else []
-    waiting = next((j for j in own if j["tty"]), None)
+    waiting = min((j for j in own if j["waits"]), key=lambda j: epoch_of(j["waits"]), default=None)
     return {**view, "called": called(s), "context": contexts.get(s) if s in live else None,
-            "tty_job": waiting and {"job": waiting["job"], "command": said_command(waiting), "at": waiting["at"]},
+            "tty_job": waiting and {"job": waiting["job"], "command": said_command(waiting), "at": epoch_of(waiting["waits"])},
             "background": [{"what": j["job"], "command": said_command(j), "at": j["at"],
                             "watcher": j["until_stopped"]} for j in own],
             "jobs_unread": unread if s in live else None,
@@ -5979,7 +5979,7 @@ ROUTES = (
           "last", "number", "status_line", "needs_you" ({"questions", "todos", "unseen"},
           where it needs you), "asks" (its session page's open questions and to-dos while it runs,
           as its cards hold them: [{"handle", "kind", "written", "headline", "detail",
-          "recap", "unblocks", "options": [{"letter", "text"}], "links": [{"text", "href"}]}], the words HTML), "tty_job" (the --tty job it started that waits on you, the one
+          "recap", "unblocks", "options": [{"letter", "text"}], "links": [{"text", "href"}]}], the words HTML), "tty_job" (the job it started that waits on you, the one
           waiting longest: {"job", "command", "at"}), "board", "worked_on" (the tickets the board
           marks),
           "dismissed", "unlisted" (dismissed, and taken off the rail's list of those), "pinned"

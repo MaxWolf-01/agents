@@ -254,7 +254,7 @@ def run_job(name: str, command: str, s: fixture.Session, code: Path, home: Path,
     """A job the session started, as its `meta` has it (`job --help`), with this process for its runner."""
     boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
     meta = {"pid": os.getpid(), "born": f"{boot} {started_at(os.getpid())}", "started": datetime.fromtimestamp(last - 45).astimezone().isoformat("T", "seconds"),
-            "cwd": code, "awake": 0, "tty": 0, "session": s.id, "agent": "", "unknown": "", "origin": "", "call": 0, "as": "", "cmd": command}
+            "cwd": code, "awake": 0, "waits": "", "asks": "", "session": s.id, "agent": "", "unknown": "", "origin": "", "call": 0, "as": "", "cmd": command}
     write(home / ".local" / "state" / "jobs" / name / "meta", "".join(f"{key}={value}\n" for key, value in meta.items()))
 
 

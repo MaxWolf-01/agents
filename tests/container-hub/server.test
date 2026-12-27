@@ -433,7 +433,7 @@ def going_to_a_pane_and_closing_it() -> None:
 
         doubled()
         runner = subprocess.Popen(["sleep", "600"])  # a job's runner, in a tmux session of the job's own
-        fakes.job(HOME, "doubled-build", DOUBLED, tty=False, pid=runner.pid, command="make build")
+        fakes.job(HOME, "doubled-build", DOUBLED, waits=False, pid=runner.pid, command="make build")
         check("a session waiting on a job of its own has nothing a close needs its force for", (["doubled-build"], []),
               ([r["what"] for r in view(DOUBLED)["background"]], view(DOUBLED)["runs"]))
         status_code, answer = pane_route("/api/close-panes")
@@ -481,8 +481,8 @@ def going_to_a_pane_and_closing_it() -> None:
             tmux("new-window", "-d", "-t", "working:", "sleep 600")
             pane, pid = tmux("display-message", "-p", "-t", "working:{end}", "#{pane_id} #{pane_pid}").split()
             registered(SHELVED, "busy", pid=int(pid), started=start_of(pid), tmux=f"working:@9.{pane}")
-            w.job("shelved-watch", SHELVED, tty=False, command="diffview a..b --watch", until_stopped=True)
-            w.job("doubled-watch", DOUBLED, tty=False, command="diffview c..d --watch", until_stopped=True)  # another session's, never named
+            w.job("shelved-watch", SHELVED, waits=False, command="diffview a..b --watch", until_stopped=True)
+            w.job("doubled-watch", DOUBLED, waits=False, command="diffview c..d --watch", until_stopped=True)  # another session's, never named
             return pane
 
         busy = at_work()
@@ -498,7 +498,7 @@ def going_to_a_pane_and_closing_it() -> None:
         hub.mark("recall", {"unit": SHELVED})
         hub.running_jobs(wait=True)
         busy = at_work()
-        w.job("shelved-watch", SHELVED, tty=False, command="diffview a..b --watch --open", until_stopped=True)  # which `job running` is asked about again
+        w.job("shelved-watch", SHELVED, waits=False, command="diffview a..b --watch --open", until_stopped=True)  # which `job running` is asked about again
         here, asked = hub.HERE, fakes.Job(SCRATCH / "failing/job")
         hub.HERE = asked.calls.parent
         asked.refuses("job: broken")
@@ -688,9 +688,9 @@ while data := os.read(0, 4096):
         # What the session left going: its jobs, and a shell of its base harness's own, which a /clear keeps running in the
         # session it starts (Claude Code 2.1.353).
         in_pane_now = int(tmux("display-message", "-p", "-t", pane, "#{pane_pid}"))
-        benches = [fakes.job(HOME, "kappa-bench", CONTINUER, tty=False, agent=(in_pane_now, start_of(in_pane_now)), command="python bench.py /tmp/bench.png\necho done"),
-                   fakes.job(HOME, "kappa-survey", "5ba5ba5b-0000-4000-8000-00000000000a", origin=CONTINUER, tty=False),
-                   fakes.job(HOME, "kappa-done", CONTINUER, tty=False, ended=True), fakes.job(HOME, "elsewhere", STALLED, tty=False)]
+        benches = [fakes.job(HOME, "kappa-bench", CONTINUER, waits=False, agent=(in_pane_now, start_of(in_pane_now)), command="python bench.py /tmp/bench.png\necho done"),
+                   fakes.job(HOME, "kappa-survey", "5ba5ba5b-0000-4000-8000-00000000000a", origin=CONTINUER, waits=False),
+                   fakes.job(HOME, "kappa-done", CONTINUER, waits=False, ended=True), fakes.job(HOME, "elsewhere", STALLED, waits=False)]
         jobs = [{"job": "kappa-bench", "command": "python bench.py /tmp/bench.png"}]
         idle_in_pane("shell")
         check("a session idle but for what it left running is offered to hand off, with its jobs the hand-off carries over: "
@@ -1060,7 +1060,7 @@ while data := os.read(0, 4096):
         ran(SPENT, alpha, ".claude", ({"type": "assistant", "effort": "high", "message": {"model": "claude-opus-5-5"}},))
         status_code, answer = hub.resume({"unit": SPENT})
         held_in = answer.get("pane")
-        fakes.job(HOME, "spent-server", SPENT, tty=False, until_stopped=True)
+        fakes.job(HOME, "spent-server", SPENT, waits=False, until_stopped=True)
         status_code, answer = hub.move_profile({"unit": SPENT, "to": str(HOME / ".claude-other")})
         fakes.job(HOME, "spent-server", SPENT, ended=True)
         check("an idle session moved to another profile, a job of its own running, has its pane closed, and is resumed in a new window under that "

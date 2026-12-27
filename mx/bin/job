@@ -16,6 +16,7 @@
 #        job log  <name> [--prev] [lines|all]
 #        job stop <name>
 #        job rm   <name>
+#        job touch waits <pid> [HOST] | made <name> | missed <name>
 #   run    starts <command> in a tmux session named job-<name>, with its
 #          stdout and stderr going to the job's log and to the session's pane,
 #          and returns after its first second: a command that has exited
@@ -40,19 +41,13 @@
 #          `nosleep --list` names every hold and how to clear it.
 #          Without --tty the command's stdin is empty and its stdout and
 #          stderr are a pipe, so a question read from stdin fails the job
-#          instead of waiting, and the log holds no colours or redraws. A
-#          command that reads from the pane's terminal or changes its settings
-#          (sudo or ssh opening /dev/tty for a prompt) is stopped by the
-#          kernel as it asks, and from then on it is treated as a --tty job:
-#          it is given the terminal, asks in the pane, and waits for max.
-#          --tty gives the command the pane's terminal, for a prompt a human
-#          answers after `tmux attach`; the log is then a copy of the pane.
-#          Where an agent started the job, the pane first says which session
-#          asks, by its id, and so it does once a command is given the terminal.
-#          While a --tty job runs, a desktop notification says it waits for
-#          max, naming it and its command, with a button that switches his
-#          tmux client to its session (`notify`, where it is on PATH and a
-#          notification service answers).
+#          instead of waiting, and the log holds no colours or redraws.
+#          --tty gives the command the pane's terminal for all three, for a
+#          prompt a human answers after `tmux attach`; the log is then a copy
+#          of the pane. Where an agent started the job, the pane first says
+#          which session asks, by its id; without --tty, once the command asks.
+#          Either way a job waits for max from an ask to his answer
+#          (Asks, below).
 #          --until-stopped says the command never ends by itself, as a server
 #          or a watcher does not: `running` lists it as such, and no reminder
 #          (Messages, below) says that it still runs.
@@ -64,10 +59,11 @@
 #          forgets the job and exits with the command's own code. One still
 #          running is left running: `call` prints its log so far, then a last
 #          line `job <name> is still running after <SECS>s: ...`, and exits 0;
-#          `job probe` lists it as running. A command that asks for the
-#          terminal (above) ends the window at once: `call` prints its log so
-#          far, then a last line `job <name> waits for input in its pane,
-#          which tmux attach -t job-<name> reaches: ...`, and exits 0.
+#          `job probe` lists it as running. A command that asks max for
+#          something (Asks, below) ends the window at once: `call` prints its
+#          log so far, then a last line `job <name> waits for input in its
+#          pane, which tmux attach -t job-<name> reaches: ...`, or `... waits
+#          for a touch of the user's security key: ...`, and exits 0.
 #          --no-window waits for the command's end however long it runs, for
 #          a caller no message reaches, and promises it none. A
 #          call that is interrupted (INT, TERM, HUP) inside the window stops
@@ -98,11 +94,11 @@
 #          those of one session: the ones it started, and the ones of an agent
 #          spawned for it ($MX_ORIGIN_SESSION). --json prints an array, the
 #          empty one where none runs:
-#            [{"job": str, "pid": int, "started": ISO 8601 str, "tty": bool,
-#              "until_stopped": bool, "session": str|null, "agent": object|null,
+#            [{"job": str, "pid": int, "started": ISO 8601 str,
+#              "waits": ISO 8601 str|null, "until_stopped": bool, "session": str|null, "agent": object|null,
 #              "origin": object|null, "as": str|null, "command": str}]
 #          each key but "job" and "command" as meta (below) has it, null for
-#          empty. "command", and a call's "as", have their secret-shaped tokens
+#          empty: "waits" is since when the job waits for max. "command", and a call's "as", have their secret-shaped tokens
 #          redacted
 #   log    the job's command, status line and last [lines] (default 20) of
 #          its log, or `all` of it; --prev reads the previous run's instead
@@ -114,6 +110,15 @@
 #   rm     kill the session and forget the job and its previous run
 #          Refused where the job runs and its session is not to be found, as
 #          after its tmux server died: `job stop` ends such a job
+#
+#   touch  for what sees a security key wait for a touch (dotfiles'
+#          ssh-sk-askpass). `waits <pid>` says that process <pid> waits for one,
+#          which lets its command go on on HOST (default this one): the job
+#          that started it waits for max, and its name is printed; exit 1,
+#          with nothing done, where no running job did. `made <name>` says the
+#          key was touched. `missed <name>` says it gave up: the job then waits
+#          on where its command holds the pane's terminal, for the password that
+#          is asked for next
 #
 # The exit code says how the wait ended, so the wake-up carries the answer.
 #
@@ -141,6 +146,21 @@
 #                        you can predict exactly, like `loss=nan` or a server's
 #                        ready line. Picking the pattern by guesswork means you
 #                        wanted a deadline.
+#
+# Asks. A job waits for max from an ask to his answer, and for as long
+# `running` says so and a desktop notification names its tmux session, the host
+# and the command that asked, with a button that switches his tmux client to the
+# session (`notify`, where it is on PATH and a notification service answers).
+#   typed    begins as the command reads from the pane's terminal or changes its
+#            settings (a sudo or ssh prompt), which it does from the background,
+#            so that the kernel stops it; it is then given the terminal. Ends at
+#            Enter in the pane, typed in a tmux client: `tmux send-keys` passes
+#            unseen. An ssh -t begins one as it starts. Once it is answered, a
+#            local prompt after it in the same job is not seen
+#   touch    begins and ends with `job touch`, or as a sudo of the command waits
+#            for a key on this host, where /etc/pam.d/sudo names pam_u2f:
+#            pam_u2f then holds open /run/user/<uid>/pam-u2f-authpending, or the
+#            file $JOB_TOUCH_FILE names, which is watched whatever PAM's file says
 #
 # Messages. A job started by an agent tells that agent how it goes, through
 # mx's `session-message`, found on the caller's PATH: once when it ends, and
@@ -193,8 +213,9 @@
 #   meta     written by the runner on entry, one key=value per line: pid,
 #            born (the boot and the clock tick the runner started at, which
 #            tell it from a later process with its pid), started, cwd,
-#            awake, tty (1 for --tty or a command that asked for the
-#            terminal, else 0), until_stopped (1 for --until-stopped, else 0),
+#            awake, waits (since when the job waits for max, else empty), asks
+#            (typed or touch, what it waits for, else empty),
+#            until_stopped (1 for --until-stopped, else 0),
 #            session (the id of the agent's session that
 #            started it) and agent (the address a message reaches that
 #            session by, as `session-message` prints it), both empty when no
@@ -205,9 +226,7 @@
 #            call (1 for `job call`), as (the text given with
 #            --as, on one line, a call's line ends as `;`, else empty), and
 #            cmd last. A call's session, agent, unknown and as are empty
-#            until it leaves its job running.
-#            A job waits on max while its meta says tty=1, it has no
-#            status file, and its runner lives
+#            until it leaves its job running
 #   kept     the messages that did not reach the agent, each under the line saying when and why
 #   told     there once the agent was shown the job's end, so that no message tells it
 #   tmux     the tmux session the run created, the only one job changes or
@@ -438,7 +457,10 @@ cmd_call() {
     # The line starts a line of its own, after a prompt left without a newline.
     output "" " so far" | sed '$a\'
     state="is still running after ${within}s"
-    [ "$(metaval tty "$meta")" = 1 ] && state="waits for input in its pane, which \`tmux attach -t $session\` reaches"
+    [ "$event" != asks ] || case $(metaval asks "$meta") in
+        touch) state="waits for a touch of the user's security key" ;;
+        *)     state="waits for input in its pane, which \`tmux attach -t $session\` reaches" ;;
+    esac
     echo "job $name $state: \`job wait $name\` waits for its end, \`job log $name\` reads its output, \`job stop $name\` ends it$([ "$window" = 0 ] || promise ", and ")"
 }
 
@@ -688,20 +710,28 @@ cmd_exec() {
     caller_var MX_ORIGIN_SESSION origin
     born_of $$
     # Which agent it is of is asked for beside the command, however long the answer takes.
-    printf 'pid=%s\nborn=%s\nstarted=%s\ncwd=%s\nawake=%s\ntty=%s\nuntil_stopped=%s\nsession=\nagent=\nunknown=\norigin=%s\ncall=%s\nas=%s\ncmd=%s\n' \
-        "$$" "$born" "$(iso)" "$PWD" "$awake" "$tty" "$until_stopped" \
+    printf 'pid=%s\nborn=%s\nstarted=%s\ncwd=%s\nawake=%s\nwaits=\nasks=\nuntil_stopped=%s\nsession=\nagent=\nunknown=\norigin=%s\ncall=%s\nas=%s\ncmd=%s\n' \
+        "$$" "$born" "$(iso)" "$PWD" "$awake" "$until_stopped" \
         "$origin" "$call" "$label" "$*" > "$meta"
     # Holds a place on the disk, which the output may fill, for the status line.
     echo > "$status.new"
     started=$EPOCHSECONDS
-    notifies=0
     # The traps only keep the runner alive until the command has ended, so the
     # status line holds the command's own exit, whatever it made of the signal;
     # a child of a shell gets back the default action of every signal it traps.
     trap : INT TERM
     remind >/dev/null 2>&1 &
     reminder=$!
-    [ "$tty" = 1 ] && waits_on_max "$@"
+    local touches= watching touch_file
+    if sees_touches; then
+        exec {watching}<> <(:)
+        watch_touches >/dev/null 2>&1 &
+        touches=$!
+        # Else the ask of a command that starts with sudo would be missed.
+        read -r -t 5 _ <&"$watching"
+        exec {watching}>&-
+    fi
+    [ "$tty" = 0 ] || introduce
     # nosleep holds a systemd inhibitor for the command's lifetime and is a
     # no-op where there is nothing to inhibit, so it costs nothing to always
     # ask for it and saves the run that would have been suspended mid-flight.
@@ -714,8 +744,6 @@ cmd_exec() {
     # The copier writes its answer where the runner has only `said`, to read from, which ends without an answer where the
     # copier died.
     if [ "$tty" = 1 ]; then
-        # In the foreground, in the runner's process group, so Ctrl-C in the
-        # pane and `job stop` reach it and the runner alike.
         # tmux drops what a pipe-pane has not taken yet when it is closed, so the end is told in the pane's own output,
         # by a control sequence that no terminal knows.
         # tmux starts the copier on its own time, so the runner holds the pipe for it until a first line says it has it.
@@ -723,11 +751,6 @@ cmd_exec() {
         own_tmux pipe-pane -t "$pane_id" "exec > /proc/$$/fd/$answer; echo; $(printf 'PATH=%q exec %q __copy %q "" "job %s ended"' \
             "$PATH" "$self" "$log" $$)" && read -r _ <&"$answer"
         exec {said}<"/dev/fd/$answer" {answer}>&-
-        # So does the hangup of a pane that is closed, which the runner outlives to tell the end.
-        trap : HUP
-        "${wrap[@]}" env PERL_BADLANG=0 perl -e "$in_env" "$dir/env" "$@" {said}<&-
-        rc=$?
-        printf '\e]job %s ended\a' $$
     else
         # The copier is not a pipeline stage, which would hold the job open while a child the command left behind writes.
         # It outlives the hangup of a closed session and `job stop`'s TERM, so a command's last words reach the log.
@@ -735,29 +758,35 @@ cmd_exec() {
         exec {tell}<> <(:)
         coproc { trap '' HUP TERM; copy "$log" "$tell"; }
         exec {said}<&"${COPROC[0]}"- {out}>&"${COPROC[1]}"-
+    fi
+    # The command is a job of the runner's, in a process group of its own
+    # in the background of the pane's terminal, so one that reads from the
+    # terminal or changes its settings (a password prompt, a host key
+    # question) is stopped by the kernel with SIGTTIN or SIGTTOU, and
+    # `wait` returns. With job control on, bash leaves SIGINT and SIGQUIT
+    # at their default in a job it starts. The pane's Ctrl-C and its
+    # hangup, when its session is killed, reach the foreground group
+    # alone, the runner's, which hands them on.
+    trap typed_enter USR1
+    set -m
+    if [ "$tty" = 1 ]; then
+        "${wrap[@]}" env PERL_BADLANG=0 perl -e "$in_env" "$dir/env" "$@" {said}<&- &
+    else
         # The redirects sit inside nosleep so systemd-inhibit's own failure
         # message stays out of the log. The command does not get the copier's fds: a
         # daemon it starts with its output sent elsewhere would hold the copier open.
-        # The command is a job of the runner's, in a process group of its own
-        # in the background of the pane's terminal, so one that reads from the
-        # terminal or changes its settings (a password prompt, a host key
-        # question) is stopped by the kernel with SIGTTIN or SIGTTOU, and
-        # `wait` returns. With job control on, bash leaves SIGINT and SIGQUIT
-        # at their default in a job it starts. The pane's Ctrl-C and its
-        # hangup, when its session is killed, reach the foreground group
-        # alone, the runner's, which hands them on.
-        set -m
         "${wrap[@]}" bash -c 'PERL_BADLANG=0 exec perl -e "$@" </dev/null 2>&1' job-exec "$in_env" "$dir/env" "$@" >&"$out" {out}>&- {tell}>&- {said}<&- &
-        command=$!
-        exec {out}>&-
-        trap 'hand_on INT' INT
-        trap 'hand_on HUP' HUP
-        await_command "$@"
-        # What the command left running stays when the session closes.
-        trap : INT HUP
-        set +m
-        echo >&"$tell"
     fi
+    command=$!
+    [ "$tty" = 1 ] || exec {out}>&-
+    trap 'hand_on INT' INT
+    trap 'hand_on HUP' HUP
+    # bash says of a job that it was stopped, which is not for the pane.
+    await_command "$@" 2>/dev/null
+    # What the command left running stays when the session closes.
+    trap : INT HUP USR1
+    set +m
+    if [ "$tty" = 1 ]; then printf '\e]job %s ended\a' $$; else echo >&"$tell"; fi
     # A signal the runner traps ends a read early, with a code past 128.
     until read -r copied <&"$said" || [ $? -le 128 ]; do :; done
     lost=
@@ -768,7 +797,10 @@ cmd_exec() {
     [ -z "$by_call" ] && ! answered || kill_tree "$reminder"
     # `job rm` leaves a command its time to end on the hangup, and the name, its notification too, may be another run's by then.
     [ "$(run_dir)" = "$dir" ] || exit "$rc"
-    [ "$notifies" = 0 ] || as_caller notify withdraw "job-$name"
+    [ -z "$touches" ] || kill_tree "$touches"
+    mark_down typed
+    mark_down touch
+    [ -z "$listens" ] || own_tmux set-option -u -t "$session_id" key-table
     # Still there where the command never started.
     [ ! -e "$dir/env" ] || rm -f "$dir/env"
     # Written aside and moved into place, so whoever sees the file sees it whole.
@@ -926,28 +958,39 @@ job_groups() { # <pid>
 }
 
 # Waits for $command to end, its exit in rc. `wait` returns early, while the command lives, with 128 and either the
-# signal that stopped it or one the runner traps. A stop for the terminal marks the job as waiting on max and puts the
-# command in the foreground, where it asks again in the pane. Any other stop is someone's to continue: `wait` would
-# return at once for as long as it lasts.
+# signal that stopped it or one the runner traps. A stop for the terminal is an ask: it marks the job as waiting on max and
+# puts the command in the foreground, where it asks again in the pane. Any other stop but the runner's own (typed_enter)
+# is someone's to continue: `wait` would return at once for as long as it lasts.
 await_command() {
-    local in_front=
+    in_front=
     wait "$command"
     rc=$?
-    while kill -0 "$command" 2>/dev/null; do
+    # Not by a signal to it: sudo's process is root's.
+    while [ -e "/proc/$command" ]; do
         # By number: naming the signal takes a substitution, and that the terminal (terminal_to).
         case $(( rc - 128 )) in
             21|22)  # SIGTTIN, SIGTTOU
-                waits_on_max "$@"
+                asked "$@"
                 # Not by `fg`: bash leaves the rest of the script when a command it has in front dies of Ctrl-C.
-                in_front=1
+                in_front=1 nudged=
                 terminal_to "$command"
-                bg %?job-exec >/dev/null
+                bg %?in_env >/dev/null
                 wait_in_loop "$command" ;;
-            19|20) wait_in_loop -f "$command" ;;  # SIGSTOP, SIGTSTP
+            19|20)  # SIGSTOP, SIGTSTP
+                if [ -n "$nudged" ]; then
+                    nudged=
+                    bg %?in_env >/dev/null
+                    wait_in_loop "$command"
+                else
+                    wait_in_loop -f "$command"
+                fi ;;
             *) wait_in_loop "$command" ;;
         esac
         rc=$?
     done
+    # What the runner traps can have ended the last wait, and not the command.
+    wait "$command"
+    rc=$?
     [ -n "$in_front" ] || return
     # What the command left running is not to get the pane's signals.
     terminal_to $$
@@ -967,12 +1010,48 @@ terminal_to() {
     wait "$!"
 }
 
-# The job waits on max: its meta says tty=1, and a desktop notification says so. The notification goes with the
-# runner too, should it die before the withdraw: notify watches the process that raised it. The withdraw follows any
-# raise, as one that failed late may still have shown it.
-waits_on_max() {
-    [ "$notifies" = 1 ] && return
-    # To the pane alone, which is where max answers. A command stopped for the terminal can have its prompt out already.
+# --- a job that waits on max
+
+# What the job waits for is in its meta: `waits`, since when, and `asks`, `typed` or `touch`, whichever asked last. An
+# answer ends the wait only where it answers that one: a password asked for once a touch was given up outlasts the touch.
+
+listens= nudged= in_front= busy= entered= introduced= asker=  # the runner's
+
+# mark_up <typed|touch> <host> <command>: the job waits on max, for <command> to go on on <host>.
+mark_up() {
+    local lock since
+    lock_marks
+    since=$(metaval waits "$meta")
+    # The notification goes first and the mark last: a call returns on the mark, and by then max has been told. It goes
+    # with the runner too, should it die before the withdraw.
+    # The process that keeps it up would keep the lock.
+    [ -e "$status" ] || for_caller env TMUX="$socket,$server_pid,${session_id#?}" notify raise "job-$name" --while "$runner" --tmux "$session" \
+        "$session waits for you" "$(printf '%s: %s' "$2" "$3" | redact)" {lock}>&- 2>/dev/null
+    [ -e "$status" ] || set_meta waits "${since:-$(iso)}" asks "$1"
+    exec {lock}>&-
+}
+
+# mark_down <typed|touch>: max has answered it.
+mark_down() {
+    local lock
+    lock_marks
+    if [ "$(metaval asks "$meta")" = "$1" ]; then
+        set_meta waits "" asks ""
+        for_caller notify withdraw "job-$name" {lock}>&- 2>/dev/null
+    fi
+    exec {lock}>&-
+}
+
+# Holds `lock` until it is closed. The runner, its watch on touches and `job touch` may each be at the marks.
+lock_marks() { exec {lock}>"$dir/marks" && PERL_BADLANG=0 perl -e 'open my $l, ">&=", shift or exit; flock $l, 2' "$lock"; }
+
+# The runner acts on its caller's behalf, and `job touch` on its own.
+for_caller() { if [ -n "${caller_env[*]-}" ]; then as_caller "$@"; else "$@"; fi; }
+
+# Tells in the pane which session asks, once.
+introduce() {
+    [ -z "$introduced" ] || return
+    introduced=1
     # A call has not said yet whose it is; what is learned here is there for it.
     [ "$call" = 0 ] || learn_as_caller >/dev/null 2>&1 &
     local ends asking
@@ -980,16 +1059,178 @@ waits_on_max() {
     await_answer "$ends"
     if answered; then asking=$(metaval session "$meta"); else asking="that \`job running --json\` names once it is known"; fi
     if [ -n "$asking" ]; then
+        # A command stopped for the terminal can have its prompt out already.
         [ "$(own_tmux display-message -p -t "$pane_id" '#{cursor_x}')" = 0 ] || echo
         printf 'Asked by session %s\n' "$asking"
     fi
-    # The notification goes first and the mark last: a call returns on the mark, and by then max has been told.
-    if command -v notify >/dev/null; then
-        notifies=1
-        as_caller env TMUX="$socket,$server_pid,${session_id#?}" notify raise "job-$name" --tmux "$session" "job $name waits for you" "$(printf '%s' "$*" | redact)" 2>/dev/null
-    fi
-    set_meta tty 1
 }
+
+# The command, which <command>... started, was stopped as it asked for the terminal.
+asked() {
+    busy=1 entered=
+    introduce
+    listen
+    asker=$(asker "$@")
+    mark_up typed "$HOSTNAME" "$asker"
+    busy=
+    [ -z "$entered" ] || typed_enter
+}
+
+# The command line of the process that asks: the last started of those stopped, less what waits for a child stopped too.
+asker() {
+    local said
+    said=$(ps --sort=start_time -s "$(ps -o sid= -p $$ | tr -d ' ')" -ww -o pid=,ppid=,stat=,args= |
+        awk '$3 ~ /^T/ { over[$2]; pid[++n] = $1; $1 = $2 = $3 = ""; sub(/^ +/, ""); line[n] = $0 }
+             END { while (n && pid[n] in over) n--; print line[n] }')
+    printf '%s' "${said:-$*}"
+}
+
+# Has Enter in the job's pane tell the runner, which gets SIGUSR1 for it. A session with a key table of its own does
+# without the root table, so max's bindings there are copied into it.
+listen() {
+    [ -z "$listens" ] || return
+    listens=1
+    {
+        own_tmux list-keys -T root 2>/dev/null | sed 's/ -T root / -T job /'
+        cat <<'KEYS'
+bind-key -T job Enter { send-keys Enter ; if-shell -F "#{&&:#{==:#{pane_id},#{@job_pane}},#{==:#{pane_in_mode},0}}" { run-shell -b "kill -USR1 #{@job_runner}" } }
+bind-key -T job KPEnter { send-keys KPEnter ; if-shell -F "#{&&:#{==:#{pane_id},#{@job_pane}},#{==:#{pane_in_mode},0}}" { run-shell -b "kill -USR1 #{@job_runner}" } }
+KEYS
+        printf "set-option -t '%s' @job_%s '%s'\n" "$session_id" pane "$pane_id" "$session_id" runner $$
+        printf "set-option -t '%s' key-table job\n" "$session_id"
+    } > "$dir/keys"
+    own_tmux source-file "$dir/keys"
+    rm -f "$dir/keys"
+}
+
+# On Enter in the pane: a typed ask is answered. Then the runner takes the terminal back, so that the next prompt is
+# stopped again, unless the command holds it raw, as ssh does, or hides what is typed: it then asks again already.
+# What it runs, it runs beside itself, as bash gives the terminal to what it runs in front.
+typed_enter() {
+    entered=1
+    [ -z "$busy" ] || return
+    busy=1
+    while [ -n "$entered" ]; do
+        entered=
+        beside mark_down typed
+        [ -n "$in_front" ] || continue
+        beside take_terminal
+        case $? in
+            0)  in_front=
+                # A read under way is not stopped by losing the terminal. Stopped and continued it starts again, and is.
+                nudged=1
+                kill -STOP -- "-$command" 2>/dev/null
+                kill -CONT -- "-$command" 2>/dev/null ;;
+            2)  beside mark_up typed "$HOSTNAME" "$asker" ;;
+        esac
+    done
+    busy=
+    [ -z "$entered" ] || typed_enter
+}
+
+# beside <command>...: runs it in the background and waits for its end, whatever the runner traps meanwhile.
+beside() {
+    "$@" &
+    local pid=$! code
+    while wait "$pid"; code=$?; [ "$code" -gt 128 ] && [ -e "/proc/$pid" ]; do :; done
+    return "$code"
+}
+
+# Makes the runner's group the terminal's foreground one again, once the prompt that was answered has put the terminal's
+# settings back, which nothing tells of. Exits 1 where they stay raw, 2 where typed text stays hidden.
+take_terminal() {
+    PERL_BADLANG=0 exec perl -e '$SIG{TTOU} = "IGNORE"; my ($TCGETS, $TIOCSPGRP, $ICANON, $ECHO) = (0x5401, 0x5410, 2, 8);
+        open my $tty, "<", "/dev/tty" or exit 1;
+        my $modes;
+        for (my $left = 13; $left--;) {
+            select undef, undef, undef, 0.1;
+            ioctl $tty, $TCGETS, my $termios = "\0" x 64 or exit 1;
+            $modes = (unpack "I4", $termios)[3];
+            last if $left < 11 && $modes & $ICANON && $modes & $ECHO;
+        }
+        exit($modes & $ICANON ? 2 : 1) unless $modes & $ICANON && $modes & $ECHO;
+        ioctl $tty, $TIOCSPGRP, pack "i", shift' $$
+}
+
+# Whether a sudo on this host waits for touches with a file that shows it, `touch_file`: pam_u2f holds it open for as long.
+sees_touches() {
+    caller_var JOB_TOUCH_FILE touch_file
+    if [ -z "$touch_file" ]; then
+        [ -r /etc/pam.d/sudo ] && [[ $(< /etc/pam.d/sudo) == *pam_u2f.so* ]] || return
+        touch_file=/run/user/$UID/pam-u2f-authpending
+    fi
+    # pam_u2f makes it at its first ask, which would be missed.
+    [ -e "$touch_file" ] || : 2>/dev/null > "$touch_file"
+}
+
+# The job waits on max while a sudo of the command waits for a touch. Writes a line to `watching` once it would see one.
+watch_touches() {
+    # As in `remind`; but ignored, it would be so in what keeps the notification up, which goes by it.
+    trap : TERM
+    local pid
+    while read -r pid || [ $? -gt 128 ]; do
+        case $pid in
+            "")    ;;
+            ready) echo >&"$watching"; exec {watching}>&- ;;
+            over)  mark_down touch ;;
+            *)     mark_up touch "$HOSTNAME" "$(command_of "$pid")" ;;
+        esac
+    done < <(PERL_BADLANG=0 exec perl -e "$touch_watch" "$touch_file" $$ "$(ps -o sid= -p $$ | tr -d ' ')")
+}
+command_of() { tr '\0' ' ' 2>/dev/null < "/proc/$1/cmdline" | sed 's/ $//'; }
+
+# Prints `ready`, then the pid of a sudo of session <sid> as it waits for a touch, and `over` once none does; ends with
+# <runner>.
+touch_watch='use strict;
+    my ($file, $runner, $sid) = @ARGV;
+    $SIG{TERM} = "IGNORE";
+    # Linux numbers, x86_64 ones: on another machine no touch is seen.
+    my ($INOTIFY_INIT1, $INOTIFY_ADD_WATCH, $PIDFD_OPEN) = (294, 254, 434);
+    my ($CLOSE, $OPEN) = (0x18, 0x20);
+    # With no key plugged in, each ask of a sudo opens the file and closes it at once; after a missed touch the next opens it at once.
+    my ($BEGUN, $OVER) = (0.3, 0.5);
+    my $fd = syscall $INOTIFY_INIT1, 0;
+    exit if $fd < 0 || syscall($INOTIFY_ADD_WATCH, $fd, $file, $OPEN | $CLOSE) < 0;
+    my $ends = syscall $PIDFD_OPEN, $runner + 0, 0;
+    exit if $ends < 0;
+    open my $in, "<&=", $fd or exit;
+    $| = 1;
+    print "ready\n";
+    # sudo starts a process only once it has let the user in, so one that waits has none under it.
+    sub asking {
+        my (%over, @sudo);
+        for (glob "/proc/[0-9]*/stat") {
+            open my $f, "<", $_ or next;
+            my ($pid, $name, $rest) = do { local $/; <$f> } =~ /^(\d+) \((.*)\) (.*)/s or next;
+            my (undef, $parent, undef, $session) = split " ", $rest;
+            $over{$parent} = 1;
+            push @sudo, $pid if $name =~ /^sudo/ && $session == $sid;
+        }
+        (grep { !$over{$_} } @sudo)[0];
+    }
+    my ($open, $said, $looked) = (0, 0, 1);
+    while (1) {
+        my $wait = $looked ? undef : $open ? $BEGUN : $OVER;
+        vec(my $r = "", $fd, 1) = 1;
+        vec($r, $ends, 1) = 1;
+        if (select($r, undef, undef, $wait) > 0) {
+            exit if vec $r, $ends, 1;
+            sysread $in, my $events, 65536 or exit;
+            while (length $events) {
+                my (undef, $mask, undef, $name) = unpack "iIII", $events;
+                substr $events, 0, 16 + $name, "";
+                # Another sudo of this user may hold it too.
+                $open += $mask & $OPEN ? 1 : $open ? -1 : 0;
+            }
+            $looked = 0;
+            next;
+        }
+        $looked = 1;
+        my $asks = $open && asking() || 0;
+        next if $asks == $said;
+        print $asks || "over", "\n";
+        $said = $asks;
+    }'
 
 # --- messages to the agent that started the job
 
@@ -1187,7 +1428,7 @@ until_event() {
 
 # Prints the first of these that holds, and ends; an empty value is a key not given:
 #   done <line>     the status line of the job in directory <job>, or the first line of <file>, is written
-#   asks            the <job> waits for input in its pane, where <asks> is given
+#   asks            the <job> waits on max, where <asks> is given
 #   removed         <job> was removed or holds another run now, or <file>'s directory is gone
 #   gone <pid>      the job's runner, or process <pid>, ended without writing one
 #   left            process <call> ended
@@ -1289,7 +1530,7 @@ sub look {
         my ($line) = text($file) =~ /^(.+)/;   # empty, it is still to be written
         return ("done $line", 1) if defined $line;
     }
-    return ('asks', 1) if $o{asks} && $meta =~ /^tty=(.*)/m && $1 eq '1';
+    return ('asks', 1) if $o{asks} && $meta =~ /^waits=(.*)/m && $1 ne '';
     my $over = defined $o{ends} && up() * 100 >= $o{ends};
     return ('watch', 1) if unread() && ($over || up() >= $read + $LOG_GAP) && matches();
     return ("gone $pid", !defined $file) if $ended;
@@ -1410,10 +1651,10 @@ cmd_running() {
             $origin //= {session => $m{origin}} if length($m{origin} // "");
             next if length $of && !grep { ($_ // "") eq $of } $m{session}, $origin && $origin->{session};
             chomp $command;
-            my %given = map { $_ => length($m{$_} // "") ? $m{$_} : undef } qw(session as);
+            my %given = map { $_ => length($m{$_} // "") ? $m{$_} : undef } qw(session as waits);
             $given{as} = redact($given{as}) if $m{call} && defined $given{as};
             push @jobs, {%given, job => $name, pid => 0 + $m{pid}, started => $m{started}, command => redact($command),
-                         (map { $_ => $m{$_} ? JSON::PP::true : JSON::PP::false } qw(tty until_stopped)), agent => $agent, origin => $origin};
+                         until_stopped => $m{until_stopped} ? JSON::PP::true : JSON::PP::false, agent => $agent, origin => $origin};
         }
         @jobs = sort { epoch($a->{started}) <=> epoch($b->{started}) } @jobs;
         if ($json) { print JSON::PP->new->canonical->latin1->encode(\@jobs), "\n"; exit }
@@ -1456,6 +1697,44 @@ cmd_log() {
     [ -z "$unknown" ] || echo "-- whether an agent started this job is unknown, so none was messaged: $unknown"
     [ "$ended" != 0 ] || [ -n "$prev" ] || shown "$name"
     return 0
+}
+
+cmd_touch() {
+    local at of pid=${2:-} d
+    case ${1:-} in
+        waits)
+            [[ $pid =~ ^[0-9]+$ ]] || die "touch waits needs a process's pid"
+            of=" $pid $(above_process "$pid") "
+            shopt -s nullglob
+            for d in "$state_root"/*/; do
+                d=${d%/}
+                [ ! -e "$d/status" ] && { read -r at < "$d/meta"; } 2>/dev/null && [[ $of == *" ${at#pid=} "* ]] || continue
+                paths "${d##*/}"
+                runner=${at#pid=}
+                runner_lives "$meta" && own_session || continue
+                mark_up touch "${3:-$HOSTNAME}" "$(command_of "$pid")"
+                echo "$name"
+                return
+            done
+            exit 1 ;;
+        made|missed)
+            paths "$pid"
+            own_session && runner=$(metaval pid "$meta") && runner_lives "$meta" || return 0
+            # sudo goes on to the password then, and an ssh that holds the pane's terminal stops for none.
+            if [ "$1" = missed ] && [ "$(ps -o tpgid= -p "$runner" | tr -d ' ')" != "$runner" ]; then
+                still_typed
+            else
+                mark_down touch
+            fi ;;
+        *) die "touch takes waits, made or missed" ;;
+    esac
+}
+
+still_typed() {
+    local lock
+    lock_marks
+    [ "$(metaval asks "$meta")" != touch ] || set_meta asks typed
+    exec {lock}>&-
 }
 
 cmd_stop() {
@@ -1509,6 +1788,7 @@ case ${1:-} in
     running) shift; cmd_running "$@" ;;
     log)    shift; cmd_log "$@" ;;
     stop)   shift; cmd_stop "$@" ;;
+    touch)  shift; cmd_touch "$@" ;;
     rm)     shift; cmd_rm "$@" ;;
     __exec) shift; cmd_exec "$@" ;;
     __copy) shift; copy "$@" ;;

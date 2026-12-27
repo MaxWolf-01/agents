@@ -36,8 +36,8 @@ def asked(w: fakes.World) -> dict:
 
     own = os.getpid(), fakes.SELF_STARTED
     w.job("a-wait", one, agent=own, until_stopped=True, command="job wait b\n --deadline 5", started="2026-11-01T09:00:00+00:00")
-    w.job("b-call", one, tty=False, call=True, returned=True, as_="make test", origin=other, started="2026-11-01T09:01:00+00:00")
-    w.job("b-of-a-spawned-agent", other, tty=False, origin=one, origin_agent=own, started="2026-11-01T09:01:30+00:00")
+    w.job("b-call", one, waits=False, call=True, returned=True, as_="make test", origin=other, started="2026-11-01T09:01:00+00:00")
+    w.job("b-of-a-spawned-agent", other, waits=False, origin=one, origin_agent=own, started="2026-11-01T09:01:30+00:00")
     w.job("c-call-in-its-window", one, call=True)
     w.job("d-ended", one, ended=True)
     w.job("e-killed", one, pid=fakes.NO_PROCESS)
@@ -115,7 +115,7 @@ def test_a_unit_says_why_job_running_failed_or_that_it_gave_no_answer(tmp_path: 
         job = fakes.Job(w.home / "failing/job")
         w.hub.HERE = job.calls.parent
         shown = lambda: ([r["what"] for r in w.view(SESSIONS[0])["background"]], w.view(SESSIONS[0])["jobs_unread"])
-        w.job("build", SESSIONS[0], tty=False)
+        w.job("build", SESSIONS[0], waits=False)
         job.refuses("job: broken")
         assert shown() == ([], "job: broken")
         job.refuses(None)
