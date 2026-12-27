@@ -55,8 +55,7 @@ import fakes  # noqa: E402  (the fixtures a hub's world is written with)
 from check import BIN, SCENARIOS, Skip, check, chromium, fail, finish, free_port, needs, scenario, settles, skip, until  # noqa: E402
 from fakes import SELF_STARTED, started  # noqa: E402
 
-sys.path[:0] = [fakes.ADAPTERS, str(BIN.parent / "skills" / "show")]
-import front_end  # noqa: E402
+sys.path.insert(0, str(BIN.parent / "skills" / "show"))
 from house_css import SCRIPTS, house_tokens  # noqa: E402
 
 ORCHESTRATOR = "aaaaaaaa-0000-4000-8000-000000000001"
@@ -4670,6 +4669,12 @@ def starting_on_another_base_harness(w: World) -> None:
     check("...and ctrl+alt+m unfolds none", False, v.locator("#start-profiles").is_visible())
     row("host").press("ArrowUp")
     check("...the profile's row out of the keyboard's way", "harness", v.evaluate(FOCUSED))
+    v.keyboard.press("ArrowUp")
+    check("...and ↑ from the top row goes back into the line", "start-line", v.evaluate(FOCUSED))
+    v.keyboard.press("Enter")
+    line.focus()
+    v.keyboard.press("ArrowDown")
+    check("...where ↓, a project taken, goes to it", "harness", v.evaluate(FOCUSED))
     v.keyboard.press("c")
     check("a letter picks a base harness as it does any option", "claude", lit("harness"))
 
@@ -4677,17 +4682,19 @@ def starting_on_another_base_harness(w: World) -> None:
     line.focus()
     v.keyboard.type("claude-opus-5-5 ")
     check("a model only one base harness offers, typed in the line, picks that one with it", ("agy", "claude-opus-5-5"), (lit("harness"), lit("model")))
-    v.keyboard.type("max opus ")
-    check("...as the next one typed does, an effort typed before it kept for it", ("claude", "opus", "max", str(alpha)),
-          (lit("harness"), lit("model"), lit("effort"), v.evaluate(PICKS)[0]))
-    v.keyboard.press("ControlOrMeta+a")
-    v.keyboard.type("m:gemini-4-carbon-high ")
-    check("...and one named after m: that only one claims", ("agy", "gemini-4-carbon-high"), (lit("harness"), v.evaluate(PICKS)[2]))
-    pick("harness", "claude")
-    v.keyboard.press("ControlOrMeta+a")
+    v.keyboard.type("max dontAsk opus")
+    check("...as the next one typed does, an effort and a mode typed before it, which only that one takes, kept for it",
+          ("claude", [str(alpha), "claude", "opus", "max", "dontAsk"]), (lit("harness"), v.evaluate(PICKS)))
+    line.fill("claude-opus-5-5 ")
+    line.fill("accept opus")
+    check("...a mode's first word read as the mode of the base harness the line ends on", ("claude", "acceptEdits"), (lit("harness"), lit("mode")))
     line.fill("m:claude-opus-5-5 ")
-    check("...any other name staying on the one picked", ("claude", True),
+    check("a name after m: stays on the base harness picked, whatever another offers", ("claude", True),
           (lit("harness"), row("model").locator(".o.on").text_content().startswith("other: claude-opus-5-5")))
+    line.fill("claude-opus-5-5 ")
+    check("...and without it goes to the one that offers it", ("agy", "claude-opus-5-5"), (lit("harness"), lit("model")))
+    line.fill("m:opus[1m] ")
+    check("...Antigravity's too", ("agy", "opus[1m]"), (lit("harness"), v.evaluate(PICKS)[2]))
 
     # --- what the start asks for
     line.fill("")
@@ -4720,6 +4727,15 @@ def starting_on_another_base_harness(w: World) -> None:
     line.fill("alpha")
     line.fill("beta")
     check("...which stays picked, without that model, once the project is found again", ("claude", ["", "low", ""]), (lit("harness"), v.evaluate(PICKS)[2:]))
+    v.keyboard.press("Control+Alt+c")
+
+    # --- a host with no profile to offer
+    fakes.page(w.home / ".config/container-hub/profiles.json", "{")
+    opened()
+    pick("harness", "agy")
+    v.locator("#start-prompt").fill("mend the lamp")
+    v.keyboard.press("Control+Enter")
+    settles("a base harness that runs on no account is started with no profile on offer", (3, "agy"), lambda: (len(sent), sent[-1]["harness"]))
 
 
 @scenario
@@ -5606,6 +5622,11 @@ def a_peers_projects(w: World) -> None:
         w.view.keyboard.press("Control+Enter")
         settles("...and starts it there: the laptop's hub is the one that answers", ["not started: 'no;model' is no model name"],
                 lambda: w.view.locator("#units .unit.failed .phase").all_text_contents())
+        w.view.route("**/h/laptop/api/start", lambda route: route.fulfill(json={"projects": [], "profiles": [], "hidden": [], "name": "Claude Code", "last": {}}))
+        w.view.locator("#start-button").click()
+        settles("a host whose hub is older than the base harnesses' row is not offered, the form saying so",
+                (["pc"], "laptop runs an older hub: update it to start a session there"),
+                lambda: (starts_on(w), w.view.locator("#starter .say").text_content()))
 
 
 @scenario

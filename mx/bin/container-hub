@@ -4431,7 +4431,7 @@ def with_harness(picked: dict) -> dict:
 
 
 def offered_by(name: str, adapter) -> dict:
-    return {"id": name, "name": adapter.NAME, "accounts": adapter.ACCOUNTS, "claims": adapter.MODELS,
+    return {"id": name, "name": adapter.NAME, "accounts": adapter.ACCOUNTS,
             "models": [{"name": model, "efforts": efforts} for model, efforts in adapter.OFFERED.items()],
             "efforts": adapter.EFFORTS, "modes": adapter.MODES}
 
@@ -6042,9 +6042,8 @@ ROUTES = (
           ({"harness", "account", "model", "effort", "mode", "at"}); "profiles" those a start is offered under
           (~/.config/container-hub/profiles.json), each {"name",
           "dir", "paths", "colour", "default"}, and "hidden" those it is not; "harnesses"
-          the base harnesses, the default first, each {"id", "name", "accounts", "claims", "models",
-          "efforts", "modes"}: "accounts" whether a profile is picked for it, "claims" the patterns of
-          the models that run on it where no base harness is named, "models" those offered, each
+          the base harnesses, the default first, each {"id", "name", "accounts", "models",
+          "efforts", "modes"}: "accounts" whether a profile is picked for it, "models" those offered, each
           {"name", "efforts"}, and "efforts" what its default model and any other may take; "last" what the last
           start on this host picked, "home" the home directory a project's path shows as ~."""),
     Route("GET", "/api/dir?path=", lambda h: (200, {"dir": typed_dir(h.query().get("path", [""])[0])}),

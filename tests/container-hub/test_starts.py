@@ -11,21 +11,21 @@ TO_HIGH = ["low", "medium", "high"]
 
 
 @pytest.fixture
-def launched(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The command of each start that got as far as tmux, which takes it."""
-    commands = []
+def launched(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
+    """Each start that got as far as tmux, which takes it: its base harness, its command, and the prompt to type once it is idle."""
+    starts = []
 
-    def launch(session: str, project: Path, adapter, command: str, *_, **__) -> tuple[int, dict]:
-        commands.append(command)
+    def launch(session: str, project: Path, adapter, command: str, prompt: str, ask: str, prompted: bool) -> tuple[int, dict]:
+        starts.append((adapter.name, command, "" if prompted else prompt))
         return 200, {"unit": session, "pane": "%1"}
     monkeypatch.setattr(w.hub, "launch", launch)
-    return commands
+    return starts
 
 
 def test_the_form_offers_each_base_harness_with_what_it_takes(w: InProcess) -> None:
     claude, agy = json.loads(json.dumps(w.hub.start_form()))["harnesses"]
-    assert [(h["id"], h["name"], h["accounts"], h["claims"]) for h in (claude, agy)] == [
-        ("claude", "Claude Code", True, []), ("agy", "Antigravity", False, ["gemini-*"])]
+    assert [(h["id"], h["name"], h["accounts"]) for h in (claude, agy)] == [
+        ("claude", "Claude Code", True), ("agy", "Antigravity", False)]
     assert claude["models"] == [{"name": m, "efforts": [*TO_HIGH, "xhigh", "max"]} for m in ("fable", "opus", "sonnet", "haiku")]
     # as `agy models` of agy 1.6.2 lists them
     assert {m["name"]: m["efforts"] for m in agy["models"]} == {
@@ -42,14 +42,15 @@ def test_the_form_offers_each_base_harness_with_what_it_takes(w: InProcess) -> N
     ({"model": "claude-opus-5-5", "effort": "max"}, "claude --model claude-opus-5-5 --effort max"),
 ])
 def test_a_start_goes_to_the_base_harness_picked_else_to_the_one_its_model_runs_on(
-        w: InProcess, launched: list[str], picked: dict, command: str) -> None:
+        w: InProcess, launched: list[tuple], picked: dict, command: str) -> None:
     code, answer = w.hub.start({"project": str(w.home), "prompt": "go", **picked})
     assert code == 200, answer
-    [ran] = launched
+    [(harness, ran, typed)] = launched
+    assert (harness, typed) == (("agy", "") if command.startswith("agy") else ("claude", "go"))
     assert ran.replace(f" --session-id {answer['unit']}", "").removeprefix("env -u CLAUDE_CONFIG_DIR ") == command
 
 
-def test_a_start_is_remembered_with_its_base_harness_for_the_host_and_the_project(w: InProcess, launched: list[str]) -> None:
+def test_a_start_is_remembered_with_its_base_harness_for_the_host_and_the_project(w: InProcess, launched: list[tuple]) -> None:
     w.hub.start({"project": str(w.home), "harness": "agy", "model": "claude-opus-5-5", "effort": "low", "mode": "plan", "prompt": "go"})
     form = w.hub.start_form()
     picked = {"harness": "agy", "account": str(w.home / ".local/state/mx"), "model": "claude-opus-5-5", "effort": "low", "mode": "plan"}
@@ -73,6 +74,6 @@ def test_a_start_remembered_without_a_base_harness_ran_on_the_one_of_its_model(w
     ({"harness": "agy", "mode": "dontAsk"}, "'dontAsk' is no mode Antigravity takes"),
     ({"harness": "agy", "model": "claude-opus-5-5", "prompt": ""}, "Antigravity makes a session at its first prompt, so a start on it takes one"),
 ])
-def test_a_start_its_base_harness_does_not_take_is_refused(w: InProcess, launched: list[str], picked: dict, why: str) -> None:
+def test_a_start_its_base_harness_does_not_take_is_refused(w: InProcess, launched: list[tuple], picked: dict, why: str) -> None:
     assert w.hub.start({"project": str(w.home), "prompt": "go", **picked}) == (400, {"error": why})
     assert launched == []

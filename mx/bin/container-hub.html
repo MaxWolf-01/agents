@@ -6105,11 +6105,9 @@ function setPick(k, v) {
 }
 
 // ---- the line: a word that names a value sets it, the rest finds the project
-// Whether a model no base harness was picked for runs on this one.
-const claims = (harness, model) => harness.claims.some((c) => new RegExp(`^${c.split("*").map((t) => t.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(model));
 // An effort or a mode only another base harness or model takes is a setting too, which dropUntaken drops, rather than a
 // part of the project's name. A model comes with the base harness it runs on: the one picked where that offers it, else one
-// that does; after m:, where a name can be anything, one that claims it, else the one picked.
+// that does; a name after m: is the picked one's to take, as one under other is.
 function token(word) {
   const w = word.toLowerCase();
   if (!offer()) return null;
@@ -6117,7 +6115,7 @@ function token(word) {
   const mode = all.flatMap((h) => h.modes).find((m) => [m, m.split(/-|(?=[A-Z])/)[0]].some((x) => x.toLowerCase() === w));
   if (w.startsWith("@") && w.length > 1) { const h = [...start.offers.keys()].find((x) => x.toLowerCase().startsWith(w.slice(1))); return h && ["host", h]; }
   if (w.startsWith("#") && w.length > 1) { const p = shownProfiles().find((x) => x.name.toLowerCase().startsWith(w.slice(1))); return p && ["profile", p.name]; }
-  if (/^m:./.test(word)) return ["model", word.slice(2), (all.find((h) => claims(h, word.slice(2))) ?? all[0]).id];
+  if (/^m:./.test(word)) return ["model", word.slice(2), all[0].id];
   const offering = all.find((h) => offers(h, w));
   if (offering) return ["model", w, offering.id];
   if (all.some((h) => h.efforts.includes(w))) return ["effort", w];
@@ -6137,21 +6135,19 @@ function completions(last) {
     .map((p) => ({ word: `#${p.name}`, label: p.name, colour: p.colour, sub: "profile" }));
   return null;
 }
-// Tokens set their values, a model first, since the rest are held to what it takes; one whose value is already set
-// leaves it touched or not as it was.
-function applyTokens(tokens) {
-  for (const [k, v, harness] of tokens.toSorted(([a], [b]) => (b === "model") - (a === "model"))) {
-    if (start[k] === v && start.touched.has(k)) continue;
-    if (k === "model") setPick("harness", harness);
-    setPick(k, v);
-  }
+// The line's tokens set their values, a model first and the rest read anew under it, since they are held to what it takes;
+// one whose value is already set leaves it touched or not as it was.
+function applyLine() {
+  const [, model, harness] = parseLine().tokens.findLast(([k]) => k === "model") ?? [];
+  if (model && !(start.model === model && start.harness === harness && start.touched.has("model"))) { setPick("harness", harness); setPick("model", model); }
+  for (const [k, v] of parseLine().tokens) if (k !== "model" && (start[k] !== v || !start.touched.has(k))) setPick(k, v);
 }
 
 // The projects: latest first, and as fzf ranks them once something is typed, one whose path is what was typed first.
 // A typed path no project is comes first where the host's hub says it is a directory, since typed whole it means
 // itself, and last otherwise, so a fragment of one (~/rep/dot-f) finds the projects. The highlighted one is the pick.
 function findProjects(keep = null) { // `keep`, a path: the highlight stays on it
-  const { tokens, query, last } = parseLine();
+  const { query, last } = parseLine();
   start.completing = completions(last);
   if (!start.completing?.length) start.completing = null;
   const typed = query.trim(), terms = typed.toLowerCase().split(/\s+/).filter(Boolean);
@@ -6164,7 +6160,7 @@ function findProjects(keep = null) { // `keep`, a path: the highlight stays on i
   start.hl = kept >= 0 ? kept : Math.min(start.hl, Math.max(0, start.shown.length - 1));
   const hl = start.shown[start.hl];
   if (!start.taken && hl && start.project?.path !== hl.path) pickProject(hl);
-  applyTokens(tokens);
+  applyLine();
   drawStarter();
   if (asTyped && typed !== start.typedDir) askDir(typed);
 }
@@ -6182,7 +6178,7 @@ function takeProject(i = start.hl) {
   if (!p) return;
   start.hl = i;
   if (start.project?.path !== p.path) pickProject(p);
-  applyTokens(parseLine().tokens);
+  applyLine();
   $("start-line").value = [p.shown, ...$("start-line").value.split(/\s+/).filter((w) => w && token(w))].join(" ") + " ";
   start.taken = true;
   drawStarter();
@@ -6400,7 +6396,8 @@ async function openStarter(repo = null) {
   // This host's offer opens the form; a peer's joins it as it comes, bringing its defaults only where you did nothing yet.
   const offered = async (host) => {
     const o = await asked.get(host);
-    if (!o?.harnesses || start.asked !== asked || !card.open) return; // an older hub's offer names no base harness to pick
+    if (!o || start.asked !== asked || !card.open) return;
+    if (!o.harnesses) return say(`${host} runs an older hub: update it to start a session there`, true);
     const pick = start.shown[start.hl]?.path;
     start.offers = new Map(hosts.flatMap((h) => (h === host ? [[h, o]] : start.offers.has(h) ? [[h, start.offers.get(h)]] : [])));
     mergeProjects();
