@@ -73,7 +73,8 @@ class View:
 
     JSON (--json): a list of the readings placement decides from, null where a host did not answer, each with
     target, host, account, isolated, state (up, locked or unreachable), slots_held, slots, offers (a list),
-    free_kb, most_kb, cpu_pressure, withholds (a list), placement and description.
+    free_kb, most_kb, cpu_pressure, withholds (a list), placement, slow_line ({"cap_kbit": int, "line_kbit":
+    int | null} while `slow-line` caps the upload, else null) and description.
     """
 
     host: Annotated[Positional[str | None], arg(metavar="HOST|USER@HOST")] = None
@@ -556,9 +557,9 @@ def gib(kb: int | None) -> str:
 
 
 def render(r: Reading, entry: dict, answer: Answer) -> str:
-    """One worker user as a person reads it: its state, slots, memory, pressure and offers from its reading, so it
-    never shows what placement would read otherwise; the rest (uptime, CPU model, GPU, disks, sessions) from the
-    probe."""
+    """One worker user as a person reads it: its state, slots, memory, pressure, offers and slow line from its
+    reading, so it never shows what placement would read otherwise; the rest (uptime, CPU model, GPU, disks,
+    sessions) from the probe."""
     def label(text: str) -> str:
         return paint(text, DIM)
 
@@ -574,6 +575,8 @@ def render(r: Reading, entry: dict, answer: Answer) -> str:
     if r.state == "locked":
         return out + paint(f"  /home locked: no worker can run until `hosts unlock {r.host}`", YELLOW) \
             + "\n\n"
+    if r.slow_line:
+        out += paint(f"  slow line: {slow_line_text(r.slow_line)}", YELLOW) + "\n"
 
     p = r.cpu_pressure
     waiting = paint(f"{pressure(p)}%", *(() if p is None else (GREEN,) if p < 5 else (YELLOW,) if p < 25 else (RED,)))
