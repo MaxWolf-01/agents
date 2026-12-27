@@ -217,7 +217,7 @@ TOKEN = f"{os.getpid()}.{time.time_ns()}"
 
 
 OF_THE_CALLER = {name for adapter in base_harness.ADAPTERS.values() for name in getattr(adapter, "SESSION_VARIABLES", ())} | {
-    "MX_SPAWNED", "MX_ORIGIN_SESSION", "MX_ABOVE", *(name for name in os.environ if name.startswith("DISPATCH_"))}
+    "MX_SPAWNED", "MX_ORIGIN_SESSION", "MX_ABOVE", "SPAWN_NEEDS", *(name for name in os.environ if name.startswith("DISPATCH_"))}
 """What says whose session a process is in, and which worker. The suite is often run by an agent, and a job that a test
 starts would take that agent for its own and wait to tell it of its end."""
 
