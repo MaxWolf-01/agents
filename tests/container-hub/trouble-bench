@@ -1,0 +1,1398 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["tyro"]
+# ///
+"""Put a hub under trouble and say which limits held.
+
+A hub of any commit runs on a world of 900 units with 100 running sessions, relays a second host's hub, and is worked in through a real browser with ten hub tabs open.
+Each trouble is made on purpose, alone or as a pair, while these are timed, the worst of each shown in seconds:
+
+- fresh, reload: a hub tab opened or reloaded, until every running session of this host is on its rail
+- click: a click on a session, until its session page shows
+- jump: ctrl+alt+g, until the tmux client is on the session's pane
+- paste: a 1.8 MB image pasted into the box, until its path is there
+- prompt: Enter in the box, until the words are in the session's pane
+- health, api: the longest time without an answer from /.health and from /api/hub
+
+Beside them stand the CPU the hub took, in cores, the most memory it held, in MB, and how many lines of its log name an error or a fallback that the trouble does not call for.
+`calm` also gives the hub's CPU while nothing changes, as `rest`, in percent of a core.
+
+What a limit did not hold for is marked ✗, and `>` says that it was not done when the bench gave up on it.
+It is marked ? where the machine was too busy with other work to tell: under one core idle, and over a quarter of all cores taken by processes that are not the bench's, by /proc/stat and the bench's own cgroup.
+The limits are those of the ticket `the-hub-holds-up`, by its property: P1 1 s to show a session; P2 1 s for jump, paste and prompt; both 3 s more where the trouble takes the hub itself away; P3 3 s without an answer; P5 no prompt lost, doubled or wrongly said to have failed; P6 1 % of a core at rest; P7 no error and no fallback in the log.
+P4 is not looked at.
+
+Exit code: 0 where every limit held, 1 where one did not, 3 where none was seen broken but the machine was too busy to tell of some.
+
+The world takes 2.5 GB under --world and is built at the first run, in about half a minute.
+Needs nix (the browsers), tmux, bwrap, taskset and `systemd-run --user`, which holds the whole run in one scope (4 cores and 4 GB by default) and refuses to start where those limits cannot be set.
+
+JSON schema (--json); a reading's times are seconds since its trouble began, and `done` is false where it was given up on:
+
+    {"commit": "str", "cores": int, "seconds": float, "properties": {"P1": "held|broke|untold", ...},
+     "troubles": [{"name": "str", "seconds": float, "readings": {"fresh|reload|click|jump|paste|prompt|health|api":
+       [{"start": float, "end": float, "done": bool, "crowded": bool}]}, "marks": {"fresh|...|rest|log|words": "held|broke|untold"},
+       "cpu": float, "rest": float | null, "mb": float, "log": ["str"], "words": ["str"], "foreign": float, "stopped": "str"}]}
+
+Examples:
+
+    tests/container-hub/trouble-bench
+    tests/container-hub/trouble-bench --short
+    tests/container-hub/trouble-bench --commit c2d9f4f5^ --json > before.json
+    tests/container-hub/trouble-bench --only peer-silent busy+writing
+"""
+
+import contextlib
+import fcntl
+import gzip
+import io
+import itertools
+import json
+import os
+import pty
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+import traceback
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import tyro
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path[:0] = [str(HERE), str(HERE.parent)]
+from check import bin_module, free_port, under_nix_browsers, uv_homes  # noqa: E402
+
+GIVE_UP = 10.0
+"""Seconds until an act in the tab is given up on."""
+LASTS = 8.0
+"""Seconds a trouble is worked under at least."""
+TOO_LONG = 150.0
+"""Seconds after which a trouble that has not run its course is cut off."""
+SCOPED = "TROUBLE_BENCH_SCOPED"
+"""Set once this process is inside its own limited systemd scope."""
+
+
+def world_size(args: "Args") -> dict[str, int]:
+    """The world as churn-bench builds it; at the defaults, 900 units on 1.1 GB of transcripts."""
+    return {
+        "sessions": args.sessions,
+        "commits": 1500 if args.sessions >= 900 else max(20, args.sessions * 2),
+        "tickets": 300 if args.sessions >= 900 else max(5, args.sessions // 3),
+        "pack_mb": 24 if args.sessions >= 900 else 1,
+        "long": min(args.live, args.sessions),
+        "long_kb": args.long_kb,
+        "short_kb": args.short_kb,
+    }
+
+
+# --- what is made of the readings
+
+
+@dataclass(frozen=True)
+class Reading:
+    start: float
+    end: float
+    done: bool = True
+    crowded: bool = False
+
+    @property
+    def took(self) -> float:
+        return self.end - self.start
+
+
+@dataclass(frozen=True)
+class Machine:
+    """The machine over one short span: the cores idle, or on niced work, which yields, and those on work that is not the bench's."""
+
+    start: float
+    end: float
+    idle: float
+    foreign: float
+
+
+ACTS = ("fresh", "reload", "click", "jump", "paste", "prompt")
+SILENCES = ("health", "api")
+PROPERTY = {"fresh": "P1", "reload": "P1", "click": "P1", "jump": "P2", "paste": "P2", "prompt": "P2",
+            "health": "P3", "api": "P3", "words": "P5", "rest": "P6", "log": "P7"}
+SHOWS, SILENT, AT_REST = 1.0, 3.0, 0.01
+
+ORDINARY = re.compile(r"container-hub on |running again: .* changed on disk$|watching again$|hand-off of |released \S+ to |moved \S+ from |took over |$")
+"""The lines of the hub's log that name neither an error nor a fallback."""
+
+
+def limit(what: str, away: bool) -> float:
+    return SILENT if what in SILENCES else SHOWS + (SILENT if away else 0)
+
+
+def crowded(start: float, end: float, machine: list[Machine], cores: int) -> bool:
+    """Whether, for at least half of the span, others kept the machine from the bench."""
+    met = [(min(end, m.end) - max(start, m.start), m) for m in machine if m.start < end and m.end > start]
+    return bool(met) and 2 * sum(s for s, m in met if m.idle < 1 and m.foreign > cores / 4) >= sum(s for s, _ in met)
+
+
+def mark(readings: list[Reading], most: float) -> str:
+    over = [r for r in readings if not r.done or r.took > most]
+    return "held" if not over else "untold" if all(r.crowded for r in over) else "broke"
+
+
+def silences(asks: list[tuple[float, float, bool]]) -> list[Reading]:
+    """The times without an answer, from asks one after another, each (asked, ended, answered): from the first ask since the last answer to the next answer."""
+    found, since = [], None
+    for asked, ended, answered in asks:
+        since = asked if since is None else since
+        if answered:
+            found.append(Reading(since, ended))
+            since = None
+    return found if since is None else [*found, Reading(since, asks[-1][1], done=False)]
+
+
+def named(log: str, expected: str) -> list[str]:
+    """The lines of the log that name an error or a fallback, but for those the trouble calls for."""
+    return [line for line in log.splitlines() if not ORDINARY.match(line) and not (expected and re.search(expected, line))]
+
+
+def misled(sent: dict[str, str], pane: str) -> list[str]:
+    """Where a prompt was lost, doubled or wrongly said to have failed. `sent` is what the tab said of each: ok, failed, or nothing."""
+    found = []
+    for words, said in sent.items():
+        arrived = pane.count(words)
+        if arrived > 1:
+            found.append(f"{words!r} arrived {arrived} times")
+        elif arrived and said == "failed":
+            found.append(f"{words!r} was said to have failed and had arrived")
+        elif not arrived and said == "ok":
+            found.append(f"{words!r} was said to be sent and never arrived")
+    return found
+
+
+def verdicts(marks: list[dict[str, str]]) -> dict[str, str]:
+    """Each property over every trouble: broke where one mark is, else untold where one is."""
+    by = {p: {m[what] for m in marks for what, of in PROPERTY.items() if of == p and what in m} for p in sorted(set(PROPERTY.values()))}
+    return {p: next((v for v in ("broke", "untold") if v in seen), "held") for p, seen in by.items() if seen}
+
+
+@dataclass
+class Row:
+    """What one trouble came to."""
+
+    name: str
+    seconds: float = 0.0
+    readings: dict[str, list[Reading]] = field(default_factory=dict)
+    marks: dict[str, str] = field(default_factory=dict)
+    cpu: float = 0.0
+    rest: float | None = None
+    mb: float = 0.0
+    log: list[str] = field(default_factory=list)
+    words: list[str] = field(default_factory=list)
+    foreign: float = 0.0
+    stopped: str = ""
+
+
+def judged(row: Row, away: bool) -> Row:
+    row.marks = {what: mark(row.readings[what], limit(what, away)) for what in (*ACTS, *SILENCES) if row.readings.get(what)}
+    row.marks |= {"log": "broke" if row.log or row.stopped else "held", "words": "broke" if row.words else "held"}
+    if row.rest is not None:
+        row.marks["rest"] = "broke" if row.rest > AT_REST else "held"
+    return row
+
+
+SIGN = {"held": "", "broke": "✗", "untold": "?"}
+COLOUR = {"held": "", "broke": "31", "untold": "33"}
+
+
+def cells(row: Row) -> list[tuple[str, str]]:
+    """The row's cells, each with its mark."""
+    def worst(what: str) -> tuple[str, str]:
+        if not (readings := row.readings.get(what)):
+            return "-", "held"
+        most = max(readings, key=lambda r: (not r.done, r.took))
+        return f"{'' if most.done else '>'}{most.took:.1f}{SIGN[row.marks[what]]}", row.marks[what]
+
+    rest = ("", "held") if row.rest is None else (f"{100 * row.rest:.1f}%{SIGN[row.marks['rest']]}", row.marks["rest"])
+    log = f"{len(row.log) or ''}{SIGN[row.marks['log']]}", row.marks["log"]
+    return [(row.name, "held"), *map(worst, (*ACTS, *SILENCES)), (f"{row.cpu:.2f}", "held"), rest, (f"{row.mb:.0f}", "held"), log]
+
+
+def table(rows: list[Row], plain: bool) -> str:
+    head = ["trouble", *ACTS, *SILENCES, "cpu", "rest", "MB", "log"]
+    body = [cells(row) for row in rows]
+    if plain:
+        return "\n".join("\t".join(line) for line in [head, *([text for text, _ in line] for line in body)])
+    wide = [max(len(head[i]), *(len(line[i][0]) for line in body)) for i in range(len(head))]
+    fit = lambda i, text: text.ljust(wide[i]) if i == 0 else text.rjust(wide[i])
+    painted = lambda text, code: f"\x1b[{code}m{text}\x1b[0m" if code else text
+    return "\n".join([painted("  ".join(fit(i, h) for i, h in enumerate(head)), "2"),
+                      *("  ".join(painted(fit(i, text), COLOUR[how]) for i, (text, how) in enumerate(line)) for line in body)])
+
+
+# --- the machine
+
+
+def enter_scope(args: "Args") -> Path:
+    """Ensure the whole run sits inside one systemd user scope with CPUQuota, MemoryMax, MemorySwapMax=0, CPUWeight=20
+    and taskset pinning to `args.cores` CPUs; refuse to start if those limits cannot be set."""
+    if args.cores < 1:
+        sys.exit(f"trouble-bench: --cores must be at least 1, got {args.cores}")
+    if SCOPED not in os.environ:
+        for tool in ("systemd-run", "taskset"):
+            if not shutil.which(tool):
+                sys.exit(f"trouble-bench: {tool} not found; refusing to start without resource limits")
+        avail = sorted(os.sched_getaffinity(0))
+        if len(avail) < args.cores:
+            sys.exit(f"trouble-bench: asked for {args.cores} cores, only {len(avail)} available; pass --cores {len(avail)}")
+        pinned = ",".join(map(str, avail[:args.cores]))
+        os.execvpe(
+            "systemd-run",
+            ["systemd-run", "--user", "--scope", "--quiet",
+             "-p", f"CPUQuota={args.cores * 100}%",
+             "-p", f"MemoryMax={args.memory}",
+             "-p", "MemorySwapMax=0",
+             "-p", "CPUWeight=20",
+             "-p", "Delegate=yes",
+             "--", "taskset", "-c", pinned,
+             sys.executable, *sys.argv],
+            {**os.environ, SCOPED: "1"},
+        )
+    try:
+        rel = Path("/proc/self/cgroup").read_text().strip().split("::/", 1)[1]
+        own = Path("/sys/fs/cgroup") / rel
+        cpu_max = (own / "cpu.max").read_text().strip().split()
+        mem_max = (own / "memory.max").read_text().strip()
+        swap_file = own / "memory.swap.max"
+        swap_max = swap_file.read_text().strip() if swap_file.exists() else "0"
+    except (OSError, IndexError) as e:
+        sys.exit(f"trouble-bench: cannot read cgroup limits ({e}); refusing to start")
+    if not os.access(own / "cgroup.procs", os.W_OK):
+        sys.exit(f"trouble-bench: cgroup {own} is not writable; refusing to start")
+    if cpu_max[0] == "max":
+        sys.exit(f"trouble-bench: CPUQuota is not set on {own}; refusing to start")
+    if mem_max == "max" or swap_max != "0":
+        sys.exit(f"trouble-bench: MemoryMax/MemorySwapMax=0 is not set on {own}; refusing to start")
+    if len(os.sched_getaffinity(0)) > args.cores:
+        sys.exit(f"trouble-bench: process is not pinned to {args.cores} cores; refusing to start")
+    return own
+
+
+class Cgroup:
+    """A cgroup of the bench's own under its limited scope, with one in it for each part and a reaper outside it that
+    kills every child cgroup even if this process is killed with -9."""
+
+    def __init__(self, above: Path):
+        self.above = above
+        self.at = self.above / f"trouble-{os.getpid()}"
+        self.at.mkdir()
+        for part in ("bench", "hub", "browser", "load"):
+            (self.at / part).mkdir()
+        r_fd, w_fd = os.pipe()
+        self.reaper_pipe = w_fd  # O_CLOEXEC: closed by the kernel if this process dies for any reason
+        self.reaper = subprocess.Popen(
+            [sys.executable, "-c",
+             "import os, pathlib, sys; os.read(int(sys.argv[1]), 1); "
+             "k = pathlib.Path(sys.argv[2]) / 'cgroup.kill'; "
+             "k.write_text('1') if k.exists() else None",
+             str(r_fd), str(self.at)],
+            pass_fds=(r_fd,), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        os.close(r_fd)
+        self.enter("bench")
+
+    def enter(self, part: str) -> None:
+        (self.at / part / "cgroup.procs").write_text(str(os.getpid()))
+
+    def boxed(self, part: str, argv: list[str]) -> list[str]:
+        """The command, run in that part from its first instruction."""
+        return ["sh", "-c", 'echo $$ > "$0" && exec "$@"', str(self.at / part / "cgroup.procs"), *argv]
+
+    def cpu(self, part: str = "") -> float:
+        """The seconds of CPU the part has taken; all of them without one."""
+        return int((self.at / part / "cpu.stat").read_text().split()[1]) / 1e6
+
+    def mb(self, part: str) -> float:
+        total = 0
+        for pid in (self.at / part / "cgroup.procs").read_text().split():
+            with contextlib.suppress(OSError):
+                total += int(Path(f"/proc/{pid}/statm").read_text().split()[1])
+        return total * os.sysconf("SC_PAGE_SIZE") / 2**20
+
+    def freeze(self, part: str, on: bool) -> None:
+        (self.at / part / "cgroup.freeze").write_text(str(int(on)))
+
+    def kill_part(self, part: str = "") -> None:
+        """Kill every process in `part` (or the whole bench subtree) and wait until none remain."""
+        target = self.at / part if part else self.at
+        with contextlib.suppress(OSError):
+            (target / "cgroup.kill").write_text("1")
+        deadline = time.monotonic() + 5.0
+        parts = (target,) if part else tuple(self.at / p for p in ("bench", "hub", "browser", "load"))
+        while time.monotonic() < deadline:
+            if all(not (p / "cgroup.procs").read_text().strip() for p in parts if (p / "cgroup.procs").exists()):
+                return
+            time.sleep(0.02)
+
+    def close(self) -> None:
+        with contextlib.suppress(OSError):
+            (self.above / "cgroup.procs").write_text(str(os.getpid()))
+        self.kill_part()
+        for part in (*self.at.glob("*/"), self.at):
+            with contextlib.suppress(OSError):
+                part.rmdir()
+        with contextlib.suppress(OSError):
+            os.close(self.reaper_pipe)
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            self.reaper.wait(timeout=5)
+
+
+class Sampler:
+    """Reads, twice a second, what the pinned CPUs do and what the hub holds."""
+
+    def __init__(self, cgroup: Cgroup, cpus: list[int]):
+        self.cgroup, self.cpus, self.machine, self.mb = cgroup, {f"cpu{i}" for i in cpus}, [], []
+        self.stop = threading.Event()
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def look(self) -> tuple[float, float, float, float]:
+        idle_ticks = busy_ticks = 0
+        for line in Path("/proc/stat").read_text().splitlines():
+            parts = line.split(None, 9)
+            if parts and parts[0] in self.cpus:
+                user, nice, system, idle, iowait, irq, soft, steal = map(int, parts[1:9])
+                idle_ticks += idle + iowait + nice
+                busy_ticks += user + system + irq + soft + steal
+        tick = os.sysconf("SC_CLK_TCK")
+        return time.monotonic(), idle_ticks / tick, busy_ticks / tick, self.cgroup.cpu()
+
+    def run(self) -> None:
+        was = self.look()
+        while not self.stop.wait(0.5):
+            now = self.look()
+            idle, busy, own = ((b - a) / (now[0] - was[0]) for a, b in zip(was[1:], now[1:]))
+            self.machine.append(Machine(was[0], now[0], idle, max(0.0, busy - own)))
+            self.mb.append((now[0], self.cgroup.mb("hub")))
+            was = now
+
+
+class Prober:
+    """Asks the hub for one path over its socket, again as soon as it has answered."""
+
+    def __init__(self, sock: Path, path: str, whole: Callable[[bytes], bool]):
+        self.sock, self.path, self.whole, self.asks, self.asked = sock, path, whole, [], None
+        self.may, self.stop = threading.Event(), threading.Event()
+        self.may.set()
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self) -> None:
+        while not self.stop.is_set():
+            self.may.wait()
+            if self.stop.is_set():
+                return
+            self.asked = asked = time.monotonic()
+            took, ok, body = churn.timed(self.sock, self.path, 15)
+            good = False
+            if ok:
+                try:
+                    good = bool(self.whole(body))
+                except Exception:
+                    good = False
+            self.asks.append((asked, asked + took, good))
+            self.asked = None
+            self.stop.wait(0.2 if good else 0.05)
+
+    def between(self, start: float, end: float) -> list[tuple[float, float, bool]]:
+        under_way = self.asked
+        asks = [a for a in self.asks if a[0] < end and a[1] > start]
+        return asks + ([(under_way, end, False)] if under_way and under_way < end and not any(a[0] == under_way for a in asks) else [])
+
+
+# --- the second host
+
+
+class SlowLine:
+    """The line to the second host: a socket that carries each connection to its hub, as `how` says: well, silent, slow or down."""
+
+    def __init__(self, path: Path, to: Path):
+        self.path, self.to, self.how, self.held = path, to, "well", set()
+        self.turn = threading.Lock()
+        self.listening = None
+        self.up()
+
+    def up(self) -> None:
+        self.path.unlink(missing_ok=True)
+        self.listening = socket.socket(socket.AF_UNIX)
+        self.listening.bind(str(self.path))
+        self.listening.listen(128)
+        threading.Thread(target=self.accept, args=(self.listening,), daemon=True).start()
+
+    def set(self, how: str) -> None:
+        was, self.how = self.how, how
+        if how == "down":
+            self.listening.shutdown(socket.SHUT_RDWR)
+            self.listening.close()  # its file stays, so a connect is refused
+        elif was == "down":
+            self.up()
+        if how != "silent":  # what was held is let go, as a connection over a line that comes back is gone
+            for conn in list(self.held):
+                with contextlib.suppress(OSError):
+                    conn.shutdown(socket.SHUT_RDWR)
+
+    def accept(self, listening: socket.socket) -> None:
+        with contextlib.suppress(OSError):
+            while True:
+                conn, _ = listening.accept()
+                self.held.add(conn)
+                for ends in ((conn, (hub := socket.socket(socket.AF_UNIX))), (hub, conn)):
+                    if ends[0] is conn:
+                        hub.connect(str(self.to))
+                    threading.Thread(target=self.carry, args=(*ends, ends[0] is hub), daemon=True).start()
+
+    def carry(self, source: socket.socket, to: socket.socket, back: bool) -> None:
+        first = True
+        with contextlib.suppress(OSError):
+            while got := source.recv(8192):
+                if back and self.how == "slow":
+                    if first:
+                        time.sleep(2)
+                    with self.turn:  # one line, which its connections share
+                        time.sleep(len(got) / 100e3)
+                first = False
+                if self.how != "silent":
+                    to.sendall(got)
+        self.held.discard(source)
+        for end in (source, to):
+            with contextlib.suppress(OSError):
+                end.shutdown(socket.SHUT_RDWR)
+            if self.how != "silent" or not back:
+                end.close()
+
+
+# --- the hub and its world
+
+
+AHEAD = """import os, time
+real, at = time.time, os.environ["TROUBLE_AHEAD"]
+def ahead():
+    return real() + os.stat(at).st_size
+time.time = ahead
+time.time_ns = lambda: int(ahead() * 1e9)
+"""
+"""A sitecustomize under which Python's wall clock is ahead by as many seconds as the file $TROUBLE_AHEAD has bytes, its monotonic clock as it was, as after a suspend."""
+
+RECORDER = """import os, sys, tty
+tty.setraw(0)
+os.write(1, b'\\x1b[?2004h')
+out = open(sys.argv[1], 'wb', buffering=0)
+while data := os.read(0, 4096):
+    out.write(data)
+"""
+"""What stands in for a base harness in the pane: it asks for bracketed paste and passes on every byte typed."""
+
+
+class Hub:
+    def __init__(self, bed: "Bed", mx: Path, state: Path, env: dict, port: int, sock: Path, *flags: str):
+        self.bed, self.script, self.state, self.env, self.port, self.sock = bed, mx / "bin/container-hub", state, env, port, sock
+        self.log = state.parent / "hub.log"
+        self.argv = [str(self.script), "--socket", str(sock), "--port", str(port), "--state", str(state), "--host", "bench", *flags]
+        self.proc = None
+
+    def start(self, **env: str) -> None:
+        self.sock.unlink(missing_ok=True)
+        log = self.log.open("ab")
+        try:
+            self.proc = subprocess.Popen(self.bed.cgroup.boxed("hub", self.argv), env={**self.env, **env}, stdout=log,
+                                         stderr=subprocess.STDOUT, start_new_session=True)
+        finally:
+            log.close()
+
+    def kill(self) -> None:
+        """End it as a crash does, waiting until every process of it is gone."""
+        if self.proc:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(self.proc.pid, signal.SIGKILL)
+            self.proc.wait()
+        self.bed.cgroup.kill_part("hub")
+
+    def said(self, since: int = 0) -> str:
+        with self.log.open("rb") as f:
+            f.seek(since)
+            return f.read().decode(errors="replace")
+
+    def begun(self) -> int:
+        """How often it has begun to listen, the runs on new code included."""
+        return len(re.findall(r"^container-hub on ", self.said(), re.M))
+
+    def answers(self, within: float) -> bool:
+        return churn.timed(self.sock, "/api/hub", within)[1]
+
+
+def wait_for(read: Callable[[], object], what: str, within: float = 60, pause: float = 0.05):
+    deadline = time.monotonic() + within
+    while not (got := read()):
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"no {what} within {within:g} s")
+        time.sleep(pause)
+    return got
+
+
+class Bed:
+    """The world with its hub running: sessions, one of them in a tmux pane with a client attached, the second host, the probes, and the browser with its tabs."""
+
+    def __init__(self, args: "Args", cgroup: Cgroup, scratch: Path, env: dict, mx: Path):
+        self.args, self.cgroup = args, cgroup
+        self.live = min(args.live, args.sessions)
+        self.peer_live = min(60, max(1, self.live * 6 // 10))
+        self.home, self.sessions, self.closing = Path(env["HOME"]), {}, []
+        self.playwright = self.browser = self.context = None
+        try:
+            self.make(scratch, env, mx)
+        except BaseException:
+            self.close()
+            raise
+
+    def make(self, scratch: Path, env: dict, mx: Path) -> None:
+        self.numbers = itertools.count(500_000)
+        self.env = {**env, **{k: v for k, v in uv_homes().items() if v}, **({"UV_OFFLINE": "1"} if OFFLINE in os.environ else {})}
+        self.mx, self.state, self.port = mx, scratch / "state", free_port()
+        self.origin = f"http://127.0.0.1:{self.port}"
+        trellis = self.home / ".cache/container-hub"
+        if not trellis.exists():
+            fakes.with_trellis(self.home)
+        self.tmux_socket = fakes.RUN / "tmux.sock"
+        self.pane = churn.sid(0)
+        self.typed, self.heard = [], threading.Condition()
+        self.closing.append(self.end_sessions)
+        for i in range(1, self.live):
+            self.begin(churn.sid(i))
+        self.open_pane()
+
+        self.peer = fakes.Hub(fakes.RUN, "far", "--url", "http://far.invalid")
+        self.peer.argv[0] = str(self.mx / "bin/container-hub")
+        self.closing.append(self.end_peer)
+        self.far = []
+        for i in range(self.peer_live):
+            session = churn.sid(900_000 + i)
+            fakes.page(self.peer.home / ".claude/projects/-work" / f"{session}.jsonl", fakes.transcript(session, self.peer.home))
+            fakes.page(self.peer.home / ".claude/session-pages" / session / "index.html", f"<!doctype html><h1>far {i}</h1>")
+            self.far.append(self.peer.running(session))
+        self.peer.start()
+        self.line = SlowLine(fakes.RUN / "line.sock", self.peer.socket)
+
+        self.hub = Hub(self, self.mx, self.state, self.env, self.port, fakes.RUN / "hub.sock", "--tmux-socket", str(self.tmux_socket),
+                       "--peer", f"far={self.line.path}", "--copies", str(scratch / "copies"))
+        self.closing.append(lambda: self.hub.proc and self.hub.kill())
+        self.hub.start()
+        wait_for(lambda: self.hub.sock.exists() and self.hub.answers(300), "first answer of the hub", 300)
+        self.sampler = Sampler(self.cgroup, sorted(os.sched_getaffinity(0)))
+        self.closing.append(self.sampler.stop.set)
+        self.probers = {"health": Prober(self.hub.sock, "/.health", bool),
+                        "api": Prober(self.hub.sock, "/api/hub", lambda body: len(json.loads(body)["units"]) >= self.live)}
+        self.closing.append(self.stop_probers)
+        self.closing.append(self.close_browser)
+        self.browse("chromium")
+
+    def stop_probers(self) -> None:
+        for prober in self.probers.values():
+            prober.stop.set()
+            prober.may.set()
+
+    # --- the sessions
+
+    def register(self, session: str, pid: int, status: str = "idle", **more: str) -> None:
+        entry = self.home / ".claude/sessions" / f"{pid}.json"
+        entry.with_suffix(".new").write_text(json.dumps({"pid": pid, "procStart": fakes.started(pid), "sessionId": session, "status": status,
+                                                         "statusUpdatedAt": int(time.time() * 1000), "cwd": str(self.home / "repos/big"), **more}))
+        entry.with_suffix(".new").rename(entry)
+
+    def begin(self, session: str) -> None:
+        self.sessions[session] = subprocess.Popen(["sleep", "7200"])
+        self.register(session, self.sessions[session].pid)
+
+    def end(self, session: str) -> None:
+        process = self.sessions.pop(session)
+        process.kill()
+        process.wait()  # one not reaped still counts as running
+
+    def end_sessions(self) -> None:
+        for session in list(self.sessions):
+            self.end(session)
+
+    def tmux(self, *args: str) -> str:
+        return subprocess.run(["tmux", "-S", str(self.tmux_socket), *args], env=self.env, capture_output=True, text=True, check=True).stdout.strip()
+
+    def open_pane(self) -> None:
+        fifo, recorder = fakes.RUN / "typed", fakes.page(fakes.RUN / "recorder.py", RECORDER)
+        os.mkfifo(fifo)
+        reading = os.open(fifo, os.O_RDWR)
+
+        def listen() -> None:
+            while got := os.read(reading, 65536):
+                with self.heard:
+                    self.typed.append((time.monotonic(), got))
+                    self.heard.notify_all()
+
+        threading.Thread(target=listen, daemon=True).start()
+        self.closing.append(lambda: subprocess.run(["tmux", "-S", str(self.tmux_socket), "kill-server"], capture_output=True))
+        self.tmux("-f", "/dev/null", "new-session", "-d", "-s", "elsewhere", "-x", "100", "-y", "20", "sleep 7200")
+        self.tmux("new-session", "-d", "-s", "work", "-x", "100", "-y", "20", f"exec {sys.executable} {recorder} {fifo}")
+        pane, pid = self.tmux("display-message", "-p", "-t", "work:", "#{pane_id} #{pane_pid}").split()
+        self.pane_id = pane
+        self.register(self.pane, int(pid), tmux=f"work:@1.{pane}")
+        screen, terminal = pty.openpty()
+        client = subprocess.Popen(["tmux", "-S", str(self.tmux_socket), "attach", "-t", "elsewhere"], stdin=terminal, stdout=terminal, stderr=terminal,
+                                  env={**self.env, "TERM": "xterm-256color"}, start_new_session=True)
+        self.closing.append(lambda: (client.kill(), client.wait()))
+        threading.Thread(target=lambda: [None for _ in iter(lambda: os.read(screen, 65536), b"")], daemon=True).start()
+        wait_for(lambda: self.tmux("list-clients"), "tmux client attached")
+
+    def in_pane(self) -> str:
+        return b"".join(got for _, got in self.typed).decode(errors="replace")
+
+    def end_peer(self) -> None:
+        if self.peer.proc:
+            self.peer.stop()
+        for process in self.far:
+            process.kill()
+            process.wait()
+
+    # --- the browser
+
+    def close_browser(self) -> None:
+        if self.context:
+            with contextlib.suppress(Exception):
+                self.context.close()
+            self.context = None
+        if self.browser:
+            with contextlib.suppress(Exception):
+                self.browser.close()
+            self.browser = None
+        if self.playwright:
+            with contextlib.suppress(Exception):
+                self.playwright.stop()
+            self.playwright = None
+        self.cgroup.kill_part("browser")
+
+    def browse(self, name: str) -> None:
+        """The hub worked in from this browser alone, with its tabs open, the first of them the one worked in."""
+        self.close_browser()
+        self.cgroup.enter("browser")  # Playwright's driver and every browser process it launches inherit this cgroup
+        try:
+            self.playwright = sync_playwright().start()
+            self.browser = getattr(self.playwright, name).launch()
+        finally:
+            self.cgroup.enter("bench")
+        self.context = self.browser.new_context(viewport={"width": 1600, "height": 950})
+        self.context.add_init_script(IN_TAB.replace("LIVE", json.dumps([churn.sid(i) for i in range(self.live)])))
+        self.tabs = [self.opened(churn.sid(i % self.live)) for i in range(self.args.tabs)]
+
+    def opened(self, session: str):
+        tab = self.context.new_page()
+        for _ in range(3):
+            with contextlib.suppress(PlaywrightError):
+                tab.goto(f"{self.origin}/u/{session}", wait_until="commit", timeout=60000)
+                tab.wait_for_function("bench.rail", timeout=60000)
+                return tab
+        raise TimeoutError(f"no hub tab that shows the sessions: {self.hub.said()[-600:]}")
+
+    def settle(self) -> None:
+        """Until the hub answers at once and has nothing left to do; one that does not get there is started anew."""
+        for left in (90, 0):
+            deadline, quiet = time.monotonic() + (left or 180), 0
+            while time.monotonic() < deadline and quiet < 2:
+                cpu = self.cgroup.cpu("hub")
+                time.sleep(0.7)
+                quiet = quiet + 1 if self.cgroup.cpu("hub") - cpu < 0.15 and self.hub.answers(1) else 0
+            if quiet == 2:
+                break
+            if not left:
+                raise TimeoutError(f"no quiet hub, even started anew: {self.hub.said()[-600:]}")
+            self.hub.kill()
+            self.hub.start()
+        for i, tab in enumerate(self.tabs):
+            with contextlib.suppress(PlaywrightError):
+                if tab.evaluate("document.querySelector('#session-box .reply') && bench.rail"):
+                    continue
+            tab.close()
+            self.tabs[i] = self.opened(churn.sid(i % self.live))
+
+    def close(self) -> None:
+        for step in reversed(self.closing):
+            try:
+                step()
+            except Exception:
+                traceback.print_exc()
+
+
+# --- what is done in the tab, and timed
+
+
+IN_TAB = """if (window === top) {
+  const f = window.fetch, now = () => performance.now(), live = new Set(LIVE);
+  const B = window.bench = { asks: [], rail: 0 };
+  window.fetch = async (url, how) => {
+    const ask = { path: new URL(url, location.href).pathname, at: now() }; B.asks.push(ask);
+    try {
+      const r = await f(url, how); ask.status = r.status;
+      r.clone().arrayBuffer().then(() => { ask.answered = now(); }, () => { ask.failed = true; });
+      return r;
+    } catch (e) { ask.failed = true; throw e; } };
+  B.until = (look, ms) => new Promise((done) => {
+    const from = now(); let over = false;
+    const end = (got) => { if (!over) { over = true; done(got); } };
+    const step = () => { if (over) return; let got; try { got = look(); } catch {} got ? end(got) : requestAnimationFrame(step); };
+    setTimeout(() => end(null), ms); step(); });
+  B.row = (session) => [...document.querySelectorAll('#units .nav[data-session]')].find((b) => b.dataset.session === session);
+  B.click = async (session, ms) => {
+    const row = B.row(session); if (!row) return null;
+    row.querySelector('.name').click();
+    return B.until(() => { const f = [...document.querySelectorAll('iframe[src]')].find((f) => f.src.includes(`/${session}/index.html`));
+      return f?.checkVisibility() && f.contentDocument?.readyState === 'complete' && f.contentDocument.querySelector('h1'); }, ms).then(Boolean); };
+  B.box = () => document.querySelector('#session-box .reply textarea');
+  B.write = (text) => { const a = B.box(); a.focus(); a.value = text; a.dispatchEvent(new Event('input', { bubbles: true })); };
+  B.paste = (ms) => { const a = B.box(), data = new DataTransfer(), bytes = new Uint8Array(1.8e6).map((_, i) => (i * 2654435761) >>> 13);
+    B.write(''); data.items.add(new File([bytes], 'shot.png', { type: 'image/png' }));
+    a.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    return B.until(() => /\\S+shot\\.png/.exec(a.value)?.[0], ms); };
+  B.mark = () => B.asks.length;
+  B.answer = (path, from, ms) => B.until(() => { const a = B.asks.slice(from).find((a) => a.path === path);
+    return a && (a.failed ? { failed: true } : a.answered && { ok: a.status === 200, status: a.status }); }, ms);
+  const drawn = () => { const rows = [...document.querySelectorAll('#units .nav[data-session]')].filter((b) => live.has(b.dataset.session));
+    if (rows.length >= live.size) B.rail = now(); else requestAnimationFrame(drawn); };
+  drawn(); }"""
+
+
+class Work:
+    """One round after another of what max does in the hub, each act timed until it is done, also where the tab reloads or the hub is gone in between."""
+
+    def __init__(self, bed: Bed):
+        self.bed, self.readings, self.sent = bed, {act: [] for act in ACTS}, {}
+        self.turns = itertools.count(1)
+
+    def timed(self, act: str, attempt: Callable[[int], object]) -> bool:
+        """`attempt`, given the ms left, tried until it says it is done."""
+        start = time.monotonic()
+        while (left := start + GIVE_UP - time.monotonic()) > 0:
+            with contextlib.suppress(PlaywrightError):  # the tab reloaded under it, or found no hub
+                if attempt(max(1, int(1000 * left))):
+                    self.readings[act].append(Reading(start, time.monotonic()))
+                    return True
+            time.sleep(0.02)
+        self.readings[act].append(Reading(start, time.monotonic(), done=False))
+        return False
+
+    def round(self) -> None:
+        bed, tab, n = self.bed, self.bed.tabs[0], next(self.turns)
+        tab.bring_to_front()  # a tab behind another draws nothing
+        self.click(tab, churn.sid(1 + 7 * n % max(1, bed.live - 1)))
+        with contextlib.suppress(PlaywrightError):
+            tab.evaluate("([s, ms]) => bench.click(s, ms)", [bed.pane, 1000 * GIVE_UP])
+        self.timed("jump", lambda ms: self.jump(tab, ms))
+        self.timed("paste", lambda ms: self.pasted(tab, ms))
+        self.prompt(tab, f"prompt {id(self) % 10**6}-{n}.")
+        fresh = bed.context.new_page()
+        try:
+            self.timed("fresh", lambda ms: self.drawn(fresh, lambda: fresh.goto(bed.origin + "/", wait_until="commit", timeout=ms), ms))
+            self.timed("reload", lambda ms: self.drawn(fresh, lambda: fresh.reload(wait_until="commit", timeout=ms), ms))
+        finally:
+            fresh.close()
+
+    def click(self, tab, session: str) -> None:
+        self.timed("click", lambda ms: tab.evaluate("([s, ms]) => bench.click(s, ms)", [session, ms]))
+
+    @staticmethod
+    def drawn(tab, load: Callable[[], object], ms: int) -> bool:
+        load()
+        tab.wait_for_function("window.bench?.rail", timeout=ms)
+        return True
+
+    def jump(self, tab, ms: int) -> bool:
+        client = self.bed.tmux("list-clients", "-F", "#{client_name}")
+        self.bed.tmux("switch-client", "-c", client, "-t", "elsewhere")
+        mark = tab.evaluate("bench.mark()")
+        tab.keyboard.press("Control+Alt+g")
+        answer = tab.evaluate("([from, ms]) => bench.answer('/api/jump', from, ms)", [mark, ms])
+        return bool(answer and answer.get("ok")) and self.bed.tmux("display-message", "-p", "-c", client, "#{pane_id}") == self.bed.pane_id
+
+    @staticmethod
+    def pasted(tab, ms: int) -> bool:
+        path = tab.evaluate("(ms) => bench.paste(ms)", ms)
+        return bool(path) and Path(path).stat().st_size == 1_800_000
+
+    def prompt(self, tab, words: str) -> None:
+        """Sent once: whether a prompt that failed may be sent again is the user's to say."""
+        bed, start = self.bed, time.monotonic()
+        said = ""
+        try:
+            tab.evaluate("(words) => bench.write(words)", words)
+            mark = tab.evaluate("bench.mark()")
+            start = time.monotonic()
+            tab.keyboard.press("Enter")
+            with bed.heard:
+                bed.heard.wait_for(lambda: words in bed.in_pane(), timeout=GIVE_UP)
+            answer = tab.evaluate("([from, ms]) => bench.answer('/api/type', from, ms)", [mark, 1000 * GIVE_UP])
+            said = "" if answer is None else "ok" if answer.get("ok") else "failed"
+        except PlaywrightError:
+            pass
+        arrived = next((at for at, _ in bed.typed if at >= start), None) if words in bed.in_pane() else None
+        self.readings["prompt"].append(Reading(start, arrived or time.monotonic(), done=arrived is not None))
+        self.sent[words] = said
+
+
+# --- the troubles
+
+
+Going = Callable[[], bool]
+
+
+@dataclass(frozen=True)
+class Trouble:
+    make: Callable[[Bed], contextlib.AbstractContextManager[Going | None]]
+    """Makes it, for as long as it is entered; what it gives, if anything, says whether it is still under way."""
+    says: str
+    away: bool = False
+    """Whether it takes the hub itself away."""
+    expects: str = ""
+    """The lines of the log it calls for."""
+
+
+TROUBLES: dict[str, Trouble] = {}
+
+
+def trouble(says: str, away: bool = False, expects: str = ""):
+    def register(make):
+        TROUBLES[make.__name__.replace("_", "-")] = Trouble(contextmanager(make), says, away, expects)
+        return make
+    return register
+
+
+FAR = r"\bfar\b"
+"""The second host's name, which the lines on it hold."""
+
+
+@contextmanager
+def behind(*steps: Callable[[], None]) -> Iterator[Going]:
+    """The steps, one after another beside the work; one that fails fails the trouble."""
+    failed, stop = [], threading.Event()
+
+    def run() -> None:
+        try:
+            for step in steps:
+                if not stop.is_set():
+                    step()
+        except Exception as e:
+            failed.append(e)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    try:
+        yield thread.is_alive
+    finally:
+        stop.set()
+        thread.join()
+    if failed:
+        raise failed[0]
+
+
+@trouble("nothing is wrong")
+def calm(bed: Bed) -> Iterator[None]:
+    yield
+
+
+@trouble("the second host takes each request and answers nothing", expects=FAR)
+def peer_silent(bed: Bed) -> Iterator[None]:
+    bed.line.set("silent")
+    yield
+    bed.line.set("well")
+
+
+@trouble("the second host answers 2 s late, at 100 KB/s", expects=FAR)
+def peer_slow(bed: Bed) -> Iterator[None]:
+    bed.line.set("slow")
+    yield
+    bed.line.set("well")
+
+
+@trouble("the second host refuses", expects=FAR)
+def peer_refuses(bed: Bed) -> Iterator[None]:
+    bed.line.set("down")
+    yield
+    bed.line.set("well")
+
+
+@trouble("the second host goes and comes back every 3 s, refusing and then silent", expects=FAR)
+def peer_comes_and_goes(bed: Bed) -> Iterator[Going]:
+    turn = lambda how: lambda: (bed.line.set(how), time.sleep(3))
+    with behind(*map(turn, ("down", "well", "silent", "well") * 2)) as going:
+        yield going
+
+
+@trouble("no route but the loopback, and a DNS that answers nothing", expects=FAR)
+def offline(bed: Bed) -> Iterator[None]:
+    yield  # the whole bed runs so (apart())
+
+
+@trouble("every pinned core is busy three times over")
+def busy(bed: Bed) -> Iterator[None]:
+    spinning = [subprocess.Popen(bed.cgroup.boxed("load", ["sh", "-c", "while :; do :; done"])) for _ in range(3 * len(os.sched_getaffinity(0)))]
+    try:
+        yield
+    finally:
+        bed.cgroup.kill_part("load")
+        for one in spinning:
+            one.wait()
+
+
+def change_code(bed: Bed) -> None:
+    """A change to the hub's code on disk, put there whole, until the new code answers."""
+    runs, script = bed.hub.begun(), bed.hub.script
+    new = script.with_name("container-hub.new")
+    shutil.copy2(script, new)
+    with new.open("a") as f:
+        f.write(f"# {time.time()}\n")
+    new.rename(script)
+    wait_for(lambda: bed.hub.begun() > runs, "run of the hub on its new code", TOO_LONG)
+    wait_for(lambda: bed.hub.answers(TOO_LONG), "answer of the new code", TOO_LONG)
+
+
+@trouble("the hub's code changes five times in a row", away=True)
+def code(bed: Bed) -> Iterator[Going]:
+    with behind(*[lambda: change_code(bed)] * 5) as going:
+        yield going
+
+
+@trouble("two clients ask for the whole index and read none of it")
+def unread(bed: Bed) -> Iterator[None]:
+    held = []
+    for _ in range(2):
+        held.append(one := socket.socket(socket.AF_UNIX))
+        one.connect(str(bed.hub.sock))
+        one.sendall(b"GET /api/hub HTTP/1.1\r\nHost: hub\r\n\r\n")
+    yield
+    for one in held:
+        one.close()
+
+
+def start_again(bed: Bed, meanwhile: Callable[[], object] = lambda: None) -> None:
+    """The hub killed and, a tenth of a second after `meanwhile`, started, as its service does it."""
+    bed.hub.kill()
+    meanwhile()
+    time.sleep(0.1)
+    bed.hub.start()
+    wait_for(lambda: bed.hub.sock.exists() and bed.hub.answers(TOO_LONG), "answer of the hub started anew", TOO_LONG)
+
+
+@trouble("the hub is killed with -9 and started again, twice", away=True)
+def killed(bed: Bed) -> Iterator[Going]:
+    with behind(*[lambda: start_again(bed)] * 2) as going:
+        yield going
+
+
+def evict(bed: Bed) -> None:
+    """Drop what the hub reads, and the Python it runs in, from the disk's cache."""
+    python = subprocess.run(["uv", "python", "find", "--script", str(bed.hub.script)], env=bed.env, capture_output=True, text=True, check=True).stdout.strip()
+    os.sync()
+    for root in (bed.home, bed.state, bed.mx, Path(python).parents[1]):
+        for directory, _, names in os.walk(root):
+            for name in names:
+                with contextlib.suppress(OSError):
+                    fd = os.open(os.path.join(directory, name), os.O_RDONLY | os.O_NOFOLLOW)
+                    os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+                    os.close(fd)
+
+
+@trouble("the hub is started as a service, with the disk's cache cold", away=True)
+def cold(bed: Bed) -> Iterator[Going]:
+    with behind(lambda: start_again(bed, lambda: evict(bed))) as going:
+        yield going
+
+
+def kept_read(change: Callable[[Path], None]):
+    """The hub killed, and started on the read it kept, changed so. One that keeps none starts as it does."""
+    def make(bed: Bed) -> Iterator[Going]:
+        kept = bed.state / "last-read.json.gz"
+        with behind(lambda: start_again(bed, lambda: kept.exists() and change(kept))) as going:
+            yield going
+    return make
+
+
+def rewritten(change: Callable[[dict], object]) -> Callable[[Path], None]:
+    def write(kept: Path) -> None:
+        held = json.loads(gzip.decompress(kept.read_bytes()))
+        change(held)
+        kept.write_bytes(gzip.compress(json.dumps(held).encode()))
+    return write
+
+
+for name, says, expects, change in (
+        ("kept-torn", "the read the hub kept is cut in half", "starting from nothing", lambda kept: os.truncate(kept, kept.stat().st_size // 2)),
+        ("kept-old", "the read the hub kept is an older version's", "starting from nothing", rewritten(lambda held: held.update(version=0))),
+        ("kept-short", "the read the hub kept lacks one field of one unit", "",
+         rewritten(lambda held: next(u for u in held["read"][0]["units"] if "context" in u).pop("context")))):
+    TROUBLES[name] = Trouble(contextmanager(kept_read(change)), says, away=True, expects=expects)
+
+
+@trouble("every event stream is cut, every 2 s")
+def streams_cut(bed: Bed) -> Iterator[Going]:
+    proxy, direct = fakes.Proxy(bed.port), bed.origin
+    bed.origin = proxy.origin
+    bed.tabs.insert(0, bed.opened(churn.sid(0)))
+
+    def cut() -> None:
+        time.sleep(2)
+        for stream in proxy.live():
+            with contextlib.suppress(OSError):
+                stream["client"].shutdown(socket.SHUT_RDWR)
+
+    try:
+        with behind(*[cut] * 5) as going:
+            yield going
+    finally:
+        bed.tabs.pop(0).close()
+        bed.origin = direct
+        proxy.close()
+
+
+@trouble("the hub and the browser stand still, and the hub's clock is an hour on when they go on")
+def suspended(bed: Bed) -> Iterator[None]:
+    ahead = fakes.page(fakes.RUN / "ahead/seconds", "")
+    fakes.page(fakes.RUN / "ahead/sitecustomize.py", AHEAD)
+    bed.hub.kill()
+    bed.hub.start(PYTHONPATH=str(ahead.parent), TROUBLE_AHEAD=str(ahead))
+    bed.settle()
+    for prober in bed.probers.values():
+        prober.may.clear()
+    wait_for(lambda: not any(p.asked for p in bed.probers.values()), "end of the probes under way")
+    for part in ("browser", "hub"):
+        bed.cgroup.freeze(part, True)
+    time.sleep(3)
+    os.truncate(ahead, 3600)
+    for part in ("hub", "browser"):
+        bed.cgroup.freeze(part, False)
+    for prober in bed.probers.values():
+        prober.may.set()
+    yield
+    bed.hub.kill()
+    bed.hub.start()
+
+
+@trouble("40 sessions write at once, each every second")
+def writing(bed: Bed) -> Iterator[None]:
+    said = json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "y" * 400}]}}) + "\n"
+    transcripts = {p.stem: p for p in (bed.home / ".claude/projects").glob("*/*.jsonl")}
+    stop = threading.Event()
+    count = min(40, max(1, bed.live - 1))
+
+    def write(i: int) -> None:
+        session = churn.sid(i)
+        for n in itertools.count():
+            with transcripts[session].open("a") as f:
+                f.write(said)
+            fakes.kept_status(bed.home, session, bed.home / ".claude", time.time(), context=(41 + n % 50, 80000 + n))
+            if n % 5 == 0:
+                bed.register(session, bed.sessions[session].pid, ("busy", "idle")[n // 5 % 2])
+            if stop.wait(1):
+                return
+
+    writers = [threading.Thread(target=write, args=(i,), daemon=True) for i in range(1, count + 1)]
+    for one in writers:
+        one.start()
+    yield
+    stop.set()
+    for i, one in enumerate(writers, 1):
+        one.join()
+        bed.register(churn.sid(i), bed.sessions[churn.sid(i)].pid)
+
+
+@trouble("100 sessions end within a second")
+def ending(bed: Bed) -> Iterator[Going]:
+    count = min(100, max(1, bed.args.sessions - bed.live))
+    extra = [churn.sid(bed.live + i) for i in range(count)]
+    for session in extra:
+        bed.begin(session)
+    target = bed.live + count
+
+    def seen_running() -> bool:
+        _, ok, body = churn.timed(bed.hub.sock, "/api/hub", 15)
+        if not ok:
+            return False
+        units = json.loads(body)["units"]
+        return sum(u.get("state") not in ("ended", None) for u in units) >= target
+
+    wait_for(seen_running, f"{count} extra sessions to show as running", 60)
+    try:
+        with behind(lambda: [bed.end(session) for session in extra if session in bed.sessions]) as going:
+            yield going
+    finally:
+        for session in extra:
+            if session in bed.sessions:
+                bed.end(session)
+
+
+@trouble("300 closed sessions are added")
+def closed(bed: Bed) -> Iterator[Going]:
+    count = min(300, max(10, bed.args.sessions // 3))
+
+    def add(i: int) -> None:
+        session = churn.sid(700_000 + i)
+        fakes.page(bed.home / ".claude/projects/-big" / f"{session}.jsonl", fakes.transcript(session, bed.home / "repos/big", *[{"type": "assistant", "message": {
+            "role": "assistant", "content": [{"type": "text", "text": "x" * 400}]}}] * 200, fakes.TURN_END))
+        page = fakes.page(bed.home / ".claude/session-pages" / session / "index.html", f"<!doctype html><h1>closed {i}</h1>")
+        fakes.request(bed.hub.sock, "POST", "/api/open", {"target": str(page), "session": session})
+
+    with behind(*[lambda i=i: add(i) for i in range(count)]) as going:
+        yield going
+
+
+@trouble("a session goes on in a new one, and the link to it is clicked at once")
+def successor(bed: Bed) -> Iterator[Going]:
+    """The click timed is the one on the link."""
+    def click(tab, _: str) -> None:
+        session = churn.sid(next(bed.numbers))
+        page = fakes.page(bed.home / ".claude/session-pages" / session / "index.html", "<!doctype html><h1>a successor</h1>")
+        fakes.page(bed.home / ".claude/projects/-big" / f"{session}.jsonl", fakes.transcript(session, bed.home / "repos/big"))
+        with contextlib.suppress(PlaywrightError):
+            tab.evaluate("([s, ms]) => bench.click(s, ms)", [bed.pane, 1000 * GIVE_UP])
+        bed.begin(session)
+        gone = []
+        bed.work.timed("click", lambda ms: (gone or (tab.evaluate("""(href) => { const d = document.querySelector('#session-frames > .current iframe').contentDocument;
+            const a = Object.assign(d.createElement('a'), { href, textContent: 'continued in' }); d.body.append(a); a.click(); }""", fakes.served(page)), gone.append(1)))
+            and tab.evaluate("([s, ms]) => bench.until(() => wc.current === s && !!bench.row(s), ms).then(Boolean)", [session, ms]))
+
+    bed.work.click = click
+    yield
+    for session in [s for s in bed.sessions if int(s[:8], 16) >= 500_000]:
+        bed.end(session)
+
+
+@trouble("the ten tabs are Firefox's")
+def firefox(bed: Bed) -> Iterator[None]:
+    bed.browse("firefox")
+    bed.settle()
+    yield
+    bed.browse("chromium")
+
+
+PAIRS = ("peer-silent+code", "unread+code", "busy+code", "busy+writing", "busy+cold", "busy+peer-silent")
+"""Those that met in the incidents of `the-hub-holds-up`."""
+FULL = (*(name for name in TROUBLES if name != "closed"), *PAIRS, "closed")
+"""`closed` last, since the sessions it adds stay."""
+SHORT = ("calm", "peer-silent", "unread+code", "kept-short", "busy+writing")
+
+
+# --- a run
+
+
+def under(bed: Bed, name: str, rounds: int) -> Row:
+    """The trouble or the pair made, and the hub worked in under it."""
+    made, row = [TROUBLES[one] for one in name.split("+")], Row(name)
+    bed.settle()
+    if name == "calm":
+        for prober in bed.probers.values():
+            prober.may.clear()
+        time.sleep(1)
+        cpu, start = bed.cgroup.cpu("hub"), time.monotonic()
+        time.sleep(12)
+        row.rest = (bed.cgroup.cpu("hub") - cpu) / (time.monotonic() - start)
+        for prober in bed.probers.values():
+            prober.may.set()
+    since, bed.work = bed.hub.log.stat().st_size, Work(bed)
+    start = end = time.monotonic()
+    took = 0.0
+    try:
+        with contextlib.ExitStack() as stack:
+            going = [stack.enter_context(one.make(bed)) for one in made]
+            start, cpu = time.monotonic(), bed.cgroup.cpu("hub")
+            try:
+                for n in itertools.count(1):
+                    bed.work.round()
+                    spent = time.monotonic() - start
+                    if spent > TOO_LONG or n >= rounds and spent >= LASTS and not any(on() for on in going if on):
+                        break
+            except Exception as e:  # kept from the troubles, each of which then ends as it does
+                row.stopped = f"the work: {type(e).__name__}: {e}"
+            end, took = time.monotonic(), bed.cgroup.cpu("hub") - cpu
+    except Exception as e:
+        row.stopped = f"the trouble: {type(e).__name__}: {e}"
+    readings = {**bed.work.readings, **{what: silences(prober.between(start, end)) for what, prober in bed.probers.items()}}
+    machine = [m for m in bed.sampler.machine if m.end > start and m.start < end]
+    cores = len(os.sched_getaffinity(0))
+    row.readings = {what: [Reading(r.start - start, r.end - start, r.done, crowded(r.start, r.end, machine, cores)) for r in found] for what, found in readings.items()}
+    row.seconds, row.cpu = end - start, took / max(end - start, 0.001)
+    row.mb = max((mb for at, mb in bed.sampler.mb if start <= at <= end), default=0.0)
+    row.foreign = sum(m.foreign * (m.end - m.start) for m in machine) / max(sum(m.end - m.start for m in machine), 0.001)
+    row.log = named(bed.hub.said(since), "|".join(one.expects for one in made if one.expects))
+    row.words = misled(bed.work.sent, bed.in_pane())
+    return judged(row, any(one.away for one in made))
+
+
+OFFLINE = "TROUBLE_BENCH_OFFLINE"
+"""Set for the run whose whole bed holds nothing but the loopback."""
+
+
+def apart(args: "Args", names: list[str]) -> list[Row]:
+    """The troubles run by this script again where there is no route but the loopback, and a DNS that takes each question and says nothing."""
+    resolver = fakes.page(fakes.RUN / "resolv.conf", "nameserver 127.0.0.1\n")
+    # nscd answers for a process in the namespace from outside it, where the network is
+    inside = ["bwrap", "--die-with-parent", "--dev-bind", "/", "/", "--unshare-net", "--cap-add", "CAP_NET_BIND_SERVICE",
+              "--ro-bind", str(resolver), str(Path("/etc/resolv.conf").resolve()),
+              *(["--tmpfs", "/run/nscd"] if Path("/run/nscd").exists() else []), "--"]
+    run = subprocess.run([*inside, sys.executable, __file__, "--json", "--world", str(args.world), "--commit", args.commit,
+                          "--cores", str(args.cores), "--memory", args.memory, "--sessions", str(args.sessions),
+                          "--live", str(args.live), "--long-kb", str(args.long_kb), "--short-kb", str(args.short_kb),
+                          "--tabs", str(args.tabs), "--rounds", str(args.rounds), "--only", *names],
+                         env={**os.environ, OFFLINE: "1", "UV_OFFLINE": "1"}, stdout=subprocess.PIPE, text=True)
+    if not run.stdout:
+        return [judged(Row(name, stopped=f"the run apart ended with {run.returncode}"), False) for name in names]
+    return [Row(**{**row, "readings": {what: [Reading(**r) for r in found] for what, found in row["readings"].items()}}) for row in json.loads(run.stdout)["troubles"]]
+
+
+def built(at: Path, spec: dict[str, int]) -> Path:
+    """The world under `at`, built where it is not there as `spec` has it."""
+    world, size = at / "world", at / "size.json"  # which is written once the world is whole
+    if not size.exists() or json.loads(size.read_text()) != spec:
+        print(f"building the world in {world}", file=sys.stderr, flush=True)
+        size.unlink(missing_ok=True)
+        shutil.rmtree(world, ignore_errors=True)
+        flags = [arg for k, v in spec.items() for arg in (f"--{k.replace('_', '-')}", str(v))]
+        subprocess.run([HERE / "churn-bench", "build", "--world", world, *flags], check=True)
+        size.write_text(json.dumps(spec))
+    return world
+
+
+def checked_out(commit: str, at: Path) -> str:
+    """mx/ of the commit at `at`, or of this checkout as it is without one; what it is called."""
+    shutil.rmtree(at, ignore_errors=True)
+    git = lambda *args: subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True).stdout.strip()
+    if not commit:
+        shutil.copytree(ROOT / "mx", at, symlinks=True, ignore=shutil.ignore_patterns("node_modules", "__pycache__"))
+        return git("describe", "--always", "--dirty", "--exclude=*")
+    tarred = subprocess.run(["git", "-C", str(ROOT), "archive", f"{commit}:mx"], stdout=subprocess.PIPE, check=True).stdout
+    with tarfile.open(fileobj=io.BytesIO(tarred)) as tar:
+        tar.extractall(at, filter="tar")
+    return git("rev-parse", "--short", commit)
+
+
+@dataclass
+class Args:
+    only: tuple[str, ...] = ()
+    """The troubles to make, in this order, a pair as two names joined by `+`; all of them where none is named."""
+    short: bool = False
+    """Make only a few, in under 3 minutes: calm, peer-silent, unread+code, kept-short and busy+writing."""
+    commit: str = ""
+    """The commit whose hub to run; this checkout's files as they are without one."""
+    world: Path = Path("~/.cache/mx-trouble-bench")
+    """Directory the world is built in and run from, one run at a time."""
+    cores: int = 4
+    """CPU cores this run is held and pinned to; `busy` loads these cores three times over."""
+    memory: str = "4G"
+    """Memory cap for the run's systemd scope (MemoryMax, with MemorySwapMax=0)."""
+    sessions: int = 900
+    """Total units in the world."""
+    live: int = 100
+    """Running sessions on this host."""
+    long_kb: int = 7000
+    """KB per long transcript (the running sessions)."""
+    short_kb: int = 500
+    """KB per short transcript (the rest)."""
+    tabs: int = 10
+    """Hub tabs open throughout."""
+    rounds: int = 3
+    """How often each act is done under each trouble, at least."""
+    json: bool = False
+    """Print JSON instead of the table."""
+    plain: bool = False
+    """Print the table as tab-separated text."""
+
+
+def run(args: Args, above: Path) -> tuple[list[Row], str]:
+    names = list(args.only or (SHORT if args.short else FULL))
+    if unknown := [one for name in names for one in name.split("+") if one not in TROUBLES]:
+        sys.exit(f"trouble-bench: no trouble {', '.join(unknown)}; there are {', '.join(TROUBLES)}")
+    away = [name for name in names if "offline" in name.split("+")] if OFFLINE not in os.environ else []
+    here, rows = [name for name in names if name not in away], []
+    args.world.mkdir(parents=True, exist_ok=True)
+    with (args.world / "lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit(f"trouble-bench: another run holds {args.world}")
+        world = built(args.world, world_size(args))
+        called = checked_out(args.commit, args.world / "mx")
+        if here:
+            cgroup = Cgroup(above)
+            try:
+                with churn.staged(world, 0) as (scratch, env, _):
+                    bed = Bed(args, cgroup, scratch, env, args.world / "mx")
+                    try:
+                        for name in here:
+                            rows.append(under(bed, name, args.rounds))
+                            print(told(rows[-1]), file=sys.stderr, flush=True)
+                    finally:
+                        bed.close()
+            finally:
+                cgroup.close()
+    if away:
+        rows += apart(args, away)
+        for row in rows[-len(away):]:
+            print(told(row), file=sys.stderr, flush=True)
+    return rows, called
+
+
+def told(row: Row) -> str:
+    """A line on a trouble just done, for whoever waits on the table."""
+    broke = [what for what, how in row.marks.items() if how != "held"]
+    return f"{row.name}: {row.seconds:.0f} s{', ' + row.stopped if row.stopped else ''}, {'not held: ' + ', '.join(broke) if broke else 'held'}"
+
+
+def report(rows: list[Row], called: str, seconds: float, plain: bool) -> str:
+    plain = plain or not sys.stdout.isatty() or "NO_COLOR" in os.environ
+    lines = [table(rows, plain), ""]
+    for row in rows:
+        lines += [f"{row.name}: {said}" for said in (*([row.stopped] if row.stopped else []), *row.words, *dict.fromkeys(row.log))]
+    of = verdicts([row.marks for row in rows])
+    lines += [f"{p}: {how}" + (f" in {', '.join(row.name for row in rows if any(row.marks.get(w) == how for w, q in PROPERTY.items() if q == p))}" if how != "held" else "")
+              for p, how in of.items()]
+    foreign = max((row.foreign for row in rows), default=0.0)
+    pinned = len(os.sched_getaffinity(0))
+    lines += [f"{called}, {len(rows)} troubles in {seconds:.0f} s on {pinned} of {os.cpu_count()} cores, up to {foreign:.1f} of them on other work"]
+    return "\n".join(lines)
+
+
+def main() -> None:
+    global churn, fakes, sync_playwright, PlaywrightError
+    args = tyro.cli(Args, description=__doc__)
+    args.world = args.world.expanduser().resolve()
+    above = enter_scope(args)
+    under_nix_browsers("tyro")
+    for name in [k for k in os.environ if k.startswith(("CLAUDE", "DISPATCH_", "TMUX", "JOB_", "MX_"))]:  # a session under a worker's is a worker's
+        del os.environ[name]
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, lambda *_: sys.exit("trouble-bench: stopped"))
+    import fakes
+    from playwright.sync_api import Error as PlaywrightError, sync_playwright
+
+    churn = bin_module("churn-bench", "churn_bench", HERE)
+    if OFFLINE in os.environ:
+        silent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        silent.bind(("127.0.0.1", 53))
+    began = time.monotonic()
+    rows, called = run(args, above)
+    seconds, of = time.monotonic() - began, verdicts([row.marks for row in rows])
+    pinned = len(os.sched_getaffinity(0))
+    print(json.dumps({"commit": called, "cores": pinned, "seconds": round(seconds, 1), "properties": of, "troubles": [asdict(row) for row in rows]})
+          if args.json else report(rows, called, seconds, args.plain))
+    sys.stdout.flush()
+    sys.exit(1 if "broke" in of.values() else 3 if "untold" in of.values() else 0)
+
+
+if __name__ == "__main__":
+    main()
