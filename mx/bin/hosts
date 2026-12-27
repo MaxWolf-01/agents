@@ -110,10 +110,11 @@ class Place:
     them and its `withholds` takes from them. A machine without slots (`host-slots`) is never chosen, only named.
 
     Placement keeps the hosts up on that account that have a slot free, offer every capability asked for, and have
-    room for one more worker: 2G free. Of those it ranks a `placement = "last"` entry after every other, then first the
-    machine whose tasks waited least for a CPU in the last 10 s (/proc/pressure/cpu), then the one holding fewer
-    slots. Load average overstates a machine running many processes that its workers' CPU weights keep responsive;
-    pressure measures how long its tasks waited for a CPU.
+    room for one more worker: 2G free. Of those it puts any host on a slow line (`slow-line` capping its upload)
+    after every other, then any `placement = "last"` entry after every other, then first the machine whose tasks
+    waited least for a CPU in the last 10 s (/proc/pressure/cpu), then the one holding fewer slots. Load average
+    overstates a machine running many processes that its workers' CPU weights keep responsive; pressure measures how
+    long its tasks waited for a CPU.
     """
 
     account: Annotated[Positional[str], arg(metavar="ACCOUNT")]
@@ -302,6 +303,9 @@ if command -v host-slots >/dev/null 2>&1 && read -r held slots < <(host-slots co
   echo "held=$held"
   echo "slots=$slots"
 fi
+if command -v slow-line >/dev/null 2>&1 && slow_line=$(slow-line status --json 2>/dev/null) && [ -n "$slow_line" ]; then
+  printf 'slow_line=%s\n' "${slow_line//$'\n'/ }"
+fi
 tmux list-panes -a -F 'worker=#{session_name}|#{pane_current_path}' 2>/dev/null | grep '^worker=dispatch-' | sort -u
 exit 0
 """
@@ -347,6 +351,14 @@ def probe_all(entries: list[dict]) -> list[Answer]:
 
 
 @dataclass(frozen=True)
+class SlowLine:
+    """An active upload cap reported by `slow-line status --json`, in kbit/s."""
+
+    cap_kbit: int
+    line_kbit: int | None = None
+
+
+@dataclass(frozen=True)
 class Reading:
     """What the placer, the view and --json read of one worker user; None where the host did not answer. Memory is
     in KiB, CPU pressure is avg10."""
@@ -364,6 +376,7 @@ class Reading:
     cpu_pressure: float | None
     withholds: list[str]
     placement: str | None
+    slow_line: SlowLine | None = None
 
 
 def reading(entry: dict, answer: Answer) -> Reading:
@@ -379,7 +392,34 @@ def reading(entry: dict, answer: Answer) -> Reading:
         free_kb=free, most_kb=most,
         cpu_pressure=number(answer.get("pressure"), float) if up else None,
         withholds=list(entry.get("withholds") or []), placement=entry.get("placement"),
+        slow_line=parse_slow_line(answer.get("slow_line")) if up else None,
     )
+
+
+def positive_int(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def parse_slow_line(raw: str | None) -> SlowLine | None:
+    """The host's active upload cap from `slow-line status --json`, None when off, uncapped, or unreadable."""
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or data.get("on") is not True:
+        return None
+    cap = positive_int(data.get("cap_kbit"))
+    if cap is None:
+        return None
+    line = None if data.get("phase") == "fixed" else positive_int(data.get("line_kbit"))
+    return SlowLine(cap_kbit=cap, line_kbit=line)
+
+
+def slow_line_text(slow: SlowLine) -> str:
+    cap = f"cap {slow.cap_kbit} kbit/s"
+    return f"{cap} of {slow.line_kbit}" if slow.line_kbit is not None else cap
 
 
 def number(value: str | None, kind: type[int] | type[float]):
@@ -436,7 +476,8 @@ def place(readings: list[Reading], account: str, needs: tuple[str, ...]) -> tupl
         if (r.slots_held is None or r.slots_held >= r.slots or r.free_kb is None or r.free_kb < WORKER_KB
                 or r.cpu_pressure is None):
             continue
-        fits.append(((r.placement == "last", r.cpu_pressure, r.slots_held, r.target), (r.target, r.isolated is True)))
+        fits.append(((r.slow_line is not None, r.placement == "last", r.cpu_pressure, r.slots_held, r.target),
+                     (r.target, r.isolated is True)))
     if fits:
         return [chosen for _, chosen in sorted(fits)], 0
     return [], 3 if later else 1
@@ -457,6 +498,7 @@ def show(readings: list[Reading]) -> str:
         f"  {r.target:<18} {dash(r.account):<11} {r.state:<11} {dash(r.slots_held)} of {dash(r.slots)} slots held on "
         f"{r.host}   cpu {pressure(r.cpu_pressure)}% waiting   "
         f"{'-' if r.free_kb is None else f'{r.free_kb / 1048576:.1f}G'} free for workers   offers {dash(r.offers)}"
+        f"{f'   slow line ({slow_line_text(r.slow_line)})' if r.slow_line else ''}"
         for r in readings)
 
 
