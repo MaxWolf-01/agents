@@ -1,8 +1,7 @@
 // What lasts from one talk to the next, in the store's `talks/`: a log of each, word for word, and which items he
 // answered or put off, each as it stood then.
 
-import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { appendFile, mkdir } from "node:fs/promises";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type Line, start, step } from "./core.ts";
 import { formatLocal } from "../time.ts";
@@ -38,13 +37,13 @@ export const memoryOf = (dir: string, now: number): Memory => ({
 	file: path.join(dir, `${new Date(now).toISOString().replace(/[:.]/g, "-")}.jsonl`),
 });
 
-/** A log of one talk, a line of JSON for each thing that happened. */
-export function logTo(file: string): (line: object) => void {
-	let writing: Promise<unknown> = mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-	return (line) => {
-		writing = writing.then(() => appendFile(file, `${JSON.stringify(line)}\n`, { mode: 0o600 })).catch(() => {});
-	};
-}
+/** A log of one talk, a line of JSON for each thing that happened, on disk by the time the call returns. A disk that takes none ends no talk. */
+export const logTo = (file: string) => (line: object) => {
+	try {
+		mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+		appendFileSync(file, `${JSON.stringify(line)}\n`, { mode: 0o600 });
+	} catch {}
+};
 
 /** The last `many` talks in `dir` in which he said something, the latest first. */
 export function pastTalks(dir: string, many: number): Past[] {

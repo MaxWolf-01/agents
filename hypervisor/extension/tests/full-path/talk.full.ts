@@ -192,8 +192,7 @@ test("the first talk on a new Firefox is heard: none begins while the page is ke
 		},
 	});
 	t.after(() => served.close());
-	// It finds this machine's sound there; it plays all of it at volume 0.
-	const fox = await firefox(path.join(scratch, "firefox"), { ...env, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR });
+	const fox = await firefox(path.join(scratch, "firefox"), env);
 	t.after(() => fox.close());
 	/** What he sees of the page once `selector` is there, and how large its words are. */
 	const shows = (selector: string) => fox.page<{ seen: string; size: number }>(`await new Promise((done) => { const look = () => document.querySelector(given[0]) && done(); new MutationObserver(look).observe(document, { subtree: true, attributes: true }); look(); }); return { seen: document.body.innerText.trim(), size: parseFloat(getComputedStyle(document.querySelector(".unheard strong")).fontSize) }`, selector);

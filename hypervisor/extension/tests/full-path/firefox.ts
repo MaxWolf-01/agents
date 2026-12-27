@@ -19,12 +19,14 @@ export interface Firefox {
 	close(): Promise<void>;
 }
 
-/** Starts it on the new profile `dir`. Its microphone is made up and allowed, and its sound is turned all the way down. */
+/** Starts it on the new profile `dir`. Its microphone is made up and allowed, and its sound goes to a device that plays nothing, so it needs no sound server. */
 export async function firefox(dir: string, env: NodeJS.ProcessEnv): Promise<Firefox> {
 	mkdirSync(dir);
-	const prefs = { "marionette.port": 0, "media.navigator.streams.fake": true, "media.navigator.permission.disabled": true, "media.volume_scale": "0" };
+	const prefs = { "marionette.port": 0, "media.navigator.streams.fake": true, "media.navigator.permission.disabled": true, "media.cubeb.backend": "alsa" };
+	const alsa = path.join(dir, "asound.conf");
+	writeFileSync(alsa, "pcm.!default { type null }\nctl.!default { type null }\n");
 	writeFileSync(path.join(dir, "user.js"), Object.entries(prefs).map(([name, value]) => `user_pref(${JSON.stringify(name)}, ${JSON.stringify(value)});\n`).join(""));
-	const browser = spawn("firefox", ["--headless", "--no-remote", "--marionette", "--profile", dir, "about:blank"], { env: { ...env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" }, stdio: ["ignore", "pipe", "pipe"] });
+	const browser = spawn("firefox", ["--headless", "--no-remote", "--marionette", "--profile", dir, "about:blank"], { env: { ...env, ALSA_CONFIG_PATH: alsa, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1" }, stdio: ["ignore", "pipe", "pipe"] });
 	const said: string[] = [];
 	const port = await new Promise<number>((found, gone) => {
 		for (const stream of [browser.stdout, browser.stderr])

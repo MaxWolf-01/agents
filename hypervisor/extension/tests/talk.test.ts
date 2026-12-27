@@ -281,7 +281,7 @@ test("a new talk remembers the last: what he put off then is not brought up unti
 	});
 });
 
-test("a new talk remembers the end of the last three in which he said something, the latest whole, though a log was cut off in the middle of a line", async (t) => {
+test("a new talk remembers the end of the last three in which he said something, the latest whole, though a log was cut off in the middle of a line", (t) => {
 	const dir = mkdtempSync(path.join(tmpdir(), "talks-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const day = (n: number) => Date.parse(`2026-12-0${n}T12:00:00Z`);
@@ -290,24 +290,12 @@ test("a new talk remembers the end of the last three in which he said something,
 		const { file } = memoryOf(dir, day(i + 1));
 		const log = logTo(file);
 		for (const [j, text] of ["Hello.", ...lines].entries()) log({ at: new Date(day(i + 1) + j * 60_000).toISOString(), event: { type: j ? "heard" : "said", text } });
-		// It writes on its own time, and in turn.
-		await new Promise<void>((written) => {
-			const until = () => readable(file).split("\n").length === lines.length + 2 ? written() : setImmediate(until);
-			until();
-		});
 		if (i === 4) appendFileSync(file, '{"at":"2026-12-05T12:09');
 	}
 	const { recollection } = memoryOf(dir, day(6));
 	assert.deepEqual(recollection.match(/The \w+(, its \w+)?\./g), ["The second, its end.", "The third.", "The fifth."]);
 	assert.ok(recollection.length < 9000);
 });
-const readable = (file: string) => {
-	try {
-		return readFileSync(file, "utf8");
-	} catch {
-		return "";
-	}
-};
 
 test("what he says to the hypervisor waits while he pauses to think, and goes to its window as one, in his words", async (t) => {
 	const { hub, told, waits, pass, has, hears, talk } = await talking(t, {}, [{ holds: "hypervisor" }, { holds: "hypervisor" }]);
