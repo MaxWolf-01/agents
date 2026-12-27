@@ -42,10 +42,9 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[2] / beside) for beside in 
 import employers  # noqa: E402
 import found_threads  # noqa: E402
 from agent_repo import TICKETS, tickets_at  # noqa: E402
-from base_harness import homes, read_transcript, transcript_of  # noqa: E402
+from base_harness import by_context, homes, read_transcript, transcript_of  # noqa: E402
 from earlier import OWN  # noqa: E402
 from found_threads import THREADS, Thread  # noqa: E402
-from operation_record import by_context  # noqa: E402
 from session_page import PAGE, goes_on_in, said  # noqa: E402
 
 INSTRUCTIONS = Path(__file__).with_name("READER.md")
@@ -58,7 +57,8 @@ OPENING = 260  # characters of a ticket's brief
 RETIRED_DAYS = 40  # how long a ticket that left its tracker is still listed
 PICKED_UP = "Continue from "  # what the line a pickup starts on opens with, which no user worded
 QUOTED = re.compile(r'"[^"\n]+"|“[^”]+”|^>.*', re.M)
-NAMED = re.compile(r"(?<![\w.~/-])(?:~|/)[\w.@+/-]+")  # an absolute path in a tool call's input
+NAMED = re.compile(r"(?<![\w.~/-])(?:~|/)[\w.@+/-]+")  # an absolute path in a text
+HOME = re.compile(r"\$HOME(?=/)|\$\{HOME\}(?=/)")
 
 
 @dataclass(frozen=True)
@@ -137,16 +137,17 @@ def read_session_of(session: str, handoff: Handoff, at: float) -> Found:
     them = employers.employers()
     entries = [e for e in read_transcript(transcript) if "timestamp" not in e or datetime.fromisoformat(e["timestamp"]).timestamp() <= at]
     typed = typed_in(entries)
-    lines = talk(typed, replies(entries))
+    replied = replies(entries)
     projects, trackers, unread = named_apart([handoff.repo, *touched(entries)]), {}, {}
     for name, repo in projects.items():
         try:
             trackers[name] = tracker_text(name, repo, int(at))
         except Exception as e:  # it costs the reading no other project
             unread[name] = str(e)
-    given = "\n\n".join([*trackers.values(), f"<handoff>\n{handoff.text.strip()}\n</handoff>", "<messages>\n" + "\n\n".join(map(shown, lines)) + "\n</messages>"])
+    given = "\n\n".join([*trackers.values(), f"<handoff>\n{handoff.text.strip()}\n</handoff>", "<messages>\n" + "\n\n".join(map(shown, talk(typed, replied))) + "\n</messages>"])
     answer, cost = ask(given, list(trackers))
-    declared = employers.why_theirs(them, home, named_in(entries), [handoff.text, *worked_in(entries), *(text for *_, text in lines)])
+    texts = [handoff.text, *worked_in(entries), *calls_in(entries), *(text for _, text in (*typed, *replied))]
+    declared = employers.why_theirs(them, home, [*worked_in(entries), *paths_in(texts)], texts)
     return Found(session, handoff, answer["threads"], declared or "the model takes it for that" * answer["employers_work"], employers.places(them),
                  {name: projects[name] for name in trackers}, unread, typed, cost)
 
@@ -179,31 +180,26 @@ def shown(line: tuple[datetime, str, str]) -> str:
 
 def touched(entries: list[dict]) -> list[Path]:
     """The agent repo of each project the session worked in or named a path of in a tool call, in the order it came to them."""
-    tops = dict.fromkeys(top for path in named_in(entries) if (top := project_top(path)))
+    tops = dict.fromkeys(top for path in (*worked_in(entries), *paths_in(calls_in(entries))) if (top := project_top(path)))
     return list(dict.fromkeys(repo for top in tops if (repo := agent_repo_of(top))))
 
 
 def worked_in(entries: list[dict]) -> list[str]:
-    return list(dict.fromkeys(e["cwd"] for e in entries if isinstance(e.get("cwd"), str)))
+    return list(dict.fromkeys(e["cwd"] for e in entries if isinstance(e.get("cwd"), str) and os.path.isabs(e["cwd"])))
 
 
-def named_in(entries: list[dict]) -> list[str]:
-    """Each directory the session worked in, and each path its tool calls name, whatever else these hold and wherever one leads."""
+def calls_in(entries: list[dict]) -> list[str]:
+    """The path or the command of each tool call, whatever else these hold."""
     contents = [m["content"] for e in entries if e.get("type") == "assistant" and isinstance(m := e.get("message"), dict) and isinstance(m.get("content"), list)]
     inputs = [block["input"] for content in contents for block in content if isinstance(block, dict) and isinstance(block.get("input"), dict)]
-    named = [*worked_in(entries), *(path for given in inputs for key in ("file_path", "path", "command") for path in NAMED.findall(str(given.get(key))))]
-    return list(dict.fromkeys(filter(os.path.isabs, map(expanded, named))))
+    return [str(given[key]) for given in inputs for key in ("file_path", "path", "command") if key in given]
 
 
-# What a tool call names can be no path: `~` and a user who is not there, more than a name may hold, a place that is closed.
-# pathlib raises for one or another of these, where `os.path` answers.
-
-
-def expanded(path: str) -> str:
-    try:
-        return os.path.expanduser(path)
-    except ValueError:  # it holds what no user's name can
-        return ""
+def paths_in(texts: Iterable[str]) -> list[str]:
+    """Each absolute path the texts name, wherever it leads."""
+    # what a text names can be no path (`~` and a user who is not there, a name too long, a closed place), where pathlib raises and `os.path` answers
+    named = (os.path.expanduser(path) for text in texts for path in NAMED.findall(HOME.sub("~", text)))
+    return list(dict.fromkeys(filter(os.path.isabs, named)))
 
 
 def project_top(path: str) -> Path | None:
@@ -244,7 +240,7 @@ def tracker_text(name: str, repo: Path, at: int) -> str:
 def ticket_line(file: str, text: str) -> str:
     status = (re.search(r"^status:\s*(\S+)", text, re.M) or [0, "?"])[1]
     brief = re.search(r"^## (?:Brief|What|Problem)\b.*?\n(.*?)(?=^## |\Z)", text, re.M | re.S)
-    opening = " ".join((brief[1] if brief else re.sub(r"\A---.*?^---", "", text, flags=re.S | re.M)).split())
+    opening = " ".join((brief[1] if brief else re.sub(r"\A---.*?^---|^# .*?$", "", text, flags=re.S | re.M)).split())
     slug, title = Path(file).stem, heading(text)
     return f"- {slug} ({status}): {'' if slug_of(title).startswith(slug) else f'{title}. '}{opening[:OPENING]}"
 

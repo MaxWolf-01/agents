@@ -107,7 +107,10 @@ def last_handoff(session: str, repos: list[Path]) -> tuple[reader.Handoff, float
     """The version of the session's handoff committed last, and when."""
     found = []
     for repo in repos:
-        names = reader.git(repo, "log", f"-Ssession: {session}", "--format=", "--name-only", "--no-renames", "--", "handoffs").split("\n")
+        try:
+            names = reader.git(repo, "log", f"-Ssession: {session}", "--format=", "--name-only", "--no-renames", "--", "handoffs").split("\n")
+        except RuntimeError:  # the reading says which tracker git does not read
+            continue
         for name in filter(None, dict.fromkeys(names)):
             for line in reader.git(repo, "log", "--diff-filter=AM", "--no-renames", "--format=%H %ct", "--", name).splitlines():
                 commit, at = line.split()
@@ -134,7 +137,8 @@ def pair(raised: list[dict], verdicts: list[dict]) -> list[int | None]:
 
 def report(checked: list[dict], verdicts: list[dict], trial: str, runs: int) -> Iterator[str]:
     for c in checked:
-        yield f"{c['session'][:8]}  {', '.join(c['trackers'])}  ${c['cost_usd']:.2f}{f"  taken for the work of an employer: {c['employers_work']}" if c['employers_work'] else ''}"
+        theirs = c["employers_work"] and f"  taken for the work of an employer: {c['employers_work']}"
+        yield f"{c['session'][:8]}  {', '.join(c['trackers'])}  ${c['cost_usd']:.2f}{theirs}"
         yield from (f"  no tracker   {name}: {why}" for name, why in c["unread"].items())
         if c["failed"]:
             yield f"  not read     {c['failed']}"

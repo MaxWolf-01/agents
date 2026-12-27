@@ -4,7 +4,7 @@
 # ///
 """Checks for `thread_reader.py` and for the pickup that starts it. Run: uv run test_thread_reader.py
 
-The seams are `read_and_file` and `pickup.read_for_threads`, over a session's directory and transcript in a scratch home, and
+The seams are `read_and_file`, `touched` for the property over what a tool call can hold, and `pickup.read_for_threads`, over a session's directory and transcript in a scratch home, and
 the page of the session that picked the handoff up. git, the model and `tracker` stand in at `subprocess.run`; the last check
 runs all of it, with a `claude` on PATH that answers at once.
 The oracle is the acceptance criteria of the ticket a-reader-files-threads-without-a-home.
@@ -23,6 +23,7 @@ import pytest
 from hypothesis import given, strategies as st
 
 import agent_repo
+import base_harness
 import employers
 import found_threads
 import pickup
@@ -62,7 +63,7 @@ class Machine:
         self.schema: dict = {}
         self.filed: list[tuple[Path, list[str], str]] = []
 
-    def run(self, argv: list[str], input: str | bytes = "", cwd: Path | None = None, **_: object) -> subprocess.CompletedProcess:
+    def run(self, argv: list[str], input: str | bytes = "", cwd: Path | None = None, errors: str = "strict", **_: object) -> subprocess.CompletedProcess:
         def done(out: str = "", code: int = 0, err: str = "") -> subprocess.CompletedProcess:
             return subprocess.CompletedProcess(argv, code, out, err)
         program, *args = argv
@@ -70,7 +71,7 @@ class Machine:
             self.filed.append((cwd, args, input))
             return done("", 1, self.refuses) if self.refuses else done(f"{cwd}/agent/tickets/{args[1]}.md\n")
         if program == str(reader.MODEL_RUNS):
-            self.given, self.schema, self.system = input, json.loads(args[args.index("--schema") + 1]), args[args.index("--system-prompt") + 1]
+            self.given, self.schema, self.system = input.encode(errors=errors).decode(), json.loads(args[args.index("--schema") + 1]), args[args.index("--system-prompt") + 1]
             code, out, err = self.model()
             return done(out, code, err)
         assert program == "git", f"nothing here is to run {argv}"
@@ -128,9 +129,9 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path / "claude"
 
 
-def said(home: Path, *entries: tuple) -> None:
-    """Writes OLD's transcript: (minute, "user" or "assistant", text or content blocks), each made in the lamp project."""
-    lines = [{"type": who, "timestamp": f"2026-12-23T08:{minute:02d}:00+00:00", "uuid": str(minute), "cwd": "" if who == "assistant" else str(home.parent / "lamp"),
+def said(home: Path, *entries: tuple, at: str = "lamp") -> None:
+    """Writes OLD's transcript: (minute, "user" or "assistant", text or content blocks), each made in the project `at`."""
+    lines = [{"type": who, "timestamp": f"2026-12-23T08:{minute:02d}:00+00:00", "uuid": str(minute), "cwd": "" if who == "assistant" else str(home.parent / at),
               "message": {"role": who, "content": text if who == "user" or isinstance(text, list) else [{"type": "text", "text": text}]}} for minute, who, text in entries]
     (home / "projects" / "-lamp" / f"{OLD}.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
 
@@ -155,7 +156,7 @@ LAMP_TALK = ((1, "user", "Fix the dimmer. Oh, and what if the lamp had a name?")
 
 
 def test_the_model_reads_the_users_messages_each_reply_before_one_the_handoff_and_the_trackers_the_session_touched(home: Path, machine: Machine) -> None:
-    command = [{"type": "tool_use", "name": "Bash", "input": {"command": f"cat {home.parent}/kettle/src/boil.py ~/nowhere /{'x' * 5000}"}}]
+    command = [{"type": "tool_use", "name": "Bash", "input": {"command": f"cat {home.parent}/kettle/src/boil.py ~/nowhere ~nobody-here/x /{'x' * 5000}"}}]
     said(home, (0, "user", "Continue from /x/agent/handoffs/a.md: first run `pickup.py`"), (0, "user", "/model opus"), *LAMP_TALK, (5, "assistant", command),
          (6, "assistant", "z" * 5000))
     read(home)
@@ -165,7 +166,7 @@ def test_the_model_reads_the_users_messages_each_reply_before_one_the_handoff_an
     assert len(talk) == 4 and talk[3].endswith("zzz […]") and len(talk[3]) < 1300, "the last thing the agent wrote, cut short"
     assert "The dimmer is next." in machine.given
     assert re.findall(r'<tracker name="(\w+)">', machine.given) == ["lamp", "kettle"] == machine.schema["properties"]["threads"]["items"]["properties"]["tracker"]["enum"]
-    assert "- lamp-dims (open): The lamp dims at dusk." in machine.given and re.search("^- no-brief .*It hums", machine.given, re.M)
+    assert "- lamp-dims (open): The lamp dims at dusk." in machine.given and "\n- no-brief (claimed): Fix it. It hums.\n" in machine.given
     assert "\nold-lamp\n" in machine.given, "a ticket that left, and not one that is back"
     assert "- decisions/0001-one-lamp.md: One lamp" in machine.given and "research/deep" not in machine.given
     assert machine.system == reader.INSTRUCTIONS.read_text()
@@ -185,12 +186,12 @@ def test_a_session_is_read_as_it_and_its_trackers_stood_at_the_time_asked_about(
 
 
 ANYTHING = st.recursive(st.none() | st.integers() | st.text(), lambda inner: st.lists(inner, max_size=3) | st.dictionaries(st.text(), inner, max_size=3))
-PATHS = st.sampled_from(["~nobody-here/x", "~", "/" + "x" * 5000, "/etc/shadow/x", "~root/.ssh/id", "//", "~\ud800/x", "/proc/1/cwd/x", "/dev/null/x", "/x\0y"])
+PATHS = st.sampled_from(["~nobody-here/x", "~", "/" + "x" * 5000, "/etc/shadow/x", "~root/.ssh/id", "//", "~\ud800/x", "/root/x", "/dev/null/x", "/x\0y"])
 
 
 @given(calls=st.lists(PATHS | ANYTHING | st.dictionaries(st.sampled_from(["file_path", "path", "command", "cwd"]), PATHS | ANYTHING), max_size=6), cwd=PATHS | ANYTHING)
 def test_no_path_a_tool_call_names_costs_the_reading(tmp_path_factory: pytest.TempPathFactory, calls: list, cwd: object) -> None:
-    """Reached the user: `~name/x`, where no such user is, stopped 6 of 22 readings."""
+    """pathlib raises for `~name/x` where no such user is, which stopped readings on a user's machine."""
     lamp = tmp_path_factory.getbasetemp() / "a-lamp"
     (lamp / "agent" / "tickets").mkdir(parents=True, exist_ok=True)
     blocks = [{"type": "tool_use", "name": "Bash", "input": call} for call in calls]
@@ -199,15 +200,13 @@ def test_no_path_a_tool_call_names_costs_the_reading(tmp_path_factory: pytest.Te
         patch.setattr(agent_repo, "main_checkout", lambda start: None)
         assert reader.touched(entries) == [lamp / "agent"], "each of the other paths is in no project"
     them = [employers.Employer(lamp / "account", (lamp / "theirs",), ("Acme",))]
-    assert employers.why_theirs(them, lamp, reader.named_in(entries), []) == "", "nor an employer's"
+    assert employers.why_theirs(them, lamp, reader.paths_in(reader.calls_in(entries)), []) == "", "nor an employer's"
 
 
-def test_text_that_no_pipe_takes_costs_no_reading(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Half of a character of two, as a string cut short ends in."""
-    given = []
-    monkeypatch.setattr(subprocess, "run", lambda argv, input, errors="strict", **_: given.append(input.encode(errors=errors)) or subprocess.CompletedProcess(argv, 0, '{"structured_output": {"a": 1}}', ""))
-    assert reader.answer_to("the lamp \ud83d", "", {}) == ({"a": 1}, 0)
-    assert given == [b"the lamp ?"]
+def test_a_character_cut_in_half_costs_no_reading(home: Path, machine: Machine) -> None:
+    said(home, *LAMP_TALK, (5, "user", "the lamp \ud83d"))
+    read(home)
+    assert "USER: the lamp ?" in machine.given and len(machine.filed) == 1
 
 
 def test_a_tracker_that_cannot_be_read_is_said_and_costs_no_other(home: Path, machine: Machine) -> None:
@@ -243,11 +242,11 @@ def test_a_thread_is_filed_open_in_its_project_with_the_users_words_and_a_priori
     assert f"- the-lamps-name, in {project}\n" in printed and "tracker drop" in printed and "`Unchecked:`" in printed
 
 
-def test_a_context_is_named_by_the_code_of_its_session_too_where_that_has_one(home: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_context_is_named_by_the_code_of_its_session_too_where_that_has_one(home: Path, machine: Machine) -> None:
     said(home, *LAMP_TALK)
-    monkeypatch.setattr(reader, "by_context", lambda context: {"code": "K7Q"} if context == OLD else None)
+    base_harness.save(base_harness.DEFAULTS | {"id": "k7m4xffffffffff2", "code": "k7m4", "contexts": [{"id": OLD, "harness": "claude", "since": 0, "why": "new"}]})
     read(home)
-    assert 'The user, 2026-12-23, session K7Q, context 10000000: "what if' in machine.filed[0][2]
+    assert 'The user, 2026-12-23, session k7m4, context 10000000: "what if' in machine.filed[0][2]
 
 
 def test_the_new_page_shows_what_was_filed_and_what_was_dropped_with_the_reason(home: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -291,25 +290,50 @@ ACME = {"dir": "acme-account", "paths": ["till-shop"]}
 def declared(home: Path, **profiles: dict) -> None:
     """Writes the profiles, the paths in them those of directories beside the projects."""
     beside = {name: p | {"dir": str(home.parent / p["dir"]), "paths": [str(home.parent / path) for path in p["paths"]]} for name, p in profiles.items()}
-    employers.PROFILES.write_text(json.dumps({"profiles": {"own": {"dir": str(home)}, **beside}}))
+    employers.PROFILES.write_text(json.dumps({"default": "own", "profiles": {"own": {"dir": str(home)}, **beside}}))
 
 
-@pytest.mark.parametrize("profile, says, why", [
-    (ACME | {"dir": "claude"}, "good", "it ran on the employer's account"), (ACME, "good {}/till-shop/x.py", "it names"), (ACME, "good {}/work/x.py", "it names"),
-    (ACME, "the ACMEs again", 'it says "acme"'), (ACME | {"words": ["Coyote"]}, "wile-coyote", 'it says "Coyote"')],
-    ids=["the account", "a path of the profile", "a path under work", "the profile's name", "a word of the profile"])
-def test_a_session_the_user_declares_an_employers_is_one_whatever_the_model_says(home: Path, machine: Machine, profile: dict, says: str, why: str) -> None:
+def call(command: str) -> list[dict]:
+    return [{"type": "tool_use", "name": "Bash", "input": {"command": command}}]
+
+
+COYOTE = ACME | {"words": ["Coyote"]}
+DECLARED = {
+    "it ran on the profile's account": (ACME | {"dir": "claude"}, [], "it ran on the employer's account"),
+    "a command names a path of the profile": (ACME, [(5, "assistant", call("cat ~/till-shop/x.py"))], "it names"),
+    "a command names it by $HOME": (ACME, [(5, "assistant", call('cat "$HOME/till-shop/x.py"'))], "it names"),
+    "a command names it by ${HOME}": (ACME, [(5, "assistant", call("cat ${HOME}/till-shop/x.py"))], "it names"),
+    "a command names a path under work": (ACME, [(5, "assistant", call("cat ~/work/x.py"))], "it names"),
+    "the user names a path": (ACME, [(5, "user", "look at ~/till-shop/x.py")], "it names"),
+    "the profile's name": (ACME, [(5, "user", "the ACMEs again")], 'it says "acme"'),
+    "a word of the profile": (COYOTE, [(5, "user", "wile-coyote")], 'it says "Coyote"'),
+    "a word in a reply no message follows": (ACME, [(5, "assistant", "This is Acme's till."), (6, "assistant", "Done."), (7, "user", "good")], 'it says "acme"'),
+    "a word in a command": (ACME, [(5, "assistant", call("git clone git@acme.example:x"))], 'it says "acme"'),
+    "a word in the handoff alone": (ACME | {"words": ["next"]}, [], 'it says "next"'),
+    "a word in the directory alone": (ACME | {"words": ["lamp-of"]}, [], 'it says "lamp-of"')}
+
+
+@pytest.mark.parametrize("profile, entries, why", DECLARED.values(), ids=DECLARED)
+def test_a_session_the_user_declares_an_employers_is_one_whatever_the_model_says(home: Path, machine: Machine, monkeypatch, profile: dict, entries: list[tuple], why: str) -> None:
+    monkeypatch.setenv("HOME", str(home.parent))
     declared(home, acme=profile)
-    said(home, *LAMP_TALK, (5, "assistant", says), (6, "assistant", [{"type": "tool_use", "name": "Bash", "input": {"command": f"cat {says.format(home.parent)}"}}]))
+    said(home, *LAMP_TALK, *entries, at="lamp-of" if "lamp-of" in profile.get("words", []) else "lamp")
     printed = read(home)
     assert machine.filed == [] and why in printed and "goes into no other tracker" in printed
 
 
-@pytest.mark.parametrize("profile, says", [(ACME, "macmeister"), (ACME | {"words": ["Coyote"]}, "acme"), (ACME | {"paths": []}, "acme")],
+@pytest.mark.parametrize("profile, says", [(ACME, "macmeister"), (COYOTE, "acme"), (ACME | {"paths": []}, "acme")],
                          ids=["inside another word", "the name, where words are listed", "a profile that owns no directory"])
 def test_a_session_nothing_declares_an_employers_is_filed(home: Path, machine: Machine, profile: dict, says: str) -> None:
     declared(home, acme=profile)
     said(home, *LAMP_TALK, (5, "assistant", says))
+    read(home)
+    assert len(machine.filed) == 1
+
+
+def test_the_default_profile_is_the_users_own_whatever_it_owns(home: Path, machine: Machine) -> None:
+    declared(home, own={"dir": "claude", "paths": ["attic"]}, acme=ACME)
+    said(home, *LAMP_TALK)
     read(home)
     assert len(machine.filed) == 1
 

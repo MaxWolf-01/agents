@@ -55,6 +55,8 @@ def given(home: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
         if argv[0] != "git":
             given.append(input)
             return done(json.dumps({"structured_output": answers[len(given) - 1], "total_cost_usd": 0.2}))
+        if argv[2].endswith("/kettle/agent"):
+            return subprocess.CompletedProcess(argv, 128, "", "fatal: detected dubious ownership")
         match argv[3:]:
             case ["log", searched, *_] if searched.startswith("-S"):
                 return done("\nhandoffs/first.md\n\nhandoffs/last.md\nhandoffs/quotes-it.md\n" if ONE in searched else "")
@@ -78,10 +80,21 @@ def given(home: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
 def test_a_session_is_read_as_it_stood_at_its_last_handoff_and_each_thread_is_judged(given: list[str]) -> None:
     checked = checking.check("1a", [*VERDICTS, VERDICTS[0] | {"session": "2bbbbbbb"}])
     assert not checked["failed"], checked
+    assert checked["session"] == ONE
     assert "handoff c2:handoffs/last.md" in given[0] and "what if the lamp" in given[0] and "later than" not in given[0]
     assert [(t["is"], t["verdict"], t["users_words"]) for t in checked["raised"]] == [
         ("known", "A name for the lamp", True), ("for nothing", "A dimmer", True), ("other", "A hunch", True), ("new", None, False)]
     assert checked["missed"] == ["A lamp that sings"] and checked["employers_work"] and checked["trackers"] == ["lamp"]
+
+
+def test_a_tracker_that_cannot_be_read_is_said_and_costs_no_other(home: Path, given: list[str], monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    (home / "kettle" / "agent" / "tickets").mkdir(parents=True)
+    with (home / "claude" / "projects" / "-lamp" / f"{ONE}.jsonl").open("a") as transcript:
+        transcript.write(json.dumps({"type": "assistant", "cwd": str(home / "kettle"), "message": {"content": []}}) + "\n")
+    monkeypatch.setattr(sys, "argv", ["thread_reader_check.py", ONE])
+    checking.main()
+    out = capsys.readouterr().out
+    assert "no tracker   kettle: " in out and "dubious ownership" in out and "1 readings of 1 sessions, 0 not read" in out
 
 
 def test_what_is_raised_in_a_session_with_no_verdicts_is_new(given: list[str]) -> None:
