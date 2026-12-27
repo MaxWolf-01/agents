@@ -98,6 +98,12 @@ class Build:
     """Tickets in the big agent repo."""
     pack_mb: int = 360
     """MB of incompressible files in the big agent repo's history."""
+    long: int = 100
+    """How many sessions, the first ones, have a long transcript."""
+    long_kb: int = 100
+    """KB of a long transcript."""
+    short_kb: int = 10
+    """KB of every other transcript."""
     seed: int = 1
 
 
@@ -263,10 +269,10 @@ def build(b: Build) -> None:
             fakes.page(d / "turns" / f"{n:02d}.md", f"---\ndate: 2026-10-07\n---\n\n# turn {n} of session {i}\n")
         lines = [{"type": "user", "sessionId": s, "cwd": str(code), "gitBranch": "master", "entrypoint": "cli",
                   "timestamp": "2026-11-01T09:00:00.000Z", "message": {"role": "user", "content": "go"}}]
-        lines += [{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "x" * 400}]}}
-                  for _ in range(200 if i < 100 else 20)]
-        lines += [{"type": "ai-title", "aiTitle": f"session {i}"}, fakes.TURN_END]
-        fakes.page(home / ".claude" / "projects" / f"-{repo}" / f"{s}.jsonl", "".join(json.dumps(x) + "\n" for x in lines))
+        said = json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "x" * 400}]}}) + "\n"
+        ends = [{"type": "ai-title", "aiTitle": f"session {i}"}, fakes.TURN_END]
+        fakes.page(home / ".claude" / "projects" / f"-{repo}" / f"{s}.jsonl", "".join(json.dumps(x) + "\n" for x in lines)
+                   + said * ((b.long_kb if i < b.long else b.short_kb) * 1000 // len(said)) + "".join(json.dumps(x) + "\n" for x in ends))
         for p in (d / "index.html", *shown):
             hub.open_page({"target": str(p), "session": s}, origins, from_page=False)
     (b.world / "world.json").write_text(json.dumps({"agent": str(agent), "base": git(agent, "rev-parse", "HEAD").strip(),
