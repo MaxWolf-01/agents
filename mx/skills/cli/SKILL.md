@@ -35,9 +35,9 @@ An answer holds what its reader needs to go on, and says how to get the rest: HA
 
 - **What decides the reader's next step is in the answer**: what is still to come, what was left out and how much of it, what was not done and why.
 - **The rest is one command away, and the answer names it**, filled in for this case: `job log build`, where "see the log" leaves the reader to find out how.
-- **It speaks of the caller's things**, a job, a ticket, a session, so that nobody has to know which file, process or host lies behind them to act on it.
+- **It speaks of the caller's things**, a job, a ticket, a session, so that nobody has to know which file, process or host lies behind them to act on them.
 
-The test: would the reader do something else for knowing it? If not, it stays behind the command that shows it.
+The test: would the reader do something else for knowing this fact? If not, it stays behind the command that shows it.
 
 ```text
 BAD:  Job build is still running, 50 min after it started.
