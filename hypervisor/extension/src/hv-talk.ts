@@ -10,7 +10,6 @@ import { hubOf } from "./queue.ts";
 import { run } from "./run.ts";
 import { ask } from "./talk/hub.ts";
 import { decide } from "./talk/decide.ts";
-import { takeReplies } from "./talk/reply.ts";
 import { logTo, startTalk } from "./talk/run.ts";
 import { mind } from "./talk/mind.ts";
 import { serve } from "./talk/server.ts";
@@ -78,16 +77,11 @@ if (import.meta.main) {
 		log: (line) => console.log(line),
 		begin: (sound, screen) => startTalk({ hub, store, tell, mind: thinks, voice, prompt, pageOf, decide: (state) => decide(state, { key }), log: logTo(path.join(store, "talks"), new Date().toISOString().replace(/[:.]/g, "-")) }, sound, screen),
 	}).catch((error) => fail(error.code === "EADDRINUSE" ? `port ${values.port} is taken, by another hv talk where one runs: http://127.0.0.1:${values.port}/` : error.message));
-	const stop = await takeReplies(store, (ask, text) => {
-		served.talk()?.replied(ask, text);
-		return served.talk() !== undefined;
-	});
 	const url = `${served.url}${values.try ? "?try" : ""}`;
 	console.log(`The talk is at ${url}; ctrl+c ends it.`);
 	if (!values["no-open"]) spawn("xdg-open", [url], { stdio: "ignore", detached: true }).on("error", () => console.error("open it in a browser")).unref();
 	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
 		process.once(signal, async () => {
-			stop();
 			await served.close();
 			thinks.close();
 			process.exit(0);

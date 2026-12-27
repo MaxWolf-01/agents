@@ -5,6 +5,7 @@ import { mouth } from "./mouth.ts";
 import type { Hears, Opening, Sound, Voice, VoiceLine } from "./voice.ts";
 
 const MODEL = "gemini-live-1";
+const VOICE = "Charon";
 const HEARS = 16_000;
 const SPEAKS = 24_000;
 /** For a token: https://ai.google.dev/gemini-api/docs/pricing#gemini-live-1 */
@@ -13,7 +14,7 @@ const USD = { in: { TEXT: 0.75e-6, AUDIO: 3e-6 }, cached: { TEXT: 0.0375e-6, AUD
 type Counted = { modality: string; tokenCount: number }[];
 type Kind = keyof typeof USD.in;
 
-export function gemini({ key, voice = "Charon" }: { key: string; voice?: string }): Voice {
+export function gemini({ key }: { key: string }): Voice {
 	return {
 		async open(opening: Opening, sound: Sound, hears: Hears): Promise<VoiceLine> {
 			// The key goes in a header, not the address, which logs keep.
@@ -32,7 +33,7 @@ export function gemini({ key, voice = "Charon" }: { key: string; voice?: string 
 				line.close();
 				hears.closed(why);
 			};
-			line.addEventListener("open", () => send({ setup: setup(opening, voice) }));
+			line.addEventListener("open", () => send({ setup: setup(opening) }));
 			line.addEventListener("error", (event) => ready.reject(new Error(`Gemini Live did not open: ${(event as ErrorEvent).message}`)));
 			line.addEventListener("close", ({ code, reason }) => end(`the line broke (${code} ${reason})`));
 			line.addEventListener("message", async ({ data }) => {
@@ -60,13 +61,13 @@ export function gemini({ key, voice = "Charon" }: { key: string; voice?: string 
 	};
 }
 
-function setup({ instructions, history, terms }: Opening, voice: string) {
+function setup({ instructions, history, terms }: Opening) {
 	const before = history.map(({ who, text }) => `${who === "max" ? "max" : "you"}: ${text}`).join("\n");
 	const told = "What the backend tells you comes as text that starts with [from the backend]: act on it at once, and never mention it.";
 	return {
 		model: `models/${MODEL}`,
 		systemInstruction: { parts: [{ text: [instructions, told, before && `The talk so far:\n${before}`].filter(Boolean).join("\n\n") }] },
-		generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
+		generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICE } } } },
 		tools: [{ functionDeclarations: [{ name: "backend", description: "Delegates to the backend, as the delegation policy says. It also looks up what you do not know, such as who reviewed something or how it works on a phone: call it in place of saying that you do not know.", behavior: "NON_BLOCKING" }] }],
 		inputAudioTranscription: { ...(terms.length ? { customVocabulary: terms } : {}) },
 		outputAudioTranscription: {},

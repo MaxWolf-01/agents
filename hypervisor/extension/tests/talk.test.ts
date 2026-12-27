@@ -168,7 +168,7 @@ test("the-hypervisor-is-talked-to-by-voice#P4: the talk's page opens for this ma
 		begin: (_, screen) => {
 			const ended = Promise.withResolvers<View>();
 			const name = `talk ${over.length + 1}`;
-			return { stirred() {}, replied() {}, over: ended.promise, stop: () => (over.push(name), screen.over({ usd: 0 } as View), ended.resolve({ usd: 0 } as View)) };
+			return { stirred() {}, over: ended.promise, stop: () => (over.push(name), screen.over({ usd: 0 } as View), ended.resolve({ usd: 0 } as View)) };
 		},
 	});
 	t.after(() => served.close());

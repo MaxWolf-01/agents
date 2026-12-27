@@ -32,9 +32,9 @@ export interface MindConfig {
 	profile?: string;
 	/** Hands an order of his to the hypervisor's window. */
 	tell(text: string): Promise<void>;
-	model?: string;
 }
 
+const MODEL = "claude-sonnet-5-6";
 /** How long an answer may take before he is told that it takes longer. */
 const ANSWER_MS = 45_000;
 const BRIEF_MS = 90_000;
@@ -46,8 +46,8 @@ const DIFF = 30_000;
 export async function mind(config: MindConfig): Promise<Mind> {
 	const { home, store, agentDir } = config;
 	const runtime = await ModelRuntime.create({ authPath: path.join(agentDir, "auth.json"), modelsPath: null });
-	const model = runtime.getModel("anthropic", config.model ?? "claude-sonnet-5-6");
-	if (!model) throw new Error(`pi knows no model ${config.model ?? "claude-sonnet-5-6"}`);
+	const model = runtime.getModel("anthropic", MODEL);
+	if (!model) throw new Error(`pi knows no model ${MODEL}`);
 	const settingsManager = SettingsManager.inMemory({});
 	const memory = readMemory({ store: files(path.join(store, "optchat", "profiles", config.profile ?? "hv"), { warn: () => {} }), kinds: KINDS, warn: () => {} });
 	const prompt = `${readFileSync(new URL("./mind.md", import.meta.url), "utf8").trim()}\n\n${memory.render()}`;

@@ -78,7 +78,7 @@ export type Event =
 	| { type: "refused"; answer: Answer; why: string }
 	/** What the mind has at hand on an item, for his questions. */
 	| { type: "briefed"; item: string; version: string; text: string }
-	/** The mind's answer to a question, or word from the hypervisor's window. */
+	/** The mind's answer to a question. */
 	| { type: "replied"; ask: string; text: string }
 	| { type: "tick" }
 	| { type: "stop" };

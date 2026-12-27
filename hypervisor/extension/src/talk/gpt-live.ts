@@ -3,7 +3,9 @@
 
 import type { Hears, Opening, Sound, Voice, VoiceLine } from "./voice.ts";
 
+const API = "api.openai.com/v1";
 const MODEL = "gpt-live-1.2";
+const VOICE = "cedar";
 /** Billed for each second a session is open: https://developers.openai.com/api/docs/pricing#live-session-duration */
 const USD_PER_SECOND = 0.05 / 60;
 /** An append takes 500 tokens; https://developers.openai.com/api/docs/guides/live-delegation#send-the-right-kind-of-update */
@@ -11,39 +13,32 @@ const APPEND = 1600;
 /** How long a closed session has to send its last usage. */
 const CLOSE_MS = 5000;
 
-export interface GptLiveConfig {
-	key: string;
-	/** OpenAI's API, or a stand-in's. */
-	base?: string;
-	voice?: string;
-}
-
-export function gptLive({ key, base = "https://api.openai.com/v1", voice = "cedar" }: GptLiveConfig): Voice {
+export function gptLive({ key }: { key: string }): Voice {
 	const headers = { Authorization: `Bearer ${key}` };
 	return {
 		async open(opening: Opening, sound: Sound, hears: Hears): Promise<VoiceLine> {
 			const sdp = await sound.offer();
-			const answer = await fetch(`${base}/live/sessions`, {
+			const answer = await fetch(`https://${API}/live/sessions`, {
 				method: "POST",
 				headers: { ...headers, "Content-Type": "application/json" },
-				body: JSON.stringify({ session: session(opening, voice), transport: { type: "webrtc", sdp } }),
+				body: JSON.stringify({ session: session(opening), transport: { type: "webrtc", sdp } }),
 				signal: AbortSignal.timeout(15_000),
 			});
 			if (!answer.ok) throw new Error(`OpenAI refused the talk: ${answer.status} ${(await answer.text()).slice(0, 300)}`);
 			const made = (await answer.json()) as { session: { id: string }; transport: { sdp: string } };
 			sound.accept(made.transport.sdp);
-			return follow(new WebSocket(`${base.replace(/^http/, "ws")}/live/sessions/${made.session.id}/attach`, { headers } as unknown as string[]), hears);
+			return follow(new WebSocket(`wss://${API}/live/sessions/${made.session.id}/attach`, { headers } as unknown as string[]), hears);
 		},
 	};
 }
 
-function session({ instructions, history, say }: Opening, voice: string) {
+function session({ instructions, history, say }: Opening) {
 	const before = history.map(({ who, text }) => (who === "max" ? { type: "message", role: "user", content: [{ type: "input_text", text }] } : { type: "message", role: "assistant", content: [{ type: "output_text", text }] }));
 	return {
 		model: MODEL,
 		instructions,
 		input: [...before, { type: "message", role: "developer", content: [{ type: "input_text", text: say }] }],
-		audio: { output: { voice } },
+		audio: { output: { voice: VOICE } },
 		delegation: { type: "client", acknowledgement_delay_ms: 800 },
 	};
 }

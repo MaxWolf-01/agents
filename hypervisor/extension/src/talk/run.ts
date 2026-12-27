@@ -65,8 +65,6 @@ const HISTORY = 24;
 
 export interface Talk {
 	stirred(): void;
-	/** The hypervisor's answer to a question asked in this talk. */
-	replied(ask: string, text: string): void;
 	/** Ends the talk at once. */
 	stop(): void;
 	/** Settles once the talk is over. */
@@ -314,7 +312,6 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 
 	return {
 		stirred: () => dispatch({ type: "stirred" }),
-		replied: (ask, text) => dispatch({ type: "replied", ask, text }),
 		stop: () => dispatch({ type: "stop" }),
 		over: ended.promise,
 	};

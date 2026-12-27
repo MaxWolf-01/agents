@@ -108,7 +108,7 @@ class Hub(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         units = []
         for item in self.items:
             ask = {"kind": "question", "written": self.began, "detail": "", "recap": "", "options": [], "links": [], **{k: v for k, v in item.items() if k not in ("unit", "project", "session", "refuses")}}
-            units.append({"unit": item["unit"], "session": item["unit"], "project": item["project"], "title": item["session"], "account": "", "asks": [ask]})
+            units.append({"unit": item["unit"], "session": item["unit"], "project": item["project"], "title": item["session"], "asks": [ask]})
         return {"units": units, "queue": {}, "peers": [], "life": {"items": []}}
 
     def add(self, items: list[dict]) -> None:

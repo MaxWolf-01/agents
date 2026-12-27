@@ -54,7 +54,7 @@ export interface Item {
 	/** What it leans on, its page first. */
 	links: { text: string; href: string }[];
 	/** Where an answer goes: the asking session's unit, on the peer that has it, and the item's handle there; and where that session works, on which tickets. None for a life item. */
-	asked?: { unit: string; handle: string; peer?: string; account: string; dir?: string; tickets: string[] };
+	asked?: { unit: string; handle: string; peer?: string; dir?: string; tickets: string[] };
 	/** The quadrant max put it in himself: urgent and important, each 0 or 1. */
 	placed?: [number, number];
 	version: string;
@@ -85,7 +85,7 @@ export const CHANGES = new Set(["code", "disk", "life", "reached"]);
 
 /** The hub's answer to `/api/hub`, as far as the queue is read from it. */
 interface HubIndex {
-	units: { unit: string; session: string | null; resume?: string; worked_on?: string[]; project?: string; title: string; account?: string; asks?: Ask[] }[];
+	units: { unit: string; session: string | null; resume?: string; worked_on?: string[]; project?: string; title: string; asks?: Ask[] }[];
 	life?: { items: { id: string; source: string; title: string; detail?: string; at?: number; due?: number }[] };
 	queue?: Record<string, { sig: string; dismissed?: boolean; place?: [number, number] | null }>;
 	peers?: string[];
@@ -262,7 +262,7 @@ function itemsOf(index: HubIndex, peer?: string): Item[] {
 					unblocks: plain(ask.unblocks ?? ""),
 					since: ask.written || undefined,
 					links: (ask.links ?? []).map(({ text, href }) => ({ text: plain(text), href })),
-					asked: { unit: unit.unit, handle: ask.handle, account: unit.account ?? "", dir: /^cd (.+?) && /.exec(unit.resume ?? "")?.[1], tickets: unit.worked_on ?? [], ...(peer === undefined ? {} : { peer }) },
+					asked: { unit: unit.unit, handle: ask.handle, dir: /^cd (.+?) && /.exec(unit.resume ?? "")?.[1], tickets: unit.worked_on ?? [], ...(peer === undefined ? {} : { peer }) },
 				}),
 			})),
 		);

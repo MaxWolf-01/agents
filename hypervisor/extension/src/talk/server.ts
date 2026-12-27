@@ -33,7 +33,7 @@ export interface ServerConfig {
 }
 
 /** Serves the page, and settles once it can be opened, with its address and how to stop. */
-export async function serve({ port, at = [], begin, log = () => {} }: ServerConfig): Promise<{ url: string; talk(): Talk | undefined; close(): Promise<void> }> {
+export async function serve({ port, at = [], begin, log = () => {} }: ServerConfig): Promise<{ url: string; close(): Promise<void> }> {
 	let running: { talk: Talk; page: WebSocket } | undefined;
 	let own: string[] = [];
 	// A page of another site has another origin, and one that points its own name here has another host.
@@ -108,7 +108,6 @@ export async function serve({ port, at = [], begin, log = () => {} }: ServerConf
 	own = [`http://127.0.0.1:${bound}`, `http://localhost:${bound}`];
 	return {
 		url: `http://127.0.0.1:${bound}/`,
-		talk: () => running?.talk,
 		async close() {
 			const last = running?.talk;
 			last?.stop();

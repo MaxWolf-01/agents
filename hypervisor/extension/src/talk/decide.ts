@@ -33,13 +33,13 @@ interface Read {
 }
 
 /** Reads the latest words of the talk as it stands in `state`, whose `lines` are not empty. */
-export async function decide(state: State, { key, base = "https://api.openai.com/v1", signal }: { key: string; base?: string; signal?: AbortSignal }): Promise<Decision> {
+export async function decide(state: State, { key }: { key: string }): Promise<Decision> {
 	const { input, questions, items } = asked(state);
-	const answer = await fetch(`${base}/decisions`, {
+	const answer = await fetch("https://api.openai.com/v1/decisions", {
 		method: "POST",
 		headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
 		body: JSON.stringify({ model: "gpt-6-luna", input, questions }),
-		signal: signal ?? AbortSignal.timeout(6000),
+		signal: AbortSignal.timeout(6000),
 	});
 	if (!answer.ok) throw new Error(`Decisions answered ${answer.status}: ${(await answer.text()).slice(0, 300)}`);
 	return read(((await answer.json()) as { answers: Read[] }).answers, items, state);

@@ -7,6 +7,8 @@ import type { Hears, Opening, Sound, Voice, VoiceLine } from "./voice.ts";
 
 const HEARS = 16_000;
 const SPEAKS = 24_000;
+/** George, one of ElevenLabs' own. */
+const VOICE = "JBFqnCBsd6RMkjVDRZzb";
 /** https://elevenlabs.io/pricing/api and https://developers.openai.com/api/docs/pricing */
 const USD = { heardSecond: 0.22 / 3600, spokenChar: 0.04 / 1000, tokenIn: 0.1 / 1e6, tokenOut: 0.5 / 1e6 };
 /** What the model says where nothing is to be said. */
@@ -19,14 +21,11 @@ const UNSAID_MS = 2500;
 export interface CascadeConfig {
 	elevenlabs: string;
 	openai: string;
-	/** ElevenLabs' id of the voice. */
-	voice?: string;
-	model?: string;
 }
 
 type Turn = { role: "user" | "assistant" | "developer"; content: string };
 
-export function cascade({ elevenlabs, openai, voice = "JBFqnCBsd6RMkjVDRZzb", model = "eleven_v4_turbo" }: CascadeConfig): Voice {
+export function cascade({ elevenlabs, openai }: CascadeConfig): Voice {
 	const think = async function* (instructions: string, turns: Turn[], his: boolean, used: (usd: number) => void, signal: AbortSignal): AsyncGenerator<{ text?: string; ask?: string }> {
 		const answer = await fetch("https://api.openai.com/v1/responses", {
 			method: "POST",
@@ -59,10 +58,10 @@ export function cascade({ elevenlabs, openai, voice = "JBFqnCBsd6RMkjVDRZzb", mo
 		}
 	};
 	const speak = async (text: string, signal: AbortSignal) => {
-		const answer = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voice}/stream?output_format=pcm_${SPEAKS}`, {
+		const answer = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${VOICE}/stream?output_format=pcm_${SPEAKS}`, {
 			method: "POST",
 			headers: { "xi-api-key": elevenlabs, "Content-Type": "application/json" },
-			body: JSON.stringify({ text, model_id: model }),
+			body: JSON.stringify({ text, model_id: "eleven_v4_turbo" }),
 			signal,
 		});
 		if (!answer.ok) throw new Error(`ElevenLabs did not speak: ${answer.status} ${(await answer.text()).slice(0, 300)}`);
