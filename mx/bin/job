@@ -145,28 +145,32 @@
 # Messages. A job started by an agent tells that agent how it goes, through
 # mx's `session-message`, found on the caller's PATH: once when it ends, and
 # while it runs, once at each of $JOB_REMIND_AT, seconds after its start
-# (default 1 h, 4 h, 12 h and 24 h), but for a `run --until-stopped`. A call
+# (default 50 min, 4 h, 12 h and 24 h), but for a `run --until-stopped`. A call
 # still running at $JOB_REMIND_CALL_AT (default 5 min) is told of there first,
-# where it has left its job running. A job whose runner was killed, so that
-# no status line will come, tells that in place of its end. A message names the
-# job, its command shortened (or `run`'s --as text) and its exit or its age, and
-# never holds anything of its log. One that does not reach the agent, the end's
-# within $JOB_MESSAGE_WAIT seconds (default a day) and a reminder's before the
-# next one is due, is kept in the job's directory, and `job log` shows it with
-# why: a session closed and resumed within that time still gets it, while one
-# that ran unattended is not waited for once it has ended. A session with an
-# inbox finds it there whenever it is resumed. A reminder still waiting as the
-# job ends goes with it, unless it is in an inbox. An agent that has been shown
-# the end gets no message of it: `wait`, `log`, `probe`, `stop` or `run` printed
-# the job's name and its whole status line, and that was in what the agent's
-# call returned or, on a base harness that runs no `call`, on the command's own
-# stdout. So the end's message is held back while the agent is amid a turn, for
-# up to 30 s; one already in an inbox is taken out again. Which agent started
-# the job is asked of `session-message` beside the command, and an answer counts
-# however long it takes, up to $JOB_MESSAGE_WAIT. Where `session-message` is
-# missing or fails, whether an agent started the job is unknown: no message is
-# sent, and `job log` says so. `run` and a call that leaves its job running say
-# in their last line which messages will come, where that is known by then.
+# where it has left its job running. The first is at 50 min because a message
+# has the agent read its whole context: a prompt cache that lives an hour still
+# holds it 50 min after the call that started the job, and once that cache has
+# ended the same message costs up to 40 times as much. A job whose runner was
+# killed, so that no status line will come, tells that in place of its end. A
+# message names the job, its command shortened (or `run`'s --as text) and its
+# exit or its age, and never holds anything of its log. One that does not reach
+# the agent, the end's within $JOB_MESSAGE_WAIT seconds (default a day) and a
+# reminder's before the next one is due, is kept in the job's directory, and
+# `job log` shows it with why: a session closed and resumed within that time
+# still gets it, while one that ran unattended is not waited for once it has
+# ended. A session with an inbox finds it there whenever it is resumed. A
+# reminder still waiting as the job ends goes with it, unless it is in an inbox.
+# An agent that has been shown the end gets no message of it: `wait`, `log`,
+# `probe`, `stop` or `run` printed the job's name and its whole status line, and
+# that was in what the agent's call returned or, on a base harness that runs no
+# `call`, on the command's own stdout. So the end's message is held back while
+# the agent is amid a turn, for up to 30 s; one already in an inbox is taken out
+# again. Which agent started the job is asked of `session-message` beside the
+# command, and an answer counts however long it takes, up to $JOB_MESSAGE_WAIT.
+# Where `session-message` is missing or fails, whether an agent started the job
+# is unknown: no message is sent, and `job log` says so. `run` and a call that
+# leaves its job running say in their last line which messages will come, where
+# that is known by then.
 #
 # Sessions start on the caller's tmux server. JOB_TMUX_SOCKET names another by
 # its socket, for a caller whose own tmux commands are kept off it, as a
@@ -1032,7 +1036,7 @@ reminder_marks() {
     [ "$until_stopped" = 0 ] || return
     local of_call=
     [ "$call" = 0 ] || of_call=${remind_call_at:-300}
-    printf '%s\n' $of_call ${remind_at:-3600 14400 43200 86400} | sort -nu
+    printf '%s\n' $of_call ${remind_at:-3000 14400 43200 86400} | sort -nu
 }
 
 # until_runner_ends [<ends>]: until_event for the runner's end, which sees to a call that is killed before.

@@ -1398,8 +1398,9 @@ check "a call with no window whose command waits for input returns at once, and 
 "$job" rm jt-call-asks-spawned >/dev/null
 
 promised() { sed 1d; } # what a run says under its first line
-check "a run says the same, by its own first mark" "a message will say when it ends, and before that if it runs long, first after 1 h" \
+check "a run says the same, by its own first mark" "a message will say when it ends, and before that if it runs long, first after 50 min" \
     "$(as_agent "$job" run jt-promised -- sleep 6158 | promised)"
+check "which is when the reminder is due" 50 "$(minutes_left jt-promised)"
 check "one that runs until it is stopped says that its end will be told" "a message will say when it ends" \
     "$(as_agent "$job" run jt-promised-server --until-stopped -- sleep 6158 | promised)"
 check "and one of a session that ran unattended promises none" "" "$(MX_SPAWNED=1 as_agent "$job" run jt-promised-spawned -- sleep 6158 | promised)"
