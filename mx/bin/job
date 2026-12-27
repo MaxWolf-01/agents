@@ -169,13 +169,15 @@
 # that was in what the agent's call returned or, on a base harness that runs no
 # `call`, on the command's own stdout. So the end's message is held back while
 # the agent is amid a turn, for up to 30 s; one already in an inbox is taken out
-# again. An end that is not told for --only-failure is noted in `job log`, with
-# why. Which agent started the job is asked of `session-message` beside the
-# command, and an answer counts however long it takes, up to $JOB_MESSAGE_WAIT.
-# Where `session-message` is missing or fails, whether an agent started the job
-# is unknown: no message is sent, and `job log` says so. `run` and a call that
-# leaves its job running say in their last line which messages will come, where
-# that is known by then.
+# again. A call that was left running and does nothing but `job wait` for jobs
+# of the same agent, and show what came of them, sends no message of its own end
+# once those have ended and tell it themselves. An end that is not told for that
+# or for --only-failure is noted in `job log`, with why. Which agent started the
+# job is asked of `session-message` beside the command, and an answer counts
+# however long it takes, up to $JOB_MESSAGE_WAIT. Where `session-message` is
+# missing or fails, whether an agent started the job is unknown: no message is
+# sent, and `job log` says so. `run` and a call that leaves its job running say
+# in their last line which messages will come, where that is known by then.
 #
 # Sessions start on the caller's tmux server. JOB_TMUX_SOCKET names another by
 # its socket, for a caller whose own tmux commands are kept off it, as a
@@ -386,6 +388,7 @@ promise() {
     elif [ -n "$agent" ] && [[ $agent != *'"unattended": true'* ]]; then
         first=$(reminder_marks | head -n 1)
         [ "$only_failure" = 0 ] || when="if it fails"
+        [ -z "${waited-}" ] || when="when $waited ends, or when this wait ends first"
         echo "${1-}a message will say $when${first:+, and before that if it runs long, first after $(span "$first")}"
     fi
 }
@@ -451,6 +454,9 @@ cmd_call() {
     fi
     # The line starts a line of its own, after a prompt left without a newline.
     output "" " so far" | sed '$a\'
+    local waited
+    waited=$(waited_on "${as:-$*}")
+    waited=${waited//$'\n'/ and }
     state="is still running after ${within}s"
     [ "$(metaval tty "$meta")" = 1 ] && state="waits for input in its pane, which \`tmux attach -t $session\` reaches"
     echo "job $name $state: \`job wait $name\` waits for its end, \`job log $name\` reads its output, \`job stop $name\` ends it$([ "$window" = 0 ] || promise ", and ")"
@@ -1061,7 +1067,41 @@ until_runner_ends() {
 }
 
 # Prints why no message has to tell the job's end, its exit in rc; fails where one has to.
-needless() { [ "$only_failure" = 1 ] && [ "$rc" = 0 ] && echo "it exited 0, and was started with --only-failure"; }
+needless() {
+    local waited each its session
+    if [ "$only_failure" = 1 ]; then
+        [ "$rc" = 0 ] && echo "it exited 0, and was started with --only-failure"
+        return
+    fi
+    [ "$call" = 1 ] && waited=$(waited_on "${argv[0]:-${argv[*]:1}}") || return
+    session=$(metaval session "$meta")
+    for each in $waited; do
+        its=$state_root/$each
+        [ -f "$its/status" ] && [ "$(metaval session "$its/meta")" = "$session" ] || return
+        # Its success is told by nobody else.
+        [ "$(metaval only_failure "$its/meta")" != 1 ] || [ "$(exit_of "$its/status")" != 0 ] || return
+    done
+    echo "it did nothing but wait for ${waited//$'\n'/ and }, whose own end is told"
+}
+
+# waited_on <a shell's text>: prints the jobs it waits for, one a line; fails where it waits for none, or may do more than
+# that and show what came of them, since the end of anything more is news.
+waited_on() {
+    PERL_BADLANG=0 perl -e '
+        $_ = shift;
+        exit 1 if /(?<!\S)#/;   # an apostrophe in a comment opens no quote
+        s/\$\?//g;
+        s/\x27[^\x27]*\x27|"[^"\$`\\]*"/\x27/g;   # a quoted word can hold any of what is looked for below
+        s{(?:(?<!\S)\d|&)?>(?:&\d|\s*/dev/null\b)}{ }g;
+        my @jobs;
+        for (split /&&|\|\||[;|\n]/) {
+            exit 1 if /[&<>(){}\$`\\]/;
+            if (/^\s*(?:timeout\s+\w+\s+)?job\s+wait\s+(\w[\w.-]*)(?!\S)/) { push @jobs, $1 }
+            elsif (!/^\s*(?:$|(?:cd|echo|head|tail|grep|cut|job\s+(?:log|probe))(?!\S))/) { exit 1 }
+        }
+        print map { "$_\n" } @jobs;
+        exit !@jobs' "$1"
+}
 
 # Seconds for which `shown` can take the end's message back from an agent amid a turn.
 SHOWN_WAIT=30

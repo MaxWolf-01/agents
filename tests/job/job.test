@@ -1117,6 +1117,42 @@ told jt-pushes
 check "it is reminded of as any job, and still not told of when it exits 0" "Job jt-pushes is still running" "$(subjects)"
 check "and the loss of its runner is told" "$(lost jt-push-killed)" "$(killed jt-push-killed run --only-failure)"
 
+# --- a wait that became a job
+
+# Each call below waits for the same job and is named by the text beside it; `job` runs the wait by its path, as only the
+# text is read.
+stood_in "$job" run jt-w -- "$scratch/until-there" "$scratch/w-ends" >/dev/null
+stood_in "$job" run jt-w-push --only-failure -- "$scratch/until-there" "$scratch/w-ends" >/dev/null
+"$job" run jt-w-strange -- "$scratch/until-there" "$scratch/w-ends" >/dev/null
+waits=()
+# as_a_job <job> <waits for> <the shell's text>
+as_a_job() {
+    stood_in "$job" call "$1" --within 0 --as "$3" -- "$job" wait "$2" > "$scratch/$1.said" &
+    waits+=($!)
+}
+as_a_job jt-w-plain jt-w 'job wait jt-w --deadline 600'
+as_a_job jt-w-shown jt-w $'cd /tmp && timeout 90 job wait jt-w 2>&1 | grep -E "^a|;b" | tail -3; echo "exit $?"\njob log jt-w 5 >/dev/null'
+as_a_job jt-w-both jt-w 'job wait jt-w; job wait jt-pushed'
+as_a_job jt-w-then jt-w 'job wait jt-w && make deploy'
+as_a_job jt-w-beside jt-w 'job wait jt-w & make deploy'
+as_a_job jt-w-inside jt-w 'job wait jt-w | tail -n $(make deploy)'
+as_a_job jt-w-into jt-w 'job wait jt-w > waited'
+as_a_job jt-w-quoted jt-w "echo 'job wait jt-w'"
+as_a_job jt-w-comment jt-w $'job wait jt-w # it\'s up\nmake deploy # it\'s out'
+as_a_job jt-w-on-push jt-w-push 'job wait jt-w-push'
+as_a_job jt-w-on-strange jt-w-strange 'job wait jt-w-strange'
+stood_in "$job" call jt-w-early --within 0 --as 'job wait jt-w --deadline 1' -- "$job" wait jt-w --deadline 1 >/dev/null
+wait "${waits[@]}"
+told jt-w-early
+check "a wait that ended before its job did is told" "Job jt-w-early ended with exit 5" "$(subjects)"
+touch "$scratch/w-ends"
+for each in jt-w jt-w-{push,strange,plain,shown,both,then,beside,inside,into,quoted,comment,on-push,on-strange}; do told "$each"; done
+check "a wait that became a job is not told of beside the end it saw; it is where its call did more than wait and show, or where nobody else tells the agent that end" \
+    "$(printf 'Job %s ended with exit 0\n' jt-w jt-w-{then,beside,inside,into,quoted,comment,on-push,on-strange} | sort)" "$(subjects | sort)"
+check "and job log says why" "it did nothing but wait for jt-w and jt-pushed, whose own end is told" "$(told_why jt-w-both)"
+check "such a call says which end will be told" "and a message will say when jt-w ends, or when this wait ends first, and before that if it runs long, first after 5 min" \
+    "$(grep -o 'and a message.*' "$scratch/jt-w-plain.said")"
+
 # --- into the pane of a Claude Code session
 
 
