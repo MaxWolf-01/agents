@@ -9,13 +9,18 @@ import { files, readMemory } from "memtree";
 import { Type } from "typebox";
 import { exploreTools } from "../explore.ts";
 import { KINDS } from "../prompt.ts";
-import type { HubConfig, Item } from "../queue.ts";
+import type { HubConfig, Item, Session } from "../queue.ts";
 import { absolute } from "../paths.ts";
 import { run } from "../run.ts";
 import { answer } from "../tools.ts";
 import { pageText } from "./hub.ts";
+import { named, overview, whole } from "./sessions.ts";
 
 export interface Mind {
+	/** Takes his sessions as they stand now, and what waits on him by its id, the most important first. */
+	see(sessions: Session[], order: string[]): void;
+	/** What he may ask about all of it: what is on the hypervisor's radar, short and then longer, in the words the voice then has at hand. */
+	radar(): Promise<string>;
 	/** What he may ask of `item`: what its page and its changes hold, in the words the voice then has at hand. */
 	brief(item: Item): Promise<string>;
 	/** The answer to what he asked, `about` the item in hand, as the voice says it. */
@@ -51,7 +56,22 @@ export async function mind(config: MindConfig): Promise<Mind> {
 	const settingsManager = SettingsManager.inMemory({});
 	const memory = readMemory({ store: files(path.join(store, "optchat", "profiles", config.profile ?? "hv"), { warn: () => {} }), kinds: KINDS, warn: () => {} });
 	const prompt = `${readFileSync(new URL("./mind.md", import.meta.url), "utf8").trim()}\n\n${memory.render()}`;
+	let sessions: Session[] = [];
+	let order: string[] = [];
+	/** What he said last to it, word for word. */
+	let words = "";
 	const customTools = [
+		defineTool({
+			name: "sessions",
+			label: "Sessions",
+			description: "max's open sessions as they stand this moment, a line each; with session, all that is known of that one: what it said last, what it asks him, its page.",
+			parameters: Type.Object({ session: Type.Optional(Type.String({ description: "What he called it: its code (k7m4, however he spelt it out), the start of its id, or words of its title." })) }),
+			execute: async (_id, { session }) => {
+				if (session === undefined) return answer(overview(sessions, order));
+				const found = named(sessions, session);
+				return answer(`${found.length === 1 ? "" : found.length ? "Several may be meant:\n\n" : "None is called that."}${found.map((one) => whole(one, Date.now())).join("\n\n")}`);
+			},
+		}),
 		...exploreTools({ home, store }).map(quick),
 		changesTool(home),
 		defineTool({
@@ -71,9 +91,9 @@ export async function mind(config: MindConfig): Promise<Mind> {
 		defineTool({
 			name: "tell_hypervisor",
 			label: "Tell the hypervisor",
-			description: "Hand on what max wants done: whole, with what it is about, since the reader has not heard the talk. It is taken up within a minute or so.",
+			description: "Hand on what max wants done, or what he says has changed: whole, with what it is about and which session, since the reader has not heard the talk. His own words go with it. It is taken up within a minute or so.",
 			parameters: Type.Object({ text: Type.String() }),
-			execute: async (_id, { text }) => (await config.tell(`max asked for this in a talk by voice: ${text}`), answer("Handed on.")),
+			execute: async (_id, { text }) => (await config.tell(`From a talk with max by voice: ${text}\n\nHis words, as they were transcribed: "${words}"`), answer("Handed on.")),
 		}),
 	] as ToolDefinition[];
 	const resourceLoader = new DefaultResourceLoader({ cwd: home, agentDir, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true, systemPromptOverride: () => prompt });
@@ -81,8 +101,7 @@ export async function mind(config: MindConfig): Promise<Mind> {
 
 	/** What is known of one item: what was read for one question is there for the next. */
 	const threads = new Map<string, Thread>();
-	const threadOf = (about?: Item): Thread => {
-		const key = about ? `${about.id} ${about.version}` : "";
+	const threadOf = (about?: Item, key = about ? `${about.id} ${about.version}` : ""): Thread => {
 		const session = () => createAgentSession({ cwd: home, agentDir, modelRuntime: runtime, model, thinkingLevel: "off", noTools: "builtin", customTools, resourceLoader, settingsManager, sessionManager: SessionManager.inMemory(home) }).then(({ session }) => session);
 		return threads.get(key) ?? threads.set(key, { session: session(), last: Promise.resolve(), first: about ? `${told(about)}\n\n` : "" }).get(key)!;
 	};
@@ -103,9 +122,11 @@ export async function mind(config: MindConfig): Promise<Mind> {
 	};
 	const brief = async (item: Item): Promise<string> => {
 		const thread = threadOf(item);
+		// Another talk may ask for the same.
+		if (thread.brief) return thread.brief;
 		thread.briefing = true;
 		try {
-			return await turn(thread, BRIEF, BRIEF_MS);
+			return (thread.brief = await turn(thread, BRIEF, BRIEF_MS));
 		} catch (error) {
 			if (!thread.asked) throw error;
 			// His question went before it; what was read by then is known.
@@ -117,14 +138,18 @@ export async function mind(config: MindConfig): Promise<Mind> {
 	};
 
 	return {
+		see: (now, waits) => void ([sessions, order] = [now, waits]),
+		// In a thread of its own, so that his first question does not wait for it.
+		radar: () => turn(threadOf(undefined, "radar"), `${overview(sessions, order)}\n\n${RADAR}`, BRIEF_MS),
 		brief,
 		answer(question, about, talk) {
+			words = question;
 			const thread = threadOf(about);
 			if (thread.briefing) {
 				thread.asked = true;
 				void thread.session.then((open) => open.abort());
 			}
-			return turn(thread, `The talk now:\n${talk.map(({ who, text }) => `${who === "max" ? "max" : "the voice"}: ${text}`).join("\n")}\n\nmax asks: "${question}"\n\n${ANSWER}`, ANSWER_MS);
+			return turn(thread, `${overview(sessions, order)}\n\nThe talk now:\n${talk.map(({ who, text }) => `${who === "max" ? "max" : "the voice"}: ${text}`).join("\n")}\n\nmax says: "${question}"\n\n${ANSWER}`, ANSWER_MS);
 		},
 		close() {
 			for (const { session } of threads.values()) void session.then((open) => open.abort().finally(() => open.dispose())).catch(() => {});
@@ -139,6 +164,7 @@ interface Thread {
 	last: Promise<unknown>;
 	/** What its first turn opens with. */
 	first: string;
+	brief?: string;
 	briefing?: boolean;
 	/** A question of his cut the brief short. */
 	asked?: boolean;
@@ -148,7 +174,8 @@ interface Thread {
 const quick = (tool: ToolDefinition): ToolDefinition => ({ ...tool, execute: (id, params, signal, ...rest) => tool.execute(id, params, AbortSignal.any([AbortSignal.timeout(SEARCH_MS), ...(signal ? [signal] : [])]), ...rest) });
 
 const BRIEF = "The voice brings this up now, or soon. Read what he may ask about, above all the page it links to and the changes it is about, in as few calls as that takes: he hears of it in seconds. Search in its session's directory, never in all of home. Then write what the voice needs to answer him, in at most 250 words: what was done and why, what the page or the diff holds, its largest parts first, what was checked, what is open, and what a yes sets going.";
-const ANSWER = "Answer him within seconds: from what you have read where it holds the answer, else with one or two calls. One to four short spoken sentences, the answer first.";
+const RADAR = "Write what the voice needs when he asks what is on your radar, what goes on, or what he is to look at first: from this list and your memory, with no call unless one is needed. First the short version, 40 words at most: what matters most and why, and how many sessions stand still because of him. Then, under it, the five to eight things that matter most, each in one or two spoken sentences that say something of substance, never only its title: where it stands, what hangs on it, and what it needs of him, with the session it is in by its title. Leave out what is done, and say of nothing that it is done or blocked unless the list says so: it is newer than your memory.";
+const ANSWER = "Answer him within seconds: from the list, your memory and what you have read where they hold the answer, else with one or two calls. One to four short spoken sentences, the answer first. The list is newer than your memory. Where he tells you something and asks nothing, such as that a thing is done already or what is to happen with it, hand it on and say only that you did.";
 
 /** An item as the mind is given it: all the queue has, and where its work lies. */
 function told(item: Item): string {

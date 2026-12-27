@@ -63,7 +63,7 @@ async function talking(t: TestContext, answers: object, reads: Partial<Decision>
 			hub: hub.config,
 			store: hub.store,
 			tell: async (text) => void told.push(text),
-			mind: { brief: async () => "It says helferline too.\nIt says too, on a line of its own.", answer: async () => "It is green.", close() {} },
+			mind: { see() {}, radar: async () => "", brief: async () => "It says helferline too.\nIt says too, on a line of its own.", answer: async () => "It is green.", close() {} },
 			voice,
 			decide: async (state: State) => (take("read")(asked(state)), { answers: false, wants: "nothing", ...reads.shift() }),
 			prompt: "Be short.",
@@ -90,7 +90,7 @@ test("the-hypervisor-is-talked-to-by-voice#P3: nothing a voice, or what reads th
 	await pass("the first item", has("Does a third failure tell the user?"));
 	assert.ok(given[0]!.startsWith("open") && given[0]!.includes("4 of 210 failed"), "the line opens on the most important, with what it rests on");
 	hears().heard("What was that about Helferline? Next.");
-	await pass("the item at work", has(/^instruct.*Something at work waits on him/s));
+	await pass("the item at work", has(/^instruct.*something at work waits on him/s));
 	hears().heard("And helfer-line?");
 	hears().handed("ask1");
 	await pass("the reading of his question", () => given.filter((text) => text.startsWith("read")).length === 2);

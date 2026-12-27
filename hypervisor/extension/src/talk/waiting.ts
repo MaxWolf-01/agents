@@ -25,7 +25,7 @@ const score = (item: Item) => (item.judged ? item.judged.urgent + item.judged.im
 function told(item: Item, pageOf: (href: string, peer?: string) => string): Waiting {
 	const { id, version } = item;
 	const minor = rank(item) === 3 || (rank(item) === 4 && item.kind === "life");
-	if (namesWork(item)) return { id, version, ...(minor ? { minor } : {}), withheld: true, title: "something at work", material: "Something at work waits on him. That is all there is to tell: it is not for this talk, and he finds it in his hub." };
+	if (namesWork(item)) return { id, version, ...(minor ? { minor } : {}), withheld: true, title: "something at work", material: "" };
 	const link = item.links[0];
 	const lines = [
 		`Item "${item.title}"`,

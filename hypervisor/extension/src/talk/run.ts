@@ -3,6 +3,7 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { followQueue, type HubConfig, type Item, type Queue } from "../queue.ts";
+import { overview } from "./sessions.ts";
 import { type Decision, due, type Effect, type Event, itemOf, left, materialOf, opensWith, start, type State, step, toBrief } from "./core.ts";
 import { deliver } from "./hub.ts";
 import type { Mind } from "./mind.ts";
@@ -62,6 +63,8 @@ const WORKED_MS = 20_000;
 const REOPEN_MOST_MS = 60_000;
 /** The lines of the talk a new line is told. */
 const HISTORY = 24;
+/** How old what the mind wrote of it all may be when a line opens. */
+const RADAR_MS = 10 * 60_000;
 
 export interface Talk {
 	stirred(): void;
@@ -138,6 +141,22 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 		prepare();
 	};
 
+	let sessions = "";
+	/** What the mind wrote of it all, and when that was asked of it. */
+	let radar = { text: "", at: -Infinity };
+	const survey = () => {
+		if (clock() < radar.at + RADAR_MS) return;
+		radar = { ...radar, at: clock() };
+		config.mind.radar().then(
+			(text) => {
+				radar = { ...radar, text };
+				log({ radar: text });
+				line?.know(`${ON_RADAR}\n${text}`);
+			},
+			(error: Error) => log({ unread: "radar", why: error.message }),
+		);
+	};
+
 	const briefing = new Set<string>();
 	/** Has the mind read ahead. */
 	const prepare = () => {
@@ -200,13 +219,14 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 	};
 
 	const open = async (say: string) => {
+		survey();
 		const material = opensWith(state).map((item) => materialOf(state, item));
 		const more = left(state).length - material.length;
 		const opening = {
-			instructions: [config.prompt.trim(), `It is ${new Date(clock()).toString()}.`, material.length ? `What waits on him, the most important first${more > 0 ? `, and ${more} more after these` : ""}:\n\n${material.join("\n\n")}` : "Nothing waits on him now."].join("\n\n"),
+			instructions: [config.prompt.trim(), `It is ${new Date(clock()).toString()}.`, material.length ? `What waits on him, the most important first${more > 0 ? `, and ${more} more after these` : ""}:\n\n${material.join("\n\n")}` : "Nothing waits on him now.", sessions, radar.text && `${ON_RADAR}\n${radar.text}`].filter(Boolean).join("\n\n"),
 			history: state.lines.slice(-HISTORY).map(({ who, text }) => ({ who, text })),
 			say,
-			terms: termsOf([...items.values()].filter((item) => !namesWork(item)), material),
+			terms: termsOf([...items.values()].filter((item) => !namesWork(item)), [...material, sessions]),
 		};
 		if (broke) await new Promise((next) => setTimeout(next, Math.min(REOPEN_MS * 2 ** (broke - 1), REOPEN_MOST_MS)));
 		for (let tries = 1; running; tries++) {
@@ -303,7 +323,11 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 		(queue: Queue) => {
 			items = new Map([...items, ...queue.items.map((item) => [item.id, item] as const)]);
 			trouble = undefined;
-			dispatch({ type: "waiting", items: toTell(queue, config.pageOf) });
+			const waits = toTell(queue, config.pageOf);
+			const order = waits.map(({ id }) => id);
+			sessions = overview(queue.sessions, order);
+			config.mind.see(queue.sessions, order);
+			dispatch({ type: "waiting", items: waits });
 		},
 		(error) => {
 			trouble = `What waits on you could not be read: ${(error as Error).message}`;
@@ -319,6 +343,8 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 		over: ended.promise,
 	};
 }
+
+const ON_RADAR = "What you have on your radar, for when he asks what goes on or what matters: the short version, then more.";
 
 /** Names a transcription would not know: the projects, and in what the voice is given each word written as no plain word is. */
 const termsOf = (items: Item[], material: string[]): string[] => [...new Set([...items.map((item) => item.from.split(", ")[0]!), ...material.join("\n").match(/\b(?=\w*[a-z])\w*(?:[a-z][A-Z]|[A-Z]{2})\w*\b/g) ?? []])];

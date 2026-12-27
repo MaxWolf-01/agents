@@ -2,7 +2,7 @@
 // can point at his words, and has no way to say them again its own way. https://developers.openai.com/api/docs/guides/decisions
 
 import type { Decision, State } from "./core.ts";
-import { itemOf, opensWith } from "./core.ts";
+import { itemOf, left, opensWith } from "./core.ts";
 import { outwardLines } from "./outward.ts";
 
 /** How many of the talk's last lines are read. */
@@ -48,14 +48,16 @@ export async function decide(state: State, { key }: { key: string }): Promise<De
 /** The request: what the talk is about, its last lines, and what is asked of them. Exported for its checks. */
 export function asked(state: State) {
 	const open = opensWith(state).filter((item) => !item.withheld);
-	const items = [...open, ...state.answered.filter(({ id }) => !open.some((item) => item.id === id))];
+	const told = [...open, ...state.answered.filter(({ id }) => !open.some((item) => item.id === id))];
+	const items = [...told, ...left(state).filter((item) => !item.withheld && !told.some(({ id }) => id === item.id))];
 	const hand = itemOf(state, state.current ?? state.pending?.answer.item);
 	const lines = state.lines.slice(-LINES);
 	const his = lines.filter((line) => line.who === "max" && line.n > state.taken && !state.asides.includes(line.n));
 	const context = [
 		"max is playing a driving game while a voice assistant tells him what waits on him and takes his answers, each of which goes to the agent session that asked. The transcript numbers the lines; a transcription wrote them, so some words are misheard.",
 		"The items:",
-		...items.map((item, i) => `${i + 1}. ${item.title}${item === hand ? " (the one in hand)" : open.includes(item) ? "" : " (answered already; he may add to it)"}${item === hand ? "" : `\n${item.material.slice(0, GLIMPSE)}`}`),
+		...told.map((item, i) => `${i + 1}. ${item.title}${item === hand ? " (the one in hand)" : open.includes(item) ? "" : " (answered already; he may add to it)"}${item === hand ? "" : `\n${item.material.slice(0, GLIMPSE)}`}`),
+		items.length > told.length && `More of them, by name alone:\n${items.slice(told.length).map((item, i) => `${told.length + i + 1}. ${item.title}`).join("\n")}`,
 		hand && `The one in hand, whole:\n${hand.material}`,
 		state.pending && `His answer "${state.pending.answer.words}" is held back until he says yes to it. The assistant was told after line ${state.pending.after} to say back what will be done.`,
 	];
@@ -67,7 +69,7 @@ export function asked(state: State) {
 			name: "holds",
 			instructions: "What do max's latest words hold for a session that asked, be it of the item in hand or of another he names?",
 			choices: [
-				{ value: "answer", description: "An answer: approval such as \"looks good\" or \"merge it\", a refusal, a choice between the options, or a point or wish about the work itself; also where more comes with it, such as \"next\" or a goodbye." },
+				{ value: "answer", description: "An answer: approval such as \"looks good\" or \"merge it\", a refusal, a choice between the options, word that it is done already or when he will do it, or a point or wish about the work itself; also where more comes with it, such as \"next\" or a goodbye." },
 				{ value: "sound", description: "Only a sign that he listens or thinks: mhm, okay, hm, let me think." },
 				{ value: "assistant", description: "Only something for the assistant: any question, such as what it looks like or whether it works, or not now, in ten minutes, skip it, next, show me, that is all, bye." },
 				{ value: "game", description: "Only something said at the game or to somebody else in the room, such as a shout or an insult at another driver: get out of the way, come on, you idiot." },
@@ -80,13 +82,13 @@ export function asked(state: State) {
 			choices: [
 				{ value: "nothing", description: "Nothing: he only answers, reacts, makes a sound, or speaks to the game." },
 				{ value: "next", description: "To skip or leave this one, or to be told of the next. Work that is to be done next is none of it." },
-				{ value: "later", description: "To be left alone for now: not now, later, he has to concentrate on the game. Thinking the question over is nothing." },
+				{ value: "later", description: "To be left alone by the assistant for now: not now, later, he has to concentrate on the game. That he does the work itself later, such as \"I'll reboot later\", is an answer and none of it, and thinking the question over is nothing." },
 				{ value: "show", description: "To have the page opened: show me, open it, let me see it." },
 				{ value: "ask", description: "To be told something: any question, how it looks or works included, or something to look up; also where he first cut the assistant off with a stop or a wait." },
 				{ value: "end", description: "To end the talk: that is all, goodbye, bye, stop listening, also after an answer. A stop before a question only cuts the assistant off." },
 			],
 		},
-		...(items.length > 1 ? [{ type: "choice" as const, name: "item", instructions: "Which item are max's latest words about? The one in hand, unless he names another, names an option of another, or answers on another that he and the assistant just spoke of.", choices: items.map((item, i) => ({ value: String(i + 1), description: item.title })) }] : []),
+		{ type: "choice", name: "item", instructions: "Which item are max's latest words about? The one in hand, unless he names another, names an option of another, or answers on another that he and the assistant just spoke of.", choices: [...items.map((item, i) => ({ value: String(i + 1), description: item.title })), { value: "none", description: "None of these: his sessions or his work as a whole, or something that no item asks about." }] },
 		...(his.length > 1 ? [{ type: "choice" as const, name: "from", instructions: "If max's latest words answer an item, at which of his lines does that answer begin? An answer said in several breaths begins at the first of them, which may be before his latest words: \"looks good\", the assistant's \"okay\", then \"but sort it\" begins at \"looks good\". A question he asked is no part of the answer that follows it: that begins at a line after the question.", choices: his.slice(-6).map((line) => ({ value: String(line.n) })) }] : []),
 		{ type: "predicate", name: "lasting", instructions: "If the session acts on max's latest words, does something happen that reverting a commit does not undo: a deploy, a release or a publish, money spent, a message, mail or post sent in his name to another person or to the public, data deleted, a key or an account changed? A merge, a design choice or more work on a branch does not count, nor does waiting or holding back, nor work he gives: \"tell them to fix that next\" is for the agents that asked." },
 		{ type: "choice", name: "minutes", instructions: "If he wants to be left alone, for how many minutes does he say?", choices: [{ value: "unsaid", description: "He names no time." }, ...MINUTES.map((minutes) => ({ value: String(minutes) }))] },
@@ -104,7 +106,7 @@ export function asked(state: State) {
 function read(answers: Read[], items: string[], { handed, pending }: State): Decision {
 	const of = (name: string) => answers.find((answer) => answer.name === name);
 	const named = of("item")?.choice;
-	const item = named && items[Number(named) - 1];
+	const item = named === "none" ? null : named && items[Number(named) - 1];
 	const from = of("from")?.choice;
 	const minutes = Number(of("minutes")?.choice);
 	const word = of("word")?.choice;
@@ -119,7 +121,7 @@ function read(answers: Read[], items: string[], { handed, pending }: State): Dec
 		wants: (of("wants")?.choice ?? "nothing") as Decision["wants"],
 		lasting: (of("lasting")?.probability ?? 0) >= LASTING,
 		saidBack: (of("said_back")?.probability ?? 0) >= SAID_BACK && yes >= YES,
-		...(item ? { item } : {}),
+		...(item || item === null ? { item } : {}),
 		...(from ? { from: Number(from) } : {}),
 		...(minutes ? { minutes } : {}),
 		...(word === "yes" || word === "no" ? { word } : {}),

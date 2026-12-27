@@ -35,8 +35,8 @@ export interface Line {
 export interface Decision {
 	/** Whether they answer an item: a decision, a comment or a point its session is to have. */
 	answers: boolean;
-	/** Which item they are about; the one in hand where they name none. */
-	item?: string;
+	/** Which item they are about: null for none of them, and the one in hand where that is not known. */
+	item?: string | null;
 	/** The line his answer starts at; it goes on to his last. */
 	from?: number;
 	/** They are no part of any answer: a question, a wish to the voice, a shout at the game. */
@@ -270,7 +270,9 @@ const title = (state: State, id: string) => itemOf(state, id)?.title ?? "an earl
 /** Has the voice act on `text` now, over a line opened for it where none is. */
 const voice = (state: State, text: string): Effect[] => (state.line === "closed" ? [{ type: "open", say: text }] : [{ type: "instruct", text }]);
 /** What a line opens with the material of: the item in hand, and the first of those left. */
-export const opensWith = (state: State) => [...new Set([...state.items.filter(({ id }) => id === state.current), ...left(state).slice(0, OPENS_WITH)])];
+export const opensWith = (state: State) => [...new Set([...state.items.filter(({ id }) => id === state.current), ...tellable(state)])];
+/** The first of what is left that the voice may speak of. */
+const tellable = (state: State) => left(state).filter((item) => !item.withheld).slice(0, OPENS_WITH);
 
 function waiting(state: State, items: Waiting[]): [State, Effect[]] {
 	const known = new Map(state.items.map(({ id, version }) => [id, version]));
@@ -281,7 +283,7 @@ function waiting(state: State, items: Waiting[]): [State, Effect[]] {
 	const answering = [state.holding?.answer, state.pending?.answer, ...state.sending, ...state.unsent.map(({ answer }) => answer)].map((answer) => answer?.item);
 	const next = { ...state, counted: true, items: [...items, ...state.items.filter(({ id }) => answering.includes(id) && !items.some((item) => item.id === id))] };
 	const gone = state.current !== undefined && !next.items.some(({ id }) => id === state.current);
-	const news = state.line === "open" ? left(next).slice(0, OPENS_WITH).filter(({ id }) => fresh.some((item) => item.id === id) || !state.told.includes(id)) : [];
+	const news = state.line === "open" ? tellable(next).filter(({ id }) => fresh.some((item) => item.id === id) || !state.told.includes(id)) : [];
 	return [
 		{ ...next, told: [...state.told, ...news.map(({ id }) => id)], ...(gone ? { current: undefined } : {}), ...(fresh.length && !state.hushed ? { quietUntil: 0 } : {}), sending: [...state.sending, ...retried] },
 		[...news.map((item): Effect => ({ type: "know", text: `This waits on him too now.\n${materialOf(next, item)}` })), ...retried.map((answer): Effect => ({ type: "deliver", answer }))],
@@ -323,12 +325,17 @@ function tick(state: State, now: number): [State, Effect[]] {
 
 /** Brings `item` up, after `first` where there is something to say before it. */
 function bring(state: State, item: Waiting, first: string, now: number): [State, Effect[]] {
-	const say = `${first}Bring this up now, in two or three short spoken sentences: what it is about, then what it needs of him.${item.page && !item.withheld ? " Its page is on his screen now." : ""}\n${materialOf(state, item)}`;
-	const shown: Effect[] = item.page && !item.withheld ? [{ type: "show", item: item.id }] : [];
-	const next = { ...state, current: item.id, used: now, quietUntil: 0 };
-	// One he can only be told of is done once told.
-	const held = item.withheld ? { ...next, current: undefined, done: { ...state.done, [item.id]: item.version } } : next;
-	return [held, [...shown, ...voice(state, item.withheld && !pressing(held) ? `${say}\nThen: ${nothingPresses(held)}` : say)]];
+	if (item.withheld) {
+		// Told in one go, it is done: he can only be told of it.
+		const work = left(state).filter(({ withheld }) => withheld);
+		const told = { ...state, current: undefined, done: { ...state.done, ...Object.fromEntries(work.map(({ id, version }) => [id, version])) } };
+		const after = pressing(told);
+		const said = `${first}Say in one short sentence that ${work.length > 1 ? `${work.length} things at work wait` : "something at work waits"} on him, which this talk leaves to his hub. `;
+		return after ? bring(told, after, `${said}Then go on. `, now) : [{ ...told, used: now, quietUntil: 0 }, voice(state, `${said}Then: ${nothingPresses(told)}`)];
+	}
+	const say = `${first}Bring this up now, in two or three short spoken sentences: what it is about, then what it needs of him.${item.page ? " Its page is on his screen now." : ""}\n${materialOf(state, item)}`;
+	const shown: Effect[] = item.page ? [{ type: "show", item: item.id }] : [];
+	return [{ ...state, current: item.id, used: now, quietUntil: 0 }, [...shown, ...voice(state, say)]];
 }
 const nothingPresses = (state: State) => `${left(state).length ? `Nothing that presses is left, only ${left(state).length} smaller things he can ask for` : "Nothing else waits on him"}: say so in a few words, then stay silent unless he speaks.`;
 
@@ -353,19 +360,22 @@ const hush = (state: State, minutes: number | undefined, now: number): State => 
 function decided(state: State, read: Decision, now: number): [State, Effect[]] {
 	const decision = lastOf(state, "max")!.n > state.taken ? read : { ...read, answers: false };
 	const about = decision.item ?? state.current;
-	const item = itemOf(state, about);
+	const item = decision.item === null ? undefined : itemOf(state, about);
 	// Where what he said begins: not after the lines this reading is of.
 	const first = Math.min(decision.from ?? Infinity, state.fresh);
 	const { handed: ask } = state;
-	const asks = ask !== undefined && decision.wants === "ask";
-	const wants = asks ? "nothing" : decision.wants;
+	// What he answers or tells that is about no item has no session to go to: the mind takes it.
+	const asks = ask !== undefined && (decision.wants === "ask" || (decision.answers && !item));
+	const wants = asks && decision.wants === "ask" ? "nothing" : decision.wants;
 	const settled: Effect[] = asks
-		? [{ type: "ask", ask, ...(about === undefined ? {} : { item: about }), words: textOf(state.lines.filter((line) => line.who === "max" && line.n >= first)) }]
+		? [{ type: "ask", ask, ...(item ? { item: item.id } : {}), words: textOf(state.lines.filter((line) => line.who === "max" && line.n >= Math.min(first, breath(state)))) }]
 		: // Whatever else he wants, the voice need not wait for the hypervisor.
 			ask
 			? [{ type: "know", ask, text: "Nothing had to be looked up. Answer him yourself if he expects an answer." }]
 			: [];
-	let next: State = { ...state, handed: undefined, asking: asks ? [...state.asking, ask] : state.asking, ending: wants === "end" || (state.ending && (wants === "nothing" || wants === "later")) };
+	// One further down his queue: the voice has read no more of it than its name.
+	if (item && !item.withheld && state.line === "open" && !state.told.includes(item.id)) settled.push({ type: "know", text: `He speaks of this one.\n${materialOf(state, item)}` });
+	let next: State = { ...state, told: item ? [...new Set([...state.told, item.id])] : state.told, handed: undefined, asking: asks ? [...state.asking, ask] : state.asking, ending: wants === "end" || (state.ending && (wants === "nothing" || wants === "later")) };
 	const and = ([after, effects]: [State, Effect[]]): [State, Effect[]] => [after, [...settled, ...effects]];
 
 	if (state.pending && !state.holding && !decision.answers) {
@@ -398,6 +408,13 @@ function decided(state: State, read: Decision, now: number): [State, Effect[]] {
 	if (wants === "later") return and(goOn(hush(next, decision.minutes, now), "", now));
 	if (wants === "end") return and(goOn(next, "", now));
 	return and(next.ending ? goOn(next, "", now) : [next, []]);
+}
+
+/** The first of the lines he said since the voice last spoke, and since his last answer: a question takes him several breaths. */
+function breath(state: State): number {
+	const last = lastOf(state, "max")!.n;
+	const before = state.lines.findLast((line) => line.who === "voice" && line.n < last)?.n ?? 0;
+	return state.lines.find((line) => line.who === "max" && line.n > Math.max(before, state.taken))?.n ?? last;
 }
 
 /** Where what he says from line `from` on answers `item`, and his answer to another has not left: that one goes out with the lines before, or he is told that it did not. */

@@ -64,9 +64,39 @@ export interface Item {
 	lapses?: number;
 }
 
-/** What waits on max now, and the hosts whose items are missing since their hub does not answer. */
+/** One of his sessions that has not ended, as its hub shows it. */
+export interface Session {
+	/** The hub's key of it. */
+	unit: string;
+	/** What he calls it by; "" where mx keeps no record of it. */
+	code: string;
+	title: string;
+	short: string;
+	project: string;
+	/** "waiting" is held up in its own window, by what `stuck` says. */
+	state: string;
+	stuck: string;
+	/** The headline of its last turn. */
+	said: string;
+	/** Whether a run of its turn, or a job it waits for, is under way. */
+	working: boolean;
+	jobs: number;
+	/** Epoch seconds. */
+	last: number;
+	asks: Pick<Ask, "handle" | "kind" | "headline" | "detail">[];
+	tickets: string[];
+	/** How full its context is, in percent. */
+	used?: number;
+	dir?: string;
+	/** Where its session page lies if it has one, as a file:// address on its host. */
+	page?: string;
+	peer?: string;
+}
+
+/** What waits on max now, his sessions, and the hosts whose items are missing since their hub does not answer. */
 export interface Queue {
 	items: Item[];
+	sessions: Session[];
 	peers: string[];
 	silent: string[];
 }
@@ -85,11 +115,33 @@ const CHANGES = new Set(["code", "disk", "life", "reached"]);
 
 /** The hub's answer to `/api/hub`, as far as the queue is read from it. */
 interface HubIndex {
-	units: { unit: string; session: string | null; resume?: string; worked_on?: string[]; project?: string; title: string; asks?: Ask[] }[];
+	units: Unit[];
 	life?: { items: { id: string; source: string; title: string; detail?: string; at?: number; due?: number }[] };
 	queue?: Record<string, { sig: string; dismissed?: boolean; place?: [number, number] | null }>;
 	peers?: string[];
 	unreachable?: unknown;
+}
+interface Unit {
+	unit: string;
+	session: string | null;
+	resume?: string;
+	worked_on?: string[];
+	project?: string;
+	title: string;
+	asks?: Ask[];
+	state?: string;
+	dismissed?: boolean;
+	short?: string;
+	called?: string;
+	status_line?: string;
+	last?: number;
+	waiting_for?: string | null;
+	tty_job?: unknown;
+	runs?: unknown[];
+	background?: { watcher?: boolean }[];
+	context?: { used_percentage?: number } | null;
+	/** Its account's directory, under which its session page lies. */
+	account?: string;
 }
 interface Ask {
 	handle: string;
@@ -110,8 +162,9 @@ export async function waiting(config: HubConfig, store: string): Promise<Queue> 
 	const theirs = await Promise.all(peers.map((peer) => get(config, `${relayed(peer)}/api/hub`).catch(() => undefined)));
 	const answered = theirs.flatMap((index, i) => (index && !index.unreachable ? [itemsOf(index, peers[i])] : []));
 	const held = judgments(store);
+	const sessions = [sessionsOf(own), ...theirs.map((index, i) => (index ? sessionsOf(index, peers[i]) : []))].flat();
 	const items = [itemsOf(own), ...answered].flat().map((item) => (held[item.id]?.of === item.version ? { ...item, judged: held[item.id], lapses: lapse(item, held[item.id]) } : item));
-	return { items, peers, silent: peers.filter((_, i) => !theirs[i] || theirs[i].unreachable) };
+	return { items, sessions, peers, silent: peers.filter((_, i) => !theirs[i] || theirs[i].unreachable) };
 }
 
 /** Whether the hypervisor has to judge `item`: nothing did as it stands, or its deadline has come much closer since. */
@@ -278,7 +331,7 @@ function itemsOf(index: HubIndex, peer?: string): Item[] {
 					unblocks: plain(ask.unblocks ?? ""),
 					since: ask.written || undefined,
 					links: (ask.links ?? []).map(({ text, href }) => ({ text: plain(text), href })),
-					asked: { unit: unit.unit, handle: ask.handle, dir: /^cd (.+?) && /.exec(unit.resume ?? "")?.[1], tickets: unit.worked_on ?? [], ...(peer === undefined ? {} : { peer }) },
+					asked: { unit: unit.unit, handle: ask.handle, ...dirOf(unit), tickets: unit.worked_on ?? [], ...(peer === undefined ? {} : { peer }) },
 				}),
 			})),
 		);
@@ -293,6 +346,32 @@ function itemsOf(index: HubIndex, peer?: string): Item[] {
 		return mark?.dismissed ? [] : [{ ...item, ...(mark?.place ? { placed: mark.place } : {}) }];
 	});
 }
+
+/** The sessions that run on one host, less those he put aside. */
+function sessionsOf(index: HubIndex, peer?: string): Session[] {
+	return index.units
+		.filter((unit) => unit.session && unit.state !== undefined && unit.state !== "ended" && !unit.dismissed)
+		.map((unit) => ({
+			unit: unit.unit,
+			code: unit.called ?? "",
+			title: plain(unit.title),
+			short: unit.short ?? "",
+			project: unit.project ?? "",
+			state: unit.tty_job ? "waiting" : unit.state!,
+			stuck: unit.tty_job ? "a job of its own waits on what he types into it" : (unit.waiting_for ?? ""),
+			said: plain(unit.status_line ?? ""),
+			working: Boolean(unit.runs?.length || unit.background?.some(({ watcher }) => !watcher)),
+			jobs: unit.background?.length ?? 0,
+			last: unit.last ?? 0,
+			asks: (unit.asks ?? []).map(({ handle, kind, headline, detail }) => ({ handle, kind, headline: plain(headline), detail: plain(detail) })),
+			tickets: unit.worked_on ?? [],
+			...(unit.context?.used_percentage === undefined ? {} : { used: unit.context.used_percentage }),
+			...dirOf(unit),
+			...(unit.account ? { page: `file://${unit.account}/session-pages/${unit.session}/index.html` } : {}),
+			...(peer === undefined ? {} : { peer }),
+		}));
+}
+const dirOf = ({ resume }: Unit) => ({ dir: /^cd (.+?) && /.exec(resume ?? "")?.[1] });
 
 /** `item` with its version: a digest of what a judgment of it rests on, so not of when its record was written. */
 function versioned(item: Omit<Item, "version" | "judged">): Item {
