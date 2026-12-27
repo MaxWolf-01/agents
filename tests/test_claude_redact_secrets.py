@@ -13,10 +13,9 @@ import time
 from pathlib import Path
 
 import pytest
+from check import ROOT_BIN, bin_module, checked
 from hypothesis import assume, given
 from hypothesis import strategies as st
-
-from check import ROOT_BIN, bin_module, checked
 
 redactor = bin_module("claude-redact-secrets", where=ROOT_BIN)
 
@@ -263,10 +262,21 @@ def test_only_transcripts_past_the_age_are_scanned_and_the_newer_are_counted(tmp
     for left_out in (".credentials.json", "plugins/a.jsonl", "projects/node_modules/b.jsonl", "statsig/c", ".git/d"):
         transcript(tmp_path, "", 11, left_out)
     (tmp_path / "link").symlink_to(old)
-    assert redactor.collect_files(tmp_path, "transcripts", 10) == ([old, deep, history], 1)
-    files, newer = redactor.collect_files(tmp_path, "all", 10)
+    assert redactor.collect_files(tmp_path, "transcripts", 10) == ([old, deep, history], 1, 0)
+    files, newer, _ = redactor.collect_files(tmp_path, "all", 10)
     assert (set(files), newer) == ({old, deep, history, other}, 1)
     assert len(redactor.collect_files(tmp_path, "transcripts", 0)[0]) == 4
+
+
+def test_a_session_that_runs_keeps_its_transcripts_as_they_are(tmp_path: Path, capsys: pytest.CaptureFixture):
+    of = {"runs": os.getpid(), "ended": 2**22 + 1}  # past the largest pid Linux gives
+    for session, pid in of.items():
+        transcript(tmp_path, json.dumps({"pid": pid, "sessionId": session}), name=f"sessions/{session}.json")
+    texts = {session: [transcript(tmp_path, KEY, name=f"projects/a/{name}.jsonl") for name in (session, f"{session}/subagents/agent-1")] for session in of}
+    said = run(capsys, tmp_path, apply=True)
+    assert "2 as a running session's" in said
+    assert [p.read_text() for p in texts["runs"]] == [KEY] * 2
+    assert [p.read_text() for p in texts["ended"]] == [marker("github_token", KEY)] * 2
 
 
 def test_no_report_prints_a_credential_whole(tmp_path: Path, capsys: pytest.CaptureFixture):
