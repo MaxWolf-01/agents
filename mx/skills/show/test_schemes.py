@@ -194,7 +194,7 @@ def test_a_scheme_is_shown_picked_kept_and_followed(browser, playwright, tmp_pat
 
 
 REAL = r"""
-import functools, http.server, json, sys, threading
+import functools, http.server, json, os, sys, threading
 from playwright.sync_api import sync_playwright
 
 root, *paths = sys.argv[1:]
@@ -204,7 +204,8 @@ server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Qui
 threading.Thread(target=server.serve_forever, daemon=True).start()
 seen = {}
 with sync_playwright() as pw:
-    context = pw.chromium.launch().new_context(viewport={"width": 700, "height": 700}, color_scheme="light")
+    browser = pw.chromium.launch(args=[f"--mx-run={os.environ.get('MX_RUN') or os.getcwd()}"])
+    context = browser.new_context(viewport={"width": 700, "height": 700}, color_scheme="light")
     context.set_default_timeout(10_000)
     for path in paths:
         page, threw = context.new_page(), []
