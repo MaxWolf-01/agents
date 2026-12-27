@@ -38,7 +38,7 @@ What a scheme sets:
 | --- | --- |
 | `ground` | the page, and running code |
 | `ground-2` | the filled surface: an input, a figure, a code block, the heads and gaps of a diff |
-| `over` | what floats over the page: a card, a menu, a tooltip, a dialog |
+| `over` | what content scrolls beneath, or what floats: a sticky bar, a card, a menu, a tooltip, a dialog |
 | `edge` | hairlines |
 | `faint` | what may be passed over: comments in code, line numbers, a placeholder |
 | `muted` | secondary text: meta, captions, chrome, summaries |
