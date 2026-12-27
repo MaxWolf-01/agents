@@ -126,8 +126,9 @@ def groups_right(got: object, held: int) -> bool:
 
 # ── asking ───────────────────────────────────────────────────────────────────
 
-Ask = Callable[[Step, str], str | None]
-"""What the model answers to a prompt under a step's system prompt; None where the call brought no answer."""
+Ask = Callable[[Step, str, str], str | None]
+"""What the model answers to a prompt under a step's system prompt, asked for the reason given (`model-runs run --because`); None
+where the call brought no answer."""
 
 
 class Reading:
@@ -154,15 +155,18 @@ class Reading:
         """What the model said of each of `shown`, None of one that stayed unread; exits where too many did."""
         keys = [step.key(one) for one in shown]
         tries = dict.fromkeys(keys, 0)
+        why = dict.fromkeys(keys, "first")  # what became of the last call on each, as `model-runs run --because` names it
         text = dict(zip(keys, shown))
         waited = 0.0
         pause = iter(PAUSES)
         while todo := [k for k in text if k not in self.got and tries[k] < TRIES]:
             batches = [todo[i:i + step.batch] for i in range(0, len(todo), step.batch)]
-            came = list(self.pool.map(lambda batch: self.batch(step, batch, [text[k] for k in batch]), batches))
-            for batch in (b for b, answered in zip(batches, came) if answered):
+            because = lambda batch: min((why[k] for k in batch), key=("checks", "cut-off", "first").index)
+            came = list(self.pool.map(lambda batch: self.batch(step, batch, [text[k] for k in batch], because(batch)), batches))
+            for batch, answered in ((b, a) for b, a in zip(batches, came) if a is not None):
                 for k in batch:
-                    tries[k] += 1
+                    tries[k] += answered
+                    why[k] = "checks" if answered else "cut-off"
             if any(came):
                 waited, pause = 0.0, iter(PAUSES)
                 continue
@@ -178,11 +182,11 @@ class Reading:
             sys.exit(f"{unread} of {len(text)} stayed unread after {TRIES} answers each")
         return [self.got.get(k) for k in keys]
 
-    def batch(self, step: Step, keys: list[str], shown: list[str]) -> bool:
-        """Ask about one batch and keep what can be used; whether an answer came."""
+    def batch(self, step: Step, keys: list[str], shown: list[str], because: str) -> bool | None:
+        """Ask about one batch and keep what can be used; whether an answer came, None where the dead line was not asked."""
         if self.silent >= BESIDE:
-            return False
-        answer = self.ask(step, "\n\n".join(f"### {n}\n{one}" for n, one in enumerate(shown, 1)))
+            return None
+        answer = self.ask(step, "\n\n".join(f"### {n}\n{one}" for n, one in enumerate(shown, 1)), because)
         with self.lock:
             self.silent = 0 if answer is not None else self.silent + 1
             if answer is None:
@@ -211,9 +215,10 @@ def entries(answer: str, field: str, asked: int) -> list:
 STARTING = threading.Lock()  # held while a model run is started, and for good once the reading is stopped
 
 
-def ask_model(step: Step, prompt: str) -> str | None:
+def ask_model(step: Step, prompt: str, because: str) -> str | None:
     with STARTING:
-        run = subprocess.Popen([str(MODEL_RUNS), "run", "--site", "retro-read-messages", "--model", step.model, "--effort", step.effort, "--bare",
+        run = subprocess.Popen([str(MODEL_RUNS), "run", "--site", "retro-read-messages", "--kind", "understand", "--because", because,
+                                "--model", step.model, "--effort", step.effort, "--bare",
                                 "--apart", "--unsaved", "--timeout", str(step.timeout), "--system-prompt", step.system],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     answer, said = run.communicate(prompt)

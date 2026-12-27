@@ -76,6 +76,7 @@ tr '\\n' ' ' >> {t / "told"}; echo >> {t / "told"}
 (t / "accounts.toml").write_text('accounts = ["alpha", "beta"]\n')
 (t / "settings.toml").write_text(f'agent_repos = ["{agent}"]\nruns_log = "{runs}"\n')
 env = os.environ | uv_homes() | {"HOME": str(home), "PATH": f"{stubs}:{os.environ['PATH']}", "QUOTA_SPENDER_DIR": str(state_dir),
+                         "XDG_STATE_HOME": str(t / "xdg"),
                          "QUOTA_SPENDER_API": f"http://127.0.0.1:{server.server_port}",
                          "QUOTA_SPENDER_TELL": str(stubs / "hv-tell"),
                          "QUOTA_SPENDER_ACCOUNTS": str(t / "accounts.toml")}

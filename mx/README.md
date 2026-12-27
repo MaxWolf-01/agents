@@ -7,7 +7,7 @@ mx is a plugin for Claude Code and Antigravity for working with many agents at o
 - **Dispatch**: one orchestrator hands each ticket to a fresh worker in a worktree of its own, on this machine or another, and lands what comes back.
 - **The review page and the show**: a landing reaches you as a diff with the agent's reasoning on the lines it concerns, which [`diffview`](bin/diffview) renders, and, unless the diff makes the change plain, a page explaining what was built.
 - **The session page**: one page per session you sit at, with what waits on you, what comes next and, at the top of its timeline, what the agent does now.
-- **Commands and hooks**: the scripts under [`bin/`](bin/) that skills call, and the hooks that keep the session page, the context checkpoint and Antigravity's list of running sessions current, wired in [`hooks/hooks.json`](hooks/hooks.json) for Claude Code and in [`hooks.json`](hooks.json) for Antigravity.
+- **Commands and hooks**: the scripts under [`bin/`](bin/) that skills call, and the hooks that keep the session page, each session's record, the context checkpoint and Antigravity's list of running sessions current, wired in [`hooks/hooks.json`](hooks/hooks.json) for Claude Code and in [`hooks.json`](hooks.json) for Antigravity.
 
 Tests, the `tracker` and `dispatch` scripts, which refuse what the rules forbid, and a reviewer in a fresh context catch what a machine can check; what needs you is put in front of you as something to look at, at a few numbered stops.
 
@@ -64,10 +64,11 @@ The [reading list](../resources/README.md) has everything collected in December 
 - `session-message`: give an agent's session a message from outside it, as `job` does when a job ends.
 - `critic-report`: whether the user rejects fewer of the design questions a critic read first.
 - `shown`: every page, prototype and build you were shown, with what made and read it, your words on each round, and what became of it; `--by model` compares them, and `--by page-reader` the two page readers a coin decides between.
-- `render-lint`, `house-css`, `cold-read`, `browsers`, `blind-test`: lint a rendered page, put the house's fonts and tokens into one, have a model that did not make it name what a person would stop at, list or kill the browsers a run launched, and render a blind test (`/mx:show`, `/mx:grilling`).
+- `render-lint`, `house-css`, `cold-read`, `browsers`, `blind-test`: lint a rendered page, put the house's fonts and tokens into one, have a model that did not make a page, a document or a source file name what a person would stop at in it, list or kill the browsers a run launched, and render a blind test (`/mx:show`, `/mx:grilling`).
 - `glossary-lint`: check a `GLOSSARY.md` (`/mx:domain-modelling`).
 - `change-summary`: a cold reader's summary of a diff, for a PR (`/mx:github`).
 - `pick-model`: the model, effort and subscription a piece of work goes to, by its kind and what each subscription has left.
+- `plan-use`: how much of each subscription a span of time took, from the readings made on this host.
 - `model-runs`, `retro`: the log of model runs, and the retro that reads it.
 - `job`: run a long command in tmux and be told how it ended (`/mx:tmux`).
 - `container-hub`: the hub tab. `container-hub --port 8377` serves it at http://127.0.0.1:8377, and `container-hub open` hands it a page.
@@ -75,6 +76,7 @@ The [reading list](../resources/README.md) has everything collected in December 
 - `hosts`: the machines that run workers, what each has free, and where the next worker goes, from a list in `~/.config/machines.json`.
 - `ratings`: rate a folder of files or texts one at a time in the browser.
 - `notify`: a desktop notification that stays up while something waits on you, with a button to its tmux session.
+- `sessions`: what this machine's sessions are and do. `sessions id` prints the id mx gave the one it runs in, whose code, its first four signs or a few more, you call it by; `sessions records` finds one on any machine by its id, a name it has or had, or a context's id, and `sessions free` lets a second window go on with it.
 - `session-index`: name, tag and search past Claude Code sessions.
 - `ccx`, short for `extract-conversation.py`: a Claude Code session's conversation as text, without its tool calls.
 - `gh-asset`: upload an image for a GitHub PR or issue.

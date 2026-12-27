@@ -98,6 +98,8 @@ class World:
     landings: list[landing.Landed] = field(default_factory=list)  # what GitHub is found to have landed
     env: dict[str, str] = field(default_factory=dict)
     runner: str = ""
+    session: str = ""
+    now: str = "2026-10-06T08:00:00+00:00"
     installed: bool = True  # `hosts` on PATH
     terminal: tuple[int, int] | None = None
     typed: str = ""  # stdin
@@ -130,7 +132,7 @@ class World:
     def play(self, *argv: str) -> int:
         """The exit status of `dispatch <argv>`, what it said and printed since the last one kept."""
         self.ran, self.given, self.said, self.printed, self.waits, self.on_stdout = [], [], [], [], [], []
-        caller = steps.Caller(ME, Path("/home/agent"), self.env, Path("/mx/skills/dispatch"), 7, self.runner)
+        caller = steps.Caller(ME, Path("/home/agent"), self.env, Path("/mx/skills/dispatch"), self.session, 7, self.runner)
         try:
             return self.perform(steps.dispatched(argv[0], list(argv[1:]), caller))
         except steps.Died as died:
@@ -277,6 +279,9 @@ class World:
         self.said.append(step.line)
         self.waits.append((step.what, step.seconds))
         self.waited()
+
+    def on_now(self, step: steps.Now) -> str:
+        return self.now
 
     def on_become(self, step: steps.Become) -> None:
         self.ran.append(" ".join(step.command))
