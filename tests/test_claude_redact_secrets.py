@@ -11,6 +11,7 @@ import os
 import string
 import subprocess
 import time
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -239,11 +240,14 @@ def test_every_copy_of_a_found_credential_goes_the_ones_no_rule_matched_too(tmp_
     assert KEY not in path.read_text()
 
 
-def test_a_credential_that_holds_another_is_replaced_whole(tmp_path: Path):
+def test_a_credential_that_holds_another_is_replaced_and_logged_as_itself(tmp_path: Path, capsys: pytest.CaptureFixture):
     inner = "aB3dE5fG7hJ9kL2m"
     path = transcript(tmp_path, f"SECRET={inner}\nPASSWORD={inner}Xy8Zw\n")
-    redactor.process(path, redactor.RULES, Unwritten)
-    assert path.read_text() == f"SECRET={marker('env_assignment', inner)}\nPASSWORD={marker('env_assignment', inner + 'Xy8Zw')}\n"
+    run(capsys, tmp_path, apply=True)
+    of_run, *replaced = logged(tmp_path)
+    marks = [marker("env_assignment", secret, of_run["run"]) for secret in (inner, inner + "Xy8Zw")]
+    assert path.read_text() == f"SECRET={marks[0]}\nPASSWORD={marks[1]}\n"
+    assert {entry["hash"]: entry["lines"] for entry in replaced} == {marks[0].split(":")[2]: [1], marks[1].split(":")[2]: [2]}
 
 
 def test_applying_keeps_the_files_age_and_mode_and_every_byte_that_is_no_utf8(tmp_path: Path):
@@ -313,17 +317,21 @@ def test_a_session_that_runs_keeps_its_transcripts_as_they_are(tmp_path: Path, c
 def test_the_log_says_which_lines_of_which_file_a_run_replaced_and_holds_no_credential(tmp_path: Path, capsys: pytest.CaptureFixture):
     blob = "A" * 30
     first = transcript(tmp_path, f"GH_TOKEN={KEY}\nnothing\n{blob}{KEY}{blob} and {KEY}\n", name="projects/a/1.jsonl")
-    second = transcript(tmp_path, f"\n{OTHER}\n", name="projects/a/2.jsonl")
+    second = transcript(tmp_path, f"\n{KEY}:{OTHER}\n", name="projects/a/2.jsonl")  # one in the place of the other's name
+    began = datetime.now().astimezone().replace(microsecond=0)
     transcript(tmp_path, "nothing\n", name="projects/a/3.jsonl")
     assert "logged in" in run(capsys, tmp_path, apply=True)
     of_run, *replaced = logged(tmp_path)
     assert of_run["options"]["apply"] is True and of_run["commit"] == "c" * 40
+    assert began <= datetime.fromisoformat(of_run["ts"]) <= datetime.now().astimezone()
     short = lambda secret: hashlib.sha256(secret.encode()).hexdigest()[:8]
     assert replaced == [
-        {"file": str(first), "kind": "github_token", "hash": short(KEY), "variable": "GH_TOKEN", "lines": [1, 3]},
-        {"file": str(second), "kind": "npm_token", "hash": short(OTHER), "variable": None, "lines": [2]}]
+        {"file": str(first), "kind": "github_token", "hash": short(KEY), "lines": [1, 3]},
+        {"file": str(second), "kind": "github_token", "hash": short(KEY), "lines": [2]},
+        {"file": str(second), "kind": "npm_token", "hash": short(OTHER), "lines": [2]}]
     assert first.read_text().count(marker("github_token", KEY, of_run["run"])) == 3
-    assert KEY not in "".join(p.read_text() for p in logs(tmp_path).iterdir())
+    log = "".join(p.read_text() for p in logs(tmp_path).iterdir())
+    assert KEY not in log and OTHER not in log
 
 
 @pytest.mark.full_path
