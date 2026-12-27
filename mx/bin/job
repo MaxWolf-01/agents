@@ -1022,7 +1022,7 @@ waits_on_max() {
 # One reminder at each mark, each waiting to be taken until the next is due; and word of the runner's own end, should it be
 # killed, since nothing else would tell of the job again.
 remind() {
-    local marks=() i due next ends event= detail calling= agent
+    local marks=() i due next left ends event= detail calling= agent
     trap '' TERM  # `job stop` sends it to the runner's whole group, and the command may live on
     if [ "$call" = 1 ]; then
         calling=$JOB_CALLER
@@ -1036,16 +1036,16 @@ remind() {
         ends_in "$(( due > 0 ? due : 0 ))"
         until_runner_ends "$ends"
         [ "$event" = deadline ] || break
-        next=${marks[i+1]-}
-        # The next one is due already, and says all that this one would.
-        [ -z "$next" ] || [ "$(( started + next ))" -gt "$EPOCHSECONDS" ] || continue
         # A call that has not returned holds its agent, and tells it of the job itself.
         [ "$call" = 0 ] || [ -d "$dir/claim" ] || continue
         answered || learn_whose
         agent=$(metaval agent "$meta")
         [ -n "$agent" ] || return
-        message "Job $name is still running" ", $(span "${marks[i]}") after it started: \`$(said_command)\`. \`job log $name\` shows its output. $(next_reminder "$next")" \
-            "$(( ${next:-$(( marks[i] + message_wait ))} - marks[i] ))"
+        next=${marks[i+1]-}
+        left=$(( next ? started + next - EPOCHSECONDS : message_wait ))
+        # The next one is due already, and says all that this one would.
+        [ "$left" -gt 0 ] || continue
+        message "Job $name is still running" ", $(span "${marks[i]}") after it started: \`$(said_command)\`. \`job log $name\` shows its output. $(next_reminder "$next")" "$left"
     done
     [ "$event" = gone ] || until_runner_ends
     ! call_tells || return

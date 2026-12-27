@@ -1103,7 +1103,7 @@ check "a --tty job whose pane is closed tells its end" "Job jt-hangup-tty ended 
 
 # --- a reminder says when the next one comes
 
-# first_reminder <job> <run or call> [<flag>...]: all that the job's agent has heard once its first reminder is there.
+# first_reminder <job> <run or call> [<flag>...]: the first message that the job's agent hears.
 first_reminder() {
     PATH=$scratch/stand-in:$PATH HEARD=$scratch/$1.heard "$job" "$2" "$1" "${@:3}" -- sleep "6161.$$" >/dev/null
     until_there "$scratch/$1.heard"
@@ -1134,6 +1134,8 @@ check "with the day, where that is another" \
 check "the last says that it is" "Job jt-next-none is still running, 1 s after it started. This is the last reminder." "$(cat "$scratch/next-none")"
 check "and of marks that passed before one could be told, the latest alone is, so that none names a time that is over" \
     "Job jt-next-passed is still running, 3 s after it started. The next reminder comes 10 min after it started, at $(clock jt-next-passed 600)." "$(cat "$scratch/next-passed")"
+waits=$(cut -d'|' -f6 "$scratch/jt-next-passed.heard")
+check "which waits to be taken until the next is due, however late it is itself" yes "$([ "$waits" -gt 0 ] && [ "$waits" -le 596 ] && echo yes || echo "$waits s")"
 for each in call run day none passed; do "$job" rm "jt-next-$each" >/dev/null; done
 
 # --- a job whose success nothing waits on
