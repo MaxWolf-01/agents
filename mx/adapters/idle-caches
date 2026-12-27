@@ -59,10 +59,10 @@ from transcripts import loaded  # noqa: E402
 
 TIMES, EVERY = 4, 50.0  # renewals of a pause, and the minutes of idleness before each
 WORTH = 60_000  # tokens of context from which a renewal is worth its run
-LIMIT = 60  # seconds a renewal may take
+LIMIT = 180  # seconds a renewal may take, which one that writes the context anew can come near
 SILENT = 900  # seconds without a pass from which `show` says that nothing runs them
-MODEL_RUNS = Path(__file__).resolve().parents[1] / "skills" / "model-runs" / "model-runs"
-
+# With the time in it, so that each renewal reads the session's own cache: one that asks as the last did reads what that one left.
+ASKS = "Reply with ok and nothing else. The time is {:.0f}."
 OPEN, ENDED, OFF = "open.json", "pauses.jsonl", "off"
 
 app = SubcommandApp()
@@ -207,15 +207,15 @@ def calls_of(harness: str, home: Path, context: str) -> Iterator[base_harness.Ca
 
 
 def renewed(idle: Idle) -> dict:
-    """What came of one renewal. It runs where the session does and in the environment its process was started in, whose
-    account and profile the cache belongs to."""
+    """What came of one renewal. It runs where the session was started, and in the environment its process was: the cache
+    belongs to that account, and the prompt opens with what that directory's project gives it."""
     session, at = idle.session, time.time()
     adapter = base_harness.ADAPTERS[base_harness.harness_of(session)]
     try:
         environment = dict(entry.split("=", 1) for entry in (base_harness.proc(session.pid) / "environ").read_text(errors="surrogateescape").split("\0") if "=" in entry)
-        run = subprocess.run([str(MODEL_RUNS), "run", "--site", "idle-cache", "--about", str(adapter.transcript_of(session.home, session.id)), "--json", "--timeout", str(LIMIT),
+        run = subprocess.run([str(base_harness.MODEL_RUNS), "run", "--site", "idle-cache", "--about", str(adapter.transcript_of(session.home, session.id)), "--json", "--timeout", str(LIMIT),
                               "--model", idle.last.model, *adapter.renewal(session.id)],
-                             input="Reply with ok and nothing else.", env=environment, cwd=session.cwd or idle.record["cwd"], capture_output=True, text=True)
+                             input=ASKS.format(at), env=environment, cwd=session.cwd, capture_output=True, text=True)
     except OSError as why:  # its process or its directory is gone
         return {"at": at, "failed": str(why)}
     if run.returncode:

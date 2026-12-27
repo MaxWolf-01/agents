@@ -32,6 +32,7 @@ class World:
         self.read_at: dict[str, float] = {}  # when each session's prompt was last read or written
         self.lives, self.size = 3600, 500_000
         self.asked: list[tuple[int, list[str], dict[str, str], str]] = []  # each renewal: the minute, its command, environment and directory
+        self.prompts: list[str] = []
         self.fails = ""
 
     def session(self, kind: type[Harness] = Claude, turns: bool = True) -> Harness:
@@ -63,8 +64,9 @@ class World:
         kind = {3600: "ephemeral_1h_input_tokens", 300: "ephemeral_5m_input_tokens"}[self.lives]
         return {"input_tokens": 2, "cache_read_input_tokens": read, "cache_creation_input_tokens": wrote, "cache_creation": {kind: wrote}}
 
-    def ran(self, command: list[str], env: dict[str, str], cwd: object, **_: object) -> subprocess.CompletedProcess:
+    def ran(self, command: list[str], input: str, env: dict[str, str], cwd: object, **_: object) -> subprocess.CompletedProcess:
         self.asked.append((round((self.now - self.began) / MINUTE), command, env, str(cwd)))
+        self.prompts.append(input)
         if self.fails:
             return subprocess.CompletedProcess(command, 1, "", self.fails)
         used = self.call(command[command.index("--fork") + 1])
@@ -120,6 +122,12 @@ def test_a_session_that_goes_on_within_an_hour_of_the_last_of_four_renewals_find
         (at * MINUTE, 500_000, 300, False, 0.1) for at in renewed_at]
     record = base_harness.by_context(session.context)
     assert (pause["session"], pause["code"], pause["context"], pause["size"]) == (record["id"], record["code"], session.context, 500_302)
+
+
+def test_no_two_renewals_ask_the_same_since_the_second_would_read_what_the_first_left_in_the_cache(world: World) -> None:
+    world.session()
+    world.until(200)
+    assert len(set(world.prompts)) == 4
 
 
 def test_the_number_and_the_time_of_the_renewals_are_a_setting(world: World) -> None:
