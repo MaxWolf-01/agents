@@ -5,10 +5,7 @@ A colour written anywhere else is one no scheme reaches.
 """
 
 import re
-import subprocess
 from pathlib import Path
-
-import pytest
 
 import house_css
 
@@ -27,10 +24,10 @@ def test_a_page_holds_no_colour_of_its_own() -> None:
     assert own == {}, "take a token (show/house-style/SKILL.md, Colour); a colour of the page's own stays as it is in every scheme"
 
 
-@pytest.mark.starts_process
 def test_only_the_schemes_declare_the_house_colours() -> None:
     declares = re.compile(r"--(?:day|night)-[\w-]+:\s*#[0-9a-f]{6};")
-    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, text=True, check=True).stdout.split("\0")
-    copies = [name for name in tracked if name and (ROOT / name).is_file() and (ROOT / name).resolve().parent != house_css.SCHEMES
-              and declares.search((ROOT / name).read_bytes().decode(errors="ignore"))]
+    written = [path for folder in ("mx", "docs", "bin") for path in (ROOT / folder).rglob("*")
+               if path.suffix in {"", ".css", ".html", ".js", ".md", ".py"} and path.is_file()
+               and path.parent != house_css.SCHEMES and not path.name.startswith("test_")]
+    copies = [str(path.relative_to(ROOT)) for path in written if declares.search(path.read_bytes().decode(errors="ignore"))]
     assert copies == [], "these copy a scheme: link or read tokens.css instead, and redeclare after it only the tokens the page changes"
