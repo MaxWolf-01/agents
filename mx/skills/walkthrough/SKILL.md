@@ -1,6 +1,6 @@
 ---
 name: walkthrough
-description: Take the user through steps only they can perform, one at a time in the chat. Use when a task needs their hands: a hardware key, a secret only they can type, a third-party dashboard, a phone or another device, a live migration or cutover.
+description: "Take the user through steps only they can perform, one at a time in the chat. Use when a task needs their hands: a hardware key, a secret only they can type, a third-party dashboard, a phone or another device, a live migration or cutover."
 ---
 
 # Walkthrough
