@@ -32,7 +32,7 @@ function told(item: Item, pageOf: (href: string, peer?: string) => string, now: 
 	const version = `${item.version}${item.due !== undefined && item.due * 1000 < now + DUE_MS ? " due" : ""}`;
 	const ago = (at: number) => `${age(now - at * 1000)} ago`;
 	const minor = rank(item) === 3 || (rank(item) === 4 && item.kind === "life");
-	if (namesWork(item)) return { id, version, ...(minor ? { minor } : {}), withheld: true, title: "something at work", material: "" };
+	if (namesWork(item) || namesWork(session)) return { id, version, ...(minor ? { minor } : {}), withheld: true, title: "something at work", material: "" };
 	const link = item.links[0];
 	const lines = [
 		`Item "${item.title}"`,

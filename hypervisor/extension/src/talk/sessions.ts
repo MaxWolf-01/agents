@@ -2,6 +2,7 @@
 // and the code he calls one by. All of it is the hub's.
 
 import type { Session } from "../queue.ts";
+import { age } from "../time.ts";
 import { COMMON, spelt } from "./names.ts";
 import { namesWork } from "./outward.ts";
 
@@ -55,7 +56,7 @@ export function named(sessions: Session[], said: string): Session[] {
 	const open = sessions.filter((session) => !namesWork(session));
 	const sign = spelt(said);
 	const signs = ({ code, unit }: Session) => [code, unit.replaceAll("-", "")].filter((one) => one !== "");
-	const exact = sign.length < 4 ? [] : open.filter((session) => session.code === sign || signs(session)[signs(session).length - 1]!.startsWith(sign));
+	const exact = sign.length < 4 ? [] : open.filter((session) => session.code === sign || session.unit.replaceAll("-", "").startsWith(sign));
 	if (exact.length) return exact;
 	const near = sign.length === 4 ? open.filter((session) => signs(session).some((one) => [...sign].filter((letter, i) => letter !== one[i]).length === 1)) : [];
 	const words = new Map(open.map((session) => [session, wordsOf(`${session.title} ${session.short} ${session.project}`)]));
@@ -70,10 +71,9 @@ const wordsOf = (text: string) => [...new Set(text.toLowerCase().match(/[\p{L}\p
 
 /** One session, with all the hub has of it. */
 export function whole(session: Session, now: number): string {
-	const minutes = Math.round((now / 1000 - session.last) / 60);
 	return [
 		`${signOf(session)}: ${session.title}`,
-		`Project ${session.project}${session.peer ? `, on the host ${session.peer}` : ""}. ${GROUPS[groupOf(session)]}${session.stuck ? `: ${session.stuck}` : ""}. Last used ${minutes < 90 ? `${minutes} minutes` : minutes < 2880 ? `${Math.round(minutes / 60)} hours` : `${Math.round(minutes / 1440)} days`} ago.`,
+		`Project ${session.project}${session.peer ? `, on the host ${session.peer}` : ""}. ${GROUPS[groupOf(session)]}${session.stuck ? `: ${session.stuck}` : ""}. Last used ${age(now - session.last * 1000)} ago.`,
 		session.said && `What it said last: ${session.said}`,
 		...session.asks.map(({ kind, headline, detail }) => `${kind === "todo" ? "He is to" : "Asks him"}: ${headline}${detail ? ` (${detail})` : ""}`),
 		session.used !== undefined && `Its context is ${session.used}% full.`,

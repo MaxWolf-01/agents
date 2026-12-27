@@ -160,10 +160,10 @@ export async function waiting(config: HubConfig, store: string): Promise<Queue> 
 	const own = await get(config, "/api/hub");
 	const peers = own.peers ?? [];
 	const theirs = await Promise.all(peers.map((peer) => get(config, `${relayed(peer)}/api/hub`).catch(() => undefined)));
-	const answered = theirs.flatMap((index, i) => (index && !index.unreachable ? [itemsOf(index, peers[i])] : []));
+	const answered = theirs.flatMap((index, i) => (index && !index.unreachable ? [{ index, peer: peers[i] }] : []));
 	const held = judgments(store);
-	const sessions = [sessionsOf(own), ...theirs.map((index, i) => (index ? sessionsOf(index, peers[i]) : []))].flat();
-	const items = [itemsOf(own), ...answered].flat().map((item) => (held[item.id]?.of === item.version ? { ...item, judged: held[item.id], lapses: lapse(item, held[item.id]) } : item));
+	const sessions = [sessionsOf(own), ...answered.map(({ index, peer }) => sessionsOf(index, peer))].flat();
+	const items = [itemsOf(own), ...answered.map(({ index, peer }) => itemsOf(index, peer))].flat().map((item) => (held[item.id]?.of === item.version ? { ...item, judged: held[item.id], lapses: lapse(item, held[item.id]) } : item));
 	return { items, sessions, peers, silent: peers.filter((_, i) => !theirs[i] || theirs[i].unreachable) };
 }
 
