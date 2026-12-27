@@ -345,6 +345,7 @@ def history(w: World) -> None:
           (3, ["notes.txt"] * 3), (page.locator("#commits .hc").count(), page.locator("#commits .hc-file .hc-p").all_inner_texts()))
 
     commit("late: line 25").click()
+    page.locator("#commits .hc.sel", has_text="late: line 25").wait_for()
     check("one commit selected shows its own change", (["n 25 late"], ["late: line 25"]), (added(), selected()))
     page.keyboard.press("j")
     page.keyboard.press("F")

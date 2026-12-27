@@ -3588,8 +3588,9 @@ def an_account_shown_draws_the_rail_once(w: World) -> None:
     settles("an orchestrator under another account is on the rail", True, lambda: work in w.rail_units())
     account = v.evaluate(f"wc.state.units.find((u) => u.unit === {json.dumps(ORCHESTRATOR)}).account")
     pages = lambda: v.evaluate(f"ws.views().filter((v) => v.params.group === {json.dumps(ORCHESTRATOR)}).length")
+    settles("the orchestrator's unit has several pages in the workspace", True, lambda: pages() >= 2)
+    w.settle()  # those mounted in the same go are in too
     before = pages()
-    check("the orchestrator's unit has several pages in the workspace", True, before >= 2)
     click = """(account) => {
       const seen = new MutationObserver(() => {});
       seen.observe(document.getElementById("units"), { childList: true });
