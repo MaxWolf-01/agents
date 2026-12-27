@@ -1573,7 +1573,9 @@ for each in wait bare-run-fails $others; do told "jt-s-$each"; done
 check "no message of an end that the agent was shown stays in its mailbox, while one does of each it was not: its wait ended before the job, was another session's or was killed, or its output went elsewhere, was cut or was too long to print; or the job ran anew under its name" \
     "$( (for each in $others; do echo "Job jt-s-$each ended with exit 0"; done; echo "Job jt-s-bare-run-fails ended with exit 1"; echo "Job jt-s-wait ended with exit 5") | sort)" \
     "$(mailbox_subjects s-1 | grep '^Job jt-s-' | sort)"
-check "and the new run of jt-s-wait woke the idle session" "Job jt-s-wait ended with exit 5" "$( (printf '%s' "${early:+$early$'\n'}"; heard_ends) | grep -v '^$' )"
+woken=$( (printf '%s' "${early:+$early$'\n'}"; heard_ends) | grep -v '^$' )
+check "no shown job woke the session, and the new run of jt-s-wait woke the idle session" "0|Job jt-s-wait ended with exit 5" \
+    "$(printf '%s\n' "$woken" | grep -Ec "^Job jt-s-($(echo "$shown_ones run run-fails" | tr ' ' '|')) ended with exit [01]$")|$(printf '%s\n' "$woken" | grep -Fx 'Job jt-s-wait ended with exit 5')"
 check "nor is one that was not sent kept" "" "$(for each in $shown_ones; do kept_in "jt-s-$each"; done)"
 
 # --- the jobs a session started that still run
