@@ -95,11 +95,12 @@
 #          spawned for it ($MX_ORIGIN_SESSION). --json prints an array, the
 #          empty one where none runs:
 #            [{"job": str, "pid": int, "started": ISO 8601 str,
-#              "waits": ISO 8601 str|null, "until_stopped": bool, "session": str|null, "agent": object|null,
+#              "waits": ISO 8601 str|null, "until_stopped": bool,
+#              "session": str|null, "agent": object|null,
 #              "origin": object|null, "as": str|null, "command": str}]
 #          each key but "job" and "command" as meta (below) has it, null for
-#          empty: "waits" is since when the job waits for max. "command", and a call's "as", have their secret-shaped tokens
-#          redacted
+#          empty: "waits" is since when the job waits for max. "command", and
+#          a call's "as", have their secret-shaped tokens redacted
 #   log    the job's command, status line and last [lines] (default 20) of
 #          its log, or `all` of it; --prev reads the previous run's instead
 #   stop   TERM the job, which still gets to write its status line. TERM, like
@@ -227,6 +228,7 @@
 #            --as, on one line, a call's line ends as `;`, else empty), and
 #            cmd last. A call's session, agent, unknown and as are empty
 #            until it leaves its job running
+#   marks    the lock held while meta's waits and asks are changed
 #   kept     the messages that did not reach the agent, each under the line saying when and why
 #   told     there once the agent was shown the job's end, so that no message tells it
 #   tmux     the tmux session the run created, the only one job changes or
@@ -611,6 +613,13 @@ await_answer() {
     answered || until_event file "$dir/agent" ends "$1" pid "${2-}"
 }
 
+# Whether process <pid> is a job's runner, whose job is then ${argv[3]}.
+is_runner() { # <pid>
+    argv=()
+    { mapfile -d '' -t argv < "/proc/$1/cmdline"; } 2>/dev/null
+    [[ ${argv[2]-} == __exec && ${argv[1]-} == */job ]]
+}
+
 # Prints the processes above process <pid>, nearest first. Above another job's runner are those above that job's caller,
 # not tmux: that job, with its record of them, can be gone while this one runs.
 above_process() { # <pid>
@@ -621,9 +630,8 @@ above_process() { # <pid>
         at=$over
         [ "$at" != 0 ] || break
         above+="${above:+ }$at"
-        argv=() env=()
-        { mapfile -d '' -t argv < "/proc/$at/cmdline"; } 2>/dev/null
-        [[ ${argv[2]-} == __exec && ${argv[1]-} == */job ]] || continue
+        env=()
+        is_runner "$at" || continue
         { mapfile -d '' -t env < "/proc/$at/environ"; } 2>/dev/null
         jobs= calling=0
         for kv in "${env[@]}"; do case $kv in JOB_STATE_DIR=*) jobs=${kv#*=} ;; JOB_CALLER=*) calling=${kv#*=} ;; esac; done
@@ -977,6 +985,9 @@ await_command() {
                 in_front=1 nudged=
                 terminal_to "$command"
                 bg %?in_env >/dev/null
+                # Answered, or ended, before it had the terminal.
+                busy=
+                [ -z "$entered$left" ] || ask_over
                 wait_in_loop "$command" ;;
             19|20)  # SIGSTOP, SIGTSTP
                 if [ -n "$nudged" ]; then
@@ -1067,7 +1078,8 @@ introduce() {
     fi
 }
 
-# The command, which <command>... started, was stopped as it asked for the terminal.
+# The command, which <command>... started, was stopped as it asked for the terminal. Leaves `busy` set, for the caller to
+# clear once the command has the terminal.
 asked() {
     local pid
     busy=1
@@ -1080,8 +1092,6 @@ asked() {
     mark_up typed "$HOSTNAME" "$asker"
     await_asker "$pid" >/dev/null 2>&1 &
     asker_watch=$!
-    busy=
-    [ -z "$entered$left" ] || ask_over
 }
 
 # last_started <T|+>: the pid and the command line of the process that asks: of the command's that are stopped, or that hold
@@ -1125,11 +1135,13 @@ ask_over() {
             0)  in_front=
                 [ -n "$enter" ] || beside mark_down typed
                 # A read under way is not stopped by losing the terminal. Stopped and continued it starts again, and is.
-                nudged=1
-                kill -STOP -- "-$command" 2>/dev/null
-                kill -CONT -- "-$command" 2>/dev/null ;;
+                # await_command continues it. Root's command, a bare sudo, takes no signal of the runner's.
+                if kill -0 "$command" 2>/dev/null; then
+                    nudged=1
+                    kill -STOP -- "-$command" 2>/dev/null
+                fi ;;
             1)  # What asked can have ended with the terminal raw in another's hands, as one ssh -t after another.
-                [ -n "$enter" ] || { await_asker "" >/dev/null 2>&1 & asker_watch=$!; } ;;
+                [ -n "$enter" ] || { next_asks >/dev/null 2>&1 & asker_watch=$!; } ;;
             2)  beside asks_again ;;
         esac
     done
@@ -1137,13 +1149,18 @@ ask_over() {
     [ -z "$entered$left" ] || ask_over
 }
 asks_again() { [ -n "$(metaval waits "$meta")" ] || mark_up typed "$HOSTNAME" "$asker"; }
-
-# Tells the runner of the end of process <pid>, which asked, or, where none is given, of what holds the terminal.
-await_asker() { # <pid>
-    local pid=$1
-    [ -n "$pid" ] || read -r pid _ < <(last_started +)
+next_asks() {
+    local pid
+    read -r pid asker < <(last_started +)
+    mark_down typed
     [ -n "$pid" ] || return
-    until_event pid "$pid"
+    asks_again
+    await_asker "$pid"
+}
+
+# Tells the runner of the end of process <pid>, which asked.
+await_asker() { # <pid>
+    until_event pid "$1"
     kill -USR2 $$
 }
 
@@ -1182,7 +1199,8 @@ sees_touches() {
     [ -e "$touch_file" ] || : 2>/dev/null > "$touch_file"
 }
 
-# The job waits on max while a sudo of the command waits for a touch. Writes a line to `watching` once it would see one.
+# The job waits on max while a sudo of the command waits for a touch. Writes a line to `watching` once it would see one, or
+# never will.
 watch_touches() {
     # As in `remind`; but ignored, it would be so in what keeps the notification up, which goes by it.
     trap : TERM
@@ -1190,11 +1208,12 @@ watch_touches() {
     while read -r pid || [ $? -gt 128 ]; do
         case $pid in
             "")    ;;
-            ready) echo >&"$watching"; exec {watching}>&- ;;
+            ready) echo >&"$watching"; exec {watching}>&-; watching= ;;
             over)  mark_down touch ;;
             *)     mark_up touch "$HOSTNAME" "$(command_of "$pid")" ;;
         esac
     done < <(PERL_BADLANG=0 exec perl -e "$touch_watch" "$touch_file" $$ "$(ps -o sid= -p $$ | tr -d ' ')")
+    [ -z "$watching" ] || echo >&"$watching"
 }
 command_of() { tr '\0' ' ' 2>/dev/null < "/proc/$1/cmdline" | sed 's/ $//'; }
 
@@ -1724,9 +1743,7 @@ cmd_touch() {
         waits)
             [[ $pid =~ ^[0-9]+$ ]] || die "touch waits needs a process's pid"
             for at in "$pid" $(above_process "$pid"); do
-                argv=()
-                { mapfile -d '' -t argv < "/proc/$at/cmdline"; } 2>/dev/null
-                [[ ${argv[2]-} == __exec && ${argv[1]-} == */job ]] || continue
+                is_runner "$at" || continue
                 paths "${argv[3]}"
                 runner=$at
                 [ "$(metaval pid "$meta")" = "$at" ] && runner_lives "$meta" && own_session || continue

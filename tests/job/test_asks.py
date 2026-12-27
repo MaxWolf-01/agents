@@ -8,6 +8,7 @@ pam_u2f's file open while "the key" waits. max is a tmux client attached in a pa
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -178,8 +179,9 @@ def test_a_job_waits_only_from_each_ask_to_its_answer(desk: Desk) -> None:
 @pytest.mark.starts_process
 def test_prompts_in_a_row_are_an_ask_each(desk: Desk) -> None:
     desk.run("plain", 'read -r -p "first " a; read -r -p "second " b; echo "$a$b"; read -r -s -p "new: " c; read -r -s -p "retype: " d; echo "$c$d"; when never')
-    for prompt, key in (("first", "f"), ("second", "s"), ("new:", "n"), ("retype:", "r")):
+    for nth, (prompt, key) in enumerate((("first", "f"), ("second", "s"), ("new:", "n"), ("retype:", "r")), 1):
         desk.logged("plain", prompt)
+        until(f"max is told of {prompt}", lambda nth=nth: len(desk.raised()) == nth)
         desk.begins("plain", prompt)
         desk.types(key, "Enter")
     desk.logged("plain", "nr")
@@ -234,8 +236,7 @@ def test_a_deploy_shows_one_notification_at_a_time(desk: Desk) -> None:
     desk.run("deploy", 'for n in 1 2 3; do ssh pc done-$n; echo "switched $n"; done; read -r -p "reboot? " a; echo "said $a"; when never')
     for n in (1, 2, 3):
         ssh = until(f"ssh {n}", lambda n=n: desk.ran("pgrep", "-f", f"{desk.at}/bin/ssh pc done-{n}$").stdout.strip())
-        if n == 1:
-            desk.begins("deploy", "ssh -t takes the terminal")
+        desk.begins("deploy", "ssh -t takes the terminal")
         assert desk.job("touch", "waits", ssh, "pc").stdout == "deploy\n"
         summary, body = desk.shown()
         assert summary == "job-deploy waits for you"
@@ -259,6 +260,43 @@ def test_a_deploy_shows_one_notification_at_a_time(desk: Desk) -> None:
     desk.begins("deploy", "a prompt of its own, its ssh's ended")
     desk.types("y", "Enter")
     desk.ends("deploy", "Enter")
+
+
+@pytest.mark.starts_process
+def test_an_answer_typed_while_the_mark_goes_up_is_one(desk: Desk) -> None:
+    notify = desk.at / "bin/notify"
+    notify.write_text(notify.read_text() + 'close $f; select undef, undef, undef, 0.05 until $ARGV[0] ne "raise" || -e "' + f'{desk.at}/told";\n')
+    desk.run("early", 'read -r -p "first " a; echo "got $a"; when again; read -r -p "second " b; when never')
+    until("max is being told", desk.shown)
+    desk.types("x", "Enter")
+    desk.go("told")
+    desk.logged("early", "got x")
+    desk.ends("early", "Enter")
+    desk.go("again")
+    desk.begins("early", "its second prompt")
+
+
+@pytest.mark.starts_process
+def test_a_job_starts_at_once_where_no_touch_can_be_seen(desk: Desk) -> None:
+    (desk.at / "touch-file").chmod(0)
+    began = time.monotonic()
+    assert desk.job("call", "blind", "--", "true").returncode == 0
+    assert time.monotonic() - began < 4
+
+
+@pytest.mark.starts_process
+def test_a_stop_after_an_answered_prompt_lasts(desk: Desk) -> None:
+    desk.run("stopped", 'read -r -p "go on? " a; echo on; when never')
+    desk.begins("stopped", "it asks")
+    desk.types("y", "Enter")
+    desk.logged("stopped", "on")
+    desk.ends("stopped", "Enter")
+    time.sleep(1)  # the runner takes the terminal back meanwhile, which nothing tells of
+    command = desk.ran("pgrep", "-P", desk.meta("stopped", "pid"), "-f", "go on").stdout.split()[0]
+    os.kill(int(command), signal.SIGSTOP)
+    time.sleep(0.5)
+    assert desk.ran("ps", "-o", "state=", "-p", command).stdout.strip() == "T"
+    os.kill(int(command), signal.SIGCONT)
 
 
 @pytest.mark.starts_process
