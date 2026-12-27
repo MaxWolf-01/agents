@@ -1399,8 +1399,9 @@ press_ctrlz jt-stop-asks "$(runner jt-stop-asks)"
 await jt-stop-plain ready
 kill -STOP "$(cat "$scratch/stop-plain")"
 for how in asks plain; do
+    state=$(ps -o state= -p "$(cat "$scratch/stop-$how")")
     "$job" stop "jt-stop-$how" >/dev/null 2>&1
-    check "job stop ends a stopped command with the exit it makes of the TERM: $how" "0|143" "$?|$(exit_in "jt-stop-$how")"
+    check "job stop ends a stopped command with the exit it makes of the TERM: $how" "T|0|143" "$state|$?|$(exit_in "jt-stop-$how")"
     "$job" rm "jt-stop-$how" >/dev/null
 done
 # A call with no window is a spawned session's, which no message reaches.
