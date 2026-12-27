@@ -509,11 +509,11 @@ tmux send-keys -t "=job-jt-asks-run:" Enter
 check "and what is typed in the pane reaches it" "password: read 7" "$(cat "$JOB_STATE_DIR/jt-asks-run/log")"
 
 # The asking can be a process the command started, as with a shell call's own bash, and it can be stopped there.
-"$job" call jt-asks-deep --within 20 -- bash -c 'sleep 6138 & bash -c "read -r a < /dev/tty"' >/dev/null
+"$job" call jt-asks-deep --within 20 -- bash -c 'trap "exit 3" TERM; sleep 6138 & bash -c "read -r a < /dev/tty"' >/dev/null
 check "a command whose child reads from the terminal is caught as well" yes "$(waits jt-asks-deep)"
 "$job" stop jt-asks-deep >/dev/null
-check "and job stop ends the job that asked, and what it started" "done|" \
-    "$("$job" probe | awk '$1 == "jt-asks-deep" { print $2 }')|$(pgrep -f 'sleep 6138'; pgrep -fx 'bash -c read -r a < /dev/tty')"
+check "and job stop ends the job that asked, with its own exit, and what it started" "done 3|" \
+    "$("$job" probe | awk '$1 == "jt-asks-deep" { print $2 }') $(exit_in jt-asks-deep)|$(pgrep -f 'sleep 6138'; pgrep -fx 'bash -c read -r a < /dev/tty')"
 
 "$job" call jt-asks-rm --within 20 -- bash -c "set -m; sleep 6149.$$ & read -r a < /dev/tty" >/dev/null
 removed=$(pgrep -fx "sleep 6149.$$")

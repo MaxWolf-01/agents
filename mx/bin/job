@@ -105,9 +105,10 @@
 #          its log, or `all` of it; --prev reads the previous run's instead
 #   stop   TERM the job, which still gets to write its status line. TERM, like
 #          Ctrl-C in the job's pane, reaches the command itself, and the
-#          status line holds whatever exit the command made of it. Refused,
-#          with nothing signalled, where the job's pid is another process's
-#          now, as after a reboot
+#          status line holds whatever exit the command made of it, or 128 and
+#          the signal's number in the rare run where bash lost that exit.
+#          Refused, with nothing signalled, where the job's pid is another
+#          process's now, as after a reboot
 #   rm     kill the session and forget the job and its previous run
 #          Refused where the job runs and its session is not to be found, as
 #          after its tmux server died: `job stop` ends such a job
@@ -119,7 +120,9 @@
 #          with nothing done, where no running job did. `made <name>` says the
 #          key was touched. `missed <name>` says it gave up: the job then waits
 #          on where its command holds the pane's terminal, for the password that
-#          is asked for next
+#          is asked for next. `absent <pid>` says that no key is plugged in, so
+#          that the password is asked for at once: as `waits`, but exit 1 also
+#          where the command does not hold the pane's terminal
 #
 # The exit code says how the wait ended, so the wake-up carries the answer.
 #
@@ -163,15 +166,13 @@
 #            file $JOB_TOUCH_FILE names, which is watched whatever PAM's file says
 # An ssh -t holds the terminal raw, so what asks behind it is not seen here:
 #   - Where the ssh forwards an agent that tells of its asks, the job waits only
-#     as that agent's askpass says so. `job touch waits <pid> [HOST]`: a key
-#     waits for a touch, asked for through the ssh <pid>; `made` or `missed`
-#     ends it, a missed one leaving the job to wait for the password. `absent`:
-#     no key is plugged in, so the password is asked for next. The askpass has
-#     told before it exits, and the file <socket>.tells-job beside the agent's
-#     socket says that it does. Unmarked there: whatever asks without asking
-#     the agent, such as a [y/N], a passwd or a sudo that does not reach the
-#     agent.
-#   - Any other ssh -t begins a typed ask as it starts, whether or not anything
+#     as that agent's askpass says so, with `job touch` and the pid of the ssh
+#     before it exits. The file <socket>.tells-job beside the agent's socket
+#     says that it does. Unmarked there: whatever asks without asking the
+#     agent, such as a [y/N] or a passwd, and a sudo whose host has since had
+#     another login take over the agent it asks.
+#   - Any other ssh -t, one that shares another's connection (ControlPath) or
+#     is piped into another command among them, begins a typed ask as it starts, whether or not anything
 #     behind it asks. Unmarked there: every prompt after the first Enter.
 #
 # Messages. A job started by an agent tells that agent how it goes, through
@@ -1042,12 +1043,14 @@ mark_up() {
     local lock since
     lock_marks
     since=$(metaval waits "$meta")
-    # The notification goes first and the mark last: a call returns on the mark, and by then max has been told. It goes
-    # with the runner too, should it die before the withdraw.
+    # `asks` goes first, since the process that marks can be killed at any point, and mark_down goes by it. `waits` goes
+    # last: a call returns on it, and by then max has been told. The notification goes with the runner too, should it die
+    # before the withdraw.
+    [ -e "$status" ] || set_meta asks "$1"
     # The process that keeps it up would keep the lock.
     [ -e "$status" ] || for_caller env TMUX="$socket,$server_pid,${session_id#?}" notify raise "job-$name" --while "$runner" --tmux "$session" \
         "$session waits for you" "$(printf '%s: %s' "$2" "$3" | redact)" {lock}>&- 2>/dev/null
-    [ -e "$status" ] || set_meta waits "${since:-$(iso)}" asks "$1"
+    [ -e "$status" ] || set_meta waits "${since:-$(iso)}"
     exec {lock}>&-
 }
 
@@ -1126,17 +1129,18 @@ keep_asks() { # <command>...
     [ -z "$watch" ] || kill_tree "$watch"
 }
 
-# Whether process <pid> is an ssh that forwards an agent which tells `job touch` of its asks. ssh forwards one only while
-# the agent it logs in with answers, and where it may share another's connection, that one's is forwarded.
+# Whether process <pid> is an ssh that forwards an agent which tells `job touch` of its asks.
+# ssh forwards an agent only while the agent it logs in with answers.
+# An ssh that finds a socket at its ControlPath uses the connection of the ssh that made it, with what that one forwards.
 asks_are_told() { # <pid>
     local argv key value forwarded= own=SSH_AUTH_SOCK
     [ "$(cat "/proc/$1/comm" 2>/dev/null)" = ssh ] || return
     mapfile -d '' -t argv < "/proc/$1/cmdline"
     while read -r key value; do
         case $key in
-            forwardagent)  forwarded=${value/#yes/SSH_AUTH_SOCK} ;;
+            forwardagent)  forwarded=$value ;;
             identityagent) own=$value ;;
-            controlpath)   return 1 ;;
+            controlpath)   [ ! -S "$value" ] || return 1 ;;
         esac
     done < <(cd "/proc/$1/cwd" && PERL_BADLANG=0 perl -e "$in_env" <(cat "/proc/$1/environ") \
         timeout 5 "/proc/$1/exe" -G "${argv[@]:1}" 2>/dev/null </dev/null)
@@ -1162,11 +1166,18 @@ watch_asker() { # <pid>
 }
 
 # last_started <T|+>: the pid and the command line of the process that asks: of the command's that are stopped, or that hold
-# the terminal, the last started, less what waits for a child that does too.
+# the terminal, the last started, less what waits for a child that does too. What an ssh started, a ProxyCommand, is that
+# ssh's.
 last_started() {
     ps --sort=start_time -s "$(ps -o sid= -p $$ | tr -d ' ')" -ww -o pid=,ppid=,stat=,args= |
-        awk -v is="$1" 'index($3, is) { over[$2]; pid[++n] = $1; $1 = $2 = $3 = ""; sub(/^ +/, ""); line[n] = $0 }
-             END { while (n && pid[n] in over) n--; if (n) print pid[n], line[n] }'
+        awk -v is="$1" 'index($3, is) { pid[++n] = $1; up[$1] = $2; if ($4 ~ /(^|\/)ssh$/) ssh[$1]
+                                        $1 = $2 = $3 = ""; sub(/^ +/, ""); line[n] = $0 }
+             END { for (i = 1; i <= n; i++) {
+                       for (p = up[pid[i]]; p in up && !(p in ssh);) p = up[p]
+                       if (!(p in ssh)) { over[up[pid[i]]]; own[++m] = i }
+                   }
+                   while (m && pid[own[m]] in over) m--
+                   if (m) print pid[own[m]], line[own[m]] }'
 }
 
 # Has Enter in the job's pane tell keep_asks. A session with a key table of its own does
@@ -1185,40 +1196,43 @@ listen() {
 
 # On `entered` and `left`: a typed ask is over. The runner takes the terminal back, so that the next prompt is stopped
 # again, unless the command holds it raw, as ssh does and sudo under a command, until it ends, or hides what is typed: it
-# then asks again already.
+# then asks again already. Reads and sets the variables of keep_asks.
 ask_over() {
-    local hidden
-    # What asked behind an ssh has ended with it, and the next ssh may be told of while the terminal is waited for.
-    [ "$event" != entered ] && [ -z "$told" ] || mark_down typed
+    # What asked behind an ssh has ended with that ssh.
+    if [ "$event" = entered ] || [ -n "$told" ]; then mark_down typed; fi
     [ -n "$in_front" ] || return
     ( take_terminal )
-    hidden=$?
-    if [ "$hidden" = 0 ]; then
-        in_front=
-        mark_down typed
-        # A read under way is not stopped by losing the terminal. Stopped, and continued by await_command, it starts again,
-        # and is. Root's command, a bare sudo, takes no signal of the runner's.
-        kill -0 "$command" 2>/dev/null || return
-        : > "$dir/nudged"
-        kill -STOP -- "-$command" 2>/dev/null
-        return
-    fi
-    if [ "$event" != entered ]; then
-        # The terminal is in another's hands, as with one ssh -t after another.
-        read -r pid asker < <(last_started +)
-        [ "$hidden" = 2 ] || [ -n "$told" ] || mark_down typed
-        [ -n "$pid" ] || return
-        watch_asker "$pid"
-        told=
-        [ "$hidden" = 2 ] || ! asks_are_told "$pid" || { told=1; return; }
-    elif [ "$hidden" != 2 ]; then
-        return
-    fi
+    case $? in
+        0)  in_front=
+            mark_down typed
+            # A read under way is not stopped by losing the terminal. Stopped, and continued by await_command, it starts
+            # again, and is. Root's command, a bare sudo, takes no signal of the runner's.
+            kill -0 "$command" 2>/dev/null || return
+            : > "$dir/nudged"
+            kill -STOP -- "-$command" 2>/dev/null
+            return ;;
+        1)  # raw
+            [ "$event" != entered ] || return
+            mark_down typed
+            next_asker || return
+            ! asks_are_told "$pid" || { told=1; return; } ;;
+        2)  # what is typed is hidden
+            [ "$event" = entered ] || next_asker || return ;;
+    esac
     [ -n "$(metaval waits "$meta")" ] || mark_up typed "$HOSTNAME" "$asker"
 }
 
+# The terminal is in another's hands, as with one ssh -t after another.
+next_asker() {
+    read -r pid asker < <(last_started +)
+    [ -n "$pid" ] || return
+    watch_asker "$pid"
+    told=
+}
+
 # Whether the process that has just been given the terminal sets it raw, and does not ask in it: what hides typed text
-# asks. Nothing tells of either; one that shows what is typed is known by the time.
+# asks. No event reports either, so this polls. A prompt that shows what is typed leaves the settings alone, and is taken
+# for one after 2 s.
 goes_raw() {
     PERL_BADLANG=0 exec perl -e 'my ($TCGETS, $ICANON, $ECHO) = (0x5401, 2, 8);
         open my $tty, "<", "/dev/tty" or exit;

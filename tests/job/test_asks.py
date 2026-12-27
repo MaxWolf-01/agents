@@ -2,7 +2,8 @@
 up between the two and at no other time.
 
 A stand-in `notify` records what it is told, a stand-in `ssh` holds the terminal raw, and a stand-in `sudo` holds
-pam_u2f's file open while "the key" waits. Where it matters what ssh forwards, ssh and its server are the real ones. max is a tmux client attached in a pane, whose keys are typed into its terminal.
+pam_u2f's file open while "the key" waits. Where it matters what ssh forwards, ssh and its server are the real ones.
+max is a tmux client attached in a pane, whose keys are typed into its terminal.
 """
 
 import json
@@ -93,7 +94,7 @@ class Desk:
             subprocess.run([SSH.with_name("ssh-keygen"), "-q", "-t", "ed25519", "-N", "", "-f", self.at / key], check=True)
         with socket.socket() as free:
             free.bind(("127.0.0.1", 0))
-            port = free.getsockname()[1]
+            self.port = port = free.getsockname()[1]
         (self.at / "sshd").write_text(f"ListenAddress 127.0.0.1:{port}\nHostKey {self.at}/host\nAuthorizedKeysFile {self.at}/user.pub\nStrictModes no\nPidFile none\n")
         (self.at / "ssh").write_text(
             f"Host pc\nHostName 127.0.0.1\nPort {port}\nIdentityFile {self.at}/user\nIdentitiesOnly yes\n"
@@ -329,26 +330,56 @@ def test_an_ssh_whose_agent_tells_of_its_asks_waits_only_at_those(desk: Desk) ->
 
 @needs_sshd
 @pytest.mark.starts_process
-def test_what_such_an_ssh_asks_itself_is_an_ask(desk: Desk) -> None:
-    ssh = desk.serve("echo compiling; when over")
+@pytest.mark.parametrize("how", ["through a proxy", "with a ControlPath nothing is at"])
+def test_such_an_ssh_is_known_however_it_connects(desk: Desk, how: str) -> None:
+    ssh = desk.serve(f'[ -e "{desk.at}/second" ] || {{ touch "{desk.at}/second"; exit; }}; echo compiling; when over')
     (desk.at / "agent.tells-job").touch()
-    (desk.at / "known").unlink()
-    desk.run("deploy", f"export FORWARDED={desk.at}/agent SSH_AUTH_SOCK={desk.at}/everyday; {ssh}")
-    desk.begins("deploy", "ssh asks whether to trust the host")
-    desk.types("y", "e", "s", "Enter")
+    if how == "through a proxy":
+        direct = f"{SSH} -F {desk.at}/ssh -o ProxyCommand=none -o ForwardAgent=no -o ForwardAgent=/dev/null"
+        ssh = ssh.replace(" -t ", f" -o 'ProxyCommand={direct} -W 127.0.0.1:{desk.port} pc' -t ")
+    else:
+        ssh = ssh.replace(" -t ", f" -o ControlPath={desk.at}/%n -t ")
+    desk.run("deploy", f"export FORWARDED={desk.at}/agent SSH_AUTH_SOCK={desk.at}/everyday; {ssh}; {ssh}; when never")
     desk.logged("deploy", "compiling")
-    desk.ends("deploy", "ssh has its answer")
+    desk.stays("deploy", waiting=False)
+    assert desk.raised() == []
 
 
 @needs_sshd
 @pytest.mark.starts_process
-@pytest.mark.parametrize("why", ["forwards nothing", "its agent tells nobody", "may share a connection", "has no agent of its own"])
+def test_what_such_an_ssh_asks_itself_is_an_ask(desk: Desk) -> None:
+    ssh = desk.serve("echo compiling; when over")
+    (desk.at / "agent.tells-job").touch()
+    (desk.at / "known").unlink()
+    subprocess.run([SSH.with_name("ssh-keygen"), "-q", "-p", "-P", "", "-N", "hunter", "-f", desk.at / "user"], check=True, stdout=subprocess.DEVNULL)
+    desk.run("deploy", f"export FORWARDED={desk.at}/agent SSH_AUTH_SOCK={desk.at}/everyday; {ssh}")
+    desk.begins("deploy", "ssh asks whether to trust the host")
+    desk.types("y", "e", "s", "Enter")
+    desk.logged("deploy", "Enter passphrase")
+    desk.begins("deploy", "ssh asks for its key's passphrase")
+    desk.types(*"hunter", "Enter")
+    desk.logged("deploy", "compiling")
+    desk.ends("deploy", "ssh has its answer")
+    desk.stays("deploy", waiting=False)
+
+
+@needs_sshd
+@pytest.mark.starts_process
+@pytest.mark.parametrize("why", ["forwards nothing", "its agent tells nobody", "its agent has ended", "shares a connection",
+                                 "has no agent of its own", "logs in with no agent"])
 def test_an_ssh_of_whose_asks_nothing_tells_waits_from_its_start(desk: Desk, why: str) -> None:
     ssh = desk.serve("echo compiling; when over")
     if why != "its agent tells nobody":
         (desk.at / "agent.tells-job").touch()
-    if why == "may share a connection":
+    if why == "its agent has ended":
+        desk.servers[1].kill()
+        desk.servers[1].wait()
+    if why == "shares a connection":
+        desk.servers.append(subprocess.Popen([SSH, "-F", desk.at / "ssh", "-MNS", desk.at / "shared", "pc"]))
+        until("the shared connection is up", (desk.at / "shared").exists)
         ssh = ssh.replace(" -t ", f" -o ControlPath={desk.at}/shared -t ")
+    if why == "logs in with no agent":
+        ssh = ssh.replace(" -t ", " -o IdentityAgent=none -t ")
     forwarded = "" if why == "forwards nothing" else f"FORWARDED={desk.at}/agent"
     everyday = "" if why == "has no agent of its own" else f"SSH_AUTH_SOCK={desk.at}/everyday"
     desk.run("deploy", f"unset SSH_AUTH_SOCK; export {forwarded} {everyday}; {ssh}; when never")
@@ -360,11 +391,16 @@ def test_an_ssh_of_whose_asks_nothing_tells_waits_from_its_start(desk: Desk, why
 
 
 @pytest.mark.starts_process
-def test_no_password_is_waited_for_where_the_command_holds_no_terminal(desk: Desk) -> None:
-    desk.job("run", "timer", "--", "sleep", "300")
-    asking = until("the job's sleep", lambda: desk.ran("pgrep", "-P", desk.meta("timer", "pid"), "-x", "sleep").stdout.strip())
-    assert desk.job("touch", "absent", asking, "pc").returncode == 1
-    assert not desk.waits("timer")
+def test_a_notification_going_up_as_the_job_ends_goes_with_it(desk: Desk) -> None:
+    notify = desk.at / "bin/notify"
+    notify.write_text(notify.read_text() + f'close $f; select undef, undef, undef, 0.05 while $ARGV[0] eq "raise" && -e "{desk.at}/busy";\n')
+    desk.run("cut", 'read -r -s -p "a " a; read -r -s -p "b " b')
+    desk.begins("cut", "its first prompt")
+    desk.go("busy")
+    desk.types("x", "Enter")
+    until("max is being told of the second", lambda: len(desk.raised()) == 2)
+    desk.job("stop", "cut")
+    assert not desk.shown()
 
 
 @pytest.mark.starts_process
@@ -410,8 +446,10 @@ def test_nothing_of_a_killed_runner_waits_on(desk: Desk) -> None:
     desk.begins("killed", "it asks")
     runner = desk.meta("killed", "pid")
     session = desk.ran("ps", "-o", "sid=", "-p", runner).stdout.strip()
+    own = lambda: desk.ran("pgrep", "-s", session, "-f", "__exec killed$").stdout.split()
+    assert set(own()) > {runner}
     os.kill(int(runner), signal.SIGKILL)
-    until("the runner's own processes end", lambda: not desk.ran("pgrep", "-s", session, "-f", "__exec killed$").stdout)
+    until("the runner's own processes end", lambda: not own())
 
 
 @pytest.mark.starts_process
@@ -441,3 +479,4 @@ def test_a_touch_is_the_job_s_that_started_what_asks(desk: Desk) -> None:
     assert desk.shown() == ["job-timer waits for you", "pc: sleep 300"]
     desk.job("touch", "missed", "timer")
     assert not desk.waits("timer"), "it holds no terminal, so no password is asked for"
+    assert (desk.job("touch", "absent", asking, "pc").returncode, desk.waits("timer")) == (1, False)
