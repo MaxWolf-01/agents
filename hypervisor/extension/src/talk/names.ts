@@ -19,7 +19,7 @@ export function names(text: string, item: Named, items: Named[]): boolean {
 }
 const termsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [];
 /** Words of a title that a sentence may have by chance. */
-const COMMON = new Set("about after again also before could does done each every first from have into just make more next only other over page session should some still than that their them then there these they this those through what when where which will with work would your".split(" "));
+export const COMMON = new Set("the and for one that are was not you about after again also before could does done each every first from have into just make more next only other over page session should some still than that their them then there these they this those through what when where which will with work would your".split(" "));
 
 const DIGITS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
 /** A code as it was said, "K seven, M four", as it is written: k7m4. */

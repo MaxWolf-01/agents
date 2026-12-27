@@ -2,7 +2,7 @@
 // and the code he calls one by. All of it is the hub's.
 
 import type { Session } from "../queue.ts";
-import { spelt } from "./names.ts";
+import { COMMON, spelt } from "./names.ts";
 import { namesWork } from "./outward.ts";
 
 /** How many of the sessions that want nothing of him are listed, the latest used first. */
@@ -66,7 +66,7 @@ export function named(sessions: Session[], said: string): Session[] {
 	return [...near, ...(best ? open.filter((session) => fits(session) === best) : [])].slice(0, NEAR);
 }
 
-const wordsOf = (text: string) => [...new Set(text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])];
+const wordsOf = (text: string) => [...new Set(text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])].filter((word) => !COMMON.has(word));
 
 /** One session, with all the hub has of it. */
 export function whole(session: Session, now: number): string {
