@@ -191,11 +191,14 @@ def newer_mx(home: Path) -> Path:
     return newer
 
 
+USER_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "container-hub"
+
+
 def with_trellis(home: Path) -> None:
     """The trellis of this user's own cache under `home`, so a hub there fetches only what no hub of this user has yet,
     and what it fetches stays for the next run."""
     version = re.search(r'TRELLIS_VERSION = "(.+)"', (BIN / "container-hub").read_text())[1]
-    cached = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "container-hub" / f"trellis-{version}"
+    cached = USER_CACHE / f"trellis-{version}"
     cached.mkdir(parents=True, exist_ok=True)
     (home / ".cache/container-hub").mkdir(parents=True, exist_ok=True)
     (home / ".cache/container-hub" / cached.name).symlink_to(cached)

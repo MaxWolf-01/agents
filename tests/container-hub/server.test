@@ -1241,6 +1241,18 @@ def pages_and_the_server() -> None:
     model.write_text("#!/bin/sh\necho no summaries here >&2\nexit 1\n")
     model.chmod(0o755)
 
+    # The hub fetches trellis as it always does, and a file any hub of this user has fetched before is answered from its cache.
+    curl = model.with_name("curl")
+    curl.write_text(f"""#!/usr/bin/env bash
+url=${{!#}}
+case $url in https://cdn.jsdelivr.net/npm/@danfessler/trellis@*/dist/*)
+    version=${{url#*trellis@}}
+    kept={shlex.quote(str(fakes.USER_CACHE))}/trellis-${{version%%/*}}/${{url##*/}}
+    [ ! -f "$kept" ] || exec cat "$kept" ;; esac
+exec {shutil.which("curl")} "$@"
+""")
+    curl.chmod(0o755)
+
     def start() -> subprocess.Popen:
         started = subprocess.Popen([BIN / "container-hub", "--port", str(PORT), "--tailnet", LAPTOP, "--state", str(hub.STATE), *HUB_FLAGS],
                                    env={**ENV, "PATH": f"{model.parent}:{ENV['PATH']}"}, stdout=subprocess.DEVNULL,
@@ -1585,8 +1597,8 @@ def pages_and_the_server() -> None:
     for name in ("style.css", "index.js"):
         status_code, got, body = fetched(f"{trellis_path}/{name}", GZIP)
         refused = gzip.decompress(body) if status_code == 502 else b""
-        if b"curl: (" in refused and b"curl: (22)" not in refused:  # 22: the CDN answered, and has no such file
-            skipped(f"trellis's {name} kept for good", "its CDN could not be reached")
+        if b"curl: (" in refused and b"error: 404" not in refused:
+            skipped(f"trellis's {name} kept for good", "no hub of this user has fetched it before, and its CDN does not serve it now")
         else:
             check(f"...where {name} is the browser's to keep for good, a new version being a new address",
                   (200, "public, max-age=31536000, immutable", "gzip"), (status_code, got["Cache-Control"], got["Content-Encoding"]))
