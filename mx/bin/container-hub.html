@@ -767,7 +767,7 @@
   body.phone .aside-acts button { padding: 8px; }
   body.phone .aside-acts svg.i { width: 18px; height: 18px; }
   body.phone #rail .unit .cap:not(:empty) { visibility: visible; }
-  body.phone :is(#search, .reply textarea, #start-line, #start-prompt, #starter .other) { font-size: 16px; }
+  body.phone :is(#search, .reply textarea, #start-line, #start-prompt, #starter .other, .q-answer .q-field) { font-size: 16px; }
   body.phone #starter .pick .o { padding: 4px 10px; font-size: 13px; }
   body.phone #starter .pick .k { width: 100%; }
   /* a project in two lines: its path and its profile, then its settings in their columns */
@@ -3408,6 +3408,7 @@ const Q = {
   sent: new Map(), // item id → {at, text} once the hub typed it into the session's pane
   failed: new Map(), // item id → why the hub refused
   drafts: new Map(), // item id → what is typed in its field
+  fields: new Map(), // item id → its field, drawn again as the same element, since a file being saved goes into it
   marking: new Map(), // item id → the mark sent and not yet answered, laid over the hub's
 };
 const KINDS = { question: "question", todo: "to do", life: "" };
@@ -3474,6 +3475,7 @@ const gradeTip = (i) => (i.placed ? `placed here by you; 0 puts it where ${i.jud
 // ---- acting on an item: the same in the next view and the plan, in the home and over any view
 
 const QUEUE_ICONS = {
+  attach: '<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>',
   send: '<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>',
   enter: '<path d="m10 17 5-5-5-5"/><path d="M15 12H3"/><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/>',
   pane: '<path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>',
@@ -3571,17 +3573,36 @@ function judgedLines(i) {
   return [i.judgment.why && qel("p", { className: "q-why" }, i.judgment.why),
     i.judgment.step && qel("p", { className: "q-step", title: "the first small step into it" }, qel("span", { html: qIcon("step") }), i.judgment.step)];
 }
-function answerer(i, { after = () => {} } = {}) {
-  const sent = Q.sent.get(i.id), failed = Q.failed.get(i.id), can = typeable(i);
+// An item's field, its picker, which a phone attaches a file with, and the line that says how a file's saving goes.
+function fieldOf(i) {
+  if (Q.fields.has(i.id)) return Q.fields.get(i.id);
   const field = qel("textarea", { className: "q-field", rows: 2, spellcheck: "true",
     placeholder: i.kind === "question" ? (i.options?.length ? "a letter picks an option, or your own words" : "your answer") : "how it went" });
-  field.value = Q.drafts.get(i.id) ?? "";
   field.addEventListener("input", () => Q.drafts.set(i.id, field.value));
-  const go = async () => { if (await sendTo(i, field.value)) after(); };
-  field.addEventListener("keydown", (e) => {
+  const said = qel("p", { className: "q-said", role: "status", hidden: true });
+  const attach = (files) => saveInto(field, i.host, keyOf(i.unit), files, (text, refused = false) => {
+    said.textContent = text;
+    said.hidden = false;
+    said.classList.toggle("bad", refused);
+  });
+  takesFiles(field, attach);
+  const picker = qel("input", { type: "file", multiple: true, hidden: true, onchange: () => {
+    if (picker.files.length) attach([...picker.files]);
+    picker.value = ""; // the same file picked again is a change too
+  } });
+  const held = { field, picker, said };
+  Q.fields.set(i.id, held);
+  return held;
+}
+function answerer(i, { after = () => {} } = {}) {
+  const sent = Q.sent.get(i.id), failed = Q.failed.get(i.id), can = typeable(i);
+  const { field, picker, said } = fieldOf(i), draft = Q.drafts.get(i.id) ?? "";
+  if (field.value !== draft) field.value = draft;
+  const go = async () => { if (await sendTo(i, field.value)) { said.hidden = true; after(); } };
+  field.onkeydown = (e) => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); go(); }
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); field.closest("[data-keys]")?.focus(); }
-  });
+  };
   const pick = (o) => { field.value = `${answerOf(i, o.letter)} `; Q.drafts.set(i.id, field.value); field.focus(); };
   return qel("div", { className: "q-answer" },
     i.detail && qel("p", { className: "q-detail", html: i.detail }),
@@ -3591,12 +3612,13 @@ function answerer(i, { after = () => {} } = {}) {
     i.options?.length ? qel("div", { className: "q-options" }, i.options.map((o) => qel("button", { className: "q-opt",
       title: `puts "${answerOf(i, o.letter)}" in the field, for your words after it; ctrl+enter sends it` , onclick: () => pick(o) },
       qel("b", {}, o.letter), qel("span", { html: o.text })))) : null,
-    can && field,
+    can && [field, picker, said],
     !can && i.kind !== "life" && qel("p", { className: "q-said" }, "The session is at work: its pane takes words once its turn ends."),
     sent && qel("p", { className: "q-said" }, `sent ${now() - sent.at < MIN ? "just now" : `${agoQ(sent.at)} ago`}: ${sent.text}`),
     failed && qel("p", { className: "q-said bad" }, `not sent: ${failed}`),
     qel("div", { className: "q-acts" },
       can && qbutton("send", "send", "types what the field holds into the session's pane, and presses Enter", go, { cls: "solid", key: "ctrl+enter" }),
+      can && qbutton("attach", "upload", "a file from this device, which goes into the field as the path the hub saved it under", () => picker.click()),
       i.kind === "todo" && can && qbutton("done", "done", `tells the session it is done: types "${i.handle}: done"`, async () => { if (await sendTo(i, `${i.handle}: done`)) after(); }, { key: "o" }),
       i.kind !== "life" && qbutton("enter", "switch in", "into the session: its page, and its box to type in", () => switchIn(i), { key: "enter" }),
       i.kind !== "life" && qbutton("pane", "pane", "moves your terminal to the session's tmux pane", () => toPane(i), { cls: "ghost", key: "g" }),
@@ -5153,6 +5175,7 @@ window.hubWaiting = {
   stagedOf: ofUnit((U, win, session) => post(hostOf(U), "/api/staged", { unit: session })),
   stageOn: ofUnit((U, win, session, doc) => post(hostOf(U), "/api/staged", { unit: session, staged: doc, by: null })),
   words: ofUnit((U) => boxOf(U).area.value),
+  drop: ofUnit((U, win, file) => saveFile(hostOf(U), keyOf(U), file)), // answers {ok, path}, or {ok: false, error}
   send: ofUnit(async (U, win) => {
     if (!(Date.now() - (gestured.get(win.document) ?? 0) < GESTURE_MS)) return { ok: false, error: "a send wants your own key or click on the page" };
     return sendBatch(U);
@@ -5443,15 +5466,20 @@ const drawTools = () => {
 // A file pasted or dropped into a textarea goes in as the path the hub saved it under; text stays the browser's own to
 // insert.
 function takesFiles(area, take) {
-  const files = (data) => [...(data?.files ?? [])];
+  // a phone's clipboard may hold its image among the items alone
+  const files = (data) => (data?.files.length ? [...data.files] : [...(data?.items ?? [])].filter((x) => x.kind === "file").map((x) => x.getAsFile()).filter(Boolean));
   area.addEventListener("paste", (e) => { if (files(e.clipboardData).length) { e.preventDefault(); take(files(e.clipboardData)); } });
   area.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); });
   area.addEventListener("drop", (e) => { if (files(e.dataTransfer).length) { e.preventDefault(); take(files(e.dataTransfer)); } });
 }
 
+// `file` saved by the hub of `host`, for the unit keyed `key` (none: a session about to start).
+const saveFile = (host, key, file) =>
+  post(host, `/api/drop?${key ? `unit=${encodeURIComponent(key)}&` : ""}name=${encodeURIComponent(file.name)}`, file, "application/octet-stream");
+
 const attach = (box, files) => saveInto(box.area, hostOf(box.unit), keyOf(box.unit), files, (text, refused) => tell(box, text, refused));
 
-// `files` saved by the hub of `host`, for the unit keyed `key` (none: a session about to start), their paths put into
+// `files` saved as saveFile saves one, their paths put into
 // `area` in place of what was selected as they came; `say` reports how it goes. Typing goes on meanwhile: the place moves
 // with the text around it, and the cursor stays where the typing has it.
 let pastes = 0, putting = 0; // counted, so of two at one place the later's path goes after the earlier's, whichever is saved first
@@ -5473,17 +5501,15 @@ async function saveInto(area, host, key, files, say) {
   };
   area.addEventListener("input", edited);
   say(`saving ${files.map((f) => f.name || "a pasted file").join(", ")}`);
-  const paths = [];
+  const paths = [], refused = [];
   for (const f of files) {
-    const answer = await post(host, `/api/drop?${key ? `unit=${encodeURIComponent(key)}&` : ""}name=${encodeURIComponent(f.name)}`, f, "application/octet-stream");
-    if (!answer.ok) {
-      area.removeEventListener("input", edited);
-      return say(`${f.name || "the pasted file"} not saved: ${answer.error}`, true);
-    }
-    paths.push(answer.path);
+    const answer = await saveFile(host, key, f);
+    if (answer.ok) paths.push(answer.path);
+    else refused.push(`${f.name || "the pasted file"} not saved: ${answer.error}`);
   }
   edited(); // a draft read from the hub, or a message sent, changes the text with no event
   area.removeEventListener("input", edited);
+  if (!paths.length) return say(refused.join("; "), true);
   // a path set apart from the words around it, which the session reads as one
   const before = from > 0 && !/\s/.test(was[from - 1]) ? " " : "";
   const after = to < was.length && !/\s/.test(was[to]) ? " " : "";
@@ -5499,7 +5525,8 @@ async function saveInto(area, host, key, files, say) {
   }
   putting = 0;
   area.setSelectionRange(...cursor);
-  say(`saved: ${paths.join(" ")}`);
+  if (refused.length) say(refused.join("; "), true);
+  else say(`saved: ${paths.join(" ")}`);
 }
 
 // Going to a session's tmux pane and closing it there; the hub does each, and refuses, saying why, where it cannot.

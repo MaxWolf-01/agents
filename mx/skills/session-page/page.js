@@ -226,7 +226,8 @@ const STAGED = stagedKey(document.getElementById("session-id").dataset.copy)
 // sent item was staged with, for its answered row
 let state = { staged: {}, sent: {}, said: {}, earlier: [] }
 let readable = true  // whether what the hub or this browser keeps could be read
-let loaded = !waiting, at = -1, open = false, reviewing = false, noting = null, before = "", pending = null
+let loaded = !waiting, at = -1, open = false, reviewing = false, noting = null, noteField = null, before = "", pending = null
+let unfiled = 0  // the files of a note the hub has not answered for yet
 const handles = new Set(rows.map((r) => r.dataset.handle))
 
 const items = () => rows.filter((r) => !state.sent[r.dataset.handle])
@@ -366,8 +367,8 @@ window.waitingSent = (text) => read.then(() => {
 window.waitingReviewing = () => reviewing
 // the box's words changed as the user typed there: the review's message shows them, the rest of it left as it is
 window.waitingWords = () => { if (reviewing) review.querySelector(".message").outerHTML = message() }
-// a reload under a note being typed would take the field from under the reader's fingers
-window.reloadWouldLose = () => noting !== null
+// a reload under a note being typed would take the field from under the reader's fingers, and one under a file being saved its path
+window.reloadWouldLose = () => noting !== null || unfiled > 0
 
 const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;")
 const picked = (row, s) => {
@@ -495,12 +496,17 @@ const note = (row) => {
   before = st(h).note || ""
   const field = Object.assign(document.createElement("textarea"), { className: "note-in", value: before, rows: 1,
     placeholder: `a note on ${h}; ↵ keeps it, ⇧↵ a new line, Esc drops the edit` })
+  const box = Object.assign(document.createElement("div"), { className: "note-box" })
+  box.append(field)
   const fit = () => { field.style.height = "auto"; field.style.height = `${field.scrollHeight + 2}px` }
   field.setAttribute("aria-label", "note")
+  const edit = { h, dropped: false }
+  let picking = false  // the browser's file picker is open
   const done = (keep) => {
     noting = null
+    edit.dropped = !keep
     stage(h, { note: keep ? field.value.trim() : before })
-    if (!c) field.remove()
+    if (!c) box.remove()
     ;(c || waiting).focus({ preventScroll: true })
   }
   // kept as typed, so a crash loses nothing; it belongs to the item it was opened on whatever moves
@@ -512,11 +518,69 @@ const note = (row) => {
     e.stopPropagation()
     done(e.key === "Enter")
   })
-  field.addEventListener("blur", () => { if (noting === h) done(true) })
-  if (c) { const out = c.querySelector(".staged"); out.hidden = false; out.replaceChildren(field) }
-  else { field.classList.add("t-note"); row.after(field) }
+  // the note stays open while the whole window is left, for the file picker or for a file to drag in
+  const left = () => !(hub ? parent.document : document).hasFocus()
+  box.addEventListener("focusout", (e) => { if (noting === h && !picking && !box.contains(e.relatedTarget) && !left()) done(true) })
+  const take = (files) => { field.focus(); saveFiles(edit, files) }
+  field.addEventListener("paste", (e) => { const files = filesIn(e.clipboardData); if (files.length) { e.preventDefault(); take(files) } })
+  field.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault() })
+  field.addEventListener("drop", (e) => { const files = filesIn(e.dataTransfer); if (files.length) { e.preventDefault(); take(files) } })
+  if (hub?.drop) {
+    const upload = document.getElementById("note-upload").content.firstElementChild.cloneNode(true)
+    const picker = Object.assign(document.createElement("input"), { type: "file", multiple: true, hidden: true })
+    upload.addEventListener("mousedown", (e) => e.preventDefault())  // the keyboard stays in the field
+    upload.addEventListener("click", () => { picking = true; picker.click() })
+    picker.addEventListener("cancel", () => { picking = false; field.focus() })
+    picker.addEventListener("change", () => {
+      picking = false
+      take([...picker.files])
+      picker.value = ""  // the same file picked again is a change too
+    })
+    box.append(upload, picker)
+  }
+  if (c) { const out = c.querySelector(".staged"); out.hidden = false; out.replaceChildren(box) }
+  else { box.classList.add("t-note"); row.after(box) }
+  noteField = field
   fit()
   field.focus()
+}
+
+// ---- files in a note: each saved by the hub on the session's host, its path put into the note
+
+// a phone's clipboard may hold its image among the items alone
+const filesIn = (data) => data?.files.length ? [...data.files]
+  : [...(data?.items ?? [])].filter((x) => x.kind === "file").map((x) => x.getAsFile()).filter(Boolean)
+const spaced = (before, path, after) => (before && !/\s$/.test(before) ? " " : "") + path + (after && !/^\s/.test(after) ? " " : "")
+// Into the item's field where one is open, at its cursor as it is by then, else after the note kept from it. False
+// where the item was sent meanwhile.
+const putPath = (h, path) => {
+  if (noting === h) {
+    const f = noteField, put = spaced(f.value.slice(0, f.selectionStart), path, f.value.slice(f.selectionEnd))
+    if (document.activeElement === f) return document.execCommand("insertText", false, put)  // the browser's own editing, which ctrl+z undoes
+    f.setRangeText(put, f.selectionStart, f.selectionEnd, "end")
+    return f.dispatchEvent(new Event("input"))
+  }
+  if (state.sent[h]) return false
+  const kept = st(h).note || ""
+  stage(h, { note: kept + spaced(kept, path, "") })
+  return true
+}
+let filing = Promise.resolve()  // one file at a time, so the paths land in the order the files came
+const saveFiles = (edit, files) => {
+  if (!hub?.drop) return say("open this page in the hub to attach files")
+  unfiled += files.length
+  say(`saving ${files.map((f) => f.name || "a pasted file").join(", ")}`, true)
+  filing = filing.then(async () => {
+    const refused = []
+    for (const f of files) {
+      const r = await hub.drop(window, f)
+      if (!r.ok) refused.push(`${f.name || "the pasted file"} not saved: ${r.error}`)
+      else if (!edit.dropped && !putPath(edit.h, r.path)) refused.push(`${edit.h} was sent without ${r.path}`)
+      unfiled--
+    }
+    say(refused.join("\n") || "saved")
+    if (!window.reloadWouldLose()) parent.pageFree?.(window)
+  })
 }
 
 const send = async () => {
