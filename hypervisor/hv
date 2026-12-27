@@ -56,21 +56,24 @@ sign_in() {
 }
 
 detached=
+again= # the pane pi has just ended in, to start it again there
 if [[ ${1:-} == account ]]; then
-	case ${2:-} in
-	"") echo "$account"; exit 0 ;;
+	if [[ $# -eq 1 ]]; then echo "$account"; exit 0; fi
+	case $2 in
 	-h | --help) echo "usage: hv account [name]   print the account the hypervisor runs on, or set it: one of $(cd "$creds" 2>/dev/null && ls claude-*.env | sed 's/^claude-//; s/\.env$//' | paste -sd ' '). It starts again on it where it runs."; exit 0 ;;
 	esac
-	if [[ ! $2 =~ ^[a-z][a-z0-9-]*$ ]] || ! sign_in "$2"; then
-		echo "hv: $2 has no sign-in in $creds; hv account --help names the accounts" >&2
+	if [[ $# -ne 2 || ! $2 =~ ^[a-z][a-z0-9-]*$ ]] || ! sign_in "$2"; then
+		echo "hv: ${*:2} has no sign-in in $creds; hv account --help names the accounts" >&2
 		exit 2
 	fi
 	account=$2
 	echo "$account" >"$store/account"
-	read -r _ pid < <(pi_pane) || exit 0
+	read -r again pid < <(pi_pane) || exit 0
+	# Else the pane closes with pi, and the window with its last pane.
+	tmux set-option -p -t "$again" remain-on-exit on
 	# pi lets go of its memory as it ends, and the next one cannot open it before.
 	kill -TERM "$pid"
-	timeout 30 tail --pid="$pid" -f /dev/null || { echo "hv: the hypervisor (process $pid) did not end within 30 s, so it still runs as before; end it and run hv" >&2; exit 1; }
+	timeout 30 tail --pid="$pid" -f /dev/null || { tmux set-option -pu -t "$again" remain-on-exit; echo "hv: the hypervisor (process $pid) did not end within 30 s, so it still runs as before; end it and run hv" >&2; exit 1; }
 	detached=1
 	set --
 fi
@@ -120,7 +123,9 @@ pi=(node "$extension/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cl
 
 env=(-e "HV_STORE=$HV_STORE" -e "PI_CODING_AGENT_DIR=$PI_CODING_AGENT_DIR" -e "HV_PROFILE=$HV_PROFILE" -e PI_CACHE_RETENTION=long)
 
-if tmux has-session -t =hypervisor:=hv 2>/dev/null; then
+if [[ -n $again ]]; then
+	start=(tmux respawn-pane -k -t "$again" -c "$HOME" "${env[@]}" "${pi[@]}")
+elif tmux has-session -t =hypervisor:=hv 2>/dev/null; then
 	start=(tmux respawn-window -k -t =hypervisor:=hv -c "$HOME" "${env[@]}" "${pi[@]}")
 elif tmux has-session -t =hypervisor 2>/dev/null; then
 	start=(tmux new-window -d -t =hypervisor: -n hv -c "$HOME" "${env[@]}" "${pi[@]}")
@@ -133,7 +138,10 @@ if [[ ${1:-} == explore ]]; then
 	exec node "$extension/src/hv-explore.ts" "$@" -- "${start[@]}"
 fi
 
-if ! running; then
+if [[ -n $again ]]; then
+	"${start[@]}"
+	tmux set-option -pu -t "$again" remain-on-exit
+elif ! running; then
 	"${start[@]}"
 fi
 [[ -z $detached ]] || exit 0
