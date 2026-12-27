@@ -646,6 +646,7 @@ def test_the_real_critic_comes_back_and_the_real_narrator_then_writes_a_record_t
     monkeypatch.undo()  # the fixtures' stand-in for the model, and their config directory, which holds no login
     if LOGIN_CONFIG is None:
         monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("MODEL_RUNS_LOG", str(tmp_path / "runs.jsonl"))
     monkeypatch.setattr(narrator.session_log, "LOG", tmp_path / "log.jsonl")
     monkeypatch.setattr(critic, "tossed", lambda session, tag: True)
