@@ -74,7 +74,7 @@ def translated(lines: Iterable[dict]) -> list[dict]:
                                               "content": text[header.end():] if header else text,
                                               "is_error": line["status"] in ("ERROR", "INVALID", "CANCELED")}]))
         elif kind == "SYSTEM_MESSAGE" and line["source"] == "SYSTEM" and resting:  # starts a turn
-            entries.append(user_entry(at, text) | {"origin": {"kind": "task"}, "peers": [peer(text, subagents)]})
+            entries.append(user_entry(at, text) | {"peers": [peer(text, subagents)]})
             resting = False
         elif kind == "SYSTEM_MESSAGE" and line["source"] == "SYSTEM" and entries and "peers" in entries[-1]:  # came with it
             entries[-1]["peers"].append(peer(text, subagents))
