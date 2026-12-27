@@ -7,6 +7,8 @@ import { outwardLines } from "./outward.ts";
 
 /** How many of the talk's last lines are read. */
 const LINES = 16;
+/** How much of each item not in hand is read: he may answer one by an option of it alone. */
+const GLIMPSE = 500;
 const MINUTES = [5, 10, 15, 30, 60, 120];
 /** From how likely on words count as setting going what a revert does not undo. It errs on asking him. */
 const LASTING = 0.35;
@@ -53,7 +55,7 @@ export function asked(state: State) {
 	const context = [
 		"max is playing a driving game while a voice assistant tells him what waits on him and takes his answers, each of which goes to the agent session that asked. The transcript numbers the lines; a transcription wrote them, so some words are misheard.",
 		"The items:",
-		...items.map((item, i) => `${i + 1}. ${item.title}${item === hand ? " (the one in hand)" : open.includes(item) ? "" : " (answered already; he may add to it)"}`),
+		...items.map((item, i) => `${i + 1}. ${item.title}${item === hand ? " (the one in hand)" : open.includes(item) ? "" : " (answered already; he may add to it)"}${item === hand ? "" : `\n${item.material.slice(0, GLIMPSE)}`}`),
 		hand && `The one in hand, whole:\n${hand.material}`,
 		state.pending && `His answer "${state.pending.answer.words}" is held back until he says yes to it. The assistant was told after line ${state.pending.after} to say back what will be done.`,
 	];
