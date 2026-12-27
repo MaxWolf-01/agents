@@ -751,6 +751,7 @@ cmd_exec() {
         command=$!
         # Ignored only now, as the command would inherit it. A trap would interrupt `wait` while the same TERM ends the
         # command, and bash can then lose the exit it was reaping and wait for good.
+        # What the runner starts meanwhile inherits it too, so `waits_on_max` gives its children TERM's default back.
         trap '' TERM
         exec {out}>&-
         trap 'hand_on INT' INT
@@ -952,6 +953,7 @@ await_command() {
         rc=$?
     done
     # The command can have ended just after a `wait` that told of its stop (SIGSTOP to SIGTTOU).
+    # Not asked again after a `wait` that a trap interrupted: bash may have lost that exit, and would wait for good.
     (( rc < 147 || rc > 150 )) || { wait "$command"; rc=$?; }
     [ -n "$in_front" ] || return
     # What the command left running is not to get the pane's signals.
