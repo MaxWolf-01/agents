@@ -218,8 +218,8 @@ def calls_of(harness: str, home: Path, context: str) -> Iterator[base_harness.Ca
 
 
 def renewed(idle: Idle, overrides: dict[str, str]) -> dict:
-    """What came of one renewal. It runs where the session was started, and in the environment its process was: the cache
-    belongs to that account, and the prompt opens with what that directory's project gives it."""
+    """What came of one renewal. It runs where the session was started, and in the environment its process was with
+    `overrides` set over it: the cache belongs to that account, and the prompt opens with what that directory's project gives it."""
     session, at = idle.session, time.time()
     adapter = base_harness.ADAPTERS[base_harness.harness_of(session)]
     try:
