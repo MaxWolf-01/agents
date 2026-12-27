@@ -62,6 +62,7 @@ def test_a_session_is_titled_by_its_user_over_the_title_made_up_for_it(account: 
     assert read(path).title == "A lamp"
     wrote(account, ONE, {"type": "custom-title", "customTitle": "Mend the lamp"}, {"type": "ai-title", "aiTitle": "Lamps"}, '{"type":"ai-title" cut')
     assert read(path).title == "Mend the lamp"
+    assert read(path).title == "Mend the lamp", "read again, unchanged"
 
 
 def test_a_line_caught_half_written_is_read_once_it_is_whole(account: Path) -> None:
@@ -77,6 +78,7 @@ def test_a_line_caught_half_written_is_read_once_it_is_whole(account: Path) -> N
 
 @pytest.mark.parametrize("line, counts", [
     (said(5, "go on"), True),
+    (said(5, "go on", quotes={"type": "user"}), True),
     (said(5, [{"type": "text", "text": "go on"}]), True),
     ({"type": "user", "timestamp": at(5), "message": {"content": "go on"}}, True),
     (said(5, "go on", origin={"kind": "task-notification"}), False),
@@ -89,7 +91,7 @@ def test_a_line_caught_half_written_is_read_once_it_is_whole(account: Path) -> N
     (said(5, "what was said so far", isCompactSummary=True), False),
     ({"type": "user", "timestamp": at(5), "message": {"content": "<task-notification>x</task-notification>"}}, False),
     ({"type": "user", "timestamp": at(5), "message": {"content": "<local-command-stdout>x</local-command-stdout>"}}, False),
-], ids=["typed", "in blocks", "by an older Claude Code", "a notification", "a hook's", "a tool's result", "no text", "a reload", "undated", "cut",
+], ids=["typed", "naming its type twice", "in blocks", "by an older Claude Code", "a notification", "a hook's", "a tool's result", "no text", "a reload", "undated", "cut",
         "a compaction's summary", "an older Claude Code's notification", "an older one's command output"])
 def test_a_session_was_prompted_when_its_user_last_wrote(account: Path, line: dict | str, counts: bool) -> None:
     path = wrote(account, ONE, said(1, "start"), line)
@@ -107,32 +109,12 @@ def test_a_turn_has_ended_until_the_next_one_calls_the_model(account: Path) -> N
     assert read(path).ended is None
 
 
-def test_what_runs_in_the_background_is_what_no_notice_named_the_end_of(account: Path) -> None:
-    call = {"type": "assistant", "timestamp": at(1), "message": {"content": ["text", {"type": "tool_use", "id": "toolu_0", "name": "Bash", "input": {"command": "ls"}}, {
-        "type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "make test", "description": "the suite", "run_in_background": True}}]}}
-    launched = {"type": "user", "timestamp": at(2), "toolUseResult": {"status": "async_launched", "agentId": "a1", "description": "survey"}}
-    quoted = {"type": "user", "timestamp": at(2), "toolUseResult": {"stdout": '"resumedAgentId"', "resumedAgentId": ""}}
-    path = wrote(account, ONE, call, launched, quoted, '{"run_in_background":true,"run_in_background":true cut', '{"resumedAgentId" cut',
-                 {"type": "assistant", "input": {"resumedAgentId": "a2"}}, call | {"type": "user"})
-    assert {k: (r["what"], r["command"], r["at"]) for k, r in read(path).background.items()} == {
-        "toolu_1": ("the suite", "make test", epoch(1)), "a1": ("survey", "agent", epoch(2))}
-    notice = "<task-notification><{0}>{1}</{0}></task-notification>"
-    wrote(account, ONE, {"type": "attachment", "attachment": {"prompt": notice.format("tool-use-id", "toolu_1")}},
-          said(3, notice.format("tool-use-id", "x") + notice.format("task-id", "a1")), "{<tool-use-id> cut",
-          {"type": "user", "toolUseResult": "<tool-use-id>"})
-    assert (read(path).background, read(path).notified) == ({}, {"toolu_1", "x", "a1"})
-    wrote(account, ONE, {"type": "user", "timestamp": at(4), "toolUseResult": {"resumedAgentId": "a1"}})
-    assert read(path).background["a1"]["what"] == "survey"
-    assert read(wrote(account, TWO, *path.read_text().splitlines())).background == read(path).background
-
-
-def test_a_transcript_names_the_session_before_it_its_handoffs_and_the_commands_refused(account: Path) -> None:
-    path = wrote(account, ONE, '{"type":"derived-from" cut', '{"type":"derived-from"}', {"type": "derived-from", "sessions": [{"id": "z", "via": "fork"}, {"id": TWO, "via": "clear"}]},
-                 {"type": "assistant", "input": {"file_path": "/srv/agent/handoffs/a.md"}},
+def test_a_transcript_names_its_handoffs_and_the_commands_refused(account: Path) -> None:
+    path = wrote(account, ONE, {"type": "assistant", "input": {"file_path": "/srv/agent/handoffs/a.md"}},
                  {"type": "system", "content": "Unknown command: /wrp. Did you mean /wrap?", "timestamp": at(2)}, '{"content":"Unknown command: / cut',
                  {"type": "user", "content": "Unknown command: /quoted"}, {"type": "system", "content": "Unknown command: /wip", "timestamp": "soon"})
     found = read(path)
-    assert (found.cleared_from, found.handoffs) == (TWO, ("/srv/agent/handoffs/a.md",))
+    assert found.handoffs == ("/srv/agent/handoffs/a.md",)
     assert [(r["command"], r["at"]) for r in found.refused] == [("/wrp", epoch(2)), ("/wip", None)]
 
 

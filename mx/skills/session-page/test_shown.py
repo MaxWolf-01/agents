@@ -94,6 +94,7 @@ def test_a_pages_rounds_carry_what_made_each_and_his_words_on_it(machine: Path, 
         machine, {1: (2, link), 2: (4, link), 3: (6, link), 4: (8, "Merged.")},
         says(1, "draw the plan"), {"type": "user", "isMeta": True, "timestamp": at(1), "message": {"content": "Base directory: /p/mx/1.2.5/skills/show"}},
         call(1.5, "Write", "claude-opus-5-5", "medium", file_path=page), says(3, "too crammed"), says(3.1, "Job lint ended with exit 0 after 20 s: `x`."),
+        says(3.2, "Job lint lost its runner after 20 s, so nothing will tell how it ends: `x`."),
         says(5, "and the colours?"), call(5.5, "Bash", command=f"sed -i s/a/b/ {page} && cold-read {page}"), says(7, "yes, that one"))
     (tmp_path / "runs.jsonl").write_text(json.dumps(run("cold-read", 5.51, about=page)) + "\nnot json\n{\"id\"{}\n")
     record = shown.joined(DAY)

@@ -227,7 +227,8 @@ const isPast = (row) => row.matches(".past")
 const isHead = (row) => row.matches(".fold-head")
 const cardOf = (row) => (row && row.dataset.card ? document.getElementById(row.dataset.card) : null)
 const hub = (() => { try { return parent !== window && parent.hubWaiting && parent.hubWaiting.holds(window) ? parent.hubWaiting : null } catch { return null } })()
-const STAGED = "session-page:staged:" + document.getElementById("session-id").dataset.copy
+const stagedKey = (session) => "session-page:staged:" + session
+const STAGED = stagedKey(document.getElementById("session-id").dataset.copy)
 // staged: each item's answer by its handle, {pick, act, note}; sent: when each item went in a batch,
 // which keeps it off the tasks until a turn that ended after the send is on the page; said: what each
 // sent item was staged with, for its answered row
@@ -287,10 +288,31 @@ const waitWhat = (h) => stage(h, { pick: null, act: st(h).act === WAIT ? null : 
 // ended after its send, since that turn says whether it settled.
 const ended = [...document.querySelectorAll("[data-block][data-at]")].map((b) => Date.parse(b.dataset.at))
 const adopt = (doc) => {
-  if (!doc) return
+  if (!doc) return Promise.resolve()
   const sent = Object.fromEntries(Object.entries(doc.sent || {}).filter(([h, t]) => handles.has(h) && !ended.some((e) => e > t)))
   state = { staged: doc.staged || {}, sent,
             said: Object.fromEntries(Object.entries(doc.said || {}).filter(([h]) => sent[h])), earlier: doc.earlier || [] }
+  return passOn()
+}
+// What was staged here on an item a later session took over (the renderer's `went_on`) is staged on the page that holds
+// the item now, which sends it to that session; what is staged or sent there already is the newer.
+const passOn = async () => {
+  for (const to of waiting.querySelectorAll(".t-on")) {
+    const went = [...to.querySelectorAll("[data-handle]")].map((a) => a.dataset.handle).filter(goes), session = to.dataset.to
+    if (!went.length) continue
+    try {
+      const theirs = hub ? await hub.stagedOf(window, session) : { ok: true, staged: JSON.parse(localStorage.getItem(stagedKey(session)) || "null") }
+      if (!theirs.ok) throw new Error(theirs.error)
+      const doc = { staged: {}, sent: {}, said: {}, ...theirs.staged }
+      for (const h of went) if (!doc.sent[h] && !doc.staged[h]) doc.staged[h] = st(h)
+      const kept = hub ? await hub.stageOn(window, session, doc) : localStorage.setItem(stagedKey(session), JSON.stringify(doc))
+      if (kept && !kept.ok) throw new Error(kept.error)
+    } catch (e) { say(`${went.join(", ")} still staged here: ${e.message}`); continue }
+    for (const h of went) delete state.staged[h]
+    persist()
+    if (loaded) { draw(); if (hub) hub.restaged(window) }
+    say(`${went.join(", ")}: staged on the page ${went.length > 1 ? "they" : "it"} went on to`)
+  }
 }
 const read = !waiting ? Promise.resolve()
   : (hub ? Promise.resolve().then(() => hub.load(window)).then((r) => { if (!r.ok) throw new Error(r.error); return r.staged })
@@ -634,6 +656,7 @@ viewToggle.addEventListener("click", () => setView(document.body.dataset.view ==
 const reveal = (id, how) => {
   const el = id && document.getElementById(id)
   if (!el) return
+  if (el.matches(".t-on a")) return el.click()  // its card is on the page it went on to
   if (dialog && dialog.contains(el) && el.matches(".card")) {
     if (loaded) openCard(rowOf(el.id))
     else pending = el.id
@@ -910,8 +933,23 @@ if (earlier) {
   if (saved && Number.isInteger(saved.earlier)) showEarlier(true, true)
 }
 
+// ---- the links to files, on a page served over http
+
+// The browser refuses a file:// link on a page it got over the network. The hub serves the file at /f/<path>, under the
+// /h/<host> a relayed page came by. The hub tab, which `wcCatch` tells, follows file:// links itself.
+const inHubTab = (() => { try { return !!top.wcCatch } catch { return false } })()
+const written = new Map()  // each link pointed at the hub, with the file:// URL the renderer wrote
+if (location.protocol !== "file:" && !inHubTab) {
+  const relay = location.pathname.match(/^\/h\/[^/]+(?=\/)/)?.[0] ?? ""
+  for (const a of document.querySelectorAll('a[href^="file:"]')) {
+    const url = new URL(a.href)
+    written.set(a, url)
+    a.href = `${relay}/f${url.pathname}${url.search}${url.hash}`
+  }
+}
+
 // c copies the link or code under the pointer, or the link Tab focused: a path written as code as the turn
-// shows it, `:line` and all, since a click opens the file and the browser's own copy gives its file:// URL;
+// shows it, `:line` and all, since a click opens the file and the browser's own copy gives its URL;
 // any other link its target, a file on this machine as its path; code its text, short of the newline that
 // ends a block. A link to a place on the page copies nothing of its own, only code inside it. A link out wins
 // over code inside it, so a ticket's tag copies the same wherever the pointer sits on it.
@@ -919,7 +957,7 @@ const LINK = "a.path, a[href]:not([href^='#'])"
 const copyable = (el) => el && el.closest ? el.closest(LINK) || el.closest("pre, code") : null
 const copyText = (el) => {
   if (!el.matches("a") || el.matches(".path")) return el.textContent.replace(/\n$/, "")
-  const url = new URL(el.href)
+  const url = written.get(el) ?? new URL(el.href)
   return url.protocol === "file:" ? decodeURIComponent(url.pathname) : el.href
 }
 const copyableAt = () => copyable([...document.querySelectorAll(":hover")].at(-1)) || copyable(document.activeElement)

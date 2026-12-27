@@ -14,11 +14,6 @@ class SessionState:
     title: str = ""
     prompted: float | None = None  # when the user last sent it a prompt
     ended: float | None = None  # when its last turn ended, where none has started since
-    # what it left running in the background with no notice of its end: each id's {"what", "command", "at"}, the command
-    # `agent` for an agent
-    background: Mapping[str, dict] = field(default_factory=dict)
-    notified: frozenset = frozenset()  # every id a notice of an end named, which may be a run of the session before it
-    cleared_from: str | None = None  # the session it was started from by clearing that one
     handoffs: tuple[str, ...] = ()  # every file in a `handoffs/` directory a tool call of its named
     refused: tuple[dict, ...] = ()  # the latest slash commands no turn was started for: {"command", "says", "at"}
 
@@ -87,7 +82,6 @@ class Shows(Protocol):
     def branch_of(self, transcript: Path) -> str: ...  # The git branch it last ran on; empty where that is not recorded.
     def turns_ended(self, lines: bytes) -> int: ...  # How many turns ended in these lines of a transcript.
     def bring(self, transcript: Path, home: Path) -> Path: ...  # Copy a session's transcript, another host's, into a home.
-    def drop_ended(self, home: Path, runs: Callable[[int, str], bool]) -> None: ...  # as `front_end.drop_ended`, of one home.
 
     # Command lines, for a shell. `started` runs under the id given, where the adapter does not pick its own.
     def started(self, session: str, home: Path, picked: dict[str, str], prompt: str) -> str: ...

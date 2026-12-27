@@ -31,6 +31,7 @@ from retro_checks import SINCE, Transcript, ticket
 from retro_collect import Digest, Worked
 
 UNTIL = datetime(2026, 10, 12, tzinfo=UTC)
+TEMPORARY = retro_collect.TEMPORARY  # as a run has it; conftest.py empties it for the checks
 DAY = timedelta(days=1)
 
 
@@ -42,10 +43,10 @@ def process_pool_helpers() -> None:
     multiprocessing.resource_tracker.ensure_running()
 
 
-def collect(tmp_path: Path, since: datetime = SINCE) -> Path:
+def collect(tmp_path: Path, since: datetime = SINCE, until: datetime = UNTIL, **given: list[Path]) -> Path:
     """What a collect writes of the sessions one home holds."""
     run = tmp_path / "data" / "runs" / "1"
-    retro_collect.collect_sessions(since, UNTIL, run, tmp_path / "data" / "cache", [tmp_path / ".claude"], [], sample_seed=0)
+    retro_collect.collect_sessions(since, until, run, tmp_path / "data" / "cache", given.pop("homes", [tmp_path / ".claude"]), [], sample_seed=0, **given)
     return run
 
 
@@ -206,6 +207,11 @@ def test_a_digest_draws_no_line_for_what_claude_code_writes_beside_the_conversat
     assert '→ Read {"file_path": "/home/u/repos/untimed/a.py"}' in digested, "a call with no time is listed, untimed"
 
 
+def prompted(run: Path) -> list[dict]:
+    """The messages of his a run is to read."""
+    return [json.loads(line) for line in (run / "prompting/messages.jsonl").read_text().splitlines()]
+
+
 def test_the_period_holds_its_interactive_sessions_alone(tmp_path: Path, projects: Path) -> None:
     mine = Transcript(projects, "/home/u/repos/agents", SINCE + timedelta(days=2)).says("ship it")
     worker = Transcript(projects, "/home/u/repos/agents", SINCE + timedelta(days=2), entrypoint="sdk-cli").says("WORKER")
@@ -221,7 +227,60 @@ def test_the_period_holds_its_interactive_sessions_alone(tmp_path: Path, project
     rows = [json.loads(line) for line in (run / "sessions.jsonl").read_text().splitlines()]
     assert {(r["id"], r["set"]) for r in rows} == {(mine.sid, "sessions"), (older.sid, "sample")}
     assert "UNTIMED" not in everything(run)
-    assert not any(s in everything(run) for s in ("WORKER", worker.sid, before.sid))
+    assert not any(s in everything(run) for s in ("WORKER", worker.sid))
+    assert not any(before.sid in p.read_text() for p in run.rglob("*") if p.is_file() and p.parent.name != "prompting")
+    assert {p.stem for p in (run / "prompting").glob("*.md")} == {mine.sid, before.sid, older.sid}, "the month's conversations, the period's or not"
+    assert {m["text"] for m in prompted(run)} == {"ship it", "last week", "a month ago"}
+
+
+def test_a_session_that_ran_in_a_temporary_directory_is_in_no_part_of_a_run(
+        tmp_path: Path, projects: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """max's own run of 2026-12-26 counted about 400 messages of such sessions, which tests had started, as his."""
+    monkeypatch.setattr(retro_collect, "TEMPORARY", TEMPORARY)
+    mine = Transcript(projects, "/home/u/tmp/agents", SINCE + DAY).says("ship it")
+    for cwd in ("/var/tmp/pytest-of-max/pytest-3/x", "/tmp/pytest-of-max/pytest-1", "/var/tmp/no-such-repro", str(tmp_path / "gone")):
+        Transcript(projects, cwd, SINCE + DAY).says("Run exactly these Bash commands, one per response")
+    run = collect(tmp_path)
+    assert [json.loads(row)["id"] for row in (run / "sessions.jsonl").read_text().splitlines()] == [mine.sid]
+    assert "Run exactly these" not in everything(run)
+
+
+def test_an_unprompted_project_or_home_stays_out_of_how_max_prompts_and_in_the_rest_of_the_run(tmp_path: Path, projects: Path) -> None:
+    homes = [tmp_path / ".claude", tmp_path / ".claude-work"]
+    wordless = Transcript(projects, "/home/u/repos/agents", SINCE + DAY).says("/clear")
+    mine, near, inside, profile = (
+        Transcript(where, cwd, SINCE + DAY).says(f"wait what {words}") for where, cwd, words in (
+            (projects, "/home/u/repos/agents", "mine"), (projects, "/home/u/workshop", "near"),
+            (projects, "/home/u/work/helferline/app", "INSIDE"), (homes[1] / "projects", "/home/u/repos/agents", "PROFILE")))
+    run = collect(tmp_path, homes=homes, unprompted=[Path("/home/u/work"), homes[1]])
+    assert {p.stem for p in (run / "prompting").glob("*.md")} == {mine.sid, near.sid}
+    assert {m["text"] for m in prompted(run)} == {"wait what mine", "wait what near"}
+    assert {p.stem for p in (run / "sessions").glob("*.md")} == {mine.sid, near.sid, inside.sid, profile.sid, wordless.sid}
+
+
+def test_a_run_holds_his_answers_of_the_month_alone(tmp_path: Path, projects: Path) -> None:
+    asked = UNTIL - timedelta(days=40)
+    t = Transcript(projects, "/home/u/repos/agents", asked).says("ask me")
+    t.at = asked + 2 * DAY
+    t.says("Q1: a")
+    t.at = SINCE + DAY
+    t.says("Q2: b")
+    turns = tmp_path / ".claude/session-pages" / t.sid / "turns"
+    turns.mkdir(parents=True)
+    (turns / "01.md").write_text(f"---\ndate: {asked.date()}\nwritten: {asked:%Y-%m-%dT%H:%M:%SZ}\n---\n\n# A turn\n\n## Questions\n\n" + "".join(
+        f"- [Q{n}] **Question {n}?**\n  - (a) Yes\n  - (b) No\n" for n in (1, 2)))
+    [answer] = json.loads((collect(tmp_path) / "prompting/answers.json").read_text())
+    assert (answer["session"], answer["question"], answer["text"]) == (t.sid, "Question 2?", "b")
+
+
+def test_a_run_takes_over_what_the_last_one_that_read_his_messages_kept(tmp_path: Path, projects: Path) -> None:
+    Transcript(projects, "/home/u/repos/agents", SINCE + DAY).says("ship it")
+    run = collect(tmp_path)
+    assert not (run / "prompting/readings.jsonl").exists()
+    for name, kept in (("2026-01-01T000000Z", "older"), ("2026-01-02T000000Z", "newer")):
+        (run.parent / name / "prompting").mkdir(parents=True)
+        (run.parent / name / "prompting/readings.jsonl").write_text(kept)
+    assert (collect(tmp_path) / "prompting/readings.jsonl").read_text() == "newer"
 
 
 def test_a_session_that_started_before_the_period_holds_only_the_periods_days() -> None:

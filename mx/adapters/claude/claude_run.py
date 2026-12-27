@@ -9,18 +9,11 @@ import re
 from pathlib import Path
 
 from base_harness import Ask, Launch, Reading, Refused
+from transcripts import loaded
 
 HOLDS = (
     "--setting-sources", "--strict-mcp-config", "--permission-mode", "--allowedTools", "--disallowedTools", "--json-schema",
     "--session-id", "--fork-session", "--plugin-dir", "--no-session-persistence", "FORCE_PROMPT_CACHING_5M",
-    "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDECODE",
-)
-# What Claude Code sets in its shells for the session they belong to.
-SESSION_VARIABLES = (
-    "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "AI_AGENT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
-    "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_SESSION_ATTENDED",
-    "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_EXECPATH",
-    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
 )
 
 # The needs that are one flag and its value.
@@ -33,7 +26,7 @@ FLAGS = {
 HOLDS_TO = ("reads", "hides", "writes", "command", "refuse", "web")
 RULES = {"command": "Bash({})", "refuse": "Bash({})", "writes": "Edit(/{}/**)", "hides": "Read(/{}/**)"}
 # The needs another need's flags or the environment carry.
-CARRIED = ("plugin", "command-timeout", "subagents", "no-subagents", "short-cache", "apart")
+CARRIED = ("plugin", "command-timeout", "no-subagents", "short-cache", "apart")
 # `--tools ""` and `--setting-sources ""` name what to load, and `--safe-mode` turns every customisation off, so a
 # tool or customisation a later Claude Code adds stays out too.
 BARE = ["--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--disable-slash-commands"]
@@ -60,8 +53,12 @@ def launch(ask: Ask) -> Launch:
 
 
 def read_run(stdout: str) -> Reading:
-    """Its events are the ones `model-runs` reads."""
-    return Reading()
+    """Its events are the ones `model-runs` reads. A run whose prompt a hook refused ends with 0 and as a success."""
+    events = [line for line in loaded(stdout.splitlines()) if isinstance(line, dict)]
+    result = next((event for event in reversed(events) if event.get("type") == "result"), {})
+    if (result.get("prompt_ending") or {}).get("kind") != "blocked_by_hook":
+        return Reading()
+    return Reading(refused=next((event["prompt_submit_outcome"]["reason"] for event in reversed(events) if "prompt_submit_outcome" in event), "a hook refused its prompt"))
 
 
 def bare_flags() -> list[str]:
@@ -91,14 +88,13 @@ def held(ask: Ask) -> list[str]:
     denied = ["--disallowedTools", *refused] if refused else []
     web = ["WebSearch", "WebFetch"] if "web" in ask else []
     allowed += web
-    agent = ["Agent"] if "subagents" in ask else []
     if "reads" in ask:
         others = [place for _, place in ask.all("reads") if Path(place).resolve() != Path.cwd()]
-        tools = ["Read", "Grep", "Glob", "Write", "Edit", *web, *agent, *(["Bash"] if "command" in ask else [])]
+        tools = ["Read", "Grep", "Glob", "Write", "Edit", *web, *(["Bash"] if "command" in ask else [])]
         return ["--restricted", *(["--add-dir", *others] if others else []), *denied, "--allowedTools", *allowed,
                 "--tools", ",".join(tools), "--permission-mode", "manual", "--permission-prompts", "none"]
     # A tool left off --tools is one no subagent has either. Claude Code's web-fetch subagent otherwise fetches some sites unasked.
-    tools = ["Read", "Grep", "Glob", *(["Bash"] if "command" in ask else []), *(["Edit", "Write"] if "writes" in ask else []), *web, *agent]
+    tools = ["Read", "Grep", "Glob", *(["Bash"] if "command" in ask else []), *(["Edit", "Write"] if "writes" in ask else []), *web]
     return ["--tools", ",".join(tools), "--permission-mode", "manual", *denied, "--allowedTools", "Read", "Grep", "Glob", *allowed]
 
 
@@ -106,9 +102,6 @@ def environment(ask: Ask) -> dict[str, str | None]:
     # FORCE_PROMPT_CACHING_5M (undocumented in Claude Code 2.1.309) writes the cache at the 5-minute rate, 1.25x input
     # instead of the 1-hour 2x. A tool call over 5 minutes makes the next call write its context again.
     env: dict[str, str | None] = {"FORCE_PROMPT_CACHING_5M": "1"} if "short-cache" in ask else {}
-    if "subagents" in ask:
-        # Print mode otherwise stops a subagent still running 10 minutes after the last turn.
-        env |= {"CLAUDE_CODE_SUBAGENT_MODEL": ask.get("subagents"), "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0"}
     if "command-timeout" in ask:
         env |= dict.fromkeys(("BASH_DEFAULT_TIMEOUT_MS", "BASH_MAX_TIMEOUT_MS"), f"{ask.get('command-timeout')}000")
     return env

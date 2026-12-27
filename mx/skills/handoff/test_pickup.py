@@ -7,10 +7,13 @@
 The seam is the command: the handoff's path as its argument, the session id and Claude Code's config directory in the
 environment, in a throwaway project whose code repo holds its agent repo.
 The oracle is the ticket handoff-pickup-command's Decisions: the handoff is printed in full, its removal is committed
-alone in the agent repo, and `previous` is written for a continuation another session wrote.
+alone in the agent repo, and `previous` is written where another session wrote it; and the first criterion of
+a-pickup-brings-what-was-left-open: what the session before left open is printed, and nothing where there is none.
+What counts as left open, and how the new page holds it, is `test_left_open.py`'s.
 How the pages then link is the session page's checks (`../session-page/test_stop_hook.py`, under pages across handoffs).
 """
 
+import os
 import re
 import shutil
 import subprocess
@@ -22,7 +25,7 @@ import pytest
 
 import pickup
 
-HANDOFF = "---\nsession: old-1\npurpose: continuation\n---\n\n# Where things stand\n\nThe ledger's second bank is next.\n"
+HANDOFF = "---\nsession: old-1\n---\n\n# Where things stand\n\nThe ledger's second bank is next.\n"
 
 
 def git(where: Path, *args: str) -> str:
@@ -52,6 +55,7 @@ def agent(tmp_path: Path, template: Path, monkeypatch: pytest.MonkeyPatch) -> Pa
         monkeypatch.delenv(variable, raising=False)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "new-1")
+    monkeypatch.setenv("JOB_STATE_DIR", str(tmp_path / "jobs"))
     for who in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv(f"GIT_{who}_NAME", "t")
         monkeypatch.setenv(f"GIT_{who}_EMAIL", "t@t")
@@ -71,21 +75,59 @@ def pages(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def picked_up(in_process: Callable[..., subprocess.CompletedProcess]) -> Callable[[Path], subprocess.CompletedProcess]:
-    return lambda path: in_process(pickup.main, str(path))
+    return lambda path: in_process(lambda: sys.exit(1 if pickup.pick_up(path, lambda *pages: None) else 0))
 
 
 @pytest.mark.starts_process
-def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(agent: Path, handoff: Path, pages: Path) -> None:
+def test_a_pickup_prints_the_handoff_and_commits_its_removal_alone(
+        agent: Path, handoff: Path, pages: Path, tmp_path: Path, awaited: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> None:
     """The script itself, run as the agent runs it."""
+    before = pages / "old-1"
+    (before / "turns").mkdir(parents=True)
+    (before / "agent-repo").write_text(f"{agent}\n")
+    (before / "index.html").touch()
+    (before / "turns" / "01.md").write_text("---\ndate: 2026-10-05\n---\n\n# Two banks\n\n## To do\n\n- [A3] **Ask the bank for its statements**\n")
+    first = pages / "old-0"  # whose to-do the session before took over, and left open too
+    (first / "turns").mkdir(parents=True)
+    (first / "agent-repo").write_text(f"{agent}\n")
+    (first / "index.html").touch()
+    (first / "turns" / "01.md").write_text("---\ndate: 2026-10-04\n---\n\n# One bank\n\n## To do\n\n- [A1] **Open an account**\n")
+    (before / "turns" / "00.md").write_text("---\ndate: 2026-10-04\n---\n\n# Carried over\n\n## To do\n\n- [A1] **Open an account**\n")
+    (before / "previous").write_text("old-0\n")
+    # a job whose runner is this check's process, told by the boot and the tick it started at, as `job` records one
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    born = Path("/proc/self/stat").read_text().rpartition(")")[2].split()[19]
+    meta = Path(os.environ["JOB_STATE_DIR"]) / "ledger-import" / "meta"
+    meta.parent.mkdir(parents=True)
+    meta.write_text(f"pid={os.getpid()}\nborn={boot} {born}\nstarted=2026-10-05T08:00:00+00:00\nsession=old-1\ncmd=make ledger\n")
+    transcript = tmp_path / "claude-config" / "projects" / "-lamp" / "old-1.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text("")
+    for other in ("old-0", "new-1"):
+        transcript.with_name(f"{other}.jsonl").write_text("")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    register = tmp_path / ".local" / "state" / "dispatch" / "sessions"
+    register.parent.mkdir(parents=True)
+    register.write_text("old-1\tresumed\t2026-10-05T09:00:00+00:00\tagent@off\t/w/lamp/.git/dispatch\tmaster\tsecond-bank\n")
     (agent / "tickets" / "ledger.md").write_text("# Ledger, staged by someone else\n")
     git(agent, "add", "tickets/ledger.md")
     done = subprocess.run([pickup.__file__, "agent/handoffs/2026-10-06-ledger.md"], capture_output=True, text=True, timeout=120)
-    assert (done.returncode, done.stdout) == (0, HANDOFF), done.stderr
+    assert done.returncode == 0 and done.stdout.endswith(f"\n{HANDOFF}"), done.stderr
+    assert "- A3 **Ask the bank for its statements**" in done.stdout.removesuffix(HANDOFF)
+    assert "- job `ledger-import` since 2026-10-05T08:00:00+00:00: `make ledger`" in done.stdout
+    assert "- worker `second-bank` on agent@off, cut from master: resumed 2026-10-05T09:00:00+00:00, its end not seen from here" in done.stdout
+    assert "[A3]" in (pages / "new-1" / "turns" / "00.md").read_text(), "and the new page holds it"
     assert not handoff.exists()
     assert git(agent, "show", "--name-status", "--format=%s", "HEAD").split() == ["pick", "up", "handoff", "2026-10-06-ledger",
                                                                                  "D", "handoffs/2026-10-06-ledger.md"]
     assert git(agent, "status", "--porcelain", "--untracked-files=no").splitlines() == ["M  tickets/ledger.md"], "what was staged stays staged"
     assert (pages / "new-1" / "previous").read_text() == "old-1\n"
+    awaited("pickup.py render")
+    assert re.search(r'data-to="new-1">Went on in .*>A1</a>, .*>A3</a>', (before / "index.html").read_text()), "the page before says where its to-do went"
+    assert re.search(r'data-to="new-1">Went on in .*>A1</a>', (first / "index.html").read_text()), "and the one before it, where its own is now"
+    assert "Ask the bank for its statements" in (pages / "new-1" / "index.html").read_text(), "and the new one is there with it"
+    previewed = subprocess.run([pickup.__file__, "--preview", "old-1"], capture_output=True, text=True, timeout=120).stdout
+    assert "ledger-import" in previewed and "second-bank" in previewed and "A3" not in previewed, "the new page has the to-do, the rest still runs"
     [again] = re.findall(r"read it again with `(.+?)`", done.stderr)
     assert subprocess.run(again, shell=True, capture_output=True, text=True).stdout == HANDOFF, "git still has what the Bash tool may have cut short"
 
@@ -98,7 +140,8 @@ def test_a_worker_a_print_mode_session_or_no_session_links_nothing(agent: Path, 
     neither gets a session directory; nor does a pickup run outside any Claude Code session, which
     has no session id to name one by."""
     monkeypatch.setenv(marker, value)
-    assert pickup.link(HANDOFF).startswith("nothing: ")
+    said, page = pickup.link(HANDOFF)
+    assert said.startswith("nothing: ") and page is None
     assert not pages.exists()
 
 
@@ -126,7 +169,8 @@ def test_a_page_before_that_cannot_be_rendered_is_linked_to_and_left_as_it_was(a
     transcript = tmp_path / "claude-config" / "projects" / "-lamp" / "old-1.jsonl"
     transcript.parent.mkdir(parents=True)
     transcript.write_text("")
-    assert f"not rendered: {before / 'session.md'}" in pickup.link(HANDOFF)
+    assert pickup.link(HANDOFF)[1] == before
+    assert f"not rendered: {before / 'session.md'}" in pickup.render(before)
     assert (before / "index.html").read_text() == "the page as it was"
     assert (pages / "new-1" / "previous").read_text() == "old-1\n"
 

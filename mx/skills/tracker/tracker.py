@@ -1726,7 +1726,8 @@ def sync_checkouts(here: bool = False) -> int:
     The sync hook (`tracker hook`) runs this after every commit and merge in that checkout, so a
     commit there is pushed as it is made. Only the agent repo is synced: the trunk is pushed by
     whoever merges into it, and a ticket branch never is. A remote that does not answer
-    leaves the commits waiting for the next sync. A conflict, the two machines having changed the
+    leaves the commits waiting for the next sync. A push still sending after 30 s goes on in the
+    background, and what is committed meanwhile follows it. A conflict, the two machines having changed the
     same lines, leaves the merge stopped for whoever resolves it; committing the resolution pushes
     it. The tracker refuses no write meanwhile: git takes no commit of single files during a
     merge, so a ticket write, the tracker's or dispatch's, is staged and goes in with the

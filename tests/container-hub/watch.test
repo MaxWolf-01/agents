@@ -69,9 +69,9 @@ class Watched:
         self.reads = 0
         read_hub = self.hub.read_hub
 
-        def counted():
+        def counted(**how):
             self.reads += 1
-            return read_hub()
+            return read_hub(**how)
 
         self.hub.read_hub = counted
         if start:
@@ -137,6 +137,11 @@ try:
     watched.settled()
     check("a hub with a tab listening, whose files have not changed and whose sessions' processes run, reads nothing",
           (0, []), idle(watched))
+
+    fakes.recorded(w.home, "k7m4xffffffffff2", READER)
+    told = watched.until_told()
+    check("a record mx begins of a session is heard, and its unit shows what it is called", (True, "k7m4"), (bool(told), w.hub.unit_read(READER)["called"]))
+    watched.settled()
 
     page(w.home / ".claude/projects/-alpha/notes.txt", "a file no unit is read from, beside the transcripts")
     page(alpha / "agent/show/map-columns/p0.html.bak", "a name beside a page's, which no unit reads")
@@ -227,8 +232,20 @@ try:
     w.clock.now = (w.clock.now // 3600 + 1) * 3600 - 1
     check("the agent hours are not counted again within the hour", [], idle(watched)[1])
     w.clock.now += 1
-    check("the next hour's count tells the tab the numbers, the agent hours among them", [("numbers", counted)],
+    check("the next hour's count tells the tab the numbers, the agent hours among them", [("numbers", counted | {"purposes": None})],
           [(e["type"], e.get("agent_hours")) for e in watched.until_told()])
+
+    # a sorting of those hours by purpose (the-hub-shows-what-agents-time-goes-on)
+    purposes = lambda: [(e["type"], ((e.get("agent_hours") or {}).get("purposes") or {}).get("running", "said nothing")) for e in watched.until_told()]
+    watched.settled()
+    sorter = sleeper()
+    running = {"pid": sorter.pid, "started": fakes.started(sorter.pid), "at": w.clock.now}
+    fakes.page(w.home / ".local/state/sort-purposes/state.json", json.dumps({"result": None, "failed": None, "running": running}))
+    check("a sorting that begins tells the tab it runs", [("numbers", running)], purposes())
+    watched.settled()
+    sorter.kill()
+    sorter.wait()
+    check("...and one killed before it could say so tells the tab it runs no more", [("numbers", None)], purposes())
 
     watched.settled()
     with fakes.Reads(w.hub) as read:
@@ -370,6 +387,54 @@ try:
           "pin", (watched.until_told() and w.view(READER)["tty_job"] or {}).get("job"))
     w.job("pin", READER, pid=runner.pid, ended=True)
     watched.until_told()
+    watched.settled()
+    call = w.job("make-1a2b3c", READER, tty=False, pid=runner.pid, call=True)
+    watched.until_told()
+    watched.settled()
+    before = w.view(READER)["background"]
+    (call / "claim").mkdir()
+    check("a call that returns without its job is heard, and the unit waits on the job from then",
+          ([{"type": "disk", "units": []}], [], ["make-1a2b3c"]),
+          (watched.until_told(), before, [r["what"] for r in w.view(READER)["background"]]))
+    w.job("make-1a2b3c", READER, tty=False, pid=runner.pid, ended=True)
+    watched.until_told()
+    watched.settled()
+    # what the many shell commands of every agent cost, each a call that mostly returns within its window
+    w.job("standing", READER, tty=False, pid=runner.pid)
+    jobs = fakes.Job(w.home / "counted/job")
+    w.hub.HERE, here = jobs.calls.parent, w.hub.HERE
+    watched.settled()
+    jobs.asked()
+    for n in range(5):
+        call = w.job(f"ls-{n}", READER, tty=False, pid=runner.pid, call=True)
+        watched.settled()
+        w.job(f"ls-{n}", READER, tty=False, pid=runner.pid, call=True, ended=True)
+        watched.settled()
+        shutil.rmtree(call)
+        watched.settled()
+    check("calls that end within their window ask `job running` nothing", 0, jobs.asked())
+    jobs.refuses("job: broken")
+    w.job("broken-by", READER, tty=False, pid=runner.pid)
+    told = watched.until_told()
+    check("`job running` starting to fail is heard: the tab is told, and the unit says so, its last read jobs standing",
+          ([{"type": "disk", "units": []}], "job: broken", ["standing"]),
+          (told, w.view(READER)["jobs_unread"], [r["what"] for r in w.view(READER)["background"]]))
+    w.hub.BEHIND.waits = False  # as the hub reads, the answer coming in after the read that asked for it
+    jobs.refuses("job: broken otherwise")
+    jobs.hangs(True)
+    w.job("broken-by-another", READER, tty=False, pid=runner.pid)
+    watched.settled()
+    jobs.hangs(False)
+    check("...as is its failing for another reason", ([{"type": "disk", "units": []}], "job: broken otherwise"),
+          (watched.until_told(), w.view(READER)["jobs_unread"]))
+    w.hub.BEHIND.waits = True
+    w.job("broken-by-another", READER, tty=False, pid=runner.pid, ended=True)
+    w.job("broken-by", READER, tty=False, pid=runner.pid, ended=True)
+    check("...until the jobs are again those it last listed", ([{"type": "disk", "units": []}], None),
+          (watched.until_told(), w.view(READER)["jobs_unread"]))
+    jobs.refuses(None)
+    w.hub.HERE = here
+    w.job("standing", READER, tty=False, pid=runner.pid, ended=True)
     watched.settled()
     runner = sleeper()
     killed = w.job("unlock", READER, pid=runner.pid)

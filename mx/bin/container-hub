@@ -13,7 +13,9 @@ one started in a terminal included, but a dispatched worker's and one nobody typ
 it opens a page, its unit holds the stand-in for its session page (below), and it goes once its session ends. A unit is
 labelled by its session's title (its session page's heading, else the title its base harness keeps for it,
 the user's from /rename over its own, else its name in the session registry)
-with its short id under it, its name in the registry while it runs, else the first 8 characters of its session id.
+with what the session is called under it, the code mx gave it (`decisions/0005`), which outlives its
+contexts, and its name in the registry while it runs. One mx keeps no record of has the first 8 characters of its session
+id instead.
 Its detail, beside the rail on hover, adds its tree: the tree of the ticket the session last committed on (its
 `Session:` trailers), else of the ticket a page of it names (`agent/show/<slug>/`, `agent/prototypes/<slug>/`,
 `agent/diffviews/<slug>.html`, `agent/tickets/<slug>.md`), and its whole session id. A click on the tree, the short id
@@ -46,16 +48,18 @@ A unit's mark on the rail is its session's state: a turning three-quarter ring w
 reduced), red while it is blocked in its terminal, and while it is idle, a filled dot where it needs you, a filled sand
 one where it waits on a run and does not need you, and a hollow one otherwise. Whatever its state, a session with a `job
 run --tty` job of its own running needs you, for the job waits on what you type into it (a password, a PIN, a touch):
-its mark is a purple dot, the job's name under its title and its command in its status line, until the job ends. The hub
-reads the jobs from the job state directory of the user it runs as ($JOB_STATE_DIR, else `~/.local/state/jobs`). A
-session whose turn ended with a command left running in the background is idle, waiting on it. So is one whose turn
-ended with an agent it started in the background still at work, which the registry marks busy as it does a turn under
-way; the session's transcript tells the two apart. A command that ends on its own (a wait on a worker, a test suite) is
-a run, and so is an agent. A command that runs until stopped is a watcher; the hub knows it by `--watch` in its command
-(`diffview --watch`). Only a run fills the dot. The session page shows each run at the top of its turns, with its
-description, age and command, and the watchers in one line after them. The hub reads them from the session's transcript:
-each `Bash` call made with `run_in_background`, and each agent launched in the background, that no task notification has
-named since, while the registry says one runs. An idle session needs you when its session page has a question or a to-do
+its mark is a purple dot, the job's name under its title and its command in its status line, until the job ends.
+A session whose turn ended with a job of its own still running is idle, waiting on it. A job started as one that runs
+until it is stopped (`job run --until-stopped`: a server, `diffview --watch`) is a watcher, and any other is a run. Only
+a run fills the dot. The session page shows each run at the top of
+its turns, with its name, age and command, and the watchers in one line after them.
+A session's jobs are those it started that still run, and those of an agent spawned for it. The hub asks `job running`
+(`job --help`) for them, of the job state directory of the user it runs as ($JOB_STATE_DIR, else `~/.local/state/jobs`).
+Where that fails or does not answer, the hub tab and the session page say that the jobs could not be read, and why, over
+those last read.
+They stay the session's across a /clear, which gives it another id: a job goes by the process of the session it was
+started in, or for, while that holds a session.
+An idle session needs you when its session page has a question or a to-do
 no later turn answered or superseded, or a turn record written since you last visited its unit; a session idle on a
 worker or a run, whose turns since were chat turns, does not. Its detail on hover holds its status line: the headline of
 its newest turn, a turn record's heading or the first line of a chat turn. Both are read from the session's page
@@ -63,8 +67,8 @@ directory by the session page's own reader. That directory is `<account>/session
 checkout, or, for a session whose page an older mx wrote, its agent repo's `sessions/<session id>/`.
 
 The rail's search box (ctrl+alt+f) finds every session a person started, on every host, as fzf finds a line of its
-title, short id and session id, a prefix of either id first: every unit, ended ones included, and every other session
-whose transcript a host keeps, ended, its unit gone or never made; a host that does not answer lists its sessions from
+title and the names it had, what it is called and its ids, a prefix of one of those first: every unit, ended ones
+included, and every other session whose transcript a host keeps, ended, its unit gone or never made; a host that does not answer lists its sessions from
 its copy. Left out are a dispatched worker's session and an SDK's, as from the rail, and one released to another host,
 which that host lists. Enter goes to the one picked. A session no unit holds opens as its unit would, its session page
 or its stand-in, from where it resumes on its owner or forks as any unit does; its unit is kept nowhere, so it is in the
@@ -161,7 +165,8 @@ the ✕ on the unit's row on the rail, which goes into the unit; then again to c
 of the session's processes, the shell the session was started from included, and with them the shells and agents
 it left running in the background, but not a `job` it started; the transcript stays, and a resume (below) brings the
 session back. On a session at work (blocked in its terminal included, its turn under way) or with something left
-running in the background, the first press says what still runs, and only the second kills it. Once none of its
+running in the background by its base harness, the first press says what still runs, and only the second kills it; a
+job is no reason for one. Once none of its
 processes runs, its unit goes to the ended ones, as any whose process exited. A session resumed in a second pane while the first still runs shows how many panes it runs in,
 and each jump goes to the next of them. Neither acts on a pane that no longer holds the session's own process; jump
 refuses one with no tmux client attached. So the
@@ -189,10 +194,11 @@ host is at, until the session's own row takes its place there; a refused or fail
 dismissed. An ended session's row (by its arrow where it is set aside) and its box resume it the same way, under its own
 id, in the directory,
 under the account and on the model, effort and permission mode its newest transcript records; one it does not record is
-the base harness's default, and the box says which. A resume is refused, said in the box, while a process of the session runs
-on this host, and while its base harness still runs, unregistered, in a window the hub started it in, or its shell still
-loads the project's environment there: two processes of one
-session would write one transcript; and on any host but the session's owner (below). A taken-over session whose
+the base harness's default, and the box says which. A session is never opened twice: where a window has it, in this
+context or a later one and whatever base harness runs there, a resume, or a move of the context, goes to that window as
+jump does, shows its unit where it has one, and says so; one that went on on another host is shown there, where that
+host answers. A resume is refused, said in the box, while the session's base harness still runs, unregistered, in a window
+the hub started it in, or its shell still loads the project's environment there, and on any host but the session's owner (below). A taken-over session whose
 directory this host lacks resumes in a worktree made there as a fork's is. A start, resume or release runs at a time,
 but for the waits on a new window, its shell loading the project's environment and the base harness registering, during
 which others go ahead; a start waits for the one under way, the rest are refused.
@@ -206,8 +212,8 @@ the hub's log.
 
 A unit's box can also hand its session off to a new session in the same pane, from the session's handoff
 (/mx:handoff). It does so where the session runs idle in a pane the box can type into, in a project with an agent
-repo. A session idle but for a command or an agent it left running in the background counts: a /clear keeps those
-running. The handoff is the continuation handoff a /clear would hand the new session. It sits in the agent repo of the
+repo. A session idle but for a job of its own, or for what its base harness runs in the background for it, counts: a
+/clear keeps those running. The handoff is the one a /clear would hand the new session. It sits in the agent repo of the
 session's working directory, and mx's own hook (`handoff/checkpoint.py`) finds it.
 
 The box offers one of three things, the handoff linked beside it where there is one:
@@ -223,14 +229,10 @@ A click on update or write types one request, `/mx:handoff` with what to do, and
 commits before the next click hands off. A click on hand off types `/clear` into the pane. It waits up to --clear-wait
 seconds for the registry entry of the same process to name a new session that is not working, then types `continue`,
 which that session answers by picking the handoff up. Those two lines are all it types.
-The new session gets the notice of each such command's and agent's end. On a base harness that gives it to the session
-the /clear left, where nobody sees it, the box says so and hands off at a second click, and the rail does not mark the
-session ready.
-The box says, beside its offer, what the hand-off carries over: those commands and agents, and every job the session
-started that still runs.
-The line that picks the handoff up names each of them, a command or an agent by the id its notice names, a job by its
-name.
-A session cleared from another carries what that one left running too.
+What the session's base harness runs in the background ends unheard where that tells only the session the /clear left,
+where nobody sees it: the box says so and hands off at a second click, and the rail does not mark the session ready.
+The box says, beside its offer, which jobs the hand-off carries over: each whose end is told to the new session.
+The line that picks the handoff up names them.
 The new session is a unit from then, its session page a stand-in until it renders one, and the hub tab goes to it; the
 old one is among the ended.
 
@@ -301,9 +303,11 @@ A session moves to another host under its own id only by a release from its sess
 transcripts hold it. The hub tab asks the receiving host's hub, which asks the owner's: the owner closes the session's
 panes where it is idle, waits for its process to exit, and writes the release beside its transcript, naming the
 receiving host and carrying the session's unit as the owner kept it. One session at work, blocked in its terminal, with
-a run left in the background, or running where the hub cannot close it, is refused, saying why. Asked for no session in
-particular, the owner releases every one of its units' sessions that is idle or ended, and refuses each other one, for
-a host about to shut down. The receiving hub then pulls the owner's copy once more (--pull) and takes over each session
+something its base harness left running in the background, or running where the hub cannot close it, is refused, saying
+why. So is one, idle or ended, with a job of its own still running, a watcher too, each named, since a job stays on the
+owner and could not tell the session its end on another host; and one whose jobs could not be read. Asked for no session in
+particular, the owner releases every one of its units' sessions that is idle or ended with no job running, and refuses
+each other one, for a host about to shut down. The receiving hub then pulls the owner's copy once more (--pull) and takes over each session
 whose release the copy now holds: the transcript among its own, the page directory into its own
 `session-pages/`, the unit as it was. A release whose pull did not bring it is taken over at the session's resume, from
 whichever pull brought it, while the owner answers or not. The owner shows the session released, and types nothing
@@ -348,10 +352,10 @@ shows every limit, each a meter in the tone of its pace with a tick at the share
 would stand spread evenly over the window; and under them, while the quota spender runs on a host the hub reads, what it
 is doing (`quota-spender --help`). The keys are behind the ? at the rail's foot (ctrl+alt+?), as a card over the tab.
 
-The homepage draws the agent hours by week that --agent-hours counts, a line per figure and a bar per week split by the kind
-of run, as the host that reads the most homes last counted them, each hour anew. Beside them stand the tickets that took
-the most work in the last 7 days, each a link to its file on that host. Ctrl+alt+y, or a click on "table", turns the
-charts into a table that copies as text with the tickets.
+The homepage draws the agent hours by week that --agent-hours counts: a line per figure, what the hours went on by week
+and by role, what they were for by the last sample sorted (--sort-purposes), and the tickets that took the most work in
+the last 7 days, each a link to its file. The host that reads the most homes counts them, each hour anew. Ctrl+alt+y, or
+a click on "table", turns the charts into tables that copy as text with the tickets.
 
 The start form offers the profiles ~/.config/container-hub/profiles.json declares: {"default": NAME, "profiles": {NAME:
 {"dir": its account directory, "paths": [the directories whose projects start under it], "colour": blue, violet, cyan,
@@ -565,9 +569,20 @@ class Args:
     """The command, as a shell would split it, that prints the agent hours by week as JSON, which the homepage draws; with
     none, it draws none. The JSON: {"at": epoch seconds, "read": ["<machine>/<user>", ...], "note": how they are counted,
     "figures": [{"key", "head", "label", "says", "chart": whether to draw it over time, "band": [low key, high key] or
-    null}, ...], "last_7_days": WEEK, "weeks": [WEEK, ...] oldest first, "split": {"label", "says", "of": the keys of the
-    figures it adds up from}, "tickets": [{"title", "slug", "repo", "path", "hours", "became"}, ...]}, a WEEK
-    {"from": epoch, "to": epoch, and each figure's number under its key}, "agent_hours" among them."""
+    null}, ...], "last_7_days": WEEK, "weeks": [WEEK, ...] oldest first, "activity": what the hours went on, {"roles":
+    [{"key", "name"}, ...], "groups": [{"key", "name", "work": false for hours that stood still, "parts": [{"key",
+    "name"}, ...]}, ...], "sleep_known_since": epoch, or null where the hours a host slept through are never known},
+    "tickets": [{"title", "slug", "repo", "path", "hours", "became"}, ...]}, a WEEK {"from": epoch, "to": epoch,
+    "activity": {role key: {part key: hours}}, and each figure's number under its key}, "agent_hours" among them. Without
+    "activity", it draws the figures and the tickets alone."""
+    sort_purposes: str = ""
+    """The command, as a shell would split it, that starts a sorting of a sample of the agents' hours by what they were for
+    and returns at once, which a press on the homepage runs; with none, the homepage has no button for it. Started again
+    before the first says it is running, it has to start no second one. What it sorts is read from
+    ~/.local/state/sort-purposes/state.json, with or without the command, and drawn beside the "activity" of --agent-hours:
+    {"result": {"at", "runs": {"worker": how many, "session": how many}, "cost": USD, "purposes": [{"key", "name", "says"},
+    ...], "hours": {"worker" or "session": {purpose key: hours}}} or null, "failed": {"at", "why"} or null, "running":
+    {"pid", "started": that process's start time in /proc, "at"} or null}, each "at" in epoch seconds."""
 
 
 # --------------------------------------------------------------------------
@@ -713,12 +728,12 @@ class Behind:
     by every reader that asked for it. An ask that fails leaves the answer before it standing, and is asked again once
     its stamp changes or its retry comes (RETRY_FIRST); a stamp of None is asked again at every get, in turn. One ask
     per key runs at a time, and of the gets that come while it runs, the last is asked next; an answer that comes in
-    after a later ask's is dropped. Every table changes under `lock`."""
+    after a later ask's is dropped. Why a key's asks fail, and the end of it, is heard as a changed answer is. Every table changes under `lock`."""
 
     def __init__(self):
         self.lock = threading.Condition()
         self.answers: dict = {}  # key -> (stamp, answer)
-        self.failed: dict = {}  # key -> (the stamp its last ask failed at, when it is asked again, the wait before that)
+        self.failed: dict = {}  # key -> (the stamp its last ask failed at, when it is asked again, the wait before that, why)
         self.order: dict = {}  # key -> the number of the ask the held answer or failure came from
         self.asking: dict = {}  # key -> the stamp of the ask under way
         self.next: dict = {}  # key -> (stamp, ask) got while one was under way
@@ -739,6 +754,8 @@ class Behind:
         with self.lock:
             self.asked.add(key)
             held = self.answers.get(key)
+            if held and stamp is not None and held[0] == stamp and self.failed.pop(key, None):  # what failed was an ask for another
+                self.tell(key)
             if stamp is not None and (held and held[0] == stamp or self.retry_waits(key, stamp)):
                 return held[1] if held else default
             if not (wait or self.waits):
@@ -772,6 +789,11 @@ class Behind:
         with self.lock:
             return self.answers.get(key)
 
+    def failure(self, key) -> str | None:
+        """Why the last ask of `key` failed; None where it gave an answer, or none has ended yet."""
+        with self.lock:
+            return self.failed[key][3] if key in self.failed else None
+
     def start(self, key, stamp, ask) -> None:
         self.asking[key] = stamp
         threading.Thread(target=self.run, args=(key, stamp, ask, next(self.count)), daemon=True).start()
@@ -796,23 +818,25 @@ class Behind:
             if self.order.get(key, -1) > n:
                 return
             self.order[key] = n
+            before = self.failed.pop(key, None)
             if failure is not None:
-                before = self.failed.get(key)
                 again = before is not None and before[0] == stamp
                 wait = min(2 * before[2], RETRY_LAST) if again else RETRY_FIRST
-                self.failed[key] = stamp, time.time() + wait, wait
+                self.failed[key] = stamp, time.time() + wait, wait, str(failure)
+                changed = False
             else:
                 held = self.answers.get(key)
-                self.failed.pop(key, None)
                 same = held is not None and held[1] == got  # the same answer, as the readers that kept it have it
                 self.answers[key] = stamp, held[1] if same else got
-                if same or not tell:
-                    return
-                self.changed.add(key)
-                os.eventfd_write(self.wake, 1)
-                return
-        if not again:
+                changed = tell and not same
+            if changed or (before and before[3]) != (None if failure is None else str(failure)):
+                self.tell(key)
+        if failure is not None and not again:
             print(f"{' '.join(map(str, key))}: {failure}", file=sys.stderr, flush=True)
+
+    def tell(self, key) -> None:
+        self.changed.add(key)
+        os.eventfd_write(self.wake, 1)
 
     def take(self) -> set:
         """The keys whose answer came in changed since the last take."""
@@ -1012,7 +1036,7 @@ def last_used(unit: dict) -> float:
 def registry() -> dict[str, dict]:
     """Every session whose process runs, by its id, as its base harness's registry lists it. A session resumed in a second
     process while the first still runs is read from the last of them, and lists every one under `processes`."""
-    live = [front_end.base_harness.placed(s) for s in front_end.base_harness.live_sessions()]
+    live = front_end.live_sessions()
     found, spelled = {}, {home: account_of(home) for home in {s.home for s in live}}
     for s in live:
         entry = {"session": s.id, "account": spelled[s.home], "pid": s.pid, "began": s.began or None, "status": s.state,
@@ -1095,20 +1119,6 @@ def epoch_of(iso: object) -> float | None:
         return None
 
 
-def background(session: str, entry: dict | None, memo: dict) -> list[dict]:
-    """The commands and agents a session started in the background that still run, oldest first, each by the id its
-    transcript names it by and marked a `watcher` as the module's docstring defines one, where the registry says one
-    runs (`background`, or `busy`, its turn over or under way: a turn started after a run keeps it running).
-    Only those its running processes started: a resumed session's transcript also holds the launches of a process
-    that has exited, whose shells and agents ended with it and were never notified of."""
-    if not entry or entry.get("status") not in RUNNING:
-        return []
-    since = min((p["since"] for p in entry["processes"] if p["since"]), default=0)
-    commands = sorted(({**c, "id": k} for k, c in transcript_read(session, memo).background.items() if (c["at"] or 0) >= since),
-                      key=lambda c: c["at"] or 0)
-    return [{**c, "watcher": "--watch" in c["command"]} for c in commands]
-
-
 statusline_read: dict[Path, tuple] = {}
 """Each file statusline_inputs read, by its stamp then."""
 
@@ -1134,48 +1144,63 @@ def statusline_inputs() -> list[dict]:
     return found
 
 
-def tty_jobs() -> tuple[dict[str, dict], set[int]]:
-    """The `job run --tty` jobs that wait on the user, by the session that started them: {"job", "command", "at"}, the
-    one that has waited longest where a session started several, its command redacted as `job` prints it and "at"
-    when it started in seconds since the epoch; and the pids of their runners. Which jobs wait, and the meta that says
-    so: `job --help`."""
-    found, pids = {}, set()
-    for job in sorted(running_jobs(), key=lambda job: job["at"], reverse=True):
-        if not job["tty"] or not job["session"]:
-            continue
-        pids.add(job["pid"])
-        found[job["session"]] = {k: job[k] for k in ("job", "command", "at")}
-    return found, pids
+def running_jobs(wait: bool = False) -> list[dict]:
+    """Every job that still runs, the oldest first, as `job running --json` lists them (`job --help`), each with "at",
+    its start in seconds since the epoch; where that fails, as it last did (`jobs_unread`). Asked again once the files
+    of a job it may list change or a runner it named has ended; with `wait`, waited on where that is so."""
+    files = tuple((d.name, at) for d in globbed(JOB_STATE, "*/") if (at := listable(d)))
+    held = BEHIND.peek(JOBS)
+    ended = frozenset(j["pid"] for j in (held[1] if held else ()) if front_end.base_harness.began(j["pid"]) is None)
+    return BEHIND.get(JOBS, (files, ended), asked_jobs, [], wait)
 
 
-def running_jobs() -> list[dict]:
-    """Every job whose runner still runs and that has written no status yet: {"job", "command", "at", "pid", "tty",
-    "session"}, its command redacted, "session" the one that started it or None."""
-    found = []
-    # Each job's directory, then its meta: `job run` makes the directory before its runner writes the meta, and the
-    # watch hears a meta that comes later only where it was looked for in its directory.
-    for meta in [d / "meta" for d in globbed(JOB_STATE, "*/") if is_file(d / "meta")]:
+def listable(d: Path) -> tuple | None:
+    """The stamp of a job `job running` may list; None for one that has ended, and for a `job call` that has not
+    returned: every shell command of every agent is one, and most end so, which asks nothing."""
+    if stamp(d / "status") or not (meta := stamp(d / "meta")):
+        return None
+    if not stamp(d / "claim"):
         try:
-            head, _, command = meta.read_text().partition("\ncmd=")  # the command is last, and may hold newlines
-            said = dict(line.split("=", 1) for line in head.splitlines() if "=" in line)
-            pid, at = int(said["pid"]), epoch_of(said["started"])
-        except (OSError, ValueError, KeyError):
-            continue
-        if at is None or is_file(meta.parent / "status") or front_end.base_harness.began(pid) is None:
-            continue
-        found.append({"job": meta.parent.name, "command": redacted(command.removesuffix("\n")), "at": at, "pid": pid,
-                      "tty": said.get("tty") == "1", "session": said.get("session") or None})
-    return found
+            if "\ncall=1\n" in (d / "meta").read_text(errors="replace").partition("\ncmd=")[0]:
+                return None
+        except OSError:  # removed since it was listed
+            return None
+    return meta
 
 
-SECRET_SHAPED = re.compile(r"(?<![A-Za-z0-9+/=_])(?=[A-Za-z0-9+/=_]*\d)(?=[A-Za-z0-9+/=_]*[A-Za-z])[A-Za-z0-9+/=_]{32,}")
-"""A token that may be a secret, as `job` redacts one (its `redact`): 32 or more base64 characters, a digit and a
-letter among them."""
+def jobs_unread() -> str | None:
+    """Why `job running` did not list the jobs when it was last asked, which leaves `running_jobs` as it last did; None
+    where it did."""
+    return BEHIND.failure(JOBS)
 
 
-def redacted(text: str) -> str:
-    """`text` with each secret-shaped token as [redacted], but a git commit id."""
-    return SECRET_SHAPED.sub(lambda m: m[0] if re.fullmatch(r"[0-9a-f]{40}", m[0]) else "[redacted]", text)
+JOBS_WAIT = 10.0
+"""Seconds `job running` has to answer, which takes it a fraction of one: past that the jobs count as unread."""
+
+
+def asked_jobs() -> list[dict]:
+    return sorted(({**j, "at": epoch_of(j["started"]) or 0} for j in listed_jobs()), key=lambda j: j["at"])
+
+
+def listed_jobs() -> list[dict]:
+    """What `job running --json` lists."""
+    try:
+        run = subprocess.run([str(HERE / "job"), "running", "--json"], env={**os.environ, "JOB_STATE_DIR": str(JOB_STATE)},
+                             capture_output=True, text=True, errors="replace", check=False, timeout=JOBS_WAIT)
+    except subprocess.TimeoutExpired:
+        raise TimeoutError(f"`job running` gave no answer within {JOBS_WAIT:g} s") from None
+    if run.returncode != 0:
+        raise ChildProcessError(run.stderr.strip() or f"`job running` exited {run.returncode}")
+    return json.loads(run.stdout)
+
+
+def session_jobs(jobs: list[dict], live: dict[str, dict]) -> dict[str, list[dict]]:
+    """The running jobs of each session, running or ended (mx's `adapters/session_jobs.py`)."""
+    return front_end.session_jobs(jobs, [front_end.Held(s, int(p["pid"]), p["began"]) for s, e in live.items() for p in e["processes"]])
+
+
+def said_command(job: dict) -> str:
+    return job["as"] or job["command"]
 
 
 def context_use(inputs: list[dict]) -> dict[str, dict]:
@@ -1229,6 +1254,42 @@ def spender_state() -> dict | None:
     except (OSError, ValueError):
         return None
     return state if isinstance(state, dict) and state.get("mode") not in (None, "off") else None
+
+
+SORT_PURPOSES = ""
+"""The command that starts a sorting of the agents' hours by purpose (--sort-purposes)."""
+PURPOSES_STATE = HOME / ".local/state/sort-purposes/state.json"
+"""What the agents' hours were for, as the last sample sorted says (--sort-purposes)."""
+
+
+def purposes_state() -> dict | None:
+    """That state, and whether a press can start a sorting here ("can_sort"); None where neither is there. A sorting whose
+    process is gone, killed before it could say so, is not running."""
+    try:
+        state = json.loads(PURPOSES_STATE.read_text()) if stamp(PURPOSES_STATE) else {}
+    except (OSError, ValueError):
+        state = {}
+    if not state and not SORT_PURPOSES:
+        return None
+    if running := state.get("running"):
+        try:
+            said = Path(f"/proc/{running['pid']}/stat").read_text().rsplit(")", 1)[1].split()
+        except OSError:
+            said = None
+        running = running if said and said[0] != "Z" and said[19] == running["started"] else None  # Z: dead, and not yet reaped
+    return {"result": state.get("result"), "failed": state.get("failed"), "running": running, "can_sort": bool(SORT_PURPOSES)}
+
+
+def sort_purposes(run=subprocess.run) -> tuple[int, dict]:
+    if not SORT_PURPOSES:
+        return 409, {"error": f"{HOST} sorts no hours by purpose: its hub has no --sort-purposes"}
+    if (state := purposes_state()) and state["running"]:
+        return 409, {"error": "a sorting is under way"}
+    try:
+        ran = run(shlex.split(SORT_PURPOSES), capture_output=True, text=True, timeout=ASK_WAIT, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 502, {"error": f"the sorting did not start: {e}"}
+    return (502, {"error": f"the sorting did not start: {ran.stderr.strip()[-300:]}"}) if ran.returncode else (200, {"ok": True})
 
 
 def agent_hours() -> dict | None:
@@ -2435,9 +2496,8 @@ def unit_view(key: str, live: dict[str, dict], memo: dict, unkept: dict | None =
             "first": min((m["first"] for m in kept), default=0), "visited": data.get("visited") or 0,
             "status_line": said["status_line"], "needs_you": needs_you(state, said, data.get("visited") or 0),
             "asks": said["asks"] if state in LIVE_STATES else [],
-            "background": background(session, entry, memo) if session else [],
             "refused": list(transcript_read(session, memo).refused) if session else [],
-            "runs": still_runs(session, entry, memo) if entry else [],
+            "runs": still_runs(entry, memo) if entry else [],
             "resume": front_end.resume_line(session, transcripts_of(session, memo)) if session else "", "tickets": tickets, "pages": pages, "members": members,
             "board": page_of_path(board).url if board and board.is_file() else None,
             "worked_on": [s for s in committed if tracker.tickets[s]["status"] != "done"],  # what is done is worked on no more
@@ -2576,14 +2636,15 @@ def page_says(directory: Path | None) -> dict:
     the newest turn record was written, and the status line, the newest turn's headline: a turn record's H1, or
     the first line of a chat turn's reply. A record's time is its file's, which the transcript would only confirm
     at the cost of reading all of it. Read again only once a record, or the session.md the reader also reads and may
-    refuse, has changed."""
+    refuse, has changed, or the page was rendered: what a later session took over is read from that session's records, and
+    its pickup renders this page."""
     if not directory:
         return NOTHING_SAID
     try:
         records = {p: p.stat() for p in sorted((directory / "turns").glob("*.md"))}
     except OSError:  # one gone between the glob and the stat: read at the next look
         return PAGE_SAYS.get(directory, ((), NOTHING_SAID))[1]
-    signature = (stamp(directory / "session.md"), *((p.name, st.st_mtime_ns, st.st_size) for p, st in records.items()))
+    signature = (stamp(directory / "session.md"), stamp(directory / "index.html"), *((p.name, st.st_mtime_ns, st.st_size) for p, st in records.items()))
     if (hit := PAGE_SAYS.get(directory)) and hit[0] == signature:
         return hit[1]
     written = lambda t: datetime.fromtimestamp(records[t.path].st_mtime, UTC) if t.path in records else None
@@ -2892,12 +2953,20 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
         COMMON["agent_hours"] = WATCH.read(HOURS, agent_hours)
     if heard is None or JUDGED in heard or "judged" not in COMMON:
         COMMON["judged"] = WATCH.read(JUDGED, judgments)
-    if heard is None or JOBS in heard or "jobs" not in COMMON:
-        (jobs, runners), before = WATCH.read(JOBS, tty_jobs), COMMON.get("jobs", {})
-        WATCH.processes(JOBS, runners)
-        again |= {s for s in jobs.keys() | before.keys() if jobs.get(s) != before.get(s)}
-        COMMON["jobs"] = jobs
-    jobs = COMMON["jobs"]
+    if heard is None or PURPOSES in heard or "purposes" not in COMMON:
+        COMMON["purposes"] = purposes = WATCH.read(PURPOSES, purposes_state)
+        WATCH.processes(PURPOSES, {purposes["running"]["pid"]} if purposes and purposes["running"] else set())
+    if heard is None or JOBS in heard or "running" not in COMMON:
+        # A hub that runs again waits for them at its first read: it would else show each unit it reads anew without its jobs.
+        first = "running" not in COMMON and bool(STALE)
+        COMMON["running"] = WATCH.read(JOBS, lambda: running_jobs(wait=first))
+        WATCH.processes(JOBS, {j["pid"] for j in COMMON["running"]})
+        unread, before = jobs_unread(), COMMON.get("unread")
+        again |= live.keys() if unread != before else set()
+        COMMON["unread"] = unread
+    jobs, before = session_jobs(COMMON["running"], live), COMMON.get("jobs", {})
+    again |= {s for s in jobs.keys() | before.keys() if jobs.get(s) != before.get(s)}
+    COMMON["jobs"] = jobs
     if heard is None or UNITS in heard or "names" not in COMMON:
         COMMON["names"] = WATCH.read(UNITS, unit_names)
     keys = [urllib.parse.unquote(n.removesuffix(".json")) for n in COMMON["names"]]
@@ -2921,7 +2990,7 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
             try:
                 with WATCH.reading(key):
                     view, digest = kept_view(key, live, memo)
-                    read = view and with_live(view, live, contexts, jobs, memo), digest
+                    read = view and with_live(view, live, contexts, jobs, COMMON["unread"], memo), digest
                 if key in STALE and looking.unanswered:
                     STALE[key] = STALE.pop(key)  # the last in line: what it had stands until the answer comes
                 else:
@@ -2954,7 +3023,8 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     WATCH.settled()
     limits = [{**row, **COMMON["plans"].get(row["account"], {})} for row in usage(COMMON["inputs"])]
     return {"units": rail_order(units), "usage": limits, "spender": COMMON["spender"],
-            "agent_hours": COMMON["agent_hours"], "judged": COMMON["judged"]}, details
+            "agent_hours": (hours := COMMON["agent_hours"]) and hours | {"purposes": COMMON["purposes"]},
+            "judged": COMMON["judged"]}, details
 
 
 def unit_names() -> list[str]:
@@ -2983,17 +3053,30 @@ def unit_read(key: str) -> dict | None:
         if key in STALE and looking.unanswered:  # no digest, so that a tab given this is told again once the answers are in
             ROWS[key] = ROWS[key][0], None
         view = view or found_view(key, live, memo)
-        return view and with_live(view, live, context_use(statusline_inputs()), tty_jobs()[0], memo)
+        return view and with_live(view, live, context_use(statusline_inputs()), session_jobs(running_jobs(), live), jobs_unread(), memo)
 
 
-def with_live(view: dict, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, dict], memo: dict) -> dict:
+def with_live(view: dict, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, list[dict]],
+              unread: str | None, memo: dict) -> dict:
     """A unit's kept view with what every read adds to it: the handoff its box offers rests on a tmux pane as much as
     on disk, so it is never kept."""
     s = view["session"]
-    return {**view, "context": contexts.get(s) if s in live else None, "tty_job": jobs.get(s) if s in live else None,
-            "handoff": handoff_offer(live.get(s), memo),
+    own = jobs.get(s, []) if s in live else []
+    waiting = next((j for j in own if j["tty"]), None)
+    return {**view, "called": called(s), "context": contexts.get(s) if s in live else None,
+            "tty_job": waiting and {"job": waiting["job"], "command": said_command(waiting), "at": waiting["at"]},
+            "background": [{"what": j["job"], "command": said_command(j), "at": j["at"],
+                            "watcher": j["until_stopped"]} for j in own],
+            "jobs_unread": unread if s in live else None,
+            "handoff": handoff_offer(live.get(s), memo, own),
             "forked": forked_mark(HOST, s, transcript(s, memo) if s else None, memo),
             "released": released_mark(s, memo), "moves": bool(s and view["account"]) and adapter_at(view["account"]).MOVES}
+
+
+def called(session: str | None, records: Path | None = None) -> str:
+    """The code of the session a context is of, in this host's records or the given ones; "" where they have none."""
+    record = session and front_end.base_harness.by_context(session, records)
+    return record["code"] if record else ""
 
 
 KEPT: dict[str, tuple[tuple, dict | None, str]] = {}
@@ -3188,15 +3271,24 @@ def index_file() -> Path:
 
 
 def own_sessions() -> dict:
-    """Every session this host's own transcripts hold, as every_session gives them, the copy a fork started from
-    left out: that session is another host's."""
+    """Every session this host's own transcripts hold, as every_session gives them, with what else finds each, the copy a
+    fork started from left out: that session is another host's."""
     places = {a.resolve(): (a, account_of(a)) for a in accounts()}
-    return every_session(list(places.values()), agents=True, skip=set(fork_sources()))
+    return with_records(every_session(list(places.values()), agents=True, skip=set(fork_sources())), front_end.base_harness.records())
 
 
 def copied_sessions(c: "Copy") -> dict:
-    """Every session a host's session copy holds, as every_session gives them."""
-    return every_session([(a, f"{c.home.rstrip('/')}/{a.name}") for a in front_end.homes_in(c.root)], agents=False, skip=set())
+    """Every session a host's session copy holds, as every_session gives them, with what else finds each."""
+    listing = every_session([(a, f"{c.home.rstrip('/')}/{a.name}") for a in front_end.homes_in(c.root)], agents=False, skip=set())
+    return with_records(listing, c.root / front_end.base_harness.IN_A_HOME)
+
+
+def with_records(listing: dict, root: Path) -> dict:
+    """The listing with "records": by the id of each session in it that mx keeps a record of, its code, the names
+    and the ids the record gives it."""
+    was = front_end.base_harness.given_up(root)
+    return {**listing, "records": {s[0]: {"called": r["code"], "names": r["names"], "ids": front_end.base_harness.ids_of(r, was[r["id"]])}
+                                   for s in listing["sessions"] if (r := front_end.base_harness.by_context(s[0], root))}}
 
 
 def every_session(places: list[tuple[Path, str]], agents: bool, skip: set[str]) -> dict:
@@ -3485,11 +3577,18 @@ def panes_of(key: str) -> tuple[dict | None, list[str], str]:
 
 
 def jump(body: dict) -> tuple[int, dict]:
-    """Put the tmux client the user was active in last on a pane of the unit's session: the one after the pane the
-    client shows where that is one of the session's, else its first. So jumping again walks a session running in
-    several panes, and the hub keeps no count of it."""
+    """Put the tmux client the user was active in last on a pane of the unit's session."""
     try:
-        _, panes, why = panes_of(body["unit"])
+        return on_client(*panes_of(body["unit"])[1:])
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 502, {"error": f"tmux: {e}"}
+
+
+def on_client(panes: list[str], why: str) -> tuple[int, dict]:
+    """Put the tmux client the user was active in last on one of a session's panes: the one after the pane the client
+    shows where that is one of them, else the first. So jumping again walks a session running in several panes, and
+    the hub keeps no count of it. `why` is said where there is no pane."""
+    try:
         if not panes:
             return 409, {"error": why}
         listed = tmux("list-clients", "-F", "#{client_activity}\t#{client_name}\t#{pane_id}")
@@ -3506,20 +3605,63 @@ def jump(body: dict) -> tuple[int, dict]:
     return 200, {"ok": True, "pane": pane, "of": len(panes), "client": client}
 
 
+def window_of(session: str) -> tuple[str, list[str], str] | None:
+    """Where on this host the session is open that `session` is a context of, by mx's record of it: the context it is
+    open in, which may be a later one and another base harness's, and the tmux panes that hold it, or none and why. None
+    where no process has it open."""
+    record = front_end.base_harness.by_context(session)
+    held = record["held"] if record and front_end.base_harness.is_open(record) else None
+    if not held and session not in registry():
+        return None
+    try:
+        if not held:
+            return session, *panes_of(session)[1:]
+        holds = held["pane"] and front_end.base_harness.holds(held["pane"], held["pid"], tmux)
+        return held["context"], [held["pane"]] if holds else [], "" if holds else "it runs in no tmux pane"
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return held["context"] if held else session, [], f"tmux: {e}"
+
+
+def went_on_at(session: str) -> dict | None:
+    """The record of the session `session` is a context of, on another host that went on with it since and answers."""
+    record = front_end.base_harness.by_context(session)
+    away = record and front_end.base_harness.moved_away(record, session)
+    return away if away and front_end.base_harness.answering(away, time.time()) else None
+
+
+def gone_to(session: str, closes: bool = False) -> tuple[int, dict] | None:
+    """Go to the window that has the session open which `session` is a context of, instead of opening it a second time.
+    Answers {"open": where that is, in words, "went": {"host", "unit"}, the context it is open in}, and 409 where it is
+    open and the hub has no way there; None where no window has it, or the one of this very context, which the caller
+    `closes`. One that went on on another host is open there, where that host answers."""
+    if away := went_on_at(session):
+        there = away["machine"]["host"]
+        return 200, {"open": f"the session went on on {there}, as {front_end.base_harness.called(away)}", "went": {"host": there, "unit": away["contexts"][-1]["id"]}}
+    if not (window := window_of(session)) or closes and window[0] == session:
+        return None
+    context, panes, why = window
+    code, answer = on_client(panes, why)
+    said = (f"the session is open in tmux pane {answer['pane']}, where tmux client {answer['client']} is now" if code == 200
+            else f"the session is open in {f'tmux pane {panes[0]}' if panes else 'another window'}, but {answer['error']}")
+    if code != 200 and not state_file(context).exists():
+        return 409, {"error": said}
+    return 200, {"open": said, "went": {"host": HOST, "unit": context}}
+
+
 def close_panes(body: dict) -> tuple[int, dict]:
     """Kill every tmux pane holding one of the unit's session's processes, shell and all, unless the session is at
     work, blocked in its terminal included, where `force` is not given. Its transcript stays, for its resume. Killing its panes ends the shells
     it started in the background with it, but not a `job` it started, which runs in a tmux session of its own:
-    the answer names each such job as `left`."""
+    the answer names each such job as `left`, as last read where `jobs_unread` says why they could not be now."""
     try:
         entry, panes, why = panes_of(body["unit"])
         if not body.get("force") and entry and any(p.get("status") in (*RUNNING, "waiting") for p in entry["processes"]):
             return 409, {"error": "the session is at work, blocked in its terminal, or a shell or an agent it left in the background "
                                   "still runs; its force closes it anyway",
-                         "runs": still_runs(str(body["unit"]), entry, {})}
+                         "runs": still_runs(entry, {})}
         if not panes:
             return 409, {"error": why}
-        closed = []
+        live, closed = registry(), []  # its jobs go by the process that started them, which the close ends
         for pane in panes:
             run = tmux("kill-pane", "-t", pane)
             if run.returncode != 0:
@@ -3527,8 +3669,8 @@ def close_panes(body: dict) -> tuple[int, dict]:
             closed.append(pane)
     except (OSError, subprocess.TimeoutExpired) as e:
         return 502, {"error": f"tmux: {e}"}
-    left = [job["job"] for job in running_jobs() if job["session"] == body["unit"]]
-    return 200, {"ok": True, "closed": closed, **({"left": left} if left else {})}
+    left = [j["job"] for j in session_jobs(running_jobs(wait=True), live).get(str(body["unit"]), [])]
+    return 200, {"ok": True, "closed": closed, **({"left": left} if left else {}), **({"jobs_unread": why} if (why := jobs_unread()) else {})}
 
 
 def set_aside(body: dict) -> tuple[int, dict]:
@@ -3546,18 +3688,15 @@ def set_aside(body: dict) -> tuple[int, dict]:
     return 200, {**closed, "ok": True, "closed": closed.get("closed", [])}
 
 
-def still_runs(session: str, entry: dict, memo: dict) -> list[str]:
+def still_runs(entry: dict, memo: dict) -> list[str]:
     """What keeps a close from killing a session without its force, in words: its turn, under way or blocked in its
-    terminal, and each command or agent it left running in the background, by what it is. None for a session the close
-    kills on its own."""
+    terminal, or what its base harness runs in the background for it. None for a session the close kills on its own."""
     statuses = {p["status"] for p in entry["processes"]}
     turn = ("its turn, blocked in its terminal" if "waiting" in statuses
             else "its turn" if "busy" in statuses and not turn_ended(entry, memo) else None)
-    left = [f"{'the agent' if c['command'] == 'agent' else 'the watcher' if c['watcher'] else 'the command'} {c['what']}"
-            for c in background(session, entry, memo)]
-    if not turn and not left and statuses & set(RUNNING):
-        left = ["a shell or an agent it left in the background"]
-    return [*([turn] if turn else []), *left]
+    if turn:
+        return [turn]
+    return ["a shell or an agent it left in the background"] if statuses & set(RUNNING) else []
 
 
 def type_into(body: dict) -> tuple[int, dict]:
@@ -3757,51 +3896,29 @@ def reload_round() -> None:
 
 CLEAR_WAIT = Args.clear_wait
 KEEPALIVE = Args.keepalive
-def pickup_line(handoff: str, runs: list[dict] = (), quoted: Callable[[str], str] = str) -> str:
+def pickup_line(handoff: str, jobs: list[dict] = (), quoted: Callable[[str], str] = str) -> str:
     """What starts the new session's first turn: the line the handoff skill gives the user to type, naming the handoff,
     since the mx plugin's SessionStart hook finds none outside the agent repo of the session's working directory.
-    Then each run the session before left going (`left_running`): a command or an agent whose end its base harness notifies
-    the new session of, and a job, whose own message of its end reaches the same session. `quoted` words a command so that
+    Then each job of the session before that tells the new one its end (`carried_jobs`). `quoted` words a command so that
     it pastes as text."""
     line = (f"Continue from {handoff}: first run `{handoff_hooks.PICKUP} {handoff}`, which prints the handoff in full, "
             "retires it and links the session pages.")
-    noticed, jobs = [], []
-    for r in runs:
-        if r["kind"] == "shell":
-            noticed.append(f"the background shell `{quoted(r['command'])}` ({r['what']}), tool use {r['id']}")
-        elif r["kind"] == "agent":
-            noticed.append(f"the background agent {r['what']}, agent id {r['id']}")
-        else:
-            jobs.append(f"`{r['id']}` (`{quoted(r['command'])}`)")
-    if noticed:
-        line += f" The session before you left these running, and the notice of each one's end comes to you: {'; '.join(noticed)}."
     if jobs:
-        line += f" It also left these jobs running, and a message from each tells you its end: {', '.join(jobs)}."
+        named = ", ".join(f"`{j['job']}` (`{quoted(j['command'])}`)" for j in jobs)
+        line += f" The session before you left these jobs running, and a message from each tells you its end: {named}."
     return line
 
 
-def left_running(entry: dict, memo: dict) -> list[dict]:
-    """What a hand-off carries to the new session, oldest first: each command and agent left running in the background
-    (`background`), by the session or any it was cleared from in the same process, whose end no notice in a later one
-    of them has named; then each job one of them started that runs (`running_jobs`). Each as {"kind" (shell, agent or
-    job), "what", "command" (its first line; None for an agent), "id" (what the notice of its end names it by: a
-    command's tool use, an agent's id, a job's name)}."""
-    chain, notified, runs = [entry["session"]], set(), []
-    while (before := transcript_read(chain[-1], memo).cleared_from) and before not in chain:
-        chain.append(before)
-    for session in chain:  # the newest first: a notice reaches the session current when the run ends
-        runs[:0] = [{"kind": "agent", "what": c["what"], "command": None, "id": c["id"]} if c["command"] == "agent" else
-                    {"kind": "shell", "what": c["what"], "command": c["command"].split("\n")[0], "id": c["id"]}
-                    for c in background(session, entry, memo) if c["id"] not in notified]
-        notified |= transcript_read(session, memo).notified
-    return runs + [{"kind": "job", "what": j["job"], "command": j["command"].split("\n")[0], "id": j["job"]}
-                   for j in once(memo, "jobs", running_jobs) if j["session"] in chain]
+def carried_jobs(jobs: list[dict]) -> list[dict]:
+    """Of a session's jobs, those a hand-off carries to the new session, which their ends are told to: {"job", "command"},
+    its first line."""
+    return [{"job": j["job"], "command": said_command(j).split("\n")[0]} for j in jobs if j["tells"]]
 
 
 REQUESTS = {
-    "write": "/mx:handoff continuation: write the continuation handoff for the session that takes over from this one, "
+    "write": "/mx:handoff Write the handoff for the session that takes over from this one, "
              "and commit it",
-    "update": "/mx:handoff continuation: update the continuation handoff you wrote, {path}, to where the work stands now, "
+    "update": "/mx:handoff Update the handoff you wrote, {path}, to where the work stands now, "
               "and commit it; if nothing has changed, add a line saying it is still current, so that it is committed after this "
               "message",
 }
@@ -3814,11 +3931,11 @@ process, and how long until it is asked again: never, once it does, a pane holdi
 twice as long each time while it does not, from PACE to ten minutes."""
 
 
-def handoff_offer(entry: dict | None, memo: dict) -> dict | None:
+def handoff_offer(entry: dict | None, memo: dict, jobs: list[dict]) -> dict | None:
     """What a unit's box offers its session, where it runs idle in a pane the hub can type into, in a project with an
     agent repo: {"offer": "hand-off"} with its committed handoff, "behind" where a prompt came after that commit,
-    {"offer": "update"} with one edited since, or {"offer": "write"}; a handoff as {"path", "url"}; and the "runs" a
-    hand-off carries to the new session (`left_running`), where there are any, or "unheard" where the new session would not
+    {"offer": "update"} with one edited since, or {"offer": "write"}; a handoff as {"path", "url"}; and the "jobs" a
+    hand-off carries to the new session (`carried_jobs`), where there are any, or "unheard" where the new session would not
     hear how what this one left running ended (`unheard`). Looked for only where the registry names
     a pane and the session is idle as its unit shows it, as one idle but for a run it left in the background is: a
     /clear keeps that running."""
@@ -3830,7 +3947,7 @@ def handoff_offer(entry: dict | None, memo: dict) -> dict | None:
             return None
         if offer["offer"] == "hand-off" and unheard(entry):
             offer = {**offer, "unheard": True}
-        return {**offer, "runs": runs} if (runs := left_running(entry, memo)) else offer
+        return {**offer, "jobs": carried} if (carried := carried_jobs(jobs)) else offer
     except OSError:
         return None
 
@@ -3841,7 +3958,7 @@ def unheard(entry: dict) -> bool:
 
 
 def handoff_state(entry: dict, memo: dict) -> dict | None:
-    """The session's continuation handoff, and so what may be done with it: the newest one naming it, in the agent repo
+    """The session's handoff, and so what may be done with it: the newest one naming it, in the agent repo
     of its working directory (where the mx plugin's own hook, `checkpoint.py started`, looks) or any other its
     transcript names. It is handed off from while it is committed and unedited since, which `pickup.py` asks; it is
     behind where the user prompted the session after its last commit. None where neither has one, outside any project
@@ -3995,7 +4112,7 @@ def hand_off_in(key: str, shown: dict, typed: list[str]) -> tuple[int, dict]:
     if unheard(entry) and not shown["unheard"]:
         return 409, {"error": "a command the session left in the background still runs, and the new session would not hear of its end; "
                               "hand off again to do it all the same"}
-    runs = left_running(entry, {})  # read before the /clear: the registry entry that names them goes with it
+    jobs = carried_jobs(session_jobs(running_jobs(wait=True), registry()).get(entry["session"], []))
     if failed := typed_step(entry, pane, "/clear", f"/clear into {pane}", typed):
         return 502, {"error": failed}
     new, why = cleared(entry)
@@ -4006,7 +4123,7 @@ def hand_off_in(key: str, shown: dict, typed: list[str]) -> tuple[int, dict]:
     pane, why = pane_in(new)
     if not pane:
         return 409, {"error": f"/clear typed, and session {session[:8]} started, but {why}; nothing more typed", "unit": session}
-    if failed := typed_step(new, pane, pickup_line(state["path"], runs, terminal(new).quoted), f"the pickup line into {pane}, for session {session}", typed):
+    if failed := typed_step(new, pane, pickup_line(state["path"], jobs, terminal(new).quoted), f"the pickup line into {pane}, for session {session}", typed):
         return 502, {"error": failed, "unit": session}
     return 200, {"unit": session, "view": "/u/" + key_path(session), "pane": pane, "handoff": state["path"]}
 
@@ -4233,8 +4350,8 @@ def start(body: dict) -> tuple[int, dict]:
 def resume(body: dict) -> tuple[int, dict]:
     """Resume an ended session under its own id, in a new tmux window, in the directory, under the account and on the
     model, effort and permission mode its newest transcript records. Only its session owner resumes it: a session
-    another host released to this one is taken over first, from that host's copy. Refused while a process of it runs on
-    this host. The answer says what it restored, and which it left to the base harness's default, recorded nowhere."""
+    another host released to this one is taken over first, from that host's copy. One that is open in a window already
+    is gone to there (`gone_to`), and nothing started. The answer says what it restored, and which it left to the base harness's default, recorded nowhere."""
     session = str(body["unit"])
     if why := id_refusal(session):
         return 400, {"error": "the loose pages are of no session" if session == LOOSE else why}
@@ -4253,6 +4370,8 @@ def resume(body: dict) -> tuple[int, dict]:
 def resumed(session: str, ask: str = "") -> tuple[int, dict]:
     """`resume`'s work, called under `starting`."""
     taken = take_over(session)
+    if gone := gone_to(session):
+        return gone
     if why := owner_refusal(session):
         return 409, {"error": why}
     written = front_end.newest(own_transcripts(session))
@@ -4265,9 +4384,6 @@ def resumed(session: str, ask: str = "") -> tuple[int, dict]:
             return 409, {"error": made}
     if not cwd or not os.path.isdir(cwd):
         return 409, {"error": f"the directory the session ran in, {cwd or 'which its transcript does not name'}, is gone"}
-    if entry := registry().get(session):
-        where = ", ".join(p["tmux"] for p in in_panes(entry)) or "no tmux pane"
-        return 409, {"error": f"the session still runs (in {where}); a second process of it would write its transcript twice"}
     if (pane := still_starting(session)):
         return 409, {"error": f"the hub started the session in tmux pane {pane}, where {adapter.NAME} has not registered it; "
                               "see to it there, or close that pane"}
@@ -4529,10 +4645,11 @@ def copy_unit(session: str, found: dict) -> dict:
     page = copy_page(session, found) or stand_in_url(session)
     return {"unit": session, "session": session, "account": f"{found['copy'].home.rstrip('/')}/{found['account']}",
             "title": read.title or f"session {session[:8]}", "short": session[:8], "tree": None, "repo": "",
+            "called": called(session, found["copy"].root / front_end.base_harness.IN_A_HOME),
             "state": {"idle": "idle", "working": "busy"}.get(found["state"], "ended"),
             "waiting_for": None, "untyped": None, "pane": None, "panes": [], "last": found["transcript"].stat().st_mtime, "number": None,
             "dismissed": False, "unlisted": False, "pinned": None, "started": 0, "prompted": read.prompted, "project": "",
-            "first": 0, "visited": 0, "status_line": "", "needs_you": None, "background": [], "refused": [], "resume": "",
+            "first": 0, "visited": 0, "status_line": "", "needs_you": None, "background": [], "jobs_unread": None, "refused": [], "resume": "",
             "tickets": [], "pages": [], "members": [], "board": None, "worked_on": [], "context": None, "tty_job": None,
             "handoff": None, "forked": None, "moves": front_end.of(found["transcript"]).MOVES, "session_page": {"url": page, "id": member_id(page)}}
 
@@ -4861,8 +4978,8 @@ def owner_refusal(session: str) -> str | None:
 def release(body: dict) -> tuple[int, dict]:
     """Release sessions of this host's to another host (`to`): the unit's (`unit`), or, without one, every session the
     hub shows that is idle or ended. An idle one's panes are closed and its process waited out first; one at work,
-    blocked in its terminal, or with a run left in the background is refused, and so is one whose process runs where
-    the hub cannot close it. Answers {"released": [{"unit", "title", "at"}], "refused": [{"unit", "title", "error"}]};
+    blocked in its terminal, or with a job still running (`jobs_refusal`) is refused, and so is one whose process runs
+    where the hub cannot close it. Answers {"released": [{"unit", "title", "at"}], "refused": [{"unit", "title", "error"}]};
     for one unit, 409 {"error"} where it is refused."""
     to = str(body["to"])
     if not re.fullmatch(r"[A-Za-z0-9.-]+", to) or to == HOST:
@@ -4873,6 +4990,8 @@ def release(body: dict) -> tuple[int, dict]:
     one = body.get("unit")
     if one is not None and (why := id_refusal(str(one))):
         return 400, {"error": why}
+    if one is not None and (gone := gone_to(str(one), closes=True)):
+        return 409, {"error": gone[1].get("open") or gone[1]["error"], **gone[1]}
     if not starting.acquire(blocking=False):
         return 409, {"error": BUSY}
     try:
@@ -4928,7 +5047,14 @@ def release_one(session: str, to: str, takes: list[str] | None) -> tuple[str, fl
         return f"it runs under ~/{name}, an account {to} does not have", 0.0
     if pane := still_starting(session):
         return f"the hub started it in tmux pane {pane}, where it has not registered", 0.0
-    if entry := registry().get(session):
+    if away := went_on_at(session):
+        return f"its session went on on {away['machine']['host']}", 0.0
+    if (window := window_of(session)) and window[0] != session:
+        return f"its session is open in a later context, {window[0][:8]}", 0.0
+    live = registry()
+    if why := jobs_refusal(session, live):
+        return why, 0.0
+    if entry := live.get(session):
         if why := closed(session, entry):
             return why, 0.0
     at = time.time()
@@ -4936,6 +5062,17 @@ def release_one(session: str, to: str, takes: list[str] | None) -> tuple[str, fl
     for path in written:
         write_json(path.with_name(session + RELEASE), record)
     return "", at
+
+
+def jobs_refusal(session: str, live: dict[str, dict]) -> str | None:
+    """Why a session may not leave this host while a job of its own runs, naming each; None where none does."""
+    own = session_jobs(running_jobs(wait=True), live).get(session, [])
+    if unread := jobs_unread():
+        return f"whether a job of its own still runs could not be read: {unread}"
+    if not own:
+        return None
+    named = ", ".join(f"{j['job']} (runs until it is stopped)" if j["until_stopped"] else j["job"] for j in own)
+    return f"{'jobs' if len(own) > 1 else 'a job'} of its own still {'run' if len(own) > 1 else 'runs'} on this host: {named}"
 
 
 def closed(session: str, entry: dict) -> str:
@@ -4958,10 +5095,11 @@ def closed(session: str, entry: dict) -> str:
 
 def move_profile(body: dict) -> tuple[int, dict]:
     """Move the unit's session to another profile of this host (`to`, its directory) and resume it there: an idle
-    one's panes closed and its process waited out first, an ended one as it is; refused as a release refuses it. The
-    target gets a copy of the session's newest transcript, the directory beside it and its page directory, the
-    transcript made the newest so that every resume picks it; nothing under the profile it leaves is touched. Answers
-    as /api/resume does, with "moved" (the target's account) once the copy is made, whether or not the resume ran."""
+    one's panes closed and its process waited out first, an ended one as it is; refused as a release refuses it, but for
+    a running job, which stays on this host with it. The target gets a copy of the session's newest transcript, the
+    directory beside it and its page directory, the transcript made the newest so that every resume picks it; nothing
+    under the profile it leaves is touched. Answers as /api/resume does, with "moved" (the target's account) once the
+    copy is made, whether or not the resume ran."""
     session = str(body["unit"])
     if why := id_refusal(session):
         return 400, {"error": "the loose pages are of no session" if session == LOOSE else why}
@@ -4973,6 +5111,8 @@ def move_profile(body: dict) -> tuple[int, dict]:
     try:
         if why := leave_refusal(session):
             return 409, {"error": why}
+        if gone := gone_to(session, closes=True):
+            return gone
         source = front_end.newest(own_transcripts(session))
         adapter, account = front_end.of(source), account_of(to)
         left = adapter.home_of(source)
@@ -5096,6 +5236,10 @@ def take_over(session: str) -> str | None:
     for path in own_transcripts(session):  # the session is this host's again
         path.with_name(session + RELEASE).unlink(missing_ok=True)
     transcripts[session] = local
+    try:
+        front_end.base_harness.arrived(session, found["copy"].root / front_end.base_harness.IN_A_HOME)
+    except OSError as e:  # the session goes on as a new one of mx's
+        print(f"the record of {session}: {e}", file=sys.stderr, flush=True)
     host = found["copy"].root.parent.name
     print(f"took over {session} from {host}", file=sys.stderr, flush=True)
     return host
@@ -5688,9 +5832,14 @@ ROUTES = (
           session's next pane. Answers {"pane", "of", "client"}; 409 {"error": why} where it goes nowhere."""),
     Route("POST", "/api/close-panes", lambda h: close_panes(h.json()), token=True,
           doc="""{"unit", "force"?}, from the hub tab with its X-Hub-Token: kill every pane holding the
-          session. Answers {"closed": [panes], "left"?: [the jobs it started, which still run]}; 409
+          session. Answers {"closed": [panes], "left"?: [its jobs, which still run],
+          "jobs_unread"?: why those could not be read, "left" as last read}; 409
           {"error": why, "runs"?: [what still runs, in words]} where it closes none, as for a session at
           work or with something left running in the background, unless "force"."""),
+    Route("POST", "/api/sort-purposes", lambda h: sort_purposes(), token=True,
+          doc="""from the hub tab with its X-Hub-Token: start a sorting of the agents' hours by purpose, whose state
+          "agent_hours" then shows. Answers {"ok"}; 409 {"error": why} where one is under way or this hub starts none, 502
+          where it did not start."""),
     Route("GET", "/api/move-targets", lambda h: (200, move_targets()),
           doc="""where this host offers a session a move: {"profiles", "slots"}, "profiles" as /api/start gives
           them and "slots" {"held", "slots"}, the tmux-job slots its workers hold of all it has, or null where
@@ -5720,7 +5869,9 @@ ROUTES = (
           doc="""{"unit", "ask"?}, from the hub tab with its X-Hub-Token: resume the unit's ended session. Answers
           as /api/start does, with "restored" ({"model", "effort", "mode"}, those its transcript
           records), "defaulted" (the names of those it does not, left to its base harness), and, for a
-          session another host released here, "taken" (that host) and "said" (the worktree made)."""),
+          session another host released here, "taken" (that host) and "said" (the worktree made). Where a
+          window has the session already, starts nothing, puts the tmux client last typed in on it, and
+          answers {"open", "went"}: where that is, in words, and {"host", "unit"}, the context it is open in."""),
     Route("POST", "/api/move-profile", lambda h: move_profile(h.json()), token=True, unforked=True,
           doc="""{"unit", "to", "ask"?}, from the hub tab with its X-Hub-Token: move the unit's idle or ended session to
           the profile whose directory is `to`, and resume it there. Answers as /api/resume does, with
@@ -5735,9 +5886,10 @@ ROUTES = (
     Route("POST", "/api/release", lambda h: release(h.json()), token=True,
           doc="""{"to", "unit"?, "accounts"?}, with the hub tab's token, which a peer's hub asks for as a
           local tool does: release the unit's session to the host `to`, or every idle or ended one
-          without a unit, refusing one whose account is none of `accounts`, the account directories
+          without a unit, refusing one with a job of its own still running, and one whose account is none of `accounts`, the account directories
           `to` has, where it names them. Answers {"released": [{"unit", "title", "at"}], "refused": [{"unit", "title",
-          "error"}]}; 409 {"error"} where the one unit asked for is refused."""),
+          "error"}]}; 409 {"error"} where the one unit asked for is refused, with the "open" and "went" of
+          /api/resume where a window has its session in a later context or on another host."""),
     Route("POST", "/api/receive", lambda h: receive(h.json()), token=True,
           doc="""{"host", "unit"?}, from the hub tab with its X-Hub-Token: have the peer `host` release the
           unit's session, or every idle or ended one, to this host, pull its copy, and take each
@@ -5774,7 +5926,8 @@ ROUTES = (
           account's plan, where a session has any, with the "name" of its profile and whether its
           plan is "shared" where it is a declared one's; "spender", the quota spender's state where it
           runs on this host (`quota-spender --help`), else null; "agent_hours", what this host
-          counts (--agent-hours), null before it has or where there are none;
+          counts (--agent-hours), null before it has or where there are none, with "purposes", null where this host sorts
+          none: the "result", "failed" and "running" that --sort-purposes says, and "can_sort", whether /api/sort-purposes starts one;
           "accounts", what each account's directory is called; "host", this host's name, and "peers", the hosts it relays.
           "queue", what the user marked of what waits on them (POST
           /api/queue), by item; "life", the life items lifelog lists where this hub reads it
@@ -5784,7 +5937,8 @@ ROUTES = (
           "important", "why", "step"}}, "failed"}."""),
     Route("GET", "/api/sessions", lambda h: (200, own_sessions()),
           doc="""every session the search lists of this host's: {"accounts", "sessions": [[id, title,
-          its account's place in "accounts", when its transcript was last written]], "unread"},
+          its account's place in "accounts", when its transcript was last written]], "unread",
+          "records": what mx's record of each gives it, by its id: {"called", "names", "ids"}},
           the latest first, its title "" where it has none, and "unread" how many transcripts the
           read ran out of time for, which a read again gets to."""),
     Route("GET", "/api/token", lambda h: (200, {"token": TOKEN}), tool=local_tool,
@@ -5800,7 +5954,8 @@ ROUTES = (
           copy's; anything else is 502, {"error", "unreachable"} for the API."""),
     Route("GET", "/api/u/<key>", lambda h: unit_answer(urllib.parse.unquote(h.rest)),
           doc="""one unit, its "number" null (the rail's index has it), or, for a session the search lists
-          that has no unit, the unit it would be, kept nowhere: {"unit", "session", "account", "title", "short", "tree", "repo", "state", "waiting_for",
+          that has no unit, the unit it would be, kept nowhere: {"unit", "session", "account", "title", "short", "called" (the code mx gave it, "" where it
+          has none), "tree", "repo", "state", "waiting_for",
           "untyped" (why the hub cannot type into its session, where its base harness gives no way to), "moves" (whether
           its base harness's sessions move to another host or profile),
           "pane", "panes" (every pane its session's processes run in, as the registry names them),
@@ -5818,9 +5973,10 @@ ROUTES = (
           "handoff" (what its box offers: {"offer", "path"?, "url"?, "at"?, its last commit,
           "behind"?, a prompt sent since that commit, "unheard"?, what it left running would tell the new
           session nothing of its end}, as above),
-          "background" (what its session started in the background that still runs, oldest first:
-          [{"what", "command", "at", "watcher"}]), "runs" (what keeps a close from killing it without its
-          force, in words: its turn, and what it left running in the background),
+          "background" (its session's jobs that still run, the oldest first: [{"what", the job's name,
+          "command", "at", "watcher"}]), "jobs_unread" (why those could not be read, "background" as last
+          read, else null), "runs" (what keeps a close from killing it without its force, in
+          words: its turn, or what its base harness runs in the background),
           "forked" (where its session was forked from a copy: {"on", "session", "at", "pulled",
           "after": {"bytes", "turns"}, what its transcript holds past the fork's starting point}),
           "released" (where this host released its session: {"to", "at"}),
@@ -6097,10 +6253,10 @@ class Handler(BaseHTTPRequestHandler):
     def file(self) -> None:
         parts = urllib.parse.urlsplit(self.path)
         target = Path(urllib.parse.unquote(parts.path.removeprefix("/f"))).resolve()
-        if not (how := serving(target)):
-            return self.send(403, b"not a page the hub serves", "text/plain")
-        if how == "rendered" and not renders_with(self.headers.get("Sec-Fetch-Dest"), target):
-            return self.send(403, b"served only as what a page renders with, never to a script", "text/plain")
+        how, dest = serving(target), self.headers.get("Sec-Fetch-Dest")
+        if not how or (how == "rendered" and not renders_with(dest, target)):
+            only = "" if not how or dest == "document" else " but as what a page renders with, never to a script"
+            return self.send(403, f"the hub does not serve {target}{only}".encode(), "text/plain; charset=utf-8")
         if diffview and (page := diffview.page_beside(target, TOLD)) and page.is_file():
             TOLD_PAGES.follow(page)
         if diffview and (page := diffview.page_beside(target, (".watch.json",))) and page.is_file():
@@ -6537,10 +6693,10 @@ BACKSTOP = 600.0
 notice named, a look the read path makes without noting it."""
 
 REGISTRY, STATUSLINES, JOBS, UNITS, OWN_CODE = ("registry",), ("statusline",), ("jobs",), ("units",), ("code",)
-SPENDER, HOURS, JUDGED, PLANS = ("spender",), ("agent-hours",), ("judged",), ("plans",)
+SPENDER, HOURS, PURPOSES, JUDGED, PLANS = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("plans",)
 """The readers that are no unit: the session registry, the statusline inputs, the jobs and the names of the units'
-state files, which the units share, the quota spender's state, the agent hours, the queue's judgments, the declared plans, and the hub's own
-code. Every other reader is a unit, by its key."""
+state files, which the units share, the quota spender's state, the agent hours, what they were for, the queue's
+judgments, the declared plans, and the hub's own code. Every other reader is a unit, by its key."""
 
 IN_MODIFY, IN_ATTRIB, IN_CLOSE_WRITE, IN_MOVED_FROM, IN_MOVED_TO, IN_CREATE, IN_DELETE = 0x2, 0x4, 0x8, 0x40, 0x80, 0x100, 0x200
 IN_DELETE_SELF, IN_MOVE_SELF, IN_UNMOUNT, IN_Q_OVERFLOW, IN_IGNORED, IN_ONLYDIR, IN_ISDIR = (
@@ -7080,7 +7236,7 @@ def run_again(held: dict[str, int]) -> None:
 
 
 def main(args: Args) -> None:
-    global STATE, TOKEN, TMUX_SOCKET, CLEAR_WAIT, START_WAIT, KEEPALIVE, RELOADS_UNREAD, URL, TAILNET, HOST, COPIES, PULL, AGENT_HOURS
+    global STATE, TOKEN, TMUX_SOCKET, CLEAR_WAIT, START_WAIT, KEEPALIVE, RELOADS_UNREAD, URL, TAILNET, HOST, COPIES, PULL, AGENT_HOURS, SORT_PURPOSES
     global JUDGMENTS, REVIEW
     if (handed := os.environ.get(LISTENING, "")).isdigit() and args.port is None:
         # a hub from before the socket ran this code on its unit's bare argv, handing over its port alone: keep it
@@ -7100,7 +7256,7 @@ def main(args: Args) -> None:
     STATE = args.state.expanduser().resolve()
     HOST = args.host
     COPIES = args.copies.expanduser().absolute()
-    PULL, AGENT_HOURS = args.pull, args.agent_hours
+    PULL, AGENT_HOURS, SORT_PURPOSES = args.pull, args.agent_hours, args.sort_purposes
     JUDGMENTS = args.judgments.expanduser().absolute() if args.judgments else None
     if args.lifelog:
         LIFELOG[:] = ["uv", "run", "--quiet", "--project", str(args.lifelog.expanduser()), "lifelog"]
@@ -7255,7 +7411,7 @@ def open_pages(args: Open) -> int:
         hub = str(json.loads(health).get("url") or "").rstrip("/") if status == 200 else ""
     except ValueError:
         hub = ""
-    session = front_end.base_harness.origin_session() if front_end else os.environ.get("MX_ORIGIN_SESSION") or ""
+    session = front_end.base_harness.origin_session() if front_end else ""
     missing = 0
     for given in args.targets:
         path = Path(given).expanduser()
