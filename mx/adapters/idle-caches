@@ -1,0 +1,321 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["tyro"]
+# ///
+"""Keep the prompt cache of this host's idle sessions alive while their user is likely to come back, and say what that cost.
+
+A cache ends an hour after its last read, and the session that goes on later writes its whole context anew. A renewal
+is a fork of the session that is asked for one word: it reads the whole context, which gives the cache another hour, and
+leaves nothing in the session.
+
+`renew` is one pass, for a timer to run every 5 minutes. A session's pause begins with its last call. `renew` renews the
+cache of an open session at each --every minutes of a pause, --times times at most, and never again in that pause once
+a renewal found the cache gone. It leaves alone a session under 60,000 tokens, one whose cache was written for less than --every, one
+of a base harness whose cache has no lifetime to set, and one mx keeps no record of (`sessions records`).
+
+Every pass writes down the pauses that are open in `~/.local/state/mx/idle-caches/open.json`, and adds each that ended after --every
+minutes or more to `pauses.jsonl` beside it. `show` reads both.
+
+JSON schema (show --json), times in seconds since the epoch, sizes in tokens, costs at list prices:
+
+    {"stopped": "bool", "at": "float|null, when the last pass ran", "every": "minutes", "times": "int",
+     "open": [PAUSE and {"warm_until": "float"}], "ended": [PAUSE]}
+    PAUSE: {"session": "str", "code": "str", "context": "str", "harness": "str", "home": "str", "model": "str", "since": "float", "size": "int", "lives": "seconds",
+            "renewals": [{"at": "float", "read": "int", "wrote": "int", "cold": "bool", "cost_usd": "float"} or {"at": "float", "failed": "str"}],
+            "ended": "float|null", "how": "went on|compacted|closed|null", "found": {"read": "int", "wrote": "int", "cold": "bool"} or null}
+
+`renewals` are in order. `cold` says that the cache was gone: most of the context was written anew. `found` is what the
+call that ended the pause met. A pause that nobody ended is among `open` until its session is closed or cleared, which `how`
+calls closed.
+
+Examples:
+
+    idle-caches show
+    idle-caches show --days 7 --json | jq '[.ended[] | select(.found.cold)] | length'
+    idle-caches renew --times 6
+    idle-caches stop
+"""
+
+import fcntl
+import json
+import os
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from itertools import takewhile
+from pathlib import Path
+from typing import Annotated
+
+import tyro
+from tyro.extras import SubcommandApp
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import base_harness  # noqa: E402
+from transcripts import loaded  # noqa: E402
+
+TIMES, EVERY = 4, 50.0  # renewals of a pause, and the minutes of idleness before each
+WORTH = 60_000  # tokens of context from which a renewal is worth its run
+LIMIT = 60  # seconds a renewal may take
+SILENT = 900  # seconds without a pass from which `show` says that nothing runs them
+MODEL_RUNS = Path(__file__).resolve().parents[1] / "skills" / "model-runs" / "model-runs"
+
+OPEN, ENDED, OFF = "open.json", "pauses.jsonl", "off"
+
+app = SubcommandApp()
+
+
+# ---- the commands ------------------------------------------------------------------
+
+
+@app.command
+def show(days: float = 1, json_: Annotated[bool, tyro.conf.arg(name="json")] = False, plain: bool = False) -> None:
+    """Show which sessions are idle, what was renewed and what it cost.
+
+    Args:
+        days: Of the pauses that ended, count those of the last so many days.
+        json_: Print it as JSON.
+        plain: Print it without colours, as where stdout is no terminal.
+    """
+    now, last = clock(), last_pass()
+    log = place() / ENDED
+    # by its beginning, since a pass that was killed as it wrote one down writes it again
+    ended = {(pause["context"], pause["since"]): pause for pause in loaded(log.read_text().splitlines() if log.exists() else ()) if pause["ended"] > now - days * 86400}
+    kept = last | {"stopped": stopped(), "open": [pause | {"warm_until": touched(pause) + pause["lives"]} for pause in last["open"]], "ended": list(ended.values())}
+    if json_:
+        print(json.dumps(kept))
+        return
+    coloured = sys.stdout.isatty() and not plain and not os.environ.get("NO_COLOR")
+    print(drawn(kept, days, now, (lambda text, code: f"\033[{code}m{text}\033[0m") if coloured else lambda text, code: text))
+
+
+@app.command
+def renew(times: int = TIMES, every: float = EVERY) -> None:
+    """Renew the caches that are due, and write down the pauses that ended.
+
+    Args:
+        times: How often the cache of one pause is renewed at most.
+        every: Minutes of idleness before each renewal; below 60, after which a cache is gone.
+    """
+    if not 0 < every < 60:
+        sys.exit(f"--every takes minutes above 0 and below 60, not {every:g}")
+    if stopped():
+        return print("stopped: `idle-caches start` lets it renew again")
+    with alone() as first:
+        if not first:
+            return print("another pass still runs")
+        sessions, open_contexts = idle_sessions(every * 60)
+        pauses, ended = follow(last_pass()["open"], sessions, open_contexts, clock())
+        with (place() / ENDED).open("a") as file:
+            file.writelines(json.dumps(pause) + "\n" for pause in ended if pause["ended"] - pause["since"] >= every * 60)
+        keep(pauses, times, every)
+        for pause in sorted(pauses, key=touched):
+            if pause["context"] in sessions and due(pause, clock(), times, every * 60) and not stopped():
+                pause["renewals"].append(renewed(sessions[pause["context"]]))
+                keep(pauses, times, every)
+                print(f"{pause['code']}: {told(pause['renewals'][-1])}")
+
+
+@app.command
+def stop() -> None:
+    """Renew nothing on this host from now on, whatever runs `renew`."""
+    place().mkdir(parents=True, exist_ok=True)
+    (place() / OFF).touch()
+    print("stopped: no cache is renewed until `idle-caches start`")
+
+
+@app.command
+def start() -> None:
+    """Let `renew` renew again after a stop. It starts no timer."""
+    (place() / OFF).unlink(missing_ok=True)
+    print("`idle-caches renew` renews again")
+
+
+# ---- a pause -------------------------------------------------------------------------
+
+
+def follow(pauses: list[dict], sessions: "dict[str, Idle]", open_contexts: set[str], now: float) -> tuple[list[dict], list[dict]]:
+    """The pauses that are open now, those that began since the last pass among them, and those that ended since."""
+    seen = [settled(pause, pause["context"] in open_contexts, now) for pause in pauses]
+    still = [pause for pause in seen if not pause["ended"]]
+    known = {pause["context"] for pause in still}
+    return still + [idle.pause() for context, idle in sessions.items() if context not in known], [pause for pause in seen if pause["ended"]]
+
+
+def settled(pause: dict, is_open: bool, now: float) -> dict:
+    """The pause with how it ended, where it has."""
+    calls = list(takewhile(lambda call: call.at >= pause["since"], calls_of(pause["harness"], Path(pause["home"]), pause["context"])))
+    if calls and calls[0].at > pause["since"]:
+        first = next(call for call in reversed(calls) if call.at > pause["since"])
+        return pause | {"ended": first.at, "how": "went on", "found": {"read": first.read, "wrote": first.wrote, "cold": base_harness.cold(first.read, first.wrote)}}
+    if not is_open:
+        return pause | {"ended": now, "how": "closed"}
+    return pause if calls else pause | {"ended": now, "how": "compacted"}
+
+
+def due(pause: dict, now: float, times: int, every: float) -> bool:
+    read = [one for one in pause["renewals"] if "failed" not in one]
+    return len(read) < times and not any(one["cold"] for one in read) and every <= now - touched(pause) < pause["lives"]
+
+
+def touched(pause: dict) -> float:
+    """When the cache was last read."""
+    return max([pause["since"], *(one["at"] for one in pause["renewals"] if "failed" not in one)])
+
+
+# ---- the sessions of this host ---------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Idle:
+    """An open session whose turn is over, and whose cache is worth keeping."""
+
+    session: base_harness.LiveSession
+    record: dict
+    last: base_harness.CachedCall
+
+    def pause(self) -> dict:
+        return {"session": self.record["id"], "code": self.record["code"], "context": self.session.id, "harness": base_harness.harness_of(self.session),
+                "home": str(self.session.home), "model": self.last.model, "since": self.last.at, "size": self.last.size, "lives": self.last.lives,
+                "renewals": [], "ended": None, "how": None, "found": None}
+
+
+def idle_sessions(every: float) -> tuple[dict[str, Idle], set[str]]:
+    """The idle sessions by their contexts, those left alone not among them, and the contexts of every open one."""
+    live = [session for session in base_harness.live_sessions() if session.interactive]
+    processes = {session.pid: session for session in live}
+    found, open_contexts = {}, set()
+    for session in live:
+        record = base_harness.by_context(session.id)
+        if not record or (state := base_harness.state_of(record, processes)) == "ended":
+            continue
+        open_contexts.add(session.id)
+        if state in ("idle", "background") and (last := next(calls_of(base_harness.harness_of(session), session.home, session.id), None)):
+            if last.size >= WORTH and last.lives > every:
+                found[session.id] = Idle(session, record, last)
+    return found, open_contexts
+
+
+def calls_of(harness: str, home: Path, context: str) -> Iterator[base_harness.CachedCall]:
+    """The calls of a context, the last first; none on a base harness whose cache has no lifetime to set."""
+    adapter = next((adapter for adapter in base_harness.implementing("cache") if adapter.name == harness), None)
+    transcript = adapter and adapter.transcript_of(home, context)
+    return adapter.calls(transcript) if transcript else iter(())
+
+
+def renewed(idle: Idle) -> dict:
+    """What came of one renewal. It runs where the session does and in the environment its process was started in, whose
+    account and profile the cache belongs to."""
+    session, at = idle.session, clock()
+    adapter = base_harness.ADAPTERS[base_harness.harness_of(session)]
+    try:
+        environment = dict(entry.split("=", 1) for entry in (base_harness.proc(session.pid) / "environ").read_text(errors="surrogateescape").split("\0") if "=" in entry)
+        status, said, wrong = ran([str(MODEL_RUNS), "run", "--site", "idle-cache", "--about", str(adapter.transcript_of(session.home, session.id)), "--json", "--timeout", str(LIMIT),
+                                   "--model", idle.last.model, *adapter.renewal(session.id)], environment, str(session.cwd or idle.record["cwd"]))
+    except OSError as why:  # its process or its directory is gone
+        return {"at": at, "failed": str(why)}
+    if status:
+        return {"at": at, "failed": wrong.strip()[-300:] or f"model-runs exited {status}"}
+    result = json.loads(said)
+    read, wrote = result["usage"]["cache_read_input_tokens"], result["usage"]["cache_creation_input_tokens"]
+    return {"at": at, "read": read, "wrote": wrote, "cold": base_harness.cold(read, wrote), "cost_usd": result["cost_usd"]}
+
+
+def ran(command: list[str], environment: dict[str, str], cwd: str) -> tuple[int, str, str]:
+    run = subprocess.run(command, env=environment, cwd=cwd, input="Reply with ok and nothing else.", capture_output=True, text=True)
+    return run.returncode, run.stdout, run.stderr
+
+
+# ---- what is written down ----------------------------------------------------------------
+
+
+def clock() -> float:
+    return time.time()
+
+
+def place() -> Path:
+    return base_harness.state() / "idle-caches"
+
+
+def stopped() -> bool:
+    return (place() / OFF).exists()
+
+
+def last_pass() -> dict:
+    return {"at": None, "every": EVERY, "times": TIMES, "open": []} | base_harness.loaded_json(place() / OPEN)
+
+
+def keep(pauses: list[dict], times: int, every: float) -> None:
+    base_harness.write_whole(place() / OPEN, {"at": clock(), "every": every, "times": times, "open": pauses})
+
+
+@contextmanager
+def alone() -> Iterator[bool]:
+    """Whether no other pass runs, which none does until this one ends."""
+    place().mkdir(parents=True, exist_ok=True)
+    lock = os.open(place(), os.O_RDONLY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield True
+    except BlockingIOError:
+        yield False
+    finally:
+        os.close(lock)
+
+
+# ---- for a person ----------------------------------------------------------------------------
+
+
+def drawn(kept: dict, days: float, now: float, paint: Callable[[str, str], str]) -> str:
+    pauses = [pause for pause in kept["open"] if pause["renewals"] or now - pause["since"] >= kept["every"] * 60]
+    lines = [standing(kept, now, paint), ""]
+    for title, those in ((f"Idle for {kept['every']:g} minutes or more", pauses), (f"Ended in the last {days:g} days", kept["ended"])):
+        lines += [paint(title, "1"), *(row(pause, now) for pause in those), *([] if those else [paint("  none", "2")]), ""]
+    renewals = [one for pause in pauses + kept["ended"] for one in pause["renewals"]]
+    read = [one for one in renewals if "failed" not in one]
+    met = [pause["found"] for pause in kept["ended"] if pause["found"]]
+    lines.append(f"{len(read)} renewals for ${sum(one['cost_usd'] for one in read):.2f}, {sum(one['cold'] for one in read)} of them found the cache gone; {len(renewals) - len(read)} failed")
+    lines.append(f"{len(met)} sessions went on, {sum(not found['cold'] for found in met)} of them from the cache")
+    return "\n".join(lines)
+
+
+def standing(kept: dict, now: float, paint: Callable[[str, str], str]) -> str:
+    """Whether anything renews, which an empty list would not tell."""
+    if kept["stopped"]:
+        return paint("Stopped: `idle-caches start` lets it renew again.", "33")
+    if kept["at"] is None or now - kept["at"] > SILENT:
+        ran = "has run here" if kept["at"] is None else f"has run for {span(now - kept['at'])}"
+        return paint(f"No pass {ran}: a timer has to run `idle-caches renew`.", "33")
+    return paint(f"Renews after every {kept['every']:g} minutes of a pause, up to {kept['times']} times; last looked {span(now - kept['at'])} ago.", "2")
+
+
+def row(pause: dict, now: float) -> str:
+    record = base_harness.record_in(base_harness.records(), pause["session"])
+    ended = pause["ended"] and pause["how"] + (f", {'its cache gone' if pause['found']['cold'] else 'from the cache'}" if pause["found"] else "")
+    until = time.strftime("%H:%M", time.localtime(touched(pause) + pause["lives"]))
+    warm = f"warm until {until}" if touched(pause) + pause["lives"] > now else f"cold since {until}"
+    return (f"  {pause['code']:<6}{(record['names'] or [''])[0][:36] if record else '':<38}{pause['size'] // 1000:>4}k  {span((pause['ended'] or now) - pause['since']):>7}"
+            f"  {ended or warm}" + "".join(f"\n{'':8}{told(one)}" for one in pause["renewals"]))
+
+
+def told(one: dict) -> str:
+    at = time.strftime("%H:%M", time.localtime(one["at"]))
+    if "failed" in one:
+        return f"{at} not renewed: {one['failed']}"
+    return f"{at} {'found the cache gone' if one['cold'] else 'renewed'}: read {one['read']:,}, wrote {one['wrote']:,}, ${one['cost_usd']:.2f}"
+
+
+def span(seconds: float) -> str:
+    minutes = int(seconds // 60)
+    return f"{minutes // 60}h {minutes % 60:02}m" if minutes >= 60 else f"{minutes}m"
+
+
+def main() -> None:
+    app.cli(description=__doc__)
+
+
+if __name__ == "__main__":
+    main()

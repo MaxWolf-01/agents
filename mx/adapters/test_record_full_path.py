@@ -44,6 +44,7 @@ class Model(BaseHTTPRequestHandler):
     is meant: https://docs.claude.com/en/api/messages-streaming, else https://ai.google.dev/api/generate-content."""
 
     heard: list[str] = []  # the whole conversation at each call of a session's
+    usage = {"input_tokens": 17, "cache_read_input_tokens": 4321, "cache_creation_input_tokens": 0, "output_tokens": 5}  # that each answer of Anthropic's reports
 
     def do_GET(self) -> None:
         self.answer("application/json", "{}")
@@ -67,9 +68,8 @@ class Model(BaseHTTPRequestHandler):
         shell = next((tool["name"] for tool in asked.get("tools") or [] if tool["name"].lower() == "bash"), "")
         block, delta = ({"type": "tool_use", "id": f"toolu_{len(self.heard)}", "name": shell, "input": {}}, {"type": "input_json_delta", "partial_json": json.dumps({"command": command})}
                         ) if command and shell else ({"type": "text", "text": ""}, {"type": "text_delta", "text": "noted"})
-        usage = {"input_tokens": 17, "cache_read_input_tokens": 4321, "cache_creation_input_tokens": 0, "output_tokens": 5}
         events = [
-            {"type": "message_start", "message": {"id": f"msg_{len(self.heard)}", "type": "message", "role": "assistant", "model": asked.get("model"), "content": [], "stop_reason": None, "usage": usage}},
+            {"type": "message_start", "message": {"id": f"msg_{len(self.heard)}", "type": "message", "role": "assistant", "model": asked.get("model"), "content": [], "stop_reason": None, "usage": self.usage}},
             {"type": "content_block_start", "index": 0, "content_block": block}, {"type": "content_block_delta", "index": 0, "delta": delta},
             {"type": "content_block_stop", "index": 0},
             {"type": "message_delta", "delta": {"stop_reason": "tool_use" if block["type"] == "tool_use" else "end_turn"}, "usage": {"output_tokens": 5}}, {"type": "message_stop"}]
@@ -548,3 +548,24 @@ def test_where_no_record_can_be_kept_the_session_goes_on_and_says_so(start: Call
     first = start()
     assert first.says("said first")
     until(lambda: "goes on without" in first.shown(), lambda: f"it is not said:\n{first.screen()}")
+
+
+@pytest.mark.skipif(not THERE[Claude], reason="needs claude")
+@pytest.mark.starts_process
+def test_a_renewal_reads_the_whole_of_an_idle_session_and_leaves_no_trace_in_it(host: Callable[..., Real], own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`idle-caches renew` by its path, 0.6 seconds into a pause."""
+    monkeypatch.setattr(Model, "usage", {"input_tokens": 2, "cache_read_input_tokens": 90_000, "cache_creation_input_tokens": 50, "output_tokens": 5,
+                                         "cache_creation": {"ephemeral_1h_input_tokens": 50, "ephemeral_5m_input_tokens": 0}})
+    session = host(Claude)
+    assert session.says("said first")
+    kept = lambda: {path: path.read_bytes() for place in (own_home / ".claude/projects", own_home / ".claude/session-pages", base_harness.records(), base_harness.state() / "hooks.jsonl")
+                    for path in (place.rglob("*") if place.is_dir() else [place]) if path.is_file()}
+    command = [str(ROOT / "mx/bin/idle-caches")]
+    record, before, heard = session.record(), kept(), len(Model.heard)
+    renewed = subprocess.run([*command, "renew", "--every", "0.01"], capture_output=True, text=True, timeout=60)
+    assert renewed.stdout.startswith(f"{record['code']}: ") and "renewed: read 90,000, wrote 50" in renewed.stdout, renewed
+    [asked] = Model.heard[heard:]
+    assert "said first" in asked and "Reply with ok" in asked
+    assert kept() == before
+    [pause] = json.loads(subprocess.run([*command, "show", "--json"], capture_output=True, text=True, check=True).stdout)["open"]
+    assert (pause["session"], pause["size"], [one["read"] for one in pause["renewals"]]) == (record["id"], 90_052, [90_000])

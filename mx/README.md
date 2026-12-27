@@ -76,6 +76,7 @@ The [reading list](../resources/README.md) has everything collected in December 
 - `ratings`: rate a folder of files or texts one at a time in the browser.
 - `notify`: a desktop notification that stays up while something waits on you, with a button to its tmux session.
 - `sessions`: what this machine's sessions are and do. `sessions id` prints the id mx gave the one it runs in, whose code, its first four signs or a few more, you call it by; `sessions records` finds one on any machine by its id, a name it has or had, or a context's id, and `sessions free` lets a second window go on with it.
+- `idle-caches`: keep the prompt cache of a session alive for about four hours after its last turn, so that going on with it does not write its whole context anew, and show what that cost; it needs a timer that runs `idle-caches renew` every five minutes.
 - `session-index`: name, tag and search past Claude Code sessions.
 - `ccx`, short for `extract-conversation.py`: a Claude Code session's conversation as text, without its tool calls.
 - `gh-asset`: upload an image for a GitHub PR or issue.

@@ -57,7 +57,7 @@
 #           --inherit nothing with one --writes and at least one --command, or
 #           --inherit project or user with --permissions skip; and none of
 #           --reads, --hides, --refuse, --web, --schema, --prompt, --session, --fork,
-#           --unsaved, --append-system-prompt, --plugin or --no-subagents
+#           --unsaved, --append-system-prompt, --plugin, --no-subagents or --no-hooks
 #           holds there.
 #   What a run needs:
 #     --model <m>, --effort <e>
@@ -97,6 +97,7 @@
 #     --refuse <pattern>   a command refused although a --command lists it
 #     --web             it may search the web and fetch pages
 #     --no-subagents    it starts no subagent
+#     --no-hooks        no hook of what it loads runs, the plugins' included
 #     --short-cache     the calls come close together, so the prompt cache need not outlive a few minutes
 #     --apart           a session of its own, though the caller runs in one:
 #                       the variables that name the caller's are kept from it
@@ -200,7 +201,7 @@ run() {
             --because) because=${2:-}; [[ $because =~ ^(first|findings|comments|checks|unblocked|handoff|cut-off)$ ]] || die "--because takes first, findings, comments, checks, unblocked, handoff or cut-off, not ${because:-nothing}"; shift 2 ;;
             --timeout) timeout=${2:-}; [[ $timeout =~ ^[1-9][0-9]*$ ]] || die "--timeout takes a whole number of seconds"; shift 2 ;;
             --json)    json=1; shift ;;
-            --bare|--web|--unsaved|--no-subagents|--short-cache|--apart) needs+=("$1"); shift ;;
+            --bare|--web|--unsaved|--no-subagents|--no-hooks|--short-cache|--apart) needs+=("$1"); shift ;;
             --) die "run takes what the run needs, not a command line after --: model-runs --help lists the needs" ;;
             --*)
                 [ $# -gt 1 ] || die "$1 takes a value"
