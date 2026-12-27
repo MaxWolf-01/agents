@@ -1090,9 +1090,12 @@ start_keeper() { # <command>...
 keep_asks() { # <command>...
     # `job stop` and Ctrl-C send them to the runner's group, and the command may ask on.
     trap : TERM INT
-    local event pid asker watch= nth=0 in_front=
+    local events event pid asker watch= nth=0 in_front=
+    # The runner alone holds the end that is written to, so that a killed one ends this too.
+    local queue=/proc/$$/fd/$asks
+    exec {events}<"$queue" {asks}>&-
     listen
-    while read -r event <&"$asks" || [ $? -gt 128 ]; do
+    while read -r event <&"$events" || [ $? -gt 128 ]; do
         case $event in
             asked)
                 introduce >&"$pane"
@@ -1107,13 +1110,14 @@ keep_asks() { # <command>...
             entered|"left $nth") ask_over ;;
         esac
     done
+    [ -z "$watch" ] || kill_tree "$watch"
 }
 
 # Tells of the end of process <pid>, and no longer of the one before.
 watch_asker() { # <pid>
     [ -z "$watch" ] || kill_tree "$watch"
     nth=$(( nth + 1 ))
-    { until_event pid "$1"; echo "left $nth" >&"$asks"; } >/dev/null 2>&1 &
+    { until_event pid "$1"; echo "left $nth" > "$queue"; } >/dev/null 2>&1 &
     watch=$!
 }
 
@@ -1132,7 +1136,7 @@ listen() {
         own_tmux list-keys -T root 2>/dev/null | sed 's/ -T root / -T job /'
         printf 'bind-key -T job %s { send-keys %s ; if-shell -F "#{&&:#{==:#{pane_id},#{@job_pane}},#{==:#{pane_in_mode},0}}" { run-shell -b "echo entered 2>/dev/null >#{@job_asks}" } }\n' \
             Enter Enter KPEnter KPEnter
-        printf "set-option -t '%s' @job_%s '%s'\n" "$session_id" pane "$pane_id" "$session_id" asks "/proc/$$/fd/$asks"
+        printf "set-option -t '%s' @job_%s '%s'\n" "$session_id" pane "$pane_id" "$session_id" asks "$queue"
         printf "set-option -t '%s' key-table job\n" "$session_id"
     } > "$dir/keys"
     own_tmux source-file "$dir/keys"

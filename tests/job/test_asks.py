@@ -300,6 +300,16 @@ def test_a_stop_after_an_answered_prompt_lasts(desk: Desk) -> None:
 
 
 @pytest.mark.starts_process
+def test_nothing_of_a_killed_runner_waits_on(desk: Desk) -> None:
+    desk.run("killed", "read -r a")
+    desk.begins("killed", "it asks")
+    runner = desk.meta("killed", "pid")
+    session = desk.ran("ps", "-o", "sid=", "-p", runner).stdout.strip()
+    os.kill(int(runner), signal.SIGKILL)
+    until("the runner's own processes end", lambda: not desk.ran("pgrep", "-s", session, "-f", "__exec killed$").stdout)
+
+
+@pytest.mark.starts_process
 def test_an_ssh_that_asks_nothing_leaves_no_mark_behind(desk: Desk) -> None:
     desk.run("quiet", "ssh pc over; echo on; when never")
     desk.begins("quiet", "ssh -t takes the terminal")
