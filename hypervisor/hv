@@ -28,27 +28,52 @@ profile=${HV_PROFILE:-hv}
 memory=$store/optchat/profiles/$profile
 account=$(cat "$store/account" 2>/dev/null) || account=personal
 creds=$HOME/.dotfiles/secrets/creds/env
+export PI_CODING_AGENT_DIR=$store/optchat-pi
 
-has_window() { tmux has-session -t =hypervisor:=hv 2>/dev/null; }
-# Told by what the window was started with: a window that tmux-resurrect brought back was started with a shell.
-running() { [[ $(tmux display-message -p -t =hypervisor:=hv '#{pane_start_command}' 2>/dev/null) == *pi-coding-agent* ]]; }
+# The pane pi runs in, as `<pane id> <pid>`; nothing where it does not run. Told by what a pane was started with: one
+# that tmux-resurrect brought back was started with a shell, and max may split the window beside pi.
+pi_pane() { tmux list-panes -t =hypervisor:=hv -F '#{pane_id} #{pane_pid} #{pane_start_command}' 2>/dev/null | awk '/pi-coding-agent/ {print $1, $2; exit}'; }
+running() { [[ -n $(pi_pane) ]]; }
+
+# pi's sign-in on account $1, from max's secrets. Exits 1 where the file cannot be read, and returns 1 where the account has no token.
+sign_in() {
+	local token_file=$creds/claude-$1.env token until
+	[[ -f $token_file ]] || return 1
+	token=$(sops decrypt --extract '["CLAUDE_CODE_OAUTH_TOKEN"]' "$token_file") &&
+		until=$(sops decrypt --extract '["CLAUDE__VALID_UNTIL"]' "$token_file") ||
+		{ echo "hv: could not read CLAUDE_CODE_OAUTH_TOKEN and CLAUDE__VALID_UNTIL from $token_file; sops says why above" >&2; exit 1; }
+	[[ -n $token ]] || return 1
+	mkdir -p "$PI_CODING_AGENT_DIR"
+	# The entry's shape is Jarvis's `make auth`'s. The token reaches node through the environment, never a command line.
+	TOK=$token UNTIL=$until AUTH=$PI_CODING_AGENT_DIR/auth.json node -e '
+		const fs = require("node:fs"), { TOK, UNTIL, AUTH } = process.env, expires = Date.parse(UNTIL);
+		if (Number.isNaN(expires)) { console.error(`hv: expected the expiry date of the token as CLAUDE__VALID_UNTIL in ${process.argv[1]}`); process.exit(1); }
+		const auth = fs.existsSync(AUTH) ? JSON.parse(fs.readFileSync(AUTH, "utf8")) : {};
+		auth.anthropic = { type: "oauth", access: TOK, refresh: "", expires };
+		fs.writeFileSync(`${AUTH}.tmp`, `${JSON.stringify(auth, null, 2)}\n`, { mode: 0o600 });
+		fs.renameSync(`${AUTH}.tmp`, AUTH);
+	' "$token_file" || exit 1
+}
 
 detached=
-restart=
 if [[ ${1:-} == account ]]; then
-	if [[ $# -eq 1 ]]; then echo "$account"; exit 0; fi
-	if [[ $# -ne 2 || ! $2 =~ ^[a-z][a-z0-9-]*$ || ! -f $creds/claude-$2.env ]]; then
-		echo "hv: expected one account with a sign-in in $creds: $(cd "$creds" 2>/dev/null && ls claude-*.env | sed 's/^claude-//; s/\.env$//' | paste -sd ' ')" >&2
+	case ${2:-} in
+	"") echo "$account"; exit 0 ;;
+	-h | --help) echo "usage: hv account [name]   print the account the hypervisor runs on, or set it: one of $(cd "$creds" 2>/dev/null && ls claude-*.env | sed 's/^claude-//; s/\.env$//' | paste -sd ' '). It starts again on it where it runs."; exit 0 ;;
+	esac
+	if [[ ! $2 =~ ^[a-z][a-z0-9-]*$ ]] || ! sign_in "$2"; then
+		echo "hv: $2 has no sign-in in $creds; hv account --help names the accounts" >&2
 		exit 2
 	fi
-	mkdir -p "$store"
 	account=$2
 	echo "$account" >"$store/account"
-	running || exit 0
-	detached=1 restart=1
+	read -r _ pid < <(pi_pane) || exit 0
+	# pi lets go of its memory as it ends, and the next one cannot open it before.
+	kill -TERM "$pid"
+	timeout 30 tail --pid="$pid" -f /dev/null || { echo "hv: the hypervisor (process $pid) did not end within 30 s, so it still runs as before; end it and run hv" >&2; exit 1; }
+	detached=1
 	set --
 fi
-token_file=$creds/claude-$account.env
 if [[ ${1:-} == tell ]]; then
 	shift
 	HV_STORE=$store node "$extension/src/hv-tell.ts" "$@" || exit
@@ -76,24 +101,9 @@ if [[ ${1:-} == explore && ${2:-} =~ ^(--found|--help|-h)$ ]]; then
 fi
 
 [[ -d $extension/node_modules/memtree ]] || npm ci --prefix "$extension" --no-audit --no-fund
-export HV_STORE=$store PI_CODING_AGENT_DIR=$store/optchat-pi HV_PROFILE=$profile
+export HV_STORE=$store HV_PROFILE=$profile
 mkdir -p "$PI_CODING_AGENT_DIR"
-# The entry's shape is Jarvis's `make auth`'s. The token reaches node through the environment, never a command line.
-if [[ -f $token_file ]]; then
-	token=$(sops decrypt --extract '["CLAUDE_CODE_OAUTH_TOKEN"]' "$token_file") &&
-		until=$(sops decrypt --extract '["CLAUDE__VALID_UNTIL"]' "$token_file") ||
-		{ echo "hv: could not read CLAUDE_CODE_OAUTH_TOKEN and CLAUDE__VALID_UNTIL from $token_file; sops says why above" >&2; exit 1; }
-	if [[ -n $token ]]; then
-		TOK=$token UNTIL=$until AUTH=$PI_CODING_AGENT_DIR/auth.json node -e '
-			const fs = require("node:fs"), { TOK, UNTIL, AUTH } = process.env, expires = Date.parse(UNTIL);
-			if (Number.isNaN(expires)) { console.error(`hv: expected the expiry date of the token as CLAUDE__VALID_UNTIL in ${process.argv[1]}`); process.exit(1); }
-			const auth = fs.existsSync(AUTH) ? JSON.parse(fs.readFileSync(AUTH, "utf8")) : {};
-			auth.anthropic = { type: "oauth", access: TOK, refresh: "", expires };
-			fs.writeFileSync(`${AUTH}.tmp`, `${JSON.stringify(auth, null, 2)}\n`, { mode: 0o600 });
-			fs.renameSync(`${AUTH}.tmp`, AUTH);
-		' "$token_file"
-	fi
-fi
+sign_in "$account" || true
 
 # memtree writes batch.json as it opens a memory, so a log without one is as pi-optchat left it.
 if [[ -d $memory/main && ! -e $memory/batch.json && ! -e $memory.before-memtree ]] && ! running; then
@@ -110,7 +120,7 @@ pi=(node "$extension/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cl
 
 env=(-e "HV_STORE=$HV_STORE" -e "PI_CODING_AGENT_DIR=$PI_CODING_AGENT_DIR" -e "HV_PROFILE=$HV_PROFILE" -e PI_CACHE_RETENTION=long)
 
-if has_window; then
+if tmux has-session -t =hypervisor:=hv 2>/dev/null; then
 	start=(tmux respawn-window -k -t =hypervisor:=hv -c "$HOME" "${env[@]}" "${pi[@]}")
 elif tmux has-session -t =hypervisor 2>/dev/null; then
 	start=(tmux new-window -d -t =hypervisor: -n hv -c "$HOME" "${env[@]}" "${pi[@]}")
@@ -123,7 +133,7 @@ if [[ ${1:-} == explore ]]; then
 	exec node "$extension/src/hv-explore.ts" "$@" -- "${start[@]}"
 fi
 
-if [[ -n $restart ]] || ! running; then
+if ! running; then
 	"${start[@]}"
 fi
 [[ -z $detached ]] || exit 0
