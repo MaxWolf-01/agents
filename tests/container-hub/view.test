@@ -5933,7 +5933,9 @@ def new_code_waits_for_words_kept_nowhere(w: World) -> None:
     if marked():
         v.locator("#queue-overlay .q-field").fill("")
         settles("...and runs the new code once it is emptied", None, marked, within=15)
-    v.wait_for_function("window.wc && ws.views().length > 0", timeout=30000)
+    # the page in front has the keyboard again, and Chromium drops a key pressed as a frame changes documents
+    v.wait_for_function("""window.wc && ws.views().length > 0 && [...document.querySelectorAll("iframe")].every(
+        (f) => f.contentDocument?.readyState === "complete" && f.contentDocument.URL !== "about:blank")""", timeout=30000)
     v.evaluate("window.__mark = 1")
     v.keyboard.press("Control+Alt+c")
     v.locator("#start-prompt").fill("Map the columns, all of them.")
