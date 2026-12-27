@@ -24,10 +24,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters"))
 
-import mailbox  # noqa: E402
 from base_harness import (  # noqa: E402
     by_context, compacted, harness_process, off, prompted, read, resumed, turn_ended, wake_session, went_over, within,
 )
+import mailbox  # noqa: E402
 
 DEADLINE = 4  # seconds a prompt waits for the record, as for a lock whose holder hangs
 TOLD = ("mx knows this session as {code}, the start of its id {id}. It keeps the id through every handoff, /clear, compaction, rename, "
