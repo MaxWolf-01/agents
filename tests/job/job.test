@@ -1101,6 +1101,41 @@ timeout 10 tail --pid="$hung_up" -f /dev/null
 check "a --tty job whose pane is closed tells its end" "Job jt-hangup-tty ended with exit 129|done" \
     "$(heard "$scratch/heard" | cut -d'|' -f10)|$("$job" probe | awk '$1 == "jt-hangup-tty" { print $2 }')"
 
+# --- a reminder says when the next one comes
+
+# first_reminder <job> <run or call> [<flag>...]: all that the job's agent has heard once its first reminder is there.
+first_reminder() {
+    PATH=$scratch/stand-in:$PATH HEARD=$scratch/$1.heard "$job" "$2" "$1" "${@:3}" -- sleep "6161.$$" >/dev/null
+    until_there "$scratch/$1.heard"
+    cut -d'|' -f2 "$scratch/$1.heard" | sed 's/: `.* shows its output\././'
+}
+# clock <job> <secs>: the time that many seconds after the job's start, with the day where that is another.
+clock() {
+    local at
+    at=$(( $(date -d "$(sed -n 's/^started=//p' "$JOB_STATE_DIR/$1/meta")" +%s) + $2 ))
+    [ "$(date -d "@$at" +%F)" = "$(date +%F)" ] && date -d "@$at" +%H:%M || date -d "@$at" "+%H:%M on %F"
+}
+reminding=()
+JOB_REMIND_CALL_AT=1 first_reminder jt-next-call call --within 0 > "$scratch/next-call" & reminding+=($!)
+JOB_REMIND_AT="5400 1" first_reminder jt-next-run run > "$scratch/next-run" & reminding+=($!)
+JOB_REMIND_AT="1 90000" first_reminder jt-next-day run > "$scratch/next-day" & reminding+=($!)
+JOB_REMIND_AT=1 first_reminder jt-next-none run > "$scratch/next-none" & reminding+=($!)
+JOB_REMIND_AT="1 2 3 600" UNTIL=$scratch/next-answers first_reminder jt-next-passed run > "$scratch/next-passed" & reminding+=($!)
+until_there "$JOB_STATE_DIR/jt-next-passed/meta"
+sleep 4  # past three of its marks
+touch "$scratch/next-answers"
+wait "${reminding[@]}"
+check "the reminder of a call's own mark says when the first of every job's comes, by the job's age and the clock" \
+    "Job jt-next-call is still running, 1 s after it started. The next reminder comes 50 min after it started, at $(clock jt-next-call 3000)." "$(cat "$scratch/next-call")"
+check "so does one of other marks" \
+    "Job jt-next-run is still running, 1 s after it started. The next reminder comes 1 h 30 min after it started, at $(clock jt-next-run 5400)." "$(cat "$scratch/next-run")"
+check "with the day, where that is another" \
+    "Job jt-next-day is still running, 1 s after it started. The next reminder comes 25 h after it started, at $(clock jt-next-day 90000)." "$(cat "$scratch/next-day")"
+check "the last says that it is" "Job jt-next-none is still running, 1 s after it started. This is the last reminder." "$(cat "$scratch/next-none")"
+check "and of marks that passed before one could be told, the latest alone is, so that none names a time that is over" \
+    "Job jt-next-passed is still running, 3 s after it started. The next reminder comes 10 min after it started, at $(clock jt-next-passed 600)." "$(cat "$scratch/next-passed")"
+for each in call run day none passed; do "$job" rm "jt-next-$each" >/dev/null; done
+
 # --- a job whose success nothing waits on
 
 told_why() { "$job" log "$@" | sed -n 's/^-- no message told its end: //p'; }
@@ -1203,7 +1238,7 @@ told jt-reminded
 check "a job still running at each mark reminds the agent, then tells it the end" \
     'Job jt-reminded is still running, 1 s after it started: `…`. `job log jt-reminded` shows its output.
 Job jt-reminded is still running, 4 s after it started: `…`. `job log jt-reminded` shows its output.
-Job jt-reminded ended with exit 0 after … s: `…`. `job log jt-reminded` shows its output.' "$(heard | sed 's/: `[^`]*`/: `…`/')"
+Job jt-reminded ended with exit 0 after … s: `…`. `job log jt-reminded` shows its output.' "$(heard | sed 's/: `[^`]*`/: `…`/; s/ The next reminder .*//')"
 check "and the reminders of marks after its end go with it" "" "$(pgrep -f "__exec jt-reminded")"
 # jt-marked-beside, started after it, has had its own reminder by the time jt-until-stopped is stopped.
 JOB_REMIND_AT="1 30" as_agent "$job" run jt-until-stopped --until-stopped -- sleep 600 >/dev/null
