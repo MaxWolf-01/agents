@@ -1,4 +1,4 @@
-"""The properties of work containers the hub's module decides, and that a hub unit's view is a function of what is on
+"""The properties of work containers the hub decides, and that a hub unit's view is a function of what is on
 disk and the time.
 
 No example starts a hub. What only container-hub open and diffview show, a plain tab with no hub and a diffview page
@@ -501,7 +501,7 @@ def test_a_units_view_and_the_rail_are_a_function_of_what_is_on_disk_and_the_tim
     every kind of change in CHANGES happens, one at a time in some order, and the clock moves on. After each, the hub
     that kept what it read before shows what a hub loaded anew on the same state shows, and so does each unit asked for
     alone before anything else is read. A hub tab listening all along is told what it is due (event_due). That hub hears
-    the disk (its WATCH on): once it has read the world, a read with nothing changed reads no unit, and each read after a
+    the disk (its watch on): once it has read the world, a read with nothing changed reads no unit, and each read after a
     change reads only the units the kernel's notices name, so a change whose files the watch does not listen to shows.
     Asked for each unit alone, it reads the hub once where something changed or a read of everything is due, else not
     at all. No session here runs in a tmux pane, so no unit

@@ -765,7 +765,8 @@ class Hub:
         """Set by the disk watch once the hub's own code or its pages' changed."""
         self.tab = self.sources.bin / "container-hub.html"
         self.streams = self.sources.bin / "container-hub-streams.js"
-        self.page_code = (self.tab, self.streams, self.sources.bin / "diffview.html", TOKENS, *sorted(self.programs.house_css.SCHEMES.glob("*.css")), FONTS / "fonts.css", *self.programs.house_css.SCRIPTS.values())
+        self.page_code = (self.tab, self.streams, self.sources.bin / "diffview.html", TOKENS, FONTS / "fonts.css",
+                          *sorted(programs.house_css.SCHEMES.glob("*.css")), *programs.house_css.SCRIPTS.values())
         """The pages' code, which the hub reads at each request: a change to it is told to every event stream (tell_code)."""
         self.answering: set["Handler"] = set()
         """The requests under way, those whose client does not read the answer or whose peer does not give one included, but for

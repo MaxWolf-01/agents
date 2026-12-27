@@ -63,7 +63,8 @@ class Units:
 
     def __init__(self, disk: Disk, kept: Kept, sources: Sources, pages: Pages, owner: Owner, panes: Panes, handoff: Handoff,
                  starts: Starts, queue: Queue, *, front_end, page_reader, diffview, clock):
-        self.disk, self.kept, self.sources, self.pages, self.owner, self.panes, self.handoff, self.starts, self.queue, self.front_end, self.page_reader, self.diffview, self.clock = disk, kept, sources, pages, owner, panes, handoff, starts, queue, front_end, page_reader, diffview, clock
+        self.disk, self.kept, self.sources, self.pages, self.owner, self.panes, self.handoff, self.starts, self.queue = disk, kept, sources, pages, owner, panes, handoff, starts, queue
+        self.front_end, self.page_reader, self.diffview, self.clock = front_end, page_reader, diffview, clock
         self.page_said: dict[Path, tuple[tuple, dict]] = {}
         self.common: dict = {}
         """What the last read found of what the units share: the running sessions (`live`), the statusline inputs (`inputs`)

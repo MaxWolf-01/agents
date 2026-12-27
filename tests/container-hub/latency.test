@@ -6,7 +6,7 @@
 """Check that no read of the hub waits on a child process, and what it serves while one runs: the last answer, caught
 up once the commits stop, and the last good one while a ticket file is malformed. Run it directly; no framework.
 
-The hub's module is loaded in this process (fakes.World), its reads not waiting on what they ask (BEHIND.waits off), as
+The hub is made in this process (fakes.World), its reads not waiting on what they ask (Behind.waits off), as
 the hub runs them. `git` and `tracker` reach it through stubs that wait at a gate while the test holds it,
 so a read that waits on either waits until the deadline the test gives it, and fails there. The disk watch runs as
 watch.test steps it, for a hub tab that listens.
@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import fakes  # noqa: E402  (the hub's module in this process, and the world it reads)
+import fakes  # noqa: E402  (a hub in this process, and the world it reads)
 from check import check, finish, until  # noqa: E402
 from hub.disk import RETRY_FIRST  # noqa: E402
 

@@ -40,7 +40,8 @@ class Handoff:
 
     def __init__(self, disk: Disk, kept: Kept, sources: Sources, pages: Pages, owner: Owner, panes: Panes, *, front_end,
                  handoff_hooks, clock, clear_wait: float):
-        self.disk, self.kept, self.sources, self.pages, self.owner, self.panes, self.front_end, self.handoff_hooks, self.clock = disk, kept, sources, pages, owner, panes, front_end, handoff_hooks, clock
+        self.disk, self.kept, self.sources, self.pages, self.owner, self.panes = disk, kept, sources, pages, owner, panes
+        self.front_end, self.handoff_hooks, self.clock = front_end, handoff_hooks, clock
         self.reload_heard = self.disk.watch.apart(RELOADS)
         """Set by the disk watch once a file RELOADS was read from changed."""
         self.reloaded: dict[str, str] = {}

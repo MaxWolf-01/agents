@@ -195,7 +195,8 @@ class Serving:
     """What this hub serves, and what it files a page it is handed under."""
 
     def __init__(self, kept: Kept, sources: Sources, pages: Pages, owner: Owner, reports: Reports, *, diffview, clock, url: str):
-        self.kept, self.sources, self.pages, self.owner, self.reports, self.diffview, self.clock = kept, sources, pages, owner, reports, diffview, clock
+        self.kept, self.sources, self.pages, self.owner, self.reports = kept, sources, pages, owner, reports
+        self.diffview, self.clock = diffview, clock
         self.url = url
         """The hub tab's address on this host (--url), with no trailing slash."""
         self.shared: set[Path] = set()

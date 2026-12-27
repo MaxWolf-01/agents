@@ -39,7 +39,8 @@ class Moves:
 
     def __init__(self, kept: Kept, sources: Sources, pages: Pages, owner: Owner, peers: Peers, panes: Panes, starts: Starts, *,
                  front_end, clock, pull: str):
-        self.kept, self.sources, self.pages, self.owner, self.peers, self.panes, self.starts, self.front_end, self.clock = kept, sources, pages, owner, peers, panes, starts, front_end, clock
+        self.kept, self.sources, self.pages, self.owner, self.peers, self.panes, self.starts = kept, sources, pages, owner, peers, panes, starts
+        self.front_end, self.clock = front_end, clock
         self.pull = pull
         """The command that pulls the peers' session copies once (--pull), run before this host takes over a session."""
 

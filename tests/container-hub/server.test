@@ -9,7 +9,7 @@ server does. Run it directly, whole or by a scenario's name; no framework. What 
 
 One world (fakes.World) holds it all: a scratch HOME with the repos alpha and gamma, each holding an agent repo whose
 tickets were committed by sessions (a `Session:` trailer), and a few pages already open in their sessions' units. The
-hub's module is loaded in this process on it, and the tmux it types into is a real server on a socket of the world's
+hub is made in this process on it, and the tmux it types into is a real server on a socket of the world's
 own.
 
 What only the server does is checked last, over HTTP, against one hub on a free port, never 8377, in the same HOME
@@ -46,7 +46,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import fakes  # noqa: E402  (the hub's module in this process, its clock, and the world it reads)
+import fakes  # noqa: E402  (a hub in this process, its clock, and the world it reads)
 from check import BIN, bin_module, check, finish, free_port, named, needs, run_scenario, scenario, settles, skipped  # noqa: E402
 from fakes import GZIP, READER, page, served, ticket  # noqa: E402
 from hub.owner import USER  # noqa: E402
