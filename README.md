@@ -16,7 +16,7 @@ See [mx/README.md](./mx/README.md) for details.
 ```
 
 Then ask Claude to run `mx-check`: it says which tools the machine lacks and what each is for.
-[On your machine](./mx/README.md#on-your-machine) says what works beyond max's own machines.
+The plugin is one part of the setup: [On your machine](./mx/README.md#on-your-machine) says how to take the rest, and what in it fits max alone.
 
 **Per-project enable/disable**
 

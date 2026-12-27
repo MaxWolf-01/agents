@@ -5,7 +5,7 @@ description: "House style for max's own sites and tools: parchment over brown in
 
 # House style
 
-The look of [mwolf.dev](https://mwolf.dev) as a floor: a quiet page, separated by space rather than by boxes, on which nothing raises its voice. Bring the house's CSS in, then fit the serif, its size and leading, the measure and the spacing to the project. The colours, the muted/strong split and the habits make it the house, so they stay.
+The look max likes for their own sites and tools, [mwolf.dev](https://mwolf.dev) among them, as a floor: a quiet page, separated by space rather than by boxes, on which nothing raises its voice. Bring the house's CSS in, then fit the serif, its size and leading, the measure and the spacing to the project. The colours, the muted/strong split and the habits make it the house, so they stay.
 
 The fit goes after the house, as the page's own declarations: a token redeclared in `:root` wins over the house's, and a rule of the page's own wins over the house's rules, which sit in layers. So the house is a baseline the page links and overrides, never one it copies and edits:
 

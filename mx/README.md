@@ -40,22 +40,36 @@ The [reading list](../resources/README.md) has everything collected in December 
 
 ## On your machine
 
-mx runs on Linux, on the tools `mx-check` lists.
-It installs none of them.
+This is max's own setup, public the way dotfiles are: look at what is in it, take what you like and change the rest.
+Your coding agent can do that with you.
 
+- **The plugin alone** brings the skills, the commands and the hooks.
+  It does not bring the standing instructions, which say when to file a ticket, prototype or dispatch, and what may merge unasked; without them an agent uses a skill you name and does not work this way by itself.
+- **The whole setup** is a clone at `~/repos/github/MaxWolf-01/agents`, the path its files name.
+  Have your agent go through [`base-harness/`](../base-harness) and the directory of your base harness ([`claude/`](../claude), [`agy/`](../agy)) with you before anything is installed: they introduce max as the user, and `claude/settings.json` names paths of max's machines and turns permission prompts off.
+  Then [`mx/adapters/install`](adapters/install) `claude`, `agy` or `pi` puts the instructions, the settings and the plugin where that base harness loads them, and keeps each file it replaces.
+
+It runs on Linux, on the tools `mx-check` lists, and installs none of them.
 A worker is dispatched to the machine you are on, unless `~/.config/machines.json` lists others (`hosts --help`).
 A project needs a setup command before its first worker (`dispatch --help`, `--setup-cmd`).
 
-In a project with an `agent/` directory, every session you sit at writes its session page, which other model calls narrate on your subscription, and commits the page's turns to the agent repo.
+**The `agent/` directory** of a project holds its tickets, research and session records.
+It is a git repo of its own that the project's repo ignores, so all of it is tracked and none of it is in the source's history.
+To spare each project a second repo on GitHub, max pushes them all to one private repo, each to a branch of its own that is never merged:
 
-Some of mx is written for max and the machines they use:
+```bash
+git -C agent remote add origin git@github.com:<you>/agent-repos.git
+git -C agent push -u origin HEAD:<project>
+```
 
-- **The workflow's standing instructions**, when to grill, prototype or dispatch and what may merge unasked, are in [`base-harness/AGENTS.md`](../base-harness/AGENTS.md), which the plugin does not carry. Without them the skills work when called, and some point to rules in "their global CLAUDE.md" that yours lacks. The file also describes max and max's machines, so copy its `workflow` and `git` blocks into your own `CLAUDE.md` rather than including it.
-- **[`adapters/install`](adapters/install)** links max's own instructions and settings into a base harness.
-- **`pick-model`** reads what a subscription has left from `clawd`, max's own tool. Without it, it answers with the default for the kind of work.
-- **The retro** is written about max: its texts, its timers and the areas on its page.
-- **The house style** that `/mx:show` gives a page is the look of mwolf.dev.
-- **`hosts unlock` and `hosts backups`** act on machines set up as max's are.
+In such a project every session you sit at writes its session page, which other model calls narrate on your subscription, and commits the page's turns there.
+
+Three parts fit max alone until you change them:
+
+- **`pick-model`** says which model a piece of work goes to, and passes over a subscription whose week is used up.
+  How much is used it asks [`clawd`](https://github.com/MaxWolf-01/dotfiles/blob/master/bin/clawd), a script for max's own accounts; without that script it names the default model for the kind of work, whatever is left.
+- **The retro**, which reads your sessions for the friction that recurs, calls its user max in its prompts, and its page sorts what it finds by max's projects.
+- **The house style**, which `/mx:show` gives every page, is the look max likes and uses for their own tools and sites, in several colour schemes.
 
 ## Layout
 
