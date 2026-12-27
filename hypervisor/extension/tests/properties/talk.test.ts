@@ -56,7 +56,7 @@ function talk(moves: Move[]) {
 	/** The answers that waited for his yes when a line broke: he had heard that they had not gone out, and they are brought up again. */
 	const broken: Answer[] = [];
 	/** The item each reading took his last word for an answer to, and the words before it that it took along. */
-	const readings: { word: string; along: string[]; item: string; at: number; lasting: boolean }[] = [];
+	const readings: { word: string; along: string[]; item: string; at: number; lasting: boolean; unsure: boolean }[] = [];
 	let reading: number | undefined;
 	/** The first of his lines the next reading is of. */
 	let unread = 1;
@@ -122,7 +122,7 @@ function talk(moves: Move[]) {
 				give({ type: "decided", heard: reading, decision: { ...read, ...(from === undefined ? {} : { from }) } });
 				if (fresh && (read.holds === "answer" || read.holds === "hypervisor") && about !== "work") {
 					last.lasting ||= read.lasting ?? false;
-					readings.push({ word: last.word, along: his.filter((line) => line.n >= held || (line.n > state.taken && line.n >= Math.min(from ?? Infinity, unread))).flatMap((line) => wordsOf(line.text)), item: about, at: before, lasting: read.lasting ?? false });
+					readings.push({ word: last.word, along: his.filter((line) => line.n >= held || (line.n > state.taken && line.n >= Math.min(from ?? Infinity, unread))).flatMap((line) => wordsOf(line.text)), item: about, at: before, lasting: read.lasting ?? false, unsure: read.unsure ?? false });
 					// Read again, the same words may turn out to be about another item.
 					answered.set(last.word, { item: about, word: last.word, at: did.length });
 				}
@@ -189,26 +189,44 @@ const readFor = (readings: ReturnType<typeof talk>["readings"], word: string, at
 	const by = readings.filter((one) => one.at <= at);
 	return by.slice(Math.max(0, by.findLastIndex((one) => one.word === word))).filter((one) => one.word === word || one.along.includes(word)).map(({ item }) => item);
 };
+/** Whether by the `i`th thing done the voice had brought `item` up, or either of them had named it. */
+const spokenOf = ({ did, heard }: Pick<ReturnType<typeof talk>, "did" | "heard">, item: string, i: number) => {
+	const by = did[i]?.heard ?? heard.length;
+	return heard.slice(0, by).some(({ word }) => word.startsWith(item)) || did.slice(0, i).some((one) => spokenBy(one.effect).includes(`about ${item}`) && spokenBy(one.effect).includes("Bring this up now") && heard.slice(one.heard, by).some(({ who }) => who === "voice"));
+};
 const lastLine = (state: State) => state.lines.findLast((line) => line.who === "max")!.n;
 const wordsOf = (text: string) => text.split(/\s+/).filter(Boolean);
 const spokenBy = (effect: Effect) => (effect.type === "instruct" ? effect.text : effect.type === "open" ? effect.say : "");
 
-test("the-hypervisor-is-talked-to-by-voice#P1: an answer is words he said, in the order he said them, none in two answers and none in one to an item it was not read for, and again only once the hub refused it or to the hypervisor once he took it back", () => {
+test("the-hypervisor-is-talked-to-by-voice#P1: an answer is words he said, in the order he said them, none in two answers and none in one to an item it was not read for, and again only once the hub refused it; what he took back is taken back once, where it had arrived, and that or what may not have been meant for its item goes to the hypervisor", () => {
 	fc.assert(
 		fc.property(moves, (moves) => {
-			const { did, heard, refusals, readings } = talk(moves);
+			const { did, heard, refusals, arrivals, readings } = talk(moves);
 			const his = new Map(heard.filter(({ who }) => who === "max").map(({ word, at }) => [word, at]));
 			const gone = new Map<string, Answer>();
 			const last = new Map<string, number>();
 			for (const [i, { effect, heard: by }] of did.entries()) {
-				// A take-back names what it takes back.
-				if (effect.type !== "deliver" || effect.answer.takesBack) continue;
+				if (effect.type !== "deliver") continue;
+				const { item: to, words, takesBack, instead } = effect.answer;
+				const alike = (one: Answer) => one.item === to && one.words === words && one.takesBack;
+				if (takesBack) {
+					assert.ok(arrivals.some(({ answer, at }) => at <= i && answer.item === to && answer.words === words && !answer.takesBack), `"${words}" is taken back from ${to}, which never had it`);
+					assert.equal(did.slice(0, i).filter(({ effect: one }) => one.type === "deliver" && alike(one.answer)).length, refusals.filter(({ answer, at }) => at <= i && alike(answer)).length, "taken back twice");
+					assert.ok(did.slice(0, i + 1).some(({ event }) => event.type === "decided" && event.decision.wants === "undo"), "taken back unasked");
+					continue;
+				}
 				const places = wordsOf(effect.answer.words).map((word) => his.get(word));
 				assert.ok(places.length && places.every((at, i) => at !== undefined && at < by && (i === 0 || at > places[i - 1]!)), `sent "${effect.answer.words}"`);
 				const back = effect.answer.item === HYPERVISOR.id && effect.answer.instead !== undefined;
 				if (back && gone.has(wordsOf(effect.answer.words)[0]!)) {
 					assert.ok(refusals.some(({ answer }) => answer.words === effect.answer.words) || did.slice(0, i + 1).some(({ effect: one }) => one.type === "deliver" && one.answer.takesBack && one.answer.words === effect.answer.words), "what went to a session goes to the hypervisor only where he took it back");
 					continue;
+				}
+				if (back) {
+					const its = readings.filter(({ word, along, at }) => at <= i && wordsOf(words).some((one) => one === word || along.includes(one)));
+					const doubted = its.some(({ item, at, unsure }) => unsure || !spokenOf({ did, heard }, item, at)) || did.slice(0, i).some(({ effect: one }) => spokenBy(one).includes(`Nothing was sent on "${instead}"`) || /is not sent any more/.test(spokenBy(one)) || (one.type === "deliver" && (one.answer.instead === instead || (one.answer.takesBack && instead === `the ${one.answer.item} question`))));
+					const undone = did.slice(0, i + 1).some(({ event }) => event.type === "decided" && event.decision.wants === "undo") && refusals.some(({ answer }) => answer.words === words);
+					assert.ok(doubted || undone, `"${words}" went to the hypervisor, though it was meant for "${instead}"`);
 				}
 				for (const word of wordsOf(effect.answer.words)) {
 					assert.equal((gone.get(word) ?? effect.answer).words, effect.answer.words, `${word} went out twice`);
@@ -235,12 +253,10 @@ test("the-hypervisor-is-talked-to-by-voice#P1: an answer goes only to an item th
 				if (effect.type !== "deliver" || effect.answer.takesBack || effect.answer.item === HYPERVISOR.id || event.type === "waiting") continue;
 				const { item, words } = effect.answer;
 				const spoke = (from: number) => heard.slice(from, by).some(({ who }) => who === "voice");
-				const brought = did.slice(0, i).some((one) => spokenBy(one.effect).includes(`about ${item}`) && spokenBy(one.effect).includes("Bring this up now") && spoke(one.heard));
-				const named = heard.slice(0, by).some(({ word }) => word.startsWith(item));
-				if (brought || named) continue;
+				if (spokenOf({ did, heard }, item, i)) continue;
 				const question = did.slice(0, i).find((one) => /meant for/.test(spokenBy(one.effect)) && spokenBy(one.effect).includes(`"${words}" to "the ${item} question"`));
 				assert.ok(question && spoke(question.heard), `"${words}" went to ${item}, which nobody had spoken of`);
-				assert.ok(event.type === "decided" && event.decision.word === "yes" && event.decision.saidBack && heard[by - 1]!.who !== undefined && heard.slice(question.heard, by).some(({ who }) => who === "max"), "and without his yes");
+				assert.ok(event.type === "decided" && event.decision.word === "yes" && event.decision.saidBack && heard.slice(question.heard, by).some(({ who }) => who === "max"), "and without his yes");
 				asked++;
 			}
 		}),
@@ -290,7 +306,8 @@ test("the-hypervisor-is-talked-to-by-voice#P5: what the hub refused is told him 
 			}
 			for (const [i, { effect }] of did.entries()) if (/reached (the|its) session/.test(spokenBy(effect))) assert.ok(arrivals.some(({ at }) => at <= i), "told as arrived before it had");
 			for (const { answer } of refusals) {
-				if (did.some(({ event }) => event.type === "decided" && event.decision.wants === "undo")) continue;
+				const back = did.some(({ effect }) => (effect.type === "deliver" && (effect.answer.takesBack || effect.answer.instead !== undefined) && effect.answer.words === answer.words) || ((answer.lasting || answer.item === HYPERVISOR.id) && /is not sent any more/.test(spokenBy(effect))));
+				if (back && !answer.takesBack) continue;
 				const arrived = arrivals.some((one) => one.answer.words === answer.words);
 				const kept = [...state.unsent.map((held) => held.answer), ...state.sending].some((held) => held.words === answer.words);
 				assert.ok(arrived || kept, "a refused answer is kept to be tried again");
@@ -305,8 +322,8 @@ test("the-hypervisor-is-talked-to-by-voice#P5: whatever was read as an answer go
 		fc.property(moves, (moves) => {
 			const { did, answered, broken, readings, state } = talk(moves);
 			for (const { item, word, at } of answered) {
-				const items = [...readFor(readings, word), HYPERVISOR.id];
-				const holds = (answer?: Answer) => answer !== undefined && items.includes(answer.item) && wordsOf(answer.words).includes(word);
+				const items = readFor(readings, word);
+				const holds = (answer?: Answer) => answer !== undefined && (items.includes(answer.item) || answer.instead !== undefined) && wordsOf(answer.words).includes(word);
 				const out = did.some(({ effect }) => effect.type === "deliver" && holds(effect.answer));
 				const told = did.slice(Math.max(0, at - 3)).some(({ effect }) => items.some((id) => spokenBy(effect).includes(`Nothing was sent on "the ${id === HYPERVISOR.id ? id : `${id} question`}"`)));
 				const waits = [state.holding?.answer, state.pending?.answer, ...state.unsent.map(({ answer }) => answer), ...broken].some(holds);

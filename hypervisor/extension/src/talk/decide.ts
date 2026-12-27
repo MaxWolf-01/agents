@@ -114,7 +114,7 @@ export function asked(state: State) {
 }
 
 /** What the voice was told to ask before the held answer goes out. */
-const toAsk = ({ pending, items }: State) => [pending!.lasting && "say back what will be done", pending!.unmeant && `ask whether it is meant for "${items.find(({ id }) => id === pending!.answer.item)?.title}"`].filter(Boolean).join(" and ");
+const toAsk = (state: State) => [state.pending!.lasting && "say back what will be done", state.pending!.unmeant && `ask whether it is meant for "${itemOf(state, state.pending!.answer.item)?.title}"`].filter(Boolean).join(" and ");
 
 function read(answered: Read[], items: string[], { handed, pending, holding, lines }: State): Decision {
 	const of = (name: string) => answered.find((answer) => answer.name === name);

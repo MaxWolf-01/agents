@@ -115,16 +115,16 @@ export async function mind(config: MindConfig): Promise<Mind> {
 	const threads = new Map<string, Thread>();
 	const threadOf = (about?: Item, purpose = ""): Thread => {
 		const { at, done } = load();
-		const key = about ? `${about.id} ${about.version}` : `${purpose} ${at}`;
+		const key = `${about ? `${about.id} ${about.version}` : purpose} ${at}`;
 		const session = () => done.then(() => createAgentSession({ cwd: home, agentDir, modelRuntime: runtime, model, thinkingLevel: "off", noTools: "builtin", customTools, resourceLoader, settingsManager, sessionManager: SessionManager.inMemory(home) })).then(({ session }) => session);
-		return threads.get(key) ?? threads.set(key, { session: session(), last: Promise.resolve(), first: `${about ? `${told(about)}\n\n` : ""}${past ? `The talks you two had before:\n\n${past}\n\n` : ""}` }).get(key)!;
+		return threads.get(key) ?? threads.set(key, { session: session(), last: Promise.resolve(), first: about ? `${told(about)}\n\n` : "", past: "" }).get(key)!;
 	};
 	const turn = (thread: Thread, ask: string, ms: number): Promise<string> => {
 		const answered = thread.last.catch(() => {}).then(async () => {
 			const open = await thread.session;
 			const late = setTimeout(() => void open.abort(), ms);
-			const text = `${thread.first}${ask}`;
-			thread.first = "";
+			const text = `${thread.first}${thread.past === past ? "" : `The talks you two had before:\n\n${past}\n\n`}${ask}`;
+			Object.assign(thread, { first: "", past });
 			await open.prompt(text).finally(() => clearTimeout(late));
 			const said = open.messages.findLast((message) => message.role === "assistant");
 			if (said?.stopReason === "aborted") throw new Error("it took too long");
@@ -179,6 +179,8 @@ interface Thread {
 	last: Promise<unknown>;
 	/** What its first turn opens with. */
 	first: string;
+	/** What it was told last of the talks before: a new talk remembers one more. */
+	past: string;
 	brief?: { text: string; at: number };
 	briefing?: boolean;
 	/** A question of his cut the brief short. */

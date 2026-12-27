@@ -12,7 +12,6 @@ export interface Past {
 	/** ISO times of its first line and its last. */
 	from: string;
 	to: string;
-	file: string;
 	lines: Pick<Line, "who" | "text">[];
 }
 
@@ -52,10 +51,9 @@ export function pastTalks(dir: string, many: number): Past[] {
 	const past: Past[] = [];
 	for (const name of names(dir)) {
 		if (past.length === many) break;
-		const file = path.join(dir, name);
-		const said = readFileSync(file, "utf8").split("\n").filter((line) => /"type":"(heard|said)"/.test(line)).flatMap(read);
+		const said = readFileSync(path.join(dir, name), "utf8").split("\n").filter((line) => /"type":"(heard|said)"/.test(line)).flatMap(read);
 		const { lines } = said.reduce((state, { at, event }) => step(state, event, Date.parse(at))[0], start(0));
-		if (lines.some(({ who }) => who === "max")) past.push({ from: said[0]!.at, to: said.at(-1)!.at, file, lines: lines.map(({ who, text }) => ({ who, text: text.trim() })) });
+		if (lines.some(({ who }) => who === "max")) past.push({ from: said[0]!.at, to: said.at(-1)!.at, lines: lines.map(({ who, text }) => ({ who, text: text.trim() })) });
 	}
 	return past;
 }
@@ -77,7 +75,7 @@ function read(line: string): { at: string; event: { type: "heard" | "said"; text
 }
 
 /** `past` as it is remembered: of each talk its end, in at most `most` characters all together, the latest talk first served. */
-export function recollect(past: Past[], most: number): string {
+export function recollect(past: Pick<Past, "from" | "lines">[], most: number): string {
 	const texts: string[] = [];
 	for (const { from, lines } of past) {
 		const kept: string[] = [];

@@ -54,8 +54,8 @@ function refused(why) {
 	$("why").textContent = why;
 	document.title = "Click to start the talk";
 	// He may allow the sound beside the address too, of which no event tells: https://developer.mozilla.org/en-US/docs/Web/API/Navigator/getAutoplayPolicy
-	const allowed = () => navigator.getAutoplayPolicy?.("mediaelement") === "allowed";
-	if (!allowed()) asking = setInterval(() => allowed() && begin(), 500);
+	const allowed = () => navigator.getAutoplayPolicy("mediaelement") === "allowed";
+	if (navigator.getAutoplayPolicy && !allowed()) asking = setInterval(() => allowed() && begin(), 500);
 }
 
 $("voice").onpause = again;
@@ -290,7 +290,7 @@ function draw(now) {
 
 /** Shows the last talks, and where they are kept. */
 async function remember() {
-	const { dir, talks } = await fetch("/talks.json").then((got) => got.json(), () => ({ talks: [] }));
+	const { dir, talks } = await fetch("/talks.json").then((got) => got.json()).catch(() => ({ talks: [] }));
 	if (!dir) return;
 	const time = (iso) => new Date(iso).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 	$("past").hidden = false;

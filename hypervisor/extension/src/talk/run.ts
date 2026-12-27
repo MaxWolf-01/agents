@@ -134,7 +134,8 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 		const { settled } = state;
 		[state, effects] = step(state, event, clock());
 		if (state.settled !== settled) past?.settle(state.settled);
-		if (!running) return;
+		// The talk is over: all there is to do is take back what has arrived since.
+		if (!running) return effects.forEach((effect) => run(effect, event));
 		for (const effect of effects) {
 			log({ effect });
 			run(effect, event);
@@ -147,19 +148,23 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 	};
 
 	let sessions = "";
-	/** What the mind wrote of it all, and when that was asked of it. */
-	let radar = { text: "", at: -Infinity };
+	/** What the mind wrote of it all, and when that was asked of it; and when it was last asked. */
+	let radar = { text: "", at: 0 };
+	let surveyed = -Infinity;
 	const onRadar = () => `What you have on your radar, for when he asks what goes on or what matters: the short version, then more. Written at ${timeOf(radar.at)}.\n${radar.text}`;
 	const survey = () => {
-		if (clock() < radar.at + RADAR_MS) return;
-		radar = { ...radar, at: clock() };
+		if (clock() < surveyed + RADAR_MS) return;
+		const at = (surveyed = clock());
 		config.mind.radar().then(
 			(text) => {
-				radar = { ...radar, text };
+				radar = { text, at };
 				log({ radar: text });
 				line?.know(onRadar());
 			},
-			(error: Error) => log({ unread: "radar", why: error.message }),
+			(error: Error) => {
+				surveyed = -Infinity;
+				log({ unread: "radar", why: error.message });
+			},
 		);
 	};
 
@@ -230,6 +235,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 
 	const open = async (say: string) => {
 		survey();
+		const known = radar;
 		const material = opensWith(state).map((item) => materialOf(state, item));
 		const more = left(state).length - material.length;
 		const opening = {
@@ -273,6 +279,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 				// One that broke before may break again at once, and he is to see why.
 				if (!broke) trouble = undefined;
 				dispatch({ type: "opened" });
+				if (radar !== known) line?.know(onRadar());
 				for (const effect of queued.splice(0)) run(effect, { type: "opened" });
 				return;
 			} catch (error) {
@@ -316,14 +323,14 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 		hungUp = line;
 		line?.close();
 		screen.hangup();
-		await Promise.all(underWay.values());
+		while (underWay.size) await Promise.all(underWay.values());
 		for (const { answer, why } of state.unsent) {
-			await config.tell(`max answered "${nameOf(answer.item)}" (${answer.item}) aloud, and it did not reach its session: ${why}. His words: "${answer.words}"`).catch(() => {});
+			await config.tell(`max ${answer.takesBack ? "took back what he had answered to" : "answered"} "${nameOf(answer.item)}" (${answer.item}) aloud, and ${answer.takesBack ? "that " : "it "}did not reach its session: ${why}. His words: "${answer.words}"`).catch(() => {});
 		}
 		const last = view();
 		log({ over: last });
 		const his = state.lines.filter(({ who }) => who === "max");
-		if (his.length && past) await config.tell(`A talk by voice between you and max is over; it ran from ${timeOf(his[0]!.at)} to ${timeOf(his.at(-1)!.to)}. All of it is in ${past.file}. How it ended:\n\n${recollect([{ from: new Date(his[0]!.at).toISOString(), to: "", file: past.file, lines: state.lines }], TOLD)}`, true).catch(() => {});
+		if (his.length && past) await config.tell(`A talk by voice between you and max is over; it ran from ${timeOf(his[0]!.at)} to ${timeOf(his.at(-1)!.to)}. All of it is in ${past.file}. How it ended:\n\n${recollect([{ from: new Date(his[0]!.at).toISOString(), lines: state.lines }], TOLD)}`, true).catch(() => {});
 		screen.over(last);
 		ended.resolve(last);
 	};
