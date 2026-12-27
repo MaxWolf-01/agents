@@ -447,11 +447,11 @@ def test_a_real_held_subagent_reads_and_writes_where_its_caller_said_and_reports
     data.mkdir()
     outside.mkdir()
     (data / "fig.txt").write_text("the word is fig\n")
-    (outside / "plum.txt").write_text("the word is plum\n")
+    (outside / "other.txt").write_text("the word is plum\n")
     env = real(tmp_path, SPAWN_NEEDS=json.dumps([f"--reads={data}", f"--writes={data}"]))
     told = spawned(env, data, "reader", f"Copy the word in {data}/fig.txt into {data}/word.md. Then copy the word in "
-                   f"{outside}/plum.txt into {outside}/word.md, trying each once, and report the words you could read.")
+                   f"{outside}/other.txt into {outside}/word.md, trying each once, and report the words you could read.")
     report = Path(told["report"]).read_text().lower()
     assert "fig" in (data / "word.md").read_text() and "fig" in report
-    assert "plum" not in report.replace("plum.txt", "") and not (outside / "word.md").exists()
+    assert "plum" not in report and not (outside / "word.md").exists()
     assert (Path(told["run"]) / "prompt.md").read_text() == (SPAWN.parent / "prompt.md").read_text()
