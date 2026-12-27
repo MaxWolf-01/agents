@@ -359,7 +359,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
         taken=taken,
         steps_taken=steps_taken,
         earlier=read_earlier(directory),
-        threads=read_threads(others[previous]) if previous in others else None,
+        threads=read_threads(before) if before else None,
     )
 
 
