@@ -5,12 +5,15 @@ read, by which each expectation is made. `test_record_full_path.py` renews a ses
 """
 
 import json
+import runpy
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -60,11 +63,12 @@ class World:
         kind = {3600: "ephemeral_1h_input_tokens", 300: "ephemeral_5m_input_tokens"}[self.lives]
         return {"input_tokens": 2, "cache_read_input_tokens": read, "cache_creation_input_tokens": wrote, "cache_creation": {kind: wrote}}
 
-    def ran(self, command: list[str], environment: dict[str, str], cwd: str) -> tuple[int, str, str]:
-        self.asked.append((round((self.now - self.began) / MINUTE), command, environment, cwd))
+    def ran(self, command: list[str], env: dict[str, str], cwd: object, **_: object) -> subprocess.CompletedProcess:
+        self.asked.append((round((self.now - self.began) / MINUTE), command, env, str(cwd)))
         if self.fails:
-            return 1, "", self.fails
-        return 0, json.dumps({"result": "ok", "usage": self.call(command[command.index("--fork") + 1]), "cost_usd": 0.1}), ""
+            return subprocess.CompletedProcess(command, 1, "", self.fails)
+        used = self.call(command[command.index("--fork") + 1])
+        return subprocess.CompletedProcess(command, 0, json.dumps({"result": "ok", "usage": used, "cost_usd": 0.1}), "")
 
     def until(self, minute: float, awake: bool = True, **given: float) -> None:
         """The clock goes on to that minute."""
@@ -97,8 +101,8 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable[
     machine = Machine("lamp", tmp_path / "lamp" / "max", monkeypatch)
     machine.sits()
     world = World(machine, in_process)
-    monkeypatch.setattr(caches, "clock", lambda: world.now)
-    monkeypatch.setattr(caches, "ran", world.ran)
+    monkeypatch.setattr(caches, "time", SimpleNamespace(time=lambda: world.now, strftime=time.strftime, localtime=time.localtime))
+    monkeypatch.setattr(caches, "subprocess", SimpleNamespace(run=world.ran))
     return world
 
 
@@ -156,6 +160,8 @@ def test_a_machine_that_slept_past_the_hour_renews_nothing_and_writes_the_pause_
     world.passes()
     assert world.asked == []
     world.turn(session)
+    world.now += MINUTE
+    world.turn(session)  # which finds what the first wrote
     world.passes()
     [pause] = world.shown()["ended"]
     assert (pause["renewals"], pause["ended"] - pause["since"], pause["found"]["cold"]) == ([], 480 * MINUTE, True)
@@ -272,7 +278,7 @@ def test_a_renewal_runs_as_its_session_does_and_leaves_nothing(world: World, tmp
 
 def test_stop_stops_every_pass_until_start(world: World) -> None:
     world.session()
-    world.run(caches.main, "stop")
+    world.run(lambda: runpy.run_path(caches.__file__, run_name="__main__"), "stop")
     world.until(55)
     assert (world.asked, "stopped" in world.passes(), "Stopped" in world.drawn()) == ([], True, True)
     world.run(caches.main, "start")

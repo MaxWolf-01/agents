@@ -556,9 +556,13 @@ def test_a_renewal_reads_the_whole_of_an_idle_session_and_leaves_no_trace_in_it(
     """`idle-caches renew` by its path, 0.6 seconds into a pause."""
     monkeypatch.setattr(Model, "usage", {"input_tokens": 2, "cache_read_input_tokens": 90_000, "cache_creation_input_tokens": 50, "output_tokens": 5,
                                          "cache_creation": {"ephemeral_1h_input_tokens": 50, "ephemeral_5m_input_tokens": 0}})
+    settings, hooked = own_home / ".claude/settings.json", own_home / "hooked"
+    events = ("SessionStart", "UserPromptSubmit", "Stop", "SessionEnd")
+    settings.write_text(json.dumps(json.loads(settings.read_text()) | {"hooks": {event: [{"hooks": [{"type": "command", "command": f"echo {event} >> {hooked}"}]}] for event in events}}))
     session = host(Claude)
     assert session.says("said first")
-    kept = lambda: {path: path.read_bytes() for place in (own_home / ".claude/projects", own_home / ".claude/session-pages", base_harness.records(), base_harness.state() / "hooks.jsonl")
+    assert hooked.read_text().split() == ["SessionStart", "UserPromptSubmit", "Stop"]
+    kept = lambda: {path: path.read_bytes() for place in (hooked, own_home / ".claude/projects", own_home / ".claude/session-pages", base_harness.records(), base_harness.state() / "hooks.jsonl")
                     for path in (place.rglob("*") if place.is_dir() else [place]) if path.is_file()}
     command = [str(ROOT / "mx/bin/idle-caches")]
     until(lambda: any(b'"turn_duration"' in text for text in kept().values()), lambda: "the turn's last line is not in the transcript")

@@ -80,7 +80,7 @@ def show(days: float = 1, json_: Annotated[bool, tyro.conf.arg(name="json")] = F
         json_: Print it as JSON.
         plain: Print it without colours, as where stdout is no terminal.
     """
-    now, last = clock(), last_pass()
+    now, last = time.time(), last_pass()
     log = place() / ENDED
     # by its beginning, since a pass that was killed as it wrote one down writes it again
     ended = {(pause["context"], pause["since"]): pause for pause in loaded(log.read_text().splitlines() if log.exists() else ()) if pause["ended"] > now - days * 86400}
@@ -108,12 +108,12 @@ def renew(times: int = TIMES, every: float = EVERY) -> None:
         if not first:
             return print("another pass still runs")
         sessions, open_contexts = idle_sessions(every * 60)
-        pauses, ended = follow(last_pass()["open"], sessions, open_contexts, clock())
+        pauses, ended = follow(last_pass()["open"], sessions, open_contexts, time.time())
         with (place() / ENDED).open("a") as file:
             file.writelines(json.dumps(pause) + "\n" for pause in ended if pause["ended"] - pause["since"] >= every * 60)
         keep(pauses, times, every)
         for pause in sorted(pauses, key=touched):
-            if pause["context"] in sessions and due(pause, clock(), times, every * 60) and not stopped():
+            if pause["context"] in sessions and due(pause, time.time(), times, every * 60) and not stopped():
                 pause["renewals"].append(renewed(sessions[pause["context"]]))
                 keep(pauses, times, every)
                 print(f"{pause['code']}: {told(pause['renewals'][-1])}")
@@ -209,31 +209,23 @@ def calls_of(harness: str, home: Path, context: str) -> Iterator[base_harness.Ca
 def renewed(idle: Idle) -> dict:
     """What came of one renewal. It runs where the session does and in the environment its process was started in, whose
     account and profile the cache belongs to."""
-    session, at = idle.session, clock()
+    session, at = idle.session, time.time()
     adapter = base_harness.ADAPTERS[base_harness.harness_of(session)]
     try:
         environment = dict(entry.split("=", 1) for entry in (base_harness.proc(session.pid) / "environ").read_text(errors="surrogateescape").split("\0") if "=" in entry)
-        status, said, wrong = ran([str(MODEL_RUNS), "run", "--site", "idle-cache", "--about", str(adapter.transcript_of(session.home, session.id)), "--json", "--timeout", str(LIMIT),
-                                   "--model", idle.last.model, *adapter.renewal(session.id)], environment, str(session.cwd or idle.record["cwd"]))
+        run = subprocess.run([str(MODEL_RUNS), "run", "--site", "idle-cache", "--about", str(adapter.transcript_of(session.home, session.id)), "--json", "--timeout", str(LIMIT),
+                              "--model", idle.last.model, *adapter.renewal(session.id)],
+                             input="Reply with ok and nothing else.", env=environment, cwd=session.cwd or idle.record["cwd"], capture_output=True, text=True)
     except OSError as why:  # its process or its directory is gone
         return {"at": at, "failed": str(why)}
-    if status:
-        return {"at": at, "failed": wrong.strip()[-300:] or f"model-runs exited {status}"}
-    result = json.loads(said)
+    if run.returncode:
+        return {"at": at, "failed": run.stderr.strip()[-300:] or f"model-runs exited {run.returncode}"}
+    result = json.loads(run.stdout)
     read, wrote = result["usage"]["cache_read_input_tokens"], result["usage"]["cache_creation_input_tokens"]
     return {"at": at, "read": read, "wrote": wrote, "cold": base_harness.cold(read, wrote), "cost_usd": result["cost_usd"]}
 
 
-def ran(command: list[str], environment: dict[str, str], cwd: str) -> tuple[int, str, str]:
-    run = subprocess.run(command, env=environment, cwd=cwd, input="Reply with ok and nothing else.", capture_output=True, text=True)
-    return run.returncode, run.stdout, run.stderr
-
-
 # ---- what is written down ----------------------------------------------------------------
-
-
-def clock() -> float:
-    return time.time()
 
 
 def place() -> Path:
@@ -249,7 +241,7 @@ def last_pass() -> dict:
 
 
 def keep(pauses: list[dict], times: int, every: float) -> None:
-    base_harness.write_whole(place() / OPEN, {"at": clock(), "every": every, "times": times, "open": pauses})
+    base_harness.write_whole(place() / OPEN, {"at": time.time(), "every": every, "times": times, "open": pauses})
 
 
 @contextmanager
