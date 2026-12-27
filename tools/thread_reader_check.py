@@ -16,8 +16,8 @@ verdicts. "Known" is a thread the verdict calls lost or carried, "for nothing" o
 
 JSON schema (--json):
 
-    [{"session": "str", "failed": "str", "employers_work": "str: what says so", "trackers": ["str"], "unread": {"tracker": "why"}, "cost_usd": 0.2,
-      "missed": ["str"], "raised": [{"is": "known|for nothing|other|new", "verdict": "str|null", "users_words": bool,
+    [{"session": "str", "failed": "str", "employers_work": "str: what says that it ran at an employer's", "trackers": ["str"], "unread": {"tracker": "why"}, "cost_usd": 0.2,
+      "missed": ["str"], "raised": [{"is": "known|for nothing|other|new", "verdict": "str|null", "users_words": bool, "held_back": "str: why it touches an employer's work",
       "thread": "str", "words": "str", "why": "str", "nearest": "str|null", "why_not": "str", "tracker": "str", "title": "str",
       "priority": 1, "why_priority": "str", "size": "str"}]}]
 
@@ -85,9 +85,10 @@ def check(session: str, judged: list[dict]) -> dict:
         same = pair(found.threads, verdicts) if found.threads and verdicts else [None] * len(found.threads)
     except Exception as e:
         return {"session": session, "failed": str(e) or repr(e), "employers_work": "", "trackers": [], "unread": {}, "cost_usd": 0, "missed": [], "raised": []}
-    raised = [{"is": NEW if n is None else kind(verdicts[n]), "verdict": None if n is None else verdicts[n]["thread"], "users_words": reader.theirs(t["words"], found), **t}
+    raised = [{"is": NEW if n is None else kind(verdicts[n]), "verdict": None if n is None else verdicts[n]["thread"], "users_words": reader.theirs(t["words"], found),
+               "held_back": reader.held_back(t, found, reader.ticket_for(t, found)), **t}
               for t, n in zip(found.threads, same)]
-    return {"session": whole, "failed": "", "employers_work": found.employers_work, "trackers": list(found.projects), "unread": found.unread, "cost_usd": found.cost,
+    return {"session": whole, "failed": "", "employers_work": found.ran_at, "trackers": list(found.projects), "unread": found.unread, "cost_usd": found.cost,
             "missed": [v["thread"] for n, v in enumerate(verdicts) if kind(v) == KNOWN and n not in same], "raised": raised}
 
 
@@ -137,14 +138,13 @@ def pair(raised: list[dict], verdicts: list[dict]) -> list[int | None]:
 
 def report(checked: list[dict], verdicts: list[dict], trial: str, runs: int) -> Iterator[str]:
     for c in checked:
-        theirs = c["employers_work"] and f"  taken for the work of an employer: {c['employers_work']}"
-        yield f"{c['session'][:8]}  {', '.join(c['trackers'])}  ${c['cost_usd']:.2f}{theirs}"
+        yield f"{c['session'][:8]}  {', '.join(c['trackers'])}  ${c['cost_usd']:.2f}  {c['employers_work']}".rstrip()
         yield from (f"  no tracker   {name}: {why}" for name, why in c["unread"].items())
         if c["failed"]:
             yield f"  not read     {c['failed']}"
         yield from (f"  missed       {thread}" for thread in c["missed"])
         for t in c["raised"]:
-            yield f"  {t['is']:<12} {t['verdict'] or t['title']}  (priority {t['priority']}, {t['tracker']}){'' if t['users_words'] else '  NOT THE WORDS OF THE USER'}"
+            yield f"  {t['is']:<12} {t['verdict'] or t['title']}  (priority {t['priority']}, {t['tracker']}){'' if t['users_words'] else '  NOT THE WORDS OF THE USER'}{t['held_back'] and '  HELD BACK: ' + t['held_back']}"
             if t["is"] == NEW:
                 yield from (f"               {text}" for text in (f'"{t["words"]}"', t["why"], f"nearest: {t['nearest']}, {t['why_not']}"))
     read = [c for c in checked if not c["failed"]]
@@ -160,7 +160,8 @@ def report(checked: list[dict], verdicts: list[dict], trial: str, runs: int) -> 
         yield f"other judged threads   {count[OTHER]}"
     yield f"new, to be judged      {count[NEW]}"
     yield f"words not the user's   {sum(not t['users_words'] for c in read for t in c['raised'])}"
-    yield f"taken for employer's   {sum(bool(c['employers_work']) for c in read)}"
+    yield f"held back as employer's {sum(bool(t['held_back']) for c in read for t in c['raised'])}"
+    yield f"sessions at employer's {sum(bool(c['employers_work']) for c in read)}"
 
 
 if __name__ == "__main__":

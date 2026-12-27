@@ -11,8 +11,10 @@ calls name. Of a ticket it sees the title and the opening of the brief, of the r
 
 Each thread it names becomes an open ticket in the tracker it belongs to, with the user's words, a priority and the reason for
 it. Until somebody has looked whether the ticket should be there, the tracker lets nobody claim it (`tracker new --unchecked`).
-A context about the user's work for an employer gets tickets in the employer's projects alone, whether the model takes it for
-that or the user's own declaration does (`employers.py`). A thread that gets no ticket is kept with the reason.
+Nothing of the user's work for an employer goes into another project's tracker. A context that ran at an employer's gets
+tickets in the employer's projects alone. In any other, a thread is held back where the model takes it for that work or is in
+doubt, or where the ticket as it would be written says so by what the user declares (`employers.py`).
+A thread that gets no ticket is kept with the reason.
 What was found goes to stdout and into the context's directory (`found_threads.py`), from which the
 page of each context that picked the handoff up shows it, and those pages are rendered again.
 
@@ -58,6 +60,7 @@ RETIRED_DAYS = 40  # how long a ticket that left its tracker is still listed
 PICKED_UP = "Continue from "  # what the line a pickup starts on opens with, which no user worded
 QUOTED = re.compile(r'"[^"\n]+"|“[^”]+”|^>.*', re.M)
 NAMED = re.compile(r"(?<![\w.~/-])(?:~|/)[\w.@+/-]+")  # an absolute path in a text
+DOUBTS = {"yes": "the model takes it for that", "unsure": "the model is in doubt", "no": ""}  # by what the model says of a thread and that work
 HOME = re.compile(r"\$HOME(?=/)|\$\{HOME\}(?=/)")
 
 
@@ -75,12 +78,22 @@ class Found:
     session: str
     handoff: Handoff
     threads: list[dict]  # as READER.md lists their fields
-    employers_work: str  # what says that the session is about the user's work for an employer; empty where nothing does
-    theirs: list[Path]  # the directories an employer's projects are in
+    them: list[employers.Employer]
+    ran_at: str  # what says that the session ran at an employer's; empty where it did not
     projects: dict[str, Path]  # each agent repo it was shown, by the name it was shown under
+    trackers: dict[str, str]  # what it was shown of each, by that name
     unread: dict[str, str]  # why it was not shown a project's, by that name
     typed: list[tuple[datetime, str]]  # what the user typed
     cost: float
+
+
+@dataclass(frozen=True)
+class Ticket:
+    """One as `tracker` is told to file it."""
+
+    repo: Path  # the agent repo it goes into
+    args: tuple[str, ...]
+    brief: str
 
 
 @dataclass(frozen=True)
@@ -137,19 +150,16 @@ def read_session_of(session: str, handoff: Handoff, at: float) -> Found:
     them = employers.employers()
     entries = [e for e in read_transcript(transcript) if "timestamp" not in e or datetime.fromisoformat(e["timestamp"]).timestamp() <= at]
     typed = typed_in(entries)
-    replied = replies(entries)
     projects, trackers, unread = named_apart([handoff.repo, *touched(entries)]), {}, {}
     for name, repo in projects.items():
         try:
             trackers[name] = tracker_text(name, repo, int(at))
         except Exception as e:  # it costs the reading no other project
             unread[name] = str(e)
-    given = "\n\n".join([*trackers.values(), f"<handoff>\n{handoff.text.strip()}\n</handoff>", "<messages>\n" + "\n\n".join(map(shown, talk(typed, replied))) + "\n</messages>"])
+    given = "\n\n".join([*trackers.values(), f"<handoff>\n{handoff.text.strip()}\n</handoff>", "<messages>\n" + "\n\n".join(map(shown, talk(typed, replies(entries)))) + "\n</messages>"])
     answer, cost = ask(given, list(trackers))
-    texts = [handoff.text, *worked_in(entries), *calls_in(entries), *(text for _, text in (*typed, *replied))]
-    declared = employers.why_theirs(them, home, [*worked_in(entries), *paths_in(texts)], texts)
-    return Found(session, handoff, answer["threads"], declared or "the model takes it for that" * answer["employers_work"], employers.places(them),
-                 {name: projects[name] for name in trackers}, unread, typed, cost)
+    ran_at = employers.ran_at(them, home, next(iter(worked_in(entries)), ""))
+    return Found(session, handoff, answer["threads"], them, ran_at, {name: projects[name] for name in trackers}, trackers, unread, typed, cost)
 
 
 def handoff_at(repo: Path, commit: str, name: str) -> Handoff:
@@ -289,11 +299,10 @@ def answer_to(given: str, instructions: str, shape: dict, *about: str) -> tuple[
 
 def schema(projects: list[str]) -> dict:
     text = {"type": "string"}
-    thread = {"thread": text, "words": text, "why": text, "nearest": {"type": ["string", "null"]}, "why_not": text,
+    thread = {"thread": text, "words": text, "why": text, "employers_work": {"type": "string", "enum": list(DOUBTS)}, "nearest": {"type": ["string", "null"]}, "why_not": text,
               "tracker": {"type": "string", "enum": projects}, "title": text, "priority": {"type": "integer", "minimum": 1, "maximum": 5},
               "why_priority": text, "size": {"type": "string", "enum": ["XS", "S", "M", "L"]}}
-    return {"type": "object", "required": ["employers_work", "threads"], "properties": {
-        "employers_work": {"type": "boolean"},
+    return {"type": "object", "required": ["threads"], "properties": {
         "threads": {"type": "array", "items": {"type": "object", "required": list(thread), "properties": thread}}}}
 
 
@@ -303,16 +312,30 @@ def schema(projects: list[str]) -> dict:
 def filed(thread: dict, found: Found) -> Thread:
     """The thread with the ticket made for it, or with why it got none."""
     title, words = line(thread["title"]), line(thread["words"])
-    repo = found.projects[thread["tracker"]]
     if not theirs(words, found):
         return Thread(title, words, note="the user typed no such words, nor does the handoff quote them")
-    if found.employers_work and not any(repo.is_relative_to(place) for place in found.theirs):
-        return Thread(title, words, note=f"the session is about your employer's work ({found.employers_work}), which goes into no other tracker")
+    ticket = ticket_for(thread, found)
+    if why := held_back(thread, found, ticket):
+        return Thread(title, words, note=f"it touches your employer's work ({why}), which goes into no other tracker")
     try:
-        path = new_ticket(repo.parent, thread, slug_of(title), brief(thread, found))
+        path = file(ticket)
     except (RuntimeError, OSError) as e:
         return Thread(title, words, note=str(e))
     return Thread(title, words, path, f"priority {thread['priority']}: {line(thread['why_priority'])}")
+
+
+def held_back(thread: dict, found: Found, ticket: Ticket) -> str:
+    """What says that the ticket would carry something of the user's work for an employer into another project; empty where nothing does."""
+    if employers.owns(found.them, ticket.repo):
+        return ""
+    texts = [*ticket.args, ticket.brief]
+    return found.ran_at or DOUBTS[thread["employers_work"]] or near_theirs(thread["nearest"], found) or employers.named(found.them, paths_in(texts), texts)
+
+
+def near_theirs(nearest: str | None, found: Found) -> str:
+    """A ticket's name tells of the employer's work even where it holds none of the declared words."""
+    names = {employers.owns(found.them, found.projects[name]) for name, text in found.trackers.items() if nearest and re.search(rf"(?<![\w-]){re.escape(nearest)}(?![\w-])", text)}
+    return "its nearest ticket is the employer's" if names == {True} else ""
 
 
 def theirs(words: str, found: Found) -> bool:
@@ -336,11 +359,17 @@ def called(context: str) -> str:
     return f"{'session ' + record['code'] + ', ' if record else ''}context {context[:8]}"
 
 
-def new_ticket(project: Path, thread: dict, slug: str, text: str) -> str:
-    done = subprocess.run([str(TRACKER), "new", slug, "--status", "open", "--unchecked", "--priority", str(thread["priority"]), "--size", thread["size"],
-                           "--title", line(thread["title"]), "--brief", "-"], cwd=project, input=text, capture_output=True, text=True)
+def ticket_for(thread: dict, found: Found) -> Ticket:
+    title = line(thread["title"])
+    return Ticket(found.projects[thread["tracker"]], (
+        "new", slug_of(title), "--status", "open", "--unchecked", "--priority", str(thread["priority"]), "--size", thread["size"], "--title", title, "--brief", "-"), brief(thread, found))
+
+
+def file(ticket: Ticket) -> str:
+    project = ticket.repo.parent
+    done = subprocess.run([str(TRACKER), *ticket.args], cwd=project, input=ticket.brief, capture_output=True, text=True)
     if done.returncode:
-        raise RuntimeError(f"`tracker new {slug}` in {project}: {(done.stderr.strip() or done.stdout.strip())[-300:]}")
+        raise RuntimeError(f"`tracker new {ticket.args[1]}` in {project}: {(done.stderr.strip() or done.stdout.strip())[-300:]}")
     return done.stdout.strip().splitlines()[-1]
 
 

@@ -28,12 +28,11 @@ Leave out:
 Each thread you name becomes a ticket nobody checks first, so one that has a home already costs as much as one you miss.
 An empty list is a good answer.
 
-First say in `employers_work` whether the session is about the user's work for an employer: the company's product, code, customers, colleagues or internal matters. A session about the user's own projects, tools or life that only mentions the employer is not.
-
 For each thread give:
 - thread: what the user wants, in one plain line that can be understood without the session;
 - words: the user's own words, copied exactly, one stretch of at most 40 words; from the handoff where they are only quoted there;
 - why: why this is a thread, and what shows that it is not finished;
+- employers_work: "yes" where the thread is about the user's work for an employer (the company's product, code, customers, colleagues or internal matters), "unsure" where it may be, "no" where it is about the user's own projects, tools or life, though the session or the thread mentions the employer;
 - nearest: the slug of the ticket that comes closest, or null;
 - why_not: why that ticket is not its home;
 - tracker: the tracker of the project whose code, documents or matters the thread would change;

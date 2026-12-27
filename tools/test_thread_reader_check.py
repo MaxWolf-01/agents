@@ -21,7 +21,7 @@ VERDICTS = [{"session": "1aaaaaaa", "thread": thread, "verdict": verdict, "evide
 
 
 def thread(title: str, words: str = "what if the lamp had a name") -> dict:
-    return {"thread": f"The user wants it: {title}", "words": words, "why": "never answered", "nearest": None, "why_not": "", "tracker": "lamp",
+    return {"thread": f"The user wants it: {title}", "words": words, "why": "never answered", "employers_work": "no", "nearest": None, "why_not": "", "tracker": "lamp",
             "title": title, "priority": 3, "why_priority": "an aside", "size": "S"}
 
 
@@ -47,7 +47,7 @@ def given(home: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     given = []
     # the pairing answers for a thread that is not there, and with a verdict that is not
     pairs = [{"raised": 0, "judged": 0}, {"raised": 1, "judged": 2}, {"raised": 2, "judged": 4}, {"raised": 3, "judged": 9}, {"raised": 7, "judged": 1}]
-    answers = [{"employers_work": True, "threads": [thread("Name"), thread("Dimmer"), thread("Hunch"), thread("Kettle", "sing to me")]}, {"pairs": pairs}]
+    answers = [{"threads": [thread("Name"), thread("Dimmer") | {"employers_work": "unsure"}, thread("Hunch"), thread("Kettle", "sing to me")]}, {"pairs": pairs}]
 
     def run(argv: list[str], input: str = "", **_: object) -> subprocess.CompletedProcess:
         def done(out: str) -> subprocess.CompletedProcess:
@@ -84,7 +84,7 @@ def test_a_session_is_read_as_it_stood_at_its_last_handoff_and_each_thread_is_ju
     assert "handoff c2:handoffs/last.md" in given[0] and "what if the lamp" in given[0] and "later than" not in given[0]
     assert [(t["is"], t["verdict"], t["users_words"]) for t in checked["raised"]] == [
         ("known", "A name for the lamp", True), ("for nothing", "A dimmer", True), ("other", "A hunch", True), ("new", None, False)]
-    assert checked["missed"] == ["A lamp that sings"] and checked["employers_work"] and checked["trackers"] == ["lamp"]
+    assert checked["missed"] == ["A lamp that sings"] and checked["employers_work"] == "" and checked["trackers"] == ["lamp"]
 
 
 def test_a_tracker_that_cannot_be_read_is_said_and_costs_no_other(home: Path, given: list[str], monkeypatch: pytest.MonkeyPatch, capsys) -> None:
@@ -122,7 +122,7 @@ def test_the_command_prints_what_was_found_missed_and_raised_for_nothing(given: 
     assert "known threads found 1 of 2; the trial found 1.5 of them" in out and "missed A lamp that sings" in out
     assert "raised for nothing 1; the trial raised 0.5" in out and "other judged threads 1" in out
     assert "new, to be judged 1" in out and '"sing to me"' in out and "NOT THE WORDS OF THE USER" in out and "words not the user's 1" in out
-    assert "taken for the work of an employer: the model takes it for that" in out
+    assert "HELD BACK: the model is in doubt" in out and "held back as employer's 1" in out and "sessions at employer's 0" in out
 
 
 def test_the_command_without_verdicts_compares_with_nothing(given: list[str], monkeypatch: pytest.MonkeyPatch, capsys) -> None:

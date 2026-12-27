@@ -44,7 +44,7 @@ status: open
 The lamp dims
 at dusk.
 """
-THREAD = {"thread": "The user wants the lamp to answer to its name.", "words": "what if the lamp had a name", "why": "never answered", "nearest": "lamp-dims",
+THREAD = {"thread": "The user wants the lamp to answer to its name.", "words": "what if the lamp had a name", "why": "never answered", "employers_work": "no", "nearest": "lamp-dims",
           "why_not": "it is about dusk", "tracker": "lamp", "title": "The lamp's name", "priority": 3, "why_priority": "a happy aside", "size": "S"}
 
 
@@ -53,7 +53,8 @@ class Machine:
 
     def __init__(self) -> None:
         self.held = {"tickets/lamp-dims.md": LAMP, "tickets/no-brief.md": "---\nstatus: claimed\n---\n\n# Fix it\n\nIt hums.", "decisions/0001-one-lamp.md": "# One lamp", "research/deep/er/x.md": "# No"}
-        self.answer: dict = {"employers_work": False, "threads": [THREAD]}
+        self.theirs: dict[str, str] = {}  # what the shop's tracker holds, where it is not the same
+        self.answer: dict = {"threads": [THREAD]}
         self.model: Callable[[], tuple[int, str, str]] = lambda: (0, json.dumps({"structured_output": self.answer, "total_cost_usd": 0.2}), "")
         self.refuses = ""
         self.later: float | None = None  # when a commit that takes lamp-dims out was made
@@ -77,6 +78,7 @@ class Machine:
         assert program == "git", f"nothing here is to run {argv}"
         if self.refused and f"/{self.refused}/" in args[1]:
             return done("", 128, "fatal: detected dubious ownership")
+        held = self.theirs if self.theirs and "/shop/" in args[1] else self.held
         match args[2:]:
             case ["show", "beef:handoffs/2026-12-23-lamp.md"]:
                 return done("The dimmer is next. \"Paint it red\", he said.")
@@ -84,11 +86,11 @@ class Machine:
                 gone = self.later and int(before.removeprefix("--before=")) >= self.later
                 return done("" if self.empty and f"/{self.empty}/" in args[1] else "beefed\n" if gone else "c0ffee\n")
             case ["ls-tree", *_, commit, "--", "tickets", "decisions", "research"]:
-                return done("\n".join(name for name in self.held if commit == "c0ffee" or name != "tickets/lamp-dims.md"))
+                return done("\n".join(name for name in held if commit == "c0ffee" or name != "tickets/lamp-dims.md"))
             case ["log", *_]:
-                return done("tickets/old-lamp.md\ntickets/lamp-dims.md\n")
+                return done("tickets/old-till.md\n" if held is self.theirs else "tickets/old-lamp.md\ntickets/lamp-dims.md\n")
             case ["cat-file", *_]:
-                texts = [self.held[name.partition(":")[2]].encode() for name in input.decode().splitlines()]
+                texts = [held[name.partition(":")[2]].encode() for name in input.decode().splitlines()]
                 return subprocess.CompletedProcess(argv, 0, b"".join(b"sha blob %d\n%s\n" % (len(t), t) for t in texts), b"")
         return done("", 128, "fatal: no such path")
 
@@ -155,8 +157,9 @@ LAMP_TALK = ((1, "user", "Fix the dimmer. Oh, and what if the lamp had a name?")
 # ---- what the model is given --------------------------------------------------------
 
 
-def test_the_model_reads_the_users_messages_each_reply_before_one_the_handoff_and_the_trackers_the_session_touched(home: Path, machine: Machine) -> None:
-    command = [{"type": "tool_use", "name": "Bash", "input": {"command": f"cat {home.parent}/kettle/src/boil.py ~/nowhere ~nobody-here/x /{'x' * 5000}"}}]
+def test_the_model_reads_the_users_messages_each_reply_before_one_the_handoff_and_the_trackers_the_session_touched(home: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(home.parent))
+    command = [{"type": "tool_use", "name": "Bash", "input": {"command": f"cat $HOME/kettle/src/boil.py ~/nowhere ~nobody-here/x /{'x' * 5000}"}}]
     said(home, (0, "user", "Continue from /x/agent/handoffs/a.md: first run `pickup.py`"), (0, "user", "/model opus"), *LAMP_TALK, (5, "assistant", command),
          (6, "assistant", "z" * 5000))
     read(home)
@@ -199,8 +202,6 @@ def test_no_path_a_tool_call_names_costs_the_reading(tmp_path_factory: pytest.Te
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(agent_repo, "main_checkout", lambda start: None)
         assert reader.touched(entries) == [lamp / "agent"], "each of the other paths is in no project"
-    them = [employers.Employer(lamp / "account", (lamp / "theirs",), ("Acme",))]
-    assert employers.why_theirs(them, lamp, [*reader.worked_in(entries), *reader.paths_in(reader.calls_in(entries))], []) == "", "nor an employer's"
 
 
 def test_a_character_cut_in_half_costs_no_reading(home: Path, machine: Machine) -> None:
@@ -281,21 +282,8 @@ def test_the_new_page_shows_what_was_filed_and_what_was_dropped_with_the_reason(
         assert "Paint it red" in dropped and "<span>it is red already</span>" in dropped and "typed no such words" in dropped
 
 
-def test_an_employers_session_is_filed_in_no_tracker_but_the_employers(home: Path, machine: Machine) -> None:
-    said(home, *LAMP_TALK, (5, "assistant", [{"type": "tool_use", "name": "Read", "input": {"file_path": f"{home.parent}/work/shop/till.py"}}]))
-    machine.answer["threads"] = [THREAD, THREAD | {"tracker": "shop"}]
-    assert "which goes into no other tracker" in read(home)
-    assert [project for project, *_ in machine.filed] == [home.parent / "work" / "shop"]
-
-
-def test_a_session_the_model_takes_for_an_employers_is_one_whatever_is_declared(home: Path, machine: Machine) -> None:
-    said(home, *LAMP_TALK)
-    machine.answer["employers_work"] = True
-    assert "your employer's work (the model takes it for that), which goes into no other tracker" in read(home)
-    assert machine.filed == []
-
-
 ACME = {"dir": "acme-account", "paths": ["till-shop"]}
+COYOTE = ACME | {"words": ["Coyote"]}
 
 
 def declared(home: Path, **profiles: dict) -> None:
@@ -304,40 +292,57 @@ def declared(home: Path, **profiles: dict) -> None:
     employers.PROFILES.write_text(json.dumps({"default": "own", "profiles": {"own": {"dir": str(home)}, **beside}}))
 
 
-def call(command: str) -> list[dict]:
-    return [{"type": "tool_use", "name": "Bash", "input": {"command": command}}]
-
-
-COYOTE = ACME | {"words": ["Coyote"]}
-DECLARED = {
-    "it ran on the profile's account": (ACME | {"dir": "claude"}, [], "it ran on the employer's account"),
-    "a command names a path of the profile": (ACME, [(5, "assistant", call("cat ~/till-shop/x.py"))], "it names"),
-    "a command names it by $HOME": (ACME, [(5, "assistant", call('cat "$HOME/till-shop/x.py"'))], "it names"),
-    "a command names it by ${HOME}": (ACME, [(5, "assistant", call("cat ${HOME}/till-shop/x.py"))], "it names"),
-    "a command names a path under work": (ACME, [(5, "assistant", call("cat ~/work/x.py"))], "it names"),
-    "the user names a path": (ACME, [(5, "user", "look at ~/till-shop/x.py")], "it names"),
-    "the profile's name": (ACME, [(5, "user", "the ACMEs again")], 'it says "acme"'),
-    "a word of the profile": (COYOTE, [(5, "user", "wile-coyote")], 'it says "Coyote"'),
-    "a word in a reply no message follows": (ACME, [(5, "assistant", "This is Acme's till."), (6, "assistant", "Done."), (7, "user", "good")], 'it says "acme"'),
-    "a word in a command": (ACME, [(5, "assistant", call("git clone git@acme.example:x"))], 'it says "acme"'),
-    "a word in the handoff alone": (ACME | {"words": ["next"]}, [], 'it says "next"'),
-    "a word in the directory alone": (ACME | {"words": ["lamp-of"]}, [], 'it says "lamp-of"')}
-
-
-@pytest.mark.parametrize("profile, entries, why", DECLARED.values(), ids=DECLARED)
-def test_a_session_the_user_declares_an_employers_is_one_whatever_the_model_says(home: Path, machine: Machine, monkeypatch, profile: dict, entries: list[tuple], why: str) -> None:
-    monkeypatch.setenv("HOME", str(home.parent))
+@pytest.mark.parametrize("profile, at, why", [(ACME | {"dir": "claude"}, "lamp", "its session ran on the employer's account"), (ACME, "till-shop/till", "its session ran in "), (ACME, "work/shop", "its session ran in ")],
+                         ids=["on the profile's account", "in a directory of the profile", "under work"])
+def test_a_session_that_ran_at_an_employers_is_filed_in_the_employers_projects_alone(home: Path, machine: Machine, profile: dict, at: str, why: str) -> None:
+    (home.parent / "till-shop" / "till" / "agent" / "tickets").mkdir(parents=True)
     declared(home, acme=profile)
-    said(home, *LAMP_TALK, *entries, at="lamp-of" if "lamp-of" in profile.get("words", []) else "lamp")
+    said(home, *LAMP_TALK, (5, "assistant", [{"type": "tool_use", "name": "Bash", "input": {"command": f"cat {home.parent}/till-shop/till/a.py {home.parent}/work/shop/b.py"}}]), at=at)
+    machine.answer["threads"] = [THREAD, THREAD | {"tracker": "till"}, THREAD | {"tracker": "shop"}]
     printed = read(home)
-    assert machine.filed == [] and why in printed and "goes into no other tracker" in printed
+    assert [project for project, *_ in machine.filed] == [home.parent / "till-shop" / "till", home.parent / "work" / "shop"]
+    assert why in printed and "goes into no other tracker" in printed and "goes into no other tracker" in tasks(home)
 
 
-@pytest.mark.parametrize("profile, says", [(ACME, "macmeister"), (COYOTE, "acme"), (ACME | {"paths": []}, "acme")],
-                         ids=["inside another word", "the name, where words are listed", "a profile that owns no directory"])
-def test_a_session_nothing_declares_an_employers_is_filed(home: Path, machine: Machine, profile: dict, says: str) -> None:
+def test_a_session_that_only_mentions_an_employer_is_filed(home: Path, machine: Machine) -> None:
+    """The user's sessions on their own tools name the employer, its paths and its projects all the time."""
+    declared(home, acme=ACME)
+    said(home, *LAMP_TALK, (5, "user", "acme has its profile in ~/till-shop"), (6, "assistant", [{"type": "tool_use", "name": "Bash", "input": {"command": f"cd {home.parent}/work/shop"}}]),
+         (7, "assistant", "Acme's profile is read."))
+    printed = read(home)
+    assert [project for project, *_ in machine.filed] == [home.parent / "lamp"] and "not filed" not in printed
+
+
+HELD = {
+    "the title": ({"title": "The ACMEs again"}, ACME, 'it says "acme"'), "the thread": ({"thread": "A lamp for Acme"}, ACME, 'it says "acme"'),
+    "the user's words": ({"words": "the acme lamp"}, ACME, 'it says "acme"'), "why it is one": ({"why": "acme asked"}, ACME, 'it says "acme"'),
+    "the nearest ticket": ({"nearest": "acme-till"}, ACME, 'it says "acme"'), "why that is not its home": ({"why_not": "for acme"}, ACME, 'it says "acme"'),
+    "why its priority": ({"why_priority": "acme waits"}, ACME, 'it says "acme"'), "a word of the profile": ({"why": "wile-coyote"}, COYOTE, 'it says "Coyote"'),
+    "a path of the profile": ({"why": "it is in ~/till-shop/x.py"}, ACME, "it names "), "a path by $HOME": ({"why": 'in "$HOME/till-shop/x.py"'}, ACME, "it names "),
+    "a path by ${HOME}": ({"why": "in ${HOME}/till-shop/x.py"}, ACME, "it names "), "a path under work": ({"why": "in ~/work/x.py"}, ACME, "it names "),
+    "a ticket of the employer's": ({"nearest": "till-dims"}, ACME, "its nearest ticket is the employer's"),
+    "one of theirs that is finished": ({"nearest": "old-till"}, ACME, "its nearest ticket is the employer's"),
+    "the model says so": ({"employers_work": "yes"}, ACME, "the model takes it for that"), "the model is in doubt": ({"employers_work": "unsure"}, ACME, "the model is in doubt")}
+
+
+@pytest.mark.parametrize("holds, profile, why", HELD.values(), ids=HELD)
+def test_a_thread_about_an_employers_work_is_held_from_other_trackers_and_listed(home: Path, machine: Machine, monkeypatch, holds: dict, profile: dict, why: str) -> None:
+    monkeypatch.setenv("HOME", str(home.parent))
+    machine.theirs = {"tickets/till-dims.md": LAMP}
     declared(home, acme=profile)
-    said(home, *LAMP_TALK, (5, "assistant", says))
+    said(home, *LAMP_TALK, (5, "user", "the acme lamp"), (6, "assistant", [{"type": "tool_use", "name": "Read", "input": {"file_path": f"{home.parent}/work/shop/till.py"}}]))
+    machine.answer["threads"] = [THREAD | holds, THREAD | holds | {"tracker": "shop"}, THREAD]
+    printed = read(home)
+    assert [project.name for project, *_ in machine.filed] == ["shop", "lamp"], "its own tracker takes it, and the thread beside it is filed"
+    assert why in printed and "goes into no other tracker" in printed and "goes into no other tracker" in tasks(home)
+
+
+@pytest.mark.parametrize("why, profile", [("a macmeister", ACME), ("acme", COYOTE), ("acme", ACME | {"paths": []}), ("in ~/till-shopping/x", ACME)],
+                         ids=["inside another word", "the name, where words are listed", "a profile that owns no directory", "a directory of another name"])
+def test_a_thread_nothing_says_is_an_employers_is_filed(home: Path, machine: Machine, why: str, profile: dict) -> None:
+    declared(home, acme=profile)
+    said(home, *LAMP_TALK)
+    machine.answer["threads"] = [THREAD | {"why": why}]
     read(home)
     assert len(machine.filed) == 1
 
@@ -347,15 +352,6 @@ def test_the_default_profile_is_the_users_own_whatever_it_owns(home: Path, machi
     said(home, *LAMP_TALK)
     read(home)
     assert len(machine.filed) == 1
-
-
-def test_an_employers_projects_are_those_of_its_profile_too(home: Path, machine: Machine) -> None:
-    (home.parent / "till-shop" / "till" / "agent" / "tickets").mkdir(parents=True)
-    declared(home, acme=ACME)
-    said(home, *LAMP_TALK, (5, "assistant", [{"type": "tool_use", "name": "Read", "input": {"file_path": f"{home.parent}/till-shop/till/a.py"}}]))
-    machine.answer["threads"] = [THREAD, THREAD | {"tracker": "till"}]
-    read(home)
-    assert [project for project, *_ in machine.filed] == [home.parent / "till-shop" / "till"]
 
 
 @pytest.mark.parametrize("profiles", ["{", "[]", '{"profiles": {"acme": {"paths": ["x"]}}}'])
@@ -515,7 +511,7 @@ def test_a_pickup_files_the_thread_and_the_new_page_has_it(home: Path, tmp_path:
     (agent / "tickets" / "lamp-dims.md").write_text(LAMP.replace("status: open", "status: open\npriority: 2\nsize: S") + "\n## Acceptance criteria\n\n## Comments\n")
     for args in (["init", "-q", str(project)], ["init", "-q", str(agent)], ["-C", str(agent), "add", "."], ["-C", str(agent), "commit", "-q", "-m", "hand off"]):
         subprocess.run(["git", *args], check=True)
-    result = {"type": "result", "subtype": "success", "result": "", "structured_output": {"employers_work": False, "threads": [THREAD | {"title": "The lamp has a name"}]},
+    result = {"type": "result", "subtype": "success", "result": "", "structured_output": {"threads": [THREAD | {"title": "The lamp has a name"}]},
               "total_cost_usd": 0.2, "session_id": "s"}
     (tmp_path / "result.json").write_text(json.dumps(result))
     (tmp_path / "bin").mkdir()
