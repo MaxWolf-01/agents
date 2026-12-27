@@ -47,6 +47,8 @@
 #          it is given the terminal, asks in the pane, and waits for max.
 #          --tty gives the command the pane's terminal, for a prompt a human
 #          answers after `tmux attach`; the log is then a copy of the pane.
+#          Each step that needs what the answer unlocks goes into the one
+#          command, since an unlock does not reach the next job.
 #          Where an agent started the job, the pane first says which session
 #          asks, by its id, and so it does once a command is given the terminal.
 #          While a --tty job runs, a desktop notification says it waits for
