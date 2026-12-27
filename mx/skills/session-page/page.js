@@ -500,7 +500,7 @@ const note = (row) => {
   box.append(field)
   const fit = () => { field.style.height = "auto"; field.style.height = `${field.scrollHeight + 2}px` }
   field.setAttribute("aria-label", "note")
-  const edit = { h, field, dropped: false }
+  const edit = { h, dropped: false }
   let picking = false  // the browser's file picker is open
   const done = (keep) => {
     noting = null
@@ -573,7 +573,7 @@ const saveFiles = (edit, files) => {
   filing = filing.then(async () => {
     const refused = []
     for (const f of files) {
-      const r = await Promise.resolve(hub.drop(window, f)).catch((e) => ({ ok: false, error: e.message }))
+      const r = await hub.drop(window, f)
       if (!r.ok) refused.push(`${f.name || "the pasted file"} not saved: ${r.error}`)
       else if (!edit.dropped && !putPath(edit.h, r.path)) refused.push(`${edit.h} was sent without ${r.path}`)
       unfiled--
