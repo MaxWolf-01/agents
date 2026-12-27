@@ -19,7 +19,7 @@ session of the rail right after, to its session page. `rounds` loads the hub int
 change at a time, as the sessions running there make them, with a tab listening: the CPU the disk watch takes from the
 change until the tab has heard all of it and nothing is left to read, in this process and in the child processes it asks,
 and the CPU of the /api/hub the tab asks for then. At the end the units it holds are compared with those of a hub loaded
-anew on the same disk, before the read of every unit is timed, and a difference fails the run.
+anew on the same disk, and a difference fails the run.
 
 JSON schema (run), seconds throughout; an answer that is no 200 or lists fewer units than the first counts as an error:
 
@@ -626,16 +626,14 @@ def rounds(r: Rounds) -> None:
             git(agent, "add", "tickets", env=env)
             git(agent, "commit", "-q", "-m", f"round {n}", "-m", f"Session: {sid(n % r.live)}", env=env)
 
-        changes = {"idle": lambda n: None, "statusline": statusline, "transcript": lambda n: grown(sid(n % r.live), said), "step": step,
+        # a read of every unit comes before the changes, since after them it would mend what a round had missed
+        changes = {"idle": lambda n: None, "whole": lambda n: setattr(hub.WATCH, "whole", True), "statusline": statusline, "transcript": lambda n: grown(sid(n % r.live), said), "step": step,
                    "steps10": lambda n: [step(10 * n + i) for i in range(10)],
-                   "state": lambda n: state(sid(n % r.live), ("busy", "idle")[n // r.live % 2]), "turn": turn, "ticket": ticket, "commit": commit,
-                   "whole": lambda n: setattr(hub.WATCH, "whole", True)}
+                   "state": lambda n: state(sid(n % r.live), ("busy", "idle")[n // r.live % 2]), "turn": turn, "ticket": ticket, "commit": commit}
         zipped = getattr(hub, "gzipped_json", lambda body: gzip.compress(body, 6, mtime=0))
         children = lambda: sum(os.times()[2:4])
         found = {}
         for name, change in changes.items():
-            if name == "whole":  # which would mend what a round had missed
-                units = compared(hub, loaded(r.hub, scratch, "container_hub_anew"))
             if r.only and name not in r.only:
                 continue
             times, asked, made, answers = [], [], [], []
@@ -660,6 +658,7 @@ def rounds(r: Rounds) -> None:
                     profiler.runcall(settle)
                 pstats.Stats(profiler, stream=stats).sort_stats("tottime").print_stats(r.top)
                 print(f"== {name}, {r.times} changes{stats.getvalue()}", file=sys.stderr)
+        units = compared(hub, loaded(r.hub, scratch, "container_hub_anew"))
     print(json.dumps({"hub": str(r.hub), "units": units, "live": r.live, "changes": found}))
 
 
