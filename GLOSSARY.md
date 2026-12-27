@@ -15,7 +15,7 @@ max's life assistant and strategic agent: it holds the context of his life and k
 _Avoid_: life agent, assistant
 
 **Talk**:
-A conversation by voice between max and the hypervisor about what waits on him, held while his hands and eyes are elsewhere.
+A conversation by voice between max and the hypervisor about what waits on him and all his sessions, held while his hands and eyes are elsewhere.
 _Avoid_: call (a design decision), voice session
 
 ### Planning

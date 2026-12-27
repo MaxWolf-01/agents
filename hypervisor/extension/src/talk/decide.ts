@@ -20,8 +20,8 @@ const HANDED = 0.4;
 const UNHANDED = 0.5;
 /** An item less likely than this may as well be another. */
 const SURE = 0.6;
-/** What he wants of the assistant is done from how likely on: a lone "wait" is none of it. */
-const WANTED = 0.5;
+/** From how likely on he is left alone, or the talk ends: a lone "wait" is neither. */
+const QUIET = 0.5;
 
 interface Question {
 	type: "choice" | "predicate";
@@ -97,7 +97,7 @@ export function asked(state: State) {
 		},
 		{ type: "choice", name: "item", instructions: "Which item are max's latest words about? The one in hand, unless he names another, names an option of another, or answers on another that he and the assistant just spoke of.", choices: [...items.map((item, i) => ({ value: String(i + 1), description: item.title })), { value: "none", description: "None of these: his sessions or his work as a whole, or something that no item asks about." }] },
 		...(his.length > 1 ? [{ type: "choice" as const, name: "from", instructions: "If max's latest words answer an item, at which of his lines does that answer begin? An answer said in several breaths begins at the first of them, which may be before his latest words: \"looks good\", the assistant's \"okay\", then \"but sort it\" begins at \"looks good\". A question he asked is no part of the answer that follows it: that begins at a line after the question.", choices: his.slice(-6).map((line) => ({ value: String(line.n) })) }] : []),
-		{ type: "predicate", name: "lasting", instructions: "If the session acts on max's latest words, does something happen that reverting a commit does not undo: a deploy, a release or a publish, money spent, a message, mail or post sent in his name to another person or to the public, data deleted, a key or an account changed? A merge, a design choice or more work on a branch does not count, nor does waiting or holding back, nor work he gives: \"tell them to fix that next\" is for the agents that asked." },
+		{ type: "predicate", name: "lasting", instructions: "If the session acts on max's latest words, does something happen that reverting a commit does not undo: a deploy, a release or a publish, money spent, a message, mail or post sent in his name to another person or to the public, data deleted, a key or an account changed? A merge, a design choice or more work on a branch does not count, nor does waiting or holding back, nor that such a thing has happened already, nor work he gives: \"tell them to fix that next\" is for the agents that asked." },
 		{ type: "choice", name: "minutes", instructions: "If he wants to be left alone, for how many minutes does he say?", choices: [{ value: "unsaid", description: "He names no time." }, ...MINUTES.map((minutes) => ({ value: String(minutes) }))] },
 		...(state.pending
 			? [
@@ -119,6 +119,7 @@ function read(answered: Read[], items: string[], { handed, pending }: State): De
 	const item = named === "none" ? null : named && items[Number(named) - 1];
 	const from = of("from")?.choice;
 	const minutes = Number(of("minutes")?.choice);
+	const wants = of("wants")?.choice ?? "nothing";
 	const word = of("word")?.choice;
 	const holds = of("holds")?.choice;
 	const likely = (name: string, value = of(name)?.choice) => of(name)?.probabilities?.find((one) => one.value === value)?.probability ?? 0;
@@ -127,8 +128,9 @@ function read(answered: Read[], items: string[], { handed, pending }: State): De
 	const own = word !== undefined && holds !== "hypervisor" && (!item || item === pending?.answer.item);
 	const answers = own ? word === "changed" : holds === "answer" && likely("holds") >= (handed === undefined ? UNHANDED : HANDED);
 	return {
-		holds: answers ? "answer" : holds === "hypervisor" ? "hypervisor" : holds === "assistant" || holds === "game" ? "aside" : "nothing",
-		wants: (likely("wants") >= WANTED ? of("wants")!.choice : "nothing") as Decision["wants"],
+		// An answer that is hardly one, though the voice took it for something to pass on, is lost to nobody at the hypervisor.
+		holds: answers ? "answer" : holds === "hypervisor" || (holds === "answer" && !own && handed !== undefined) ? "hypervisor" : holds === "assistant" || holds === "game" ? "aside" : "nothing",
+		wants: ((wants === "later" || wants === "end") && likely("wants") < QUIET ? "nothing" : wants) as Decision["wants"],
 		lasting: (of("lasting")?.probability ?? 0) >= LASTING,
 		saidBack: (of("said_back")?.probability ?? 0) >= SAID_BACK && likely("word", "yes") >= YES,
 		...(item || item === null ? { item, unsure: likely("item") < SURE } : {}),

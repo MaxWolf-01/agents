@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import http from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import type { Screen, Talk } from "./run.ts";
+import type { Past } from "./talks.ts";
 import type { Sound } from "./voice.ts";
 
 /** The house style, which every page of max's wears. */
@@ -27,13 +28,15 @@ export interface ServerConfig {
 	port: number;
 	/** The addresses the page may be opened at beside this machine's own, as a browser shows them. */
 	at?: string[];
+	/** The last talks, and the directory they are kept in. */
+	past?: () => { dir: string; talks: Past[] };
 	/** Starts a talk on the page that just opened its microphone. */
 	begin(sound: Sound, screen: Screen): Talk;
 	log?: (line: string) => void;
 }
 
 /** Serves the page, and settles once it can be opened, with its address and how to stop. */
-export async function serve({ port, at = [], begin, log = () => {} }: ServerConfig): Promise<{ url: string; close(): Promise<void> }> {
+export async function serve({ port, at = [], past, begin, log = () => {} }: ServerConfig): Promise<{ url: string; close(): Promise<void> }> {
 	let running: Talk | undefined;
 	let own: string[] = [];
 	const others = at.map((url) => new URL(url).origin);
@@ -43,7 +46,9 @@ export async function serve({ port, at = [], begin, log = () => {} }: ServerConf
 		return origins.some((origin) => new URL(origin).host === request.headers.host) && (request.headers.origin === undefined || origins.includes(request.headers.origin));
 	};
 	const server = http.createServer((request, response) => {
-		const file = FILES[new URL(request.url ?? "/", "http://talk").pathname];
+		const { pathname } = new URL(request.url ?? "/", "http://talk");
+		if (pathname === "/talks.json" && past && allowed(request)) return void response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }).end(JSON.stringify(past()));
+		const file = FILES[pathname];
 		if (!allowed(request) || !file) return void response.writeHead(file ? 403 : 404).end();
 		response.writeHead(200, { "Content-Type": file[1], "Cache-Control": "no-store" });
 		response.end(readFileSync(new URL(file[0], import.meta.url)));

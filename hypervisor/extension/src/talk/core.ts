@@ -154,8 +154,8 @@ export interface State {
 	/** How often the voice was heard; and for each item it was told to bring up, how often by then. */
 	voiced: number;
 	raised: Record<string, number>;
-	/** The items he put off, each as it stood: nothing brings one up again but a change to it. */
-	putOff: Record<string, string>;
+	/** The version of each item he answered or put off, in this talk or before: nothing brings one up again but a change to it. */
+	settled: Record<string, string>;
 	/** No item is brought up before this; `hushed` where he asked for it, so that not even a new one is. */
 	quietUntil: number;
 	hushed: boolean;
@@ -184,8 +184,8 @@ interface Doubts {
 	unmeant: boolean;
 }
 
-/** `settled` holds the version of each item he answered or put off in a talk before. */
-export const start = (now: number, settled: Record<string, string> = {}): State => ({ items: [], counted: false, begun: false, done: settled, arrived: [], recalled: [], voiced: 0, raised: {}, putOff: {}, told: [], briefs: {}, lines: [], line: "closed", heard: 0, read: 0, seen: 0, fresh: 1, taken: 0, asides: [], lasting: [], answered: [], quietUntil: 0, hushed: false, sending: [], unsent: [], asking: [], used: now, ending: false, over: false });
+/** `settled` is that of the talks before. */
+export const start = (now: number, settled: Record<string, string> = {}): State => ({ items: [], counted: false, begun: false, done: settled, arrived: [], recalled: [], voiced: 0, raised: {}, settled, told: [], briefs: {}, lines: [], line: "closed", heard: 0, read: 0, seen: 0, fresh: 1, taken: 0, asides: [], lasting: [], answered: [], quietUntil: 0, hushed: false, sending: [], unsent: [], asking: [], used: now, ending: false, over: false });
 
 /** How long after his last word what he said is read, and how long where the voice has handed it over, which it does once he is done. */
 const SETTLE_MS = 900;
@@ -450,7 +450,7 @@ function decided(state: State, read: Decision, now: number): [State, Effect[]] {
 		settled.push(...out);
 	}
 	if (wants === "putoff" && item && !item.withheld) {
-		next = { ...pass(next, item.id), putOff: { ...next.putOff, [item.id]: item.version } };
+		next = { ...pass(next, item.id), settled: { ...next.settled, [item.id]: item.version } };
 		const said = `"${item.title}" is put off, and comes up again only when something about it changes: say so in a few words. `;
 		if (!to) return and(goOn(next, said, now));
 		settled.push({ type: "know", text: said });
@@ -523,8 +523,8 @@ function undo(state: State, item: Waiting | undefined, until: number, now: numbe
 	return takeBack(state, answer, now);
 }
 function takeBack(state: State, answer: Answer, now: number): [State, Effect[]] {
-	const { [answer.item]: _, ...done } = state.done;
-	const next: State = { ...state, done, raised: { ...state.raised, [answer.item]: Infinity }, recalled: state.recalled.filter((one) => !same(one, answer)), arrived: state.arrived.filter((one) => !same(one, answer)), unsent: state.unsent.filter((held) => !same(held.answer, answer)), quietUntil: Math.max(state.quietUntil, now + LULL_MS) };
+	const without = ({ [answer.item]: _, ...rest }: Record<string, string>) => rest;
+	const next: State = { ...state, done: without(state.done), settled: without(state.settled), raised: { ...state.raised, [answer.item]: Infinity }, recalled: state.recalled.filter((one) => !same(one, answer)), arrived: state.arrived.filter((one) => !same(one, answer)), unsent: state.unsent.filter((held) => !same(held.answer, answer)), quietUntil: Math.max(state.quietUntil, now + LULL_MS) };
 	const others = answer.item === HYPERVISOR.id ? [] : [instead(state, answer)];
 	const lasting = Boolean(answer.confirmed);
 	// One that did not arrive needs no word that it was not meant.
@@ -562,7 +562,7 @@ function sent(state: State, answer: Answer, now: number): [State, Effect[]] {
 	const item = itemOf(state, answer.item);
 	const own = item === HYPERVISOR || answer.takesBack;
 	const answered = item && !own ? [...state.answered.filter(({ id }) => id !== answer.item), item].slice(-ADDS_TO) : state.answered;
-	const next: State = { ...(own ? arrived(state, answer) : pass(arrived(state, answer), answer.item)), answered, arrived: answer.takesBack ? state.arrived : [...state.arrived, answer].slice(-ADDS_TO), used: now };
+	const next: State = { ...(own ? arrived(state, answer) : pass(arrived(state, answer), answer.item)), answered, ...(item && !own ? { settled: { ...state.settled, [item.id]: item.version } } : {}), arrived: answer.takesBack ? state.arrived : [...state.arrived, answer].slice(-ADDS_TO), used: now };
 	const name = title(state, answer.item);
 	const said = answer.takesBack
 		? `The one that had his words on "${name}" now knows that they were not meant for it: say so in a few words, naming it. `

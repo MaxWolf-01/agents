@@ -10,10 +10,15 @@ import { hubOf } from "./queue.ts";
 import { run } from "./run.ts";
 import { ask } from "./talk/hub.ts";
 import { decide } from "./talk/decide.ts";
-import { logTo, startTalk } from "./talk/run.ts";
+import { type Screen, startTalk } from "./talk/run.ts";
+import { logTo, memoryOf, pastTalks } from "./talk/talks.ts";
 import { mind } from "./talk/mind.ts";
 import { serve } from "./talk/server.ts";
+import type { Sound } from "./talk/voice.ts";
 import { VOICES } from "./talk/voices.ts";
+
+/** How many of the last talks the page shows. */
+const SHOWN = 10;
 
 export const USAGE = `usage: hv talk [--try] [--voice NAME] [--port N] [--at URL]... [--no-open] [--hub SOCKET]
 
@@ -42,8 +47,11 @@ page or closing it ends the talk. The page's ? says how to hear the voice over a
 
 The voice's maker hears the talk and is given what waits on you, reminders about your health and life included. OpenAI
 reads your words whichever voice it is, with OPENAI_API_KEY, which hv takes from your secrets where it is not set. What
-names helferline goes to none of them. Claude looks up what you ask, on the hypervisor's own sign-in. Each talk is kept,
-word for word, in $HV_STORE/talks/.`;
+names helferline goes to none of them. Claude looks up what you ask, on the hypervisor's own sign-in.
+
+Each talk is kept, word for word, in $HV_STORE/talks/, and the page shows the last ones. The next talk remembers them, and
+does not bring up again what you answered or put off until something about it changes (settled.json there; delete it to
+hear of everything again). When a talk ends, the hypervisor's window finds it in its inbox.`;
 
 if (import.meta.main) {
 	const { values } = options();
@@ -59,9 +67,9 @@ if (import.meta.main) {
 	const { url: hubUrl } = (await ask(hub, "GET", "/.health").catch((error) => fail(`${error.message}; what waits on you is its queue`))) as { url: string };
 	// hv tells its window of a message and starts it where it does not run; without hv the message waits in the inbox.
 	const { HV: hv, PI_CODING_AGENT_DIR: agentDir = path.join(store, "optchat-pi"), HV_PROFILE: profile } = process.env;
-	const tell = async (text: string) => {
-		if (hv) await run(hv, ["tell", "--ping"], { input: text });
-		else await inbox(store).post({ at: new Date().toISOString(), from: "max, by voice", text, ping: true });
+	const tell = async (text: string, waits = false) => {
+		if (hv) await run(hv, ["tell", ...(waits ? [] : ["--ping"])], { input: text });
+		else await inbox(store).post({ at: new Date().toISOString(), from: "max, by voice", text, ...(waits ? {} : { ping: true }) });
 	};
 	const thinks = await mind({ home: homedir(), store, hub, agentDir, profile, tell }).catch((error) => fail(`the hypervisor's mind does not open: ${error.message}`));
 	const voice = chosen.voice({ ...process.env } as Record<string, string>);
@@ -71,11 +79,17 @@ if (import.meta.main) {
 	mkdirSync(store, { recursive: true });
 	const pageOf = (href: string, peer?: string) => (href.startsWith("file://") ? `${hubUrl}${peer === undefined ? "" : `/h/${encodeURIComponent(peer)}`}/f${new URL(href).pathname}` : href);
 
+	const talks = path.join(store, "talks");
+	const begin = (sound: Sound, screen: Screen) => {
+		const past = memoryOf(talks, Date.now());
+		return startTalk({ hub, store, tell, mind: thinks, voice, prompt, pageOf, decide: (state) => decide(state, { key }), log: logTo(past.file), past }, sound, screen);
+	};
 	const served = await serve({
 		port: Number(values.port),
 		at: values.at,
 		log: (line) => console.log(line),
-		begin: (sound, screen) => startTalk({ hub, store, tell, mind: thinks, voice, prompt, pageOf, decide: (state) => decide(state, { key }), log: logTo(path.join(store, "talks"), new Date().toISOString().replace(/[:.]/g, "-")) }, sound, screen),
+		past: () => ({ dir: talks, talks: pastTalks(talks, SHOWN) }),
+		begin,
 	}).catch((error) => fail(error.code === "EADDRINUSE" ? `port ${values.port} is taken, by another hv talk where one runs: http://127.0.0.1:${values.port}/` : error.message));
 	const url = `${served.url}${values.try ? "?try" : ""}`;
 	console.log(`The talk is at ${url}; ctrl+c ends it.`);

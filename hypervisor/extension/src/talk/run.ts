@@ -1,14 +1,13 @@
 // Runs one talk: takes the core's effects to the voice, the hub, the hypervisor and the page, and what comes of them back.
 
-import { appendFile, mkdir } from "node:fs/promises";
-import path from "node:path";
 import { followQueue, type HubConfig, type Item, type Queue } from "../queue.ts";
 import { overview } from "./sessions.ts";
-import { type Decision, due, type Effect, type Event, HYPERVISOR, itemOf, left, materialOf, opensWith, start, type State, step, toBrief } from "./core.ts";
+import { type Decision, due, type Effect, type Event, HYPERVISOR, itemOf, left, materialOf, opensWith, start, type State, step, toBrief, type Waiting } from "./core.ts";
 import { deliver } from "./hub.ts";
 import type { Mind } from "./mind.ts";
 import { namesWork } from "./outward.ts";
 import { guarded, type Sound, type Voice, type VoiceLine } from "./voice.ts";
+import { type Memory, recollect } from "./talks.ts";
 import { toTell } from "./waiting.ts";
 
 /** What the page is told, beside the sound. */
@@ -39,8 +38,9 @@ export interface TalkConfig {
 	hub: HubConfig;
 	/** The hypervisor's store, whose judgments order what waits. */
 	store: string;
-	/** Gives the hypervisor's window what is for it: a word on his life, or an answer that did not arrive. */
-	tell(text: string): Promise<void>;
+	/** Gives the hypervisor's window what is for it: what he says to it, a word on his life, or an answer that did not arrive. What `waits` it reads when it next looks. */
+	tell(text: string, waits?: boolean): Promise<void>;
+	past?: Memory;
 	mind: Mind;
 	voice: Voice;
 	decide(state: State): Promise<Decision>;
@@ -63,6 +63,8 @@ const WORKED_MS = 20_000;
 const REOPEN_MOST_MS = 60_000;
 /** The lines of the talk a new line is told. */
 const HISTORY = 24;
+/** How much of a talk the hypervisor's window is told, in characters. */
+const TOLD = 4000;
 /** How old what the mind wrote of it all may be when a line opens. */
 const RADAR_MS = 10 * 60_000;
 
@@ -81,7 +83,8 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 	const ended = Promise.withResolvers<View>();
 	const following = new AbortController();
 	const voice = guarded(config.voice);
-	let state = start(clock());
+	const { past } = config;
+	let state = start(clock(), past?.settled);
 	let items = new Map<string, Item>();
 	let line: VoiceLine | undefined;
 	let opening: Promise<void> | undefined;
@@ -106,7 +109,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 		const current = itemOf(state, state.current);
 		return {
 			line: state.line,
-			lines: state.lines.slice(-HISTORY).map(({ who, text, at }) => ({ who, text, at })),
+			lines: state.lines.map(({ who, text, at }) => ({ who, text, at })),
 			...(current ? { current: { title: current.title, ...(current.page ? { page: current.page } : {}) } } : {}),
 			left: left(state).length,
 			quietUntil: state.quietUntil,
@@ -123,12 +126,14 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 	};
 
 	let logged = "";
-	/** The hub sends the whole queue at every change on its hosts. */
-	const isNews = (waiting: unknown) => logged !== (logged = JSON.stringify(waiting));
+	/** The hub sends the whole queue at every change on its hosts, and the ages in it always differ. */
+	const isNews = (waiting: Waiting[]) => logged !== (logged = waiting.map(({ id, version }) => `${id} ${version}`).join());
 	const dispatch = (event: Event) => {
 		if (event.type === "waiting" ? isNews(event.items) : event.type !== "tick") log({ event });
 		let effects: Effect[];
+		const { settled } = state;
 		[state, effects] = step(state, event, clock());
+		if (state.settled !== settled) past?.settle(state.settled);
 		if (!running) return;
 		for (const effect of effects) {
 			log({ effect });
@@ -144,6 +149,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 	let sessions = "";
 	/** What the mind wrote of it all, and when that was asked of it. */
 	let radar = { text: "", at: -Infinity };
+	const onRadar = () => `What you have on your radar, for when he asks what goes on or what matters: the short version, then more. Written at ${timeOf(radar.at)}.\n${radar.text}`;
 	const survey = () => {
 		if (clock() < radar.at + RADAR_MS) return;
 		radar = { ...radar, at: clock() };
@@ -151,7 +157,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 			(text) => {
 				radar = { ...radar, text };
 				log({ radar: text });
-				line?.know(`${ON_RADAR}\n${text}`);
+				line?.know(onRadar());
 			},
 			(error: Error) => log({ unread: "radar", why: error.message }),
 		);
@@ -164,7 +170,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 			const item = items.get(id);
 			if (!item?.asked || briefing.has(`${id} ${version}`)) continue;
 			briefing.add(`${id} ${version}`);
-			config.mind.brief(item).then((text) => dispatch({ type: "briefed", item: id, version, text }), (error: Error) => log({ unread: id, why: error.message }));
+			config.mind.brief(item).then((text) => dispatch({ type: "briefed", item: id, version, text: `(as it was at ${timeOf(clock())})\n${text}` }), (error: Error) => log({ unread: id, why: error.message }));
 		}
 	};
 
@@ -227,7 +233,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 		const material = opensWith(state).map((item) => materialOf(state, item));
 		const more = left(state).length - material.length;
 		const opening = {
-			instructions: [config.prompt.trim(), `It is ${new Date(clock()).toString()}.`, material.length ? `What waits on him, the most important first${more > 0 ? `, and ${more} more after these` : ""}:\n\n${material.join("\n\n")}` : "Nothing waits on him now.", sessions, radar.text && `${ON_RADAR}\n${radar.text}`].filter(Boolean).join("\n\n"),
+			instructions: [config.prompt.trim(), `It is ${new Date(clock()).toString()}.`, material.length ? `What waits on him, the most important first${more > 0 ? `, and ${more} more after these` : ""}:\n\n${material.join("\n\n")}` : "Nothing waits on him now.", sessions, radar.text && onRadar(), past?.recollection && `The talks you two had before, which you remember:\n\n${past.recollection}`].filter(Boolean).join("\n\n"),
 			history: state.lines.slice(-HISTORY).map(({ who, text }) => ({ who, text })),
 			say,
 			terms: termsOf([...items.values()].filter((item) => !namesWork(item)), [...material, sessions]),
@@ -316,6 +322,8 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 		}
 		const last = view();
 		log({ over: last });
+		const his = state.lines.filter(({ who }) => who === "max");
+		if (his.length && past) await config.tell(`A talk by voice between you and max is over; it ran from ${timeOf(his[0]!.at)} to ${timeOf(his.at(-1)!.to)}. All of it is in ${past.file}. How it ended:\n\n${recollect([{ from: new Date(his[0]!.at).toISOString(), to: "", file: past.file, lines: state.lines }], TOLD)}`, true).catch(() => {});
 		screen.over(last);
 		ended.resolve(last);
 	};
@@ -326,10 +334,10 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 		(queue: Queue) => {
 			items = new Map([...items, ...queue.items.map((item) => [item.id, item] as const)]);
 			trouble = undefined;
-			const waits = toTell(queue, config.pageOf);
+			const waits = toTell(queue, config.pageOf, clock());
 			const order = waits.map(({ id }) => id);
 			sessions = overview(queue.sessions, order);
-			config.mind.see(queue.sessions, order);
+			config.mind.see(queue.sessions, order, past?.recollection ?? "");
 			dispatch({ type: "waiting", items: waits });
 		},
 		(error) => {
@@ -347,15 +355,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 	};
 }
 
-const ON_RADAR = "What you have on your radar, for when he asks what goes on or what matters: the short version, then more.";
+const timeOf = (at: number) => new Date(at).toTimeString().slice(0, 5);
 
 /** Names a transcription would not know: the projects, and in what the voice is given each word written as no plain word is. */
 const termsOf = (items: Item[], material: string[]): string[] => [...new Set([...items.map((item) => item.from.split(", ")[0]!), ...material.join("\n").match(/\b(?=\w*[a-z])\w*(?:[a-z][A-Z]|[A-Z]{2})\w*\b/g) ?? []])];
-
-/** A log of one talk, a line of JSON for each thing that happened, under `dir`. */
-export function logTo(dir: string, name: string): (line: object) => void {
-	let writing: Promise<unknown> = mkdir(dir, { recursive: true, mode: 0o700 });
-	return (line) => {
-		writing = writing.then(() => appendFile(path.join(dir, `${name}.jsonl`), `${JSON.stringify(line)}\n`, { mode: 0o600 })).catch(() => {});
-	};
-}

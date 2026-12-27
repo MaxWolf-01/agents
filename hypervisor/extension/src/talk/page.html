@@ -38,7 +38,7 @@ svg { flex: none; width: 1.125rem; height: 1.125rem; fill: none; stroke: current
 
 /* The page may make no sound: the button is all there is of it. */
 .unheard { display: none; }
-[data-silent] :is(.tool:not(:has(#start)), .page-tools, .tip, .heard, #mic, #trouble, #now, #answers, #lines, #shown) { display: none !important; }
+[data-silent] :is(.tool:not(:has(#start)), .page-tools, .tip, .heard, #mic, #trouble, #now, #answers, #lines, #past, #shown) { display: none !important; }
 [data-silent] #talk, [data-silent] #bar, [data-silent] .tool:has(#start) { position: static; display: contents; }
 [data-silent] #start { position: fixed; inset: 0; height: auto; flex-direction: column; justify-content: center; gap: 1.5rem; padding: 2rem; border: 0; border-radius: 0; white-space: normal; }
 [data-silent] #start svg { width: 6rem; height: 6rem; }
@@ -69,6 +69,15 @@ svg { flex: none; width: 1.125rem; height: 1.125rem; fill: none; stroke: current
 #lines .voice { color: var(--muted); padding-left: 1.5rem; }
 body:has(#shown:not([hidden])) #lines { flex: 1; min-height: 6rem; overflow-y: auto; }
 
+#past { color: var(--muted); }
+#past summary { cursor: pointer; }
+#past summary:hover { color: var(--accent); }
+#past > div { display: grid; gap: 1rem; margin-top: 1rem; }
+#past .said { display: grid; gap: 0.5rem; margin: 0.75rem 0 0.5rem 1.125rem; }
+#past .max { color: var(--body); }
+#past .voice { padding-left: 1.5rem; }
+body:has(#shown:not([hidden])) #past[open] { max-height: 45vh; overflow-y: auto; }
+
 #shown { display: flex; flex-direction: column; min-width: 0; border-left: 1px solid var(--edge); }
 #link { display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem 1.5rem; color: var(--muted); }
 #link:hover { color: var(--accent); }
@@ -88,8 +97,8 @@ iframe { flex: 1; border: 0; }
 	</details>
 	<details>
 		<summary>Who hears what you say</summary>
-		<p>The voice's maker hears all that is said and is given what waits on you, reminders about your health and life included: OpenAI, or the one you named with <code>--voice</code>. OpenAI reads your words besides, to tell an answer from a shout, and Claude, on your own subscription, looks up what you ask about. What names helferline goes to none of them: the voice only knows that something at work waits.</p>
-		<p>Each talk is kept word for word on this computer, in <code>~/.local/share/hypervisor/talks/</code>.</p>
+		<p>The voice's maker hears all that is said and is given what waits on you, reminders about your health and life included: OpenAI, or the one you named with <code>--voice</code>. OpenAI reads your words besides, to tell an answer from a shout, and Claude, on your own subscription, looks up what you ask about. What names helferline goes to none of them: the voice only knows that something at work waits. What your sessions are called and what they last said goes to the voice's maker as well.</p>
+		<p>Each talk is kept word for word on this computer; "The last talks", at the foot of the page, says where and shows them.</p>
 	</details>
 </template>
 <section id="talk">
@@ -107,6 +116,7 @@ iframe { flex: 1; border: 0; }
 	<div id="now" hidden><h2 class="v-h2" id="current"></h2><p class="v-meta" id="left"></p></div>
 	<ul id="answers"></ul>
 	<div id="lines"></div>
+	<details id="past" hidden><summary class="v-small">The last talks</summary><div></div></details>
 </section>
 <main id="shown" hidden><span class="tool"><a class="v-small" id="link" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg><span></span></a><div class="tip" role="tooltip"><p class="v-small">open it in a tab of its own</p></div></span><iframe id="frame"></iframe></main>
 <audio id="voice" autoplay></audio>

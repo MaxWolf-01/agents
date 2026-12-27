@@ -111,6 +111,7 @@ function stop() {
 function over({ view }) {
 	draw(view);
 	stop();
+	void remember();
 }
 
 /** Two notes: up as the microphone opens, down as it closes. */
@@ -287,6 +288,22 @@ function draw(now) {
 	);
 }
 
+/** Shows the last talks, and where they are kept. */
+async function remember() {
+	const { dir, talks } = await fetch("/talks.json").then((got) => got.json(), () => ({ talks: [] }));
+	if (!dir) return;
+	const time = (iso) => new Date(iso).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+	$("past").hidden = false;
+	$("past").lastElementChild.replaceChildren(
+		make("p", { className: "v-small", textContent: talks.length ? `Every talk is kept there, word for word: ${dir}` : `Every talk will be kept there, word for word: ${dir}` }),
+		...talks.map(({ from, to, lines }) => {
+			const minutes = Math.max(1, Math.round((new Date(to) - new Date(from)) / 60000));
+			const said = make("div", { className: "said" }, ...lines.map(({ who, text }) => make("p", { className: `v-small ${who}`, textContent: text })));
+			return make("details", {}, make("summary", { className: "v-small", textContent: `${time(from)}, ${minutes} min` }), said);
+		}),
+	);
+}
+
 const root = document.documentElement;
 root.dataset.theme = { day: "day", night: "night" }[new URLSearchParams(location.search).get("theme")] ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "night" : "day");
 $("scheme").onclick = () => (root.dataset.theme = root.dataset.theme === "night" ? "day" : "night");
@@ -299,4 +316,5 @@ pageKeys([
 ]);
 
 draw(view);
+void remember();
 if (!new URLSearchParams(location.search).has("try")) begin();

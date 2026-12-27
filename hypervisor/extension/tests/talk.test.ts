@@ -3,16 +3,18 @@
 // so is the hub.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { EventEmitter, once } from "node:events";
 import { test, type TestContext } from "node:test";
 import vm from "node:vm";
 import { WebSocket } from "ws";
-import { type Decision, type Effect, type Event, start, type State, step } from "../src/talk/core.ts";
+import { type Decision, type Effect, type Event, HYPERVISOR, start, type State, step } from "../src/talk/core.ts";
 import { asked, decide } from "../src/talk/decide.ts";
 import { names } from "../src/talk/names.ts";
 import { startTalk, type View } from "../src/talk/run.ts";
 import { serve } from "../src/talk/server.ts";
+import { memoryOf } from "../src/talk/talks.ts";
 import type { Hears, Voice } from "../src/talk/voice.ts";
 import { standInHub } from "./stand-in-hub.ts";
 
@@ -31,7 +33,7 @@ const INDEX = {
 };
 
 /** A talk with a stand-in voice, on a clock run forward. `reads` is what each reading of his words answers, in turn; the first `refused` lines do not open. */
-async function talking(t: TestContext, answers: object, reads: Partial<Decision>[], refused = 0) {
+async function talking(t: TestContext, answers: object, reads: Partial<Decision>[], { refused = 0, dir = "" } = {}) {
 	const hub = await standInHub(t, { "/api/hub": INDEX, "/api/token": { token: "t" }, "/api/type": { ok: true }, ...answers });
 	await hub.start();
 	await hub.waiting();
@@ -59,6 +61,8 @@ async function talking(t: TestContext, answers: object, reads: Partial<Decision>
 		},
 	};
 	const told: string[] = [];
+	const past = dir ? memoryOf(dir, Date.now()) : undefined;
+	const written: string[] = [];
 	const talk = startTalk(
 		{
 			hub: hub.config,
@@ -68,6 +72,7 @@ async function talking(t: TestContext, answers: object, reads: Partial<Decision>
 			voice,
 			decide: async (state: State) => (take("read")(asked(state)), { holds: "nothing", wants: "nothing", ...reads.shift() }),
 			prompt: "Be short.",
+			...(past ? { past, log: (line: object) => void written.push(JSON.stringify(line)) } : {}),
 			pageOf: (href) => `https://hub/f${new URL(href).pathname}`,
 		},
 		undefined as never,
@@ -83,6 +88,8 @@ async function talking(t: TestContext, answers: object, reads: Partial<Decision>
 	};
 	const has = (words: string | RegExp) => () => given.some((text) => (typeof words === "string" ? text.includes(words) : words.test(text)));
 	t.after(() => talk.stop());
+	const { over } = talk;
+	if (past) talk.over = over.then((last) => (writeFileSync(past.file, written.join("\n")), last));
 	return { hub, given, views, shown, told, talk, lines, pass, has, hears: () => line };
 }
 
@@ -195,6 +202,15 @@ test("he hears what his answer was passed on to, and takes it back: its session 
 	await talk.over;
 });
 
+test("what he takes back while the hub still has it is taken back once it has arrived, and goes nowhere where it does not", () => {
+	const answer = { item: "a", words: "Merge it.", asked: "" };
+	const [undone, first] = step(heard(["Merge it.", "No, not for them."], { line: "open", heard: 2, reading: 2, taken: 1, sending: [answer] }), { type: "decided", heard: 2, decision: { holds: "aside", wants: "undo" } }, 10);
+	assert.ok(first.every(({ type }) => type === "know"));
+	const sentTo = (event: Event) => step(undone, event, 20)[1].flatMap((effect) => (effect.type === "deliver" ? [[effect.answer.item, effect.answer.takesBack ?? false]] : []));
+	assert.deepEqual(sentTo({ type: "sent", answer }), [["a", true], [HYPERVISOR.id, false]]);
+	assert.deepEqual(sentTo({ type: "refused", answer, why: "gone" }), [[HYPERVISOR.id, false]]);
+});
+
 test("an item is named by words of its title that no other item has, close together, however they are bent, or by its session's code; not by a word that falls in long talk", () => {
 	const gate = { id: "a", title: "Let the search gate into the main branch?", material: "", code: "k7m4" };
 	const all = [gate, { id: "b", title: "Which branch is cut first?", material: "The main one, or the other." }];
@@ -203,6 +219,36 @@ test("an item is named by words of its title that no other item has, close toget
 	assert.ok(named("Tell K seven, M four that it's fine."));
 	assert.ok(!named("The main branch is fine."), "words that another item has too");
 	assert.ok(!named("And then I would like to search through all of these days with you and see what I could do in the next two hours or so"));
+});
+
+test("a new talk remembers the last: what he put off then is not brought up until it changes, and the hypervisor finds each talk in its inbox", async (t) => {
+	const dir = mkdtempSync(path.join(process.env.HOME!, "talks-"));
+	const [notice] = INDEX.units.filter(({ unit }) => unit === APP);
+	const hub = (headline: string) => ({ "/api/hub": { ...INDEX, units: [{ ...notice, asks: [{ ...notice!.asks[0], headline }] }] } });
+	await t.test("he puts it off", async (t) => {
+		const { pass, has, hears, talk, told, hub: sessions } = await talking(t, {}, [{ holds: "aside", wants: "putoff" }], { dir });
+		await pass("the first item", has("Does a third failure tell the user?"));
+		hears().heard("I'll look at that at my desk.");
+		await pass("word that it rests", has(/is put off/));
+		talk.stop();
+		await talk.over;
+		assert.match(told.at(-1)!, /talk by voice.*max: I'll look at that at my desk\./s);
+		assert.deepEqual(sessions.posted, [], "no session hears of it");
+	});
+	await t.test("the next talk", async (t) => {
+		const { given, pass, talk } = await talking(t, hub("Does a third failure tell the user?"), [], { dir });
+		await pass("the first word", () => given.length);
+		assert.match(given[0]!, /talks you two had before.*max: I'll look at that at my desk\./s);
+		assert.match(given[0]!, /"say":"Nothing else waits on him/);
+		talk.stop();
+		await talk.over;
+	});
+	await t.test("the one after it changed", async (t) => {
+		const { pass, has, talk } = await talking(t, hub("Does a fourth failure tell the user?"), [], { dir });
+		await pass("the item", has(/"say":"Bring this up now.*fourth failure/s));
+		talk.stop();
+		await talk.over;
+	});
 });
 
 test("a voice that breaks off again and again is tried ever less often, and the page says why", async (t) => {
@@ -225,7 +271,7 @@ test("a voice that breaks off again and again is tried ever less often, and the 
 });
 
 test("a line that does not open is tried again, and what he says meanwhile opens none beside it", async (t) => {
-	const { given, pass, has, hears, talk } = await talking(t, {}, [], 2);
+	const { given, pass, has, hears, talk } = await talking(t, {}, [], { refused: 2 });
 	const opened = () => given.filter((text) => text.startsWith("open")).length;
 	await pass("the line", () => (talk.stirred(), hears()));
 	hears().said("Does a third failure tell the user?");
