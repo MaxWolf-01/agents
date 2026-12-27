@@ -74,7 +74,6 @@ export default function (pi: ExtensionAPI) {
 		const resumed = event.reason === "startup" && !parent && ctx.sessionManager.getEntries().some((entry) => entry.type === "message"); // as `--session` leaves it
 		if (ctx.hasUI) ctx.ui.setStatus("mx", undefined);
 		if (resumed || event.reason === "resume") await hook(ctx, "session_start", { reason: "resume" });
-		else if (event.reason === "startup") await hook(ctx, "session_start", { reason: "startup" });
 	});
 	pi.on("input", async (event, ctx) => {
 		const { context, refuse } = await hook(ctx, "input", { prompt: event.text, ...came });
