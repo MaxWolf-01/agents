@@ -5875,14 +5875,19 @@ def enter_presses_the_queue_button_it_is_on(w: World) -> None:
             lambda: [in_hand(w), w.view.locator("#queue-overlay.on").count() == 1])
 
 
+def row_name(w: World, session: str) -> tuple[float, float]:
+    """A point on the session's name on the rail, read in one step, since a redraw takes away a row found a step before."""
+    at = w.view.evaluate(f"(({{x, y}}) => [x + 10, y + 5])(document.querySelector('#units button[data-session=\"{session}\"] .name').getBoundingClientRect())")
+    return at[0], at[1]
+
+
 @scenario
 def a_click_across_a_redraw(w: World) -> None:
     """The rail is drawn anew on every event of the hub's; one that lands between the press and the release of a click on
     a session's row leaves the click whole."""
-    w.hears(w.second)  # drawn before its row is measured, which a redraw takes away
+    w.hears(w.second)
     v = w.view
-    row = v.locator(f'#units button[data-session="{SECOND}"] .name').bounding_box()
-    v.mouse.move(row["x"] + 10, row["y"] + 5)
+    v.mouse.move(*row_name(w, SECOND))
     v.mouse.down()
     w.hears(lambda: w.registered(SECOND, time.time(), "busy"))
     v.mouse.up()
@@ -5903,9 +5908,8 @@ def a_press_that_makes_no_click_leaves_the_rail_live(w: World) -> None:
     name.click(button="right")
     w.registered(SECOND, time.time(), "busy")
     settles("the rail goes on after a right click", "busy", state)
-    w.settle()
-    at, beside = name.bounding_box(), v.locator("#session-frames iframe:visible").first.bounding_box()
-    v.mouse.move(at["x"] + 10, at["y"] + 5)
+    beside = v.locator("#session-frames iframe:visible").first.bounding_box()
+    v.mouse.move(*row_name(w, SECOND))
     v.mouse.down()
     v.mouse.move(beside["x"] + 40, beside["y"] + 40, steps=5)
     v.mouse.up()
