@@ -1391,6 +1391,19 @@ tmux send-keys -t "=job-jt-ctrlz-asks:" Enter
 told jt-ctrlz-asks
 check "and once the command was continued and has ended, the agent hears of that end alone, with its exit" \
     "4|Job jt-ctrlz-asks ended with exit 4 after … s" "$(exit_in jt-ctrlz-asks)|$(heard | sed 's/: `.*//')"
+# Stopped by a signal where it never asked: Ctrl-Z in the pane goes to the runner then.
+"$job" run jt-stop-asks -- bash -c 'echo $$ > "$0"; stty echo < /dev/tty; read -r -p "answer: " a < /dev/tty' "$scratch/stop-asks" >/dev/null
+await jt-stop-asks "answer:"
+press_ctrlz jt-stop-asks "$(runner jt-stop-asks)"
+"$job" run jt-stop-plain -- bash -c 'echo $$ > "$0"; echo ready; while :; do sleep 0.1; done' "$scratch/stop-plain" >/dev/null
+await jt-stop-plain ready
+kill -STOP "$(cat "$scratch/stop-plain")"
+for how in asks plain; do
+    state=$(ps -o state= -p "$(cat "$scratch/stop-$how")")
+    "$job" stop "jt-stop-$how" >/dev/null 2>&1
+    check "job stop ends a stopped command with the exit it makes of the TERM: $how" "T|0|143" "$state|$?|$(exit_in "jt-stop-$how")"
+    "$job" rm "jt-stop-$how" >/dev/null
+done
 # A call with no window is a spawned session's, which no message reaches.
 asked=$(as_agent timeout 20 "$job" call jt-call-asks-spawned --no-window -- bash -c 'read -r a < /dev/tty')
 check "a call with no window whose command waits for input returns at once, and promises no message" \

@@ -749,12 +749,16 @@ cmd_exec() {
         set -m
         "${wrap[@]}" bash -c 'PERL_BADLANG=0 exec perl -e "$@" </dev/null 2>&1' job-exec "$in_env" "$dir/env" "$@" >&"$out" {out}>&- {tell}>&- {said}<&- &
         command=$!
+        # Ignored only now, as the command would inherit it. A trap would interrupt `wait` while the same TERM ends the
+        # command, and bash can then lose the exit it was reaping and wait for good.
+        # What the runner starts meanwhile inherits it too, so `waits_on_max` gives its children TERM's default back.
+        trap '' TERM
         exec {out}>&-
         trap 'hand_on INT' INT
         trap 'hand_on HUP' HUP
         await_command "$@"
         # What the command left running stays when the session closes.
-        trap : INT HUP
+        trap : INT HUP TERM
         set +m
         echo >&"$tell"
     fi
@@ -948,6 +952,9 @@ await_command() {
         esac
         rc=$?
     done
+    # The command can have ended just after a `wait` that told of its stop (SIGSTOP to SIGTTOU).
+    # Not asked again after a `wait` that a trap interrupted: bash may have lost that exit, and would wait for good.
+    (( rc < 147 || rc > 150 )) || { wait "$command"; rc=$?; }
     [ -n "$in_front" ] || return
     # What the command left running is not to get the pane's signals.
     terminal_to $$
@@ -974,7 +981,7 @@ waits_on_max() {
     [ "$notifies" = 1 ] && return
     # To the pane alone, which is where max answers. A command stopped for the terminal can have its prompt out already.
     # A call has not said yet whose it is; what is learned here is there for it.
-    [ "$call" = 0 ] || learn_as_caller >/dev/null 2>&1 &
+    [ "$call" = 0 ] || { trap - TERM; learn_as_caller; } >/dev/null 2>&1 &
     local ends asking
     ends_in "$ANSWER_WAIT"
     await_answer "$ends"
@@ -986,7 +993,7 @@ waits_on_max() {
     # The notification goes first and the mark last: a call returns on the mark, and by then max has been told.
     if command -v notify >/dev/null; then
         notifies=1
-        as_caller env TMUX="$socket,$server_pid,${session_id#?}" notify raise "job-$name" --tmux "$session" "job $name waits for you" "$(printf '%s' "$*" | redact)" 2>/dev/null
+        as_caller env --default-signal=TERM TMUX="$socket,$server_pid,${session_id#?}" notify raise "job-$name" --tmux "$session" "job $name waits for you" "$(printf '%s' "$*" | redact)" 2>/dev/null
     fi
     set_meta tty 1
 }
@@ -1471,6 +1478,8 @@ cmd_stop() {
     # A signal to each group reaches the runner, the command and what the command started.
     for group in $(job_groups "$pid"); do
         kill -TERM -- "-$group"
+        # A stopped process takes the TERM once it is continued. One the TERM ended already is no error.
+        kill -CONT -- "-$group" 2>/dev/null
     done
     ends_in 30
     until_event job "$dir" ends "$ends"
