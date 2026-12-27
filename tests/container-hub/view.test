@@ -5378,7 +5378,7 @@ def a_peer_down(w: World) -> None:
         notices = lambda page: page.evaluate("""[...document.querySelectorAll('#session-frames > .current iframe, #work iframe')]
           .filter(f => f.getAttribute('src')?.startsWith('/h/laptop/') && !f.closest('.figure')).map(f => {
             const d = f.contentDocument, own = d?.querySelector('meta[name="hub-unreachable"]');
-            return [f.getAttribute('src').split('/').pop(), own ? d.querySelector('h1').textContent : null];
+            return [f.getAttribute('src').split('/').pop(), own ? d.querySelector('h1')?.textContent ?? null : null];
           }).concat([...document.querySelectorAll('#work .figure')].filter(b => b.querySelector('img').getAttribute('src')?.startsWith('/h/laptop/'))
             .map(b => ['figure.svg', b.querySelector('.unreachable')?.contentDocument?.querySelector('h1')?.textContent ?? null])).sort()""")
         figures = lambda page: page.evaluate("document.querySelectorAll('#work .figure img').length")
