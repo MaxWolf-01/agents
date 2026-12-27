@@ -3602,8 +3602,8 @@ def the_plans_rings(w: World) -> None:
 
 @scenario
 def an_account_shown_draws_the_rail_once(w: World) -> None:
-    """A click on an account's name stays quick: the workspace mounts each of the account's pages, and tells of every
-    one, but the rail is drawn once for the click."""
+    """A click on an account's name stays quick, a read of the hub while it was hidden notwithstanding: the workspace
+    mounts each of the account's pages, and tells of every one, but the rail is drawn once for the click."""
     v = w.view
     work = "77777777-0000-4000-8000-000000000077"  # a second account, so that each account's name is a toggle
     w.registered(work, w.t0 - 307, account=".claude-work")
@@ -3622,6 +3622,8 @@ def an_account_shown_draws_the_rail_once(w: World) -> None:
     }"""
     check("hiding its account draws the rail once", 1, v.evaluate(click, account))
     settles("...its pages out of the workspace", 0, pages)
+    w.registered(work, time.time(), "busy", account=".claude-work")
+    settles("...and the hub read again meanwhile", "busy", lambda: v.evaluate(f"wc.state.units.find((u) => u.unit === {json.dumps(work)}).state"))
     check("showing the account again draws the rail once", 1, v.evaluate(click, account))
     check("...every page of the unit back in the workspace before the click returned", before, pages())
 
