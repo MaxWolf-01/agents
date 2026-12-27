@@ -215,6 +215,15 @@ test("what he adds to an answer that waits for his yes joins it whole, also wher
 	assert.equal(state.holding?.answer.words, "Release it. And have them write the notes.");
 });
 
+test("what is let go unanswered, with what he had added to it, is part of no later answer", () => {
+	const answer = { item: "a", words: "Do it.", asked: "" };
+	const open = heard(["Do it.", "Every week.", "Hm."], { line: "open", heard: 3, read: 2, reading: 3, seen: 2, fresh: 3, taken: 1, pending: { answer, from: 1, after: 1, lasting: false, unmeant: true }, holding: { answer: { ...answer, words: "Do it. Every week." }, from: 1, to: 2, due: 0 } });
+	const [rested, [gone]] = step(open, { type: "tick" }, 60_000);
+	assert.ok(gone?.type === "deliver" && gone.answer.item === HYPERVISOR.id && gone.answer.words === "Do it. Every week.", JSON.stringify(gone));
+	const [next] = step(rested, { type: "decided", heard: 3, decision: { holds: "hypervisor", from: 2, wants: "nothing" } }, 60_001);
+	assert.equal(next.holding?.answer.words, "Hm.");
+});
+
 test("what he takes back while the hub still has it is taken back once it has arrived, and goes nowhere where it does not", () => {
 	const answer = { item: "a", words: "Merge it.", asked: "" };
 	const [undone, first] = step(heard(["Merge it.", "No, not for them."], { line: "open", heard: 2, reading: 2, taken: 1, sending: [answer] }), { type: "decided", heard: 2, decision: { holds: "aside", wants: "undo" } }, 10);

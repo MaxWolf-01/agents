@@ -506,7 +506,7 @@ function unsent(state: State): ({ answer: Answer } & Doubts) | undefined {
 /** Lets go of an answer he did not say yes to. One that may not have been meant for its item is for the hypervisor, but for what a revert does not undo: that goes nowhere. */
 function unsaid(state: State): [State, Effect[]] {
 	const { answer, lasting, unmeant } = unsent(state)!;
-	const free: State = { ...state, holding: undefined, pending: undefined, ...(unmeant ? { raised: { ...state.raised, [answer.item]: Infinity } } : {}) };
+	const free: State = { ...state, holding: undefined, pending: undefined, taken: Math.max(state.taken, state.holding?.to ?? 0), ...(unmeant ? { raised: { ...state.raised, [answer.item]: Infinity } } : {}) };
 	return unmeant && !lasting ? deliver(free, instead(state, answer)) : [free, []];
 }
 const instead = (state: State, { words, asked, item }: Answer): Answer => ({ item: HYPERVISOR.id, words, asked, instead: title(state, item) });
