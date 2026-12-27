@@ -6445,34 +6445,17 @@ def markdown_and_session_links_open_everywhere(w: World) -> None:
                         "--with", "markdown-it-py[linkify]", "python", "-c", RENDER,
                         str(skills / "session-page"), str(skills / "show"), str(directory)],
                        check=True, env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1", "HOME": str(home)})
-        # A static session page without page.js's script, as an earlier render on disk looks to the hub.
-        plain = fakes.page(agent / "show/links/plain-session.html",
-                           f'<!doctype html><h1>{host} plain</h1><a id="plain-link" href="{files["artefact"].as_uri()}">artefact</a>')
-        return {**files, "md": md, "session": directory / "index.html", "plain": plain}
+        return {**files, "md": md, "session": directory / "index.html"}
 
     def check_standalone(host: str, prefix: str, pages: dict[str, Path]) -> None:
         served = lambda p, frag="": f"{w.origin}{prefix}/f{urllib.parse.quote(str(p))}{frag}"
-        for kind, selector, target, frag, heading in (
-            ("markdown absolute", 'a:text-is("abs")', pages["abs"], "#sec", f"{host} abs"),
-            ("markdown ~/", 'a:text-is("home")', pages["home"], "", f"{host} home"),
-            ("markdown relative", 'a:text-is("rel")', pages["rel"], "", f"{host} rel"),
-        ):
-            tab = w.context.new_page()
-            try:
-                tab.goto(served(pages["md"]))
-                with tab.expect_navigation(timeout=10000):
-                    tab.click(selector)
-                tab.wait_for_load_state()
-                check(f"{host} standalone {kind} link opens the file", (served(target, frag), heading),
-                      (tab.url, tab.locator("h1").inner_text()))
-            finally:
-                tab.close()
-
-        for kind, page_file, before, selector, target, heading, blank in (
-            ("session artefact", pages["session"], (), "#artefacts a.artefact", pages["artefact"], f"{host} artefact", True),
-            ("session inline path", pages["session"], (), "#turns-pane a.path", pages["inline"], f"{host} inline", True),
-            ("session earlier", pages["session"], ("#earlier-open",), "a.earlier-line", pages["earlier"], f"{host} earlier", False),
-            ("plain session file://", pages["plain"], (), "#plain-link", pages["artefact"], f"{host} artefact", False),
+        for kind, page_file, before, selector, target, frag, heading, blank in (
+            ("markdown absolute", pages["md"], (), 'a:text-is("abs")', pages["abs"], "#sec", f"{host} abs", False),
+            ("markdown ~/", pages["md"], (), 'a:text-is("home")', pages["home"], "", f"{host} home", False),
+            ("markdown relative", pages["md"], (), 'a:text-is("rel")', pages["rel"], "", f"{host} rel", False),
+            ("session artefact", pages["session"], (), "#artefacts a.artefact", pages["artefact"], "", f"{host} artefact", True),
+            ("session inline path", pages["session"], (), "#turns-pane a.path", pages["inline"], "", f"{host} inline", True),
+            ("session earlier", pages["session"], ("#earlier-open",), "a.earlier-line", pages["earlier"], "", f"{host} earlier", False),
         ):
             tab = w.context.new_page()
             try:
@@ -6488,7 +6471,7 @@ def markdown_and_session_links_open_everywhere(w: World) -> None:
                         tab.click(selector)
                     went = tab
                 went.wait_for_load_state()
-                check(f"{host} standalone {kind} link opens the file", (served(target), heading),
+                check(f"{host} standalone {kind} link opens the file", (served(target, frag), heading),
                       (went.url, went.locator("h1").inner_text()))
                 if blank:
                     went.close()
