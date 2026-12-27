@@ -68,12 +68,21 @@ with sync_playwright() as pw:
     report.bring_to_front()
     report.keyboard.press("I")
     seen["opened by key, the keyboard is on"] = report.evaluate("document.activeElement.ariaLabel")
-    report.keyboard.press("ArrowRight")
-    seen["arrowed"] = [report.evaluate("document.activeElement.ariaLabel"), worn(report)]
+    def arrow(*keys):
+        for key in keys: report.keyboard.press("Arrow" + key)
+        return report.evaluate("document.activeElement.ariaLabel ?? document.activeElement.className")
+    seen["arrowed"] = [arrow("Up"), worn(report)]
+    seen["across"] = [arrow("Left"), arrow("Right"), arrow("Right"), arrow("Right")]
+    seen["down"] = [arrow("Down"), arrow("Right"), arrow("Down"), worn(report), arrow("Down")]
+    seen["back up"] = [arrow("Up"), arrow("Up"), arrow("Up")]
+    seen["after a move across"] = [arrow("Left"), arrow("Down"), arrow("Up")]
+    arrow("Down")
+    report.keyboard.press("Shift+Tab")
+    seen["after a tab"] = arrow("Down", "Up")
     report.keyboard.press("Escape")
     seen["escaped"] = [worn(report), report.locator(".scheme-card:popover-open").count()]
     report.keyboard.press("I")
-    for _ in range(2): report.keyboard.press("ArrowRight")
+    arrow("Up", "Right")
     report.keyboard.press("Enter")
     report.keyboard.press("Escape")
     seen["picked by key"] = worn(report)
@@ -171,6 +180,11 @@ def test_a_scheme_is_shown_picked_kept_and_followed(browser, playwright, tmp_pat
 
     assert seen["opened by key, the keyboard is on"] == "House, by day"
     assert seen["arrowed"] == ["House, by night", "night: house"]
+    assert seen["across"] == ["House, by night", "Slate, by night", "Soot, by night", "Soot, by night"], "a row has two ends"
+    assert seen["down"] == ["House, by day", "House, by day", "every", "day: house", "every"], "the shorter row's last, then the button, and no further"
+    assert seen["back up"] == ["House, by day", "Soot, by night", "Soot, by night"], "the column the way down left"
+    assert seen["after a move across"] == ["Slate, by night", "House, by day", "Slate, by night"]
+    assert seen["after a tab"] == "Soot, by night"
     assert seen["escaped"] == ["day: house", 0]
     assert seen["picked by key"] == "night: slate"
     assert seen["i"] == "day: house", "and the system's own half of the day is no pick, so the page follows the system from it"

@@ -19,6 +19,7 @@
   try { if (location.protocol !== "file:") store = localStorage } catch {}
   let asked = ["day", "night"].find((half) => half === new URLSearchParams(location.search).get("theme"))
   let preview = {}, card
+  let column // the one a way up or down began in, which a shorter row on it cuts short
 
   /* What is worn: { mode: "day" | "night", day: a scheme, night: a scheme }. A record in the store holds any of the
      three, and the page's own kind goes before every page's. */
@@ -131,6 +132,7 @@
       + `<button type="button" class="every"></button>`
     const over = (e) => { const el = e.target.closest("[aria-pressed]"); wear(el ? { mode: el.dataset.half, [el.dataset.half]: el.value } : {}) }
     for (const type of ["pointerover", "focusin"]) card.addEventListener(type, over)
+    card.addEventListener("focusin", () => { column = undefined })
     for (const type of ["pointerleave", "focusout"]) card.addEventListener(type, () => wear({}))
     card.addEventListener("click", (e) => {
       const el = e.target.closest("button")
@@ -138,11 +140,17 @@
       else if (el) pick({ mode: el.dataset.half, [el.dataset.half]: el.value })
     })
     card.addEventListener("keydown", (e) => {
-      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key], all = samples()
+      const across = { ArrowLeft: -1, ArrowRight: 1 }[e.key], down = { ArrowUp: -1, ArrowDown: 1 }[e.key]
+      const rows = [...[...card.querySelectorAll("div")].map((row) => [...row.querySelectorAll("button")]), [every()]]
+      const row = rows.findIndex((row) => row.includes(document.activeElement)), at = rows[row].indexOf(document.activeElement)
       if (["Enter", " "].includes(e.key)) return e.stopPropagation() // the button's own, and no key of the page's
       if (e.key === "Escape") card.hidePopover()
-      else if (step) all.at((all.indexOf(document.activeElement) + step) % all.length).focus()
-      else return
+      else if (across) rows[row][at + across]?.focus()
+      else if (down) {
+        const keep = column ?? at, to = rows[row + down]
+        to?.[Math.min(keep, to.length - 1)].focus()
+        column = keep
+      } else return
       e.preventDefault()
       e.stopPropagation()
     })

@@ -2107,7 +2107,7 @@ const KEYS = [
   { acts: { z: () => toggleMaximize() }, words: "the focused panel over the whole window, the sidebars out of sight, and back, as a double-click on a panel's tabs does for that panel; with the keyboard in the session page or its box, the session page over the whole window. Moving the keyboard to another pane, ctrl+alt+a or s, or another orchestrator brings everything back" },
   { acts: { u: () => cycleTab(-1), i: () => cycleTab(1) }, shift: false, words: "previous, next tab in the panel" },
   { acts: { u: () => { $("limits").focus(); showLimits(); } }, shift: true, words: "every limit of every plan, as a click on the rings beside the hub's name shows them, tab then to an account's name, which hides its orchestrators; again, or esc, away" },
-  { acts: { i: () => { if (SIDES.rail.classList.contains("folded")) toggleRail(); $("scheme").click(); } }, shift: true, words: "the hub's colour scheme, picked on a card at the rail's foot: ← → to another, enter keeps it, esc away. Each kind of page keeps a pick of its own" },
+  { acts: { i: () => { if (SIDES.rail.classList.contains("folded")) toggleRail(); $("scheme").click(); } }, shift: true, words: "the hub's colour scheme, picked on a card at the rail's foot: ← → to another, ↑ ↓ between night, day and the button under them, enter keeps it, esc away. Each kind of page keeps a pick of its own" },
   { keys: "i, I", words: "with the keyboard in no page or field: the hub by day or by night, and the same card" },
   { acts: { w: closeFocused }, shift: false, words: "minimize the page (–); the session page still lists it" },
   { keys: "click its line", words: "in the session page's artefact column: the page back in its pane, or, for one that refuses to be framed (↗), a browser tab" },
