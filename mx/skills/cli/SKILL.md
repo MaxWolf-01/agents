@@ -29,6 +29,21 @@ The test: would the sentence still hold for a caller using this tool in a differ
 
 A CLI emits JSON and leaves other formats to the consumer's `jq` (`@csv`, `@tsv`), rather than building in converters. Its consumers are callers the repo cannot see, so an output flag stays whether or not anything in the tree passes it today.
 
+### Each answer leads to the next
+
+An answer holds what its reader needs to go on, and says how to get the rest: HATEOAS, REST's rule that a response carries the links to what can be done next, held for a command line.
+
+- **What decides the reader's next step is in the answer**: what is still to come, what was left out and how much of it, what was not done and why.
+- **The rest is one command away, and the answer names it**, filled in for this case: `job log build`, where "see the log" leaves the reader to find out how.
+- **It speaks of the caller's things**, a job, a ticket, a session, so that nobody has to know which file, process or host lies behind them to act on it.
+
+The test: would the reader do something else for knowing it? If not, it stays behind the command that shows it.
+
+```text
+BAD:  Job build is still running, 50 min after it started.
+GOOD: Job build is still running, 50 min after it started. `job log build` shows its output. The next reminder comes 4 h after it started, at 22:05.
+```
+
 ### Default output: for a person
 
 A command's default output is styled for a person at a terminal: one accent colour plus dim secondary text, status words in a small fixed palette, columns aligned to the terminal's width, a summary line, and errors that name the fix. It turns plain when stdout is not a terminal, under `--plain`, and when `NO_COLOR` is set.
