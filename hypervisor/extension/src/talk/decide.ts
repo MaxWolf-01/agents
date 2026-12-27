@@ -3,7 +3,7 @@
 
 import type { Decision, State } from "./core.ts";
 import { itemOf, opensWith } from "./core.ts";
-import { outward } from "./outward.ts";
+import { outwardLines } from "./outward.ts";
 
 /** How many of the talk's last lines are read. */
 const LINES = 16;
@@ -57,7 +57,7 @@ export function asked(state: State) {
 		hand && `The one in hand, whole:\n${hand.material}`,
 		state.pending && `His answer "${state.pending.answer.words}" is held back until he says yes to it. The assistant was told after line ${state.pending.after} to say back what will be done.`,
 	];
-	const transcript = lines.map((line) => `${line.n} ${line.who === "max" ? `max${line.n > state.taken ? "" : " (passed on already)"}` : "assistant"}: ${outward(line.text.trim(), "(something about his work)")}`);
+	const transcript = lines.map((line) => `${line.n} ${line.who === "max" ? `max${line.n > state.taken ? "" : " (passed on already)"}` : "assistant"}: ${line.text.trim()}`);
 	const latest = his.at(-1);
 	const questions: Question[] = [
 		{
@@ -80,8 +80,8 @@ export function asked(state: State) {
 				{ value: "next", description: "To skip or leave this one, or to be told of the next. Work that is to be done next is none of it." },
 				{ value: "later", description: "To be left alone for now: not now, later, he has to concentrate on the game. Thinking the question over is nothing." },
 				{ value: "show", description: "To have the page opened: show me, open it, let me see it." },
-				{ value: "ask", description: "To be told something: any question, how it looks or works included, or something to look up." },
-				{ value: "end", description: "To end the talk: that is all, goodbye, bye, stop listening, also after an answer." },
+				{ value: "ask", description: "To be told something: any question, how it looks or works included, or something to look up; also where he first cut the assistant off with a stop or a wait." },
+				{ value: "end", description: "To end the talk: that is all, goodbye, bye, stop listening, also after an answer. A stop before a question only cuts the assistant off." },
 			],
 		},
 		...(items.length > 1 ? [{ type: "choice" as const, name: "item", instructions: "Which item are max's latest words about? The one in hand, unless he names another.", choices: items.map((item, i) => ({ value: String(i + 1), description: item.title })) }] : []),
@@ -95,8 +95,8 @@ export function asked(state: State) {
 				]
 			: []),
 	];
-	const text = (role: string, body: string) => ({ role, content: [{ type: "input_text", text: outward(body, "(something about his work)") }] });
-	return { items: items.map(({ id }) => id), input: [text("developer", context.filter(Boolean).join("\n")), text("user", [...transcript, latest && `\nmax's latest words, which the questions are about: ${latest.n} "${latest.text.trim()}"`].filter(Boolean).join("\n"))], questions };
+	const text = (role: string, parts: (string | false | undefined)[]) => ({ role, content: [{ type: "input_text", text: outwardLines(parts.filter(Boolean).join("\n"), "(something about his work)") }] });
+	return { items: items.map(({ id }) => id), input: [text("developer", context), text("user", [...transcript, latest && `\nmax's latest words, which the questions are about: ${latest.n} "${latest.text.trim()}"`])], questions };
 }
 
 /** `handed` is whether the voice, which heard them, took them for something to pass on. */

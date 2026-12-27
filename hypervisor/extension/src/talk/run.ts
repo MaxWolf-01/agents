@@ -6,6 +6,7 @@ import type { HubConfig, Item, Queue } from "../queue.ts";
 import { type Decision, due, type Effect, type Event, itemOf, left, materialOf, opensWith, start, type State, step, toBrief } from "./core.ts";
 import { deliver, follow } from "./hub.ts";
 import type { Mind } from "./mind.ts";
+import { namesWork } from "./outward.ts";
 import { type Sound, type Voice, type VoiceLine } from "./voice.ts";
 import { toTell } from "./waiting.ts";
 
@@ -78,6 +79,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 	let state = start(clock());
 	let items = new Map<string, Item>();
 	let line: VoiceLine | undefined;
+	let opening: Promise<void> | undefined;
 	let queued: Effect[] = [];
 	let timer: NodeJS.Timeout | undefined;
 	/** What the lines closed before this one cost, and this one. */
@@ -144,7 +146,8 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 	const run = (effect: Effect, event: Event) => {
 		switch (effect.type) {
 			case "open":
-				return void open(effect.say);
+				opening = open(effect.say);
+				return;
 			case "instruct":
 			case "know":
 			case "tell":
@@ -170,7 +173,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 					},
 					(error: Error) => {
 						log({ refused: item.id, why: error.message });
-						if (!running) gone.push({ item: item.title, words, fate: "unsent", why: error.message });
+						if (state.over) gone.push({ item: item.title, words, fate: "unsent", why: error.message });
 						dispatch({ type: "refused", answer: effect.answer, why: error.message });
 					},
 				);
@@ -197,7 +200,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 			instructions: [config.prompt.trim(), `It is ${new Date(clock()).toString()}.`, material.length ? `What waits on him, the most important first${more > 0 ? `, and ${more} more after these` : ""}:\n\n${material.join("\n\n")}` : "Nothing waits on him now."].join("\n\n"),
 			history: state.lines.slice(-HISTORY).map(({ who, text }) => ({ who, text })),
 			say,
-			terms: termsOf([...items.values()], material),
+			terms: termsOf([...items.values()].filter((item) => !namesWork(item)), material),
 		};
 		for (let tries = 1; running; tries++) {
 			try {
@@ -253,9 +256,11 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 
 	/** Ends, once the voice has said its `farewell` and every answer under way has arrived or not. */
 	const end = async (farewell: boolean) => {
-		running = false;
 		clearTimeout(timer);
 		following.abort();
+		// The last word may need a line of its own: an answer that did not arrive after he hung up.
+		if (farewell) await opening;
+		running = false;
 		const from = clock();
 		// Nothing tells when a voice has finished: its last word is a while ago.
 		while (farewell && line && clock() < from + FAREWELL_MS && clock() < Math.max(from, lastSaid) + SAID_MS) await new Promise((next) => setTimeout(next, 200));

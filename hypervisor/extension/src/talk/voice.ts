@@ -2,7 +2,7 @@
 // same for each, so another one is one more file like `gpt-live.ts` or `cascade.ts`, and a line in `voices.ts`.
 // The sound itself is the page's: over WebRTC straight between the page and the service, or as PCM through this process.
 
-import { namesWork } from "./outward.ts";
+import { namesWork, outwardLines } from "./outward.ts";
 
 /** What a line opens with. */
 export interface Opening {
@@ -50,14 +50,14 @@ export interface Voice {
 	open(opening: Opening, sound: Sound, hears: Hears): Promise<VoiceLine>;
 }
 
-const KEPT_BACK = "This is about his work, so it cannot be said here: tell him that it is on the page.";
+const KEPT_BACK = "(A line about his work is left out here. If he asks for it, tell him that it is on the page.)";
 
 /** `voice`, given nothing that names max's work. Every voice is opened through this. */
 export function guarded(voice: Voice): Voice {
-	const safe = (text: string) => (namesWork(text) ? KEPT_BACK : text);
+	const safe = (text: string) => outwardLines(text, KEPT_BACK);
 	return {
 		async open({ instructions, history, say, terms }, sound, hears) {
-			const kept = { instructions: instructions.split("\n").filter((line) => !namesWork(line)).join("\n"), history: history.filter((line) => !namesWork(line)), say: safe(say), terms: terms.filter((term) => !namesWork(term)) };
+			const kept = { instructions: safe(instructions), history: history.filter((line) => !namesWork(line)), say: safe(say), terms: terms.filter((term) => !namesWork(term)) };
 			const line = await voice.open(kept, sound, hears);
 			return { instruct: (text) => line.instruct(safe(text)), know: (text, ask) => line.know(safe(text), ask), tell: (text, ask) => line.tell(safe(text), ask), close: () => line.close() };
 		},
