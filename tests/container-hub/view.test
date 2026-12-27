@@ -4198,6 +4198,7 @@ def the_place_menu_goes_with_its_page(w: World) -> None:
     until(lambda: w.current() == ended and held, "the session page on its way")
     menus = lambda: v.evaluate("""[document, ...[...document.querySelectorAll('#session-frames iframe')].map((f) => f.contentDocument)]
         .map((d) => d?.querySelectorAll('#hub-place').length ?? 0)""")
+    v.locator("#session-account .hub-chip").click()
     settles("the menu opens in the row over the sidebar", ["profile", "claude*", "other", "host"],
             lambda: [row.rstrip("*") if i > 2 else row for i, row in enumerate(v.evaluate(MENU) or [])][:4])
     check("...there alone", 1, menus()[0])
@@ -4206,7 +4207,7 @@ def the_place_menu_goes_with_its_page(w: World) -> None:
     v.unroute(page)
     settles("once the page has loaded, the one menu is the page's", (True, [0, 1]),
             lambda: (v.evaluate(f"{PLACE} !== document"), [menus()[0], sum(menus()[1:])]))
-    v.evaluate(f"{PLACE}.querySelector('#hub-place .row:not([aria-current])').focus()")
+    settles("...the keyboard with it", True, lambda: v.evaluate(f"!!{PLACE}.activeElement?.closest('#hub-place, #session-account')"))
     v.keyboard.press("Escape")
     settles("...which esc closes", 0, lambda: sum(menus()))
 

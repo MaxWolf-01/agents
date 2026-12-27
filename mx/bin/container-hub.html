@@ -5835,11 +5835,12 @@ function drawPlace(U, doc, where) {
   const chip = label.querySelector(".hub-chip");
   chip.setAttribute("aria-expanded", String(open));
   if (open) {
-    if (moveMenu.doc !== doc) { // opened before the page was there, or in the one it was: it goes along
-      moveMenu.doc.getElementById("hub-place")?.remove();
-      moveMenu.doc = doc;
-    }
+    const menu = moveMenu.doc === doc ? null : moveMenu.doc.getElementById("hub-place"); // opened before this page was there: it goes along
+    const at = menu && moveMenu.doc.activeElement?.closest("#hub-place, #session-account") && moveMenu.doc.activeElement;
+    menu?.remove();
+    moveMenu.doc = doc;
     drawMenu(U, doc, chip);
+    if (at) (doc.querySelector(`#hub-place [data-what="${CSS.escape(at.dataset.what ?? "")}"]`) ?? chip).focus();
   }
 }
 const dotOf = (el, colour) => { const d = el("span", { className: "hub-dot" }); return colour ? inked(d, colour) : d; };
