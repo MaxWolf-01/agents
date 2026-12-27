@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import agent_repo
+import employers
 import thread_reader_check as checking
 
 ONE, TWO = "1aaaaaaa-0000-0000-0000-000000000000", "2bbbbbbb-0000-0000-0000-000000000000"
@@ -29,6 +30,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """An account with two sessions in the lamp project; the first alone wrote handoffs, the one committed last at the time 300."""
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     monkeypatch.setattr(checking.reader, "homes", lambda: [tmp_path / "claude"])
+    monkeypatch.setattr(employers, "PROFILES", tmp_path / "no-profiles.json")
     monkeypatch.setattr(agent_repo, "main_checkout", lambda start: None)
     (tmp_path / "lamp" / "agent" / "tickets").mkdir(parents=True)
     for session in (ONE, TWO):
@@ -107,7 +109,7 @@ def test_the_command_prints_what_was_found_missed_and_raised_for_nothing(given: 
     assert "known threads found 1 of 2; the trial found 1.5 of them" in out and "missed A lamp that sings" in out
     assert "raised for nothing 1; the trial raised 0.5" in out and "other judged threads 1" in out
     assert "new, to be judged 1" in out and '"sing to me"' in out and "NOT THE WORDS OF THE USER" in out and "words not the user's 1" in out
-    assert "taken for the work of an employer" in out
+    assert "taken for the work of an employer: the model takes it for that" in out
 
 
 def test_the_command_without_verdicts_compares_with_nothing(given: list[str], monkeypatch: pytest.MonkeyPatch, capsys) -> None:

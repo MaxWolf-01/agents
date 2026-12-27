@@ -23,6 +23,7 @@ import pytest
 from hypothesis import given, strategies as st
 
 import agent_repo
+import employers
 import found_threads
 import pickup
 import session_page
@@ -111,7 +112,8 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", NEW)
     monkeypatch.setenv("JOB_STATE_DIR", str(tmp_path / "jobs"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr(reader, "WORK", tmp_path / "work")
+    monkeypatch.setattr(employers, "WORK", tmp_path / "work")
+    monkeypatch.setattr(employers, "PROFILES", tmp_path / "profiles.json")
     for session, before in ((OLD, ""), (NEW, OLD), (THIRD, OLD)):
         directory = tmp_path / "claude" / "session-pages" / session
         (directory / "turns").mkdir(parents=True)
@@ -196,6 +198,8 @@ def test_no_path_a_tool_call_names_costs_the_reading(tmp_path_factory: pytest.Te
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(agent_repo, "main_checkout", lambda start: None)
         assert reader.touched(entries) == [lamp / "agent"], "each of the other paths is in no project"
+    them = [employers.Employer(lamp / "account", (lamp / "theirs",), ("Acme",))]
+    assert employers.why_theirs(them, lamp, reader.named_in(entries), []) == "", "nor an employer's"
 
 
 def test_text_that_no_pipe_takes_costs_no_reading(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -269,10 +273,63 @@ def test_the_new_page_shows_what_was_filed_and_what_was_dropped_with_the_reason(
 
 def test_an_employers_session_is_filed_in_no_tracker_but_the_employers(home: Path, machine: Machine) -> None:
     said(home, *LAMP_TALK, (5, "assistant", [{"type": "tool_use", "name": "Read", "input": {"file_path": f"{home.parent}/work/shop/till.py"}}]))
-    machine.answer = {"employers_work": True, "threads": [THREAD, THREAD | {"tracker": "shop"}]}
-    printed = read(home)
+    machine.answer["threads"] = [THREAD, THREAD | {"tracker": "shop"}]
+    assert "which goes into no other tracker" in read(home)
     assert [project for project, *_ in machine.filed] == [home.parent / "work" / "shop"]
-    assert "your employer's work, which goes into no other tracker" in printed
+
+
+def test_a_session_the_model_takes_for_an_employers_is_one_whatever_is_declared(home: Path, machine: Machine) -> None:
+    said(home, *LAMP_TALK)
+    machine.answer["employers_work"] = True
+    assert "your employer's work (the model takes it for that), which goes into no other tracker" in read(home)
+    assert machine.filed == []
+
+
+ACME = {"dir": "acme-account", "paths": ["till-shop"]}
+
+
+def declared(home: Path, **profiles: dict) -> None:
+    """Writes the profiles, the paths in them those of directories beside the projects."""
+    beside = {name: p | {"dir": str(home.parent / p["dir"]), "paths": [str(home.parent / path) for path in p["paths"]]} for name, p in profiles.items()}
+    employers.PROFILES.write_text(json.dumps({"profiles": {"own": {"dir": str(home)}, **beside}}))
+
+
+@pytest.mark.parametrize("profile, says, why", [
+    (ACME | {"dir": "claude"}, "good", "it ran on the employer's account"), (ACME, "good {}/till-shop/x.py", "it names"), (ACME, "good {}/work/x.py", "it names"),
+    (ACME, "the ACMEs again", 'it says "acme"'), (ACME | {"words": ["Coyote"]}, "wile-coyote", 'it says "Coyote"')],
+    ids=["the account", "a path of the profile", "a path under work", "the profile's name", "a word of the profile"])
+def test_a_session_the_user_declares_an_employers_is_one_whatever_the_model_says(home: Path, machine: Machine, profile: dict, says: str, why: str) -> None:
+    declared(home, acme=profile)
+    said(home, *LAMP_TALK, (5, "assistant", says), (6, "assistant", [{"type": "tool_use", "name": "Bash", "input": {"command": f"cat {says.format(home.parent)}"}}]))
+    printed = read(home)
+    assert machine.filed == [] and why in printed and "goes into no other tracker" in printed
+
+
+@pytest.mark.parametrize("profile, says", [(ACME, "macmeister"), (ACME | {"words": ["Coyote"]}, "acme"), (ACME | {"paths": []}, "acme")],
+                         ids=["inside another word", "the name, where words are listed", "a profile that owns no directory"])
+def test_a_session_nothing_declares_an_employers_is_filed(home: Path, machine: Machine, profile: dict, says: str) -> None:
+    declared(home, acme=profile)
+    said(home, *LAMP_TALK, (5, "assistant", says))
+    read(home)
+    assert len(machine.filed) == 1
+
+
+def test_an_employers_projects_are_those_of_its_profile_too(home: Path, machine: Machine) -> None:
+    (home.parent / "till-shop" / "till" / "agent" / "tickets").mkdir(parents=True)
+    declared(home, acme=ACME)
+    said(home, *LAMP_TALK, (5, "assistant", [{"type": "tool_use", "name": "Read", "input": {"file_path": f"{home.parent}/till-shop/till/a.py"}}]))
+    machine.answer["threads"] = [THREAD, THREAD | {"tracker": "till"}]
+    read(home)
+    assert [project for project, *_ in machine.filed] == [home.parent / "till-shop" / "till"]
+
+
+@pytest.mark.parametrize("profiles", ["{", "[]", '{"profiles": {"acme": {"paths": ["x"]}}}'])
+def test_profiles_that_cannot_be_read_file_nothing_and_that_is_said(home: Path, machine: Machine, profiles: str) -> None:
+    said(home, *LAMP_TALK)
+    employers.PROFILES.write_text(profiles)
+    with pytest.raises(SystemExit, match="does not say which profiles are an employer's"):
+        read(home)
+    assert machine.filed == [] and "does not say which" in tasks(home)
 
 
 def test_a_ticket_the_tracker_refuses_is_said_with_its_words(home: Path, machine: Machine) -> None:

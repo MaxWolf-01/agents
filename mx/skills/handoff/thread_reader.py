@@ -11,7 +11,8 @@ calls name. Of a ticket it sees the title and the opening of the brief, of the r
 
 Each thread it names becomes an open ticket in the tracker it belongs to, with the user's words, a priority and the reason for
 it. Until somebody has looked whether the ticket should be there, the tracker lets nobody claim it (`tracker new --unchecked`).
-A context about the user's work for an employer gets tickets in the employer's projects alone. A thread that gets no ticket is kept with the reason.
+A context about the user's work for an employer gets tickets in the employer's projects alone, whether the model takes it for
+that or the user's own declaration does (`employers.py`). A thread that gets no ticket is kept with the reason.
 What was found goes to stdout and into the context's directory (`found_threads.py`), from which the
 page of each context that picked the handoff up shows it, and those pages are rendered again.
 
@@ -38,6 +39,7 @@ from typing import Annotated
 import tyro
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / beside) for beside in ("skills/session-page", "skills/tracker", "adapters")]
+import employers  # noqa: E402
 import found_threads  # noqa: E402
 from agent_repo import TICKETS, tickets_at  # noqa: E402
 from base_harness import homes, read_transcript, transcript_of  # noqa: E402
@@ -51,7 +53,6 @@ MODEL_RUNS = Path(__file__).resolve().parents[1] / "model-runs" / "model-runs"
 TRACKER = Path(__file__).resolve().parents[1] / "tracker" / "tracker.py"
 MODEL, EFFORT = "claude-sonnet-5-6", "low"  # of the five tried in agent/prototypes/what-a-handoff-has-to-carry/ANSWER.md, in the agent repo
 TIMEOUT_S = 300
-WORK = Path.home() / "work"  # where an employer's projects are
 REPLY = 1200  # characters of what the agent wrote before each message
 OPENING = 260  # characters of a ticket's brief
 RETIRED_DAYS = 40  # how long a ticket that left its tracker is still listed
@@ -74,7 +75,8 @@ class Found:
     session: str
     handoff: Handoff
     threads: list[dict]  # as READER.md lists their fields
-    employers_work: bool  # whether the session is about the user's work for an employer
+    employers_work: str  # what says that the session is about the user's work for an employer; empty where nothing does
+    theirs: list[Path]  # the directories an employer's projects are in
     projects: dict[str, Path]  # each agent repo it was shown, by the name it was shown under
     unread: dict[str, str]  # why it was not shown a project's, by that name
     typed: list[tuple[datetime, str]]  # what the user typed
@@ -132,6 +134,7 @@ def read_session_of(session: str, handoff: Handoff, at: float) -> Found:
     home, transcript = next(((home, t) for home in homes() if (t := transcript_of(home, session))), (None, None))
     if transcript is None:
         raise RuntimeError(f"no transcript of {session} on this host")
+    them = employers.employers()
     entries = [e for e in read_transcript(transcript) if "timestamp" not in e or datetime.fromisoformat(e["timestamp"]).timestamp() <= at]
     typed = typed_in(entries)
     lines = talk(typed, replies(entries))
@@ -143,7 +146,9 @@ def read_session_of(session: str, handoff: Handoff, at: float) -> Found:
             unread[name] = str(e)
     given = "\n\n".join([*trackers.values(), f"<handoff>\n{handoff.text.strip()}\n</handoff>", "<messages>\n" + "\n\n".join(map(shown, lines)) + "\n</messages>"])
     answer, cost = ask(given, list(trackers))
-    return Found(session, handoff, answer["threads"], answer["employers_work"], {name: projects[name] for name in trackers}, unread, typed, cost)
+    declared = employers.why_theirs(them, home, named_in(entries), [handoff.text, *worked_in(entries), *(text for *_, text in lines)])
+    return Found(session, handoff, answer["threads"], declared or "the model takes it for that" * answer["employers_work"], employers.places(them),
+                 {name: projects[name] for name in trackers}, unread, typed, cost)
 
 
 def handoff_at(repo: Path, commit: str, name: str) -> Handoff:
@@ -305,8 +310,8 @@ def filed(thread: dict, found: Found) -> Thread:
     repo = found.projects[thread["tracker"]]
     if not theirs(words, found):
         return Thread(title, words, note="the user typed no such words, nor does the handoff quote them")
-    if found.employers_work and not repo.is_relative_to(WORK):
-        return Thread(title, words, note="the session is about your employer's work, which goes into no other tracker")
+    if found.employers_work and not any(repo.is_relative_to(place) for place in found.theirs):
+        return Thread(title, words, note=f"the session is about your employer's work ({found.employers_work}), which goes into no other tracker")
     try:
         path = new_ticket(repo.parent, thread, slug_of(title), brief(thread, found))
     except (RuntimeError, OSError) as e:
