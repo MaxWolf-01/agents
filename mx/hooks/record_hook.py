@@ -24,7 +24,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters"))
 
-from base_harness import compacted, harness_process, off, prompted, read, resumed, turn_ended, went_over, within  # noqa: E402
+import mailbox  # noqa: E402
+from base_harness import (  # noqa: E402
+    by_context, compacted, harness_process, off, prompted, read, resumed, turn_ended, wake_session, went_over, within,
+)
 
 DEADLINE = 4  # seconds a prompt waits for the record, as for a lock whose holder hangs
 TOLD = ("mx knows this session as {code}, the start of its id {id}. It keeps the id through every handoff, /clear, compaction, rename, "
@@ -42,31 +45,72 @@ def main(deadline: float = DEADLINE) -> None:
         event.answer(**said)
 
 
+def wake_other(session_id: str, agent: dict | None, msg: dict) -> None:
+    with suppress(Exception):
+        wake_session(session_id, agent, msg["body"], msg["id"])
+
+
 def kept(event) -> dict[str, str]:
-    """Keep the record by an event, and say what to answer it."""
+    """Keep the record by an event, check the session's mailbox, and say what to answer it."""
     adapter, pid = harness_process()
-    if event.subagent or not pid or off():
+    if event.subagent or not pid:
         return {}
     if event.kind != "session start" and (shown := adapter.open_in(pid)) and event.session not in shown:
         return {}  # a conversation the process left still takes a turn when a command it left running ends
-    now, told, called, session = time.time(), "", "", None
-    if event.kind == "prompt":
-        done = prompted(adapter, event, pid, now)
-        called = done.record["code"]
-        if done.refused:
-            return {"refuse": done.refused, "called": called}
-        told, session = done.told, done.record if done.new else None
-    elif event.kind == "turn end":
-        turn_ended(adapter, event, pid, now)
-    elif event.why == "resume":
-        record, shown = resumed(adapter, event, pid, now)
-        return {"shown": shown, "called": record["code"] if record else ""}
-    elif event.why in ("clear", "fork"):
-        session = went_over(adapter, event, pid, now)
-    if event.why == "compact":  # after the prompt, which agy sends as the same event and which may be refused
-        session = compacted(adapter, event, pid, now) or session
+    now, told, called, session, record = time.time(), "", "", None, None
+    records_on = not off()
+    if records_on:
+        if event.kind == "prompt":
+            done = prompted(adapter, event, pid, now)
+            called = done.record["code"]
+            if done.refused:
+                return {"refuse": done.refused, "called": called}
+            told, record = done.told, done.record
+            session = done.record if done.new else None
+        elif event.kind == "turn end":
+            turn_ended(adapter, event, pid, now)
+            record = by_context(event.session)
+        elif event.why == "resume":
+            record, told = resumed(adapter, event, pid, now)
+            called = record["code"] if record else ""
+        elif event.why in ("clear", "fork"):
+            session = record = went_over(adapter, event, pid, now)
+        if event.why == "compact":  # after the prompt, which agy sends as the same event and which may be refused
+            session = compacted(adapter, event, pid, now) or session
+            record = session or record
+        if record is None:
+            record = by_context(event.session)
+    mail_ctx, mail_shown = "", ""
+    if event.kind in ("session start", "prompt", "turn end"):
+        session_id = record["id"] if record else event.session
+        if adapter.name == "pi":
+            # pi's extension watches the mailbox directly; this hook still sweeps cut-off jobs and expires old mail.
+            canonical = mailbox.resolve_session(session_id)
+            if not mailbox.is_stopped():
+                mailbox.sweep_jobs(
+                    now=now,
+                    wake_fn=lambda target, agent, msg: wake_other(target, agent, msg) if target != canonical else None,
+                    incremental=event.kind != "session start",
+                )
+            mailbox.expire_mail(now=now)
+        else:
+            mail_ctx, mail_shown = mailbox.for_session_hook(
+                session_id,
+                event.session,
+                event.transcript,
+                record,
+                prompt=event.prompt if event.kind == "prompt" else "",
+                deliver=event.kind != "session start",
+                incremental=event.kind != "session start",
+                now=now,
+                wake_fn=wake_other,
+            )
     known = TOLD.format(**session) if session else ""
-    return {"context": " ".join(filter(None, (told, known))), "shown": told, "called": called}
+    shown_out = "\n".join(filter(None, (told, mail_shown)))
+    if event.kind == "session start" and event.why == "resume":
+        return {"shown": shown_out, "called": called}
+    context = "\n\n".join(filter(None, (" ".join(filter(None, (told, known))), mail_ctx)))
+    return {"context": context, "shown": shown_out, "called": called}
 
 
 def first_time(session: str) -> bool:

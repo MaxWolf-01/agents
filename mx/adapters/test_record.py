@@ -22,6 +22,7 @@ from hypothesis import strategies as st
 
 import base_harness
 import front_end
+import mailbox
 import operation_record
 import record_hook
 from record_checks import HARNESSES, Agy, Claude, Harness, Machine, Pi, script
@@ -961,7 +962,7 @@ def test_a_pi_is_in_no_front_end_and_finds_a_message_in_its_inbox(here: Machine,
     pi, claude = here.start(Pi), here.start(Claude)
     assert [s.id for s in front_end.live_sessions()] == [claude.context]
     assert run("tell", "--pid", str(pi.pid), "--sender", "hypervisor", stdin="merged").stderr == ""
-    [message] = (base_harness.state() / "pi-inbox").glob(f"{pi.context}@{pi.pid}@*.json")
+    [message] = (base_harness.state() / "mail" / pi.context).glob("*.json")
     assert {key: json.loads(message.read_text())[key] for key in ("from", "body")} == {"from": "hypervisor", "body": "merged"}
 
 
@@ -1002,3 +1003,67 @@ def test_the_command_finds_frees_and_messages_a_session_of_this_host(machine: Ca
     other.turn()
     several = run("records", "0000").stderr
     assert re.search(r"names 2 sessions, say which by more of its id:\n  \w{16}    idle on desk\n", several)
+
+
+def test_record_hook_delivers_mail_on_prompt_and_turn_end_and_sweeps_for_pi_and_off(here: Machine, tmp_path: Path) -> None:
+    jobs = tmp_path / "jobs"
+    here.patch.setenv("JOB_STATE_DIR", str(jobs))
+    now = time.time()
+    claude = here.start(Claude)
+    claude.turn()
+    session_id = one(claude.context)["id"]
+
+    # Deposit mail while closed; resume shows waiting summary (no context) and prompt delivers with mark.
+    claude.killed()
+    resumed = here.start(Claude)
+    mailbox.deposit(session_id, {
+        "id": "j-1", "about": "job:j-1", "from": "job build",
+        "subject": "Job build ended with exit 0", "body": "Job build ended with exit 0.", "at": now, "wake": True,
+    })
+    said_resume = resumed.resume(claude.context)
+    assert "Mail waiting" in said_resume.shown and "Job build ended with exit 0" in said_resume.shown and said_resume.told == ""
+    said_prompt = resumed.say("hello")
+    assert "Job build ended with exit 0." in said_prompt.told and "[mx-mail:j-1]" in said_prompt.told
+
+    # Recording the mark in transcript clears it at turn end; a second mail arriving mid-turn is returned on turn end.
+    tpath = base_harness.transcript_of(here.home / ".claude", resumed.context)
+    with tpath.open("a") as f:
+        f.write(json.dumps({"content": "[mx-mail:j-1]"}) + "\n")
+    mailbox.deposit(session_id, {
+        "id": "j-2", "about": "job:j-2", "from": "job lint",
+        "subject": "Job lint ended with exit 1", "body": "Job lint ended with exit 1.", "at": now + 1, "wake": True,
+    })
+    said_end = resumed.event("Stop")
+    assert "Job lint ended with exit 1." in said_end.told and "[mx-mail:j-2]" in said_end.told
+    assert [m["id"] for _, m in mailbox.list_messages([mailbox.mail_dir(session_id)])] == ["j-2"]
+
+    # pi hook sweeps cut-off jobs (waking other idle sessions, ignoring wake exceptions) without returning mail context.
+    pi = here.start(Pi)
+    pi.turn()
+    other = jobs / "other-cut"
+    other.mkdir(parents=True)
+    (other / "meta").write_text(
+        f"pid={2**22 + 1}\nborn=old-boot 1\nid=j-other\nstarted={mailbox.iso(now - 10)}\ncwd={other}\n"
+        f"awake=0\ntty=0\nuntil_stopped=0\nonly_failure=0\nsession={session_id}\nagent=\nunknown=\norigin=\ncall=0\nas=\ncmd=true\n"
+    )
+    woken: list[str] = []
+    def boom_wake(sid: str, _a: dict | None, _t: str, _mid: str = "") -> tuple[bool, str]:
+        woken.append(sid)
+        raise RuntimeError("wake failed")
+    here.patch.setattr(record_hook, "wake_session", boom_wake)
+    pi_said = pi.say("hi")
+    assert "other-cut" not in pi_said.told
+    assert woken == [session_id] and (other / "mailed").exists()
+
+    # Stopped deliveries skip pi sweep; records `off` still delivers mail using event.session.
+    mailbox.stop_deliveries()
+    pi.say("while stopped")
+    mailbox.start_deliveries()
+    (base_harness.records() / "off").write_text("")
+    off_claude = here.start(Claude)
+    mailbox.deposit(off_claude.context, {
+        "id": "j-off", "about": "job:j-off", "from": "job test",
+        "subject": "Job test ended", "body": "Job test ended.", "at": now + 2, "wake": True,
+    })
+    off_said = off_claude.say("ping")
+    assert "Job test ended." in off_said.told and "[mx-mail:j-off]" in off_said.told

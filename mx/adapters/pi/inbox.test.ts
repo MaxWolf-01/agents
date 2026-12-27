@@ -1,212 +1,275 @@
-// Whose a message in the inbox is, when its file goes, and what a pi session is given at the end of a turn; `job.full.ts`
-// has the real pi. Run: make test TESTS=mx/adapters/pi/inbox.test.ts
+// Whose a message in `~/.local/state/mx/mail/<session id>/` is, when its file goes, and what a pi session is given at
+// the end of a turn, across `/new`, `job mail stop`, 30-day expiry, and legacy `pi-inbox/`; `job.full.ts` has the real
+// pi. Run: make test TESTS=mx/adapters/pi/inbox.test.ts
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { began, clear, type Holder, readsInbox, take } from "./inbox.ts";
+import { began, clearLegacy, clearMail, type Holder, isStopped, mailboxesFor, readMail, readsInbox, resolveSession, takeLegacy } from "./inbox.ts";
 
 const HERE = { pid: String(process.pid), began: began(process.pid)! };
 const ENDED = { pid: String(2 ** 22 + 1), began: "7" }; // past the highest pid Linux gives
-const ALSO_ENDED = { ...ENDED, began: "8" };
+const SESSION = "a1b2c3d4e5f6g7h8";
+const GIVEN_UP = "z9y8x7w6v5u4t3s2";
 
 let state: string;
-let inbox: string;
+let mailRoot: string;
+let recordsDir: string;
+let legacyInbox: string;
 let closed = () => {};
 const before = process.env.XDG_STATE_HOME;
 beforeEach(() => {
-  state = mkdtempSync(path.join(tmpdir(), "pi-inbox-"));
-  inbox = path.join(state, "mx/pi-inbox");
-  mkdirSync(inbox, { recursive: true });
-  process.env.XDG_STATE_HOME = state;
+	state = mkdtempSync(path.join(tmpdir(), "pi-mail-"));
+	mailRoot = path.join(state, "mx/mail");
+	recordsDir = path.join(state, "mx/sessions");
+	legacyInbox = path.join(state, "mx/pi-inbox");
+	mkdirSync(mailRoot, { recursive: true });
+	process.env.XDG_STATE_HOME = state;
 });
 afterEach(() => {
-  closed();
-  jest.useRealTimers();
-  if (before === undefined) delete process.env.XDG_STATE_HOME;
-  else process.env.XDG_STATE_HOME = before;
-  rmSync(state, { recursive: true });
+	closed();
+	jest.useRealTimers();
+	if (before === undefined) delete process.env.XDG_STATE_HOME;
+	else process.env.XDG_STATE_HOME = before;
+	rmSync(state, { recursive: true });
 });
 
-/** Leaves a message as `pi_send.py` does, for `session` in a process. */
-function left(id: string, session: string, { pid, began }: { pid: string; began: string }) {
-  writeFileSync(path.join(inbox, `${session}@${pid}@${began}@${id}.json`), JSON.stringify({ id, body: `${id} ended` }));
+/** Deposits a message into `mail/<session>/` as `mailbox.deposit` does. */
+function deposit(session: string, id: string, more: Partial<{ body: string; at: number; wake: boolean; about: string }> = {}) {
+	const dir = path.join(mailRoot, session);
+	mkdirSync(dir, { recursive: true });
+	const about = more.about ?? `job:${id}`;
+	const msg = { id, about, from: `job ${id}`, subject: `${id} ended`, body: more.body ?? `${id} ended`, at: more.at ?? Date.now() / 1000, wake: more.wake ?? true };
+	writeFileSync(path.join(dir, `about-${encodeURIComponent(about)}.json`), JSON.stringify(msg));
+	return dir;
 }
+
+/** Links `from` to `to` in `sessions/ids/` as `operation_record.lead` does. */
+function linkId(from: string, to: string) {
+	mkdirSync(path.join(recordsDir, "ids"), { recursive: true });
+	writeFileSync(path.join(recordsDir, "ids", from), to);
+}
+
+/** Leaves a legacy message as the previous release's `pi_send.py` did. */
+function leftLegacy(id: string, session: string, { pid, began }: { pid: string; began: string }) {
+	mkdirSync(legacyInbox, { recursive: true });
+	writeFileSync(path.join(legacyInbox, `${session}@${pid}@${began}@${id}.json`), JSON.stringify({ id, body: `${id} ended` }));
+}
+
 const holder = (session: string, at: { pid: string; began: string }, more: Partial<Holder> = {}): Holder => ({ session, ...at, durable: true, held: new Set(), ...more });
-const taken = (by: Holder) => take(inbox, by).messages.map(({ id }) => id);
 
-test("a message is for the process it was sent to, whatever session that holds by now, and for no other while it runs", () => {
-  left("1", "a", HERE);
-  expect(take(inbox, holder("a", ENDED))).toEqual({ messages: [], later: true });
-  expect(taken(holder("b", HERE))).toEqual(["1"]);
+test("resolveSession and mailboxesFor follow lasting ids and given-up handoff ids", () => {
+	linkId("ctx-1", SESSION);
+	linkId(GIVEN_UP, SESSION);
+	expect(resolveSession(recordsDir, "ctx-1")).toBe(SESSION);
+	expect(resolveSession(recordsDir, GIVEN_UP)).toBe(SESSION);
+	expect(resolveSession(recordsDir, "unknown")).toBe("unknown");
+
+	const canonDir = deposit(SESSION, "1", { at: 10 });
+	const givenUpDir = deposit(GIVEN_UP, "2", { at: 20 });
+	deposit("other-session", "3", { at: 30 });
+	const folders = mailboxesFor(state, "ctx-1", "ctx-1");
+	expect(new Set(folders)).toEqual(new Set([canonDir, givenUpDir]));
+	expect(readMail(folders, new Set(), 50).map(({ id }) => id)).toEqual(["1", "2"]);
 });
 
-test("a message to a process that ended is for whoever resumes the session, oldest first, and for no other session", () => {
-  left("2", "a", ENDED);
-  left("1", "a", { ...HERE, began: "an earlier process of this pid" });
-  expect(take(inbox, holder("b", HERE))).toEqual({ messages: [], later: false });
-  expect(taken(holder("a", HERE))).toEqual(["1", "2"]);
+test("readMail orders oldest first, skips held and expired messages, and clearMail removes only durable held files", () => {
+	const now = 1_800_000_000;
+	const dir = deposit(SESSION, "old", { at: now - 31 * 86400 });
+	deposit(SESSION, "second", { at: now - 10 });
+	deposit(SESSION, "first", { at: now - 20 });
+	writeFileSync(path.join(dir, "broken.json"), "{bad");
+
+	expect(readMail([dir], new Set(["first"]), now).map(({ id }) => id)).toEqual(["second"]);
+	clearMail([dir], false, new Set(["first"]));
+	expect(readdirSync(dir).length).toBe(4);
+	clearMail([dir], true, new Set(["first"]));
+	expect(readMail([dir], new Set(), now).map(({ id }) => id)).toEqual(["second"]);
 });
 
-test("of two processes that hold the session, one takes the message, and the other has it once that one died", () => {
-  left("1", "a", ENDED);
-  expect(taken(holder("a", HERE))).toEqual(["1"]);
-  expect(take(inbox, holder("a", ALSO_ENDED))).toEqual({ messages: [], later: true });
-  rmSync(inbox, { recursive: true });
-  mkdirSync(inbox);
-  left("1", "a", ENDED);
-  expect(taken(holder("a", ALSO_ENDED))).toEqual(["1"]);
-  expect(taken(holder("a", HERE))).toEqual(["1"]);
-});
-
-test("a message another process takes first is that one's, and those after it are still given", () => {
-  left("1", "a", ENDED);
-  left("2", "a", ENDED);
-  const [first] = readdirSync(inbox).sort();
-  const has = (id: string) => {
-    if (id === "1") rmSync(path.join(inbox, first!));
-    return false;
-  };
-  expect(taken(holder("a", HERE, { held: Object.assign(new Set<string>(), { has }) }))).toEqual(["2"]);
-});
-
-test("a message taken after a /new is the new session's from then on, once that can be resumed", () => {
-  left("1", "a", ENDED);
-  const [old, begun] = [holder("a", ALSO_ENDED), holder("b", ALSO_ENDED)];
-  expect(taken(old)).toEqual(["1"]);
-  expect(taken({ ...begun, durable: false })).toEqual(["1"]);
-  expect(take(inbox, holder("b", HERE)).messages).toEqual([]);
-  expect(taken(begun)).toEqual(["1"]);
-  expect(take(inbox, holder("a", HERE)).messages).toEqual([]);
-  expect(taken(holder("b", HERE))).toEqual(["1"]);
-});
-
-test("a message the session holds is not given again, and its file goes once a resume would find it there", () => {
-  left("1", "a", ENDED);
-  left("2", "a", ENDED);
-  const by = holder("a", HERE, { held: new Set(["1"]) });
-  expect(taken(by)).toEqual(["2"]);
-  clear(inbox, { ...by, durable: false });
-  expect(readdirSync(inbox).length).toBe(2);
-  clear(inbox, by);
-  expect(readdirSync(inbox).map((name) => name.split("@")[3])).toEqual(["2.json"]);
+test("legacy pi-inbox files are still drained and cleared once durable", () => {
+	leftLegacy("1", "a", ENDED);
+	leftLegacy("2", "a", HERE);
+	expect(takeLegacy(legacyInbox, holder("a", ENDED)).messages.map(({ id }) => id)).toEqual(["1"]);
+	const by = holder("a", HERE, { held: new Set(["1"]) });
+	expect(takeLegacy(legacyInbox, by).messages.map(({ id }) => id)).toEqual(["2"]);
+	clearLegacy(legacyInbox, { ...by, durable: false });
+	expect(readdirSync(legacyInbox).length).toBe(2);
+	clearLegacy(legacyInbox, by);
+	expect(readdirSync(legacyInbox).map((name) => name.split("@")[3])).toEqual(["2.json"]);
 });
 
 /** A pi that loaded the extension and holds session `a`, with nothing in it, on a clock the test runs. */
-function pi({ mode = "tui", isIdle = () => true, heard = () => {} }: { mode?: string; isIdle?: () => boolean; heard?: () => void } = {}) {
-  jest.useFakeTimers();
-  const handlers = new Map<string, (event: object, ctx: object) => unknown>();
-  const sent: { content: string; turn: boolean }[] = [];
-  const queued: { content: object[]; how: object }[] = [];
-  readsInbox({
-    on: (event: string, handler: never) => handlers.set(event, handler),
-    sendMessage: ({ content }: { content: string }, { triggerTurn }: { triggerTurn: boolean }) => {
-      sent.push({ content, turn: triggerTurn });
-      heard();
-    },
-    sendUserMessage: (content: object[], how: object) => queued.push({ content, how }),
-  } as unknown as ExtensionAPI);
-  const ctx = { mode, isIdle, sessionManager: { getSessionId: () => "a", getSessionFile: () => undefined, getEntries: () => [] } };
-  const on = (event: string, about: object = {}) => handlers.get(event)!(about, ctx);
-  on("session_start");
-  closed = () => on("session_shutdown");
-  return { on, sent, queued, turnEnds: (outcome: string) => on("turn_end", { outcome, entries: ["another's"] }) as { entries: { content?: string }[]; continue: boolean } | undefined };
+function pi({
+	session = "a",
+	mode = "tui",
+	isIdle = () => true,
+	heard = () => {},
+	startEvent = { reason: "startup" },
+	entries = [] as object[],
+}: {
+	session?: string;
+	mode?: string;
+	isIdle?: () => boolean;
+	heard?: () => void;
+	startEvent?: object;
+	entries?: object[];
+} = {}) {
+	jest.useFakeTimers();
+	const handlers = new Map<string, (event: object, ctx: object) => unknown>();
+	const sent: { content: string; turn: boolean }[] = [];
+	const queued: { content: object[]; how: object }[] = [];
+	readsInbox({
+		on: (event: string, handler: never) => handlers.set(event, handler),
+		sendMessage: ({ content }: { content: string }, { triggerTurn }: { triggerTurn: boolean }) => {
+			sent.push({ content, turn: triggerTurn });
+			heard();
+		},
+		sendUserMessage: (content: object[], how: object) => queued.push({ content, how }),
+	} as unknown as ExtensionAPI);
+	let currentId = session;
+	const ctx = {
+		mode,
+		isIdle,
+		ui: { notify: () => {} },
+		sessionManager: {
+			getSessionId: () => currentId,
+			getSessionFile: () => undefined,
+			getEntries: () => entries,
+			getHeader: () => ({}),
+		},
+	};
+	const on = (event: string, about: object = {}) => handlers.get(event)!(about, ctx);
+	const setSession = (id: string) => {
+		currentId = id;
+	};
+	on("session_start", startEvent);
+	closed = () => on("session_shutdown");
+	return {
+		on,
+		sent,
+		queued,
+		setSession,
+		turnEnds: (outcome: string) => on("turn_end", { outcome, entries: ["another's"] }) as { entries: { content?: string }[]; continue: boolean } | undefined,
+	};
 }
 
 test("messages that came in a turn go in together at its end, beside what others put there, and the agent goes on", () => {
-  const { turnEnds } = pi();
-  left("1", "a", HERE);
-  left("2", "a", HERE);
-  const given = turnEnds("completed")!;
-  expect([given.entries.map((entry) => entry.content ?? entry), given.continue]).toEqual([["another's", "1 ended\n\n2 ended"], true]);
-  expect(turnEnds("completed")).toBeUndefined(); // though the session never came to hold them: it would go on for ever
+	const { turnEnds } = pi();
+	deposit("a", "1", { at: Date.now() / 1000 - 2 });
+	deposit("a", "2", { at: Date.now() / 1000 - 1 });
+	const given = turnEnds("completed")!;
+	expect([given.entries.map((entry) => entry.content ?? entry), given.continue]).toEqual([["another's", "1 ended\n\n2 ended"], true]);
+	expect(turnEnds("completed")).toBeUndefined(); // though the session never came to hold them: it would go on for ever
 });
 
 test.each([[false, true], [true, false]])("a message that came in a turn that failed is given once pi rests, with a turn of its own unless the user stopped it (%p)", (aborted, turn) => {
-  const { on, sent, turnEnds } = pi();
-  on("agent_start");
-  left("1", "a", HERE);
-  expect(turnEnds(aborted ? "aborted" : "error")).toBeUndefined();
-  on("agent_settled", { aborted });
-  expect(sent).toEqual([{ content: "1 ended", turn }]);
+	const { on, sent, turnEnds } = pi();
+	on("agent_start");
+	deposit("a", "1");
+	expect(turnEnds(aborted ? "aborted" : "error")).toBeUndefined();
+	on("agent_settled", { aborted });
+	expect(sent).toEqual([{ content: "1 ended", turn }]);
+});
+
+test("a message with wake=false is delivered without starting a turn, and stopped holds deliveries", async () => {
+	const { promise, resolve: heard } = Promise.withResolvers<void>();
+	const { sent } = pi({ heard });
+	writeFileSync(path.join(mailRoot, "stopped"), JSON.stringify({ at: Date.now() / 1000 }));
+	expect(isStopped(mailRoot)).toBe(true);
+	deposit("a", "quiet", { wake: false });
+	jest.advanceTimersByTime(5000);
+	expect(sent).toEqual([]);
+	rmSync(path.join(mailRoot, "stopped"));
+	expect(isStopped(mailRoot)).toBe(false);
+	await promise;
+	expect(sent).toEqual([{ content: "quiet ended", turn: false }]);
+});
+
+test("a /new session inherits its previous context's lasting session id, while a fork does not", () => {
+	linkId("ctx-old", SESSION);
+	const { on, sent, setSession } = pi({ session: "ctx-old" });
+	setSession("ctx-new");
+	on("session_start", { reason: "new", previousSessionFile: "/tmp/2026-12-27_ctx-old.jsonl" });
+	deposit(SESSION, "1");
+	jest.advanceTimersByTime(1000);
+	expect(sent).toEqual([{ content: "1 ended", turn: true }]);
+
+	setSession("ctx-fork");
+	on("session_start", { reason: "fork", previousSessionFile: "/tmp/2026-12-27_ctx-old.jsonl" });
+	deposit(SESSION, "2");
+	jest.advanceTimersByTime(1000);
+	expect(sent.length).toBe(1); // fork does not receive parent's mail
 });
 
 test("a message that came while pi was at something of its own, as compacting, wakes it once it is idle", () => {
-  let idle = false;
-  const { sent } = pi({ isIdle: () => idle });
-  left("1", "a", HERE);
-  jest.advanceTimersByTime(5000);
-  expect(sent).toEqual([]);
-  idle = true;
-  jest.advanceTimersByTime(1000);
-  expect(sent).toEqual([{ content: "1 ended", turn: true }]);
+	let idle = false;
+	const { sent } = pi({ isIdle: () => idle });
+	deposit("a", "1");
+	jest.advanceTimersByTime(5000);
+	expect(sent).toEqual([]);
+	idle = true;
+	jest.advanceTimersByTime(1000);
+	expect(sent).toEqual([{ content: "1 ended", turn: true }]);
 });
 
 test("the prompt pi was started with is queued where a message's turn came first, and left to pi elsewhere", () => {
-  let idle = true;
-  const { on, queued } = pi({ isIdle: () => idle });
-  const prompt = { text: "/review it", images: [{ type: "image" }], source: "interactive" };
-  expect(on("input", prompt)).toBeUndefined();
-  idle = false;
-  expect(on("input", prompt)).toEqual({ action: "handled" });
-  expect(queued).toEqual([{ content: [{ type: "text", text: "/review it" }, { type: "image" }], how: { deliverAs: "followUp", expandPromptTemplates: true } }]);
-  for (const more of [{ streamingBehavior: "steer" }, { source: "extension" }]) expect(on("input", { ...prompt, ...more })).toBeUndefined();
+	let idle = true;
+	const { on, queued } = pi({ isIdle: () => idle });
+	const prompt = { text: "/review it", images: [{ type: "image" }], source: "interactive" };
+	expect(on("input", prompt)).toBeUndefined();
+	idle = false;
+	expect(on("input", prompt)).toEqual({ action: "handled" });
+	expect(queued).toEqual([{ content: [{ type: "text", text: "/review it" }, { type: "image" }], how: { deliverAs: "followUp", expandPromptTemplates: true } }]);
+	for (const more of [{ streamingBehavior: "steer" }, { source: "extension" }]) expect(on("input", { ...prompt, ...more })).toBeUndefined();
 });
 
 test("a message that comes as a prompt is on its way to a turn leaves it that turn, and has its own where none came", () => {
-  const { on, sent } = pi();
-  jest.advanceTimersByTime(1000);
-  on("input", { text: "go", source: "interactive" });
-  left("1", "a", HERE);
-  on("input", { text: "and lint", source: "interactive" });
-  jest.advanceTimersByTime(900);
-  on("agent_start");
-  jest.advanceTimersByTime(5000);
-  expect(sent).toEqual([]);
-  on("agent_settled", { aborted: false });
-  expect(sent).toEqual([{ content: "1 ended", turn: true }]);
-  left("2", "a", HERE);
-  on("input", { text: "go", source: "interactive" });
-  jest.advanceTimersByTime(1000);
-  expect(sent.length).toBe(2);
+	const { on, sent } = pi();
+	jest.advanceTimersByTime(1000);
+	on("input", { text: "go", source: "interactive" });
+	deposit("a", "1");
+	on("input", { text: "and lint", source: "interactive" });
+	jest.advanceTimersByTime(900);
+	on("agent_start");
+	jest.advanceTimersByTime(5000);
+	expect(sent).toEqual([]);
+	on("agent_settled", { aborted: false });
+	expect(sent).toEqual([{ content: "1 ended", turn: true }]);
+	deposit("a", "2");
+	on("input", { text: "go", source: "interactive" });
+	jest.advanceTimersByTime(1000);
+	expect(sent.length).toBe(2);
 });
 
-test("a message that lands between a prompt and its turn starts none, though the inbox tells of it", async () => {
-  const { on, sent } = pi();
-  jest.advanceTimersByTime(1000); // the inbox is watched
-  on("input", { text: "go", source: "interactive" });
-  const { promise, resolve: told } = Promise.withResolvers<void>();
-  const beside = watch(inbox, () => told());
-  left("1", "a", HERE);
-  await promise;
-  await new Promise((resolve) => setImmediate(resolve));
-  beside.close();
-  expect(sent).toEqual([]);
+test("a message that lands between a prompt and its turn starts none, though the mailbox tells of it", async () => {
+	const { on, sent } = pi();
+	jest.advanceTimersByTime(1000); // the mail root is watched
+	on("input", { text: "go", source: "interactive" });
+	const { promise, resolve: told } = Promise.withResolvers<void>();
+	const beside = watch(mailRoot, () => told());
+	deposit("a", "1");
+	await promise;
+	await new Promise((resolve) => setImmediate(resolve));
+	beside.close();
+	expect(sent).toEqual([]);
 });
 
 test("a message wakes a pi whose first turn outlasted its first second and was stopped", async () => {
-  const { promise, resolve: heard } = Promise.withResolvers<void>();
-  const { on, sent } = pi({ heard });
-  on("agent_start");
-  jest.advanceTimersByTime(5000);
-  on("agent_settled", { aborted: true });
-  left("1", "a", HERE);
-  await promise;
-  expect(sent).toEqual([{ content: "1 ended", turn: true }]);
-});
-
-test("a session left before it was given its message leaves it for whoever resumes it, not for the next one of its process", () => {
-  const { on } = pi();
-  left("1", "a", ENDED);
-  on("session_shutdown");
-  expect(take(inbox, holder("b", HERE)).messages).toEqual([]);
-  expect(taken(holder("a", HERE))).toEqual(["1"]);
+	const { promise, resolve: heard } = Promise.withResolvers<void>();
+	const { on, sent } = pi({ heard });
+	on("agent_start");
+	jest.advanceTimersByTime(5000);
+	on("agent_settled", { aborted: true });
+	deposit("a", "1");
+	await promise;
+	expect(sent).toEqual([{ content: "1 ended", turn: true }]);
 });
 
 test("a pi without a terminal leaves its session's messages where they are", () => {
-  const { sent, turnEnds } = pi({ mode: "print" });
-  left("1", "a", HERE);
-  jest.advanceTimersByTime(5000);
-  expect([turnEnds("completed"), sent, readdirSync(inbox).length]).toEqual([undefined, [], 1]);
+	const { sent, turnEnds } = pi({ mode: "print" });
+	const dir = deposit("a", "1");
+	jest.advanceTimersByTime(5000);
+	expect([turnEnds("completed"), sent, readdirSync(dir).length]).toEqual([undefined, [], 1]);
 });
