@@ -112,7 +112,7 @@ def renew(times: int = TIMES, every: float = EVERY) -> None:
         with (place() / ENDED).open("a") as file:
             file.writelines(json.dumps(pause) + "\n" for pause in ended if pause["ended"] - pause["since"] >= every * 60)
         keep(pauses, times, every)
-        for pause in sorted(pauses, key=touched):
+        for pause in pauses:
             if pause["context"] in sessions and due(pause, time.time(), times, every * 60) and not stopped():
                 pause["renewals"].append(renewed(sessions[pause["context"]]))
                 keep(pauses, times, every)
