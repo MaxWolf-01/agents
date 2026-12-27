@@ -2,7 +2,7 @@
 up between the two and at no other time.
 
 A stand-in `notify` records what it is told, a stand-in `ssh` holds the terminal raw, and a stand-in `sudo` holds
-pam_u2f's file open while "the key" waits. max is a tmux client attached in a pane, whose keys are typed into its terminal.
+pam_u2f's file open while "the key" waits. Where it matters what ssh forwards, ssh and its server are the real ones. max is a tmux client attached in a pane, whose keys are typed into its terminal.
 """
 
 import json
@@ -20,9 +20,14 @@ import pytest
 
 JOB = Path(__file__).resolve().parents[2] / "mx/bin/job"
 HOST = socket.gethostname()
+SSH = Path(shutil.which("ssh") or "ssh").resolve()
+SSHD = next((d for d in (SSH.with_name("sshd"), Path("/usr/sbin/sshd")) if d.exists()), None)
 HOLDS = 2  # seconds for which a state that nothing should end is watched
 
 pytestmark = [pytest.mark.full_path, pytest.mark.skipif(not (shutil.which("tmux") and shutil.which("perl")), reason="needs tmux and perl")]
+
+
+needs_sshd = pytest.mark.skipif(not SSHD, reason="needs sshd")
 
 
 def until[T](what: str, look: Callable[[], T], within: float = 15) -> T:
@@ -39,6 +44,7 @@ class Desk:
 
     def __init__(self, at: Path) -> None:
         self.at, self.jobs, self.told = at, at / "jobs", at / "notified"
+        self.servers: list[subprocess.Popen] = []
         bin = at / "bin"
         for d in (bin, self.jobs, at / "tmux"):
             d.mkdir()
@@ -79,6 +85,25 @@ class Desk:
         when = f'when() {{ until [ -e "{self.at}/$1" ]; do sleep 0.05; done; }}; '
         assert self.job("run", name, "--tty", "--", "bash", "-c", when + script).returncode == 0
         self.looks(f"job-{name}")
+
+    def serve(self, remote: str) -> str:
+        """An ssh server of this user's own, as host pc, and a forwarded agent's socket; gives the ssh -t command that runs
+        the script <remote> there. ssh asks whether to trust the host where `known` is not there."""
+        for key in ("host", "user"):
+            subprocess.run([SSH.with_name("ssh-keygen"), "-q", "-t", "ed25519", "-N", "", "-f", self.at / key], check=True)
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        (self.at / "sshd").write_text(f"ListenAddress 127.0.0.1:{port}\nHostKey {self.at}/host\nAuthorizedKeysFile {self.at}/user.pub\nStrictModes no\nPidFile none\n")
+        (self.at / "ssh").write_text(
+            f"Host pc\nHostName 127.0.0.1\nPort {port}\nIdentityFile {self.at}/user\nIdentitiesOnly yes\n"
+            f"UserKnownHostsFile {self.at}/known\nStrictHostKeyChecking ask\nForwardAgent $FORWARDED\nLogLevel ERROR\n")
+        (self.at / "known").write_text(f"[127.0.0.1]:{port} {(self.at / 'host.pub').read_text()}")
+        (self.at / "remote").write_text(f'when() {{ until [ -e "{self.at}/$1" ]; do sleep 0.05; done; }}; {remote}')
+        serving = [[SSHD, "-D", "-f", self.at / "sshd"], *([SSH.with_name("ssh-agent"), "-D", "-a", self.at / agent] for agent in ("agent", "everyday"))]
+        self.servers = [subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for command in serving]
+        until("the agents serve", lambda: (self.at / "agent").exists() and (self.at / "everyday").exists())
+        return f"{SSH} -F {self.at}/ssh -t pc bash {self.at}/remote"
 
     def looks(self, session: str) -> None:
         self.tmux("switch-client", "-c", self.client, "-t", f"={session}")
@@ -132,6 +157,9 @@ def desk(awaited: Callable[..., None]) -> Iterator[Desk]:
     at = Path(tempfile.mkdtemp(prefix="asks."))  # tmp_path is too deep for tmux's socket
     desk = Desk(at)
     yield desk
+    for server in desk.servers:
+        server.terminate()
+        server.wait()
     for name in desk.jobs.iterdir():
         desk.job("rm", name.name)
     os.kill(int(desk.server), 15)  # by its pid: a host may refuse a bare kill-server
@@ -260,6 +288,83 @@ def test_a_deploy_shows_one_notification_at_a_time(desk: Desk) -> None:
     desk.begins("deploy", "a prompt of its own, its ssh's ended")
     desk.types("y", "Enter")
     desk.ends("deploy", "Enter")
+
+
+@needs_sshd
+@pytest.mark.starts_process
+def test_an_ssh_whose_agent_tells_of_its_asks_waits_only_at_those(desk: Desk) -> None:
+    """What the agent's askpass tells stands in for a sudo there, and `read` for its password."""
+    ssh = desk.serve('echo compiling; when ask; for n in 1 2; do read -r -s -p "password: " a; echo "got $n"; done; when touched; echo switched; when over')
+    (desk.at / "agent.tells-job").touch()
+    desk.run("deploy", f'export FORWARDED={desk.at}/agent SSH_AUTH_SOCK={desk.at}/everyday; {ssh}; read -r -p "reboot? " a; when never')
+    desk.logged("deploy", "compiling")
+    desk.stays("deploy", waiting=False)
+    assert desk.raised() == []
+    pid = desk.ran("pgrep", "-f", f"^{SSH} -F {desk.at}/ssh").stdout.strip()
+
+    assert desk.job("touch", "absent", pid, "pc").stdout == "deploy\n"
+    assert (desk.waits("deploy"), desk.shown()[1].startswith("pc: ")) == (True, True)
+    desk.go("ask")
+    desk.logged("deploy", "password:")
+    desk.types("w", "Enter")
+    desk.ends("deploy", "Enter, though the password is wrong")
+    desk.logged("deploy", "got 1")
+    desk.job("touch", "absent", pid, "pc")
+    desk.begins("deploy", "sudo asks again")
+    desk.types("r", "Enter")
+    desk.ends("deploy", "the right password")
+    desk.logged("deploy", "got 2")
+    desk.stays("deploy", waiting=False)
+
+    desk.job("touch", "waits", pid, "pc")
+    assert desk.waits("deploy")
+    desk.job("touch", "made", "deploy")
+    desk.go("touched")
+    desk.logged("deploy", "switched")
+    desk.stays("deploy", waiting=False)
+    assert len(desk.raised()) == 3
+    desk.go("over")
+    desk.begins("deploy", "a prompt of its own, its ssh's ended")
+
+
+@needs_sshd
+@pytest.mark.starts_process
+def test_what_such_an_ssh_asks_itself_is_an_ask(desk: Desk) -> None:
+    ssh = desk.serve("echo compiling; when over")
+    (desk.at / "agent.tells-job").touch()
+    (desk.at / "known").unlink()
+    desk.run("deploy", f"export FORWARDED={desk.at}/agent SSH_AUTH_SOCK={desk.at}/everyday; {ssh}")
+    desk.begins("deploy", "ssh asks whether to trust the host")
+    desk.types("y", "e", "s", "Enter")
+    desk.logged("deploy", "compiling")
+    desk.ends("deploy", "ssh has its answer")
+
+
+@needs_sshd
+@pytest.mark.starts_process
+@pytest.mark.parametrize("why", ["forwards nothing", "its agent tells nobody", "may share a connection", "has no agent of its own"])
+def test_an_ssh_of_whose_asks_nothing_tells_waits_from_its_start(desk: Desk, why: str) -> None:
+    ssh = desk.serve("echo compiling; when over")
+    if why != "its agent tells nobody":
+        (desk.at / "agent.tells-job").touch()
+    if why == "may share a connection":
+        ssh = ssh.replace(" -t ", f" -o ControlPath={desk.at}/shared -t ")
+    forwarded = "" if why == "forwards nothing" else f"FORWARDED={desk.at}/agent"
+    everyday = "" if why == "has no agent of its own" else f"SSH_AUTH_SOCK={desk.at}/everyday"
+    desk.run("deploy", f"unset SSH_AUTH_SOCK; export {forwarded} {everyday}; {ssh}; when never")
+    desk.logged("deploy", "compiling")
+    desk.begins("deploy", why)
+    desk.stays("deploy", waiting=True)
+    desk.go("over")
+    desk.ends("deploy", "its ssh ended")
+
+
+@pytest.mark.starts_process
+def test_no_password_is_waited_for_where_the_command_holds_no_terminal(desk: Desk) -> None:
+    desk.job("run", "timer", "--", "sleep", "300")
+    asking = until("the job's sleep", lambda: desk.ran("pgrep", "-P", desk.meta("timer", "pid"), "-x", "sleep").stdout.strip())
+    assert desk.job("touch", "absent", asking, "pc").returncode == 1
+    assert not desk.waits("timer")
 
 
 @pytest.mark.starts_process
