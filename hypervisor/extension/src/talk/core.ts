@@ -104,6 +104,9 @@ export type Effect =
 
 export interface State {
 	items: Waiting[];
+	/** Whether the hub has said what waits, and the voice has said its first word of it. */
+	counted: boolean;
+	begun: boolean;
 	/** The version of each item answered or passed over in this talk. */
 	done: Record<string, string>;
 	/** The items the voice has the material of, on the line that is open. */
@@ -148,7 +151,7 @@ export interface State {
 	over: boolean;
 }
 
-export const start = (now: number): State => ({ items: [], done: {}, told: [], briefs: {}, lines: [], line: "closed", heard: 0, read: 0, seen: 0, taken: 0, asides: [], answered: [], quietUntil: 0, hushed: false, sending: [], unsent: [], asking: [], used: now, ending: false, over: false });
+export const start = (now: number): State => ({ items: [], counted: false, begun: false, done: {}, told: [], briefs: {}, lines: [], line: "closed", heard: 0, read: 0, seen: 0, taken: 0, asides: [], answered: [], quietUntil: 0, hushed: false, sending: [], unsent: [], asking: [], used: now, ending: false, over: false });
 
 /** How long after his last word what he said is read, and how long where the voice has handed it over, which it does once he is done. */
 export const SETTLE_MS = 900;
@@ -191,7 +194,7 @@ const releaseAt = (state: State) => (state.holding && state.read === state.heard
 /** An item in hand holds the next one back only while the line is open: it closed because he did not answer. */
 function bringAt(state: State): number {
 	const busy = state.ending || state.line === "opening" || (state.line === "open" && state.current) || state.holding || state.pending || state.sending.length || state.handed || state.asking.length || state.read < state.heard;
-	if (busy || !pressing(state)) return Infinity;
+	if (busy || !(pressing(state) || (state.counted && !state.begun))) return Infinity;
 	return Math.max(state.quietUntil, state.line === "open" ? Math.max(...state.lines.slice(-2).map((line) => line.to), 0) + LULL_MS : 0);
 }
 
@@ -259,7 +262,7 @@ function waiting(state: State, items: Waiting[]): [State, Effect[]] {
 	const fresh = items.filter((item) => known.get(item.id) !== item.version);
 	// One that left the list was answered elsewhere, but for one he has answered here: its answer still needs it.
 	const answering = [state.holding?.answer, state.pending?.answer, ...state.sending, ...state.unsent.map(({ answer }) => answer)].map((answer) => answer?.item);
-	const next = { ...state, items: [...items, ...state.items.filter(({ id }) => answering.includes(id) && !items.some((item) => item.id === id))] };
+	const next = { ...state, counted: true, items: [...items, ...state.items.filter(({ id }) => answering.includes(id) && !items.some((item) => item.id === id))] };
 	const gone = state.current !== undefined && !next.items.some(({ id }) => id === state.current);
 	const news = state.line === "open" ? left(next).slice(0, OPENS_WITH).filter(({ id }) => fresh.some((item) => item.id === id) || !state.told.includes(id)) : [];
 	return [
@@ -288,7 +291,12 @@ function closed(state: State, now: number): [State, Effect[]] {
 function tick(state: State, now: number): [State, Effect[]] {
 	if (now >= readAt(state)) return [{ ...state, reading: state.heard }, [{ type: "decide", heard: state.heard }]];
 	if (now >= releaseAt(state)) return release(state, now);
-	if (now >= bringAt(state)) return bring({ ...state, hushed: false }, pressing(state)!, "", now);
+	if (now >= bringAt(state)) {
+		const next = { ...state, begun: true, hushed: false };
+		const item = pressing(state);
+		// A talk with nothing to tell says that much, or its silence would look like a fault.
+		return item ? bring(next, item, "", now) : [{ ...next, used: now }, voice(state, nothingPresses(state))];
+	}
 	if (state.line === "open" && !state.asking.length && now >= state.used + REST_MS) {
 		if (!state.pending) return [{ ...state, used: now }, [{ type: "close" }]];
 		return goOn({ ...state, pending: undefined, current: undefined, hushed: true, quietUntil: now + LATER_MS, used: now }, `Nothing was sent on "${title(state, state.pending.answer.item)}", since he did not say yes to it: say so. `, now);

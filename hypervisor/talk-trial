@@ -153,7 +153,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--script", type=Path, required=True, help="the talk, as JSON (above)")
     parser.add_argument("--out", type=Path, required=True, help="the directory the recording and the result go into")
-    parser.add_argument("--hub", type=Path, help="a hub that runs, in the stand-in's place: only for a script in which max says nothing")
+    parser.add_argument("--hub", type=Path, help="a hub that runs, in the stand-in's place; this user's own only for a script in which max says nothing")
     parser.add_argument("--voice", default="gpt-live", help="hv talk's --voice (default gpt-live)")
     parser.add_argument("--firefox", action="store_true", help="the page in Firefox, in Chromium's place")
     parser.add_argument("--noise", type=Path, help="a WAV, mono, 24 kHz, 16 bit, looped under him")
@@ -164,8 +164,8 @@ def main() -> int:
     from playwright.sync_api import sync_playwright
 
     script = json.loads(args.script.read_text())
-    if args.hub and script["turns"]:
-        parser.error("--hub is a real one, and what the script has max say would be typed into its sessions")
+    if args.hub and script["turns"] and args.hub.resolve() == (Path.home() / ".local/state/container-hub/hub.sock").resolve():
+        parser.error("--hub is this user's own, and what the script has max say would be typed into its sessions")
     lines = [spoken(turn["say"], args.kept, turn.get("how", SPEAKING)) for turn in script["turns"]]
     args.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as scratch, sync_playwright() as play:

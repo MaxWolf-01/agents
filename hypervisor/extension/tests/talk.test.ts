@@ -133,6 +133,33 @@ test("the-hypervisor-is-talked-to-by-voice#P5: an answer that did not arrive is 
 	assert.ok(lines[0]! >= 2000, `the line it is said over was closed after ${lines[0]} ms`);
 });
 
+test("a voice that breaks off again and again is tried ever less often, and the page says why", async (t) => {
+	const { given, pass, hears, talk, views } = await talking(t, {}, []);
+	const opened = () => given.filter((text) => text.startsWith("open")).length;
+	const from = Date.now();
+	let broke = 0;
+	await pass("two minutes", () => {
+		if (opened() > broke) {
+			broke = opened();
+			hears().closed("the quota is used up");
+		}
+		talk.stirred();
+		return Date.now() > from + 60_000;
+	});
+	assert.ok(broke > 2 && broke < 8, `it was opened ${broke} times in a minute`);
+	assert.equal(views.at(-1)!.trouble, "The voice broke off: the quota is used up");
+	talk.stop();
+	await talk.over;
+});
+
+test("where nothing waits, the voice says that much first", async (t) => {
+	const { given, pass, talk } = await talking(t, { "/api/hub": { ...INDEX, units: [] } }, []);
+	await pass("its first word", () => given.length);
+	assert.match(given[0]!, /"say":"Nothing else waits on him/);
+	talk.stop();
+	await talk.over;
+});
+
 test("the-hypervisor-is-talked-to-by-voice#P4: the talk's page opens for this machine alone, and a second one ends the talk of the first", async (t) => {
 	const over: string[] = [];
 	const served = await serve({

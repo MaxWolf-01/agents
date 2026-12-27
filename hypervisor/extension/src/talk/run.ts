@@ -57,6 +57,9 @@ const SAID_MS = 2500;
 /** How often a line that does not open is tried, and what is left between two tries. */
 const OPENS = 3;
 const REOPEN_MS = 2000;
+/** A line that broke sooner than this never worked: the next one waits, twice as long each time, at most this long. */
+const WORKED_MS = 20_000;
+const REOPEN_MOST_MS = 60_000;
 /** The lines of the talk a new line is told. */
 const HISTORY = 24;
 
@@ -80,12 +83,16 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 	let items = new Map<string, Item>();
 	let line: VoiceLine | undefined;
 	let opening: Promise<void> | undefined;
+	/** The line this side closed. */
+	let hungUp: VoiceLine | undefined;
 	let queued: Effect[] = [];
 	let timer: NodeJS.Timeout | undefined;
 	/** What the lines closed before this one cost, and this one. */
 	let spent = 0;
 	let cost = 0;
 	let trouble: string | undefined;
+	/** How many lines in a row broke. */
+	let broke = 0;
 	const gone: View["answers"] = [];
 	/** What is with the hub now: a talk ends once it knows what became of it. */
 	const underWay = new Set<Promise<void>>();
@@ -154,6 +161,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 				if (!line) return void queued.push(effect);
 				return effect.type === "instruct" ? line.instruct(effect.text) : line[effect.type](effect.text, effect.ask);
 			case "close":
+				hungUp = line;
 				return line?.close();
 			case "show": {
 				const page = itemOf(state, effect.item)?.page;
@@ -202,18 +210,27 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 			say,
 			terms: termsOf([...items.values()].filter((item) => !namesWork(item)), material),
 		};
+		if (broke) await new Promise((next) => setTimeout(next, Math.min(REOPEN_MS * 2 ** (broke - 1), REOPEN_MOST_MS)));
 		for (let tries = 1; running; tries++) {
 			try {
+				let mine: VoiceLine | undefined;
+				const from = clock();
 				const opened = await config.voice.open(opening, sound, {
 					heard: (text) => dispatch({ type: "heard", text }),
 					said: (text) => {
 						lastSaid = clock();
+						trouble = undefined;
 						dispatch({ type: "said", text });
 					},
 					handed: (ask) => dispatch({ type: "handed", ask }),
 					cost: (usd) => (cost = usd),
 					closed: (why) => {
 						log({ closed: why });
+						if (mine && hungUp === mine) broke = 0;
+						else {
+							broke = clock() < from + WORKED_MS ? broke + 1 : 1;
+							trouble = `The voice broke off: ${why}`;
+						}
 						line = undefined;
 						spent += cost;
 						cost = 0;
@@ -222,8 +239,9 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 					},
 				});
 				if (!running) return opened.close();
-				line = opened;
-				trouble = undefined;
+				line = mine = opened;
+				// One that broke before may break again at once, and he is to see why.
+				if (!broke) trouble = undefined;
 				dispatch({ type: "opened" });
 				for (const effect of queued.splice(0)) run(effect, { type: "opened" });
 				return;
@@ -259,11 +277,12 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 		clearTimeout(timer);
 		following.abort();
 		// The last word may need a line of its own: an answer that did not arrive after he hung up.
-		if (farewell) await opening;
+		if (farewell) await Promise.race([opening, new Promise((late) => setTimeout(late, FAREWELL_MS))]);
 		running = false;
 		const from = clock();
 		// Nothing tells when a voice has finished: its last word is a while ago.
 		while (farewell && line && clock() < from + FAREWELL_MS && clock() < Math.max(from, lastSaid) + SAID_MS) await new Promise((next) => setTimeout(next, 200));
+		hungUp = line;
 		line?.close();
 		screen.hangup();
 		await Promise.all(underWay);

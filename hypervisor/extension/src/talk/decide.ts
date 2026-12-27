@@ -40,7 +40,7 @@ export async function decide(state: State, { key, base = "https://api.openai.com
 		signal: signal ?? AbortSignal.timeout(6000),
 	});
 	if (!answer.ok) throw new Error(`Decisions answered ${answer.status}: ${(await answer.text()).slice(0, 300)}`);
-	return read(((await answer.json()) as { answers: Read[] }).answers, items, state.handed !== undefined);
+	return read(((await answer.json()) as { answers: Read[] }).answers, items, state);
 }
 
 /** The request: what the talk is about, its last lines, and what is asked of them. Exported for its checks. */
@@ -84,7 +84,7 @@ export function asked(state: State) {
 				{ value: "end", description: "To end the talk: that is all, goodbye, bye, stop listening, also after an answer. A stop before a question only cuts the assistant off." },
 			],
 		},
-		...(items.length > 1 ? [{ type: "choice" as const, name: "item", instructions: "Which item are max's latest words about? The one in hand, unless he names another.", choices: items.map((item, i) => ({ value: String(i + 1), description: item.title })) }] : []),
+		...(items.length > 1 ? [{ type: "choice" as const, name: "item", instructions: "Which item are max's latest words about? The one in hand, unless he names another, names an option of another, or answers on another that he and the assistant just spoke of.", choices: items.map((item, i) => ({ value: String(i + 1), description: item.title })) }] : []),
 		...(his.length > 1 ? [{ type: "choice" as const, name: "from", instructions: "If max's latest words answer an item, at which of his lines does that answer begin? An answer said in several breaths begins at the first of them, which may be before his latest words: \"looks good\", the assistant's \"okay\", then \"but sort it\" begins at \"looks good\". A question he asked is no part of the answer that follows it: that begins at a line after the question.", choices: his.slice(-6).map((line) => ({ value: String(line.n) })) }] : []),
 		{ type: "predicate", name: "lasting", instructions: "If the session acts on max's latest words, does something happen that reverting a commit does not undo: a deploy, a release or a publish, money spent, a message, mail or post sent in his name to another person or to the public, data deleted, a key or an account changed? A merge, a design choice or more work on a branch does not count, nor does waiting or holding back, nor work he gives: \"tell them to fix that next\" is for the agents that asked." },
 		{ type: "choice", name: "minutes", instructions: "If he wants to be left alone, for how many minutes does he say?", choices: [{ value: "unsaid", description: "He names no time." }, ...MINUTES.map((minutes) => ({ value: String(minutes) }))] },
@@ -99,10 +99,10 @@ export function asked(state: State) {
 	return { items: items.map(({ id }) => id), input: [text("developer", context), text("user", [...transcript, latest && `\nmax's latest words, which the questions are about: ${latest.n} "${latest.text.trim()}"`])], questions };
 }
 
-/** `handed` is whether the voice, which heard them, took them for something to pass on. */
-function read(answers: Read[], items: string[], handed: boolean): Decision {
+function read(answers: Read[], items: string[], { handed, pending }: State): Decision {
 	const of = (name: string) => answers.find((answer) => answer.name === name);
-	const item = of("item")?.choice;
+	const named = of("item")?.choice;
+	const item = named && items[Number(named) - 1];
 	const from = of("from")?.choice;
 	const minutes = Number(of("minutes")?.choice);
 	const word = of("word")?.choice;
@@ -110,13 +110,14 @@ function read(answers: Read[], items: string[], handed: boolean): Decision {
 	const answer = holds?.probabilities?.find(({ value }) => value === "answer")?.probability ?? 0;
 	const yes = of("word")?.probabilities?.find(({ value }) => value === "yes")?.probability ?? 0;
 	return {
-		// While one is held for his yes, words are a new answer only where they change it.
-		answers: word ? word === "changed" : holds?.choice === "answer" && answer >= (handed ? HANDED : UNHANDED),
+		// While one is held for his yes, words are a new answer only where they change it, or answer another item. The voice,
+		// which heard them, hands over what it took for something to pass on.
+		answers: word && (!item || item === pending?.answer.item) ? word === "changed" : holds?.choice === "answer" && answer >= (handed === undefined ? UNHANDED : HANDED),
 		aside: holds?.choice === "assistant" || holds?.choice === "game",
 		wants: (of("wants")?.choice ?? "nothing") as Decision["wants"],
 		lasting: (of("lasting")?.probability ?? 0) >= LASTING,
 		saidBack: (of("said_back")?.probability ?? 0) >= SAID_BACK && yes >= YES,
-		...(item ? { item: items[Number(item) - 1] } : {}),
+		...(item ? { item } : {}),
 		...(from ? { from: Number(from) } : {}),
 		...(minutes ? { minutes } : {}),
 		...(word === "yes" || word === "no" ? { word } : {}),
