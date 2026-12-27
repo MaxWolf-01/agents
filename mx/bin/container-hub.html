@@ -6217,7 +6217,6 @@ function choose(row, i) {
   if (!o) return;
   if (o.value === OTHER) {
     otherModel.hidden = false;
-    otherModel.value = "";
     return otherModel.focus();
   }
   if (row.dataset.k === "model") otherModel.value = ""; // the option picked is the model, not the name being typed
@@ -6327,6 +6326,7 @@ async function openStarter(repo = null) {
     mergeProjects();
     if (start.offers.size > 1 && (start.at !== at || acted !== at)) return findProjects(pick);
     Object.assign(start, { project: null, taken: false, hl: 0, typedDir: null, touched: new Set() });
+    otherModel.value = "";
     pickProject(null);
     findProjects();
     $("start-line").focus();
@@ -6347,7 +6347,7 @@ async function openStarter(repo = null) {
 // will be until the session lands there, its arrival washed; one the hub refused or that failed stays, in the alarm
 // colour, saying why. Nothing takes you to it.
 async function startSession() {
-  takeOtherModel();
+  if (document.activeElement === otherModel) otherModel.closest(".pick").focus(); // which takes the name in it
   const profile = profileNamed(start.profile);
   if (!start.project) return say("not started: no project picked", true);
   if (!profile) return say(`not started: ${start.host} offers no profile to start under`, true);
