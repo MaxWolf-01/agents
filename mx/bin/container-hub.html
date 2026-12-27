@@ -2054,8 +2054,11 @@ function openBoard(url, U, focus = true) {
 // A browser tab cannot open file:// from an http page; the hub of the host the file is on serves the same file.
 const tabUrl = (href, host) => (href.startsWith("file://") ? `${location.origin}${base(host)}/f${new URL(href).pathname}` : href);
 
-// A page on its own, where the browser's zoom, save and print act on it rather than on the hub tab.
-const openInTab = (url, host) => window.open(tabUrl(new URL(url, location.href).href, host), "_blank");
+// A page on its own, where the browser's zoom, save and print act on it rather than on the hub tab. An image its page holds
+// in itself opens from a copy, since a browser opens no tab at a data: address.
+const openInTab = (url, host) => (url.startsWith("data:")
+  ? fetch(url).then((r) => r.blob()).then((b) => window.open(URL.createObjectURL(b), "_blank"))
+  : window.open(tabUrl(new URL(url, location.href).href, host), "_blank"));
 function openFocusedInTab() {
   const view = focusedPage();
   if (!view) return note("focus a page first (click it, or ctrl+alt+h/l)");
@@ -2085,18 +2088,19 @@ function framedKeys() {
 function keyCell(tag, text) { return Object.assign(document.createElement(tag), { textContent: text }); }
 
 // The keys card, a row each, and what onKey does for a key a row names in its acts: ctrl+alt and that key, with shift
-// held or not as the row's shift says, either where it says nothing. A row with keys of its own the card only lists.
+// held or not as the row's shift says, either where it says nothing. A row with keys of its own the card only lists. A
+// key held down acts once, but one that steps, whose row says it repeats.
 const KEYS = [
   { keys: "ctrl+alt+1…9", words: "the orchestrator with that number on the rail: 1 to 5 the places pinned on top, the rest numbered on down the list" },
   { acts: { p: armPin }, then: ", then 1…5", words: "pin the orchestrator you are in to that place on top of the rail, as the pin on its row does; then 0, unpin it" },
   { acts: { e: enterSections }, words: "the keyboard to the rail's section headings, at the section you are in: ↑ ↓ (j k) to another, enter or space folds it to its heading and the count of its rows, and back, as a click on it does; esc, back where you were" },
   { acts: { v: toggleViewPanel }, words: "the rail's view, the keyboard on it: its order, the sessions at work on top, grouped by host or project, hosts or projects left out. ← → (h l) to a control, enter or space or its letter toggles it, esc back where you were; again, it folds away" },
   { acts: { f: startSearch }, words: 'find a session of any host, ended ones and those the rail does not list too, by its title as fzf would, or by a name it had, its code (k7m4) or an id, whole (hbrd finds "Hub redesign"; a space starts another term; a title holding the word typed comes first); ↑ ↓ pick, enter goes there and keeps the query, esc clears' },
-  { acts: { j: () => stepUnit(1), k: () => stepUnit(-1) }, words: "the next, previous orchestrator down the rail, past nine too" },
+  { acts: { j: () => stepUnit(1), k: () => stepUnit(-1) }, repeats: true, words: "the next, previous orchestrator down the rail, past nine too" },
   { acts: { enter: nextNewUnit }, words: "next orchestrator with something new" },
   { acts: { d: toggleAside }, shift: false, words: "set the orchestrator you are in aside, at the rail's foot and out of the numbers, and close its session; one with something still running is left running unless you press again within a few seconds. It stays aside until you resume, pin or prompt it; again, back, its session resumed where it was closed" },
   { acts: { d: toggleListed }, shift: true, words: "take the orchestrator you are in, set aside, off the rail's list, as the icon on its row does; its page and transcript stay, and the search still finds it. Again, back on the list" },
-  { acts: { h: () => focusPane(-1), l: () => focusPane(1) }, shift: false, words: "the keyboard to the pane left, right; left of the panes is the session page" },
+  { acts: { h: () => focusPane(-1), l: () => focusPane(1) }, shift: false, repeats: true, words: "the keyboard to the pane left, right; left of the panes is the session page" },
   { acts: { s: toggleSession }, words: "fold the session page's sidebar away, and back" },
   { acts: { q: toggleQuestions }, words: "show or fold the questions waiting on you at the session page's top, as q does inside it, from the box too" },
   { acts: { n: toNewestTurn }, words: "the session page's newest turn, as n does inside it, from the box too, the keyboard staying there" },
@@ -2106,7 +2110,7 @@ const KEYS = [
   { acts: { g: () => paneKey(jumpTo) }, words: 'the tmux client you typed in last to the session\'s pane, as "jump" over the box does; again, to its next pane where it runs in several. The terminal\'s window you raise yourself' },
   { acts: { x: () => paneKey(closePanes) }, words: 'close every tmux pane the session runs in, shell and all, as "close" over the box and the ✕ on its row on the rail do; again to confirm. One at work, or with something running in the background, is told what still runs, and killed only by the second press' },
   { acts: { z: () => toggleMaximize() }, words: "the focused panel over the whole window, the sidebars out of sight, and back, as a double-click on a panel's tabs does for that panel; with the keyboard in the session page or its box, the session page over the whole window. Moving the keyboard to another pane, ctrl+alt+a or s, or another orchestrator brings everything back" },
-  { acts: { u: () => cycleTab(-1), i: () => cycleTab(1) }, shift: false, words: "previous, next tab in the panel" },
+  { acts: { u: () => cycleTab(-1), i: () => cycleTab(1) }, shift: false, repeats: true, words: "previous, next tab in the panel" },
   { acts: { u: () => { $("limits").focus(); showLimits(); } }, shift: true, words: "every limit of every plan, as a click on the rings beside the hub's name shows them, tab then to an account's name, which hides its orchestrators; again, or esc, away" },
   { acts: { i: () => { if (SIDES.rail.classList.contains("folded")) toggleRail(); $("scheme").click(); } }, shift: true, words: "the hub's colour scheme, picked on a card at the rail's foot: ← → to another, ↑ ↓ between night, day and the button under them, enter keeps it, esc away. Each kind of page keeps a pick of its own" },
   { keys: "i, I", words: "with the keyboard in no page or field: the hub by day or by night, and the same card" },
@@ -2149,6 +2153,8 @@ function onKey(e) {
   document.body.classList.toggle("keys-held", e.ctrlKey && e.altKey);
   // ctrl+alt+p is armed for the next ctrl+alt+digit alone: any other key lets it go
   if (pinning && !MODIFIERS.includes(e.key) && !(e.ctrlKey && e.altKey && /^Digit\d$/.test(e.code))) pinning = false;
+  // Enter held on a button of the hub's presses it once: its repeats would confirm what the first asked about
+  if (e.repeat && e.key === "Enter" && e.target.closest?.(e.view === window ? "button" : ".hub-place button")) e.preventDefault();
   if (!(e.ctrlKey && e.altKey)) return false;
   // the keys that zoom act on an image looked at closer; any other puts it away first
   const zooming = ["+", "-", "#"].includes(e.key) || ["Equal", "Minus", "NumpadAdd", "NumpadSubtract"].includes(e.code);
@@ -2157,6 +2163,7 @@ function onKey(e) {
   const letter = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code.startsWith("Key") ? e.code.slice(3).toLowerCase() : null;
   const name = letter ?? e.key.toLowerCase();
   const row = KEYS.find((k) => k.acts?.[name] && (k.shift ?? e.shiftKey) === e.shiftKey);
+  const held = e.repeat && !row?.repeats; // a key held down repeats: that steps on, and is no second press to confirm by
   if (/^Digit\d$/.test(e.code) && !e.shiftKey) {
     const n = Number(e.code.slice(5));
     const u = numbered().find((x) => x.number === n);
@@ -2164,7 +2171,7 @@ function onKey(e) {
     else if (n === 0) goHome();
     else if (u) frameUnit(u.unit);
     else note(n <= 5 ? `nothing is pinned to ${n}` : `nothing on ${n}`);
-  } else if (row) row.acts[name]();
+  } else if (row) held || row.acts[name]();
   // ? is shift+ß on a German layout, the key US layouts have - on, and ctrl+alt can act as AltGr there and type \
   else if (e.key === "?" || (e.shiftKey && e.code === "Minus" && e.key !== "_")) toggleKeys();
   // By the character, not the key's position: + and - have keys of their own on a German layout.
@@ -2372,6 +2379,7 @@ function wireKeys(iframe, view) {
     }));
   }, true);
   doc.addEventListener("keyup", keysHeld, true);
+  doc.addEventListener("pointerup", released, true); // a press on the rail let go over the page
 }
 
 // Every page the hub serves calls this from its first script (container-hub puts the call there), since the page
@@ -2385,6 +2393,17 @@ window.wcCatch = (win) => {
   if (framed.has(win.frameElement)) wireKeys(win.frameElement, framed.get(win.frameElement));
 };
 
+// The link an event in a page is on: one of a drawing's, whose href is an object and may be an xlink:href, as an HTML link to the
+// same place.
+const LINK = "a[*|href]";
+function linkAt(target) {
+  const a = target.closest?.(LINK);
+  if (!a || typeof a.href === "string") return a;
+  const link = Object.assign(a.ownerDocument.createElement("a"), { href: a.href.baseVal });
+  if (a.hasAttribute("download")) link.setAttribute("download", "");
+  return link;
+}
+
 const caught = new WeakSet(); // the documents whose links are the hub's, each once
 function catchLinks(win, view) {
   const doc = win.document;
@@ -2396,7 +2415,7 @@ function catchLinks(win, view) {
   // handled stays the page's.
   win.addEventListener("click", (e) => {
     if (e.defaultPrevented || e.altKey) return;
-    const a = e.target.closest?.("a[href]");
+    const a = linkAt(e.target);
     const img = lookable(e.target, a);
     if (img) {
       e.preventDefault();
@@ -2411,10 +2430,10 @@ function catchLinks(win, view) {
     const page = phone() && pageOf(G() ?? current, a);
     if (e.ctrlKey || e.metaKey || e.shiftKey) window.open(tabUrl(a.href, hostOf(G() ?? current)), "_blank");
     else if (page) openOnPhone(G() ?? current, page.url, pageTitle(G() ?? current, page));
-    else route(a.href, G() ?? current, win, a);
+    else route(a.href, G() ?? current, win, e.target.closest(LINK));
   });
   doc.addEventListener("auxclick", (e) => {
-    const a = e.target.closest?.("a[href]");
+    const a = linkAt(e.target);
     if (e.button !== 1 || !a) return;
     e.preventDefault();
     window.open(tabUrl(a.href, hostOf(G() ?? current)), "_blank");
@@ -2430,7 +2449,7 @@ function catchLinks(win, view) {
   else markCopies(doc);
   // an image a click looks at closer says so under the pointer
   doc.addEventListener("pointerover", (e) => {
-    const img = lookable(e.target, e.target.closest?.("a[href]"));
+    const img = lookable(e.target, linkAt(e.target));
     if (img) img.style.cursor = "zoom-in";
   });
 }
@@ -2598,6 +2617,7 @@ function look(url, alt, U, from) {
   el.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     if (e.key === "Escape") unlook();
+    else if (e.key === "p" && url.startsWith("data:")) note("the image is part of its page, with no address to keep it by; o opens it as a browser tab");
     else if (e.key === "p") { unlook(); route(new URL(url, location.href).href, U); }
     else if (e.key === "o") { unlook(); openInTab(url, hostOf(U)); }
     else return;
@@ -2714,6 +2734,18 @@ const types = {
 
 // ---- the rail: every unit
 
+// A press on the rail holds the rail's redraw until the click it makes has landed, which a row drawn anew under the pointer
+// would never hear.
+let pressing = false, railDue = false;
+$("rail").addEventListener("pointerdown", (e) => { pressing = e.button === 0; }, true);
+addEventListener("click", () => { pressing = false; }, true);
+const released = () => pressing && setTimeout(() => { // after the click
+  pressing = false;
+  if (railDue) render();
+});
+for (const type of ["pointerup", "pointercancel", "blur"]) addEventListener(type, released);
+addEventListener("pointermove", (e) => (e.buttons & 1) || released(), true); // let go where no event of it came here
+
 function render() {
   drawConn();
   if (!ws) return;
@@ -2768,15 +2800,18 @@ function render() {
     }
     return box;
   };
-  drawUsage();
-  const unread = new Map(read.units.filter(unreadJobs).map((u) => [u.host ?? home, u.jobs_unread]));
-  const said = [...unread].map(([host, why]) => `the jobs on ${host} could not be read: ${why}`).join("\n");
-  if ($("jobs-unread").textContent !== said) $("jobs-unread").textContent = said;
-  landStarts();
-  const hits = found();
-  if (hits) listFound(hits, unitRow);
-  else listUnits(unitRow);
-  drawView();
+  railDue = pressing;
+  if (!pressing) {
+    drawUsage();
+    const unread = new Map(read.units.filter(unreadJobs).map((u) => [u.host ?? home, u.jobs_unread]));
+    const said = [...unread].map(([host, why]) => `the jobs on ${host} could not be read: ${why}`).join("\n");
+    if ($("jobs-unread").textContent !== said) $("jobs-unread").textContent = said;
+    landStarts();
+    const hits = found();
+    if (hits) listFound(hits, unitRow);
+    else listUnits(unitRow);
+    drawView();
+  }
   drawPeek();
   $("home-entry").classList.toggle("current", !current);
   // the board's entry sits on the rail alone, and says whose tickets it marks, or why the unit you are in has none
@@ -2912,7 +2947,7 @@ function startRow(s) {
   const acts = Object.assign(document.createElement("div"), { className: "acts" });
   const act = (className, words, title, run) => Object.assign(actButton(className, words, title), { onclick: run });
   if (!unit(s.unit)) acts.append(act("again", "start again", `the start form as this start had it${s.prompt.trim() ? ", its first prompt in it" : ""}`, () => startAgain(s)));
-  acts.append(act("close", "dismiss", "take this failed start off the rail", () => { starts.delete(s.ask); render(); }));
+  acts.append(act("close", "dismiss", "take this failed start off the rail", () => { starts.delete(s.ask); render(); mayReloadTab(); }));
   box.append(acts);
   return box;
 }
@@ -3507,15 +3542,15 @@ const qbutton = (icon, label, title, onclick, { cls = "", key = null } = {}) =>
 
 // A mark, laid over the hub's at once and sent to the item's host, which answers with every mark it keeps.
 async function markItem(i, change) {
-  const was = read.queue?.[i.id]?.sig === i.sig ? read.queue[i.id] : {};
-  const mark = { ...was, ...change, sig: i.sig };
+  const kept = Q.marking.get(i.id) ?? read.queue?.[i.id];
+  const mark = { ...(kept?.sig === i.sig ? kept : {}), ...change, sig: i.sig };
   Q.marking.set(i.id, mark);
   drawQueue(true);
-  const a = await post(i.host, "/api/queue", { id: i.local, sig: i.sig, ...change });
+  const a = await inTurn(i.host, () => post(i.host, "/api/queue", { id: i.local, sig: i.sig, ...change }));
   if (a.ok) read.queue = { ...Object.fromEntries(Object.entries(read.queue ?? {}).filter(([id]) => !id.startsWith(`${i.host}\u0000`))),
     ...Object.fromEntries(Object.entries(a.queue).map(([id, m]) => [`${i.host}\u0000${id}`, m])) };
   else note(`the hub kept no mark: ${a.error}`);
-  Q.marking.delete(i.id);
+  if (Q.marking.get(i.id) === mark) Q.marking.delete(i.id); // else you marked it again meanwhile
   drawQueue(true);
 }
 function dismiss(i) {
@@ -3548,9 +3583,13 @@ async function sendTo(i, text) {
   if (!text) return false;
   Q.failed.delete(i.id);
   const a = await post(i.host, "/api/type", { unit: i.unit, text });
-  if (a.ok) { Q.sent.set(i.id, { at: now(), text }); Q.drafts.delete(i.id); }
+  if (a.ok) {
+    Q.sent.set(i.id, { at: now(), text });
+    if (Q.drafts.get(i.id)?.trim() === text) Q.drafts.delete(i.id); // else you typed on meanwhile
+  }
   else Q.failed.set(i.id, a.error);
   drawQueue(true);
+  mayReloadTab();
   return a.ok;
 }
 // The line the session page's own batch sends for an answer: the handle, then the letter or the words.
@@ -3599,9 +3638,9 @@ function answerer(i, { after = () => {} } = {}) {
   const sent = Q.sent.get(i.id), failed = Q.failed.get(i.id), can = typeable(i);
   const { field, picker, said } = fieldOf(i), draft = Q.drafts.get(i.id) ?? "";
   if (field.value !== draft) field.value = draft;
-  const go = async () => { if (await sendTo(i, field.value)) { said.hidden = true; after(); } };
+  const go = async () => { if (await sendTo(i, field.value)) { said.hidden = true; after(i); } };
   field.onkeydown = (e) => {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); go(); }
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) go(); }
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); field.closest("[data-keys]")?.focus(); }
   };
   const pick = (o) => { field.value = `${answerOf(i, o.letter)} `; Q.drafts.set(i.id, field.value); field.focus(); };
@@ -3620,10 +3659,10 @@ function answerer(i, { after = () => {} } = {}) {
     qel("div", { className: "q-acts" },
       can && qbutton("send", "send", "types what the field holds into the session's pane, and presses Enter", go, { cls: "solid", key: "ctrl+enter" }),
       can && qbutton("attach", "upload", "a file from this device, which goes into the field as the path the hub saved it under", () => picker.click()),
-      i.kind === "todo" && can && qbutton("done", "done", `tells the session it is done: types "${i.handle}: done"`, async () => { if (await sendTo(i, `${i.handle}: done`)) after(); }, { key: "o" }),
+      i.kind === "todo" && can && qbutton("done", "done", `tells the session it is done: types "${i.handle}: done"`, async () => { if (await sendTo(i, `${i.handle}: done`)) after(i); }, { key: "o" }),
       i.kind !== "life" && qbutton("enter", "switch in", "into the session: its page, and its box to type in", () => switchIn(i), { key: "enter" }),
       i.kind !== "life" && qbutton("pane", "pane", "moves your terminal to the session's tmux pane", () => toPane(i), { cls: "ghost", key: "g" }),
-      qbutton("x", "let go", `off the list until it changes${i.kind === "life" ? "" : "; the session is not told"}`, () => { dismiss(i); after(); }, { cls: "ghost", key: "x" })));
+      qbutton("x", "let go", `off the list until it changes${i.kind === "life" ? "" : "; the session is not told"}`, () => { after(i); dismiss(i); }, { cls: "ghost", key: "x" })));
 }
 
 // The keys of a list: j k move, Enter switches in, a letter picks an option, r goes to the field, o tells a to-do's
@@ -3631,6 +3670,7 @@ function answerer(i, { after = () => {} } = {}) {
 // place it in a quadrant and 0 back where its judgment has it, p swaps the next view and the plan.
 function listKeys(e, list, { field, after = () => {} } = {}) {
   if (e.ctrlKey || e.altKey || e.metaKey || e.target.matches("textarea, input")) return;
+  if (e.key === "Enter" && e.target.closest("button, a, summary")) return; // the press of what the keyboard is on
   const i = list.find((x) => x.id === Q.sel), at = list.indexOf(i);
   const move = (step) => { Q.sel = list[Math.max(0, Math.min(list.length - 1, at + step))]?.id; drawQueue(true); };
   const place = (q) => i && markItem(i, { place: q === null ? null : QUADRANTS[q].slice(0, 2) });
@@ -3639,15 +3679,15 @@ function listKeys(e, list, { field, after = () => {} } = {}) {
     Enter: () => i && switchIn(i),
     g: () => i && i.kind !== "life" && toPane(i),
     v: () => i && openLink(i),
-    x: () => { if (!i) return; Q.sel = (list[at + 1] ?? list[at - 1])?.id; dismiss(i); after(); },
+    x: () => { if (!i) return; after(i); dismiss(i); },
     u: () => undoDismiss(),
     r: () => field()?.focus(),
-    o: () => i?.kind === "todo" && typeable(i) && sendTo(i, `${i.handle}: done`).then((ok) => ok && after()),
+    o: () => i?.kind === "todo" && typeable(i) && sendTo(i, `${i.handle}: done`).then((ok) => ok && after(i)),
     p: () => queueView(Q.view === "plan" ? "next" : "plan"),
     1: () => place(0), 2: () => place(1), 3: () => place(2), 4: () => place(3), 0: () => place(null),
   }[e.key];
   const opt = !act && i?.options?.find((o) => o.letter === e.key);
-  if (act) act();
+  if (act) { if (!e.repeat || ["j", "k", "ArrowDown", "ArrowUp"].includes(e.key)) act(); } // held down, x would let go of one after another
   else if (opt) { const f = field(); if (f) { f.value = `${answerOf(i, opt.letter)} `; Q.drafts.set(i.id, f.value); f.focus(); } }
   else return;
   e.preventDefault();
@@ -3719,9 +3759,11 @@ function queueEntry(h, picked) {
   h("div", { className: "sep" })];
 }
 
-// Once an item is answered or let go, the one after it is in hand, the keyboard on the list.
-const advance = (list, root) => () => {
-  const at = list().findIndex((x) => x.id === Q.sel);
+// Once `i` is answered, or as it is let go, the one after it is in hand, the keyboard on the list; unless you went on to
+// another before the answer came.
+const advance = (list, root) => (i) => {
+  if (Q.sel !== i.id || (Q.drafts.get(i.id) && document.activeElement?.matches(".q-field"))) return; // or typed on in its field
+  const at = list().findIndex((x) => x.id === i.id);
   Q.sel = (list()[at + 1] ?? list()[at - 1])?.id;
   drawQueue(true);
   root()?.focus();
@@ -3847,7 +3889,7 @@ function drawOverlay(all) {
 // under a field being typed in but what the user did there.
 let queueDrawn = "";
 function drawQueue(force = false) {
-  const focus = document.activeElement;
+  const focus = document.activeElement, at = [focus?.selectionStart, focus?.selectionEnd];
   if (!force && focus?.matches?.("textarea") && (overlay.contains(focus) || queueRoot.contains(focus))) return;
   const all = force ? (queued = queueItems()) : queued, atHomeQueue = atHome() && homeProject === QUEUE && queueRoot.isConnected;
   const sig = JSON.stringify([all.map((i) => [i.id, i.sig, i.dismissed, i.place, i.judgment, i.u?.state]), appointments().map((a) => a.id),
@@ -3858,7 +3900,11 @@ function drawQueue(force = false) {
   const inside = Q.open && overlay.contains(focus) ? () => overlay.querySelector(".qc") : queueRoot.contains(focus) ? () => queueRoot : null;
   if (atHomeQueue) rootList = drawQueueView(queueRoot, all, () => queueRoot, { after: rootAfter });
   drawOverlay(all);
-  if (inside && !focus.isConnected) inside()?.focus();
+  if (inside && document.activeElement !== focus) {
+    // a field typed in while the hub's answer about an item came goes on: the next letters are the list's keys else
+    if (focus.isConnected && focus.matches(".q-field")) focus.focus(), focus.setSelectionRange(...at);
+    else inside()?.focus();
+  }
   document.querySelectorAll(":is(.q-drow, .q-card).current").forEach((r) => r.scrollIntoView({ block: "nearest" }));
 }
 
@@ -4667,7 +4713,10 @@ function stepBox(step = localStorage.getItem(BOX_STEP) === "half" ? "empty" : "h
   localStorage.setItem(BOX_HEIGHT, String(px));
   localStorage.setItem(BOX_STEP, step);
 }
-addEventListener("resize", () => { if (localStorage.getItem(BOX_STEP) === "half") stepBox("half"); });
+// half the sidebar as it is now, once it is in sight: a unit gone to or the sidebar unfolded gives it its size too
+new ResizeObserver(() => {
+  if (localStorage.getItem(BOX_STEP) === "half" && SIDES.session.clientWidth && boxes.get(current)?.area.checkVisibility()) stepBox("half");
+}).observe(SIDES.session);
 $("box-grip").ondblclick = () => stepBox("fit");
 $("box-grip").onpointerdown = (e) => {
   const grip = e.currentTarget, area = $("session-box").querySelector("textarea");
@@ -5067,7 +5116,7 @@ function boxOf(U) {
     if (e.key === "Escape" && !e.ctrlKey && reviewing(U)) return e.preventDefault(), closeReview(box);
     if (e.key !== "Enter" || !(enterSends() || e.ctrlKey)) return;
     e.preventDefault();
-    sendBox(box, e.ctrlKey);
+    if (!e.repeat) sendBox(box, e.ctrlKey); // held down, it would send the review it opened before you read it
   });
   takesFiles(area, (files) => attach(box, files));
   showBox(box, unit(U));
@@ -6371,15 +6420,17 @@ async function startSession() {
   if (hiddenAccounts.has(account)) toggleAccount(account);
   if (s.error && s.prompt.trim()) keepPrompt(s);
   render();
+  mayReloadTab();
 }
 const starts = new Map(); // ask -> a start under way or failed, as startSession made it
 const arrivals = new Map(); // unit -> when its start's row gave way to it, until its row's wash ends
-// A failed start's first prompt, typed nowhere: into its session's box where it has one, else kept on its row, for
-// start again to put in the form.
+// A failed start's first prompt, typed nowhere: into its session's box where it has one, below what you typed there since,
+// else kept on its row, for start again to put in the form.
 function keepPrompt(s) {
   if (s.unit && read.units.some((u) => u.unit === s.unit)) {
-    localStorage.setItem(draftKey(s.unit), s.prompt);
-    if (boxes.has(s.unit)) boxes.get(s.unit).area.value = s.prompt;
+    const box = boxOf(s.unit);
+    box.area.value = [box.area.value.trimEnd(), s.prompt].filter(Boolean).join("\n\n");
+    keepDraft(box, 0);
     s.kept = "its first prompt is in the session's box";
   }
 }
@@ -6671,8 +6722,12 @@ $("page").querySelector(".next").onclick = () => stepPage(1);
 function startPhone(arrived) {
   const kept = !asked && history.state?.screen ? history.state : null;
   screen = kept?.screen ?? (asked && current ? "session" : "rail");
-  paged = kept?.page ?? (arrived ? { unit: arrived.group, url: arrived.url, title: shortTitle(arrived) } : paged);
+  paged = kept?.page ?? (arrived ? null : paged);
   history.replaceState(step(), "");
+  if (arrived && !kept) { // a step of its own, as any page opened over a screen: ✕ goes back from it
+    paged = { unit: arrived.group, url: arrived.url, title: shortTitle(arrived) };
+    history.pushState(step(), "");
+  }
   drawPhone();
 }
 
@@ -6837,20 +6892,24 @@ function newCode(ev, host) {
   mayReloadTab();
 }
 // What it waits on ends with an event here: a key typed or a box left (the search or a reply emptied, or blurred), the
-// start form closed, the hub answering a change, or a frame's pageFree.
+// start form closed, a start landed or its row dismissed, the hub answering a change or taking an answer of the queue's, or
+// a frame's pageFree.
 function mayReloadTab() {
   if (codeDue && !reloadTabWouldLose()) location.reload();
 }
 for (const type of ["input", "focusout"]) document.addEventListener(type, () => setTimeout(mayReloadTab), true); // once the focus has moved
 $("starter").addEventListener("toggle", mayReloadTab);
-// A search held, a reply being typed (its draft is kept, the keys typed during a reload are not), the start form open,
-// a change the hub has not answered, or a frame that says it would lose something.
+// A search held, a reply being typed (its draft is kept, the keys typed during a reload are not), the start form open, words
+// only this tab holds (an answer typed in the queue, a first prompt in the form or on the row of a start under way or
+// failed), a change the hub has not answered, or a frame that says it would lose something.
 function reloadTabWouldLose() {
   const typing = document.activeElement?.matches(".reply textarea") && document.activeElement.value;
   const frames = [...document.querySelectorAll("iframe")].some((f) => {
     try { return f.contentWindow.reloadWouldLose?.(); } catch { return false; } // a page on another origin cannot be asked
   });
-  return !!(typing || $("search").value || $("starter").open || [...pending].some((p) => p.answered === null || p.unsent) || frames);
+  const words = queueItems().some((i) => Q.drafts.get(i.id)?.trim()) || $("start-prompt").value.trim()
+    || [...starts.values()].some((s) => !s.error || (s.prompt.trim() && !s.kept));
+  return !!(typing || words || $("search").value || $("starter").open || [...pending].some((p) => p.answered === null || p.unsent) || frames);
 }
 
 // A member of a unit the tab does not lay out, for the note an agent's open of it earns.

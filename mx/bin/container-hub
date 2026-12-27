@@ -951,7 +951,7 @@ def read_log(agent: Path, repo: Path) -> tuple[str, dict[str, list[str]]]:
     if (held := BEHIND.peek(("log", repo))) and held[1][0] == refs:  # packed by a gc, or in a repo no stamp tells of
         return held[1]
     by: dict[str, list[tuple[int, str]]] = {}
-    out = git(agent, "log", "--all", "--format=%x1e%ct%x1f%(trailers:key=Session,valueonly,separator=%x20)", "--name-only",
+    out = git(agent, "-c", "core.quotePath=false", "log", "--all", "--format=%x1e%ct%x1f%(trailers:key=Session,valueonly,separator=%x20)", "--name-only",
               timeout=ASK_WAIT, strict=True)
     for record in out.split("\x1e")[1:]:
         head, _, names = record.partition("\n")
@@ -1458,6 +1458,8 @@ def read_target(target: str, cwd: str | None, origins: tuple[str, ...]) -> Page:
     """A path, a file:// URL, one of this hub's URLs (at one of its origins) or any other URL, as the page it names."""
     parts = urllib.parse.urlsplit(target)
     if parts.scheme in ("http", "https") and f"{parts.scheme}://{parts.netloc}" in origins:
+        if parts.path in ("", "/"):  # read on as a path, it would name the opener's directory, or the root of the disk
+            raise ValueError(f"{target} is the hub tab, which is no page of a unit")
         return read_target(urllib.parse.urlunsplit(("", "", parts.path, parts.query, "")), cwd, origins)
     if parts.scheme == "file":
         return page_of_path(Path(urllib.parse.unquote(parts.path)), parts.query)
@@ -1471,10 +1473,18 @@ def read_target(target: str, cwd: str | None, origins: tuple[str, ...]) -> Page:
         return Page(url=diff_url(Path(tracker), ticket), agent=Path(tracker).parent, slug=ticket, kind="diff")
     if parts.scheme:
         return page_of_url(target)
-    path = Path(target).expanduser()
+    path = expanded(target)
     if not path.is_absolute():
         path = Path(cwd or ".") / path
     return page_of_path(path)
+
+
+def expanded(path: str) -> Path:
+    """The path, its ~ the home directory it names; a ~name of no user of this host is a name like any other."""
+    try:
+        return Path(path).expanduser()
+    except RuntimeError:
+        return Path(path)
 
 
 def page_of_url(url: str) -> Page:
@@ -1670,15 +1680,31 @@ INLINE = re.compile(r"text/(html|plain|css|javascript)|application/(json|pdf)|(i
 
 
 def content_type(path: Path, body: bytes) -> str:
-    """Text a browser would download (TOML, YAML, Nix, shell) goes out as plain text, for the pane to show."""
+    """Text a browser would download (TOML, YAML, Nix, shell) goes out as plain text, for the pane to show. Text in UTF-8
+    says so: a browser takes text that names no encoding for windows-1252."""
     guessed = mimetypes.guess_type(path.name)[0]
-    if guessed and INLINE.fullmatch(guessed):
+    if guessed and INLINE.fullmatch(guessed) and guessed not in ("text/plain", "text/css", "text/javascript"):
         return guessed
     try:
         body.decode()
     except UnicodeDecodeError:
         return guessed or "application/octet-stream"
-    return "text/plain; charset=utf-8"
+    return f"{guessed if guessed and INLINE.fullmatch(guessed) else 'text/plain'}; charset=utf-8"
+
+
+NAMES_CHARSET = re.compile(rb"<(?:meta\b[^>]*\bcharset|\?xml\b[^>]*\bencoding)\s*=|^(?:\xef\xbb\xbf|\xff\xfe|\xfe\xff)", re.I)
+
+
+def html_type(page: bytes) -> str:
+    """The type of an HTML page, naming its encoding where it is UTF-8 and the page itself names none, for the browser to
+    read it by, as content_type does."""
+    if NAMES_CHARSET.search(page[:1024]):  # as far as a browser looks for it
+        return "text/html"
+    try:
+        page.decode()
+    except UnicodeDecodeError:
+        return "text/html"
+    return "text/html; charset=utf-8"
 
 
 TEXT = re.compile(r"text/|application/(json|javascript|xml)|application/[\w.+-]+\+(json|xml)|image/svg\+xml")
@@ -1729,9 +1755,9 @@ def markdown_page(path: Path, body: bytes) -> bytes:
 
 def file_links(self, tokens, idx, options, env) -> str:
     """A link to an absolute or ~ path would resolve against the hub's address; as a file:// URL the hub tab routes it."""
-    href = tokens[idx].attrGet("href") or ""
-    if href.startswith(("/", "~/")):
-        tokens[idx].attrSet("href", Path(href).expanduser().as_uri())
+    path, rest = re.fullmatch(r"([^?#]*)(.*)", tokens[idx].attrGet("href") or "", re.DOTALL).groups()
+    if path.startswith(("/", "~/")):  # percent-encoded already, as every link's address is once parsed
+        tokens[idx].attrSet("href", Path(urllib.parse.unquote(path)).expanduser().as_uri() + rest)
     return self.renderToken(tokens, idx, options, env)
 
 
@@ -1799,7 +1825,7 @@ def shared_file() -> Path:
 def share(body: dict) -> tuple[int, dict]:
     """Serve a page, or a directory of them, for a local tool. Kept on disk, so a page left open in a tab
     still saves once the hub has restarted."""
-    path = Path(body["path"]).expanduser().resolve()
+    path = expanded(body["path"]).resolve()
     if not path.exists():
         return 404, {"error": f"{path} does not exist"}
     if path.is_dir() and too_broad(path):
@@ -1873,7 +1899,8 @@ def report_pages() -> dict[Path, tuple[str, list[dict]]]:
     for log in sorted(RUN_LOGS.glob("*.jsonl")):
         lines = jsonl(log, naming='"page"')
         named = [line for line in lines if isinstance(line.get("page"), str)]
-        if named and (page := Path(named[-1]["page"])).suffix == ".html" and page.is_file():
+        # resolved, as /f/ resolves what it is asked for: a job names the page by a link in its path as often as not
+        if named and (named_page := Path(named[-1]["page"])).is_file() and (page := named_page.resolve()).suffix == ".html":
             found[page] = (log.stem, lines)
     return found
 
@@ -2184,7 +2211,8 @@ def title_of(page: Page) -> str:
     if page.kind == "session":
         return session_title(page.path.parent) or f"session {page.session[:8]}"
     if page.slug and page.kind in ("show", "prototype"):
-        return str(page.path.relative_to(page.agent / {"show": "show", "prototype": "prototypes"}[page.kind] / page.slug))
+        under = page.path.relative_to(page.agent / {"show": "show", "prototype": "prototypes"}[page.kind] / page.slug)
+        return str(under) if under.parts else page.path.name  # a page right in show/, which is its own slug
     if page.kind == "show":  # one in a session's own show/
         return str(page.path.relative_to(next(d for d in page.path.parents if d.name == "show")))
     return page.path.name
@@ -2193,7 +2221,7 @@ def title_of(page: Page) -> str:
 def session_title(directory: Path) -> str | None:
     """A session's title: the heading of the session.md its session page is rendered from."""
     md = directory / "session.md"
-    return next((line[2:] for line in md.read_text().splitlines() if line.startswith("# ")), None) if md.is_file() else None
+    return next((line[2:] for line in md.read_text(errors="replace").splitlines() if line.startswith("# ")), None) if md.is_file() else None
 
 
 def open_page(body: dict, origins: tuple[str, ...], from_page: bool) -> tuple[int, dict]:
@@ -2289,8 +2317,15 @@ def copies(path: Path) -> bool:
 
 def copying(body: dict, origins: tuple[str, ...]) -> tuple[int, dict]:
     """Which of a page's links a click copies, so the hub tab draws them as the code they are rather than as links."""
-    pages = [(t, read_target(t, None, origins)) for t in body["targets"]]
-    return 200, {"copies": [t for t, p in pages if p.path and p.path.exists() and copies(p.path)]}
+    return 200, {"copies": [t for t in body["targets"] if click_copies(t, origins)]}
+
+
+def click_copies(target: str, origins: tuple[str, ...]) -> bool:
+    try:
+        page = read_target(target, None, origins)
+    except ValueError:  # no address, such as a URL whose host is a placeholder in brackets, which no click opens either
+        return False
+    return bool(page.path and page.path.exists() and copies(page.path))
 
 
 def framing_refusal(url: str, tab: str) -> str | None:
@@ -2299,9 +2334,9 @@ def framing_refusal(url: str, tab: str) -> str | None:
     where it does not answer at all: a server not up yet is framed, and shows once it is opened again."""
     if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
         return "a frame shows only a page at an http or https address"
-    try:  # curl rather than urllib: uv's Python finds no CA bundle on NixOS
-        run = subprocess.run(["curl", "-sS", "-L", "--max-redirs", "5", "--max-time", "4", "-o", os.devnull, "-D", "-", url],
-                             capture_output=True, text=True, check=False, timeout=10)
+    try:  # curl rather than urllib: uv's Python finds no CA bundle on NixOS; -g: brackets in a URL are its own, no range to fetch
+        run = subprocess.run(["curl", "-sS", "-g", "-L", "--max-redirs", "5", "--max-time", "4", "-o", os.devnull, "-D", "-", url],
+                             capture_output=True, text=True, errors="replace", check=False, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return None
     # a block of headers per response, a redirect's before the page's own
@@ -2331,7 +2366,9 @@ def admits_hub(source: str, tab: str) -> bool:
         return False
     source_port = found["port"] or DEFAULT_PORTS.get(found["scheme"] or parts.scheme)
     tab_port = str(parts.port or DEFAULT_PORTS[parts.scheme])
-    return found["host"] == parts.hostname and source_port in ("*", tab_port)
+    host = found["host"]
+    named = parts.hostname.endswith(host[1:]) if host.startswith("*.") else parts.hostname == host  # *.a.b: any name under a.b
+    return named and source_port in ("*", tab_port)
 
 
 def open_board(page: Page, key: str, by: str) -> dict:
@@ -2400,9 +2437,18 @@ def session_links(path: Path | None) -> list[tuple[str, Page]]:
         return hit[1]
     column = COLUMN.search(path.read_bytes())
     values = dict.fromkeys(html.unescape(v.decode(errors="replace")) for v in ARTEFACT.findall(column[1] if column else b""))
-    found = [(v, page_of_path(Path(v)) if v.startswith("/") else page_of_url(v)) for v in values if v]
+    found = [(v, page) for v in values if v and (page := linked_page(v))]
     SESSION_LINKS[path] = (stat.st_mtime_ns, stat.st_size), found
     return found
+
+
+def linked_page(value: str) -> Page | None:
+    """The page a `data-artefact` value names, None for one that names none, such as a URL whose host is a placeholder in
+    brackets."""
+    try:
+        return page_of_path(Path(value)) if value.startswith("/") else page_of_url(value)
+    except (ValueError, OSError, RuntimeError):
+        return None
 
 
 def unit_pages(session_page: Path | None, members: list[dict]) -> list[dict]:
@@ -2678,7 +2724,7 @@ def page_says(directory: Path | None) -> dict:
         session = replace(session, turns=tuple(replace(t, written=written(t)) for t in session.turns))
         turns = list(session.turns)
         newest = page_reader.in_order(turns, list(session.chats))[-1:]
-    except (page_reader.RecordError, OSError) as e:  # a record the reader refuses, which the session's own hooks send back
+    except (page_reader.RecordError, OSError, ValueError) as e:  # a record the reader refuses, which the session's own hooks send back, or no UTF-8
         print(f"reading {directory}: {e}", file=sys.stderr, flush=True)
         said = NOTHING_SAID
     else:
@@ -2782,6 +2828,8 @@ and the context use they give (`contexts`), and the names of the units' state fi
 ROWS: dict[str, tuple[dict | None, str | None]] = {}
 """Each unit as the last read of it showed it, None once gone, with the digest of its details: what a read gives for a
 unit the disk watch heard nothing of since."""
+UNLISTED: dict[str, str] = {}
+"""The units whose last read failed, which the rail goes without, each with why, said once."""
 LAST: tuple[dict, dict[str, str]] | None = None
 """What the last read of the hub gave, which a hub running again hands on (hand_on), and any other start finds in
 --state (keep_reads)."""
@@ -3021,19 +3069,22 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
                 else:
                     ROWS[key] = read
                     STALE.pop(key, None)
-            except OSError as e:
-                print(f"listing {state_file(key)}: {e}", file=sys.stderr, flush=True)
+            except Exception as e:  # whatever this one unit is read from, the others stay on the rail
+                if UNLISTED.get(key) != (why := f"{type(e).__name__}: {e}"):  # it is read again at every round until it reads
+                    UNLISTED[key] = why
+                    print(f"listing {state_file(key)}: {why}", file=sys.stderr, flush=True)
                 STALE.pop(key, None)
                 ROWS.pop(key, None)
                 WATCH.dirty.add(key)
                 continue
+            UNLISTED.pop(key, None)
         row, digest = ROWS[key]
         if rows is not None and key in rows and rows[key] != ROWS[key]:
             print(f"the disk watch heard nothing of a change to unit {key}: a look it does not listen for", file=sys.stderr, flush=True)
         if row:
             units.append(dict(row))
             details[key] = digest
-    gone = (KEPT.keys() | ROWS.keys()) - set(keys)
+    gone = (KEPT.keys() | ROWS.keys() | UNLISTED.keys()) - set(keys)
     if heard is None and not part:  # and what units shared that none reads any more, and the answers none asked for
         gone |= {r for r in WATCH.held if type(r) is tuple and r[0] == "shared" and r[1] not in memo}
         for key in BEHIND.prune():
@@ -3044,6 +3095,7 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
         KEPT.pop(key, None)
         STATES.pop(key, None)
         ROWS.pop(key, None)
+        UNLISTED.pop(key, None)
         WATCH.drop(key)
     WATCH.settled()
     limits = [{**row, **COMMON["plans"].get(row["account"], {})} for row in usage(COMMON["inputs"])]
@@ -3524,6 +3576,12 @@ def tmux(command: str, *args: str, given: str | None = None, env: dict[str, str]
                           capture_output=True, text=True, check=False, timeout=10)
 
 
+def unformatted(text: str) -> str:
+    """Text for an argument tmux expands as a format, to come out as it is: `#S` in it would be the session's name, and
+    `#(...)` a command to run."""
+    return text.replace("#", "##")
+
+
 def tmux_env(env: dict[str, str] | None = None) -> dict[str, str]:
     """`env`, else the hub's own, without the $TMUX that would name another server."""
     return {k: v for k, v in (os.environ if env is None else env).items() if k not in ("TMUX", "TMUX_PANE")}
@@ -3792,6 +3850,19 @@ def under_way(kind: str, keeps: type, body: dict) -> tuple[int, dict]:
     return 200, {"ok": True}
 
 
+NAME_MAX = 255
+"""The bytes a file's name may have, on every file system the hub meets."""
+
+
+def shortened(name: str, most: int) -> str:
+    """The name in at most that many bytes, cut before its suffix, which says what the file is."""
+    if len(name.encode()) <= most:
+        return name
+    suffix = Path(name).suffix
+    suffix = suffix if len(suffix.encode()) < 20 else ""
+    return name.removesuffix(suffix).encode()[:most - len(suffix.encode())].decode(errors="ignore") + suffix
+
+
 def drop(key: str | None, name: str, data: bytes) -> tuple[int, dict]:
     """A file pasted or dropped into a unit's box, or, with no unit, into the first prompt of a session to start, saved
     where the session can read it, under the name it had."""
@@ -3801,13 +3872,15 @@ def drop(key: str | None, name: str, data: bytes) -> tuple[int, dict]:
     stem = re.sub(r"[^\w.+-]+", "-", Path(name).name).strip(".-") or "pasted"  # a path typed bare, with no quoting
     directory.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    path = directory / f"{stamp}-{stem}"
-    n = 1
-    while path.exists():  # several files of one name in one second
-        n += 1
-        path = directory / f"{stamp}-{n}-{stem}"
-    path.write_bytes(data)
-    return 200, {"path": str(path)}
+    for n in itertools.count(1):
+        lead = f"{stamp}-" if n == 1 else f"{stamp}-{n}-"
+        path = directory / (lead + shortened(stem, NAME_MAX - len(lead)))
+        try:
+            with path.open("xb") as f:  # made here or refused: several files of one name come in one second, and at once
+                f.write(data)
+        except FileExistsError:
+            continue
+        return 200, {"path": str(path)}
 
 
 # --------------------------------------------------------------------------
@@ -4339,7 +4412,7 @@ def recent_projects() -> list[dict]:
 def start(body: dict) -> tuple[int, dict]:
     """Start a session on the base harness its model runs on, in a new tmux window, with its first prompt typed once it is
     idle, or handed over on the command line where the base harness picks the session's id at that prompt."""
-    project = Path(str(body.get("project") or "")).expanduser()
+    project = expanded(str(body.get("project") or ""))
     if not project.is_absolute() or not project.is_dir():
         return 400, {"error": f"{project} is no directory to start a session in" if str(project) != "." else "no project"}
     picked = {k: str(body.get(k) or "") for k in CHOICES}
@@ -4383,7 +4456,7 @@ def resume(body: dict) -> tuple[int, dict]:
         return 400, {"error": "the loose pages are of no session" if session == LOOSE else why}
     if why := elsewhere_refusal(session):
         return 409, {"error": why}
-    if host := fork_sources().get(session):
+    if (host := fork_sources().get(session)) and not released_here(session):
         return 409, {"error": f"this host keeps the session's transcript only as the copy a fork of it started from; it is {host}'s to resume"}
     if not starting.acquire(blocking=False):
         return 409, {"error": BUSY}
@@ -4464,7 +4537,7 @@ def launch(session: str, cwd: Path, adapter, command: str, prompt: str, ask: str
         loaded = f"hub-loaded-{session}"
         command = f"type _direnv_hook >/dev/null 2>&1 && _direnv_hook; {shlex.join(tmux_server_command())} wait-for -S {loaded}; {command}"
         shell = tmux("show-options", "-gv", "default-shell").stdout.strip() or "/bin/sh"
-        made = ["-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-c", str(cwd), "-n", cwd.name or "/"]
+        made = ["-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-c", unformatted(str(cwd)), "-n", unformatted(cwd.name or "/")]
         run_in = ["--", shell, "-ic", f"{command}; exec {shlex.quote(shell)} -i"]
         # A window opened by a client attached to no session takes that client's environment, which would be the
         # hub's own: run from the server's, it gets what a window opened in tmux gets.
@@ -5130,7 +5203,7 @@ def move_profile(body: dict) -> tuple[int, dict]:
     session = str(body["unit"])
     if why := id_refusal(session):
         return 400, {"error": "the loose pages are of no session" if session == LOOSE else why}
-    to = Path(str(body.get("to") or "")).expanduser()
+    to = expanded(str(body.get("to") or ""))
     if not to.is_absolute() or not is_account(to):
         return 400, {"error": f"{to} is no profile of this host's"}
     if not starting.acquire(blocking=False):
@@ -5149,11 +5222,11 @@ def move_profile(body: dict) -> tuple[int, dict]:
             return 409, {"error": f"the hub started the session in tmux pane {pane}, where it has not registered"}
         if (entry := registry().get(session)) and (why := closed(session, entry)):
             return 409, {"error": why}
-        local = adapter.bring(source, Path(account))
-        os.utime(local)  # copy2 kept the source's time; the copy is what the session continues from
         others = [d for d in (left / PAGES / session, *page_dirs(session)) if account_of(d.parents[1]) != account]
         if pages := next((d for d in others if d.is_dir()), None):
             shutil.copytree(pages, Path(account) / PAGES / session, dirs_exist_ok=True)
+        local = adapter.bring(source, Path(account))  # after the pages: with it there, the session runs under the target already
+        os.utime(local)  # copy2 kept the source's time; the copy is what the session continues from
         transcripts[session] = local
         print(f"moved {session} from {left} to {account}", file=sys.stderr, flush=True)
         code, answer = resumed(session, str(body.get("ask") or ""))
@@ -5240,11 +5313,12 @@ def released_here(session: str) -> tuple[dict, dict] | None:
 
 def take_over(session: str) -> str | None:
     """Take over a session another host released to this one, where a copy holds that release and this host's own
-    transcripts do not hold the session but as one it released itself since: its transcript and its agents' copied into
+    transcripts do not hold the session but as one it released itself since, or as the copy a fork of it started from: its transcript and its agents' copied into
     this host's own `projects/`, its page directory into its own `session-pages/`, and its unit as the releasing host
     kept it. The host it was taken from, or None where nothing was taken. Called under `starting`."""
     mine = release_beside(transcript(session, {}))
-    if own_transcripts(session) and not mine:
+    sources = fork_sources()
+    if own_transcripts(session) and not mine and session not in sources:
         return None
     best = released_here(session)
     if not best or (mine and best[1]["at"] <= mine["at"]):
@@ -5253,15 +5327,17 @@ def take_over(session: str) -> str | None:
     if not (account := own_account(found["account"])):
         print(f"not taking over {session}: it ran under ~/{found['account']}, which is no account of this host's", file=sys.stderr, flush=True)
         return None
-    local = front_end.of(found["transcript"]).bring(found["transcript"], account)
     if (pages := found["copy"].root / found["account"] / PAGES / session).is_dir():
         shutil.copytree(pages, account / PAGES / session, dirs_exist_ok=True)
+    local = front_end.of(found["transcript"]).bring(found["transcript"], account)  # after the pages: with it here, none is taken again
     if said["unit"] and said["unit"].get("key") == session:
         with lock:
             save(said["unit"])
         OPENED.update(Path(m["path"]) for m in said["unit"].get("members", []) if m.get("path") and m.get("agent"))
     for path in own_transcripts(session):  # the session is this host's again
         path.with_name(session + RELEASE).unlink(missing_ok=True)
+    if sources.pop(session, None):
+        write_json(STATE / "fork-sources.json", sources)
     transcripts[session] = local
     try:
         front_end.base_harness.arrived(session, found["copy"].root / front_end.base_harness.IN_A_HOME)
@@ -5748,7 +5824,7 @@ def no_page(h: "Handler") -> bool:
 
 def typed_dir(asked: str) -> bool:
     """Whether a path typed into the start form, ~ expanded, is a directory here."""
-    return bool(asked) and Path(asked).expanduser().is_dir()
+    return bool(asked) and expanded(asked).is_dir()
 
 
 def unit_answer(key: str) -> tuple[int, dict]:
@@ -6126,6 +6202,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_page(self, page: bytes, ctype: str = "text/html; charset=utf-8") -> None:
         """A page the hub tab may frame."""
+        ctype = html_type(page) if ctype == "text/html" else ctype
         self.send(200, with_links_caught(page), ctype)
 
     def send_json(self, obj, code: int = 200, headers: dict | None = None) -> None:
@@ -6901,13 +6978,14 @@ class Watch:
 
     def listen(self, path: str, names: str | None) -> tuple[str, str, bool] | None:
         """Watch what a look was of: the directory a name sits in or a listing lists, or, where it is not there, the
-        nearest directory above it for the name that is missing. None for one this user may not read."""
+        nearest directory above it for the name that is missing. None for one this user may not read, and for a path no
+        file can be at: a name in it too long, or a link in it to itself."""
         d, name, pattern = (path, names, True) if names is not None else (*os.path.split(path), False)
         while d not in self.wds:
             try:
                 wd = self.notices.add(d)
             except OSError as e:
-                if e.errno == errno.EACCES:
+                if e.errno in (errno.EACCES, errno.ENAMETOOLONG, errno.ELOOP):
                     return None
                 if e.errno not in (errno.ENOENT, errno.ENOTDIR) or os.path.dirname(d) == d:
                     raise
@@ -7453,7 +7531,7 @@ def open_pages(args: Open) -> int:
             say(f"no file at {path.resolve()}, so nothing opens")
             missing = 1
             continue
-        own = bool(hub) and (target == f"{hub}/" or target.startswith(f"{hub}/u/"))
+        own = bool(hub) and (target.rstrip("/") == hub or target.startswith(f"{hub}/u/"))
         if status and not own:
             asked, answer = hub_ask("POST", "/api/open", {"target": target, "cwd": os.getcwd()}
                                     | ({"session": session} if session else {}) | ({"lane": args.lane} if args.lane else {}))
@@ -7470,6 +7548,8 @@ def open_pages(args: Open) -> int:
             elif asked:
                 why = taken.get("error") or ""
                 say(f"the container hub at {SOCKET} refused it ({asked}{': ' + why if why else ''}), so xdg-open opens it")
+            else:
+                say(f"the container hub at {SOCKET} took it and has not answered yet, so xdg-open opens it")
         subprocess.Popen(["xdg-open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return missing
 

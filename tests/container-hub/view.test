@@ -1916,7 +1916,8 @@ def a_page_in_front_shows_its_keys(w: World) -> None:
     loaded()
     w.settle()
     check("by a link in the session page", True, shows(v, "Control"))
-    w.frame_at(diff).evaluate("location.reload()")
+    w.frame_at(diff).evaluate("window.gone = false; location.reload()")
+    v.wait_for_function(f"[...document.querySelectorAll('iframe')].some((f) => f.contentWindow.location.pathname.endsWith({json.dumps(diff)}) && f.contentWindow.gone === undefined)")
     w.settle()
     loaded()
     check("after a reload of the page", True, shows(v, "Control"))
@@ -4418,13 +4419,13 @@ def start_and_resume(w: World) -> None:
     v.locator("#start-prompt").press("Control+Enter")
     settles("a session that started but did not take its first prompt keeps its start's row, saying why, the prompt in "
             "the session's box (P2)", (["the session started blocked in its terminal (waiting), so its first prompt was not "
-                                        "typed"], True, "map the rows", ["dismiss"], before),
+                                        "typed"], True, ["dismiss"], before),
             lambda: (failed.locator(".phase").all_text_contents(),
                      (TIP(failed.locator(".nav")) or "").endswith("its first prompt is in the session's box"),
-                     v.evaluate(f"localStorage.getItem('hub:draft:{ORCHESTRATOR}')"),
                      failed.locator(".acts button").all_text_contents(), w.current()))
     failed.locator(".nav").click()
-    settles("...whose click goes to the session", ORCHESTRATOR, w.current)
+    settles("...whose click goes to the session, the prompt in its box", (ORCHESTRATOR, "map the rows"),
+            lambda: (w.current(), v.evaluate(f"{BOX}.querySelector('textarea').value")))
     failed.locator(".acts button", has_text="dismiss").click()
 
     account = v.evaluate(f"wc.state.units.find((u) => u.unit === '{ORCHESTRATOR}').account")
@@ -6003,6 +6004,379 @@ cd {home} && HOME={home} USER={user} exec sh -c "$*"
     finally:
         os.killpg(laptop.pid, signal.SIGKILL)
         laptop.wait()
+
+
+# ---- what a wrong key, a late answer or a refusal may not do
+
+@scenario
+def a_key_held_down_confirms_nothing(w: World) -> None:
+    """ctrl+alt+x held a moment too long repeats, which is no second press: the session's pane is not closed."""
+    p = w.pane()
+    v = w.view
+    for key in ("Control", "Alt", "x", "x", "x"):
+        v.keyboard.down(key)
+    for key in ("x", "Alt", "Control"):
+        v.keyboard.up(key)
+    v.wait_for_timeout(1000)
+    check("the pane is open, and closing it still waits to be confirmed", (True, 0, True),
+          (p.id in w.tmux("list-panes", "-a", "-F", "#{pane_id}").split(), w.posted("close-panes"), v.evaluate(f"{BOX}.querySelector('.close').classList.contains('armed')")))
+    v.keyboard.press("Control+Alt+x")
+    settles("a second press closes it", 1, lambda: w.posted("close-panes"))
+
+
+@scenario
+def a_held_enter_presses_a_button_once(w: World) -> None:
+    """Enter held a moment too long on a session's focused close button repeats, which is no second press either."""
+    p = w.pane()
+    v = w.view
+    settles("the box has its close button", True, lambda: v.evaluate(f"!!{BOX}.querySelector('.close')?.checkVisibility()"))
+    v.evaluate(f"{BOX}.querySelector('.close').focus()")
+    for _ in range(4):
+        v.keyboard.down("Enter")
+    v.keyboard.up("Enter")
+    v.wait_for_timeout(1000)
+    check("the pane is open, and closing it still waits to be confirmed", (True, 0, True),
+          (p.id in w.tmux("list-panes", "-a", "-F", "#{pane_id}").split(), w.posted("close-panes"), v.evaluate(f"{BOX}.querySelector('.close').classList.contains('armed')")))
+    v.keyboard.press("Enter")
+    settles("a second press closes it", 1, lambda: w.posted("close-panes"))
+
+
+QUEUE_OF_THREE = """---
+date: 2026-12-17
+---
+
+# Three calls
+
+## Questions
+
+- [Q1] **The first call?** One.
+  - (a) yes
+  - (b) no
+  - Recap: nothing yet.
+- [Q2] **The second call?** Two.
+  - (a) yes
+  - (b) no
+  - Recap: nothing yet.
+- [Q3] **The third call?** Three.
+  - (a) yes
+  - (b) no
+  - Recap: nothing yet.
+"""
+
+
+def three_waiting(w: World) -> "Pane":
+    """ANSWERING asks three questions, each judged worth starting now, in the order asked; the queue is open over its unit."""
+    p = w.pane()
+    record = w.agent / "sessions" / ANSWERING / "turns" / "01.md"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(QUEUE_OF_THREE)
+    (w.scratch / "judgments.json").write_text(json.dumps(
+        {f"{ANSWERING}/Q{n}": {"urgent": 3, "important": 4 - n if n > 1 else 3, "why": "", "step": ""} for n in (1, 2, 3)}))
+    w.view.wait_for_function("wc.state.units.some((u) => u.asks?.length === 3) && Object.keys(wc.state.judged ?? {}).length === 3", timeout=10000)
+    w.view.keyboard.press("Control+Alt+Space")
+    settles("three questions wait on you, the first in hand", ["The first call?", 3],
+            lambda: [in_hand(w), w.view.locator("#queue-overlay .q-card").count()])
+    return p
+
+
+def in_hand(w: World):
+    return w.view.evaluate("document.querySelector('#queue-overlay .q-card.current h3')?.textContent ?? null")
+
+
+@scenario
+def letting_go_moves_on_by_one(w: World) -> None:
+    """x lets the item in hand go, and the one right after it is in hand next, whether by its key or its button."""
+    three_waiting(w)
+    w.view.keyboard.press("x")
+    settles("x on the first puts the second in hand", "The second call?", lambda: in_hand(w))
+    w.view.keyboard.press("u")
+    settles("u brings it back, in hand", "The first call?", lambda: in_hand(w))
+    w.view.keyboard.press("j")
+    settles("j moves on to the second", "The second call?", lambda: in_hand(w))
+    w.view.locator("#queue-overlay .q-card.current .q-btn", has_text="let go").click()
+    settles("its let go button puts the third in hand", "The third call?", lambda: in_hand(w))
+
+
+@scenario
+def a_mark_answered_late_leaves_the_newer_one(w: World) -> None:
+    """x and then u before the hub has answered the x: the item stays on the list and in hand, whichever answer is still
+    to come."""
+    three_waiting(w)
+    v, held = w.view, []
+    hold = lambda route: held.append(route)
+    v.route("**/api/queue", hold)
+    v.keyboard.press("x")
+    until(lambda: held or v.evaluate("false"), "the first mark on its way")
+    v.keyboard.press("u")
+    settles("u brings it back, in hand", "The first call?", lambda: in_hand(w))
+    with v.expect_response("**/api/queue"):
+        held.pop(0).continue_()
+    until(lambda: held or v.evaluate("false"), "the second on its way")
+    w.settle()
+    check("...where it stays once the hub has answered the x", ["The first call?", 3],
+          [in_hand(w), v.locator("#queue-overlay .q-card").count()])
+    held.pop().continue_()
+    v.unroute("**/api/queue", hold)
+    v.keyboard.press("j")
+    settles("j moves on to the second", "The second call?", lambda: in_hand(w))
+
+
+@scenario
+def a_late_mark_keeps_the_field(w: World) -> None:
+    """The hub's answer to an item let go lands while the next one's answer is being typed: the keyboard stays in the
+    field, so the letters typed go into it and none is read as the list's key."""
+    three_waiting(w)
+    held = []
+    hold = lambda route: held.append(route)
+    w.view.route("**/api/queue", hold)
+    w.view.keyboard.press("x")
+    until(lambda: held or w.view.evaluate("false"), "the mark on its way")
+    w.view.keyboard.press("r")
+    w.view.keyboard.type("a fi")
+    for route in held:
+        route.continue_()
+    w.view.unroute("**/api/queue", hold)
+    w.view.wait_for_timeout(500)
+    w.view.keyboard.type("x it")
+    settles("the words typed across the answer are whole in the field, and only the first item was let go", ["a fix it", 2],
+            lambda: [w.view.evaluate("document.activeElement.value ?? document.activeElement.className"), w.view.locator("#queue-overlay .q-card").count()])
+
+
+@scenario
+def enter_presses_the_queue_button_it_is_on(w: World) -> None:
+    """With the keyboard on a button of the queue, Enter presses that button, rather than going into the session."""
+    three_waiting(w)
+    w.view.locator("#queue-overlay .q-card.current .q-btn", has_text="let go").focus()
+    w.view.keyboard.press("Enter")
+    settles("Enter on let go lets the item go, the queue still open", ["The second call?", True],
+            lambda: [in_hand(w), w.view.locator("#queue-overlay.on").count() == 1])
+
+
+def row_name(w: World, session: str) -> tuple[float, float]:
+    """A point on the session's name on the rail, read in one step, since a redraw takes away a row found a step before."""
+    at = w.view.evaluate(f"(({{x, y}}) => [x + 10, y + 5])(document.querySelector('#units button[data-session=\"{session}\"] .name').getBoundingClientRect())")
+    return at[0], at[1]
+
+
+@scenario
+def a_click_across_a_redraw(w: World) -> None:
+    """The rail is drawn anew on every event of the hub's; one that lands between the press and the release of a click on
+    a session's row leaves the click whole."""
+    w.hears(w.second)
+    v = w.view
+    v.mouse.move(*row_name(w, SECOND))
+    v.mouse.down()
+    w.hears(lambda: w.registered(SECOND, time.time(), "busy"))
+    v.mouse.up()
+    settles("the click goes into the session", SECOND, w.current)
+    settles("...and the rail shows what it heard meanwhile", "busy",
+            lambda: v.evaluate(f"document.querySelector('#units button[data-session=\"{SECOND}\"] .mark').dataset.state"))
+
+
+@scenario
+def a_press_that_makes_no_click_leaves_the_rail_live(w: World) -> None:
+    """A press on the rail that never becomes a click, its context menu's or one let go over the page beside it, holds
+    no redraw after it."""
+    w.hears(w.second)
+    w.enter()
+    v = w.view
+    name = v.locator(f'#units button[data-session="{SECOND}"] .name')
+    state = lambda: v.evaluate(f"document.querySelector('#units button[data-session=\"{SECOND}\"] .mark').dataset.state")
+    name.click(button="right")
+    w.registered(SECOND, time.time(), "busy")
+    settles("the rail goes on after a right click", "busy", state)
+    beside = v.locator("#session-frames iframe:visible").first.bounding_box()
+    v.mouse.move(*row_name(w, SECOND))
+    v.mouse.down()
+    v.mouse.move(beside["x"] + 40, beside["y"] + 40, steps=5)
+    v.mouse.up()
+    w.registered(SECOND, time.time(), "idle")
+    settles("...and after a press let go over the session page", "idle", state)
+
+
+@scenario
+def a_held_send_answers_once(w: World) -> None:
+    """ctrl+Enter held a moment too long in the queue's field sends the answer once."""
+    three_waiting(w)
+    v = w.view
+    v.keyboard.press("r")
+    v.keyboard.type("yes")
+    v.keyboard.down("Control")
+    for _ in range(4):
+        v.keyboard.down("Enter")
+    v.keyboard.up("Enter")
+    v.keyboard.up("Control")
+    settles("the answer is sent", True, lambda: w.posted("type") > 0)
+    check("...once", 1, w.posted("type"))
+
+
+@scenario
+def new_code_waits_for_words_kept_nowhere(w: World) -> None:
+    """hub-pages-reload-on-new-code: a hub tab whose code changed waits while it holds words nothing else keeps: an
+    answer half typed in the queue, or a first prompt in the start form folded away."""
+    own_bin = fakes.own_bin(w.scratch / "plugin", "container-hub", "container-hub.html", "container-hub-streams.js", "diffview", "diffview.html")
+    w.kill_hub()
+    w.hub_args[0] = str(own_bin / "container-hub")
+    w.start_hub()
+    v = w.view
+    v.reload()
+    v.wait_for_function("window.wc && ws.views().length === 2", timeout=30000)
+    three_waiting(w)
+
+    def marked():
+        try:
+            return v.evaluate("window.__mark ?? null")
+        except PlaywrightError:  # read mid-reload
+            return None
+
+    def new_code() -> None:
+        (own_bin / "container-hub.html").write_text((own_bin / "container-hub.html").read_text() + "<!-- new code -->\n")
+        v.wait_for_timeout(4000)
+    v.evaluate("window.__mark = 1")
+    v.keyboard.press("r")
+    v.keyboard.type("half an answer")
+    new_code()
+    check("the tab waits while an answer is half typed in the queue", 1, marked())
+    if marked():
+        v.locator("#queue-overlay .q-field").fill("")
+        settles("...and runs the new code once it is emptied", None, marked, within=15)
+    # the page in front has the keyboard again, and Chromium drops a key pressed as a frame changes documents
+    v.wait_for_function("""window.wc && ws.views().length > 0 && [...document.querySelectorAll("iframe")].every(
+        (f) => f.contentDocument?.readyState === "complete" && f.contentDocument.URL !== "about:blank")""", timeout=30000)
+    v.evaluate("window.__mark = 1")
+    v.keyboard.press("Control+Alt+c")
+    v.locator("#start-prompt").fill("Map the columns, all of them.")
+    v.keyboard.press("Escape")
+    until(lambda: not v.evaluate("document.getElementById('starter').open"), "the form folded away")
+    new_code()
+    check("it waits while the start form, folded away, holds a first prompt", 1, marked())
+
+
+@scenario
+def links_in_a_drawing(w: World) -> None:
+    """A link drawn in an inline SVG, as Mermaid and Graphviz write one, opens as any link of the page does, rather than in the frame in
+    the page's place."""
+    w.enter()
+    frame = w.frame_of("map-columns")
+    frame.evaluate("""document.body.insertAdjacentHTML('beforeend', `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100">
+      <a href="other.html" id="plain"><rect width="100" height="100" fill="red"/></a>
+      <a xlink:href="sketch.html" id="xlink"><rect x="150" width="100" height="100" fill="blue"/></a></svg>`)""")
+    for link, page in (("plain", "other.html"), ("xlink", "sketch.html")):
+        w.focus("map-columns")
+        w.frame_of("map-columns").locator(f"#{link} rect").click()
+        settles(f"a click on the {link} link opens its page in the unit", True,
+                lambda: w.view.evaluate(f"ws.views().some((v) => v.params.url.endsWith('/{page}'))"))
+        check("...the page it is in still there", True, any(f.url.endswith("/map-columns/index.html") for f in w.view.frames))
+
+
+@scenario
+def a_failed_starts_prompt_joins_the_box(w: World) -> None:
+    """A start that failed once its session had registered puts its first prompt into that session's box, below the words
+    typed there meanwhile, and its hub keeps both."""
+    p = w.pane()
+    v = w.view
+    transcript = w.home / ".claude" / "projects" / "-alpha" / f"{session_id(0x13)}.jsonl"  # the form's latest project
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text(json.dumps({"type": "user", "cwd": str(w.code), "entrypoint": "cli", "sessionId": session_id(0x13)}) + "\n")
+    held = []
+    hold = lambda route: held.append(route) if route.request.method == "POST" else route.continue_()
+    v.route("**/api/start", hold)
+    v.keyboard.press("Control+Alt+c")
+    until(lambda: PROJECTS(v) == [str(w.code)], "the form's projects")
+    v.locator("#start-prompt").fill("Map the columns.")
+    v.locator("#start-prompt").press("Control+Enter")
+    until(lambda: held or v.evaluate("false"), "the start on its way")
+    p.focus()
+    v.keyboard.type("Mind the header row.")
+    held[0].fulfill(status=409, json={"error": "its first prompt was not typed", "unit": ANSWERING, "pane": p.id})
+    both = "Mind the header row.\n\nMap the columns."
+    settles("the box holds the words typed there, then the start's first prompt", both, p.text)
+    settles("...and so does the hub, for every other tab", both, lambda: w.api("/api/draft", {"unit": ANSWERING})["draft"])
+    v.unroute("**/api/start", hold)
+
+
+@scenario
+def one_file_of_several_refused(w: World) -> None:
+    """Of several files dropped at once, those saved go into the box though the hub refused one, which the box names."""
+    p = w.pane()
+    v = w.view
+    v.route("**/api/drop?*", lambda route: route.fulfill(status=413, json={"error": "over 50 MB; give the session its path instead"})
+            if "name=big.bin" in route.request.url else route.continue_())
+    v.locator("#session-box input[type=file]").set_input_files(
+        [{"name": n, "mimeType": "text/plain", "buffer": b"x"} for n in ("first.txt", "big.bin", "last.txt")])
+    settles("the box holds the paths of the two saved", True, lambda: "first.txt" in p.text() and "last.txt" in p.text() and "big.bin" not in p.text())
+    settles("...and says which was not", True, lambda: "big.bin not saved: over 50 MB" in p.how())
+
+
+@scenario
+def a_box_at_half_height_stays_so(w: World) -> None:
+    """The box stepped to half the sidebar keeps that height through a resize of the window while the box is out of
+    sight: at the homepage, or with its sidebar folded away."""
+    p = w.pane()
+    v = w.view
+    tall = lambda: v.evaluate(f"Math.round({BOX}.querySelector('textarea').getBoundingClientRect().height)")
+    p.focus()
+    v.keyboard.press("Control+Alt+r")
+    settles("ctrl+alt+r in the box makes it half the sidebar", True, lambda: tall() > 300)
+    v.wait_for_timeout(400)
+    v.keyboard.press("Control+Alt+0")
+    until(lambda: w.current() is None, "the homepage")
+    v.set_viewport_size({"width": 1500, "height": 900})
+    v.wait_for_timeout(200)
+    p.enter()
+    settles("...still so after the window was resized at the homepage", (True, "half"), lambda: (tall() > 300, v.evaluate("localStorage.getItem('wc:box:step')")))
+    v.keyboard.press("Control+Alt+s")
+    until(lambda: not w.shown("session-side"), "the sidebar folded away")
+    v.set_viewport_size(VIEWPORT)
+    v.wait_for_timeout(200)
+    v.keyboard.press("Control+Alt+s")
+    until(lambda: w.shown("session-side"), "the sidebar back")
+    settles("...and after it was resized with the sidebar folded away", True, lambda: tall() > 300)
+
+
+@scenario
+def an_embedded_image_looked_at(w: World) -> None:
+    """An image a page holds in itself (a data: URL), as a self-contained page writes its figures, opens as a browser tab as
+    any image does, though a browser opens no tab at such an address."""
+    v = w.view
+    w.enter()
+    w.focus("map-columns")
+    frame = w.frame_of("map-columns")
+    frame.evaluate("""() => { const c = Object.assign(document.createElement("canvas"), { width: 200, height: 100 });
+        c.getContext("2d").fillRect(0, 0, 200, 100);
+        document.body.prepend(Object.assign(document.createElement("img"), { id: "held", src: c.toDataURL() })); }""")
+    frame.wait_for_function("document.getElementById('held').complete")
+
+    def opened(act) -> list:
+        """The image the tab that `act` opens shows, by its width."""
+        try:
+            with w.context.expect_page(timeout=5000) as tab:
+                act()
+        except PlaywrightError:
+            return ["no tab"]
+        until(lambda: tab.value.evaluate("document.readyState === 'complete'"), "the tab to load")
+        width = tab.value.evaluate("[...document.images].map((i) => i.naturalWidth)")
+        tab.value.close()
+        return width
+    frame.click("#held")
+    check("o opens it as a browser tab", [200], opened(lambda: v.keyboard.press("o")))
+    check("...and so does a ctrl+click", [200], opened(lambda: frame.click("#held", modifiers=["Control"])))
+
+
+@scenario
+def a_page_named_in_the_address_closes_on_the_phone(w: World) -> None:
+    """A phone opened at a unit's address naming a page (/u/<session>#<page>) shows it over the session page, and ✕ goes back there."""
+    context = w.context.browser.new_context(viewport=PHONE, is_mobile=True, has_touch=True)
+    try:
+        ph = context.new_page()
+        ph.goto(f"{w.origin}/u/{ORCHESTRATOR}#{w.mids['csv-import']}")
+        ph.wait_for_function("window.wc && document.body.dataset.screen", timeout=30000)
+        settles("the page is over the session page", (["session", True], "/csv-import/index.html"),
+                lambda: (ph.evaluate(SCREEN), (ph.evaluate(PAGED) or "")[-len("/csv-import/index.html"):]))
+        ph.locator("#page .shut").tap()
+        settles("✕ closes it", ["session", False], lambda: ph.url.startswith(w.origin) and ph.evaluate(SCREEN))
+    finally:
+        context.close()
 
 
 # ---- running them
