@@ -3,6 +3,7 @@ the next reaches the rail. test_work_containers.py holds a hub that watched draw
 
 import json
 import os
+import shutil
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -64,9 +65,15 @@ def test_a_ticket_written_reads_the_unit_that_shows_it_alone(w: InProcess, agent
     assert [t["status"] for t in w.view(ONE)["tickets"]] == ["review"]
 
 
-def test_a_ticket_no_unit_shows_reads_none(w: InProcess, agent: Path) -> None:
+@pytest.mark.parametrize("late", [False, True], ids=["answered at once", "answered later"])
+def test_a_ticket_no_unit_shows_reads_none(w: InProcess, agent: Path, late: bool) -> None:
+    w.hub.BEHIND.waits = not late
     fakes.ticket(agent, "unrelated", "review")
     assert units_read(w) == set()
+    fakes.ticket(agent, "unrelated", "done")
+    w.hub.WATCH.heard()  # the change asked about
+    w.hub.BEHIND.settled(60)
+    assert w.hub.WATCH.heard() == set(), "and its answer, which changes no unit, has nothing read"
 
 
 @pytest.mark.parametrize("late", [False, True], ids=["answered at once", "answered later"])
@@ -75,6 +82,24 @@ def test_a_commit_reads_the_unit_of_the_session_that_made_it_alone(w: InProcess,
     w.committed(agent, "unrelated", ONE)
     assert units_read(w) == {ONE}
     assert [t["slug"] for t in w.view(ONE)["tickets"]] == ["unrelated", "map-columns"]
+
+
+def test_a_commit_reaches_the_rail_though_the_worktree_the_log_was_read_through_is_gone(w: InProcess) -> None:
+    alpha = w.repo("alpha", [("map-columns", None, ONE), ("unrelated", None, "")])
+    worktree = w.answers.worktree(alpha / "agent", w.home / "wt/agent")
+    w.opened(page(worktree / "show/map-columns/p.html"), OTHER)
+    assert w.hub.WATCH.start()
+    try:
+        settled(w)  # the log read through the worktree, before the other unit asks for it
+        w.opened(page(alpha / "agent/show/map-columns/p.html"), ONE)
+        settled(w)
+        shutil.rmtree(worktree.parent)
+        settled(w)
+        w.committed(alpha / "agent", "unrelated", ONE)
+        settled(w)
+        assert [t["slug"] for t in w.view(ONE)["tickets"]] == ["unrelated", "map-columns"]
+    finally:
+        w.hub.WATCH.off("the test is done")
 
 
 def test_a_transcript_that_comes_or_goes_reads_the_unit_of_its_session_alone(w: InProcess, agent: Path) -> None:

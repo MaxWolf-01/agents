@@ -977,7 +977,12 @@ def session_log(agent: Path, memo: dict, wait: bool = False) -> tuple[str, dict[
     touched, the most recent first, from the `Session:` trailers on every branch, as git last
     gave them (BEHIND), asked again once a file git keeps the refs in has changed. One repo's worktrees share it."""
     repo = once(memo, (agent, "repo"), lambda: git_dir(agent) or agent)
-    return once(memo, (repo, "log"), lambda: BEHIND.get(("log", repo), refs_stamp(agent), lambda: read_log(agent, repo), ("", {}), wait))
+
+    def read() -> tuple[str, dict[str, list[str]]]:
+        if repo != agent and git_dir(agent) is None:  # each unit that asks for the log then does so through its own worktree
+            raise FileNotFoundError(f"{agent}, the worktree the log of {repo} was read through, is gone")
+        return BEHIND.get(("log", repo), refs_stamp(agent), lambda: read_log(agent, repo), ("", {}), wait)
+    return once(memo, (repo, "log"), read)
 
 
 def read_log(agent: Path, repo: Path) -> tuple[str, dict[str, list[str]]]:
@@ -6995,7 +7000,7 @@ class Watch:
         return None if whole else dirty
 
     def read_shared(self, dirty: set) -> set:
-        """The readers in `dirty` that are no shared value, with those that asked for one that is another now: each shared
+        """The readers in `dirty` that are no shared value and no answer, with those that asked for one that is another now: each shared
         value named there is read again here, and one that is what it was, as after a write that changes nothing it is
         read from, has nobody read again."""
         for key in PASSING.keys() & KEPT_SHARED.keys():
@@ -7003,7 +7008,7 @@ class Watch:
         again: set = set()
         while dirty:
             keys = [r[1] for r in dirty if type(r) is tuple and r[0] == "shared"]
-            again |= {r for r in dirty if type(r) is not tuple or r[0] != "shared"}
+            again |= {r for r in dirty if type(r) is not tuple or r[0] not in ("shared", "behind")}
             self.dirty = {u for r in dirty if type(r) is tuple and r[0] == "behind" for u in self.users.get(r, ())}
             for key in KEPT_SHARED.keys() & keys:  # all let go before any is read, which may ask for another of them
                 BEFORE[key] = KEPT_SHARED.pop(key)

@@ -642,6 +642,14 @@ class Git:
             (repo / ".git" / made).mkdir(parents=True)
         self.repos[repo.resolve()] = []
 
+    def worktree(self, repo: Path, at: Path) -> Path:
+        """Another worktree of the repo at `at`, as `git worktree add` leaves one."""
+        kept = page(repo / ".git" / "worktrees" / at.parent.name / "commondir", "../..\n").parent
+        page(at / ".git", f"gitdir: {kept}\n")
+        shutil.copytree(repo / "tickets", at / "tickets")
+        self.repos[at.resolve()] = self.repos[repo.resolve()]
+        return at
+
     def commit(self, repo: Path, message: str, at: int, paths: tuple[str, ...]) -> None:
         held = self.repos[repo.resolve()]
         held.append(Commit(f"{len(held) + 1:040x}", at, message, paths))
@@ -651,6 +659,8 @@ class Git:
 
     def __call__(self, cwd: Path, *args: str, timeout: float | None = None, strict: bool = False) -> str:
         cwd = Path(cwd).resolve()
+        if strict and not cwd.exists():
+            raise RuntimeError(f"git {args[0]} in {cwd} failed: cannot change to it")
         repo = next((at for at in (cwd, *cwd.parents) if at in self.repos), None)
         commits = self.repos.get(repo, [])
         match args:
