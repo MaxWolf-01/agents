@@ -410,7 +410,7 @@ function sent(state: State, answer: Answer, now: number): [State, Effect[]] {
 	const item = itemOf(state, answer.item);
 	const answered = [...state.answered.filter(({ id }) => id !== answer.item), ...(item ? [item] : [])].slice(-ADDS_TO);
 	const next = { ...pass(state, answer.item), answered, sending: state.sending.filter((held) => !same(held, answer)), unsent: state.unsent.filter((held) => !same(held.answer, answer)), used: now };
-	const said = late ? `His earlier answer to "${title(state, answer.item)}" has reached its session after all: say so. ` : "His answer reached the session that asked: say so in two or three words. ";
+	const said = late ? `His earlier answer to "${title(state, answer.item)}" has reached its session after all: say so. ` : "His answer reached the session that asked, which starts on it now: say in two or three words that it is passed on, and never that it is done. ";
 	if (next.current && !next.ending) return [next, voice(next, said)];
 	return goOn(next, next.ending && next.line === "closed" ? "" : said, now);
 }

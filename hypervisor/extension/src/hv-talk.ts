@@ -17,26 +17,33 @@ import { serve } from "./talk/server.ts";
 import { guarded } from "./talk/voice.ts";
 import { VOICES } from "./talk/voices.ts";
 
-export const USAGE = `usage: hv talk [--port N] [--at URL]... [--no-open] [--hub SOCKET] [--voice NAME]
+export const USAGE = `usage: hv talk [--try] [--voice NAME] [--port N] [--at URL]... [--no-open] [--hub SOCKET]
 
 Talk with the hypervisor by voice about what waits on you, hands off. It opens a page that opens the microphone and
 speaks first: the most important thing in your hub's queue, whose own page comes up beside it. Say what you think of it,
 ask about it, or say "next", "not now", "show me" or "that's all". What you answer is typed into the session that
-asked, in your own words. The microphone is open while the page says so, from two rising notes to two falling ones;
-ctrl+c here, "end" on the page or closing it ends the talk.
+asked, in your own words; what cannot be undone, such as a release, is said back to you first and waits for your yes.
+Questions are looked up in the hypervisor's memory, the page, the files and the diffs, whether or not its window runs;
+an order that is no answer goes to that window, which starts for it.
 
-A line to the voice costs $0.05 a minute and is open only while one of you has something to say.
+The microphone is open while the page says so, from two rising notes to two falling ones. Ctrl+c here, "end" on the
+page or closing it ends the talk. The page's ? says how to hear the voice over a game in your headset.
 
+  --try          open the page without starting a talk, to set how loud the voice is
+  --voice NAME   who hears and speaks; a line to it is open, and paid for, only while one of you has something to say
+                   gpt-live  OpenAI, about $0.05 a minute (default)
+                   gemini    Google, about $0.04 a minute; needs GEMINI_API_KEY
+                   cascade   ElevenLabs hears and speaks, OpenAI thinks, about $0.03 a minute; needs ELEVENLABS_API_KEY
   --port N       the port of this machine the page is on (default 8378; 0 picks one)
-  --at URL       an address the page is opened at from elsewhere, such as https://host.tailnet.ts.net:8378 once
-                 \`tailscale serve\` puts the port there; repeatable
+  --at URL       an address the page is opened at from elsewhere, a phone say: https://host.tailnet.ts.net:8378 once
+                 \`tailscale serve --https=8378 8378\` runs beside this; repeatable
   --no-open      print the page's address and open nothing
   --hub SOCKET   the hub whose queue it is (default ~/.local/state/container-hub/hub.sock)
-  --voice NAME   who hears and speaks: gpt-live (default), or cascade, ElevenLabs' transcription and voice, which
-                 also needs ELEVENLABS_API_KEY
 
-OpenAI hears the talk, and is given what waits on you, but for what names helferline. OPENAI_API_KEY is its key, which hv
-takes from your secrets where it is not set. Each talk is kept, word for word, in $HV_STORE/talks/.`;
+The voice's maker hears the talk and is given what waits on you, reminders about your health and life included. OpenAI
+reads your words whichever voice it is, with OPENAI_API_KEY, which hv takes from your secrets where it is not set. What
+names helferline goes to none of them. Claude looks up what you ask, on the hypervisor's own sign-in. Each talk is kept,
+word for word, in $HV_STORE/talks/.`;
 
 if (import.meta.main) {
 	const { values } = options();
@@ -74,8 +81,9 @@ if (import.meta.main) {
 		served.talk()?.replied(ask, text);
 		return served.talk() !== undefined;
 	});
-	console.log(`The talk is at ${served.url}; ctrl+c ends it.`);
-	if (!values["no-open"]) spawn("xdg-open", [served.url], { stdio: "ignore", detached: true }).on("error", () => console.error("open it in a browser")).unref();
+	const url = `${served.url}${values.try ? "?try" : ""}`;
+	console.log(`The talk is at ${url}; ctrl+c ends it.`);
+	if (!values["no-open"]) spawn("xdg-open", [url], { stdio: "ignore", detached: true }).on("error", () => console.error("open it in a browser")).unref();
 	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
 		process.once(signal, async () => {
 			stop();
@@ -87,7 +95,7 @@ if (import.meta.main) {
 
 function options() {
 	try {
-		return parseArgs({ options: { port: { type: "string", default: "8378" }, at: { type: "string", multiple: true, default: [] }, "no-open": { type: "boolean", default: false }, hub: { type: "string" }, voice: { type: "string", default: "gpt-live" }, help: { type: "boolean", short: "h", default: false } } });
+		return parseArgs({ options: { port: { type: "string", default: "8378" }, at: { type: "string", multiple: true, default: [] }, "no-open": { type: "boolean", default: false }, try: { type: "boolean", default: false }, hub: { type: "string" }, voice: { type: "string", default: "gpt-live" }, help: { type: "boolean", short: "h", default: false } } });
 	} catch (error) {
 		return fail(`${(error as Error).message}; hv talk --help lists the options`);
 	}

@@ -216,7 +216,6 @@ def main() -> int:
             sound = b""
             while chunks := page.evaluate("trial.take()"):
                 sound += b"".join(base64.b64decode(chunk) for chunk in chunks)
-            said_usd = page.inner_text("#cost")
             opened.close()
         finally:
             talk.terminate()
@@ -230,7 +229,7 @@ def main() -> int:
             out.writeframes(sound)
     events = [json.loads(line) for line in text.splitlines()]
     view = next((event["over"] for event in events if "over" in event), {})
-    result = {"voice": args.voice, "script": args.script.stem, "seconds": round(len(sound) / 4 / RATE, 1), "usd": view.get("usd", said_usd), "typed": [{**one, "at": round(one["at"] - offset, 2)} for one in hub.typed], "turns": measured(sound, spoke, script["turns"]), "heard": texts(events, "heard"), "said": texts(events, "said")}
+    result = {"voice": args.voice, "script": args.script.stem, "seconds": round(len(sound) / 4 / RATE, 1), "usd": view.get("usd"), "typed": [{**one, "at": round(one["at"] - offset, 2)} for one in hub.typed], "turns": measured(sound, spoke, script["turns"]), "heard": texts(events, "heard"), "said": texts(events, "said")}
     (args.out / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
     print(json.dumps(result, indent=2, ensure_ascii=False))
     return 0

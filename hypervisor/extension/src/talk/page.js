@@ -1,19 +1,24 @@
 // The page's end of a talk: the microphone, the sound, and what he sees. What to do is this machine's process's to say.
 
 const $ = (id) => document.getElementById(id);
-let socket, context, microphone, mic, sent, peer, playing;
+let socket, context, microphone, mic, sent, peer, playing, out, awake;
 let on = false;
+let broken = "";
+let view = { line: "closed", lines: [], left: 0, quietUntil: 0, answers: [], usd: 0 };
 
 $("start").onclick = begin;
-$("end").onclick = () => socket?.send(JSON.stringify({ type: "stop" }));
+$("end").onclick = () => tell({ type: "stop" });
+$("try").onclick = () => (trying ? hush() : sample());
 
 /** Opens the microphone and starts a talk; where the browser wants a click first, the button is there for it. */
 async function begin() {
 	if (on) return;
 	on = true;
+	hush();
 	say("");
 	try {
 		context = new AudioContext({ latencyHint: "interactive" });
+		out = loud(context, $("voice"));
 		microphone = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
 		if (context.state !== "running") await Promise.race([context.resume(), new Promise((_, late) => setTimeout(late, 1500, new Error("the browser wants a click before it makes a sound")))]);
 		await context.audioWorklet.addModule("/mic.js");
@@ -22,8 +27,9 @@ async function begin() {
 		context.createMediaStreamSource(microphone).connect(mic).connect(sent);
 		mic.port.onmessage = ({ data }) => {
 			if (data.stirred) tell({ type: "stirred" });
-			else if (data.level !== undefined) $("level").style.setProperty("--level", Math.max(0, Math.min(1, (data.level + 60) / 45)));
+			else if (data.level !== undefined) $("dot").style.setProperty("--level", Math.max(0, Math.min(1, (data.level + 60) / 45)));
 		};
+		$("device").textContent = microphone.getAudioTracks()[0].label;
 		connect();
 	} catch (error) {
 		stop();
@@ -38,7 +44,9 @@ function connect() {
 		tell({ type: "ready" });
 		chime(660, 880);
 		document.body.dataset.on = "";
-		document.title = "● listening";
+		draw({ ...view, answers: [], lines: [] });
+		// He watches the game, not this screen, and a computer left alone turns its microphone off with itself.
+		navigator.wakeLock?.request("screen").then((lock) => (on ? (awake = lock) : lock.release())).catch(() => {});
 	};
 	socket.onclose = () => {
 		if (!on) return;
@@ -62,8 +70,11 @@ function stop() {
 	const closing = context;
 	setTimeout(() => closing?.close(), 600);
 	context = microphone = mic = undefined;
+	awake?.release();
+	awake = undefined;
 	delete document.body.dataset.on;
-	document.title = "talk";
+	$("device").textContent = "";
+	draw({ ...view, line: "closed" });
 	const last = socket;
 	socket = undefined;
 	last?.close();
@@ -97,8 +108,10 @@ async function offer() {
 	mine.createDataChannel("oai-events");
 	mine.addTrack(sent.stream.getAudioTracks()[0], sent.stream);
 	mine.ontrack = ({ streams, track }) => {
-		$("voice").srcObject = streams[0] ?? new MediaStream([track]);
-		$("voice").play().catch((error) => say(`The browser plays no sound: ${error.message}`));
+		const stream = streams[0] ?? new MediaStream([track]);
+		// Chromium lets a stream from afar into the audio graph only while an element plays it too: https://crbug.com/933677
+		far.srcObject = stream;
+		context.createMediaStreamSource(stream).connect(out);
 	};
 	mine.onconnectionstatechange = () => mine.connectionState === "connected" && mic?.port.postMessage({ open: true });
 	await mine.setLocalDescription(await mine.createOffer());
@@ -120,8 +133,9 @@ function letGo() {
 	peer = undefined;
 	playing?.stop();
 	playing = undefined;
-	$("voice").srcObject = null;
+	far.srcObject = null;
 }
+const far = Object.assign(new Audio(), { muted: true, autoplay: true });
 
 // PCM: this machine's process is at the other end, and speaks to the service.
 function stream({ hears, speaks }) {
@@ -132,10 +146,6 @@ function stream({ hears, speaks }) {
 	take.port.onmessage = ({ data }) => socket?.readyState === WebSocket.OPEN && socket.send(data);
 	mic.connect(low[0]).connect(low[1]).connect(take);
 	mic.port.postMessage({ open: true });
-	// Through an audio element, as the browser's echo cancelling wants it.
-	const out = context.createMediaStreamDestination();
-	$("voice").srcObject = out.stream;
-	$("voice").play();
 	let at = 0;
 	let queued = [];
 	playing = {
@@ -168,28 +178,95 @@ function show({ href, text }) {
 	$("shown").hidden = false;
 	$("frame").src = href;
 	$("link").href = href;
-	$("link").textContent = text;
+	$("link").querySelector("span").textContent = text;
 }
 
-const say = (text) => ($("trouble").textContent = text);
+/** Says what is broken on this page; what is broken behind it, the view says. */
+function say(text) {
+	broken = text;
+	alarm();
+}
+/** Shows what is broken, with two low notes for it, since he does not look. */
+function alarm() {
+	const text = view.trouble ?? broken;
+	if (text && text !== $("trouble").textContent) chime(220, 220);
+	$("trouble").textContent = text;
+}
 
-function draw(view) {
-	say(view.trouble ?? "");
+/** What plays through `element`, every voice brought to one loudness: GPT-Live speaks some 8 dB more softly than Gemini. */
+function loud(context, element) {
+	const level = new DynamicsCompressorNode(context, { threshold: -34, knee: 12, ratio: 6, attack: 0.004, release: 0.2 });
+	// Through an audio element, as the browser's echo cancelling wants it.
+	const to = context.createMediaStreamDestination();
+	level.connect(new GainNode(context, { gain: 1.7 })).connect(to);
+	element.srcObject = to.stream;
+	element.play().catch((error) => say(`The browser plays no sound: ${error.message}`));
+	return level;
+}
+
+let trying;
+/** Plays a sentence over and over, as loud as the voice will be. */
+async function sample() {
+	const mine = (trying = new AudioContext());
+	$("try").querySelector("span").textContent = "stop";
+	const buffer = await mine.decodeAudioData(await (await fetch("/sample.ogg")).arrayBuffer());
+	if (trying !== mine) return;
+	const source = new AudioBufferSourceNode(mine, { buffer, loop: true });
+	source.connect(loud(mine, $("voice")));
+	source.start();
+}
+function hush() {
+	trying?.close();
+	trying = undefined;
+	$("try").querySelector("span").textContent = "hear how loud it is";
+}
+
+const ICONS = {
+	held: "M12 6v6l4 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
+	asks: "M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
+	sending: "M12 6v6l4 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
+	sent: "M20 6 9 17l-5-5",
+	unsent: "M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z",
+};
+const FATES = { asks: "waits for your yes", unsent: "did not arrive" };
+
+const make = (tag, props, ...inside) => {
+	const node = Object.assign(document.createElement(tag), props);
+	node.append(...inside);
+	return node;
+};
+
+function draw(now) {
+	view = now;
+	alarm();
 	document.body.dataset.line = view.line;
+	const quiet = view.quietUntil > Date.now() && !view.current ? ` It is quiet until ${new Date(view.quietUntil).toTimeString().slice(0, 5)}.` : "";
+	$("state").textContent = !on ? "The microphone is closed" : view.line === "closed" ? `Speak, and the voice wakes.${quiet}` : view.line === "opening" ? "The voice is waking" : "The voice hears you";
+	document.title = on ? "● Talk" : "Talk";
+	$("now").hidden = !on || !view.current;
 	$("current").textContent = view.current?.title ?? "";
-	$("left").textContent = view.left ? `${view.left} wait on you` : "nothing waits on you";
-	$("cost").textContent = `$${view.usd.toFixed(2)}`;
-	$("lines").replaceChildren(...view.lines.map(({ who, text }) => Object.assign(document.createElement("p"), { className: who, textContent: text })));
+	$("left").textContent = view.left > 1 ? `and ${view.left - 1} more` : "";
+	if (view.current && !view.current.page) $("shown").hidden = true;
+	$("lines").replaceChildren(...view.lines.map(({ who, text }) => make("p", { className: `v-small ${who}`, textContent: text })));
 	$("lines").scrollTop = $("lines").scrollHeight;
-	const fates = { held: "taking it in", asks: "waits for your yes", sending: "on its way", sent: "reached its session", unsent: "did not arrive" };
 	$("answers").replaceChildren(
-		...view.answers.map(({ item, words, fate, why }) => {
-			const row = document.createElement("li");
-			row.className = fate;
-			row.append(Object.assign(document.createElement("b"), { textContent: item }), Object.assign(document.createElement("q"), { textContent: words }), Object.assign(document.createElement("span"), { textContent: why ? `${fates[fate]}: ${why}` : fates[fate] }));
-			return row;
+		...view.answers.toReversed().map(({ item, words, fate, why }) => {
+			const icon = make("span", { innerHTML: `<svg viewBox="0 0 24 24"><path d="${ICONS[fate]}"/></svg>` });
+			return make("li", { className: fate }, icon, make("div", {}, make("div", { textContent: `“${words}”` }), make("p", { className: "v-small", textContent: item }), ...(FATES[fate] ? [make("p", { className: "v-small fate", textContent: why ? `${FATES[fate]}: ${why}` : FATES[fate] })] : [])));
 		}),
 	);
 }
 
-begin();
+const root = document.documentElement;
+root.dataset.theme = { day: "day", night: "night" }[new URLSearchParams(location.search).get("theme")] ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "night" : "day");
+$("scheme").onclick = () => (root.dataset.theme = root.dataset.theme === "night" ? "day" : "night");
+pageKeys([
+	{ key: "s", does: "start a talk", at: "#start" },
+	{ key: "l", does: "hear how loud it is, or stop that", at: "#try" },
+	{ key: "e", does: "end the talk", at: "#end" },
+	{ key: "o", does: "open the page beside in a tab of its own", at: "#link" },
+	{ key: "i", does: "day or night", at: "#scheme" },
+]);
+
+draw(view);
+if (!new URLSearchParams(location.search).has("try")) begin();

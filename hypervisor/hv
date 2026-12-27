@@ -73,6 +73,11 @@ if [[ ${1:-} == talk ]]; then
 	if [[ -n ${OPENAI_API_KEY:-} || ${1:-} =~ ^(--help|-h)$ ]]; then exec "${talk[@]}"; fi
 	mkdir -p "$PI_CODING_AGENT_DIR"
 	sign_in
+	# The key of the voice he named, where it is not OpenAI's.
+	case " $* " in
+		*" --voice gemini "* | *" --voice=gemini "*) [[ -n ${GEMINI_API_KEY:-} ]] || talk=(with-secrets gemini "${talk[@]}") ;;
+		*" --voice cascade "* | *" --voice=cascade "*) [[ -n ${ELEVENLABS_API_KEY:-} ]] || talk=(with-secrets elevenlabs "${talk[@]}") ;;
+	esac
 	exec with-secrets openai-jarvis-voice "${talk[@]}"
 fi
 

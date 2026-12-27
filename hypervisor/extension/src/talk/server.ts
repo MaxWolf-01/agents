@@ -7,10 +7,18 @@ import { WebSocket, WebSocketServer } from "ws";
 import type { Screen, Talk } from "./run.ts";
 import type { Sound } from "./voice.ts";
 
+/** The house style, which every page of max's wears. */
+const HOUSE = "../../../../mx/skills/show";
+const FONTS = ["newsreader-latin-opsz-normal", "newsreader-latin-opsz-italic", "ibm-plex-mono-latin-400-normal", "ibm-plex-mono-latin-500-normal"];
 const FILES: Record<string, [file: string, type: string]> = {
 	"/": ["page.html", "text/html; charset=utf-8"],
 	"/page.js": ["page.js", "text/javascript; charset=utf-8"],
 	"/mic.js": ["mic.js", "text/javascript; charset=utf-8"],
+	"/sample.ogg": ["sample.ogg", "audio/ogg"],
+	"/keys.js": [`${HOUSE}/house-style/keys.js`, "text/javascript; charset=utf-8"],
+	"/tokens.css": [`${HOUSE}/house-style/tokens.css`, "text/css; charset=utf-8"],
+	"/fonts.css": [`${HOUSE}/fonts/fonts.css`, "text/css; charset=utf-8"],
+	...Object.fromEntries(FONTS.map((name) => [`/${name}.woff2`, [`${HOUSE}/fonts/${name}.woff2`, "font/woff2"] as [string, string]])),
 };
 /** How long the page has to make its WebRTC offer. */
 const OFFER_MS = 10_000;
@@ -83,10 +91,10 @@ export async function serve({ port, at = [], begin, log = () => {} }: ServerConf
 				const mine = { talk, page };
 				running = mine;
 				log("The microphone is open.");
-				void talk.over.then(() => {
+				void talk.over.then(({ usd }) => {
 					if (running === mine) running = undefined;
 					talk = undefined;
-					log("The talk is over, and the microphone closed.");
+					log(`The talk is over, and the microphone closed. The voice cost $${usd.toFixed(2)}.`);
 				});
 			} else if (message.type === "offered") offered?.(message.sdp);
 			else if (message.type === "stirred") talk?.stirred();
