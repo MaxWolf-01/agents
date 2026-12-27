@@ -938,6 +938,9 @@ await_command() {
         esac
         rc=$?
     done
+    # What ended the loop can be a `wait` that returned early, just before the command ended.
+    wait "$command"
+    rc=$?
     [ -n "$in_front" ] || return
     # What the command left running is not to get the pane's signals.
     terminal_to $$
@@ -1461,6 +1464,8 @@ cmd_stop() {
     # A signal to each group reaches the runner, the command and what the command started.
     for group in $(job_groups "$pid"); do
         kill -TERM -- "-$group"
+        # A stopped process takes the TERM once it is continued. One the TERM ended already is no error.
+        kill -CONT -- "-$group" 2>/dev/null
     done
     ends_in 30
     until_event job "$dir" ends "$ends"
