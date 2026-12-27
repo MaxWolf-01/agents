@@ -378,9 +378,12 @@ def test_killed_tmux_server_tells_cut_off_and_written_end_on_resume(
     assert not (jobs / "unsent-job" / "mailed").exists()
     assert not (jobs / "unsent-job" / "told").exists()
 
-    # Hard-kill the job tmux server, runner, and its sleep command (as OOM / SIGKILL / power cut does) so no status line is written.
+    # Hard-kill the job tmux server and the runner's whole process group (including its `remind` subshell and sleep)
+    # so no status line or runner-lost message is written before recovery sweeps the job.
     server_pid = int((jobs / "cut-job" / "tmux").read_text().split()[0])
     sleep_pid = int(sleep_pid_file.read_text().strip())
+    with suppress(ProcessLookupError):
+        os.killpg(cut_pid, 9)
     for pid in (cut_pid, server_pid, sleep_pid):
         with suppress(ProcessLookupError):
             os.kill(pid, 9)
@@ -388,6 +391,7 @@ def test_killed_tmux_server_tells_cut_off_and_written_end_on_resume(
     await_runner_gone(server_pid)
     await_runner_gone(sleep_pid)
     assert not (jobs / "cut-job" / "status").exists()
+    assert not (jobs / "cut-job" / "mailed").exists()
     first.closes()
     mailbox.start_deliveries()
 
