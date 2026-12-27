@@ -47,7 +47,7 @@ with sync_playwright() as pw:
            "notes": [tab.inner_text("#gunloaded")] if tab.is_visible("#gunloaded") else []}
     # the rest of the board: the open row folds, and the scheme switches
     tab.click("#t-map-columns > summary")
-    tab.keyboard.press("t")
+    tab.keyboard.press("i")
     out["rest"] = {"folded": not tab.evaluate("document.getElementById('t-map-columns').open"),
                    "scheme": tab.evaluate("document.documentElement.dataset.theme"), "errors": errors}
     browser.close()

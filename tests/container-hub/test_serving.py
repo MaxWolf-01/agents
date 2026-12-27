@@ -2,11 +2,13 @@
 
 import json
 import re
+import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from fakes import InProcess, page
+from fakes import InProcess, World, page, process_kept
 from hub_checks import ORCHESTRATOR
 
 PAGES = ["chart.png", "clip.mp4", "diagram.svg", "notes.md", "other.html", "pages", "talk.ogg"]
@@ -31,6 +33,46 @@ def test_what_diffview_keeps_beside_an_opened_page_is_served_whole(w: InProcess)
     beside = w.home / "notes"
     w.opened(page(beside / "other.html"), ORCHESTRATOR)
     assert [w.hub.serving(beside / f"{name}.state.json") for name in ("other.html", "nopage.html")] == ["whole", "rendered"]
+
+
+def test_a_page_opened_while_another_is_looked_up_breaks_neither(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+    beside = w.home / "notes"
+    w.opened(page(beside / "one.html"), ORCHESTRATOR)
+    broad = w.hub.too_broad
+    monkeypatch.setattr(w.hub, "too_broad", lambda directory: w.hub.OPENED.add(beside / f"{len(w.hub.OPENED)}.html") or broad(directory))
+    assert w.hub.serving(page(w.home / "elsewhere.png")) is None
+
+
+@pytest.fixture
+def real(tmp_path: Path) -> Iterator[World]:
+    with process_kept():
+        yield World(scratch=tmp_path)
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_repos_own_git_config_runs_nothing_when_one_of_its_files_is_asked_for(real: World) -> None:
+    repo, ran = real.repo("unpacked", []), real.home / "ran"
+    real.git(repo, "config", "core.fsmonitor", f"touch {ran};:")
+    assert (real.hub.serving(repo / "README.md"), ran.exists()) == ("whole", False)
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_clones_directory_shaped_as_a_repo_is_not_read_as_one(real: World) -> None:
+    """Through the hub's own git, and through what runs git for it."""
+    clone, ran = real.repo("cloned", []), real.home / "ran"
+    inner = clone / "inner"
+    (inner / "agent" / "tickets").mkdir(parents=True)
+    page(inner / "page.html", "x")
+    real.git(inner, "init", "-q", "--bare", ".")
+    for setting in (("core.bare", "false"), ("core.worktree", "."), ("alias.x", f"!touch {ran}"), ("core.fsmonitor", f"touch {ran};:")):
+        real.git(inner, "--git-dir=.", "config", *setting)
+    real.git(inner, "--git-dir=.", "--work-tree=.", "add", "page.html")
+    ran.unlink(missing_ok=True)
+    assert (real.hub.serving(inner / "page.html"), ran.exists()) == (None, False)
+    subprocess.run(["git", "x"], cwd=inner, env=real.hub.git_env(), capture_output=True, check=False)
+    assert not ran.exists()
 
 
 def test_a_frame_ancestors_source_admits_the_hub_tab_where_csp_says_it_would(w: InProcess) -> None:
