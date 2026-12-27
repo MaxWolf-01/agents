@@ -63,7 +63,8 @@ class Units:
 
     def __init__(self, disk: Disk, kept: Kept, sources: Sources, pages: Pages, owner: Owner, panes: Panes, handoff: Handoff,
                  starts: Starts, queue: Queue, *, front_end, page_reader, diffview, clock):
-        self.disk, self.kept, self.sources, self.pages, self.owner, self.panes, self.handoff, self.starts, self.queue = disk, kept, sources, pages, owner, panes, handoff, starts, queue
+        self.disk, self.kept, self.sources, self.pages, self.owner = disk, kept, sources, pages, owner
+        self.panes, self.handoff, self.starts, self.queue = panes, handoff, starts, queue
         self.front_end, self.page_reader, self.diffview, self.clock = front_end, page_reader, diffview, clock
         self.page_said: dict[Path, tuple[tuple, dict]] = {}
         self.common: dict = {}
@@ -595,10 +596,7 @@ class Units:
         gone = (self.views.keys() | self.rows.keys() | self.unlisted.keys()) - set(keys)
         if heard is None and not part:  # and what units shared that none reads any more, and the answers none asked for
             gone |= memo.unused()
-            for key in self.disk.behind.prune():  # each shared value was asked for anew
-                self.disk.watch.users.pop(("behind", key), None)
-                if key[0] == "pane":
-                    self.handoff.panes_held.pop(key[1], None)
+            self.handoff.forget(self.disk.behind.prune())  # each shared value was asked for anew
         for key in gone:
             self.views.pop(key, None)
             self.states.pop(key, None)

@@ -45,7 +45,7 @@ import house_css  # noqa: E402
 
 # Matched against a cited path (its `:line` suffix stripped), first match wins. `\1` takes a group.
 AREA_RULES: list[tuple[str, str]] = [
-    (r"container-hub", "hub"),
+    (r"container-hub|^mx/hub/", "hub"),
     (r"^mx/skills/([^/]+)/", r"\1"),
     (r"^mx/hooks/", "mx hooks"),
     (r"^mx/(?:bin|services)/([^/]+)", r"\1"),

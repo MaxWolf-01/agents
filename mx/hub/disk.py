@@ -334,6 +334,7 @@ class Behind:
                 self.answers.pop(key, None)
                 self.failed.pop(key, None)
                 self.order.pop(key, None)
+                self.disk.watch.users.pop(("behind", key), None)
             self.asked = set()
             return gone
 

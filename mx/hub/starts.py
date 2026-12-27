@@ -70,11 +70,6 @@ class Starts:
                     {**offered_by(a), "claims": self.front_end.base_harness.ADAPTERS[name].MODELS} for name, a in self.front_end.SHOWN.items() if a is not default],
                 "last": last if isinstance(last, dict) else {}, "home": str(self.sources.home)}
 
-    def move_targets(self) -> dict:
-        """Where this host offers a session a move (GET /api/move-targets): the profiles a start is offered under, and the
-        tmux-job slots its workers hold of all it has, as `host-slots count` says, null where this host counts none."""
-        return {"profiles": self.profiles()[0], "slots": slots()}
-
     def profiles(self) -> tuple[list[dict], list[dict]]:
         """The profiles a start is offered under, the default first, and the hidden ones, as GET /api/start gives them: as
         sources.profiles_file declares them, each path resolved, a profile whose directory is no account of this host's left out; or,
@@ -275,14 +270,6 @@ class Starts:
 
 def offered_by(adapter) -> dict:
     return {"name": adapter.NAME, "accounts": adapter.ACCOUNTS, "models": adapter.OFFERED, "efforts": adapter.EFFORTS, "modes": adapter.MODES}
-
-
-def slots() -> dict | None:
-    try:
-        said = subprocess.run(["host-slots", "count"], capture_output=True, text=True, timeout=5, check=True).stdout.split()
-        return {"held": int(said[0]), "slots": int(said[1])}
-    except (OSError, subprocess.SubprocessError, ValueError, IndexError):  # no host-slots here, or one that says nothing
-        return None
 
 
 def children(pid: int) -> list[str]:

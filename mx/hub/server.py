@@ -731,7 +731,7 @@ class Hub:
     notice named, a look the read path makes without noting it."""
 
     def __init__(self, settings: Settings, programs: Programs, own_code: RunningCode, clock=time):
-        self.settings, self.programs, self.own_code, self.clock = settings, programs, own_code, clock
+        self.programs, self.own_code, self.clock = programs, own_code, clock
         self.disk = Disk(programs.front_end.looks, clock)
         self.kept = Kept(self.disk, clock=clock, state=settings.state, review=settings.review)
         self.sources = Sources(self.disk, front_end=programs.front_end, clock=clock, agent_hours=settings.agent_hours,
@@ -757,7 +757,6 @@ class Hub:
         self.serving = Serving(self.kept, self.sources, self.pages, self.owner, self.reports, diffview=programs.diffview,
                                clock=clock, url=settings.url)
         self.tailnet = settings.tailnet
-        """Where `tailscale serve` puts the hub's port (--tailnet), as an origin; empty where it puts none."""
         self.keepalive = settings.keepalive
         """Seconds an event stream goes quiet before the hub sends it a keepalive."""
         self.followed = Followed(self)
@@ -1034,7 +1033,7 @@ ROUTES = (
           doc="""from the hub tab with its X-Hub-Token: start a sorting of the agents' hours by purpose, whose state
           "agent_hours" then shows. Answers {"ok"}; 409 {"error": why} where one is under way or this hub starts none, 502
           where it did not start."""),
-    Route("GET", "/api/move-targets", lambda h: (200, h.hub.starts.move_targets()),
+    Route("GET", "/api/move-targets", lambda h: (200, h.hub.moves.targets()),
           doc="""where this host offers a session a move: {"profiles", "slots"}, "profiles" as /api/start gives
           them and "slots" {"held", "slots"}, the tmux-job slots its workers hold of all it has, or null where
           it counts none."""),
