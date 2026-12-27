@@ -400,9 +400,8 @@ def test_wake_in_turn_end_gap_waits_on_event_for_idle_or_read(
     own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A message arriving while a session is busy or starting waits on kernel events until idle, read, stopped, dialog, or deadline."""
-    import claude_send
+    import subprocess
     import operation_type
-    from test_claude_type import Pane
 
     pid = os.getpid()
     started = base_harness.began(pid)
@@ -412,14 +411,30 @@ def test_wake_in_turn_end_gap_waits_on_event_for_idle_or_read(
     transcript = claude_dir / f"{CTX1}.jsonl"
     transcript.write_text("")
     addr = {"base": "claude", "pid": pid, "started": started, "session": CTX1, "pane": "%7"}
-    pane = Pane()
+    sent: list[str] = []
+    box = {"text": ""}
+
+    def fake_tmux(cmd: str, *args: str, given: str | None = None) -> subprocess.CompletedProcess:
+        if cmd == "list-panes":
+            return subprocess.CompletedProcess([], 0, "%7\n", "")
+        if cmd == "display-message":
+            return subprocess.CompletedProcess([], 0, str(pid) if args[-1] == "#{pane_pid}" else "0", "")
+        if cmd == "capture-pane":
+            rule = "─" * 40
+            return subprocess.CompletedProcess([], 0, f"❯ /model\n\n{rule}\n❯ {box['text']}\n{rule}\n  footer\n", "")
+        if cmd == "load-buffer":
+            box["text"] = given or ""
+        elif cmd == "send-keys" and args[-1] == "Enter":
+            sent.append(box["text"])
+            box["text"] = ""
+        return subprocess.CompletedProcess([], 0, "", "")
+
     monkeypatch.setattr(operation_type, "LOCK", own_home / "type.lock")
     monkeypatch.setattr(operation_type, "TAKEN_WAIT", 0.06)
-    monkeypatch.setattr(claude_send, "own_tmux", pane)
-    # Use the real `claude_send.wake` with the stand-in pane so its exact status wording is exercised.
+    # Use the real Claude adapter's `wake` with the stand-in tmux so its exact status checks are exercised.
     claude_adapter = next(a for a in base_harness.implementing("send") if a.name == "claude")
-    real_wake = claude_send.wake
-    monkeypatch.setattr(claude_adapter, "wake", lambda text, target_addr, mid="": real_wake(text, target_addr, mid, tmux=pane))
+    real_wake = claude_adapter.wake
+    monkeypatch.setattr(claude_adapter, "wake", lambda text, target_addr, mid="": real_wake(text, target_addr, mid, tmux=fake_tmux))
 
     # 1. Turn-end gap: session is `busy` (turn-end hook already looked), then flips to `idle` -> wakes on inotify.
     mailbox.deposit(SESSION, {"id": "m-gap", "about": "job:m-gap", "from": "job b", "subject": "s", "body": "ended-gap", "at": 1.0, "wake": True})
@@ -432,7 +447,7 @@ def test_wake_in_turn_end_gap_waits_on_event_for_idle_or_read(
         finally:
             entered.set()
             t.join(15)
-    assert pane.sent == ["ended-gap"]
+    assert sent == ["ended-gap"]
 
     # 2a. Mailbox file removed while busy -> stops waiting immediately on mailbox inotify without waking.
     mailbox.deposit(SESSION, {"id": "m-cleared", "about": "job:m-cleared", "from": "job b", "subject": "s", "body": "ended", "at": 2.0, "wake": True})
@@ -445,7 +460,7 @@ def test_wake_in_turn_end_gap_waits_on_event_for_idle_or_read(
         finally:
             entered.set()
             t.join(15)
-    assert pane.sent == ["ended-gap"]
+    assert sent == ["ended-gap"]
 
     # 2b. Turn-end hook writes `[mx-mail:m-read]` to transcript while busy, then session goes idle -> one transcript
     # check before waking clears the file and suppresses the wake.
@@ -464,7 +479,7 @@ def test_wake_in_turn_end_gap_waits_on_event_for_idle_or_read(
         finally:
             entered.set()
             t.join(15)
-    assert pane.sent == ["ended-gap"]
+    assert sent == ["ended-gap"]
     assert mailbox.has_message(SESSION, "m-read", CTX1) is False
 
     # 2c. `job mail stop` while waiting stops the wait immediately without waking.
@@ -479,7 +494,7 @@ def test_wake_in_turn_end_gap_waits_on_event_for_idle_or_read(
             entered.set()
             t.join(15)
             mailbox.start_deliveries()
-    assert pane.sent == ["ended-gap"]
+    assert sent == ["ended-gap"]
 
     # 3. Starting session (registry entry without `status` -> `is starting`) transitions to `idle` -> wakes on inotify.
     _write_claude_reg(own_home, pid, CTX1, None)
@@ -492,7 +507,7 @@ def test_wake_in_turn_end_gap_waits_on_event_for_idle_or_read(
         finally:
             entered.set()
             t.join(15)
-    assert pane.sent == ["ended-gap", "ended-start"]
+    assert sent == ["ended-gap", "ended-start"]
 
     # 4. Session moves from `busy` to `waiting` (dialog) -> stops immediately without waiting for deadline.
     mailbox.deposit(SESSION, {"id": "m-dlg", "about": "job:m-dlg", "from": "job b", "subject": "s", "body": "ended", "at": 4.0, "wake": True})
