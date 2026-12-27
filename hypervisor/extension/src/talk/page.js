@@ -295,7 +295,7 @@ async function remember() {
 	const time = (iso) => new Date(iso).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 	$("past").hidden = false;
 	$("past").lastElementChild.replaceChildren(
-		make("p", { className: "v-small", textContent: talks.length ? `Every talk is kept there, word for word: ${dir}` : `Every talk will be kept there, word for word: ${dir}` }),
+		make("p", { className: "v-small", textContent: talks.length ? `Each is kept, word for word, in ${dir}` : `Each will be kept, word for word, in ${dir}` }),
 		...talks.map(({ from, to, lines }) => {
 			const minutes = Math.max(1, Math.round((new Date(to) - new Date(from)) / 60000));
 			const said = make("div", { className: "said" }, ...lines.map(({ who, text }) => make("p", { className: `v-small ${who}`, textContent: text })));
