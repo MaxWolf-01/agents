@@ -5821,6 +5821,30 @@ def letting_go_moves_on_by_one(w: World) -> None:
 
 
 @scenario
+def a_mark_answered_late_leaves_the_newer_one(w: World) -> None:
+    """x and then u before the hub has answered the x: the item stays on the list and in hand, whichever answer is still
+    to come."""
+    three_waiting(w)
+    v, held = w.view, []
+    hold = lambda route: held.append(route)
+    v.route("**/api/queue", hold)
+    v.keyboard.press("x")
+    until(lambda: held or v.evaluate("false"), "the first mark on its way")
+    v.keyboard.press("u")
+    settles("u brings it back, in hand", "The first call?", lambda: in_hand(w))
+    with v.expect_response("**/api/queue"):
+        held.pop(0).continue_()
+    until(lambda: held or v.evaluate("false"), "the second on its way")
+    w.settle()
+    check("...where it stays once the hub has answered the x", ["The first call?", 3],
+          [in_hand(w), v.locator("#queue-overlay .q-card").count()])
+    held.pop().continue_()
+    v.unroute("**/api/queue", hold)
+    v.keyboard.press("j")
+    settles("j moves on to the second", "The second call?", lambda: in_hand(w))
+
+
+@scenario
 def a_late_mark_keeps_the_field(w: World) -> None:
     """The hub's answer to an item let go lands while the next one's answer is being typed: the keyboard stays in the
     field, so the letters typed go into it and none is read as the list's key."""

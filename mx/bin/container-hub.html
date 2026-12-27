@@ -3540,15 +3540,15 @@ const qbutton = (icon, label, title, onclick, { cls = "", key = null } = {}) =>
 
 // A mark, laid over the hub's at once and sent to the item's host, which answers with every mark it keeps.
 async function markItem(i, change) {
-  const was = read.queue?.[i.id]?.sig === i.sig ? read.queue[i.id] : {};
-  const mark = { ...was, ...change, sig: i.sig };
+  const kept = Q.marking.get(i.id) ?? read.queue?.[i.id];
+  const mark = { ...(kept?.sig === i.sig ? kept : {}), ...change, sig: i.sig };
   Q.marking.set(i.id, mark);
   drawQueue(true);
-  const a = await post(i.host, "/api/queue", { id: i.local, sig: i.sig, ...change });
+  const a = await inTurn(i.host, () => post(i.host, "/api/queue", { id: i.local, sig: i.sig, ...change }));
   if (a.ok) read.queue = { ...Object.fromEntries(Object.entries(read.queue ?? {}).filter(([id]) => !id.startsWith(`${i.host}\u0000`))),
     ...Object.fromEntries(Object.entries(a.queue).map(([id, m]) => [`${i.host}\u0000${id}`, m])) };
   else note(`the hub kept no mark: ${a.error}`);
-  Q.marking.delete(i.id);
+  if (Q.marking.get(i.id) === mark) Q.marking.delete(i.id); // else you marked it again meanwhile
   drawQueue(true);
 }
 function dismiss(i) {
