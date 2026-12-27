@@ -5854,7 +5854,7 @@ def enter_presses_the_queue_button_it_is_on(w: World) -> None:
 def a_click_across_a_redraw(w: World) -> None:
     """The rail is drawn anew on every event of the hub's; one that lands between the press and the release of a click on
     a session's row leaves the click whole."""
-    w.second()
+    w.hears(w.second)  # drawn before its row is measured, which a redraw takes away
     v = w.view
     row = v.locator(f'#units button[data-session="{SECOND}"] .name').bounding_box()
     v.mouse.move(row["x"] + 10, row["y"] + 5)
@@ -5870,7 +5870,7 @@ def a_click_across_a_redraw(w: World) -> None:
 def a_press_that_makes_no_click_leaves_the_rail_live(w: World) -> None:
     """A press on the rail that never becomes a click, its context menu's or one let go over the page beside it, holds
     no redraw after it."""
-    w.second()
+    w.hears(w.second)
     w.enter()
     v = w.view
     name = v.locator(f'#units button[data-session="{SECOND}"] .name')
@@ -5878,6 +5878,7 @@ def a_press_that_makes_no_click_leaves_the_rail_live(w: World) -> None:
     name.click(button="right")
     w.registered(SECOND, time.time(), "busy")
     settles("the rail goes on after a right click", "busy", state)
+    w.settle()
     at, beside = name.bounding_box(), v.locator("#session-frames iframe:visible").first.bounding_box()
     v.mouse.move(at["x"] + 10, at["y"] + 5)
     v.mouse.down()
