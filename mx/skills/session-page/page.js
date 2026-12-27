@@ -989,19 +989,10 @@ if (earlier) {
   if (saved && Number.isInteger(saved.earlier)) showEarlier(true, true)
 }
 
-// ---- the links to files, on a page served over http
-
-// The browser refuses a file:// link on a page it got over the network. The hub serves the file at /f/<path>, under the
-// /h/<host> a relayed page came by. The hub tab, which `wcCatch` tells, follows file:// links itself.
-const inHubTab = (() => { try { return !!top.wcCatch } catch { return false } })()
-const written = new Map()  // each link pointed at the hub, with the file:// URL the renderer wrote
-if (location.protocol !== "file:" && !inHubTab) {
-  const relay = location.pathname.match(/^\/h\/[^/]+(?=\/)/)?.[0] ?? ""
-  for (const a of document.querySelectorAll('a[href^="file:"]')) {
-    const url = new URL(a.href)
-    written.set(a, url)
-    a.href = `${relay}/f${url.pathname}${url.search}${url.hash}`
-  }
+// Each link's file:// URL as rendered, kept before the hub rewrites it to /f/ for http, so c still copies its path.
+const written = new Map()
+for (const a of document.querySelectorAll('a[href^="file:" i]')) {
+  try { written.set(a, new URL(a.href)) } catch {}
 }
 
 // c copies the link or code under the pointer, or the link Tab focused: a path written as code as the turn
