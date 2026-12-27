@@ -4154,7 +4154,7 @@ function jobsOf(h, found, r, kinds) {
     allJobsOf[allJobsOf.has(r.key) ? "delete" : "add"](r.key);
     render();
     $("home").querySelector(`.went [data-more="${r.key}"]`).focus({ preventScroll: true });
-  }, textContent: allJobsOf.has(r.key) ? `the ${JOBS_FIRST} dearest` : `${rest.length} more, ${usd(rest.reduce((sum, j) => sum + j.dollars, 0))}` })] : []));
+  }, textContent: allJobsOf.has(r.key) ? `the ${JOBS_FIRST} dearest` : `${rest.length} more, ${rest.some((j) => j.dollars !== null) ? usd(rest.reduce((sum, j) => sum + j.dollars, 0)) : "no price"}` })] : []));
 }
 
 function hoursSummed(found, known) {
@@ -4169,7 +4169,7 @@ function dollarsSummed(found) {
   const { roles } = found.activity, lately = found.last_7_days;
   const lacks = [["the last 7 days", lately], ...found.weeks.toReversed().map((w) => [`the week from ${dayOf(w.from)}`, w])]
     .map(([when, w]) => [when, unpricedHours(found, w, roles), w.agent_hours]).filter(([, hours, all]) => hours >= 0.05 && hours / all >= 0.01);
-  return `The last 7 days' agents cost ${usd(overall(found.cost.kinds, partsOf(lately, roles, "cost")))}.`
+  return (lately.dollars === null ? "No price is known for the last 7 days' agents." : `The last 7 days' agents cost ${usd(overall(found.cost.kinds, partsOf(lately, roles, "cost")))}.`)
     + (lacks.length ? ` Hours with no price known, left out here: ${lacks.map(([when, hours]) => `${oneDecimal(hours)} in ${when}`).join(", ")}.` : "");
 }
 
@@ -4205,7 +4205,7 @@ function dollarsExplained(h, cost) {
       h("tbody", {}, ...rows.map((r) => h("tr", {}, ...r.map((textContent) => h("td", { textContent })))))),
     ...cost.prices.filter((p) => p.long_over).map((p) => h("p", { textContent: `${p.model} costs ${p.long_times} times as much for a prompt of over ${p.long_over.toLocaleString("en-US")} tokens.` })),
     ...(cost.unknown.length ? [h("p", { textContent: `No price is known here for ${cost.unknown.join(", ")}.` })] : []),
-    h("p", {}, "Read from ", ...sources.flatMap(([url, day], i) => [i ? " and " : "", h("a", { href: url, target: "_blank", rel: "noreferrer", textContent: new URL(url).host }), ` on ${dayOf(Date.parse(day) / 1000)}`]), "."));
+    h("p", {}, "Read from ", ...sources.flatMap(([url, day], i) => [i ? " and " : "", h("a", { href: url, target: "_blank", rel: "noreferrer", textContent: new URL(url).host }), ` on ${dayOf(Date.parse(`${day}T00:00`) / 1000)}`]), "."));
 }
 function purposesTable(found) {
   const sorted = found.purposes?.result;

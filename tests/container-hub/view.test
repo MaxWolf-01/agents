@@ -1075,6 +1075,18 @@ def the_dollars_beside_the_agent_hours(w: World) -> None:
     v.context.grant_permissions(["clipboard-read", "clipboard-write"])
     v.locator("#home .agent-hours .copy").click()
     settles("...which the copy holds too", True, lambda: "an agent hour\t10.00\t22.00\t–" in v.evaluate("navigator.clipboard.readText()"))
+    unpriced = with_dollars(hours(noon, read=["laptop/max"]))
+    *_, last = jobs_said = unpriced["cost"]["jobs"]
+    unpriced["cost"]["jobs"] = [*jobs_said[1:9], last, last | {"name": "Another unpriced"}]
+    unpriced["last_7_days"] |= {"dollars": None, "cost": {}}
+    w.kill_hub()
+    (w.scratch / "hours.json").write_text(json.dumps(unpriced))
+    w.start_hub()
+    v.reload()
+    v.locator("#home .went [data-measure=dollars]").click()
+    v.locator("#home .went .role", has_text="Workers").click()
+    settles("what nothing prices is told so and never as $0, in the jobs not listed and over the last 7 days",
+            (["2 more, no price"], True), lambda: (went(".more"), "No price is known for the last 7 days' agents." in went(".sum")[0]), within=30)
 
 
 @scenario
