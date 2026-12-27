@@ -3922,9 +3922,9 @@ def what_waits_on_you(w: World) -> None:
     v.unroute("**/api/hub")
 
 
-GIVE_FILE = """(field, [how, name]) => {
+GIVE_FILE = """(field, [how, ...names]) => {
   const data = new DataTransfer();
-  data.items.add(new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" }));
+  for (const name of names) data.items.add(new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" }));
   const event = how === "drop" ? new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true })
     : new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
   // a phone's clipboard holds its image among its items alone
@@ -3933,9 +3933,10 @@ GIVE_FILE = """(field, [how, name]) => {
 }"""
 
 
-def dropped_into(w: World, text: str) -> tuple[str, list[bytes]]:
-    """`text` with each path under ANSWERING's drops as the name of the file dropped, and what the hub saved at each."""
-    drops, saved = re.escape(str(w.home / ".cache/container-hub/drops" / ANSWERING)), []
+def dropped_into(w: World, text: str, home: Path | None = None, session: str = ANSWERING) -> tuple[str, list[bytes]]:
+    """`text` with each path under the session's drops as the name of the file dropped, and what the hub saved at each;
+    `home` that of the session's host, this one unless given."""
+    drops, saved = re.escape(str((home or w.home) / ".cache/container-hub/drops" / session)), []
 
     def name(path: re.Match) -> str:
         saved.append(Path(path[0]).read_bytes())
@@ -3977,16 +3978,16 @@ def files_into_the_queues_field(w: World) -> None:
     held.pop().continue_()
     settles("a file picked with upload goes in though the queue was drawn anew and typed in meanwhile",
             ("see <a.pdf> <b.pdf> <c.pdf> <d.pdf> and", [png] * 4), lambda: dropped_into(w, field.input_value()))
-    with v.expect_request("**/api/drop?*"):
-        field.evaluate(GIVE_FILE, ["paste", "e.pdf"])
-    before = field.input_value()
-    held.pop().fulfill(status=413, json={"error": "over the size cap"})
+    v.unroute("**/api/drop?*")
+    v.route("**/api/drop?*name=e.pdf", lambda r: r.fulfill(status=413, json={"error": "over the size cap"}))
+    field.evaluate(GIVE_FILE, ["paste", "e.pdf", "f.pdf"])
     said = v.locator("#queue-overlay .q-said[role=status]")
     settles("a refusal is said under the field", "e.pdf not saved: over the size cap", said.text_content)
-    check("...the words staying", before, field.input_value())
-    v.unroute("**/api/drop?*")
+    check("...the words staying, and the file given with it going in", "see <a.pdf> <b.pdf> <c.pdf> <d.pdf> and <f.pdf>",
+          dropped_into(w, field.input_value())[0])
+    v.unroute("**/api/drop?*name=e.pdf")
     field.press("Control+Enter")
-    settles("ctrl+enter sends the words and the paths", "see <a.pdf> <b.pdf> <c.pdf> <d.pdf> and",
+    settles("ctrl+enter sends the words and the paths", "see <a.pdf> <b.pdf> <c.pdf> <d.pdf> and <f.pdf>",
             lambda: dropped_into(w, re.sub(r"\x1b\[20[01]~|\r", "", p.arrived().decode()))[0])
 
     for width in (530, 400):
@@ -4033,7 +4034,6 @@ def files_into_a_note_of_the_session_page(w: World) -> None:
     def through(tab, where: str) -> None:
         tab.wait_for_function(f"!!{SIDEBAR_PAGE}?.contentWindow.waitingBatch", timeout=30000)
         page = w.frame_at(f"/{ANSWERING}/index.html", tab)
-        page.wait_for_function("loaded")
         page.click('.t-row[data-handle="Q1"] [data-act=note]')
         note = page.locator(".note-in")
         for how in ("drop", "paste-items"):
@@ -4049,9 +4049,9 @@ def files_into_a_note_of_the_session_page(w: World) -> None:
         note.press("Enter")
         check("...and the note staged with them", "Q1: <drop.png> <paste-items.png> <picked.png>", dropped_into(w, page.evaluate("waitingBatch()"))[0])
         page.click('.t-row[data-handle="Q1"] .qt')
-        tab.keyboard.press("u")
+        with tab.expect_response("**/api/staged"):  # the hub has it, for the next tab to read
+            tab.keyboard.press("u")
         settles("...until it is cleared", "", lambda: page.evaluate("waitingBatch()"))
-        page.evaluate("saving")  # the hub has it, for the next tab to read
 
     through(w.view, "at the desk")
     ph = phone_tab(w)
@@ -5472,6 +5472,28 @@ def a_peers_item_judged(w: World) -> None:
         w.view.keyboard.press("Control+Alt+Space")
         settles("a judgment this host's hub reads places the laptop's item too", ["Upload the raw logs"],
                 lambda: w.view.evaluate("[...document.querySelectorAll('#queue-overlay.on .q-card h3')].map(h => h.textContent)"))
+
+
+@scenario
+def files_for_a_peers_session(w: World) -> None:
+    """question-fields-take-pasted-and-uploaded-files: a file for the laptop's session, from the queue's field or from its
+    session page, is saved on the laptop."""
+    with laptop_relayed(w) as lap:
+        asking = lap.home / ".claude/session-pages" / PEER
+        fakes.page(asking / "index.html")
+        fakes.page(asking / "turns/01.md", QUEUE_RECORD.format(todo="Upload the raw logs"))
+        lap.api("/api/open", {"target": str(asking / "index.html"), "session": PEER})
+        (w.scratch / "judgments.json").write_text(json.dumps({f"{PEER}/A1": {"urgent": 2, "important": 3, "why": "", "step": ""}}))
+        named = lambda text: dropped_into(w, text, lap.home, PEER)
+        page = f"{SIDEBAR_PAGE}?.contentWindow"
+        w.view.wait_for_function(f"!!{page} && hubWaiting.holds({page})", timeout=30000)
+        saved = w.view.evaluate(f"hubWaiting.drop({page}, new File([new Uint8Array([137, 80, 78, 71])], 'a.pdf'))")
+        check("a file its session page hands the tab is saved on the laptop", (True, ("<a.pdf>", [b"\x89PNG"])), (saved["ok"], named(saved.get("path", ""))))
+        w.view.keyboard.press("Control+Alt+Space")
+        field = w.view.locator("#queue-overlay .q-field")
+        field.wait_for()
+        field.evaluate(GIVE_FILE, ["paste", "b.pdf"])
+        settles("...and so is one given to its item's field in the queue", ("<b.pdf>", [b"\x89PNG"]), lambda: named(field.input_value()))
 
 
 @scenario

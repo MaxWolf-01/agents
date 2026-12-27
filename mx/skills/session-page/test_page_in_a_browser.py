@@ -108,8 +108,8 @@ with sync_playwright() as pw:
         settle(page)
 
     # a file given to the note field: pasted, pasted as a phone's clipboard holds it, its items alone, or dropped
-    GIVE = '''(field, [how, name]) => { const data = new DataTransfer()
-      data.items.add(new File(["bytes"], name))
+    GIVE = '''(field, [how, ...names]) => { const data = new DataTransfer()
+      for (const name of names) data.items.add(new File(["bytes"], name))
       const event = how === "drop" ? new DragEvent("drop", {dataTransfer: data, bubbles: true, cancelable: true})
         : new ClipboardEvent("paste", {clipboardData: data, bubbles: true, cancelable: true})
       if (how === "paste-items") Object.defineProperty(event, "clipboardData", {value: {files: [], items: [...data.items].map((x) => ({kind: x.kind, getAsFile: () => x.getAsFile()}))}})
@@ -552,7 +552,7 @@ with sync_playwright() as pw:
             out["loaded"] = inner.evaluate(SHOWN)
             if args.get("files"):
                 note = inner.locator(".note-in")
-                give = lambda how, name: note.evaluate(GIVE, [how, name])
+                give = lambda how, *names: note.evaluate(GIVE, [how, *names])
                 asked = lambda n: page.wait_for_function("(n) => window.dropped.length === n", arg=n, timeout=60000)
                 answer = lambda n, r: page.evaluate("([n, r]) => window.dropped[n].answer(r)", [n, r])
                 toast = lambda words: inner.wait_for_function("(w) => document.getElementById('toast').textContent.includes(w)", arg=words, timeout=60000)
@@ -584,24 +584,27 @@ with sync_playwright() as pw:
                 toast("b.png not saved: over the size cap")
                 out["after_refusal"] = note.input_value()
                 note.evaluate("(f) => f.setSelectionRange(0, 0)")
-                give("drop", "c.txt")
+                give("drop", "c.txt", "refused.txt")
                 asked(3)
                 answer(2, {"ok": True, "path": "/drops/c.txt"})
+                asked(4)
+                answer(3, {"ok": False, "error": "over the size cap"})
+                toast("refused.txt not saved: over the size cap")
                 holds("/drops/c.txt see both /drops/a.png here")
                 # the note left while a file is saved: the path goes after the note kept
                 give("paste", "d.png")
-                asked(4)
+                asked(5)
                 out["held"] = inner.evaluate("window.reloadWouldLose()")
                 page.keyboard.press("Enter")
-                out["held_closed"] = [note.count(), inner.evaluate("window.reloadWouldLose()")]
-                answer(3, {"ok": True, "path": "/drops/d.png"})
-                inner.wait_for_function("!window.reloadWouldLose()", timeout=60000)
+                out["held_closed"] = [note.count(), inner.evaluate("window.reloadWouldLose()"), page.evaluate("window.freed")]
+                answer(4, {"ok": True, "path": "/drops/d.png"})
+                page.wait_for_function("window.freed", timeout=60000)
                 # an edit dropped takes its file with it
                 page.keyboard.press("n")
                 give("paste", "e.png")
-                asked(5)
+                asked(6)
                 page.keyboard.press("Escape")
-                answer(4, {"ok": True, "path": "/drops/e.png"})
+                answer(5, {"ok": True, "path": "/drops/e.png"})
                 inner.wait_for_function("!window.reloadWouldLose()", timeout=60000)
                 out["inline"] = inner.evaluate("window.waitingBatch()")
                 # and in the to-do's card, from the picker
@@ -610,8 +613,8 @@ with sync_playwright() as pw:
                 page.keyboard.press("n")
                 out["fits"].append(fits())
                 pick("f.jpg")
-                asked(6)
-                answer(5, {"ok": True, "path": "/drops/f.jpg"})
+                asked(7)
+                answer(6, {"ok": True, "path": "/drops/f.jpg"})
                 holds("/drops/f.jpg")
                 # left for another window, as to drag a file in, the note stays; left for elsewhere in the page, it is kept and closes
                 page.evaluate("document.hasFocus = () => false")
@@ -621,6 +624,15 @@ with sync_playwright() as pw:
                 note.evaluate("(f) => f.blur()")
                 out["left"] = note.count()
                 out["batch"] = inner.evaluate("window.waitingBatch()")
+                # the answer sent while its file is being saved
+                page.keyboard.press("n")
+                give("paste", "g.png")
+                asked(8)
+                page.keyboard.press("Enter")
+                inner.evaluate("window.waitingSent(window.waitingBatch())")
+                answer(7, {"ok": True, "path": "/drops/g.png"})
+                toast("A1 was sent without /drops/g.png")
+                out["after_send"] = inner.evaluate("window.waitingBatch()")
                 out["dropped"] = page.evaluate("window.dropped.map((d) => [d.name, d.size])")
             if args.get("went_on"):
                 out["elsewhere"], out["saved"] = page.evaluate("[window.elsewhere, window.saved.at(-1)]")
@@ -1314,7 +1326,7 @@ def hub_tab(page: Path, kept: dict) -> str:
     under way would be, and hands the page back the lines it sent, the box's own words after them."""
     tab = page.parent / "tab.html"
     tab.write_text("""<!doctype html><meta charset="utf-8"><script>
-window.wcCatch = () => {}; window.saved = []; window.dropped = []; window.sent = null; window.words = "and go"; window.kept = KEPT; window.elsewhere = {};
+window.wcCatch = () => {}; window.saved = []; window.dropped = []; window.freed = 0; window.pageFree = () => { window.freed++ }; window.sent = null; window.words = "and go"; window.kept = KEPT; window.elsewhere = {};
 window.hubWaiting = {
   holds: () => true,
   restaged: () => { window.restaged = true },
@@ -2312,11 +2324,12 @@ def test_a_note_takes_files_pasted_dropped_and_uploaded(waiting_page: Path, widt
     seen = probe(waiting_page, "framed", root=str(waiting_page.parent), tab=hub_tab(waiting_page, {"staged": {}, "sent": {}}), files=True, width=width)
     kept = "/drops/c.txt see both /drops/a.png here"
     assert seen["after_refusal"] == "see both /drops/a.png here", "a refusal leaves the words"
-    assert seen["held"] and seen["held_closed"] == [0, True], "no reload while a file is being saved, its note closed or not"
+    assert seen["held"] and seen["held_closed"] == [0, True, 0], "no reload while a file is being saved, its note closed or not"
     assert seen["inline"] == f"Q1: {kept} /drops/d.png", "a note closed meanwhile takes the path at its end, an edit dropped takes none"
     assert seen["open_under_picker"] and (seen["window_left"], seen["left"]) == (1, 0), seen
     assert seen["batch"] == f"Q1: {kept} /drops/d.png\nA1: /drops/f.jpg"
-    assert seen["dropped"] == [["a.png", 5], ["b.png", 5], ["c.txt", 5], ["d.png", 5], ["e.png", 5], ["f.jpg", 4]]
+    assert seen["dropped"] == [["a.png", 5], ["b.png", 5], ["c.txt", 5], ["refused.txt", 5], ["d.png", 5], ["e.png", 5], ["f.jpg", 4], ["g.png", 5]]
+    assert seen["after_send"] == "", "a path is staged on no item already sent"
     for fit in seen["fits"]:
         assert not fit["sideways"] and fit["inside"] and (width > 640 or fit["size"] == "16px"), seen["fits"]
 
