@@ -24,16 +24,16 @@ def test_a_page_gets_the_house_css_where_it_linked_it_and_a_second_run_brings_it
     page = tmp_path / "index.html"
     page.write_text('<head><' 'link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader&display=swap">\n'
                     '<link rel="stylesheet" href="../fonts/fonts.css">\n<link href="tokens.css" rel="stylesheet">\n'
-                    '<link rel="icon" href="a.svg"><style>:root { --page: 70rem }</style></head><script src="../house-style/keys.js"></script><p>\\1 text')
+                    '<link rel="icon" href="a.svg"><style>:root { --page: 70rem }</style></head><script src="../house-style/schemes.js"></script><script src="../house-style/keys.js"></script><p>\\1 text')
     house_css.main((page,))
     first = page.read_text()
     assert "tokens.css\"" not in first and "fonts.css\"" not in first and '<link rel="icon" href="a.svg">' in first
     assert first.index("--ground:") < first.index("--page: 70rem"), "the page's own rules no longer win over the house's"
     assert "googleapis" not in first
-    assert "window.pageKeys =" in first, "the page loads its keys from beside it"
+    assert first.index("window.flipScheme =") < first.index("window.pageKeys ="), "the page loads a script from beside it"
     assert first.endswith("<p>\\1 text")
     assert set(re.findall(r"url\((.{5})", first)) == {"data:"}, "the page asks for a file beside it"
-    page.write_text(first.replace("--ground:", "--stale:").replace("pageKeys", "staleKeys"))
+    page.write_text(first.replace("--ground:", "--stale:").replace("pageKeys", "staleKeys").replace("flipScheme", "staleScheme"))
     house_css.main((page,))
     assert page.read_text() == first
 
@@ -46,6 +46,21 @@ def test_with_a_page_that_has_no_place_for_it_no_page_is_written(tmp_path: Path)
         house_css.main((placed, bare))
     assert str(bare) in str(refused.value) and str(placed) not in str(refused.value)
     assert placed.read_text() == '<link rel="stylesheet" href="tokens.css">'
+
+
+def test_a_page_an_earlier_house_css_wrote_its_keys_into_gets_todays(tmp_path: Path) -> None:
+    page = tmp_path / "old.html"
+    page.write_text("<style data-house>stale</style><script data-house>\nstale</script><p>text")
+    house_css.main((page,))
+    assert "window.pageKeys =" in page.read_text() and "stale" not in page.read_text() and page.read_text().endswith("<p>text")
+
+
+def test_a_scheme_added_to_the_house_reaches_a_page_with_no_other_edit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    schemes = Path(shutil.copytree(house_css.SCHEMES, tmp_path / "schemes"))
+    (schemes / "moss.css").write_text('[data-night="moss"] { --night-ground: black; }')
+    monkeypatch.setattr(house_css, "SCHEMES", schemes)
+    css = house_css.house_css()
+    assert '[data-night="moss"]' in css and css.count('[data-night="soot"]') == 1 and "@import" not in css
 
 
 def test_with_no_page_the_css_is_printed(capsys: pytest.CaptureFixture[str]) -> None:
@@ -115,7 +130,7 @@ def demo_alone(tmp_path: Path) -> str:
 
 
 # What a reader does first on each page, and what shows that it took, a minute later by the page's clock.
-SWITCHES = ("window.was = document.documentElement.dataset.theme; document.getElementById('scheme').click()", "document.documentElement.dataset.theme !== was")
+SWITCHES = ("window.was = document.documentElement.dataset.theme; dispatchEvent(new KeyboardEvent('keydown', { key: 'i' }))", "document.documentElement.dataset.theme !== was")
 WORKS = {
     "board": ("document.querySelector('#modes [data-gmode=all]').click()", "document.getElementById('gunloaded').checkVisibility()"),
     "blind_test": ("document.getElementById('reveal-button').click()", "document.getElementById('answer').textContent.startsWith('Q1 blind')"),

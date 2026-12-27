@@ -1,5 +1,5 @@
 /* The keys of a page, from one list: it binds them, shows each at its control while Ctrl is held, and lists them
-   in the card behind `?`, whose button it puts beside the scheme toggle. The page binds no key elsewhere.
+   in the card behind `?`, whose button it puts beside the scheme button. The page binds no key elsewhere.
    Ctrl and Alt held together show them too.
 
      <template id="about"><p>What the page is, in a sentence or two.</p><details>…</details></template>
@@ -19,8 +19,8 @@
    run    what it does, given the event; without one it clicks the element, or focuses a field
 
    With Ctrl held a key shows to the right of its control, which keeps 1.5rem free there; inside data-keys="below", for
-   controls that stand closer, it hangs under its control. A key with no control in sight stands in a panel along the
-   window's foot, in columns by group.
+   controls that stand closer, it hangs under its control, several of them in a stack. A key with no control in sight
+   stands in a panel along the window's foot, in columns by group.
    A letter the browser takes on Ctrl acts only without Ctrl, and shows dashed. */
 {
   // With Ctrl held, Chromium or Firefox closes, opens or quits on these, most before the page hears of it.
@@ -35,8 +35,9 @@
     .key-chip, .page-card kbd { padding: 0 0.35rem; border: 1px solid var(--edge); border-radius: 3px; background: var(--ground-2); color: var(--strong); font: 400 0.8125rem/1.5 var(--font-mono); white-space: nowrap; }
     .key-layer { position: fixed; inset: 0; width: auto; height: auto; margin: 0; padding: 0; border: 0; background: none; color: var(--body); overflow: visible; pointer-events: none; }
     .key-spot { position: absolute; display: flex; gap: 0.125rem; }
+    .key-spot.below { flex-direction: column; align-items: center; }
     .key-chip.after { border-style: dashed; background: var(--ground); color: var(--muted); }
-    .key-panel { position: absolute; inset: auto 0 0; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem 1.5rem; padding: 0.625rem 1rem; border-top: 1px solid var(--edge); background: var(--ground); }
+    .key-panel { position: absolute; inset: auto 0 0; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem 1.5rem; padding: 0.625rem 1rem; border-top: 1px solid var(--edge); background: var(--over); }
     .key-panel:not(:has(section)) { justify-content: start; }
     .key-panel[hidden] { display: none; }
     .key-panel.narrow:has(section) { display: block; columns: 9rem; column-gap: 1rem; }
@@ -47,7 +48,7 @@
     .key-panel span { display: inline-flex; align-items: baseline; gap: 0.375rem; }
     .key-panel span > span { gap: 0.125rem; }
     .key-panel h4, .page-card h4 { margin: 0 0 0.25rem; color: var(--muted); font: 400 0.8125rem/1.5 var(--font-mono); }
-    .page-card { box-sizing: border-box; width: min(46rem, 100vw - 2rem); max-height: calc(100dvh - 4rem); padding: 1.5rem; overflow-y: auto; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--ground); color: var(--body); }
+    .page-card { box-sizing: border-box; width: min(46rem, 100vw - 2rem); max-height: calc(100dvh - 4rem); padding: 1.5rem; overflow-y: auto; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--over); color: var(--body); }
     .page-card::backdrop { background: color-mix(in srgb, var(--strong) 40%, transparent); }
     .page-card > button { float: right; display: inline-flex; margin-left: 1rem; padding: 0.25rem; border: 0; background: none; color: var(--muted); cursor: pointer; }
     .page-card > button:hover { color: var(--accent); }
@@ -81,7 +82,7 @@
   window.pageKeys = (page, title = document.title) => {
     const words = document.querySelector("template#about")?.content.cloneNode(true)
     const scheme = document.querySelector("#scheme")
-    if (!words || !scheme) throw new Error(`pageKeys: the page has no ${words ? "#scheme, the day and night toggle" : "template#about"}`)
+    if (!words || !scheme) throw new Error(`pageKeys: the page has no ${words ? "#scheme, the scheme button" : "template#about"}`)
     document.head.append(node("style", "", CSS))
 
     /* The card and its button */
@@ -203,6 +204,7 @@
         return foot.hidden ? innerHeight : foot.offsetTop
       }
       let placed = [...spots].map(([el, its]) => ({ its, box: el.getClientRects()[0], below: !!el.closest("[data-keys=below]"), spot: node("div", "key-spot", ...its.map(({ key }) => chipOnCtrl(key))) }))
+      for (const { below, spot } of placed) spot.classList.toggle("below", below)
       const top = place(placed)
       const [seen, covered] = [false, true].map((under) => placed.filter(({ box }) => (box.top + box.bottom) / 2 + 20 > top === under))
       if (covered.length) {

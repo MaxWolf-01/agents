@@ -46,7 +46,7 @@ A page is laid out for the days it is used, by someone who knows it; what they n
 
 - **On the page**: its subject and what the reader does with it. What each thing is, its place, its shape and its icon say.
 - **On a held Ctrl**: the key of each control, at the control.
-- **Behind `?`**, and the button for it beside the scheme toggle: what the page is, in two or three sentences, and every key; then, folded, why it is as it is, where its data comes from and when, and links to what explains more (a page, a tutorial, the docs).
+- **Behind `?`**, and the button for it beside the scheme button: what the page is, in two or three sentences, and every key; then, folded, why it is as it is, where its data comes from and when, and links to what explains more (a page, a tutorial, the docs).
 
 What the strike test struck and somebody may still look for goes behind `?`; the rest of it stays struck.
 [`house-style/keys.js`](house-style/keys.js) gives a page the last two.

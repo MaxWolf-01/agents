@@ -17,7 +17,7 @@ The house worn by a figure whose coordinates are placed by hand: its tokens and 
 | zone fill, a phase banner's ramp | `wash-ink` |
 | a security boundary, a caution | `accent-2` |
 
-The scheme, its `?theme=` reading and the toggle are the house's, copied from `demo.html`; on a figure's own page the toggle sits at the right of the title. A standalone `.svg` has no script, so it gets both renders and no toggle.
+The scheme button and its script are the house's, copied from `demo.html`; on a figure's own page the button sits at the right of the title. A standalone `.svg` has no script, so it gets both renders and no button.
 
 **The accent goes on the thing the reader should look at first.**
 
