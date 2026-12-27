@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Protocol
 
 from base_harness import holding
-from operation_hook import above
+from operation_hook import parents
 from operation_send import NOT_TAKEN
 from operation_sessions import live_sessions
 
@@ -152,5 +152,5 @@ def holds(pane: str, pid: int, tmux: Tmux) -> bool:
     shown = tmux("display-message", "-p", "-t", pane, "#{pane_pid}")
     if shown.returncode != 0 or not shown.stdout.strip().isdigit():
         return False
-    line, own = [pid, *(over for over, _ in above(pid))], int(shown.stdout)
+    line, own = [pid, *parents(pid)], int(shown.stdout)
     return own in line and not {s.pid for s in live_sessions()} & set(line[1:line.index(own) + 1])

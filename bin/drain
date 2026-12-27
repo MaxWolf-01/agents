@@ -1136,7 +1136,7 @@ def checked_reading(said: object) -> dict:
 def read_weeks(budgets: list[str]) -> dict[str, dict]:
     """The week of each budget, through mx's adapters."""
     sys.path.insert(0, str(REPO / "mx/adapters"))
-    from base_harness import implementing
+    from base_harness import implementing, read_plans
 
     found = {b: {"error": "no plan of this host is this budget's"} for b in budgets}
     for adapter in implementing("quota"):
@@ -1146,7 +1146,7 @@ def read_weeks(budgets: list[str]) -> dict[str, dict]:
         # only the token of a budget asked for is opened.
         unread = lambda account: "error" in found.get(f"{adapter.name}/{account}", {})
         for held in (lambda account: None, lambda account: token_week(account) if unread(account) else None):
-            for plan in adapter.plans(held):
+            for plan in read_plans(adapter, held):
                 if "error" in found.get(budget := f"{adapter.name}/{plan.account}", {}):
                     found[budget] = week_of_plan(plan)
             if adapter.name != "claude" or not any("error" in found[b] for b in budgets if b.startswith("claude/")):
