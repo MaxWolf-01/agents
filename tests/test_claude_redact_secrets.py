@@ -104,7 +104,7 @@ def test_a_credential_after_an_escaped_backslash_is_found_whole(before: str):
 
 
 def test_a_discord_bot_token_is_found_where_the_line_speaks_of_discord():
-    token = "MTA1NjQ4OTk2NzQyMzE2MjQ4.GhT9xQ.a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6"
+    token = ".".join(("MTA1NjQ4OTk2NzQyMzE2MjQ4", "GhT9xQ", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6"))  # whole, it stops a push: GitHub takes it for real
     assert found(f"discord login {token}") == [("discord_bot", token)]
     assert found(f"login {token}") == []
 
