@@ -153,11 +153,16 @@ def test_wake_skips_busy_or_waiting_process_and_wakes_idle_via_agentapi_or_pane(
     monkeypatch.setattr(agy_send.Terminal, "holds_nothing", lambda self, pane: False)
     assert agy_send.wake(END, holding, "m1", tmux=pane_of(os.getpid())) == (False, "the input box in tmux pane %7 holds something")
 
-    # Process running with other open conversations stops early; empty presence locks fall through to tmux pane.
+    # Process running with other open conversations stops early without pasting; empty presence locks (`--no-server`)
+    # fall through to the idle tmux pane and paste once.
+    pasted.clear()
+    monkeypatch.setattr(agy_send.Terminal, "holds_nothing", lambda self, pane: True)
     monkeypatch.setattr(agy_send, "open_in", lambda pid: [SECOND, SUBAGENT])
     assert agy_send.wake(END, holding, "m1", tmux=pane_of(os.getpid()))[0] is False
+    assert pasted == []
     monkeypatch.setattr(agy_send, "open_in", lambda pid: [])
-    assert agy_send.wake(END, holding, "m1", tmux=pane_of(os.getpid()))[0] is False
+    assert agy_send.wake(END, holding, "m1", tmux=pane_of(os.getpid())) == (True, "%7")
+    assert pasted == [("%7", END)]
 
 
 def test_wake_resumed_session_in_pane_or_returns_false_when_closed(

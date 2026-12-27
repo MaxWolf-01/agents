@@ -66,17 +66,21 @@ def send(
     return code
 
 
-def mark_shown(job_dir: Path, to: str, msg_id: str, reads_stdout: bool) -> int:
-    if is_it(to, reads_stdout) != 0:
+def mark_shown(job_dir: Path, to: str, msg_id: str, reads_stdout: bool, untold: bool = False) -> int:
+    if untold:
+        if not (job_dir / "untold").exists():
+            return 1
+    elif is_it(to, reads_stdout) != 0:
         return 1
     meta = mailbox.parse_meta(job_dir / "meta")
     if meta is None:
         return 1
-    mailbox.write_atomic(job_dir / "told", "told\n")
+    if not untold:
+        mailbox.write_atomic(job_dir / "told", "told\n")
     target_id = msg_id or mailbox.job_id_for(job_dir.name, meta)
     parsed = json.loads(to)
     raw = str(parsed.get("session") or meta.get("session") or "")
-    mailbox.remove_message(mailbox.resolve_session(raw), target_id, raw)
+    mailbox.remove_job_mail(mailbox.resolve_session(raw), target_id, raw)
     return 0
 
 
@@ -142,9 +146,11 @@ def command():
         """The job's id (derived from meta when omitted)."""
         reads_stdout: bool = False
         """Only when the session reads this command's stdout."""
+        untold: bool = False
+        """Remove unread reminders for a job already marked `untold`, without writing `told`."""
 
         def run(self) -> int:
-            return mark_shown(self.job_dir, self.to, self.id, self.reads_stdout)
+            return mark_shown(self.job_dir, self.to, self.id, self.reads_stdout, self.untold)
 
     return tyro.extras.subcommand_cli_from_dict(
         {"address": Address, "is": Is, "send": Send, "shown": Shown},

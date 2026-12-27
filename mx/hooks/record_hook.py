@@ -46,8 +46,12 @@ def main(deadline: float = DEADLINE) -> None:
 
 
 def wake_other(session_id: str, agent: dict | None, msg: dict) -> None:
-    with suppress(Exception):
+    try:
         wake_session(session_id, agent, msg["body"], msg["id"], wait=0)
+    except TimeoutError:
+        raise
+    except Exception:
+        pass
 
 
 def kept(event) -> dict[str, str]:
@@ -83,28 +87,29 @@ def kept(event) -> dict[str, str]:
     mail_ctx, mail_shown = "", ""
     if event.kind in ("session start", "prompt", "turn end"):
         session_id = record["id"] if record else event.session
-        if adapter.name == "pi":
-            # pi's extension watches the mailbox directly; this hook still sweeps cut-off jobs and expires old mail.
-            canonical = mailbox.resolve_session(session_id)
-            if not mailbox.is_stopped():
-                mailbox.sweep_jobs(
-                    now=now,
-                    wake_fn=lambda target, agent, msg: wake_other(target, agent, msg) if target != canonical else None,
+        with suppress(Exception):
+            if adapter.name == "pi":
+                # pi's extension watches the mailbox directly; this hook still sweeps cut-off jobs and expires old mail.
+                canonical = mailbox.resolve_session(session_id)
+                if not mailbox.is_stopped():
+                    mailbox.sweep_jobs(
+                        now=now,
+                        wake_fn=lambda target, agent, msg: wake_other(target, agent, msg) if target != canonical else None,
+                        incremental=event.kind != "session start",
+                    )
+                mailbox.expire_mail(now=now)
+            else:
+                mail_ctx, mail_shown = mailbox.for_session_hook(
+                    session_id,
+                    event.session,
+                    event.transcript,
+                    record,
+                    prompt=event.prompt if event.kind == "prompt" else "",
+                    deliver=event.kind != "session start",
                     incremental=event.kind != "session start",
+                    now=now,
+                    wake_fn=wake_other,
                 )
-            mailbox.expire_mail(now=now)
-        else:
-            mail_ctx, mail_shown = mailbox.for_session_hook(
-                session_id,
-                event.session,
-                event.transcript,
-                record,
-                prompt=event.prompt if event.kind == "prompt" else "",
-                deliver=event.kind != "session start",
-                incremental=event.kind != "session start",
-                now=now,
-                wake_fn=wake_other,
-            )
     known = TOLD.format(**session) if session else ""
     shown_out = "\n".join(filter(None, (told, mail_shown)))
     if event.kind == "session start" and event.why == "resume":

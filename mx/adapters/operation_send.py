@@ -18,7 +18,7 @@ from operation_sessions import LiveSession, began, live_sessions, registries
 
 ADAPTER_DEFINES = ("send", "address", "wake")
 
-# How a message to an address went: in the session's mailbox, or no way to reach the session.
+# Outcomes of `deliver` / `NotTaken`: in the session's mailbox, no way to reach it, or typed without Enter.
 SENT, NO_WAY, NOT_TAKEN = 0, 3, 6
 
 # Turn-end hooks (`stop_hook.py` timeout 30 s) run while the session still shows `busy`; a message deposited after
@@ -108,21 +108,18 @@ def _live_entry(addr: dict) -> LiveSession | None:
     return next((s for s in live if ctx and s.id == ctx), None)
 
 
-def _busy_or_starting(addr: dict, why: str) -> tuple[bool, int]:
+def _busy_or_starting(addr: dict) -> tuple[bool, int]:
     entry = _live_entry(addr)
     if entry is not None:
         return entry.state in ("busy", "starting"), entry.pid
-    pid = int(addr.get("pid") or 0)
-    if pid and began(pid) is not None and why.endswith((" is busy", " is starting")):
-        return True, pid
     return False, 0
 
 
-def _watch_dirs(session_id: str, fallback_ctx: str) -> list[Path]:
-    dirs: list[Path] = [records()]
+def _watch_dirs(mail_folders: list[Path]) -> list[Path]:
+    dirs: list[Path] = [records(), mailbox.mail_root()]
     for reg in registries():
         dirs.append(reg if reg.is_dir() else reg.parent)
-    dirs.extend(mailbox.mailboxes_for(session_id, fallback_ctx))
+    dirs.extend(mail_folders)
     return [d for d in dict.fromkeys(dirs) if d.is_dir()]
 
 
@@ -168,11 +165,14 @@ def _wait_and_wake(
 ) -> tuple[bool, str]:
     """Wait on kernel events for a busy or starting session to go idle or remove `msg_id`, bounded by `wait`."""
     deadline = time.monotonic() + wait
-    with _event_watch(_watch_dirs(session_id, fallback_ctx), pid) as (ifd, fds):
+    mail_folders = mailbox.mailboxes_for(session_id, fallback_ctx)
+    with _event_watch(_watch_dirs(mail_folders), pid) as (ifd, fds):
         if not fds:
             return False, last_why
         while True:
-            if msg_id and not mailbox.has_message(session_id, msg_id, fallback_ctx):
+            if mailbox.is_stopped():
+                return False, "deliveries stopped"
+            if msg_id and not mailbox.has_message(session_id, msg_id, fallback_ctx, folders=mail_folders):
                 return False, "already delivered"
             adapter, addr = _resolve_target(session_id, fallback_address)
             if adapter is None or addr is None:
@@ -182,7 +182,7 @@ def _wait_and_wake(
                 if msg_id and not mailbox.is_unread(session_id, msg_id, fallback_ctx):
                     return False, "already delivered"
                 return adapter.wake(text, addr, msg_id)
-            still_busy, _ = _busy_or_starting(addr, last_why)
+            still_busy, _ = _busy_or_starting(addr)
             if not still_busy:
                 return False, last_why if entry is None else f"session is {entry.state}"
             left = deadline - time.monotonic()
@@ -220,7 +220,7 @@ def wake_session(
     ok, why = adapter.wake(text, addr, msg_id)
     if ok or wait <= 0:
         return ok, why
-    busy, pid = _busy_or_starting(addr, why)
+    busy, pid = _busy_or_starting(addr)
     if not busy:
         return False, why
     return _wait_and_wake(session_id, fallback_address, fallback_ctx, text, msg_id, pid, why, wait)
@@ -255,7 +255,13 @@ def deliver(
     if not target:
         return NO_WAY, "no session id in address"
     if not msg_id:
-        msg_id = f"{time.time_ns()}-{secrets.token_hex(4)}"
+        if sender.startswith("job "):
+            job_name = sender.removeprefix("job ")
+            meta = mailbox.parse_meta((job_dir or mailbox.jobs_root() / job_name) / "meta")
+            jid = mailbox.job_id_for(job_name, meta) if meta else f"legacy-{job_name}"
+            msg_id = f"{jid}:remind:{time.time_ns()}" if "is still running" in text or "is still running" in subject else jid
+        else:
+            msg_id = f"{time.time_ns()}-{secrets.token_hex(4)}"
     if not about and sender.startswith("job "):
         about = f"job:{mailbox.job_id_of(msg_id)}"
     at = time.time()

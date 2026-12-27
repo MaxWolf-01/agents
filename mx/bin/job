@@ -829,6 +829,7 @@ cmd_exec() {
     local why
     if [ -n "$agent" ] && why=$(needless); then
         echo "$why" > "$dir/untold"
+        as_caller session-message shown "$dir" --to "$agent" --id "$job_id" --untold >/dev/null 2>&1 || true
     elif [ -n "$agent" ] && [ ! -e "$dir/told" ]; then
         message "Job $name ended with exit $rc" " after $(span "$secs")${lost:+,$lost}: \`$(said_command)\`. \`job log $name\` shows its output." \
             "$job_id" "job:$job_id" "$dir"
@@ -1606,7 +1607,10 @@ case ${1:-} in
     log)    shift; cmd_log "$@" ;;
     stop)   shift; cmd_stop "$@" ;;
     rm)     shift; cmd_rm "$@" ;;
-    mail)   shift; exec python3 "$(dirname "$self")/../adapters/job_mail.py" "$@" ;;
+    mail)   shift
+            mail_py=$(dirname "$(readlink -f "$self")")/../adapters/job_mail.py
+            [ -f "$mail_py" ] || die "job mail requires mx/adapters/job_mail.py beside job"
+            exec python3 "$mail_py" "$@" ;;
     __exec) shift; cmd_exec "$@" ;;
     __copy) shift; copy "$@" ;;
     -h|--help|"") sed -n '2,/^set -uo/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d' ;;

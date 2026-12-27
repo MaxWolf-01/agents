@@ -4,6 +4,7 @@ import fcntl
 import os
 import re
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -40,18 +41,23 @@ def own_tmux(command: str, *args: str, given: str | None = None) -> subprocess.C
 
 class Typing:
     """One paste into a pane at a time, whoever types it, in this process or another: a lock a thread takes again
-    as often as it likes, over a lock on a file every process typing takes."""
+    as often as it likes, over a lock on a file every process typing takes, while holding off termination signals
+    so a paste is never cut off before its Enter."""
+
+    _HELD = frozenset({signal.SIGTERM, signal.SIGHUP, signal.SIGALRM})
 
     def __init__(self) -> None:
         self.held = threading.RLock()
         self.depth = 0
         self.file = None
+        self.mask: set[int] = set()
 
     def __enter__(self):
         self.held.acquire()
         if self.depth == 0:
             self.file = open(LOCK, "a")
             fcntl.flock(self.file, fcntl.LOCK_EX)
+            self.mask = signal.pthread_sigmask(signal.SIG_BLOCK, self._HELD)
         self.depth += 1
         return self
 
@@ -59,6 +65,7 @@ class Typing:
         self.depth -= 1
         if self.depth == 0:
             self.file.close()
+            signal.pthread_sigmask(signal.SIG_SETMASK, self.mask)
         self.held.release()
 
 

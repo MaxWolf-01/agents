@@ -73,7 +73,7 @@ def render_list(data: dict, *, as_json: bool = False, plain: bool = False) -> st
 
 
 def wake_fn(session_id: str, agent: dict | None, msg: dict) -> None:
-    base_harness.wake_session(session_id, agent, msg["body"], msg["id"])
+    base_harness.wake_session(session_id, agent, msg["body"], msg["id"], wait=0)
 
 
 def wake_waiting_mailboxes(skip: set[str] | None = None) -> int:
@@ -88,7 +88,7 @@ def wake_waiting_mailboxes(skip: set[str] | None = None) -> int:
             continue
         msgs = [msg for _, msg in mailbox.list_messages([folder]) if msg.get("wake")]
         if msgs:
-            ok, _ = base_harness.wake_session(folder.name, None, msgs[-1]["body"], msgs[-1]["id"])
+            ok, _ = base_harness.wake_session(folder.name, None, msgs[-1]["body"], msgs[-1]["id"], wait=0)
             if ok:
                 woken += 1
     return woken

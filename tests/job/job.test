@@ -1363,20 +1363,29 @@ check "a second run of the same name leaves the first run's unread end intact in
     "Job jt-closed-two ended with exit 0
 Job jt-closed-two ended with exit 1" "$(mailbox_subjects s-6)"
 
-# `job mail`: list, stop, start, again, and cut-off recovery after a killed runner.
-HOME=$home "$job" mail stop >/dev/null
+# `job mail`: list, stop, start, again, symlink invocation, swept-vs-direct body parity, and `job log` cut-off/expiry lines.
+ln -sf "$job" "$scratch/job-link"
+HOME=$home "$scratch/job-link" mail stop >/dev/null
 closed s-stopped "$job" run jt-stopped -- true >/dev/null
 told jt-stopped
 check "job mail stop holds deliveries in the job directory without losing the end" \
     "job|deliveries stopped|" \
-    "$(HOME=$home "$job" mail --json | jq -r '.waiting[] | select(.job == "jt-stopped") | "\(.where)|\(.why)"')|$(mailbox_subjects s-stopped)"
-HOME=$home "$job" mail start >/dev/null
-check "job mail start sweeps held ends into the mailbox" \
-    "Job jt-stopped ended with exit 0" "$(mailbox_subjects s-stopped)"
+    "$(HOME=$home "$scratch/job-link" mail --json | jq -r '.waiting[] | select(.job == "jt-stopped") | "\(.where)|\(.why)"')|$(mailbox_subjects s-stopped)"
+HOME=$home "$scratch/job-link" mail start >/dev/null
+swept_body=$(mailbox_bodies s-stopped)
+check "job mail start sweeps held ends into the mailbox with the same body job itself sends" \
+    "Job jt-stopped ended with exit 0 after … s: \`true\`. \`job log jt-stopped\` shows its output." "$swept_body"
 clear_mailbox s-stopped
 HOME=$home "$job" mail again jt-stopped >/dev/null
 check "job mail again sends an ended job's end once more" \
     "Job jt-stopped ended with exit 0" "$(mailbox_subjects s-stopped)"
+printf '{"at":1,"why":"the machine restarted"}\n' > "$JOB_STATE_DIR/jt-stopped/cut_off"
+printf '2026-12-27T00:00:00+00:00  unread mail expired after 30 days\n' > "$JOB_STATE_DIR/jt-stopped/expired"
+check "job log shows cut-off and mail-expired lines when recorded" \
+    "-- cut off: the machine restarted
+-- mail expired: 2026-12-27T00:00:00+00:00  unread mail expired after 30 days" \
+    "$("$job" log jt-stopped | grep '^-- \(cut off\|mail expired\):')"
+rm -f "$JOB_STATE_DIR/jt-stopped/cut_off" "$JOB_STATE_DIR/jt-stopped/expired"
 
 MX_SPAWNED=1 closed s-spawned "$job" run jt-spawned -- true >/dev/null
 told jt-spawned

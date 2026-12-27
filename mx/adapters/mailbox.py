@@ -217,6 +217,23 @@ def remove_message(session_id: str, msg_id: str, context_id: str = "") -> bool:
     return removed
 
 
+def remove_job_mail(session_id: str, job_id: str, context_id: str = "") -> bool:
+    """Delete every unread message (end or reminder) belonging to `job_id` from `session_id`'s mailbox."""
+    removed = False
+    slot = f"job:{job_id}"
+    for folder in mailboxes_for(session_id, context_id):
+        with locked_dir(folder):
+            for path in sorted(folder.glob("*.json")):
+                msg = load_message(path)
+                if msg and (msg["id"] == job_id or job_id_of(msg["id"]) == job_id or msg.get("about") == slot):
+                    path.unlink(missing_ok=True)
+                    fsync_dir(folder)
+                    removed = True
+        with contextlib.suppress(OSError):
+            folder.rmdir()
+    return removed
+
+
 def mailboxes_for(session_id: str, context_id: str = "") -> list[Path]:
     """Every existing mailbox directory that belongs to this session (canonical, context id, or given-up ids)."""
     canonical = resolve_session(session_id or context_id)
@@ -330,10 +347,10 @@ def session_transcripts(session_id: str, context_id: str = "") -> list[Path]:
     return transcripts
 
 
-def has_message(session_id: str, msg_id: str, context_id: str = "") -> bool:
+def has_message(session_id: str, msg_id: str, context_id: str = "", *, folders: list[Path] | None = None) -> bool:
     """Whether `msg_id` still sits in `session_id`'s mailbox (without reading any transcript)."""
-    folders = mailboxes_for(session_id, context_id)
-    return bool(folders) and any(msg["id"] == msg_id for _, msg in list_messages(folders))
+    dirs = mailboxes_for(session_id, context_id) if folders is None else folders
+    return bool(dirs) and any(msg["id"] == msg_id for _, msg in list_messages(dirs))
 
 
 def is_unread(session_id: str, msg_id: str, context_id: str = "") -> bool:
@@ -437,9 +454,15 @@ def for_session_hook(
         return "", ""
     transcripts = transcripts_of_session(transcript, record)
     remaining = clear_delivered(folders, transcripts)
-    if not remaining or is_stopped():
+    if not remaining:
         return "", ""
     msgs = [msg for _, msg in remaining]
+    if is_stopped():
+        if deliver and prompt:
+            already_pasted = [msg for msg in msgs if msg["body"].strip() in prompt]
+            if already_pasted:
+                return format_mail(already_pasted, {msg["id"] for msg in already_pasted}), ""
+        return "", ""
     if not deliver:
         subjects = "; ".join(msg["subject"] or msg["body"].splitlines()[0] for msg in msgs)
         return "", f"Mail waiting (delivered on your next message): {subjects}"
@@ -642,7 +665,15 @@ def deliver_job_end(
         return True, ""
 
 
-def job_needs_delivery(job_dir: Path, meta: dict[str, str], current_boot: str, now: float, ttl: float = MAIL_TTL) -> tuple[str, dict] | None:
+def job_needs_delivery(
+    job_dir: Path,
+    meta: dict[str, str],
+    current_boot: str,
+    now: float,
+    ttl: float = MAIL_TTL,
+    *,
+    name: str = "",
+) -> tuple[str, dict] | None:
     """Whether `job_dir` has an unmailed end or cut-off that belongs in its session's mailbox.
 
     Returns `(kind, message)` where `kind` is `"ended"` or `"cut_off"`, or `None` if nothing is to be sent.
@@ -658,27 +689,39 @@ def job_needs_delivery(job_dir: Path, meta: dict[str, str], current_boot: str, n
         return None
     if agent and agent.get("unattended"):
         return None
-    name = job_dir.name
-    msg_id = job_id_for(name, meta)
+    job_name = name or job_dir.name
+    msg_id = job_id_for(job_name, meta)
+    if runner_lives(meta, job_name, current_boot):
+        return None
     status_path = job_dir / "status"
     if status_path.is_file():
         if not meta.get("id"):
             return None  # ended under an older release that wrote no `mailed`
-        msg = job_end_message(name, meta, status_path.read_text(errors="replace"), msg_id, status_path.stat().st_mtime)
+        msg = job_end_message(job_name, meta, status_path.read_text(errors="replace"), msg_id, status_path.stat().st_mtime)
         if msg is None:
             return None
         if now - msg["at"] > ttl:
             return None
         return "ended", msg
-    if runner_lives(meta, name, current_boot):
-        return None
     if (job_dir / "kept").exists():
         return None
     started_at = parse_iso(meta.get("started", "")) or job_dir.stat().st_mtime
     if now - started_at > ttl:
         return None
     why = cut_off_reason(job_dir, meta, current_boot)
-    return "cut_off", job_cut_off_message(name, meta, why, msg_id, now)
+    return "cut_off", job_cut_off_message(job_name, meta, why, msg_id, now)
+
+
+def iter_job_runs(jroot: Path) -> Iterator[tuple[str, Path]]:
+    """Every job run directory under `jroot` (both current runs and retired `prev/` runs), yielding `(name, dir)`."""
+    for entry in sorted(os.scandir(jroot), key=lambda e: e.name):
+        if entry.name.startswith(".") or not entry.is_dir():
+            continue
+        job_dir = Path(entry.path)
+        prev = job_dir / "prev"
+        if prev.is_dir():
+            yield entry.name, prev
+        yield entry.name, job_dir
 
 
 WakeFn = Callable[[str, dict | None, dict], None]
@@ -709,10 +752,7 @@ def sweep_jobs(
     prev_boot, prev_at = last_swept() if incremental else ("", 0.0)
     skip_old_ended = incremental and prev_boot == boot and prev_at > 0
     delivered: list[dict] = []
-    for entry in sorted(os.scandir(jroot), key=lambda e: e.name):
-        if entry.name.startswith(".") or not entry.is_dir():
-            continue
-        job_dir = Path(entry.path)
+    for name, job_dir in iter_job_runs(jroot):
         if (job_dir / "mailed").exists() or (job_dir / "untold").exists() or (job_dir / "told").exists():
             continue
         status_path = job_dir / "status"
@@ -721,10 +761,12 @@ def sweep_jobs(
         meta = parse_meta(job_dir / "meta")
         if meta is None:
             continue
-        due = job_needs_delivery(job_dir, meta, boot, at, ttl=ttl)
+        due = job_needs_delivery(job_dir, meta, boot, at, ttl=ttl, name=name)
         if due is None:
-            if status_path.is_file() and meta.get("id") and meta.get("only_failure") == "1" and STATUS_RE.search(status_path.read_text(errors="replace")):
+            if status_path.is_file() and meta.get("id") and meta.get("only_failure") == "1" and not runner_lives(meta, name, boot) and STATUS_RE.search(status_path.read_text(errors="replace")):
                 write_atomic(job_dir / "untold", "it exited 0, and was started with --only-failure\n")
+                session, _ = job_session(meta)
+                remove_job_mail(resolve_session(session), meta["id"], session)
             continue
         kind, msg = due
         session, agent = job_session(meta)
@@ -777,14 +819,11 @@ def waiting_mail(
     items: list[dict] = []
 
     if jroot.is_dir():
-        for entry in sorted(os.scandir(jroot), key=lambda e: e.name):
-            if entry.name.startswith(".") or not entry.is_dir():
-                continue
-            job_dir = Path(entry.path)
+        for name, job_dir in iter_job_runs(jroot):
             meta = parse_meta(job_dir / "meta")
             if meta is None:
                 continue
-            due = job_needs_delivery(job_dir, meta, boot, at, ttl=ttl)
+            due = job_needs_delivery(job_dir, meta, boot, at, ttl=ttl, name=name)
             if due is None:
                 continue
             kind, msg = due
@@ -795,7 +834,7 @@ def waiting_mail(
             items.append({
                 "id": msg["id"],
                 "about": msg["about"],
-                "job": entry.name,
+                "job": name,
                 "session": target,
                 "code": rec["code"] if rec else None,
                 "where": "job",

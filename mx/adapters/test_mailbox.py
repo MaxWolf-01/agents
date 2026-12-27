@@ -98,7 +98,7 @@ def msg(
     return {"id": msg_id, "about": about, "from": sender, "subject": subject, "body": body, "at": at, "wake": wake}
 
 
-# ---- coalescing & property tests (AC 5) --------------------------------------
+# ---- coalescing & property tests ---------------------------------------------
 
 
 @settings(deadline=None)
@@ -121,19 +121,24 @@ def test_a_closed_session_finds_at_most_one_message_per_job_run_the_latest(event
         mp.setenv("XDG_STATE_HOME", str(tmp / "state"))
         mp.setenv("HOME", str(tmp / "home"))
         (tmp / "home").mkdir(exist_ok=True)
-        expected: dict[str, dict] = {}
+        # Independent reference model: per job run, the end wins if any end arrived; otherwise the reminder with the
+        # greatest timestamp (breaking ties by latest deposited).
+        seen_end: dict[str, str] = {}
+        best_remind: dict[str, tuple[int, str]] = {}
         for seq, (job_name, run_no, kind, ts) in enumerate(events):
             job_id = f"jid-{job_name}-{run_no}"
             mid = f"{job_id}:remind:{seq}" if kind == "remind" else job_id
             m = msg(mid, about=f"job:{job_id}", sender=f"job {job_name}", body=f"{job_name}#{run_no} {kind} {seq}", at=float(ts))
             mailbox.deposit(SESSION, m)
-            prev = expected.get(job_id)
-            if prev is None or mailbox.should_replace(prev, m):
-                expected[job_id] = m
+            if kind == "end":
+                seen_end.setdefault(job_id, mid)
+            elif job_id not in best_remind or ts >= best_remind[job_id][0]:
+                best_remind[job_id] = (ts, mid)
+        expected = {jid: seen_end[jid] if jid in seen_end else best_remind[jid][1] for jid in set(seen_end) | set(best_remind)}
         stored = {m["about"].removeprefix("job:"): m for _, m in mailbox.list_messages([mailbox.mail_dir(SESSION)])}
         assert set(stored) == set(expected)
-        for job_id, exp in expected.items():
-            assert stored[job_id]["id"] == exp["id"]
+        for job_id, exp_id in expected.items():
+            assert stored[job_id]["id"] == exp_id
 
 
 def test_a_second_run_of_the_same_name_never_overwrites_an_earlier_runs_unread_end(own_home: Path) -> None:
@@ -173,7 +178,7 @@ def test_messages_without_about_keep_distinct_files(own_home: Path) -> None:
     assert [m["id"] for _, m in mailbox.list_messages([mailbox.mail_dir(SESSION)])] == ["p1", "p2"]
 
 
-# ---- crash-cut tests at every step of delivery (AC 4) ------------------------
+# ---- crash-cut tests at every step of delivery -------------------------------
 
 
 @pytest.mark.parametrize(
@@ -182,6 +187,7 @@ def test_messages_without_about_keep_distinct_files(own_home: Path) -> None:
         "before_status",
         "after_status_before_deposit",
         "after_deposit_before_mailed",
+        "after_mailed_before_wake",
         "after_hook_before_transcript",
         "after_transcript_before_delete",
         "after_deposit_and_transcript_before_mailed",
@@ -241,6 +247,17 @@ def test_a_crash_between_any_two_delivery_steps_loses_and_doubles_nothing(
         assert len(delivered_to_model) == 1
         assert "Job build ended with exit 0" in delivered_to_model[0]
         assert (job_dir / "mailed").exists()
+
+    elif cut_step == "after_mailed_before_wake":
+        (job_dir / "status").write_text(status_line)
+        m = mailbox.job_end_message("build", mailbox.parse_meta(job_dir / "meta"), status_line, "jid-cut", now)
+        assert mailbox.deliver_job_end(job_dir, SESSION, m, now)[0] is True
+        # Crash after `mailed` and before waking -> mail stays in the mailbox and arrives once on the next turn.
+        session_turn()
+        session_turn("next")
+        assert len(delivered_to_model) == 1
+        assert "Job build ended with exit 0" in delivered_to_model[0]
+        assert list(mailbox.mail_dir(SESSION).glob("*.json")) == []
 
     elif cut_step == "after_hook_before_transcript":
         (job_dir / "status").write_text(status_line)
@@ -716,21 +733,88 @@ def test_session_wait_reasons_and_formatting_helpers(own_home: Path, tmp_path: P
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(mailbox, "seen_in_transcripts", vanish_during_seen)
-        mailbox.clear_delivered([mailbox.mail_dir(SESSION)], [t_vanish])
+        assert mailbox.clear_delivered([mailbox.mail_dir(SESSION)], [t_vanish]) == []
     # deliver_job_end returns False when already mailed or stopped.
     make_meta(jdir / "stopped-job", pid=DEAD_PID, born=f"{BOOT_B} 1", job_id="j-sj", started=mailbox.iso(1000.0), session=SESSION)
     mailbox.stop_deliveries()
     assert mailbox.deliver_job_end(jdir / "stopped-job", SESSION, msg("j-sj"), 1010.0)[0] is False
     mailbox.start_deliveries()
     assert mailbox.deliver_job_end(jdir / "done-ok", SESSION, msg("j-do"), 1010.0) == (False, "already mailed")
-    # seen_in_transcripts early exit when all wanted ids found in first transcript.
+    # seen_in_transcripts stops after the first transcript once all wanted ids are found.
     t_first = tmp_path / "first.jsonl"
-    t_second = tmp_path / "second.jsonl"
     t_first.write_text("[mx-mail:id1]\n")
-    t_second.write_text("[mx-mail:id2]\n")
-    assert mailbox.seen_in_transcripts([t_first, t_second], ["id1"]) == {"id1"}
+    class ShouldNotRead:
+        def read_bytes(self) -> bytes:
+            raise AssertionError("second transcript should not be read after all ids are found")
+    assert mailbox.seen_in_transcripts([t_first, ShouldNotRead()], ["id1"]) == {"id1"}
     # waiting_mail reports `not yet mailed` for an ended job when not stopped.
     make_meta(jdir / "end-wait", pid=DEAD_PID, born=f"{BOOT_B} 1", job_id="j-ew", started=mailbox.iso(1000.0), session=SESSION)
     (jdir / "end-wait" / "status").write_text(f"exit=0 ended={mailbox.iso(1005.0)} secs=5\n")
     w3 = mailbox.waiting_mail(jdir, now=1010.0, current_boot=BOOT_B)["waiting"]
     assert any(x["job"] == "end-wait" and x["why"] == "not yet mailed" for x in w3)
+
+
+def test_unmailed_end_in_prev_is_listed_and_swept_when_name_is_reused(own_home: Path, tmp_path: Path) -> None:
+    """When a job name is reused while deliveries are stopped, the retired run in `prev/` is still listed and swept."""
+    jobs = tmp_path / "jobs"
+    now = 1_800_000_020.0
+    make_record(SESSION, CONTEXT)
+    # First run failed while deliveries were stopped, then a second run of `build` retired it into `build/prev/`.
+    make_meta(jobs / "build" / "prev", pid=DEAD_PID, born=f"{BOOT_A} 10", job_id="jid-prev", started=mailbox.iso(now - 20), session=SESSION)
+    (jobs / "build" / "prev" / "status").write_text(f"exit=1 ended={mailbox.iso(now - 10)} secs=10\n")
+    make_meta(jobs / "build", pid=DEAD_PID, born=f"{BOOT_A} 20", job_id="jid-cur", started=mailbox.iso(now - 5), session=SESSION)
+    (jobs / "build" / "status").write_text(f"exit=0 ended={mailbox.iso(now)} secs=5\n")
+
+    mailbox.stop_deliveries(now=now)
+    waiting = mailbox.waiting_mail(jobs, now=now, current_boot=BOOT_A)["waiting"]
+    assert [(w["job"], w["id"], w["why"]) for w in waiting] == [
+        ("build", "jid-prev", "deliveries stopped"),
+        ("build", "jid-cur", "deliveries stopped"),
+    ]
+    mailbox.start_deliveries()
+    delivered = mailbox.sweep_jobs(jobs, now=now, current_boot=BOOT_A)
+    assert [m["id"] for m in delivered] == ["jid-prev", "jid-cur"]
+    assert all(m["from"] == "job build" for m in delivered)
+    assert [m["id"] for _, m in mailbox.list_messages([mailbox.mail_dir(SESSION)])] == ["jid-prev", "jid-cur"]
+
+
+def test_sweep_skips_ended_job_while_runner_lives_and_clears_reminder_on_untold(own_home: Path, tmp_path: Path) -> None:
+    """A sweep waits for a live runner to finish writing `untold`, and removes any unread reminder when it writes `untold`."""
+    jobs = tmp_path / "jobs"
+    now = 1_800_000_020.0
+    boot = mailbox.boot_id() or BOOT_A
+    my_ticks = base_harness.began(os.getpid())
+    # Live runner wrote `status` but hasn't written `untold` yet: sweep must skip it.
+    make_meta(jobs / "live-end", pid=os.getpid(), born=f"{boot} {my_ticks}", job_id="jid-live", started=mailbox.iso(now - 5), session=SESSION)
+    (jobs / "live-end" / "status").write_text(f"exit=0 ended={mailbox.iso(now)} secs=5\n")
+    assert mailbox.sweep_jobs(jobs, now=now, current_boot=boot) == []
+    assert not (jobs / "live-end" / "mailed").exists()
+
+    # Dead runner for `--only-failure` exit 0 with an unread reminder: sweep marks `untold` and removes the reminder.
+    make_meta(jobs / "only-ok", pid=DEAD_PID, born=f"{boot} 1", job_id="jid-of", started=mailbox.iso(now - 600), session=SESSION, only_failure=1)
+    (jobs / "only-ok" / "status").write_text(f"exit=0 ended={mailbox.iso(now)} secs=600\n")
+    mailbox.deposit(SESSION, msg("jid-of:remind:300", about="job:jid-of", sender="job only-ok", body="still running", at=now - 300))
+    assert mailbox.sweep_jobs(jobs, now=now, current_boot=boot) == []
+    assert (jobs / "only-ok" / "untold").exists()
+    assert mailbox.list_messages([mailbox.mail_dir(SESSION)]) == []
+
+
+def test_prompt_hook_still_emits_mark_for_already_pasted_wake_when_stopped(own_home: Path, tmp_path: Path) -> None:
+    """If `job mail stop` runs after a wake was pasted into the prompt, the prompt hook still emits its mark to prevent a repeat."""
+    jobs = tmp_path / "jobs"
+    rec = make_record(SESSION, CONTEXT)
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text("")
+    body = "Job build ended with exit 0 after 5 s."
+    mailbox.deposit(SESSION, msg("jid-stop-1", about="job:jid-stop-1", body=body, at=1000.0))
+    mailbox.deposit(SESSION, msg("jid-stop-2", about="job:jid-stop-2", body="Job lint ended with exit 0.", at=1001.0))
+    mailbox.stop_deliveries()
+
+    # Unrelated prompt or turn end while stopped delivers nothing.
+    assert mailbox.for_session_hook(SESSION, CONTEXT, transcript, rec, prompt="", now=1010.0, jobs_dir=jobs) == ("", "")
+    assert mailbox.for_session_hook(SESSION, CONTEXT, transcript, rec, prompt="hello", now=1010.0, jobs_dir=jobs) == ("", "")
+    # Prompt holding an already-pasted wake emits only its mark so `job mail start` will not deliver it a second time.
+    ctx, _ = mailbox.for_session_hook(SESSION, CONTEXT, transcript, rec, prompt=body, now=1010.0, jobs_dir=jobs)
+    assert ctx == "[mx-mail:jid-stop-1]"
+    assert mailbox.remove_job_mail(SESSION, "jid-stop-1") is True
+    assert mailbox.remove_job_mail(SESSION, "jid-stop-2") is True

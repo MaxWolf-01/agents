@@ -87,13 +87,13 @@ def test_job_mail_cli_list_stop_start_again_and_formats(
     assert job_mail.main(["again", "build"]) == 0
     assert "queued build" in capsys.readouterr().out
 
-    # `start` resumes deliveries, sweeps and wakes idle sessions.
-    woken: list[str] = []
-    monkeypatch.setattr(base_harness, "wake_session", lambda sid, a, t, mid="": (woken.append(sid) or True, "ok"))
+    # `start` resumes deliveries, sweeps and wakes idle sessions without blocking on busy ones (`wait=0`).
+    woken: list[tuple[str, float]] = []
+    monkeypatch.setattr(base_harness, "wake_session", lambda sid, a, t, mid="", wait=35.0: (woken.append((sid, wait)) or True, "ok"))
     (mailbox.mail_root() / "stray").write_text("x")
     assert job_mail.main(["start"]) == 0
     assert "deliveries started (0 swept, 1 woken)" in capsys.readouterr().out
-    assert woken == [SESSION]
+    assert woken == [(SESSION, 0)]
 
     # `again` while started wakes and prints sent; unknown job exits 1.
     assert job_mail.main(["again", "build"]) == 0
@@ -117,7 +117,7 @@ def test_job_mail_cli_list_stop_start_again_and_formats(
     # wake_fn helper exercises base_harness.wake_session.
     job_mail.wake_fn(SESSION, None, {"body": "hi", "id": "m1"})
     # wake_waiting_mailboxes when wake returns False.
-    monkeypatch.setattr(base_harness, "wake_session", lambda sid, a, t, mid="": (False, "closed"))
+    monkeypatch.setattr(base_harness, "wake_session", lambda sid, a, t, mid="", wait=35.0: (False, "closed"))
     mailbox.deposit(SESSION, {"id": "loud", "about": "", "from": "p", "subject": "s", "body": "b", "at": 2.0, "wake": True})
     assert job_mail.wake_waiting_mailboxes() == 0
 
@@ -143,7 +143,7 @@ def test_operation_send_deliver_dekker_stopped_and_wake_via_record(
     assert not (d / "mailed").exists()
     mailbox.start_deliveries()
 
-    # Dekker guard: `told` appears during deposit -> removed, no `mailed`.
+    # Race between deposit and `told`: `told` appearing during deposit removes the deposited file and skips `mailed`.
     orig_deposit = mailbox.deposit
     def racing(sid: str, m: dict) -> Path:
         p = orig_deposit(sid, m)
@@ -201,7 +201,8 @@ def test_session_message_script_shown(own_home: Path, tmp_path: Path, monkeypatc
     monkeypatch.setenv("JOB_STATE_DIR", str(jobs))
     d = make_job(jobs, "build", status=f"exit=0 ended={mailbox.iso(1_800_000_005.0)} secs=5\n")
     addr = json.dumps({"base": "claude", "pid": os.getpid(), "started": base_harness.began(os.getpid()), "session": CTX1, "pane": ""})
-    mailbox.deposit(CTX1, {"id": "jid-1", "about": "job:build", "from": "job build", "subject": "s", "body": "b", "at": 1.0, "wake": True})
+    # Deposit a reminder for this job run; `shown` must clear reminders too, not just the end id.
+    mailbox.deposit(CTX1, {"id": "jid-1:remind:300", "about": "job:jid-1", "from": "job build", "subject": "Job build is still running", "body": "still running", "at": 1.0, "wake": True})
 
     # `shown` returns 1 when not same session, 1 when meta missing, 0 when same session (writes `told` and removes mail).
     monkeypatch.setattr(base_harness, "is_at", lambda to: False)
@@ -213,6 +214,44 @@ def test_session_message_script_shown(own_home: Path, tmp_path: Path, monkeypatc
         runpy.run_path(str(Path(__file__).with_name("session-message")), run_name="__main__")
     assert exited3.value.code == 0
     assert (d / "told").exists() and not mailbox.mail_dir(CTX1).exists()
+
+    # `--untold` requires `untold` on disk and clears unread reminders without writing `told`.
+    d2 = make_job(jobs, "quiet", job_id="jid-2")
+    mailbox.deposit(CTX1, {"id": "jid-2:remind:300", "about": "job:jid-2", "from": "job quiet", "subject": "still running", "body": "still running", "at": 2.0, "wake": True})
+    assert mod["mark_shown"](d2, addr, "jid-2", False, True) == 1
+    (d2 / "untold").write_text("exited 0 with --only-failure\n")
+    assert mod["mark_shown"](d2, addr, "jid-2", False, True) == 0
+    assert not (d2 / "told").exists() and not mailbox.mail_dir(CTX1).exists()
+
+
+def test_old_release_sends_coalesce_and_clear_on_shown(own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Jobs started by the previous release (no `--id`, `--about`, or `id=` in `meta`) coalesce reminders and clear on `shown`."""
+    mod = runpy.run_path(str(Path(__file__).with_name("session-message")))
+    jobs = tmp_path / "jobs"
+    monkeypatch.setenv("JOB_STATE_DIR", str(jobs))
+    d = jobs / "legacy-build"
+    d.mkdir(parents=True)
+    (d / "meta").write_text(
+        f"pid={DEAD_PID}\nborn=boot-old 10\nstarted={mailbox.iso(1_800_000_000.0)}\n"
+        f"cwd={d}\nawake=0\ntty=0\nuntil_stopped=0\nonly_failure=0\nsession={CTX1}\nagent=\nunknown=\norigin=\ncall=0\nas=\ncmd=make\n"
+    )
+    addr = json.dumps({"base": "claude", "pid": DEAD_PID, "started": "1", "session": CTX1, "pane": ""})
+    # Two old-style reminders followed by the end coalesce to one message, the end.
+    assert operation_send.deliver("Job legacy-build is still running, 10 min", addr, 60, "job legacy-build", "Job legacy-build is still running", 30)[0] == SENT
+    assert operation_send.deliver("Job legacy-build is still running, 1 h", addr, 60, "job legacy-build", "Job legacy-build is still running", 30)[0] == SENT
+    assert operation_send.deliver("Job legacy-build ended with exit 0", addr, 60, "job legacy-build", "Job legacy-build ended with exit 0", 30)[0] == SENT
+    msgs = [m for _, m in mailbox.list_messages([mailbox.mail_dir(CTX1)])]
+    assert [m["body"] for m in msgs] == ["Job legacy-build ended with exit 0"]
+
+    # `shown` removes that legacy end using the derived `legacy-<hash>` id.
+    monkeypatch.setattr(base_harness, "is_at", lambda to: True)
+    assert mod["mark_shown"](d, addr, "", False) == 0
+    assert mailbox.list_messages([mailbox.mail_dir(CTX1)]) == []
+
+    # Without a job directory on disk, old-style reminders still coalesce into one slot per job name.
+    assert operation_send.deliver("Job stray is still running, 10 min", addr, 60, "job stray", "Job stray is still running", 30)[0] == SENT
+    assert operation_send.deliver("Job stray ended with exit 0", addr, 60, "job stray", "Job stray ended with exit 0", 30)[0] == SENT
+    assert [m["body"] for _, m in mailbox.list_messages([mailbox.mail_dir(CTX1)])] == ["Job stray ended with exit 0"]
 
 
 @pytest.mark.parametrize(
@@ -360,7 +399,11 @@ def _sync_select(monkeypatch: pytest.MonkeyPatch) -> Iterator[threading.Event]:
 def test_wake_in_turn_end_gap_waits_on_event_for_idle_or_read(
     own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A message arriving while a session is busy or starting waits on kernel events until idle, read, dialog, or deadline."""
+    """A message arriving while a session is busy or starting waits on kernel events until idle, read, stopped, dialog, or deadline."""
+    import claude_send
+    import operation_type
+    from test_claude_type import Pane
+
     pid = os.getpid()
     started = base_harness.began(pid)
     make_record(SESSION, CTX1, harness="claude", pid=pid)
@@ -369,33 +412,27 @@ def test_wake_in_turn_end_gap_waits_on_event_for_idle_or_read(
     transcript = claude_dir / f"{CTX1}.jsonl"
     transcript.write_text("")
     addr = {"base": "claude", "pid": pid, "started": started, "session": CTX1, "pane": "%7"}
+    pane = Pane()
+    monkeypatch.setattr(operation_type, "LOCK", own_home / "type.lock")
+    monkeypatch.setattr(operation_type, "TAKEN_WAIT", 0.06)
+    monkeypatch.setattr(claude_send, "own_tmux", pane)
+    # Use the real `claude_send.wake` with the stand-in pane so its exact status wording is exercised.
     claude_adapter = next(a for a in base_harness.implementing("send") if a.name == "claude")
-
-    wakes: list[str] = []
-
-    def fake_wake(text: str, target_addr: dict, mid: str = "") -> tuple[bool, str]:
-        entry = operation_send._live_entry(target_addr)
-        if entry is None:
-            return False, "the session in tmux pane %7 is starting"
-        if entry.state not in ("idle", "background"):
-            return False, f"the session in tmux pane %7 is {entry.state}"
-        wakes.append(mid)
-        return True, "%7"
-
-    monkeypatch.setattr(claude_adapter, "wake", fake_wake)
+    real_wake = claude_send.wake
+    monkeypatch.setattr(claude_adapter, "wake", lambda text, target_addr, mid="": real_wake(text, target_addr, mid, tmux=pane))
 
     # 1. Turn-end gap: session is `busy` (turn-end hook already looked), then flips to `idle` -> wakes on inotify.
-    mailbox.deposit(SESSION, {"id": "m-gap", "about": "job:m-gap", "from": "job b", "subject": "s", "body": "ended", "at": 1.0, "wake": True})
+    mailbox.deposit(SESSION, {"id": "m-gap", "about": "job:m-gap", "from": "job b", "subject": "s", "body": "ended-gap", "at": 1.0, "wake": True})
     _write_claude_reg(own_home, pid, CTX1, "busy")
     with _sync_select(monkeypatch) as entered:
         t = threading.Thread(target=lambda: (entered.wait(15), _write_claude_reg(own_home, pid, CTX1, "idle")))
         t.start()
         try:
-            assert operation_send.wake_session(SESSION, addr, "ended", "m-gap", wait=15.0) == (True, "%7")
+            assert operation_send.wake_session(SESSION, addr, "ended-gap", "m-gap", wait=15.0) == (True, "%7")
         finally:
             entered.set()
             t.join(15)
-    assert wakes == ["m-gap"]
+    assert pane.sent == ["ended-gap"]
 
     # 2a. Mailbox file removed while busy -> stops waiting immediately on mailbox inotify without waking.
     mailbox.deposit(SESSION, {"id": "m-cleared", "about": "job:m-cleared", "from": "job b", "subject": "s", "body": "ended", "at": 2.0, "wake": True})
@@ -408,7 +445,7 @@ def test_wake_in_turn_end_gap_waits_on_event_for_idle_or_read(
         finally:
             entered.set()
             t.join(15)
-    assert wakes == ["m-gap"]
+    assert pane.sent == ["ended-gap"]
 
     # 2b. Turn-end hook writes `[mx-mail:m-read]` to transcript while busy, then session goes idle -> one transcript
     # check before waking clears the file and suppresses the wake.
@@ -427,21 +464,35 @@ def test_wake_in_turn_end_gap_waits_on_event_for_idle_or_read(
         finally:
             entered.set()
             t.join(15)
-    assert wakes == ["m-gap"]
+    assert pane.sent == ["ended-gap"]
     assert mailbox.has_message(SESSION, "m-read", CTX1) is False
 
-    # 3. Starting session (no registry file yet -> `is starting`) creates registry file as `idle` -> wakes on inotify.
-    (own_home / ".claude" / "sessions" / f"{pid}.json").unlink()
-    mailbox.deposit(SESSION, {"id": "m-start", "about": "job:m-start", "from": "job b", "subject": "s", "body": "ended", "at": 3.0, "wake": True})
+    # 2c. `job mail stop` while waiting stops the wait immediately without waking.
+    mailbox.deposit(SESSION, {"id": "m-stop", "about": "job:m-stop", "from": "job b", "subject": "s", "body": "ended", "at": 2.8, "wake": True})
+    _write_claude_reg(own_home, pid, CTX1, "busy")
+    with _sync_select(monkeypatch) as entered:
+        t = threading.Thread(target=lambda: (entered.wait(15), mailbox.stop_deliveries()))
+        t.start()
+        try:
+            assert operation_send.wake_session(SESSION, addr, "ended", "m-stop", wait=15.0) == (False, "deliveries stopped")
+        finally:
+            entered.set()
+            t.join(15)
+            mailbox.start_deliveries()
+    assert pane.sent == ["ended-gap"]
+
+    # 3. Starting session (registry entry without `status` -> `is starting`) transitions to `idle` -> wakes on inotify.
+    _write_claude_reg(own_home, pid, CTX1, None)
+    mailbox.deposit(SESSION, {"id": "m-start", "about": "job:m-start", "from": "job b", "subject": "s", "body": "ended-start", "at": 3.0, "wake": True})
     with _sync_select(monkeypatch) as entered:
         t = threading.Thread(target=lambda: (entered.wait(15), _write_claude_reg(own_home, pid, CTX1, "idle")))
         t.start()
         try:
-            assert operation_send.wake_session(SESSION, addr, "ended", "m-start", wait=15.0) == (True, "%7")
+            assert operation_send.wake_session(SESSION, addr, "ended-start", "m-start", wait=15.0) == (True, "%7")
         finally:
             entered.set()
             t.join(15)
-    assert wakes == ["m-gap", "m-start"]
+    assert pane.sent == ["ended-gap", "ended-start"]
 
     # 4. Session moves from `busy` to `waiting` (dialog) -> stops immediately without waiting for deadline.
     mailbox.deposit(SESSION, {"id": "m-dlg", "about": "job:m-dlg", "from": "job b", "subject": "s", "body": "ended", "at": 4.0, "wake": True})
@@ -465,6 +516,41 @@ def test_wake_in_turn_end_gap_waits_on_event_for_idle_or_read(
     assert operation_send.wake_session(SESSION, addr, "ended", "m-dlg", wait=0) == (False, "the session in tmux pane %7 is busy")
     _write_claude_reg(own_home, pid, CTX1, "waiting")
     assert operation_send.wake_session(SESSION, addr, "ended", "m-dlg", wait=5.0) == (False, "the session in tmux pane %7 is waiting")
+
+
+def test_typing_blocks_termination_and_alarm_signals_while_pasting(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Holding `Typing` masks SIGTERM, SIGHUP, and SIGALRM so a paste is never cut off before its Enter."""
+    import signal
+    import operation_type
+
+    monkeypatch.setattr(operation_type, "LOCK", own_home / "sig.lock")
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+    with operation_type.Typing():
+        inside = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+        assert {signal.SIGTERM, signal.SIGHUP, signal.SIGALRM} <= inside
+    assert signal.pthread_sigmask(signal.SIG_BLOCK, set()) == before
+
+
+def test_record_hook_propagates_timeout_and_isolates_mail_errors(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`wake_other` lets `TimeoutError` unwind the hook deadline, and a mail failure does not drop the session record."""
+    import record_hook
+
+    # TimeoutError propagates; other wake errors are suppressed.
+    monkeypatch.setattr(record_hook, "wake_session", lambda *a, **kw: (_ for _ in ()).throw(TimeoutError("deadline")))
+    with pytest.raises(TimeoutError):
+        record_hook.wake_other(SESSION, None, {"body": "hi", "id": "m1"})
+    monkeypatch.setattr(record_hook, "wake_session", lambda *a, **kw: (_ for _ in ()).throw(OSError("broken")))
+    record_hook.wake_other(SESSION, None, {"body": "hi", "id": "m1"})
+
+    # A mail error inside `kept` still returns the session's id announcement without failing the record.
+    monkeypatch.setattr(record_hook, "harness_process", lambda: (next(a for a in base_harness.implementing("send") if a.name == "claude"), os.getpid()))
+    monkeypatch.setattr(mailbox, "for_session_hook", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("mail broke")))
+    event = base_harness.read({
+        "hook_event_name": "UserPromptSubmit", "session_id": CTX1, "prompt": "hello",
+        "transcript_path": str(own_home / "t.jsonl"), "cwd": str(own_home),
+    })
+    said = record_hook.kept(event)
+    assert "mx knows this session as" in said["context"] and "mx keeps no record" not in said["shown"]
 
 
 def test_wait_and_wake_edge_cases(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -492,7 +578,7 @@ def test_wait_and_wake_edge_cases(own_home: Path, monkeypatch: pytest.MonkeyPatc
     # Unrecorded fallback by context id in `_live_entry` and `inotify` not in `ready` (e.g. pidfd readable).
     assert operation_send._live_entry({"pid": DEAD_PID, "started": "1", "session": CTX1}) is not None
     monkeypatch.setattr(operation_send.select, "select", lambda fds, *_: ([fds[-1]], [], []))
-    monkeypatch.setattr(operation_send, "_busy_or_starting", lambda _a, _w: (True, pid))
+    monkeypatch.setattr(operation_send, "_busy_or_starting", lambda _a: (True, pid))
     calls = {"n": 0}
     real_monotonic = operation_send.time.monotonic
     def step_clock() -> float:
