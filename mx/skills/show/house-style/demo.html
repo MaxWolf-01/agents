@@ -37,8 +37,9 @@
     p + p { margin-top: 1.1em; }
 
     /* Swatches */
-    .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 1.5rem 1rem; }
-    .swatch { display: grid; gap: 0.5rem; }
+    .swatches > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr)); gap: 1.5rem 1rem; }
+    .swatches h3 { margin: 2rem 0 0.75rem; color: var(--muted); font-weight: 400; }
+    .swatch { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0.5rem; }
     .swatch i { display: block; aspect-ratio: 3 / 2; border: 1px solid var(--edge); border-radius: var(--radius); }
     .swatch .v-meta { color: var(--body); overflow-wrap: anywhere; }
     .swatch .v-meta + .v-meta { color: var(--muted); }
@@ -384,14 +385,17 @@
 
   <script src="keys.js"></script>
   <script>
-    const tokens = ["ground", "ground-2", "over", "edge", "faint", "muted", "body", "strong", "accent", "accent-2", "add", "del", "red", "orange", "yellow", "green", "cyan", "blue", "purple", "magenta", "wash", "wash-ink", "mark", "add-wash", "add-mark", "del-wash", "del-mark", "series-1", "series-2", "series-3", "series-4", "series-5"]
-    const swatches = document.getElementById("swatches")
-    for (const t of tokens) {
-      const el = document.createElement("div")
-      el.className = "swatch"
-      el.innerHTML = `<i style="background: var(--${t})"></i><span class="v-meta">${t}</span><span class="v-meta"></span>`
-      swatches.append(el)
+    const tokens = {
+      surfaces: ["ground", "ground-2", "over", "edge"],
+      ink: ["faint", "muted", "body", "strong"],
+      meaning: ["accent", "accent-2", "add", "del"],
+      hues: ["red", "orange", "yellow", "green", "cyan", "blue", "purple", "magenta"],
+      "mixed from those": ["wash", "wash-ink", "mark", "add-wash", "add-mark", "del-wash", "del-mark"],
+      "chart series": ["series-1", "series-2", "series-3", "series-4", "series-5"],
     }
+    const swatches = document.getElementById("swatches")
+    swatches.innerHTML = Object.entries(tokens).map(([group, names]) => `<h3 class="v-meta">${group}</h3><div>${names.map((t) =>
+      `<div class="swatch"><i style="background: var(--${t})"></i><span class="v-meta">${t}</span><span class="v-meta"></span></div>`).join("")}</div>`).join("")
     const cx = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })
     const hex = (colour) => {
       cx.clearRect(0, 0, 1, 1)
@@ -403,7 +407,7 @@
     }
     const family = (s) => s.split(",")[0].replace(/"/g, "").toLowerCase()
     const paint = () => {
-      for (const el of swatches.children) el.lastElementChild.textContent = hex(getComputedStyle(el.firstElementChild).backgroundColor)
+      for (const el of swatches.querySelectorAll(".swatch")) el.lastElementChild.textContent = hex(getComputedStyle(el.firstElementChild).backgroundColor)
       for (const role of document.querySelectorAll(".role")) {
         const s = getComputedStyle(role.querySelector("p:not(.spec)"))
         let spec = role.querySelector(".spec")
