@@ -46,13 +46,16 @@ async function talking(t: TestContext, answers: object, reads: Partial<Decision>
 	const given: string[] = [];
 	const views: View[] = [];
 	const shown: string[] = [];
-	let line: Hears | undefined;
+	let line: Hears;
+	/** How long each line the talk closed was open. */
+	const lines: number[] = [];
 	const take = (what: string) => (text: unknown) => void given.push(`${what}: ${typeof text === "string" ? text : JSON.stringify(text)}`);
 	const voice = guarded({
 		async open(opening, _, hears) {
 			take("open")(opening);
+			const began = Date.now();
 			line = hears;
-			return { instruct: take("instruct"), know: take("know"), tell: take("tell"), close: () => ((line = undefined), hears.closed("closed")) };
+			return { instruct: take("instruct"), know: take("know"), tell: take("tell"), close: () => (lines.push(Date.now() - began), hears.closed("closed")) };
 		},
 	});
 	const told: string[] = [];
@@ -79,7 +82,8 @@ async function talking(t: TestContext, answers: object, reads: Partial<Decision>
 		}
 	};
 	const has = (words: string | RegExp) => () => given.some((text) => (typeof words === "string" ? text.includes(words) : words.test(text)));
-	return { hub, given, views, shown, told, talk, pass, has, hears: () => line! };
+	t.after(() => talk.stop());
+	return { hub, given, views, shown, told, talk, lines, pass, has, hears: () => line };
 }
 
 test("the-hypervisor-is-talked-to-by-voice#P3: nothing a voice, or what reads the talk, is given names helferline; the item is something at work", async (t) => {
@@ -115,7 +119,7 @@ test("an answer is typed into the session that asked, in his words, marked as sp
 });
 
 test("the-hypervisor-is-talked-to-by-voice#P5: an answer that did not arrive is said to him even where he had said goodbye and the line was gone, and the hypervisor is told of it", async (t) => {
-	const { given, pass, has, hears, talk, told, views } = await talking(t, { "/api/type": { error: "its window is gone" } }, [{ answers: true, wants: "end" }]);
+	const { given, pass, has, hears, talk, told, views, lines } = await talking(t, { "/api/type": { error: "its window is gone" } }, [{ answers: true, wants: "end" }]);
 	await pass("the first item", has("Does a third failure tell the user?"));
 	hears().heard("Yes. And that's all, bye.");
 	await pass("the reading", has(/^read/));
@@ -126,6 +130,7 @@ test("the-hypervisor-is-talked-to-by-voice#P5: an answer that did not arrive is 
 	await talk.over;
 	assert.match(told[0]!, /Does a third failure.*its window is gone.*Yes\. And that's all, bye\./s);
 	assert.equal(views.at(-1)!.answers.at(-1)!.fate, "unsent");
+	assert.ok(lines[0]! >= 2000, `the line it is said over was closed after ${lines[0]} ms`);
 });
 
 test("the-hypervisor-is-talked-to-by-voice#P4: the talk's page opens for this machine alone, and a second one ends the talk of the first", async (t) => {
@@ -150,7 +155,7 @@ test("the-hypervisor-is-talked-to-by-voice#P4: the talk's page opens for this ma
 	first.send('{"type":"ready"}');
 	const second = page("https://laptop.tailnet:8378", "laptop.tailnet:8378");
 	await once(second, "open");
-	const closed = once(first, "message");
+	const closed = once(first, "message", { signal: AbortSignal.timeout(5000) });
 	second.send('{"type":"ready"}');
 	assert.equal(JSON.parse(String((await closed)[0])).type, "over", "the first page is told to close its microphone");
 	assert.deepEqual(over, ["talk 1"]);
