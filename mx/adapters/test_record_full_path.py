@@ -561,11 +561,13 @@ def test_a_renewal_reads_the_whole_of_an_idle_session_and_leaves_no_trace_in_it(
     kept = lambda: {path: path.read_bytes() for place in (own_home / ".claude/projects", own_home / ".claude/session-pages", base_harness.records(), base_harness.state() / "hooks.jsonl")
                     for path in (place.rglob("*") if place.is_dir() else [place]) if path.is_file()}
     command = [str(ROOT / "mx/bin/idle-caches")]
+    until(lambda: any(b'"turn_duration"' in text for text in kept().values()), lambda: "the turn's last line is not in the transcript")
     record, before, heard = session.record(), kept(), len(Model.heard)
     renewed = subprocess.run([*command, "renew", "--every", "0.01"], capture_output=True, text=True, timeout=60)
     assert renewed.stdout.startswith(f"{record['code']}: ") and "renewed: read 90,000, wrote 50" in renewed.stdout, renewed
     [asked] = Model.heard[heard:]
     assert "said first" in asked and "Reply with ok" in asked
-    assert kept() == before
+    after = kept()
+    assert {str(path): (before.get(path, b"")[-400:], after.get(path, b"")[-400:]) for path in before.keys() | after.keys() if before.get(path) != after.get(path)} == {}
     [pause] = json.loads(subprocess.run([*command, "show", "--json"], capture_output=True, text=True, check=True).stdout)["open"]
     assert (pause["session"], pause["size"], [one["read"] for one in pause["renewals"]]) == (record["id"], 90_052, [90_000])
