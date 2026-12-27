@@ -600,6 +600,19 @@ check "a session someone is attached to outlives its job" yes "$(sleep 1; tmux h
 tmux detach-client -s "=job-jt-watched"
 check "and closes when they detach" closed "$(session_gone jt-watched)"
 
+# After the job they are in a login shell; ending it ends the session. A client that ended with it would close a
+# terminal window that runs nothing else.
+"$job" run jt-left -- bash -c 'until [ -e "$1" ]; do sleep 0.1; done' _ "$scratch/left" >/dev/null
+tmux set-option -g detach-on-destroy on
+tmux new-session -d -s leaver "env -u TMUX tmux attach -t '=job-jt-left'"
+for _ in $(seq 50); do [ "$(tmux display-message -p -t "=job-jt-left:" '#{session_attached}')" = 1 ] && break; sleep 0.1; done
+touch "$scratch/left"
+"$job" wait jt-left >/dev/null
+tmux kill-session -t "=job-jt-left"
+check "a client watching a job whose session ends goes to another session" "yes" \
+    "$(sleep 1; tmux has-session -t "=leaver" 2>/dev/null && echo yes)"
+tmux kill-session -t "=leaver" 2>/dev/null
+
 # --- a finished name is replaced, a running one is refused
 
 "$job" run jt-ok -- bash -c 'echo second' >/dev/null

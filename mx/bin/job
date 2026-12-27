@@ -532,6 +532,9 @@ start() {
         die "could not create tmux session $session"
     }
     own_session
+    # A terminal window that runs only its tmux client closes with it, so whoever watched the job to its end goes back
+    # to another session instead.
+    own_tmux set-option -t "$session_id" detach-on-destroy off
     # While the runner starts, which the caller would only wait for.
     above_process $$ > "$dir/above"
 
