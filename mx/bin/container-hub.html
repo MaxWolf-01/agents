@@ -2154,7 +2154,7 @@ function onKey(e) {
   // ctrl+alt+p is armed for the next ctrl+alt+digit alone: any other key lets it go
   if (pinning && !MODIFIERS.includes(e.key) && !(e.ctrlKey && e.altKey && /^Digit\d$/.test(e.code))) pinning = false;
   // Enter held on a button of the hub's presses it once: its repeats would confirm what the first asked about
-  if (e.repeat && e.key === "Enter" && e.target.closest?.(e.view === window ? "button" : ".move-host, .hub-place button")) e.preventDefault();
+  if (e.repeat && e.key === "Enter" && e.target.closest?.(e.view === window ? "button" : ".hub-place button")) e.preventDefault();
   if (!(e.ctrlKey && e.altKey)) return false;
   // the keys that zoom act on an image looked at closer; any other puts it away first
   const zooming = ["+", "-", "#"].includes(e.key) || ["Equal", "Minus", "NumpadAdd", "NumpadSubtract"].includes(e.code);
@@ -2379,6 +2379,7 @@ function wireKeys(iframe, view) {
     }));
   }, true);
   doc.addEventListener("keyup", keysHeld, true);
+  doc.addEventListener("pointerup", released, true); // a press on the rail let go over the page
 }
 
 // Every page the hub serves calls this from its first script (container-hub puts the call there), since the page
@@ -2736,12 +2737,14 @@ const types = {
 // A press on the rail holds the rail's redraw until the click it makes has landed, which a row drawn anew under the pointer
 // would never hear.
 let pressing = false, railDue = false;
-$("rail").addEventListener("pointerdown", () => { pressing = true; }, true);
+$("rail").addEventListener("pointerdown", (e) => { pressing = e.button === 0; }, true);
 addEventListener("click", () => { pressing = false; }, true);
-for (const type of ["pointerup", "pointercancel", "blur"]) addEventListener(type, () => pressing && setTimeout(() => { // after the click
+const released = () => pressing && setTimeout(() => { // after the click
   pressing = false;
   if (railDue) render();
-}));
+});
+for (const type of ["pointerup", "pointercancel", "blur"]) addEventListener(type, released);
+addEventListener("pointermove", (e) => (e.buttons & 1) || released(), true); // let go where no event of it came here
 
 function render() {
   drawConn();
@@ -3616,7 +3619,7 @@ function answerer(i, { after = () => {} } = {}) {
   field.addEventListener("input", () => Q.drafts.set(i.id, field.value));
   const go = async () => { if (await sendTo(i, field.value)) after(i); };
   field.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); go(); }
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) go(); }
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); field.closest("[data-keys]")?.focus(); }
   });
   const pick = (o) => { field.value = `${answerOf(i, o.letter)} `; Q.drafts.set(i.id, field.value); field.focus(); };

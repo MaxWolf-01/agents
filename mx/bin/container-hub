@@ -929,22 +929,15 @@ def read_log(agent: Path, repo: Path) -> tuple[str, dict[str, list[str]]]:
     if (held := BEHIND.peek(("log", repo))) and held[1][0] == refs:  # packed by a gc, or in a repo no stamp tells of
         return held[1]
     by: dict[str, list[tuple[int, str]]] = {}
-    out = git(agent, "log", "--all", "--format=%x1e%ct%x1f%(trailers:key=Session,valueonly,separator=%x20)", "--name-only",
+    out = git(agent, "-c", "core.quotePath=false", "log", "--all", "--format=%x1e%ct%x1f%(trailers:key=Session,valueonly,separator=%x20)", "--name-only",
               timeout=ASK_WAIT, strict=True)
     for record in out.split("\x1e")[1:]:
         head, _, names = record.partition("\n")
         when, _, sids = head.partition("\x1f")
-        slugs = [next(g for g in m.groups() if g) for n in names.split("\n") if (m := TICKET_PATH.match(unquoted(n.strip())))]
+        slugs = [next(g for g in m.groups() if g) for n in names.split("\n") if (m := TICKET_PATH.match(n.strip()))]
         for sid in sids.split():
             by.setdefault(sid, []).extend((int(when), s) for s in slugs)
     return refs, {sid: list(dict.fromkeys(s for _, s in sorted(pairs, key=lambda p: -p[0]))) for sid, pairs in by.items()}
-
-
-def unquoted(name: str) -> str:
-    """A path as git names it, out of the quotes and the octal bytes it writes one outside ASCII in."""
-    if not name.startswith('"'):
-        return name
-    return re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8) & 255]), name[1:-1].encode()).decode(errors="replace")
 
 
 def refs_stamp(agent: Path) -> tuple | None:
@@ -5202,11 +5195,11 @@ def move_profile(body: dict) -> tuple[int, dict]:
             return 409, {"error": f"the hub started the session in tmux pane {pane}, where it has not registered"}
         if (entry := registry().get(session)) and (why := closed(session, entry)):
             return 409, {"error": why}
-        local = adapter.bring(source, Path(account))
-        os.utime(local)  # copy2 kept the source's time; the copy is what the session continues from
         others = [d for d in (left / PAGES / session, *page_dirs(session)) if account_of(d.parents[1]) != account]
         if pages := next((d for d in others if d.is_dir()), None):
             shutil.copytree(pages, Path(account) / PAGES / session, dirs_exist_ok=True)
+        local = adapter.bring(source, Path(account))  # after the pages: with it there, the session runs under the target already
+        os.utime(local)  # copy2 kept the source's time; the copy is what the session continues from
         transcripts[session] = local
         print(f"moved {session} from {left} to {account}", file=sys.stderr, flush=True)
         code, answer = resumed(session, str(body.get("ask") or ""))
