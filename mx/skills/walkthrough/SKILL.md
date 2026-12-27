@@ -17,8 +17,7 @@ A script written beforehand guesses what each step will show, and at the first w
 - **A long step** runs as a job of yours. Tell the user how long they are free, and whether they may leave it there for today.
 - **What cannot be undone** gets a yes of its own, asked right before it, with what will be gone in numbers.
 
-## When it is a script after all
+## When no agent will be there
 
-Only where it has to work with no agent there: recovering a lost machine, steps someone else will run, or steps that come back unchanged.
-Write it after the steps have been walked once for real, from what they showed.
-It lives in the repo, says in `--help` when it is needed, can be run again after any stop, and stops at a failed check with the state and the way back.
+Steps someone has to follow without an agent (recovering a lost machine, a setup other people run) go in a document: the README, or the runbook the repo has.
+Write them down after they have been walked once for real, from what they showed: each with its command, what it should show, and the way back.
