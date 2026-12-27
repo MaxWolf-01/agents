@@ -1000,7 +1000,8 @@
         <p class="v-meta"><span class="where"></span> A project starts under the shown profile owning the longest prefix of its path, else the
           default. They are declared in <code>~/.config/container-hub/profiles.json</code> (<code>container-hub --help</code>).</p>
         <div class="list"></div></div><div class="pick" data-k="host" tabindex="0"
-        role="radiogroup" aria-label="host"></div><div class="pick" data-k="model" tabindex="0" role="radiogroup" aria-label="model"></div><div class="pick"
+        role="radiogroup" aria-label="host"></div><div class="pick" data-k="model" tabindex="0" role="radiogroup" aria-label="model"><input
+        class="other" placeholder="model name" spellcheck="false" aria-label="another model's name" hidden></div><div class="pick"
         data-k="effort" tabindex="0" role="radiogroup" aria-label="effort"></div><div class="pick" data-k="mode" tabindex="0" role="radiogroup"
         aria-label="permission mode"></div></div>
       <div class="comp"><textarea id="start-prompt" spellcheck="true" rows="3" placeholder="first prompt (optional): paste or drop files here"></textarea>
@@ -6191,12 +6192,11 @@ function mnemonics(opts) {
 function drawRow(row) {
   const k = row.dataset.k, opts = options(k), keys = mnemonics(opts);
   const custom = k === "model" && start.model && !modelsOf(offer()).includes(start.model);
-  const other = row.querySelector(".other") ?? el("input", { className: "other", placeholder: "model name", spellcheck: false, hidden: true });
-  other.setAttribute("aria-label", "another model's name");
   if (k === "profile") row.hidden = !takesProfile();
   row._opts = opts;
   row._keys = keys;
-  row.replaceChildren(k === "profile" ? profilesLabel() : el("span", { className: "k", textContent: k }), ...opts.map((o, i) => {
+  for (const drawn of row.querySelectorAll(":scope > :not(.other)")) drawn.remove(); // the field stays in place, and so keeps the keyboard
+  row.prepend(k === "profile" ? profilesLabel() : el("span", { className: "k", textContent: k }), ...opts.map((o, i) => {
     const on = o.value === OTHER ? custom : start[k] === o.value, at = keys[i];
     const mine = k === "profile" && on && overridden();
     const key = at >= 0 ? o.label[at].toLowerCase() : null;
@@ -6210,17 +6210,16 @@ function drawRow(row) {
     b.onmousedown = (e) => e.preventDefault();
     b.onclick = () => choose(row, i);
     return b;
-  }), other);
+  }));
 }
 function choose(row, i) {
   const o = row._opts[i];
   if (!o) return;
   if (o.value === OTHER) {
-    const other = row.querySelector(".other");
-    other.hidden = false;
-    other.value = "";
-    return other.focus();
+    otherModel.hidden = false;
+    return otherModel.focus();
   }
+  if (row.dataset.k === "model") otherModel.value = ""; // the option picked is the model, not the name being typed
   setPick(row.dataset.k, o.value);
   drawStarter();
   if (document.activeElement !== row) row.focus();
@@ -6244,12 +6243,20 @@ for (const row of starter.querySelectorAll(".pick")) {
     if (e.key === "Enter") { e.preventDefault(); $("start-prompt").focus(); }
   });
 }
-// the model row's field for another model's name
+// The model row's field for another model's name: shown while it has the keyboard, and the name in it taken as it goes.
+const otherModel = starter.querySelector(".other");
+function takeOtherModel() {
+  const name = otherModel.value.trim();
+  otherModel.hidden = true;
+  otherModel.value = "";
+  if (!name) return;
+  setPick("model", name);
+  drawStarter();
+}
+otherModel.addEventListener("blur", () => { if (document.activeElement !== otherModel) takeOtherModel(); }); // still active: the window lost the keyboard
 function otherModelKey(row, e) {
-  const other = e.target, name = other.value.trim();
-  if (e.key === "Enter" && !e.ctrlKey) { e.preventDefault(); if (name) setPick("model", name); other.hidden = true; drawStarter(); row.focus(); }
-  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); other.hidden = true; row.focus(); }
-  else if (e.key === "Enter" && e.ctrlKey && name) setPick("model", name); // and on to the start
+  if (e.key === "Enter" && !e.ctrlKey) { e.preventDefault(); row.focus(); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); otherModel.value = ""; row.focus(); }
 }
 
 // ---- the keyboard in the line and the first prompt; ctrl+enter starts from anywhere in the form, esc folds it away
@@ -6279,6 +6286,8 @@ starter.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.ctrlKey && !e.altKey) { e.preventDefault(); startSession(); }
 });
 starter.querySelector(".go").onclick = () => startSession();
+// a press takes no keyboard: the model's field going at it would move the button from under the pointer before the click
+for (const b of starter.querySelectorAll(".foot button")) b.onmousedown = (e) => e.preventDefault();
 // a phone has no file to paste or drop: its own picker gives one, which goes in as a dropped file does
 const picker = starter.querySelector(".foot [type=file]");
 starter.querySelector(".upload").onclick = () => picker.click();
@@ -6301,7 +6310,8 @@ async function openStarter(repo = null) {
   if (card.open) return (card.open = false);
   card.open = true;
   Object.assign(start, { project: null, taken: false, hl: 0, typedDir: null, touched: new Set() });
-  $("start-line").value = "";
+  $("start-line").value = otherModel.value = "";
+  otherModel.hidden = true;
   $("start-projects").replaceChildren(); // a start submitted before the offers are read again finds no project picked
   say("");
   const hosts = answering(), at = start.at = acted, asked = start.asked = new Map(hosts.map((h) =>
@@ -6316,6 +6326,7 @@ async function openStarter(repo = null) {
     mergeProjects();
     if (start.offers.size > 1 && (start.at !== at || acted !== at)) return findProjects(pick);
     Object.assign(start, { project: null, taken: false, hl: 0, typedDir: null, touched: new Set() });
+    otherModel.value = "";
     pickProject(null);
     findProjects();
     $("start-line").focus();
@@ -6336,6 +6347,7 @@ async function openStarter(repo = null) {
 // will be until the session lands there, its arrival washed; one the hub refused or that failed stays, in the alarm
 // colour, saying why. Nothing takes you to it.
 async function startSession() {
+  if (document.activeElement === otherModel) otherModel.closest(".pick").focus(); // which takes the name in it
   const profile = profileNamed(start.profile);
   if (!start.project) return say("not started: no project picked", true);
   if (!profile) return say(`not started: ${start.host} offers no profile to start under`, true);
