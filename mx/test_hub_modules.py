@@ -9,7 +9,7 @@ import pytest
 
 HUB = Path(__file__).resolve().parent / "hub"
 ORDER = ("unix_http", "loads", "disk", "kept", "sources", "pages", "owner", "peers", "panes", "handoff", "starts", "moves",
-         "queue", "units")
+         "queue", "units", "search")
 """The modules, from the one that imports no other to the one that may import them all; the rest of the hub is its script still."""
 
 
