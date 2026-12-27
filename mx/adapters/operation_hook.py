@@ -92,12 +92,12 @@ def proc(pid: int | str) -> Path:
     return PROC / str(pid)
 
 
-def above(pid: int | None = None) -> Iterator[tuple[int, list[str]]]:
-    """Each process above this one, or above `pid`, nearest first, with its command line. Above a command under `job` is
-    what is above the caller of that job, some of which may have ended, and not the tmux server its runner is in. `MX_ABOVE`
-    names those above the command that this one asks for."""
-    named = os.environ.get("MX_ABOVE") if pid is None else None
-    yield from climbed(map(int, named.split()) if named else parents(pid or os.getpid()))
+def above() -> Iterator[tuple[int, list[str]]]:
+    """Each process this command runs under, nearest first, with its command line. For one under `job` they are those above
+    the caller of that job, some of which may have ended, and not the tmux server its runner is in. `MX_ABOVE` names those
+    of the command that this one asks for."""
+    named = os.environ.get("MX_ABOVE")
+    yield from climbed(map(int, named.split()) if named else parents(os.getpid()))
 
 
 def climbed(processes: Iterable[int]) -> Iterator[tuple[int, list[str]]]:
@@ -107,12 +107,13 @@ def climbed(processes: Iterable[int]) -> Iterator[tuple[int, list[str]]]:
         except OSError:  # it has ended
             continue
         yield over, argv
-        if argv[2:3] == ["__exec"] and Path(argv[1]).name == "job":
+        if argv[2:3] == ["__exec"] and len(argv) > 3 and Path(argv[1]).name == "job":
             yield from climbed(callers(over, argv[3]))
             return
 
 
 def parents(pid: int) -> Iterator[int]:
+    """The processes above one, nearest first, a job's runner and its tmux server among them."""
     with contextlib.suppress(OSError):  # it has ended
         while (pid := int((proc(pid) / "stat").read_text().rpartition(")")[2].split()[1])) > 1:
             yield pid
@@ -124,13 +125,16 @@ def callers(runner: int, job: str) -> list[int]:
         given = dict(line.partition("=")[::2] for line in (proc(runner) / "environ").read_text(errors="replace").split("\0"))
     except OSError:  # it has ended
         return []
+    if not (jobs := given.get("JOB_STATE_DIR")):
+        return []
+    kept = Path(jobs) / job / "above"
     # The caller writes them down as the command starts, and ends no sooner.
-    return kept(given, job) or [*parents(int(given.get("JOB_CALLER") or 0))] or kept(given, job)
+    return pids(kept) or [*parents(int(given.get("JOB_CALLER") or 0))] or pids(kept)
 
 
-def kept(given: dict[str, str], job: str) -> list[int]:
+def pids(file: Path) -> list[int]:
     try:
-        return [int(pid) for pid in (Path(given.get("JOB_STATE_DIR", "")) / job / "above").read_text().split()]
+        return [int(pid) for pid in file.read_text().split()]
     except OSError:
         return []
 

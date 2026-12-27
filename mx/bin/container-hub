@@ -4520,7 +4520,7 @@ def registered(session: str, adapter, shell: int | None) -> tuple[dict | None, s
     deadline, seen = time.monotonic() + START_WAIT, None
     while True:
         live = registry()
-        seen = live.get(session) if shell is None else next((e for e in live.values() if shell in (e["pid"], *(pid for pid, _ in front_end.base_harness.above(e["pid"])))), None)
+        seen = live.get(session) if shell is None else next((e for e in live.values() if shell in (e["pid"], *front_end.base_harness.parents(e["pid"]))), None)
         if seen and (shell is not None or seen["status"] not in ("starting", *RUNNING)):
             return seen, ""
         if time.monotonic() > deadline:

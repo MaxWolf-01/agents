@@ -24,7 +24,8 @@ def seen_from_9(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Tree:
             (tmp_path / str(pid) / "stat").write_text(f"{pid} (a (name) S {parent} 0")
             (tmp_path / str(pid) / "cmdline").write_text("\0".join([*command.split(), ""]))
             (tmp_path / str(pid) / "environ").write_text(f"JOB_STATE_DIR={tmp_path}/jobs\0JOB_CALLER=5\0")
-        return [pid for pid, _ in base_harness.above(9)]
+        monkeypatch.setattr(operation_hook.os, "getpid", lambda: 9)
+        return [pid for pid, _ in base_harness.above()]
     return seen
 
 
@@ -65,12 +66,24 @@ def test_what_left_its_job_or_runs_in_a_tmux_server_begun_there_is_under_no_sess
     assert seen_from_9({4: SESSION[4], 3: UNDER_JOB[3], 7: (1, "tmux"), 9: (7, "pickup.py")}) == [7]
 
 
-def test_a_runner_that_ended_meanwhile_leads_nowhere(seen_from_9: Tree) -> None:
-    assert seen_from_9({9: (1, "sh")}) == []
-    assert operation_hook.callers(77, "build") == []
+def test_an_outer_job_that_is_gone_leaves_those_the_inner_one_recorded_through_it(seen_from_9: Tree, tmp_path: Path) -> None:
+    recorded(tmp_path, "build", "8 6 4\n")
+    assert seen_from_9({4: SESSION[4], **UNDER_JOB}) == [3, 4]
 
 
-def test_a_runner_of_an_older_job_that_says_neither_leads_nowhere(seen_from_9: Tree, tmp_path: Path) -> None:
-    assert seen_from_9({9: (1, "sh"), 3: UNDER_JOB[3]}) == []
-    (tmp_path / "3/environ").write_text("HOME=/home/max\0")
-    assert operation_hook.callers(3, "build") == []
+def test_the_parents_of_a_process_are_the_runner_and_tmux_which_is_what_its_pane_is_told_by(seen_from_9: Tree, tmp_path: Path) -> None:
+    recorded(tmp_path, "build", "4\n")
+    seen_from_9({4: SESSION[4], **UNDER_JOB})
+    assert [*base_harness.parents(9)] == [3, 2]
+
+
+@pytest.mark.parametrize("environ", ["HOME=/home/max\0", None], ids=["of an older job", "that ended meanwhile"])
+def test_a_runner_that_does_not_say_whose_its_job_is_leads_nowhere(
+        seen_from_9: Tree, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, environ: str | None) -> None:
+    monkeypatch.chdir(tmp_path / "jobs" if (tmp_path / "jobs").exists() else tmp_path)
+    recorded(tmp_path, "build", "4\n")
+    seen_from_9({4: SESSION[4], **UNDER_JOB})
+    (tmp_path / "3/environ").unlink()
+    if environ:
+        (tmp_path / "3/environ").write_text(environ)
+    assert [pid for pid, _ in base_harness.above()] == [3]
