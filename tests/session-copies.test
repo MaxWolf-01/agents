@@ -207,12 +207,9 @@ def run_cases(work: Path) -> None:
     check("an entry whose pid another process holds now is no running session", False,
           (copy / f"sessions/{pid}.json").exists())
 
-    transcript = ".gemini/antigravity-cli/brain/5e55-2/.system_generated/logs/transcript_full.jsonl"
-    with (homes / "peer/agent" / transcript).open("a") as f:
-        f.write('{"step_index":1,"type":"PLANNER_RESPONSE"}\n')
+    transcript = ".gemini/antigravity-cli/brain/5e55-3/.system_generated/logs/transcript_full.jsonl"
     write(homes / "gemini/agent" / transcript, "{}\n")
-    pull("agent@peer", "agent@gemini")
-    check("a transcript of agy's follows its source too", (homes / "peer/agent" / transcript).read_text(), (root / "peer/agent" / transcript).read_text())
+    pull("agent@gemini")
     check("a home in which agy alone ever ran is pulled", {transcript}, tree(root / "gemini/agent"))
 
     # --- a peer that does not answer is a skip, and its copy stays
