@@ -30,13 +30,13 @@ class World:
     def __init__(self, machine: Machine, run: Callable[..., subprocess.CompletedProcess]) -> None:
         self.machine, self.run, self.now, self.began = machine, run, 1.8e9, 1.8e9
         self.read_at: dict[str, float] = {}  # when each session's prompt was last read or written
+        self.left: set[str] = set()  # what renewals asked, each of which leaves an entry of its own that ends with its question
         self.lives, self.size = 3600, 500_000
         self.asked: list[tuple[int, list[str], dict[str, str], str]] = []  # each renewal: the minute, its command, environment and directory
-        self.prompts: list[str] = []
         self.fails = ""
 
-    def session(self, kind: type[Harness] = Claude, turns: bool = True) -> Harness:
-        session = self.machine.start(kind)
+    def session(self, kind: type[Harness] = Claude, turns: bool = True, context: str = "") -> Harness:
+        session = self.machine.start(kind, context)
         (session.proc / "environ").write_text(f"HOME={self.machine.home}\0CLAUDE_CONFIG_DIR={session.pages()}\0PATH=/its/own=path\0")
         if turns:
             self.turn(session)
@@ -66,10 +66,10 @@ class World:
 
     def ran(self, command: list[str], input: str, env: dict[str, str], cwd: object, **_: object) -> subprocess.CompletedProcess:
         self.asked.append((round((self.now - self.began) / MINUTE), command, env, str(cwd)))
-        self.prompts.append(input)
         if self.fails:
             return subprocess.CompletedProcess(command, 1, "", self.fails)
-        used = self.call(command[command.index("--fork") + 1])
+        used = self.usage(self.size, 300) if input in self.left else self.call(command[command.index("--fork") + 1])
+        self.left.add(input)
         return subprocess.CompletedProcess(command, 0, json.dumps({"result": "ok", "usage": used, "cost_usd": 0.1}), "")
 
     def until(self, minute: float, awake: bool = True, **given: float) -> None:
@@ -122,12 +122,6 @@ def test_a_session_that_goes_on_within_an_hour_of_the_last_of_four_renewals_find
         (at * MINUTE, 500_000, 300, False, 0.1) for at in renewed_at]
     record = base_harness.by_context(session.context)
     assert (pause["session"], pause["code"], pause["context"], pause["size"]) == (record["id"], record["code"], session.context, 500_302)
-
-
-def test_no_two_renewals_ask_the_same_since_the_second_would_read_what_the_first_left_in_the_cache(world: World) -> None:
-    world.session()
-    world.until(200)
-    assert len(set(world.prompts)) == 4
 
 
 def test_the_number_and_the_time_of_the_renewals_are_a_setting(world: World) -> None:
@@ -189,6 +183,17 @@ def test_a_pause_that_nobody_ended_is_written_down_and_read_back(world: World) -
     assert (world.shown()["ended"], len(world.shown("--days", "3")["ended"])) == ([], 1)
 
 
+def test_a_session_closed_and_resumed_without_a_word_goes_on_with_its_pause(world: World) -> None:
+    session = world.session()
+    world.until(55)
+    session.killed()
+    world.until(65)
+    world.session(turns=False, context=session.context).resume(session.context)
+    world.until(120)
+    assert world.renewed_at == [50, 100]
+    assert ([len(pause["renewals"]) for pause in world.shown()["open"]], world.shown()["ended"]) == ([2], [])
+
+
 def small(world: World) -> None:
     world.size = 59_000
     world.session()
@@ -208,8 +213,7 @@ def cleared(world: World) -> None:
 
 
 def compacted(world: World) -> None:
-    session = world.session()
-    lines(session.transcript(), {"type": "system", "subtype": "compact_boundary"})
+    compacts(world.session())
 
 
 def at_work(world: World) -> None:
@@ -220,6 +224,12 @@ def unrecorded(world: World) -> None:
     world.session()
     for record in base_harness.records().glob("*.json"):
         record.unlink()
+
+
+def in_print_mode(world: World) -> None:
+    session = world.session()
+    entry = session.pages() / "sessions" / f"{session.pid}.json"
+    entry.write_text(json.dumps(json.loads(entry.read_text()) | {"entrypoint": "sdk-cli"}))
 
 
 def held_by_another(world: World) -> None:
@@ -233,7 +243,7 @@ def of(kind: type[Harness], world: World) -> None:
     world.session(kind, turns=False).turn()
 
 
-@pytest.mark.parametrize("left_alone", [small, short_lived, closed, cleared, compacted, at_work, unrecorded, held_by_another, partial(of, Agy), partial(of, Pi)],
+@pytest.mark.parametrize("left_alone", [small, short_lived, closed, cleared, compacted, at_work, unrecorded, in_print_mode, held_by_another, partial(of, Agy), partial(of, Pi)],
                          ids=lambda case: case.args[0].name if isinstance(case, partial) else case.__name__)
 def test_what_has_no_cache_worth_keeping_is_left_alone(world: World, left_alone: Callable[[World], None]) -> None:
     left_alone(world)
@@ -241,14 +251,28 @@ def test_what_has_no_cache_worth_keeping_is_left_alone(world: World, left_alone:
     assert (world.asked, world.shown()["open"], world.shown()["ended"]) == ([], [], [])
 
 
-@pytest.mark.parametrize("ends, how", [(lambda session: session.clear(), "closed"), (lambda session: lines(session.transcript(), {"type": "system", "subtype": "compact_boundary"}), "compacted")],
-                         ids=["cleared", "compacted"])
-def test_a_context_that_is_cleared_or_compacted_ends_its_pause(world: World, ends: Callable[[Harness], object], how: str) -> None:
+def compacts(session: Harness) -> None:
+    lines(session.transcript(), {"type": "system", "subtype": "compact_boundary"})
+
+
+@pytest.mark.parametrize("ends, goes_on, how", [(Claude.clear, False, "closed"), (compacts, False, "compacted"), (compacts, True, "compacted")],
+                         ids=["cleared", "compacted", "compacted and gone on with before the next pass"])
+def test_a_context_that_is_cleared_or_compacted_ends_its_pause(world: World, ends: Callable[[Claude], object], goes_on: bool, how: str) -> None:
     session = world.session()
     world.until(60)
     ends(session)
-    world.until(200)
-    assert (world.renewed_at, [pause["how"] for pause in world.shown()["ended"]]) == ([50], [how])
+    if goes_on:
+        world.read_at.clear()  # whose prompt is a new one
+        world.turn(session)
+    world.until(100)
+    assert (world.renewed_at, [(pause["how"], pause["found"]) for pause in world.shown()["ended"]]) == ([50], [(how, None)])
+
+
+def test_a_session_that_waits_for_its_users_word_is_renewed(world: World) -> None:
+    session = world.session()
+    session.registers("waiting")
+    world.until(60)
+    assert world.renewed_at == [50]
 
 
 def test_a_renewal_that_failed_is_tried_again_while_the_cache_lives(world: World) -> None:

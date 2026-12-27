@@ -10,9 +10,10 @@ is a fork of the session that is asked for one word: it reads the whole context,
 leaves nothing in the session.
 
 `renew` is one pass, for a timer to run every 5 minutes. A session's pause begins with its last call. `renew` renews the
-cache of an open session at each --every minutes of a pause, --times times at most, and never again in that pause once
-a renewal found the cache gone. It leaves alone a session under 60,000 tokens, one whose cache was written for less than --every, one
-of a base harness whose cache has no lifetime to set, and one mx keeps no record of (`sessions records`).
+cache of an open session that is idle, or waits for its user's word, at each --every minutes of a pause, --times times
+at most, and never again in that pause once a renewal found the cache gone. It leaves alone a session under 60,000
+tokens, one whose cache was written for less than --every, one of a base harness whose cache has no lifetime to set, and
+one mx keeps no record of (`sessions records`).
 
 Every pass writes down the pauses that are open in `~/.local/state/mx/idle-caches/open.json`, and adds each that ended after --every
 minutes or more to `pauses.jsonl` beside it. `show` reads both.
@@ -59,7 +60,7 @@ from transcripts import loaded  # noqa: E402
 
 TIMES, EVERY = 4, 50.0  # renewals of a pause, and the minutes of idleness before each
 WORTH = 60_000  # tokens of context from which a renewal is worth its run
-LIMIT = 180  # seconds a renewal may take, which one that writes the context anew can come near
+LIMIT = 180  # seconds a renewal may take
 SILENT = 900  # seconds without a pass from which `show` says that nothing runs them
 # With the time in it, so that each renewal reads the session's own cache: one that asks as the last did reads what that one left.
 ASKS = "Reply with ok and nothing else. The time is {:.0f}."
@@ -81,10 +82,9 @@ def show(days: float = 1, json_: Annotated[bool, tyro.conf.arg(name="json")] = F
         plain: Print it without colours, as where stdout is no terminal.
     """
     now, last = time.time(), last_pass()
-    log = place() / ENDED
-    # by its beginning, since a pass that was killed as it wrote one down writes it again
-    ended = {(pause["context"], pause["since"]): pause for pause in loaded(log.read_text().splitlines() if log.exists() else ()) if pause["ended"] > now - days * 86400}
-    kept = last | {"stopped": stopped(), "open": [pause | {"warm_until": touched(pause) + pause["lives"]} for pause in last["open"]], "ended": list(ended.values())}
+    goes_on = {(pause["context"], pause["since"]) for pause in last["open"]}
+    ended = [pause for which, pause in written_down().items() if which not in goes_on and pause["ended"] > now - days * 86400]
+    kept = last | {"stopped": stopped(), "open": [pause | {"warm_until": touched(pause) + pause["lives"]} for pause in last["open"]], "ended": ended}
     if json_:
         print(json.dumps(kept))
         return
@@ -142,18 +142,21 @@ def follow(pauses: list[dict], sessions: "dict[str, Idle]", open_contexts: set[s
     seen = [settled(pause, pause["context"] in open_contexts, now) for pause in pauses]
     still = [pause for pause in seen if not pause["ended"]]
     known = {pause["context"] for pause in still}
-    return still + [idle.pause() for context, idle in sessions.items() if context not in known], [pause for pause in seen if pause["ended"]]
+    begun = [idle.pause() for context, idle in sessions.items() if context not in known]
+    before = written_down() if begun else {}
+    return still + [pause | {"renewals": before.get((pause["context"], pause["since"]), pause)["renewals"]} for pause in begun], [pause for pause in seen if pause["ended"]]
 
 
 def settled(pause: dict, is_open: bool, now: float) -> dict:
     """The pause with how it ended, where it has."""
     calls = list(takewhile(lambda call: call.at >= pause["since"], calls_of(pause["harness"], Path(pause["home"]), pause["context"])))
-    if calls and calls[0].at > pause["since"]:
-        first = next(call for call in reversed(calls) if call.at > pause["since"])
-        return pause | {"ended": first.at, "how": "went on", "found": {"read": first.read, "wrote": first.wrote, "cold": base_harness.cold(first.read, first.wrote)}}
-    if not is_open:
-        return pause | {"ended": now, "how": "closed"}
-    return pause if calls else pause | {"ended": now, "how": "compacted"}
+    if calls and calls[-1].at == pause["since"]:
+        if len(calls) > 1:
+            first = calls[-2]
+            return pause | {"ended": first.at, "how": "went on", "found": {"read": first.read, "wrote": first.wrote, "cold": base_harness.cold(first.read, first.wrote)}}
+        return pause if is_open else pause | {"ended": now, "how": "closed"}
+    # where the context goes on, the call the pause began with lies before a compaction
+    return pause | {"ended": now, "how": "compacted" if calls or is_open else "closed"}
 
 
 def due(pause: dict, now: float, times: int, every: float) -> bool:
@@ -171,7 +174,7 @@ def touched(pause: dict) -> float:
 
 @dataclass(frozen=True)
 class Idle:
-    """An open session whose turn is over, and whose cache is worth keeping."""
+    """An open session that is not at work, and whose cache is worth keeping."""
 
     session: base_harness.LiveSession
     record: dict
@@ -193,7 +196,7 @@ def idle_sessions(every: float) -> tuple[dict[str, Idle], set[str]]:
         if not record or (state := base_harness.state_of(record, processes)) == "ended":
             continue
         open_contexts.add(session.id)
-        if state in ("idle", "background") and (last := next(calls_of(base_harness.harness_of(session), session.home, session.id), None)):
+        if state in ("idle", "background", "waiting") and (last := next(calls_of(base_harness.harness_of(session), session.home, session.id), None)):
             if last.size >= WORTH and last.lives > every:
                 found[session.id] = Idle(session, record, last)
     return found, open_contexts
@@ -238,6 +241,13 @@ def stopped() -> bool:
 
 def last_pass() -> dict:
     return {"at": None, "every": EVERY, "times": TIMES, "open": []} | base_harness.loaded_json(place() / OPEN)
+
+
+def written_down() -> dict[tuple[str, float], dict]:
+    """The pauses that ended, by their context and beginning. One whose session was closed and resumed without a word ends twice, and
+    the last holds what the first did."""
+    log = place() / ENDED
+    return {(pause["context"], pause["since"]): pause for pause in loaded(log.read_text().splitlines() if log.exists() else ())}
 
 
 def keep(pauses: list[dict], times: int, every: float) -> None:

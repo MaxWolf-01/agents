@@ -44,6 +44,7 @@ class Model(BaseHTTPRequestHandler):
     is meant: https://docs.claude.com/en/api/messages-streaming, else https://ai.google.dev/api/generate-content."""
 
     heard: list[str] = []  # the whole conversation at each call of a session's
+    opened: list[tuple] = []  # what each of Anthropic's prompts begins with: the model, the tools on offer, and the system prompt but the line for its bill
     usage = {"input_tokens": 17, "cache_read_input_tokens": 4321, "cache_creation_input_tokens": 0, "output_tokens": 5}  # that each answer of Anthropic's reports
 
     def do_GET(self) -> None:
@@ -57,6 +58,7 @@ class Model(BaseHTTPRequestHandler):
         turns = asked.get("messages" if anthropic else "contents") or [{}]
         if asked.get("tools"):  # a session's own call, where the one that titles it is offered none
             self.heard.append(json.dumps(turns))
+            self.opened.append((asked.get("model"), asked["tools"], [text for part in asked.get("system") or [] if "x-anthropic-billing-header" not in (text := part["text"])]))
         last = json.dumps(turns[-1])
         ran = "tool_result" in last or "functionResponse" in last
         command = m[1] if (m := re.search(r"run: ((?:\./|sessions )[\w ./-]+)", last)) and not ran else ""
@@ -311,6 +313,7 @@ def kind(request: pytest.FixtureRequest) -> type[Real]:
 def host(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[..., None]) -> Iterator[Callable[..., Real]]:
     """Starts a base harness on a host that has each one installed here set up."""
     Model.heard.clear()
+    Model.opened.clear()
     model = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=model.serve_forever, daemon=True).start()
     (own_home / "work").mkdir()
@@ -553,7 +556,7 @@ def test_where_no_record_can_be_kept_the_session_goes_on_and_says_so(start: Call
 @pytest.mark.skipif(not THERE[Claude], reason="needs claude")
 @pytest.mark.starts_process
 def test_a_renewal_reads_the_whole_of_an_idle_session_and_leaves_no_trace_in_it(host: Callable[..., Real], own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`idle-caches renew` by its path, 0.6 seconds into a pause."""
+    """`idle-caches renew` by its path. The API's cache is of a prompt's beginning, so a fork that begins as the session did reads it."""
     monkeypatch.setattr(Model, "usage", {"input_tokens": 2, "cache_read_input_tokens": 90_000, "cache_creation_input_tokens": 50, "output_tokens": 5,
                                          "cache_creation": {"ephemeral_1h_input_tokens": 50, "ephemeral_5m_input_tokens": 0}})
     settings, hooked = own_home / ".claude/settings.json", own_home / "hooked"
@@ -567,10 +570,11 @@ def test_a_renewal_reads_the_whole_of_an_idle_session_and_leaves_no_trace_in_it(
     command = [str(ROOT / "mx/bin/idle-caches")]
     until(lambda: any(b'"turn_duration"' in text for text in kept().values()), lambda: "the turn's last line is not in the transcript")
     record, before, heard = session.record(), kept(), len(Model.heard)
-    renewed = subprocess.run([*command, "renew", "--every", "0.01"], capture_output=True, text=True, timeout=60)
+    renewed = subprocess.run([*command, "renew", "--every", "0.0001"], capture_output=True, text=True, timeout=60)
     assert renewed.stdout.startswith(f"{record['code']}: ") and "renewed: read 90,000, wrote 50" in renewed.stdout, renewed
     [asked] = Model.heard[heard:]
     assert "said first" in asked and "Reply with ok" in asked
+    assert Model.opened[-1] == Model.opened[-2]
     after = kept()
     assert {str(path): (before.get(path, b"")[-400:], after.get(path, b"")[-400:]) for path in before.keys() | after.keys() if before.get(path) != after.get(path)} == {}
     [pause] = json.loads(subprocess.run([*command, "show", "--json"], capture_output=True, text=True, check=True).stdout)["open"]
