@@ -954,8 +954,10 @@ def session_log(agent: Path, memo: dict, wait: bool = False) -> tuple[str, dict[
     """The refs of an agent repo, as `git for-each-ref` lists them, and the tickets each session's commits there
     touched, the most recent first, from the `Session:` trailers on every branch: once per read of the hub, as git last
     gave them (BEHIND), asked again once a file git keeps the refs in has changed. One repo's worktrees share it."""
-    repo = git_dir(agent) or agent
-    return once(memo, (repo, "log"), lambda: BEHIND.get(("log", repo), refs_stamp(agent), lambda: read_log(agent, repo), ("", {}), wait))
+    def asked() -> tuple[str, dict[str, list[str]]]:
+        repo = git_dir(agent) or agent
+        return BEHIND.get(("log", repo), refs_stamp(agent), lambda: read_log(agent, repo), ("", {}), wait)
+    return once(memo, (agent, "log"), asked)
 
 
 def read_log(agent: Path, repo: Path) -> tuple[str, dict[str, list[str]]]:
@@ -1019,7 +1021,7 @@ def git_dir(agent: Path) -> Path | None:
 def session_tickets(agent: Path, session: str, memo: dict, wait: bool = False) -> list[str]:
     """The tickets a session's commits in an agent repo touched, the most recent first (session_log): a reader of the log
     of its own, so that a commit has the unit of the session that made it read again alone."""
-    return once(memo, (git_dir(agent) or agent, "log", session), lambda: session_log(agent, memo, wait)[1].get(session, []))
+    return once(memo, (agent, "log", session), lambda: session_log(agent, memo, wait)[1].get(session, []))
 
 
 RUNNING = ("busy", "background")
@@ -3097,9 +3099,7 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     for key in keys:
         if key in again:
             try:
-                with WATCH.reading(key):
-                    view, digest = kept_view(key, live, memo)
-                    read = view and with_live(view, live, contexts, jobs, COMMON["unread"], memo), digest
+                read = WATCH.read(key, lambda key=key: unit_row(key, live, contexts, jobs, memo))
                 if key in STALE and looking.unanswered:
                     STALE[key] = STALE.pop(key)  # the last in line: what it had stands until the answer comes
                 else:
@@ -3139,6 +3139,12 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     return {"units": rail_order(units), "usage": limits, "spender": COMMON["spender"],
             "agent_hours": (hours := COMMON["agent_hours"]) and hours | {"purposes": COMMON["purposes"]},
             "judged": COMMON["judged"]}, details
+
+
+def unit_row(key: str, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, list[dict]], memo: dict) -> tuple[dict | None, str | None]:
+    """A unit as ROWS holds it."""
+    view, digest = kept_view(key, live, memo)
+    return view and with_live(view, live, contexts, jobs, COMMON["unread"], memo), digest
 
 
 def forget_shared() -> None:
@@ -3230,27 +3236,27 @@ def unit_inputs(key: str, live: dict[str, dict], memo: dict) -> tuple:
     """Everything unit_view reads a unit from, as cheaply as a change shows: a stamp for each file, and the value of
     what the units share (the registry, the trackers, the tickets the session committed on). It may hold more than unit_view reads,
     which costs a build too many, but never less, which would keep a view gone stale."""
-    at, data, plan = unit_plan(key)
-    if data is None:
+    at, plan, trackers = once(memo, (key, "trackers"), lambda: trackers_read(key, memo))
+    if plan is None:
         return (at,)
     session, _, files, dirs = plan
-    return (at,
-            once(memo, (key, "trackers"), lambda: trackers_read(key, memo)),
+    return (at, trackers,
             tuple((stamp_once(f, memo), watched(record)) for f, record in files),
             tuple(page_dir_inputs(*d, memo) for d in dirs),
             live.get(session) if session else None,
             session and transcript_inputs(session, memo))
 
 
-def trackers_read(key: str, memo: dict) -> tuple | None:
-    """What a unit's view reads of each tracker its pages sit in: a reader of the trackers and the logs of its own, so that a
-    ticket no page or commit of the unit names has the unit read again no more than any other file does."""
-    _, data, plan = unit_plan(key)
+def trackers_read(key: str, memo: dict) -> tuple[tuple | None, tuple | None, tuple]:
+    """A unit's state file (its stamp, the paths it names), and what the unit's view reads of each tracker its pages sit in: a
+    reader of the trackers and the logs of its own, so that a ticket no page or commit of the unit names has the unit read
+    again no more than any other file does."""
+    at, data, plan = unit_plan(key)
     if data is None:
-        return None
+        return at, None, ()
     session, roots, _, _ = plan
-    return tuple((root, is_dir(root), tracker_reads(tracker_of(agent, memo), session and session_tickets(agent, session, memo), root, data),
-                  is_file(board)) for root, agent, board in roots)
+    return at, plan, tuple((root, is_dir(root), tracker_reads(tracker_of(agent, memo), session and session_tickets(agent, session, memo), root, data),
+                            is_file(board)) for root, agent, board in roots)
 
 
 def tracker_reads(tracker: Tracker | None, committed: list[str] | None, root: str, data: dict) -> tuple | None:
@@ -3330,13 +3336,15 @@ def stamp_once(path: str, memo: dict) -> tuple | None:
 
 CWDS: dict[Path, tuple] = {}
 """The directory each transcript records its session running in, with the transcript's stamp when it was read and its adapter."""
+RESUMES: dict[str, tuple] = {}
+"""The command that resumes each session, by what it was read from: its transcripts, and the directories they record."""
 
 
 def transcript_inputs(session: str, memo: dict) -> tuple:
     """What a unit's view reads of its session's transcripts: the newest and what it says, the directory each records with
     whether it is there, and the command that resumes the session, which goes to one. What they say rather than their
     stamps: a transcript grows at every step of a turn, and mostly says what it did."""
-    said, written = transcript_read(session, memo), []
+    said, written, read = transcript_read(session, memo), [], []
     paths = transcripts_of(session, memo)
     for p in paths:
         hit = CWDS.get(p)
@@ -3345,8 +3353,11 @@ def transcript_inputs(session: str, memo: dict) -> tuple:
         if not hit or hit[0] != rests:
             hit = CWDS[p] = rests, adapter.started_in(p)[0], adapter
         written.append((str(p), hit[1], bool(hit[1]) and is_dir(hit[1])))
+        read.append(rests)
+    if (resume := RESUMES.get(session)) is None or resume[0] != (written, read):
+        resume = RESUMES[session] = (written, read), front_end.resume_line(session, paths)
     path = transcripts.get(session)
-    return path and str(path), said, tuple(written), front_end.resume_line(session, paths)
+    return path and str(path), said, tuple(written), resume[1]
 
 
 WATCHED: dict[str, tuple] = {}
@@ -7008,22 +7019,16 @@ class Watch:
 
     def read(self, reader, read):
         """read(), listening for changes to what it looked at, as `reader`'s."""
-        with self.reading(reader):
-            return read()
-
-    @contextmanager
-    def reading(self, reader):
-        """The block, listening for changes to what it looked at, as `reader`'s."""
         if not self.on:
-            yield
-            return
-        outer, looking.reader = getattr(looking, "reader", None), reader
+            return read()
+        outer = getattr(looking, "reader", None), getattr(looking, "current", None)
+        looking.reader, looking.current = reader, (looks := Looks())
         try:
-            with recording() as looks:
-                yield
+            got = read()
         finally:
-            looking.reader = outer
+            looking.reader, looking.current = outer
         self.keep(reader, looks)
+        return got
 
     def settled(self) -> None:
         """A read is done: the readers of each directory first watched while it ran are read once more."""
