@@ -883,7 +883,7 @@ def tracker_at(agent: Path | None, wait: bool = False) -> Tracker | None:
 
 
 def tracker_data(agent: Path) -> dict:
-    run = subprocess.run([TRACKER, "data"], cwd=agent.parent, capture_output=True, text=True, check=False, timeout=ASK_WAIT)
+    run = subprocess.run([TRACKER, "data"], cwd=agent.parent, capture_output=True, text=True, check=False, timeout=ASK_WAIT, env=git_env())
     if run.returncode != 0:
         raise RuntimeError(f"tracker data in {agent.parent} failed: {run.stderr.strip()[:300]}")
     return json.loads(run.stdout)
@@ -906,9 +906,22 @@ def tracker_of(agent: Path, memo: dict) -> Tracker | None:
 TICKET_PATH = re.compile(r"(?:tickets/([^/]+)\.md|(?:show|prototypes)/([^/]+)/.*|diffviews/([^/]+)\.html)$")
 
 
+# git runs commands a repo's own config names, and the hub runs git in repos it does not trust. A clone brings no .git/config,
+# but it can hold a directory shaped as a bare repo, config and all, which git reads as one unless told not to: git_env.
+# A repo unpacked from an archive does bring its .git/config. For the hub's own reads these switch off what they would run of it.
+GIT_UNTRUSTED = ("-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat", "-c", "log.showSignature=false")
+
+
+def git_env() -> dict[str, str]:
+    """The environment for git, and for what runs git for the hub: no bare repo is read that was not named as one."""
+    n = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+    return {**os.environ, "GIT_CONFIG_COUNT": str(n + 1), f"GIT_CONFIG_KEY_{n}": "safe.bareRepository", f"GIT_CONFIG_VALUE_{n}": "explicit"}
+
+
 def git(cwd: Path, *args: str, timeout: float | None = None, strict: bool = False) -> str:
     """git's output, "" where it fails; `strict`, a failure raised instead, for an answer "" would read as empty."""
-    run = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, check=False, timeout=timeout)
+    run = subprocess.run(["git", "-C", str(cwd), *GIT_UNTRUSTED, *args], capture_output=True, text=True, check=False, timeout=timeout,
+                         env=git_env())
     if strict and run.returncode != 0:
         raise RuntimeError(f"git {args[0]} in {cwd} failed: {run.stderr.strip()[:300]}")
     return run.stdout if run.returncode == 0 else ""
@@ -1636,7 +1649,8 @@ def retired(path: Path) -> tuple[Path, bytes, str] | None:
         sha = git(agent, "log", "-1", "--format=%h", "--diff-filter=D", "--", str(rel)).strip()
         if not sha:
             continue
-        shown = subprocess.run(["git", "-C", str(agent), "cat-file", "blob", f"{sha}^:{rel}"], capture_output=True, check=False)
+        shown = subprocess.run(["git", "-C", str(agent), *GIT_UNTRUSTED, "cat-file", "blob", f"{sha}^:{rel}"], capture_output=True, check=False,
+                               env=git_env())
         if shown.returncode == 0:
             return rel, shown.stdout, sha
     return None
@@ -4520,7 +4534,7 @@ def registered(session: str, adapter, shell: int | None) -> tuple[dict | None, s
     deadline, seen = time.monotonic() + START_WAIT, None
     while True:
         live = registry()
-        seen = live.get(session) if shell is None else next((e for e in live.values() if shell in (e["pid"], *(pid for pid, _ in front_end.base_harness.above(e["pid"])))), None)
+        seen = live.get(session) if shell is None else next((e for e in live.values() if shell in (e["pid"], *front_end.base_harness.parents(e["pid"]))), None)
         if seen and (shell is not None or seen["status"] not in ("starting", *RUNNING)):
             return seen, ""
         if time.monotonic() > deadline:
@@ -4816,7 +4830,7 @@ def fetch(repo: Path, branch: str) -> str:
     """Fetch the branch from the repo's origin: "" where it was, else a note that the branch is as last fetched."""
     try:
         run = subprocess.run(["git", "-C", str(repo), "fetch", "--quiet", "origin", branch], capture_output=True, text=True,
-                             timeout=FETCH_WAIT, check=False)
+                             timeout=FETCH_WAIT, check=False, env=git_env())
         why = run.stderr.strip()[-200:] if run.returncode else ""
     except subprocess.TimeoutExpired:
         why = f"no answer within {FETCH_WAIT} s"
@@ -4860,7 +4874,7 @@ def fork_directory(cwd: str, branch: str) -> tuple[Path | None, str]:
     pushed = bool(git(repo, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}^{{commit}}"))
     local = bool(git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}"))
     behind = local and pushed and subprocess.run(["git", "-C", top, "merge-base", "--is-ancestor", f"refs/heads/{branch}",
-                                                  f"refs/remotes/origin/{branch}"], capture_output=True, check=False).returncode == 0
+                                                  f"refs/remotes/origin/{branch}"], capture_output=True, check=False, env=git_env()).returncode == 0
     if local and pushed and not behind:
         return None, (f"{cwd} is not on this host, and {top}'s {branch} has commits origin/{branch} does not, so the fork "
                       f"would not start from what the session pushed{stale}")
@@ -4870,11 +4884,12 @@ def fork_directory(cwd: str, branch: str) -> tuple[Path | None, str]:
         add = ["worktree", "add", "--track", "-b", branch, str(path), f"origin/{branch}"]
     else:
         return None, f"{cwd} is not on this host, and neither {top} nor its origin has the session's branch {branch}{stale}"
-    made = subprocess.run(["git", "-C", top, *add], capture_output=True, text=True, check=False)
+    made = subprocess.run(["git", "-C", top, *add], capture_output=True, text=True, check=False, env=git_env())
     if made.returncode != 0:
         return None, f"git could not make a worktree of {branch} at {cwd}: {made.stderr.strip()[-300:]}"
     if behind:
-        ff = subprocess.run(["git", "-C", str(path), "merge", "--ff-only", "--quiet", f"origin/{branch}"], capture_output=True, text=True, check=False)
+        ff = subprocess.run(["git", "-C", str(path), "merge", "--ff-only", "--quiet", f"origin/{branch}"], capture_output=True, text=True, check=False,
+                            env=git_env())
         if ff.returncode != 0:
             return None, f"made a worktree of {branch} at {cwd}, but could not bring it up to origin/{branch}: {ff.stderr.strip()[-200:]}"
     return path, f"made a worktree of {branch} at {cwd}{stale}"
@@ -5279,7 +5294,7 @@ def render_diff(tracker_root: Path, ticket: str) -> tuple[Path | None, int, str]
 def run_diffview(args: list[str], cwd: Path) -> str:
     """How the run failed, empty where it did not."""
     try:
-        run = subprocess.run([str(HERE / "diffview"), *args], cwd=cwd, capture_output=True, text=True, check=False, timeout=300)
+        run = subprocess.run([str(HERE / "diffview"), *args], cwd=cwd, capture_output=True, text=True, check=False, timeout=300, env=git_env())
     except subprocess.TimeoutExpired:
         return "took over 300 s"
     return f"failed: {run.stderr.strip()[-500:]}" if run.returncode else ""

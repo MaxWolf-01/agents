@@ -287,7 +287,7 @@ textrepo="$work/textrepo"
 edit() { git -C "$textrepo" add -A; git -C "$textrepo" -c user.name=t -c user.email=t@t commit -q -m "$1"; }
 git init -q -b main "$textrepo"
 git -C "$textrepo" config core.autocrlf false
-seq 1 60 | sed 's/$/\r/' > "$textrepo/crlf.txt"
+seq 1 62 | sed 's/$/\r/' > "$textrepo/crlf.txt"
 { printf 'form\ffeed\nline\xe2\x80\xa8separator\nlone\rreturn\nna\xefve\n'; seq 1 60; printf 'no newline at the end'; } > "$textrepo/odd.txt"
 seq 1 60 > "$textrepo/moved.txt"
 seq 1 61 > "$textrepo/gone.txt"
@@ -318,7 +318,7 @@ data, _ = json.JSONDecoder().raw_decode(text, text.index("const DATA = ") + len(
 packed = json.loads(zlib.decompress(base64.b64decode(data["packed"])))
 
 def blob(name):
-    raw = subprocess.run(["git", "-C", repo, "cat-file", "blob", name], capture_output=True, check=True).stdout.decode(errors="replace")
+    raw = subprocess.run(["git", "-C", repo, "cat-file", "blob", name], capture_output=True, check=True).stdout.decode(errors="replace").replace("\r\n", "\n")
     return raw.removesuffix("\n").split("\n")
 
 def after(old, hunks):  # old with each hunk's old lines, found where the hunk says they are, replaced by its new ones
@@ -349,7 +349,7 @@ print(*sorted(opened), len(packed["texts"]))
 PY
 }
 "$diffview" "$textrepo@HEAD~3..HEAD" -o "$work/texts.html" --no-auto-summary --notes "$work/still.json" >/dev/null
-check "every text the page opens is git's blob, carriage returns, form feeds and a missing last newline included, and each is there once" \
+check "every text the page opens is git's blob, a line's \\r\\n read as \\n, with a lone \\r, form feeds and a missing last newline as they are, and each is there once" \
     "crlf.txt odd.txt renamed.txt still.txt 5" "$(texts "$work/texts.html" "$textrepo")"
 check "the texts are nowhere else on the page" 0 "$(grep -c 'separator' "$work/texts.html")"
 
@@ -363,6 +363,18 @@ edit "changed"
 "$diffview" "$textrepo@HEAD~1..HEAD" -o "$work/converted.html" --no-auto-summary >/dev/null
 check "a file shown through a textconv has its converted lines, and nothing to open its gaps from" "['Z'] False" \
     "$(added "$work/converted.html" shown.up) $(field "$work/converted.html" shown.up "'old' in f")"
+
+# --- git ends a line at \n alone: a form feed or a lone CR within one must not cut the hunk short
+
+breaks="$work/breaks"
+mkdir -p "$breaks/old" "$breaks/new"
+printf 'one\ntwo\n' > "$breaks/old/a.c"
+printf 'one\n\ftwo\nth\rree\nfour\n' > "$breaks/new/a.c"
+printf 'x\n' > "$breaks/new/café.txt"
+out=$("$diffview" "$breaks/old=$breaks/new" -o "$work/breaks.html" --no-auto-summary)
+check "every changed line is counted" "2 files, +4 -1" "$(grep -o '[0-9]* files, +[0-9]* -[0-9]*' <<<"$out")"
+check "and in the page, whole" "['\\x0ctwo', 'th\\rree', 'four']" "$(added "$work/breaks.html" a.c)"
+check "a name that is not ASCII reads as it is written" "['x']" "$(added "$work/breaks.html" café.txt)"
 
 # --- worktree range: trailing '..' includes uncommitted changes
 

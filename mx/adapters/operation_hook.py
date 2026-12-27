@@ -71,8 +71,8 @@ def read(hook: dict) -> Event:
 
 
 def current():
-    """The adapter of the session this process runs in. A command under `job` has no base harness above it, only its
-    caller's environment, and there the first present in NAMES decides."""
+    """The adapter of the session this process runs in. Where none of those present is above it, as for a command that
+    detached itself, the first present in NAMES decides."""
     default, *_ = hooked = implementing("hook")
     present = [adapter for adapter in hooked if adapter.present()]
     return nearest(present, above()) or next(iter(present), default)
@@ -92,23 +92,51 @@ def proc(pid: int | str) -> Path:
     return PROC / str(pid)
 
 
-def above(pid: int | None = None) -> Iterator[tuple[int, list[str]]]:
-    """Each process above this one, or above `pid`, nearest first, with its command line. `MX_ABOVE` names those above
-    the command that this one asks for, which may have ended."""
-    if pid is None and (named := os.environ.get("MX_ABOVE")):
-        for over in named.split():
-            with contextlib.suppress(OSError):  # it has ended
-                yield int(over), command_line(over)
-        return
-    pid = pid or os.getpid()
-    while True:
+def above() -> Iterator[tuple[int, list[str]]]:
+    """Each process this command runs under, nearest first, with its command line. For one under `job` they are those above
+    the caller of that job, some of which may have ended, and not the tmux server its runner is in. `MX_ABOVE` names those
+    of the command that this one asks for."""
+    named = os.environ.get("MX_ABOVE")
+    yield from climbed(map(int, named.split()) if named else parents(os.getpid()))
+
+
+def climbed(processes: Iterable[int]) -> Iterator[tuple[int, list[str]]]:
+    for over in processes:
         try:
-            pid = int((proc(pid) / "stat").read_text().rpartition(")")[2].split()[1])
-            if pid <= 1:
-                return
-            yield pid, command_line(pid)
+            argv = command_line(over)
         except OSError:  # it has ended
+            continue
+        yield over, argv
+        if argv[2:3] == ["__exec"] and len(argv) > 3 and Path(argv[1]).name == "job":
+            yield from climbed(callers(over, argv[3]))
             return
+
+
+def parents(pid: int) -> Iterator[int]:
+    """The processes above one, nearest first, a job's runner and its tmux server among them."""
+    with contextlib.suppress(OSError):  # it has ended
+        while (pid := int((proc(pid) / "stat").read_text().rpartition(")")[2].split()[1])) > 1:
+            yield pid
+
+
+def callers(runner: int, job: str) -> list[int]:
+    """The processes above the one that started a job (`job --help`, State: `above`)."""
+    try:
+        given = dict(line.partition("=")[::2] for line in (proc(runner) / "environ").read_text(errors="replace").split("\0"))
+    except OSError:  # it has ended
+        return []
+    if not (jobs := given.get("JOB_STATE_DIR")):
+        return []
+    kept = Path(jobs) / job / "above"
+    # The caller writes them down as the command starts, and ends no sooner.
+    return pids(kept) or [*parents(int(given.get("JOB_CALLER") or 0))] or pids(kept)
+
+
+def pids(file: Path) -> list[int]:
+    try:
+        return [int(pid) for pid in file.read_text().split()]
+    except OSError:
+        return []
 
 
 def command_line(pid: int | str) -> list[str]:

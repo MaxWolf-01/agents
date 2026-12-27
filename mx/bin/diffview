@@ -1448,13 +1448,18 @@ def file_bytes(source: dict, path: str, side: str = "new", as_stored: bool = Fal
 def file_lines(source: dict, path: str, side: str = "new") -> list[str] | None:
     """One side of a file in this source, as lines; None when the source has no such file, or it is too big to bake."""
     raw = file_bytes(source, path, side, as_stored=True)
-    return None if raw is None or len(raw) > MAX_BAKED_BYTES else as_lines(raw)
+    return None if raw is None or len(raw) > MAX_BAKED_BYTES else lines_of(raw)
 
 
-def as_lines(raw: bytes) -> list[str]:
-    """A text's lines as git counts them, by \n alone: splitlines() would also break on \r, \f, U+2028…"""
-    lines = raw.decode(errors="replace").split("\n")
+def lines_of(raw: bytes) -> list[str]:
+    """A file's lines, split as git splits them, at \\n only: splitlines() would also break on \\f, \\v, U+2028…"""
+    lines = decoded(raw).split("\n")
     return lines[:-1] if lines[-1] == "" else lines
+
+
+def decoded(raw: bytes) -> str:
+    """What git stores or prints, which need not be UTF-8, with a line's \\r\\n read as \\n; a \\r alone ends no line."""
+    return raw.decode(errors="replace").replace("\r\n", "\n")
 
 
 def image_type(path: str) -> str | None:
@@ -1675,7 +1680,7 @@ def blob_texts(root: str, blobs: set[str | None]) -> dict[str, list[str]]:
         size = int(said[at:head].rsplit(b" ", 1)[1])
         raw, at = said[head + 1:head + 1 + size], head + size + 2
         if b"\0" not in raw:
-            texts[blob] = as_lines(raw)
+            texts[blob] = lines_of(raw)
     return texts
 
 
@@ -1685,10 +1690,11 @@ def cat_file(root: str, how: str, blobs: list[str]) -> bytes:
 
 
 def run_git(git_args: list[str], ok_codes: tuple[int, ...] = (0,)) -> str:
-    proc = subprocess.run(["git", *git_args], capture_output=True)
+    # quotePath off, or a name that is not ASCII comes in octal escapes, which name no file
+    proc = subprocess.run(["git", "-c", "core.quotePath=false", *git_args], capture_output=True)
     if proc.returncode not in ok_codes:
         sys.exit(f"diffview: git {' '.join(git_args[:4])}… failed:\n{proc.stderr.decode(errors='replace').strip()}")
-    return proc.stdout.decode(errors="replace")   # file content as git stores it: it need not be UTF-8, and keeps its \r
+    return decoded(proc.stdout)
 
 
 # ---------------------------------------------------------------- patch parsing
@@ -1703,10 +1709,12 @@ def parse_patch(text: str, strip_roots: tuple[str, ...] = ()) -> list[dict]:
     i = 0
     cur: dict | None = None
 
-    def clean(p: str) -> str:
+    def clean(p: str, sided: bool = True) -> str:
+        """The path as the page names it; `sided`, where git puts a/ or b/ before it, as a rename's own lines never have."""
         p = p.removesuffix("\t")   # git tab-terminates a name with a space in it, as unified diff has always done
         p = p.strip('"')
-        p = re.sub(r"^[ab]/", "", p)
+        if sided:
+            p = re.sub(r"^[ab]/", "", p)
         orig = p
         for root in strip_roots:
             p = p.removeprefix(root.lstrip("/")).lstrip("/")
@@ -1737,10 +1745,10 @@ def parse_patch(text: str, strip_roots: tuple[str, ...] = ()) -> list[dict]:
         elif cur is not None and line.startswith("deleted file mode "):
             cur["status"], cur["mode"] = "deleted", line[18:]
         elif cur is not None and line.startswith("rename from "):
-            cur["oldPath"] = clean(line[12:])
+            cur["oldPath"] = clean(line[12:], sided=False)
             cur["status"] = "renamed"
         elif cur is not None and line.startswith("rename to "):
-            cur["path"] = clean(line[10:])
+            cur["path"] = clean(line[10:], sided=False)
         elif cur is not None and (line.startswith("Binary files ") or line.startswith("GIT binary patch")):
             cur["binary"] = True
         elif cur is not None and line.startswith("--- "):   # unambiguous, unlike the header it overwrites
