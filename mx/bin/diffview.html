@@ -2,37 +2,15 @@
 <!-- Template for bin/diffview: tree + side-by-side diff, keyboard-driven,
      line/hunk comments exported as markdown for the authoring agent.
      Press ? for keys. -->
-<html lang="en">
+<html lang="en" data-kind="diffview">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="diffview-code" content="__CODE__">
 <title>__TITLE__</title>
-<script>
-/* the scheme before first paint: ?theme= pins it, else the one picked here before, else the system's; the container hub sets its own on a page it frames */
-{
-  let kept = null;
-  try { kept = localStorage.getItem("dv-scheme"); } catch (e) {}
-  const asked = new URLSearchParams(location.search).get("theme");
-  document.documentElement.dataset.theme = ["day", "night"].find(t => t === asked) ?? kept ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "night" : "day");
-}
-</script>
 <link rel="stylesheet" href="../skills/show/house-style/tokens.css">
+<script src="../skills/show/house-style/schemes.js"></script>
 <style>
-/* the roles the house tokens lack; the values are those of the nvim colorscheme `house` */
-:root {
-  --faint: light-dark(#675f59, #888076);
-  --red: light-dark(#77443e, #c4887e);
-  --orange: light-dark(#825642, #b88467);
-  --yellow: light-dark(#5c5034, #bda773);
-  --green: light-dark(#59653f, #8b956a);
-  --cyan: light-dark(#466662, #72a09a);
-  --blue: light-dark(#39506e, #6583a0);
-  --purple: light-dark(#4b4268, #8a85aa);
-  --magenta: light-dark(#6f4258, #af7791);
-  --add: var(--green);
-  --del: var(--red);
-}
 :root {
   --size-body: 17px; --leading-body: 1.5;
   --small: .9375rem; --meta: .8125rem; --tiny: .75rem;
@@ -93,14 +71,14 @@ td.no[data-no] { cursor: pointer; }
 td.no[data-no]::before { content: "+"; position: absolute; left: 3px; font-weight: 500; color: var(--comment); opacity: 0; }
 table.diff tr:hover td.no[data-no]::before { opacity: 1; }
 td.code { width: 49%; }
-tr.add td, td.add { background: color-mix(in srgb, var(--add) 14%, transparent); }
-tr.del td, td.del { background: color-mix(in srgb, var(--del) 14%, transparent); }
+tr.add td, td.add { background: var(--add-wash); }
+tr.del td, td.del { background: var(--del-wash); }
 td.none { background: var(--wash-ink); }
 tr.add td.no, td.no.add { color: var(--add); }
 tr.del td.no, td.no.del { color: var(--del); }
 td.code mark { background: transparent; color: inherit; border-radius: 2px; }
-tr.add mark, td.add mark { background: color-mix(in srgb, var(--add) 34%, transparent); }
-tr.del mark, td.del mark { background: color-mix(in srgb, var(--del) 34%, transparent); }
+tr.add mark, td.add mark { background: var(--add-mark); }
+tr.del mark, td.del mark { background: var(--del-mark); }
 /* the lines a comment is about while it is picked and written */
 td.no[data-no]:hover { color: var(--comment); background: color-mix(in srgb, var(--comment) 18%, transparent); }
 td.csel { background: color-mix(in srgb, var(--comment) 24%, transparent) !important; }
@@ -117,7 +95,7 @@ tbody.hunk.focus, .fbody.focus, .fhead.focus-file { outline: 2px solid var(--acc
 tbody.hunk.focus, .fbody.focus { animation: landed .45s ease-out; }
 /* the outline flares when it arrives on a hunk, and stays quiet while j only pages inside one */
 @keyframes landed { from { box-shadow: 0 0 0 4px var(--wash); } }
-#toast { position: fixed; bottom: 14px; left: 14px; z-index: 200; background: var(--ground); border: 1px solid var(--accent-2);
+#toast { position: fixed; bottom: 14px; left: 14px; z-index: 200; background: var(--over); border: 1px solid var(--accent-2);
   color: var(--accent-2); border-radius: var(--radius); padding: .5rem .875rem; font-size: var(--small); max-width: 30rem; display: none; }
 
 /* the house's syntax mapping */
@@ -270,7 +248,7 @@ body.hide-notes tr.arow, body.hide-notes .abox { display: none; }
 /* ---- the bar ---- */
 /* everything that sticks below the bar (file headers, the tree, the panels) follows --topbar-h, measured from it */
 .top { position: sticky; top: 0; z-index: 10; display: flex; gap: .25rem .75rem; align-items: center; min-height: 49px;
-  padding: .375rem 1rem; background: var(--ground); border-bottom: 1px solid var(--edge); font-size: var(--small); }
+  padding: .375rem 1rem; background: var(--over); border-bottom: 1px solid var(--edge); font-size: var(--small); }
 .top h1 { font-size: 1.0625rem; margin: 0; font-weight: 600; color: var(--strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .top h1 .root-copy { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }   /* a button clips whole, unless it is the box that cuts */
 .top .count { font: 400 var(--meta)/1.5 var(--font-mono); font-variant-numeric: tabular-nums; }
@@ -280,7 +258,7 @@ body.hide-notes tr.arow, body.hide-notes .abox { display: none; }
 /* the filter's modes drop down under it while it is in use, taking no room in the bar */
 .top .filterbox { position: relative; display: flex; }
 .top .modes { display: none; gap: 4px; position: absolute; top: calc(100% + 4px); left: 0; z-index: 1; padding: 4px;
-  background: var(--ground); border: 1px solid var(--edge); border-radius: var(--radius); }
+  background: var(--over); border: 1px solid var(--edge); border-radius: var(--radius); }
 .top .filterbox:focus-within .modes, .top .filterbox:has(#filter:not(:placeholder-shown)) .modes { display: flex; }
 /* a key shows to the right of its control while Ctrl is held, in the room the window has for it */
 .tools { display: flex; align-items: center; gap: clamp(0px, (100vw - 50rem) / 14, 1.25rem); }
@@ -290,7 +268,7 @@ body.hide-notes tr.arow, body.hide-notes .abox { display: none; }
 .icon-button:hover, .icon-button:focus-visible { border-color: var(--edge); color: var(--accent); }
 .icon-button.on { color: var(--accent); background: var(--wash); }
 .icon-button.done .icon { color: var(--accent); }
-.tip { position: absolute; z-index: 2; top: calc(100% + .375rem); left: 50%; translate: -50% 0; display: none; gap: .25rem; width: max-content; max-width: 17rem; padding: .5rem .75rem; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--ground); font-size: var(--small); line-height: 1.5; opacity: 0; pointer-events: none; transition: opacity 200ms, display 200ms allow-discrete; }
+.tip { position: absolute; z-index: 2; top: calc(100% + .375rem); left: 50%; translate: -50% 0; display: none; gap: .25rem; width: max-content; max-width: 17rem; padding: .5rem .75rem; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--over); font-size: var(--small); line-height: 1.5; opacity: 0; pointer-events: none; transition: opacity 200ms, display 200ms allow-discrete; }
 .tip p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
 .tip p:first-child { color: var(--strong); }
 .tool.end .tip { left: auto; right: 0; translate: none; }
@@ -308,7 +286,7 @@ body.hide-notes tr.arow, body.hide-notes .abox { display: none; }
 /* z-index: the tree paints after the diff's positioned line numbers, which keeps them in the document's
    GPU layer; a sticky tree painted before them lifts them all into one layer as tall as every rendered card */
 .side { position: sticky; top: var(--topbar-h); height: calc(100vh - var(--topbar-h)); overflow-y: auto; z-index: 1;
-  padding: 10px 6px 80px; border-right: 1px solid var(--edge); font-size: var(--small); background: var(--ground); }
+  padding: 10px 6px 80px; border-right: 1px solid var(--edge); font-size: var(--small); background: var(--over); }
 body.no-side .layout { grid-template-columns: minmax(0,1fr); }
 body.no-side .side { display: none; }
 .main { padding: 14px 18px 60vh; min-width: 0; }
@@ -362,7 +340,7 @@ body.no-side .side { display: none; }
 
 /* ---- history panel ---- */
 /* beside the diff on a wide window, so the diff stays in view while commits are selected; over the diff on a narrow one */
-#commits { --hist-w: min(480px, 40vw); position: fixed; top: var(--topbar-h); right: 0; bottom: 0; width: var(--hist-w); background: var(--ground);
+#commits { --hist-w: min(480px, 40vw); position: fixed; top: var(--topbar-h); right: 0; bottom: 0; width: var(--hist-w); background: var(--over);
   border-left: 1px solid var(--edge); z-index: 20; overflow-y: auto; padding: 10px 10px 60px; display: none; }
 #commits.open { display: block; }
 @media (min-width: 1100px) { body.history-open .layout { margin-right: min(480px, 40vw); } }
@@ -416,7 +394,7 @@ button.fold:hover, .has-body:hover .fold { color: var(--accent); }
 .src-msg .item.open > .body { display: block; }
 
 /* ---- the jump prompt ---- */
-#jump { width: min(26rem, 90vw); margin-top: 18vh; padding: 1rem; background: var(--ground); color: var(--body); border: 1px solid var(--edge); border-radius: var(--radius); }
+#jump { width: min(26rem, 90vw); margin-top: 18vh; padding: 1rem; background: var(--over); color: var(--body); border: 1px solid var(--edge); border-radius: var(--radius); }
 #jump::backdrop { background: color-mix(in srgb, var(--strong) 40%, transparent); }
 #jump input { width: 100%; margin-top: .5rem; font-family: var(--font-mono); font-size: var(--meta); }
 </style>
@@ -549,7 +527,7 @@ let S;
 function initState(stored, reading) {
   S = {
     split: innerWidth >= 1000, wrap: true, filterMode: "path",   // two columns of code need the width; s toggles
-    imageView: "2-up",                  // one view for every image on the page; i cycles it
+    imageView: "2-up",                  // one view for every image on the page; l cycles it
     viewed: new Set(reading.viewed || []),
     comments: stored.comments || [],   // {id, fileKey, hi, side:'old'|'new'|'hunk'|'file'|'diff', start, end, text, excerpt, re?}; a 'file' comment has hi -1, a 'diff' one no file either
     focus: -1,                          // index into HUNKS
@@ -1261,7 +1239,7 @@ function restoreAnchor(fileKey, hi, a) {
 
 /* ================= images =================
    An image's versions come baked into the page as data URIs, and the browser measures them as
-   they decode. The view is one setting for the whole page (1 to 4 pick it, i cycles it); the slider and the
+   they decode. The view is one setting for the whole page (1 to 4 pick it, l cycles it); the slider and the
    zoom belong to each card. The overlaid views need both versions on screen, so a card missing
    one shows 2-up whatever the setting.
    A card draws every version at one scale, top-left corners together, and scrolls them as one: a
@@ -2554,7 +2532,7 @@ const KEYS = [
   { group: "viewed", key: " ", short: "and next file", does: "mark it viewed and go on to the next", at: fileInHand, run: () => { const f = focusedFile(); if (f) { setViewed(f.key, true); moveFocus(1, "file"); } } },
   ...(RANGE.all.some(x => x.f.image) ? [
     ...Object.keys(IMAGE_VIEWS).map(view => ({ group: "image", key: `${viewKey(view)}`, short: view, does: `every image as ${view}`, at: () => imagePart(`[data-view="${view}"]`)() ?? document.querySelector(`.pill[data-view="${view}"]`), run: () => setImageView(view) })),
-    { group: "image", key: "i", short: "next view", does: "the next view of every image", at: () => !!document.querySelector(".imgmeta .pills"), run: cycleImageView },
+    { group: "image", key: "l", short: "next view", does: "the next view of every image", at: () => !!document.querySelector(".imgmeta .pills"), run: cycleImageView },
     { group: "image", key: ["+", "=", "-"], short: "zoom", does: "zoom the image in, or with - out", at: imagePart(".imgzoom"), run: e => zoomFocused(e.key === "-" ? -1 : 1) },
     { group: "image", key: "0", short: "fit", does: "fit the image", at: imagePart(".imgzoom"), run: () => zoomFocused(0) },
   ] : []),
@@ -2563,7 +2541,7 @@ const KEYS = [
   { group: "show", key: "w", short: "wrap lines", does: "wrap long lines, or not", at: "#wrap-btn" },
   { group: "show", key: "N", short: "notes", does: "show or hide the agent's notes", at: "#notes-btn" },
   ...(COMMITS ? [{ group: "show", key: "h", short: "commits", does: "show or hide the history", at: "#hist-btn" }] : []),
-  { group: "show", key: "I", short: "day, night", does: "day or night", at: "#scheme" },
+  ...schemeKeys.map(entry => ({ group: "show", ...entry })),
   { group: "copy", key: "y", short: "comments", does: "copy your comments", at: "#copy-btn" },
   { group: "copy", key: "p", short: "patch", does: "copy the patch", at: "#diff-btn" },
   { group: "copy", key: "Y", short: "patch, comments", does: "copy the patch with the comments and notes in it", at: "#diff-ann-btn" },
@@ -3001,11 +2979,7 @@ function renderBar() {
   // the title copies every source's range, one per line: what this page showed, to paste where it is talked about
   const title = VISIBLE_SPECS.length ? clickCopy(DATA.title, VISIBLE_SPECS.join("\n"), "the ranges") : DATA.title;
   if (VISIBLE_SPECS.length) title.title = `${DATA.title}\n\n${title.title}`;   // the full title too, which the bar may cut short
-  const scheme = tool("scheme", "sun", "day or night", "Without it the page follows the system.", () => {
-    const pick = document.documentElement.dataset.theme === "night" ? "day" : "night";
-    document.documentElement.dataset.theme = pick;
-    try { localStorage.setItem("dv-scheme", pick); } catch (e) {}
-  }, { end: true });
+  const scheme = tool("scheme", "sun", "colour scheme", "Kept for every diff.", null, { end: true });
   scheme.firstChild.replaceChildren(icon("sun", "sun"), icon("moon", "moon"));
   document.getElementById("app").before(h("div", { cls: "top", "data-keys": "below" },
     h("span", "title", h("h1", { id: "title", title: DATA.title }, title),

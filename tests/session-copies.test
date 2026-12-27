@@ -94,6 +94,26 @@ def account(home: Path, name: str = ".claude") -> Path:
     return acct
 
 
+def conversation(home: Path, session: str) -> set[str]:
+    """A conversation as agy 1.6.2 leaves one, with mx's note of where it ran, and the files of it that are copied."""
+    own = home / ".gemini/antigravity-cli"
+    generated = own / "brain" / session / ".system_generated"
+    transcript = write(generated / "logs/transcript_full.jsonl", '{"step_index":0,"type":"USER_INPUT"}\n')
+    write(generated / "logs/transcript.jsonl", "the same, its long lines cut")
+    write(generated / "logs/chunks/transcript_full/00000000.jsonl", "the same in pieces")
+    write(generated / "steps/4/output.txt", "a call's whole output")
+    write(generated / "tasks/task-12.log", "a background command's")
+    write(generated / "messages/read.json", "[]")
+    write(own / "brain" / session / ".tempmediaStorage/media_0.jpg", "an image it read")
+    write(own / "brain" / session / "plan.md", "an artifact")
+    for beside in ("antigravity-oauth-token", "settings.json", "installation_id", "conversation_summaries.db", f"conversations/{session}.db",
+                   "cache/onboarding.json", "log/cli.log", "brain/antigravity-oauth-token"):
+        write(own / beside, "not to be copied")
+    write(home / ".gemini/config/config.json", "{}")
+    about = write(home / f".local/state/mx/agy-sessions/{session}.json", '{"cwd": "/", "interactive": true}')
+    return {str(p.relative_to(home)) for p in (transcript, about)}
+
+
 def main() -> None:
     needs("rsync", "ssh")
     work = Path(tempfile.mkdtemp(prefix="session-copies-test-"))
@@ -127,6 +147,7 @@ def run_cases(work: Path) -> None:
     account(homes / "peer/max", ".claude-helferline")
     (homes / "peer/max/.claude-work").symlink_to(homes / "peer/max/.claude")
     worker = account(homes / "peer/agent")
+    talked = {name: conversation(homes / "peer" / name, session) for name, session in (("max", "5e55-1"), ("agent", "5e55-2"))}
     write(homes / "peer/max/.claude.json", "{}")
     write(homes / "peer/max/repos/x/agent/tickets/t.md", "a checkout")
     write(homes / "peer/max/logs/agent/runs.jsonl", '{"id":"r1"}\n')
@@ -157,12 +178,12 @@ def run_cases(work: Path) -> None:
         for part in ("projects/-home-x-repo/aaaa.jsonl", "projects/-home-x-repo/aaaa/subagents/agent-1.jsonl",
                      "session-pages/aaaa/review.html", "session-pages/bbbb/old.html", f"sessions/{pid}.json")
     } | {"logs/agent/runs.jsonl", *(f".local/state/mx/{name}" for name in (
-        "sessions/k7m4xk7m4xk7m4xk.json", "sessions/ids/aaaa", f"agy-running/{pid}.json", f"pi/running/{pid}.json"))}
-    check("max's copy holds each account's transcripts, every session page and the running session's registry entry,"
+        "sessions/k7m4xk7m4xk7m4xk.json", "sessions/ids/aaaa", f"agy-running/{pid}.json", f"pi/running/{pid}.json"))} | talked["max"]
+    check("max's copy holds each account's transcripts and agy's, every session page and the running session's registry entry,"
           " with mx's record of every session, the registry entries of agy and pi, and the model run log, and nothing else: no other state, log, key, credentials, settings, plugins, .git, link, checkout or linked account",
           expected, tree(root / "peer/max"))
     check("each user's sessions land in a directory of their own",
-          {p for p in expected if p.startswith(".claude/")}, tree(root / "peer/agent"))
+          {p for p in expected if p.startswith(".claude/")} | talked["agent"], tree(root / "peer/agent"))
 
     # --- a named source lands under its name, as the user its login lands as
 
@@ -287,6 +308,10 @@ def run_cases(work: Path) -> None:
     pull("agent@peer")
     check("a home that holds mx's records of sessions and no account is pulled", ("ok", True),
           (last_run()["outcome"], (root / "peer/agent/.local/state/mx/sessions/k7m4xffffffffff2.json").exists()))
+    transcript = ".gemini/antigravity-cli/brain/5e55-3/.system_generated/logs/transcript_full.jsonl"
+    write(homes / "gemini/agent" / transcript, "{}\n")
+    pull("agent@gemini")
+    check("a home in which agy alone ever ran is pulled", {transcript}, tree(root / "gemini/agent"))
 
     # --- this host is never a source
 

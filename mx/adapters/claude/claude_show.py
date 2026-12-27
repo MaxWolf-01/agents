@@ -17,7 +17,7 @@ from looks import globbed, looked
 
 HOLDS = ("api-request", "installed_plugins.json")
 NAME = "Claude Code"
-COPIED = Copied(".claude*", ("projects", "session-pages"), "sessions/*.json")
+COPIED = Copied(".claude*", (".claude*/projects/***", ".claude*/session-pages/***", ".claude*/sessions/*.json"))
 HOME_VARIABLES = ("CLAUDE_CONFIG_DIR",)
 OFFERED = ("fable", "opus", "sonnet", "haiku")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")

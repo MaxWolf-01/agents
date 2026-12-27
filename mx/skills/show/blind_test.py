@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import tyro
-from house_css import house_css
+from house_css import SCRIPTS, house_css
 from markdown_it import MarkdownIt
 
 HERE = Path(__file__).resolve().parent
@@ -101,7 +101,7 @@ def page(data: dict, session: str) -> str:
         data = data | {"pairs": [p | {side: MARKDOWN.render(p[side]) for side in ("a", "b")} for p in data["pairs"]]}
     # JSON inside a <script>: a `</` in a sample would otherwise close the element early, and a `<!--` before a `<script` keep it open.
     embedded = json.dumps(data).replace("</", "<\\/").replace("<!--", "\\u003c!--")
-    return (TEMPLATE.replace("{{HOUSE}}", house_css()).replace("{{TITLE}}", title)
+    return (TEMPLATE.replace("{{HOUSE}}", house_css()).replace("{{SCHEMES}}", SCRIPTS["schemes"].read_text()).replace("{{TITLE}}", title)
             .replace("{{META}}", meta).replace("{{DATA}}", embedded))
 
 
@@ -111,13 +111,6 @@ TEMPLATE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{TITLE}}, blind test</title>
-<script>
-  (() => {
-    const t = new URLSearchParams(location.search).get("theme")
-    const night = t ? t === "night" : matchMedia("(prefers-color-scheme: dark)").matches
-    document.documentElement.dataset.theme = night ? "night" : "day"
-  })()
-</script>
 <style>
 {{HOUSE}}
   [hidden] { display: none !important; }
@@ -177,12 +170,14 @@ TEMPLATE = r"""<!doctype html>
     .ref { padding-top: 0; }
   }
 </style>
+<script>
+{{SCHEMES}}</script>
 </head>
 <body>
 <div class="page">
   <header class="bar">
     <span class="v-meta">blind test{{META}}</span>
-    <button class="scheme" id="scheme" aria-label="switch to night">
+    <button class="scheme" id="scheme" aria-label="colour scheme">
       <svg class="sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
       <svg class="moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>
     </button>
@@ -200,16 +195,7 @@ TEMPLATE = r"""<!doctype html>
 </div>
 <script>
 const DATA = {{DATA}}
-const root = document.documentElement
 const $ = (id) => document.getElementById(id)
-
-const scheme = $("scheme")
-const setTheme = (night) => {
-  root.dataset.theme = night ? "night" : "day"
-  scheme.setAttribute("aria-label", night ? "switch to day" : "switch to night")
-}
-scheme.addEventListener("click", () => setTheme(root.dataset.theme !== "night"))
-setTheme(root.dataset.theme === "night")
 
 const copy = async (text) => {
   try { await navigator.clipboard.writeText(text) }

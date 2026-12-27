@@ -17,7 +17,7 @@ desktop: this is no substitute for driving the view in Brave.
 Examples:
 
     tests/container-hub/view.test
-    tests/container-hub/view.test maximize theme-switch
+    tests/container-hub/view.test maximize scheme-card
     tests/container-hub/view.test --shuffle 7
 """
 
@@ -55,8 +55,9 @@ import fakes  # noqa: E402  (the fixtures a hub's world is written with)
 from check import BIN, SCENARIOS, Skip, check, chromium, fail, finish, free_port, needs, scenario, settles, skip, until  # noqa: E402
 from fakes import SELF_STARTED, started  # noqa: E402
 
-sys.path.insert(0, fakes.ADAPTERS)
+sys.path[:0] = [fakes.ADAPTERS, str(BIN.parent / "skills" / "show")]
 import front_end  # noqa: E402
+from house_css import SCRIPTS, house_tokens  # noqa: E402
 
 ORCHESTRATOR = "aaaaaaaa-0000-4000-8000-000000000001"
 SECOND = "bbbbbbbb-0000-4000-8000-000000000002"  # an orchestrator of another subtree of the same tree
@@ -1577,22 +1578,44 @@ def sidebar_zoom(w: World) -> None:
 
 
 @scenario
-def theme_switch(w: World) -> None:
-    """hub-theme-switch: the switch at the rail's foot pins the other scheme on the tab and every page in it, a reload
-    keeps it, and picked again it gives the tab back to the system's (day under playwright). Playwright's emulated
-    scheme pins every frame's prefers-color-scheme, so a framed page following the frame's color-scheme shows only in
-    a browser without it."""
+def scheme_card(w: World) -> None:
+    """hub-scheme-card: the card at the rail's foot switches the tab by day and by night, and every page in it that has no
+    pick of its own; a pick made on a page in the tab is kept from the tab, for every page of its kind, over a reload."""
+    v = w.view
+    v.emulate_media(color_scheme="null")  # an emulated scheme reaches into every frame, over the tab's
+    w.page(f"sessions/{ORCHESTRATOR}/index.html", f"""<!doctype html><html data-kind="session-page"><style>{house_tokens()}
+        body {{ background: var(--ground); color: var(--body) }}</style><script>{SCRIPTS["schemes"].read_text()}</script>
+        <button id="scheme">scheme</button><h1>session</h1>""")
     w.enter()
-    schemes = lambda page=w.view: page.evaluate(  # the tab's pin, and its session page's
-        f"[localStorage.getItem('hub:theme'), {SIDEBAR_PAGE}.contentDocument.documentElement.dataset.theme]")
-    check("the tab starts on the system's scheme", [None, "day"], schemes())
-    w.view.click("#scheme")
-    settles("the switch pins night on the tab and its session page", ["night", "night"], reading(schemes))
+    settles("the session page is on screen", True, reading(lambda: v.evaluate(f"!!{SIDEBAR_PAGE}?.contentDocument?.getElementById('scheme')")))
+    worn = lambda page=v: page.evaluate(f"""[document, {SIDEBAR_PAGE}.contentDocument].map((d) => {{
+        const {{ theme, day, night }} = d.documentElement.dataset; return `${{theme}} ${{theme === "day" ? day : night}}` }})""")
+    sample = lambda scheme, half: f'.scheme-card [aria-label="{scheme}, by {half}"]'
+    check("the tab and its session page start on the system's half of the day", ["day house"] * 2, worn())
+    v.click("#scheme")
+    card = v.locator(".scheme-card").bounding_box()
+    check("the card at the rail's foot is whole in the window", (True, True, True),
+          (card["x"] >= 0, card["y"] >= 0, card["y"] + card["height"] <= VIEWPORT["height"]))
+    old = w.frame_of("csv-import").locator("html")  # a page with no schemes.js, as an mx before it rendered them
+    settles("a page rendered before there were schemes has the tab's day", "day", reading(lambda: old.get_attribute("data-theme")))
+    v.click(sample("Soot", "night"))
+    settles("...and its night from the switch on", "night", reading(lambda: old.get_attribute("data-theme")))
+    settles("a pick is the tab's, its session page following it by night in the house", ["night soot", "night house"], reading(worn))
+    v.keyboard.press("Escape")
+    v.keyboard.press("Control+Alt+Shift+I")
+    settles("ctrl+alt+shift+i opens the card, the keyboard on the scheme worn", "Soot, by night",
+            reading(lambda: v.evaluate("document.activeElement.ariaLabel")))
+    v.keyboard.press("Escape")
+    page = v.frame_locator("#session-frames > .current iframe")
+    page.locator("#scheme").click()
+    page.locator(sample("Slate", "night")).hover()
+    settles("on the session page's own card a scheme shows on it alone", ["night soot", "night slate"], reading(worn))
+    page.locator(sample("House", "day")).click()
+    settles("...and its pick of day holds against the tab's night", ["night soot", "day house"], reading(worn))
     kept = w.fresh_tab(f"window.wc && {SIDEBAR_PAGE}?.contentDocument?.readyState === 'complete'")
-    settles("a reloaded hub tab keeps the pin", ["night", "night"], reading(lambda: schemes(kept)))
+    kept.emulate_media(color_scheme="null")
+    settles("a reloaded hub tab keeps both", ["night soot", "day house"], reading(lambda: worn(kept)))
     kept.close()
-    w.view.click("#scheme")
-    settles("day, the system's scheme, is no pin", [None, "day"], reading(schemes))
 
 
 @scenario
@@ -3589,8 +3612,9 @@ def an_account_shown_draws_the_rail_once(w: World) -> None:
     settles("an orchestrator under another account is on the rail", True, lambda: work in w.rail_units())
     account = v.evaluate(f"wc.state.units.find((u) => u.unit === {json.dumps(ORCHESTRATOR)}).account")
     pages = lambda: v.evaluate(f"ws.views().filter((v) => v.params.group === {json.dumps(ORCHESTRATOR)}).length")
+    settles("the orchestrator's unit has several pages in the workspace", True, lambda: pages() >= 2)
+    w.settle()  # those mounted in the same go are in too
     before = pages()
-    check("the orchestrator's unit has several pages in the workspace", True, before >= 2)
     click = """(account) => {
       const seen = new MutationObserver(() => {});
       seen.observe(document.getElementById("units"), { childList: true });
@@ -3897,6 +3921,146 @@ def what_waits_on_you(w: World) -> None:
             (True, ["Upload the raw logs, all of them", "Which layout does the picker take?"]),
             lambda: ("Dentist" in v.evaluate("document.querySelector('#queue-overlay .q-appts')?.textContent ?? ''"), [c[0] for c in cards("#queue-overlay.on")]))
     v.unroute("**/api/hub")
+
+
+GIVE_FILE = """(field, [how, ...names]) => {
+  const data = new DataTransfer();
+  for (const name of names) data.items.add(new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" }));
+  const event = how === "drop" ? new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true })
+    : new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+  // a phone's clipboard holds its image among its items alone
+  if (how === "paste-items") Object.defineProperty(event, "clipboardData", { value: { files: [], items: [...data.items].map((x) => ({ kind: x.kind, getAsFile: () => x.getAsFile() })) } });
+  field.dispatchEvent(event);
+}"""
+
+
+def dropped_into(w: World, text: str, home: Path | None = None, session: str = ANSWERING) -> tuple[str, list[bytes]]:
+    """`text` with each path under the session's drops as the name of the file dropped, and what the hub saved at each;
+    `home` that of the session's host, this one unless given."""
+    drops, saved = re.escape(str((home or w.home) / ".cache/container-hub/drops" / session)), []
+
+    def name(path: re.Match) -> str:
+        saved.append(Path(path[0]).read_bytes())
+        return f"<{path[1]}>"
+    return re.sub(rf"{drops}/\d+-\d+-(?:\d+-)?(\S+)", name, text), saved
+
+
+@scenario
+def files_into_the_queues_field(w: World) -> None:
+    """question-fields-take-pasted-and-uploaded-files: the field of an item waiting on the user takes files as the box does."""
+    v, p = w.view, w.pane()
+    record = w.agent / "sessions" / ANSWERING / "turns" / "01.md"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(QUEUE_RECORD.format(todo="Upload the raw logs"))
+    (w.scratch / "judgments.json").write_text(json.dumps({f"{ANSWERING}/Q1": {"urgent": 3, "important": 3, "why": "", "step": ""}}))
+    v.wait_for_function("wc.state.units.some((u) => u.asks?.length)", timeout=30000)
+    v.keyboard.press("Control+Alt+Space")
+    field = v.locator("#queue-overlay .q-field")
+    field.wait_for()
+    png = b"\x89PNG"  # under names no image has: an image's path goes into a pane as a paste of its own, which waits for the pane to show it
+    field.fill("see ")
+    field.evaluate(GIVE_FILE, ["paste", "a.pdf"])
+    settles("a file pasted goes in as the path the hub saved it under", ("see <a.pdf>", [png]), lambda: dropped_into(w, field.input_value()))
+    field.evaluate(GIVE_FILE, ["paste-items", "b.pdf"])
+    settles("...one a clipboard holds among its items alone too", ("see <a.pdf> <b.pdf>", [png] * 2), lambda: dropped_into(w, field.input_value()))
+    field.evaluate(GIVE_FILE, ["drop", "c.pdf"])
+    settles("...and one dropped", ("see <a.pdf> <b.pdf> <c.pdf>", [png] * 3), lambda: dropped_into(w, field.input_value()))
+
+    held = []
+    v.route("**/api/drop?*", held.append)
+    with v.expect_file_chooser() as chooser:
+        v.locator("#queue-overlay .q-btn", has_text="upload").click()
+    with v.expect_request("**/api/drop?*"):
+        chooser.value.set_files({"name": "d.pdf", "mimeType": "application/pdf", "buffer": png})
+    v.keyboard.press("Escape")
+    v.keyboard.press("p")  # the plan, drawn anew while the file is being saved
+    v.wait_for_selector("#queue-overlay .qd-grid")
+    field.press_sequentially(" and")
+    held.pop().continue_()
+    settles("a file picked with upload goes in though the queue was drawn anew and typed in meanwhile",
+            ("see <a.pdf> <b.pdf> <c.pdf> <d.pdf> and", [png] * 4), lambda: dropped_into(w, field.input_value()))
+    v.unroute("**/api/drop?*")
+    v.route("**/api/drop?*name=e.pdf", lambda r: r.fulfill(status=413, json={"error": "over the size cap"}))
+    field.evaluate(GIVE_FILE, ["paste", "e.pdf", "f.pdf"])
+    said = v.locator("#queue-overlay .q-said[role=status]")
+    settles("a refusal is said under the field", "e.pdf not saved: over the size cap", said.text_content)
+    check("...the words staying, and the file given with it going in", "see <a.pdf> <b.pdf> <c.pdf> <d.pdf> and <f.pdf>",
+          dropped_into(w, field.input_value())[0])
+    v.unroute("**/api/drop?*name=e.pdf")
+    field.press("Control+Enter")
+    settles("ctrl+enter sends the words and the paths", "see <a.pdf> <b.pdf> <c.pdf> <d.pdf> and <f.pdf>",
+            lambda: dropped_into(w, re.sub(r"\x1b\[20[01]~|\r", "", p.arrived().decode()))[0])
+
+    for width in (530, 400):
+        context = w.context.browser.new_context(viewport={"width": width, "height": 800})
+        narrow = w.fresh_tab("window.wc && wc.state.units.some((u) => u.asks?.length)", context=context)
+        narrow.evaluate("document.activeElement.blur()")
+        narrow.keyboard.press("Control+Alt+Space")
+        narrow.locator("#queue-overlay .q-field").wait_for()
+        check(f"at {width} px nothing of it is wider than the window, the field's type large enough that iOS does not zoom", (True, True, "16px"), tuple(narrow.evaluate(
+            """(() => { const o = document.querySelector("#queue-overlay"), f = o.querySelector(".q-field"), inside = (e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth };
+              return [document.documentElement.scrollWidth <= innerWidth, [f, ...o.querySelectorAll(".q-acts .q-btn")].every(inside), getComputedStyle(f).fontSize] })()""")))
+        context.close()
+
+
+# The session page of the directory given, as the mx plugin renders it, its transcript one that wrote record 01.
+RENDER = """
+import json, sys, tempfile
+from pathlib import Path
+sys.path[:0] = [sys.argv[1], sys.argv[2]]
+from session_page import PAGE, render_session
+directory = Path(sys.argv[3])
+with tempfile.TemporaryDirectory() as scratch:
+    transcript = Path(scratch) / "transcript.jsonl"
+    write = {"type": "tool_use", "id": "toolu_1", "name": "Write", "input": {"file_path": str(directory / "turns" / "01.md")}}
+    transcript.write_text(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [write]}, "timestamp": "2026-12-17T01:36:00.000Z"}) + chr(10))
+    (directory / PAGE).write_text(render_session(directory, transcript))
+"""
+
+
+@scenario
+def files_into_a_note_of_the_session_page(w: World) -> None:
+    """question-fields-take-pasted-and-uploaded-files: a file given to a note on the mx plugin's own session page is
+    saved by the hub for that session, at the desk and on a phone."""
+    p = w.pane()
+    directory = w.agent / "sessions" / ANSWERING
+    (directory / "turns").mkdir(parents=True, exist_ok=True)
+    (directory / "turns" / "01.md").write_text(QUEUE_RECORD.format(todo="Upload the raw logs"))
+    skills = BIN.parent / "skills"
+    subprocess.run(["uv", "run", "--quiet", "--no-project", "--with", "tyro", "--with", "pyyaml", "--with", "markdown-it-py[linkify]", "python", "-c", RENDER,
+                    str(skills / "session-page"), str(skills / "show"), str(directory)], check=True, env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"})
+    w.opened(p.session_page, ANSWERING)
+    png = b"\x89PNG"
+
+    def through(tab, where: str) -> None:
+        tab.wait_for_function(f"!!{SIDEBAR_PAGE}?.contentWindow.waitingBatch", timeout=30000)
+        page = w.frame_at(f"/{ANSWERING}/index.html", tab)
+        page.click('.t-row[data-handle="Q1"] [data-act=note]')
+        note = page.locator(".note-in")
+        for how in ("drop", "paste-items"):
+            note.evaluate(GIVE_FILE, [how, f"{how}.png"])
+            settles(f"{where}, a file given by {how} goes into the note as the path the hub saved it under", True,
+                    lambda: f"<{how}.png>" in dropped_into(w, note.input_value())[0])
+        with tab.expect_file_chooser() as chooser:
+            page.click(".note-box .ib")
+        chooser.value.set_files({"name": "picked.png", "mimeType": "image/png", "buffer": png})
+        settles("...and one picked with upload, each saved with what it held", ("<drop.png> <paste-items.png> <picked.png>", [png] * 3),
+                lambda: dropped_into(w, note.input_value()))
+        check("...nothing wider than the window", True, page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        note.press("Enter")
+        check("...and the note staged with them", "Q1: <drop.png> <paste-items.png> <picked.png>", dropped_into(w, page.evaluate("waitingBatch()"))[0])
+        page.click('.t-row[data-handle="Q1"] .qt')
+        with tab.expect_response("**/api/staged"):  # the hub has it, for the next tab to read
+            tab.keyboard.press("u")
+        settles("...until it is cleared", "", lambda: page.evaluate("waitingBatch()"))
+
+    through(w.view, "at the desk")
+    ph = phone_tab(w)
+    try:
+        ph.locator(f'#units button[data-session="{ANSWERING}"] .name').tap()
+        through(ph, "on a phone")
+    finally:
+        ph.context.close()
 
 
 # ---- pages on another origin, and links
@@ -5215,7 +5379,7 @@ def a_peer_down(w: World) -> None:
         notices = lambda page: page.evaluate("""[...document.querySelectorAll('#session-frames > .current iframe, #work iframe')]
           .filter(f => f.getAttribute('src')?.startsWith('/h/laptop/') && !f.closest('.figure')).map(f => {
             const d = f.contentDocument, own = d?.querySelector('meta[name="hub-unreachable"]');
-            return [f.getAttribute('src').split('/').pop(), own ? d.querySelector('h1').textContent : null];
+            return [f.getAttribute('src').split('/').pop(), own ? d.querySelector('h1')?.textContent ?? null : null];
           }).concat([...document.querySelectorAll('#work .figure')].filter(b => b.querySelector('img').getAttribute('src')?.startsWith('/h/laptop/'))
             .map(b => ['figure.svg', b.querySelector('.unreachable')?.contentDocument?.querySelector('h1')?.textContent ?? null])).sort()""")
         figures = lambda page: page.evaluate("document.querySelectorAll('#work .figure img').length")
@@ -5309,6 +5473,28 @@ def a_peers_item_judged(w: World) -> None:
         w.view.keyboard.press("Control+Alt+Space")
         settles("a judgment this host's hub reads places the laptop's item too", ["Upload the raw logs"],
                 lambda: w.view.evaluate("[...document.querySelectorAll('#queue-overlay.on .q-card h3')].map(h => h.textContent)"))
+
+
+@scenario
+def files_for_a_peers_session(w: World) -> None:
+    """question-fields-take-pasted-and-uploaded-files: a file for the laptop's session, from the queue's field or from its
+    session page, is saved on the laptop."""
+    with laptop_relayed(w) as lap:
+        asking = lap.home / ".claude/session-pages" / PEER
+        fakes.page(asking / "index.html")
+        fakes.page(asking / "turns/01.md", QUEUE_RECORD.format(todo="Upload the raw logs"))
+        lap.api("/api/open", {"target": str(asking / "index.html"), "session": PEER})
+        (w.scratch / "judgments.json").write_text(json.dumps({f"{PEER}/A1": {"urgent": 2, "important": 3, "why": "", "step": ""}}))
+        named = lambda text: dropped_into(w, text, lap.home, PEER)
+        page = f"{SIDEBAR_PAGE}?.contentWindow"
+        w.view.wait_for_function(f"!!{page} && hubWaiting.holds({page})", timeout=30000)
+        saved = w.view.evaluate(f"hubWaiting.drop({page}, new File([new Uint8Array([137, 80, 78, 71])], 'a.pdf'))")
+        check("a file its session page hands the tab is saved on the laptop", (True, ("<a.pdf>", [b"\x89PNG"])), (saved["ok"], named(saved.get("path", ""))))
+        w.view.keyboard.press("Control+Alt+Space")
+        field = w.view.locator("#queue-overlay .q-field")
+        field.wait_for()
+        field.evaluate(GIVE_FILE, ["paste", "b.pdf"])
+        settles("...and so is one given to its item's field in the queue", ("<b.pdf>", [b"\x89PNG"]), lambda: named(field.input_value()))
 
 
 @scenario

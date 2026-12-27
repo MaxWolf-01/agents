@@ -104,10 +104,11 @@ foot, the session sidebar's in its session page's bar, beside the session's cont
 has a bar, else in a row over the page. Each browser profile keeps its own zooms. A unit with nothing open beside its
 session page shows the session page over the workspace's width too.
 
-The hub tab is day or night as the system is, until the sun or moon at the rail's foot pins the other; picking the
-system's scheme again unpins it, and each browser profile keeps its own pin. Every page in the tab follows the tab:
-a framed page's prefers-color-scheme is the tab's scheme, and a page served here gets `data-theme="day|night"` on its
-root too, at its load and at every switch. A page's own scheme switch still flips that page until it loads again.
+The sun or moon at the rail's foot (ctrl+alt+shift+i) opens a card of the house's colour schemes, for the hub tab as for
+every page of the house: a pick is kept for its kind of page (the hub, the diffs, the session pages, the boards, the
+reports) in each browser profile, until the card's button uses it on every page. A page in the tab with no pick of day
+or night follows the tab, as does its prefers-color-scheme; the tab with none follows the system. A page rendered by an
+mx that had no schemes gets the tab's `data-theme="day|night"` on its root, at its load and at every switch.
 
 A page on another origin (a running app, a local server) is framed in its pane where it allows framing, and the hub
 tab's keys and link handling do not reach inside it. A page refuses framing by its X-Frame-Options, or by a
@@ -462,15 +463,23 @@ TOKENS = SKILLS / "show" / "house-style" / "tokens.css"
 FONTS = SKILLS / "show" / "fonts"
 
 
+def from_skills(*names: str) -> tuple[Any, ...]:
+    """These modules, each given as `<skill>/<module>`."""
+    path = sys.path[:]
+    sys.path[:0] = [str((SKILLS / name).parent) for name in names]
+    try:
+        return tuple(importlib.import_module(Path(name).name) for name in names)
+    finally:
+        sys.path[:] = path
+
+
+house_css, = from_skills("show/house_css")
+
+
 def load_skills() -> tuple[Any, Any]:
     """The session page's reader, by whose rules the rail counts a question open as the page shows it, and the handoff
     hooks, whose code finds the handoff a /clear picks up."""
-    path = sys.path[:]
-    sys.path[:0] = [str(SKILLS / "session-page"), str(SKILLS / "handoff")]
-    try:
-        return importlib.import_module("session_page"), importlib.import_module("checkpoint")
-    finally:
-        sys.path[:] = path
+    return from_skills("session-page/session_page", "handoff/checkpoint")
 
 
 page_reader, handoff_hooks = load_skills() if sys.argv[1:2] != ["open"] else (None, None)  # `open` reads no session
@@ -1760,6 +1769,7 @@ MARKDOWN.add_render_rule("link_open", file_links)
 MARKDOWN_PAGE = """<!doctype html><meta charset="utf-8"><title>__TITLE__</title>
 <link rel="stylesheet" href="/static/fonts/fonts.css">
 <link rel="stylesheet" href="/static/tokens.css">
+<script src="/static/schemes.js"></script>
 <style>
   :root { --size-body: 16px; }
   main { padding: 1.5rem 1.75rem 4rem; }
@@ -2630,6 +2640,7 @@ def stand_in_page(view: dict) -> bytes:
 
 STAND_IN_PAGE = """<!doctype html><meta charset="utf-8"><title>__TITLE__</title>
 <link rel="stylesheet" href="/static/tokens.css">
+<script src="/static/schemes.js"></script>
 <style>
   body { margin: 0; background: var(--ground); color: var(--body); font: 15px/1.6 Newsreader, Georgia, serif; }
   .bar { display: flex; align-items: center; min-height: 2.3rem; padding: 0 1.25rem; border-bottom: 1px solid var(--edge);
@@ -3479,6 +3490,7 @@ def listing(directory: Path) -> bytes:
 
 LISTING = """<!doctype html><meta charset="utf-8"><title>__TITLE__</title>
 <link rel="stylesheet" href="/static/tokens.css">
+<script src="/static/schemes.js"></script>
 <style>
   body { margin: 0; padding: 3rem 2rem; background: var(--ground); color: var(--body); font: 15px/1.6 "IBM Plex Mono", ui-monospace, monospace; }
   h1 { font: 600 17px/1.4 Newsreader, Georgia, serif; margin: 0 0 1rem; }
@@ -5689,6 +5701,7 @@ def unreachable_page(host: str, read: float | None, why: str, slow: bool) -> byt
 UNREACHABLE_PAGE = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="hub-unreachable" content="__HOST__"><title>__SILENT__</title>
 <link rel="stylesheet" href="/static/tokens.css">
+<script src="/static/schemes.js"></script>
 <style>
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--ground); color: var(--body);
     font: 15px/1.6 Newsreader, Georgia, serif; }
@@ -6104,7 +6117,9 @@ ROUTES = (
           answering for one that is down"""),
     Route("GET", TRELLIS_PATH + "/<name>", lambda h: h.trellis()),
     Route("GET", "/static/tokens.css", lambda h: h.house_tokens(),
-          doc="""the house tokens: the one palette every page the hub writes links."""),
+          doc="""the house tokens and every colour scheme: the one palette every page the hub writes links."""),
+    Route("GET", "/static/schemes.js", lambda h: h.send(200, house_css.SCRIPTS["schemes"].read_bytes(), "text/javascript; charset=utf-8"),
+          doc="""what every page the hub writes wears its colour scheme by."""),
     Route("GET", "/static/fonts/<name>", lambda h: h.send(*house_font(h.rest)),
           doc="""the house fonts: `fonts.css` and the files it names."""),
     Route("GET", "/static/streams.js", lambda h: h.send(200, STREAMS.read_bytes().replace(b"__KEEPALIVE__", str(KEEPALIVE).encode()),
@@ -6329,7 +6344,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(502, f"trellis could not be served: {e}".encode(), "text/plain")
 
     def house_tokens(self) -> None:
-        self.send(200, TOKENS.read_bytes(), "text/css; charset=utf-8")
+        self.send(200, house_css.house_tokens().encode(), "text/css; charset=utf-8")
 
     def stand_in(self) -> None:
         view = unit_read(urllib.parse.unquote(self.rest))
@@ -7181,7 +7196,7 @@ SCRIPT = Path(__file__).resolve()
 CODE = (SCRIPT, HERE / "diffview", *ADAPTER_CODE, *SKILL_CODE)
 TAB = HERE / "container-hub.html"
 STREAMS = HERE / "container-hub-streams.js"
-PAGE_CODE = (TAB, STREAMS, HERE / "diffview.html", TOKENS, FONTS / "fonts.css", TOKENS.with_name("keys.js"))
+PAGE_CODE = (TAB, STREAMS, HERE / "diffview.html", TOKENS, *sorted(house_css.SCHEMES.glob("*.css")), FONTS / "fonts.css", *house_css.SCRIPTS.values())
 """The pages' code, which the hub reads at each request: a change to it is told to every event stream (tell_code)."""
 LOADED = tuple(map(stamp, CODE))
 LISTENING = "CONTAINER_HUB_LISTENING"
