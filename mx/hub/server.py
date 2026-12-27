@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import http.client
 import json
+import os
 import queue
 import re
 import secrets
@@ -441,10 +442,13 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and not kept_read(asked) and (tag := self.headers.get("If-None-Match")):
             headers["If-None-Match"] = tag
         target = path + (f"?{parts.query}" if parts.query else "")
+        if method == "GET" and kept_read(asked):
+            code, said = self.hub.relay_kept_answer(host, asked, target, headers)
+            return self.send_json(said, code)
         tokened = bool(carried and carried.token)
-        if method == "GET" and asked.startswith("/api/u/") and (failed := self.hub.peers.failed.get(host)) and asked in self.hub.peers.last_reads(host):
-            return self.unreachable(host, asked, method, *failed)
-        wait = self.hub.peers.read_wait(host) if kept_read(asked) or asked == "/api/sessions" or (method, asked) == ("GET", "/api/start") else LONG_WAIT
+        if method == "GET" and asked == "/api/sessions" and (failed := self.hub.peers.failed.get(host)):
+            return self.unreachable(host, asked, method, failed[0], failed[1])
+        wait = self.hub.peers.read_wait(host) if asked == "/api/sessions" or (method, asked) == ("GET", "/api/start") else LONG_WAIT
         try:
             for again in (False, True):
                 if tokened:
@@ -454,20 +458,19 @@ class Handler(BaseHTTPRequestHandler):
                 if not (tokened and status == 403):  # a token the peer made anew since it was asked
                     break
         except (OSError, http.client.HTTPException, ValueError, KeyError, EOFError) as e:
-            if asked == "/api/hub" and isinstance(e, TimeoutError):  # one refused costs nothing to ask again
-                self.hub.peers.failed[host] = e, wait
             return self.unreachable(host, asked, method, e, wait)
         if status == 304:  # the browser holds the body
             return self.not_modified(got)
-        if method == "GET" and status == 200 and kept_read(asked):
-            self.hub.peers.remember(host, asked, answer)
-            try:
-                said = self.hub.owner.marked(host, json.loads(answer))
-                if self.hub.kept.review and asked == "/api/hub":
-                    said["queue"] = self.hub.queue.review_marks(host)
-                answer = json.dumps(said).encode()
-            except ValueError:
-                pass
+        if method == "POST" and status == 200:
+            self.hub.peers.ask_behind(host, "/api/hub", "/api/hub", headers, force_again=True)
+            if body:
+                try:
+                    sent = json.loads(body)
+                except ValueError:
+                    sent = None
+                if isinstance(sent, dict) and isinstance(unit := sent.get("unit"), str) and unit:
+                    u_path = f"/api/u/{unit}"
+                    self.hub.peers.ask_behind(host, u_path, "/api/u/" + urllib.parse.quote(unit, safe="@.-_"), headers, force_again=True)
         extra = {k: v for k in ("Cache-Control",) if (v := got.get(k))}
         if location := got.get("Location"):
             extra["Location"] = relayed_location(host, location)
@@ -488,7 +491,10 @@ class Handler(BaseHTTPRequestHandler):
         said = f"{silent(host, is_slow)}: {why}"
         last = self.hub.peers.last_reads(host).get(path) if method == "GET" and kept_read(path) else None
         if method == "GET" and kept_read(path) and (body := self.hub.units.with_copies(host, last and last["body"], path)):
-            return self.send_json({**self.hub.owner.marked(host, body), "unreachable": {"at": last and last["at"], "why": said, "slow": is_slow}})
+            out = {**self.hub.owner.marked(host, body), "unreachable": {"at": last and last["at"], "why": said, "slow": is_slow}}
+            if path == "/api/hub":
+                out["read_at"] = last and last["at"]
+            return self.send_json(out)
         if method == "GET" and path == "/api/sessions" and (c := self.hub.owner.copy_of(host)):
             return self.send_json({**self.hub.search.copied_sessions(c), "unreachable": {"at": c.at, "why": said, "slow": is_slow}})
         if method == "GET" and path.startswith("/f/") and (local := self.hub.owner.copy_of_path(host, path.removeprefix("/f"))) and local.exists():
@@ -533,6 +539,10 @@ class Handler(BaseHTTPRequestHandler):
         hand rather than through PeerConnection: select() tells when the peer's socket has bytes, but not whether an
         HTTPResponse's buffer still holds some."""
         self.begin_stream()
+        q: queue.Queue | None = queue.Queue() if path == "/events" else None
+        wake: int | None = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC) if q is not None else None
+        if q is not None and wake is not None:
+            self.hub.peers.join_relay(host, q, wake)
         peer, wait, asked_at = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM), self.hub.peers.read_wait(host), time.monotonic()
         try:
             peer.settimeout(wait)
@@ -559,8 +569,9 @@ class Handler(BaseHTTPRequestHandler):
             last = told = self.hub.peers.last_heard[host]
             said_slow = False
             between = rest.endswith(b"\n\n") or not rest  # between two of the peer's events, where one of the relay's fits
+            watching = [peer, self.connection, *([wake] if wake is not None else [])]
             while True:
-                ready = select.select([peer, self.connection], [], [], 1)[0]
+                ready = select.select(watching, [], [], 1)[0]
                 if self.connection in ready and self.peer_gone():
                     return
                 if peer in ready:
@@ -577,6 +588,15 @@ class Handler(BaseHTTPRequestHandler):
                     said_slow = True
                     self.wfile.write(self.silent_event(host, True, "nothing on its event stream"))
                     self.wfile.flush()
+                if q is not None and wake is not None and between and not q.empty():
+                    try:
+                        os.eventfd_read(wake)
+                    except (BlockingIOError, OSError):
+                        pass
+                    while not q.empty():
+                        self.wfile.write(f"data: {json.dumps(q.get_nowait())}\n\n".encode())
+                    self.wfile.flush()
+                    told = time.monotonic()
                 # the relay's own keepalive, for a peer whose hub sends one no page hears (an older hub's comment)
                 if between and time.monotonic() - told >= self.hub.keepalive:
                     self.wfile.write(keepalive())
@@ -586,6 +606,12 @@ class Handler(BaseHTTPRequestHandler):
             pass  # the hub tab went
         finally:
             peer.close()
+            if q is not None and wake is not None:
+                self.hub.peers.leave_relay(host, q, wake)
+                try:
+                    os.close(wake)
+                except OSError:
+                    pass
 
     @staticmethod
     def silent_event(host: str, is_slow: bool, why: str) -> bytes:
@@ -786,6 +812,59 @@ class Hub:
             answer["stale"] = {"at": read_at}
         return 200, answer
 
+    def relay_kept_answer(self, host: str, asked: str, target: str, headers: dict[str, str]) -> tuple[int, dict]:
+        """Answer a read of a peer's index or unit at once from what the relay last read, asking the peer behind it once
+        for all tabs."""
+        last = self.peers.last_reads(host).get(asked)
+        with self.peers.lock:
+            failed = self.peers.failed.get(host)
+            confirmed = (host, asked) in self.peers.confirmed
+            is_slow = host in self.peers.slow_peers
+        if failed is not None:
+            self.peers.ask_behind(host, asked, target, headers)
+            err, wait, _ = failed
+            slow_now = self.peers.slow(host, err)
+            why = f"nothing within {wait:g} s" if isinstance(err, TimeoutError) else str(err) or type(err).__name__
+            said = f"{silent(host, slow_now)}: {why}"
+            if body := self.units.with_copies(host, last and last["body"], asked):
+                out = {**self.owner.marked(host, body), "unreachable": {"at": last and last["at"], "why": said, "slow": slow_now}}
+                if asked == "/api/hub":
+                    out["read_at"] = last and last["at"]
+                return 200, out
+            return 502, {"error": said, "unreachable": {"at": None, "why": said, "slow": slow_now}}
+        if last is not None:
+            said = self.owner.marked(host, dict(last["body"]))
+            if self.kept.review and asked == "/api/hub":
+                said["queue"] = self.queue.review_marks(host)
+            at = last["at"]
+            if asked == "/api/hub":
+                said["read_at"] = at
+            behind = (not confirmed) or is_slow or (self.peers.clock.time() - at > self.peers.read_wait(host))
+            if behind and "stale" not in said:
+                said["stale"] = {"at": at}
+            if "stale" in said:
+                self.peers.mark_stale_served(host)
+            self.peers.ask_behind(host, asked, target, headers)
+            return 200, said
+        if body := self.units.with_copies(host, None, asked):
+            c = self.owner.copy_of(host)
+            at = c.at if c else None
+            said = {**self.owner.marked(host, body), "stale": {"at": at}}
+            if asked == "/api/hub":
+                said["read_at"] = at
+            self.peers.mark_stale_served(host)
+            self.peers.ask_behind(host, asked, target, headers)
+            return 200, said
+        if asked == "/api/hub":
+            self.peers.mark_stale_served(host)
+            self.peers.ask_behind(host, asked, target, headers)
+            out = {"units": [], "usage": [], "host": host, "read_at": None, "stale": {"at": None}}
+            if self.kept.review:
+                out["queue"] = self.queue.review_marks(host)
+            return 200, out
+        self.peers.ask_behind(host, asked, target, headers)
+        return 503, {"error": f"reading {host}", "stale": {"at": None}}
+
     def unit_answer(self, key: str) -> tuple[int, dict]:
         view = self.units.serve_unit(key)
         return (200, view) if view else (404, {"error": "no such unit"})
@@ -852,8 +931,14 @@ class Hub:
 
     def receive_sessions(self, body: dict) -> tuple[int, dict]:
         code, answer = self.moves.receive(body)
-        if code == 200 and answer.get("taken"):
-            for key in answer["taken"]:
+        if code == 200:
+            host = str(body.get("host") or "")
+            if host in self.peers.sockets:
+                self.peers.ask_behind(host, "/api/hub", "/api/hub", {}, force_again=True)
+                for r in answer.get("released", []):
+                    if u := r.get("unit"):
+                        self.peers.ask_behind(host, f"/api/u/{u}", "/api/u/" + urllib.parse.quote(u, safe="@.-_"), {}, force_again=True)
+            for key in answer.get("taken", []):
                 self.units.note_open(key)
         return code, answer
 

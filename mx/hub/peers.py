@@ -5,6 +5,8 @@ import gzip
 import http.client
 import json
 import math
+import os
+import queue
 import sys
 import threading
 import time
@@ -51,10 +53,9 @@ class Peers:
         self.slow_peers: set[str] = set()
         """The peers whose last request timed out while they were slow, and that have not answered one within READ_WAIT
         since."""
-        self.failed: dict[str, tuple[Exception, float]] = {}
-        """The peers whose index timed out, each with why and the seconds it was waited on. Its units' details are answered from
-        what the relay keeps until the peer answers something, so a tab reading them all waits out one wait and not one a
-        unit."""
+        self.failed: dict[str, tuple[Exception, float, float]] = {}
+        """The peers whose index timed out or failed, each with why, the seconds it was waited on, and when it failed. Its
+        units' details are answered from what the relay keeps until the peer answers something."""
         self.answers: collections.OrderedDict[tuple[str, str], tuple[http.client.HTTPMessage, bytes]] = collections.OrderedDict()
         """The last body each peer answered to a GET, as it came, with its headers, by host and target, the latest used last:
         asked again with its ETag, the peer sends a body only where it changed."""
@@ -69,6 +70,102 @@ class Peers:
         self.reading_units: set[str] = set()
         """The peers whose unread units read_units reads now: one thread a peer, or a peer slow to answer is asked for the
         same units again at every read of its index, each ask waiting out its read_wait."""
+        self.asking: set[tuple[str, str]] = set()
+        """(host, path) asks currently running in the background: one per target for all tabs."""
+        self.ask_again: dict[tuple[str, str], tuple[str, dict[str, str]]] = {}
+        """Queued follow-up asks (e.g. after a POST write landed while an ask was already under way)."""
+        self.confirmed: set[tuple[str, str]] = set()
+        """(host, path) targets confirmed live from the peer since startup or last failure."""
+        self.relay_listeners: dict[str, list[tuple[queue.Queue, int]]] = {}
+        """Per-peer (queue, wake_eventfd) pairs for open /h/<host>/events streams."""
+        self.stale_relay: dict[str, set[queue.Queue]] = {}
+        """Per-peer relay listeners connected when a stale cached answer went out."""
+
+    def join_relay(self, host: str, q: queue.Queue, wake: int) -> None:
+        with self.lock:
+            self.relay_listeners.setdefault(host, []).append((q, wake))
+
+    def leave_relay(self, host: str, q: queue.Queue, wake: int) -> None:
+        with self.lock:
+            if host in self.relay_listeners:
+                self.relay_listeners[host] = [(lq, lw) for lq, lw in self.relay_listeners[host] if lq is not q]
+                if not self.relay_listeners[host]:
+                    del self.relay_listeners[host]
+            if host in self.stale_relay:
+                self.stale_relay[host].discard(q)
+
+    def tell_relay(self, host: str, event: dict, only: set[queue.Queue] | None = None) -> None:
+        with self.lock:
+            listeners = list(self.relay_listeners.get(host, ()))
+        for q, wake in listeners:
+            if only is not None and q not in only:
+                continue
+            q.put(event)
+            try:
+                os.eventfd_write(wake, 1)
+            except OSError:
+                pass
+
+    def mark_stale_served(self, host: str) -> None:
+        with self.lock:
+            qs = [q for q, _ in self.relay_listeners.get(host, ())]
+            if qs:
+                self.stale_relay.setdefault(host, set()).update(qs)
+
+    def ask_behind(self, host: str, path: str, target: str, headers: dict[str, str], *, force_again: bool = False) -> bool:
+        """Start or coalesce one background read of `(host, path)` for all tabs; never waits on the peer."""
+        with self.lock:
+            if path.startswith("/api/u/") and host in self.failed:
+                return False
+            if not force_again and (failed := self.failed.get(host)) and time.monotonic() - failed[2] < 1.0:
+                return False
+            key = (host, path)
+            if key in self.asking:
+                if force_again:
+                    self.ask_again[key] = target, dict(headers)
+                return False
+            self.asking.add(key)
+        threading.Thread(target=self._run_ask, args=(host, path, target, dict(headers)), daemon=True).start()
+        return True
+
+    def _run_ask(self, host: str, path: str, target: str, headers: dict[str, str]) -> None:
+        cur_target: str | None = target
+        cur_headers = headers
+        while cur_target is not None:
+            wait = self.read_wait(host)
+            with self.lock:
+                was_failed = host in self.failed
+            try:
+                status, _, answer = self.peer_get(host, cur_target, cur_headers, wait)
+            except (OSError, http.client.HTTPException, ValueError, KeyError, EOFError) as e:
+                if path == "/api/hub":
+                    with self.lock:
+                        self.failed[host] = e, wait, time.monotonic()
+                        self.confirmed = {k for k in self.confirmed if k[0] != host}
+                        self.stale_relay.pop(host, None)
+                    is_slow = self.slow(host, e)
+                    why = f"nothing within {wait:g} s" if isinstance(e, TimeoutError) else str(e) or type(e).__name__
+                    self.tell_relay(host, {"type": "unreachable", "why": f"{silent(host, is_slow)}: {why}", "slow": is_slow})
+            else:
+                changed = self.remember(host, path, answer) if status == 200 else False
+                with self.lock:
+                    if status == 200:
+                        self.confirmed.add((host, path))
+                    at = self.reads.get(host, {}).get(path, {}).get("at")
+                    stale_qs = self.stale_relay.pop(host, set()) if path == "/api/hub" else set()
+                if was_failed:
+                    self.tell_relay(host, {"type": "reached"})
+                if changed:
+                    units = [] if path == "/api/hub" else [urllib.parse.unquote(path.removeprefix("/api/u/"))]
+                    self.tell_relay(host, {"type": "disk", "units": units})
+                elif stale_qs and not was_failed:
+                    self.tell_relay(host, {"type": "fresh", "read_at": at}, only=stale_qs)
+            with self.lock:
+                if nxt := self.ask_again.pop((host, path), None):
+                    cur_target, cur_headers = nxt
+                else:
+                    self.asking.discard((host, path))
+                    cur_target = None
 
     def peer_request(self, host: str, method: str, target: str, headers: dict[str, str], body: bytes | None,
                      timeout: float) -> tuple[int, http.client.HTTPMessage, bytes]:
@@ -167,16 +264,18 @@ class Peers:
                     self.reads[host] = {}
             return self.reads[host]
 
-    def remember(self, host: str, path: str, body: bytes) -> None:
-        """A read the peer answered, kept for when it does not. Its rail's index lets go of the units it no longer has."""
+    def remember(self, host: str, path: str, body: bytes) -> bool:
+        """A read the peer answered, kept for when it does not. Its rail's index lets go of the units it no longer has.
+        Returns whether the body differed from what was kept before."""
         try:
             data = json.loads(body)
         except ValueError:
-            return
+            return False
         reads, now = self.last_reads(host), self.clock.time()
         unread = []
         with self.lock:
-            changed = reads.get(path, {}).get("body") != data
+            body_changed = path not in reads or reads[path].get("body") != data
+            changed = body_changed
             reads[path] = {"at": now, "body": data}
             if path == "/api/hub":
                 units = {"/api/u/" + u["unit"] for u in data.get("units", [])}
@@ -194,9 +293,10 @@ class Peers:
                     print(f"keeping what {host} answered: {e}", file=sys.stderr, flush=True)
         with self.lock:  # a unit no tab has read yet still has its details while the peer sleeps
             if not unread or host in self.reading_units:
-                return
+                return body_changed
             self.reading_units.add(host)
         threading.Thread(target=self.read_units, args=(host, unread), daemon=True).start()
+        return body_changed
 
     def read_units(self, host: str, paths: list[str]) -> None:
         """The peer's units read once, as the hub tab would read them, for the relay to keep."""
@@ -208,6 +308,8 @@ class Peers:
                     return
                 if status == 200:
                     self.remember(host, path, body)
+                    with self.lock:
+                        self.confirmed.add((host, path))
         finally:
             with self.lock:
                 self.reading_units.discard(host)

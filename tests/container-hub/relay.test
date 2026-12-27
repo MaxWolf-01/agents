@@ -150,12 +150,11 @@ try:
     own = request("GET", "/api/hub")[2]
     check("pc's index names its host and the hosts it relays, and holds none of the laptop's units",
           ("pc", ["busy", "gone", "laptop", "silent", "stub"], []), (own["host"], own["peers"], [u["unit"] for u in own["units"]]))
-    status, _, index = request("GET", "/h/laptop/api/hub")
-    check("the laptop's index answers under /h/laptop/, as the laptop's hub has it, its sessions units",
-          (200, "laptop", {SESSION: "idle", SECOND: "busy"}),
-          (status, index["host"], {u["unit"]: u["state"] for u in index["units"]}))
-    status, _, unit = request("GET", f"/h/laptop/api/u/{SESSION}")
-    check("...and one of its units", (200, SESSION, False), (status, unit["session"], "unreachable" in unit))
+    settles("the laptop's index answers under /h/laptop/, as the laptop's hub has it, its sessions units",
+            (200, "laptop", {SESSION: "idle", SECOND: "busy"}),
+            lambda: (lambda r: (r[0], r[2].get("host"), {u["unit"]: u["state"] for u in r[2].get("units", [])}))(request("GET", "/h/laptop/api/hub")))
+    settles("...and one of its units", (200, SESSION, False),
+            lambda: (lambda r: (r[0], r[2].get("session"), "unreachable" in r[2]))(request("GET", f"/h/laptop/api/u/{SESSION}")))
     heard = events("/h/laptop/events")
     settles("the relayed event stream opens with the relay's word that the laptop answers", [{"type": "reached"}], lambda: heard[1:2])
     check("...uncompressed and uncached, to a browser that takes gzip", (None, "no-store"),
@@ -182,12 +181,19 @@ try:
 
     drawing = fakes.page(laptop.home / "notes" / "drawing.html", f"<!doctype html><p>{random.Random(1).randbytes(20_000).hex()}</p>")
     looks = {"a page": fakes.served(drawing), "the index": "/api/hub", "a unit": f"/api/u/{SECOND}"}
+    settles("the index and unit SECOND are cached and fresh on pc before ETag check", (200, False),
+            lambda: (request("GET", f"/h/laptop/api/u/{SECOND}")[0], "stale" in request("GET", "/h/laptop/api/hub")[2]))
+    time.sleep(0.1)  # let any background re-ask from the settle poll finish before counting requests
     first = {kind: request("GET", "/h/laptop" + url)[2] for kind, url in looks.items()}
+    settles("first read's background asks settle before the second", True,
+            lambda: all(len(came(url)) > 0 for url in looks.values()))
+    time.sleep(0.1)
     before = {kind: len(came(url)) for kind, url in looks.items()}
     again = {kind: request("GET", "/h/laptop" + url)[2] for kind, url in looks.items()}
     settles("looked at again unchanged, a page, the index and a unit bring no body over the laptop's socket", dict.fromkeys(looks, [0]),
             lambda: {kind: came(url)[before[kind]:] for kind, url in looks.items()})
-    check("...each answered whole all the same", first, again)
+    without_read_at = lambda d: {k: ({kk: vv for kk, vv in v.items() if kk != "read_at"} if isinstance(v, dict) else v) for k, v in d.items()}
+    check("...each answered whole all the same", without_read_at(first), without_read_at(again))
     drawing.write_text("<!doctype html><p>drawn anew</p>")
     check("...and the page, changed there, is the new one", True, b"drawn anew" in request("GET", "/h/laptop" + looks["a page"])[2])
 
@@ -217,9 +223,9 @@ try:
     check("a mark goes to the laptop's hub, which keeps it", (200, True),
           (status, request("GET", f"/api/u/{SESSION}", to=laptop.socket)[2]["dismissed"]))
     status = request("POST", "/h/laptop/api/unlist", {"unit": SESSION}, {"X-Hub-Token": tab})[0]
-    check("...and one taken off the list on pc is off it on the laptop's hub and on pc's", (200, [True, True]),
-          (status, [next(u["unlisted"] for u in request("GET", path, to=to)[2]["units"] if u["unit"] == SESSION)
-                    for path, to in (("/api/hub", laptop.socket), ("/h/laptop/api/hub", None))]))
+    settles("...and one taken off the list on pc is off it on the laptop's hub and on pc's", (200, [True, True]),
+            lambda: (status, [next(u["unlisted"] for u in request("GET", path, to=to)[2]["units"] if u["unit"] == SESSION)
+                              for path, to in (("/api/hub", laptop.socket), ("/h/laptop/api/hub", None))]))
     status, _, said = request("POST", f"/h/laptop/api/drop?unit={SESSION}&name=shot.png", b"png bytes",
                               {"Content-Type": "application/octet-stream", "X-Hub-Token": tab})
     check("with pc's token, the laptop's hub acts, with its own: the file is saved in the laptop's HOME",
@@ -240,34 +246,48 @@ try:
     check("...but to a local tool on its socket, as the relay is to the laptop's", True,
           len(request("GET", "/api/token", to=pc.socket)[2]["token"]) >= 24)
 
-    # --- a peer that answers too slowly, told from one that is gone (P4)
+    # --- a peer that answers too slowly, told from one that is gone (P4), and every read returns within 100 ms
 
-    request("GET", "/h/busy/api/hub")  # heard of late
+    settles("busy is read live once before stalling", (200, True),
+            lambda: (lambda r: (r[0], r[2].get("read_at") is not None and "stale" not in r[2]))(request("GET", "/h/busy/api/hub")))
     Busy.delay = Busy.STALLED
     silences = ("busy", "silent", "gone")
     streams = {host: events(f"/h/{host}/events") for host in silences}
-    with ThreadPoolExecutor(len(silences)) as reads:  # each waits out the relay's wait, together
-        told = dict(zip(silences, reads.map(lambda host: request("GET", f"/h/{host}/api/hub"), silences)))
-    check("a peer heard of late that takes the read and says nothing within the relay's wait is slow, its last answer "
-          "served; one never heard of, as a host asleep behind its forward, or whose socket refuses, is gone",
-          {"busy": (200, True, "busy answers too slowly"), "silent": (502, False, "silent does not answer"),
-           "gone": (502, False, "gone does not answer")},
-          {host: (status, said["unreachable"]["slow"], said["unreachable"]["why"].partition(":")[0])
-           for host, (status, _, said) in told.items()})
+    began = time.monotonic()
+    for host in silences:
+        request("GET", f"/h/{host}/api/hub")
+    check("with a peer that answers nothing, no read of it waits longer than 100 ms", True, time.monotonic() - began < 0.1)
+    found_silent: dict[str, tuple] = {}
+    def poll_silences():
+        for host in silences:
+            if host not in found_silent:
+                status, _, said = request("GET", f"/h/{host}/api/hub")
+                if "unreachable" in said:
+                    found_silent[host] = (status, said["unreachable"]["slow"], said["unreachable"]["why"].partition(":")[0])
+        return dict(found_silent)
+    settles("a peer heard of late that takes the read and says nothing within the relay's wait is slow, its last answer "
+            "served; one never heard of, as a host asleep behind its forward, or whose socket refuses, is gone",
+            {"busy": (200, True, "busy answers too slowly"), "silent": (502, False, "silent does not answer"),
+             "gone": (502, False, "gone does not answer")},
+            poll_silences, within=15)
     settles("...and so says each one's event stream, for the tab", {"busy": True, "silent": False, "gone": False},
             lambda: {host: heard[1].get("slow") for host, heard in streams.items() if len(heard) > 1}, within=20)
     Busy.delay = 8.0  # past the relay's wait, within a slow peer's
-    status, _, said = request("GET", "/h/busy/api/hub")
-    check("a slow peer is waited on longer, its answer past the first wait served as it gives it", (200, False),
-          (status, "unreachable" in said))
-    Busy.delay = 0.0
+    began = time.monotonic()
     request("GET", "/h/busy/api/hub")
+    check("a read of a slow peer still answers at once", True, time.monotonic() - began < 0.1)
+    settles("a slow peer is waited on longer behind the relay, its answer past the first wait clearing unreachable", (200, False),
+            lambda: (lambda r: (r[0], "unreachable" in r[2]))(request("GET", "/h/busy/api/hub")), within=20)
+    Busy.delay = 0.0
+    settles("busy answers within READ_WAIT again", False,
+            lambda: "stale" in request("GET", "/h/busy/api/hub")[2], within=10)
     Busy.delay = 8.0
-    with ThreadPoolExecutor(2) as reads:
-        told = dict(zip(("busy", "silent"), reads.map(lambda host: (request("GET", f"/h/{host}/api/hub")[2].get("unreachable") or {}).get("why"),
-                                                      ("busy", "silent"))))
-    check("...until it answers in time again, while one never heard of is waited on as long as ever",
-          {"busy": "busy answers too slowly: nothing within 5 s", "silent": "silent does not answer: nothing within 5 s"}, told)
+    request("GET", "/h/busy/api/hub")
+    request("GET", "/h/silent/api/hub")
+    settles("...until it answers in time again, while one never heard of is waited on as long as ever",
+            {"busy": "busy answers too slowly: nothing within 5 s", "silent": "silent does not answer: nothing within 5 s"},
+            lambda: {host: (request("GET", f"/h/{host}/api/hub")[2].get("unreachable") or {}).get("why") for host in ("busy", "silent")},
+            within=15)
 
     # --- a client gone before its answer, as a relay that stopped waiting is, costs the hub no traceback
 
@@ -286,29 +306,33 @@ try:
 
     request("POST", "/api/open", {"target": str(later), "session": SESSION}, to=laptop.socket)
     settles("the event of a page an agent opens on the laptop comes through", 2, lambda: sum(e["type"] == "added" for e in heard))
-    request("GET", f"/h/laptop/api/u/{SESSION}")  # the hub tab reads the unit the event names, which pc keeps
+    settles("the hub tab reads the unit the event names, which pc keeps", True,
+            lambda: any(m["url"] == fakes.served(later) for m in request("GET", f"/h/laptop/api/u/{SESSION}")[2].get("members", [])))
     settles("pc keeps a unit no tab read, its details read by the relay itself", True,
             lambda: kept_by_pc.exists() and f"/api/u/{SECOND}" in json.loads(kept_by_pc.read_text()))
     line.hold()
     request("GET", "/h/laptop/api/hub")
+    settles("laptop's index is marked unreachable once the background ask times out", True,
+            lambda: "unreachable" in request("GET", "/h/laptop/api/hub")[2], within=12)
     asked = time.monotonic()
     status, _, unit = request("GET", f"/h/laptop/api/u/{SECOND}")
     check("with the laptop just found silent, its unit is answered at once from what pc kept",
-          (200, SECOND, True, True), (status, unit.get("session"), bool(unit.get("unreachable")), time.monotonic() - asked < 2))
+          (200, SECOND, True, True), (status, unit.get("session"), bool(unit.get("unreachable")), time.monotonic() - asked < 0.1))
     settles("...and its stream says, on its own, that the laptop is slow, and goes on", ("unreachable", True),
             lambda: (heard[-1]["type"], heard[-1].get("slow")), within=30)
     line.let_go()
-    request("GET", "/h/laptop/api/hub")
-    check("the laptop answering again, its unit is live", False, "unreachable" in request("GET", f"/h/laptop/api/u/{SECOND}")[2])
+    settles("the laptop answering again, its unit is live", False,
+            lambda: "unreachable" in request("GET", "/h/laptop/api/hub")[2] or "unreachable" in request("GET", f"/h/laptop/api/u/{SECOND}")[2],
+            within=10)
     request("POST", "/api/open", {"target": str(shown), "session": SECOND}, to=laptop.socket)
     settles("...and the same stream says so and carries its events", ["reached", "added"],
             lambda: [e["type"] for e in heard[1:][-8:] if e["type"] in ("reached", "added")][-2:])
     laptop.stop()
-    status, _, index = request("GET", "/h/laptop/api/hub")
-    check("with the laptop down, its index is what it last answered, marked unreachable, its sessions not ended",
-          (200, {SESSION: "idle", SECOND: "busy"}, True),
-          (status, {u["unit"]: u["state"] for u in index["units"]},
-           "laptop does not answer" in index["unreachable"]["why"]))
+    settles("with the laptop down, its index is what it last answered, marked unreachable, its sessions not ended",
+            (200, {SESSION: "idle", SECOND: "busy"}, True),
+            lambda: (lambda r: (r[0], {u["unit"]: u["state"] for u in r[2]["units"]},
+                                "laptop does not answer" in (r[2].get("unreachable") or {}).get("why", "")))(request("GET", "/h/laptop/api/hub")),
+            within=10)
     status, _, unit = request("GET", f"/h/laptop/api/u/{SESSION}")
     check("...and so is its unit, with the page it opened last", (200, True, True),
           (status, bool(unit["unreachable"]), any(m["url"] == fakes.served(later) for m in unit["members"])))
@@ -326,12 +350,13 @@ try:
     settles("the stream says the laptop does not answer", ["unreachable"], lambda: [e["type"] for e in asleep[1:2]])
     pc.stop()
     pc.start()
-    index = request("GET", "/h/laptop/api/hub")[2]
-    check("pc restarted while the laptop sleeps still has what the laptop last answered", ([SESSION, SECOND], True),
-          (sorted(u["unit"] for u in index["units"]), "unreachable" in index))
+    settles("pc restarted while the laptop sleeps still has what the laptop last answered", ([SESSION, SECOND], True),
+            lambda: (lambda r: (sorted(u["unit"] for u in r[2]["units"]), "unreachable" in r[2]))(request("GET", "/h/laptop/api/hub")),
+            within=10)
     (SCRATCH / "laptop" / "state" / "token").unlink()  # the laptop's hub makes a token anew
     laptop.start()
-    check("the laptop back, its index is live again", (200, False), (lambda r: (r[0], "unreachable" in r[2]))(request("GET", "/h/laptop/api/hub")))
+    settles("the laptop back, its index is live again", (200, False),
+            lambda: (lambda r: (r[0], "unreachable" in r[2]))(request("GET", "/h/laptop/api/hub")), within=10)
     tag = request("GET", fakes.served(drawing), to=laptop.socket, raw=True)[1]["ETag"]  # as a browser's cache has it
     before = len(came(looks["a page"]))
     check("...and a page the browser holds costs no body, though pc's restart let its own go", (304, b""),

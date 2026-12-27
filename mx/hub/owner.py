@@ -60,6 +60,7 @@ class Owner:
         """The copy of the host's sessions run by this hub's own user, the one whose sessions the host's hub shows, once a
         pull has finished one: as the pull recorded it beside the copy. The host's workers' copies are not the hub's."""
         root = self.copies / host / USER
+        self.disk.looked(root.with_name(f"{USER}.pulled.json"))
         try:
             said = json.loads(root.with_name(f"{USER}.pulled.json").read_text())
             found = Copy(root, str(said["home"]), float(said["at"]))
@@ -215,7 +216,7 @@ class Owner:
         """The latest release of the session to this host that a session copy holds: the copy (as `copied` finds it) and the
         release."""
         best = None
-        for root in sorted(p for p in self.copies.glob("*") if p.is_dir()):
+        for root in sorted(p for p in self.disk.globbed(self.copies, "*") if p.is_dir()):
             found = self.copied(root.name, session, Memo())
             said = found and self.release_beside(found["transcript"])
             if said and said["to"] == self.sources.host and (not best or said["at"] > best[1]["at"]):
