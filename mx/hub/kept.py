@@ -44,6 +44,8 @@ class Kept:
         self.seen_by: weakref.WeakKeyDictionary[queue.Queue, dict] = weakref.WeakKeyDictionary()
         self.saved = lambda key: None
         """Called with the key of each unit whose state is written."""
+        self.marked = lambda what, key, data, cleared: None
+        """Called with the mark written on a unit, the unit's key, its saved state, and any other keys unpinned."""
         self.opened: set[Path] = set()
         """Every page an agent opened or a local tool asked to have served: what /f/ serves outside an agent directory."""
         self.token = self.load_token()
@@ -66,12 +68,11 @@ class Kept:
                 "dismissed": 0, "started": self.clock.time()}
 
     def join(self, q: queue.Queue) -> None:
-        """The listener hears from now on: the disk watch makes a round due, which tells it what a round under way while it
+        """The listener hears from now on: the disk watch wakes for a round, which tells it what a round under way while it
         read its digest told the others."""
         with self.lock:
             self.listeners.append(q)
-        with self.disk.reading:
-            self.disk.watch.told = min(self.disk.watch.told, self.disk.watch.reads - 1)
+        self.disk.watch.ask()
 
     def broadcast(self, event: dict) -> None:
         """Every listener is told."""
@@ -86,6 +87,7 @@ class Kept:
             data = self.load(key)
             if data is None:
                 return 404, {"error": f"no unit {key}"}
+            cleared: list[str] = []
             if what == "close":
                 found = [m for m in data["members"] if m["id"] == body["id"]]
                 if not found:
@@ -110,10 +112,12 @@ class Kept:
                     if held and held["key"] != key and (held.get("pinned") or {}).get("place") == place:
                         held.pop("pinned")
                         self.save(held)
+                        cleared.append(held["key"])
                 data.update(pinned={"place": place, "at": self.clock.time()}, dismissed=0)
             elif what == "unpin":
                 data.pop("pinned", None)
             self.save(data)
+            self.marked(what, key, data, cleared)
         self.broadcast({"type": what, **body})
         return 200, {"ok": True}
 

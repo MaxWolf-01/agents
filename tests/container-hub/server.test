@@ -1918,7 +1918,7 @@ def pages_and_the_server() -> None:
         check("the watcher stops once its worktree is removed", 0, watcher.wait(timeout=30))
         check("...and the hub says it stopped for good", (False, True),
               (request("GET", watch_url)[1].get("alive"), request("GET", watch_url)[1].get("gone")))
-        check("...and the page leaves its unit", None, member())
+        settles("...and the page leaves its unit", None, member)
         check("...though its file stays", True, watched.is_file())
     finally:
         with contextlib.suppress(ProcessLookupError):

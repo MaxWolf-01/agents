@@ -407,6 +407,48 @@ class Watch:
         self.checked, self.checking = time.monotonic(), False  # the last read of every unit that a change unheard of shows in; one due
         self.told_apart: dict[object, threading.Event] = {}  # reader -> what it is told by (apart)
         self.looked_apart: dict[object, Callable[[], object]] = {}  # reader -> what looks at its files, from the start on
+        self.wake = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)  # readable once a caller asks for a round without taking `reading`
+        self.asked = threading.Event()
+
+    def __del__(self) -> None:
+        if (wake := getattr(self, "wake", None)) is not None:
+            try:
+                os.close(wake)
+            except OSError:
+                pass
+
+    def ask(self) -> None:
+        """Wake the disk watch for a round without taking `Disk.reading`."""
+        self.asked.set()
+        try:
+            os.eventfd_write(self.wake, 1)
+        except OSError:
+            pass
+
+    def take_ask(self) -> bool:
+        """Drain the wake descriptor and say whether a round was asked for."""
+        try:
+            os.eventfd_read(self.wake)
+        except (BlockingIOError, OSError):
+            pass
+        if not self.asked.is_set():
+            return False
+        self.asked.clear()
+        return True
+
+    def has_pending(self) -> bool:
+        """Whether disk notices, behind answers, or dirty readers wait for a read, without taking `Disk.reading`."""
+        if not self.on or (notices := self.notices) is None:
+            return False
+        if self.whole or self.dirty:
+            return True
+        waiting = select.poll()
+        try:
+            waiting.register(notices.fd, select.POLLIN)
+            waiting.register(self.disk.behind.wake, select.POLLIN)
+            return bool(waiting.poll(0))
+        except OSError:
+            return False
 
     def start(self) -> bool:
         """Ask the kernel about the disk; where it cannot be, say why (off)."""
@@ -641,11 +683,12 @@ class Watch:
         return max(self.since + self.disk.SETTLE, self.last + self.disk.PACE)
 
     def wait(self, timeout: float) -> bool:
-        """Wait at most `timeout` seconds for the kernel's notices, or an answer of a child process (Behind); True where
-        some are waiting. poll(), since select() refuses a descriptor past 1023."""
+        """Wait at most `timeout` seconds for the kernel's notices, an answer of a child process (Behind), or a wake from
+        a reader (ask); True where some are waiting. poll(), since select() refuses a descriptor past 1023."""
         notices, waiting = self.notices, select.poll()
         if notices is None:  # a read turned the watch off meanwhile
             return False
         waiting.register(notices.fd, select.POLLIN)
         waiting.register(self.disk.behind.wake, select.POLLIN)
+        waiting.register(self.wake, select.POLLIN)
         return bool(waiting.poll(math.ceil(timeout * 1000)))
