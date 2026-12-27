@@ -1,10 +1,11 @@
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.14"
 # dependencies = ["hypothesis", "pytest", "tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
 """Checks for `thread_reader.py` and for the pickup that starts it. Run: uv run test_thread_reader.py
 
-The seams are `read_and_file`, `touched` for the property over what a tool call can hold, and `pickup.read_for_threads`, over a session's directory and transcript in a scratch home, and
+The seams are `read_and_file`, `touched` and `employers.ran_at` for the property over what a tool call can hold, `quoted` for the one over
+what a user typed, and `pickup.read_for_threads`, over a session's directory and transcript in a scratch home, and
 the page of the session that picked the handoff up. git, the model and `tracker` stand in at `subprocess.run`; the last check
 runs all of it, with a `claude` on PATH that answers at once.
 The oracle is the acceptance criteria of the ticket a-reader-files-threads-without-a-home.
@@ -17,8 +18,9 @@ import runpy
 import subprocess
 import sys
 from collections.abc import Callable
-from itertools import combinations
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from hypothesis import given, strategies as st
@@ -257,7 +259,7 @@ def test_a_context_is_named_by_the_code_of_its_session_too_where_that_has_one(ho
 
 def test_the_new_page_shows_what_was_filed_and_what_was_dropped_with_the_reason(home: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
     said(home, *LAMP_TALK)
-    machine.answer["threads"] = [THREAD, THREAD | {"title": "Red lamp", "words": "Paint it red", "nearest": None}, THREAD | {"title": "Made up", "words": "sing to me"},
+    machine.answer["threads"] = [THREAD, THREAD | {"title": "Red lamp", "words": "Paint red", "nearest": None}, THREAD | {"title": "Made up", "words": "sing to me"},
                                  THREAD | {"title": "The agent's", "words": "The dimmer is next"}, THREAD | {"title": "None", "words": "…"}]
     printed = read(home)
     assert "Red lamp" not in printed and '- Made up: "sing to me"' in printed, "the words stand in the handoff for one, and nowhere for the other"
@@ -373,13 +375,15 @@ def test_profiles_that_cannot_be_read_file_nothing_and_that_is_said(home: Path, 
     assert machine.filed == [] and "does not say which" in tasks(home)
 
 
-DICTATED = "Good. Um, so I I was thinking, like, you know, what if the the lamp could, um, dim itself at night when, like, nobody is in the room? The kettle hums. The switch by the door is loose, and the bulb in the hall is dead again."
+DICTATED = "Good. Um, so I I was thinking, like, you know, what if the the lamp could, um, dim itself at night when, like, nobody is in the room? The kettle hums. The switch by the door is loose, and the bulb in the hall is dead again. Oh, so the hall lamp, um, like, you know, gets a name of its own!"
 
 
 @pytest.mark.parametrize("copied, typed", [
     ("I was thinking what if the lamp could dim itself at night when nobody is in the room", "I was thinking, like, you know, what if the the lamp could, um, dim itself at night when, like, nobody is in the room?"),
-    ("the lamp could, um, dim itself at night", "the lamp could, um, dim itself at night"), ("WHAT IF THE THE LAMP", "what if the the lamp")],
-                         ids=["without the filling words", "whole", "in other letters"])
+    ("the lamp could, um, dim itself at night", "the lamp could, um, dim itself at night"),
+    ("the lamp could dim itself at night when nobody", "the lamp could, um, dim itself at night when, like, nobody"),
+    ("so the hall lamp gets a name of its own", "so the hall lamp, um, like, you know, gets a name of its own!"), ("WHAT IF THE THE LAMP", "what if the the lamp")],
+                         ids=["without the filling words", "whole", "a stretch from within", "four left out in one place", "in other letters"])
 def test_what_the_user_dictated_is_quoted_as_they_typed_it_though_the_model_left_words_out(home: Path, machine: Machine, copied: str, typed: str) -> None:
     said(home, (1, "user", DICTATED))
     machine.answer["threads"] = [THREAD | {"words": copied}]
@@ -390,8 +394,8 @@ def test_what_the_user_dictated_is_quoted_as_they_typed_it_though_the_model_left
 
 @pytest.mark.parametrize("made_up", [
     "what if the kitchen lamp could dim itself at night", "what if the lamp could dim itself at noon", "what if the lamp could itself dim at night",
-    "the lamp is dead again", "I was thinking the bulb in the hall is dead again", "the lamp could dim in the room", "lamp dim night", "the lamp could dim itself at nigh"],
-                         ids=["a word put in", "a word changed", "another order", "far apart", "far apart, each part long", "a clause left out", "picked words", "a word cut short"])
+    "the lamp is dead again", "what if the the lamp could um dim nobody is in the room", "lamp dim", "the lamp could dim itself at nigh"],
+                         ids=["a word put in", "a word changed", "another order", "far apart", "a clause left out of a long one", "picked words", "a word cut short"])
 def test_words_the_user_did_not_say_are_refused_though_they_said_most_of_them(home: Path, machine: Machine, made_up: str) -> None:
     said(home, (1, "user", DICTATED))
     machine.answer["threads"] = [THREAD | {"words": made_up}]
@@ -417,13 +421,31 @@ def test_a_word_of_an_employers_that_the_model_left_out_of_the_quote_holds_the_t
     assert machine.filed == [] and 'it says "acme"' in printed and "it names " in printed
 
 
-@given(typed=st.lists(st.sampled_from("abcdefgh"), min_size=1, max_size=30), data=st.data())
-def test_only_words_left_out_make_a_quote_the_users(typed: list[str], data: st.DataObject) -> None:
-    kept = data.draw(st.lists(st.sampled_from("abcdefgh"), min_size=1, max_size=8))
-    stretches = [typed[i:j] for i in range(len(typed)) for j in range(i + 1, len(typed) + 1) if typed[i] == kept[0] and typed[j - 1] == kept[-1] and j - i - len(kept) <= len(kept) // 2]
-    holds = [s for s in stretches if any([s[i] for i in at] == kept and all(b - a <= 5 for a, b in zip(at, at[1:])) for at in combinations(range(len(s)), len(kept)))]
-    quote = reader.stretch(" ".join(kept), " ".join(typed)).split()
-    assert quote in holds and len(quote) == min(map(len, holds)) if holds else quote == []
+def test_what_the_user_typed_is_quoted_before_the_handoffs_tidied_copy_of_it(home: Path, machine: Machine) -> None:
+    said(home, (1, "user", "Paint it, um, red"))
+    machine.answer["threads"] = [THREAD | {"words": "Paint it red"}]
+    read(home)
+    assert 'The user, 2026-12-23, context 10000000: "Paint it, um, red"' in machine.filed[0][2]
+
+
+@st.composite
+def copies(draw: st.DrawFn) -> tuple[list[str], list[str]]:
+    """What a user typed, and a copy of a stretch of it with words left out, or words of any other order."""
+    typed = draw(st.lists(st.sampled_from("abcdefgh"), min_size=1, max_size=30))
+    begin = draw(st.integers(0, len(typed) - 1))
+    stretch = typed[begin:begin + draw(st.integers(1, 22))]
+    left_out = draw(st.sets(st.integers(1, len(stretch)), max_size=len(stretch) // 3 + 1))
+    return typed, draw(st.just([w for n, w in enumerate(stretch) if n not in left_out]) | st.lists(st.sampled_from("abcdefgh"), min_size=1, max_size=8))
+
+
+@given(copies())
+def test_a_quote_is_the_users_where_few_words_are_left_out_in_one_place_and_in_all(drawn: tuple[list[str], list[str]]) -> None:
+    typed, kept = drawn
+    spans = [(i, i + n) for n in range(len(kept), len(kept) + len(kept) // 2 + 1) for i in range(len(typed) - n + 1)]
+    holds = [typed[i:j] for i, j in spans if re.fullmatch(r"(?: \w){0,4} ".join(kept), " ".join(typed[i:j]))]
+    found = SimpleNamespace(typed=[(datetime.now(), " ".join(typed))], handoff=SimpleNamespace(text=""))
+    quote = reader.quoted(" ".join(kept), found)[0].split()
+    assert quote in holds and len(quote) == len(holds[0]) if holds else quote == []
 
 
 def test_a_ticket_the_tracker_refuses_is_said_with_its_words(home: Path, machine: Machine) -> None:

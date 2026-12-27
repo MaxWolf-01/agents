@@ -349,8 +349,10 @@ def near_theirs(nearest: str | None, found: Found) -> str:
 
 def quoted(words: str, found: Found) -> tuple[str, datetime | None]:
     """The words as the user typed them, and when, or as the handoff has them in quotes; empty where neither holds them."""
-    told = [*((text, at) for at, text in found.typed), *((text.strip('"“”>'), None) for text in QUOTED.findall(found.handoff.text))]
-    return min(((quote, at) for text, at in told if (quote := stretch(words, text))), key=lambda q: len(WORD.findall(q[0])), default=("", None))
+    for told in ([(text, at) for at, text in found.typed], [(text.strip('"“”>'), None) for text in QUOTED.findall(found.handoff.text)]):
+        if held := [(quote, at) for text, at in told if (quote := stretch(words, text))]:
+            return min(held, key=lambda q: len(WORD.findall(q[0])))
+    return "", None
 
 
 def stretch(words: str, text: str) -> str:
@@ -366,8 +368,7 @@ def stretch(words: str, text: str) -> str:
     if not spans or end - begin + 1 - len(kept) > len(kept) // 2:
         return ""
     # from space to space, since a path loses its `~/` otherwise and a question its mark
-    before, after = text[:there[begin].start()], text[there[begin].start():]
-    return line((before + "|").split()[-1][:-1] + after[:re.compile(r"\S*").match(after, there[end].end() - len(before)).end()])
+    return " ".join(part[0] for part in re.finditer(r"\S+", text) if part.end() > there[begin].start() and part.start() < there[end].end())
 
 
 def brief(thread: dict, found: Found) -> str:

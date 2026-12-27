@@ -37,7 +37,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         transcript = tmp_path / "claude" / "projects" / "-lamp" / f"{session}.jsonl"
         transcript.parent.mkdir(parents=True, exist_ok=True)
         transcript.write_text("".join(json.dumps({"type": "user", "timestamp": at, "uuid": at, "cwd": str(tmp_path / "lamp"), "message": {"role": "user", "content": text}}) + "\n"
-                                      for at, text in (("1970-01-01T00:04:00+00:00", "what if the lamp had a name"), ("1970-01-01T00:06:00+00:00", "later than the handoff"))))
+                                      for at, text in (("1970-01-01T00:04:00+00:00", "what if the, um, lamp had a name"), ("1970-01-01T00:06:00+00:00", "later than the handoff"))))
     return tmp_path
 
 
@@ -81,7 +81,7 @@ def test_a_session_is_read_as_it_stood_at_its_last_handoff_and_each_thread_is_ju
     checked = checking.check("1a", [*VERDICTS, VERDICTS[0] | {"session": "2bbbbbbb"}])
     assert not checked["failed"], checked
     assert checked["session"] == ONE
-    assert "handoff c2:handoffs/last.md" in given[0] and "what if the lamp" in given[0] and "later than" not in given[0]
+    assert "handoff c2:handoffs/last.md" in given[0] and "what if the, um, lamp" in given[0] and "later than" not in given[0]
     assert [(t["is"], t["verdict"], t["users_words"]) for t in checked["raised"]] == [
         ("known", "A name for the lamp", True), ("for nothing", "A dimmer", True), ("other", "A hunch", True), ("new", None, False)]
     assert checked["missed"] == ["A lamp that sings"] and checked["ran_at"] == "" and checked["trackers"] == ["lamp"]
