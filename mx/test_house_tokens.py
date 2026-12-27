@@ -1,9 +1,7 @@
-"""The house tokens are declared in one file, `mx/skills/show/house-style/tokens.css`, which every page
-this repo renders reads. Run: pytest test_house_tokens.py, or `make check`.
+"""The house's colours are declared in the schemes under `mx/skills/show/house-style/schemes/` alone, and every page this repo
+renders takes them from there. Run: pytest test_house_tokens.py, or `make check`.
 
-A copy of the tokens drifts from them, whole or in part. A colour token is a light-dark() pair of
-values, and a pair of the house's own anywhere else is a copy of that token, however it is spaced
-or minified; an override that changes either value is the page's own colour.
+A colour written anywhere else is one no scheme reaches.
 """
 
 import re
@@ -12,21 +10,27 @@ from pathlib import Path
 
 import pytest
 
+import house_css
+
 ROOT = Path(__file__).resolve().parent.parent
-TOKENS = Path("mx/skills/show/house-style/tokens.css")
-PAIR = re.compile(r"light-dark\(((?:[^()]|\([^()]*\))*)\)")
+PAGES = ["mx/bin/container-hub.html", "mx/bin/diffview.html", "mx/skills/retro/report_page.html", "mx/skills/session-page/log.css",
+         "mx/skills/session-page/log.js", "mx/skills/session-page/page.css", "mx/skills/session-page/page.js", "mx/skills/show/blind_test.py",
+         "mx/skills/show/house-style/demo.html", "mx/skills/show/house-style/keys.js", "mx/skills/show/house-style/schemes.js",
+         "mx/skills/show/house-style/tokens.css", "mx/skills/tracker/board_page.py", "docs/how-a-ui-behaves.html"]
+COLOUR = re.compile(r"(?<![\w&])#(?:[0-9a-f]{6}|[0-9a-f]{3})\b(?!-)|\b(?:rgb|hsl|oklch|oklab)a?\([\d.]", re.I)
+MASK = re.compile(r"mask-image:.*")  # what a mask is drawn in is no colour
 
 
-def pairs(css: str) -> set[str]:
-    return {re.sub(r"\b0\.", ".", re.sub(r"\s+", "", pair)).lower() for pair in PAIR.findall(css) if "," in pair}
+def test_a_page_holds_no_colour_of_its_own() -> None:
+    assert COLOUR.findall("a { color: #a8432a } b { color: rgb(160 60 40 / 0.09) } i { color: #c55 }") != []
+    own = {page: found for page in PAGES if (found := COLOUR.findall(MASK.sub("", (ROOT / page).read_text())))}
+    assert own == {}, "take a token (show/house-style/SKILL.md, Colour); a colour of the page's own stays as it is in every scheme"
 
 
 @pytest.mark.starts_process
-def test_only_tokens_css_declares_the_house_tokens() -> None:
-    house = pairs((ROOT / TOKENS).read_text())
-    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, text=True,
-                             check=True).stdout.split("\0")
-    copies = {name: sorted(found) for name in tracked if name and Path(name) != TOKENS and (ROOT / name).is_file()
-              if (found := house & pairs((ROOT / name).read_bytes().decode(errors="ignore")))}
-    assert copies == {}, ("these copy the house tokens: link or read tokens.css instead, and redeclare after it only "
-                          "the tokens the page changes (show/house-style/SKILL.md)")
+def test_only_the_schemes_declare_the_house_colours() -> None:
+    declares = re.compile(r"--(?:day|night)-[\w-]+:\s*#[0-9a-f]{6};")
+    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, text=True, check=True).stdout.split("\0")
+    copies = [name for name in tracked if name and (ROOT / name).is_file() and (ROOT / name).resolve().parent != house_css.SCHEMES
+              and declares.search((ROOT / name).read_bytes().decode(errors="ignore"))]
+    assert copies == [], "these copy a scheme: link or read tokens.css instead, and redeclare after it only the tokens the page changes"
