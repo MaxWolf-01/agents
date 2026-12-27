@@ -4558,6 +4558,19 @@ PICKS = """[document.querySelector('#start-projects li.picked .path')?.title ?? 
     const o = document.querySelector(`#starter .pick[data-k=${k}] .o.on`);
     return !o ? '' : o.dataset.value === '\\u0000other' ? o.textContent.replace(/^other: /, '').replace(/\\d+$/, '') : o.dataset.value; })]"""
 FOCUSED = "document.activeElement.closest('#starter .pick')?.dataset.k ?? document.activeElement.id"
+
+
+def refused_starts(tab) -> list[dict]:
+    """What the tab asks to start from now on, as it asks it, each start refused."""
+    sent = []
+
+    def answering(route) -> None:
+        sent.append(unasked(route.request.post_data_json))
+        route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "no tmux server runs"}))
+    tab.route("**/api/start", lambda route: answering(route) if route.request.method == "POST" else route.continue_())
+    return sent
+
+
 # every element of the form: the row it sits in, its tag, its own words, its border and outline, then its classes and
 # tooltip
 SNAPSHOT = """[...document.querySelectorAll('#starter .card *')].map(e => { const c = getComputedStyle(e);
@@ -4666,12 +4679,7 @@ def starting_from_the_keyboard(w: World) -> None:
     (w.scratch / "state" / "last-start.json").write_text(json.dumps({"account": personal, "model": "opus", "effort": "high", "mode": "auto"}))
     (w.scratch / "state" / "project-starts.json").write_text(json.dumps({str(w.code): {
         "account": personal, "model": "fable", "effort": "xhigh", "mode": "plan", "at": w.t0 - 7200}}))
-    sent = []
-
-    def answering(route) -> None:
-        sent.append(unasked(route.request.post_data_json))
-        route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "no tmux server runs"}))
-    v.route("**/api/start", lambda route: answering(route) if route.request.method == "POST" else route.continue_())
+    sent = refused_starts(v)
     shots = os.environ.get("HUB_START_FORM_SCREENSHOTS")
     picks = lambda tab=v: tab.evaluate(PICKS)
     line = lambda: v.evaluate("document.getElementById('start-line').value")
@@ -4918,6 +4926,89 @@ def starting_from_the_keyboard(w: World) -> None:
         ph.evaluate("document.activeElement.blur()")
         ph.screenshot(path=f"{shots}/phone.png")
     ph.context.close()
+
+
+@scenario
+def naming_another_model(w: World) -> None:
+    """starter-hides-other-model-field: the start form's field for a model's name shows only while you type in it, and
+    leaving it for elsewhere in the form keeps the name."""
+    v = w.view
+    fakes.page(w.home / ".claude/projects/-p" / f"{session_id(0x40)}.jsonl",
+               json.dumps({"type": "user", "cwd": str(w.code), "entrypoint": "cli"}) + "\n")
+    sent = refused_starts(v)
+    field = v.locator("#starter .pick[data-k=model] .other")
+    option = lambda k, value: v.locator(f"#starter .pick[data-k={k}] .o[data-value={value}]")
+    model = lambda: v.evaluate(PICKS)[2]
+    named = lambda: (field.is_visible(), model())
+
+    def opened() -> None:
+        v.locator("#start-button").click()
+        until(lambda: PROJECTS(v) and v.evaluate(FOCUSED) == "start-line", "the form with its projects")
+
+    def typing(name: str) -> None:
+        v.locator("#starter .pick[data-k=model] .o", has_text="other").click()
+        check("other shows the field, empty, with the keyboard in it", (True, "", True),
+              (field.is_visible(), field.input_value(), field.evaluate("f => f === document.activeElement")))
+        v.keyboard.type(name)
+
+    opened()
+    typing("half-a-na")
+    option("model", "opus").click()
+    check("a model clicked is picked over the name being typed, and the field goes", (False, "opus"), named())
+    typing("half-a-na")
+    v.keyboard.press("Shift+Tab")
+    check("shift+tab leaves the field for its row, keeping the name typed", (False, "half-a-na", "model"), (*named(), v.evaluate(FOCUSED)))
+    v.keyboard.press("s")
+    check("...where a model picked by its key replaces it", (False, "sonnet"), named())
+    typing("half-a-na")
+    v.locator("#start-line").click()
+    v.keyboard.type("haiku ")
+    check("...as does one named in the line", (False, "haiku"), named())
+    typing("half-a-na")
+    v.locator("#starter .pick[data-k=profile] button.k").click()
+    until(lambda: v.locator("#start-profiles").is_visible(), "the profiles unfolded")
+    v.locator("#starter .pick[data-k=profile] button.k").click()
+    v.keyboard.type("me")
+    check("the form drawn anew meanwhile leaves the name being typed as it was, the keyboard with it", (True, "half-a-name", "haiku"),
+          (field.is_visible(), field.input_value(), model()))
+    v.keyboard.press("Escape")
+    check("esc drops the name being typed", (False, "haiku"), named())
+    typing("")
+    v.locator("#start-prompt").click()
+    check("the field left empty goes, the model as it was", (False, "haiku"), named())
+    typing("opus[1m]")
+    v.locator("#start-prompt").click()
+    check("a click into the first prompt keeps the name typed, the keyboard in the prompt", (False, "opus[1m]", "start-prompt"),
+          (*named(), v.evaluate(FOCUSED)))
+    typing("sonnet[1m]")
+    option("effort", "low").click()
+    check("...and so does a pick in another row", (False, "sonnet[1m]", "low"), (*named(), v.evaluate(PICKS)[3]))
+
+    typing("half-a-na")
+    v.keyboard.press("Control+Alt+c")
+    settles("the form closed with a name half typed", False, lambda: v.evaluate("document.getElementById('starter').open"))
+    opened()
+    check("...opens again without the field or the name", (False, ""), named())
+    typing("opus[1m]")
+    v.locator("#starter .go").click()
+    settles("a click on start starts with the name typed", ["opus[1m]"], lambda: [s["model"] for s in sent])
+    opened()
+    typing("sonnet[1m]")
+    v.keyboard.press("Control+Enter")
+    settles("...as does ctrl+enter in the field", ["opus[1m]", "sonnet[1m]"], lambda: [s["model"] for s in sent])
+
+    held = []
+    v.route("**/api/start", lambda route: held.append(route))
+    v.locator("#start-button").click()
+    typing("half-a-na")
+    v.keyboard.press("Control+Enter")
+    check("a start refused before the hub has said what it offers leaves the keyboard in the model row",
+          ("not started: no project picked", "model"), (v.locator("#starter .say").text_content(), v.evaluate(FOCUSED)))
+    typing("half-a-na")
+    until(lambda: held, "the form asking what the hub offers")
+    held[0].continue_()
+    settles("...and the offer coming in, which sets the form anew, takes no name half typed", ("start-line", False, ""),
+            lambda: (v.evaluate(FOCUSED), *named()))
 
 
 @scenario
