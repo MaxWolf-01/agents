@@ -1101,6 +1101,22 @@ timeout 10 tail --pid="$hung_up" -f /dev/null
 check "a --tty job whose pane is closed tells its end" "Job jt-hangup-tty ended with exit 129|done" \
     "$(heard "$scratch/heard" | cut -d'|' -f10)|$("$job" probe | awk '$1 == "jt-hangup-tty" { print $2 }')"
 
+# --- a job whose success nothing waits on
+
+told_why() { "$job" log "$@" | sed -n 's/^-- no message told its end: //p'; }
+stood_in "$job" run jt-pushed --only-failure -- true >/dev/null
+told jt-pushed
+check "a job started with --only-failure sends no message when it exits 0, and job log says so and why" \
+    "|it exited 0, and was started with --only-failure" "$(subjects)|$(told_why jt-pushed)"
+stood_in "$job" run jt-pushed --only-failure -- bash -c 'exit 3' >/dev/null 2>&1
+told jt-pushed
+check "its failure is told, and the log then names no reason" "Job jt-pushed ended with exit 3|" "$(subjects)|$(told_why jt-pushed)"
+check "while the run before it keeps its own" "it exited 0, and was started with --only-failure" "$(told_why jt-pushed --prev)"
+JOB_REMIND_AT="1 30" stood_in "$job" run jt-pushes --only-failure -- bash -c 'until [ -s "$0" ]; do sleep 0.1; done' "$scratch/heard" >/dev/null
+told jt-pushes
+check "it is reminded of as any job, and still not told of when it exits 0" "Job jt-pushes is still running" "$(subjects)"
+check "and the loss of its runner is told" "$(lost jt-push-killed)" "$(killed jt-push-killed run --only-failure)"
+
 # --- into the pane of a Claude Code session
 
 
@@ -1401,11 +1417,14 @@ promised() { sed 1d; } # what a run says under its first line
 check "a run says the same, by its own first mark" "a message will say when it ends, and before that if it runs long, first after 50 min" \
     "$(as_agent "$job" run jt-promised -- sleep 6158 | promised)"
 check "which is when the reminder is due" 50 "$(minutes_left jt-promised)"
+check "one started with --only-failure promises word of a failure" "a message will say if it fails, and before that if it runs long, first after 50 min" \
+    "$(as_agent "$job" run jt-promised-failure --only-failure -- sleep 6158 | promised)"
 check "one that runs until it is stopped says that its end will be told" "a message will say when it ends" \
     "$(as_agent "$job" run jt-promised-server --until-stopped -- sleep 6158 | promised)"
 check "and one of a session that ran unattended promises none" "" "$(MX_SPAWNED=1 as_agent "$job" run jt-promised-spawned -- sleep 6158 | promised)"
 "$job" rm jt-promised-spawned >/dev/null
 "$job" rm jt-promised >/dev/null
+"$job" rm jt-promised-failure >/dev/null
 "$job" rm jt-promised-server >/dev/null
 
 # --- an end the agent has been shown

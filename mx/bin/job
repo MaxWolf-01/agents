@@ -7,7 +7,7 @@
 # where the bugs live. `pgrep -f <pattern>` matches the waiting shell's own
 # command line and loops forever. `job wait` is that predicate, written once.
 #
-# Usage: job run  <name> [--cwd DIR] [--awake] [--tty] [--until-stopped] [--as TEXT] -- <command> [args...]
+# Usage: job run  <name> [--cwd DIR] [--awake] [--tty] [--until-stopped] [--only-failure] [--as TEXT] -- <command> [args...]
 #        job call <name> [--within SECS | --no-window] [--as TEXT] -- <command> [args...]
 #        job wait <name> [wait-flags]
 #        job wait --status FILE --log FILE [--pid PID] [wait-flags]
@@ -56,6 +56,10 @@
 #          --until-stopped says the command never ends by itself, as a server
 #          or a watcher does not: `running` lists it as such, and no reminder
 #          (Messages, below) says that it still runs.
+#          --only-failure is for a command whose success nothing waits on, such
+#          as a push or a page's record: no message (below) tells that it exited
+#          0. A failure, a lost runner and the reminders are told as for any job.
+#          Left out, every end is told.
 #          --as TEXT stands for the command in the job's messages (below) and in
 #          `job log`, on one line, uncut and with nothing in it redacted.
 #   call   starts <command> as `run` does and waits up to --within SECS
@@ -165,7 +169,8 @@
 # that was in what the agent's call returned or, on a base harness that runs no
 # `call`, on the command's own stdout. So the end's message is held back while
 # the agent is amid a turn, for up to 30 s; one already in an inbox is taken out
-# again. Which agent started the job is asked of `session-message` beside the
+# again. An end that is not told for --only-failure is noted in `job log`, with
+# why. Which agent started the job is asked of `session-message` beside the
 # command, and an answer counts however long it takes, up to $JOB_MESSAGE_WAIT.
 # Where `session-message` is missing or fails, whether an agent started the job
 # is unknown: no message is sent, and `job log` says so. `run` and a call that
@@ -199,6 +204,7 @@
 #            tell it from a later process with its pid), started, cwd,
 #            awake, tty (1 for --tty or a command that asked for the
 #            terminal, else 0), until_stopped (1 for --until-stopped, else 0),
+#            only_failure (1 for --only-failure, else 0),
 #            session (the id of the agent's session that
 #            started it) and agent (the address a message reaches that
 #            session by, as `session-message` prints it), both empty when no
@@ -213,6 +219,7 @@
 #            A job waits on max while its meta says tty=1, it has no
 #            status file, and its runner lives
 #   kept     the messages that did not reach the agent, each under the line saying when and why
+#   untold   why no message told the agent the job's end, where none had to
 #   told     there once the agent was shown the job's end, so that no message tells it
 #   tmux     the tmux session the run created, the only one job changes or
 #            closes for it: the pid of its server, its id, its pane's id and
@@ -250,6 +257,7 @@ paths() {
     status=$dir/status
     meta=$dir/meta
     kept=$dir/kept
+    untold=$dir/untold
     session_file=$dir/tmux
     session=job-$name
 }
@@ -327,13 +335,14 @@ born_of() { # <pid>
 cmd_run() {
     [ $# -ge 1 ] || die "run needs a name"
     paths "$1"; shift
-    cwd=$PWD awake=0 tty=0 until_stopped=0 call=0 as=
+    cwd=$PWD awake=0 tty=0 until_stopped=0 only_failure=0 call=0 as=
     while [ $# -gt 0 ]; do
         case $1 in
             --cwd)       cwd=${2:-} ; shift 2 || die "--cwd needs a directory" ;;
             --awake)     awake=1; shift ;;
             --tty)       tty=1; shift ;;
             --until-stopped) until_stopped=1; shift ;;
+            --only-failure) only_failure=1; shift ;;
             --as)        as=${2:-}; shift 2 || die "--as needs a text" ;;
             --)          shift; break ;;
             *)           die "run: unexpected argument '$1' (the command goes after --)" ;;
@@ -371,19 +380,20 @@ cmd_run() {
 # promise [<before>]: says, after <before>, which messages the agent will get of the job, where that is known: nothing
 # for one that gets none.
 promise() {
-    local first remind_at=${JOB_REMIND_AT-} remind_call_at=${JOB_REMIND_CALL_AT-} agent=$(metaval agent "$meta") unknown=$(metaval unknown "$meta")
+    local first when="when it ends" remind_at=${JOB_REMIND_AT-} remind_call_at=${JOB_REMIND_CALL_AT-} agent=$(metaval agent "$meta") unknown=$(metaval unknown "$meta")
     if [[ $unknown == "session-message "* ]]; then
         echo "${1-}no message will say when it ends: $unknown"
     elif [ -n "$agent" ] && [[ $agent != *'"unattended": true'* ]]; then
         first=$(reminder_marks | head -n 1)
-        echo "${1-}a message will say when it ends${first:+, and before that if it runs long, first after $(span "$first")}"
+        [ "$only_failure" = 0 ] || when="if it fails"
+        echo "${1-}a message will say $when${first:+, and before that if it runs long, first after $(span "$first")}"
     fi
 }
 
 cmd_call() {
     [ $# -ge 1 ] || die "call needs a name"
     paths "$1"; shift
-    cwd=$PWD awake=0 tty=0 until_stopped=0 call=1 as= within=30 window=1
+    cwd=$PWD awake=0 tty=0 until_stopped=0 only_failure=0 call=1 as= within=30 window=1
     while [ $# -gt 0 ]; do
         case $1 in
             --within)    within=${2:-}; shift 2 || die "--within needs seconds" ;;
@@ -528,8 +538,8 @@ start() {
     # after the end. `resume` calls itself, as bash leaves a loop whose job is stopped. The login shell is not there from
     # the start, since it reads its startup files first. tmux starts the leader with the signals ignored that stop a
     # command asking for the terminal, which a shell cannot undo.
-    line=$(printf 'resume() { [ $? != 148 ] || { fg; resume; }; }; JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_UNTIL_STOPPED=%q JOB_CALL=%q JOB_CALLER=%q %q %q __exec %q; resume >/dev/null 2>&1; exec -l "$SHELL"' \
-        "$state_root" "$awake" "$tty" "$until_stopped" "$call" "$$" "$BASH" "$self" "$name")
+    line=$(printf 'resume() { [ $? != 148 ] || { fg; resume; }; }; JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_UNTIL_STOPPED=%q JOB_ONLY_FAILURE=%q JOB_CALL=%q JOB_CALLER=%q %q %q __exec %q; resume >/dev/null 2>&1; exec -l "$SHELL"' \
+        "$state_root" "$awake" "$tty" "$until_stopped" "$only_failure" "$call" "$$" "$BASH" "$self" "$name")
     tmux new-session -d -P -F '#{pid} #{session_id} #{pane_id} #{socket_path}' -s "$session" -c "$cwd" \
         /usr/bin/env --default-signal=TTIN,TTOU "$BASH" -mc "$line" > "$session_file" || {
         tmux has-session -t "=$session" 2>/dev/null && die "a tmux session $session exists that this job has no record of creating; close it or pick another name"
@@ -635,7 +645,7 @@ retire() {
     [ -e "$meta" ] || return 0
     rm -rf "$dir/prev"
     mkdir "$dir/prev" || die "cannot create $dir/prev"
-    for f in "$log" "$meta" "$status" "$kept" "$dir/agent" "$dir/above" "$dir/told"; do
+    for f in "$log" "$meta" "$status" "$kept" "$untold" "$dir/agent" "$dir/above" "$dir/told"; do
         [ -e "$f" ] && mv "$f" "$dir/prev/"
     done
 }
@@ -671,7 +681,7 @@ as_caller() { PERL_BADLANG=0 perl -e "$in_env" <(printf '%s\0' "${caller_env[@]}
 # state, and must mean something really did go wrong.
 cmd_exec() {
     paths "$1"; shift
-    awake=${JOB_AWAKE:-0} tty=${JOB_TTY:-0} until_stopped=${JOB_UNTIL_STOPPED:-0} call=${JOB_CALL:-0}
+    awake=${JOB_AWAKE:-0} tty=${JOB_TTY:-0} until_stopped=${JOB_UNTIL_STOPPED:-0} only_failure=${JOB_ONLY_FAILURE:-0} call=${JOB_CALL:-0}
     # What own_session reads, as tmux tells it to the pane: this runner can be here before the file is written.
     session_id=\$${TMUX##*,} socket=${TMUX%,*} pane_id=$TMUX_PANE
     server_pid=${socket##*,} socket=${socket%,*}
@@ -692,8 +702,8 @@ cmd_exec() {
     caller_var MX_ORIGIN_SESSION origin
     born_of $$
     # Which agent it is of is asked for beside the command, however long the answer takes.
-    printf 'pid=%s\nborn=%s\nstarted=%s\ncwd=%s\nawake=%s\ntty=%s\nuntil_stopped=%s\nsession=\nagent=\nunknown=\norigin=%s\ncall=%s\nas=%s\ncmd=%s\n' \
-        "$$" "$born" "$(iso)" "$PWD" "$awake" "$tty" "$until_stopped" \
+    printf 'pid=%s\nborn=%s\nstarted=%s\ncwd=%s\nawake=%s\ntty=%s\nuntil_stopped=%s\nonly_failure=%s\nsession=\nagent=\nunknown=\norigin=%s\ncall=%s\nas=%s\ncmd=%s\n' \
+        "$$" "$born" "$(iso)" "$PWD" "$awake" "$tty" "$until_stopped" "$only_failure" \
         "$origin" "$call" "$label" "$*" > "$meta"
     # Holds a place on the disk, which the output may fill, for the status line.
     echo > "$status.new"
@@ -787,7 +797,10 @@ cmd_exec() {
         meta=$dir/meta
         if answered; then agent=$(metaval agent "$meta"); else learn_as_caller; fi
     fi
-    if [ -n "$agent" ]; then
+    local why
+    if [ -n "$agent" ] && why=$(needless); then
+        echo "$why" > "$dir/untold"
+    elif [ -n "$agent" ]; then
         {
             trap : HUP TERM  # which end the sender in it, whose message is then kept
             message "Job $name ended with exit $rc" " after $(span "$secs")${lost:+,$lost}: \`$(said_command)\`. \`job log $name\` shows its output." \
@@ -1046,6 +1059,9 @@ until_runner_ends() {
         calling=
     done
 }
+
+# Prints why no message has to tell the job's end, its exit in rc; fails where one has to.
+needless() { [ "$only_failure" = 1 ] && [ "$rc" = 0 ] && echo "it exited 0, and was started with --only-failure"; }
 
 # Seconds for which `shown` can take the end's message back from an agent amid a turn.
 SHOWN_WAIT=30
@@ -1433,7 +1449,7 @@ cmd_log() {
     while [ $# -gt 0 ]; do
         case $1 in
             --prev) [ -d "$dir/prev" ] || die "job '$name' has no previous run"
-                    log=$dir/prev/log status=$dir/prev/status meta=$dir/prev/meta kept=$dir/prev/kept
+                    log=$dir/prev/log status=$dir/prev/status meta=$dir/prev/meta kept=$dir/prev/kept untold=$dir/prev/untold
                     prev=" --prev"; shift ;;
             *)      lines=$1; shift ;;
         esac
@@ -1456,6 +1472,7 @@ cmd_log() {
         echo "(no log)"
     fi
     [ -s "$kept" ] && { echo "-- messages not delivered"; cat "$kept"; }
+    [ -s "$untold" ] && echo "-- no message told its end: $(cat "$untold")"
     unknown=$(metaval unknown "$meta")
     [ -z "$unknown" ] || echo "-- whether an agent started this job is unknown, so none was messaged: $unknown"
     [ "$ended" != 0 ] || [ -n "$prev" ] || shown "$name"
