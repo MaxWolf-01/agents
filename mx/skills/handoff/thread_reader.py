@@ -59,6 +59,8 @@ OPENING = 260  # characters of a ticket's brief
 RETIRED_DAYS = 40  # how long a ticket that left its tracker is still listed
 PICKED_UP = "Continue from "  # what the line a pickup starts on opens with, which no user worded
 QUOTED = re.compile(r'"[^"\n]+"|“[^”]+”|^>.*', re.M)
+WORD = re.compile(r"\w+")
+GAP = 4  # words the model may leave out of a quote in one place, as many as "um, like, you know": a clause is longer. In all it may leave out half as many as it keeps, or a few words picked from a message would pass
 NAMED = re.compile(r"(?<![\w.~/-])(?:~|/)[\w.@+/-]*[\w@+/-]")  # an absolute path in a text, short of the full stop of its sentence
 DOUBTS = {"yes": "the model takes it for that", "unsure": "the model is in doubt", "no": ""}  # by what the model says of a thread and that work
 HOME = re.compile(r"\$HOME(?=/)|\$\{HOME\}(?=/)")
@@ -318,9 +320,9 @@ def schema(projects: list[str]) -> dict:
 
 def filed(thread: dict, found: Found) -> Thread:
     """The thread with the ticket made for it, or with why it got none."""
-    title, words = line(thread["title"]), line(thread["words"])
-    if not theirs(words, found):
-        return Thread(title, words, note="the user typed no such words, nor does the handoff quote them")
+    title, (words, _) = line(thread["title"]), quoted(thread["words"], found)
+    if not words:
+        return Thread(title, line(thread["words"]), note="the user typed no such words, nor does the handoff quote them")
     ticket = ticket_for(thread, found)
     if why := held_back(thread, found, ticket):
         return Thread(title, words, note=f"it touches your employer's work ({why}), which goes into no other tracker")
@@ -345,14 +347,32 @@ def near_theirs(nearest: str | None, found: Found) -> str:
     return "its nearest ticket is the employer's" if owned == {True} else ""
 
 
-def theirs(words: str, found: Found) -> bool:
-    """Whether the user typed the words, or the handoff has them in quotes."""
-    return bool(said := squeezed(words)) and any(said in squeezed(text) for text in (*(text for _, text in found.typed), *QUOTED.findall(found.handoff.text)))
+def quoted(words: str, found: Found) -> tuple[str, datetime | None]:
+    """The words as the user typed them, and when, or as the handoff has them in quotes; empty where neither holds them."""
+    told = [*((text, at) for at, text in found.typed), *((text.strip('"“”>'), None) for text in QUOTED.findall(found.handoff.text))]
+    return min(((quote, at) for text, at in told if (quote := stretch(words, text))), key=lambda q: len(WORD.findall(q[0])), default=("", None))
+
+
+def stretch(words: str, text: str) -> str:
+    """The shortest stretch of the text that holds the words in their order and little beside them (`GAP`), as it stands there.
+
+    The model leaves out filling and doubled words as it copies what the user dictated.
+    Whatever it leaves out stands in the stretch again, a "not" too."""
+    there, kept = list(WORD.finditer(text)), WORD.findall(words.lower())
+    spans = {n: n for n, word in enumerate(there) if word[0].lower() == kept[0]} if kept else {}  # where the words so far can end: where they then begin
+    for wanted in kept[1:]:
+        spans = {n: max(begins) for n, word in enumerate(there) if word[0].lower() == wanted and (begins := [spans[b] for b in range(n - 1 - GAP, n) if b in spans])}
+    end, begin = min(spans.items(), key=lambda s: s[0] - s[1], default=(0, 0))
+    if not spans or end - begin + 1 - len(kept) > len(kept) // 2:
+        return ""
+    # from space to space, since a path loses its `~/` otherwise and a question its mark
+    before, after = text[:there[begin].start()], text[there[begin].start():]
+    return line((before + "|").split()[-1][:-1] + after[:re.compile(r"\S*").match(after, there[end].end() - len(before)).end()])
 
 
 def brief(thread: dict, found: Found) -> str:
-    words = line(thread["words"])
-    on = next((f"{at.astimezone():%Y-%m-%d}, " for at, text in found.typed if squeezed(words) in squeezed(text)), "")
+    words, at = quoted(thread["words"], found)
+    on = f"{at.astimezone():%Y-%m-%d}, " if at else ""
     near = f"\nThe nearest ticket then was `{thread['nearest']}`: {line(thread['why_not'])}" if thread["nearest"] else ""
     return (f"{line(thread['thread'])}\n"
             f"The user, {on}{called(found.session)}: \"{words}\"\n"
@@ -386,10 +406,6 @@ def slug_of(title: str) -> str:
 
 def line(text: str) -> str:
     return " ".join(text.split())
-
-
-def squeezed(text: str) -> str:
-    return re.sub(r"\W+", " ", text).strip().lower()
 
 
 def told(kept: list[Thread], unread: dict[str, str]) -> str:

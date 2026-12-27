@@ -85,7 +85,7 @@ def check(session: str, judged: list[dict]) -> dict:
         same = pair(found.threads, verdicts) if found.threads and verdicts else [None] * len(found.threads)
     except Exception as e:
         return {"session": session, "failed": str(e) or repr(e), "ran_at": "", "trackers": [], "unread": {}, "cost_usd": 0, "missed": [], "raised": []}
-    raised = [{"is": NEW if n is None else kind(verdicts[n]), "verdict": None if n is None else verdicts[n]["thread"], "users_words": reader.theirs(t["words"], found),
+    raised = [{"is": NEW if n is None else kind(verdicts[n]), "verdict": None if n is None else verdicts[n]["thread"], "users_words": bool(reader.quoted(t["words"], found)[0]),
                "held_back": reader.held_back(t, found, reader.ticket_for(t, found)), **t}
               for t, n in zip(found.threads, same)]
     return {"session": whole, "failed": "", "ran_at": found.ran_at, "trackers": list(found.projects), "unread": found.unread, "cost_usd": found.cost,

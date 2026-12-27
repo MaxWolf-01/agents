@@ -17,6 +17,7 @@ import runpy
 import subprocess
 import sys
 from collections.abc import Callable
+from itertools import combinations
 from pathlib import Path
 
 import pytest
@@ -242,7 +243,7 @@ def test_a_thread_is_filed_open_in_its_project_with_the_users_words_and_a_priori
     [(project, args, brief)] = machine.filed
     assert project == home.parent / "lamp"
     assert args == ["new", "the-lamps-name", "--status", "open", "--unchecked", "--priority", "3", "--size", "S", "--title", "The lamp's name", "--brief", "-"]
-    assert 'The user, 2026-12-23, context 10000000: "what if the lamp had a name"' in brief
+    assert 'The user, 2026-12-23, context 10000000: "what if the lamp had a name?"' in brief
     assert "Priority 3: a happy aside" in brief and "`lamp-dims`: it is about dusk" in brief
     assert f"- the-lamps-name, in {project}\n" in printed and "tracker drop" in printed and "`Unchecked:`" in printed
 
@@ -372,10 +373,63 @@ def test_profiles_that_cannot_be_read_file_nothing_and_that_is_said(home: Path, 
     assert machine.filed == [] and "does not say which" in tasks(home)
 
 
+DICTATED = "Good. Um, so I I was thinking, like, you know, what if the the lamp could, um, dim itself at night when, like, nobody is in the room? The kettle hums. The switch by the door is loose, and the bulb in the hall is dead again."
+
+
+@pytest.mark.parametrize("copied, typed", [
+    ("I was thinking what if the lamp could dim itself at night when nobody is in the room", "I was thinking, like, you know, what if the the lamp could, um, dim itself at night when, like, nobody is in the room?"),
+    ("the lamp could, um, dim itself at night", "the lamp could, um, dim itself at night"), ("WHAT IF THE THE LAMP", "what if the the lamp")],
+                         ids=["without the filling words", "whole", "in other letters"])
+def test_what_the_user_dictated_is_quoted_as_they_typed_it_though_the_model_left_words_out(home: Path, machine: Machine, copied: str, typed: str) -> None:
+    said(home, (1, "user", DICTATED))
+    machine.answer["threads"] = [THREAD | {"words": copied}]
+    read(home)
+    [(_, _, brief)] = machine.filed
+    assert f'The user, 2026-12-23, context 10000000: "{typed}"' in brief and typed in text_of(tasks(home))
+
+
+@pytest.mark.parametrize("made_up", [
+    "what if the kitchen lamp could dim itself at night", "what if the lamp could dim itself at noon", "what if the lamp could itself dim at night",
+    "the lamp is dead again", "I was thinking the bulb in the hall is dead again", "the lamp could dim in the room", "lamp dim night", "the lamp could dim itself at nigh"],
+                         ids=["a word put in", "a word changed", "another order", "far apart", "far apart, each part long", "a clause left out", "picked words", "a word cut short"])
+def test_words_the_user_did_not_say_are_refused_though_they_said_most_of_them(home: Path, machine: Machine, made_up: str) -> None:
+    said(home, (1, "user", DICTATED))
+    machine.answer["threads"] = [THREAD | {"words": made_up}]
+    assert "typed no such words" in read(home) and machine.filed == []
+
+
+def test_words_two_messages_hold_between_them_are_not_the_users(home: Path, machine: Machine) -> None:
+    said(home, (1, "user", "what if the lamp"), (2, "user", "had a name"))
+    assert "typed no such words" in read(home) and machine.filed == []
+
+
+def test_the_message_that_holds_the_words_whole_is_quoted_before_one_that_holds_more_between(home: Path, machine: Machine) -> None:
+    said(home, (1, "user", "what if the um lamp had a name"), (2, "user", "I mean: what if the lamp had a name!"))
+    read(home)
+    assert '"what if the lamp had a name!"' in machine.filed[0][2]
+
+
+def test_a_word_of_an_employers_that_the_model_left_out_of_the_quote_holds_the_thread_back(home: Path, machine: Machine) -> None:
+    declared(home, acme=ACME)
+    said(home, (1, "user", "what if the acme lamp had a name"), (2, "user", "~/till-shop/x needs a lamp"))
+    machine.answer["threads"] = [THREAD, THREAD | {"words": "till-shop/x needs a lamp"}]
+    printed = read(home)
+    assert machine.filed == [] and 'it says "acme"' in printed and "it names " in printed
+
+
+@given(typed=st.lists(st.sampled_from("abcdefgh"), min_size=1, max_size=30), data=st.data())
+def test_only_words_left_out_make_a_quote_the_users(typed: list[str], data: st.DataObject) -> None:
+    kept = data.draw(st.lists(st.sampled_from("abcdefgh"), min_size=1, max_size=8))
+    stretches = [typed[i:j] for i in range(len(typed)) for j in range(i + 1, len(typed) + 1) if typed[i] == kept[0] and typed[j - 1] == kept[-1] and j - i - len(kept) <= len(kept) // 2]
+    holds = [s for s in stretches if any([s[i] for i in at] == kept and all(b - a <= 5 for a, b in zip(at, at[1:])) for at in combinations(range(len(s)), len(kept)))]
+    quote = reader.stretch(" ".join(kept), " ".join(typed)).split()
+    assert quote in holds and len(quote) == min(map(len, holds)) if holds else quote == []
+
+
 def test_a_ticket_the_tracker_refuses_is_said_with_its_words(home: Path, machine: Machine) -> None:
     said(home, *LAMP_TALK)
     machine.refuses = "the-lamps-name.md is already a ticket"
-    assert '"what if the lamp had a name"' in (printed := read(home)) and "is already a ticket" in printed
+    assert '"what if the lamp had a name?"' in (printed := read(home)) and "is already a ticket" in printed
     assert "is already a ticket" in tasks(home)
 
 
