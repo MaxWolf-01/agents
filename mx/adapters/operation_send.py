@@ -23,16 +23,14 @@ class Unreachable(Exception):
 def send(session: LiveSession, text: str, sender: str) -> None:
     """Give the session `text` as a message from `sender`; raises Unreachable where it took none."""
     adapter = holding("sessions", session.home)
-    if "send" not in adapter.IMPLEMENTS:
-        raise Unreachable(f"{adapter.name} takes none")
     adapter.send(session, text, sender)
 
 
 def address() -> str:
     """Where a message reaches the session this process runs in, from now until the session ends: one line, for
-    `deliver`. Empty outside a session, and in one that takes none."""
+    `deliver`. Empty outside a session."""
     adapter = current()
-    if not adapter.present() or "send" not in adapter.IMPLEMENTS:
+    if not adapter.present():
         return ""
     unattended = bool(os.environ.get("MX_SPAWNED")) or adapter.print_mode()
     return json.dumps({"base": adapter.name, "unattended": unattended, **adapter.address()})
