@@ -1377,35 +1377,38 @@ def test_a_render_cut_short_leaves_the_page_that_stood(worked_example: Path, tra
     assert {name: (worked_example / name).read_text() for name in stood} == stood
 
 
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
+AGY = Path(__file__).resolve().parents[2] / "adapters" / "agy" / "fixtures" / "transcript.jsonl"
+JOB_ENDED = "Job Lint-API ended with exit 0 after 2 min: `make`. `job log Lint-API` shows its output."
 
 
-AGY = Path(__file__).resolve().parents[2] / "adapters" / "agy" / "fixtures"
-
-
-@pytest.mark.parametrize("fixture, prompt, sender, text", [
-    ("transcript", "Run the shell command", "background task", "Command exited with code 0."),
-    ("subagent", "Start one subagent", "subagent", "/tmp/agy/proj/a.txt holds: one"),
-])
-def test_a_turn_antigravity_started_shows_the_message_that_started_it(tmp_path: Path, fixture: str, prompt: str, sender: str, text: str) -> None:
-    """A chat turn after each reply that ended a turn: the last was woken by a message agy gave the session, and shows
-    it under its sender, not as the user's; the turn before shows the user's own prompt."""
-    lines = [json.loads(line) for line in (AGY / f"{fixture}.jsonl").read_text().splitlines()]
-    woken = max(i for i, line in enumerate(lines) if line["type"] == "SYSTEM_MESSAGE" and line["source"] == "SYSTEM")
+@pytest.mark.parametrize("sent, sender, label, text", [
+    (None, "background task", "**Background task**", "Command exited with code 0."),
+    (JOB_ENDED, "job Lint-API", "**Job Lint-API**", JOB_ENDED),
+], ids=["a finished task", "a job's end"])
+def test_a_turn_antigravity_started_shows_the_message_that_started_it(tmp_path: Path, sent: str | None, sender: str, label: str, text: str) -> None:
+    """The recorded conversation's last turn was started by the message agy gave it as a background task finished, or
+    by `sent` in its place. That turn shows it under its sender, not as the user's; the one before shows the user's prompt."""
+    lines = [json.loads(line) for line in AGY.read_text().splitlines()]
+    woken = max(i for i, line in enumerate(lines) if line["type"] == "SYSTEM_MESSAGE")
+    if sent:
+        head, tail = lines[woken]["content"].split(" content=")[0], "\n</SYSTEM_MESSAGE>"
+        lines[woken]["content"] = f"{head} content={sent}{tail}"
+    transcript = tmp_path / "transcript_full.jsonl"
+    transcript.write_text("".join(json.dumps(line) + "\n" for line in lines))
     directory = tmp_path / "agent" / "sessions" / DRAWN
     (directory / "turns").mkdir(parents=True)
-    ends = [datetime.fromisoformat(line["created_at"]) + timedelta(milliseconds=500) for line in (lines[woken - 1], lines[-1])]
-    for at in ends:
+    for line in (lines[woken - 1], lines[-1]):
+        at = datetime.fromisoformat(line["created_at"]) + timedelta(milliseconds=500)
         chat_path(directory / "turns", at).write_text(chat_record("ok", at))
-    last, before = view_of(directory, AGY / f"{fixture}.jsonl").rows
-    assert before.turn.messages[-1].startswith(prompt) and not before.turn.sent
-    assert not last.turn.messages and not last.silence
-    [message] = last.turn.sent
-    assert message.name == sender and text in message.text
-    page = render_session(directory, AGY / f"{fixture}.jsonl", now=NOW)
+    last, before = view_of(directory, transcript).rows
+    assert before.turn.messages[-1].startswith("Run the shell command") and not before.turn.sent
+    assert not last.turn.messages and [s.name for s in last.turn.sent] == [sender]
+    page = render_session(directory, transcript, now=NOW)
     shown = text_of(elements(page, TURN_ANCHOR)[last.key])
     assert sender in shown and text in shown
     assert not any(wrong in shown for wrong in ("SYSTEM_MESSAGE", "priority=", "another session", "no message of yours"))
-    conversation = json.loads(re.search(r'<script type="application/json" id="sources">(.*?)</script>', page, re.S)[1])["session"]
-    assert f"**{sender.capitalize()}**" in conversation
+    assert label in json.loads(re.search(r'<script type="application/json" id="sources">(.*?)</script>', page, re.S)[1])["session"]
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

@@ -98,8 +98,16 @@ def agy_request(text: str) -> str:
 def peer(text: str, subagents: set[str]) -> dict:
     """A message Antigravity gave the session, as `peers` holds one. agy names a sender by its id alone: a background
     task's is `<conversation>/task-<n>`, any other is a conversation's."""
-    sender, said = m.groups() if (m := MESSAGE.search(text)) else ("", text)
-    name = f"job {job[1]}" if (job := JOB_SAYS.match(said)) else "background task" if "/task-" in sender else "subagent" if sender in subagents else ""
+    message = MESSAGE.search(text)
+    if not message:  # a wrapper of another agy version's
+        return {"name": "Antigravity", "text": text, "session": False}
+    sender, said = message.groups()
+    if job := JOB_SAYS.match(said):
+        name = f"job {job[1]}"
+    elif "/task-" in sender:
+        name = "background task"
+    else:
+        name = "subagent" if sender in subagents else ""
     return {"name": name, "text": said.strip(), "session": not name}
 
 

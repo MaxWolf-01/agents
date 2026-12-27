@@ -700,7 +700,7 @@ class Sent:
 
     name: str  # the sender's
     text: str
-    session: bool = True  # whether another session sent it
+    session: bool  # whether another session sent it
 
 
 @dataclass(frozen=True)
@@ -1502,7 +1502,7 @@ def said(entries: list[dict]) -> list[tuple[datetime, str]]:
 
 def sent(entries: list[dict]) -> list[tuple[datetime, Sent]]:
     """What others than the user sent into this session, with when, oldest first."""
-    return sorted(((when, Sent(peer["name"] or "another session", peer["text"], peer.get("session", True))) for when, origin, peers in prompts(entries)
+    return sorted(((when, Sent(peer["name"] or "another session", peer["text"], peer["session"])) for when, origin, peers in prompts(entries)
                    if origin == "peers" for peer in peers), key=lambda s: s[0])
 
 
@@ -2023,7 +2023,7 @@ def conversation(v: View, metadata: bool) -> str:
         for i, message in enumerate(() if r.silence else t.messages):
             began = f" · {r.spent.at.astimezone():%Y-%m-%d %H:%M}" if metadata and r.spent and i == 0 else ""
             parts.append(f"**User**{began}\n\n{message.strip()}")
-        parts += [f"**{f'Session {p.name}' if p.session else p.name.capitalize()}**\n\n{p.text.strip()}" for p in t.sent]
+        parts += [f"**{f'Session {p.name}' if p.session else p.name[:1].upper() + p.name[1:]}**\n\n{p.text.strip()}" for p in t.sent]
         text = t.path.read_text()
         m = FRONTMATTER.match(text)
         body = text[m.end():] if m else text

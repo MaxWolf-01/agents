@@ -547,3 +547,10 @@ def test_messages_that_wake_a_session_together_are_all_on_the_turn_they_start(tm
     transcript = tmp_path / "transcript_full.jsonl"
     transcript.write_text("".join(json.dumps(line) + "\n" for line in (reply, message(ended, FIRST, 1), message(quoting, SECOND, 2))))
     assert sent_into(transcript) == [[{"name": "job build", "text": ended, "session": False}, {"name": "", "text": quoting, "session": True}]]
+
+
+def test_a_message_in_a_wrapper_this_reader_does_not_know_is_shown_whole_as_agys_own(tmp_path: Path) -> None:
+    lines = (HERE / "fixtures" / "subagent.jsonl").read_text().replace("[Message] timestamp=", "[Note] at=")
+    (tmp_path / "t.jsonl").write_text(lines)
+    [[told]] = sent_into(tmp_path / "t.jsonl")
+    assert (told["name"], told["session"]) == ("Antigravity", False) and "a.txt holds: one" in told["text"]

@@ -219,7 +219,7 @@ def page_so_far(session: Session, notes: Path, transcript: Path) -> str:
 
 
 def since(earlier: list[Turn | Chat], transcript: Path) -> tuple[list[str], list[tuple[str, str]]]:
-    """What the user and other sessions said in the turns after the newest of the `earlier` records, which is what the
+    """What the user and others said in the turns after the newest of the `earlier` records, which is what the
     page will show above the record now written (`session_page.bucket`)."""
     entries = read_transcript(transcript)
     starts = sorted(turn_starts(entries))
