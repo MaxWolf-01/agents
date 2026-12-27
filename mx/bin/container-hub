@@ -661,9 +661,9 @@ class Code:
         return f"its mx does not load ({failure})"
 
     def mx_fails(self) -> str:
-        """Why a hub started now could not import mx's modules; empty where it would."""
+        """Why a hub started now could not import mx's modules, or not be made; empty where it would."""
         try:
-            loaded = subprocess.run(self.start_commands("--help")[0], capture_output=True, text=True, check=False)
+            loaded = subprocess.run(self.start_commands("--help")[0], env={**os.environ, TRIAL: "1"}, capture_output=True, text=True, check=False)
         except OSError as e:  # the script gone, as while a checkout writes it
             return str(e)
         return loaded.stderr.strip() if loaded.returncode != 0 else ""
@@ -673,6 +673,16 @@ class Code:
         packages, unless the script names others since; then its `#!`, which has uv install them."""
         own = [str(self.script), *args]
         return ([sys.executable, *own], own) if dependencies(self.script) == self.dependencies else (own,)
+
+
+TRIAL = "CONTAINER_HUB_TRIAL"
+"""In the environment of a `--help` that is to make a hub as well, as a start does (Code.mx_fails)."""
+
+
+def tried(programs: "Programs") -> None:
+    """Make a hub on a state of its own, which goes with it; what keeps one from being made is raised."""
+    with tempfile.TemporaryDirectory(prefix="container-hub-trial-") as state:
+        Hub(settings_of(Args(port=0, state=Path(state))), programs, own_code(programs))
 
 
 def own_code(programs: "Programs") -> Code:
@@ -819,4 +829,6 @@ if __name__ == "__main__":
         sys.exit(open_pages(tyro.cli(Open, args=sys.argv[2:], prog="container-hub open", description=Open.__doc__)))
     if not (loaded := load_programs()):
         sys.exit("container-hub: it reads every session through mx's adapters, which do not load")
+    if TRIAL in os.environ:
+        tried(loaded)
     main(tyro.cli(Args, description=__doc__.replace("\n\nExamples:\n", f"\n\n{routes_help()}\n\nExamples:\n", 1)), loaded)
