@@ -12,12 +12,12 @@ import agy
 import agy_sessions
 from agy_sessions import EFFORTS, PICK_FLAGS
 from agy_transcript import transcript_of
-from base_harness import Indexed, SessionState, flags, loaded_json
+from base_harness import Copied, Indexed, SessionState, flags, loaded_json
 from looks import globbed, looked, stamp
 from transcripts import loaded
 
 NAME = "Antigravity"
-COPIED = None
+COPIED = Copied(".gemini/antigravity-cli/brain", (f".gemini/antigravity-cli/brain/*/{agy.LOG}", ".local/state/mx/agy-sessions/*.json"))
 HOME_VARIABLES = ()
 OFFERED = ("gemini-4-neon", "gemini-4-carbon")
 MODES = ("accept-edits", "auto", "plan")
@@ -156,7 +156,7 @@ def resumed(session: str, home: Path, picked: dict[str, str]) -> str:
 
 
 def forked(session: str, source: str, home: Path, picked: dict[str, str]) -> str:
-    raise NotImplementedError("an Antigravity session is not copied, so none is forked from a copy")
+    raise NotImplementedError("an Antigravity session is not forked from a copy, as homes_in finds none in one")
 
 
 def resume_in_a_shell(session: str, home: Path) -> str:
