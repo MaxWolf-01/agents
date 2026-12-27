@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# mx on a machine that is not max's: an empty Debian with git and Claude Code, a new user, and the README's two steps.
+# What a missing tool says, then, with the tools `mx-check` names, a ticket filed, a subagent spawned and a worker
+# dispatched there, against a stand-in for the model's API.
+
+set -uo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$repo/tests/check.sh"
+needs docker jq curl
+docker info >/dev/null 2>&1 || skip "docker answers nothing here"
+scratch=$(mktemp -d)
+box=mx-stranger-$$
+trap 'docker rm -f "$box" >/dev/null 2>&1; rm -rf "$scratch"' EXIT
+
+# On the host's network: on some of max's machines a container's own reaches nothing.
+docker build -q --network host -t mx-stranger-base - >/dev/null 2>"$scratch/err" <<'IMAGE' || { cat "$scratch/err"; skip "the image does not build, as without a network"; }
+FROM debian:stable-slim
+RUN apt-get -qq update && apt-get -qq install -y git curl ca-certificates procps perl make >/dev/null
+RUN useradd -m sam
+USER sam
+RUN curl -fsSL https://claude.ai/install.sh | bash
+IMAGE
+mkdir "$scratch/repo"
+cp -r "$repo/.claude-plugin" "$repo/mx" "$scratch/repo/"
+docker run -d --rm --init --name "$box" --network host mx-stranger-base sleep 1200 >/dev/null
+docker cp -q "$scratch/repo" "$box:/marketplace"
+docker cp -q "$repo/tests/stranger-api.py" "$box:/api.py"
+
+# A command of the stranger's, in their project once there is one.
+sam() {
+    docker exec -i -u sam -e USER=sam "$box" bash -c '
+        export HOME=/home/sam PATH=/home/sam/.local/bin:$PATH ANTHROPIC_BASE_URL=http://127.0.0.1:'"$port"' ANTHROPIC_API_KEY=not-a-key
+        plugin=$(ls -d ~/.claude/plugins/cache/MaxWolf-01/mx/*/ 2>/dev/null); PATH=${plugin}bin:$PATH
+        cd ~/project 2>/dev/null || cd; '"$1" 2>&1
+}
+port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+
+sam 'claude plugin marketplace add /marketplace && claude plugin install mx@MaxWolf-01' >"$scratch/install" || fail "the README's two steps install mx" "$(cat "$scratch/install")"
+
+said=$(sam 'mx-check; echo "exit $?"')
+check "mx-check names each missing tool and what it is for" "uv tmux jq exit 1" \
+    "$(awk '$1 == "missing" && NF > 3 {printf "%s ", $2} /^exit/' <<<"$said")"
+hook=$(jq -r '.hooks.UserPromptSubmit[].hooks[].command' "$repo/mx/hooks/hooks.json" | grep -m1 checkpoint)
+check "without uv, a hook says nothing and fails nothing" "exit 0" \
+    "$(sam "echo '{}' | (export CLAUDE_PLUGIN_ROOT=\$plugin; $hook)"'; echo "exit $?"')"
+check "without uv, a session's start names it" "yes" "$(sam 'mx-check --hook' | grep 'mx needs uv' >/dev/null && echo yes)"
+check "without a python, review says so" "review: no python3 on PATH, and none that uv has installed" "$(sam 'review --help')"
+
+sam 'curl -LsSf https://astral.sh/uv/install.sh | sh' >/dev/null
+sam 'git config --global user.email sam@example.com; git config --global user.name sam; git config --global init.defaultBranch master
+    git init -q ~/project && cd ~/project && echo agent/ >.gitignore && printf "install:\n\ttrue\n" >Makefile && git add . && git commit -qm init
+    git init -q agent && mkdir agent/tickets
+    tracker new first --priority 2 --size S --status open --title First && dispatch claim first && echo "Work the ticket." | dispatch prompt first' >"$scratch/filed"
+check "a ticket is filed and claimed" "claimed" "$(sam 'tracker get first status')"
+
+spawned() { sam 'dispatch ctl spawn first claude-haiku-5-5 --effort low'; }
+check "without tmux, a dispatch names it" "no tmux on PATH here" "$(said=$(spawned); grep -o 'no tmux on PATH here' <<<"$said" || tail -3 <<<"$said")"
+docker exec -u root "$box" apt-get -qq install -y tmux >/dev/null 2>&1
+check "without jq, a dispatch names it" "no jq on PATH here" "$(said=$(spawned); grep -o 'no jq on PATH here' <<<"$said" || tail -3 <<<"$said")"
+docker exec -u root "$box" apt-get -qq install -y jq >/dev/null 2>&1
+check "mx-check is content" "0" "$(sam 'mx-check >/dev/null; echo $?')"
+
+docker exec -d -u sam "$box" /home/sam/.local/bin/uv run --no-project python /api.py "$port"
+curl -s --retry 60 --retry-delay 1 --retry-connrefused "http://127.0.0.1:$port/" >/dev/null || fail "the stand-in API answers"
+check "with no machines list, a worker is placed on this machine" "sam@$(uname -n)	not isolated" "$(sam 'hosts place personal 2>/dev/null')"
+said=$(sam 'spawn hello "Say hi." --model claude-haiku-5-5 --effort low --kind make; job wait hello --deadline 90; cat ~/.local/state/spawn/hello/1/session; job log hello all')
+check "a subagent runs to its end" "yes" "$(grep 'Nothing to do here' >/dev/null <<<"$said" && echo yes || echo "$said")"
+said=$(spawned; sam 'dispatch ctl wait first --deadline 120; dispatch ctl log first')
+check "a dispatched worker runs to its end" "yes" "$(grep 'exited' >/dev/null <<<"$said" && ! grep 'crash' >/dev/null <<<"$said" && echo yes || echo "$said")"
+
+finish
