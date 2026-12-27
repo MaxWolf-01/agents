@@ -272,11 +272,16 @@ def test_a_session_that_runs_keeps_its_transcripts_as_they_are(tmp_path: Path, c
     of = {"runs": os.getpid(), "ended": 2**22 + 1}  # past the largest pid Linux gives
     for session, pid in of.items():
         transcript(tmp_path, json.dumps({"pid": pid, "sessionId": session}), name=f"sessions/{session}.json")
-    texts = {session: [transcript(tmp_path, KEY, name=f"projects/a/{name}.jsonl") for name in (session, f"{session}/subagents/agent-1")] for session in of}
-    said = run(capsys, tmp_path, apply=True)
-    assert "2 as a running session's" in said
-    assert [p.read_text() for p in texts["runs"]] == [KEY] * 2
-    assert [p.read_text() for p in texts["ended"]] == [marker("github_token", KEY)] * 2
+    names = ("projects/a/{}.jsonl", "projects/a/{}/subagents/agent-1.jsonl", "todos/{0}-agent-{0}.json")
+    texts = {session: [transcript(tmp_path, KEY, name=name.format(session)) for name in names] for session in of}
+    history = transcript(tmp_path, KEY, name="history.jsonl")
+    said = run(capsys, tmp_path, apply=True, scope="all")
+    assert "4 as a running session's" in said
+    assert [p.read_text() for p in (*texts["runs"], history)] == [KEY] * 4
+    assert [p.read_text() for p in texts["ended"]] == [marker("github_token", KEY)] * 3
+    transcript(tmp_path, '{"pid": 1', name="sessions/half.json")
+    with pytest.raises(SystemExit, match="half.json cannot be read"):
+        run(capsys, tmp_path, apply=True, scope="all")
 
 
 def test_no_report_prints_a_credential_whole(tmp_path: Path, capsys: pytest.CaptureFixture):
