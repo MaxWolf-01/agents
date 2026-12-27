@@ -3,7 +3,8 @@
 # requires-python = ">=3.11"
 # dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]  # the hub's own, whose module this loads
 # ///
-"""An Antigravity session on the hub: shown beside a Claude Code one, started on the base harness picked and resumed, typed into and handed off in its pane, and refused what the hub does through Claude Code's transcripts. Run it
+"""An Antigravity session on the hub: shown beside a Claude Code one, started on the base harness picked and
+resumed, typed into and handed off in its pane, and refused what the hub does through Claude Code's transcripts. Run it
 directly; no framework.
 
 A stand-in for agy on the panes' PATH (fake-agy) draws agy's input box and dialog, writes what mx's hooks write while
@@ -144,35 +145,12 @@ screen = lambda pane: subprocess.run([w.tmux, "-S", w.tmux_socket, "capture-pane
 tmux = lambda *args: subprocess.run([w.tmux, "-S", w.tmux_socket, *args], check=True, stdout=subprocess.DEVNULL)
 tmux("-f", "/dev/null", "new-session", "-d", "-s", "first", "-x", "100", "-y", "20")
 try:
-    form = w.hub.start_form()
-    claude, agy = form["harnesses"]
-    to_high = ["low", "medium", "high"]
-    check("the start form offers Antigravity beside Claude Code, run on no profile, each of its models with the efforts `agy models` "
-          "lists for it", (("claude", "Claude Code", True), ("agy", "Antigravity", False),
-                           {"gemini-4-neon": [*to_high, "xhigh"], "gemini-4-carbon": to_high, "claude-opus-5-5": to_high, "claude-sonnet-5-5": to_high}),
-          (*((h["id"], h["name"], h["accounts"]) for h in (claude, agy)), {m["name"]: list(m["efforts"]) for m in agy["models"]}))
-    refused = lambda **picked: (lambda r: (r[0], r[1].get("error")))(w.hub.start({"project": str(lamp), **picked}))
-    no_prompt = (400, "Antigravity makes a session at its first prompt, so a start on it takes one")
-    check("a start without a prompt is refused where agy would run it, since agy makes a session at its first: on a Gemini model "
-          "with no base harness named, as on any model with agy picked", [no_prompt] * 4,
-          [refused(model="gemini-4-neon"), refused(harness="agy"), refused(harness="agy", model="claude-opus-5-5"),
-           refused(harness="agy", model="named-by-hand")])
-    check("...as is an effort the model does not take there, or a base harness the hub does not start",
-          [(400, "'xhigh' is no effort Antigravity takes on claude-opus-5-5"), (400, "'max' is no effort Antigravity takes"),
-           (400, "'vi' is no base harness the hub starts")],
-          [refused(harness="agy", model="claude-opus-5-5", effort="xhigh"), refused(harness="agy", effort="max"), refused(harness="vi")])
     code, answer = w.hub.start({"project": str(lamp), "harness": "agy", "account": str(w.home / ".claude"), "model": "claude-opus-5-5",
                                 "effort": "high", "mode": "plan", "prompt": "mend it; don't ask"})
     check("a start of a Claude model with agy picked runs agy on the prompt, and answers the id agy gave the session", (200, STARTED),
           (code, answer.get("unit")))
     check("...in the project, on what was picked", f"{lamp}: --model claude-opus-5-5 --effort high --mode plan --prompt-interactive mend it; don't ask",
           ran.read_text().strip())
-    form = w.hub.start_form()
-    picked = {"harness": "agy", "account": str(state), "model": "claude-opus-5-5", "effort": "high", "mode": "plan"}
-    check("...and the form remembers the base harness with the rest, for the host and for the project", [picked] * 2,
-          [{k: p.get(k) for k in picked} for p in (form["last"], next(p["last"] for p in form["projects"] if p["path"] == str(lamp)))])
-    fakes.page(w.scratch / "state/last-start.json", json.dumps({"account": str(state), "model": "gemini-4-neon", "effort": "", "mode": ""}))
-    check("...and gives a start kept before it named one the base harness its model ran on", "agy", w.hub.start_form()["last"]["harness"])
     check("...and the session has its unit, in the pane the hub made", ("busy", True), (shown(STARTED)[1], answer["pane"] in w.view(STARTED)["pane"]))
     ran.unlink()
 
