@@ -17,7 +17,7 @@ directory whose names matching the pattern were listed; a pattern ending in `/` 
 `<names>/<next>` those holding `next`."""
 
 kept: Callable[[object, Callable[[], object]], object] | None = None
-"""Answers a read of what one file says, (key, read): with what it last read under that key while it hears of no change to
+"""Answers a read of one file or of one listing, (key, read): with what it last read under that key while it hears of no change to
 what `read` looked at, else with read()."""
 
 WILDCARD = re.compile(r"[*?[]")

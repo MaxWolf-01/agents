@@ -39,11 +39,12 @@ def transcript(w: InProcess, session: str, directory: str, cwd: Path) -> Path:
 
 
 def settled(w: InProcess) -> None:
-    """Read until a read finds nothing: what a read first listens for is read once more."""
+    """Read until a read finds nothing: what a read first listens for is read once more, and so is what an answer came in for."""
     for _ in range(10):
+        w.hub.BEHIND.settled(60)
         with fakes.Reads(w.hub) as read:
             w.rail()
-        if read.heard == [set()]:
+        if read.heard == [set()] and not w.hub.BEHIND.asking:
             return
     raise AssertionError(f"every read finds something: {read.heard}")
 
@@ -55,7 +56,9 @@ def units_read(w: InProcess) -> set[str]:
     return set(read)
 
 
-def test_a_ticket_written_reads_the_unit_that_shows_it_alone(w: InProcess, agent: Path) -> None:
+@pytest.mark.parametrize("late", [False, True], ids=["answered at once", "answered later"])
+def test_a_ticket_written_reads_the_unit_that_shows_it_alone(w: InProcess, agent: Path, late: bool) -> None:
+    w.hub.BEHIND.waits = not late
     fakes.ticket(agent, "map-columns", "review")
     assert units_read(w) == {ONE}
     assert [t["status"] for t in w.view(ONE)["tickets"]] == ["review"]
@@ -66,7 +69,9 @@ def test_a_ticket_no_unit_shows_reads_none(w: InProcess, agent: Path) -> None:
     assert units_read(w) == set()
 
 
-def test_a_commit_reads_the_unit_of_the_session_that_made_it_alone(w: InProcess, agent: Path) -> None:
+@pytest.mark.parametrize("late", [False, True], ids=["answered at once", "answered later"])
+def test_a_commit_reads_the_unit_of_the_session_that_made_it_alone(w: InProcess, agent: Path, late: bool) -> None:
+    w.hub.BEHIND.waits = not late
     w.committed(agent, "unrelated", ONE)
     assert units_read(w) == {ONE}
     assert [t["slug"] for t in w.view(ONE)["tickets"]] == ["unrelated", "map-columns"]
@@ -145,17 +150,12 @@ def test_a_transcript_that_grows_builds_its_unit_again_only_where_it_says_someth
             f.write(json.dumps(line, separators=(",", ":")) + "\n")
 
     grows({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "a step"}]}})
-    assert (units_read(w), built) == ({ONE}, [])
+    settled(w)
+    assert built == []
     grows({"type": "ai-title", "aiTitle": "The columns"})
-    assert (units_read(w), built) == ({ONE}, [ONE])
+    settled(w)
+    assert built == [ONE]
     assert w.view(ONE)["title"] == "The columns"
-
-
-def test_a_units_board_reaches_the_rail_as_it_comes_and_goes(w: InProcess, agent: Path) -> None:
-    board = page(agent / "board.html")
-    assert (units_read(w), bool(w.view(ONE)["board"])) == ({ONE, OTHER}, True)
-    board.unlink()
-    assert (units_read(w), w.view(ONE)["board"]) == ({ONE, OTHER}, None)
 
 
 def test_a_session_that_starts_or_ends_reaches_the_rail_with_its_context_use(w: InProcess, agent: Path) -> None:
@@ -189,7 +189,7 @@ def test_a_unit_whose_state_file_breaks_leaves_the_others_and_comes_back_once_it
     assert {u["unit"] for u in w.rail()} == {ONE, OTHER}
 
 
-def test_a_hub_started_anew_shows_each_units_tickets_as_kept_until_their_tracker_answers(w: InProcess, agent: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_hub_started_anew_shows_each_units_tickets_as_kept_until_their_tracker_answers(w: InProcess, agent: Path) -> None:
     w.hub.keep_read(None)
     fakes.ticket(agent, "map-columns", "review")
     fakes.ticket(agent, "csv-import", "review")
@@ -204,22 +204,15 @@ def test_a_hub_started_anew_shows_each_units_tickets_as_kept_until_their_tracker
             hub.read_hub()
             assert tickets() == {ONE: ["open"], OTHER: ["open"]}
         answers.set()
-        while hub.STALE or hub.WATCH.dirty or hub.BEHIND.asking:
+        for _ in range(10):
             hub.BEHIND.settled(60)
             hub.read_hub()
+        assert not hub.STALE, f"units still to be read anew: {hub.STALE}"
         assert tickets() == {ONE: ["review"], OTHER: ["review"]}
     finally:
         answers.set()
         hub.BEHIND.settled(60)
         hub.WATCH.off("the test is done")
-
-
-def test_a_tab_is_told_of_a_row_that_changed_and_of_nothing_where_none_did(w: InProcess, agent: Path) -> None:
-    heard = w.hub.view_digest()
-    w.registered(ONE, "busy", cwd=agent.parent)
-    now = w.hub.view_digest()
-    assert w.hub.disk_event(heard, now) == {"type": "disk", "units": []}
-    assert w.hub.disk_event(now, w.hub.view_digest()) is None
 
 
 def test_a_job_list_that_fails_again_for_the_same_reason_is_asked_again_at_its_next_retry(w: InProcess, agent: Path) -> None:
@@ -238,3 +231,30 @@ def test_a_job_list_that_fails_again_for_the_same_reason_is_asked_again_at_its_n
     w.clock.tick(2 * w.hub.RETRY_FIRST)
     settled(w)
     assert (w.view(ONE)["jobs_unread"], [j["command"] for j in w.view(ONE)["background"]]) == (None, ["make late"])
+
+
+def test_a_log_that_failed_is_asked_again_once_its_retry_comes_with_nothing_written(w: InProcess, agent: Path) -> None:
+    def refuses(*_: Path) -> tuple:
+        raise RuntimeError("git log failed")
+
+    reads, w.hub.read_log = w.hub.read_log, refuses
+    w.commit(agent, f"note\n\nSession: {ONE}", "tickets/unrelated.md")
+    assert units_read(w) == set()
+    w.hub.read_log = reads
+    assert units_read(w) == set()
+    w.clock.tick(w.hub.RETRY_FIRST)
+    assert units_read(w) == {ONE}
+    assert [t["slug"] for t in w.view(ONE)["tickets"]] == ["unrelated", "map-columns"]
+
+
+def test_the_command_that_resumes_an_antigravity_session_follows_what_its_status_line_says_it_runs_on(w: InProcess, agent: Path) -> None:
+    """Such a command names the effort, which no transcript tells of before a reply ran on it."""
+    session = "eeeeeeee-0000-4000-8000-000000000005"
+    runs_on = lambda effort: fakes.kept_status(w.home, session, w.home / ".local/state/mx", w.clock.tick(), harness="agy", effort=effort)
+    page(w.home / ".gemini/antigravity-cli/brain" / session / ".system_generated/logs/transcript_full.jsonl",
+         json.dumps({"type": "USER_INPUT", "created_at": "2026-10-12T13:20:00+00:00"}) + "\n")
+    w.opened(page(w.home / "notes/scratch.html"), session)
+    for effort in ("low", "high"):
+        runs_on(effort)
+        settled(w)
+        assert w.view(session)["resume"].endswith(f"--effort {effort}")

@@ -935,7 +935,7 @@ def read_tracker(agent: Path) -> Tracker:
 
 
 def tracker_of(agent: Path, memo: dict) -> Tracker | None:
-    """tracker_at, once per read of the hub."""
+    """tracker_at, by `once`."""
     return once(memo, (agent, "tracker"), lambda: tracker_at(agent))
 
 
@@ -952,12 +952,10 @@ def git(cwd: Path, *args: str, timeout: float | None = None, strict: bool = Fals
 
 def session_log(agent: Path, memo: dict, wait: bool = False) -> tuple[str, dict[str, list[str]]]:
     """The refs of an agent repo, as `git for-each-ref` lists them, and the tickets each session's commits there
-    touched, the most recent first, from the `Session:` trailers on every branch: once per read of the hub, as git last
+    touched, the most recent first, from the `Session:` trailers on every branch, as git last
     gave them (BEHIND), asked again once a file git keeps the refs in has changed. One repo's worktrees share it."""
-    def asked() -> tuple[str, dict[str, list[str]]]:
-        repo = git_dir(agent) or agent
-        return BEHIND.get(("log", repo), refs_stamp(agent), lambda: read_log(agent, repo), ("", {}), wait)
-    return once(memo, (agent, "log"), asked)
+    repo = once(memo, (agent, "repo"), lambda: git_dir(agent) or agent)
+    return once(memo, (repo, "log"), lambda: BEHIND.get(("log", repo), refs_stamp(agent), lambda: read_log(agent, repo), ("", {}), wait))
 
 
 def read_log(agent: Path, repo: Path) -> tuple[str, dict[str, list[str]]]:
@@ -1122,13 +1120,13 @@ def transcript(session: str, memo: dict) -> Path | None:
 
 
 def transcripts_of(session: str, memo: dict) -> list[Path]:
-    """Every transcript of a session, as one look per read of the hub finds them."""
+    """Every transcript of a session."""
     return look_for_transcript(session, memo)[0]
 
 
 def look_for_transcript(session: str, memo: dict) -> tuple[list[Path], Path | None]:
     """Every transcript of a session, and the newest: a reader of the look of its own, so that a transcript that comes or
-    goes has its session's unit read again alone. One look per read of the hub, however many sessions have no
+    goes has its session's unit read again alone. One look serves every session, however many have no
     transcript, as one cleaned away has none."""
     def found() -> tuple[list[Path], Path | None]:
         once(memo, "transcripts", look_for_transcripts)
@@ -3331,15 +3329,13 @@ def stamp_once(path: str, memo: dict) -> tuple | None:
 
 CWDS: dict[Path, tuple] = {}
 """The directory each transcript records its session running in, with the transcript's stamp when it was read and its adapter."""
-RESUMES: dict[str, tuple] = {}
-"""The command that resumes each session, by what it was read from: its transcripts, and the directories they record."""
 
 
 def transcript_inputs(session: str, memo: dict) -> tuple:
     """What a unit's view reads of its session's transcripts: the newest and what it says, the directory each records with
-    whether it is there, and the command that resumes the session, which goes to one. What they say rather than their
+    whether it is there, and the one the session is resumed from, with the command that does. What they say rather than their
     stamps: a transcript grows at every step of a turn, and mostly says what it did."""
-    said, written, read = transcript_read(session, memo), [], []
+    said, written = transcript_read(session, memo), []
     paths = transcripts_of(session, memo)
     for p in paths:
         hit = CWDS.get(p)
@@ -3348,11 +3344,9 @@ def transcript_inputs(session: str, memo: dict) -> tuple:
         if not hit or hit[0] != rests:
             hit = CWDS[p] = rests, adapter.started_in(p)[0], adapter
         written.append((str(p), hit[1], bool(hit[1]) and is_dir(hit[1])))
-        read.append(rests)
-    if (resume := RESUMES.get(session)) is None or resume[0] != (written, read):
-        resume = RESUMES[session] = (written, read), front_end.resume_line(session, paths)
-    path = transcripts.get(session)
-    return path and str(path), said, tuple(written), resume[1]
+    last = front_end.newest(paths) if len(paths) > 1 else next(iter(paths), None)
+    path, adapter = transcripts.get(session), last and CWDS[last][2]
+    return path and str(path), said, tuple(written), last and (str(last), adapter.resume_in_a_shell(session, adapter.home_of(last)))
 
 
 WATCHED: dict[str, tuple] = {}

@@ -19,7 +19,7 @@ session of the rail right after, to its session page. `rounds` loads the hub int
 change at a time, as the sessions running there make them, with a tab listening: the CPU the disk watch takes from the
 change until the tab has heard all of it and nothing is left to read, in this process and in the child processes it asks,
 and the CPU of the /api/hub the tab asks for then. At the end the units it holds are compared with those of a hub loaded
-anew on the same disk, and a difference fails the run.
+anew on the same disk, before the read of every unit is timed, and a difference fails the run.
 
 JSON schema (run), seconds throughout; an answer that is no 200 or lists fewer units than the first counts as an error:
 
@@ -53,6 +53,7 @@ Examples:
     tests/container-hub/churn-bench tab --world /tmp/hub-world --times 5 > tab.json
     tests/container-hub/churn-bench build --world /tmp/hub-100 --sessions 100 --commits 1500 --tickets 300 --pack-mb 24
     tests/container-hub/churn-bench rounds --world /tmp/hub-100 --live 100 > rounds.json
+    tests/container-hub/churn-bench rounds --world /tmp/hub-100 --live 100 --only state --top 20 2> state.txt
 """
 
 import cProfile
@@ -321,18 +322,27 @@ def summary(lat: list[tuple[float, bool]]) -> dict:
             "errors": sum(not good for _, good in lat)}
 
 
+GROWS = ("projects", "session-pages")
+
+
 @contextmanager
 def staged(world: Path, live: int):
-    """The world as a hub starts on it: a fresh copy of its state, the big agent repo at its built commit, and the
-    first `live` sessions running, every one with a statusline file. Yields the copy's directory, the hub's environment
+    """The world as a hub starts on it: a fresh copy of its state, the big agent repo at its built commit, the
+    transcripts and session pages as built, and the first `live` sessions running, every one with a statusline file. Yields the copy's directory, the hub's environment
     and what `build` recorded."""
     sys.path[:0] = [str(HERE), str(HERE.parent)]
     import fakes  # noqa: E402
 
     meta = json.loads((world / "world.json").read_text())
     home, agent = world / "home", Path(meta["agent"])
-    scratch = world / "run"
+    scratch, built = world / "run", world / "built"
     shutil.rmtree(scratch, ignore_errors=True)
+    if not built.exists():
+        for grows in GROWS:
+            shutil.copytree(home / ".claude" / grows, built / grows)
+    for grows in GROWS:  # which `rounds` writes in
+        shutil.rmtree(home / ".claude" / grows)
+        shutil.copytree(built / grows, home / ".claude" / grows)
     shutil.copytree(world / "state", scratch / "state", symlinks=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "MX_", "GIT_", "XDG_", "CONTAINER_HUB", "TMUX", "JOB_", "DISPATCH_"))}
     env.update(HOME=str(home), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
@@ -624,6 +634,8 @@ def rounds(r: Rounds) -> None:
         children = lambda: sum(os.times()[2:4])
         found = {}
         for name, change in changes.items():
+            if name == "whole":  # which would mend what a round had missed
+                units = compared(hub, loaded(r.hub, scratch, "container_hub_anew"))
             if r.only and name not in r.only:
                 continue
             times, asked, made, answers = [], [], [], []
@@ -648,15 +660,19 @@ def rounds(r: Rounds) -> None:
                     profiler.runcall(settle)
                 pstats.Stats(profiler, stream=stats).sort_stats("tottime").print_stats(r.top)
                 print(f"== {name}, {r.times} changes{stats.getvalue()}", file=sys.stderr)
-        anew = loaded(r.hub, scratch, "container_hub_anew")
-        anew.hub_read()  # which asks every child process at once, rather than waiting on each in turn
-        anew.BEHIND.settled()
-        held, fresh = ({u["unit"]: u for u in json.loads(json.dumps(h.hub_read()[0]))["units"]} for h in (hub, anew))
-        if wrong := sorted(k for k in held.keys() | fresh.keys() if held.get(k) != fresh.get(k)):
-            k = wrong[0]
-            differ = [f for f in fresh[k] if held[k].get(f) != fresh[k][f]] if k in held and k in fresh else "the unit"
-            sys.exit(f"after all of it {len(wrong)} units differ from a hub's started anew; {k}: {differ}")
-    print(json.dumps({"hub": str(r.hub), "units": len(held), "live": r.live, "changes": found}))
+    print(json.dumps({"hub": str(r.hub), "units": units, "live": r.live, "changes": found}))
+
+
+def compared(hub, anew) -> int:
+    """How many units the hub holds, each as the hub started anew on the same disk has it; ends the run where one is not."""
+    anew.hub_read()  # which asks every child process at once, rather than waiting on each in turn
+    anew.BEHIND.settled()
+    held, fresh = ({u["unit"]: u for u in json.loads(json.dumps(h.hub_read()[0]))["units"]} for h in (hub, anew))
+    if wrong := sorted(k for k in held.keys() | fresh.keys() if held.get(k) != fresh.get(k)):
+        k = wrong[0]
+        differ = [f for f in fresh[k] if held[k].get(f) != fresh[k][f]] if k in held and k in fresh else "the unit"
+        sys.exit(f"after every change {len(wrong)} units differ from a hub's started anew; {k}: {differ}")
+    return len(held)
 
 
 def sampled(hub, served, agent: Path, meta: dict, env: dict, p: "Profile") -> dict:
