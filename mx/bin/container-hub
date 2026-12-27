@@ -649,7 +649,7 @@ class Looks:
 
 looking = threading.local()
 """Of the read under way in this thread: its Looks (`current`) and its reader (`reader`), where the disk watch records
-them (WATCH.reading), and whether it went without an answer of a child process that is still to come (`unanswered`), or
+them (WATCH.read), and whether it went without an answer of a child process that is still to come (`unanswered`), or
 rests on one that may be another at the next read (`passing`), for whoever clears that before the read. `memo` is
 KEPT_SHARED while the thread reads for the disk watch, for the reads the adapters make (looks.once)."""
 
@@ -3032,8 +3032,8 @@ def read_hub(unless_quiet: bool = False) -> tuple[dict, dict[str, str]]:
 def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     """Every unit, read again where `heard` is None, else where it names the unit, what the units share that the unit
     reads changed, or the unit is new; the others as ROWS has them. Of the units in STALE, one."""
-    if heard is None:
-        forget_shared()
+    for held in (KEPT_SHARED, READ_BY, BEFORE, PASSING) if heard is None else ():
+        held.clear()
     KEPT_SHARED.pop("stamps", None)
     memo, again, moved = KEPT_SHARED, set(), set()
     if heard is None or REGISTRY in heard or UNITS in heard or "live" not in COMMON:
@@ -3145,11 +3145,6 @@ def unit_row(key: str, live: dict[str, dict], contexts: dict[str, dict], jobs: d
     """A unit as ROWS holds it."""
     view, digest = kept_view(key, live, memo)
     return view and with_live(view, live, contexts, jobs, COMMON["unread"], memo), digest
-
-
-def forget_shared() -> None:
-    for held in (KEPT_SHARED, READ_BY, BEFORE, PASSING):
-        held.clear()
 
 
 def unit_names() -> list[str]:

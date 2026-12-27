@@ -500,11 +500,7 @@ def profile(p: Profile) -> None:
     with staged(world, p.live) as (scratch, env, meta):
         os.environ.clear()
         os.environ.update(env)
-        loader = SourceFileLoader("container_hub", str(p.hub.resolve()))
-        hub = sys.modules["container_hub"] = importlib.util.module_from_spec(importlib.util.spec_from_loader("container_hub", loader))
-        sys.dont_write_bytecode = True
-        loader.exec_module(hub)
-        hub.STATE, hub.URL, hub.TMUX_SOCKET = (scratch / "state").resolve(), "http://127.0.0.1:18377", scratch / "no-tmux.sock"
+        hub = loaded(p.hub, scratch, "container_hub")
         hub.WATCH.start()
         keys = sorted(hub.unit_names())[:: max(1, len(hub.unit_names()) // 20)]
 
