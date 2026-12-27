@@ -75,13 +75,13 @@ export interface Queue {
 const JUDGMENTS = "judgments.json";
 const READ_MS = 30_000;
 /** How long a stream that ended, or a hub that does not answer, is left before the next try, since nothing here is told when a relayed host's hub is back. */
-export const RETRY_MS = 30_000;
+const RETRY_MS = 30_000;
 /** The least time between two pings, so sessions that ask one after another cost one turn. */
 const GAP_MS = 10 * 60_000;
 /** With at least this much time left to its deadline, an item is judged again once half of that time is gone. */
 const LOOK_AGAIN_MS = 24 * 3_600_000;
 /** The hub's events after which its items may differ: the stream opened, a session's page or the life items changed, a peer is back. */
-export const CHANGES = new Set(["code", "disk", "life", "reached"]);
+const CHANGES = new Set(["code", "disk", "life", "reached"]);
 
 /** The hub's answer to `/api/hub`, as far as the queue is read from it. */
 interface HubIndex {
@@ -162,63 +162,79 @@ export function watchQueue(config: HubConfig, store: string, inbox: Inbox, faile
 	const { clock, after: timer, retry } = { clock: Date.now, after, retry: RETRY_MS, ...given };
 	const stopping = new AbortController();
 	const { signal } = stopping;
-	const followed = new Set<string>();
 	const announced = new Set<string>();
-	let looking = false;
-	let again = false;
 	let pinged = -Infinity;
 	let cancel = () => {};
 
-	const look = async () => {
-		const queue = await waiting(config, store);
-		if (signal.aborted) return;
-		for (const peer of queue.peers) follow(`${relayed(peer)}/events`);
-		const held = judgments(store);
-		const kept = standing(store, queue);
-		if (Object.keys(kept).length < Object.keys(held).length) write(store, kept);
+	const look = followQueue(
+		config,
+		store,
+		async (queue) => {
+			const held = judgments(store);
+			const kept = standing(store, queue);
+			if (Object.keys(kept).length < Object.keys(held).length) write(store, kept);
 
-		const now = clock();
-		const unjudged = queue.items.filter((item) => open(item, now));
-		const key = (item: Item) => [item.id, item.version, item.judged?.at].join(" ");
-		const news = () => unjudged.some((item) => !announced.has(key(item)));
-		if (news() && now >= pinged + GAP_MS) {
-			await inbox.post({ at: new Date(now).toISOString(), from: "what waits on max", text: `${unjudged.length} of ${queue.items.length} to judge.`, ping: true });
-			pinged = now;
-			for (const item of unjudged) announced.add(key(item));
-		}
-		const next = Math.min(news() ? pinged + GAP_MS : Infinity, ...queue.items.flatMap((item) => (item.lapses !== undefined && item.lapses > now ? [item.lapses] : [])));
+			const now = clock();
+			const unjudged = queue.items.filter((item) => open(item, now));
+			const key = (item: Item) => [item.id, item.version, item.judged?.at].join(" ");
+			const news = () => unjudged.some((item) => !announced.has(key(item)));
+			if (news() && now >= pinged + GAP_MS) {
+				await inbox.post({ at: new Date(now).toISOString(), from: "what waits on max", text: `${unjudged.length} of ${queue.items.length} to judge.`, ping: true });
+				pinged = now;
+				for (const item of unjudged) announced.add(key(item));
+			}
+			const next = Math.min(news() ? pinged + GAP_MS : Infinity, ...queue.items.flatMap((item) => (item.lapses !== undefined && item.lapses > now ? [item.lapses] : [])));
+			cancel();
+			cancel = Number.isFinite(next) ? timer(next - now, look) : () => {};
+		},
+		(error) => ["ENOENT", "ECONNREFUSED"].includes((error as NodeJS.ErrnoException).code ?? "") || failed(error),
+		signal,
+		retry,
+	);
+	return () => {
+		stopping.abort();
 		cancel();
-		cancel = Number.isFinite(next) ? timer(next - now, () => void changed()) : () => {};
 	};
-	/** Looks once more after the look under way, however many changes come meanwhile. */
-	const changed = async () => {
+}
+
+/**
+ * Follows the queue over the hub's event stream and those of the hosts it relays, until `signal` ends it: hands it to
+ * `now` as a stream opens and after each change, once more after the look under way however many changes come meanwhile.
+ * A stream that ends is tried again every `retry` ms. What it answers with looks at once.
+ */
+export function followQueue(config: HubConfig, store: string, now: (queue: Queue) => void | Promise<void>, failed: (error: unknown) => void, signal: AbortSignal, retry = RETRY_MS): () => void {
+	const followed = new Set<string>();
+	let looking = false;
+	let again = false;
+	const report = (error: unknown) => void (signal.aborted || failed(error));
+	const look = async () => {
 		again = true;
 		if (looking) return;
 		looking = true;
 		while (again && !signal.aborted) {
 			again = false;
-			await look().catch(report);
+			await waiting(config, store)
+				.then((queue) => {
+					if (signal.aborted) return;
+					for (const peer of queue.peers) follow(`${relayed(peer)}/events`);
+					return now(queue);
+				})
+				.catch(report);
 		}
 		looking = false;
-	};
-	const report = (error: unknown) => {
-		if (!signal.aborted && !["ENOENT", "ECONNREFUSED"].includes((error as NodeJS.ErrnoException).code ?? "")) failed(error);
 	};
 	const follow = (stream: string) => {
 		if (followed.has(stream)) return;
 		followed.add(stream);
 		void (async () => {
 			while (!signal.aborted) {
-				await listen(config, stream, (type) => CHANGES.has(type) && void changed(), signal).catch(report);
+				await listen(config, stream, (type) => CHANGES.has(type) && void look(), signal).catch(report);
 				await sleep(retry, undefined, { signal, ref: false }).catch(() => {});
 			}
 		})();
 	};
 	follow("/events");
-	return () => {
-		stopping.abort();
-		cancel();
-	};
+	return () => void look();
 }
 
 /** The item as the hypervisor reads it in the list, or `whole`, with all it rests on. */
@@ -327,7 +343,7 @@ function get(config: HubConfig, address: string): Promise<HubIndex> {
 }
 
 /** Hands `heard` the type of each event of the hub's stream at `address`, until the stream ends or `signal` ends it. */
-export function listen(config: HubConfig, address: string, heard: (type: string) => void, signal: AbortSignal): Promise<void> {
+function listen(config: HubConfig, address: string, heard: (type: string) => void, signal: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
 		const asked = http.get({ socketPath: config.socket, path: address, agent: false, signal }, (answer) => {
 			let rest = "";

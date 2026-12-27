@@ -85,7 +85,7 @@ async function follow(sideband: WebSocket, hears: Hears): Promise<VoiceLine> {
 }
 
 /** `text` in pieces an append takes, cut at a line's end where there is one. */
-export function pieces(text: string): string[] {
+function pieces(text: string): string[] {
 	if (text.length <= APPEND) return [text];
 	const line = text.lastIndexOf("\n", APPEND);
 	const at = line > 0 ? line : text.lastIndexOf(" ", APPEND) > 0 ? text.lastIndexOf(" ", APPEND) : APPEND;

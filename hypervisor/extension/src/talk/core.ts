@@ -154,22 +154,22 @@ export interface State {
 export const start = (now: number): State => ({ items: [], counted: false, begun: false, done: {}, told: [], briefs: {}, lines: [], line: "closed", heard: 0, read: 0, seen: 0, taken: 0, asides: [], answered: [], quietUntil: 0, hushed: false, sending: [], unsent: [], asking: [], used: now, ending: false, over: false });
 
 /** How long after his last word what he said is read, and how long where the voice has handed it over, which it does once he is done. */
-export const SETTLE_MS = 900;
-export const HANDED_MS = 250;
+const SETTLE_MS = 900;
+const HANDED_MS = 250;
 /** How long after his last word an answer waits for more of it. */
-export const HOLD_MS = 2200;
+const HOLD_MS = 2200;
 /** How long nobody has spoken before an item is brought up. */
-export const LULL_MS = 2500;
+const LULL_MS = 2500;
 /** How long an open line may be of no use before it is closed: it costs as long as it is open. */
-export const REST_MS = 20_000;
+const REST_MS = 20_000;
 /** How long he is left alone after "not now" where he named no time, and after he did not answer. */
-export const LATER_MS = 20 * 60_000;
+const LATER_MS = 20 * 60_000;
 /** Words of one speaker further apart than this are two lines. */
 const PAUSE_MS = 1500;
 /** What has a sound, as a full stop has not. */
 const SOUNDS = /[\p{L}\p{N}]/u;
 /** The items whose material a line opens with. */
-export const OPENS_WITH = 8;
+const OPENS_WITH = 8;
 /** How many of the last answered he may still add to. */
 const ADDS_TO = 3;
 
@@ -343,17 +343,20 @@ const hush = (state: State, minutes: number | undefined, now: number): State => 
 
 function decided(state: State, read: Decision, now: number): [State, Effect[]] {
 	const decision = lastOf(state, "max")!.n > state.taken ? read : { ...read, answers: false };
-	const { wants } = decision;
 	const about = decision.item ?? state.current;
 	const item = itemOf(state, about);
-	const ask = state.handed;
-	if (wants === "ask" && ask) {
-		const [next, effects] = decided({ ...state, handed: undefined, asking: [...state.asking, ask] }, { ...decision, wants: "nothing" }, now);
-		return [next, [{ type: "ask", ask, ...(about === undefined ? {} : { item: about }), words: textOf(state.lines.filter((line) => line.who === "max" && line.n >= Math.min(decision.from ?? Infinity, unread(state)[0]?.n ?? Infinity, lastOf(state, "max")!.n))) }, ...effects]];
-	}
-	// Whatever else he wants, the voice need not wait for the hypervisor.
-	const settled: Effect[] = ask ? [{ type: "know", ask, text: "Nothing had to be looked up. Answer him yourself if he expects an answer." }] : [];
-	let next: State = { ...state, handed: undefined, ending: wants === "end" || (state.ending && (wants === "nothing" || wants === "later")) };
+	/** The first of his lines this reading is of. */
+	const first = Math.min(decision.from ?? Infinity, unread(state)[0]?.n ?? Infinity, lastOf(state, "max")!.n);
+	const { handed: ask } = state;
+	const asks = ask !== undefined && decision.wants === "ask";
+	const wants = asks ? "nothing" : decision.wants;
+	const settled: Effect[] = asks
+		? [{ type: "ask", ask, ...(about === undefined ? {} : { item: about }), words: textOf(state.lines.filter((line) => line.who === "max" && line.n >= first)) }]
+		: // Whatever else he wants, the voice need not wait for the hypervisor.
+			ask
+			? [{ type: "know", ask, text: "Nothing had to be looked up. Answer him yourself if he expects an answer." }]
+			: [];
+	let next: State = { ...state, handed: undefined, asking: asks ? [...state.asking, ask] : state.asking, ending: wants === "end" || (state.ending && (wants === "nothing" || wants === "later")) };
 	const and = ([after, effects]: [State, Effect[]]): [State, Effect[]] => [after, [...settled, ...effects]];
 
 	if (state.pending && !decision.answers) {
@@ -371,16 +374,14 @@ function decided(state: State, read: Decision, now: number): [State, Effect[]] {
 			return and(goOn(next, `Nothing was sent on "${title(state, answer.item)}", since he did not say yes to it: say so. `, now));
 		}
 	}
-	const other = state.holding?.answer ?? state.pending?.answer;
-	if (decision.answers && item && !item.withheld && other && other.item !== item.id && unread(state).length) return and(besides(next, other, decision, now));
 	if (decision.answers && item && !item.withheld) {
+		const [free, out] = besides(next, item);
 		// What he said since the last reading is one answer, whatever the voice put in between.
-		const from = Math.min(decision.from ?? Infinity, unread(state)[0]?.n ?? Infinity, state.holding?.from ?? Infinity, lastOf(state, "max")!.n);
-		const start = Math.max(from, state.taken + 1);
-		const lasting = Boolean(decision.lasting || state.holding?.lasting);
-		if (wants === "later") next = { ...hush(next, decision.minutes, now), current: next.current };
-		next = { ...next, pending: undefined, holding: { answer: answerOf(state, item, start), from: start, lasting: lasting || Boolean(state.pending), due: lastOf(state, "max")!.to + HOLD_MS } };
-		return and([next, wants === "show" ? show(item) : []]);
+		const from = Math.max(Math.min(first, free.holding?.from ?? Infinity), free.taken + 1);
+		const lasting = Boolean(decision.lasting || free.holding?.lasting || free.pending);
+		next = wants === "later" ? { ...hush(free, decision.minutes, now), current: free.current } : free;
+		next = { ...next, pending: undefined, holding: { answer: answerOf(state, item, from), from, lasting, due: lastOf(state, "max")!.to + HOLD_MS } };
+		return and([next, [...out, ...(wants === "show" ? show(item) : [])]]);
 	}
 	if (wants === "show") return and([next, show(item)]);
 	if (wants === "next") return and(goOn(pass(next, about), "", now, true));
@@ -389,12 +390,13 @@ function decided(state: State, read: Decision, now: number): [State, Effect[]] {
 	return and(next.ending ? goOn(next, "", now) : [next, []]);
 }
 
-/** He goes on to another item before his answer to `other` has left: that one goes out, or he is told that it did not. */
-function besides(state: State, other: Answer, decision: Decision, now: number): [State, Effect[]] {
-	const free = { ...state, holding: undefined, pending: undefined, taken: Math.max(state.taken, (unread(state)[0] ?? lastOf(state, "max")!).n - 1) };
-	const [gone, out] = state.holding && !state.holding.lasting ? deliver(free, other) : [free, voice(free, `Nothing was sent on "${title(state, other.item)}", since he did not say yes to it: say so. It comes up again.`)];
-	const [next, effects] = decided(gone, decision, now);
-	return [next, [...out, ...effects]];
+/** Where he goes on to `item` before his answer to another has left, that one goes out, or he is told that it did not. */
+function besides(state: State, item: Waiting): [State, Effect[]] {
+	const other = state.holding?.answer ?? state.pending?.answer;
+	const [fresh] = unread(state);
+	if (!other || other.item === item.id || !fresh) return [state, []];
+	const free = { ...state, holding: undefined, pending: undefined, taken: Math.max(state.taken, fresh.n - 1) };
+	return state.holding && !state.holding.lasting ? deliver(free, other) : [free, voice(free, `Nothing was sent on "${title(state, other.item)}", since he did not say yes to it: say so. It comes up again.`)];
 }
 
 const show = (item?: Waiting): Effect[] => (item?.page && !item.withheld ? [{ type: "show", item: item.id }, { type: "know", text: "Its page is on his screen now." }] : [{ type: "know", text: "It has no page to show." }]);
@@ -434,9 +436,9 @@ function refused(state: State, answer: Answer, why: string, now: number): [State
 /** His lines from `from` to his last, and what the voice said before them. */
 function answerOf(state: State, item: Waiting, from: number): Answer {
 	const asked = state.lines.findLast((line) => line.who === "voice" && line.n < from);
-	return { item: item.id, words: since(state, from), asked: asked?.text.trim() ?? item.title };
+	const his = state.lines.filter((line) => line.who === "max" && line.n >= from && !state.asides.includes(line.n));
+	return { item: item.id, words: textOf(his), asked: asked?.text.trim() ?? item.title };
 }
-const since = (state: State, from?: number) => textOf(state.lines.filter((line) => line.who === "max" && line.n >= (from ?? lastOf(state, "max")?.n ?? 0) && !state.asides.includes(line.n)));
 /** The lines as one, each word as it came: only the blanks a transcription puts before a stop go. */
 const textOf = (lines: Line[]) => lines.map((line) => line.text.trim()).join(" ").replace(/\s+(?=[,.?!;:])/g, "");
 

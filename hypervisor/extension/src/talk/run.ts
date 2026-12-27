@@ -2,9 +2,9 @@
 
 import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
-import type { HubConfig, Item, Queue } from "../queue.ts";
+import { followQueue, type HubConfig, type Item, type Queue } from "../queue.ts";
 import { type Decision, due, type Effect, type Event, itemOf, left, materialOf, opensWith, start, type State, step, toBrief } from "./core.ts";
-import { deliver, follow } from "./hub.ts";
+import { deliver } from "./hub.ts";
 import type { Mind } from "./mind.ts";
 import { namesWork } from "./outward.ts";
 import { guarded, type Sound, type Voice, type VoiceLine } from "./voice.ts";
@@ -297,7 +297,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 		ended.resolve(last);
 	};
 
-	follow(
+	followQueue(
 		config.hub,
 		config.store,
 		(queue: Queue) => {
@@ -321,7 +321,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 }
 
 /** Names a transcription would not know: the projects, and in what the voice is given each word written as no plain word is. */
-export const termsOf = (items: Item[], material: string[]): string[] => [...new Set([...items.map((item) => item.from.split(", ")[0]!), ...material.join("\n").match(/\b(?=\w*[a-z])\w*(?:[a-z][A-Z]|[A-Z]{2})\w*\b/g) ?? []])];
+const termsOf = (items: Item[], material: string[]): string[] => [...new Set([...items.map((item) => item.from.split(", ")[0]!), ...material.join("\n").match(/\b(?=\w*[a-z])\w*(?:[a-z][A-Z]|[A-Z]{2})\w*\b/g) ?? []])];
 
 /** A log of one talk, a line of JSON for each thing that happened, under `dir`. */
 export function logTo(dir: string, name: string): (line: object) => void {

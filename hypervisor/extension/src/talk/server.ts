@@ -34,7 +34,7 @@ export interface ServerConfig {
 
 /** Serves the page, and settles once it can be opened, with its address and how to stop. */
 export async function serve({ port, at = [], begin, log = () => {} }: ServerConfig): Promise<{ url: string; close(): Promise<void> }> {
-	let running: { talk: Talk; page: WebSocket } | undefined;
+	let running: Talk | undefined;
 	let own: string[] = [];
 	const others = at.map((url) => new URL(url).origin);
 	// A page of another site has another origin, and one that points its own name here has another host.
@@ -87,12 +87,11 @@ export async function serve({ port, at = [], begin, log = () => {} }: ServerConf
 			const message = JSON.parse(String(data));
 			if (message.type === "ready" && !talk) {
 				// One talk at a time: opened somewhere else, it is over here, and the microphone here closes.
-				running?.talk.stop();
-				talk = begin(sound, screen);
-				const mine = { talk, page };
-				running = mine;
+				running?.stop();
+				const mine = begin(sound, screen);
+				talk = running = mine;
 				log("The microphone is open.");
-				void talk.over.then(({ usd }) => {
+				void mine.over.then(({ usd }) => {
 					if (running === mine) running = undefined;
 					talk = undefined;
 					log(`The talk is over, and the microphone closed. The voice cost $${usd.toFixed(2)}.`);
@@ -110,7 +109,7 @@ export async function serve({ port, at = [], begin, log = () => {} }: ServerConf
 	return {
 		url: `http://127.0.0.1:${bound}/`,
 		async close() {
-			const last = running?.talk;
+			const last = running;
 			last?.stop();
 			await last?.over;
 			for (const page of sockets.clients) page.close();

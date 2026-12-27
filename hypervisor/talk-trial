@@ -61,7 +61,7 @@ PAGE = """
     process([his, voice]) { const n = 128; this.a.push(...(his[0] ?? new Float32Array(n))); this.b.push(...(voice[0] ?? new Float32Array(n)));
       if (this.a.length >= 1280) { const both = new Int16Array(this.a.length * 2); let loud = 0; for (let i = 0; i < this.a.length; i++) { both[2 * i] = Math.max(-1, Math.min(1, this.a[i])) * 32767; both[2 * i + 1] = Math.max(-1, Math.min(1, this.b[i])) * 32767; loud += this.b[i] ** 2; }
         this.port.postMessage({ both, loud: Math.sqrt(loud / this.a.length), at: currentTime }); this.a = []; this.b = []; } return true; } })`], { type: "text/javascript" })));
-  const trial = window.trial = { chunks: [], quietAt: 0, loudAt: 0, began: 0, spoke: [], over: false };
+  const trial = window.trial = { chunks: [], loudAt: 0, began: 0, spoke: [] };
   recorder.then(() => {
     const node = trial.node = new AudioWorkletNode(context, "rec", { numberOfInputs: 2, numberOfOutputs: 1 });
     node.connect(context.destination);
