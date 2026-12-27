@@ -25,9 +25,10 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from base_harness import (
-    began, by_context, given_up, homes, host, led, live_sessions, record_in, records, state, transcript_of,
-)
+from operation_hook import homes, state
+from operation_record import by_context, given_up, host, led, record_in, records
+from operation_sessions import began, live_sessions
+from operation_transcript import transcript_of
 
 MAIL_TTL = 30 * 86400  # seconds unread mail is kept before expiry
 MAIL_MARK = "[mx-mail:{id}]"

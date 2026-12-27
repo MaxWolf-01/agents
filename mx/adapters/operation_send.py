@@ -1,18 +1,21 @@
-"""Give a session a message from outside it."""
+"""Give a session a message from outside it: store it in the session's mailbox and wake the session if idle."""
 
 import contextlib
 import json
 import os
+import secrets
+import time
 from pathlib import Path
 
+import mailbox
 from base_harness import holding, implementing
 from operation_hook import current
-from operation_sessions import LiveSession
+from operation_record import by_context, is_open, record_in, records
+from operation_sessions import LiveSession, began
 
-ADAPTER_DEFINES = ("send", "address", "deliver")
+ADAPTER_DEFINES = ("send", "address", "wake")
 
-# How a message to an address went: taken or in the session's inbox, no way to the session, still in its way as the
-# deadline passed, or handed over but not taken.
+# How a message to an address went: in the session's mailbox, or no way to reach the session.
 SENT, NO_WAY, DEADLINE, NOT_TAKEN = 0, 3, 5, 6
 
 
@@ -37,10 +40,16 @@ def address() -> str:
 
 
 def is_at(to: str) -> bool:
-    """Whether the session this process runs in is the one at the address `to`: a resume gives it another process, and a
-    `/clear` another id. Of a process that had several sessions open, the id alone tells."""
+    """Whether the session this process runs in is the one at the address `to`: a resume gives it another process, a
+    `/clear` or a handoff another context id. Of a process that had several sessions open, the id alone tells."""
     mine, theirs = json.loads(address() or "{}"), json.loads(to)
-    if not mine or mine["base"] != theirs["base"]:
+    if not mine:
+        return False
+    my_rec = by_context(mine["session"]) if mine.get("session") else None
+    their_rec = by_context(theirs["session"]) if theirs.get("session") else None
+    if my_rec and their_rec and my_rec["id"] == their_rec["id"]:
+        return True
+    if mine["base"] != theirs["base"]:
         return False
     same_process = mine["pid"] and all(mine[key] == theirs[key] for key in ("pid", "started"))
     return mine["session"] == theirs["session"] or bool(same_process and mine.get("alone", True) and theirs.get("alone", True))
@@ -60,14 +69,78 @@ def reads(fd: int) -> bool:
     return False
 
 
-def deliver(text: str, address: str, deadline: float, sender: str = "", subject: str = "", hold: float = 0) -> tuple[int, str]:
-    """Give the session at `address` a message once nothing of the user's is in its way, for `deadline` seconds at
-    most: SENT and where to, or another of the codes above and why. One that has closed is waited for as long, unless
-    it ran unattended: that one ends with its turn, and nobody is there to resume it. An adapter whose sessions have an
-    inbox leaves the message there instead, with its sender and its subject, and waits for nothing. For `hold` seconds a
-    stop still takes the message back: a session amid a turn is not given it before, and an inbox loses it again. In the
-    environment `address` was asked in: the way to a session can be known to its own commands alone."""
+def wake_session(session_id: str, fallback_address: dict | None, text: str, msg_id: str = "") -> tuple[bool, str]:
+    """Wake an idle session on this machine once, without waiting.
+
+    Where a session record says which base harness and process currently holds the session (including after a `/clear`,
+    resume or handoff), that adapter wakes it; otherwise falls back to `fallback_address`.
+    """
+    rec = record_in(records(), session_id)
+    if rec and is_open(rec):
+        held = rec["held"]
+        harness_name = next((c["harness"] for c in reversed(rec["contexts"]) if c["id"] == held["context"]), "")
+        adapter = next((a for a in implementing("send") if a.name == harness_name), None)
+        if adapter is not None:
+            current_addr: dict = {
+                "pid": held["pid"], "started": held["began"], "session": held["context"], "pane": held["pane"], "alone": True,
+            }
+            if fallback_address and fallback_address.get("base") == harness_name and fallback_address.get("pid") == held["pid"]:
+                current_addr = fallback_address | current_addr
+            return adapter.wake(text, current_addr, msg_id)
+    if fallback_address:
+        base = fallback_address.get("base")
+        adapter = next((a for a in implementing("send") if a.name == base), None)
+        if adapter is not None:
+            return adapter.wake(text, fallback_address, msg_id)
+    return False, "session is closed"
+
+
+def deliver(
+    text: str,
+    address: str,
+    deadline: float = 0,
+    sender: str = "",
+    subject: str = "",
+    hold: float = 0,
+    *,
+    msg_id: str = "",
+    about: str = "",
+    job_dir: Path | None = None,
+    wake: bool = True,
+) -> tuple[int, str]:
+    """Deliver a message to the session at `address` by storing it in the session's mailbox and waking it if idle.
+
+    `deadline` and `hold` are accepted for callers from earlier releases and do not block: the mailbox keeps the message
+    until the session reads it, and waking an idle session is immediate.
+    """
     to = json.loads(address)
-    base, unattended = to.pop("base"), to.pop("unattended", False)  # a job outlives an update of mx, and its address may lack it
-    adapter = next(adapter for adapter in implementing("send") if adapter.name == base)
-    return adapter.deliver(text, to, deadline, sender=sender, subject=subject, returns=not unattended, hold=hold)
+    base, unattended = to.get("base", ""), to.get("unattended", False)
+    if unattended and (not (live_began := began(int(to.get("pid") or 0))) or live_began != to.get("started")):
+        return NO_WAY, f"process {to.get('pid')} has ended, and nobody resumes an unattended session"
+    if base == "pi" and not to.get("terminal", True):
+        return NO_WAY, f"pi process {to.get('pid')} runs without a terminal, where mx gives a session no message"
+    raw_session = str(to.get("session") or "")
+    target = mailbox.resolve_session(raw_session)
+    if not target:
+        return NO_WAY, "no session id in address"
+    if not about and sender.startswith("job "):
+        about = f"job:{sender[4:]}"
+    if not msg_id:
+        msg_id = f"{time.time_ns()}-{secrets.token_hex(4)}"
+    if job_dir is not None:
+        if (job_dir / "told").exists():
+            return SENT, "already shown"
+        if mailbox.is_stopped() and not mailbox.is_reminder(msg_id):
+            return SENT, "deliveries stopped; end kept in job directory"
+    at = time.time()
+    message = {"id": msg_id, "about": about, "from": sender, "subject": subject, "body": text, "at": at, "wake": wake}
+    mailbox.deposit(target, message)
+    if job_dir is not None:
+        if (job_dir / "told").exists():
+            mailbox.remove_message(target, msg_id, raw_session)
+            return SENT, "already shown"
+        if not mailbox.is_reminder(msg_id):
+            mailbox.write_mailed(job_dir, target, msg_id, at)
+    if wake and not mailbox.is_stopped():
+        wake_session(target, to, text, msg_id)
+    return SENT, f"the mailbox of session {target}"
