@@ -397,15 +397,30 @@ def test_wake_in_turn_end_gap_waits_on_event_for_idle_or_read(
             t.join(15)
     assert wakes == ["m-gap"]
 
-    # 2. Message read while busy: turn-end hook writes `[mx-mail:m-read]` to transcript -> stops waiting without waking.
-    mailbox.deposit(SESSION, {"id": "m-read", "about": "job:m-read", "from": "job b", "subject": "s", "body": "ended", "at": 2.0, "wake": True})
+    # 2a. Mailbox file removed while busy -> stops waiting immediately on mailbox inotify without waking.
+    mailbox.deposit(SESSION, {"id": "m-cleared", "about": "job:m-cleared", "from": "job b", "subject": "s", "body": "ended", "at": 2.0, "wake": True})
     _write_claude_reg(own_home, pid, CTX1, "busy")
     with _sync_select(monkeypatch) as entered:
-        def write_transcript() -> None:
+        t = threading.Thread(target=lambda: (entered.wait(15), mailbox.remove_message(SESSION, "m-cleared", CTX1)))
+        t.start()
+        try:
+            assert operation_send.wake_session(SESSION, addr, "ended", "m-cleared", wait=15.0) == (False, "already delivered")
+        finally:
+            entered.set()
+            t.join(15)
+    assert wakes == ["m-gap"]
+
+    # 2b. Turn-end hook writes `[mx-mail:m-read]` to transcript while busy, then session goes idle -> one transcript
+    # check before waking clears the file and suppresses the wake.
+    mailbox.deposit(SESSION, {"id": "m-read", "about": "job:m-read", "from": "job b", "subject": "s", "body": "ended", "at": 2.5, "wake": True})
+    _write_claude_reg(own_home, pid, CTX1, "busy")
+    with _sync_select(monkeypatch) as entered:
+        def deliver_and_idle() -> None:
             if entered.wait(15):
                 with transcript.open("a") as f:
                     f.write(json.dumps({"content": "[mx-mail:m-read]"}) + "\n")
-        t = threading.Thread(target=write_transcript)
+                _write_claude_reg(own_home, pid, CTX1, "idle")
+        t = threading.Thread(target=deliver_and_idle)
         t.start()
         try:
             assert operation_send.wake_session(SESSION, addr, "ended", "m-read", wait=15.0) == (False, "already delivered")
@@ -413,6 +428,7 @@ def test_wake_in_turn_end_gap_waits_on_event_for_idle_or_read(
             entered.set()
             t.join(15)
     assert wakes == ["m-gap"]
+    assert mailbox.has_message(SESSION, "m-read", CTX1) is False
 
     # 3. Starting session (no registry file yet -> `is starting`) creates registry file as `idle` -> wakes on inotify.
     (own_home / ".claude" / "sessions" / f"{pid}.json").unlink()

@@ -279,11 +279,11 @@ def seen_in_transcripts(transcripts: Iterable[Path], ids: Iterable[str]) -> set[
     found: set[str] = set()
     for path in transcripts:
         try:
-            text = path.read_text(errors="replace")
+            data = path.read_bytes()
         except OSError:
             continue
         for mid in list(wanted - found):
-            if MAIL_MARK.format(id=mid) in text or (f'"{mid}"' in text and '"mx-message"' in text):
+            if MAIL_MARK.format(id=mid).encode() in data or (f'"{mid}"'.encode() in data and b'"mx-message"' in data):
                 found.add(mid)
         if found == wanted:
             break
@@ -328,6 +328,12 @@ def session_transcripts(session_id: str, context_id: str = "") -> list[Path]:
                     transcripts.append(found)
                     break
     return transcripts
+
+
+def has_message(session_id: str, msg_id: str, context_id: str = "") -> bool:
+    """Whether `msg_id` still sits in `session_id`'s mailbox (without reading any transcript)."""
+    folders = mailboxes_for(session_id, context_id)
+    return bool(folders) and any(msg["id"] == msg_id for _, msg in list_messages(folders))
 
 
 def is_unread(session_id: str, msg_id: str, context_id: str = "") -> bool:

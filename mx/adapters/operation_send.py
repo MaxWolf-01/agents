@@ -123,7 +123,6 @@ def _watch_dirs(session_id: str, fallback_ctx: str) -> list[Path]:
     for reg in registries():
         dirs.append(reg if reg.is_dir() else reg.parent)
     dirs.extend(mailbox.mailboxes_for(session_id, fallback_ctx))
-    dirs.extend(t.parent for t in mailbox.session_transcripts(session_id, fallback_ctx))
     return [d for d in dict.fromkeys(dirs) if d.is_dir()]
 
 
@@ -167,19 +166,21 @@ def _wait_and_wake(
     last_why: str,
     wait: float,
 ) -> tuple[bool, str]:
-    """Wait on kernel events for a busy or starting session to go idle or read `msg_id`, bounded by `wait`."""
+    """Wait on kernel events for a busy or starting session to go idle or remove `msg_id`, bounded by `wait`."""
     deadline = time.monotonic() + wait
     with _event_watch(_watch_dirs(session_id, fallback_ctx), pid) as (ifd, fds):
         if not fds:
             return False, last_why
         while True:
-            if msg_id and not mailbox.is_unread(session_id, msg_id, fallback_ctx):
+            if msg_id and not mailbox.has_message(session_id, msg_id, fallback_ctx):
                 return False, "already delivered"
             adapter, addr = _resolve_target(session_id, fallback_address)
             if adapter is None or addr is None:
                 return False, "session is closed"
             entry = _live_entry(addr)
             if entry is not None and entry.state in ("idle", "background"):
+                if msg_id and not mailbox.is_unread(session_id, msg_id, fallback_ctx):
+                    return False, "already delivered"
                 return adapter.wake(text, addr, msg_id)
             still_busy, _ = _busy_or_starting(addr, last_why)
             if not still_busy:
