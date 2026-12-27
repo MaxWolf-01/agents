@@ -1095,7 +1095,7 @@ waited_on() {
         s{(?:(?<!\S)\d|&)?>(?:&\d|\s*/dev/null\b)}{ }g;
         my @jobs;
         for (split /&&|\|\||[;|\n]/) {
-            exit 1 if /[&<>(){}\$`\\]/;
+            exit 1 if /[&<>(){}\$`\\]/ || /\btail\b.*\s-(?:\w*[fF]|-[fp])/;   # a tail that waits itself
             if (/^\s*(?:timeout\s+\w+\s+)?job\s+wait\s+(\w[\w.-]*)(?!\S)/) { push @jobs, $1 }
             elsif (!/^\s*(?:$|(?:cd|echo|head|tail|grep|cut|job\s+(?:log|probe))(?!\S))/) { exit 1 }
         }
