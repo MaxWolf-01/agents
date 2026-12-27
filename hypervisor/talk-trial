@@ -138,6 +138,8 @@ class Answers(http.server.BaseHTTPRequestHandler):
         if self.path == "/events":
             self.send_response(200)
             self.end_headers()
+            self.wfile.write(b'data: {"type": "code"}\n\n')
+            self.wfile.flush()
             self.server.streams.append(self.wfile)
             threading.Event().wait()
         self.say({"/api/hub": self.server.index(), "/api/token": {"token": "t"}, "/.health": {"url": "about:blank#"}}.get(self.path, {}))
