@@ -22,6 +22,7 @@ const first = worn(), changes = []; addEventListener("schemechange", () => chang
 
 PROBE = r"""
 import functools, http.server, json, sys, threading
+from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 name, root = sys.argv[1:]

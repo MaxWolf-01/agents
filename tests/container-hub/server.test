@@ -1302,12 +1302,12 @@ def pages_and_the_server() -> None:
           (request("GET", "/")[0], request("GET", f"/u/{WORKER}")[0], b"trellis" in request("GET", "/")[1]))
     tokens_served = urllib.request.urlopen(f"{ORIGIN}/static/tokens.css", timeout=10)
     house_style = READER.parents[1] / "show/house-style"
-    served = tokens_served.read().decode()
+    css = tokens_served.read().decode()
     check("the house tokens every hub page links are the house style's own, as one stylesheet with every scheme in it",
           (200, "text/css; charset=utf-8", []),
           (tokens_served.status, tokens_served.headers["Content-Type"],
-           [part.name for part in house_style.glob("schemes/*.css") if part.read_text() not in served]
-           + ["tokens.css"] * (house_style.joinpath("tokens.css").read_text().partition(":root {")[2] not in served) + ["@import"] * ("@import" in served)))
+           [part.name for part in house_style.glob("schemes/*.css") if part.read_text() not in css]
+           + ["tokens.css"] * (house_style.joinpath("tokens.css").read_text().partition(":root {")[2] not in css) + ["@import"] * ("@import" in css)))
     check("...beside the script that wears them", (200, (house_style / "schemes.js").read_bytes()), request("GET", "/static/schemes.js")[:2])
     fonts_served = {name: urllib.request.urlopen(f"{ORIGIN}/static/fonts/{name}", timeout=10) for name in ("fonts.css", "newsreader-latin-opsz-normal.woff2")}
     check("...and so are the house fonts",
