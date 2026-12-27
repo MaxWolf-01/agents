@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script --quiet
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.14"
 # dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
 """File a ticket for each thread the user raised in a context that has no home as its handoff is picked up.
@@ -59,7 +59,7 @@ OPENING = 260  # characters of a ticket's brief
 RETIRED_DAYS = 40  # how long a ticket that left its tracker is still listed
 PICKED_UP = "Continue from "  # what the line a pickup starts on opens with, which no user worded
 QUOTED = re.compile(r'"[^"\n]+"|“[^”]+”|^>.*', re.M)
-NAMED = re.compile(r"(?<![\w.~/-])(?:~|/)[\w.@+/-]+")  # an absolute path in a text
+NAMED = re.compile(r"(?<![\w.~/-])(?:~|/)[\w.@+/-]*[\w@+/-]")  # an absolute path in a text, short of the full stop of its sentence
 DOUBTS = {"yes": "the model takes it for that", "unsure": "the model is in doubt", "no": ""}  # by what the model says of a thread and that work
 HOME = re.compile(r"\$HOME(?=/)|\$\{HOME\}(?=/)")
 
@@ -72,6 +72,12 @@ class Handoff:
 
 
 @dataclass(frozen=True)
+class Tracker:
+    texts: dict[str, str]  # each ticket, ADR and research note, by its path in the agent repo
+    left: list[str]  # the slugs of the tickets that left it of late
+
+
+@dataclass(frozen=True)
 class Found:
     """What the model made of a session."""
 
@@ -81,7 +87,7 @@ class Found:
     them: list[employers.Employer]
     ran_at: str  # what says that the session ran at an employer's; empty where it did not
     projects: dict[str, Path]  # each agent repo it was shown, by the name it was shown under
-    trackers: dict[str, str]  # what it was shown of each, by that name
+    held: dict[str, set[str]]  # the name of each ticket, ADR and research note there, and of each ticket that left, by that name
     unread: dict[str, str]  # why it was not shown a project's, by that name
     typed: list[tuple[datetime, str]]  # what the user typed
     cost: float
@@ -153,13 +159,14 @@ def read_session_of(session: str, handoff: Handoff, at: float) -> Found:
     projects, trackers, unread = named_apart([handoff.repo, *touched(entries)]), {}, {}
     for name, repo in projects.items():
         try:
-            trackers[name] = tracker_text(name, repo, int(at))
+            trackers[name] = tracker_of(repo, int(at))
         except Exception as e:  # it costs the reading no other project
             unread[name] = str(e)
-    given = "\n\n".join([*trackers.values(), f"<handoff>\n{handoff.text.strip()}\n</handoff>", "<messages>\n" + "\n\n".join(map(shown, talk(typed, replies(entries)))) + "\n</messages>"])
+    given = "\n\n".join([*(tracker_text(*t) for t in trackers.items()), f"<handoff>\n{handoff.text.strip()}\n</handoff>", "<messages>\n" + "\n\n".join(map(shown, talk(typed, replies(entries)))) + "\n</messages>"])
     answer, cost = ask(given, list(trackers))
     ran_at = employers.ran_at(them, home, next(iter(worked_in(entries)), ""))
-    return Found(session, handoff, answer["threads"], them, ran_at, {name: projects[name] for name in trackers}, trackers, unread, typed, cost)
+    held = {name: {*map(name_of, t.texts), *t.left} for name, t in trackers.items()}
+    return Found(session, handoff, answer["threads"], them, ran_at, {name: projects[name] for name in trackers}, held, unread, typed, cost)
 
 
 def handoff_at(repo: Path, commit: str, name: str) -> Handoff:
@@ -191,7 +198,7 @@ def shown(line: tuple[datetime, str, str]) -> str:
 def touched(entries: list[dict]) -> list[Path]:
     """The agent repo of each project the session worked in or named a path of in a tool call, in the order it came to them."""
     tops = dict.fromkeys(top for path in (*worked_in(entries), *paths_in(calls_in(entries))) if (top := project_top(path)))
-    return list(dict.fromkeys(repo for top in tops if (repo := agent_repo_of(top))))
+    return list(dict.fromkeys(tickets.parent for top in tops if (tickets := tickets_at(top))))
 
 
 def worked_in(entries: list[dict]) -> list[str]:
@@ -217,13 +224,6 @@ def project_top(path: str) -> Path | None:
     return next((d for d in (Path(path), *Path(path).parents) if os.path.exists(d / ".git") or os.path.isdir(d / TICKETS)), None)
 
 
-def agent_repo_of(top: Path) -> Path | None:
-    try:
-        return tickets.parent if (tickets := tickets_at(top)) else None
-    except OSError:
-        return None
-
-
 def named_apart(repos: Iterable[Path]) -> dict[str, Path]:
     names: dict[str, Path] = {}
     for repo in dict.fromkeys(r.resolve() for r in repos):
@@ -232,26 +232,33 @@ def named_apart(repos: Iterable[Path]) -> dict[str, Path]:
     return names
 
 
-def tracker_text(name: str, repo: Path, at: int) -> str:
+def tracker_of(repo: Path, at: int) -> Tracker:
     commit = git(repo, "rev-list", "-1", f"--before={at}", "HEAD").strip()
     if not commit:
-        return f'<tracker name="{name}">\n</tracker>'
+        return Tracker({}, [])
     held = [f for f in git(repo, "ls-tree", "-r", "--name-only", commit, "--", "tickets", "decisions", "research").splitlines()
             if f.endswith(".md") and f.count("/") <= 2]
     texts = dict(zip(held, blobs(repo, [f"{commit}:{f}" for f in held]), strict=True))
     gone = git(repo, "log", commit, f"--since={at - RETIRED_DAYS * 86400}", "--diff-filter=D", "--name-only", "--no-renames", "--format=", "--", "tickets")
-    left = sorted({Path(f).stem for f in gone.splitlines() if f.endswith(".md") and f not in texts})
+    return Tracker(texts, sorted({name_of(f) for f in gone.splitlines() if f.endswith(".md") and f not in texts}))
+
+
+def name_of(file: str) -> str:
+    return Path(file).stem
+
+
+def tracker_text(name: str, tracker: Tracker) -> str:
     return "\n".join([
-        f'<tracker name="{name}">', "## Tickets", *(ticket_line(f, text) for f, text in texts.items() if f.startswith("tickets/")),
-        "## Tickets finished or dropped before", ", ".join(left),
-        "## ADRs and research", *(f"- {f}: {heading(text)}" for f, text in texts.items() if not f.startswith("tickets/")), "</tracker>"])
+        f'<tracker name="{name}">', "## Tickets", *(ticket_line(f, text) for f, text in tracker.texts.items() if f.startswith("tickets/")),
+        "## Tickets finished or dropped before", ", ".join(tracker.left),
+        "## ADRs and research", *(f"- {f}: {heading(text)}" for f, text in tracker.texts.items() if not f.startswith("tickets/")), "</tracker>"])
 
 
 def ticket_line(file: str, text: str) -> str:
     status = (re.search(r"^status:\s*(\S+)", text, re.M) or [0, "?"])[1]
     brief = re.search(r"^## (?:Brief|What|Problem)\b.*?\n(.*?)(?=^## |\Z)", text, re.M | re.S)
     opening = " ".join((brief[1] if brief else re.sub(r"\A---.*?^---|^# .*?$", "", text, flags=re.S | re.M)).split())
-    slug, title = Path(file).stem, heading(text)
+    slug, title = name_of(file), heading(text)
     return f"- {slug} ({status}): {'' if slug_of(title).startswith(slug) else f'{title}. '}{opening[:OPENING]}"
 
 
@@ -334,8 +341,8 @@ def held_back(thread: dict, found: Found, ticket: Ticket) -> str:
 
 def near_theirs(nearest: str | None, found: Found) -> str:
     """A ticket's name tells of the employer's work even where it holds none of the declared words."""
-    names = {employers.owns(found.them, found.projects[name]) for name, text in found.trackers.items() if nearest and re.search(rf"(?<![\w-]){re.escape(nearest)}(?![\w-])", text)}
-    return "its nearest ticket is the employer's" if names == {True} else ""
+    owned = {employers.owns(found.them, found.projects[name]) for name, held in found.held.items() if nearest and name_of(nearest) in held}
+    return "its nearest ticket is the employer's" if owned == {True} else ""
 
 
 def theirs(words: str, found: Found) -> bool:

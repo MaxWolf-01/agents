@@ -59,5 +59,8 @@ def named(them: list[Employer], paths: Iterable[str], texts: list[str]) -> str:
 
 
 def at(path: str | Path) -> Path:
-    """The path without its links."""
-    return Path(os.path.realpath(os.path.expanduser(path)))
+    """The path without its links, whatever it holds."""
+    try:
+        return Path(os.path.realpath(os.path.expanduser(path)))
+    except ValueError:  # it holds what no path can
+        return Path(path)

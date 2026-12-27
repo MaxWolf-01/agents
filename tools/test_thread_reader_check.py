@@ -30,7 +30,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """An account with two sessions in the lamp project; the first alone wrote handoffs, the one committed last at the time 300."""
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     monkeypatch.setattr(checking.reader, "homes", lambda: [tmp_path / "claude"])
-    monkeypatch.setattr(employers, "PROFILES", tmp_path / "no-profiles.json")
+    monkeypatch.setattr(employers, "PROFILES", tmp_path / "profiles.json")
     monkeypatch.setattr(agent_repo, "main_checkout", lambda start: None)
     (tmp_path / "lamp" / "agent" / "tickets").mkdir(parents=True)
     for session in (ONE, TWO):
@@ -84,7 +84,7 @@ def test_a_session_is_read_as_it_stood_at_its_last_handoff_and_each_thread_is_ju
     assert "handoff c2:handoffs/last.md" in given[0] and "what if the lamp" in given[0] and "later than" not in given[0]
     assert [(t["is"], t["verdict"], t["users_words"]) for t in checked["raised"]] == [
         ("known", "A name for the lamp", True), ("for nothing", "A dimmer", True), ("other", "A hunch", True), ("new", None, False)]
-    assert checked["missed"] == ["A lamp that sings"] and checked["employers_work"] == "" and checked["trackers"] == ["lamp"]
+    assert checked["missed"] == ["A lamp that sings"] and checked["ran_at"] == "" and checked["trackers"] == ["lamp"]
 
 
 def test_a_tracker_that_cannot_be_read_is_said_and_costs_no_other(home: Path, given: list[str], monkeypatch: pytest.MonkeyPatch, capsys) -> None:
@@ -123,6 +123,11 @@ def test_the_command_prints_what_was_found_missed_and_raised_for_nothing(given: 
     assert "raised for nothing 1; the trial raised 0.5" in out and "other judged threads 1" in out
     assert "new, to be judged 1" in out and '"sing to me"' in out and "NOT THE WORDS OF THE USER" in out and "words not the user's 1" in out
     assert "HELD BACK: the model is in doubt" in out and "held back as employer's 1" in out and "sessions at employer's 0" in out
+    (tmp_path / "profiles.json").write_text(json.dumps({"profiles": {"acme": {"dir": str(tmp_path / "claude"), "paths": ["/till-shop"]}}}))
+    del given[:]
+    checking.main()
+    out = " ".join(capsys.readouterr().out.split())
+    assert "its session ran on the employer's account" in out and "sessions at employer's 1" in out and "held back as employer's 4" in out
 
 
 def test_the_command_without_verdicts_compares_with_nothing(given: list[str], monkeypatch: pytest.MonkeyPatch, capsys) -> None:
