@@ -212,11 +212,9 @@ def rsync_filter(copied: list, base_harness: ModuleType) -> str:
     state is read from, and the model run log. A trailing slash matches a directory alone, so an account directory that is
     a link to another is not copied twice."""
     rules = ["- .git", "+ /logs/", "+ /logs/agent/", "+ /logs/agent/runs.jsonl"]
-    for part in (f"{base_harness.IN_A_HOME}/***", *(adapter.REGISTRY for adapter in base_harness.implementing("record"))):
+    for part in (f"{base_harness.IN_A_HOME}/***", *(adapter.REGISTRY for adapter in base_harness.implementing("record")),
+                 *(part for c in copied for part in c.parts)):
         rules += [*(f"+ /{above}/" for above in reversed(Path(part).parents[:-1])), f"+ /{part}"]
-    for homes, whole, registry in copied:
-        rules += [f"+ /{homes}/", *(f"+ /{homes}/{part}/***" for part in whole),
-                  f"+ /{homes}/{registry.partition('/')[0]}/", f"+ /{homes}/{registry}"]
     return "\n".join([*dict.fromkeys(rules), "- *", ""])
 
 
