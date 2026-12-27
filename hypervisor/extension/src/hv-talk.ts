@@ -25,9 +25,12 @@ export const USAGE = `usage: hv talk [--try] [--voice NAME] [--port N] [--at URL
 Talk with the hypervisor by voice about what waits on you, hands off. It opens a page that opens the microphone and
 speaks first: the most important thing in your hub's queue, whose own page comes up beside it. Say what you think of it,
 ask about it, or say "next", "not now", "show me" or "that's all". What you answer is typed into the session that
-asked, in your own words; what cannot be undone, such as a release, is said back to you first and waits for your yes.
-Questions are looked up in the hypervisor's memory, the page, the files and the diffs, whether or not its window runs;
-an order that is no answer goes to that window, which starts for it.
+asked, in your own words, and you hear which one that was: "that was not for them" takes it back. What cannot be undone,
+such as a release, is said back to you first and waits for your yes, and so does what may not be meant for the session it
+sounds like. "I'll do that later" about a chore rests it until something about it changes.
+Ask what is on its radar, which sessions are blocked, or for a session's code, by which you can also name one. Questions
+are looked up in the hypervisor's memory, the page, the files and the diffs, whether or not its window runs. An idea, an
+order or thinking aloud goes to that window in your words, and it starts for it.
 
 A browser may keep the page silent until you click it; no talk begins before you can hear it.
 The microphone is open while the page says so, from two rising notes to two falling ones. Ctrl+c here, "end" on the

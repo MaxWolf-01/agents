@@ -18,7 +18,7 @@ Into --out go talk.wav (left: what the microphone hears, right: the voice), talk
 "answer" is the silence between max's last sound and the voice's next, "cut" how long the voice talked on over him; both are
 measured on the sound the page plays.
 
-A script is JSON: {"items": [the hub's asks, with "unit", "project", "title"], "pages": {path: html} for their file:// links, "later": {"after": n, "items": [...]},
+A script is JSON: {"items": [the hub's asks, with "unit", "project", "session"], "sessions": {unit: {what the hub has of it: "title", "called", "status_line", ...}}, "pages": {path: html} for their file:// links, "later": {"after": n, "items": [...]},
 "turns": [{"say": str, "how": how it is said, "aside": true where it is not to the voice, "after": seconds of quiet,
 "into": in place of that, seconds after the voice starts, "wait": s}]}.
 
@@ -100,16 +100,18 @@ class Hub(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
     daemon_threads = True
 
-    def __init__(self, path: Path, items: list[dict], pages: dict[str, str]):
+    def __init__(self, path: Path, items: list[dict], sessions: dict[str, dict], pages: dict[str, str]):
+        self.sessions = sessions
         self.pages, self.items, self.typed, self.streams, self.began = pages, items, [], [], time.time()
         super().__init__(str(path), Answers)
 
     def index(self) -> dict:
-        units = []
+        units = {unit: {"unit": unit, "session": unit, "project": "agents", "state": "idle", "last": self.began - 600, "asks": [], **more} for unit, more in self.sessions.items()}
         for item in self.items:
             ask = {"kind": "question", "written": self.began, "detail": "", "recap": "", "options": [], "links": [], **{k: v for k, v in item.items() if k not in ("unit", "project", "session", "refuses")}}
-            units.append({"unit": item["unit"], "session": item["unit"], "project": item["project"], "title": item["session"], "asks": [ask]})
-        return {"units": units, "queue": {}, "peers": [], "life": {"items": []}}
+            unit = units.setdefault(item["unit"], {"unit": item["unit"], "session": item["unit"], "state": "idle", "last": self.began - 600, "asks": []})
+            unit.update(project=item["project"], title=item["session"], asks=[*unit["asks"], ask])
+        return {"units": list(units.values()), "queue": {}, "peers": [], "life": {"items": []}}
 
     def add(self, items: list[dict]) -> None:
         self.items = self.items + items
@@ -172,7 +174,7 @@ def main() -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as scratch, sync_playwright() as play:
         store = Path(scratch) / "store"
-        hub = Hub(Path(scratch) / "hub.sock", script["items"], script.get("pages", {}))
+        hub = Hub(Path(scratch) / "hub.sock", script["items"], script.get("sessions", {}), script.get("pages", {}))
         threading.Thread(target=hub.serve_forever, daemon=True).start()
         talk = subprocess.Popen(["node", HERE / "extension/src/hv-talk.ts", "--port", "0", "--no-open", "--hub", args.hub or Path(scratch) / "hub.sock", *(["--voice", args.voice] if args.voice != "gpt-live" else [])], env={**os.environ, "HV_STORE": str(store), "PI_CODING_AGENT_DIR": os.environ.get("PI_CODING_AGENT_DIR", str(Path.home() / ".local/share/hypervisor/optchat-pi")), "HV": ""}, stdout=subprocess.PIPE, stderr=sys.stderr, text=True)
         try:

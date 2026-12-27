@@ -2,7 +2,7 @@
 // can point at his words, and has no way to say them again its own way. https://developers.openai.com/api/docs/guides/decisions
 
 import type { Decision, State } from "./core.ts";
-import { itemOf, left, opensWith } from "./core.ts";
+import { HYPERVISOR, itemOf, left, opensWith } from "./core.ts";
 import { outwardLines } from "./outward.ts";
 
 /** How many of the talk's last lines are read. */
@@ -22,6 +22,9 @@ const UNHANDED = 0.5;
 const SURE = 0.6;
 /** From how likely on he is left alone, or the talk ends: a lone "wait" is neither. */
 const QUIET = 0.5;
+/** Fewer words than this are the start of something, and up to so many a question or a "later" and nothing beside it. */
+const FRAGMENT = 4;
+const SHORT = 20;
 
 interface Question {
 	type: "choice" | "predicate";
@@ -113,7 +116,7 @@ export function asked(state: State) {
 /** What the voice was told to ask before the held answer goes out. */
 const toAsk = ({ pending, items }: State) => [pending!.lasting && "say back what will be done", pending!.unmeant && `ask whether it is meant for "${items.find(({ id }) => id === pending!.answer.item)?.title}"`].filter(Boolean).join(" and ");
 
-function read(answered: Read[], items: string[], { handed, pending }: State): Decision {
+function read(answered: Read[], items: string[], { handed, pending, holding, lines }: State): Decision {
 	const of = (name: string) => answered.find((answer) => answer.name === name);
 	const named = of("item")?.choice;
 	const item = named === "none" ? null : named && items[Number(named) - 1];
@@ -127,9 +130,13 @@ function read(answered: Read[], items: string[], { handed, pending }: State): De
 	// heard them, hands over what it took for something to pass on.
 	const own = word !== undefined && holds !== "hypervisor" && (!item || item === pending?.answer.item);
 	const answers = own ? word === "changed" : holds === "answer" && likely("holds") >= (handed === undefined ? UNHANDED : HANDED);
+	const long = lines.findLast(({ who }) => who === "max")!.text.trim().split(/\s+/).length;
+	// What he says to the hypervisor may end in a question; a question alone is answered in the talk.
+	const told = holding?.answer.item === HYPERVISOR.id || !((long < FRAGMENT && handed === undefined) || (long <= SHORT && (wants === "putoff" || (wants === "ask" && likely("wants") > QUIET))));
+	const kind = holds === "answer" && !own && handed !== undefined ? "hypervisor" : holds;
 	return {
 		// An answer that is hardly one, though the voice took it for something to pass on, is lost to nobody at the hypervisor.
-		holds: answers ? "answer" : holds === "hypervisor" || (holds === "answer" && !own && handed !== undefined) ? "hypervisor" : holds === "assistant" || holds === "game" ? "aside" : "nothing",
+		holds: answers ? "answer" : kind === "hypervisor" ? (told ? "hypervisor" : "nothing") : holds === "assistant" || holds === "game" ? "aside" : "nothing",
 		wants: ((wants === "later" || wants === "end") && likely("wants") < QUIET ? "nothing" : wants) as Decision["wants"],
 		lasting: (of("lasting")?.probability ?? 0) >= LASTING,
 		saidBack: (of("said_back")?.probability ?? 0) >= SAID_BACK && likely("word", "yes") >= YES,
