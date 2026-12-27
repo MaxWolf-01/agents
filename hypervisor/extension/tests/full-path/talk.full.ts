@@ -1,18 +1,22 @@
-// the-hypervisor-is-talked-to-by-voice's way back: what max says in a talk arrives in the session that asked, through the
-// real container hub and tmux, in a real Claude Code whose model is a stand-in for the Anthropic endpoint. The voice is a
-// stand-in too; `hypervisor/talk-trial --hub` holds the same talk with a real one, which is paid.
+// A talk by voice, end to end but for the voice's own service, which is paid (`hypervisor/talk-trial` talks with that one):
+// what max says arrives in the session that asked, through the real container hub and tmux, in a real Claude Code whose
+// model is a stand-in for the Anthropic endpoint; `hv talk` with its page in a real browser; and the mind's reading of git.
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { after, test } from "node:test";
+import { WebSocket } from "ws";
 import { ask } from "../../src/talk/hub.ts";
+import { changesTool } from "../../src/talk/mind.ts";
 import { startTalk, type View } from "../../src/talk/run.ts";
 import type { Hears } from "../../src/talk/voice.ts";
-import { until } from "../helpers.ts";
+import { resultText, until } from "../helpers.ts";
 import { standInAnthropic } from "../stand-in-anthropic.ts";
+import { standInHub } from "../stand-in-hub.ts";
 
 const REPO = path.resolve(import.meta.dirname, "../../../..");
 const SESSION = "efefefef-0000-4000-8000-0000000000aa";
@@ -91,6 +95,99 @@ test("what max says to a question arrives as a prompt in the session that asked 
 		talk.stop();
 		await talk.over;
 	}
-	const prompts = anthropic.requests.flatMap(({ messages }) => JSON.stringify(messages.at(-1)));
-	assert.ok(prompts.some((prompt) => /Q1: Looks good, merge it\. But the comment field should stay open\.\\n\\n\(max said this aloud/.test(prompt)), prompts.join("\n").slice(-3000));
+	const prompts = () => anthropic.requests.map(({ messages }) => JSON.stringify(messages.at(-1)));
+	const arrived = () => prompts().some((prompt) => /Q1: Looks good, merge it\. But the comment field should stay open\.\\n\\n\(max said this aloud/.test(prompt));
+	assert.ok(await until(arrived, DEADLINE_MS), prompts().join("\n").slice(-3000));
+});
+
+/** Waits for a line of `stream` that `wanted` matches, and answers with its first group. */
+async function lineOf(stream: NodeJS.ReadableStream, wanted: RegExp): Promise<string> {
+	const seen: string[] = [];
+	const lines = createInterface({ input: stream });
+	const late = setTimeout(() => lines.close(), DEADLINE_MS);
+	try {
+		for await (const line of lines) {
+			seen.push(line);
+			const found = wanted.exec(line);
+			if (found) return found[1]!;
+		}
+	} finally {
+		clearTimeout(late);
+	}
+	throw new Error(`no line like ${wanted} came:\n${seen.join("\n")}`);
+}
+
+test("the-hypervisor-is-talked-to-by-voice#P4, #P6: hv talk opens the microphone with its page and closes it with the talk, says which on the page, and lets no key out", async (t) => {
+	const browser = ["chromium", "chromium-browser", "google-chrome"].find((name) => {
+		try {
+			return execFileSync("which", [name], { stdio: "pipe" });
+		} catch {}
+	});
+	assert.ok(browser, "no Chromium on PATH");
+	const hub = await standInHub(t, { "/.health": { url: "http://127.0.0.1:1" }, "/api/hub": { units: [], life: { items: [] }, queue: {}, peers: [] } });
+	await hub.start();
+	const KEYS = { OPENAI_API_KEY: "sk-made-up-openai", GEMINI_API_KEY: "made-up-gemini" };
+	const store = path.join(scratch, "hv");
+	// A proxy nobody answers at: the voice's service is not reached.
+	const talk = spawn(path.join(REPO, "hypervisor/hv"), ["talk", "--voice", "gemini", "--no-open", "--port", "0", "--hub", hub.config.socket], { env: { ...env, ...KEYS, HV_STORE: store, NODE_USE_ENV_PROXY: "1", HTTPS_PROXY: "http://127.0.0.1:1" }, stdio: ["ignore", "pipe", "pipe"] });
+	const out: Buffer[] = [];
+	for (const stream of [talk.stdout, talk.stderr]) stream.on("data", (chunk: Buffer) => out.push(chunk));
+	const chrome = spawn(browser, ["--headless", "--mute-audio", "--no-first-run", "--remote-debugging-port=0", `--user-data-dir=${path.join(scratch, "chrome")}`, `--mx-run=${process.env.MX_RUN ?? process.cwd()}`, "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", "about:blank"], { env, stdio: ["ignore", "ignore", "pipe"] });
+	t.after(async () => {
+		for (const one of [chrome, talk]) {
+			if (one.exitCode !== null) continue;
+			const ended = once(one, "exit");
+			one.kill();
+			await ended;
+		}
+	});
+	const [url, devtools] = await Promise.all([lineOf(talk.stdout, /The talk is at (\S+);/), lineOf(chrome.stderr, /DevTools listening on (\S+)/)]);
+	const line = new WebSocket(devtools);
+	await once(line, "open");
+	const asked = new Map<number, (result: any) => void>();
+	line.on("message", (data) => {
+		const { id, result } = JSON.parse(String(data));
+		asked.get(id)?.(result);
+	});
+	const call = (method: string, params: object, sessionId?: string) => new Promise<any>((resolve) => line.send(JSON.stringify({ id: asked.set(asked.size + 1, resolve).size, method, params, sessionId })));
+	const { targetId } = await call("Target.createTarget", { url: "about:blank" });
+	const { sessionId } = await call("Target.attachToTarget", { targetId, flatten: true });
+	const on = (expression: string) => call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId).then(({ result }) => result.value);
+	const shows = (id: string, text: RegExp) => on(`new Promise((done) => { const look = () => ${text}.test(document.getElementById("${id}")?.textContent) && done(true); new MutationObserver(look).observe(document, { subtree: true, childList: true, characterData: true }); setTimeout(() => done(document.body.innerText), 20000); look(); })`);
+	await call("Page.addScriptToEvaluateOnNewDocument", { source: "const get = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); navigator.mediaDevices.getUserMedia = async (what) => (window.microphone = await get(what));" }, sessionId);
+	await call("Page.enable", {}, sessionId);
+	await call("Page.navigate", { url }, sessionId);
+	assert.equal(await shows("state", /voice/), true);
+	assert.equal(await shows("trouble", /The voice did not start/), true);
+	const track = `microphone.getAudioTracks()[0].readyState + ", " + document.title`;
+	assert.equal(await on(track), "live, ● Talk");
+	await on(`document.getElementById("end").click()`);
+	assert.equal(await shows("state", /is closed/), true);
+	assert.equal(await on(track), "ended, Talk");
+	line.close();
+	const ended = once(talk, "exit");
+	talk.kill("SIGINT");
+	await ended;
+	const talks = readdirSync(path.join(store, "talks")).map((name) => readFileSync(path.join(store, "talks", name), "utf8"));
+	assert.ok(talks.join("").includes('"trouble"'), "the talk was logged");
+	for (const key of Object.values(KEYS)) assert.ok(![...talks, Buffer.concat(out).toString()].join("\n").includes(key), `${key} is in the talk's log or its output`);
+});
+
+test("the mind reads what a branch changes against the main one, one file's diff of it, and that a merged one is on main", async () => {
+	const dir = mkdtempSync(path.join(scratch, "changes-"));
+	const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args], { stdio: "pipe" });
+	const commit = (file: string, text: string, subject: string) => (writeFileSync(path.join(dir, file), text), git("add", file), git("commit", "-m", subject));
+	git("init", "-b", "master");
+	commit("a.txt", "one\n", "The start");
+	git("switch", "-c", "ticket/notice");
+	commit("a.txt", "two\n", "The notice says two");
+	git("switch", "master");
+	commit("b.txt", "beside\n", "Beside it");
+	const changes = async (params: object) => resultText((await changesTool(dir).execute("call", { dir, ...params } as never, undefined, undefined, undefined as never)) as never);
+	const all = await changes({ branch: "ticket/notice" });
+	assert.match(all, /The notice says two[\s\S]*a\.txt/);
+	assert.doesNotMatch(all, /Beside it|b\.txt/);
+	assert.match(await changes({ branch: "ticket/notice", file: "a.txt" }), /-one\n\+two/);
+	git("merge", "--no-ff", "-m", "merge", "ticket/notice");
+	assert.match(await changes({ branch: "ticket/notice" }), /is on the main branch already/);
 });
