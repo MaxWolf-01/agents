@@ -19,9 +19,10 @@ from transcripts import loaded
 NAME = "Antigravity"
 COPIED = Copied(".gemini/antigravity-cli/brain", (f".gemini/antigravity-cli/brain/*/{agy.LOG}", ".local/state/mx/agy-sessions/*.json"))
 HOME_VARIABLES = ()
-OFFERED = ("gemini-4-neon", "gemini-4-carbon")
+OFFERED = {"gemini-4-neon": EFFORTS, **dict.fromkeys(("gemini-4-carbon", "claude-opus-5-5", "claude-sonnet-5-5"), ("low", "medium", "high"))}
+"""As agy 1.6.2's `agy models` lists them, which names every model an account has, once per effort it takes."""
 MODES = ("accept-edits", "auto", "plan")
-"""As agy 1.6.2's --help lists them; `agy models` names every model an account has."""
+"""As its --help lists them."""
 ACCOUNTS = False
 NAMES_ITS_SESSIONS = True
 MOVES = False

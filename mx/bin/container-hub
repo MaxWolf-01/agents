@@ -177,13 +177,13 @@ show-environment, show-options, new-window, new-session and wait-for to start a 
 last takes the window with it, as closing it in tmux would.
 
 The hub tab also starts a session, from a form: on a host, this one or a peer that answers (below), whose hub starts it;
-in a project, under an account, on a model, at an effort, in a permission mode, each but the project defaulting to what
+in a project, on a base harness, under an account, on a model, at an effort, in a permission mode, each but the project defaulting to what
 the last start on that host picked, and with a first prompt where one is given. The projects offered are the directories
 the newest transcripts of sessions a person started ran in, the latest first; any other directory may be typed in. The
 hub picks the session's id and opens a window in the tmux session `hub`, which it makes where there is none. Where no
 tmux server runs, it refuses: `tms` starts one with its saved sessions restored. The window gets the tmux server's
-environment, as one opened in tmux does, and its command is tmux's default shell, interactive, running the base harness the
-model runs on under that id and then itself again: the rc files apply as in a terminal, a shell's own prompt asks in the pane and swallows
+environment, as one opened in tmux does, and its command is tmux's default shell, interactive, running the base harness
+picked under that id and then itself again: the rc files apply as in a terminal, a shell's own prompt asks in the pane and swallows
 nothing, the window stays a terminal once the session ends, and a tmux save keeps the pane as the session's resume. The
 shell first loads the project's allowed .envrc through direnv's hook, as a terminal opened there would, however long its
 `use nix` takes, and a resume's box or a start's row says so meanwhile; the account stays the one the hub picked. A
@@ -4412,7 +4412,7 @@ def start_form() -> dict:
     """What the form that starts a session offers (--help, GET /api/start)."""
     last = read_json(STATE / "last-start.json")
     kept = read_json(STATE / "project-starts.json")
-    starts = {path: picked for path, picked in kept.items() if isinstance(picked, dict)} if isinstance(kept, dict) else {}
+    starts = {path: with_harness(picked) for path, picked in kept.items() if isinstance(picked, dict)} if isinstance(kept, dict) else {}
     shown, hidden = profiles()
     projects = recent_projects()
     listed = {p["path"] for p in projects}
@@ -4421,13 +4421,19 @@ def start_form() -> dict:
                  for path, picked in starts.items() if path not in listed and os.path.isdir(path)]
     projects = sorted(({**p, **({"last": starts[p["path"]]} if p["path"] in starts else {})} for p in projects), key=lambda p: -p["at"])
     return {"projects": projects, "profiles": shown, "hidden": hidden,
-            **offered_by(default := front_end.running("")), "others": [
-                {**offered_by(a), "claims": front_end.base_harness.ADAPTERS[name].MODELS} for name, a in front_end.SHOWN.items() if a is not default],
-            "last": last if isinstance(last, dict) else {}, "home": str(HOME)}
+            "harnesses": [offered_by(name, adapter) for name, adapter in front_end.SHOWN.items()],
+            "last": with_harness(last) if last and isinstance(last, dict) else {}, "home": str(HOME)}
 
 
-def offered_by(adapter) -> dict:
-    return {"name": adapter.NAME, "accounts": adapter.ACCOUNTS, "models": adapter.OFFERED, "efforts": adapter.EFFORTS, "modes": adapter.MODES}
+def with_harness(picked: dict) -> dict:
+    """What a start picked, as kept: a hub that kept no base harness started each on the one its model runs on."""
+    return {"harness": front_end.running(str(picked.get("model") or "")).name, **picked}
+
+
+def offered_by(name: str, adapter) -> dict:
+    return {"id": name, "name": adapter.NAME, "accounts": adapter.ACCOUNTS, "claims": adapter.MODELS,
+            "models": [{"name": model, "efforts": efforts} for model, efforts in adapter.OFFERED.items()],
+            "efforts": adapter.EFFORTS, "modes": adapter.MODES}
 
 
 def move_targets() -> dict:
@@ -4456,7 +4462,7 @@ def profiles() -> tuple[list[dict], list[dict]]:
     except FileNotFoundError:
         here = {account_of(a): front_end.at(a).label(a) for a in accounts() if front_end.at(a).ACCOUNTS and front_end.at(a).has_run(a)}
         found = [{"name": name, "dir": a, "paths": [], "colour": COLOURS[i % len(COLOURS)],
-                  "default": a == account_of(front_end.own_home()), "hidden": False} for i, (a, name) in enumerate(sorted(here.items()))]
+                  "default": a == account_of(front_end.default().home()), "hidden": False} for i, (a, name) in enumerate(sorted(here.items()))]
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         print(f"{PROFILES} declares no profiles the hub can read ({e!r}); the start form offers none", file=sys.stderr, flush=True)
         return [], []
@@ -4486,26 +4492,30 @@ def recent_projects() -> list[dict]:
 
 
 def start(body: dict) -> tuple[int, dict]:
-    """Start a session on the base harness its model runs on, in a new tmux window, with its first prompt typed once it is
-    idle, or handed over on the command line where the base harness picks the session's id at that prompt."""
+    """Start a session on the base harness picked, else the one its model runs on, in a new tmux window, with its first
+    prompt typed once it is idle, or handed over on the command line where the base harness picks the session's id at that prompt."""
     project = expanded(str(body.get("project") or ""))
     if not project.is_absolute() or not project.is_dir():
         return 400, {"error": f"{project} is no directory to start a session in" if str(project) != "." else "no project"}
     picked = {k: str(body.get(k) or "") for k in CHOICES}
     if picked["model"] and not MODEL_NAME.fullmatch(picked["model"]):
         return 400, {"error": f"{picked['model']!r} is no model name"}
-    adapter = front_end.running(picked["model"])
-    account = account_of(adapter.ACCOUNTS and body.get("account") or front_end.own_home(picked["model"]))
+    harness = str(body.get("harness") or "")
+    if harness and harness not in front_end.SHOWN:
+        return 400, {"error": f"{harness!r} is no base harness the hub starts"}
+    adapter = front_end.running(picked["model"], harness)
+    account = account_of(adapter.ACCOUNTS and body.get("account") or adapter.home())
     if adapter.ACCOUNTS and not is_account(account):
         return 400, {"error": f"{account} is no account of this host's"}
-    for k, allowed in (("effort", adapter.EFFORTS), ("mode", adapter.MODES)):
+    efforts = adapter.OFFERED.get(picked["model"], adapter.EFFORTS)
+    for k, allowed, on in (("effort", efforts, picked["model"] and f" on {picked['model']}"), ("mode", adapter.MODES, "")):
         if picked[k] and picked[k] not in allowed:
-            return 400, {"error": f"{picked[k]!r} is no {k} {adapter.NAME} takes"}
+            return 400, {"error": f"{picked[k]!r} is no {k} {adapter.NAME} takes{on}"}
     prompt = body.get("prompt") or ""
     if not isinstance(prompt, str):
         return 400, {"error": "the prompt is no text"}
     if adapter.NAMES_ITS_SESSIONS and not prompt.strip():
-        return 400, {"error": f"{adapter.NAME} makes a session at its first prompt, so a start on {picked['model']} takes one"}
+        return 400, {"error": f"{adapter.NAME} makes a session at its first prompt, so a start on it takes one"}
     session = str(uuid.uuid4())
     command = adapter.started(session, Path(account), picked, prompt)
     if not starting.acquire(timeout=START_QUEUE):
@@ -4515,10 +4525,11 @@ def start(body: dict) -> tuple[int, dict]:
     finally:
         starting.release()
     if answer.get("pane"):
-        write_json(STATE / "last-start.json", {"account": account, **picked})
+        kept = {"harness": adapter.name, "account": account, **picked}
+        write_json(STATE / "last-start.json", kept)
         starts = read_json(STATE / "project-starts.json")
         starts = starts if isinstance(starts, dict) else {}
-        write_json(STATE / "project-starts.json", {**starts, str(project): {"account": account, **picked, "at": time.time()}})
+        write_json(STATE / "project-starts.json", {**starts, str(project): {**kept, "at": time.time()}})
     return code, answer
 
 
@@ -6026,21 +6037,23 @@ ROUTES = (
           it counts none."""),
     Route("GET", "/api/start", lambda h: (200, start_form()),
           doc="""what the form that starts a session offers: {"projects": [{"path", "agent", "at",
-          "last"?}], "profiles", "hidden", "name", "accounts", "models", "efforts", "modes", "others", "last", "home"}, a
+          "last"?}], "profiles", "hidden", "harnesses", "last", "home"}, a
           project's "at" when a session last ran in it, its "last" what its last start here picked
-          ({"account", "model", "effort", "mode", "at"}); "profiles" those a start is offered under
+          ({"harness", "account", "model", "effort", "mode", "at"}); "profiles" those a start is offered under
           (~/.config/container-hub/profiles.json), each {"name",
-          "dir", "paths", "colour", "default"}, and "hidden" those it is not; "name" to "modes"
-          the default base harness and what it takes, "accounts" whether a profile is picked for it,
-          and "others" the same of each other one, with "claims", the patterns of the models it
-          runs; "last" what the last
+          "dir", "paths", "colour", "default"}, and "hidden" those it is not; "harnesses"
+          the base harnesses, the default first, each {"id", "name", "accounts", "claims", "models",
+          "efforts", "modes"}: "accounts" whether a profile is picked for it, "claims" the patterns of
+          the models that run on it where no base harness is named, "models" those offered, each
+          {"name", "efforts"}, and "efforts" what its default model and any other may take; "last" what the last
           start on this host picked, "home" the home directory a project's path shows as ~."""),
     Route("GET", "/api/dir?path=", lambda h: (200, {"dir": typed_dir(h.query().get("path", [""])[0])}),
           doc="""{"dir"}: whether the path, ~ expanded, is a directory here, which puts it ahead of the
           projects the form finds by what was typed."""),
     Route("POST", "/api/start", lambda h: start(h.json()), token=True,
-          doc="""{"project", "account"?, "model"?, "effort"?, "mode"?, "prompt"?, "ask"?}, from the hub tab with
-          its X-Hub-Token: start a session on the base harness its model runs on; an empty choice is
+          doc="""{"project", "harness"?, "account"?, "model"?, "effort"?, "mode"?, "prompt"?, "ask"?}, from the
+          hub tab with its X-Hub-Token: start a session on the base harness whose id "harness" is, else
+          the one its model runs on; an empty choice is
           that one's own default, and "ask" names
           the request in /events' launch events, as it does for /api/resume, /api/move-profile and /api/fork. Answers
           {"unit", "view", "pane"}; 409 {"error": why, "pane"?, "unit"?} where it did not start, or
