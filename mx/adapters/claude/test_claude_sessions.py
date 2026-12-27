@@ -70,9 +70,9 @@ def test_a_running_session_says_what_it_is_doing(profile: Path, status: str, sta
     assert [s.state for s in base_harness.live_sessions()] == [state]
 
 
-@pytest.mark.parametrize("kind, sat_at", [("interactive", True), ("sdk-cli", False)])
-def test_a_running_session_says_where_it_runs_since_when_and_whether_someone_sits_at_it(profile: Path, kind: str, sat_at: bool) -> None:
-    register(profile, os.getpid(), RUNNING, kind=kind, tmux="agents:1.%7", cwd="/srv/ledger", startedAt=1797885000500, statusUpdatedAt=1797885870250)
+@pytest.mark.parametrize("kind, entrypoint, sat_at", [("interactive", "cli", True), ("sdk-cli", "", False), ("interactive", "sdk-cli", False)])
+def test_a_running_session_says_where_it_runs_since_when_and_whether_someone_sits_at_it(profile: Path, kind: str, entrypoint: str, sat_at: bool) -> None:
+    register(profile, os.getpid(), RUNNING, kind=kind, entrypoint=entrypoint, tmux="agents:1.%7", cwd="/srv/ledger", startedAt=1797885000500, statusUpdatedAt=1797885870250)
     [live] = base_harness.live_sessions()
     assert (live.interactive, live.window, live.pane, live.cwd, live.since, live.changed) == (sat_at, "agents:1", "%7", Path("/srv/ledger"), 1797885000.5, 1797885870.25)
 
