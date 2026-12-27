@@ -65,6 +65,34 @@ def test_a_release_queued_behind_a_merge_lands_after_it_and_holds_the_version_an
     assert (repo / "mx/CHANGELOG.md").read_text() == "a line nobody committed\n"
 
 
+MAKEFILE = """check:
+\t@echo manifests parse
+test:
+\t@echo "test_flaky saw a page half drawn" >.test.log; yes "test_passes PASSED" | head -99 >>.test.log
+\t@echo "ERROR test_flaky - 1 is not 2"; exit 1
+"""
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_refused_release_keeps_the_failed_checks_whole_output_in_the_file_its_last_line_names(tmp_path: Path) -> None:
+    """27 December 2026: sixteen tries in a row were refused, and each left the names of the failed checks alone."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "Makefile").write_text(MAKEFILE)
+    git(repo, "init", "-q", "-b", "master")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "mx v1.0.0")
+
+    refused = subprocess.run([ROOT / "mx/bin/mq", "commit", "--into", "master", "--build", "git commit -q --allow-empty -m 'mx v1.0.1'",
+                              "--check", ROOT / "tools/release_check"], cwd=repo, env={**ENV, "TMPDIR": str(tmp_path)}, capture_output=True, text=True)
+
+    assert refused.returncode == 4
+    *said, last = refused.stderr.splitlines()
+    assert "ERROR test_flaky - 1 is not 2" in said[-3:]
+    assert "test_flaky saw a page half drawn" in Path(last.split(": ")[-1]).read_text()
+
+
 def until(run: subprocess.Popen, word: str) -> None:
     """Reads the run's stderr up to the first line holding the word; the run saying it is the event the test waits on."""
     for line in run.stderr:

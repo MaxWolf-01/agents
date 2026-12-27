@@ -217,7 +217,7 @@ release-major: PART = major
 # What a release has to pass, run on the release commit itself, in mq's scratch worktree. That tree holds
 # nothing git ignores, so each release installs the extension's node_modules afresh, from the network. Never read from
 # the environment, so an exported RELEASE_CHECK cannot narrow a release.
-RELEASE_CHECK = make check test test-full-path
+RELEASE_CHECK = tools/release_check
 
 # The release commit lands through mq on the branch this checkout has out, and is tagged where it landed.
 release-patch release-minor release-major:
