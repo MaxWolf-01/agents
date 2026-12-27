@@ -46,7 +46,7 @@ import operation_record  # noqa: E402
 READER = MX / "skills/session-page/session_page.py"
 """The session page's reader, which the hub loads."""
 
-UNCUT = ("kept", "sources", "pages", "owner", "peers", "panes", "handoff", "starts", "moves", "queue", "units", "search", "reports", "serving", "server")
+UNCUT = ("sources", "pages", "owner", "peers", "panes", "handoff", "starts", "moves", "queue", "units", "search", "reports", "serving", "server")
 """The modules whose code is the hub's script still: each name is the script, loaded."""
 
 
