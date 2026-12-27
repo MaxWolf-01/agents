@@ -230,7 +230,7 @@ A `SKILL.md` that holds in any chat, with no tickets, session page or dispatch.
 | [`/mx:unslop`](skills/unslop/SKILL.md) | the writing-for-humans pass over a file, a diff or a message |
 | [`/mx:verify`](skills/verify/SKILL.md) | make a change fully verifiable |
 | [`/mx:wait-what`](skills/wait-what/SKILL.md) | that did not land; re-pitch it in plain language |
-| [`/mx:wizard`](skills/wizard/SKILL.md) | a bash wizard that walks a human through steps only they can do |
+| [`/mx:walkthrough`](skills/walkthrough/SKILL.md) | take the user through steps only they can do, one at a time in the chat |
 | [`/mx:writing-for-agents`](skills/writing-for-agents/SKILL.md) | writing documents agents read: skills, AGENTS.md, tickets |
 | [`/mx:writing-for-humans`](skills/writing-for-humans/SKILL.md) | writing artifact text read cold: docs, comments, UI copy, commits |
 
