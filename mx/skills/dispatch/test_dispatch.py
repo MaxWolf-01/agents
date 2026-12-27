@@ -1569,6 +1569,17 @@ def test_an_agy_worker_finds_mx_to_name_the_session_its_commits_are_made_in(tmp_
 
 
 @pytest.mark.starts_process
+def test_an_agy_worker_can_run_commands_and_write_files(tmp_path: Path, runner: Path) -> None:
+    """agy gives an agent file without a tools list no shell and no file writes, so the worker's names them."""
+    seen = tmp_path / "seen"
+    agy = f'#!/bin/sh\ngrep "^tools:" "$HOME/.gemini/config/agents/dispatch-worker.md" > {seen}\n' + REPORTING
+    run_worker(runner, claude=agy, harness="agy")
+    tools = seen.read_text().removeprefix("tools: [").strip().removesuffix("]").split(", ")
+    assert {"run_command", "write_file", "edit_file", "read_file"} <= set(tools)
+    assert "ask_question" not in tools
+
+
+@pytest.mark.starts_process
 def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules(tmp_path: Path, runner: Path) -> None:
     """The worker reads the worker prompt and the asking rule as its system prompt, the skills
     worker-skills names and none other, and nothing of the user's agy config (their rules, plugins
