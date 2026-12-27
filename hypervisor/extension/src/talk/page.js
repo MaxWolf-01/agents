@@ -29,7 +29,6 @@ async function begin() {
 			if (data.stirred) tell({ type: "stirred" });
 			else if (data.level !== undefined) $("dot").style.setProperty("--level", Math.max(0, Math.min(1, (data.level + 60) / 45)));
 		};
-		$("device").textContent = microphone.getAudioTracks()[0].label;
 		connect();
 	} catch (error) {
 		stop();
@@ -73,7 +72,6 @@ function stop() {
 	awake?.release();
 	awake = undefined;
 	delete document.body.dataset.on;
-	$("device").textContent = "";
 	draw({ ...view, line: "closed" });
 	const last = socket;
 	socket = undefined;
@@ -218,7 +216,7 @@ async function sample() {
 function hush() {
 	trying?.close();
 	trying = undefined;
-	$("try").querySelector("span").textContent = "hear how loud it is";
+	$("try").querySelector("span").textContent = "try the loudness";
 }
 
 const ICONS = {
@@ -242,6 +240,7 @@ function draw(now) {
 	document.body.dataset.line = view.line;
 	const quiet = view.quietUntil > Date.now() && !view.current ? ` It is quiet until ${new Date(view.quietUntil).toTimeString().slice(0, 5)}.` : "";
 	$("state").textContent = !on ? "The microphone is closed" : view.line === "closed" ? `Speak, and the voice wakes.${quiet}` : view.line === "opening" ? "The voice is waking" : "The voice hears you";
+	$("device").textContent = on ? (microphone?.getAudioTracks()[0].label ?? "") : "A talk begins with what waits on you.";
 	document.title = on ? "● Talk" : "Talk";
 	$("now").hidden = !on || !view.current;
 	$("current").textContent = view.current?.title ?? "";
@@ -262,7 +261,7 @@ root.dataset.theme = { day: "day", night: "night" }[new URLSearchParams(location
 $("scheme").onclick = () => (root.dataset.theme = root.dataset.theme === "night" ? "day" : "night");
 pageKeys([
 	{ key: "s", does: "start a talk", at: "#start" },
-	{ key: "l", does: "hear how loud it is, or stop that", at: "#try" },
+	{ key: "l", does: "try the loudness, or stop that", at: "#try" },
 	{ key: "e", does: "end the talk", at: "#end" },
 	{ key: "o", does: "open the page beside in a tab of its own", at: "#link" },
 	{ key: "i", does: "day or night", at: "#scheme" },
