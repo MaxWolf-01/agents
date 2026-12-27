@@ -9,9 +9,10 @@ Each source is an ssh destination, `[user@]host`, optionally named: `NAME=DEST` 
 the machine's name in the machines list (`hosts --help`), where an unnamed one lands under DEST's host. From every account
 directory in the home the login lands in, the pull copies the transcripts, the session pages and the registry entry of
 each session whose process runs, and beside them the home's model run log (`logs/agent/runs.jsonl`, which `agent-hours`
-counts) and mx's record of every session, into `<root>/<name>/<user>/`, laid out as they are in the source's home. Which
-those parts of an account are, mx's adapters say; of a base harness whose adapter names none, the records and the registry
-entries alone are copied. Nothing else of the home comes along: no
+counts) and mx's record of every session, into `<root>/<name>/<user>/`, laid out as they are in the source's home.
+Of an Antigravity session it copies the transcript and mx's note of where it ran, and none of the files beside the transcript.
+What is copied of a base harness's sessions, its adapter in mx says; of one whose adapter names nothing, the records and the
+registry entries alone are copied. Nothing else of the home comes along: no
 credentials, settings, plugins or registry keys, and no `.git` directory anywhere. A copy mirrors its source: what
 the source deleted, the next pull deletes. Each pull that finishes records beside the copy, in
 `<root>/<name>/<user>.pulled.json`, when it read the source and where the source's home is there: {"at", "home"},

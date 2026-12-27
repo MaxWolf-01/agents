@@ -36,7 +36,8 @@ class Indexed(NamedTuple):
 
 
 class Copied(NamedTuple):
-    """What another host is given of a user's sessions, to read them by. Every path is from the user's home directory."""
+    """What another host is given of a user's sessions, to read them by.
+    Every path is from the user's home directory."""
 
     homes: str  # the glob of the directories one of which is there wherever a session ran
     parts: tuple[str, ...]  # what is copied, as rsync's patterns: `***` is a directory's whole tree
