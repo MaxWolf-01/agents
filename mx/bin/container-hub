@@ -3010,7 +3010,7 @@ def as_registered(row: dict, entry: dict | None) -> dict:
             "needs_you": row["needs_you"] if same else None, "handoff": row["handoff"] if same else None,
             "asks": row["asks"] if entry else [], "context": row["context"] if entry else None, "tty_job": row["tty_job"] if entry else None,
             "background": [] if quiet else row["background"],
-            "runs": [] if not entry else still_runs(row["session"], entry, {}) if quiet else row["runs"]}
+            "runs": [] if not entry else still_runs(entry, {}) if quiet else row["runs"]}
 
 
 def read_anew() -> None:
