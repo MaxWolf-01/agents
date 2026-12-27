@@ -93,15 +93,23 @@ def show(days: float = 1, json_: Annotated[bool, tyro.conf.arg(name="json")] = F
 
 
 @app.command
-def renew(times: int = TIMES, every: float = EVERY) -> None:
+def renew(times: int = TIMES, every: float = EVERY,
+          env: Annotated[tuple[str, ...], tyro.conf.UseAppendAction, tyro.conf.arg(metavar="NAME=VALUE")] = ()) -> None:
     """Renew the caches that are due, and write down the pauses that ended.
 
     Args:
         times: How often the cache of one pause is renewed at most.
         every: Minutes of idleness before each renewal; below 60, after which a cache is gone.
+        env: Variable set in each renewal's environment over the session's own.
     """
     if not 0 < every < 60:
         sys.exit(f"--every takes minutes above 0 and below 60, not {every:g}")
+    overrides: dict[str, str] = {}
+    for entry in env:
+        name, sep, value = entry.partition("=")
+        if not sep or not name:
+            sys.exit("--env takes NAME=VALUE")
+        overrides[name] = value
     if stopped():
         return print("stopped: `idle-caches start` lets it renew again")
     with alone() as first:
@@ -114,7 +122,7 @@ def renew(times: int = TIMES, every: float = EVERY) -> None:
         keep(pauses, times, every)
         for pause in pauses:
             if pause["context"] in sessions and due(pause, time.time(), times, every * 60) and not stopped():
-                pause["renewals"].append(renewed(sessions[pause["context"]]))
+                pause["renewals"].append(renewed(sessions[pause["context"]], overrides))
                 keep(pauses, times, every)
                 print(f"{pause['code']}: {told(pause['renewals'][-1])}")
 
@@ -209,13 +217,13 @@ def calls_of(harness: str, home: Path, context: str) -> Iterator[base_harness.Ca
     return adapter.calls(transcript) if transcript else iter(())
 
 
-def renewed(idle: Idle) -> dict:
+def renewed(idle: Idle, overrides: dict[str, str]) -> dict:
     """What came of one renewal. It runs where the session was started, and in the environment its process was: the cache
     belongs to that account, and the prompt opens with what that directory's project gives it."""
     session, at = idle.session, time.time()
     adapter = base_harness.ADAPTERS[base_harness.harness_of(session)]
     try:
-        environment = dict(entry.split("=", 1) for entry in (base_harness.proc(session.pid) / "environ").read_text(errors="surrogateescape").split("\0") if "=" in entry)
+        environment = dict(entry.split("=", 1) for entry in (base_harness.proc(session.pid) / "environ").read_text(errors="surrogateescape").split("\0") if "=" in entry) | overrides
         run = subprocess.run([str(base_harness.MODEL_RUNS), "run", "--site", "idle-cache", "--about", str(adapter.transcript_of(session.home, session.id)), "--json", "--timeout", str(LIMIT),
                               "--model", idle.last.model, *adapter.renewal(session.id)],
                              input=ASKS.format(at), env=environment, cwd=session.cwd, capture_output=True, text=True)
