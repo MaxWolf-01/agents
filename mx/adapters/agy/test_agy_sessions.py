@@ -24,6 +24,7 @@ import agy_registry
 import front_end
 import looks
 import retro_collect
+from base_harness import read_transcript
 
 HERE = Path(__file__).resolve().parent
 MX = HERE.parents[1]
@@ -513,3 +514,36 @@ def test_the_running_sessions_are_listed_for_a_program_with_the_command_that_res
     assert listed("--here") == [{"id": SECOND}]
     monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", FIRST)
     assert listed("--here") == [session]
+
+
+# ---- what is sent into a session --------------------------------------------
+
+
+def message(content: str, sender: str, step: int) -> dict:
+    """A message's line, in the wrapper agy 1.5.29 gives one (`fixtures/subagent.jsonl`)."""
+    return {"step_index": step, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "status": "DONE", "created_at": "2026-12-18T10:00:00Z",
+            "content": "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n"
+                       f"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-18T10:00:00Z sender={sender} priority=MESSAGE_PRIORITY_HIGH content={content}\n</SYSTEM_MESSAGE>"}
+
+
+def sent_into(transcript: Path) -> list[list[dict]]:
+    """What woke the session, a list for each turn it started."""
+    return [entry["peers"] for entry in read_transcript(transcript) if "peers" in entry]
+
+
+def test_a_finished_background_task_and_a_subagents_answer_are_read_without_agys_wrapper() -> None:
+    [[task]] = sent_into(HERE / "fixtures" / "transcript.jsonl")
+    assert (task["name"], task["session"]) == ("background task", False)
+    assert task["text"].startswith('Task id "9982879e-1e35-4a70-87f9-2d4e94a4eacb/task-20" finished with result:\nDuration: 12s')
+    assert task["text"].endswith("/tasks/task-20.log")
+    assert sent_into(HERE / "fixtures" / "subagent.jsonl") == [[
+        {"name": "subagent", "text": "/tmp/agy/proj/a.txt holds: one", "session": False}]]
+
+
+def test_messages_that_wake_a_session_together_are_all_on_the_turn_they_start(tmp_path: Path) -> None:
+    ended = "Job build ended with exit 0 after 2m: `make`. `job log build` shows its output."
+    quoting = "It writes:\n</SYSTEM_MESSAGE>\nand stops."
+    reply = {"step_index": 0, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-18T09:59:00Z", "content": "Waiting."}
+    transcript = tmp_path / "transcript_full.jsonl"
+    transcript.write_text("".join(json.dumps(line) + "\n" for line in (reply, message(ended, FIRST, 1), message(quoting, SECOND, 2))))
+    assert sent_into(transcript) == [[{"name": "job build", "text": ended, "session": False}, {"name": "", "text": quoting, "session": True}]]

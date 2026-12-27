@@ -8,7 +8,7 @@ from pathlib import Path
 
 from agy import LOG, about, agy_directory, conversation_of, home
 from base_harness import loaded_json
-from transcripts import call_entry, user_entry
+from transcripts import JOB_SAYS, call_entry, user_entry
 
 HOLDS = ("PLANNER_RESPONSE", "USER_INPUT", "step_index", "run_command", "read_file", "invoke_subagent")
 
@@ -23,6 +23,10 @@ AGY_TOOLS = {
 }
 # The subtype of the entry that stands where a hook sent an Antigravity turn back, which Claude Code marks nowhere.
 SENT_BACK = "sent_back"
+# A message in the wrapper Antigravity gives it: its sender's id, its text.
+MESSAGE = re.compile(r"<SYSTEM_MESSAGE>\n\[Message\] timestamp=\S+ sender=(\S+) priority=\S+ content=(.*)\n</SYSTEM_MESSAGE>", re.S)
+# What the result of a call that starts a subagent names it by, which is the sender of the subagent's messages.
+SUBAGENT = re.compile(r'"conversationId":\s*"([^"]+)"')
 # What a tool's result opens with in an Antigravity transcript; a call still running has no second line.
 AGY_HEADER = re.compile(r"Created At: .*\n(?:Completed At: (.*)\n)?")
 
@@ -44,6 +48,7 @@ def translated(lines: Iterable[dict]) -> list[dict]:
     calls, in the calls' order. A call is dated from its result, which holds when it began."""
     entries: list[dict] = []
     open_calls: list[dict] = []  # the last reply's calls with no result yet
+    subagents: set[str] = set()
     resting = False  # whether the last reply ended its turn
     for line in lines:
         kind, at, text = line["type"], agy_time(line, line["created_at"]), line.get("content") or ""
@@ -62,13 +67,17 @@ def translated(lines: Iterable[dict]) -> list[dict]:
             call, *open_calls = open_calls
             call["timestamp"] = at
             header = AGY_HEADER.match(text)
+            if call["message"]["content"][0]["name"] == "Agent":
+                subagents.update(SUBAGENT.findall(text))
             done = agy_time(line, header[1]) if header and header[1] else at
             entries.append(user_entry(done, [{"type": "tool_result", "tool_use_id": call["message"]["content"][0]["id"],
                                               "content": text[header.end():] if header else text,
                                               "is_error": line["status"] in ("ERROR", "INVALID", "CANCELED")}]))
-        elif kind == "SYSTEM_MESSAGE" and line["source"] == "SYSTEM" and resting:  # a finished task's, which starts a turn
-            entries.append(user_entry(at, text) | {"origin": {"kind": "task"}})
+        elif kind == "SYSTEM_MESSAGE" and line["source"] == "SYSTEM" and resting:  # starts a turn
+            entries.append(user_entry(at, text) | {"origin": {"kind": "task"}, "peers": [peer(text, subagents)]})
             resting = False
+        elif kind == "SYSTEM_MESSAGE" and line["source"] == "SYSTEM" and entries and "peers" in entries[-1]:  # came with it
+            entries[-1]["peers"].append(peer(text, subagents))
         elif kind == "SYSTEM_MESSAGE" and "injected by a PostInvocation hook" in text:
             entries.append({"type": "system", "subtype": SENT_BACK, "timestamp": at})
     return entries
@@ -84,6 +93,14 @@ def agy_request(text: str) -> str:
     """What the user typed, without what Antigravity adds under it."""
     typed = re.search(r"<USER_REQUEST>\n(.*?)\n</USER_REQUEST>", text, re.S)
     return typed[1] if typed else text
+
+
+def peer(text: str, subagents: set[str]) -> dict:
+    """A message Antigravity gave the session, as `peers` holds one. agy names a sender by its id alone: a background
+    task's is `<conversation>/task-<n>`, any other is a conversation's."""
+    sender, said = m.groups() if (m := MESSAGE.search(text)) else ("", text)
+    name = f"job {job[1]}" if (job := JOB_SAYS.match(said)) else "background task" if "/task-" in sender else "subagent" if sender in subagents else ""
+    return {"name": name, "text": said.strip(), "session": not name}
 
 
 def usage(line: dict) -> dict | None:

@@ -20,7 +20,7 @@ with the first record. The page shows the
 title, links to the pages of the sessions before and after it across a handoff and to the page of
 the session it forks, the questions no later turn answered or superseded and the tickets' questions a turn put
 to the user that their tickets hold open, those answered already folded below them, then the turns newest first,
-each with the user's messages it answered and what other sessions sent meanwhile, read from the
+each with the user's messages it answered and what others sent meanwhile, read from the
 transcript.
 The page is laid out in panes that each scroll on their own: the title and the questions above
 the turns, and beside them the timeline, every numbered turn newest first with the artefacts it
@@ -696,10 +696,11 @@ class Link:
 
 @dataclass(frozen=True)
 class Sent:
-    """A message another session sent into this one."""
+    """A message sent into this session by another one, or by a background task, a subagent or a job."""
 
     name: str  # the sender's
     text: str
+    session: bool = True  # whether another session sent it
 
 
 @dataclass(frozen=True)
@@ -712,7 +713,7 @@ class Turn:
     headline: str  # the record's H1
     written: datetime | None = None  # its earliest write call in the transcript, or its stamp (`STAMP`), whichever is earlier
     messages: tuple[str, ...] = ()  # what the user said that this turn answered, whole, oldest first
-    sent: tuple[Sent, ...] = ()  # what other sessions sent in the same stretch, oldest first
+    sent: tuple[Sent, ...] = ()  # what others than the user sent in the same stretch, oldest first
     questions: tuple[Question | TicketQuestion, ...] = ()  # in the order the record asks them
     todos: tuple[ToDo, ...] = ()  # in the order the record lists them
     links: tuple[Link, ...] = ()
@@ -1500,8 +1501,8 @@ def said(entries: list[dict]) -> list[tuple[datetime, str]]:
 
 
 def sent(entries: list[dict]) -> list[tuple[datetime, Sent]]:
-    """What other sessions sent into this one, with when, oldest first."""
-    return sorted(((when, Sent(peer["name"] or "another session", peer["text"])) for when, origin, peers in prompts(entries)
+    """What others than the user sent into this session, with when, oldest first."""
+    return sorted(((when, Sent(peer["name"] or "another session", peer["text"], peer.get("session", True))) for when, origin, peers in prompts(entries)
                    if origin == "peers" for peer in peers), key=lambda s: s[0])
 
 
@@ -1522,8 +1523,8 @@ def local_commands(entries: list[dict]) -> set[str]:
 
 
 def prompts(entries: list[dict]) -> list[tuple[datetime, str, object]]:
-    """Each user entry and queued prompt, with when, the kind of its origin and its content: for messages other
-    sessions sent, `peers` and those messages."""
+    """Each user entry and queued prompt, with when, the kind of its origin and its content: for messages others
+    than the user sent, `peers` and those messages."""
     out, local = [], local_commands(entries)
     for entry in entries:
         if prompted(entry) and entry.get("uuid") not in local:
@@ -1861,8 +1862,8 @@ class Row:
     when: str  # its date, with its time to the minute where the transcript has the turn
     open: bool  # the newest numbered turn, the one the page opens
     # What the page says where it shows no message of the user's: that it pairs none, since the
-    # record has no write time; or, from the newest of a run of turns with none before them, that
-    # there was none.
+    # record has no write time; or, from the newest of a run of turns with no message before them,
+    # anyone's, that there was none.
     silence: Literal["", "unwritten", "unanswered"]
     links: tuple[Shown, ...]
     spent: Spent | None = None  # None where the transcript shows none of the turn's work
@@ -1923,8 +1924,8 @@ def shown_links(turn: Turn, root: Path, directory: Path) -> tuple[Shown, ...]:
 
 
 def unanswered(t: Turn | Chat) -> bool:
-    """Whether the transcript shows the turn and no message of the user's before it, on a turn of the session's own."""
-    return t.written is not None and not t.messages and t.path.name != CARRIED
+    """Whether the transcript shows the turn and no message before it, on a turn of the session's own."""
+    return t.written is not None and not t.messages and not t.sent and t.path.name != CARRIED
 
 
 def when(t: Turn | Chat) -> str:
@@ -2008,7 +2009,7 @@ FRONTMATTER = re.compile(r"---\n(.*?\n)?---\n", re.S)
 
 def conversation(v: View, metadata: bool) -> str:
     """The session as one markdown document, oldest turn first, a rule between turns: its title, then for each turn
-    what the user and other sessions sent it and the agent's record, each under a bold label saying who. With
+    what the user and others sent it and the agent's record, each under a bold label saying who. With
     `metadata`, the session's id, repo and dates under the title, when the turn began on the user's first message,
     when it ended and what its requests took on the agent's, and a numbered record's frontmatter but its date, which
     the label already says, as a YAML block."""
@@ -2022,7 +2023,7 @@ def conversation(v: View, metadata: bool) -> str:
         for i, message in enumerate(() if r.silence else t.messages):
             began = f" · {r.spent.at.astimezone():%Y-%m-%d %H:%M}" if metadata and r.spent and i == 0 else ""
             parts.append(f"**User**{began}\n\n{message.strip()}")
-        parts += [f"**Session {p.name}**\n\n{p.text.strip()}" for p in t.sent]
+        parts += [f"**{f'Session {p.name}' if p.session else p.name.capitalize()}**\n\n{p.text.strip()}" for p in t.sent]
         text = t.path.read_text()
         m = FRONTMATTER.match(text)
         body = text[m.end():] if m else text
@@ -2780,8 +2781,9 @@ def you(r: Row) -> str:
 
 
 def peer(s: Sent) -> str:
-    """A message another session sent, behind one click, under that session's name."""
-    return message_block("said peer", s.name, (s.text,), f'<span class="v-meta count"><span class="lead">another session</span>{weight(s.text)}</span>')
+    """A message someone other than the user sent, behind one click, under the sender's name."""
+    lead = '<span class="lead">another session</span>' if s.session else ""
+    return message_block("said peer", s.name, (s.text,), f'<span class="v-meta count">{lead}{weight(s.text)}</span>')
 
 
 def message_block(cls: str, who: str, messages: tuple[str, ...], count: str) -> str:
