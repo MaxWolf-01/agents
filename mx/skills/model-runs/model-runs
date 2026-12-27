@@ -34,8 +34,8 @@
 #           nothing in it can ask there: an agy that is not signed in fails.
 #           --json prints the run's result object instead of the answer text,
 #           for a caller that reads the session id or the cost itself: result,
-#           session_id, num_turns, usage, is_error and subtype on every base
-#           harness.
+#           session_id, num_turns, usage, is_error, subtype and cost_usd, the
+#           line's, on every base harness.
 #           A run that ends without a result (killed, crashed, cut off) still
 #           gets its line: `end` says `no result`, `tokens` are summed from
 #           the messages that did arrive, `cost_usd` is null, and `printed`
@@ -136,7 +136,9 @@
 #   cost_usd, api_s   this run's cost and API time. claude reports a resumed
 #             session's running total, so a run's share is that total minus
 #             the session's total on its previous line in this log; a run
-#             that ended without a result leaves its cost to the next run's
+#             that ended without a result leaves its cost to the next run's.
+#             On a session's first line the cost is the run's own by its
+#             usage, since the total of a fork can hold its original's
 #   session_cost_usd, session_api_s   the running totals claude reported
 #             agy reports no cost and no API time, so all four are null
 #   duration_s, turns   this script's clock; the turns claude reported, or

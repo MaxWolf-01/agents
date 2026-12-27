@@ -74,9 +74,11 @@ def concluded(known: dict, status: int, ended: str, stdout: str, stderr: str, lo
         result |= {"subtype": "refused", "is_error": True, "result": "", "error": reading.refused}
     printed = "".join(f"{text}\n" for text in stdout.removesuffix("\n").split("\n") if stdout and not text.startswith('{"type":'))
     try:
-        line = share_of(line_of(known, status, ended, events, result or {}, reading.logged), log)
+        line = share_of(line_of(known, status, ended, events, result or {}, reading.logged), log, own_cost(events))
         if result is None:
             line["printed"] = {"stdout": end_of(printed), "stderr": end_of(stderr)}
+        else:
+            result["cost_usd"] = line["cost_usd"]
     except Exception as why:
         says.append(f"no line written for this run of {known['site']}: {type(why).__name__}: {why}")
         line = None
@@ -112,12 +114,20 @@ def line_of(known: dict, status: int, ended: str, events: list[dict], result: di
     return line | logged | {"tokens": line["tokens"] | logged.get("tokens", {})}
 
 
-def share_of(line: dict, log: Iterable[str]) -> dict:
+def own_cost(events: list[dict]) -> float | None:
+    """What the run cost by the usage of each of its results; None where they do not say."""
+    used = [event["model_usage_since_last_result"] for event in events if event.get("type") == "result" and event.get("model_usage_since_last_result")]
+    return sum(model["costUSD"] for models in used for model in models.values()) if used else None
+
+
+def share_of(line: dict, log: Iterable[str], own: float | None) -> dict:
     """The line with cost_usd and api_s cut down to this run's share of the session's running totals, which is what
-    claude reports for a resumed session: the totals less those on the session's last line that has them."""
+    claude reports for a resumed session: the totals less those on the session's last line that has them. On the first
+    line of a session the cost is the run's `own`, since a fork's total can hold what the session it came from had cost."""
     session, before = line["session"], (0, 0)
-    for earlier in objects(text for text in log if session and session in text):
-        if earlier.get("session") == session and total_of(earlier)[0] is not None:
+    lines = [earlier for earlier in objects(text for text in log if session and session in text) if earlier.get("session") == session]
+    for earlier in lines:
+        if total_of(earlier)[0] is not None:
             before = total_of(earlier)
 
     def share(total: float | None, earlier: float | None) -> float | None:
@@ -125,7 +135,8 @@ def share_of(line: dict, log: Iterable[str]) -> dict:
             return None
         return total if total < (earlier or 0) else rounded(total - (earlier or 0), 7)
 
-    return line | {"cost_usd": share(line["cost_usd"], before[0]), "api_s": share(line["api_s"], before[1]),
+    cost = share(line["cost_usd"], before[0]) if lines or own is None else rounded(own, 7)
+    return line | {"cost_usd": cost, "api_s": share(line["api_s"], before[1]),
                    "session_cost_usd": line["cost_usd"], "session_api_s": line["api_s"]}
 
 
