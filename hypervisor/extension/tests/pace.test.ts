@@ -52,7 +52,7 @@ function setUp() {
 	const work = background(inbox(store));
 	const call = (tool: ToolDefinition, params: object) => tool.execute("call", params as never, undefined, undefined, undefined as never).then(resultText);
 	const wait = (params: object) => call(waitTool(work), params);
-	const delegate = (params: object) => call(sessionTools({ home, store }, work).find((t) => t.name === "delegate")!, { kind: "code", ...params });
+	const delegate = (params: object) => call(sessionTools({ home, store }, work).find((t) => t.name === "delegate")!, { kind: "code", purpose: "make", ...params });
 	return { store, work, wait, delegate };
 }
 

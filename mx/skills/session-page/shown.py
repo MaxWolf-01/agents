@@ -273,7 +273,7 @@ RUNS_CODE = re.compile(r"\b(python3?|uv|node|bun)\b|[\w-]\.(py|ts|js|sh)\b")
 WRITES_FILE = re.compile(r"write_text|writeFile|\.write\(|open\([^)\n]*,\s*['\"][wa]")
 ONLY_LOOKS = re.compile(r"cold.read|render.lint|playwright|chromium|file://")
 MX_NAMED = re.compile(r"/mx/(\d+\.\d+\.\d+)/")
-JOB_SAYS = re.compile(r"Job \S+ (ended with exit|is still running)")  # `mx/bin/job`, whose messages a transcript holds as his
+JOB_SAYS = re.compile(r"Job \S+ (ended with exit|is still running|lost its runner)")  # `mx/bin/job`, whose messages a transcript holds as his
 
 
 def showings(session: Session, home: Path, entries: list[dict], calls: list[Call], versions: list[tuple[datetime, str]], logged: dict[tuple[str, int, str], dict]) -> list[Showing]:

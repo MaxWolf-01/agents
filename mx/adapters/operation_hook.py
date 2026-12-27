@@ -1,5 +1,6 @@
 """Read the payload a hook is handed as an Event, answer it, and say what a process knows of its session."""
 
+import contextlib
 import os
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -11,8 +12,10 @@ from transcripts import SHELLS, WRITES
 
 ADAPTER_DEFINES = (
     "owns", "Event", "present", "is_it", "session_id", "print_mode", "home", "homes", "account_of", "named_account",
-    "on_the_hub", "plugin_data",
+    "on_the_hub", "plugin_data", "SESSION_VARIABLES",
 )
+
+PROC = Path("/proc")
 
 # What an event is to a hook, whatever the base harness calls it. `calls done` gives calls their results; an event
 # no hook tells apart by its kind has none.
@@ -56,9 +59,10 @@ class Event(Protocol):
     again: bool  # on a turn's end: a hook already sent this turn back
     calls: tuple[Call, ...]
 
-    def answer(self, context: str = "", shown: str = "", refuse: str = "") -> None:
+    def answer(self, context: str = "", shown: str = "", refuse: str = "", called: str = "") -> None:
         """Print the hook's decision: `context` for the agent, which on a turn's end sends the turn back, `shown` for
-        the user alone, or why a call is refused. Prints nothing where there is nothing to say."""
+        the user alone, or why a call or a prompt is refused; and `called`, what the session is called by, for a base
+        harness whose own footer has room for it. Prints nothing where there is nothing to say."""
 
 
 def read(hook: dict) -> Event:
@@ -67,9 +71,11 @@ def read(hook: dict) -> Event:
 
 
 def current():
-    """The adapter of the session this process runs in."""
+    """The adapter of the session this process runs in. A command under `job` has no base harness above it, only its
+    caller's environment, and there the first present in NAMES decides."""
     default, *_ = hooked = implementing("hook")
-    return nearest([adapter for adapter in hooked if adapter.present()], above()) or default
+    present = [adapter for adapter in hooked if adapter.present()]
+    return nearest(present, above()) or next(iter(present), default)
 
 
 def nearest(present: list, processes: Iterable[tuple[int, list[str]]]) -> object | None:
@@ -81,17 +87,32 @@ def nearest(present: list, processes: Iterable[tuple[int, list[str]]]) -> object
     return next((adapter for pid, argv in processes for adapter in present if adapter.is_it(pid, argv)), None)
 
 
+def proc(pid: int | str) -> Path:
+    """Where Linux tells of a process."""
+    return PROC / str(pid)
+
+
 def above(pid: int | None = None) -> Iterator[tuple[int, list[str]]]:
-    """Each process above this one, or above `pid`, nearest first, with its command line."""
+    """Each process above this one, or above `pid`, nearest first, with its command line. `MX_ABOVE` names those above
+    the command that this one asks for, which may have ended."""
+    if pid is None and (named := os.environ.get("MX_ABOVE")):
+        for over in named.split():
+            with contextlib.suppress(OSError):  # it has ended
+                yield int(over), command_line(over)
+        return
     pid = pid or os.getpid()
     while True:
         try:
-            pid = int(Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[1])
+            pid = int((proc(pid) / "stat").read_text().rpartition(")")[2].split()[1])
             if pid <= 1:
                 return
-            yield pid, Path(f"/proc/{pid}/cmdline").read_text().split("\0")[:-1]
+            yield pid, command_line(pid)
         except OSError:  # it has ended
             return
+
+
+def command_line(pid: int | str) -> list[str]:
+    return (proc(pid) / "cmdline").read_text().split("\0")[:-1]
 
 
 def state() -> Path:

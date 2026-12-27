@@ -7,7 +7,7 @@ import { type JarvisConfig, tellJarvis } from "./jarvis.ts";
 import { type HubConfig, judge, open, shownItem, waiting } from "./queue.ts";
 import { DELEGATE_MINUTES, delegation, look, type SessionConfig, spawn, tell } from "./sessions.ts";
 import type { Background } from "./pace.ts";
-import { EFFORTS, FAMILIES, KINDS, MODELS } from "./place.ts";
+import { EFFORTS, FAMILIES, KINDS, MODELS, PURPOSES } from "./place.ts";
 import { WORK_RESULT } from "./transcript.ts";
 
 /** A tool's answer: the text it printed, or `(nothing)`. */
@@ -139,7 +139,7 @@ export function queueTools(config: HubConfig, store: string, clock = Date.now): 
  * also run in the background on `running`, its answer arriving as a ping.
  */
 export function sessionTools(config: SessionConfig, running: Background): ToolDefinition[] {
-	const session = Type.String({ description: "A session as look lists it: its tmux window (repo:window, or the window alone), its name, or its pid." });
+	const session = Type.String({ description: "A session as look lists it: its tmux window (repo:window, or the window alone), its code (k7m4), its name, or its pid." });
 	const dir = (what: string) => Type.String({ description: `${what}, absolute, under ~/, or relative to max's home.` });
 	/** What decides where the work goes, the same for a session and a delegated task. */
 	const work = {
@@ -186,6 +186,7 @@ export function sessionTools(config: SessionConfig, running: Background): ToolDe
 			parameters: Type.Object({
 				task: Type.String({ description: "What to do or find out, and what to answer with." }),
 				dir: Type.Optional(dir("Where it runs, max's home if not given")),
+				purpose: Type.Unsafe<string>({ type: "string", enum: Object.keys(PURPOSES), description: `What the task is for. ${Object.entries(PURPOSES).map(([name, says]) => `${name}: ${says}.`).join(" ")}` }),
 				...work,
 				background: Type.Optional(Type.Boolean({ description: "Return with an id once it has started, and end your turn: the answer arrives as a report starting [delegate <id>]." })),
 			}),

@@ -4,7 +4,6 @@
 import json
 import os
 import shlex
-from collections.abc import Callable
 from datetime import datetime
 from functools import cache
 from pathlib import Path
@@ -141,10 +140,6 @@ def branch_of(transcript: Path) -> str:
 
 def turns_ended(lines: bytes) -> int:
     return 0
-
-
-def drop_ended(home: Path, runs: Callable[[int, str], bool]) -> None:
-    raise NotImplementedError("an Antigravity home is not copied (COPIED)")
 
 
 def bring(transcript: Path, home: Path) -> Path:

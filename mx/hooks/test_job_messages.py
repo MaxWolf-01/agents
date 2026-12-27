@@ -34,7 +34,7 @@ def jobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, awaited):
 
 
 @pytest.mark.starts_process
-def test_a_session_hears_its_jobs_end_mid_turn_idle_after_a_clear_and_resumed_in_another_pane(
+def test_a_session_hears_its_jobs_end_mid_turn_idle_after_a_clear_resumed_in_another_pane_and_once_resumed_after_it(
         tmp_path: Path, jobs: Path) -> None:
     s = Session(tmp_path, jobs, "--permission-mode", "default", "--allowedTools", "Bash")
     try:
@@ -75,6 +75,41 @@ def test_a_session_hears_its_jobs_end_mid_turn_idle_after_a_clear_and_resumed_in
         (tmp_path / "resumed").touch()
         s.ended("resumed-check")
         s.until(lambda: notice_in(s.lines(), "resumed-check") is not None, 120, "end notice in the resumed pane", "resumed-check")
+
+        s.turn("Run `job run closed-check -- sh -c 'until [ -e closed ]; do sleep 1; done'` with Bash, then reply with "
+               "one word, and stop.")
+        s.tmux("kill-pane", "-t", s.pane)
+        (tmp_path / "closed").touch()
+        s.ended("closed-check")
+        assert notice_in(s.lines(), "closed-check") is None, "the job ended while its session was closed"
+        time.sleep(5)  # an absence: a message with no session to wait for is kept at once
+        assert not (jobs / "closed-check" / "kept").exists(), "the end waits for the session to come back"
+        s.start("--resume", s.session)
+        s.until(lambda: notice_in(s.lines(), "closed-check") is not None, 120, "end notice once resumed", "closed-check")
+        time.sleep(5)  # an absence: a second copy would follow the first within a second
+        assert [json.loads(line)["type"] for line in s.lines() if "Job closed-check ended with exit" in line].count(
+            "user") == 1, "the notice comes once"
+        assert not (jobs / "closed-check" / "kept").exists()
+    finally:
+        s.close()
+
+
+@pytest.mark.starts_process
+def test_a_session_that_saw_a_jobs_end_gets_no_message_of_it(tmp_path: Path, jobs: Path) -> None:
+    s = Session(tmp_path, jobs, "--permission-mode", "default", "--allowedTools", "Bash")
+    try:
+        s.turn("Run exactly these Bash commands, one per response, each after the one before has returned, and no other "
+               "command: `job run waited-before -- sh -c 'until [ -e go ]; do sleep 1; done'`, then "
+               "`(sleep 3; touch go) & job wait waited-before`, then `job run waited-after -- sleep 2; sleep 3`, then `job "
+               "wait waited-after`, then `job run logged -- sleep 2; sleep 3; job log logged`, then `job run probed -- sleep "
+               "2; sleep 3; job probe | grep probed`, then `job run unseen -- sleep 2; job wait unseen | tail -c 9`. Then reply with one line.")
+        s.until(lambda: notice_in(s.lines(), "unseen") is not None, 120, "end notice of the job whose end was not shown", "unseen")
+        for name in ("waited-before", "waited-after", "logged", "probed"):
+            assert any(f"{name} done  " in result or f"done {name}  exit=0" in result for result in results(s.lines())), name
+            runner = re.search(r"^pid=(\d+)", (jobs / name / "meta").read_text())[1]
+            s.until(lambda: not Path("/proc", runner).exists(), 60, f"end of {name}'s runner")
+            assert notice_in(s.lines(), name) is None, f"the session saw {name} end"
+            assert not (jobs / name / "kept").exists()
     finally:
         s.close()
 
