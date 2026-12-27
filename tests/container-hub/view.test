@@ -3922,6 +3922,85 @@ def what_waits_on_you(w: World) -> None:
     v.unroute("**/api/hub")
 
 
+GIVE_FILE = """(field, [how, name]) => {
+  const data = new DataTransfer();
+  data.items.add(new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" }));
+  const event = how === "drop" ? new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true })
+    : new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+  // a phone's clipboard holds its image among its items alone
+  if (how === "paste-items") Object.defineProperty(event, "clipboardData", { value: { files: [], items: [...data.items].map((x) => ({ kind: x.kind, getAsFile: () => x.getAsFile() })) } });
+  field.dispatchEvent(event);
+}"""
+
+
+def dropped_into(w: World, text: str) -> tuple[str, list[bytes]]:
+    """`text` with each path under ANSWERING's drops as the name of the file dropped, and what the hub saved at each."""
+    drops, saved = re.escape(str(w.home / ".cache/container-hub/drops" / ANSWERING)), []
+
+    def name(path: re.Match) -> str:
+        saved.append(Path(path[0]).read_bytes())
+        return f"<{path[1]}>"
+    return re.sub(rf"{drops}/\d+-\d+-(?:\d+-)?(\S+)", name, text), saved
+
+
+@scenario
+def files_into_the_queues_field(w: World) -> None:
+    """question-fields-take-pasted-and-uploaded-files: the field of an item waiting on the user takes files as the box does."""
+    v, p = w.view, w.pane()
+    record = w.agent / "sessions" / ANSWERING / "turns" / "01.md"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(QUEUE_RECORD.format(todo="Upload the raw logs"))
+    (w.scratch / "judgments.json").write_text(json.dumps({f"{ANSWERING}/Q1": {"urgent": 3, "important": 3, "why": "", "step": ""}}))
+    v.wait_for_function("wc.state.units.some((u) => u.asks?.length)", timeout=30000)
+    v.keyboard.press("Control+Alt+Space")
+    field = v.locator("#queue-overlay .q-field")
+    field.wait_for()
+    png = b"\x89PNG"  # under names no image has: an image's path goes into a pane as a paste of its own, which waits for the pane to show it
+    field.fill("see ")
+    field.evaluate(GIVE_FILE, ["paste", "a.pdf"])
+    settles("a file pasted goes in as the path the hub saved it under", ("see <a.pdf>", [png]), lambda: dropped_into(w, field.input_value()))
+    field.evaluate(GIVE_FILE, ["paste-items", "b.pdf"])
+    settles("...one a clipboard holds among its items alone too", ("see <a.pdf> <b.pdf>", [png] * 2), lambda: dropped_into(w, field.input_value()))
+    field.evaluate(GIVE_FILE, ["drop", "c.pdf"])
+    settles("...and one dropped", ("see <a.pdf> <b.pdf> <c.pdf>", [png] * 3), lambda: dropped_into(w, field.input_value()))
+
+    held = []
+    v.route("**/api/drop?*", held.append)
+    with v.expect_file_chooser() as chooser:
+        v.locator("#queue-overlay .q-btn", has_text="upload").click()
+    with v.expect_request("**/api/drop?*"):
+        chooser.value.set_files({"name": "d.pdf", "mimeType": "application/pdf", "buffer": png})
+    v.keyboard.press("Escape")
+    v.keyboard.press("p")  # the plan, drawn anew while the file is being saved
+    v.wait_for_selector("#queue-overlay .qd-grid")
+    field.press_sequentially(" and")
+    held.pop().continue_()
+    settles("a file picked with upload goes in though the queue was drawn anew and typed in meanwhile",
+            ("see <a.pdf> <b.pdf> <c.pdf> <d.pdf> and", [png] * 4), lambda: dropped_into(w, field.input_value()))
+    with v.expect_request("**/api/drop?*"):
+        field.evaluate(GIVE_FILE, ["paste", "e.pdf"])
+    before = field.input_value()
+    held.pop().fulfill(status=413, json={"error": "over the size cap"})
+    said = v.locator("#queue-overlay .q-said[role=status]")
+    settles("a refusal is said under the field", "e.pdf not saved: over the size cap", said.text_content)
+    check("...the words staying", before, field.input_value())
+    v.unroute("**/api/drop?*")
+    field.press("Control+Enter")
+    settles("ctrl+enter sends the words and the paths", "see <a.pdf> <b.pdf> <c.pdf> <d.pdf> and",
+            lambda: dropped_into(w, re.sub(r"\x1b\[20[01]~|\r", "", p.arrived().decode()))[0])
+
+    for width in (530, 400):
+        context = w.context.browser.new_context(viewport={"width": width, "height": 800})
+        narrow = w.fresh_tab("window.wc && wc.state.units.some((u) => u.asks?.length)", context=context)
+        narrow.evaluate("document.activeElement.blur()")
+        narrow.keyboard.press("Control+Alt+Space")
+        narrow.locator("#queue-overlay .q-field").wait_for()
+        check(f"at {width} px nothing of it is wider than the window, the field's type large enough that iOS does not zoom", (True, True, "16px"), tuple(narrow.evaluate(
+            """(() => { const o = document.querySelector("#queue-overlay"), f = o.querySelector(".q-field"), inside = (e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth };
+              return [document.documentElement.scrollWidth <= innerWidth, [f, ...o.querySelectorAll(".q-acts .q-btn")].every(inside), getComputedStyle(f).fontSize] })()""")))
+        context.close()
+
+
 # ---- pages on another origin, and links
 
 @scenario
