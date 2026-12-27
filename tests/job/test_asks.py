@@ -104,9 +104,14 @@ class Desk:
         return [said[-2:] for line in self.told.read_text().splitlines() if (said := line.split("\0"))[0] == "raise"]
 
     def shown(self) -> list[str] | None:
-        """The one up, as every raise here is of one job's key."""
-        lines = [line.split("\0") for line in self.told.read_text().splitlines()]
-        return lines[-1][-2:] if lines and lines[-1][0] == "raise" else None
+        """The summary and the body of the one notification that is up."""
+        up = {}
+        for verb, key, *rest in (line.split("\0") for line in self.told.read_text().splitlines()):
+            up.pop(key, None)
+            if verb == "raise":
+                up[key] = rest[-2:]
+        assert len(up) <= 1, up
+        return next(iter(up.values()), None)
 
     def begins(self, name: str, why: str) -> None:
         until(f"{name} waits: {why}", lambda: self.waits(name) and self.shown())
@@ -115,8 +120,10 @@ class Desk:
         until(f"{name} waits no more: {why}", lambda: not self.waits(name) and not self.shown())
 
     def stays(self, name: str, waiting: bool) -> None:
+        before = self.told.read_text()
         time.sleep(HOLDS)
         assert (self.waits(name), bool(self.shown())) == (waiting, waiting)
+        assert self.told.read_text() == before
 
 
 @pytest.fixture
@@ -174,18 +181,19 @@ def test_prompts_in_a_row_are_an_ask_each(desk: Desk) -> None:
     for prompt, key in (("first", "f"), ("second", "s"), ("new:", "n"), ("retype:", "r")):
         desk.logged("plain", prompt)
         desk.begins("plain", prompt)
-        desk.stays("plain", waiting=True)
         desk.types(key, "Enter")
     desk.logged("plain", "nr")
     desk.ends("plain", "the last answer")
+    assert len(desk.raised()) == 4
 
 
 @pytest.mark.starts_process
 def test_a_wrong_password_ends_the_ask_until_sudo_asks_again(desk: Desk) -> None:
-    desk.run("wrong", 'for n in 1 2; do stty -echo < /dev/tty; read -r -p "[sudo] password: " a; stty echo < /dev/tty; echo; [ "$a" = r ] && break; sleep 2; echo Sorry; done; echo in; when never')
+    desk.run("wrong", 'for n in 1 2; do stty -echo < /dev/tty; read -r -p "[sudo] password: " a; stty echo < /dev/tty; echo; [ "$a" = r ] && break; when refused; echo Sorry; done; echo in; when never')
     desk.begins("wrong", "sudo asks")
     desk.types("w", "Enter")
     desk.ends("wrong", "Enter, though the password is wrong")
+    desk.go("refused")
     desk.begins("wrong", "sudo asks again")
     desk.types("r", "Enter")
     desk.ends("wrong", "the right password")
@@ -232,6 +240,9 @@ def test_a_deploy_shows_one_notification_at_a_time(desk: Desk) -> None:
         summary, body = desk.shown()
         assert summary == "job-deploy waits for you"
         assert body.startswith("pc: ") and body.endswith(f"/ssh pc done-{n}")
+        if n == 1:
+            desk.types("Enter")
+            desk.stays("deploy", waiting=True)
         desk.job("touch", "made", "deploy")
         assert not desk.waits("deploy")
         assert not desk.shown()
@@ -248,6 +259,23 @@ def test_a_deploy_shows_one_notification_at_a_time(desk: Desk) -> None:
     desk.begins("deploy", "a prompt of its own, its ssh's ended")
     desk.types("y", "Enter")
     desk.ends("deploy", "Enter")
+
+
+@pytest.mark.starts_process
+def test_an_ssh_that_asks_nothing_leaves_no_mark_behind(desk: Desk) -> None:
+    desk.run("quiet", "ssh pc over; echo on; when never")
+    desk.begins("quiet", "ssh -t takes the terminal")
+    desk.go("over")
+    desk.logged("quiet", "on")
+    desk.ends("quiet", "its ssh ended, with no Enter")
+
+
+@pytest.mark.starts_process
+def test_a_touch_is_the_nearest_job_s(desk: Desk) -> None:
+    desk.job("run", "a-outer", "--", str(JOB), "call", "inner", "--", "sleep", "300")
+    asking = until("the inner job's sleep", lambda: (desk.jobs / "inner/meta").exists() and desk.ran("pgrep", "-P", desk.meta("inner", "pid"), "-x", "sleep").stdout.strip())
+    assert desk.job("touch", "waits", asking, "pc").stdout == "inner\n"
+    assert not desk.waits("a-outer")
 
 
 @pytest.mark.starts_process

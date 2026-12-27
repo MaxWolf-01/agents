@@ -1719,18 +1719,17 @@ cmd_log() {
 }
 
 cmd_touch() {
-    local at of pid=${2:-} d
+    local at argv pid=${2:-}
     case ${1:-} in
         waits)
             [[ $pid =~ ^[0-9]+$ ]] || die "touch waits needs a process's pid"
-            of=" $pid $(above_process "$pid") "
-            shopt -s nullglob
-            for d in "$state_root"/*/; do
-                d=${d%/}
-                [ ! -e "$d/status" ] && { read -r at < "$d/meta"; } 2>/dev/null && [[ $of == *" ${at#pid=} "* ]] || continue
-                paths "${d##*/}"
-                runner=${at#pid=}
-                runner_lives "$meta" && own_session || continue
+            for at in "$pid" $(above_process "$pid"); do
+                argv=()
+                { mapfile -d '' -t argv < "/proc/$at/cmdline"; } 2>/dev/null
+                [[ ${argv[2]-} == __exec && ${argv[1]-} == */job ]] || continue
+                paths "${argv[3]}"
+                runner=$at
+                [ "$(metaval pid "$meta")" = "$at" ] && runner_lives "$meta" && own_session || continue
                 mark_up touch "${3:-$HOSTNAME}" "$(command_of "$pid")"
                 echo "$name"
                 return
