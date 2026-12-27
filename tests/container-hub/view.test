@@ -1581,7 +1581,7 @@ def sidebar_zoom(w: World) -> None:
 def scheme_card(w: World) -> None:
     """hub-scheme-card: the card at the rail's foot switches the tab by day and by night, and every page in it that has no
     pick of its own; a pick made on a page in the tab is kept from the tab, for every page of its kind, over a reload."""
-    v, shots = w.view, os.environ.get("HUB_SCHEME_SCREENSHOTS")
+    v = w.view
     v.emulate_media(color_scheme="null")  # an emulated scheme reaches into every frame, over the tab's
     w.page(f"sessions/{ORCHESTRATOR}/index.html", f"""<!doctype html><html data-kind="session-page"><style>{house_tokens()}
         body {{ background: var(--ground); color: var(--body) }}</style><script>{SCRIPTS["schemes"].read_text()}</script>
@@ -1591,7 +1591,6 @@ def scheme_card(w: World) -> None:
     worn = lambda page=v: page.evaluate(f"""[document, {SIDEBAR_PAGE}.contentDocument].map((d) => {{
         const {{ theme, day, night }} = d.documentElement.dataset; return `${{theme}} ${{theme === "day" ? day : night}}` }})""")
     sample = lambda scheme, half: f'.scheme-card [aria-label="{scheme}, by {half}"]'
-    shoot = lambda name: shots and v.screenshot(path=f"{shots}/{name}.png")
     check("the tab and its session page start on the system's half of the day", ["day house"] * 2, worn())
     v.click("#scheme")
     card = v.locator(".scheme-card").bounding_box()
@@ -1599,7 +1598,6 @@ def scheme_card(w: World) -> None:
           (card["x"] >= 0, card["y"] >= 0, card["y"] + card["height"] <= VIEWPORT["height"]))
     v.click(sample("Soot", "night"))
     settles("a pick is the tab's, its session page following it by night in the house", ["night soot", "night house"], reading(worn))
-    shoot("hub-soot")
     v.keyboard.press("Escape")
     v.keyboard.press("Control+Alt+Shift+I")
     settles("ctrl+alt+shift+i opens the card, the keyboard on the scheme worn", "Soot, by night",
@@ -1609,7 +1607,6 @@ def scheme_card(w: World) -> None:
     page.locator("#scheme").click()
     page.locator(sample("Slate", "night")).hover()
     settles("on the session page's own card a scheme shows on it alone", ["night soot", "night slate"], reading(worn))
-    shoot("session-slate")
     page.locator(sample("House", "day")).click()
     settles("...and its pick of day holds against the tab's night", ["night soot", "day house"], reading(worn))
     kept = w.fresh_tab(f"window.wc && {SIDEBAR_PAGE}?.contentDocument?.readyState === 'complete'")
