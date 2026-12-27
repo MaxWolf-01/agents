@@ -50,8 +50,8 @@ class Shows(Protocol):
     NAME: str  # as the user knows it
     COPIED: Copied  # what another host is given to read its sessions by
     HOME_VARIABLES: tuple[str, ...]  # the environment variables that pick the home a session runs under
-    OFFERED: tuple[str, ...]  # its models a front end offers; it may take others
-    EFFORTS: tuple[str, ...]
+    OFFERED: Mapping[str, tuple[str, ...]]  # its models a front end offers, each with the efforts it takes; it may take others
+    EFFORTS: tuple[str, ...]  # those of its default model and of one not in OFFERED
     MODES: tuple[str, ...]
     PICK_FLAGS: Mapping[str, str]  # the option each of `picked` is given by
     ACCOUNTS: bool  # whether each home is an account a session is started on

@@ -209,7 +209,7 @@ def test_a_session_is_started_and_forked_under_an_id_given_to_it(account: Path) 
     claude, picked = front_end.running("opus"), {"model": "opus", "effort": "", "mode": "plan"}
     assert claude.started(ONE, account, picked, "hi") == f"env -u CLAUDE_CONFIG_DIR claude --session-id {ONE} --model opus --permission-mode plan"
     assert claude.forked(TWO, ONE, account, {}) == f"env -u CLAUDE_CONFIG_DIR claude --session-id {TWO} --resume {ONE} --fork-session"
-    assert (front_end.own_home("opus"), front_end.home_variables()) == (account, ["CLAUDE_CONFIG_DIR"])
+    assert (claude.home(), front_end.home_variables()) == (account, ["CLAUDE_CONFIG_DIR"])
 
 
 def test_a_copied_registry_is_read_whether_or_not_its_processes_run_here(tmp_path: Path, account: Path) -> None:
