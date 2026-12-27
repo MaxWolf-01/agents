@@ -146,13 +146,15 @@ def test_with_no_machines_list_a_spawn_goes_to_this_machine_while_it_has_the_mem
     assert hosts.place([alone()], "helferline", ("gpu",), unlisted=True) == ([], NEVER)
 
 
-def test_with_no_machines_list_the_list_is_this_machine_unless_one_was_named(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_with_no_machines_list_the_list_is_this_machine_unless_one_was_named(
+        tmp_path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
     monkeypatch.setattr(hosts, "MACHINES", tmp_path / "machines.json")
     monkeypatch.delenv("MACHINES_FILE", raising=False)
     assert [hosts.target(entry) for entry in hosts.worker_entries()] == [hosts.here()]
     monkeypatch.setenv("MACHINES_FILE", str(tmp_path / "machines.json"))
     with pytest.raises(SystemExit):
         hosts.worker_entries()
+    assert f"no machines list at {tmp_path / 'machines.json'}" in capsys.readouterr().err
 
 
 def test_each_host_comes_with_whether_it_is_isolated_and_one_whose_entry_does_not_say_is_not() -> None:

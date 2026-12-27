@@ -110,7 +110,8 @@ class Place:
 
     A spawn asks for capabilities by name, and a machine's are read off it where they are facts: its
     architecture (`x86_64`), `gpu`, and `mem=<N>G`, met where the workers may use N GiB; the entry's `has` adds to
-    them and its `withholds` takes from them. A machine without slots (`host-slots`) is never chosen, only named.
+    them and its `withholds` takes from them. A machine without slots (`host-slots`) is never chosen, only named, unless
+    it is this one and no machines list exists.
 
     Placement keeps the hosts up on that account that have a slot free, offer every capability asked for, and have
     room for one more worker: 2G free. Of those it ranks a `placement = "last"` entry after every other, then first the
@@ -140,7 +141,7 @@ class Place:
             print(f"hosts: no host on account {self.account}{offering} can take a worker now; "
                   "the readings above say why", file=sys.stderr)
         elif code == 1:
-            print(f"hosts: no host on account {self.account}{offering} counts slots; the readings above say why",
+            print(f"hosts: no host on account {self.account}{offering} takes workers; the readings above say why",
                   file=sys.stderr)
         sys.exit(code)
 
@@ -224,7 +225,7 @@ def machines() -> list[dict]:
     try:
         return json.loads(MACHINES.read_text())
     except OSError:
-        if "MACHINES_FILE" not in os.environ and not MACHINES.exists():
+        if "MACHINES_FILE" not in os.environ and not MACHINES.is_symlink() and not MACHINES.exists():
             user, name = here().split("@")
             return [{"name": name, "workers": [{"user": user, "unlisted": True}]}]
         die(f"no machines list at {MACHINES}; `hosts --help` says what it holds, and MACHINES_FILE names another")

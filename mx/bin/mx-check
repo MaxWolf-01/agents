@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # Say what this machine lacks for mx's commands and hooks, and what each tool is for.
 #
-# Usage: mx-check [--json | --hook]
-#   --json  a list of {"tool": "str", "kind": "required|optional", "found": "path, or null",
-#           "for": "str"}
+# Usage: mx-check [--hook]
 #   --hook  as a Claude Code SessionStart hook: a message to the user where uv is missing, and
 #           nothing otherwise
 #
@@ -13,7 +11,7 @@
 # Examples:
 #
 #   mx-check
-#   mx-check --json | jq -r '.[] | select(.found == null) | .tool'
+#   mx-check | grep -v ^ok
 
 set -uo pipefail
 
@@ -30,9 +28,10 @@ optional|chromium google-chrome chrome|render-lint and cold-read, which look at 
 optional|gh|pull requests and issues, and the links to them on the board
 optional|make|the default setup of a dispatched worktree, make install'
 
+[ $# -le 1 ] || { echo "mx-check: unexpected argument: $2 (mx-check --help)" >&2; exit 2; }
 case ${1:-} in
     -h|--help) sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    ''|--json|--hook) ;;
+    ''|--hook) ;;
     *) echo "mx-check: unknown argument: $1 (mx-check --help)" >&2; exit 2 ;;
 esac
 
@@ -43,10 +42,6 @@ if [ "${1:-}" = --hook ]; then
 fi
 
 row() { # <kind> <tool> <where it is, or empty> <what for>
-    if [ "$form" = --json ]; then
-        rows+=("{\"tool\": \"$2\", \"kind\": \"$1\", \"found\": ${3:+\"}${3:-null}${3:+\"}, \"for\": \"$4\"}")
-        return
-    fi
     local word=ok colour=32
     if [ -z "$3" ]; then
         word=missing colour=31
@@ -59,7 +54,7 @@ row() { # <kind> <tool> <where it is, or empty> <what for>
     fi
 }
 
-form=${1:-} missing=() rows=()
+missing=()
 while IFS='|' read -r kind commands use; do
     tool=${commands%% *} found=
     for command in $commands; do
@@ -73,9 +68,7 @@ while IFS='|' read -r kind commands use; do
     [ -n "$found" ] || [ "$kind" = optional ] || missing+=("$tool")
 done <<< "$tools"
 
-if [ "$form" = --json ]; then
-    (IFS=,; echo "[${rows[*]}]")
-elif [ ${#missing[@]} -eq 0 ]; then
+if [ ${#missing[@]} -eq 0 ]; then
     echo "mx has every tool it requires here"
 else
     echo "required and missing: ${missing[*]}. uv installs from https://docs.astral.sh/uv, the others from your package manager"

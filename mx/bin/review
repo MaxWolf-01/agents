@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # On PATH in every session with the plugin enabled; the script beside its skill is the reference.
 review=$(readlink -f "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../skills/code-review/review.py")
-type -P python3 > /dev/null || exec "$(uv python find '>=3.11')" "$review" "$@"
-exec "$review" "$@"
+python=$(type -P python3 || uv python find '>=3.11' 2> /dev/null) ||
+    { echo "review: no python3 on PATH, and none that uv has installed" >&2; exit 1; }
+exec "$python" "$review" "$@"
