@@ -957,11 +957,12 @@ def test_a_damaged_entry_names_no_running_pi(here: Machine) -> None:
     assert (adapter.owns_line({"type": "session"}), [*adapter.recorded(home)], adapter.transcript_of(home, pi.context), adapter.title(home, [])) == (False, [], None, "")
 
 
-def test_a_pi_is_in_no_front_end_and_takes_no_message(here: Machine, run: Callable[..., subprocess.CompletedProcess]) -> None:
+def test_a_pi_is_in_no_front_end_and_finds_a_message_in_its_inbox(here: Machine, run: Callable[..., subprocess.CompletedProcess]) -> None:
     pi, claude = here.start(Pi), here.start(Claude)
     assert [s.id for s in front_end.live_sessions()] == [claude.context]
-    assert run("tell", "--pid", str(pi.pid), "--sender", "hypervisor", stdin="merged").stderr == f"{pi.context} cannot be messaged: pi takes none\n"
-    assert pi.calls(lambda: print(base_harness.address())) == "\n"
+    assert run("tell", "--pid", str(pi.pid), "--sender", "hypervisor", stdin="merged").stderr == ""
+    [message] = (base_harness.state() / "pi-inbox").glob(f"{pi.context}@{pi.pid}@*.json")
+    assert {key: json.loads(message.read_text())[key] for key in ("from", "body")} == {"from": "hypervisor", "body": "merged"}
 
 
 def test_the_status_line_opens_on_the_code(here: Machine) -> None:

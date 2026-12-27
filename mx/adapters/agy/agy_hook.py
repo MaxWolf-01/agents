@@ -13,6 +13,7 @@ HOLDS = (
     "toolCall", "overwriteResult", "injectSteps", "terminationBehavior", "PreInvocation", "PostInvocation",
     "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_SOURCE_METADATA",
 )
+SESSION_VARIABLES = ("ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_SOURCE_METADATA")
 
 
 def owns(hook: dict) -> bool:

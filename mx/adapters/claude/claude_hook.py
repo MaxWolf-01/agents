@@ -10,7 +10,14 @@ from claude_transcript import SENT
 HOLDS = (
     "CLAUDE_CODE_SESSION_ID", "hook_event_name", "tool_input", "transcript_path", "stop_hook_active", "last_assistant_message",
     "PostToolUseFailure", "permissionDecision", "permissionDecisionReason", "hookSpecificOutput", "additionalContext",
-    "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_PID", "CLAUDE_PLUGIN_DATA", "CLAUDE_ACCOUNT",
+    "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_PID", "CLAUDE_PLUGIN_DATA", "CLAUDE_ACCOUNT", "CLAUDECODE",
+)
+# What Claude Code sets in its shells for the session they belong to.
+SESSION_VARIABLES = (
+    "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "AI_AGENT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
 )
 
 

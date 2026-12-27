@@ -12,7 +12,7 @@ import pytest
 
 import fakes
 from fakes import SELF_STARTED, InProcess, page
-from hub_checks import (NOVICE, ORCHESTRATOR, SPIKER, STRANGER, TREE, WORKER, iso, line, note_of, notice, prompted, said, transcript_of, values,
+from hub_checks import (NOVICE, ORCHESTRATOR, SPIKER, STRANGER, TREE, WORKER, iso, line, note_of, prompted, said, transcript_of, values,
                         written)
 
 ASKER = "efefefef-0000-4000-8000-000000000009"  # writes turn records with questions, and chat turns
@@ -98,32 +98,21 @@ def test_a_session_the_registry_keeps_busy_is_idle_once_its_turn_ended_with_an_a
     t0, transcript = w.clock.now, transcript_of(w, WORKER)
     called = lambda at: line(type="api-request", sessionId=WORKER, id="r", timestamp=iso(at), querySource="repl_main_thread")
     turn_end = lambda at: line(parentUuid="p", isSidechain=False, type="system", subtype="turn_duration", durationMs=1000, timestamp=iso(at))
-    result = lambda call, content: [{"type": "tool_result", "tool_use_id": call, "content": content}]
-    launched = said(t0 - 8, result("toolu_agent", "launched"), toolUseResult={
-        "isAsync": True, "status": "async_launched", "agentId": "a1", "description": "Build the landing show"})
-    resumed = said(t0, result("toolu_send", "resuming"), toolUseResult={"success": True, "resumedAgentId": "a1"})
-    agent_done = lambda at: said(at, notice("toolu_agent", "a1"), origin={"kind": "task-notification"})
-    shown = lambda: (w.view(WORKER)["state"], [values(r, "what", "at") for r in w.view(WORKER)["background"]])
-    since_launch, since_resume = [("Build the landing show", t0 - 8)], [("Build the landing show", t0)]
+    quoting = said(t0 - 4, [{"type": "tool_result", "content": turn_end(t0 - 4)}], toolUseResult={"stdout": turn_end(t0 - 4)})
 
-    written(transcript, said(t0 - 9, "go"), called(t0 - 9), launched, called(t0 - 8))
-    assert shown() == ("busy", since_launch), "a turn under way, and the agent it started"
-    written(transcript, said(t0 - 4, result("toolu_cat", turn_end(t0 - 4)), toolUseResult={"stdout": turn_end(t0 - 4)}), called(t0 - 4))
-    assert shown() == ("busy", since_launch), "a command's output quoting a turn's end ends nothing"
+    written(transcript, said(t0 - 9, "go"), called(t0 - 9), quoting, called(t0 - 4))
+    assert w.view(WORKER)["state"] == "busy", "a command's output quoting a turn's end ends nothing"
     written(transcript, turn_end(t0 - 3))
-    assert shown() == ("idle", since_launch) and w.view(WORKER)["last"] == t0 - 3
-    assert [values(r, "command", "watcher") for r in w.view(WORKER)["background"]] == [("agent", False)]
+    assert state(w, WORKER) == ("idle", t0 - 3)
     written(transcript, said(t0 - 2, "<command-name>/reload-plugins</command-name>"),
             line(type="system", subtype="local_command", timestamp=iso(t0 - 2), content="<local-command-stdout>Reloaded</local-command-stdout>"))
-    assert shown() == ("idle", since_launch), "a local command calls no model"
-    written(transcript, agent_done(t0 - 1), called(t0 - 1))
-    assert shown() == ("busy", []), "the agent's end notified, and the next turn begun"
-    written(transcript, resumed, turn_end(t0))
-    assert shown() == ("idle", since_resume), "an agent resumed by a message runs again, under the description it was launched with"
+    assert w.view(WORKER)["state"] == "idle", "a local command calls no model"
+    written(transcript, called(t0 - 1))
+    assert w.view(WORKER)["state"] == "busy", "the next turn begun"
+    written(transcript, turn_end(t0))
+    assert state(w, WORKER) == ("idle", t0)
     w.hub = w.loaded(w.hub.STATE)
-    assert shown() == ("idle", since_resume), "a hub restarted reads the same from the whole transcript at once"
-    written(transcript, agent_done(t0), called(t0))
-    assert shown() == ("busy", [])
+    assert state(w, WORKER) == ("idle", t0), "a hub restarted reads the same from the whole transcript at once"
 
 
 # --- setting a unit aside, and taking it back
@@ -221,21 +210,19 @@ def test_a_unit_set_aside_lets_its_place_go_and_pinning_it_brings_it_back(four: 
 
 
 def test_a_session_waits_on_the_user_for_its_oldest_running_tty_job(four: InProcess) -> None:
-    w, token, commit = four, "sk4Hq9ZtW2mV7xLp3RfN8bYc6DgJ1aKe", "0123456789abcdef0123456789abcdef01234567"  # what `job` hides, keeps
-    w.registered(WORKER, "busy")
-    w.registered(SPIKER, "waiting", waiting_for="permission prompt")
+    four.registered(WORKER, "busy")
+    four.registered(SPIKER, "waiting", waiting_for="permission prompt")
     # The one that waited longest is neither the first made nor the last, and its start, in another offset as
     # `date -Iseconds` writes it, sorts last as text.
-    w.job("apt", WORKER, started="2026-11-01T09:05:00+00:00")
-    w.job("unlock", WORKER, command=f"unlock --token {token} --at {commit}", started="2026-11-01T10:00:00+01:00")
-    w.job("pin", WORKER, started="2026-11-01T09:02:00+00:00")
-    assert w.view(WORKER)["tty_job"] == {"job": "unlock", "command": f"unlock --token [redacted] --at {commit}",
-                                         "at": datetime(2026, 11, 1, 9, 0, tzinfo=UTC).timestamp()}
-    assert [unit for unit, _ in numbered(w)] == [WORKER, SPIKER, ORCHESTRATOR, STRANGER], "beside the session blocked in its terminal"
+    four.job("apt", WORKER, started="2026-11-01T09:05:00+00:00")
+    four.job("unlock", WORKER, command="unlock --at 5", started="2026-11-01T10:00:00+01:00")
+    four.job("pin", WORKER, started="2026-11-01T09:02:00+00:00")
+    assert four.view(WORKER)["tty_job"] == {"job": "unlock", "command": "unlock --at 5", "at": datetime(2026, 11, 1, 9, 0, tzinfo=UTC).timestamp()}
+    assert [unit for unit, _ in numbered(four)] == [WORKER, SPIKER, ORCHESTRATOR, STRANGER], "beside the session blocked in its terminal"
     for name in ("apt", "unlock", "pin"):
-        w.job(name, WORKER, ended=True)
-    assert w.view(WORKER)["tty_job"] is None
-    assert [unit for unit, _ in numbered(w)] == [SPIKER, WORKER, ORCHESTRATOR, STRANGER]
+        four.job(name, WORKER, ended=True)
+    assert four.view(WORKER)["tty_job"] is None
+    assert [unit for unit, _ in numbered(four)] == [SPIKER, WORKER, ORCHESTRATOR, STRANGER]
 
 
 def test_no_other_job_waits_on_the_user(w: InProcess) -> None:

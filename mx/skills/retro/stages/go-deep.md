@@ -13,18 +13,19 @@ You may read the repos below and run git's read commands in them as `git -C <rep
 ## Steps
 
 1. Pick the patterns: one to three, by the weighing, from the fresh notes and the standing findings that recurred or came back. A focus max named is one of them. A pattern stage 2 saw in several of the period's sessions outranks one seen once, and one the older sample shows too is no new one, and one that cost max outranks one that cost an agent the same.
-2. Spawn, in parallel, one subagent per pattern, one for the leading words and one for the permissions, each with its prompt below and the paths it needs.
-3. When they return, check each wrote its file; spawn a fresh one for any that did not.
+2. Start one reader per pattern, one for the leading words and one for the permissions, as Readers below says, each at {{effort}} effort, following its prompt below, with the paths it needs.
+3. When they have ended, check each wrote its file; start a fresh reader for any that did not.
 
 The stage is done when `deep/` holds a file per pattern, `deep/leading-words.md` and `deep/permissions.md`.
 
+{{readers}}
 ## A deep-dive's prompt
 
 Pattern: <the pattern, and the notes and follow-up sections it comes from>. Write `{{run}}/deep/<a slug for the pattern>.md`.
 
 Read the sources qualitatively, past the notes: the digests the pattern shows in, the git history of what produces it, the skill text and scripts in the agents repo. Find where it happens and where it does not, and what differs. Trace it to its cause: the skill line, script, check, hook or config that produces it, by path and line, with the commit that added it and the failure that commit names, or the habit when no line produces it. Then propose the fix at that cause that leaves the least to keep up: a deletion or a narrowing first; a mechanism only where the pattern recurs and no deletion or narrowing would hold, with its upkeep named. Weigh it as REPORT.md's weighing says.
 
-The file: the pattern in a sentence; how often and where, with quotes, each with its source and absolute date; the cause; the proposal, naming what it deletes or narrows and where it lands; the weighing; and what you could not settle. Reply with the file's path alone.
+The file: the pattern in a sentence; how often and where, with quotes, each with its source and absolute date; the cause; the proposal, naming what it deletes or narrows and where it lands; the weighing; and what you could not settle. Name the file's path in your report.
 
 ## The leading words' prompt
 
@@ -32,7 +33,7 @@ Write `{{run}}/deep/leading-words.md`.
 
 `{{skills}}/retro/LEADING-WORDS.md` holds the retro's leading words and max's questions, which the readers of stage 2 were not given. Search the whole period for what each word names and for each question's answer, in the data the question names: read every file in `notes/`, and search the digests in `sessions/`, the older sample's in `sample/` and the records in `git/` for their signs, reading the passages a search finds rather than every digest whole. A word or a question is a lead, never a quota: report what the period shows and leave out one it does not show.
 
-The file: a section per word and per question the period shows, a question's under its number and its text, each instance with what happened, a quote with its source and absolute date, and its cause where you can tell; whether the older sample shows it too; and, last, what recurs across words and questions. Reply with the file's path alone.
+The file: a section per word and per question the period shows, a question's under its number and its text, each instance with what happened, a quote with its source and absolute date, and its cause where you can tell; whether the older sample shows it too; and, last, what recurs across words and questions. Name the file's path in your report.
 
 ## The permissions' prompt
 
@@ -43,4 +44,4 @@ Read `{{skills}}/retro/PERMISSIONS.md`: the permission data, the two directions 
 1. Find the period's steps asked about needlessly and steps taken wrongly. Read every ask before a step and every `! DENIED` line in `sessions/`, each with the turns around it, so what max did next is in view; then the steps his next turn stopped, undid or corrected, and the incidents, found in what he said after them.
 2. Group them by what the agent lacked: a look it did not take, a fact no look shows, or a line of the policy it read wrongly. Word a remedy per group. Done when every event you found is in a group, or named as one a single remedy would overfit to.
 
-The file: a section per direction, each remedy with where it goes, its text whole, the events it would have changed (each with a quote, its source and absolute date) and how often; then the events left out of any remedy, and why. Reply with the file's path alone.
+The file: a section per direction, each remedy with where it goes, its text whole, the events it would have changed (each with a quote, its source and absolute date) and how often; then the events left out of any remedy, and why. Name the file's path in your report.

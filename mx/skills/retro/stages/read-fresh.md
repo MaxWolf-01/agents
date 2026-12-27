@@ -14,11 +14,12 @@ Everything you read and write is in the run directory, `{{run}}`, your working d
 
 ## Steps
 
-1. Spawn one subagent per batch and one for `git/`, in parallel, each at medium effort and given the reader's prompt below: the path of this file, `{{run}}/prompts/read-fresh.md`, the section to follow, its batch's name and digest paths (or `git/`), and the file to write: `notes/<batch name>.md`, or `notes/git.md`. Leave the digests to them, so your own context stays free.
-2. When they return, check that every batch and `git/` has its notes file and that each holds a section per digest. Spawn a fresh one, at the same effort, for any that is missing or cut short.
+1. Start one reader per batch and one for `git/`, as Readers below says, each at medium effort and following the reader's prompt below: its batch's name and digest paths (or `git/`), and the file to write: `notes/<batch name>.md`, or `notes/git.md`. Leave the digests to them.
+2. When they have ended, check that every batch and `git/` has its notes file and that each holds a section per digest. Start a fresh reader, at the same effort, for any that is missing or cut short.
 
 The stage is done when `notes/` holds a file for every batch in `batches.json` and one for `git/`.
 
+{{readers}}
 ## The reader's prompt
 
 You read part of a {{kind}}'s period, from {{since}} to {{until}}, to find the friction worth fixing and the cause behind each of max's corrections. A batch named `sample-…` holds older sessions from before the period, read the same way; they tell the later stages whether a pattern is older than the period. Read every file you were given in full, in order, before you write; a digest longer than one read is read in parts, to its end. Then write your notes file, once.
@@ -68,4 +69,4 @@ Friction that recurs, and corrections that share a cause, across two or more of 
 
 Each finding carries a verbatim quote and its absolute date, copied from the digest; a finding you cannot quote stays out. Cost is your estimate: `high` for many minutes or much nerve lost, `med` for a detour, `low` for a papercut. A session with no friction gets its heading and its outcome line alone. The concrete beats the general: "max pasted the board's URL by hand three times because the Stop hook printed no link" carries the fix; "observability could be better" carries nothing. For `git/`, the sections are the repos, and the quotes are commit subjects and report lines with their short sha or ticket and date.
 
-Write the notes file at the path you were given, then reply with that path alone.
+Write the notes file at the path you were given, then your report: that path, and any digest you could not read to its end.

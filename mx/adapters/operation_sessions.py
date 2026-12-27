@@ -1,5 +1,6 @@
 """List the sessions on this host, the running and the recorded, with the command that resumes each."""
 
+import json
 import os
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
@@ -155,4 +156,7 @@ def resume_command(session: str) -> str:
 
 def origin_session() -> str:
     """The session the reader of a page made here goes back to: the one that started this subagent, else this one."""
-    return os.environ.get("MX_ORIGIN_SESSION") or session_id()
+    origin = os.environ.get("MX_ORIGIN_SESSION", "")
+    if origin.startswith("{"):  # its address; an mx before it was one passes the bare id on
+        origin = json.loads(origin)["session"]
+    return origin or session_id()

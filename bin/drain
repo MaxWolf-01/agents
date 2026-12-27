@@ -57,7 +57,7 @@ Examples:
     drain set agy/gemini --rate 25 --until 97
     drain pause
     drain status --json | jq '.budgets["agy/gemini"].says'
-    job run drain --awake -- drain run
+    job run drain --awake --until-stopped -- drain run
 """
 
 import ctypes

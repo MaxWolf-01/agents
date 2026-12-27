@@ -28,10 +28,12 @@ The report's shape and rules are `{{skills}}/retro/REPORT.md`. You may read the 
 4. For each Watched line, search the period's notes and digests for the same miss: each sighting, with its quote, source and absolute date, makes it a repeat.
 5. Read what max said about the retro or its findings in the period's sessions, and his comments in `comments.md`, which weigh as REPORT.md's max's comments says: a remark about a finding counts as a verdict even when nobody wrote it down. What his TODO files say of a finding is context for its section, never a verdict.
 
-Each state rests on evidence with its source and absolute date, as REPORT.md's rules have it; one you could not check is "unchecked", with the reason. Where it keeps your own context free, hand subagents groups of findings or candidates and what to search, in parallel.
+Each state rests on evidence with its source and absolute date, as REPORT.md's rules have it; one you could not check is "unchecked", with the reason. Where it keeps your own context free, hand readers groups of findings or candidates and what to search, as Readers below says, at {{effort}} effort, each writing what it found into a file of the run directory.
 
 ## Output
 
 `follow-up.md`: one section per finding and candidate, under its id or its seed name: its state, the evidence for it, what in it to sharpen or amend, and for dismissed ones, any newer evidence. Then a section per Watched line seen again, with each sighting. Then a section of max's remarks on the retro in the period, quoted and dated, each comment of `comments.md` among them by its id.
 
 The stage is done when every finding and candidate in `previous/` has its section in `follow-up.md`, and every Watched line has been searched for.
+
+{{readers}}

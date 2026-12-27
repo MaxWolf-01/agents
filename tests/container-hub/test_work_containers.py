@@ -351,7 +351,7 @@ def test_the_container_is_derived_from_files_on_disk_so_the_hubs_own_state_can_g
 
 
 CHANGES = ["status", "retire", "commit", "board", "turn", "end", "heading", "render", "rendered", "record", "title",
-           "launch", "cwd", "page", "diffview", "watch", "worktree", "statusline", "open", "close", "visit", "dismiss"]
+           "job", "cwd", "page", "diffview", "watch", "worktree", "statusline", "open", "close", "visit", "dismiss"]
 """What `change` does under a running hub, each touching one input of a unit's view (the hub's `unit_inputs`), so
 that a change the hub misses shows."""
 
@@ -465,10 +465,9 @@ def change(hub: Hub, placed: Placed, registry: list[Path], what: str, rng: rando
             fakes.page(d / "turns" / f"{rng.randrange(1, 4):02d}.md", record)
     elif what == "title":
         titled(placed.home, session, rng)
-    elif what == "launch":
-        transcribed(placed.home, session, {"type": "assistant", "timestamp": "2026-10-01T10:00:00Z", "message": {"content": [
-            {"type": "tool_use", "id": f"toolu_{rng.randrange(10**6)}", "name": "Bash",
-             "input": {"command": rng.choice(["make test", "diffview --watch"]), "description": "a run", "run_in_background": True}}]}})
+    elif what == "job":
+        fakes.job(placed.home, f"job-{rng.randrange(4)}", session, tty=rng.random() < 0.3, until_stopped=rng.random() < 0.3,
+                  ended=rng.random() < 0.3, call=rng.random() < 0.3, returned=rng.random() < 0.5)
     elif what == "cwd":
         transcribed(placed.home, session, {"type": "user", "cwd": str(rng.choice([worktree, placed.root])), "message": {"content": "go on"}})
     elif what == "page" and pages:
@@ -520,7 +519,7 @@ def test_a_units_view_and_the_rail_are_a_function_of_what_is_on_disk_and_the_tim
                     "repos/alpha/agent/show/board-orients/index.html", "repos/alpha/agent/show/one-flow/index.html",
                     "repos/alpha/agent/show/csv-import/index.html", "repos/alpha/agent/show/csv-import/figure.svg"), 3),
              [("open", 0, "path", 0)],
-             ["diffview", "close", "record", "retire", "launch", "watch", "end", "render", "commit", "rendered", "worktree",
+             ["diffview", "close", "record", "retire", "job", "watch", "end", "render", "commit", "rendered", "worktree",
               "title", "statusline", "cwd", "dismiss", "turn", "status", "open", "heading", "visit", "page", "board"],
              ["watch", "status"], random.Random(55))
     def same(world, steps, every, again, rng):

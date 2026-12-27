@@ -1,4 +1,4 @@
-"""Puts max's instructions and the extension that keeps its sessions' records where pi loads them."""
+"""Puts max's instructions and the two extensions, one running pi's calls under `job` and one keeping its sessions' records, where pi loads them."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -20,6 +20,7 @@ class Install:
         also, home = there(self.also), Path.home() / ".pi/agent"
         for name, file in (("AGENTS.md", "AGENTS.md"), ("APPEND_SYSTEM.md", "PERMISSIONS.md")):
             link(home / name, repo() / "base-harness" / file)
+        link(home / "extensions/mx-job.ts", repo() / "mx/adapters/pi/job.ts")
         link(home / "extensions/mx-session.ts", repo() / "mx/adapters/pi/session.ts")
         if also:
             link(home / "extensions/mx-also.ts", repo() / "mx/adapters/pi/pi_also.ts")
