@@ -46,7 +46,7 @@ import operation_record  # noqa: E402
 READER = MX / "skills/session-page/session_page.py"
 """The session page's reader, which the hub loads."""
 
-UNCUT = ("serving", "server")
+UNCUT = ("server",)
 """The modules whose code is the hub's script still: each name is the script, loaded."""
 
 
@@ -212,7 +212,7 @@ def newer_mx(home: Path) -> Path:
 def with_trellis(home: Path) -> None:
     """The trellis of this user's own cache under `home`, so a hub there fetches only what no hub of this user has yet,
     and what it fetches stays for the next run."""
-    version = re.search(r'TRELLIS_VERSION = "(.+)"', (BIN / "container-hub").read_text())[1]
+    version = re.search(r'TRELLIS_VERSION = "(.+)"', (MX / "hub/serving.py").read_text())[1]
     cached = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "container-hub" / f"trellis-{version}"
     cached.mkdir(parents=True, exist_ok=True)
     (home / ".cache/container-hub").mkdir(parents=True, exist_ok=True)
