@@ -68,7 +68,7 @@ from base_harness import (  # noqa: E402  whose the session's directory is, and 
 )
 from transcripts import WRITES, flat  # noqa: E402
 from steps import Spent, Step, keep_images, shown, spent_of, steps_of  # noqa: E402  the tool calls each turn made, as the log shows them, and what it spent
-from house_css import house_css  # noqa: E402
+from house_css import SCRIPTS, house_css  # noqa: E402
 from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which the log polls
 from session_dir import AGENT_REPO, ARTEFACTS, FORKED_FROM, MADE_IN, NOTES, PAGES, SESSIONS, agent_repo_at, agent_repo_of, pages_directory  # noqa: E402  where the session's directory sits
 from found_threads import Thread, Threads, read as read_threads  # noqa: E402  what the context before left without a home
@@ -1685,6 +1685,8 @@ KEYS = [
     ("e", "show or close the earlier sessions on this subject, where the title's line counts any: there j k walk them, Enter opens one's page, y copies one, i only the ids"),
     ("E", "copy every earlier session on this subject"),
     ("c", "copy the link or code under the pointer"),
+    ("i", "day or night"),
+    ("I", "pick a colour scheme"),
     ("?", "this list"),
     ("Ctrl Alt", "held: each control's key, over it"),
 ]
@@ -1903,13 +1905,13 @@ def assemble(v: View, now: datetime) -> str:
     account = (f'<span class="sep">|</span><span class="account" id="session-account" title="the Claude Code account the session runs on">{esc(held)}</span>'
                if held else "")
     return f"""<!doctype html>
-<html lang="en">
+<html lang="en" data-kind="session-page">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(strip_tags(title))} · session page</title>
 <style>{house_css()}{(HERE / "page.css").read_text()}{(HERE / "log.css").read_text()}</style>
-<script>{THEME}</script>
+<script>{SCRIPTS["schemes"].read_text()}</script>
 </head>
 <body>
 {GLYPHS}
@@ -1917,7 +1919,7 @@ def assemble(v: View, now: datetime) -> str:
   <span class="v-meta where"><span title="the repo the session runs in">{esc(session.repo.name)}</span><span class="sep">/</span><button class="id" id="session-id" data-copy="{esc(session.called or session.id)}" title="{esc(copies)}">{esc(session.called or session.id[:8])}</button>{name}{account}</span>{newest_control(v.rows)}
   <button class="icon view-toggle" id="view-toggle" aria-controls="{QUESTIONS}" aria-label="the turns"><span class="to-turns">{ICONS["turns"]}</span><span class="to-tasks">{ICONS["tasks"]}</span></button>
   <button class="icon" id="keys" aria-label="keyboard shortcuts" aria-keyshortcuts="?"><kbd>?</kbd></button>
-  <button class="icon" id="scheme" aria-label="switch to night">
+  <button class="icon" id="scheme" aria-label="colour scheme" aria-keyshortcuts="I">
     <svg class="sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
     <svg class="moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>
   </button>
@@ -2211,6 +2213,7 @@ ICONS = {
 "doing": '<span class="ring" aria-hidden="true"></span>',
     "open": svg('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
     "note": svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'),
+    "attach": svg('<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>', 15),
     "send": svg('<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/>'
                 '<path d="m21.854 2.147-10.94 10.939"/>'),
     "play": svg('<polygon points="6 3 20 12 6 21 6 3"/>'),
@@ -2381,7 +2384,8 @@ def card_dialog(v: View) -> str:
              for t in v.session.turns for i in held_here((*t.questions, *t.todos), settled)]
     return f"""<div class="card-dialog" id="card-dialog" hidden><div class="d-card">{"".join(cards)}
   <section class="review" id="review" aria-label="the batch" tabindex="-1" hidden></section>
-</div></div>"""
+</div></div>
+<template id="note-upload"><button type="button" class="ib" aria-label="Upload a file"{tip("Upload a file" + chr(10) + "Its path goes into the note at the cursor, as a pasted or dropped file's does.")}>{ICONS["attach"]}</button></template>"""
 
 
 def answered_list(session: Session) -> str:
@@ -2785,15 +2789,6 @@ def help_dialog() -> str:
     <p class="v-meta">the same keys as diffview, where diffview has one</p>
   </div>
 </div>"""
-
-
-THEME = """
-(() => {
-  const t = new URLSearchParams(location.search).get("theme")
-  const night = t ? t === "night" : matchMedia("(prefers-color-scheme: dark)").matches
-  document.documentElement.dataset.theme = night ? "night" : "day"
-})()
-"""
 
 
 # ---- markdown ---------------------------------------------------------------

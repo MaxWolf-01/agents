@@ -1,0 +1,26 @@
+/* Soot, by night: the house's ink and moss on black, without its brown. */
+[data-night="soot"] {
+  --night-ground: #0b0b0b;
+  --night-ground-2: #151514;
+  --night-over: #0b0b0b;
+  --night-edge: #383734;
+
+  --night-faint: #807e7a;
+  --night-muted: #aaa59c;
+  --night-body: #e6dfd2;
+  --night-strong: #faf4e6;
+
+  --night-accent: #7aa957;
+  --night-accent-2: #cdb78a;
+  --night-add: #7caf7d;
+  --night-del: #c47b76;
+
+  --night-red: #b1807b;
+  --night-orange: #b18570;
+  --night-yellow: #b6a479;
+  --night-green: #8f996d;
+  --night-cyan: #6aa49c;
+  --night-blue: #6989aa;
+  --night-purple: #8d87b0;
+  --night-magenta: #ac7f93;
+}

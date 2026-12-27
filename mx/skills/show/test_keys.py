@@ -1,16 +1,15 @@
 """The house style's keys.js in Chromium and Firefox, on a page that has one key of each kind.
 
-The browsers are the ones nix builds, as tests/container-hub/tabs.test takes them, with the Playwright of the same
-version. Run: make test-full-path TESTS=mx/skills/show/test_keys.py.
+The browsers are conftest.py's. Run: make test-full-path TESTS=mx/skills/show/test_keys.py.
 """
 
 import json
-import os
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+
+import house_css
 
 pytestmark = pytest.mark.full_path
 
@@ -154,31 +153,12 @@ print(json.dumps(seen))
 """
 
 
-@pytest.fixture(scope="module")
-def playwright() -> tuple[list[str], dict[str, str]]:
-    """The command that runs a script with nix's Playwright, and its environment."""
-    if not shutil.which("nix"):
-        pytest.skip("no nix, which builds the browsers")
-    browsers = nix("build", "--no-link", "--print-out-paths", "nixpkgs#playwright-driver.browsers")
-    version = nix("eval", "--raw", "nixpkgs#playwright-driver.version")
-    command = ["uv", "run", "--quiet", "--no-project", "--with", f"playwright=={version}", "python", "-"]
-    if subprocess.run(command, input="", text=True, capture_output=True, env={**os.environ, "UV_OFFLINE": "1"}).returncode:
-        subprocess.run(command, input="", text=True, check=True, env={**os.environ, "UV_OFFLINE": "0"})
-    return command, {**os.environ, "UV_OFFLINE": "1", "PLAYWRIGHT_BROWSERS_PATH": browsers}
-
-
-def nix(*args: str) -> str:
-    """What nix prints, from what this host already holds; only where that fails, with the network."""
-    held = subprocess.run(["nix", "--offline", *args, "--max-jobs", "0"], capture_output=True, text=True)
-    return (held if held.returncode == 0 else subprocess.run(["nix", *args], stdout=subprocess.PIPE, text=True, check=True)).stdout.strip()
-
-
 @pytest.mark.starts_process
 @pytest.mark.parametrize("browser", ["chromium", "firefox"])
 def test_the_keys_shown_the_keys_that_act_and_the_keys_listed_are_the_pages_one_list(browser, playwright, tmp_path):
     command, env = playwright
     page = tmp_path / "page.html"
-    page.write_text(PAGE % ((KEYS.parent / "tokens.css").read_text(), KEYS.read_text()))
+    page.write_text(PAGE % (house_css.house_tokens(), KEYS.read_text()))
     done = subprocess.run([*command, browser, page.as_uri(), (KEYS.parent / "demo.html").as_uri()], input=PROBE, capture_output=True, text=True, timeout=120, env=env)
     assert done.returncode == 0, done.stderr[-2000:]
     seen = json.loads(done.stdout)
