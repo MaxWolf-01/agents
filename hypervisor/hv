@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Starts the hypervisor, pi's TUI with the hypervisor's extension, in the window `hv` of the tmux
-# session `hypervisor`, and takes you there. The session may hold other windows; only the window `hv` counts as the
-# hypervisor running, so a session left without it gets the window anew. Its memory is the profile $HV_PROFILE (default `hv`); each start
+# session `hypervisor`, and takes you there. The session may hold other windows; only pi in the window `hv` counts as the
+# hypervisor running, so a window left with a shell, as tmux-resurrect leaves it after a reboot, gets pi anew. Its memory is the profile $HV_PROFILE (default `hv`); each start
 # is a new pi session on it, since the memory, not pi's transcript, carries the conversation.
 #
 # Everything lives under $HV_STORE (default ~/.local/share/hypervisor): the profiles in optchat/, pi's own settings and
 # sessions in optchat-pi/, and the extension's files, which extension/src/live.ts lists.
-# pi signs in from the anthropic entry of optchat-pi/auth.json. While max's personal account has a
-# setup-token in his secrets, each start writes it there and keeps the file's other providers; while it has none, pi
+# pi signs in from the anthropic entry of optchat-pi/auth.json. While the account it runs on has a
+# setup-token in max's secrets, each start writes it there and keeps the file's other providers; while it has none, pi
 # keeps whatever the file holds.
+# `hv account` prints the account it runs on, personal unless set; `hv account <name>` sets it, and starts the hypervisor
+# again on it where it runs.
 #
 # A profile only pi-optchat has written is copied to `<profile>.before-memtree` beside it before the start.
 # `hv explore N [direction] [options]` runs explore steps in the TUI, starting it when it does not run (`hv explore --help`).
@@ -24,11 +26,29 @@ extension=$here/extension
 store=${HV_STORE:-$HOME/.local/share/hypervisor}
 profile=${HV_PROFILE:-hv}
 memory=$store/optchat/profiles/$profile
-token_file=$HOME/.dotfiles/secrets/creds/env/claude-personal.env
+account=$(cat "$store/account" 2>/dev/null) || account=personal
+creds=$HOME/.dotfiles/secrets/creds/env
 
-running() { tmux has-session -t =hypervisor:=hv 2>/dev/null; }
+has_window() { tmux has-session -t =hypervisor:=hv 2>/dev/null; }
+# Told by what the window was started with: a window that tmux-resurrect brought back was started with a shell.
+running() { [[ $(tmux display-message -p -t =hypervisor:=hv '#{pane_start_command}' 2>/dev/null) == *pi-coding-agent* ]]; }
 
 detached=
+restart=
+if [[ ${1:-} == account ]]; then
+	if [[ $# -eq 1 ]]; then echo "$account"; exit 0; fi
+	if [[ $# -ne 2 || ! $2 =~ ^[a-z][a-z0-9-]*$ || ! -f $creds/claude-$2.env ]]; then
+		echo "hv: expected one account with a sign-in in $creds: $(cd "$creds" 2>/dev/null && ls claude-*.env | sed 's/^claude-//; s/\.env$//' | paste -sd ' ')" >&2
+		exit 2
+	fi
+	mkdir -p "$store"
+	account=$2
+	echo "$account" >"$store/account"
+	running || exit 0
+	detached=1 restart=1
+	set --
+fi
+token_file=$creds/claude-$account.env
 if [[ ${1:-} == tell ]]; then
 	shift
 	HV_STORE=$store node "$extension/src/hv-tell.ts" "$@" || exit
@@ -47,7 +67,7 @@ fi
 
 # Anything else would start the TUI, which a typo, or a timer running a subcommand this hv lacks, must not.
 if [[ $# -gt 0 && $1 != explore ]]; then
-	echo "hv: no command $1; hv alone starts the hypervisor or attaches to it, beside hv tell, hv fetch, hv mail and hv explore (each takes --help)" >&2
+	echo "hv: no command $1; hv alone starts the hypervisor or attaches to it, beside hv account, hv tell, hv fetch, hv mail and hv explore (each takes --help)" >&2
 	exit 2
 fi
 
@@ -84,13 +104,15 @@ if [[ -d $memory/main && ! -e $memory/batch.json && ! -e $memory.before-memtree 
 fi
 
 pi=(node "$extension/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
-	--model anthropic/claude-opus-5-6 --thinking medium
+	--model anthropic/claude-opus-5-6 --thinking high
 	--no-extensions --no-builtin-tools --no-skills --no-context-files --no-prompt-templates
 	-e "$extension/src/live.ts")
 
 env=(-e "HV_STORE=$HV_STORE" -e "PI_CODING_AGENT_DIR=$PI_CODING_AGENT_DIR" -e "HV_PROFILE=$HV_PROFILE" -e PI_CACHE_RETENTION=long)
 
-if tmux has-session -t =hypervisor 2>/dev/null; then
+if has_window; then
+	start=(tmux respawn-window -k -t =hypervisor:=hv -c "$HOME" "${env[@]}" "${pi[@]}")
+elif tmux has-session -t =hypervisor 2>/dev/null; then
 	start=(tmux new-window -d -t =hypervisor: -n hv -c "$HOME" "${env[@]}" "${pi[@]}")
 else
 	start=(tmux new-session -d -s hypervisor -n hv -c "$HOME" "${env[@]}" "${pi[@]}")
@@ -101,7 +123,7 @@ if [[ ${1:-} == explore ]]; then
 	exec node "$extension/src/hv-explore.ts" "$@" -- "${start[@]}"
 fi
 
-if ! running; then
+if [[ -n $restart ]] || ! running; then
 	"${start[@]}"
 fi
 [[ -z $detached ]] || exit 0
