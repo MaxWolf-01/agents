@@ -25,7 +25,7 @@ const OFFER_MS = 10_000;
 
 export interface ServerConfig {
 	port: number;
-	/** The addresses the page may be opened at beside this machine's own, as `https://host:port`. */
+	/** The addresses the page may be opened at beside this machine's own, as a browser shows them. */
 	at?: string[];
 	/** Starts a talk on the page that just opened its microphone. */
 	begin(sound: Sound, screen: Screen): Talk;
@@ -36,9 +36,10 @@ export interface ServerConfig {
 export async function serve({ port, at = [], begin, log = () => {} }: ServerConfig): Promise<{ url: string; close(): Promise<void> }> {
 	let running: { talk: Talk; page: WebSocket } | undefined;
 	let own: string[] = [];
+	const others = at.map((url) => new URL(url).origin);
 	// A page of another site has another origin, and one that points its own name here has another host.
 	const allowed = (request: http.IncomingMessage) => {
-		const origins = [...own, ...at];
+		const origins = [...own, ...others];
 		return origins.some((origin) => new URL(origin).host === request.headers.host) && (request.headers.origin === undefined || origins.includes(request.headers.origin));
 	};
 	const server = http.createServer((request, response) => {

@@ -161,13 +161,14 @@ const lastLine = (state: State) => state.lines.findLast((line) => line.who === "
 const wordsOf = (text: string) => text.split(/\s+/).filter(Boolean);
 const spokenBy = (effect: Effect) => (effect.type === "instruct" ? effect.text : effect.type === "open" ? effect.say : "");
 
-test("the-hypervisor-is-talked-to-by-voice#P1: an answer is words he said, in the order he said them, and none goes out in two answers", () => {
+test("the-hypervisor-is-talked-to-by-voice#P1: an answer is words he said, in the order he said them, none in two answers, and again only once the hub refused it", () => {
 	fc.assert(
 		fc.property(moves, (moves) => {
-			const { did, heard } = talk(moves);
+			const { did, heard, refusals } = talk(moves);
 			const his = new Map(heard.filter(({ who }) => who === "max").map(({ word, at }) => [word, at]));
 			const gone = new Map<string, Answer>();
-			for (const { effect, heard: by } of did) {
+			const last = new Map<string, number>();
+			for (const [i, { effect, heard: by }] of did.entries()) {
 				if (effect.type !== "deliver") continue;
 				const places = wordsOf(effect.answer.words).map((word) => his.get(word));
 				assert.ok(places.length && places.every((at, i) => at !== undefined && at < by && (i === 0 || at > places[i - 1]!)), `sent "${effect.answer.words}"`);
@@ -175,6 +176,9 @@ test("the-hypervisor-is-talked-to-by-voice#P1: an answer is words he said, in th
 					assert.equal((gone.get(word) ?? effect.answer).words, effect.answer.words, `${word} went out twice`);
 					gone.set(word, effect.answer);
 				}
+				const before = last.get(effect.answer.words);
+				assert.ok(before === undefined || refusals.some(({ answer, at }) => answer.words === effect.answer.words && at > before && at <= i), `"${effect.answer.words}" was typed again with the first still under way`);
+				last.set(effect.answer.words, i);
 				assert.notEqual(effect.answer.item, "work", "nothing is answered on what the voice may not speak of");
 			}
 		}),
@@ -231,7 +235,7 @@ test("the-hypervisor-is-talked-to-by-voice#P5: whatever was read as an answer go
 		fc.property(moves, (moves) => {
 			const { did, answered, state } = talk(moves);
 			for (const { item, word, at } of answered) {
-				const holds = (answer?: Answer) => answer !== undefined && wordsOf(answer.words).includes(word);
+				const holds = (answer?: Answer) => answer?.item === item && wordsOf(answer.words).includes(word);
 				const out = did.some(({ effect }) => effect.type === "deliver" && holds(effect.answer));
 				const told = did.slice(Math.max(0, at - 3)).some(({ effect }) => /Nothing was sent|nothing has gone out/.test(spokenBy(effect)) && spokenBy(effect).includes(`${item} question`));
 				assert.ok(out || told || holds(state.holding?.answer), `"${word}" on ${item} went nowhere`);

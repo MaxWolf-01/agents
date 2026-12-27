@@ -52,7 +52,7 @@ export interface Voice {
 
 const KEPT_BACK = "(A line about his work is left out here. If he asks for it, tell him that it is on the page.)";
 
-/** `voice`, given nothing that names max's work. Every voice is opened through this. */
+/** `voice`, given nothing that names max's work. A talk opens every voice through this. */
 export function guarded(voice: Voice): Voice {
 	const safe = (text: string) => outwardLines(text, KEPT_BACK);
 	return {

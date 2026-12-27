@@ -7,7 +7,7 @@ import { type Decision, due, type Effect, type Event, itemOf, left, materialOf, 
 import { deliver, follow } from "./hub.ts";
 import type { Mind } from "./mind.ts";
 import { namesWork } from "./outward.ts";
-import { type Sound, type Voice, type VoiceLine } from "./voice.ts";
+import { guarded, type Sound, type Voice, type VoiceLine } from "./voice.ts";
 import { toTell } from "./waiting.ts";
 
 /** What the page is told, beside the sound. */
@@ -77,6 +77,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 	const log = (what: object) => config.log?.({ at: new Date(clock()).toISOString(), ...what });
 	const ended = Promise.withResolvers<View>();
 	const following = new AbortController();
+	const voice = guarded(config.voice);
 	let state = start(clock());
 	let items = new Map<string, Item>();
 	let line: VoiceLine | undefined;
@@ -123,9 +124,9 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 	const isNews = (waiting: unknown) => logged !== (logged = JSON.stringify(waiting));
 	const dispatch = (event: Event) => {
 		if (event.type === "waiting" ? isNews(event.items) : event.type !== "tick") log({ event });
-		if (!running) return;
 		let effects: Effect[];
 		[state, effects] = step(state, event, clock());
+		if (!running) return;
 		for (const effect of effects) {
 			log({ effect });
 			run(effect, event);
@@ -179,7 +180,6 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 					},
 					(error: Error) => {
 						log({ refused: item.id, why: error.message });
-						if (state.over) gone.push({ item: item.title, words, fate: "unsent", why: error.message });
 						dispatch({ type: "refused", answer: effect.answer, why: error.message });
 					},
 				);
@@ -187,7 +187,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 				return void sending.finally(() => underWay.delete(sending));
 			}
 			case "ask": {
-				const about = itemOf(state, state.current);
+				const about = itemOf(state, effect.item);
 				const said = state.lines.slice(-HISTORY).map(({ who, text }) => ({ who, text }));
 				return void config.mind.answer(effect.words, about && !about.withheld ? items.get(about.id) : undefined, said).then(
 					(text) => dispatch({ type: "replied", ask: effect.ask, text }),
@@ -213,7 +213,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 			try {
 				let mine: VoiceLine | undefined;
 				const from = clock();
-				const opened = await config.voice.open(opening, sound, {
+				const opened = await voice.open(opening, sound, {
 					heard: (text) => dispatch({ type: "heard", text }),
 					said: (text) => {
 						lastSaid = clock();
@@ -224,7 +224,9 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 					cost: (usd) => (cost = usd),
 					closed: (why) => {
 						log({ closed: why });
-						if (mine && hungUp === mine) broke = 0;
+						// One that never opened is tried again below.
+						if (!mine) return;
+						if (hungUp === mine) broke = 0;
 						else {
 							broke = clock() < from + WORKED_MS ? broke + 1 : 1;
 							trouble = `The voice broke off: ${why}`;
@@ -253,6 +255,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 			}
 		}
 		queued = [];
+		broke++;
 		dispatch({ type: "closed" });
 	};
 

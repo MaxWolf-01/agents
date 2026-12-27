@@ -13,7 +13,6 @@ import { decide } from "./talk/decide.ts";
 import { logTo, startTalk } from "./talk/run.ts";
 import { mind } from "./talk/mind.ts";
 import { serve } from "./talk/server.ts";
-import { guarded } from "./talk/voice.ts";
 import { VOICES } from "./talk/voices.ts";
 
 export const USAGE = `usage: hv talk [--try] [--voice NAME] [--port N] [--at URL]... [--no-open] [--hub SOCKET]
@@ -64,7 +63,7 @@ if (import.meta.main) {
 		else await inbox(store).post({ at: new Date().toISOString(), from: "max, by voice", text, ping: true });
 	};
 	const thinks = await mind({ home: homedir(), store, hub, agentDir, profile, tell }).catch((error) => fail(`the hypervisor's mind does not open: ${error.message}`));
-	const voice = guarded(chosen.voice({ ...process.env } as Record<string, string>));
+	const voice = chosen.voice({ ...process.env } as Record<string, string>);
 	// What this starts, git and the hypervisor's window among it, has no use for them.
 	for (const name of ["OPENAI_API_KEY", ...chosen.keys]) delete process.env[name];
 	const prompt = readFileSync(new URL("./talk/prompt.md", import.meta.url), "utf8");
