@@ -10,17 +10,21 @@ $("start").onclick = begin;
 $("end").onclick = () => tell({ type: "stop" });
 $("try").onclick = () => (trying ? hush() : sample());
 
-/** Opens the microphone and starts a talk; where the browser wants a click first, the button is there for it. */
+/** Starts a talk: only once the page can be heard is the microphone opened, and the talk's process told. */
 async function begin() {
 	if (on) return;
 	on = true;
+	clearInterval(asking);
+	delete document.body.dataset.silent;
 	hush();
 	say("");
 	try {
 		context = new AudioContext({ latencyHint: "interactive" });
+		context.onstatechange = again;
 		out = loud(context, $("voice"));
+		const silent = await silence();
+		if (silent) return refused(silent);
 		microphone = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-		if (context.state !== "running") await Promise.race([context.resume(), new Promise((_, late) => setTimeout(late, 1500, new Error("the browser wants a click before it makes a sound")))]);
 		await context.audioWorklet.addModule("/mic.js");
 		mic = new AudioWorkletNode(context, "mic", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
 		sent = context.createMediaStreamDestination();
@@ -34,6 +38,32 @@ async function begin() {
 		stop();
 		say(error.name === "NotAllowedError" ? "The browser does not let this page hear you: allow the microphone, then start." : `${error.message}: press start.`);
 	}
+}
+
+/** Has the voice's sound come out, and says why it does not where it does not. */
+function silence() {
+	const late = new Promise((done) => setTimeout(done, 3000, "This computer plays no sound: look at its output."));
+	return Promise.race([Promise.all([$("voice").play(), context.resume()]).then(() => "", ({ name, message }) => (name === "NotAllowedError" ? "The browser keeps this page silent until you do." : `The browser plays no sound: ${message}.`)), late]);
+}
+
+let asking;
+/** No talk goes on that he cannot hear. All that is left of the page is the button, whose click lets the sound out and starts one. */
+function refused(why) {
+	stop();
+	document.body.dataset.silent = "";
+	$("why").textContent = why;
+	document.title = "Click to start the talk";
+	// He may allow the sound beside the address too, of which no event tells: https://developer.mozilla.org/en-US/docs/Web/API/Navigator/getAutoplayPolicy
+	const allowed = () => navigator.getAutoplayPolicy?.("mediaelement") === "allowed";
+	if (!allowed()) asking = setInterval(() => allowed() && begin(), 500);
+}
+
+$("voice").onpause = again;
+/** Where the sound stops in the middle of a talk, it is started again, or the talk ends. */
+async function again() {
+	if (document.body.dataset.on === undefined || (context.state === "running" && !$("voice").paused)) return;
+	const silent = await silence();
+	if (silent && on) refused(silent);
 }
 
 function connect() {
@@ -198,7 +228,6 @@ function loud(context, element) {
 	const to = context.createMediaStreamDestination();
 	level.connect(new GainNode(context, { gain: 1.7 })).connect(to);
 	element.srcObject = to.stream;
-	element.play().catch((error) => say(`The browser plays no sound: ${error.message}`));
 	return level;
 }
 
@@ -212,6 +241,7 @@ async function sample() {
 	const source = new AudioBufferSourceNode(mine, { buffer, loop: true });
 	source.connect(loud(mine, $("voice")));
 	source.start();
+	$("voice").play().catch(({ message }) => say(`The browser plays no sound: ${message}`));
 }
 function hush() {
 	trying?.close();

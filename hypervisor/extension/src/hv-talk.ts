@@ -24,6 +24,7 @@ asked, in your own words; what cannot be undone, such as a release, is said back
 Questions are looked up in the hypervisor's memory, the page, the files and the diffs, whether or not its window runs;
 an order that is no answer goes to that window, which starts for it.
 
+A browser may keep the page silent until you click it; no talk begins before you can hear it.
 The microphone is open while the page says so, from two rising notes to two falling ones. Ctrl+c here, "end" on the
 page or closing it ends the talk. The page's ? says how to hear the voice over a game in your headset.
 

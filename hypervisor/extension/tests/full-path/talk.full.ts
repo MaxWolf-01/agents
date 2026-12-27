@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -13,10 +13,12 @@ import { WebSocket } from "ws";
 import { ask } from "../../src/talk/hub.ts";
 import { changesTool } from "../../src/talk/mind.ts";
 import { startTalk, type View } from "../../src/talk/run.ts";
+import { serve } from "../../src/talk/server.ts";
 import type { Hears } from "../../src/talk/voice.ts";
 import { resultText, until } from "../helpers.ts";
 import { standInAnthropic } from "../stand-in-anthropic.ts";
 import { standInHub } from "../stand-in-hub.ts";
+import { firefox } from "./firefox.ts";
 
 const REPO = path.resolve(import.meta.dirname, "../../../..");
 const SESSION = "efefefef-0000-4000-8000-0000000000aa";
@@ -132,7 +134,7 @@ test("the-hypervisor-is-talked-to-by-voice#P4, #P6: hv talk opens the microphone
 	const talk = spawn(path.join(REPO, "hypervisor/hv"), ["talk", "--voice", "gemini", "--no-open", "--port", "0", "--hub", hub.config.socket], { env: { ...env, ...KEYS, HV_STORE: store, NODE_USE_ENV_PROXY: "1", HTTPS_PROXY: "http://127.0.0.1:1" }, stdio: ["ignore", "pipe", "pipe"] });
 	const out: Buffer[] = [];
 	for (const stream of [talk.stdout, talk.stderr]) stream.on("data", (chunk: Buffer) => out.push(chunk));
-	const chrome = spawn(browser, ["--headless", "--mute-audio", "--no-first-run", "--remote-debugging-port=0", `--user-data-dir=${path.join(scratch, "chrome")}`, `--mx-run=${process.env.MX_RUN ?? process.cwd()}`, "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", "about:blank"], { env, stdio: ["ignore", "ignore", "pipe"] });
+	const chrome = spawn(browser, ["--headless", "--mute-audio", "--no-first-run", "--remote-debugging-port=0", `--user-data-dir=${path.join(scratch, "chrome")}`, `--mx-run=${process.env.MX_RUN ?? process.cwd()}`, "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "about:blank"], { env, stdio: ["ignore", "ignore", "pipe"] });
 	t.after(async () => {
 		for (const one of [chrome, talk]) {
 			if (one.exitCode !== null) continue;
@@ -157,6 +159,8 @@ test("the-hypervisor-is-talked-to-by-voice#P4, #P6: hv talk opens the microphone
 	await call("Page.addScriptToEvaluateOnNewDocument", { source: "const get = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); navigator.mediaDevices.getUserMedia = async (what) => (window.microphone = await get(what));" }, sessionId);
 	await call("Page.enable", {}, sessionId);
 	await call("Page.navigate", { url }, sessionId);
+	assert.equal(await shows("why", /silent until you do/), true);
+	for (const type of ["mousePressed", "mouseReleased"]) await call("Input.dispatchMouseEvent", { type, x: 200, y: 200, button: "left", clickCount: 1 }, sessionId);
 	assert.equal(await shows("state", /voice/), true);
 	assert.equal(await shows("trouble", /The voice did not start/), true);
 	const track = `microphone.getAudioTracks()[0].readyState + ", " + document.title`;
@@ -171,6 +175,54 @@ test("the-hypervisor-is-talked-to-by-voice#P4, #P6: hv talk opens the microphone
 	const talks = readdirSync(path.join(store, "talks")).map((name) => readFileSync(path.join(store, "talks", name), "utf8"));
 	assert.ok(talks.join("").includes('"trouble"'), "the talk was logged");
 	for (const key of Object.values(KEYS)) assert.ok(![...talks, Buffer.concat(out).toString()].join("\n").includes(key), `${key} is in the talk's log or its output`);
+});
+
+test("the first talk on a new Firefox is heard: none begins while the page is kept silent, and one begins with a click, or once he allows the sound", async (t) => {
+	const begun = new EventEmitter();
+	const [talks, overs]: [number[], number[]] = [[], []];
+	const tone = Buffer.from(Int16Array.from({ length: 60 * 24_000 }, (_, i) => 8000 * Math.sin((i / 24_000) * 2 * Math.PI * 300)).buffer);
+	const served = await serve({
+		port: 0,
+		begin(sound) {
+			const n = talks.push(talks.length);
+			const over = Promise.withResolvers<View>();
+			sound.stream({ hears: 24_000, speaks: 24_000 }, () => {}).play(tone);
+			begun.emit("talk");
+			return { stirred() {}, stop: () => (overs.push(n), over.resolve({ usd: 0 } as View)), over: over.promise };
+		},
+	});
+	t.after(() => served.close());
+	// It finds this machine's sound there; it plays all of it at volume 0.
+	const fox = await firefox(path.join(scratch, "firefox"), { ...env, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR });
+	t.after(() => fox.close());
+	/** What he sees of the page once `selector` is there, and how large its words are. */
+	const shows = (selector: string) => fox.page<{ seen: string; size: number }>(`await new Promise((done) => { const look = () => document.querySelector(given[0]) && done(); new MutationObserver(look).observe(document, { subtree: true, attributes: true }); look(); }); return { seen: document.body.innerText.trim(), size: parseFloat(getComputedStyle(document.querySelector(".unheard strong")).fontSize) }`, selector);
+	/** How loud the voice is as the page plays it, once it plays. */
+	const heard = () => fox.page<number>(`const voice = document.getElementById("voice"); if (voice.paused) await new Promise((done) => voice.addEventListener("playing", done, { once: true })); const ears = new AudioContext(); const meter = new AnalyserNode(ears); ears.createMediaStreamSource(voice.srcObject).connect(meter); await ears.resume(); const wave = new Float32Array(meter.fftSize); while (!wave.some((x) => Math.abs(x) > 0.05)) { await new Promise(requestAnimationFrame); meter.getFloatTimeDomainData(wave); } return Math.max(...wave)`);
+	const SOUND = `(given[0] ? Services.perms.addFromPrincipal(gBrowser.contentPrincipal, "autoplay-media", Services.perms.ALLOW_ACTION) : Services.perms.removeFromPrincipal(gBrowser.contentPrincipal, "autoplay-media"))`;
+	const silent = "Click to start the talk\nThe browser keeps this page silent until you do.";
+
+	await fox.go(served.url);
+	assert.equal(await fox.page(`return navigator.getAutoplayPolicy("mediaelement")`), "allowed-muted", "this Firefox blocks sound, as one does by default");
+	const { seen, size } = await shows("[data-silent]");
+	assert.deepEqual([seen, talks.length], [silent, 0], "the button is all there is, and no talk has begun");
+	assert.ok(size >= 40, `its words are ${size}px`);
+
+	const first = once(begun, "talk", { signal: AbortSignal.timeout(DEADLINE_MS) });
+	await fox.browser(SOUND, true);
+	await first;
+	assert.ok((await heard()) > 0.05, "allowed beside the address, the sound plays with no reload");
+
+	await fox.browser(SOUND, false);
+	await fox.page(`document.getElementById("voice").pause()`);
+	assert.equal((await shows("[data-silent]")).seen, silent);
+	assert.ok(await until(() => overs.length === 1, DEADLINE_MS), "a talk he can no longer hear is over");
+
+	const second = once(begun, "talk", { signal: AbortSignal.timeout(DEADLINE_MS) });
+	await fox.click("#start");
+	await second;
+	assert.ok((await heard()) > 0.05, "a click lets the sound out and begins the talk");
+	assert.equal(talks.length, 2);
 });
 
 test("the mind reads what a branch changes against the main one, one file's diff of it, and that a merged one is on main", async () => {
