@@ -3578,6 +3578,7 @@ const QUEUE_ICONS = {
   plan: '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
   next: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
   step: '<path d="m9 18 6-6-6-6"/>',
+  back: '<path d="m15 18-6-6 6-6"/>',
   skip: '<path d="M5 4v16l10-8z"/><path d="M19 5v14"/>',
   later: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
   date: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
@@ -3693,11 +3694,11 @@ function laterRow(i, after) {
     const tooLate = until && pastDeadline(i, until);
     return qel("button", { className: `q-stop${n === marked ? " likely" : ""}${tooLate ? " late" : ""}`, disabled: !until,
       title: !until ? "it has begun" : `off the list until ${atQ(until)}${tooLate ? `, after its deadline, ${atQ(i.due)}` : ""}`, onclick: () => putOff(i, until, after) },
-    qel("b", {}, String(n + 1)), qel("span", {}, STOPS[name] ?? name, n === marked && qk("l")), qel("small", {}, !until ? "begun" : tooLate ? "too late" : stopAt(until)));
+    qel("b", {}, String(n + 1)), qel("span", {}, STOPS[name] ?? name, n === marked && qk("l")), qel("small", {}, !until ? "now" : tooLate ? "too late" : stopAt(until)));
   };
   return [qel("div", { className: "q-time", role: "group", "aria-label": "until when" }, times.map(stop),
     qbutton("date", "", "any other time", otherTime, { cls: "ghost", key: "t" }),
-    qbutton("x", "", "leaves it as it is", closeLater, { cls: "ghost", key: "esc" })),
+    qbutton("back", "", "leaves it as it is", closeLater, { cls: "ghost", key: "esc" })),
   other && qel("div", { className: "q-acts" }, input, qbutton("later", "put off", "off the list until then", typed, { key: "enter" })),
   late && qel("p", { className: "q-said bad", role: "alert" }, `${atQ(late)} is after its deadline, ${atQ(i.due)}. `,
     qbutton("later", "put off all the same", "off the list until then, past its deadline", () => putOff(i, late, after), { key: "enter" }))];
@@ -3874,8 +3875,9 @@ const AWAY_WORDS = { later: (i) => `until ${atQ(i.until)}`, done: (i) => `done${
 function awayLine(all) {
   const away = all.filter((i) => i.away).sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity) || b.actedAt - a.actedAt);
   if (!away.length) return null;
+  const counts = [["later", "put off"], ["done", "done"], ["let-go", "let go"]].map(([act, words]) => [away.filter((i) => i.act === act).length, words]);
   return qel("details", { className: "q-away", open: Q.unfolded, ontoggle: (e) => { Q.unfolded = e.target.open; } },
-    qel("summary", { className: "q", title: "put off, done and let go: each comes back at its time, or once it changes" }, `${away.length} off the list`),
+    qel("summary", { className: "q", title: "off the list: each comes back at its time, or once it changes" }, counts.filter(([n]) => n).map(([n, words]) => `${n} ${words}`).join(", ")),
     away.map((i) => qel("div", { className: "q-gone" }, qel("span", {}, qel("span", { html: i.title }), qel("span", { className: "q" }, ` ${AWAY_WORDS[i.act](i)}`)),
       qbutton("undo", "take back", "on the list again; a session told it is done is told it is not", () => takeBack(i), { cls: "ghost" }))));
 }
