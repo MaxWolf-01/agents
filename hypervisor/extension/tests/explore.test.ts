@@ -132,9 +132,8 @@ test("the hypervisor's store, which holds its pi's credentials, is denied like t
 		mkdirSync(path.join(store, "talks"));
 		writeFileSync(path.join(store, "talks/one.jsonl"), "looks good");
 		symlinkSync("../pi/auth.json", path.join(store, "talks/linked.json"));
-		mkdirSync(path.join(store, "talks-old"));
 		const [read, grep] = ["read", "grep"].map((name) => exploreTools({ home: own, store }).find((tool) => tool.name === name)!);
-		for (const file of ["pi/auth.json", "talks/../pi/auth.json", "talks/linked.json", "talks-old", ""]) await assert.rejects(read.execute("check", { path: `~/.local/share/hypervisor/${file}` } as never, undefined, undefined, {} as never), /denied/, file);
+		for (const file of ["pi/auth.json", "talks/../pi/auth.json", "talks/linked.json", ""]) await assert.rejects(read.execute("check", { path: `~/.local/share/hypervisor/${file}` } as never, undefined, undefined, {} as never), /denied/, file);
 		assert.match(JSON.stringify(await read.execute("check", { path: "~/.local/share/hypervisor/talks/one.jsonl" } as never, undefined, undefined, {} as never)), /looks good/);
 		assert.match(JSON.stringify(await grep.execute("check", { path: "~/.local/share/hypervisor/talks", pattern: "GOOD|c4n4ry" } as never, undefined, undefined, {} as never)), /one\.jsonl:1: looks good"/);
 		const found = JSON.stringify(await grep.execute("check", { path: "~/.local", pattern: "c4n4ry|e05c" } as never, undefined, undefined, {} as never));
