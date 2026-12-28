@@ -6,7 +6,13 @@ import { fileURLToPath } from "node:url";
 import { formatSkillsForPrompt, loadSkillsFromDir, stripFrontmatter } from "@earendil-works/pi-coding-agent";
 
 const LIVE = fileURLToPath(new URL("../../live", import.meta.url));
-const skills = () => loadSkillsFromDir({ dir: LIVE, source: "hypervisor" }).skills;
+
+/** pi leaves out a skill it cannot parse, and a turn that needs it would go on without its text. */
+function skills() {
+	const { skills, diagnostics } = loadSkillsFromDir({ dir: LIVE, source: "hypervisor" });
+	if (diagnostics.length) throw new Error(diagnostics.map(({ path, message }) => `${path}: ${message}`).join("\n"));
+	return skills;
+}
 
 /** How a message names the skill its turn goes by. `bin/drain` words its ping so too. */
 export const by = (skill: string) => `by your skill ${skill}`;

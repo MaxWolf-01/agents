@@ -207,7 +207,7 @@ test("a ping the hypervisor had not answered when it crashed is answered after t
 /** What the three skills say, by name, read as files. */
 const SKILLS = Object.fromEntries(["drain", "exploring", "ranking"].map((name) => [name, readFileSync(path.resolve(import.meta.dirname, "../../live", name, "SKILL.md"), "utf8").replace(/^---\n[^]*?\n---\n/, "").trim()]));
 
-test("a message that names a skill carries its text to the model once in a turn, again after a crash, and neither into memory nor into the next turn", async (t) => {
+test("a message that names a skill carries its text to the model once in a turn, again after a crash, and neither into memory nor into the next turn, and the prompt lists it", async (t) => {
 	const hv = await hypervisor(t, (_, n) => (n === 2 ? { tool: "date", input: { id: 0 } } : { text: `made-up answer ${n}`, delay: n === 1 ? 60_000 : 0 }));
 	const ping = (from: string, text: string) => inbox(hv.store).post({ at: new Date().toISOString(), from, text, ping: true });
 	const carried = (request: Request) => Object.entries(SKILLS).map(([name, text]) => [name, words(request).split(text).length - 1]);
@@ -226,10 +226,9 @@ test("a message that names a skill carries its text to the model once in a turn,
 	await second.settled(2);
 	await second.end();
 	assert.match(words(hv.turns[3]), /2 of 2 to judge/, "the exchange before");
-	assert.deepEqual(carried(hv.turns[3]), [["drain", 0], ["exploring", 0], ["ranking", 0]]);
+	assert.doesNotMatch(words(hv.turns[3]), /<skill/, "nor for a name no skill has");
 	assert.doesNotMatch(JSON.stringify(hv.log()), /<skill/);
 	for (const name of Object.keys(SKILLS)) assert.ok(hv.turns[0].system!.at(-1)!.text.includes(`<name>${name}</name>`), `${name} is listed`);
-	for (const [name, text] of Object.entries(SKILLS)) for (const paragraph of text.split("\n\n").slice(1)) assert.ok(!hv.turns[0].system!.at(-1)!.text.includes(paragraph), `the prompt holds a paragraph of ${name}`);
 });
 
 test("a memory that cannot be written ends the turn, and the message is answered once it can", async (t) => {

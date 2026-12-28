@@ -167,7 +167,11 @@ test("/explore N with a direction runs N steps on the live profile, each step's 
 	const run = runs.get("steps")!;
 	const firsts = fixtures.get("steps")!.requests.map(stepSaid);
 	assert.deepEqual(firsts, [1, 2, 3].map((n) => `Explore step ${n} of at most 3, toward papers on open-ended ALife, by your skill exploring.`));
-	for (const request of fixtures.get("steps")!.requests) assert.match(said(request).at(-1)!, /^(.*\n)?Now: .*\n\nExplore step/, "each step's message opens with the time now");
+	const skill = readFileSync(path.resolve(import.meta.dirname, "../../live/exploring/SKILL.md"), "utf8").replace(/^---\n[^]*?\n---\n/, "").trim();
+	for (const request of fixtures.get("steps")!.requests) {
+		assert.match(said(request).at(-1)!, /^(.*\n)?Now: .*\n\nExplore step/, "each step's message opens with the time now");
+		assert.ok(said(request).at(-1)!.includes(skill), "each step's message carries the skill's text");
+	}
 	for (let n = 1; n <= 3; n++) assert.match(run, new RegExp(`^explore step ${n} of 3, 1000 tokens: finding ${n}: max reads papers`, "m"));
 	assert.match(run, /^explore run ended after 3 steps, 3000 tokens: stopped by 3 steps\./m);
 	const lines = await journal("steps");
