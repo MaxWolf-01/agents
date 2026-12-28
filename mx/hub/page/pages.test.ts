@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Listed } from "./contract.ts";
 import { all, NET, texts, unit } from "./fixtures.ts";
-import { marksOf, minimizedLast, pageTitle, unlinked, type Page } from "./pages.ts";
+import { bareSays, boardSays, marksOf, minimizedLast, pageTitle, unlinked, type Page } from "./pages.ts";
 
 const page = (id: string, over: Partial<Page> = {}): Page => ({ id: `a~${id}`, mid: id, group: "a", url: `/f/${id}.html`, path: null, tracker: null, ticket: null, kind: "show", title: id,
   first: 0, at: 0, by: "agent", closed: false, lane: "concept", ...over });
@@ -34,4 +34,14 @@ test("the page brought back is the one minimized last, or one that refuses frami
   const last = (tabbed?: number) => minimizedLast(members, "a", (url) => (url === "https://out.test" ? tabbed : undefined))?.mid;
   expect([last(), last(25), last(35)]).toEqual(["out", "out", "last"]);
   expect(minimizedLast([page("open")], "a", () => undefined)).toBeNull();
+});
+
+test("beside a session page with no page open the tab says how one opens, or which host it waits for", () => {
+  expect(bareSays(null, unit("a", { title: "Import" }))).toBe("nothing of Import is open beside its session page. Its lines there open a page, ctrl+alt+shift+w the one minimized last.");
+  expect(bareSays("laptop", undefined)).toBe("laptop has not answered yet; its session opens here once it does");
+});
+
+test("the board's entry says whose tickets the board marks, or that the unit you are in has none", () => {
+  expect(boardSays(true, unit("a", { title: "Import", worked_on: ["csv"] }))).toBe("ctrl+alt+b · marks Import's tickets");
+  expect([boardSays(true, unit("a")), boardSays(true, null), boardSays(false, null)]).toEqual(["ctrl+alt+b", "ctrl+alt+b", "none here, in no tracker"]);
 });

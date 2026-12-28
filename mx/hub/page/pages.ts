@@ -25,6 +25,13 @@ export function minimizedLast(members: readonly Page[], U: string, tabbed: (url:
   return members.filter((m) => m.group === U && m.kind !== "session" && (m.tab ? !(tabbed(m.url)! > m.at) : !shown(m))).sort((a, b) => when(b) - when(a))[0] ?? null;
 }
 
+/** What stands where a unit's pages would, while it has none open, or while the tab waits for `awaited`, the host it starts at. */
+export const bareSays = (awaited: string | null, u: Pick<Placed, "title"> | null | undefined): string => awaited ? `${awaited} has not answered yet; its session opens here once it does`
+  : `nothing of ${u?.title} is open beside its session page. Its lines there open a page, ctrl+alt+shift+w the one minimized last.`;
+/** What the board's entry on the rail says under it: whose tickets the board marks, or why there is none. */
+export const boardSays = (board: boolean, marking: Pick<Placed, "title" | "worked_on"> | null): string => !board ? "none here, in no tracker"
+  : marking?.worked_on.length ? `ctrl+alt+b · marks ${marking.title}'s tickets` : "ctrl+alt+b";
+
 export type How = "open" | "minimized" | "tab" | "";
 export const GLYPH: Record<How, string> = { open: "●", minimized: "–", tab: "↗", "": "○" };
 export const HOW: Record<How, string> = { open: "open", minimized: "minimized", tab: "refuses to be framed, so its line opens it as a browser tab", "": "not opened yet" };

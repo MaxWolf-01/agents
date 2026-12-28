@@ -29,6 +29,7 @@ import * as Insert from "./insert.ts";
 import * as Place from "./place.ts";
 import { homeShown, homeView } from "./home.ts";
 import * as Layout from "./layout.ts";
+import * as Opening from "./opening.ts";
 import * as Pages from "./pages.ts";
 import * as Keys from "./keys.ts";
 import * as Links from "./links.ts";
@@ -221,7 +222,7 @@ async function readHost(peer, r) {
   }
   return true;
 }
-const settled = new Set(); // the peers read whole once
+const settled = new Set<string>(); // the peers read whole once
 const merge = () => { read = merged(net(), ownRead, peers.map((host) => [host, heldOf(host)])); derive(); };
 // What a peer's read brought, which nobody waits on.
 const draw = () => {
@@ -1378,8 +1379,7 @@ function render() {
   const board = boardOf(), marking = boardUnit();
   $("board").classList.toggle("current", boardOpen && !!board);
   $("board").hidden = !board && !unit(current);
-  $("board").querySelector(".key").textContent = !board ? "none here, in no tracker"
-    : marking?.worked_on.length ? `ctrl+alt+b · marks ${marking.title}'s tickets` : "ctrl+alt+b";
+  $("board").querySelector(".key").textContent = Pages.boardSays(!!board, marking);
   markBoard();
   drawSession();
   markSessionPages();
@@ -1390,9 +1390,7 @@ function render() {
   queued = queueItems();
   drawHome();
   drawQueue();
-  if (starting()) $("bare").textContent = `${hostOf(current)} has not answered yet; its session opens here once it does`;
-  else if (bare()) $("bare").textContent = `nothing of ${unit(current).title} is open beside its session page. Its lines there open a page, `
-    + "ctrl+alt+shift+w the one minimized last.";
+  if (starting() || bare()) $("bare").textContent = Pages.bareSays(starting() ? hostOf(current) : null, unit(current));
   drawPhone();
 }
 
@@ -3598,35 +3596,27 @@ addEventListener("pagehide", () => sessionStorage.setItem(HAD_KEYBOARD, ws.getSn
 // answered for that unit, or in the unit you go to before that; the rail is there meanwhile.
 function begin() {
   if (begun) return;
-  const waits = peers.includes(peerOf(current)) && !settled.has(peerOf(current)) && !(unit(current) && details.has(current));
-  if (waits) {
+  const tab = { asked, fragment: location.hash.slice(1), current, peers, settled, held: details, phone: phone(), had: sessionStorage.getItem(HAD_KEYBOARD),
+    moved: waitedAt !== null && waitedAt !== acted };
+  if (Opening.waits(tab, state.units)) {
     if (phone()) screen = "rail";
     waitedAt ??= acted;
     return apply();
   }
-  const waited = waitedAt !== null && waitedAt !== acted; // you did something meanwhile: the keyboard stays where you have it
   begun = true;
-  if (current && !unit(current)) { // remembered from before the unit went away, or an address at none
-    if (asked) {
-      const hidden = read.units.find((u) => u.unit === asked);
-      note(hidden ? `${hidden.title} is under ${hidden.account}, hidden on the rail` : `no orchestrator ${asked} here yet`);
-    }
-    current = null;
-    localStorage.removeItem("hub:current");
-  }
+  const { note: why, at, enters, arrived, front } = Opening.opens(tab, read.units, state.units, state.members);
+  if (why) note(why);
+  if (!at) localStorage.removeItem("hub:current");
+  current = at;
   apply();
-  // Opened at a unit (the Stop hook's link): a page of it, if one, is in the address's fragment. The address goes back to the hub's root, so a reload stays where you are then.
-  const arrived = asked && state.members.find((m) => m.group === asked && m.mid === location.hash.slice(1));
-  if (asked) history.replaceState(null, "", "/");
-  // Arriving at a unit enters it; a reload stays as it was.
-  const start = current;
-  if (asked) current = null;
-  if (start && waited) { enter(start); frameCurrent(); }
-  else if (start) frameUnit(start);
-  const had = sessionStorage.getItem(HAD_KEYBOARD);
-  const front = arrived?.id ?? (!asked && start && ws.view(had)?.params.group === start ? had : null);
-  if (front && !phone() && !waited) ws.focus(front);
-  if (phone()) waited ? drawPhone() : startPhone(arrived);
+  if (enters) {
+    history.replaceState(null, "", "/"); // the hub's root, so a reload stays where you are then
+    current = null;
+  }
+  if (at && tab.moved) { enter(at); frameCurrent(); }
+  else if (at) frameUnit(at);
+  if (front && ws.view(front)) ws.focus(front);
+  if (phone()) tab.moved ? drawPhone() : startPhone(arrived);
 }
 if (answered) begin();
 
