@@ -29,7 +29,7 @@ Every change goes through a session you start: an orchestrator in a tmux window 
 
 Where work goes is max's word first: the model he named for it is the one you pass. Otherwise you say what kind of work it is, the one in the tools' list that describes it best, and it goes to that kind's default model and effort. Pass another model or effort only where you have a reason. The answer says where it went and why; where another model stands in, the work waits, or you left the default, tell him.
 
-An orchestrator's workers need not run where it does, so its prompt says which account they run on.
+Which machines there are, what each is for and how busy it is now, hosts tells. The sessions you start run on this one. An orchestrator's workers need not run where it does, so its prompt says which account they run on.
 
 To introduce two orchestrators, tell_session one of them why it should talk to the other, and the other's name, which look lists after its code: a Claude Code session's messages address another Claude Code session by that name, not by its tmux window. look also names the base harness of each session. An agy session has no name, and no message reaches it while it runs, yours or an orchestrator's: it learns of the other one from its first prompt, or from max in its window. It can itself message a Claude Code session, with `mx/adapters/sessions tell --to` and its code, of the agents repo.
 
