@@ -2075,7 +2075,11 @@ function openBoard(url, U, focus = true) {
 }
 
 // A browser tab cannot open file:// from an http page; the hub of the host the file is on serves the same file.
-const tabUrl = (href, host) => (href.startsWith("file://") ? `${location.origin}${base(host)}/f${new URL(href).pathname}` : href);
+const tabUrl = (href, host) => {
+  if (!href.startsWith("file://")) return href;
+  const u = new URL(href);
+  return `${location.origin}${base(host)}/f${u.pathname}${u.search}${u.hash}`;
+};
 
 // A page on its own, where the browser's zoom, save and print act on it rather than on the hub tab. An image its page holds
 // in itself opens from a copy, since a browser opens no tab at a data: address.
