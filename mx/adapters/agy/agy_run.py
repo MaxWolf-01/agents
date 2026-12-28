@@ -6,6 +6,7 @@ import os
 import re
 import shlex
 import shutil
+import sys
 from pathlib import Path
 
 from base_harness import NOT_ANSWERED, Ask, Launch, Reading, Refused, isolated
@@ -101,7 +102,7 @@ Give one command per call, with no pipe, chain, redirection or `cd`. Each runs i
                   "read_file, write_file, edit_file, run_command")
     rules = ask.scratch / "rules.json"
     rules.write_text(json.dumps({"writes": str(writes), "cwd": str(Path.cwd()), "home": str(Path.home()), "commands": commands}))
-    gate = shlex.join(["timeout", "20", "python3", str(HERE / "agy_gate.py"), str(rules)])
+    gate = shlex.join(["timeout", "20", sys.executable, str(HERE / "agy_gate.py"), str(rules)])
     failed = shlex.quote(json.dumps({"decision": "deny", "reason": "the gate failed"}))
     config = ask.scratch / "home" / ".gemini" / "config"
     config.mkdir()

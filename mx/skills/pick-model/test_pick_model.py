@@ -257,7 +257,7 @@ def test_a_subscription_that_cannot_be_read_is_named_as_unread_with_why(laptop, 
 
 @pytest.mark.starts_process
 def test_no_clawd_and_one_that_never_answers_read_as_unread(laptop, monkeypatch) -> None:
-    assert pick_model.read_subscriptions() == ({}, "clawd is not on PATH here")
+    assert pick_model.read_subscriptions() == ({}, "no clawd on PATH here, which reads what a subscription has left")
     clawd(laptop, "read never < /dev/zero")
     monkeypatch.setattr(pick_model, "QUOTA_WITHIN", 0)
     assert "did not answer within" in pick_model.read_subscriptions()[1]
