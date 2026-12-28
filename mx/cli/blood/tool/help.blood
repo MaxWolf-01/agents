@@ -58,7 +58,7 @@ priv fn section(title: str, rows: Vec<Row>, io: Io) -> str {
     let room = io.width.saturating_sub(width + 4)
     let out: Vec<str> = [io.paint("1", title)]
     for r in rows {
-        let body = wrap(r.text, room)
+        let body = std.text.join(wrap(r.text, room), "\n").split("\n")
         if !r.note.is_empty() {
             let last = body.len() - 1
             if length(body[last]) + 1 + length(r.note) <= room { body[last].push(" ${io.paint("2", r.note)}") }

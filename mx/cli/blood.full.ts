@@ -53,7 +53,8 @@ function commandLine(app: "tracker" | "hosts"): string[] {
 
 const WORDS = ["a", "host", "e.g. the", "size.", "Where:", "it's", "[gpu]", "naïve—dash", "🙂", "back\\slash", "$HOME", "`x`", "sentence ends here. Another", "a-word-longer-than-the-narrowest-column-there-is", "#", "etc."];
 const prose = (most: number) => ["Some", ...times(most, () => pick(WORDS))].join(" ");
-const page = () => [prose(30), ...times(3, () => (chance(0.3) ? `  ${prose(3)}\n    ${prose(3)}` : prose(12).replace(/ /g, () => (chance(0.1) ? "\n" : " "))))].join("\n\n");
+const broken = (text: string) => text.replace(/ /g, () => (chance(0.1) ? "\n" : " "));
+const page = () => [prose(30), ...times(3, () => (chance(0.3) ? `  ${prose(3)}\n    ${prose(3)}` : broken(prose(12))))].join("\n\n");
 const block = () => (chance(0.5) ? "" : `\n${["", ...times(3, () => pick(["", "  "]))].map((indent) => `    ${indent}${prose(3)}${pick(["", "   # why", " # why", "  #"])}`).join("\n")}\n  `);
 
 function madeField(name: string, short: string): MadeField {
@@ -61,7 +62,7 @@ function madeField(name: string, short: string): MadeField {
   const fallback = { STR: ["none", "", "🙂"], INT: ["4", "-3"], "{S,M}": ["S", "M"], flag: ["true", "false"], optional: [], list: [] }[kind];
   const has = kind === "flag" || (fallback.length > 0 && chance(0.5));
   const loose = kind !== "flag" && chance(0.3);
-  return { name, help: prose(20), short: loose ? "" : short, pos: loose, kind, default: has ? pick(fallback) : null };
+  return { name, help: chance(0.3) ? broken(prose(20)) : prose(20), short: loose ? "" : short, pos: loose, kind, default: has ? pick(fallback) : null };
 }
 const NAMES = ["target", "json", "blocked_by", "needs_a_capability_with_a_long_name", "n", "size"];
 const fields = () => NAMES.filter(() => chance(0.5)).map((name, i) => madeField(name, chance(0.4) ? "tjbnsw"[i]! : ""));
@@ -79,7 +80,7 @@ function ask(): Ask {
     styled: chance(0.4),
     width: app === "made" ? 20 + Math.floor(random() * 81) : pick([200, 100, 80, 60, 40, 10]),
     made: app === "made" ? madeProgram() : null,
-    rows: [["pc", "up"], ...times(3, () => [pick(VALUES), pick(VALUES)])],
+    rows: [["pc", "up"], ...times(3, () => [pick(VALUES), pick(VALUES)].slice(0, chance(0.8) ? 2 : 1))],
   };
 }
 

@@ -9,8 +9,11 @@ An enum of such structs is a program with subcommands.
 ```blood
 namespace tickets
 
-@derive(tool.Value)
+@derive(tool.Value, std.Json)
 pub enum Size { S, M }
+
+@derive(std.Json)
+struct Ticket { slug: str, size: Size }
 
 /// List the tickets.
 ///
@@ -39,7 +42,11 @@ pub enum Tickets { List(List) }
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Tty } fails { std.sys.IoError } {
     tool.main<Tickets>("tickets") { args, io =>
         match args {
-            .List(a) => io.print(io.table(["slug", "size"], [["map-columns", "S"]], { cell, _ => if cell == "S" { "32" } else { "" } }))?,
+            .List(a) => {
+                let tickets = find(a)
+                if a.json { io.print(std.json.encode(tickets))? }
+                else { io.print(io.table(["slug", "size"], [[t.slug.clone(), std.json.encode(t.size).replace("\"", "")] for t in tickets], { cell, _ => if cell == "S" { "32" } else { "" } }))? }
+            }
         }
         0
     }?
@@ -49,6 +56,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Tty } fails { st
 - A field with no default is required, except a `bool`, an `Option` and a `Vec`; a positional `Vec` takes every positional left.
 - A default that is no literal is written as it would be typed: `@tool.Args(default: "S")`.
 - `@tool.Value(word: "1")` on a variant is how it is typed, where that is not its name.
+- A `bool` under `Option` or `Vec` stops the first run.
 - A type of your own implements `tool.Value`, and fails with `tool.Unread { expected: "expected a port" }`.
 - A program with one command derives `tool.Args` on its struct and passes that to `tool.main`; the variant marked `@tool.Args(own: true)` runs when no subcommand is named.
 - The closure's value is the exit status.
@@ -62,8 +70,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Tty } fails { st
 
 ## The compiler
 
-Blood is in pre-alpha, and a release can compile a program into one that gives a wrong result without an error.
-`mx/cli/blood/compiler.nix` pins the release the comparison passed on, and a tool is built with that one.
+A tool is built with the release `mx/cli/blood/compiler.nix` pins.
 
 Three shapes give wrong results on 0.0.25 though `blood check` accepts them, so write each another way:
 
@@ -75,10 +82,10 @@ Three shapes give wrong results on 0.0.25 though `blood check` accepts them, so 
 
 ## Setting up another repo
 
-With Nix, the agents repo is an input at a commit, and the build copies the library in as a member of the workspace:
+The agents repo is a Nix input at a commit, and the build copies the library in as a member of the workspace:
 
 ```nix
-# { stdenvNoCC, callPackage, agents }:  agents is the repo's source; workspace.blood says Workspace { members: ["tickets", "tool"] }
+# { stdenvNoCC, callPackage, agents }:  agents is the repo's source
 nativeBuildInputs = [ (callPackage "${agents}/mx/cli/blood/compiler.nix" { }) ];
 buildPhase = ''
   export HOME=$TMPDIR
@@ -88,16 +95,12 @@ buildPhase = ''
 '';
 ```
 
-Outside Nix, `package.blood` names the commit, and `blood pkg lock` fetches it:
+`workspace.blood` and `tickets/package.blood` name it:
 
 ```blood
-Package {
-    name: "tickets"
-    entry: "tickets.main"
-    deps: [Dep {
-        name: "tool"
-        source: .Git { url: "https://github.com/MaxWolf-01/agents.git", rev: "<commit>", path: "mx/cli/blood/tool" }
-        caps: [.Env, .Stdio, .Tty]
-    }]
-}
+Workspace { members: ["tickets", "tool"] }
+```
+
+```blood
+Package { name: "tickets", entry: "tickets.main", deps: [Dep { name: "tool" }] }
 ```

@@ -51,6 +51,7 @@ test "commands nest" {
     assert on([]) == "status 20"
     assert on(["remote"]).contains("git remote: missing a command: add, remove")
     assert on(["remote", "rmeove", "x"]).contains("unknown command rmeove; did you mean remove?")
+    assert on(["--zsh-completion"]).contains("'remove:Remove a remote.'")
     assert on(["remote", "--help"]).contains("Usage: git remote COMMAND [options]")
 }
 

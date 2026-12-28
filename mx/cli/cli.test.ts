@@ -81,6 +81,7 @@ test("a command line that cannot be read exits 2 with every reason on stderr and
     [["new", "x", "--priority", "1", "--merge", "--no-merge"], "--no-merge is given twice"],
     [["new", "x", "--priority", "1", "-nn"], "-n is given twice"],
     [["new", "x", "--priority", "1", "-q"], "unknown flag -q\n"],
+    [["new", "x", "--priority", "1", "-🙂"], "unknown flag -🙂\n"],
     [["new", "x", "--priority", "1", "-nqj"], "unknown flag -q in -nqj"],
     [["new", "x", "--priority", "1", "-w"], "-w takes a value: INT"],
     [["new", "x", "--priority", "1", "--size", "--needs-user"], "--size takes a value: {S,M}"],

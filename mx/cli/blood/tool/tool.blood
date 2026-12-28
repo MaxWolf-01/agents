@@ -186,6 +186,8 @@ pub struct Program {
 pub fn field<T: Value>(name: str, help: str, short: str, pos: bool, has_default: bool, default: str) -> Field {
     // A default its own type refuses is the program's mistake, and stops it on every run.
     assert !has_default || problem_of<T>(default).is_empty()
+    // An `Option` or a `Vec` of `bool` would be a flag that wants a value.
+    assert T.shape() is .Flag || !T.metavar().is_empty()
     Field {
         name: name.replace("_", "-").clone(), help: help.clone(), short: short.clone(), pos,
         shape: T.shape(), metavar: T.metavar(), choices: T.choices(),
@@ -208,12 +210,14 @@ pub fn sub<T: Args>(name: str, variant: u64, help: str) -> Program {
 }
 
 /// An enum's program: its commands, and what runs by itself where variant `own` does.
-pub fn group(help: str, move all: Vec<Program>, own: u64) -> Program {
+pub fn group(help: str, examples: str, schema: str, move all: Vec<Program>, own: u64) -> Program {
     let p = Program { runs: false }
     if own < all.len() { p = all.swap_remove(own) ?? Program {}; p.name = "" }
     p.subs = all
     p.subs.sort_by { a, b => a.variant.cmp(b.variant) }
     if !help.is_empty() { p.help = help.clone() }
+    if !examples.is_empty() { p.examples = examples.clone() }
+    if !schema.is_empty() { p.schema = schema.clone() }
     p
 }
 
@@ -397,9 +401,10 @@ pub fn usage_of(f: Field) -> str {
         let name = std.text.upper(f.name)
         return if f.shape is .Many { "[$name…]" } else if may_be_left_out(f) { "[$name]" } else { name }
     }
-    if !(f.shape is .Flag) { return "--${f.name} ${f.metavar}" }
-    if (f.default ?? "") == "true" { "--no-${f.name}" } else { "--${f.name}" }
+    if f.shape is .Flag { long_name(f) } else { "${long_name(f)} ${f.metavar}" }
 }
+
+priv fn long_name(f: Field) -> str { if f.shape is .Flag && (f.default ?? "") == "true" { "--no-${f.name}" } else { "--${f.name}" } }
 
 /// `; did you mean new?` where one candidate is near enough to be a typo away.
 priv fn nearest(word: str, candidates: Vec<str>, prefix: str) -> str {

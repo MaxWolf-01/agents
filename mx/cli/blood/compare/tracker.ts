@@ -11,6 +11,8 @@ const print = (args: Record<string, unknown>, io: Io) =>
 export const tracker: App = {
   name: "tracker",
   help: "Every operation on ticket files.",
+  examples: "tracker check a.md",
+  schema: `{"paths": ["str"]}`,
   commands: {
     new: command({
       help: "File a ticket.\n\nIt is committed.",
@@ -25,7 +27,7 @@ export const tracker: App = {
         needsUser: short("n", flag("the user is in the loop.")),
         merge: flag("merge it.", true),
         weeks: short("w", int("how long it may wait.", 4)),
-        width: optional(int("the column width.")),
+        width: optional(int("the column width,\nin characters.")),
         json: short("j", flag("print it as JSON.")),
       },
       run: print,
