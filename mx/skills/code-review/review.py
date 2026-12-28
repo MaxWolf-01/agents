@@ -328,7 +328,7 @@ class Review:
 
 def reviews_dir(state: str, git_dir: str) -> Path:
     """Where the reviews of a repo land, by the state directory and the git dir its worktrees share."""
-    return Path(state, "mx", "reviews", git_dir.removesuffix("/.git").replace("/", "-"))
+    return Path(state).resolve() / "mx" / "reviews" / git_dir.removesuffix("/.git").replace("/", "-")
 
 
 def sources(review: Review, name: str, repo_standards: list[Path]) -> list[Path]:
