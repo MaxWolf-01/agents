@@ -47,7 +47,7 @@ export function merged(net: Net, own: Index, others: [host: string, index: Index
     ...own, units, usage: [...usage.values()],
     // the quota spender runs on one host; where two hold a state, the newer
     spender: newest(every.flatMap(([, i]) => (i.spender ? [i.spender] : [])), (a, b) => a.at > b.at),
-    // each host counts the homes it holds, all of them max's own: the widest count holds the others
+    // each host counts the homes it holds, all of them the user's own: the widest count holds the others
     agent_hours: newest(every.flatMap(([host, i]) => (i.agent_hours ? [{ ...i.agent_hours, host }] : [])),
       (a, b) => a.read.length > b.read.length || (a.read.length === b.read.length && a.at > b.at)),
     accounts: Object.assign({}, ...others.map(([, i]) => i.accounts), own.accounts),
