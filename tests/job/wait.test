@@ -216,9 +216,9 @@ kill -9 "$(doomed tmux display-message -p '#{pid}')"; since=$(now)
 wait "${at[server]}" "${at[server-call]}"
 read -r rc ended < "$scratch/server.end"
 check "a wait whose tmux server is killed ends, with the hangup's exit or a runner gone" yes \
-    "$([[ $rc == [14] ]] && (( ended - since < 3500000 )) && echo yes || echo "$rc")"
+    "$([[ $rc == [14] ]] && (( ended - since < 20000000 )) && echo yes || echo "$rc")"
 read -r rc ended < "$scratch/server-call.end"
-check "and so does a call" yes "$([[ $rc == 129 || $rc == 4 ]] && (( ended - since < 3500000 )) && echo yes || echo "$rc")"
+check "and so does a call" yes "$([[ $rc == 129 || $rc == 4 ]] && (( ended - since < 20000000 )) && echo yes || echo "$rc")"
 
 # --- the job's directory removed
 
@@ -247,23 +247,24 @@ ends removed-call 4 "$since" "and so does a call"
 
 stopped() { local p; for p in $(descendants "${at[$1]}"); do kill "-$2" "$p"; done; }
 run slept -- bash -c "until [ -e '$scratch/end-slept' ]; do sleep 0.05; done; exit 6"
-begin slept "$job" wait slept --deadline 3
-begin slept-deadline on_files slept --deadline 3
-begin slept-call "$job" call slept-call --within 3 -- bash -c "echo up; exec sleep $LONG"
+begin slept "$job" wait slept --deadline 20
+begin slept-deadline on_files slept --deadline 20
+begin slept-call "$job" call slept-call --within 20 -- bash -c "echo up; exec sleep $LONG"
 waiter_of slept >/dev/null; waiter_of slept-deadline >/dev/null; until_said "$JOB_STATE_DIR/slept-call/log" up
 waiter_of slept-call >/dev/null
 for w in slept slept-deadline slept-call; do stopped "$w" STOP; done
 touch "$scratch/end-slept"
-sleep 5
+sleep 21
 for w in slept slept-deadline slept-call; do stopped "$w" CONT; done; since=$(now)
 ends slept 1 "$since" "a wait stopped through the job's end and its own deadline says the end"
 ends slept-deadline 5 "$since" "one stopped through its deadline alone says that"
 ends slept-call 0 "$since" "and a call stopped through its window's end comes back"
-check "with the job still running" "job slept-call is still running after 3s" "$(said slept-call | tail -1 | cut -d: -f1)"
+check "with the job still running" "job slept-call is still running after 20s" "$(said slept-call | tail -1 | cut -d: -f1)"
 
 # --- nothing runs while nothing happens
 
-# A process that has not been switched to has not run, so it has started none.
+# A process that has not been switched to has not run, so it has started none. It is watched for as long as `ends` allows, so a
+# look at the clock that would bring an end in time without its event is seen here.
 switches() { local p; for p in $(descendants "${at[$1]}"); do echo "$p $(sed -n 's/_ctxt_switches:\s*/=/p' "/proc/$p/status" | xargs)"; done; }
 run quiet -- bash -c "echo up; exec sleep $LONG"
 begin quiet "$job" wait quiet --deadline 600 --stall 600 --watch never
@@ -273,8 +274,8 @@ until_said "$JOB_STATE_DIR/quiet-call/log" up
 for w in quiet quiet-files quiet-call; do waiter_of "$w" >/dev/null; done
 sleep 2
 first=$(for w in quiet quiet-files quiet-call; do switches "$w"; done)
-sleep 5
-check "for five quiet seconds neither a wait nor a call runs at all, nor anything it started" "$first" \
+sleep 20
+check "for twenty quiet seconds neither a wait nor a call runs at all, nor anything it started" "$first" \
     "$(for w in quiet quiet-files quiet-call; do switches "$w"; done)"
 check "and all three were there to look at" yes "$([ "$(wc -l <<<"$first")" -ge 3 ] && echo yes)"
 

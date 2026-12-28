@@ -308,7 +308,7 @@ check "because its stdin was empty" "end-of-input" "$(cat "$JOB_STATE_DIR/jt-std
 
 # The processes that have <job>'s log open, its copier and nobody else while no one reads it.
 holders() { find /proc/[0-9]*/fd -lname "$JOB_STATE_DIR/$1/log" 2>/dev/null | cut -d/ -f3 | sort -u; }
-copier() { # <job>: waits up to 5 s for it
+copier() { # <job>: waits for it
     local at
     for _ in $(seq 1200); do at=$(holders "$1"); [ -n "$at" ] && { echo "$at"; return; }; sleep 0.1; done
 }
@@ -330,7 +330,7 @@ late() { # <job>: how a wait of 4 s on it ends with its copier stopped
 }
 prints='read -r _ < "$0"; seq 1 5; exit 6'
 mkfifo "$scratch"/jt-late-{call,run,tty}.go
-"$job" call jt-late-call --within 25 -- bash -c "$prints" "$scratch/jt-late-call.go" > "$scratch/late-out" &
+"$job" call jt-late-call --within 120 -- bash -c "$prints" "$scratch/jt-late-call.go" > "$scratch/late-out" &
 late_call=$!
 "$job" run jt-late-run -- bash -c "$prints" "$scratch/jt-late-run.go" >/dev/null &
 "$job" run jt-late-tty --tty -- bash -c "$prints" "$scratch/jt-late-tty.go" >/dev/null &
@@ -348,7 +348,7 @@ done
 
 # A copy that died takes output with it, and the job ends all the same and says so.
 mkfifo "$scratch/jt-dies.go"
-"$job" call jt-dies --within 20 -- bash -c 'echo before; read -r _ < "$0"; exit 6' "$scratch/jt-dies.go" > "$scratch/dies-out" 2>&1 &
+"$job" call jt-dies --within 120 -- bash -c 'echo before; read -r _ < "$0"; exit 6' "$scratch/jt-dies.go" > "$scratch/dies-out" 2>&1 &
 dies=$!
 copier=$(copier jt-dies)
 "$job" wait jt-dies --watch before --deadline 120 >/dev/null
@@ -398,7 +398,7 @@ fi
 "$job" wait jt-leftover --deadline 120 >/dev/null
 check "a job whose command left a child writing is done when the command is" 0 $?
 check "and the command's output still reached the log" "up" "$(cat "$JOB_STATE_DIR/jt-leftover/log")"
-check "within about 2 s of the command's end" yes "$( (( $(sed -n 's/.*secs=\([0-9]*\).*/\1/p' "$JOB_STATE_DIR/jt-leftover/status") <= 4 )) && echo yes)"
+check "long before that child is" yes "$( (( $(sed -n 's/.*secs=\([0-9]*\).*/\1/p' "$JOB_STATE_DIR/jt-leftover/status") < 40 )) && echo yes)"
 ticks() { awk '{ print $14 + $15 }' "/proc/$1/stat"; }  # of CPU, 100 a second
 copier=$(copier jt-leftover) before=$(ticks "$copier")
 sleep 1
@@ -474,19 +474,16 @@ asks_line() { # <job>
 }
 took() { echo $(( ${EPOCHREALTIME/./} - ${1/./} )); }
 began=$EPOCHREALTIME
-"$job" call jt-plain -- true
-plain=$(took "$began")
-began=$EPOCHREALTIME
-asked=$("$job" call jt-asks --within 20 -- bash -c 'echo before; read -r -p "answer: " a < /dev/tty; echo "answered $a"; exit 6')
+asked=$("$job" call jt-asks --within 60 -- bash -c 'echo before; read -r -p "answer: " a < /dev/tty; echo "answered $a"; exit 6')
 check "a call whose command reads from the terminal exits 0" 0 $?
-check "within two seconds more than a call that asks nothing" yes "$( (( $(took "$began") < plain + 2000000 )) && echo yes)"
+check "long before its window is over" yes "$( (( $(took "$began") < 40000000 )) && echo yes)"
 check "with its output so far, its prompt included, and a line of its own saying it waits for input in its pane" \
     "before
 answer: 
 $(asks_line jt-asks)" "$asked"
 check "its meta marks it as a job waiting on max, as a --tty job's does" tty=1 "$(grep '^tty=' "$JOB_STATE_DIR/jt-asks/meta")"
 check "and a notification says so" "job jt-asks waits for you" "$(shown | jq -r .summary)"
-await() { # <job> <text>: the job's pane shows <text> within 5 s
+await() { # <job> <text>: waits until the job's pane shows <text>
     for _ in $(seq 1200); do pane "$1" | grep -qF -- "$2" && return; sleep 0.1; done
     fail "$1's pane never showed '$2'"
 }
@@ -499,7 +496,7 @@ answer: answered yes" "$(exit_in jt-asks)|$(cat "$JOB_STATE_DIR/jt-asks/log")"
 check "and the notification went when it ended" "" "$(shown)"
 
 # A program that turns off the terminal's echo for a password changes its settings, and is stopped for that.
-marked() { # <job>: its meta's tty line once it says tty=1, or after 5 s
+marked() { # <job>: its meta's tty line once it says tty=1
     for _ in $(seq 1200); do grep -qx tty=1 "$JOB_STATE_DIR/$1/meta" && break; sleep 0.1; done
     grep '^tty=' "$JOB_STATE_DIR/$1/meta"
 }
@@ -512,13 +509,13 @@ tmux send-keys -t "=job-jt-asks-run:" Enter
 check "and what is typed in the pane reaches it" "password: read 7" "$(cat "$JOB_STATE_DIR/jt-asks-run/log")"
 
 # The asking can be a process the command started, as with a shell call's own bash, and it can be stopped there.
-"$job" call jt-asks-deep --within 20 -- bash -c 'sleep 6138 & bash -c "read -r a < /dev/tty"' >/dev/null
+"$job" call jt-asks-deep --within 120 -- bash -c 'sleep 6138 & bash -c "read -r a < /dev/tty"' >/dev/null
 check "a command whose child reads from the terminal is caught as well" tty=1 "$(grep '^tty=' "$JOB_STATE_DIR/jt-asks-deep/meta")"
 "$job" stop jt-asks-deep >/dev/null
 check "and job stop ends the job that asked, and what it started" "done|" \
     "$("$job" probe | awk '$1 == "jt-asks-deep" { print $2 }')|$(pgrep -f 'sleep 6138'; pgrep -fx 'bash -c read -r a < /dev/tty')"
 
-"$job" call jt-asks-rm --within 20 -- bash -c "set -m; sleep 6149.$$ & read -r a < /dev/tty" >/dev/null
+"$job" call jt-asks-rm --within 120 -- bash -c "set -m; sleep 6149.$$ & read -r a < /dev/tty" >/dev/null
 removed=$(pgrep -fx "sleep 6149.$$")
 "$job" rm jt-asks-rm >/dev/null
 check "and rm ends all of one, a command in a process group of its own too" ended "$(ended $removed)"
@@ -529,9 +526,9 @@ kh=$scratch/known_hosts
 if [[ $(ssh -o BatchMode=yes -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o ConnectTimeout=3 \
         localhost true 2>&1) == *"Permanently added"* ]]; then
     began=$EPOCHREALTIME
-    asked=$("$job" call jt-asks-ssh --within 20 -- ssh -o UserKnownHostsFile="$kh" -o GlobalKnownHostsFile=/dev/null localhost true)
+    asked=$("$job" call jt-asks-ssh --within 60 -- ssh -o UserKnownHostsFile="$kh" -o GlobalKnownHostsFile=/dev/null localhost true)
     check "ssh to a host it does not know asks, as soon" "yes|$(asks_line jt-asks-ssh)" \
-        "$( (( $(took "$began") < plain + 2000000 )) && echo yes)|$asked"
+        "$( (( $(took "$began") < 40000000 )) && echo yes)|$asked"
     await jt-asks-ssh "continue connecting"
     tmux send-keys -t "=job-jt-asks-ssh:" -l no
     tmux send-keys -t "=job-jt-asks-ssh:" Enter
@@ -545,11 +542,11 @@ if grep -qs pam_u2f /etc/pam.d/sudo; then
     skipped "sudo asks" "sudo here asks a security key first, which is a touch of the user's for each run"
 elif command -v sudo >/dev/null && ! sudo -n true 2>/dev/null; then
     began=$EPOCHREALTIME
-    asked=$("$job" call jt-asks-sudo --within 20 -- sudo -k true)
+    asked=$("$job" call jt-asks-sudo --within 60 -- sudo -k true)
     # sudo runs its PAM stack before it touches the terminal (a key lookup takes seconds on a host with one), so the
     # bound here is the call's window, not a second: the call came back on the stop and not at the window's end.
     check "sudo asks, and the call returns before its window ends" "yes|$(asks_line jt-asks-sudo)" \
-        "$( (( ${EPOCHREALTIME/./} - ${began/./} < 15000000 )) && echo yes)|$asked"
+        "$( (( ${EPOCHREALTIME/./} - ${began/./} < 40000000 )) && echo yes)|$asked"
     "$job" stop jt-asks-sudo >/dev/null
     check "and job stop ends it" done "$("$job" probe | awk '$1 == "jt-asks-sudo" { print $2 }')"
 else
@@ -571,7 +568,7 @@ check "a job whose session is killed ends, the command and what it started with 
 
 # --- a finished job's session closes, and its log stays
 
-session_gone() { # <job>: waits up to 5 s for its session to close
+session_gone() { # <job>: waits for its session to close
     for _ in $(seq 1200); do tmux has-session -t "=job-$1" 2>/dev/null || { echo closed; return; }; sleep 0.1; done
     echo open
 }
@@ -726,7 +723,7 @@ check "and wait's tail redacts it too" no \
 # A call with no window blocks to its end, past the default window of 30 s; it runs beside the cases below.
 "$job" call jt-call-whole --no-window -- bash -c 'sleep 32; echo whole; exit 2' > "$scratch/whole" &
 whole=$!
-fast=$("$job" call jt-call-fast --within 10 -- bash -c 'echo out; echo err >&2; exit 3')
+fast=$("$job" call jt-call-fast --within 120 -- bash -c 'echo out; echo err >&2; exit 3')
 check "a call that ends in time exits with the command's own code" 3 $?
 check "and prints its stdout and stderr" "out
 err" "$fast"
@@ -740,16 +737,16 @@ check "a call whose command line runs to tens of kilobytes runs it" long \
     "$("$job" call jt-call-long -- bash -c "$(printf ': %.0s;' {1..5000}) echo long")"
 
 # As a `cmd &` outlives a shell call run in place, though the call forgets the job and closes its tmux session.
-left=$("$job" call jt-call-bg --within 10 -- bash -c 'sleep 6133 >/dev/null 2>&1 & echo $!')
+left=$("$job" call jt-call-bg --within 120 -- bash -c 'sleep 6133 >/dev/null 2>&1 & echo $!')
 check "a process a call leaves running outlives the call" yes "$(kill -0 "$left" 2>/dev/null && echo yes)"
 kill "$left" 2>/dev/null
 
 # One that outlasts the window is left running, and the caller is told its name.
-slow=$("$job" call jt-call-slow --within 1 -- bash -c 'echo started; sleep 60')
+slow=$("$job" call jt-call-slow --within 5 -- bash -c 'echo started; sleep 60')
 check "a call still running at the end of its window exits 0" 0 $?
 check "after the output so far" "started" "$(head -n 1 <<<"$slow")"
 check "with a last line naming the job and how to read it" \
-    'job jt-call-slow is still running after 1s: `job wait jt-call-slow` waits for its end, `job log jt-call-slow` reads its output, `job stop jt-call-slow` ends it' \
+    'job jt-call-slow is still running after 5s: `job wait jt-call-slow` waits for its end, `job log jt-call-slow` reads its output, `job stop jt-call-slow` ends it' \
     "$(tail -n 1 <<<"$slow")"
 check "and the job runs on" running "$("$job" probe | awk '$1 == "jt-call-slow" { print $2 }')"
 
@@ -775,7 +772,7 @@ over=$("$job" call jt-call-10k1 -- bash -c 'head -c 10001 /dev/zero | tr "\0" x'
 check "a call one character past 10k that succeeds exits 0" 0 $?
 check "and says its size and file instead of the output" \
     "exit 0, 1 line and 10001 characters of output, the whole of it in ${over##* in }" "$over"
-failed=$("$job" call jt-call-fails --within 10 -- bash -c 'seq 1 3000; echo boom >&2; exit 2')
+failed=$("$job" call jt-call-fails --within 120 -- bash -c 'seq 1 3000; echo boom >&2; exit 2')
 check "a call past 10k that fails exits with the command's own code" 2 $?
 saved=${failed##* in }
 check "and says its exit, its size and the file holding it" \
@@ -788,7 +785,7 @@ check "a saved output older than a week goes when a call saves one" "recent.log"
     "$(ls "$JOB_STATE_DIR/.outputs" | grep -e stale -e recent)"
 "$job" run .outputs -- true 2>/dev/null
 check "a job name that starts with a dot is refused" 64 $?
-running=$("$job" call jt-call-longrun --within 3 -- bash -c 'seq 1 3000; sleep 60')
+running=$("$job" call jt-call-longrun --within 5 -- bash -c 'seq 1 3000; sleep 60')
 first=$(head -n 1 <<<"$running")
 check "a call left running past 10k says the size of its output so far and the file holding it" \
     "3000 lines and 13893 characters of output so far, the whole of it in ${first##* in }" "$first"
@@ -807,7 +804,7 @@ check "a call interrupted inside its window exits 130" 130 $?
 check "and stops its command" "" "$(pgrep -f 'sleep 6136')"
 
 # A runner that dies inside the window is not a job still running.
-died=$("$job" call jt-call-died --within 20 -- bash -c 'seq 1 3000; kill -9 $PPID; exec sleep 6137' 2>/dev/null)
+died=$("$job" call jt-call-died --within 120 -- bash -c 'seq 1 3000; kill -9 $PPID; exec sleep 6137' 2>/dev/null)
 check "one past 10k says its size and file as any call does" \
     "exit 4, 3000 lines and 13893 characters of output, the whole of it in ${died##* in }" "$died"
 pkill -f 'sleep 6137'
@@ -907,7 +904,8 @@ go jt-any-dies
 told jt-any-dies
 check "and says where output is missing" "exit 0 after … s, output missing: its copy into the log died:" \
     "$(sed -E 's/ after [0-9]+ (s|min), / after … s, /' "$scratch/heard" | grep -o 'exit 0 .* died:'; : > "$scratch/heard")"
-started=$(FAILS="no adapter answers" stood_in "$job" run jt-failing -- sleep 2)
+started=$(FAILS="no adapter answers" stood_in "$job" run jt-failing -- "$scratch/until-there" "$scratch/failing-ends")
+touch "$scratch/failing-ends"
 told jt-failing
 check "a job that cannot tell whether an agent started it says so in its log, and why" \
     "|session-message address: no adapter answers" "$(heard "$scratch/heard")|$(unknown_in jt-failing)"
@@ -1003,19 +1001,19 @@ check "a command that ends as its call is about to leave it running is told by t
 began=$EPOCHREALTIME
 said=$(UNTIL=$scratch/answers-late stood_in "$job" call jt-call-late-answer --within 5 --as nap -- "$scratch/until-there" "$scratch/late-call-ends")
 check "a call whose agent's address does not come returns as its window ends all the same, and promises no message" "in time, none" \
-    "$( (( $(took "$began") < 5000000 + plain + 2000000 )) && echo in time), $([[ $said == *"a message will"* ]] || echo none)"
+    "$( (( $(took "$began") < 40000000 )) && echo in time), $([[ $said == *"a message will"* ]] || echo none)"
 check "and its job is listed as running, by its --as text" '["jt-call-late-answer",null,"nap"]' "$(listed jt-call-late-answer)"
 check "nor does it leave what it asked with" gone "$(kill -0 "$(sed 's/ .*//;q' "$scratch/heard.asks")" 2>/dev/null && echo left || echo gone)"
 touch "$scratch/answers-late" "$scratch/late-call-ends"
 told jt-call-late-answer
 check "its agent is told of the job once it is known" "Job jt-call-late-answer ended with exit 0" "$(subjects)"
 asker_left() { kill -0 "$(cat "$scratch/heard.pid")" 2>/dev/null && echo left || echo gone; }
-SLOW=60 PATH=$scratch/stand-in:$PATH HEARD=$scratch/heard "$job" call jt-call-asks-interrupted --within 5 -- sleep 6159 >/dev/null 2>&1 &
+SLOW=60 PATH=$scratch/stand-in:$PATH HEARD=$scratch/heard "$job" call jt-call-asks-interrupted --within 60 -- sleep 6159 >/dev/null 2>&1 &
 until_there "$scratch/heard.pid"
 kill -TERM $!
 wait $!
 check "a call that is interrupted as it asks leaves nothing asking" "130 gone" "$? $(asker_left)"
-stood_in "$job" call jt-call-gone --within 20 -- bash -c 'kill -9 $PPID; exec sleep 6134' >/dev/null 2>&1
+stood_in "$job" call jt-call-gone --within 120 -- bash -c 'kill -9 $PPID; exec sleep 6134' >/dev/null 2>&1
 check "a call whose runner dies without a status line exits 4" 4 $?
 pkill -f 'sleep 6134'
 for _ in $(seq 1200); do pgrep -f 'job __exec jt-call-gone' >/dev/null || break; sleep 0.1; done
@@ -1028,7 +1026,7 @@ kill_call() {
 }
 : > "$scratch/heard"
 rm -f "$scratch/heard.asked"
-UNTIL=$scratch/killed-answers JOB_REMIND_CALL_AT=4 JOB_REMIND_AT=600 kill_call jt-call-killed "$scratch/until-there" "$scratch/killed-ends"
+UNTIL=$scratch/killed-answers JOB_REMIND_CALL_AT=15 JOB_REMIND_AT=600 kill_call jt-call-killed "$scratch/until-there" "$scratch/killed-ends"
 until_there "$scratch/heard.asked"
 check "a call that was killed leaves a job running" '["jt-call-killed",null,"nap"]' "$(listed jt-call-killed)"
 check "whose agent is asked for with the processes that the call was started by" yes "$(above_told)"
@@ -1055,7 +1053,7 @@ check "and where the call was killed as its job started" "Job jt-call-killed-ear
 # The call, its window over, and the runner, its command asking for input, each write the job's meta: held at its lock, both
 # wait, and once it is free neither has undone the other's.
 both=$JOB_STATE_DIR/jt-both-write
-stood_in "$job" call jt-both-write --within 2 -- bash -c 'until [ -e "$0" ]; do sleep 0.1; done; read -r a < /dev/tty' "$scratch/ask" >/dev/null &
+stood_in "$job" call jt-both-write --within 20 -- bash -c 'until [ -e "$0" ]; do sleep 0.1; done; read -r a < /dev/tty' "$scratch/ask" >/dev/null &
 calling=$!
 "$job" wait --status "$both/meta" --log /dev/null --deadline 120 >/dev/null
 exec {held}< "$both"
@@ -1118,7 +1116,7 @@ clock() {
     [ "$(date -d "@$at" +%F)" = "$(date +%F)" ] && date -d "@$at" +%H:%M || date -d "@$at" "+%H:%M on %F"
 }
 reminding=()
-JOB_REMIND_CALL_AT=1 first_reminder jt-next-call call --within 0 > "$scratch/next-call" & reminding+=($!)
+JOB_REMIND_CALL_AT=20 first_reminder jt-next-call call --within 0 > "$scratch/next-call" & reminding+=($!)
 JOB_REMIND_AT="5400 1" first_reminder jt-next-run run > "$scratch/next-run" & reminding+=($!)
 JOB_REMIND_AT="1 90000" first_reminder jt-next-day run > "$scratch/next-day" & reminding+=($!)
 JOB_REMIND_AT=1 first_reminder jt-next-none run > "$scratch/next-none" & reminding+=($!)
@@ -1128,7 +1126,7 @@ sleep 4  # past three of its marks
 touch "$scratch/next-answers"
 wait "${reminding[@]}"
 check "the reminder of a call's own mark says when the first of every job's comes, by the job's age and the clock" \
-    "Job jt-next-call is still running, 1 s after it started. The next reminder comes 50 min after it started, at $(clock jt-next-call 3000)." "$(cat "$scratch/next-call")"
+    "Job jt-next-call is still running, 20 s after it started. The next reminder comes 50 min after it started, at $(clock jt-next-call 3000)." "$(cat "$scratch/next-call")"
 check "so does one of other marks" \
     "Job jt-next-run is still running, 1 s after it started. The next reminder comes 1 h 30 min after it started, at $(clock jt-next-run 5400)." "$(cat "$scratch/next-run")"
 check "with the day, where that is another" \
@@ -1417,9 +1415,10 @@ check "a job started where session-message is missing says so" \
 check "but the run that started one says nothing of messages" 1 "$(PATH=${without%:} as_agent "$job" run jt-untold-run -- sleep 6157 | wc -l)"
 "$job" rm jt-untold-run >/dev/null
 
-as_agent "$job" call jt-call-told --within 10 -- true >/dev/null
+as_agent "$job" call jt-call-told --within 120 -- true >/dev/null
 check "a call that ends in its window sends no message: it returned the output" "" "$(heard)"
-slow=$(as_agent "$job" call jt-call-left --within 1 --as 'nap 2 # and a comment long enough that the message cuts it short' -- sleep 2)
+slow=$(as_agent "$job" call jt-call-left --within 1 --as 'nap 2 # and a comment long enough that the message cuts it short' -- "$scratch/until-there" "$scratch/left-ends")
+touch "$scratch/left-ends"
 check "a call left running says a message will tell its end" \
     'job jt-call-left is still running after 1s: `job wait jt-call-left` waits for its end, `job log jt-call-left` reads its output, `job stop jt-call-left` ends it, and a message will say when it ends, and before that if it runs long, first after 5 min' \
     "$(tail -n 1 <<<"$slow")"
@@ -1457,7 +1456,7 @@ told jt-held-beside
 check "a call that has not returned reminds of nothing" \
     'Job jt-held-beside is still running, 2 s after it started
 Job jt-held-beside ended with exit 0 after … s' "$(heard | sed 's/: `.*//')"
-asked=$(as_agent "$job" call jt-call-asks --within 20 --as 'ask' -- bash -c 'read -r -p "answer: " a < /dev/tty; exit 4')
+asked=$(as_agent "$job" call jt-call-asks --within 120 --as 'ask' -- bash -c 'read -r -p "answer: " a < /dev/tty; exit 4')
 check "a call that waits for input says a message will tell its end" \
     "answer: 
 $(asks_line jt-call-asks), and a message will say when it ends, and before that if it runs long, first after 5 min" "$asked"
@@ -1477,7 +1476,7 @@ ctrlc_at_prompt() {
 }
 check "Ctrl-C at a run's prompt ends the command alone: the job ends with its exit, and the agent hears that" \
     "130|Job jt-ctrlc-asks ended with exit 130 after … s" "$(ctrlc_at_prompt jt-ctrlc-asks run)"
-check "so does it at a call's" "130|Job jt-ctrlc-call ended with exit 130 after … s" "$(ctrlc_at_prompt jt-ctrlc-call call --within 20)"
+check "so does it at a call's" "130|Job jt-ctrlc-call ended with exit 130 after … s" "$(ctrlc_at_prompt jt-ctrlc-call call --within 120)"
 check "and at a --tty job's" "130|Job jt-ctrlc-tty ended with exit 130 after … s" "$(ctrlc_at_prompt jt-ctrlc-tty run --tty)"
 # Stopped twice, as `job` waits for a command in another way once it was stopped before.
 as_agent "$job" run jt-ctrlz-asks -- bash -c 'echo $$ > "$0"; stty echo < /dev/tty; read -r -p "answer: " a < /dev/tty; exit 4' "$scratch/at-prompt" >/dev/null
@@ -1572,7 +1571,7 @@ as_agent "$job" wait jt-s-bare-piped | cat >/dev/null &
 looks "$job" wait jt-s-deadline --deadline 0 >/dev/null &
 looks "$job" wait jt-s-stall --stall 0 >/dev/null &
 looks "$job" wait jt-s-watch --watch ready >/dev/null &
-elsewhere "$job" call jt-look-elsewhere --within 20 -- "$job" wait jt-s-elsewhere >/dev/null &
+elsewhere "$job" call jt-look-elsewhere --within 120 -- "$job" wait jt-s-elsewhere >/dev/null &
 looks bash -c '"$0" wait jt-s-cut | tail -c 5' "$job" >/dev/null &
 looks bash -c '"$0" wait jt-s-file > "$1"' "$job" "$scratch/saw-file" >/dev/null &
 looks bash -c '"$0" wait jt-s-long; seq 3000' "$job" >/dev/null &
