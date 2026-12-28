@@ -19,8 +19,8 @@ HOLDS = ("api-request", "installed_plugins.json")
 NAME = "Claude Code"
 COPIED = Copied(".claude*", (".claude*/projects/***", ".claude*/session-pages/***", ".claude*/sessions/*.json"))
 HOME_VARIABLES = ("CLAUDE_CONFIG_DIR",)
-OFFERED = ("fable", "opus", "sonnet", "haiku")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+OFFERED = dict.fromkeys(("fable", "opus", "sonnet", "haiku"), EFFORTS)
 MODES = ("manual", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions")
 """As Claude Code 2.1.309's --help lists them; a model may be any other name it takes too."""
 PICK_FLAGS = {"model": "--model", "effort": "--effort", "mode": "--permission-mode"}

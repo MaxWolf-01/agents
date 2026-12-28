@@ -177,13 +177,13 @@ show-environment, show-options, new-window, new-session and wait-for to start a 
 last takes the window with it, as closing it in tmux would.
 
 The hub tab also starts a session, from a form: on a host, this one or a peer that answers (below), whose hub starts it;
-in a project, under an account, on a model, at an effort, in a permission mode, each but the project defaulting to what
+in a project, on a base harness, under an account, on a model, at an effort, in a permission mode, each but the project defaulting to what
 the last start on that host picked, and with a first prompt where one is given. The projects offered are the directories
 the newest transcripts of sessions a person started ran in, the latest first; any other directory may be typed in. The
 hub picks the session's id and opens a window in the tmux session `hub`, which it makes where there is none. Where no
 tmux server runs, it refuses: `tms` starts one with its saved sessions restored. The window gets the tmux server's
-environment, as one opened in tmux does, and its command is tmux's default shell, interactive, running the base harness the
-model runs on under that id and then itself again: the rc files apply as in a terminal, a shell's own prompt asks in the pane and swallows
+environment, as one opened in tmux does, and its command is tmux's default shell, interactive, running the base harness
+picked under that id and then itself again: the rc files apply as in a terminal, a shell's own prompt asks in the pane and swallows
 nothing, the window stays a terminal once the session ends, and a tmux save keeps the pane as the session's resume. The
 shell first loads the project's allowed .envrc through direnv's hook, as a terminal opened there would, however long its
 `use nix` takes, and a resume's box or a start's row says so meanwhile; the account stays the one the hub picked. A
@@ -359,9 +359,10 @@ the last 7 days, each a link to its file. The host that reads the most homes cou
 a click on "table", turns the charts into tables that copy as text with the tickets.
 
 The start form offers the profiles ~/.config/container-hub/profiles.json declares: {"default": NAME, "profiles": {NAME:
-{"dir": its account directory, "paths": [the directories whose projects start under it], "colour": blue, violet, cyan,
-rose or olive, "hidden": whether the form leaves it out}, ...}}, `~` the home directory. Without that file, each account
-directory with sessions is a profile.
+{"dir": its account directory, "paths": [the directories whose projects start under it], "words": [what tells a text
+on the work of the employer whose profile it is, its name alone where left out: mx/skills/handoff/employers.py],
+"colour": blue, violet, cyan, rose or olive, "hidden": whether the form leaves it out}, ...}}, `~` the home directory.
+Without that file, each account directory with sessions is a profile.
 
 Examples:
 

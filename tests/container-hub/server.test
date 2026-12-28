@@ -875,7 +875,7 @@ while data := os.read(0, 4096):
         check("...takes its first prompt once it is idle, typed as the box types it, a paste with its lines as Enters", b"\x1b[200~map the columns\rthen import\x1b[201~\r",
               reached(b"\x1b[200~map the columns\rthen import\x1b[201~\r"))
         check("...and the form defaults to what it picked, the project and the prompt aside",
-              {"account": str(HOME / ".claude"), "model": "opus", "effort": "high", "mode": "auto"}, hub.starts.start_form()["last"])
+              {"harness": "claude", "account": str(HOME / ".claude"), "model": "opus", "effort": "high", "mode": "auto"}, hub.starts.start_form()["last"])
         (HOME / ".claude-other" / "projects").mkdir(parents=True, exist_ok=True)
         typed_after.unlink(missing_ok=True)
         status_code, answer = hub.starts.start({"project": str(gamma), "account": str(HOME / ".claude-other")})
@@ -889,8 +889,8 @@ while data := os.read(0, 4096):
                str(HOME / ".claude-other") in [p["dir"] for p in hub.starts.start_form()["profiles"]]))
         remembered = {p["path"]: {k: v for k, v in p.get("last", {}).items() if k != "at"} for p in hub.starts.start_form()["projects"]}
         check("...each project offered with what its own last start here picked, gamma's though no session there wrote a "
-              "transcript yet", ({"account": str(HOME / ".claude"), "model": "opus", "effort": "high", "mode": "auto"},
-                                 {"account": str(HOME / ".claude-other"), "model": "", "effort": "", "mode": ""}),
+              "transcript yet", ({"harness": "claude", "account": str(HOME / ".claude"), "model": "opus", "effort": "high", "mode": "auto"},
+                                 {"harness": "claude", "account": str(HOME / ".claude-other"), "model": "", "effort": "", "mode": ""}),
               (remembered.get(str(alpha)), remembered.get(str(gamma))))
         slow = HOME / "repos" / "slow"
         slow.mkdir()

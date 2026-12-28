@@ -19,7 +19,7 @@ Then walk the conversation start to end, the handoff you picked up included, and
 
 - a decision, rejection or preference: the ticket it rules, in the user's words, with their reason; where that is retired, the open ticket it still binds, else the ADR or file it rules.
 - a call of yours they have not confirmed: its ticket, marked as yours.
-- a side-quest, an idea they raised beside the work, a promise, a wait on something outside: its own ticket, since a line in another leaves with that one. What waits for the same moment is one ticket; what you noticed yourself is one only if you would do it unasked.
+- a side-quest, an idea they raised beside the work, a promise, a wait on something outside: its own ticket, open where it is theirs, since a line in another leaves with that one. What waits for the same moment is one ticket; what you noticed yourself is one only if you would do it unasked.
 - commit your edits, and move a file still needed out of `/tmp`, into a repo or beside your page.
 
 Done when each thread that must outlast the next context is finished or has a home.

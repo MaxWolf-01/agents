@@ -14,7 +14,7 @@ from looks import globbed, looked
 from transcripts import from_the_end
 
 HOLDS = ("conversation_summaries", "--conversation", "agent_state", "fullyIdle")
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
+EFFORTS = ("low", "medium", "high", "xhigh")
 PICK_FLAGS = {"model": "--model", "effort": "--effort", "mode": "--mode"}
 
 

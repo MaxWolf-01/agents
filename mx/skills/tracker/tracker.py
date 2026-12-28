@@ -24,6 +24,7 @@ Examples:
     tracker frontier
     tracker new map-columns --parent csv-import --priority 2 --size M
     tracker new map-columns --priority 2 --size M --title "Map the CSV's columns" --brief - < brief.md
+    tracker new map-columns --status open --unchecked --priority 3 --size M --brief - < brief.md
     tracker set map-columns status=claimed --message "claim map-columns"
     tracker rule map-columns D3 "keep it in the fast suite"
     tracker import map-columns           # its worker's report off its branch, where the ticket lacks it
@@ -84,6 +85,7 @@ SHA = re.compile(r"[0-9a-f]{7,40}")
 OWN_REPOS = (None, "code", "agent")  # what a range names a repo every project has by
 
 REPO_LIST = "repos.toml"  # beside the tickets, in the agent repo
+UNCHECKED = "Unchecked: a program filed this, and nobody has looked yet whether its work is finished or has a home."
 LOGS = "logs"  # under the user's home: where an untracked file goes when it leaves the tree
 # What `hook` installs: each hook's name, the file beside this one it is, and what it runs.
 HOOKS = {"pre-commit": ("pre-commit", "tracker check"), "post-commit": ("post-commit", "tracker sync --here"),
@@ -396,6 +398,7 @@ def new(
     brief: str = "",
     criteria: str = "",
     message: str = "",
+    unchecked: bool = False,
 ) -> int:
     """File a ticket: its frontmatter and the skeleton of its body, which the filing agent writes
     into, committed. Prints the path. Refuses a slug the tracker already holds.
@@ -417,6 +420,8 @@ def new(
         criteria: a file holding the ticket's acceptance criteria, its `- [ ]` items; left to the
             filing agent when not given.
         message: the commit's message; `file <slug>` when not given.
+        unchecked: end the brief on a line saying that nobody has looked yet whether the ticket should
+            be there. The ticket is refused a claim until that line is out of the file.
     """
     tracker = writing()
     refuse_slug(slug, tracker)
@@ -427,6 +432,8 @@ def new(
     meta = {"status": status, "parent": parent, "blocked-by": list(blocked_by), "repos": list(repos),
             "needs-user": needs_user, "close-out": close_out, "priority": priority, "size": size}
     told = sys.stdin.read() if brief == "-" else Path(brief).read_text() if brief else ""
+    if unchecked:
+        told = f"{told.rstrip()}\n\n{UNCHECKED}"
     ticket = filed(slug, meta, tracker, title, told, Path(criteria).read_text() if criteria else "")
     save(tracker, message or f"file {slug}", [ticket])
     print(ticket.path)
@@ -551,6 +558,8 @@ def refuse_transition(ticket: Ticket, want: str, tracker: Tracker) -> None:
     allowed, rule = INTO[want]
     if ticket.status not in allowed:
         raise Refused([f"{ticket.slug} {ticket.status} → {want}: {rule}"])
+    if want == "claimed" and UNCHECKED in ticket.body.splitlines():
+        raise Refused([f"{ticket.slug} {ticket.status} → claimed: nobody has looked yet whether it should be there; `tracker drop` it where its work is finished or has a home, and else take the line that opens with `Unchecked:` out of {ticket.path} and commit it"])
     if want == "done":
         refuse_open(ticket)
     if want == "done" and (why := unlanded(ticket, tracker)):

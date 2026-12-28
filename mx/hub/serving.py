@@ -221,8 +221,8 @@ class Serving:
         # what diffview keeps beside a page goes where the page goes, so a page served on its own still saves
         if self.diffview and self.diffview.is_beside_page(path) and self.servable(self.diffview.page_beside(path)):
             return "whole"
-        if any(path.is_relative_to(d) for d in self.shared) or any(
-                not self.too_broad(base := f if f.is_dir() else f.parent) and path.is_relative_to(base) for f in self.kept.opened):
+        if any(path.is_relative_to(d) for d in tuple(self.shared)) or any(
+                not self.too_broad(base := f if f.is_dir() else f.parent) and path.is_relative_to(base) for f in tuple(self.kept.opened)):  # another request may open a page meanwhile
             return "rendered"
         return None
 
