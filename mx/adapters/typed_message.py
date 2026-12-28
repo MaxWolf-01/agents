@@ -165,7 +165,10 @@ class Wake:
 
     def __exit__(self, *_) -> None:
         self.unpipe()
+        # The shell tmux started for the pipe may open the FIFO only now: with no reader it would wait for one for good, and
+        # with the FIFO gone from its directory make a file there. So the path goes first, whole, and the reader last.
+        gone = self.dir.rename(f"{self.dir}-ended")
+        (gone / self.fifo.name).unlink()
+        gone.rmdir()
         for fd in (self.output, self.changes):
             os.close(fd)
-        self.fifo.unlink(missing_ok=True)
-        self.dir.rmdir()
