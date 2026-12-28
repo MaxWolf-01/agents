@@ -76,7 +76,6 @@ test:
 @pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_refused_release_keeps_the_failed_checks_whole_output_in_the_file_its_last_line_names(tmp_path: Path) -> None:
-    """27 December 2026: sixteen tries in a row were refused, and each left the names of the failed checks alone."""
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "Makefile").write_text(MAKEFILE)
