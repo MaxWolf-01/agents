@@ -269,7 +269,7 @@ def project(repo: Path, awaited: Callable[..., None]) -> Iterator[Path]:
             with contextlib.suppress(ProcessLookupError):
                 ending.append(os.pidfd_open(int(pid)))
         subprocess.run(["tmux", "-S", str(socket), "kill-server"], capture_output=True)
-        waiting, deadline = list(ending), time.monotonic() + 10
+        waiting, deadline = list(ending), time.monotonic() + 120
         while waiting and (ended := select.select(waiting, [], [], max(0, deadline - time.monotonic()))[0]):
             waiting = [one for one in waiting if one not in ended]
         for one in ending:
@@ -375,10 +375,10 @@ def ended(toy: Path, done: Callable[[], T | None]) -> T:
     env = environment(toy)
     while (found := done()) is None:
         try:
-            woke = subprocess.run(["tmux", "wait-for", "ran"], capture_output=True, text=True, env=env, timeout=30)
+            woke = subprocess.run(["tmux", "wait-for", "ran"], capture_output=True, text=True, env=env, timeout=120)
         except subprocess.TimeoutExpired:
             woke = None
-        assert woke and woke.returncode == 0, "no runner ended within 30s: " + subprocess.run(
+        assert woke and woke.returncode == 0, "no runner ended within 120s: " + subprocess.run(
             ["tmux", "capture-pane", "-p", "-J", "-t", f"=dispatch-{toy.name}-warm-preset:"],
             capture_output=True, text=True, env=env).stdout + (woke.stderr if woke else "")
     return found
@@ -1832,7 +1832,7 @@ def test_what_a_worker_leaves_running_ends_with_its_attempt(tmp_path: Path, runn
         alive = os.pidfd_open(int(pid))
     except ProcessLookupError:
         return
-    if not select.select([alive], [], [], 5)[0]:
+    if not select.select([alive], [], [], 60)[0]:
         subprocess.run(["kill", pid])
         pytest.fail(f"the worker's detached sleep (pid {pid}) outlived the run")
     os.close(alive)
@@ -2014,9 +2014,9 @@ def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_other
         cwd.mkdir(exist_ok=True)
         command = ["true"] if name == "warm-suite" else ["sleep", "600"]
         started = subprocess.run([job, "run", name, "--cwd", str(cwd), "--", *command],
-                                 capture_output=True, text=True, env=env, timeout=30)
+                                 capture_output=True, text=True, env=env, timeout=120)
         assert started.returncode == 0, started.stderr
-    assert subprocess.run([job, "wait", "warm-suite", "--deadline", "20"], capture_output=True, env=env, timeout=30).returncode == 0
+    assert subprocess.run([job, "wait", "warm-suite", "--deadline", "110"], capture_output=True, env=env, timeout=120).returncode == 0
 
     cleaned = forked.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=toy, env=env)
     assert cleaned.returncode == 0, cleaned.stderr
@@ -3489,7 +3489,7 @@ def test_commands_run_at_once_are_answered_in_the_order_asked(shell: dispatch.Sh
     """The first ends only once the second has started, over a pipe that only the directory the steps name holds."""
     os.mkfifo(tmp_path / "go")
     asked = tuple(dispatch_steps.Run(("sh", "-c", line), "kept", cwd=tmp_path)
-                  for line in ("test -p go && timeout 10 cat go", "echo second; test -p go && echo first >go"))
+                  for line in ("test -p go && timeout 60 cat go", "echo second; test -p go && echo first >go"))
     assert dispatch.act(dispatch_steps.Together(asked), shell) == [(0, "first\n"), (0, "second\n")]
 
 
@@ -4112,7 +4112,7 @@ def test_a_remote_line_reaches_the_command_as_the_words_sent(shell: str, words: 
     if login is None:
         pytest.skip(f"no {shell} here, so no remote line is read as {shell} reads it, here or in the fake ssh")
     flags = ["-f", "-c"] if shell == "zsh" else ["-c"]
-    read = subprocess.run([login, *flags, f"printf '%s\\0' {dispatch_steps.remote_line(words)}"], capture_output=True, timeout=30)
+    read = subprocess.run([login, *flags, f"printf '%s\\0' {dispatch_steps.remote_line(words)}"], capture_output=True, timeout=120)
     assert read.stdout == b"".join(word.encode() + b"\0" for word in words), read.stderr.decode()
 
 
@@ -4183,7 +4183,7 @@ class Said:
     def read_text(self) -> str:
         """All it said so far, and all it ever said once it has exited."""
         if self.started.poll() is not None:
-            self.listener.join(timeout=10)
+            self.listener.join(timeout=60)
         return self.text
 
     def until(self, what: Callable[[str], bool]) -> None:
@@ -4205,7 +4205,7 @@ def in_background(toy: Path, staged: Path, slug: str, message: str, env: dict[st
 def stopped(started: subprocess.Popen) -> None:
     if started.poll() is None:
         os.killpg(started.pid, 9)
-        started.wait(timeout=30)
+        started.wait(timeout=120)
 
 
 def asked_again(err: Said, clock: Clock, full: str) -> None:

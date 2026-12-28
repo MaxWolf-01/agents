@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from check import check, finish, needs, until
+from check import PATIENCE, check, finish, needs, until
 
 needs("tmux", "git")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -32,7 +32,7 @@ CLAUDE_CODE, ANTIGRAVITY, ENDED = (f"{c * 8}-0000-4000-8000-000000000001" for c 
 STARTED, CLEARED = (f"{c * 8}-0000-4000-8000-000000000001" for c in "de")
 
 w = fakes.World(tmux=True)
-w.hub.START_WAIT = 15
+w.hub.START_WAIT = PATIENCE
 state = w.home / ".local/state/mx"
 own = w.home / ".gemini/antigravity-cli"
 ran = w.scratch / "agy-ran"

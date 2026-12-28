@@ -35,7 +35,13 @@ def check(what: str, expected, actual) -> None:
         fail(what, f"expected: {expected!r}\nactual:   {actual!r}")
 
 
-def settles(what: str, expected, read: Callable[[], object], within: float = 30) -> None:
+PATIENCE = 120
+"""Seconds a wait lasts for what never comes, and no measure of how fast it should come: beside other test runs, what takes a
+second alone has taken twenty. The hub's own look at everything (container-hub, BACKSTOP) comes later than this, so it cannot
+stand in for an event that was missed."""
+
+
+def settles(what: str, expected, read: Callable[[], object], within: float = PATIENCE) -> None:
     """check() on what read() returns once it equals expected, or at the deadline: for a page or a process that
     gets there a moment after the action that moves it."""
     deadline = time.monotonic() + within
@@ -44,7 +50,7 @@ def settles(what: str, expected, read: Callable[[], object], within: float = 30)
     check(what, expected, actual)
 
 
-def until(read: Callable[[], object], what: str, within: float = 30):
+def until(read: Callable[[], object], what: str, within: float = PATIENCE):
     """What read() returns once it is truthy; a scenario that never gets there stops, saying what it waited for."""
     deadline = time.monotonic() + within
     while not (got := read()):

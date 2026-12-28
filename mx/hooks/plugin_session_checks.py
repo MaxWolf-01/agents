@@ -36,7 +36,7 @@ def job_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, awaited: Call
     for job in state.glob("*"):
         subprocess.run(["job", "rm", job.name], capture_output=True)
     try:
-        awaited(within=20)
+        awaited()
     finally:
         shutil.rmtree(sockets)
 
@@ -109,7 +109,7 @@ class Session:
         self.socket = f"jm-{uuid.uuid4().hex[:8]}"
         self.session = str(uuid.uuid4())
         self.panes = base_harness.terminal(CONFIG, lambda command, *args, given=None: subprocess.run(
-            ["tmux", "-L", self.socket, command, *args], input=given, capture_output=True, text=True, timeout=10))
+            ["tmux", "-L", self.socket, command, *args], input=given, capture_output=True, text=True, timeout=120))
         # What a session running these checks set for itself, its entrypoint (`sdk-cli` for `claude -p`) included,
         # stays out: the session started here is a terminal's.
         self.env = {k: v for k, v in os.environ.items() if k not in {"CLAUDECODE", "CLAUDE_PID", "MX_SPAWNED", "TMUX",

@@ -96,7 +96,7 @@ class Desk:
 
     def claim(self) -> tuple[str, int, int]:
         """The next item a command claimed, with the command's pid and its runner's."""
-        assert select.select([self.claims], [], [], 30)[0], "within 30 s no command claimed an item"
+        assert select.select([self.claims], [], [], 120)[0], "within 120 s no command claimed an item"
         item, command, runner = self.claims.readline().split()
         return item.decode(), int(command), int(runner)
 
@@ -107,12 +107,12 @@ class Desk:
         """The first state, as `drain watch` tells of them, that `holds`."""
         watch = subprocess.Popen([sys.executable, DRAIN, "watch"], env=self.env, stdout=subprocess.PIPE, text=True)
         deadline = signal.signal(signal.SIGALRM, lambda *_: watch.send_signal(signal.SIGINT))
-        signal.alarm(30)
+        signal.alarm(120)
         try:
             for line in watch.stdout:
                 if holds(state := json.loads(line)):
                     return state
-            raise AssertionError(f"within 30 s the drain never came to {what}:\n{self.drain('status')}\n{self.drain('log')}")
+            raise AssertionError(f"within 120 s the drain never came to {what}:\n{self.drain('status')}\n{self.drain('log')}")
         finally:
             signal.alarm(0)
             signal.signal(signal.SIGALRM, deadline)

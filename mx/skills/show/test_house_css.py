@@ -88,7 +88,7 @@ with sync_playwright() as pw:
         .map((faces) => faces.map((f) => f.status))''', families)
     page.evaluate(act)
     page.clock.run_for(60_000)
-    page.wait_for_function(took, timeout=30000)
+    page.wait_for_function(took, timeout=60000)
     print(json.dumps({"loaded": loaded, "threw": threw}))
 """
 

@@ -84,7 +84,7 @@ def tmux(tmp_path: Path, awaited: Callable[..., None]) -> Iterator[dict[str, str
     yield env
     if (socket := sockets / f"tmux-{os.getuid()}" / "default").exists():
         subprocess.run(["tmux", "-S", str(socket), "kill-server"], capture_output=True)
-    awaited("tmux", kill=True, within=10)  # the server and its panes, which end on its kill but after it returns
+    awaited("tmux", kill=True, within=60)  # the server and its panes, which end on its kill but after it returns
     shutil.rmtree(sockets, ignore_errors=True)
 
 
@@ -499,7 +499,7 @@ exit 255
 """
 
 
-def until(check, within: float = 20):
+def until(check, within: float = 120):
     """<check>'s first truthy answer, or its last one when <within> seconds run out."""
     deadline = time.monotonic() + within
     while not (answer := check()) and time.monotonic() < deadline:
@@ -547,14 +547,14 @@ class Following:
         """What `dispatch ps` prints now, over the same hosts."""
         return forked.run([DISPATCH, "ps"], cwd=self.home, env=self.env, timeout=60).stdout.rstrip("\n")
 
-    def shows(self, check, within: float = 20) -> str:
+    def shows(self, check, within: float = 120) -> str:
         """The table drawn once <check> holds of it, or the last one drawn when <within> seconds
         pass with no draw it holds of."""
         with self.arrived:
             self.arrived.wait_for(lambda: check(self.drawn()), timeout=within)
             return self.drawn()
 
-    def matches_ps(self, within: float = 20) -> tuple[str, str]:
+    def matches_ps(self, within: float = 120) -> tuple[str, str]:
         """The drawn table and ps's output, once a draw agrees with ps or <within> seconds pass
         with none that does."""
         deadline = time.monotonic() + within
@@ -573,7 +573,7 @@ class Following:
     def stop(self) -> None:
         if self.proc.poll() is None:
             self.proc.terminate()
-            self.proc.wait(timeout=10)
+            self.proc.wait(timeout=60)
 
 
 @pytest.fixture
@@ -758,7 +758,7 @@ def test_a_stopped_follow_leaves_nothing_running(tmp_path: Path, follow, clock: 
     assert any("--follow" in p for p in f.left())
 
     f.stop()
-    assert until(lambda: not f.left(), within=10), f.left()
+    assert until(lambda: not f.left()), f.left()
 
 
 @pytest.mark.starts_process

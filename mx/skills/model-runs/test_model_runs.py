@@ -242,7 +242,7 @@ def termed_once_ready(where: Path, ready: int, ready_w: int) -> int:
     assert select.select([ready], [], [], 60)[0] and os.read(ready, 1), "nothing the run started got as far as saying so"
     os.close(ready)
     proc.send_signal(signal.SIGTERM)
-    return proc.wait(timeout=20)
+    return proc.wait(timeout=120)
 
 
 @pytest.mark.starts_process
@@ -593,7 +593,7 @@ def test_a_line_cut_off_at_the_logs_end_is_ended_and_nothing_else_is(tmp_path: P
 @pytest.mark.parametrize("command", [("report", "--since"), ("report", "--repo", "lamp", "--site"), ("run", "--site"), ("run", "--site", "review", "--about")], ids=" ".join)
 def test_a_field_given_no_value_is_refused(tmp_path: Path, command: tuple[str, ...]) -> None:
     (tmp_path / "runs.jsonl").write_text(stream(logged(id="a")))
-    done = subprocess.run([str(SCRIPT), *command], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+    done = subprocess.run([str(SCRIPT), *command], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
                           env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
     assert (done.returncode, done.stderr) == (1, f"model-runs: {command[-1]} takes a value\n")
 
@@ -990,7 +990,7 @@ def test_a_term_reaches_a_bare_runs_agy_and_its_directory_goes(tmp_path: Path) -
     assert select.select([ready], [], [], 60)[0] and os.read(ready, 1), "agy never got as far as its TERM trap"
     os.close(ready)
     proc.send_signal(signal.SIGTERM)
-    assert proc.wait(timeout=20) == 143
+    assert proc.wait(timeout=120) == 143
     assert (tmp_path / "termed").exists() and not list(scratch.iterdir())
     (line,) = lines(tmp_path)
     assert (line["exit"], line["end"], line["session"], line["tokens"]["input"]) == ("stopped", "no result", "conv-1", 5)

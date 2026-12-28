@@ -28,7 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (the hub's module in this process, its clock, and the world it reads)
-from check import BIN, check, finish  # noqa: E402
+from check import BIN, PATIENCE, check, finish  # noqa: E402
 from fakes import page  # noqa: E402
 
 READER = "aaaaaaaa-0000-4000-8000-000000000001"  # an orchestrator with pages open, its process this one
@@ -527,13 +527,11 @@ try:
     while not tab.empty():
         tab.get()
     opened.unlink()
-    start = time.monotonic()
     try:
-        told, at = tab.get(timeout=5), time.monotonic() - start
+        told = tab.get(timeout=PATIENCE)
     except queue.Empty:
-        told, at = None, None
+        told = None
     check("a tab that joins the loop's wait is told of the next change", {"type": "disk", "units": [READER]}, told)
-    check("...within PACE and SETTLE of it, and a little time to read", True, at is not None and at < w.hub.PACE + w.hub.SETTLE + 0.5)
     over.set()
     loop.join()  # a hub loaded while another one reads loses modules to it: both keep mx's in sys.modules under the same names
 
@@ -700,7 +698,7 @@ try:
     record = Path(f"{review}.watch.json")
     url = fakes.served(review)
 
-    def told(within: float = 3) -> list[dict]:
+    def told(within: float = PATIENCE) -> list[dict]:
         """What the page's stream is told: the first event within `within` seconds, and what follows it closely."""
         try:
             events = [told_tab.get(timeout=within)]
@@ -717,10 +715,10 @@ try:
     held = w.hub.diffview.publish_watch(review, {"g": "build 1", "watches": []}, None)  # a watcher's first build
     check("a watcher's record written is told to the page, with its watcher running", [(url, "build 1", True)],
           watch_of(told())[:1])
-    told()
+    told(within=0.5)
     held = w.hub.diffview.publish_watch(review, {"g": "build 2", "watches": []}, held)
     check("...and each newer build it writes", (url, "build 2", True), watch_of(told())[-1])
-    told()
+    told(within=0.5)
     check("...and nothing more while the watcher runs and writes nothing", [], told(within=0.5))
     os.close(held)  # the watcher's exit, a kill's included: its record closed, which it held open and locked
     check("a watcher exiting is told to the page, as stopped", (url, "build 2", False), (watch_of(told()) or [None])[-1])

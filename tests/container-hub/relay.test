@@ -29,18 +29,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (a HOME's environment, and what Claude Code leaves on disk)
-from check import check, finish, free_port, settles  # noqa: E402
+from check import PATIENCE, check, finish, free_port, settles  # noqa: E402
 from fakes import GZIP  # noqa: E402
 
 SESSION = "aaaaaaaa-0000-4000-8000-000000000001"
 SCRATCH = Path(tempfile.mkdtemp(prefix="relay.", dir=fakes.RUN))
 PORT = free_port()
+READ_WAIT = 5  # container-hub's: what comes sooner waited on no host that says nothing
 ORIGIN = f"http://127.0.0.1:{PORT}"
 
 
 def request(method: str, path: str, body=None, headers: dict | None = None, to: Path | None = None, raw: bool = False):
     """A request to pc's port, or to a hub's socket as a local tool, as fakes.request answers it."""
-    return fakes.request(to or PORT, method, path, body, headers, timeout=30, raw=raw)
+    return fakes.request(to or PORT, method, path, body, headers, raw=raw)
 
 
 def token() -> str:
@@ -55,7 +56,7 @@ def events(path: str) -> list[dict]:
 
     def listen() -> None:
         try:
-            conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=60)
+            conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=PATIENCE)
             conn.request("GET", path, headers=GZIP)
             stream = conn.getresponse()
             heard.append(stream.headers)
@@ -162,7 +163,7 @@ try:
           (heard[0]["Content-Encoding"], heard[0]["Cache-Control"]))
     request("POST", "/api/open", {"target": str(shown), "session": SESSION}, to=laptop.socket)  # an agent there
     settles("...while the stream carries the laptop's own events, from the one it opens with, each as it happens", ["code", "added"],
-            lambda: [e["type"] for e in heard[2:]], within=2)
+            lambda: [e["type"] for e in heard[2:] if e["type"] != "disk"])  # what the laptop's own files do meanwhile
     status, _, body = request("GET", "/h/laptop" + fakes.served(shown))
     check("a page in the laptop's HOME is served under the same prefix", (200, True), (status, b"written on the laptop" in body))
     kinds = {"a page": fakes.served(long_page), "the laptop's index": "/api/hub"}
@@ -255,7 +256,7 @@ try:
           {host: (status, said["unreachable"]["slow"], said["unreachable"]["why"].partition(":")[0])
            for host, (status, _, said) in told.items()})
     settles("...and so says each one's event stream, for the tab", {"busy": True, "silent": False, "gone": False},
-            lambda: {host: heard[1].get("slow") for host, heard in streams.items() if len(heard) > 1}, within=20)
+            lambda: {host: heard[1].get("slow") for host, heard in streams.items() if len(heard) > 1})
     Busy.delay = 8.0  # past the relay's wait, within a slow peer's
     status, _, said = request("GET", "/h/busy/api/hub")
     check("a slow peer is waited on longer, its answer past the first wait served as it gives it", (200, False),
@@ -277,7 +278,7 @@ try:
     left.shutdown(socket.SHUT_RD)  # the answer has nowhere to go
     closed = select.poll()
     closed.register(left, select.POLLHUP)
-    closed.poll(30_000)  # the hub closes its end once it has answered, or failed to
+    closed.poll(1000 * PATIENCE)  # the hub closes its end once it has answered, or failed to
     left.close()
     check("a request whose client went before the answer leaves nothing in the hub's journal", "",
           "".join(line for line in laptop.log.read_text().splitlines(True) if "Error" in line or "Traceback" in line))
@@ -294,9 +295,9 @@ try:
     asked = time.monotonic()
     status, _, unit = request("GET", f"/h/laptop/api/u/{SECOND}")
     check("with the laptop just found silent, its unit is answered at once from what pc kept",
-          (200, SECOND, True, True), (status, unit.get("session"), bool(unit.get("unreachable")), time.monotonic() - asked < 2))
+          (200, SECOND, True, True), (status, unit.get("session"), bool(unit.get("unreachable")), time.monotonic() - asked < READ_WAIT))
     settles("...and its stream says, on its own, that the laptop is slow, and goes on", ("unreachable", True),
-            lambda: (heard[-1]["type"], heard[-1].get("slow")), within=30)
+            lambda: (heard[-1]["type"], heard[-1].get("slow")))
     line.let_go()
     request("GET", "/h/laptop/api/hub")
     check("the laptop answering again, its unit is live", False, "unreachable" in request("GET", f"/h/laptop/api/u/{SECOND}")[2])

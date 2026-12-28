@@ -120,7 +120,7 @@ def sessions(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[
     model.shutdown()
     model.server_close()
     try:
-        awaited(within=20)
+        awaited()
     finally:
         shutil.rmtree(sockets)
 
@@ -175,7 +175,7 @@ def test_a_running_session_is_told_of_its_jobs_end_once_its_conversation_holds_i
 def test_a_session_closed_around_its_jobs_end_hears_of_it_once(sessions: Sessions, own_home: Path, closing: Callable[..., None]) -> None:
     meta, transcript = with_a_job(sessions, own_home)
     closing(sessions, own_home, meta["session"])
-    subprocess.run(["job", "wait", "resumed-check", "--deadline", "30"], check=True, capture_output=True)
+    subprocess.run(["job", "wait", "resumed-check", "--deadline", "120"], check=True, capture_output=True)
     sessions.until(lambda: not Path("/proc", sessions.pid).exists(), "end of agy")
     sessions.start("--conversation", meta["session"])
     sessions.until(lambda: not Path("/proc", meta["pid"]).exists(), "end of the job's runner")

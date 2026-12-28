@@ -62,7 +62,7 @@ with sync_playwright() as pw:
     # the row the anchor opened asks for its graph, which is when the engine is fetched: by the end
     # of the wait it has drawn, or the panel says it could not load
     try:
-        page.wait_for_selector(".side .mermaid svg, #gunloaded:not([hidden])", timeout=10_000)
+        page.wait_for_selector(".side .mermaid svg, #gunloaded:not([hidden])", timeout=120_000)
     except TimeoutError:
         pass  # counted as no graph below
     out["cdn"] = cdn(failed)
@@ -74,7 +74,7 @@ with sync_playwright() as pw:
         """Wait until the page says what a click started is done: a toast shown, a drawing settled.
         One that never comes is what the checks below are there to catch, so the wait ends quietly."""
         try:
-            page.wait_for_function(settled, timeout=30_000)
+            page.wait_for_function(settled, timeout=120_000)
         except TimeoutError:
             pass
     out["names"] = page.evaluate("""

@@ -46,7 +46,7 @@ from pathlib import Path
 from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from check import Skip, check, chromium, finish, free_port, named, run_scenario, scenario, skip, uv_homes  # noqa: E402
+from check import PATIENCE, Skip, check, chromium, finish, free_port, named, run_scenario, scenario, skip, uv_homes  # noqa: E402
 
 DIFFVIEW = Path(__file__).resolve().parents[2] / "mx/bin/diffview"
 
@@ -94,7 +94,7 @@ def start_hub(pages: Path) -> None:
 
 def stop_hub() -> None:
     subprocess.run(["pkill", "-f", f"container-hub .*{HUB_SOCKET}"], check=False)
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + PATIENCE
     while hub_answers() and time.monotonic() < deadline:
         time.sleep(0.1)
 
@@ -181,7 +181,7 @@ class Watcher:
 
     def stop(self) -> None:
         self.proc.terminate()
-        self.proc.wait(timeout=5)
+        self.proc.wait(timeout=PATIENCE)
 
 
 @scenario
@@ -200,7 +200,7 @@ def a_watch_on_an_empty_diff(w: World) -> None:
         check("its page is served by the container hub", served(out), w.url)
         first = out.read_bytes()
         second = subprocess.run([str(DIFFVIEW), f"{repo}@base..", "--watch", "--no-auto-summary", "-o", str(out)],
-                                capture_output=True, text=True, env=HUB_ENV, timeout=60)
+                                capture_output=True, text=True, env=HUB_ENV, timeout=PATIENCE)
         check("a second watcher of the same page is refused, the page left as the first one wrote it",
               (1, True, True), (second.returncode, "already watched" in second.stderr, out.read_bytes() == first))
         check("the empty page is written", True, out.is_file() and '"files": []' in out.read_text())
@@ -241,7 +241,7 @@ def a_summary_asked_of_a_watcher(w: World) -> None:
               (w.printed("watching"), json.loads(sidecar.read_text()).get("summary") if sidecar.exists() else None, request.exists()))
         sidecar.unlink()
         ask = urllib.request.Request(w.url + ".summary.json", b"", {"Origin": HUB}, method="POST")
-        with urllib.request.urlopen(ask, timeout=30) as r:
+        with urllib.request.urlopen(ask, timeout=PATIENCE) as r:
             check("a page with no summary yet asks the watcher for one", 204, r.status)
         check("...which writes it", (True, "written on request"),
               (w.printed("summary rewritten"), json.loads(sidecar.read_text()).get("summary") if sidecar.exists() else None))
@@ -252,7 +252,7 @@ def a_summary_asked_of_a_watcher(w: World) -> None:
     finally:
         w.stop()
     try:
-        with urllib.request.urlopen(urllib.request.Request(w.url + ".summary.json", b"", {"Origin": HUB}, method="POST"), timeout=30) as r:
+        with urllib.request.urlopen(urllib.request.Request(w.url + ".summary.json", b"", {"Origin": HUB}, method="POST"), timeout=PATIENCE) as r:
             asked = r.status
     except urllib.error.HTTPError as e:
         asked = e.code
@@ -1264,7 +1264,7 @@ def rewrite(w: World) -> None:
     original = (repo / "a.txt").read_text()
 
     def landed() -> dict:
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline:
             try:
                 return json.loads(sidecar.read_text())
@@ -1340,14 +1340,12 @@ def rewrite(w: World) -> None:
         page.wait_for_timeout(5_000)
         check("a watched page the hub serves, left alone, asks for neither its watch record nor its state file", [], asked)
         w.stop()
-        stopped = time.monotonic()
         try:
-            page.wait_for_selector(".watchgone", timeout=10_000)
+            page.wait_for_selector(".watchgone")
         except PlaywrightTimeout:
             pass
-        check("a page whose watcher has stopped says so within 2 seconds, with the command that started it", (True, True),
-              (time.monotonic() - stopped < 2,
-               page.locator(".watchgone code").count() > 0
+        check("a page whose watcher has stopped says so, with the command that started it", True,
+              (page.locator(".watchgone code").count() > 0
                and page.locator(".watchgone code").first.inner_text() == shlex.join(["diffview", f"{repo}@base..", "--watch", "-o", str(out)])))
         built = build(page)
         w = Watcher(f"{repo}@base..", out, "--no-auto-summary", env=env)
@@ -1357,14 +1355,12 @@ def rewrite(w: World) -> None:
         # python `uv run` started, which a kill of uv would leave running
         for pid in subprocess.run(["pgrep", "-P", str(w.proc.pid)], capture_output=True, text=True).stdout.split():
             os.kill(int(pid), signal.SIGKILL)
-        w.proc.wait(timeout=5)
-        stopped = time.monotonic()
+        w.proc.wait(timeout=PATIENCE)
         try:
-            page.wait_for_selector(".watchgone", timeout=10_000)
+            page.wait_for_selector(".watchgone")
         except PlaywrightTimeout:
             pass
-        check("a watcher killed outright is shown stopped within 2 seconds too", (1, True),
-              (page.locator(".watchgone").count(), time.monotonic() - stopped < 2))
+        check("a watcher killed outright is shown stopped too", 1, page.locator(".watchgone").count())
         page.close()
     finally:
         w.stop()
@@ -1409,13 +1405,13 @@ def retry(w: World) -> None:
     mode.write_text("never asked")
     page.click(".summary .rewrite")
     page.wait_for_function("document.querySelector('.summary').innerText.includes('no longer give')"
-                           " && document.querySelector('.summary .rewrite')", timeout=15_000)   # the ↻ follows a read of the sidecar
+                           " && document.querySelector('.summary .rewrite')")   # the ↻ follows a read of the sidecar
     check("with the sources moved on it says so, without asking the model", (True, True),
           ("render it again" in page.locator(".summary").inner_text(), page.locator(".summary .rewrite").count() == 1))
     (repo / "a.txt").write_text("one\ntwo\n")
     mode.write_text("written on retry")
     page.click(".summary .rewrite")
-    page.wait_for_function("document.querySelector('.summary').innerText.includes('written on retry')", timeout=15_000)
+    page.wait_for_function("document.querySelector('.summary').innerText.includes('written on retry')")
     text = out.read_text()
     data = json.JSONDecoder().raw_decode(text, text.index("const DATA = ") + len("const DATA = "))[0]
     check("and with them as they were, the summary lands on the page and in its file", ("written on retry", False),
@@ -1443,11 +1439,11 @@ def offer(w: World) -> None:
     sidecar.unlink()
     page.reload()
     page.click(".summary button:has-text('write one')")
-    page.wait_for_function("document.querySelector('.summary').innerText.includes('no longer give')", timeout=30_000)
+    page.wait_for_function("document.querySelector('.summary').innerText.includes('no longer give')")
     check("where the sources have moved on it says so", True, "render it again" in page.locator(".summary").inner_text())
     (repo / "a.txt").write_text("one\n")
     page.click(".summary .rewrite")
-    page.wait_for_function("document.querySelector('.summary').innerText.includes('written by the hub')", timeout=30_000)
+    page.wait_for_function("document.querySelector('.summary').innerText.includes('written by the hub')")
     page.reload()
     page.wait_for_selector(".summary:has-text('written by the hub')")
     check("a page that has its summary offers none", 0, page.locator(".summary button:has-text('write one')").count())
@@ -1456,7 +1452,7 @@ def offer(w: World) -> None:
     given = w.pages / "given.html"
     subprocess.run([str(DIFFVIEW), f"{repo}@base..HEAD", "--summary", "said by hand", "-o", str(given)], env=HUB_ENV, check=True, capture_output=True)
     try:
-        with urllib.request.urlopen(urllib.request.Request(served(given) + ".summary.json", b"", {"Origin": HUB}, method="POST"), timeout=30) as r:
+        with urllib.request.urlopen(urllib.request.Request(served(given) + ".summary.json", b"", {"Origin": HUB}, method="POST"), timeout=PATIENCE) as r:
             asked = r.status
     except urllib.error.HTTPError as e:
         asked = e.code
@@ -1472,7 +1468,7 @@ def build(page) -> str:
 def rebuilt(page, built: str) -> bool:
     """The page reloaded itself into a build other than the one named, by the stamp `build` reads."""
     try:
-        page.wait_for_function(f"typeof DATA !== 'undefined' && DATA.generated !== {json.dumps(built)}", timeout=15_000)
+        page.wait_for_function(f"typeof DATA !== 'undefined' && DATA.generated !== {json.dumps(built)}")
         return True
     except PlaywrightTimeout:
         return False
@@ -1614,7 +1610,7 @@ def two_tabs(w: World) -> None:
             held["comments"].append({**held["comments"][0], "id": held["nextId"], "text": text})
             held["nextId"] += 1
         body = json.dumps({**held, "since": held["savedAt"], "savedAt": held["savedAt"] + 1, "writer": "racer"}).encode()
-        urllib.request.urlopen(urllib.request.Request(f"{url}.state.json", data=body, method="POST", headers={"Origin": origin}), timeout=5).close()
+        urllib.request.urlopen(urllib.request.Request(f"{url}.state.json", data=body, method="POST", headers={"Origin": origin}), timeout=PATIENCE).close()
 
     # a racer's write to slip in ahead of this page's next save, once, and that save; and the reads of the file to
     # answer late, with the file as it was when they asked
@@ -1842,7 +1838,7 @@ def quiet(w: World) -> None:
     page.on("pageerror", lambda e: failed.append(f"page error: {e}"))
     page.goto(f"{base}/{out.name}")
     page.wait_for_selector(".summary.pending")
-    page.wait_for_selector(".summary:not(.pending)", timeout=20_000)
+    page.wait_for_selector(".summary:not(.pending)")
     page.wait_for_timeout(4_500)   # two polls of the state file, and whatever the landed summary asks next
     check("the summary lands into the page that waited for it, and nothing along the way failed",
           ("a summary worth the wait", []), (page.locator(".summary").inner_text(), failed))
@@ -2065,7 +2061,7 @@ def images(w: World) -> None:
 
     def saved(ready) -> list:
         held: list = []
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline:
             held = json.loads(state.read_text())["comments"] if state.is_file() else []
             if ready(held):

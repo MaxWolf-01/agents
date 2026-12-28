@@ -2963,7 +2963,7 @@ def test_a_remote_that_answers_nothing_is_given_up_on_and_the_commit_waits(
         said = run(machine.code, "sync")
         assert said.code == 0 and "did not answer (no answer in 1s)" in said.err, said.said
         assert ("1 commit(s) of main wait here" in said.err) == waits, said.said
-        awaited("sleep 600", within=10)
+        awaited("sleep 600")
     assert upstream(origin, "agent") == before
 
 

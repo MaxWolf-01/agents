@@ -129,7 +129,7 @@ def test_a_session_that_ends_commits_its_records_and_nothing_else(
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(ended(worked_example))))
     monkeypatch.setattr(sys, "argv", ["end_hook.py"])
     end_hook.main()
-    awaited(f"{end_hook.__file__} commit", within=10)
+    awaited(f"{end_hook.__file__} commit")
     started, came = [json.loads(line) for line in attended.read_text().splitlines()]
     assert (started["why"], started["directory"], started["ended"]) == ("commit started", str(worked_example), "prompt_input_exit")
     assert came["session_id"] == worked_example.name and came["committed"].startswith("committed ")
