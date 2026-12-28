@@ -276,7 +276,7 @@ def laptop(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> dict:
 
 def test_an_act_by_id_alone_finds_the_peer_the_item_waits_on(w: InProcess, typed: list[str], laptop: dict, monkeypatch: pytest.MonkeyPatch) -> None:
     asked: list[tuple] = []
-    tokens = iter(["old", "new"])  # the peer started anew since its token was read
+    tokens = iter(["old", "older", "new"])  # the peer started anew since its token was read
 
     def request(host, method, target, headers, body, timeout):
         if target == "/api/token":
@@ -288,8 +288,9 @@ def test_an_act_by_id_alone_finds_the_peer_the_item_waits_on(w: InProcess, typed
 
     monkeypatch.setattr(w.hub.peers, "peer_request", request)
     body = {"id": f"{THEIRS}/Q2", "act": "later", "until": "tonight"}
+    assert w.hub.acts.act(body)[0] == 403, "one that refuses the token it gave anew is not asked a third time"
     assert w.hub.acts.act(body) == (200, {"ok": True})
-    assert asked == [("laptop", "POST", "/api/queue", token, body) for token in ("old", "new")]
+    assert asked == [("laptop", "POST", "/api/queue", token, body) for token in ("old", "older", "older", "new")]
     assert act(w, "nobody/Q1", "skip")[1]["waits"][f"{THEIRS}/Q2"] == "Theirs?"
 
     def silent(*_):
@@ -315,6 +316,12 @@ def test_a_review_hub_keeps_every_act_to_itself(w: InProcess, typed: list[str], 
     assert (status, said["mark"]["act"], w.hub.acts.review_marks("laptop", laptop)) == (200, "skip", {f"{THEIRS}/Q2": said["mark"]})
     assert (typed, marks(w)) == ([], {})
     assert (act(w, TODO, "skip")[0], typed) == (200, [])
+
+
+def test_the_command_says_where_no_hub_answers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(command, "SOCKET", tmp_path / "hub.sock")
+    assert command.act_from_shell(command.Act(TODO, "skip")) == 1
+    assert capsys.readouterr().err == f"container-hub act: no container hub answers at {tmp_path}/hub.sock\n"
 
 
 @pytest.fixture
@@ -346,14 +353,11 @@ def test_the_command_does_each_act_and_says_what_became_of_the_item(w: InProcess
     assert shell(LANDLORD, "later", "--until", "a week", "--past-deadline")[0] == 0
 
 
-def test_the_command_says_why_it_was_refused_and_what_waits(w: InProcess, shell: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_command_says_why_it_was_refused_and_what_waits(w: InProcess, shell: Callable) -> None:
     code, out, err = shell("nobody/Q1", "skip")
     assert (code, out) == (1, "")
     assert err.splitlines() == ["container-hub act: nothing with the id 'nobody/Q1' waits", f"  {QUESTION}  Which layout does the picker take?",
                                 f"  {TODO}  Upload the raw logs", f"  {LANDLORD}  Reply to the landlord"]
-    monkeypatch.setattr(command, "hub_ask", lambda *_, **__: (0, b""))
-    code, out, err = shell(TODO, "skip")
-    assert (code, out, "no container hub answers at" in err) == (1, "", True)
 
 
 MOVES = st.lists(st.tuples(st.sampled_from([TODO, LANDLORD]), st.sampled_from([
