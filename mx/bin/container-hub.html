@@ -1152,12 +1152,12 @@ document.body.classList.toggle("phone", phone()); // before the first read of th
 
 // A change made here waits on the hub. It stays laid over every state read until a read that started after
 // the hub answered it, which holds it already. One the hub never got is sent again once the hub is back; one
-// it refused goes with the next read.
+// it refused goes with the next read. Laid over many times, it is given the one moment it was made at.
 const pending = new Set();
 function local(change, what, body, then = null) {
-  const p = { change, what, body, then, answered: null, unsent: false };
+  const at = now(), p = { change: (s) => change(s, at), what, body, then, answered: null, unsent: false };
   pending.add(p);
-  change(state);
+  p.change(state);
   renumber(state);
   send(p);
 }
@@ -1884,9 +1884,9 @@ function pinTo(U, place) {
   const u = unit(U);
   if (!u?.session || u.unreachable) return note(`${u?.title ?? U} cannot be pinned: ${u?.unreachable ? "its host does not answer" : "it has no session"}`);
   const holder = place && state.units.find((x) => x.place === place && x.unit !== U);
-  local((s) => {
+  local((s, at) => {
     for (const x of s.units) {
-      if (x.unit === U) Object.assign(x, place ? { pinned: { place, at: now() }, dismissed: false, unlisted: false } : { pinned: null });
+      if (x.unit === U) Object.assign(x, place ? { pinned: { place, at }, dismissed: false, unlisted: false } : { pinned: null });
       else if (place && x.pinned?.place === place) x.pinned = null;
     }
   }, place ? "pin" : "unpin", place ? { unit: U, place } : { unit: U });
@@ -1972,10 +1972,10 @@ function userOpen(a, U) {
   U = U ?? current ?? unit(a.group)?.unit ?? numbered()[0]?.unit ?? "loose";
   const id = vid(U, a.mid ?? a.id);
   ownOpens.set(id, performance.now());
-  local((s) => {
+  local((s, at) => {
     const m = s.members.find((x) => x.id === id);
-    if (m) Object.assign(m, { closed: false, at: now(), by: "user" });
-    else s.members.push({ id, mid: a.mid ?? a.id, url: a.url, group: U, ticket: a.ticket, kind: a.kind, lane: a.lane, title: a.title, first: now(), at: now(), by: "user", closed: false });
+    if (m) Object.assign(m, { closed: false, at, by: "user" });
+    else s.members.push({ id, mid: a.mid ?? a.id, url: a.url, group: U, ticket: a.ticket, kind: a.kind, lane: a.lane, title: a.title, first: at, at, by: "user", closed: false });
   }, "open", { unit: U, target: a.url, title: a.title, by: "user" });
   apply({ select: id });
   if (U !== current) frameUnit(U);
@@ -2221,7 +2221,7 @@ function close(id) {
   const el = document.querySelector(`[data-trellis-part="panel"][data-panel="${CSS.escape(view.panelId)}"]`);
   const r = el?.getBoundingClientRect();
   const member = state.members.find((x) => x.id === id);
-  if (member) local((s) => { const m = s.members.find((x) => x.id === id); if (m) Object.assign(m, { closed: true, closed_at: now() }); }, "close", { unit: member.group, id: member.mid });
+  if (member) local((s, at) => { const m = s.members.find((x) => x.id === id); if (m) Object.assign(m, { closed: true, closed_at: at }); }, "close", { unit: member.group, id: member.mid });
   apply();
   // another unit's panel taking the keyboard would take the camera, and you with it, into that unit
   const U = view.params.group;
