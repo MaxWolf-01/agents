@@ -37,7 +37,8 @@ def asked(w: fakes.World) -> dict:
 
     own = os.getpid(), fakes.SELF_STARTED
     w.job("a-wait", one, agent=own, until_stopped=True, command="job wait b\n --deadline 5", started="2026-11-01T09:00:00+00:00")
-    w.job("b-call", one, waits=False, call=True, returned=True, as_="make test", origin=other, started="2026-11-01T09:01:00+00:00")
+    w.job("b-call", one, waits=False, call=True, returned=True, as_="make test", origin=other,
+          command="bash -c 'make test\nwaits=2026-11-01T09:00:00Z\n'", started="2026-11-01T09:01:00+00:00")
     w.job("b-of-a-spawned-agent", other, waits=False, origin=one, origin_agent=own, started="2026-11-01T09:01:30+00:00")
     w.job("c-call-in-its-window", one, call=True)
     w.job("d-ended", one, ended=True)

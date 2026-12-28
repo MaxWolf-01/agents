@@ -460,7 +460,7 @@ check "and the log holds a copy of what the pane showed" \
 passphrase: 
 read 7 characters" "$(tr -d '\r' < "$JOB_STATE_DIR/jt-tty/log")"
 
-# --- a command that asks for the terminal waits on max as a --tty job does
+# --- a command that asks for the terminal waits on max, without --tty too
 
 # The kernel stops a command that reads from a terminal it does not hold, or changes its settings: the job is then
 # marked as waiting on max, its prompt is answered in its pane, and a call returns at once.
@@ -1495,8 +1495,8 @@ told jt-ctrlz-asks
 check "and once the command was continued and has ended, the agent hears of that end alone, with its exit" \
     "4|Job jt-ctrlz-asks ended with exit 4 after … s" "$(exit_in jt-ctrlz-asks)|$(heard | sed 's/: `.*//')"
 # Stopped by a signal where it never asked: Ctrl-Z in the pane goes to the runner then.
-"$job" run jt-stop-asks -- bash -c 'echo $$ > "$0"; stty echo < /dev/tty; read -r -p "answer: " a < /dev/tty' "$scratch/stop-asks" >/dev/null
-await jt-stop-asks "answer:"
+"$job" run jt-stop-asks -- bash -c 'echo $$ > "$0"; read -r -p "answer: " a < /dev/tty' "$scratch/stop-asks" >/dev/null
+at_answer jt-stop-asks
 press_ctrlz jt-stop-asks "$(runner jt-stop-asks)"
 "$job" run jt-stop-plain -- bash -c 'echo $$ > "$0"; echo ready; while :; do sleep 0.1; done' "$scratch/stop-plain" >/dev/null
 await jt-stop-plain ready

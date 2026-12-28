@@ -232,7 +232,6 @@ def test_no_other_job_waits_on_the_user(w: InProcess) -> None:
         w.opened(note_of(w, session), session)
     w.registered(STRANGER)
     w.job("build", STRANGER, waits=False, command="make")
-    w.job("script", STRANGER, waits=False, command="bash -c 'echo one\nwaits=2026-11-01T09:00:00Z\n'")
     w.job("done", STRANGER, ended=True)
     w.job("killed", STRANGER, pid=fakes.NO_PROCESS)
     w.job("ownerless", None)

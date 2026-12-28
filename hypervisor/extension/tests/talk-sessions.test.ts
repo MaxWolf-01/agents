@@ -38,7 +38,7 @@ const sessions = async (t: Parameters<typeof queue>[0]) => (await queue(t)).sess
 test("each open session is told once, under what it waits for, its question first in the queue's order", async (t) => {
 	const told = overview(await sessions(t), ["bbbb2222-0000-4000-8000-000000000000/Q1", "aaaa1111-0000-4000-8000-000000000000/Q1"]).split("\n");
 	const after = (heading: RegExp) => told.slice(told.findIndex((line) => heading.test(line)) + 1).slice(0, 4);
-	assert.match(after(/^Held up in their own window.*: 1\.$/)[0]!, /id dddd: Move the photos/);
+	assert.equal(after(/^Held up in their own window.*: 1\.$/)[0], "- id dddd: Move the photos. a job of its own waits on him");
 	assert.deepEqual(after(/^Standing still until he answers.*: 4\.$/), ["- p2x9: Search page. asks: Which index first?", "- k7m4: Upload retries. asks: Does a third failure tell the user?", "- z3z3: Triage form. asks: Merge the intake form?", "- id fafa: Phone form. asks: Which field first?"]);
 	assert.match(after(/^At work now: 1\.$/)[0]!, /id cccc: Login by key\. asks: Which key\? \(and 1 more\); Tests run/);
 	assert.deepEqual(after(/wanting nothing of him.*: 2\.$/), ["- id eeee: Old colours", "- id abcd: Old photos, on pc"]);

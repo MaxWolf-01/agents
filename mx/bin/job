@@ -47,8 +47,9 @@
 #          of the pane. Each step that needs what the answer unlocks goes into
 #          the one command, since an unlock does not reach the next job. An
 #          agent reads the pane with `job log`, which redacts what looks like a
-#          secret, where tmux's own capture does not. Where an agent started the job, the pane first says
-#          which session asks, by its id; without --tty, once the command asks.
+#          secret, where tmux's own capture does not. Where an agent started
+#          the job, the pane first says which session asks, by its id; without
+#          --tty, once the command asks.
 #          Either way a job waits for the user from an ask to their answer
 #          (Asks, below).
 #          --until-stopped says the command never ends by itself, as a server
@@ -179,7 +180,8 @@
 #     another login take over the agent it asks.
 #   - Any other ssh -t, one that shares another's connection (ControlPath) or
 #     is piped into another command among them, begins a typed ask as it starts,
-#     whether or not anything behind it asks. Unmarked there: every prompt after the first Enter.
+#     whether or not anything behind it asks. Unmarked there: every prompt
+#     after the first Enter.
 #
 # Messages. A job started by an agent tells that agent how it goes, through
 # mx's `session-message`, found on the caller's PATH: once when it ends, and
@@ -243,7 +245,8 @@
 #   meta     written by the runner on entry, one key=value per line: pid,
 #            born (the boot and the clock tick the runner started at, which
 #            tell it from a later process with its pid), started, cwd,
-#            awake, waits (since when the job waits for the user, else empty), asks
+#            awake, waits (since when the job waits for the user, else empty; it
+#            waits only while it has no status file and its runner lives), asks
 #            (typed or touch, what it waits for, else empty),
 #            until_stopped (1 for --until-stopped, else 0),
 #            only_failure (1 for --only-failure, else 0),

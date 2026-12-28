@@ -396,12 +396,13 @@ def test_an_ssh_of_whose_asks_nothing_tells_waits_from_its_start(desk: Desk, why
 def test_a_notification_going_up_as_the_job_ends_goes_with_it(desk: Desk) -> None:
     notify = desk.at / "bin/notify"
     notify.write_text(notify.read_text() + f'close $f; select undef, undef, undef, 0.05 while $ARGV[0] eq "raise" && -e "{desk.at}/busy";\n')
-    desk.run("cut", 'read -r -s -p "a " a; read -r -s -p "b " b')
+    desk.run("cut", 'trap "exit 3" TERM; read -r -s -p "a " a; read -r -s -p "b " b')
     desk.begins("cut", "its first prompt")
     desk.go("busy")
     desk.types("x", "Enter")
     until("max is being told of the second", lambda: len(desk.raised()) == 2)
-    desk.job("stop", "cut")
+    stopped = desk.job("stop", "cut")
+    assert (stopped.returncode, (desk.jobs / "cut/status").read_text().split()[0]) == (0, "exit=3")
     assert not desk.shown()
 
 
