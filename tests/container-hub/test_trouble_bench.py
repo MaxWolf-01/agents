@@ -1,0 +1,173 @@
+"""Fast checks of trouble-bench's judging, machine-crowding detection, formatting, and limit refusal."""
+
+from pathlib import Path
+
+import pytest
+
+from check import bin_module
+
+tb = bin_module("trouble-bench", "trouble_bench", Path(__file__).resolve().parent)
+
+
+def test_silences_merges_unanswered_asks_and_marks_trailing_gap_only_past_limit() -> None:
+    asks = [
+        (0.0, 0.1, True),
+        (0.3, 1.3, False),
+        (1.4, 2.5, False),
+        (2.6, 4.0, True),
+        (4.2, 8.2, False),
+    ]
+    got = tb.silences(asks, most=3.0)
+    assert [(round(r.start, 1), round(r.end, 1), r.done) for r in got] == [
+        (0.0, 0.1, True),
+        (0.3, 4.0, True),
+        (4.2, 8.2, False),
+    ]
+    # A probe started just before the window ended is not an outage.
+    boundary = tb.silences([(0.0, 0.1, True), (5.0, 5.02, False)], most=3.0)
+    assert boundary[-1].done is True
+    assert tb.mark(boundary, 3.0) == "held"
+
+
+def test_crowded_detects_foreign_work_and_ignores_bench_own_busy_load() -> None:
+    # Bench's own busy spinners saturate pinned cores: idle is 0, but foreign is ~0.
+    own_load = [tb.Machine(0.0, 1.0, idle=0.0, foreign=0.1), tb.Machine(1.0, 2.0, idle=0.0, foreign=0.2)]
+    assert tb.crowded(0.0, 2.0, own_load, cores=4) is False
+
+    # Other work saturates pinned cores (> 1 of 4 cores foreign, < 1 core idle) for over half the span.
+    other_work = [
+        tb.Machine(0.0, 0.4, idle=2.0, foreign=0.2),
+        tb.Machine(0.4, 1.6, idle=0.2, foreign=2.5),
+        tb.Machine(1.6, 2.0, idle=2.0, foreign=0.2),
+    ]
+    assert tb.crowded(0.0, 2.0, other_work, cores=4) is True
+
+    # Other work uses > 1 core, but pinned cores still have > 1 core idle: not crowded.
+    plenty_idle = [tb.Machine(0.0, 2.0, idle=1.5, foreign=1.5)]
+    assert tb.crowded(0.0, 2.0, plenty_idle, cores=4) is False
+
+
+def test_mark_separates_held_broke_and_untold() -> None:
+    assert tb.mark([tb.Reading(0, 0.4), tb.Reading(1, 1.9)], 1.0) == "held"
+    assert tb.mark([tb.Reading(0, 0.4), tb.Reading(1, 2.5, crowded=False)], 1.0) == "broke"
+    assert tb.mark([tb.Reading(0, 0.4), tb.Reading(1, 2.5, crowded=True)], 1.0) == "untold"
+    assert tb.mark([tb.Reading(0, 10.0, done=False, crowded=False)], 1.0) == "broke"
+    assert tb.mark([tb.Reading(0, 10.0, done=False, crowded=True)], 1.0) == "untold"
+    # One uncrowded breach still breaks the check even if another breach was crowded.
+    assert tb.mark([tb.Reading(0, 2.0, crowded=True), tb.Reading(2, 4.0, crowded=False)], 1.0) == "broke"
+
+
+def test_named_filters_ordinary_and_expected_log_lines() -> None:
+    log = "\n".join([
+        "container-hub on /tmp/hub.sock, at http://127.0.0.1:8377/, state in /tmp/state",
+        "running again: container-hub changed on disk",
+        "peer far did not answer in time",
+        "starting from nothing: what the hub last read is not to be read (KeyError: 'context')",
+        "",
+    ])
+    assert tb.named(log, r"\bfar\b") == [
+        "starting from nothing: what the hub last read is not to be read (KeyError: 'context')"
+    ]
+    assert tb.named(log, r"\bfar\b|starting from nothing") == []
+
+
+def test_misled_flags_lost_doubled_and_wrongly_failed_prompts() -> None:
+    pane = "prompt-ok\nprompt-dup\nprompt-dup\nprompt-arrived-failed\n"
+    sent = {
+        "prompt-ok": "ok",
+        "prompt-dup": "ok",
+        "prompt-arrived-failed": "failed",
+        "prompt-lost": "ok",
+        "prompt-honest-fail": "failed",
+    }
+    issues = tb.misled(sent, pane)
+    assert len(issues) == 3
+    assert any("prompt-dup" in s and "2 times" in s for s in issues)
+    assert any("prompt-arrived-failed" in s and "failed and had arrived" in s for s in issues)
+    assert any("prompt-lost" in s and "never arrived" in s for s in issues)
+
+
+def test_judged_and_verdicts_apply_away_slack_and_property_precedence() -> None:
+    # A trouble taking the hub away gives acts +3 s (4 s total) while keeping silences at 3 s.
+    away_row = tb.judged(
+        tb.Row(
+            name="code",
+            readings={
+                "fresh": [tb.Reading(0.0, 3.2)],
+                "api": [tb.Reading(0.0, 2.8)],
+            },
+        ),
+        away=True,
+    )
+    assert away_row.marks["fresh"] == "held"
+    assert away_row.marks["api"] == "held"
+
+    # Same 3.2 s without away breaks P1, and rest > 1% breaks P6.
+    calm_row = tb.judged(
+        tb.Row(
+            name="calm",
+            readings={"fresh": [tb.Reading(0.0, 3.2, crowded=True)], "click": [tb.Reading(0.0, 0.2)]},
+            rest=0.025,
+        ),
+        away=False,
+    )
+    assert calm_row.marks["fresh"] == "untold"
+    assert calm_row.marks["rest"] == "broke"
+    assert tb.verdicts([away_row.marks, calm_row.marks]) == {
+        "P1": "untold",
+        "P3": "held",
+        "P5": "held",
+        "P6": "broke",
+        "P7": "held",
+    }
+
+
+def test_table_plain_formats_marks_and_unfinished_readings() -> None:
+    row = tb.judged(
+        tb.Row(
+            name="peer-silent",
+            readings={"fresh": [tb.Reading(0.0, 10.0, done=False)], "click": [tb.Reading(0.0, 0.3)]},
+            cpu=0.12,
+            mb=84.4,
+            log=["unexpected error"],
+        ),
+        away=False,
+    )
+    tsv = tb.table([row], plain=True).splitlines()
+    assert tsv[0].split("\t")[0] == "trouble"
+    cols = tsv[1].split("\t")
+    assert cols[0] == "peer-silent"
+    assert cols[1] == ">10.0✗"
+    assert cols[3] == "0.3"
+    assert cols[-1] == "1✗"
+
+
+def test_verify_limits_enforces_quota_memory_swap_and_pinning(tmp_path: Path) -> None:
+    cg = tmp_path / "run.scope"
+    cg.mkdir()
+    (cg / "cgroup.procs").write_text("")
+    (cg / "cpu.max").write_text("400000 100000\n")
+    (cg / "memory.max").write_text("4294967296\n")
+    (cg / "memory.swap.max").write_text("0\n")
+
+    assert tb.verify_limits(cg, cores=4, affinity={0, 1, 2, 3}) == cg
+
+    with pytest.raises(SystemExit, match="not pinned"):
+        tb.verify_limits(cg, cores=4, affinity={0, 1, 2, 3, 4})
+
+    (cg / "memory.swap.max").write_text("max\n")
+    with pytest.raises(SystemExit, match="MemoryMax/MemorySwapMax=0"):
+        tb.verify_limits(cg, cores=4, affinity={0, 1, 2, 3})
+    (cg / "memory.swap.max").write_text("0\n")
+
+    (cg / "memory.max").write_text("max\n")
+    with pytest.raises(SystemExit, match="MemoryMax/MemorySwapMax=0"):
+        tb.verify_limits(cg, cores=4, affinity={0, 1, 2, 3})
+    (cg / "memory.max").write_text("4294967296\n")
+
+    (cg / "cpu.max").write_text("max 100000\n")
+    with pytest.raises(SystemExit, match="CPUQuota"):
+        tb.verify_limits(cg, cores=4, affinity={0, 1, 2, 3})
+
+    with pytest.raises(SystemExit, match="--cores must be at least 1"):
+        tb.enter_scope(tb.Args(cores=0))

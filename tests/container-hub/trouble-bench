@@ -146,7 +146,7 @@ def mark(readings: list[Reading], most: float) -> str:
     return "held" if not over else "untold" if all(r.crowded for r in over) else "broke"
 
 
-def silences(asks: list[tuple[float, float, bool]]) -> list[Reading]:
+def silences(asks: list[tuple[float, float, bool]], most: float = SILENT) -> list[Reading]:
     """The times without an answer, from asks one after another, each (asked, ended, answered): from the first ask since the last answer to the next answer."""
     found, since = [], None
     for asked, ended, answered in asks:
@@ -154,7 +154,10 @@ def silences(asks: list[tuple[float, float, bool]]) -> list[Reading]:
         if answered:
             found.append(Reading(since, ended))
             since = None
-    return found if since is None else [*found, Reading(since, asks[-1][1], done=False)]
+    if since is None:
+        return found
+    last = asks[-1][1]
+    return [*found, Reading(since, last, done=last - since <= most)]
 
 
 def named(log: str, expected: str) -> list[str]:
@@ -239,6 +242,27 @@ def table(rows: list[Row], plain: bool) -> str:
 # --- the machine
 
 
+def verify_limits(own: Path, cores: int, affinity: set[int] | None = None) -> Path:
+    """Verify CPU quota, memory cap, swap cap, writable cgroup and CPU pinning on `own`; exit non-zero if any is missing."""
+    try:
+        cpu_max = (own / "cpu.max").read_text().strip().split()
+        mem_max = (own / "memory.max").read_text().strip()
+        swap_file = own / "memory.swap.max"
+        swap_max = swap_file.read_text().strip() if swap_file.exists() else "0"
+    except OSError as e:
+        sys.exit(f"trouble-bench: cannot read cgroup limits ({e}); refusing to start")
+    if not os.access(own / "cgroup.procs", os.W_OK):
+        sys.exit(f"trouble-bench: cgroup {own} is not writable; refusing to start")
+    if not cpu_max or cpu_max[0] == "max":
+        sys.exit(f"trouble-bench: CPUQuota is not set on {own}; refusing to start")
+    if mem_max == "max" or swap_max != "0":
+        sys.exit(f"trouble-bench: MemoryMax/MemorySwapMax=0 is not set on {own}; refusing to start")
+    allowed = os.sched_getaffinity(0) if affinity is None else affinity
+    if len(allowed) > cores:
+        sys.exit(f"trouble-bench: process is not pinned to {cores} cores; refusing to start")
+    return own
+
+
 def enter_scope(args: "Args") -> Path:
     """Ensure the whole run sits inside one systemd user scope with CPUQuota, MemoryMax, MemorySwapMax=0, CPUWeight=20
     and taskset pinning to `args.cores` CPUs; refuse to start if those limits cannot be set."""
@@ -266,22 +290,9 @@ def enter_scope(args: "Args") -> Path:
         )
     try:
         rel = Path("/proc/self/cgroup").read_text().strip().split("::/", 1)[1]
-        own = Path("/sys/fs/cgroup") / rel
-        cpu_max = (own / "cpu.max").read_text().strip().split()
-        mem_max = (own / "memory.max").read_text().strip()
-        swap_file = own / "memory.swap.max"
-        swap_max = swap_file.read_text().strip() if swap_file.exists() else "0"
     except (OSError, IndexError) as e:
-        sys.exit(f"trouble-bench: cannot read cgroup limits ({e}); refusing to start")
-    if not os.access(own / "cgroup.procs", os.W_OK):
-        sys.exit(f"trouble-bench: cgroup {own} is not writable; refusing to start")
-    if cpu_max[0] == "max":
-        sys.exit(f"trouble-bench: CPUQuota is not set on {own}; refusing to start")
-    if mem_max == "max" or swap_max != "0":
-        sys.exit(f"trouble-bench: MemoryMax/MemorySwapMax=0 is not set on {own}; refusing to start")
-    if len(os.sched_getaffinity(0)) > args.cores:
-        sys.exit(f"trouble-bench: process is not pinned to {args.cores} cores; refusing to start")
-    return own
+        sys.exit(f"trouble-bench: cannot read /proc/self/cgroup ({e}); refusing to start")
+    return verify_limits(Path("/sys/fs/cgroup") / rel, args.cores)
 
 
 class Cgroup:
@@ -411,8 +422,10 @@ class Prober:
 
     def between(self, start: float, end: float) -> list[tuple[float, float, bool]]:
         under_way = self.asked
-        asks = [a for a in self.asks if a[0] < end and a[1] > start]
-        return asks + ([(under_way, end, False)] if under_way and under_way < end and not any(a[0] == under_way for a in asks) else [])
+        asks = [(max(a, start), min(b, end), ok) for a, b, ok in self.asks if a < end and b > start]
+        if under_way and under_way < end and not any(a == max(under_way, start) for a, _, _ in asks):
+            asks.append((max(under_way, start), end, False))
+        return asks
 
 
 # --- the second host
@@ -774,7 +787,7 @@ class Work:
     """One round after another of what max does in the hub, each act timed until it is done, also where the tab reloads or the hub is gone in between."""
 
     def __init__(self, bed: Bed):
-        self.bed, self.readings, self.sent = bed, {act: [] for act in ACTS}, {}
+        self.bed, self.readings, self.sent, self.lost_drafts = bed, {act: [] for act in ACTS}, {}, []
         self.turns = itertools.count(1)
 
     def timed(self, act: str, attempt: Callable[[int], object]) -> bool:
@@ -789,7 +802,7 @@ class Work:
         self.readings[act].append(Reading(start, time.monotonic(), done=False))
         return False
 
-    def round(self) -> None:
+    def round(self, away: bool = False) -> None:
         bed, tab, n = self.bed, self.bed.tabs[0], next(self.turns)
         tab.bring_to_front()  # a tab behind another draws nothing
         self.click(tab, churn.sid(1 + 7 * n % max(1, bed.live - 1)))
@@ -797,7 +810,7 @@ class Work:
             tab.evaluate("([s, ms]) => bench.click(s, ms)", [bed.pane, 1000 * GIVE_UP])
         self.timed("jump", lambda ms: self.jump(tab, ms))
         self.timed("paste", lambda ms: self.pasted(tab, ms))
-        self.prompt(tab, f"prompt {id(self) % 10**6}-{n}.")
+        self.prompt(tab, f"prompt {id(self) % 10**6}-{n}.", away=away)
         fresh = bed.context.new_page()
         try:
             self.timed("fresh", lambda ms: self.drawn(fresh, lambda: fresh.goto(bed.origin + "/", wait_until="commit", timeout=ms), ms))
@@ -827,24 +840,48 @@ class Work:
         path = tab.evaluate("(ms) => bench.paste(ms)", ms)
         return bool(path) and Path(path).stat().st_size == 1_800_000
 
-    def prompt(self, tab, words: str) -> None:
-        """Sent once: whether a prompt that failed may be sent again is the user's to say."""
+    def prompt(self, tab, words: str, away: bool = False) -> None:
+        """Sent once per attempt: a failed send must keep its draft and never arrive; where the hub itself is away, the user retries once it returns."""
         bed, start = self.bed, time.monotonic()
-        said = ""
-        try:
-            tab.evaluate("(words) => bench.write(words)", words)
-            mark = tab.evaluate("bench.mark()")
-            start = time.monotonic()
-            tab.keyboard.press("Enter")
-            with bed.heard:
-                bed.heard.wait_for(lambda: words in bed.in_pane(), timeout=GIVE_UP)
-            answer = tab.evaluate("([from, ms]) => bench.answer('/api/type', from, ms)", [mark, 1000 * GIVE_UP])
+        for attempt in itertools.count():
+            text = words if attempt == 0 else f"{words}r{attempt}"
+            left = start + GIVE_UP - time.monotonic()
+            if left <= 0:
+                break
+            try:
+                tab.evaluate("(words) => bench.write(words)", text)
+                mark = tab.evaluate("bench.mark()")
+                sent_at = time.monotonic()
+                if attempt == 0:
+                    start = sent_at
+                tab.keyboard.press("Enter")
+                answer = tab.evaluate("([from, ms]) => bench.answer('/api/type', from, ms)", [mark, max(1, int(1000 * left))])
+            except PlaywrightError:
+                if away:
+                    time.sleep(0.05)
+                    continue
+                self.readings["prompt"].append(Reading(start, time.monotonic(), done=False))
+                return
             said = "" if answer is None else "ok" if answer.get("ok") else "failed"
-        except PlaywrightError:
-            pass
-        arrived = next((at for at, _ in bed.typed if at >= start), None) if words in bed.in_pane() else None
-        self.readings["prompt"].append(Reading(start, arrived or time.monotonic(), done=arrived is not None))
-        self.sent[words] = said
+            self.sent[text] = said
+            if said == "ok":
+                rem = max(0.1, start + GIVE_UP - time.monotonic())
+                with bed.heard:
+                    bed.heard.wait_for(lambda: text in bed.in_pane(), timeout=rem)
+                arrived = next((at for at, _ in bed.typed if at >= sent_at), None) if text in bed.in_pane() else None
+                self.readings["prompt"].append(Reading(start, arrived or time.monotonic(), done=arrived is not None))
+                return
+            if said == "failed":
+                with contextlib.suppress(PlaywrightError):
+                    draft = tab.evaluate("bench.box()?.value ?? ''")
+                    if text not in draft:
+                        self.lost_drafts.append(f"{text!r} disappeared from the box after send failed")
+                if away and start + GIVE_UP - time.monotonic() > 0:
+                    time.sleep(0.05)
+                    continue
+            self.readings["prompt"].append(Reading(start, time.monotonic(), done=False))
+            return
+        self.readings["prompt"].append(Reading(start, time.monotonic(), done=False))
 
 
 # --- the troubles
@@ -1207,13 +1244,14 @@ def under(bed: Bed, name: str, rounds: int) -> Row:
     since, bed.work = bed.hub.log.stat().st_size, Work(bed)
     start = end = time.monotonic()
     took = 0.0
+    away = any(one.away for one in made)
     try:
         with contextlib.ExitStack() as stack:
             going = [stack.enter_context(one.make(bed)) for one in made]
             start, cpu = time.monotonic(), bed.cgroup.cpu("hub")
             try:
                 for n in itertools.count(1):
-                    bed.work.round()
+                    bed.work.round(away=away)
                     spent = time.monotonic() - start
                     if spent > TOO_LONG or n >= rounds and spent >= LASTS and not any(on() for on in going if on):
                         break
@@ -1230,8 +1268,8 @@ def under(bed: Bed, name: str, rounds: int) -> Row:
     row.mb = max((mb for at, mb in bed.sampler.mb if start <= at <= end), default=0.0)
     row.foreign = sum(m.foreign * (m.end - m.start) for m in machine) / max(sum(m.end - m.start for m in machine), 0.001)
     row.log = named(bed.hub.said(since), "|".join(one.expects for one in made if one.expects))
-    row.words = misled(bed.work.sent, bed.in_pane())
-    return judged(row, any(one.away for one in made))
+    row.words = misled(bed.work.sent, bed.in_pane()) + bed.work.lost_drafts
+    return judged(row, away)
 
 
 OFFLINE = "TROUBLE_BENCH_OFFLINE"
