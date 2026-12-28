@@ -3994,7 +3994,7 @@ def what_waits_on_you(w: World) -> None:
     v.keyboard.press("Control+Alt+Space")
     settles("...and both lapse once their item changes: the question is back to start now, the to-do unjudged again",
             (["Which layout does the picker take?"], ["Upload the raw logs, all of them"]),
-            lambda: ([c[0] for c in cards("#queue-overlay.on")], v.evaluate("document.querySelector('#queue-overlay .q')?.textContent.includes('1 not judged') ?"
+            lambda: ([c[0] for c in cards("#queue-overlay.on")], v.evaluate("document.querySelector('#queue-overlay .q')?.textContent.includes('1 not ranked yet') ?"
                                                                             " ['Upload the raw logs, all of them'] : []")))
     judge(Q1={"urgent": 2, "important": 2, "why": "It can wait a day.", "step": ""},
           A1={"urgent": 3, "important": 3, "why": "The logs go on Friday.", "step": "Open the lab machine's disk."})
@@ -4014,6 +4014,64 @@ def what_waits_on_you(w: World) -> None:
             (True, ["Upload the raw logs, all of them", "Which layout does the picker take?"]),
             lambda: ("Dentist" in v.evaluate("document.querySelector('#queue-overlay .q-appts')?.textContent ?? ''"), [c[0] for c in cards("#queue-overlay.on")]))
     v.unroute("**/api/hub")
+
+
+@scenario
+def what_waits_is_ranked_on_a_press(w: World) -> None:
+    """what-waits-is-ranked-hourly-and-on-demand: the queue's rank button says when the next ranking runs, that one runs, and
+    that what ranks is off; a press asks for one, which starts it."""
+    v = w.view
+    record = w.agent / "sessions" / ANSWERING / "turns" / "01.md"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(QUEUE_RECORD.format(todo="Upload the raw logs"))
+    w.pane()
+    (w.scratch / "judgments.json").write_text(json.dumps({f"{ANSWERING}/Q1": {"urgent": 3, "important": 3, "why": "The picker waits on it.", "step": ""}}))
+    state = w.scratch / "ranking.json"
+
+    def stands(**now) -> None:
+        text = json.dumps({"pid": os.getpid(), "started": SELF_STARTED, "last": time.time() - 15000, "next": None, "running": False, "every": 30000} | now)
+        state.with_suffix(".tmp").write_text(text)
+        state.with_suffix(".tmp").replace(state)
+
+    asked = w.scratch / "asked"
+    rank = w.scratch / "rank"
+    rank.write_text(f"#!/bin/sh\n[ -e {w.scratch}/refuses ] && {{ echo 'no tmux server' >&2; exit 1; }}\necho asked >> {asked}\n")
+    rank.chmod(0o755)
+    w.kill_hub()
+    w.hub_args += ["--rank", str(rank)]
+    w.start_hub()
+    v.reload()
+    v.wait_for_function("window.wc && wc.state.units.some((u) => u.asks?.length)", timeout=30000)
+    button = lambda root="#home": v.evaluate(f"(b => b && [b.dataset.state, ...[...b.querySelectorAll('span')].map(s => s.textContent),"
+                                             f" b.querySelector('.full')?.getAttribute('stroke-dasharray').split(' ')[0].split('.')[0] ?? null])"
+                                             f"(document.querySelector('{root} .q-rank'))")
+    v.keyboard.press("Control+Alt+0")
+    settles("with what ranks off, the home's entry says so", "hypervisor off",
+            lambda: w.homepage("h.querySelector('.plist .queue-entry .off')?.textContent"))
+    v.click("#home .queue-entry")
+    settles("...and so does the button", ["off", "rank", "hypervisor off", None], button)
+    v.focus("#home .qv")
+    v.keyboard.press("n")
+    settles("n asks for a ranking, which starts it", ("asked\n", ["running", "asked", None]),
+            lambda: (asked.read_text() if asked.exists() else "", button()))
+    stands(running=True, last=time.time())
+    settles("a ranking under way shows as one, and the entry says nothing of it", (["running", "ranking", "100"], None),
+            lambda: (button(), w.homepage("h.querySelector('.plist .queue-entry .off')?.textContent ?? null")))
+    v.click("#home .q-rank")
+    stands(next=time.time() + 15000)
+    settles("what came since shows as not ranked yet, the ring half full halfway to the next ranking, with when that is",
+            (["", "rank", "in 4 h", "50"], True), lambda: (button(), "1 not ranked yet" in v.inner_text("#home .q-top")))
+    check("a press while one ran asked for no second", "asked\n", asked.read_text())
+    v.keyboard.press("Control+Alt+Space")
+    v.keyboard.press("p")
+    settles("the plan over a unit has the same button, and what came since apart", (["", "rank", "in 4 h", "50"], ["Upload the raw logs"]),
+            lambda: (button("#queue-overlay.on"), v.evaluate("[...document.querySelectorAll('#queue-overlay .qd-unjudged .q-title')].map(t => t.textContent)")))
+    (w.scratch / "refuses").touch()
+    v.click("#queue-overlay .q-rank")
+    settles("a press that could ask for none says why, and may be tried again", (True, ["", "rank", "in 4 h", "50"]),
+            lambda: ("not ranked: no tmux server" in v.evaluate("document.body.innerText"), button("#queue-overlay.on")))
+    stands(last=time.time() - 90000)
+    settles("where nothing came since, no time is named", ["", "rank", "nothing new", "100"], lambda: button("#queue-overlay.on"))
 
 
 GIVE_FILE = """(field, [how, ...names]) => {

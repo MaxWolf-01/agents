@@ -650,3 +650,13 @@ class Watch:
         waiting.register(notices.fd, select.POLLIN)
         waiting.register(self.disk.behind.wake, select.POLLIN)
         return bool(waiting.poll(math.ceil(timeout * 1000)))
+
+
+def still_runs(process: dict) -> bool:
+    """Whether the process a state file names, by its "pid" and "started", its start time in /proc, runs: neither gone, nor dead
+    and not yet reaped, nor another one under its pid."""
+    try:
+        said = Path(f"/proc/{process['pid']}/stat").read_text().rsplit(")", 1)[1].split()
+    except OSError:
+        return False
+    return said[0] != "Z" and said[19] == process["started"]

@@ -89,7 +89,7 @@ class Clock:
 
 
 SETTINGS = {"url": "http://127.0.0.1:18377", "tailnet": "", "host": "", "peers": {}, "tmux_socket": None,
-            "clear_wait": 30.0, "start_wait": 30.0, "keepalive": 15.0, "pull": "", "agent_hours": "", "sort_purposes": "", "judgments": None,
+            "clear_wait": 30.0, "start_wait": 30.0, "keepalive": 15.0, "pull": "", "agent_hours": "", "sort_purposes": "", "judgments": None, "rank": "",
             "lifelog": (), "review": False}
 
 

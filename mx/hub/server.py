@@ -65,6 +65,7 @@ class Settings:
     agent_hours: str
     sort_purposes: str
     judgments: Path | None
+    rank: str
     lifelog: tuple[str, ...]
     """The command that runs lifelog, which `sql --json <query>` follows; empty where this hub lists no life items."""
     review: bool
@@ -748,7 +749,7 @@ class Hub:
                              start_wait=settings.start_wait)
         self.moves = Moves(self.kept, self.sources, self.pages, self.owner, self.peers, self.panes, self.starts,
                            front_end=programs.front_end, clock=clock, pull=settings.pull)
-        self.queue = Queue(self.disk, self.kept, clock=clock, judgments=settings.judgments, lifelog=settings.lifelog)
+        self.queue = Queue(self.disk, self.kept, clock=clock, judgments=settings.judgments, rank=settings.rank, lifelog=settings.lifelog)
         self.units = Units(self.disk, self.kept, self.sources, self.pages, self.owner, self.panes, self.handoff, self.starts,
                            self.queue, front_end=programs.front_end, page_reader=programs.page_reader,
                            diffview=programs.diffview, clock=clock)
@@ -1108,6 +1109,10 @@ ROUTES = (
           it back (false); placed it in a quadrant of the matrix ([urgent, important], each 0 or 1), or put it back
           where its judgment places it (null). A mark is kept with the item's "sig", and one under another sig is let go.
           Answers {"ok", "queue"}, the marks as GET /api/hub has them."""),
+    Route("POST", "/api/rank", lambda h: h.hub.queue.rank(), token=True,
+          doc="""from the hub tab with its X-Hub-Token: have what waits on the user ranked now (--rank), which "ranking" in
+          GET /api/hub then shows. Answers {"ok"}; 409 {"error": why} where one is under way or this hub asks for none, 502
+          where the command failed."""),
     Route("GET", "/api/hub", lambda h: (200, {**rail_index(view := h.hub.units.hub_view()), "accounts": h.hub.sources.account_names(view, *h.hub.sources.accounts()), "host": h.hub.sources.host, "peers": sorted(h.hub.peers.sockets),
                                               "queue": h.hub.queue.queue_marks(), "life": h.hub.queue.life_answer()}),
           doc="""{"units": [...], "usage": [...], "spender", "agent_hours", "accounts"}: the rail's index. Every unit, the numbered ones
@@ -1128,7 +1133,9 @@ ROUTES = (
           (--lifelog): {"items": [{"id", "source", "title", "detail", "at" or "due"}], "failed":
           [{"source", "why"}], "at"}, "at" an appointment's start and "due" a deadline; "judged",
           the judgments of the queue's items --judgments holds: {"items": {id: {"urgent",
-          "important", "why", "step"}}, "failed"}."""),
+          "important", "why", "step"}}, "failed"}; "ranking", how the ranking that writes them stands, null where this hub can
+          ask for none (--rank): {"on": whether what ranks runs, "running": whether a ranking is under way, "pid", "last",
+          "next", "every"}, the last four as --rank says, null before the first."""),
     Route("GET", "/api/sessions", lambda h: (200, h.hub.search.own_sessions()),
           doc="""every session the search lists of this host's: {"accounts", "sessions": [[id, title,
           its account's place in "accounts", when its transcript was last written]], "unread",

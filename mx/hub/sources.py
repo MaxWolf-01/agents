@@ -12,7 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from .loads import BIN, SKILLS
-from .disk import ASK_WAIT, Disk, Memo
+from .disk import ASK_WAIT, Disk, Memo, still_runs
 
 
 @dataclass
@@ -368,13 +368,8 @@ class Sources:
             state = {}
         if not state and not self.sort_command:
             return None
-        if running := state.get("running"):
-            try:
-                said = Path(f"/proc/{running['pid']}/stat").read_text().rsplit(")", 1)[1].split()
-            except OSError:
-                said = None
-            running = running if said and said[0] != "Z" and said[19] == running["started"] else None  # Z: dead, and not yet reaped
-        return {"result": state.get("result"), "failed": state.get("failed"), "running": running, "can_sort": bool(self.sort_command)}
+        running = state.get("running")
+        return {"result": state.get("result"), "failed": state.get("failed"), "running": running if running and still_runs(running) else None, "can_sort": bool(self.sort_command)}
 
     def sort_purposes(self, run=subprocess.run) -> tuple[int, dict]:
         if not self.sort_command:

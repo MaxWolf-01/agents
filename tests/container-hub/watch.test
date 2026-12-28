@@ -250,6 +250,24 @@ try:
     sorter.wait()
     check("...and one killed before it could say so tells the tab it runs no more", [("numbers", None)], purposes())
 
+    # the ranking of what waits on the user (what-waits-is-ranked-hourly-and-on-demand)
+    w.hub.queue.judgments_file, w.hub.queue.rank_command = w.home / "hv/judgments.json", "true"
+    w.hub.disk.watch.whole = True
+    ranking = lambda: ([e["type"] for e in watched.until_told()], (r := w.hub.units.hub_view()["ranking"])["on"], r["running"])
+    watched.until_told()
+    watched.settled()
+    ranker = sleeper()
+    state = {"pid": ranker.pid, "started": fakes.started(ranker.pid), "last": 1, "next": None, "running": False, "every": 3000}
+    fakes.page(w.home / "hv/ranking.json", json.dumps(state))
+    check("what ranks, once it starts, tells the tab it is on", (["disk"], True, False), ranking())
+    watched.settled()
+    fakes.page(w.home / "hv/ranking.json", json.dumps(state | {"running": True}))
+    check("...a ranking that begins, that it runs", (["disk"], True, True), ranking())
+    watched.settled()
+    ranker.kill()
+    ranker.wait()
+    check("...and its process gone, that it is off", (["disk"], False, False), ranking())
+
     watched.settled()
     with fakes.Reads(w.hub) as read:
         stop, lines = threading.Event(), [fakes.transcript(READER, alpha).splitlines()[0] + "\n"]
