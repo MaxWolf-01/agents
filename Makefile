@@ -135,11 +135,14 @@ PYTEST_ERRORS := 's/^(FAILED|ERROR) /ERROR /p'
 TSC_ERRORS := 's/^(.*): error (TS[0-9]+: .*)/ERROR \1 - \2/p'
 NODE_ERRORS := '/^ERROR /p'
 BUN_ERRORS := '/^\# Unhandled error/,/^error: /{s/^error: (.*)/ERROR unhandled error between tests - \1/p;d};/^error: /h;/^\(fail\) /{G;s/^\(fail\) (.*) \[[0-9.]+m?s\]\n(error: )?/ERROR \1 - /;s/ - $$/ - failed without a message/;p;s/.*//;h}'
-PYTEST_REPORT := -vv -rfEs --tb=short
+# A check still running after CHECK_LIMIT seconds fails, by name and with where it stood, and the others run on: the process
+# it held ends, and pytest puts another in its place.
+CHECK_LIMIT ?= 1200
+PYTEST_REPORT = -vv -rfEs --tb=short -o faulthandler_timeout=$(CHECK_LIMIT) -o faulthandler_exit_on_timeout=true
 PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(WITH_KEYRING_BUS) $(PYTEST) $(PYTEST_REPORT)
 # pytest exits 5 when it ran nothing, as here on a tree whose files hold no such check.
 USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(LIMITED) $(UV_PYTEST) $(PYTEST_REPORT) -m user_systemd
-NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
+NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --test-timeout=$(CHECK_LIMIT)000 --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
 # BUN_TIMEOUT, in ms, ends a wait that never ends. A busy host can take longer than bun's own 5 s, and only the flag reaches every
 # file: bunfig.toml takes no timeout, and a preload's setDefaultTimeout holds for the first file alone (bun 1.4.5).
 BUN_TIMEOUT ?= 120000

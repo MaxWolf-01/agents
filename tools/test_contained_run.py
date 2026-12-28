@@ -94,6 +94,20 @@ def test_interrupts_what_it_starts():
 """
 
 
+STUCK = """
+import threading
+import pytest
+
+@pytest.mark.full_path
+def test_that_never_ends():
+    threading.Event().wait()
+
+@pytest.mark.full_path
+@pytest.mark.parametrize("n", range(3))
+def test_beside_it(n): pass
+"""
+
+
 def full_path_run(tmp_path: Path, tests: Path, *args: str) -> list[str]:
     """`make test-full-path` over the stand-in file `tests` alone, with no install of the extension's
     node modules, which only its .ts checks need, and its log kept out of the repo's."""
@@ -152,6 +166,15 @@ def test_a_run_started_behind_a_shell_has_checks_that_can_be_interrupted(tmp_pat
     (tmp_path / "test_interrupting.py").write_text(INTERRUPTING)
     run = subprocess.run(["env", "--ignore-signal=INT,QUIT", *full_path_run(tmp_path, tmp_path)], cwd=ROOT, capture_output=True, text=True, timeout=300)
     assert run.returncode == 0, run.stdout + run.stderr + (tmp_path / "test.log").read_text()
+
+
+@pytest.mark.starts_process
+def test_a_check_that_never_ends_fails_by_name_and_the_others_run(tmp_path: Path) -> None:
+    (tmp_path / "test_stuck.py").write_text(STUCK)
+    run = subprocess.run(full_path_run(tmp_path, tmp_path, "JOBS=1", "CHECK_LIMIT=3"), cwd=ROOT, capture_output=True, text=True, timeout=300)
+    assert run.returncode != 0 and "::test_that_never_ends - " in run.stdout, run.stdout
+    log = (tmp_path / "test.log").read_text()
+    assert "1 failed, 3 passed" in log and "in test_that_never_ends" in log
 
 
 @pytest.mark.starts_process

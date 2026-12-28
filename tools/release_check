@@ -2,12 +2,17 @@
 # Usage: tools/release_check
 #
 # What a release has to pass, run in the tree of the release commit. mq removes that tree when it refuses the release, and
-# .test.log with it, and keeps what this prints. So on a failure this prints .test.log whole after `==== .test.log`, and then
-# once more what the targets printed, which names each failed check and its lines in that log. Exits with make's status.
+# .test.log with it, and keeps what this prints. So on a failure this prints .test.log whole after `==== .test.log`, with what
+# a stage stopped at mq's deadline had said, and then once more what the targets printed, which names each failed check and
+# its lines in that log. Exits with make's status.
 set -u
 [ $# -eq 0 ] || { sed -n '2,/^set -u/p' "$0" | sed 's/^# \{0,1\}//;$d'; [ "$1" = --help ] && exit 0; exit 2; }
 said=$(mktemp) && trap 'rm -f "$said"' EXIT || exit
+trap : TERM # mq's, to the whole process group; what is below still runs
 make check test test-full-path 2>&1 | tee "$said"
 status=${PIPESTATUS[0]}
-[ "$status" -eq 0 ] || [ ! -s .test.log ] || { echo "==== .test.log"; cat .test.log; echo "==== what failed"; cat "$said"; }
+[ "$status" -eq 0 ] || {
+    for log in .test.log*; do [ ! -s "$log" ] || { echo "==== $log"; cat "$log"; }; done
+    echo "==== what failed"; cat "$said"
+}
 exit "$status"

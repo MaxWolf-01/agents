@@ -84,13 +84,22 @@ def test_a_refused_release_keeps_the_failed_checks_whole_output_in_the_file_its_
     git(repo, "add", ".")
     git(repo, "commit", "-q", "-m", "mx v1.0.0")
 
-    refused = subprocess.run([ROOT / "mx/bin/mq", "commit", "--into", "master", "--build", "git commit -q --allow-empty -m 'mx v1.0.1'",
-                              "--check", ROOT / "tools/release_check"], cwd=repo, env={**ENV, "TMPDIR": str(tmp_path)}, capture_output=True, text=True)
+    refused = release(repo)
 
     assert refused.returncode == 4
     *said, last = refused.stderr.splitlines()
     assert "ERROR test_flaky - 1 is not 2" in said[-3:]
     assert "test_flaky saw a page half drawn" in Path(last.split(": ")[-1]).read_text()
+
+    (repo / "Makefile").write_text("check test:\n\t@:\ntest-full-path:\n\t@echo test_slow is under way >.test.log.pytest.1; exec sleep 600\n")
+    git(repo, "commit", "-aqm", "a check outlasts the deadline")
+    *_, last = release(repo, "--deadline", "3").stderr.splitlines()
+    assert "test_slow is under way" in Path(last.split(": ")[-1]).read_text()
+
+
+def release(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([ROOT / "mx/bin/mq", "commit", "--into", "master", "--build", "git commit -q --allow-empty -m 'mx v1.0.1'",
+                           "--check", ROOT / "tools/release_check", *args], cwd=repo, env={**ENV, "TMPDIR": str(repo.parent)}, capture_output=True, text=True)
 
 
 def until(run: subprocess.Popen, word: str) -> None:
