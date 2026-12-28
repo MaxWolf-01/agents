@@ -308,6 +308,20 @@ def test_a_renewal_runs_as_its_session_does_and_leaves_nothing(world: World, tmp
     assert '{"disableAllHooks": true}' in argv and "--no-session-persistence" in argv
 
 
+def test_renew_env_sets_variables_over_the_sessions_own_and_refuses_bad_ones(world: World) -> None:
+    session = world.session()
+    world.now += 50 * MINUTE
+    for bad, hidden in (("NO_EQUALS", "NO_EQUALS"), ("=secret-value", "secret-value")):
+        refused = world.run(caches.main, "renew", "--env", bad)
+        assert (refused.returncode, world.asked) == (1, [])
+        assert "NAME=VALUE" in refused.stderr and hidden not in refused.stderr
+    passed = world.run(caches.main, "renew", "--env", "EXTRA=first", "--env", "PATH=/over=ridden", "--env", "EMPTY=", "--env", "EXTRA=second")
+    assert passed.returncode == 0
+    assert "/over=ridden" not in passed.stdout + passed.stderr and "second" not in passed.stdout + passed.stderr
+    [(_, _, environment, _)] = world.asked
+    assert environment == {"HOME": str(world.machine.home), "CLAUDE_CONFIG_DIR": str(session.pages()), "PATH": "/over=ridden", "EXTRA": "second", "EMPTY": ""}
+
+
 def test_stop_stops_every_pass_until_start(world: World) -> None:
     world.session()
     world.run(lambda: runpy.run_path(caches.__file__, run_name="__main__"), "stop")

@@ -47,6 +47,10 @@
 #          it is given the terminal, asks in the pane, and waits for max.
 #          --tty gives the command the pane's terminal, for a prompt a human
 #          answers after `tmux attach`; the log is then a copy of the pane.
+#          Each step that needs what the answer unlocks goes into the one
+#          command, since an unlock does not reach the next job. An agent
+#          reads the pane with `job log`, which redacts what looks like a
+#          secret, where tmux's own capture does not.
 #          Where an agent started the job, the pane first says which session
 #          asks, by its id, and so it does once a command is given the terminal.
 #          While a --tty job runs, a desktop notification says it waits for
@@ -178,9 +182,10 @@
 # with why. Which agent started the job is asked of `session-message` beside the
 # command, and an answer counts however long it takes, up to $JOB_MESSAGE_WAIT.
 # Where `session-message` is missing or fails, whether an agent started the job
-# is unknown: no message is sent, and `job log` says so. `run` and a call that
-# leaves its job running say in their last line which messages will come, where
-# that is known by then.
+# is unknown: no message is sent, and `job log` says so. So it is on a host
+# without mx, where this file works alone, copied onto the PATH: wait there with
+# `job wait`. `run` and a call that leaves its job running say in their last line
+# which messages will come, where that is known by then.
 #
 # Sessions start on the caller's tmux server. JOB_TMUX_SOCKET names another by
 # its socket, for a caller whose own tmux commands are kept off it, as a
