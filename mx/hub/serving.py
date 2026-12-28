@@ -61,7 +61,7 @@ MARKDOWN_SUFFIXES = (".md", ".markdown")
 
 
 def file_links(self, tokens, idx, options, env) -> str:
-    """A link to an absolute or ~ path would resolve against the hub's address; as a file:// URL the hub tab routes it."""
+    """A link to an absolute or ~ path would resolve against the hub's address, so it is written as a file:// URL for CATCH_LINKS to handle."""
     path, rest = re.fullmatch(r"([^?#]*)(.*)", tokens[idx].attrGet("href") or "", re.DOTALL).groups()
     if path.startswith(("/", "~/")):  # percent-encoded already, as every link's address is once parsed
         tokens[idx].attrSet("href", Path(urllib.parse.unquote(path)).expanduser().as_uri() + rest)
@@ -161,8 +161,18 @@ LISTING = """<!doctype html><meta charset="utf-8"><title>__TITLE__</title>
 """
 
 # First in every page the hub serves, so the hub tab (wcCatch) has the page's links before any of them can be clicked.
-# Outside the hub tab it does nothing.
-CATCH_LINKS = b"<script>try{top.wcCatch?.(window)}catch{}</script>"
+# Outside the hub tab, a browser refuses file:// links on an http page, so each points at /f/<path> under any /h/<host> prefix.
+CATCH_LINKS = r"""<script>(() => {
+  let caught;
+  try { caught = top.wcCatch; } catch {}
+  if (caught) { try { caught(window); } catch {} return; }
+  const relay = location.pathname.match(/^\/h\/[^/]+(?=\/)/)?.[0] ?? "";
+  addEventListener("DOMContentLoaded", () => {
+    for (const a of document.querySelectorAll('a[href^="file:" i]')) {
+      try { const u = new URL(a.href); a.href = `${relay}/f${u.pathname}${u.search}${u.hash}`; } catch {}
+    }
+  });
+})();</script>""".encode()
 # The call goes after a byte order mark and a doctype; ahead of either, it would put the page in quirks mode.
 FIRST = re.compile(rb"(?:\xef\xbb\xbf)?(?:(?:\s|<!--.*?-->)*<!doctype[^>]*>)?", re.I | re.S)
 
