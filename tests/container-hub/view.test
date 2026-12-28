@@ -1281,6 +1281,7 @@ def scheme_card(w: World) -> None:
     w.page(f"sessions/{ORCHESTRATOR}/index.html", f"""<!doctype html><html data-kind="session-page"><style>{house_tokens()}
         body {{ background: var(--ground); color: var(--body) }}</style><script>{SCRIPTS["schemes"].read_text()}</script>
         <button id="scheme">scheme</button><h1>session</h1>""")
+    w.hears(lambda: None)  # that the page was written anew, which reloads it, before anything is opened on it
     w.enter()
     settles("the session page is on screen", True, reading(lambda: v.evaluate(f"!!{SIDEBAR_PAGE}?.contentDocument?.getElementById('scheme')")))
     worn = lambda page=v: page.evaluate(f"""[document, {SIDEBAR_PAGE}.contentDocument].map((d) => {{
