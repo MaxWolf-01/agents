@@ -2,6 +2,7 @@
 import type { Index, Row } from "./contract.ts";
 import type { Net } from "./hosts.ts";
 import type { Placed } from "./rail.ts";
+import { text, type El } from "./view.ts";
 
 export const NET: Net = { home: "pc", peers: ["laptop"], origin: "https://hub.test" };
 
@@ -17,3 +18,31 @@ export const row = (unit: string, over: Partial<Row> = {}): Row => ({
 export const unit = (key: string, over: Partial<Placed> = {}): Placed => ({ ...row(key), host: "pc", ...over });
 
 export const index = (units: Row[], over: Partial<Index> = {}): Index => ({ units, usage: [], ...over });
+
+/** Every element in it that the selector names: tags, classes and [data-key=value], one inside another by a space. */
+export function all<Do>(el: El<Do>, selector: string): El<Do>[] {
+  const steps = selector.split(" "), found: El<Do>[] = [];
+  const is = (e: El<Do>, step: string) => {
+    const [, tag, rest = ""] = step.match(/^([a-z0-9]*)(.*)$/)!;
+    const data = [...rest.matchAll(/\[data-(\w+)=([^\]]*)\]/g)], classes = rest.replace(/\[.*?\]/g, "").split(".").filter(Boolean);
+    return (!tag || e.tag === tag) && classes.every((c) => (e.props.className ?? "").split(" ").includes(c))
+      && data.every(([, key, value]) => String(e.props.dataset?.[key!]) === value);
+  };
+  const walk = (e: El<Do>, at: number) => {
+    const next = is(e, steps[at]!) ? at + 1 : at;
+    if (next === steps.length) found.push(e);
+    for (const c of e.children) if (typeof c !== "string") walk(c, Math.min(next, steps.length - 1));
+  };
+  walk(el, 0);
+  return found;
+}
+export const texts = (el: El<any>, selector: string): string[] => all(el, selector).map(text);
+/** The texts of each one's children. */
+export const cells = (el: El<any>, selector: string): string[][] => all(el, selector).map((e) => e.children.map(text));
+
+/** What a click on the one element of these that reads `reads` does; an error where none is there, or it is disabled. */
+export function click<Do>(el: El<Do>, selector: string, reads = ""): Do {
+  const on = all(el, selector).find((e) => text(e).includes(reads));
+  if (on?.props.do === undefined || on.props.disabled) throw new Error(`nothing to click at ${selector} "${reads}"`);
+  return on.props.do;
+}

@@ -154,7 +154,7 @@ export interface Life {
 export interface Numbers {
   usage: Usage[];
   spender?: { at: number; [more: string]: unknown } | null;
-  agent_hours?: { at: number; read: unknown[]; [more: string]: unknown } | null;
+  agent_hours?: Omit<Counted, "host"> | null;
   accounts?: Record<string, unknown>;
 }
 
@@ -167,4 +167,95 @@ export interface Index extends Numbers {
   life?: Life;
   judged?: { items: Record<string, unknown>; failed?: string | null };
   unreachable?: Unreachable | null;
+}
+
+/** An amount by its key. */
+export type Amounts = Record<string, number>;
+export interface Named {
+  key: string;
+  name: string;
+}
+export interface Figure {
+  key: string;
+  head: string;
+  label: string;
+  says: string;
+  chart: boolean;
+  band: [string, string] | null;
+}
+/** What the hours of some parts went on; one with no `work` stood still. */
+export interface Group extends Named {
+  work: boolean;
+  parts: Named[];
+}
+export interface Activity {
+  roles: Named[];
+  groups: Group[];
+  sleep_known_since: number | null;
+}
+export interface Job {
+  role: string;
+  name: string;
+  hours: number;
+  unpriced: number;
+  dollars: number | null;
+  cost: Amounts;
+}
+export interface Price {
+  model: string;
+  input: number;
+  cache_read: number;
+  write_5m: number;
+  write_1h: number;
+  output: number;
+  source: string;
+  read_on: string;
+  long_over: number;
+  long_times: number;
+}
+export interface Cost {
+  note: string;
+  kinds: Named[];
+  jobs: Job[];
+  prices: Price[];
+  unknown: string[];
+}
+/** Some days' numbers, each figure's under its key, null where it has none; the rest by role and then by part or kind. */
+export interface Week {
+  from: number;
+  to: number;
+  agent_hours: number;
+  dollars?: number | null;
+  activity?: Record<string, Amounts>;
+  cost?: Record<string, Amounts>;
+  unpriced?: Record<string, Amounts>;
+  [figure: string]: unknown;
+}
+export interface Sorted {
+  at: number;
+  runs: { worker: number; session: number };
+  cost: number;
+  purposes: (Named & { says: string })[];
+  hours: Record<string, Amounts>;
+}
+/** The last sorting of a sample of the hours by what they were for. */
+export interface Purposes {
+  result: Sorted | null;
+  failed: { at: number; why: string } | null;
+  running: { at: number } | null;
+  can_sort: boolean;
+}
+/** What the hub's --agent-hours prints, on the host that counted. An older one says no `activity`, no `cost`. */
+export interface Counted {
+  host: string;
+  at: number;
+  read: string[];
+  note: string;
+  figures: Figure[];
+  last_7_days: Week;
+  weeks: Week[];
+  activity?: Activity;
+  cost?: Cost;
+  purposes?: Purposes | null;
+  tickets: { title: string; slug: string; repo: string; path: string; hours: number; became: string }[];
 }
