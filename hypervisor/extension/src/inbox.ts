@@ -36,6 +36,9 @@ export interface Inbox {
 	statusLine(now?: number): string | undefined;
 }
 
+/** How a message names the skill its turn goes by (`skills.ts`). `bin/drain` words its ping so too. */
+export const by = (skill: string) => `by your skill ${skill}`;
+
 /** The sender of each ping that asks for a ranking of what waits on max. */
 export const ASKS_RANKING = "what waits on max";
 
@@ -126,6 +129,9 @@ function waiting(dir: string): Waiting[] {
 function delivered(told: Told): string {
 	return `[${told.from}] (sent ${formatLocalFromISO(told.at)}) ${told.via ? `${told.via}: ` : ""}${told.text}`;
 }
+
+/** Whether a ping, as `delivered` words it, asks for a ranking. */
+export const asksRanking = (ping: string) => ping.startsWith(`[${ASKS_RANKING}] `);
 
 /** A size as the inbox shows it. */
 function size(bytes: number): string {

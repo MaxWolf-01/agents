@@ -1,7 +1,7 @@
 // `hv rank`: max wants what waits on him ranked now. It leaves the hypervisor the ping a due ranking leaves it (`queue.ts`),
 // which reaches it within seconds, or at its next start (`hv` starts it for it).
 
-import { ASKS_RANKING, inbox } from "./inbox.ts";
+import { ASKS_RANKING, by, inbox } from "./inbox.ts";
 
 export const USAGE = `usage: hv rank
 
@@ -20,7 +20,6 @@ if (import.meta.main) {
 		(help ? console.log : console.error)(store || help ? USAGE : `hv rank: HV_STORE is not set; run it as hv rank\n\n${USAGE}`);
 		process.exit(help ? 0 : 2);
 	}
-	// The words that name the skill are those of `by` in `skills.ts`, whose imports take most of a second to load.
-	await inbox(store).post({ at: new Date().toISOString(), from: ASKS_RANKING, text: "max wants it ranked now, by your skill ranking.", ping: true });
+	await inbox(store).post({ at: new Date().toISOString(), from: ASKS_RANKING, text: `max wants it ranked now, ${by("ranking")}.`, ping: true });
 	console.log("Asked the hypervisor for a ranking.");
 }

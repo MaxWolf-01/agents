@@ -9,8 +9,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { ASKS_RANKING, type Inbox } from "./inbox.ts";
-import { by } from "./skills.ts";
+import { ASKS_RANKING, asksRanking, by, type Inbox } from "./inbox.ts";
 import { age } from "./time.ts";
 
 /** Where the hub listens. */
@@ -228,8 +227,8 @@ interface Ranking {
 export interface Ranker {
 	/** These pings reached a turn. Where one asks for a ranking, that turn is one. */
 	taken(pings: string[]): void;
-	/** The turn ended; where it `failed`, what it left to judge is due again. */
-	settled(failed: boolean): void;
+	/** The turn ended; where it `broke` off, what it left to judge is due again. */
+	settled(broke: boolean): void;
 	stop(): void;
 }
 
@@ -244,21 +243,33 @@ export function watchQueue(config: HubConfig, store: string, inbox: Inbox, faile
 	const stopping = new AbortController();
 	const { signal } = stopping;
 	const seconds = (ms: number) => (Number.isFinite(ms) ? ms / 1000 : null);
-	/** What a ranking left to judge, as it stood: it brings no other until it changes. */
-	const left = new Set<string>();
-	let last = (kept<Partial<Ranking>>(store, RANKING).last ?? -Infinity) * 1000;
+	/** What there is to judge, as the last look saw it. */
+	let toJudge: string[] = [];
+	/** What of it a ranking was given: it brings no other until it changes. */
+	const ranked = new Set<string>();
+	let last = -Infinity;
+	try {
+		last = (kept<Partial<Ranking>>(store, RANKING).last ?? -Infinity) * 1000;
+	} catch (error) {
+		failed(error);
+	}
 	/** When the next is due; Infinity where nothing came since the last. */
 	let due = Infinity;
-	/** From the ping to the turn that takes it, then from there to that turn's end; `begun` until a look has seen what it was given. */
+	/** From the ping to the turn that takes it, then from there to that turn's end. */
 	let asked = false;
 	let running = false;
-	let begun = false;
 	let cancel = () => {};
 	let told = "";
 	const tell = () => {
 		const now: Ranking = { pid: process.pid, started: startedAt(), last: seconds(last), next: seconds(due), running, every: EVERY_MS / 1000 };
-		if (told === (told = JSON.stringify(now))) return;
-		replace(store, RANKING, now);
+		const text = JSON.stringify(now);
+		if (text === told) return;
+		try {
+			replace(store, RANKING, now);
+			told = text;
+		} catch (error) {
+			failed(error);
+		}
 	};
 
 	const look = followQueue(
@@ -271,14 +282,17 @@ export function watchQueue(config: HubConfig, store: string, inbox: Inbox, faile
 
 			const now = clock();
 			const unjudged = queue.items.filter((item) => open(item, now));
-			const key = (item: Item) => [item.id, item.version, item.judged?.at].join(" ");
-			if (begun) for (const item of unjudged) left.add(key(item));
-			begun = false;
+			toJudge = unjudged.map((item) => [item.id, item.version, item.judged?.at].join(" "));
 			// One that is due stays due since the same moment, or each look would write another one down, which the hub tells on as a change to look at.
-			due = unjudged.some((item) => !left.has(key(item))) ? Math.min(due, Math.max(now, last + EVERY_MS)) : Infinity;
+			due = toJudge.some((key) => !ranked.has(key)) ? Math.min(due, Math.max(now, last + EVERY_MS)) : Infinity;
 			if (due <= now && !asked) {
 				asked = true;
-				await inbox.post({ at: new Date(now).toISOString(), from: ASKS_RANKING, text: `${unjudged.length} of ${queue.items.length} to judge, ${by("ranking")}.`, ping: true });
+				try {
+					await inbox.post({ at: new Date(now).toISOString(), from: ASKS_RANKING, text: `${unjudged.length} of ${queue.items.length} to judge, ${by("ranking")}.`, ping: true });
+				} catch (error) {
+					asked = false;
+					throw error;
+				}
 			}
 			tell();
 			const next = Math.min(due > now ? due : Infinity, ...queue.items.flatMap((item) => (item.lapses !== undefined && item.lapses > now ? [item.lapses] : [])));
@@ -292,18 +306,18 @@ export function watchQueue(config: HubConfig, store: string, inbox: Inbox, faile
 	tell();
 	return {
 		taken(pings) {
-			if (!pings.some((ping) => ping.startsWith(`[${ASKS_RANKING}] `))) return;
+			if (!pings.some(asksRanking)) return;
 			last = clock();
 			due = Infinity;
 			asked = false;
-			running = begun = true;
+			running = true;
+			for (const key of toJudge) ranked.add(key);
 			tell();
-			look();
 		},
-		settled(failed) {
+		settled(broke) {
 			if (!running) return;
 			running = false;
-			if (failed) left.clear();
+			if (broke) ranked.clear();
 			tell();
 			look();
 		},

@@ -9,11 +9,10 @@ import path from "node:path";
 import { after, test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { lock } from "memtree";
-import { inbox } from "../src/inbox.ts";
+import { by, inbox } from "../src/inbox.ts";
 import { live } from "../src/live.ts";
 import { STOPPED } from "../src/pace.ts";
 import type { HubConfig } from "../src/queue.ts";
-import { by } from "../src/skills.ts";
 import { formatLocalFromISO } from "../src/time.ts";
 import { pinged, resultText, until, waitingPings } from "./helpers.ts";
 import { load } from "./properties/stand-in.ts";
@@ -97,9 +96,22 @@ test("what starts to wait in max's hub reaches the hypervisor as a report, whose
 		assert.match(reports[0], /\[what waits on max\].* 1 of 1 to judge, by your skill ranking\./);
 		assert.equal(ranking().running, true);
 		const end = (stopReason: string) => ({ type: "agent_end", messages: [{ role: "assistant", content: [], stopReason }] });
-		for (const event of [end("error"), { type: "agent_settled" }]) for (const handler of handlers.get(event.type) ?? []) await handler(event, context);
+		const ends = async (...reasons: string[]) => {
+			for (const event of [...reasons.map(end), { type: "agent_settled" }]) for (const handler of handlers.get(event.type) ?? []) await handler(event, context);
+		};
+		await ends("error");
 		assert.equal(ranking().running, false);
 		assert.ok(await until(() => ranking().next === ranking().last + 3000));
+		// One max asks for, whose turn pi tried again after an error, is not made up for.
+		await inbox(hub.store).post({ at: "", from: "what waits on max", text: "now", ping: true });
+		assert.ok(await until(() => ranking().running, 10_000));
+		await ends("error", "stop");
+		const before = hub.reads("/api/hub");
+		for (const n of [1, 2]) {
+			hub.tell("disk");
+			assert.ok(await until(() => hub.reads("/api/hub") >= before + n));
+		}
+		assert.deepEqual([ranking().running, ranking().next], [false, null]);
 	} finally {
 		await stop();
 	}

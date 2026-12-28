@@ -37,6 +37,15 @@ export function live(config: SessionConfig & { profile?: string; jarvis?: Jarvis
 		const work = background(messages);
 		const tools = [...sessionTools(config, work), hostsTool(config.home), inboxTool(messages), drainTool(config.home), jarvisTool(config.jarvis ?? jarvisFromEnvironment()), ...queueTools(hub, config.store, clock), waitTool(work), ...exploreTools(config)];
 		const time = turns(config.store, clock, (error) => void append(config.store, "time.jsonl", { at: new Date(clock()).toISOString(), error: String(error) }).catch(() => {}));
+		let ranker: ReturnType<typeof watchQueue> | undefined;
+		/** Whether the turn's last reply broke off. pi tries an error again, which ends in another agent_end, before it settles. */
+		let broke = false;
+		pi.on("agent_end", ({ messages }) => {
+			const reply = messages.findLast((message) => message.role === "assistant");
+			broke = reply?.stopReason === "error" || reply?.stopReason === "aborted";
+		});
+		// Before memory's own, which waits for a git commit: a ping taken meanwhile starts the next turn.
+		pi.on("agent_settled", () => ranker?.settled(broke));
 		const memory = remembering(pi, { dir: profile, opening: () => open(), status: messages.statusLine });
 		tools.push(...memory.tools);
 		for (const tool of tools) pi.registerTool(tool);
@@ -78,14 +87,6 @@ export function live(config: SessionConfig & { profile?: string; jarvis?: Jarvis
 			return { content: [...event.content, { type: "text" as const, text: `\n\n${took(started, clock())}` }], structuredContent: event.structuredContent };
 		});
 		let watching: ReturnType<typeof watch> | undefined;
-		let ranker: ReturnType<typeof watchQueue> | undefined;
-		/** Whether the turn's last reply broke off. pi tries an error again, which ends in another agent_end, before it settles. */
-		let broke = false;
-		pi.on("agent_end", ({ messages }) => {
-			const reply = messages.findLast((message) => message.role === "assistant");
-			broke = reply?.stopReason === "error" || reply?.stopReason === "aborted";
-		});
-		pi.on("agent_settled", () => ranker?.settled(broke));
 		pi.on("session_start", () => {
 			time.started();
 			pi.setActiveTools(tools.map((tool) => tool.name));
