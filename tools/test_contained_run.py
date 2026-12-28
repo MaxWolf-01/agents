@@ -174,6 +174,7 @@ def test_what_a_run_started_ends_with_it(tmp_path: Path, awaited: Callable[..., 
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
 def test_a_run_started_behind_a_shell_has_checks_that_can_be_interrupted(tmp_path: Path) -> None:
     """A shell starts a command behind `&` deaf to SIGINT and SIGQUIT, and what it starts inherits that."""
     (tmp_path / "test_interrupting.py").write_text(INTERRUPTING)
@@ -182,6 +183,7 @@ def test_a_run_started_behind_a_shell_has_checks_that_can_be_interrupted(tmp_pat
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
 @pytest.mark.parametrize("marked", ["", "@pytest.mark.user_systemd"], ids=["contained", "in the stage outside"])
 def test_a_check_that_never_ends_fails_by_name_and_the_others_run(tmp_path: Path, marked: str) -> None:
     (tmp_path / "test_stuck.py").write_text(STUCK.replace("@pytest.mark.full_path", f"@pytest.mark.full_path\n{marked}"))
@@ -192,6 +194,7 @@ def test_a_check_that_never_ends_fails_by_name_and_the_others_run(tmp_path: Path
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
 def test_a_node_check_that_never_ends_fails_by_name_and_the_others_run(tmp_path: Path) -> None:
     """What it waits on is a child of its own, which would keep node going past the check's time."""
     (tmp_path / "stuck.ts").write_text(STUCK_NODE)
