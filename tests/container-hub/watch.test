@@ -77,7 +77,7 @@ class Watched:
         if start:
             assert self.hub.WATCH.start()
         self.tab = queue.Queue()
-        self.hub.seen_by[self.tab] = self.hub.view_digest()
+        self.hub.seen_by[self.tab] = [self.hub.view_digest()]
         self.hub.join(self.tab)
 
     def step(self, times: int = 1) -> bool:
@@ -176,7 +176,7 @@ try:
 
     watched.settled()
     late = queue.Queue()
-    w.hub.seen_by[late] = w.hub.view_digest()  # what a tab read while a round told the others what changed next
+    w.hub.seen_by[late] = [w.hub.view_digest()]  # what a tab read while a round told the others what changed next
     pages[1].unlink()
     watched.settled()
     w.hub.join(late)
@@ -521,7 +521,7 @@ try:
     loop.start()
     time.sleep(0.3)  # the loop waits with no tab listening, as long as it takes
     tab = queue.Queue()
-    w.hub.seen_by[tab] = w.hub.view_digest()
+    w.hub.seen_by[tab] = [w.hub.view_digest()]
     w.hub.join(tab)
     time.sleep(0.3)  # and with the tab, until a change
     while not tab.empty():

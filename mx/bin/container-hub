@@ -1642,10 +1642,10 @@ lock = threading.RLock()
 listeners: list[queue.Queue] = []
 page_listeners: list[queue.Queue] = []
 """The streams of the pages' events alone (/events/pages), which every hub tab's stream carries too."""
-# The digests of the hub each listener last saw, taken when it starts listening and moved on by every round of the
-# disk watch: a listener hears of every change made since it started, and of nothing else. What changed before is
-# the listener's to read once its stream is open.
-seen_by: weakref.WeakKeyDictionary[queue.Queue, dict] = weakref.WeakKeyDictionary()
+# The digests of the hub each listener may have seen: as it started listening or the last round of the disk watch told it,
+# and as each read since found it, which a request may have shown its tab. A listener hears of every change made since it
+# started, and of nothing else. What changed before is the listener's to read once its stream is open.
+seen_by: weakref.WeakKeyDictionary[queue.Queue, list[dict]] = weakref.WeakKeyDictionary()
 
 
 def key_path(key: str) -> str:
@@ -3044,6 +3044,10 @@ def read_hub(unless_quiet: bool = False) -> tuple[dict, dict[str, str]]:
         LAST = read_changed(heard)
         if not STALE:
             LAST_FROM = began, COMMON["live"]
+        if heard != set() and (listening := [seen for q in list(listeners) if (seen := seen_by.get(q))]):
+            found = view_digest_of(*LAST)
+            for seen in listening:  # a request may show it to that tab, and the next round find it undone
+                seen.append(found)
         NEWS.set()
         return LAST
     except BaseException:  # what it took is read again, with everything else
@@ -6494,7 +6498,7 @@ class Handler(BaseHTTPRequestHandler):
                 page_listeners.append(q)
         else:
             try:
-                seen_by[q] = view_digest()
+                seen_by[q] = [view_digest()]
             except Exception as e:  # without a digest, the disk watch's first round tells this listener to read again
                 print(f"listening: {e}", file=sys.stderr, flush=True)
             join(q)
@@ -6778,16 +6782,16 @@ ROW = ("context", "visited", "needs_you", "agent_opened_at")
 it holds: what the statusline's numbers and a visit change, and nothing else of the index does."""
 
 
-def disk_event(heard: dict | None, now: dict) -> dict | None:
-    """What a listener that has seen `heard` of the hub is told once it is `now`: the units whose details changed
-    (`units`), every unit where what it had seen is not known, the numbers where nothing else changed, and nothing
-    where nothing it reads changed."""
-    if not heard:
+def disk_event(seen: list[dict] | None, now: dict) -> dict | None:
+    """What a listener that may have seen each of `seen` of the hub is told once it is `now`: the units whose details
+    changed (`units`), every unit where what it had seen is not known, the numbers where nothing else changed, and
+    nothing where nothing it reads changed."""
+    if not seen:
         return {"type": "disk", "units": sorted(now["units"])}
-    changed = sorted(k for k in heard["units"].keys() | now["units"].keys() if heard["units"].get(k) != now["units"].get(k))
-    if changed or heard["index"] != now["index"]:
+    changed = sorted({k for was in seen for k in was["units"].keys() | now["units"].keys() if was["units"].get(k) != now["units"].get(k)})
+    if changed or any(was["index"] != now["index"] for was in seen):
         return {"type": "disk", "units": changed}
-    return {"type": "numbers", **now["numbers"]} if heard["numbers"] != now["numbers"] else None
+    return {"type": "numbers", **now["numbers"]} if any(was["numbers"] != now["numbers"] for was in seen) else None
 
 
 def restart_command() -> str:
@@ -6872,16 +6876,17 @@ def watch_round(failing: frozenset[str]) -> frozenset[str]:
     try:
         with reading:
             digest, read = view_digest(), WATCH.reads
+            told = [(q, disk_event(seen_by.get(q), digest)) for q in watching]
+            seen_by.update((q, [digest]) for q in watching)
     except Exception as e:  # a ticket or page changing under the read: the next round reads it again
         if (why := f"{type(e).__name__}: {e}") not in failing:
             print(f"watching: {why}", file=sys.stderr, flush=True)
         return failing | {why}
     if failing:
         print("watching again", file=sys.stderr, flush=True)
-    for q in watching:
-        if event := disk_event(seen_by.get(q), digest):
+    for q, event in told:
+        if event:
             q.put(event)
-        seen_by[q] = digest
     with reading:
         WATCH.told = read
         if not (WATCH.dirty or WATCH.whole or WATCH.reads > read):

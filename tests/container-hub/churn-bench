@@ -566,7 +566,7 @@ def rounds(r: Rounds) -> None:
         hub, home, agent = loaded(r.hub, scratch, "container_hub"), Path(env["HOME"]), Path(meta["agent"])
         hub.WATCH.start()
         tab = queue.Queue()
-        hub.seen_by[tab] = hub.view_digest()
+        hub.seen_by[tab] = [hub.view_digest()]
         hub.join(tab)
 
         def settle() -> int:

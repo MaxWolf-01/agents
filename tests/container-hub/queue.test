@@ -134,7 +134,7 @@ check("each judgment is read with its grades, its why and its first step, an emp
        "life/followup:Reply to the landlord": {"urgent": 1, "important": 3, "why": "", "step": ""}}, judged()["items"])
 check("...and those without grades of 0 to 3 are named, and left unjudged", True,
       all(k in judged()["failed"] for k in (f"{ASKER}/Q2", f"{ASKER}/A1")) and f"{ASKER}/Q1" not in judged()["failed"])
-check("a change to the judgments is a change the hub tabs are told of", "disk", (hub.disk_event(heard, hub.view_digest()) or {}).get("type"))
+check("a change to the judgments is a change the hub tabs are told of", "disk", (hub.disk_event([heard], hub.view_digest()) or {}).get("type"))
 judgments.write_text("{ not json")
 until(lambda: judged()["failed"] and not judged()["items"], "the unreadable file read")
 check("a file that does not parse is named, and judges nothing", (True, {}), (str(judgments) in judged()["failed"], judged()["items"]))

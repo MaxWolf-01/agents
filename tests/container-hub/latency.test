@@ -100,7 +100,7 @@ try:
     os.environ["PATH"] = f"{gate.dir}:{os.environ['PATH']}"  # the hub's children; the world's own git is the real one
     assert hub.WATCH.start()
     tab = queue.Queue()
-    hub.seen_by[tab] = hub.view_digest()
+    hub.seen_by[tab] = [hub.view_digest()]
     hub.join(tab)
 
     def told(hub=hub, tab=tab) -> list[dict]:
@@ -236,7 +236,7 @@ try:
               known, first if first == "waited" else {u["unit"]: u for u in first["units"]})
         check("...and a unit asked for alone", {**known[TRIAGE], "number": None}, unit)
         tab = queue.Queue()
-        again.seen_by[tab] = again.view_digest()
+        again.seen_by[tab] = [again.view_digest()]
         again.join(tab)
         anew = threading.Thread(target=again.read_anew, daemon=True)
         anew.start()

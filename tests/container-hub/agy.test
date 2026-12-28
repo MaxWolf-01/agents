@@ -105,7 +105,7 @@ check("a session in no pane takes no message", (409, "the session runs in no tmu
 w.hub.PACE, w.hub.SETTLE = 0.05, 0.01
 assert w.hub.WATCH.start()
 tab = queue.Queue()
-w.hub.seen_by[tab] = w.hub.view_digest()
+w.hub.seen_by[tab] = [w.hub.view_digest()]
 w.hub.join(tab)
 
 

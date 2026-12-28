@@ -194,6 +194,24 @@ def test_a_session_that_starts_or_ends_reaches_the_rail_with_its_context_use(w: 
     assert (w.view(ONE)["state"], w.view(ONE)["context"]) == ("ended", None)
 
 
+@pytest.mark.parametrize("read", [True, False], ids=["read meanwhile", "read by no tab"])
+def test_a_change_undone_before_the_round_is_told_to_the_tab_that_read_it(w: InProcess, agent: Path, read: bool) -> None:
+    told = w.hub.queue.Queue()
+    w.hub.listeners.append(told)
+    state = w.hub.watch_round(frozenset())
+    assert told.get_nowait()["type"] == "disk"
+    w.registered(ONE, "busy", cwd=agent.parent)
+    if read:
+        assert next(u["state"] for u in w.rail() if u["unit"] == ONE) == "busy"
+    w.registered(ONE, cwd=agent.parent)
+    late = w.hub.queue.Queue()
+    w.hub.seen_by[late] = [w.hub.view_digest()]
+    w.hub.join(late)
+    w.hub.watch_round(state)
+    assert late.empty(), "one that listens since has seen it as it is"
+    assert (not told.empty()) == read, "the tab still shows it busy" if read else "nothing changed that a tab has seen"
+
+
 def test_a_fork_made_of_a_session_shows_on_its_unit(w: InProcess, agent: Path) -> None:
     fork = "dddddddd-0000-4000-8000-000000000004"
     page(w.home / ".claude" / w.hub.PAGES / fork / w.hub.FORK_RECORD, json.dumps(
