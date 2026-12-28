@@ -74,6 +74,7 @@ The [reading list](../resources/README.md) has everything collected in December 
 - `container-hub`: the hub tab. `container-hub --port 8377` serves it at http://127.0.0.1:8377, and `container-hub open` hands it a page.
 - `diffview`: render a diff as one review page.
 - `hosts`: the machines that run workers, what each has free, and where the next worker goes, from a list in `~/.config/machines.json`.
+- `queue`: the workers that wait to start on any machine, in one order, and what each waits for; a spawn hands its worker to it.
 - `room`: start a test suite or a build once the machine has room for it, and show what runs heavy there and what comes next.
 - `ratings`: rate a folder of files or texts one at a time in the browser.
 - `notify`: a desktop notification that stays up while something waits on you, with a button to its tmux session.

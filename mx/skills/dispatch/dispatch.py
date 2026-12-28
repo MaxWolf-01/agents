@@ -4,8 +4,7 @@
 # dependencies = ["tyro", "pyyaml"]
 # ///
 """The orchestrator's side of dispatch and its one door to the worker hosts. Run
-it on the branch ticket branches cut from and merge into: a parent
-ticket's, or the trunk. A ticket's branch is ticket/<slug> in the code repo,
+it on the branch ticket branches cut from and merge into. A ticket's branch is ticket/<slug> in the code repo,
 the agent repo at `agent/`, and each listed repo its `repos:` names
 (`tracker repos --help`).
 
@@ -13,28 +12,30 @@ claim <slug>    writes `claimed`, committed in the agent repo. Exit 1: already
                 claimed, or the tracker refused (rule printed).
 prompt <slug> < <file>
                 stores stdin as the message of the ticket's next spawn or
-                resume, staged under the ticket's context as it stands then;
-                a resume sends it alone, flagged when that context changed.
+                resume, staged under its context as it stands then; a
+                resume sends it alone, flagged when that context changed.
 ctl [--host <host>] [--account <name>] [--needs <capability>]...
     [--setup-cmd <cmd>] <dispatch-ctl args>
                 runs dispatch-ctl on a worker host (`dispatch ctl --help`).
-                With no --host, a spawn goes where `hosts place`
-                puts it, on --account (DISPATCH_ACCOUNT, else personal)
-                with each --needs. Spawn and resume wait for a free slot.
+                With no --host, a spawn goes to the queue (`queue --help`),
+                or, without one, where `hosts place` puts it, on --account
+                (DISPATCH_ACCOUNT, else personal) with each --needs.
+                Others wait for room.
                 Later commands go to the run's host.
                 `probe` with no --host first retires the run of each
                 ticket done or out of the tracker whose work merged, then
                 asks every host this branch has a run on.
                 --setup-cmd replaces the line each new worktree runs
                 first (default `make install`, under `nix develop -c` with a
-                flake.nix). `resume` fetches the round and imports its report
-                first (`tracker import`), then claims a ticket in `review`
-                again; `cleanup` forgets the run. Exit 1: the ticket needs the
+                flake.nix). `resume` first fetches the round, imports its
+                report and claims a ticket in `review` again; `cleanup`
+                forgets the run. Exit 1: the ticket needs the
                 user, has no message, or the host could not be staged (named).
 wait <slug> [--stall SECS] [--deadline SECS]
-                prints the run's probe line once it ends. Exit 0 exited; 1
-                gone, or the host unreachable two minutes; 2 worklog
-                silent for --stall; 5 --deadline passed. The worker runs on.
+                prints the run's probe line once it ends, its start
+                awaited too. Exit 0 exited; 1 gone, not started, or the host
+                unreachable two minutes; 2 worklog silent for --stall;
+                5 --deadline passed. The worker runs on.
 fetch <slug>    brings every ticket/<slug> branch of the run here. Exit 1,
                 none moved: one is missing or drops a local commit.
 push            pushes this branch, and each run's listed bases, to every host
@@ -119,7 +120,7 @@ def main(argv: Sequence[str]) -> int:
     clock = FileClock(os.environ["DISPATCH_CLOCK"]) if os.environ.get("DISPATCH_CLOCK") else CLOCK
     runner = os.environ.get("DISPATCH_RUNNER")
     caller = steps.Caller(f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}", Path.home(), dict(os.environ), SKILL,
-                          base_harness.session_id(), os.getpid(), os.path.realpath(runner) if runner else "")
+                          os.environ.get("DISPATCH_SESSION") or base_harness.session_id(), os.getpid(), os.path.realpath(runner) if runner else "")
     with contextlib.ExitStack() as leaving:
         try:
             return perform(steps.dispatched(argv[0], list(argv[1:]), caller), Shell(clock, leaving))

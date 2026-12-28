@@ -16,10 +16,11 @@ The machines are listed in ~/.config/machines.json (MACHINES_FILE points elsewhe
                   "has": [capabilities no probe reads off it], "withholds": [capabilities it has and does not offer],
                   "placement": "first" to be chosen before the others, "last" only when no other host can take the spawn,
                   "record": the text of the user's HOST.md, for when the machine is down}],
-     "ssh": the destination `unlock` reaches it at,
+     "ssh": the destination that reaches it as you,
      "unlock": [{"run": [a command's words], "secret": the sops file it reads on stdin, "ageKey": true to read the
                  age key there instead}],
-     "backups": [the restic backups it runs, by unit name]}
+     "backups": [the restic backups it runs, by unit name],
+     "queue": the path of `queue` there, on the one machine that keeps the queue of workers; it is reached at `ssh`}
 
 `name` and a worker's `user` are required; a field left out is empty.
 

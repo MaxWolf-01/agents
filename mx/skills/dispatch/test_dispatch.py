@@ -4240,7 +4240,7 @@ def test_a_spawn_on_a_full_machine_waits_and_its_runner_holds_the_slot_it_takes(
     spawning, err = in_background(toy, staged, "warm-preset", "Work it.\n", env,
                                   "--host", HERE, "--setup-cmd", "true", "spawn", "warm-preset", "sonnet")
     try:
-        asked_again(err, clock, f"no slot free on the machine of {HERE}")
+        asked_again(err, clock, f"no room on the machine of {HERE}")
         assert spawning.poll() is None, err.read_text()
         assert not (toy.parent / "workers").exists()
 
@@ -4292,7 +4292,7 @@ def test_a_resume_on_a_full_machine_waits_and_takes_a_slot_as_a_spawn_does(toy: 
     env = environment(toy, DISPATCH_RUNNER=str(slot_runner(toy)), DISPATCH_CLOCK=str(clock.path))
     resuming, err = in_background(toy, staged, "warm-preset", "Again.\n", env, "resume", "warm-preset", "sonnet", "--because", "comments")
     try:
-        asked_again(err, clock, f"no slot free on the machine of {HERE}")
+        asked_again(err, clock, f"no room on the machine of {HERE}")
         assert resuming.poll() is None, err.read_text()
 
         full.unlink()
@@ -4339,6 +4339,28 @@ def test_a_spawn_without_a_host_is_placed_and_prints_the_readings_it_chose_from(
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+def test_a_spawn_handed_to_the_queue_starts_there_and_its_wait_sees_the_run_end(toy: Path, staged: Path) -> None:
+    _, env = fake_remote(toy, MACHINES_FILE=str(toy.parent / "machines.json"), QUEUE_DIR=str(toy.parent / "queue"))
+    user, _, machine = HERE.partition("@")
+    queue, room = (toy.parent / "bin" / name for name in ("queue", "room"))
+    queue.symlink_to(SKILL.resolve().parents[1] / "bin" / "queue")
+    # What this machine has free is no matter of the check's.
+    room.unlink()
+    room.write_text("""#!/bin/sh\n[ "$1" != list ] || echo '{"worker": null, "battery": false, "now": [], "next": []}'\n""")
+    room.chmod(0o755)
+    Path(env["MACHINES_FILE"]).write_text(json.dumps([{"name": machine, "ssh": "self", "queue": str(queue), "workers": [{"user": user, "account": "personal"}]}]))
+
+    spawned = spawn(toy, staged, "warm-preset", "Work it.\n", host=None, env=env)
+    assert spawned.returncode == 0 and "lamp-warm-preset is number 1 in the queue" in spawned.stdout, spawned.stderr
+    waits = subprocess.Popen([str(staged), "wait", "warm-preset"], cwd=toy, env=env, stdout=subprocess.PIPE, text=True)
+    ran = subprocess.run([queue, "run"], cwd="/", env=env, capture_output=True, text=True, timeout=90)
+    assert ran.returncode == 0, ran.stderr
+    said = waits.communicate(timeout=60)[0]
+    assert waits.returncode == 0 and f"lamp-warm-preset started on {HERE}" in said and "dispatch-lamp-warm-preset exited" in said
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
 def test_a_placed_spawn_its_best_machine_turns_away_goes_to_the_next(toy: Path, staged: Path) -> None:
     """dispatch-places-workers#P1 over #P2: a reading is a moment old, so the best machine may have
     filled since. Its spawn is turned away, and the worker starts on the next machine, which the run
@@ -4351,7 +4373,7 @@ def test_a_placed_spawn_its_best_machine_turns_away_goes_to_the_next(toy: Path, 
     spawned = spawn(toy, staged, "warm-preset", "Work it.\n", host=None, env=env)
 
     assert spawned.returncode == 0, spawned.stderr
-    assert "no slot free on" in spawned.stderr
+    assert "no room on" in spawned.stderr
     assert "placing warm-preset on agent@far" in spawned.stderr
     waited(toy, remote / ".local" / "state" / "dispatch" / "lamp-main")
     assert run(toy, "ctl", "probe", **{"REMOTE_HOME": str(remote), "PATH": env["PATH"]}).stdout.startswith(
@@ -4402,7 +4424,7 @@ def test_a_placed_spawn_waits_while_no_machine_can_take_it(toy: Path, staged: Pa
     spawning, err = in_background(toy, staged, "warm-preset", "Work it.\n", environment(toy, DISPATCH_CLOCK=str(clock.path)),
                                   "--setup-cmd", "true", "spawn", "warm-preset", "sonnet")
     try:
-        asked_again(err, clock, "no slot free on any machine warm-preset may go to")
+        asked_again(err, clock, "no room on any machine warm-preset may go to")
         assert spawning.poll() is None, err.read_text()
 
         full.unlink()
