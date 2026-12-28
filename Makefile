@@ -143,7 +143,7 @@ PYTEST_REPORT := -vv -rfEs --tb=short
 PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(WITH_KEYRING_BUS) $(PYTEST) $(PYTEST_REPORT)
 # pytest exits 5 when it ran nothing, as here on a tree whose files hold no such check.
 USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(LIMITED) $(UV_LIMITED) -n 1 $(PYTEST_REPORT) -m user_systemd
-NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --test-timeout=$(CHECK_LIMIT)000 --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
+NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --test-timeout=$(CHECK_LIMIT)000 --test-force-exit --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
 # BUN_TIMEOUT, in ms, ends a wait that never ends. A busy host can take longer than bun's own 5 s, and only the flag reaches every
 # file: bunfig.toml takes no timeout, and a preload's setDefaultTimeout holds for the first file alone (bun 1.4.5).
 BUN_TIMEOUT ?= 120000

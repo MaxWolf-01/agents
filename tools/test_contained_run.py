@@ -108,6 +108,16 @@ def test_beside_it(n): pass
 """
 
 
+STUCK_NODE = """
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { test } from "node:test";
+
+test("that never ends", async () => { await once(spawn("sleep", ["600"]), "exit"); });
+test("beside it", () => {});
+"""
+
+
 def full_path_run(tmp_path: Path, tests: Path, *args: str) -> list[str]:
     """`make test-full-path` over the stand-in file `tests` alone, with no install of the extension's
     node modules, which only its .ts checks need, and its log kept out of the repo's."""
@@ -179,6 +189,17 @@ def test_a_check_that_never_ends_fails_by_name_and_the_others_run(tmp_path: Path
     assert run.returncode != 0 and "::test_that_never_ends - " in run.stdout, run.stdout
     log = (tmp_path / "test.log").read_text()
     assert "1 failed, 3 passed" in log and "in test_that_never_ends" in log
+
+
+@pytest.mark.starts_process
+def test_a_node_check_that_never_ends_fails_by_name_and_the_others_run(tmp_path: Path) -> None:
+    """What it waits on is a child of its own, which would keep node going past the check's time."""
+    (tmp_path / "stuck.ts").write_text(STUCK_NODE)
+    extension = Path("hypervisor/extension")  # make tells node's checks by this path
+    stuck = extension / os.path.relpath(tmp_path / "stuck.ts", ROOT / extension)
+    run = subprocess.run(full_path_run(tmp_path, stuck, "CHECK_LIMIT=5"), cwd=ROOT, capture_output=True, text=True, timeout=300)
+    assert run.returncode != 0 and "that never ends - " in run.stdout, run.stdout
+    assert "1 failed, 1 passed" in (tmp_path / "test.log").read_text()
 
 
 @pytest.mark.starts_process
