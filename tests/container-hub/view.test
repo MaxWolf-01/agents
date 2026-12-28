@@ -4227,20 +4227,29 @@ def the_place_menu_goes_with_its_page(w: World) -> None:
     loaded: one menu, which esc closes."""
     v, held = w.view, []
     ended, other = session_id(0x40), (w.home / ".claude-other").resolve()
-    w.opened(w.page("show/spent/index.html", "<h1>spent</h1>"), ended)
+    spent = w.hears(lambda: w.opened(w.page("show/spent/index.html", "<h1>spent</h1>"), ended))
     fakes.page(w.home / ".claude/projects/-alpha" / f"{ended}.jsonl",
                json.dumps({"type": "user", "cwd": str(w.code), "entrypoint": "cli", "sessionId": ended}) + "\n")
     (other / "projects").mkdir(parents=True)
     page = f"**/pages/{ended}*"  # the stand-in for its session page
     intercept(v, page, lambda route: held.append(route))
+    offers = []  # what the hub says of the profiles, whose first word has the chip drawn anew
+    intercept(v, "**/api/move-targets", lambda route: offers.append(route))
     v.locator(f'button[data-session="{ended}"] .name').first.click()
     until(lambda: w.current() == ended and held, "the session page on its way")
+    until(lambda: w.focused() == spent and w.holds_keyboard(), "the unit's page to be handed the keyboard")
     menus = lambda: v.evaluate("""[document, ...[...document.querySelectorAll('#session-frames iframe')].map((f) => f.contentDocument)]
         .map((d) => d?.querySelectorAll('#hub-place').length ?? 0)""")
     v.locator("#session-account .hub-chip").click()
+    until(lambda: len(offers) >= 2 and menus()[0], "the menu, and what it asks the hub")
+    v.unroute("**/api/move-targets")
+    for route in offers:
+        route.continue_()
     settles("the menu opens in the row over the sidebar", ["profile", "claude*", "other", "host"],
             lambda: [row.rstrip("*") if i > 2 else row for i, row in enumerate(v.evaluate(MENU) or [])][:4])
     check("...there alone", 1, menus()[0])
+    w.hears(lambda: w.registered(SECOND, w.t0 - 100, status="busy"))
+    check("...which keeps the keyboard as the rail is drawn anew", True, v.evaluate("!!document.activeElement.closest('#hub-place, #session-account')"))
     for route in held:
         route.continue_()
     v.unroute(page)

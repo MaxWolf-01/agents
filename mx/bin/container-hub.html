@@ -4756,7 +4756,7 @@ function drawSession() {
   const u = unit(current);
   // the keyboard in a session page or box going out of sight would leave the tab with no focus at all, as a page
   // leaving the layout would (apply)
-  const own = [sessionPages.get(current)?.element, boxes.get(current)?.root];
+  const own = [SIDES.session.querySelector(".head"), sessionPages.get(current)?.element, boxes.get(current)?.root];
   if (SIDES.session.contains(document.activeElement) && !own.some((e) => e?.contains(document.activeElement))) document.activeElement.blur();
   SIDES.session.classList.toggle("empty", !u);
   for (const [U, view] of sessionPages) {
@@ -5764,6 +5764,7 @@ function readTargets(host) {
   return hubFetch(`${base(host)}/api/move-targets`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
     .then((o) => { if (o) { targets.set(host, o); drawTools(); } });
 }
+const needTargets = (host) => { if (!targets.has(host)) targets.set(host, null), readTargets(host); };
 const moveMenu = { U: null, doc: null, moving: null }; // the menu open, in which unit's page; `moving` the row armed
 document.addEventListener("pointerdown", (e) => { if (moveMenu.U && !e.target.closest?.("#hub-place, #session-account")) closePlace(); }, true);
 const PLACE_ICON = {
@@ -5830,7 +5831,7 @@ function drawPlace(U, doc, where) {
     if (doc === document) where.querySelector(".zoomer").before(el("span", { className: "sep" }), label); // the row over the sidebar
     else where.append(...(where.textContent.trim() ? [el("span", { className: "sep hub-sep", textContent: "|" })] : []), label);
   } else if (!("plain" in label.dataset) && label.dataset.hub !== "made") label.dataset.plain = label.textContent;
-  if (!targets.has(host)) targets.set(host, null), readTargets(host);
+  needTargets(host);
   addStyle(doc, "hub-place-style", placeStyle(doc));
   const p = profileOf(host, u.account), open = moveMenu.U === U;
   const drawn = `${p.name} ${p.colour} ${host}`;
@@ -5840,7 +5841,9 @@ function drawPlace(U, doc, where) {
       el("span", {}, dotOf(el, p.colour), p.name), el("span", {}, placeIcon(doc, "server", 12), host), placeIcon(doc, "chevron", 12));
     chip.setAttribute("aria-haspopup", "menu");
     chip.onclick = () => (moveMenu.U === U ? closePlace(true) : openPlace(U, doc));
+    const held = label.contains(doc.activeElement);
     label.replaceChildren(chip);
+    if (held) chip.focus(); // drawn anew, it keeps the keyboard
   }
   const chip = label.querySelector(".hub-chip");
   chip.setAttribute("aria-expanded", String(open));
@@ -5909,6 +5912,7 @@ function drawMenu(U, doc, chip) {
     return cell.childNodes.length ? [cell] : [];
   };
   const hosts = [...new Set([host, ...moveTargets(u)])];
+  hosts.forEach(needTargets); // one that began to answer with the menu open
   const load = (h) => {
     const s = targets.get(h)?.slots, busy = (read.units ?? []).filter((x) => (x.host ?? home) === h && x.state === "busy").length;
     return [s ? `${Math.max(0, s.slots - s.held)} of ${s.slots} slots free` : "", busy ? `${busy} at work` : ""].filter(Boolean).join(" · ");
