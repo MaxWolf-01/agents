@@ -9,18 +9,19 @@ let
     timed() { local name=$1; shift; "$@" > /root/$name.out 2>&1; echo "$name exit=$? $EPOCHSECONDS" >> /root/ended; }
     began=$EPOCHSECONDS
     job run long -- sleep 600
-    job run ends -- bash -c "until (( EPOCHSECONDS >= $began + 30 )); do sleep 0.1; done; exit 3"
-    timed deadline job wait long --deadline 30 &
-    timed end job wait ends --deadline 300 &
-    timed window job call window --within 30 -- sleep 600 &
-    sleep 3
+    job run ends -- bash -c "until (( EPOCHSECONDS >= $began + 60 )); do sleep 0.1; done; exit 3"
+    timed deadline job wait long --deadline 60 &
+    timed end job wait ends --deadline 600 &
+    timed window job call window --within 60 -- sleep 600 &
+    # Asleep before one has its deadline, the VM would have it begin its 60 s at the resume.
+    until (( $(pgrep -fc '^perl - caller [0-9]+ job [^ ]*/(long|ends|window) .*ends [0-9]+') == 3 )); do sleep 0.1; done
     echo mem > /sys/power/state
     resumed=$EPOCHSECONDS
     wait
     {
         while read -r name exit at; do
-            # A clock that stood still through the suspend would have more than 20 s to go.
-            (( at >= resumed && at <= resumed + 10 )) && at="in time" || at="$((at - resumed)) s after the resume"
+            # A clock that stood still through the suspend would have most of its 60 s to go.
+            (( at >= resumed && at <= resumed + 20 )) && at="in time" || at="$((at - resumed)) s after the resume"
             echo "$name $exit $at"
         done < <(sort /root/ended)
     } > /root/said.new
@@ -57,9 +58,9 @@ pkgs.testers.runNixOSTest {
     while "suspended" not in machine.send_monitor_command("info status"):
         time.sleep(0.1)
     # Longer than the deadline and the window have left.
-    time.sleep(35)
+    time.sleep(65)
     machine.send_monitor_command("system_wakeup")
-    machine.wait_for_file("/root/said", timeout=120)
+    machine.wait_for_file("/root/said", timeout=240)
     said = machine.succeed("cat /root/said")
     print(said)
     for line in ("deadline exit=5 in time", "end exit=1 in time", "window exit=0 in time"):
