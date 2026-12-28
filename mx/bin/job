@@ -980,9 +980,10 @@ await_command() {
         esac
         rc=$?
     done
-    # The command can have ended just after a `wait` that told of its stop (SIGSTOP to SIGTTOU).
+    # The command can have ended just after a `wait` that told of its stop (SIGSTOP to SIGTTOU), or after a `wait -n`, which
+    # says 127, as of no job, while a stopped command that was continued is ending.
     # Not asked again after a `wait` that a trap interrupted: bash may have lost that exit, and would wait for good.
-    (( rc < 147 || rc > 150 )) || { wait "$command"; rc=$?; }
+    (( rc != 127 && (rc < 147 || rc > 150) )) || { wait "$command"; rc=$?; }
     [ -n "$in_front" ] || return
     # What the command left running is not to get the pane's signals.
     terminal_to $$
