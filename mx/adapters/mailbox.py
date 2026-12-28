@@ -39,6 +39,7 @@ SECRET_RE = re.compile(
 )
 SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
 BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
+PROC_STAT_PATH = Path("/proc/stat")
 
 
 # ---- paths and atomic writes -------------------------------------------------
@@ -537,6 +538,43 @@ def boot_id() -> str:
         return ""
 
 
+def boot_time() -> float | None:
+    """System boot time in Unix seconds from `/proc/stat`, or None if unreadable."""
+    try:
+        for line in PROC_STAT_PATH.read_text().splitlines():
+            if line.startswith("btime "):
+                return float(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def process_started_at(pid: int) -> float | None:
+    """When process `pid` started in Unix seconds, or None if it is not running."""
+    ticks = began(pid) if pid > 0 else None
+    btime = boot_time()
+    if ticks is None or btime is None:
+        return None
+    return btime + int(ticks) / os.sysconf("SC_CLK_TCK")
+
+
+def session_process_started_at(session_id: str, agent: dict | None = None) -> float | None:
+    """When the live process currently holding `session_id` started (Unix seconds), or None if closed."""
+    rec = record_in(records(), session_id) or by_context(session_id)
+    if rec and rec.get("held"):
+        held = rec["held"]
+        pid = int(held["pid"])
+        if pid > 0 and began(pid) == held["began"]:
+            return process_started_at(pid)
+    ids = {session_id}
+    if agent and agent.get("session"):
+        ids.add(str(agent["session"]))
+    if rec:
+        ids.update(c["id"] for c in rec.get("contexts", []))
+    match = next((s for s in live_sessions() if s.id in ids and s.pid > 0), None)
+    return process_started_at(match.pid) if match else None
+
+
 def iso(at: float) -> str:
     return datetime.fromtimestamp(at).astimezone().isoformat(timespec="seconds")
 
@@ -659,18 +697,20 @@ def job_end_message(name: str, meta: dict[str, str], status_text: str, msg_id: s
     lost = f",{rest}" if rest else ""
     subject = f"Job {name} ended with exit {rc}"
     body = f"{subject} after {span(secs)}{lost}: `{said_command(meta)}`. `job log {name}` shows its output."
+    ended = parse_iso(ended_iso)
+    msg_at = at if ended and abs(at - ended) < 2.0 else (ended or at)
     return {
         "id": msg_id,
         "about": f"job:{job_id_of(msg_id)}",
         "from": f"job {name}",
         "subject": subject,
         "body": body,
-        "at": parse_iso(ended_iso) or at,
+        "at": msg_at,
         "wake": True,
     }
 
 
-def job_cut_off_message(name: str, meta: dict[str, str], why: str, msg_id: str, at: float) -> dict:
+def job_cut_off_message(name: str, meta: dict[str, str], why: str, msg_id: str, at: float, *, wake: bool = True) -> dict:
     subject = f"Job {name} was cut off"
     body = f"{subject} ({why}): `{said_command(meta)}`. `job log {name}` shows its output."
     return {
@@ -680,7 +720,7 @@ def job_cut_off_message(name: str, meta: dict[str, str], why: str, msg_id: str, 
         "subject": subject,
         "body": body,
         "at": at,
-        "wake": True,
+        "wake": wake,
     }
 
 
@@ -766,7 +806,9 @@ def job_needs_delivery(
     if now - started_at > ttl:
         return None
     why = cut_off_reason(job_dir, meta, current_boot)
-    return "cut_off", job_cut_off_message(job_name, meta, why, msg_id, now)
+    born_boot = (meta.get("born") or "").split()[0] if meta.get("born") else ""
+    rebooted = bool(born_boot and current_boot and born_boot != current_boot)
+    return "cut_off", job_cut_off_message(job_name, meta, why, msg_id, now, wake=not rebooted)
 
 
 def iter_job_runs(jroot: Path) -> Iterator[tuple[str, Path]]:
@@ -829,6 +871,15 @@ def sweep_jobs(
         session, agent = job_session(meta)
         target = resolve_session(session)
         why = cut_off_reason(job_dir, meta, boot) if kind == "cut_off" else ""
+        if msg.get("wake"):
+            proc_start = session_process_started_at(target, agent)
+            if proc_start is not None:
+                if kind == "ended" and msg["at"] < proc_start:
+                    msg["wake"] = False
+                elif kind == "cut_off":
+                    job_started = parse_iso(meta.get("started", "")) or job_dir.stat().st_mtime
+                    if job_started + 1.0 < proc_start:
+                        msg["wake"] = False
         claimed, _ = deliver_job_end(job_dir, target, msg, at, cut_off=why)
         if not claimed:
             continue
@@ -956,6 +1007,7 @@ def mail_again(
         msg = job_end_message(name, meta | {"only_failure": "0"}, status_text, msg_id, at)
         if msg is None:
             raise ValueError(f"job '{name}' has an unreadable status line")
+        msg["at"] = at
         why = ""
     else:
         why = cut_off_reason(job_dir, meta, boot)

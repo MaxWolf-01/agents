@@ -273,3 +273,20 @@ test("a pi without a terminal leaves its session's messages where they are", () 
 	jest.advanceTimersByTime(5000);
 	expect([turnEnds("completed"), sent, readdirSync(dir).length]).toEqual([undefined, [], 1]);
 });
+
+test("mail from before the process started begins no turn on startup, while mail arriving after wakes an idle session", async () => {
+	deposit("a", "before", { at: Date.now() / 1000 - 10 });
+	let second = () => {};
+	const { sent } = pi({ heard: () => second() });
+	jest.advanceTimersByTime(1000);
+	expect(sent).toEqual([{ content: "before ended", turn: false }]);
+
+	const { promise, resolve } = Promise.withResolvers<void>();
+	second = resolve;
+	deposit("a", "after", { at: Date.now() / 1000 + 1 });
+	await promise;
+	expect(sent).toEqual([
+		{ content: "before ended", turn: false },
+		{ content: "after ended", turn: true },
+	]);
+});

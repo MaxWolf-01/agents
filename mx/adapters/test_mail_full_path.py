@@ -373,14 +373,14 @@ def test_closed_session_hears_its_jobs_end_once_on_resume(
     await_runner_gone(runner_pid)
     assert len(mailbox.list_messages([mailbox.mail_dir(session_id)])) == 1
 
+    before_resume = len(Model.heard)
     resumed = start(ctx)
     if kind is Pi:
-        until(lambda: any("Job closed-job ended with exit 0" in s for s in Model.heard), lambda: f"pi did not hear end:\n{resumed.screen()}")
-        until(lambda: not mailbox.list_messages([mailbox.mail_dir(session_id)]), lambda: "pi mailbox not cleared")
-    else:
-        resumed.says("continue after resume")
-        assert any("Job closed-job ended with exit 0" in s for s in Model.heard), f"{kind.name} did not hear end"
-        until(lambda: not mailbox.list_messages([mailbox.mail_dir(session_id)]), lambda: f"{kind.name} mailbox not cleared")
+        until(lambda: "Job closed-job ended with exit 0" in resumed.screen(), lambda: f"pi did not show waiting mail:\n{resumed.screen()}")
+        assert len(Model.heard) == before_resume, "pi started a turn for mail from before its process started"
+    resumed.says("continue after resume")
+    assert any("Job closed-job ended with exit 0" in s for s in Model.heard[before_resume:]), f"{kind.name} did not hear end"
+    until(lambda: not mailbox.list_messages([mailbox.mail_dir(session_id)]), lambda: f"{kind.name} mailbox not cleared")
 
     # Follow-up turn must NOT deliver a second copy.
     resumed.says("follow up check")
@@ -431,17 +431,15 @@ def test_killed_tmux_server_tells_cut_off_and_written_end_on_resume(
     first.closes()
     mailbox.start_deliveries()
 
+    before_resume = len(Model.heard)
     resumed = start(ctx)
     if kind is Pi:
-        until(
-            lambda: any("Job cut-job was cut off" in s and "Job unsent-job ended with exit 0" in s for s in Model.heard),
-            lambda: f"pi missed recovery messages:\n{resumed.screen()}\nheard: {Model.heard[-2:]}",
-        )
-    else:
-        resumed.says("check after tmux crash")
-        assert any("Job cut-job was cut off" in s for s in Model.heard), "cut-off job not told"
-        assert any("its tmux server died" in s for s in Model.heard), "cut-off reason missing"
-        assert any("Job unsent-job ended with exit 0" in s for s in Model.heard), "written end not told"
+        until(lambda: "Job cut-job was cut off" in resumed.screen(), lambda: f"pi did not show recovery mail:\n{resumed.screen()}")
+        assert len(Model.heard) == before_resume, "pi started a turn for pre-process recovery mail"
+    resumed.says("check after tmux crash")
+    assert any("Job cut-job was cut off" in s for s in Model.heard[before_resume:]), "cut-off job not told"
+    assert any("its tmux server died" in s for s in Model.heard[before_resume:]), "cut-off reason missing"
+    assert any("Job unsent-job ended with exit 0" in s for s in Model.heard[before_resume:]), "written end not told"
     until(lambda: not mailbox.list_messages([mailbox.mail_dir(session_id)]), lambda: "mailbox not cleared after recovery")
 
 
@@ -715,4 +713,72 @@ def test_claude_mail_shell_fast_path(own_home: Path, tmp_path: Path) -> None:
         b.close()
     out = json.loads(done.stdout)
     assert "[mx-mail:jid-old]" in out["hookSpecificOutput"]["additionalContext"]
+
+
+@pytest.mark.starts_process
+def test_restarted_sessions_with_reboot_cut_off_jobs_begin_no_turn_until_next_prompt(
+    env_setup: tuple[Callable[..., Real], Path, Path], own_home: Path
+) -> None:
+    """D4 ruling: several sessions brought back after a restart, each with a job the restart cut off, begin no turn
+    on any base harness; each hears of its job with its next prompt, and a new end beside an idle session still wakes it."""
+    available = [k for k, there in THERE.items() if there]
+    assert available
+    begin, jobs, _ = env_setup
+    work = own_home / "work"
+
+    # Open one session per available harness, record their ids, then close all to simulate a reboot.
+    saved: list[tuple[type[Real], str, str]] = []
+    for k in available:
+        s = begin(k)
+        s.says(f"before restart {k.name}")
+        saved.append((k, s.record()["id"], s.context()))
+        s.closes()
+
+    # Seed one reboot-cut-off job per session from a previous boot.
+    started = mailbox.iso(time.time() - 60)
+    dead_pid = 2**22 + 1
+    for k, sid, ctx in saved:
+        jdir = jobs / f"reboot-{k.name}"
+        jdir.mkdir(parents=True)
+        (jdir / "meta").write_text(
+            f"pid={dead_pid}\nborn=boot-before-restart 10\nid=jid-reb-{k.name}\nstarted={started}\n"
+            f"cwd={work}\nawake=0\ntty=0\nuntil_stopped=0\nonly_failure=0\nsession={sid}\n"
+            f"agent={json.dumps({'base': k.name, 'pid': dead_pid, 'started': '1', 'session': ctx, 'pane': ''})}\n"
+            "unknown=\norigin=\ncall=0\nas=\ncmd=sleep 300\n"
+        )
+
+    # Bring all sessions back at once (as after a restart).
+    before_restart = len(Model.heard)
+    restored = [(k, sid, begin(k, ctx)) for k, sid, ctx in saved]
+
+    # Wait until every reboot-cut-off job has been swept and stored with `wake: false`.
+    for k, sid, s in restored:
+        until(lambda name=f"reboot-{k.name}": (jobs / name / "mailed").exists(), lambda name=f"reboot-{k.name}": f"{name} never swept")
+        if k is Pi:
+            until(lambda name=f"reboot-{k.name}", sess=s: f"Job {name} was cut off" in sess.screen(), lambda sess=s: f"pi did not show cut-off:\n{sess.screen()}")
+
+    # None of the restored sessions may have started a turn.
+    assert len(Model.heard) == before_restart, f"restored session started a turn automatically: {Model.heard[before_restart:]}"
+
+    # Each session hears of its cut-off job on its next prompt, once.
+    for k, sid, s in restored:
+        before_prompt = len(Model.heard)
+        s.says(f"continue {k.name}")
+        assert any(f"Job reboot-{k.name} was cut off" in r and "the machine restarted" in r for r in Model.heard[before_prompt:]), (
+            f"{k.name} did not hear reboot cut-off on next prompt"
+        )
+        until(lambda sid=sid: not mailbox.list_messages([mailbox.mail_dir(sid)]), lambda k=k: f"{k.name} mailbox not cleared")
+
+    # Meanwhile, an open, idle session is still woken immediately by a job that ends now.
+    k0, sid0, s0 = restored[0]
+    s0.says(f"run: ./start-job live-after-restart {work / 'go-live'}")
+    live_pid = await_agent_known(jobs, "live-after-restart")
+    until(lambda: s0.state() == "idle", lambda: f"{k0.name} never went idle")
+    if k0 is Agy:
+        until(lambda: base_harness.ADAPTERS["agy"].terminal().holds_nothing(s0.pane), lambda: f"agy box not ready:\n{s0.screen()}")
+    before_live = len(Model.heard)
+    (work / "go-live").write_text("")
+    await_runner_gone(live_pid)
+    until(lambda: any("Job live-after-restart ended with exit 0" in r for r in Model.heard[before_live:]), lambda: f"idle {k0.name} not woken after restart")
+    until(lambda: s0.state() in ("idle", "background") and not mailbox.list_messages([mailbox.mail_dir(sid0)]), lambda: "live wake mail not cleared")
 

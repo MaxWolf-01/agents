@@ -86,7 +86,11 @@ def wake_waiting_mailboxes(skip: set[str] | None = None) -> int:
     for folder in sorted(root.iterdir()):
         if not folder.is_dir() or folder.name in already:
             continue
-        msgs = [msg for _, msg in mailbox.list_messages([folder]) if msg.get("wake")]
+        proc_start = mailbox.session_process_started_at(folder.name)
+        msgs = [
+            msg for _, msg in mailbox.list_messages([folder])
+            if msg.get("wake") and (proc_start is None or float(msg.get("at", 0)) >= proc_start)
+        ]
         if msgs:
             ok, _ = base_harness.wake_session(folder.name, None, msgs[-1]["body"], msgs[-1]["id"], wait=0)
             if ok:

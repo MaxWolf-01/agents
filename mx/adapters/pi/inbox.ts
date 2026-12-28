@@ -8,7 +8,7 @@
 // While pi works, the message goes in at the end of a turn, as an entry pi writes at once: Escape empties the queue that
 // `pi.sendMessage` puts it in.
 
-import { existsSync, type FSWatcher, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, watch } from "node:fs";
+import { existsSync, type FSWatcher, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, watch } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -39,6 +39,7 @@ export function readsInbox(pi: ExtensionAPI) {
 	const recordsDir = path.join(stateDir, "mx", "sessions");
 	const legacyInbox = path.join(stateDir, "mx", "pi-inbox");
 	const own = { pid: String(process.pid), began: began(process.pid)! };
+	const startedAt = Date.now() / 1000;
 	const given = new Set<string>();
 	const watchers = new Map<string, FSWatcher>();
 	let ctx: ExtensionContext | undefined;
@@ -123,7 +124,7 @@ export function readsInbox(pi: ExtensionAPI) {
 		}
 		const fresh = messages.filter(({ id }) => !given.has(id));
 		for (const { id } of fresh) given.add(id);
-		const triggerTurn = fresh.some((m) => m.wake !== false);
+		const triggerTurn = fresh.some((m) => m.wake !== false && (typeof m.at !== "number" || m.at >= startedAt));
 		const message = fresh.length
 			? { customType: TYPE, content: fresh.map(({ body }) => body).join("\n\n"), display: true, details: { ids: fresh.map(({ id }) => id) } }
 			: undefined;
@@ -335,7 +336,14 @@ export function takeLegacy(inbox: string, holder: Holder): { messages: Message[]
 			throw error;
 		}
 		const loaded = loadMessage(taken);
-		if (loaded) messages.push(loaded);
+		if (loaded) {
+			if (loaded.at === undefined) {
+				try {
+					loaded.at = statSync(taken).mtimeMs / 1000;
+				} catch {}
+			}
+			messages.push(loaded);
+		}
 	}
 	return { messages, later };
 }

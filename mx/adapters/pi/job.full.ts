@@ -281,7 +281,8 @@ test.concurrent("a job that ended while its session was closed reaches it once i
   const resumed = spawn("python3", ["-c", "import pty, sys; pty.spawn(sys.argv[1:])", "node", PI, "--model", "stand-in/claude-opus-5-5", "--session", session, "hello again"],
     { cwd: pi.work, env: { ...pi.env(), TERM: "xterm-256color" }, stdio: ["pipe", "ignore", "ignore"] });
   try {
-    const request = await pi.hears(job);
+    await pi.until(`the end of ${job}`, () => pi.requests.some((r) => told(r).includes(job)), 20_000);
+    const request = pi.requests.find((r) => told(r).includes(job))!;
     expect(request.messages.map(userText).map((text) => text.trim()).filter((text) => ["go", "hello again"].includes(text))).toEqual(["go", "hello again"]);
   } finally {
     resumed.kill("SIGKILL");
@@ -303,8 +304,9 @@ test.concurrent("the prompt a session is resumed with is answered though a job's
   const slow = path.join(pi.work, "slow.ts");
   writeFileSync(slow, `export default (pi) => pi.on("input", () => new Promise((resolve) => setTimeout(resolve, 3000)));`);
   await pi.start(["--session", session, "-e", slow, "hello again"]);
-  await pi.hears("build");
   await pi.until("the prompt", () => pi.requests.some((r) => userText(last(r)).trim() === "hello again"), 20_000);
+  const req = pi.requests.find((r) => userText(last(r)).trim() === "hello again")!;
+  expect(told(req)).toEqual(["build"]);
 }, 120_000);
 
 test.concurrent("a pi killed as it answers a job's end does not hear of it again when it is resumed", async () => {
