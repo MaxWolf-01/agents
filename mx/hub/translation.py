@@ -60,22 +60,22 @@ def header(of: str) -> bytes:
     return f"// translated from {of}".encode()
 
 
-def found_bun() -> str | None:
+def found_bun(which: Callable[[str], str | None] = shutil.which, checkout: Path = PAGE.parents[2]) -> str | None:
     """bun on PATH, else the one a checkout installs for its tests."""
-    own = PAGE.parents[2] / "node_modules" / ".bin" / "bun"
-    return shutil.which("bun") or (str(own) if own.exists() else None)
+    own = checkout / "node_modules" / ".bin" / "bun"
+    return which("bun") or (str(own) if own.exists() else None)
 
 
-def translated(page: Path) -> bytes:
+def translated(page: Path, find: Callable[[], str | None] = found_bun, run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> bytes:
     """OSError where there is no bun, or a source it cannot translate."""
-    bun = found_bun()
+    bun = find()
     if not bun:
         raise FileNotFoundError("no bun on PATH to translate mx/hub/page with; https://bun.sh installs it")
-    run = subprocess.run([bun, "build", str(page / "main.ts"), "--target=browser", "--external=__TRELLIS__*"], capture_output=True, check=False)
-    if run.returncode:
-        raise OSError(f"bun does not translate {page}: {run.stderr.decode(errors='replace').strip()}")
-    return run.stdout
+    ran = run([bun, "build", str(page / "main.ts"), "--target=browser", "--external=__TRELLIS__*"], capture_output=True, check=False)
+    if ran.returncode:
+        raise OSError(f"bun does not translate {page}: {ran.stderr.decode(errors='replace').strip()}")
+    return ran.stdout
 
 
-def release() -> None:
-    (PAGE / RELEASED).write_bytes(header(digest(PAGE)) + b"\n" + translated(PAGE))
+def release(page: Path = PAGE, translate: Callable[[Path], bytes] = translated) -> None:
+    (page / RELEASED).write_bytes(header(digest(page)) + b"\n" + translate(page))

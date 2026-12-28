@@ -1,13 +1,15 @@
 """What script the hub tab is served: its sources translated, the release's, or the one before."""
 
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from fakes import MX  # noqa: F401  (puts mx/ on sys.path)
+from fakes import InProcess  # puts mx/ on sys.path
 from hub import translation
-from hub.translation import RELEASED, Script, digest, header
+from hub.translation import Script, digest
+
 
 def no_bun(page: Path) -> bytes:
     raise FileNotFoundError("no bun")
@@ -28,8 +30,8 @@ def page(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def released(page: Path, body: bytes = b"the release's\n") -> None:
-    (page / RELEASED).write_bytes(header(digest(page)) + b"\n" + body)
+def released(page: Path) -> None:
+    translation.release(page, lambda _: b"the release's\n")
 
 
 def test_a_release_serves_its_script_without_bun(page: Path) -> None:
@@ -68,6 +70,30 @@ def test_the_digest_leaves_out_what_the_tab_does_not_run(page: Path) -> None:
     was = digest(page)
     shutil.copy(page / "words.ts", page / "words.test.ts")
     assert digest(page) == was
+
+
+def test_bun_is_the_one_on_path_else_the_checkouts_own(tmp_path: Path) -> None:
+    own = tmp_path / "node_modules/.bin/bun"
+    assert translation.found_bun(lambda _: None, tmp_path) is None
+    own.parent.mkdir(parents=True)
+    own.touch()
+    assert translation.found_bun(lambda _: None, tmp_path) == str(own)
+    assert translation.found_bun(lambda name: f"/bin/{name}", tmp_path) == "/bin/bun"
+
+
+def test_what_bun_says_of_a_source_it_cannot_translate_is_passed_on(page: Path) -> None:
+    ran = lambda code, out=b"", err=b"": lambda *_, **__: subprocess.CompletedProcess([], code, out, err)
+    assert translation.translated(page, lambda: "bun", ran(0, b"script")) == b"script"
+    with pytest.raises(OSError, match="words.ts:1: Unexpected ="):
+        translation.translated(page, lambda: "bun", ran(1, err=b"words.ts:1: Unexpected =\n"))
+    with pytest.raises(OSError, match="no bun on PATH"):
+        translation.translated(page, lambda: None)
+
+
+def test_the_tab_is_served_with_its_script_in_it_which_ends_no_script_element(w: InProcess, page: Path) -> None:
+    w.hub.script = Script(page, translate=lambda _: b"say('</script>')")
+    served = w.hub.tab_page()
+    assert rb"say('<\/script>')" in served and b"__HUB_TAB__" not in served
 
 
 @pytest.mark.full_path
