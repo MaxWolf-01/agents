@@ -818,3 +818,52 @@ def test_prompt_hook_still_emits_mark_for_already_pasted_wake_when_stopped(own_h
     assert ctx == "[mx-mail:jid-stop-1]"
     assert mailbox.remove_job_mail(SESSION, "jid-stop-1") is True
     assert mailbox.remove_job_mail(SESSION, "jid-stop-2") is True
+
+
+def test_tool_hook_delivers_once_per_process_until_transcript_flushes_and_cleans_markers(own_home: Path, tmp_path: Path) -> None:
+    """`for_tool_hook` delivers unread mail between steps, prevents double delivery inside one process while the
+    transcript flush is in flight, still delivers after a restart or on the next prompt if unflushed, and removes
+    `.given-*` markers once all unread messages clear."""
+    jobs = tmp_path / "jobs"
+    rec = make_record(SESSION, CONTEXT)
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text("")
+
+    # No mailbox yet -> empty.
+    assert mailbox.for_tool_hook(SESSION, CONTEXT, transcript, rec, holder=(100, "10")) == ""
+
+    mailbox.deposit(SESSION, msg("jid-step-1", about="job:jid-step-1", body="Job build ended with exit 0.", at=1000.0))
+    mailbox.deposit(SESSION, msg("jid-step-2", about="job:jid-step-2", body="Job lint ended with exit 0.", at=1001.0))
+
+    # Stopped -> empty.
+    mailbox.stop_deliveries()
+    assert mailbox.for_tool_hook(SESSION, CONTEXT, transcript, rec, holder=(100, "10")) == ""
+    mailbox.start_deliveries()
+
+    # Without holder, delivers directly without writing a marker.
+    plain = mailbox.for_tool_hook(SESSION, CONTEXT, transcript, rec)
+    assert "[mx-mail:jid-step-1]" in plain and "[mx-mail:jid-step-2]" in plain
+    assert list(mailbox.mail_dir(SESSION).glob(".given-*")) == []
+
+    # With holder, first step delivers both, second rapid step and turn-end before transcript flush deliver nothing.
+    first = mailbox.for_tool_hook(SESSION, CONTEXT, transcript, rec, holder=(100, "10"))
+    assert "[mx-mail:jid-step-1]" in first and "[mx-mail:jid-step-2]" in first
+    assert mailbox.for_tool_hook(SESSION, CONTEXT, transcript, rec, holder=(100, "10")) == ""
+    assert mailbox.for_session_hook(SESSION, CONTEXT, transcript, rec, now=1010.0, jobs_dir=jobs, holder=(100, "10")) == ("", "")
+
+    # Next prompt (holder=None) or a new process (different holder) still delivers if the transcript never flushed.
+    prompt_ctx, _ = mailbox.for_session_hook(SESSION, CONTEXT, transcript, rec, prompt="next", now=1011.0, jobs_dir=jobs)
+    assert "[mx-mail:jid-step-1]" in prompt_ctx
+    restarted = mailbox.for_tool_hook(SESSION, CONTEXT, transcript, rec, holder=(200, "20"))
+    assert "[mx-mail:jid-step-1]" in restarted
+
+    # Clearing one message leaves the other and keeps the folder until empty.
+    transcript.write_text("[mx-mail:jid-step-1]\n")
+    assert mailbox.for_tool_hook(SESSION, CONTEXT, transcript, rec, holder=(100, "10")) == ""
+    assert mailbox.mail_dir(SESSION).is_dir()
+
+    # Once all messages are in the transcript, the folder and all `.given-*` markers are removed.
+    transcript.write_text("[mx-mail:jid-step-1]\n[mx-mail:jid-step-2]\n")
+    assert mailbox.for_tool_hook(SESSION, CONTEXT, transcript, rec, holder=(100, "10")) == ""
+    assert not mailbox.mail_dir(SESSION).exists()
+

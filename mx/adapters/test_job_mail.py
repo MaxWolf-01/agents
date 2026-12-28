@@ -593,7 +593,6 @@ def test_wait_and_wake_edge_cases(own_home: Path, monkeypatch: pytest.MonkeyPatc
     # Unrecorded fallback by context id in `_live_entry` and `inotify` not in `ready` (e.g. pidfd readable).
     assert operation_send._live_entry({"pid": DEAD_PID, "started": "1", "session": CTX1}) is not None
     monkeypatch.setattr(operation_send.select, "select", lambda fds, *_: ([fds[-1]], [], []))
-    monkeypatch.setattr(operation_send, "_busy_or_starting", lambda _a: (True, pid))
     calls = {"n": 0}
     real_monotonic = operation_send.time.monotonic
     def step_clock() -> float:
@@ -601,3 +600,141 @@ def test_wait_and_wake_edge_cases(own_home: Path, monkeypatch: pytest.MonkeyPatc
         return real_monotonic() + (10.0 if calls["n"] > 2 else 0.0)
     monkeypatch.setattr(operation_send.time, "monotonic", step_clock)
     assert operation_send._wait_and_wake(SESSION, addr, CTX1, "hi", "", pid, "still busy", 1.0) == (False, "still busy")
+
+
+def test_record_hook_mail_only_and_agy_step_deliver_between_steps(
+    own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """`record_hook.main(mail_only=True)` delivers Claude Code tool-hook mail once per process, and `kept` delivers
+    mail on Antigravity `PreInvocation` steps (`invocationNum > 0`)."""
+    import io
+    import record_hook
+
+    pid = os.getpid()
+    make_record(SESSION, CTX1, pid=pid)
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text("")
+    mailbox.deposit(SESSION, {"id": "jid-mid", "about": "job:jid-mid", "from": "job b", "subject": "done", "body": "Job b ended.", "at": 10.0, "wake": True})
+
+    claude = next(a for a in base_harness.implementing("send") if a.name == "claude")
+    monkeypatch.setattr(record_hook, "harness_process", lambda: (claude, pid))
+
+    # Subagent PostToolUse gets nothing.
+    sub_payload = {"hook_event_name": "PostToolUse", "session_id": CTX1, "agent_id": "sub-1", "transcript_path": str(transcript), "cwd": str(own_home)}
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(sub_payload)))
+    record_hook.main(mail_only=True)
+    assert capsys.readouterr().out == ""
+
+    # Main session PostToolUse delivers `additionalContext`, and a rapid second call before transcript flush does not double it.
+    payload = {"hook_event_name": "PostToolUse", "session_id": CTX1, "transcript_path": str(transcript), "cwd": str(own_home)}
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    record_hook.main(mail_only=True)
+    out = json.loads(capsys.readouterr().out)
+    assert out["hookSpecificOutput"]["hookEventName"] == "PostToolUse"
+    assert "[mx-mail:jid-mid]" in out["hookSpecificOutput"]["additionalContext"]
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    record_hook.main(mail_only=True)
+    assert capsys.readouterr().out == ""
+
+    # Error inside mail_only stays silent (never emits "mx keeps no record").
+    with monkeypatch.context() as mp:
+        mp.setattr(mailbox, "for_tool_hook", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("boom")))
+        mp.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+        record_hook.main(mail_only=True)
+    assert capsys.readouterr().out == ""
+
+    # Antigravity PreInvocation with invocationNum=1 maps to kind="step" and delivers unread mail via `injectSteps`.
+    agy = next(a for a in base_harness.implementing("send") if a.name == "agy")
+    monkeypatch.setattr(record_hook, "harness_process", lambda: (agy, pid))
+    monkeypatch.setattr(agy, "open_in", lambda _p: {CTX2})
+    agy_session = "fkmrtwxy24679fkm"
+    make_record(agy_session, CTX2, harness="agy", pid=pid)
+    mailbox.deposit(agy_session, {"id": "jid-agy", "about": "job:jid-agy", "from": "job a", "subject": "done", "body": "Job a ended.", "at": 11.0, "wake": True})
+    agy_t = tmp_path / "agy.jsonl"
+    agy_t.write_text(json.dumps({"type": "PLANNER_RESPONSE", "content": "done"}) + "\n")
+    step_ev = base_harness.read({
+        "hookEventName": "PreInvocation", "conversationId": CTX2, "rootConversationId": CTX2,
+        "cwd": str(own_home), "transcriptPath": str(agy_t), "lastUserInput": "hi", "invocationNum": 1,
+    })
+    assert step_ev.kind == "step"
+    said = record_hook.kept(step_ev)
+    assert "[mx-mail:jid-agy]" in said["context"]
+    step_ev.answer(**said)
+    injected = json.loads(capsys.readouterr().out)
+    assert "[mx-mail:jid-agy]" in injected["injectSteps"][0]["systemMessage"]["systemMessage"]
+
+    # Immediate PostInvocation turn end in the same process before transcript flush does not double it.
+    end_ev = base_harness.read({
+        "hookEventName": "PostInvocation", "conversationId": CTX2, "rootConversationId": CTX2,
+        "cwd": str(own_home), "transcriptPath": str(agy_t), "lastUserInput": "hi",
+    })
+    assert record_hook.kept(end_ev)["context"] == ""
+
+
+@pytest.mark.starts_process
+def test_claude_mail_shell_fast_path(own_home: Path, tmp_path: Path) -> None:
+    """`claude_mail.sh` exits silently without Python when no mail waits for this session, and hands off to
+    `record_hook.py --mail-only` when mail waits under canonical, context, or given-up ids."""
+    import subprocess
+
+    script = Path(__file__).resolve().parent / "claude" / "claude_mail.sh"
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text("")
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PID"} | {
+        "HOME": str(own_home), "XDG_STATE_HOME": str(own_home / "state"),
+    }
+
+    def run(payload: dict) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([str(script)], input=json.dumps(payload), text=True, capture_output=True, env=env, check=True)
+
+    base = {"session_id": CTX1, "transcript_path": str(transcript), "cwd": str(own_home), "hook_event_name": "PostToolUse"}
+
+    # 1. No mailbox directory -> silent.
+    assert run(base).stdout == ""
+
+    # 2. Mail waiting only for another session -> silent.
+    other = "m24679fkmrtwxy24"
+    mailbox.deposit(other, {"id": "jid-other", "about": "job:jid-other", "from": "job o", "subject": "s", "body": "other", "at": 1.0, "wake": True})
+    assert run(base).stdout == ""
+
+    # 3. Mail under context id directly (no record yet) -> delivered, including on PostToolUseFailure and with escaped session_id in tool_response.
+    mailbox.deposit(CTX1, {"id": "jid-ctx", "about": "job:jid-ctx", "from": "job c", "subject": "s", "body": "ctx done", "at": 2.0, "wake": True})
+    tricky = {"tool_response": '{"session_id": "wrong-id"}', **base, "hook_event_name": "PostToolUseFailure"}
+    out = json.loads(run(tricky).stdout)
+    assert out["hookSpecificOutput"]["hookEventName"] == "PostToolUseFailure"
+    assert "[mx-mail:jid-ctx]" in out["hookSpecificOutput"]["additionalContext"]
+    mailbox.remove_message(CTX1, "jid-ctx")
+
+    # 4. Mail under canonical id reached through `sessions/ids/<ctx>` -> delivered.
+    make_record(SESSION, CTX1)
+    mailbox.deposit(SESSION, {"id": "jid-canon", "about": "job:jid-canon", "from": "job k", "subject": "s", "body": "canon done", "at": 3.0, "wake": True})
+    out = json.loads(run(base).stdout)
+    assert "[mx-mail:jid-canon]" in out["hookSpecificOutput"]["additionalContext"]
+
+    # 5. Deliveries stopped -> silent even with mail waiting.
+    mailbox.stop_deliveries()
+    assert run(base).stdout == ""
+    mailbox.start_deliveries()
+    mailbox.remove_message(SESSION, "jid-canon")
+
+    # 6. Mail under a given-up session id that leads to canonical -> delivered, including when stdin is a Unix socketpair
+    # (as Node/Bun passes to hooks, where opening `/dev/stdin` returns ENXIO on Linux).
+    import socket
+
+    given_up_id = "k24679fkmrtwxy24"
+    ids_dir = own_home / "state" / "mx" / "sessions" / "ids"
+    ids_dir.mkdir(parents=True, exist_ok=True)
+    (ids_dir / given_up_id).write_text(SESSION)  # no trailing newline, as operation_record writes it
+    mailbox.deposit(given_up_id, {"id": "jid-old", "about": "job:jid-old", "from": "job g", "subject": "s", "body": "old done", "at": 4.0, "wake": True})
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        a.sendall(json.dumps(base).encode())
+        a.shutdown(socket.SHUT_WR)
+        done = subprocess.run([str(script)], stdin=b, text=True, capture_output=True, env=env, check=True)
+    finally:
+        a.close()
+        b.close()
+    out = json.loads(done.stdout)
+    assert "[mx-mail:jid-old]" in out["hookSpecificOutput"]["additionalContext"]
+

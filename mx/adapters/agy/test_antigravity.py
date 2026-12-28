@@ -326,6 +326,7 @@ ONLY = {
         "answer_hook.py": "under agy an answered item is among the answered once its turn ends",
         "self_matching_pkill.py": "it refuses a call, and on agy any answer before a call decides its permission",
         "plugin_updates.py": "agy gives a plugin no data directory to keep the version a session had in",
+        "claude_mail.sh": "agy checks mail between steps in `PreInvocation` via `record_hook.py` already",
     },
     "agy": {
         "agy_live.sh": "starts `live_hook.py`",

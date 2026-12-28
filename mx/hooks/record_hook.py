@@ -25,7 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters"))
 
 from base_harness import (  # noqa: E402
-    by_context, compacted, harness_process, off, prompted, read, resumed, turn_ended, wake_session, went_over, within,
+    began, by_context, compacted, harness_process, off, prompted, read, resumed, turn_ended, wake_session, went_over, within,
 )
 import mailbox  # noqa: E402
 
@@ -34,15 +34,31 @@ TOLD = ("mx knows this session as {code}, the start of its id {id}. It keeps the
         "move and resume, and the user may name the session by either. `sessions records {code}` prints its record.")
 
 
-def main(deadline: float = DEADLINE) -> None:
+def main(deadline: float = DEADLINE, mail_only: bool = False) -> None:
     event = read(json.load(sys.stdin))
     try:
         with within(deadline):
-            said = kept(event)
+            said = mail_only_check(event) if mail_only else kept(event)
     except Exception as why:  # whatever it is, it must not keep the user from their work
-        said = {"shown": f"mx keeps no record of this session for now, and it goes on without: {type(why).__name__}: {why}"} if first_time(event.session) else {}
+        said = {} if mail_only else ({"shown": f"mx keeps no record of this session for now, and it goes on without: {type(why).__name__}: {why}"} if first_time(event.session) else {})
     if said:
         event.answer(**said)
+
+
+def _holder(pid: int) -> tuple[int, str] | None:
+    ticks = began(pid) if pid else None
+    return (pid, ticks) if ticks else None
+
+
+def mail_only_check(event) -> dict[str, str]:
+    """Deliver unread mail between steps of a turn without updating the session record or sweeping jobs."""
+    if event.subagent:
+        return {}
+    _, pid = harness_process()
+    record = by_context(event.session)
+    session_id = record["id"] if record else event.session
+    ctx = mailbox.for_tool_hook(session_id, event.session, event.transcript, record, holder=_holder(pid))
+    return {"context": ctx} if ctx else {}
 
 
 def wake_other(session_id: str, agent: dict | None, msg: dict) -> None:
@@ -85,7 +101,11 @@ def kept(event) -> dict[str, str]:
         if record is None:
             record = by_context(event.session)
     mail_ctx, mail_shown = "", ""
-    if event.kind in ("session start", "prompt", "turn end"):
+    if event.kind == "step":
+        session_id = record["id"] if record else event.session
+        with suppress(Exception):
+            mail_ctx = mailbox.for_tool_hook(session_id, event.session, event.transcript, record, holder=_holder(pid))
+    elif event.kind in ("session start", "prompt", "turn end"):
         session_id = record["id"] if record else event.session
         with suppress(Exception):
             if adapter.name == "pi":
@@ -109,6 +129,7 @@ def kept(event) -> dict[str, str]:
                     incremental=event.kind != "session start",
                     now=now,
                     wake_fn=wake_other,
+                    holder=_holder(pid) if event.kind == "turn end" else None,
                 )
     known = TOLD.format(**session) if session else ""
     shown_out = "\n".join(filter(None, (told, mail_shown)))
@@ -129,4 +150,4 @@ def first_time(session: str) -> bool:
 
 
 if __name__ == "__main__":
-    main()
+    main(mail_only="--mail-only" in sys.argv[1:])

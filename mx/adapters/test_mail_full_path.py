@@ -62,7 +62,22 @@ class Model(BaseHTTPRequestHandler):
             last = "\n".join(reversed(trailing))
         else:
             last = last_one
-        command = m[1] if (m := re.search(r"run: ((?:\./|job |sh )[^\n\"\\]+)", last)) and not ran else ""
+        command = ""
+        # Multi-step turn: `steps: cmd1 | cmd2` runs each command on its own step of the same turn.
+        for idx in range(len(turns) - 1, -1, -1):
+            raw = json.dumps(turns[idx])
+            if "tool_result" in raw or "functionResponse" in raw or "Job step-job ended" in raw:
+                continue
+            if turns[idx].get("role") == "user" and (ms := re.search(r"steps: ([^\n\"\\]+)", raw)):
+                cmds = [c.strip() for c in ms[1].split("|")]
+                done = sum(1 for t in turns[idx + 1:] if "tool_result" in json.dumps(t) or "functionResponse" in json.dumps(t))
+                if done < len(cmds):
+                    command = cmds[done]
+                break
+            if turns[idx].get("role") == "user":
+                break
+        if not command:
+            command = m[1] if (m := re.search(r"run: ((?:\./|job |sh )[^\n\"\\]+)", last)) and not ran else ""
         if not anthropic:
             part = (
                 {"functionCall": {"name": "run_command", "args": {"CommandLine": command, "WaitMsBeforeAsync": 10000, "toolSummary": "Run it"}}}
@@ -263,6 +278,27 @@ def env_setup(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable
     (work / "start-sleep").chmod(0o755)
     (work / "start-true").write_text("#!/bin/sh -e\nexec job run \"$1\" -- true\n")
     (work / "start-true").chmod(0o755)
+    (work / "end-and-wait").write_text(
+        "#!/bin/sh -e\n"
+        ": > \"$2\"\n"
+        "i=0; until [ -e \"$JOB_STATE_DIR/$1/mailed\" ]; do sleep 0.05; i=$((i+1)); [ $i -lt 400 ] || exit 1; done\n"
+        "echo step1-done\n"
+    )
+    (work / "end-and-wait").chmod(0o755)
+    (work / "end-and-fail").write_text(
+        "#!/bin/sh -e\n"
+        ": > \"$2\"\n"
+        "i=0; until [ -e \"$JOB_STATE_DIR/$1/mailed\" ]; do sleep 0.05; i=$((i+1)); [ $i -lt 400 ] || exit 1; done\n"
+        "echo step1-failed\n"
+        "exit 1\n"
+    )
+    (work / "end-and-fail").chmod(0o755)
+    (work / "step-two").write_text("#!/bin/sh -e\necho step2-done\n")
+    (work / "step-two").chmod(0o755)
+    (work / "show-in-step").write_text("#!/bin/sh -e\njob run \"$1\" -- true\njob wait \"$1\"\n")
+    (work / "show-in-step").chmod(0o755)
+    (work / "big-output").write_text("#!/bin/sh -e\nhead -c 220000 /dev/zero | tr '\\0' x\necho\n")
+    (work / "big-output").chmod(0o755)
     (work / "agent/tickets").mkdir(parents=True)
     (own_home / ".gitconfig").write_text("[user]\n\tname = a\n\temail = a@b.c\n")
     subprocess.run(["git", "init", "-q", str(work / "agent")], check=True)
@@ -535,3 +571,81 @@ def test_message_arriving_in_turn_end_gap_wakes_session(
     until(lambda: any("Job gap-job ended with exit 0" in s for s in Model.heard), lambda: f"{gap_kind.name} left asleep after turn-end gap:\n{first.screen()}")
     until(lambda: first.state() in ("idle", "background") and not mailbox.list_messages([mailbox.mail_dir(session_id)]), lambda: "gap wake did not clear mail")
     assert Model.heard[-1].count("Job gap-job ended with exit 0") == 1, "turn-end gap wake doubled the end message"
+
+
+@pytest.mark.starts_process
+def test_agent_at_work_hears_jobs_end_at_next_step(
+    env_setup: tuple[Callable[..., Real], Path, Path], kind: type[Real], own_home: Path
+) -> None:
+    """An agent at work hears of a job's end before its next step on Claude Code, Antigravity, and pi, once."""
+    begin, jobs, _ = env_setup
+    work = own_home / "work"
+
+    first = begin(kind)
+    first.says("said first")
+    session_id = first.record()["id"]
+    first.says(f"run: ./start-job step-job {work / 'go-step'}")
+    step_pid = await_agent_known(jobs, "step-job")
+
+    before = len(Model.heard)
+    first.says(f"steps: ./end-and-wait step-job {work / 'go-step'} | ./step-two")
+    await_runner_gone(step_pid)
+
+    turn_reqs = Model.heard[before:]
+    # Find the request right after step 1 (before step 2 has run): it must already hold the job's end.
+    after_step1 = [r for r in turn_reqs if "step1-done" in r and "step2-done" not in r]
+    assert after_step1, f"{kind.name} never made a step-2 request after step 1; reqs={turn_reqs}"
+    assert any("Job step-job ended with exit 0" in r for r in after_step1), (
+        f"{kind.name} did not deliver step-job's end before step 2; after_step1={after_step1}"
+    )
+    assert any("step2-done" in r for r in turn_reqs), f"{kind.name} did not run step 2"
+
+    # Follow-up turn confirms it was told once and the mailbox is empty.
+    first.says("after mid-turn delivery")
+    assert Model.heard[-1].count("Job step-job ended with exit 0") == 1, f"{kind.name} doubled mid-turn end message"
+    until(lambda: not mailbox.list_messages([mailbox.mail_dir(session_id)]), lambda: f"{kind.name} mailbox not cleared")
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("claude_kind", [p for p in HARNESSES if p.values[0] is Claude])
+def test_claude_same_step_shown_and_large_output_fast_path(
+    env_setup: tuple[Callable[..., Real], Path, Path], claude_kind: type[Real], own_home: Path
+) -> None:
+    """On Claude Code, a job shown in the same step is not told again by PostToolUse, and a >200 KB tool output
+    with no mail waiting hits the pure-shell fast path without error."""
+    begin, jobs, _ = env_setup
+    first = begin(claude_kind)
+    first.says("said first")
+    session_id = first.record()["id"]
+
+    # 1. Job started and waited on in the same Bash step -> `shown` clears mailbox before PostToolUse runs.
+    before = len(Model.heard)
+    first.says("run: ./show-in-step same-step-job")
+    meta = mailbox.parse_meta(jobs / "same-step-job" / "meta")
+    assert meta is not None
+    await_runner_gone(int(meta["pid"]))
+    assert any("done same-step-job" in r for r in Model.heard[before:])
+    assert not any("Job same-step-job ended with exit 0" in r for r in Model.heard[before:]), "PostToolUse doubled same-step shown end"
+    assert not mailbox.list_messages([mailbox.mail_dir(session_id)])
+
+    # 2. Large (>200 KB) tool response with empty mailbox completes cleanly with no EPIPE/hook error.
+    before_big = len(Model.heard)
+    first.says("run: ./big-output")
+    assert any("xxxxxxxx" in r for r in Model.heard[before_big:])
+    assert not any("hook error" in r.lower() for r in Model.heard[before_big:])
+
+    # 3. Failed tool call (PostToolUseFailure) also delivers a job's end before the next step, once.
+    work = own_home / "work"
+    first.says(f"run: ./start-job fail-job {work / 'go-fail'}")
+    fail_pid = await_agent_known(jobs, "fail-job")
+    before_fail = len(Model.heard)
+    first.says(f"steps: ./end-and-fail fail-job {work / 'go-fail'} | ./step-two")
+    await_runner_gone(fail_pid)
+    fail_reqs = Model.heard[before_fail:]
+    after_fail = [r for r in fail_reqs if "step1-failed" in r and "step2-done" not in r]
+    assert after_fail and any("Job fail-job ended with exit 0" in r for r in after_fail), f"PostToolUseFailure missed end; after_fail={after_fail}"
+    assert any("step2-done" in r for r in fail_reqs)
+    first.says("after failed step")
+    assert Model.heard[-1].count("Job fail-job ended with exit 0") == 1
+    until(lambda: not mailbox.list_messages([mailbox.mail_dir(session_id)]), lambda: "fail-job mailbox not cleared")
+

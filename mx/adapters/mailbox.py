@@ -201,6 +201,16 @@ def deposit(session_id: str, message: dict) -> Path:
     return path
 
 
+def _cleanup_empty_folder(folder: Path) -> None:
+    """Remove transient per-process delivery markers and the folder itself once no unread messages remain."""
+    if any(folder.glob("*.json")):
+        return
+    for stale in folder.glob(".given-*"):
+        stale.unlink(missing_ok=True)
+    with contextlib.suppress(OSError):
+        folder.rmdir()
+
+
 def remove_message(session_id: str, msg_id: str, context_id: str = "") -> bool:
     """Delete the unread message with `msg_id` from `session_id`'s mailbox; whether one was removed."""
     removed = False
@@ -212,8 +222,7 @@ def remove_message(session_id: str, msg_id: str, context_id: str = "") -> bool:
                     path.unlink(missing_ok=True)
                     fsync_dir(folder)
                     removed = True
-        with contextlib.suppress(OSError):
-            folder.rmdir()
+        _cleanup_empty_folder(folder)
     return removed
 
 
@@ -229,8 +238,7 @@ def remove_job_mail(session_id: str, job_id: str, context_id: str = "") -> bool:
                     path.unlink(missing_ok=True)
                     fsync_dir(folder)
                     removed = True
-        with contextlib.suppress(OSError):
-            folder.rmdir()
+        _cleanup_empty_folder(folder)
     return removed
 
 
@@ -329,8 +337,7 @@ def clear_delivered(folders: list[Path], transcripts: list[Path]) -> list[tuple[
                 if (current := load_message(path)) is not None and current["id"] in already:
                     path.unlink(missing_ok=True)
             fsync_dir(folder)
-        with contextlib.suppress(OSError):
-            folder.rmdir()
+        _cleanup_empty_folder(folder)
     return remaining
 
 
@@ -387,8 +394,7 @@ def expire_mail(now: float | None = None, jobs_dir: Path | None = None, ttl: flo
             if changed:
                 fsync_dir(folder)
         if changed:
-            with contextlib.suppress(OSError):
-                folder.rmdir()
+            _cleanup_empty_folder(folder)
     return expired
 
 
@@ -417,6 +423,52 @@ def last_swept() -> tuple[str, float]:
         return "", 0.0
 
 
+def _take_fresh(remaining: list[tuple[Path, dict]], holder: tuple[int, str] | None) -> list[dict]:
+    """Messages not yet handed to `holder` (`(pid, began)`), recording them under lock so parallel or rapid
+    tool hooks in the same process never double a message before the transcript flushes to disk."""
+    if holder is None:
+        return [msg for _, msg in remaining]
+    fresh: list[dict] = []
+    by_folder: dict[Path, list[dict]] = {}
+    for path, msg in remaining:
+        by_folder.setdefault(path.parent, []).append(msg)
+    for folder, msgs in by_folder.items():
+        with locked_dir(folder):
+            gpath = folder / f".given-{holder[0]}-{holder[1]}"
+            try:
+                already = set(gpath.read_text().splitlines())
+            except OSError:
+                already = set()
+            new_msgs = [m for m in msgs if m["id"] not in already]
+            if new_msgs:
+                already.update(m["id"] for m in new_msgs)
+                write_atomic(gpath, "\n".join(sorted(already)) + "\n")
+                fresh.extend(new_msgs)
+    fresh.sort(key=lambda m: (float(m.get("at", 0)), m["id"]))
+    return fresh
+
+
+def for_tool_hook(
+    session_id: str,
+    context_id: str,
+    transcript: Path | None,
+    record: dict | None,
+    *,
+    holder: tuple[int, str] | None = None,
+) -> str:
+    """Unread mail to inject between two steps of a turn, clearing anything already in the session's transcript(s)."""
+    if is_stopped():
+        return ""
+    folders = mailboxes_for(session_id, context_id)
+    if not folders:
+        return ""
+    remaining = clear_delivered(folders, transcripts_of_session(transcript, record))
+    if not remaining:
+        return ""
+    msgs = _take_fresh(remaining, holder)
+    return format_mail(msgs) if msgs else ""
+
+
 def for_session_hook(
     session_id: str,
     context_id: str,
@@ -429,6 +481,7 @@ def for_session_hook(
     now: float | None = None,
     jobs_dir: Path | None = None,
     wake_fn: "WakeFn | None" = None,
+    holder: tuple[int, str] | None = None,
 ) -> tuple[str, str]:
     """Check the session's mailbox for a hook event.
 
@@ -466,6 +519,10 @@ def for_session_hook(
     if not deliver:
         subjects = "; ".join(msg["subject"] or msg["body"].splitlines()[0] for msg in msgs)
         return "", f"Mail waiting (delivered on your next message): {subjects}"
+    if holder is not None:
+        msgs = _take_fresh(remaining, holder)
+        if not msgs:
+            return "", ""
     in_prompt = {msg["id"] for msg in msgs if prompt and msg["body"].strip() in prompt}
     return format_mail(msgs, in_prompt), ""
 
