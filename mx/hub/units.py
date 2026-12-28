@@ -52,12 +52,10 @@ ROW = ("context", "visited", "needs_you", "agent_opened_at")
 it holds: what the statusline's numbers and a visit change, and nothing else of the index does."""
 
 KEPT_UNIT = {
-    "session": (str, type(None)), "account": (str, type(None)), "title": (str,),
-    "tree": (str, type(None)), "repo": (str,), "state": (str, type(None)), "dismissed": (bool,),
+    "session": (str, type(None)), "account": (str, type(None)), "state": (str, type(None)), "dismissed": (bool,),
     "started": (int, float), "last": (int, float), "prompted": (int, float, type(None)), "visited": (int, float),
     "pinned": (dict, type(None)), "context": (dict, type(None)), "needs_you": (dict, type(None)),
-    "tty_job": (dict, type(None)), "handoff": (dict, type(None)), "asks": (list,), "runs": (list,),
-    "background": (list,), "pages": (list,), "members": (list,), "tickets": (list,), "session_page": (dict,),
+    "tty_job": (dict, type(None)), "pages": (list,), "members": (list,),
 }
 """Fields a kept unit's row must carry, and the types they take, for the rail and its digest to hold."""
 
