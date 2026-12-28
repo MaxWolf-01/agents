@@ -20,6 +20,7 @@ const LIVE = path.resolve(import.meta.dirname, "../src/live.ts");
 /** A memory pi-optchat 0.16.1 wrote, of made-up chat: every kind of message, one image, and lines its summaries wrote. */
 const FIXTURE = path.resolve(import.meta.dirname, "fixtures/pi-optchat-memory");
 const GOLDEN = path.resolve(import.meta.dirname, "golden/turn.txt");
+const PERMISSIONS = readFileSync(path.resolve(import.meta.dirname, "../../../base-harness/PERMISSIONS.md"), "utf8").trimEnd();
 /** A 1x1 PNG. */
 const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
@@ -85,7 +86,7 @@ const words = (request: Request) => request.messages.map((m) => textOf(m)).join(
 function readable({ system, tools, messages }: Request): string {
 	const block = ({ text, type, cache_control, ...rest }: { type?: string; text?: string; cache_control?: unknown }) => `${text ?? `(${type} ${JSON.stringify(rest)})`}${cache_control ? `\n--- cached up to here: ${JSON.stringify(cache_control)}` : ""}`;
 	const parts = [
-		["system", system!.map(block).join("\n---\n").replace(/<instructions>[^]*<\/instructions>/, "<instructions>\n(live/instructions.md)\n</instructions>").replace(/<available_skills>[^]*<\/available_skills>/, "<available_skills>\n(live/*/SKILL.md)\n</available_skills>")],
+		["system", system!.map(block).join("\n---\n").replace(/<instructions>[^]*<\/instructions>/, "<instructions>\n(live/instructions.md)\n</instructions>").replace(PERMISSIONS, "(base-harness/PERMISSIONS.md)").replace(/<available_skills>[^]*<\/available_skills>/, "<available_skills>\n(live/*/SKILL.md)\n</available_skills>")],
 		["tools", tools!.map(({ name }) => name).join(", ")],
 		...messages.map(({ role, content }) => [role, typeof content === "string" ? content : content.map(block).join("\n---\n")]),
 	];

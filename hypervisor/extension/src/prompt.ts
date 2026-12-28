@@ -3,14 +3,15 @@
 // by way of pi-optchat (https://github.com/jonaslsaa/pi-optchat), under the notice in ../LICENSE-pi-optchat.
 
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { listed } from "./skills.ts";
 
 /**
  * Read on every request, so an edit applies from the next turn on.
  * The file is not named AGENTS.md: Claude Code would load one as the instructions of any session that opens a file beside it.
  */
-const INSTRUCTIONS = fileURLToPath(new URL("../../live/instructions.md", import.meta.url));
+const INSTRUCTIONS = new URL("../../live/instructions.md", import.meta.url);
+/** max's one permission policy, which every base harness of his loads from there. */
+const PERMISSIONS = new URL("../../../base-harness/PERMISSIONS.md", import.meta.url);
 
 /** Who the memory belongs to, as a summary is told. */
 export const NAME = "the hypervisor";
@@ -75,5 +76,6 @@ For conversational continuity, the memory view may be followed by the immediatel
 /** The whole prompt, for a turn or a summary on `model`. */
 export function systemPrompt(model: { name: string; id: string; provider: string } | undefined): string {
 	const powered = model ? [`<model>\nYou are powered by the model ${model.name} (id: ${model.id}, provider: ${model.provider}).\n</model>`] : [];
-	return [ROLE, VIEW, ...powered, `<instructions>\n${readFileSync(INSTRUCTIONS, "utf8").trimEnd()}\n</instructions>`, listed()].join("\n\n");
+	const whole = (tag: string, file: URL) => `<${tag}>\n${readFileSync(file, "utf8").trimEnd()}\n</${tag}>`;
+	return [ROLE, VIEW, ...powered, whole("instructions", INSTRUCTIONS), whole("permissions", PERMISSIONS), listed()].join("\n\n");
 }
