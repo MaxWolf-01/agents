@@ -113,7 +113,7 @@ prompt=$(cat)
 if [[ $prompt = hang:* ]]; then sleep 300 & echo "$$ $!" > "$STUB_LOG/reader.tmp" && mv "$STUB_LOG/reader.tmp" "$STUB_LOG/reader.pids"; wait; fi
 if [[ $prompt = look:* ]]; then ls -A "$HOME" > "$STUB_LOG/reader-saw"; ls "$HOME/agents/mx" >> "$STUB_LOG/reader-saw"; pwd >> "$STUB_LOG/reader-saw"
     echo looked > "$(sed -n 's/^Your report goes to \(.*\)\.$/\1/p' <<< "$prompt")"; echo '{"type": "result", "subtype": "success"}'; exit; fi
-case "$prompt" in "### 1"*)  # read-messages, whose models sort his messages; every one is a plain question here
+case "$prompt" in "### 1"*)  # read-messages, whose models sort the user's messages; every one is a plain question here
     jq -nc --argjson n "$(grep -c '^### [0-9]' <<< "$prompt")" '{type: "result", subtype: "success", result: ({m: [range($n) | {n: (. + 1), does: ["asks"], level: "none", mood: "neutral", steer: "none", again: false}]} | tojson)}'
     exit 0;; esac
 stage=$(head -1 <<< "$prompt" | sed 's/.*: //')

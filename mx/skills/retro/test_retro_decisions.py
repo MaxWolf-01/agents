@@ -537,8 +537,6 @@ def test_a_ticket_already_filed_for_the_same_entry_and_comment_is_not_filed_agai
     assert decide.filing(TAKE_UP, COMMENTS, filed, FIRST + WEEK) == ""
     assert isinstance(decide.filing(TAKE_UP, COMMENTS, filed.replace("comment C1", "comment C2"), FIRST), decide.Filing), \
         "the tracker refuses a slug another ticket holds"
-    named = "From the retro's F1, `retro/report.md` of 2026-10-12, which max took up in his comment C1 on its page, 2026-10-14:"
-    assert decide.filing(TAKE_UP, COMMENTS, named, FIRST + WEEK) == "", "one filed when the brief still named max"
 
 
 def test_a_take_up_of_a_comment_the_page_lost_is_not_filed_without_maxs_words() -> None:

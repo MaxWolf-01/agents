@@ -1,6 +1,6 @@
 # A workflow retro: go deep
 
-You run the go-deep stage of a workflow retro over the user's sessions from {{since}} to {{until}}, for the repo `{{repo}}`. Its job is depth: a few patterns traced to the lines that produce them, with a fix at the cause for each; a search of the whole period for the retro's leading words; and a reading of what agents asked the user needlessly, and did unasked that the user did not want. A broad, ranked list of findings reads as mostly noise, and the deep-dives are what gets used.
+You run the go-deep stage of a workflow retro over the user's sessions from {{since}} to {{until}}, for the repo `{{repo}}`. Its job is depth: a few patterns traced to the lines that produce them, with a fix at the cause for each; a search of the whole period for the retro's leading words; and a reading of what agents asked the user needlessly, and did unasked that the user did not want.
 
 {{focus}}
 

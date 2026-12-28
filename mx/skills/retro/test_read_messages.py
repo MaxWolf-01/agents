@@ -190,8 +190,9 @@ def test_a_few_messages_may_stay_unread_and_the_page_is_told_and_more_fail_the_r
     ({"groups": [{"name": "a", "ids": [0, 1], "best": 1}], "no_case": []}, False),
     ({"groups": [{"name": "a", "ids": [0, 1, 2, 3], "best": 1}], "no_case": []}, False),
     ({"groups": [{"name": " ", "ids": [0, 1, 2], "best": 1}], "no_case": []}, False),
-    ({"groups": [{"name": "This is what you heard", "ids": [0, 1, 2], "best": 1}], "no_case": []}, True),
-    *(({"groups": [{"name": name, "ids": [0, 1, 2], "best": 1}], "no_case": []}, False) for name in ("A file on his laptop", "It misread him", "What he saw", "His plans", "Their plans", "What the user saw")),
+    *(({"groups": [{"name": name, "ids": [0, 1, 2], "best": 1}], "no_case": []}, True)
+      for name in ("This is what you heard", "Agents ignored rules you gave them", "Broke the user interface")),
+    *(({"groups": [{"name": name, "ids": [0, 1, 2], "best": 1}], "no_case": []}, False) for name in ("A file on his laptop", "It misread him", "What he saw", "His plans", "What the user saw")),
     (None, False)])
 def test_a_grouping_has_each_message_in_one_place_and_names_that_speak_to_him(got: object, right: bool) -> None:
     assert rm.groups_right(got, 3) == right

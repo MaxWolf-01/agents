@@ -548,7 +548,7 @@ def filing(t: TakeUp, comments: list[dict], ticket: str, until: datetime) -> Fil
     if not (comment := next((c for c in reversed(comments) if c["id"] == t.comment), None)):
         return f"{t.slug} takes up {t.comment}, which the page's comments do not hold"
     took = f"which the user took up in their comment {t.comment} on its page"
-    if re.search(rf"^From the retro's {t.entry}, .*, which .* took up in \w+ comment {t.comment} on its page", ticket, flags=re.M):
+    if re.search(rf"^From the retro's {t.entry}, .*, {took}", ticket, flags=re.M):
         return ""  # filed by an earlier run that failed to commit, or an earlier attempt at this one
     quoted = "\n".join(f"> {line}".rstrip() for line in comment["text"].splitlines())
     opening = f"From the retro's {t.entry}, `{REPORT_PATH}` of {until.date()}, {took}, {comment['at'][:10]}:\n\n{quoted}"

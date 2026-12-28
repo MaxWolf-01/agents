@@ -80,7 +80,7 @@ def sorts(got: object) -> bool:
             and isinstance(got.get("again"), bool))
 
 
-SORT_SYSTEM = """You sort messages a user typed or dictated to their coding agents. Each comes with the end of the agent's text before it and what followed. Judge the user's message. Swearing is their normal tone: it is not anger by itself.
+SORT_SYSTEM = """You sort messages a user typed or dictated to their coding agents. Each comes with the end of the agent's text before it and what followed. Judge the user's message. Swearing by itself is not anger.
 For each give:
 does: the one or two things the message mainly does, of: answers (settles a question they were asked), go (waves through, says continue or merge, adds nothing), starts (sets off a new piece of work), clarify (asks what the agent meant), asks (wants facts, evidence or more detail), idea (gives a direction or an idea of what to build or how), taste (judges quality, look or wording), corrects (says something is wrong, false or not what they asked), supplies (gives a fact, file or output the agent lacked).
 level: intent (what it is for, what they want to reach), design (the shape or approach), detail (one concrete thing: a name, a line, a value, a command), none.
@@ -110,7 +110,7 @@ Answer with JSON: {"sorted": [{"groups": [{"name": "...", "ids": [...], "best": 
                 "sorted", 1, lambda got: groups_right(got, held), timeout=600)
 
 
-IN_THE_THIRD_PERSON = re.compile(r"\b(the user|he|him|his|they|them|their)\b", re.I)  # the page speaks to its reader
+IN_THE_THIRD_PERSON = re.compile(r"\b(he|him|his|the user(?! interface))\b", re.I)  # the page speaks to its reader; they may be the agents
 
 
 def groups_right(got: object, held: int) -> bool:
