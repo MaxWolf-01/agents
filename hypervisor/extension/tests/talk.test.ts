@@ -72,7 +72,7 @@ async function talking(t: TestContext, answers: object, reads: Partial<Decision>
 			hub: hub.config,
 			store: hub.store,
 			tell: (text, wait) => arrives.then(() => void (told.push(text), wait && waits.push(text))),
-			mind: { see() {}, radar: async () => radar, brief: async () => "It says more.", answer: async () => "It is green.", close() {} },
+			mind: { see() {}, radar: async () => radar, brief: async ({ title }) => `Read ahead on "${title}".`, answer: async (_, about) => `Looked up on "${about?.title}".`, close() {} },
 			voice,
 			decide: async (state: State) => (take("read")(asked(state)), { holds: "nothing", wants: "nothing", ...reads.shift() }),
 			prompt: "Be short.",
@@ -97,14 +97,19 @@ async function talking(t: TestContext, answers: object, reads: Partial<Decision>
 	return { hub, given, views, shown, told, waits, talk, lines, pass, has, hears: () => line };
 }
 
-test("the-talk-speaks-of-helferline-too: what names Helferline is brought up whole, and his answer to it reaches the session that asked", async (t) => {
-	const { hub, given, pass, has, hears, talk } = await talking(t, {}, [{ wants: "next" }, { holds: "answer", wants: "nothing" }], { radar: "The Helferline form is late." });
+test("what names Helferline is brought up whole, and his answer to it reaches the session that asked", async (t) => {
+	const { hub, given, pass, has, hears, talk } = await talking(t, {}, [{ wants: "next" }, { wants: "ask" }, { holds: "answer", wants: "nothing" }], { radar: "The Helferline form is late." });
 	await pass("the first item", has("Does a third failure tell the user?"));
+	assert.ok(given[0]!.startsWith("open") && given[0]!.includes("4 of 210 failed"), "the line opens on the most important, with what it rests on");
 	assert.match(given[0]!, /His open sessions, 3\..*Forms\. asks: Merge the triage form\?/s);
 	await pass("the radar", has("The Helferline form is late."));
 	hears().heard("What was that about Helferline? Next.");
 	await pass("the item of Helferline", has(/^instruct.*Bring this up now.*Merge the triage form\?.*For the Helfer\nLine's nurses\./s));
 	assert.ok(has(/^read.*What was that about Helferline\? Next\./s)(), "what reads the talk is given his words as he said them");
+	await pass("what the mind read ahead of it", has('Read ahead on "Merge the triage form?".'));
+	hears().heard("Is it green?");
+	hears().handed("ask1");
+	await pass("the answer to his question", has('Looked up on "Merge the triage form?".'));
 	hears().said("Should the triage form be merged?");
 	hears().heard("Yes, merge it.");
 	await pass("the answer", () => hub.posted.length);
@@ -116,7 +121,7 @@ test("the-talk-speaks-of-helferline-too: what names Helferline is brought up who
 });
 
 test("an answer is typed into the session that asked, in his words, marked as spoken; the page of what is spoken of is shown, and the least of it is brought up once he asks", async (t) => {
-	const { hub, given, shown, pass, has, hears, talk } = await talking(t, {}, [{ holds: "answer", wants: "nothing" }, { wants: "next" }]);
+	const { hub, given, shown, pass, has, hears, talk } = await talking(t, {}, [{ holds: "answer", wants: "nothing" }, { holds: "answer", wants: "nothing" }, { wants: "next" }]);
 	await pass("the first item", has("Does a third failure tell the user?"));
 	assert.deepEqual(shown, ["https://hub/f/tmp/notice.html"]);
 	hears().said("Should a third failure tell the user?");
@@ -127,6 +132,8 @@ test("an answer is typed into the session that asked, in his words, marked as sp
 	assert.match(text, /^Q1: Yes, but only once a day\.\n\n\(max said this aloud, .*"Should a third failure tell the user\?"/s);
 	await pass("word that it arrived", has("reached the session that asked"));
 	await pass("the last of what presses", has(/^(instruct|tell).*Bring this up now.*Merge the triage form/s));
+	hears().heard("Merge it.");
+	await pass("the end of what presses", has(/only 1 smaller things/));
 	const grey = has(/^(instruct|tell).*Bring this up now.*Which grey/s);
 	assert.ok(!grey());
 	hears().heard("What else is there?");

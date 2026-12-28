@@ -313,7 +313,6 @@ const title = (state: State, id: string) => itemOf(state, id)?.title ?? "an earl
 const voice = (state: State, text: string): Effect[] => (state.line === "closed" ? [{ type: "open", say: text }] : [{ type: "instruct", text }]);
 /** What a line opens with the material of: the item in hand, and the first of those left. */
 export const opensWith = (state: State) => [...new Set([...state.items.filter(({ id }) => id === state.current), ...foremost(state)])];
-/** The first of what is left. */
 const foremost = (state: State) => left(state).slice(0, OPENS_WITH);
 
 function waiting(state: State, items: Waiting[]): [State, Effect[]] {

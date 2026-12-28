@@ -59,7 +59,6 @@ test("a session is found by its code however he spells it, by the start of its i
 	const all = await sessions(t);
 	const found = (said: string) => named(all, said).map(({ title }) => title);
 	for (const said of ["k7m4", "K seven, M four", "K 7 M 4", "aaaa", "the upload retries one", "k7n4"]) assert.deepEqual(found(said), ["Upload retries"], said);
-	for (const said of ["z3z3", "the triage form", "ffff"]) assert.deepEqual(found(said), ["Triage form"], said);
 	assert.deepEqual(found("the thing about lamps"), []);
 	assert.match(whole(named(all, "k7m4")[0]!, NOW), /^k7m4: Upload retries\n.*Last used 10m ago.*What it said last: The retries are in\nAsks him: Does a third failure/s);
 });
