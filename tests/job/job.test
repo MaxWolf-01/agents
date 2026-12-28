@@ -13,6 +13,9 @@ set -uo pipefail
 job="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../mx/bin" && pwd)/job"
 export JOB_STATE_DIR
 JOB_STATE_DIR=$(mktemp -d)
+# Of this run's processes alone: another job.test on the host runs the same commands under the same names.
+pgrep() { command pgrep --env "JOB_STATE_DIR=$JOB_STATE_DIR" "$@"; }
+pkill() { command pkill --env "JOB_STATE_DIR=$JOB_STATE_DIR" "$@"; }
 scratch=$(mktemp -d)
 # A tmux server of its own: on the user's, every job.test on the host shares the names job-jt-*, and a run that finds
 # its session taken by another leaves a job with no runner, which a wait then waits on for good.
@@ -1016,7 +1019,7 @@ check "a call that is interrupted as it asks leaves nothing asking" "130 gone" "
 stood_in "$job" call jt-call-gone --within 20 -- bash -c 'kill -9 $PPID; exec sleep 6134' >/dev/null 2>&1
 check "a call whose runner dies without a status line exits 4" 4 $?
 pkill -f 'sleep 6134'
-timeout 120 bash -c 'while pgrep -f "job __exec [j]t-call-gone" >/dev/null; do sleep 0.1; done'
+for _ in $(seq 1200); do pgrep -f 'job __exec jt-call-gone' >/dev/null || break; sleep 0.1; done
 check "and tells it alone, with no message" "" "$(heard "$scratch/heard")"
 # kill_call <job> <command>...: starts a call, and kills it outright once its command runs.
 kill_call() {
@@ -1423,11 +1426,12 @@ check "a call left running says a message will tell its end" \
     "$(tail -n 1 <<<"$slow")"
 told jt-call-left
 check "and one does, naming the command as --as says, cut at 60 characters" 'Job jt-call-left ended with exit 0 after … s: `nap 2 # and a comment long enough that the message cuts it s…`. `job log jt-call-left` shows its output.' "$(heard)"
-JOB_REMIND_CALL_AT=20 JOB_REMIND_AT="2 600" as_agent "$job" call jt-call-reminded --within 1 -- "$scratch/until-two" "$received" >/dev/null
+# A mark that passes before the call has returned is not told, so the first is as far off as a busy host takes for that.
+JOB_REMIND_CALL_AT=30 JOB_REMIND_AT="10 600" as_agent "$job" call jt-call-reminded --within 0 -- "$scratch/until-two" "$received" >/dev/null
 told jt-call-reminded
 check "a call left running reminds the agent once at a mark of its own and at those of every job, in the order of time" \
-    'Job jt-call-reminded is still running, 2 s after it started
-Job jt-call-reminded is still running, 20 s after it started
+    'Job jt-call-reminded is still running, 10 s after it started
+Job jt-call-reminded is still running, 30 s after it started
 Job jt-call-reminded ended with exit 0 after … s' "$(heard | sed 's/: `.*//')"
 # minutes_left <job>: until the timer goes off that a process of the job has set, as the kernel tells it, rounded up.
 minutes_left() {
