@@ -28,7 +28,9 @@ HOLDS = 2  # seconds for which a state that nothing should end is watched
 pytestmark = [pytest.mark.full_path, pytest.mark.skipif(not (shutil.which("tmux") and shutil.which("perl")), reason="needs tmux and perl")]
 
 
-needs_sshd = pytest.mark.skipif(not SSHD, reason="needs sshd")
+def needs_sshd(check: Callable) -> Callable:
+    """Outside the namespace (`user_systemd`, pytest.ini): in one, sshd ends the connection as it hands out a terminal."""
+    return pytest.mark.user_systemd(pytest.mark.skipif(not SSHD, reason="needs sshd")(check))
 
 
 def until[T](what: str, look: Callable[[], T], within: float = 15) -> T:
