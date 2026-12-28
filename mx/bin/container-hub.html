@@ -3511,7 +3511,7 @@ const graded = (j) => (j ? [+(j.urgent >= 2), +(j.important >= 2)] : null);
 const quadrantOf = (place) => (place ? QUADRANTS.findIndex(([u, im]) => u === place[0] && im === place[1]) : QUADRANTS.length);
 // A skipped item is at the foot of its quadrant, and of the next view's few, the one skipped first before the others.
 const byPlace = (a, b) => quadrantOf(a.place) - quadrantOf(b.place) || a.skipped - b.skipped || b.score - a.score || a.since - b.since;
-const AWAY = ["later", "done", "let-go"]; // the acts that take an item off the list
+const AWAY = { later: "put off", done: "done", "let-go": "let go" }; // the acts that take an item off the list, and how the list counts them
 
 // Every item, each with its host, its id there (which its mark and its judgment are kept by), and its sig: the item as
 // it stands, as its host signs it. A title and a detail are HTML, as the hub renders a
@@ -3525,7 +3525,7 @@ function queueItems() {
     const mark = kept && kept.sig === sig ? kept : {};
     const judgment = read.judged?.[local] ?? null, act = mark.until <= now() ? undefined : mark.act;
     out.push({ ...item, host, local, id, sig, judgment, act, until: mark.until, word: mark.word, actedAt: mark.at ?? now(),
-      away: AWAY.includes(act), skipped: act === "skip" ? mark.until : 0, placed: !!mark.place,
+      away: act in AWAY, skipped: act === "skip" ? mark.until : 0, placed: !!mark.place,
       place: mark.place ?? graded(judgment), score: judgment ? judgment.urgent + judgment.important : 0 });
   };
   for (const u of state.units) {
@@ -3871,14 +3871,15 @@ function whereFilter(all) {
     () => { Q.project = Q.project === p ? "" : p; }, live.filter((i) => i.project === p).length)));
 }
 
-const AWAY_WORDS = { later: (i) => `until ${atQ(i.until)}`, done: (i) => `done${i.word ? `, ${i.word}` : ""}${i.kind === "life" ? "; still pending in lifelog" : ""}`, "let-go": () => "let go" };
+const awayWords = (i) => (i.act === "later" ? `until ${atQ(i.until)}`
+  : `${AWAY[i.act]}${i.word ? `, ${i.word}` : ""}${i.act === "done" && i.kind === "life" ? "; still pending in lifelog" : ""}`);
 function awayLine(all) {
   const away = all.filter((i) => i.away).sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity) || b.actedAt - a.actedAt);
   if (!away.length) return null;
-  const counts = [["later", "put off"], ["done", "done"], ["let-go", "let go"]].map(([act, words]) => [away.filter((i) => i.act === act).length, words]);
+  const counts = Object.entries(AWAY).map(([act, words]) => [away.filter((i) => i.act === act).length, words]);
   return qel("details", { className: "q-away", open: Q.unfolded, ontoggle: (e) => { Q.unfolded = e.target.open; } },
     qel("summary", { className: "q", title: "off the list: each comes back at its time, or once it changes" }, counts.filter(([n]) => n).map(([n, words]) => `${n} ${words}`).join(", ")),
-    away.map((i) => qel("div", { className: "q-gone" }, qel("span", {}, qel("span", { html: i.title }), qel("span", { className: "q" }, ` ${AWAY_WORDS[i.act](i)}`)),
+    away.map((i) => qel("div", { className: "q-gone" }, qel("span", {}, qel("span", { html: i.title }), qel("span", { className: "q" }, ` ${awayWords(i)}`)),
       qbutton("undo", "take back", "on the list again; a session told it is done is told it is not", () => takeBack(i), { cls: "ghost" }))));
 }
 
