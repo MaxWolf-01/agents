@@ -59,7 +59,10 @@ class Model(BaseHTTPRequestHandler):
         if asked.get("tools"):  # a session's own call, where the one that titles it is offered none
             self.heard.append(json.dumps(turns))
             self.opened.append((asked.get("model"), asked["tools"], [text for part in asked.get("system") or [] if "x-anthropic-billing-header" not in (text := part["text"])]))
-        last = json.dumps(turns[-1])
+        # All that was said since the model spoke, as a job's message can stand in a turn of its own after the prompt. A
+        # function's response is a turn of the model's for agy.
+        spoke = lambda turn: turn.get("role") == "assistant" or turn.get("role") == "model" and "functionResponse" not in json.dumps(turn)
+        last = json.dumps(turns[max((n for n, turn in enumerate(turns, 1) if spoke(turn)), default=0):])
         ran = "tool_result" in last or "functionResponse" in last
         command = m[1] if (m := re.search(r"run: ((?:\./|sessions )[\w ./-]+)", last)) and not ran else ""
         if not anthropic:
@@ -371,6 +374,13 @@ git -C agent commit -qm "hand off $1"
     return work / "agent"
 
 
+def hands_off(session: Real, agent_repo: Path, to: str) -> None:
+    """The session writes the handoff and commits it, which agy answers the model without where it takes longer than seconds."""
+    assert session.says(f"run: ./hand-off {to}")
+    until(lambda: subprocess.run(["git", "-C", str(agent_repo), "cat-file", "-e", f"HEAD:handoffs/{to}.md"], capture_output=True).returncode == 0,
+          lambda: f"no handoff:\n{session.screen()}")
+
+
 @pytest.mark.starts_process
 def test_a_second_process_is_refused_with_its_message_kept_and_the_session_keeps_its_id(start: Callable[..., Real]) -> None:
     first = start()
@@ -487,7 +497,7 @@ def test_a_session_goes_on_through_a_resume_a_compaction_and_a_handoff_and_a_for
     until(compacted, lambda: f"the compaction is not recorded:\n{second.screen()}")
 
     assert second.says("said with what a new context is told")  # which the model hears after it
-    assert second.says("run: ./hand-off next")
+    hands_off(second, agent_repo, "next")
     third = start()
     assert third.says("said before the pickup")
     assert third.says("run: ./pickup agent/handoffs/next.md")
@@ -504,7 +514,7 @@ def test_a_session_goes_on_through_a_resume_a_compaction_and_a_handoff_and_a_for
 def test_a_context_cleared_after_a_handoff_is_offered_it(start: Callable[..., Real], agent_repo: Path) -> None:
     window = start()
     assert window.says("said first")
-    assert window.says("run: ./hand-off next")
+    hands_off(window, agent_repo, "next")
     session, wrote = window.record()["id"], window.context()
     window.types(window.clear)
     until(lambda: window.context() != wrote, lambda: f"it did not clear:\n{window.screen()}")
@@ -526,7 +536,7 @@ def test_a_session_goes_on_in_another_program_and_back(host: Callable[..., Real]
     page(first.context()).with_name("session.md").write_text("# Ledger import\n")
     ran: list[Real] = [first]
     for kind in (then, Claude):
-        assert ran[-1].says(f"run: ./hand-off to-{kind.name}")
+        hands_off(ran[-1], agent_repo, f"to-{kind.name}")
         ran.append(host(kind))
         assert ran[-1].says("said before the pickup")
         assert ran[-1].says(f"run: ./pickup agent/handoffs/to-{kind.name}.md")
