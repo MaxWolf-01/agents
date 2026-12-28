@@ -1350,7 +1350,7 @@ function merged(own, others) {
   const spender = [own, ...others.map(([, index]) => index)].map((i) => i.spender).filter(Boolean)
     .reduce((a, b) => (!a || b.at > a.at ? b : a), null);
   const accounts = Object.assign({}, ...others.map(([, index]) => index.accounts), own.accounts);
-  // each host counts the homes it holds, all of them max's own: the widest count holds the others
+  // each host counts the homes it holds, all of them the user's own: the widest count holds the others
   const agent_hours = [[home, own], ...others].flatMap(([host, index]) => (index.agent_hours ? [{ ...index.agent_hours, host }] : []))
     .reduce((a, b) => (!a || b.read.length > a.read.length || (b.read.length === a.read.length && b.at > a.at) ? b : a), null);
   // what each host keeps of the queue: the marks by the item's host and its id there, the life items with their host
