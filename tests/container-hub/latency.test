@@ -51,7 +51,7 @@ class Gate:
         for name, real in (("git", shutil.which("git")), ("tracker", tracker)):
             stub = self.dir / name
             stub.write_text(f"#!/usr/bin/env bash\nprintf '%s\\n' \"{name} $*\" >> {self.log}\n"
-                            f"if [ \"$3 $4\" = 'log --all' ] && rm {self.failing} 2>/dev/null; then exit 128; fi\n"
+                            f"if [[ \" $* \" = *' log --all '* ]] && rm {self.failing} 2>/dev/null; then exit 128; fi\n"
                             f"flock -s {self.lock} true\nexec {real} \"$@\"\n")
             stub.chmod(0o755)
         self.held = None

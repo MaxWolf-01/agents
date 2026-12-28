@@ -7,7 +7,7 @@ mx is a plugin for Claude Code and Antigravity for working with many agents at o
 - **Dispatch**: one orchestrator hands each ticket to a fresh worker in a worktree of its own, on this machine or another, and lands what comes back.
 - **The review page and the show**: a landing reaches you as a diff with the agent's reasoning on the lines it concerns, which [`diffview`](bin/diffview) renders, and, unless the diff makes the change plain, a page explaining what was built.
 - **The session page**: one page per session you sit at, with what waits on you, what comes next and, at the top of its timeline, what the agent does now.
-- **Commands and hooks**: the scripts under [`bin/`](bin/) that skills call, and the hooks that keep the session page, the context checkpoint and Antigravity's list of running sessions current, wired in [`hooks/hooks.json`](hooks/hooks.json) for Claude Code and in [`hooks.json`](hooks.json) for Antigravity.
+- **Commands and hooks**: the scripts under [`bin/`](bin/) that skills call, and the hooks that keep the session page, each session's record, the context checkpoint and Antigravity's list of running sessions current, wired in [`hooks/hooks.json`](hooks/hooks.json) for Claude Code and in [`hooks.json`](hooks.json) for Antigravity.
 
 Tests, the `tracker` and `dispatch` scripts, which refuse what the rules forbid, and a reviewer in a fresh context catch what a machine can check; what needs you is put in front of you as something to look at, at a few numbered stops.
 
@@ -68,6 +68,7 @@ The [reading list](../resources/README.md) has everything collected in December 
 - `glossary-lint`: check a `GLOSSARY.md` (`/mx:domain-modelling`).
 - `change-summary`: a cold reader's summary of a diff, for a PR (`/mx:github`).
 - `pick-model`: the model, effort and subscription a piece of work goes to, by its kind and what each subscription has left.
+- `plan-use`: how much of each subscription a span of time took, from the readings made on this host.
 - `model-runs`, `retro`: the log of model runs, and the retro that reads it.
 - `job`: run a long command in tmux and be told how it ended (`/mx:tmux`).
 - `container-hub`: the hub tab. `container-hub --port 8377` serves it at http://127.0.0.1:8377, and `container-hub open` hands it a page.
@@ -75,6 +76,8 @@ The [reading list](../resources/README.md) has everything collected in December 
 - `hosts`: the machines that run workers, what each has free, and where the next worker goes, from a list in `~/.config/machines.json`.
 - `ratings`: rate a folder of files or texts one at a time in the browser.
 - `notify`: a desktop notification that stays up while something waits on you, with a button to its tmux session.
+- `sessions`: what this machine's sessions are and do. `sessions id` prints the id mx gave the one it runs in, whose code, its first four signs or a few more, you call it by; `sessions records` finds one on any machine by its id, a name it has or had, or a context's id, and `sessions free` lets a second window go on with it.
+- `idle-caches`: keep the prompt cache of a session alive for about four hours after its last turn, so that going on with it does not write its whole context anew, and show what that cost; it needs a timer that runs `idle-caches renew` every five minutes.
 - `session-index`: name, tag and search past Claude Code sessions.
 - `ccx`, short for `extract-conversation.py`: a Claude Code session's conversation as text, without its tool calls.
 - `gh-asset`: upload an image for a GitHub PR or issue.
@@ -227,7 +230,7 @@ A `SKILL.md` that holds in any chat, with no tickets, session page or dispatch.
 | [`/mx:unslop`](skills/unslop/SKILL.md) | the writing-for-humans pass over a file, a diff or a message |
 | [`/mx:verify`](skills/verify/SKILL.md) | make a change fully verifiable |
 | [`/mx:wait-what`](skills/wait-what/SKILL.md) | that did not land; re-pitch it in plain language |
-| [`/mx:wizard`](skills/wizard/SKILL.md) | a bash wizard that walks a human through steps only they can do |
+| [`/mx:walkthrough`](skills/walkthrough/SKILL.md) | take the user through steps only they can do, one at a time in the chat |
 | [`/mx:writing-for-agents`](skills/writing-for-agents/SKILL.md) | writing documents agents read: skills, AGENTS.md, tickets |
 | [`/mx:writing-for-humans`](skills/writing-for-humans/SKILL.md) | writing artifact text read cold: docs, comments, UI copy, commits |
 
@@ -255,7 +258,7 @@ The workflow's own machinery.
 | [`/mx:triage`](skills/triage/SKILL.md) | the proposed tickets grouped by cause, and only the design calls put to you |
 | [`/mx:retro`](skills/retro/SKILL.md) | the repo's living report, kept by a retro that runs once its repos have taken enough merges |
 | [`/mx:handoff`](skills/handoff/SKILL.md) | compact the session into a file a fresh one starts from |
-| [`/mx:pickup`](skills/pickup/SKILL.md) | start a session from a handoff |
+| [`/mx:pickup`](skills/pickup/SKILL.md) | start a session from a handoff; what you raised in the one before and nobody took up becomes a ticket |
 | [`/mx:wrap`](skills/wrap/SKILL.md) | close a session |
 | [`/mx:codex`](skills/codex/SKILL.md) | a second opinion from a different model family |
 | [`/mx:tmux`](skills/tmux/SKILL.md) | run what might not come back on its own in tmux |

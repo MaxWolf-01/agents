@@ -19,7 +19,7 @@ Then walk the conversation start to end, the handoff you picked up included, and
 
 - a decision, rejection or preference: the ticket it rules, in the user's words, with their reason; where that is retired, the open ticket it still binds, else the ADR or file it rules.
 - a call of yours they have not confirmed: its ticket, marked as yours.
-- a side-quest, an idea they raised beside the work, a promise, a wait on something outside: its own ticket, since a line in another leaves with that one. What waits for the same moment is one ticket; what you noticed yourself is one only if you would do it unasked.
+- a side-quest, an idea they raised beside the work, a promise, a wait on something outside: its own ticket, open where it is theirs, since a line in another leaves with that one. What waits for the same moment is one ticket; what you noticed yourself is one only if you would do it unasked.
 - commit your edits, and move a file still needed out of `/tmp`, into a repo or beside your page.
 
 Done when each thread that must outlast the next context is finished or has a home.
@@ -33,7 +33,7 @@ Write what the next context needs and neither the preview, the tracker, git nor 
 2. **Every open thread.** What the user approved of it, and what holds it ("after this has landed", "let's postpone this"), each in their words, or that nothing does. What nothing holds, the next context starts or dispatches at once, to brainstorm, prototype or build. What they have not approved it builds to be shown, and lands only on their yes. Each of N successors is told which threads are its own.
 3. **What you understood.** How the user wants the work done, which calls are yours and unconfirmed, what you doubt.
 4. **What was tried and dropped, and what went wrong**, with the reason, and each trap ahead, with the way around it.
-5. **Peers**, if there were any. This session's name (`<base directory>/../../adapters/sessions list`), and what each session it exchanged messages with, by name, expects of it. A new process, unlike `/clear`, gets a new name, which the next session then sends each peer first.
+5. **Peers**, if there were any. This session's name (`<base directory>/../../adapters/sessions list`), and what each session it exchanged messages with, by name and by its code (`sessions records` has it), which stays its own, expects of it. A new process, unlike `/clear`, gets a new name, which the next session then sends each peer first.
 
 ## The file
 

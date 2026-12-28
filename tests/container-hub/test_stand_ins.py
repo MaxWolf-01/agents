@@ -13,7 +13,7 @@ SESSIONS = [f"{n}aaaaaaa-0000-4000-8000-00000000000{n}" for n in (1, 2)]
 
 def asked(w: fakes.World) -> dict:
     """What the hub is told of one history: a tracker's tickets, the tickets each session committed on, which files git
-    tracks, and a ticket's recorded range, rendered and not."""
+    tracks, a ticket's recorded range, rendered and not, and the jobs that run."""
     one, other = SESSIONS
     code = w.repo("alpha", [("map-columns", None, one), ("csv-import", "map-columns", other)])
     agent = code / "agent"
@@ -34,7 +34,18 @@ def asked(w: fakes.World) -> dict:
         found, status, _ = w.hub.render_diff(agent / "tickets", "map-columns")
         return w.hub.is_diffview(found), status
 
+    own = os.getpid(), fakes.SELF_STARTED
+    w.job("a-wait", one, agent=own, until_stopped=True, command="job wait b\n --deadline 5", started="2026-11-01T09:00:00+00:00")
+    w.job("b-call", one, tty=False, call=True, returned=True, as_="make test", origin=other, started="2026-11-01T09:01:00+00:00")
+    w.job("b-of-a-spawned-agent", other, tty=False, origin=one, origin_agent=own, started="2026-11-01T09:01:30+00:00")
+    w.job("c-call-in-its-window", one, call=True)
+    w.job("d-ended", one, ended=True)
+    w.job("e-killed", one, pid=fakes.NO_PROCESS)
+    w.job("f-ownerless", None, started="2026-11-01T09:02:00+00:00")
+    fakes.page(w.home / ".local/state/jobs/g-of-an-older-job/meta", f"pid={os.getpid()}\nstarted=2026-11-01T08:00:00Z\ncwd=/\nawake=0\ncmd=true\n")
+
     answers = {
+        "jobs": w.hub.listed_jobs(),
         "root": tracker.root.relative_to(w.home.resolve()), "tickets": tracker.tickets, "log": by_session,
         "served": [w.hub.serving(path) for path in (code / "notes.txt", loose)],
         "diffs": [rendered(f"{tips[0]}..{end}") for end in (tips[1], fakes.NO_COMMIT)],
@@ -55,6 +66,7 @@ def test_git_the_tracker_and_diffview_answer_the_hub_as_their_stand_ins_do(tmp_p
             told.append(asked(world(scratch=scratch)))
     stood_in, real = told
     assert stood_in == real
+    assert [job["job"] for job in real["jobs"]] == ["a-wait", "b-call", "b-of-a-spawned-agent", "f-ownerless"]
     assert real["log"] == {SESSIONS[0]: ["csv-import", "map-columns"], SESSIONS[1]: ["map-columns", "csv-import"]}
     assert (real["served"], real["diffs"]) == (["whole", None], [(True, 200), (False, 502)])
 
@@ -91,3 +103,27 @@ def test_a_page_diffview_renders_of_tracker_files_alone_never_opens(tmp_path: Pa
             w.hub.run_diffview([f"{repo}@HEAD~1..HEAD", "-o", str(rendered), "--no-auto-summary"], code)
             found[repo.name] = "skipped" in w.opened(rendered, SESSIONS[0])
         assert found == {"agent": True, "alpha": False}
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_unit_says_why_job_running_failed_or_that_it_gave_no_answer(tmp_path: Path) -> None:
+    with fakes.process_kept():
+        w = fakes.World(scratch=tmp_path)
+        w.opened(fakes.page(w.home / "notes/scratch.html"), SESSIONS[0])
+        w.registered(SESSIONS[0])
+        job = fakes.Job(w.home / "failing/job")
+        w.hub.HERE = job.calls.parent
+        shown = lambda: ([r["what"] for r in w.view(SESSIONS[0])["background"]], w.view(SESSIONS[0])["jobs_unread"])
+        w.job("build", SESSIONS[0], tty=False)
+        job.refuses("job: broken")
+        assert shown() == ([], "job: broken")
+        job.refuses(None)
+        job.hangs(True)
+        w.hub.JOBS_WAIT, allowed = 0.2, w.hub.JOBS_WAIT
+        w.clock.tick(w.hub.RETRY_FIRST)
+        assert shown() == ([], "`job running` gave no answer within 0.2 s")
+        job.hangs(False)
+        w.hub.JOBS_WAIT = allowed
+        w.clock.tick(w.hub.RETRY_LAST)
+        assert shown() == (["build"], None)

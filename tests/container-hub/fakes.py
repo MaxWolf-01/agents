@@ -9,6 +9,7 @@ disk goes: main()'s own start-up (each unit's opened pages served again) runs on
 """
 
 import atexit
+import contextlib
 import http.client
 import importlib.machinery
 import itertools
@@ -33,11 +34,16 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 
 from check import BIN, bin_module, uv_homes  # tests/ is on sys.path in every test that imports this
 
 MX = BIN.parent
 ADAPTERS = str(MX / "adapters")
+sys.path.insert(0, ADAPTERS)
+import base_harness  # noqa: E402
+import operation_record  # noqa: E402
+
 READER = MX / "skills/session-page/session_page.py"
 """The session page's reader, which the hub loads."""
 
@@ -135,9 +141,42 @@ def own_bin(plugin: Path, *names: str) -> Path:
     return plugin / "bin"
 
 
+class Job:
+    """A `job` at `at` that is this checkout's, notes each run in `calls`, and refuses with `why`, or `hangs`, while told to."""
+
+    def __init__(self, at: Path):
+        self.calls, self.refusal, self.hung = (at.with_name(f"job.{name}") for name in ("calls", "refusal", "hung"))
+        page(at, f"#!/usr/bin/env bash\necho >> {self.calls}\nif [ -p {self.hung} ]; then read -r < {self.hung}; fi\n"
+                 f"if [ -f {self.refusal} ]; then cat {self.refusal} >&2; exit 1; fi\n"
+                 f'exec {BIN / "job"} "$@"\n').chmod(0o755)
+
+    def refuses(self, why: str | None) -> None:
+        self.refusal.write_text(why) if why else self.refusal.unlink()
+
+    def hangs(self, on: bool) -> None:
+        """Whether a run waits before it does anything else, one under way going on once this says no."""
+        if on:
+            return os.mkfifo(self.hung)
+        with contextlib.suppress(OSError):  # none is under way
+            os.close(os.open(self.hung, os.O_WRONLY | os.O_NONBLOCK))
+        self.hung.unlink()
+
+    def asked(self) -> int:
+        """How often it ran since this was last asked."""
+        lines = len(self.calls.read_text().splitlines()) if self.calls.exists() else 0
+        self.calls.unlink(missing_ok=True)
+        return lines
+
+
 def started(pid: int | str = "self") -> str:
     """When the process started, as Claude Code's registry records it: /proc/<pid>/stat's starttime field."""
     return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+
+
+def born(pid: int) -> str:
+    """When the process started, as `job` records it of a runner: the boot, and started(); another's for one that ended."""
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    return f"{boot} {started(pid)}" if Path(f"/proc/{pid}/stat").exists() else f"{boot} 0"
 
 
 def newer_mx(home: Path) -> Path:
@@ -184,15 +223,39 @@ def kept_status(home: Path, session: str, account: Path | str, at: float, contex
         "limits_at": limits_at}))
 
 
+def recorded(home: Path, session: str, *contexts: str, names: tuple[str, ...] = (), given_up: str = "", code: str = "",
+             harness: str = "claude", pid: int = 0, pane: str = "", moved_to: str = "") -> None:
+    """mx's record of a session under `home`: of these contexts, the newest last and that one of `harness`, and joined at
+    a pickup by a session of the id `given_up`; called by the start of its id that is `code`, or by the first four signs;
+    held by the process `pid` in `pane` where one is given, and on the machine it was `moved_to`."""
+    held = {"pid": pid, "began": started(pid), "pane": pane, "context": contexts[-1], "last": 0.0} if pid else None
+    with patch.object(operation_record, "records", lambda: home / base_harness.IN_A_HOME):
+        base_harness.save(base_harness.DEFAULTS | {"id": session, "code": code or session[:4], "names": [*names], "contexts": [
+            {"id": context, "harness": harness if context == contexts[-1] else "claude", "since": 0, "why": "new"} for context in contexts],
+            "held": held, "machine": {"host": moved_to, "moves": int(bool(moved_to))}})
+        if given_up:
+            base_harness.lead(given_up, session)
+            base_harness.give(given_up[:4], given_up)
+
+
 def job(home: Path, name: str, session: str | None, tty: bool = True, pid: int | None = None,
-        started: str = "2026-11-01T09:00:00+00:00", command: str = "sudo apt-get install -y pcscd", ended: bool = False) -> Path:
-    """A job as `job run` leaves it in the job state directory under `home`: the meta its runner writes on entry (`cmd_exec`
+        started: str = "2026-11-01T09:00:00+00:00", command: str = "sudo apt-get install -y pcscd", ended: bool = False,
+        origin: str = "", origin_agent: tuple[int, str] | None = None, agent: tuple[int, str] | None = None, call: bool = False, returned: bool = False, as_: str = "",
+        until_stopped: bool = False) -> Path:
+    """A job as `job` leaves it in the job state directory under `home`: the meta its runner writes on entry (`cmd_exec`
     in mx/bin/job, whose shape this copies), naming
-    the session that started it (none where `session` is None) and whether it runs `--tty`, and the status line it
-    writes on exit where the job has `ended`. Its runner is this test's own process unless `pid` names another."""
+    the session that started it (none where `session` is None), the one its starter was spawned for (`origin`), the pid
+    and start of the process each ran in (`agent`, `origin_agent`; without the second, `origin` is a bare id), and whether it runs `--tty` and `--until-stopped`; the status line it
+    writes on exit where the job has `ended`; and the claim a `call` makes once it has `returned` without its job.
+    Its runner is this test's own process unless `pid` names another."""
     d = home / ".local/state/jobs" / name
-    page(d / "meta", f"pid={pid or os.getpid()}\nstarted={started}\ncwd={home}\nawake=0\ntty={int(tty)}\n"
-                     f"session={session or ''}\ncmd={command}\n")
+    address = lambda of, ran_in: json.dumps({"base": "claude", "unattended": False, "pid": ran_in[0], "started": ran_in[1], "session": of, "pane": ""})
+    (d / "status").unlink(missing_ok=True)
+    if returned:
+        (d / "claim").mkdir(parents=True, exist_ok=True)
+    page(d / "meta", f"pid={pid or os.getpid()}\nborn={born(pid or os.getpid())}\nstarted={started}\ncwd={home}\nawake=0\ntty={int(tty)}\nuntil_stopped={int(until_stopped)}\n"
+                     f"session={session or ''}\nagent={address(session, agent) if agent else ''}\nunknown=\n"
+                     f"origin={address(origin, origin_agent) if origin_agent else origin}\ncall={int(call)}\nas={as_}\ncmd={command}\n")
     if ended:
         page(d / "status", "exit=0 ended=2026-11-01T09:01:00Z secs=60\n")
     return d
@@ -579,6 +642,14 @@ class Git:
             (repo / ".git" / made).mkdir(parents=True)
         self.repos[repo.resolve()] = []
 
+    def worktree(self, repo: Path, at: Path) -> Path:
+        """Another worktree of the repo at `at`, as `git worktree add` leaves one."""
+        kept = page(repo / ".git" / "worktrees" / at.parent.name / "commondir", "../..\n").parent
+        page(at / ".git", f"gitdir: {kept}\n")
+        shutil.copytree(repo / "tickets", at / "tickets")
+        self.repos[at.resolve()] = self.repos[repo.resolve()]
+        return at
+
     def commit(self, repo: Path, message: str, at: int, paths: tuple[str, ...]) -> None:
         held = self.repos[repo.resolve()]
         held.append(Commit(f"{len(held) + 1:040x}", at, message, paths))
@@ -588,12 +659,14 @@ class Git:
 
     def __call__(self, cwd: Path, *args: str, timeout: float | None = None, strict: bool = False) -> str:
         cwd = Path(cwd).resolve()
+        if strict and not cwd.exists():
+            raise RuntimeError(f"git {args[0]} in {cwd} failed: cannot change to it")
         repo = next((at for at in (cwd, *cwd.parents) if at in self.repos), None)
         commits = self.repos.get(repo, [])
         match args:
             case ("for-each-ref", "--format=%(objectname)"):
                 return "".join(f"{one.sha}\n" for one in commits[-1:])
-            case ("log", "--all", "--format=%x1e%ct%x1f%(trailers:key=Session,valueonly,separator=%x20)", "--name-only"):
+            case ("-c", "core.quotePath=false", "log", "--all", "--format=%x1e%ct%x1f%(trailers:key=Session,valueonly,separator=%x20)", "--name-only"):
                 return "".join(f"\x1e{one.at}\x1f{' '.join(re.findall(r'^Session: (.+)$', one.message, re.M))}\n\n"
                                + "".join(f"{path}\n" for path in one.paths) for one in reversed(commits))
             case ("ls-files", "--error-unmatch", "--", path):
@@ -603,8 +676,8 @@ class Git:
 
 
 class InProcess(World):
-    """A World whose hub starts no process: git, `tracker data`, diffview and what /proc says of a session's process
-    are answered in this one. So a session's process is this test's own, a dispatched worker's the one that started it
+    """A World whose hub starts no process: git, `tracker data`, diffview, `job running` and what /proc says of a session's
+    process are answered in this one. So a session's process is this test's own, a dispatched worker's the one that started it
     (`worker`), and an ended one no process at all."""
 
     def __init__(self, scratch: Path):
@@ -619,6 +692,7 @@ class InProcess(World):
     def loaded(self, state: Path):
         hub = super().loaded(state)
         hub.git, hub.tracker_data, hub.run_diffview, hub.dispatched = self.answers, tracker_data, self.diffview, self.workers.__contains__
+        hub.listed_jobs = lambda: listed_jobs(hub.JOB_STATE)
         weakref.finalize(hub.BEHIND, os.close, hub.BEHIND.wake)
         return hub
 
@@ -663,6 +737,22 @@ def tracker_data(agent: Path) -> dict:
     tickets = list(held.tickets.values())
     tr.refuse([refusal for one in tickets for refusal in tr.refusals_of(one, held)])
     return {"root": str(root), "tickets": [tr.as_data(one, held) for one in tickets]}
+
+
+def listed_jobs(jobs: Path) -> list[dict]:
+    """What `job running --json` lists of the jobs that `job` (above) left under `jobs`, but in the order of their names and with nothing redacted."""
+    listed = []
+    for meta in sorted(jobs.glob("*/meta")):
+        head, _, command = meta.read_text().partition("\ncmd=")
+        said = {key: value or None for key, value in (line.split("=", 1) for line in head.splitlines())}
+        pid = int(said["pid"])
+        ended = (meta.parent / "status").exists() or not Path(f"/proc/{pid}").exists() or said.get("born") != born(pid)
+        if ended or said["call"] == "1" and not (meta.parent / "claim").exists():
+            continue
+        listed.append({"job": meta.parent.name, "pid": pid, "tty": said["tty"] == "1", "until_stopped": said["until_stopped"] == "1", "agent": said["agent"] and json.loads(said["agent"]),
+                       "origin": said["origin"] and (json.loads(said["origin"]) if said["origin"].startswith("{") else {"session": said["origin"]}),
+                       "command": command.removesuffix("\n"), **{key: said[key] for key in ("started", "session", "as")}})
+    return listed
 
 
 @contextmanager

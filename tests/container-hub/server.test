@@ -40,6 +40,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -386,6 +387,14 @@ def going_to_a_pane_and_closing_it() -> None:
         doubled("waiting", waiting_for="permission prompt")
         check("a blocked session is gone to all the same, to answer it there", (200, ["working", own_pane]), (pane_route("/api/jump")[0], on_client(latest)))
 
+        page(HOME / ".claude/projects/-alpha" / f"{STRANGER}.jsonl", json.dumps({"type": "user", "sessionId": STRANGER, "cwd": str(alpha), "entrypoint": "cli"}) + "\n")
+        for harness, later, pid, pane in (("claude", DOUBLED, under_shell, shell_pane), ("agy", "later-in-agy", int(own_pid), own_pane), ("pi", "later-in-pi", under_shell, shell_pane)):
+            fakes.recorded(HOME, "k7m4xffffffffff2", STRANGER, later, harness=harness, pid=pid, pane=pane)
+            status_code, answer = hub.resume({"unit": STRANGER})
+            went = (200, {"host": hub.HOST, "unit": later})
+            check(f"a resume of a session that went on in another context puts the client on its window, {harness} running there, and starts nothing",
+                  (["working", pane], all_panes, went, True), (on_client(latest), panes(), (status_code, answer.get("went")), f"tmux pane {pane}" in answer["open"]))
+
         for first, second in (("busy", "idle"), ("idle", "shell"), ("waiting", "idle")):
             doubled(first, second)
             refused(f"a close refuses a session at work in one of its panes, blocked in its terminal too ({first}, {second}), "
@@ -407,17 +416,13 @@ def going_to_a_pane_and_closing_it() -> None:
         # --- hub-set-aside-closes-the-session: set aside closes as the ✕ does, and never a session at work
         doubled("idle", "shell")
         status_code, answer = hub.set_aside({"unit": DOUBLED})
-        check("a session whose transcript names nothing it left running in the background, though one runs, is set aside "
-              "but closed not, the answer saying so", (200, [], ["a shell or an agent it left in the background"]),
+        check("a session whose base harness runs something in the background for it is set aside but closed not, the "
+              "answer saying so", (200, [], ["a shell or an agent it left in the background"]),
               (status_code, answer.get("closed"), answer.get("runs")))
-        page(HOME / ".claude/projects/-w" / f"{DOUBLED}.jsonl", json.dumps(
-            {"type": "assistant", "sessionId": DOUBLED, "timestamp": "2026-10-12T13:25:00.000Z", "message": {"role": "assistant", "content": [
-                {"type": "tool_use", "id": "toolu_wait", "name": "Bash",
-                 "input": {"command": "dispatch wait backend", "description": "Wait for the Backend worker", "run_in_background": True}}]}}) + "\n")
         for (first, second, extra), runs_now in (
                 (("busy", "idle", {}), ["its turn"]),
                 (("waiting", "idle", {"waiting_for": "permission prompt"}), ["its turn, blocked in its terminal"]),
-                (("idle", "shell", {}), ["the command Wait for the Backend worker"])):
+                (("idle", "shell", {}), ["a shell or an agent it left in the background"])):
             doubled(first, second, **extra)
             TMUX_CALLS.write_text("")
             status_code, answer = hub.set_aside({"unit": DOUBLED})
@@ -427,10 +432,19 @@ def going_to_a_pane_and_closing_it() -> None:
         hub.mark("recall", {"unit": DOUBLED})
 
         doubled()
+        runner = subprocess.Popen(["sleep", "600"])  # a job's runner, in a tmux session of the job's own
+        fakes.job(HOME, "doubled-build", DOUBLED, tty=False, pid=runner.pid, command="make build")
+        check("a session waiting on a job of its own has nothing a close needs its force for", (["doubled-build"], []),
+              ([r["what"] for r in view(DOUBLED)["background"]], view(DOUBLED)["runs"]))
         status_code, answer = pane_route("/api/close-panes")
-        check("a close of an idle session kills every pane holding one of its processes, the shell's too, and no other",
-              (200, [shell_pane, own_pane], sorted(r for r in all_panes if r.split()[2] not in (shell_pane, own_pane))),
-              (status_code, answer.get("closed"), panes()))
+        check("a close of an idle session, a job of its own running, kills at once every pane holding one of its "
+              "processes, the shell's too, and no other, naming the job as left",
+              (200, [shell_pane, own_pane], ["doubled-build"], sorted(r for r in all_panes if r.split()[2] not in (shell_pane, own_pane))),
+              (status_code, answer.get("closed"), answer.get("left"), panes()))
+        check("...and the job runs on", None, runner.poll())
+        runner.kill()
+        runner.wait()
+        shutil.rmtree(HOME / ".local/state/jobs/doubled-build")
         deadline = time.monotonic() + 10
         while view(DOUBLED).get("state") != "ended" and time.monotonic() < deadline:
             time.sleep(0.1)
@@ -467,8 +481,8 @@ def going_to_a_pane_and_closing_it() -> None:
             tmux("new-window", "-d", "-t", "working:", "sleep 600")
             pane, pid = tmux("display-message", "-p", "-t", "working:{end}", "#{pane_id} #{pane_pid}").split()
             registered(SHELVED, "busy", pid=int(pid), started=start_of(pid), tmux=f"working:@9.{pane}")
-            w.job("shelved-watch", SHELVED, tty=False, command="diffview a..b --watch")
-            w.job("doubled-watch", DOUBLED, tty=False, command="diffview c..d --watch")  # another session's, never named
+            w.job("shelved-watch", SHELVED, tty=False, command="diffview a..b --watch", until_stopped=True)
+            w.job("doubled-watch", DOUBLED, tty=False, command="diffview c..d --watch", until_stopped=True)  # another session's, never named
             return pane
 
         busy = at_work()
@@ -482,10 +496,17 @@ def going_to_a_pane_and_closing_it() -> None:
               "and the unit stays set aside", (200, [busy], ["shelved-watch"], False, True),
               (status_code, answer.get("closed"), answer.get("left"), busy in "".join(panes()), view(SHELVED)["dismissed"]))
         hub.mark("recall", {"unit": SHELVED})
+        hub.running_jobs(wait=True)
         busy = at_work()
+        w.job("shelved-watch", SHELVED, tty=False, command="diffview a..b --watch --open", until_stopped=True)  # which `job running` is asked about again
+        here, asked = hub.HERE, fakes.Job(SCRATCH / "failing/job")
+        hub.HERE = asked.calls.parent
+        asked.refuses("job: broken")
         status_code, answer = hub.close_panes({"unit": SHELVED, "force": True})
-        check("...as a close with its force does, the unit not set aside", (200, [busy], False, False),
-              (status_code, answer.get("closed"), busy in "".join(panes()), view(SHELVED)["dismissed"]))
+        check("...as a close with its force does, the unit not set aside, and with `job running` failing: the answer says "
+              "why the jobs could not be read, and names those last read", (200, [busy], False, False, "job: broken", ["shelved-watch"]),
+              (status_code, answer.get("closed"), busy in "".join(panes()), view(SHELVED)["dismissed"], answer.get("jobs_unread"), answer.get("left")))
+        hub.HERE = here
     finally:
         stop_tmux()
         for c in clients:
@@ -664,30 +685,17 @@ while data := os.read(0, 4096):
         idle_in_pane()
         check("...and again once it is idle in its pane", "hand-off", (offered() or {}).get("offer"))
 
-        # Runs the session left going: a command and an agent in the background, and a job it started, which a /clear
-        # keeps running in the session it starts (Claude Code 2.1.353).
-        def wrote(**line) -> None:
-            with said.open("a") as f:
-                f.write(json.dumps({**line, "sessionId": CONTINUER,  # a type first, as Claude Code writes it
-                                    "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(h0 + 80))}, separators=(",", ":")) + "\n")
-        wrote(type="assistant", message={"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_suite", "name": "Bash", "input": {
-            "command": "make test-full-path\necho done", "description": "the full-path suite", "run_in_background": True}}]})
-        wrote(type="user", message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_review", "content": "launched"}]},
-              toolUseResult={"status": "async_launched", "agentId": "a7reviewer", "description": "review the branch"})
-        wrote(type="system", subtype="turn_duration", durationMs=1000)
-        suite_job = fakes.job(HOME, "kappa-bench", CONTINUER, tty=False, command="python bench.py /tmp/bench.png")
-        others = [fakes.job(HOME, "kappa-done", CONTINUER, tty=False, ended=True), fakes.job(HOME, "elsewhere", STALLED, tty=False)]
-        runs = [{"kind": "shell", "what": "the full-path suite", "command": "make test-full-path", "id": "toolu_suite"},
-                {"kind": "agent", "what": "review the branch", "command": None, "id": "a7reviewer"},
-                {"kind": "job", "what": "kappa-bench", "command": "python bench.py /tmp/bench.png", "id": "kappa-bench"}]
+        # What the session left going: its jobs, and a shell of its base harness's own, which a /clear keeps running in the
+        # session it starts (Claude Code 2.1.353).
+        in_pane_now = int(tmux("display-message", "-p", "-t", pane, "#{pane_pid}"))
+        benches = [fakes.job(HOME, "kappa-bench", CONTINUER, tty=False, agent=(in_pane_now, start_of(in_pane_now)), command="python bench.py /tmp/bench.png\necho done"),
+                   fakes.job(HOME, "kappa-survey", "5ba5ba5b-0000-4000-8000-00000000000a", origin=CONTINUER, tty=False),
+                   fakes.job(HOME, "kappa-done", CONTINUER, tty=False, ended=True), fakes.job(HOME, "elsewhere", STALLED, tty=False)]
+        jobs = [{"job": "kappa-bench", "command": "python bench.py /tmp/bench.png"}]
         idle_in_pane("shell")
-        check("a session idle but for a shell it left in the background is offered to hand off, with every run it "
-              "left going, its jobs but those ended or another session's among them, which the hand-off carries over",
-              {"offer": "hand-off", **offer, "behind": False, "runs": runs}, offered())
-        idle_in_pane("busy")
-        check("...and so is one whose turn ended on an agent it left in the background, which a /clear keeps as well",
-              ("hand-off", runs), ((offered() or {}).get("offer"), (offered() or {}).get("runs")))
-        idle_in_pane("shell")
+        check("a session idle but for what it left running is offered to hand off, with its jobs the hand-off carries over: "
+              "not one that ended, another session's, or a spawned agent's, whose end that agent is told",
+              {"offer": "hand-off", **offer, "behind": False, "jobs": jobs}, offered())
         then.write_text(json.dumps({"sessionId": CARRIED, "status": "shell"}))
         status_code, answer = asked("hand-off")
         check("a hand-off from it waits, after the /clear, for the new session's start to end, which its transcript "
@@ -695,33 +703,20 @@ while data := os.read(0, 4096):
               (status_code, "still working" in answer.get("error", ""), got(pasted(b"/clear"))))
         typed_in.write_bytes(b"")
         idle_in_pane("shell")
-        carried_said = said.parent / f"{CARRIED}.jsonl"  # its first line, as Claude Code 2.1.353 writes it after a /clear
-        carried_said.write_text(json.dumps({"type": "derived-from", "v": 1, "sessionId": CARRIED, "sessions": [
-            {"type": "claude_code_session", "id": CONTINUER, "via": "clear"}]}, separators=(",", ":")) + "\n")
+        (said.parent / f"{CARRIED}.jsonl").write_text(json.dumps({"type": "user", "sessionId": CARRIED}) + "\n")
         status_code, answer = asked("hand-off")
         carried_line = hub.pickup_line(str(handoff.resolve())).encode() + (
-            b" The session before you left these running, and the notice of each one's end comes to you: the background shell "
-            b"`make test-full-path` (the full-path suite), tool use toolu_suite; the background agent review the branch, agent id "
-            b"a7reviewer. It also left these jobs running, and a message from each tells you its end: `kappa-bench` "
+            b" The session before you left these jobs running, and a message from each tells you its end: `kappa-bench` "
             b"(`python bench.py '/tmp/bench.png'`).")
-        check("...and then types the line that picks up the handoff, naming each run the old session left going, what runs "
-              "and the id or name its notice gives it, a job's as one whose message comes; pasted as text, though a command "
-              "names an image", (200, CARRIED, pasted(b"/clear", carried_line)),
+        check("...and then types the line that picks up the handoff, naming each of those jobs; pasted as text, though a "
+              "command names an image", (200, CARRIED, pasted(b"/clear", carried_line)),
               (status_code, answer.get("unit"), got(pasted(b"/clear", carried_line))))
         commit_handoff(h0 + 90, "# Hand the work on again\n", handoffs / "2026-10-08-carried.md", session=CARRIED)
-        with carried_said.open("a") as f:
-            f.write(json.dumps({"type": "user", "sessionId": CARRIED, "message": {"role": "user", "content":
-                "<task-notification><task-id>a7reviewer</task-id><tool-use-id>toolu_review</tool-use-id></task-notification>"}}, separators=(",", ":")) + "\n")
-        check("the session the hand-off started is offered to hand off in turn, carrying what the one before left going "
-              "and is still running: its notice of the agent's end leaves the agent out",
-              ("hand-off", [r for r in runs if r["kind"] != "agent"]), ((offered(CARRIED) or {}).get("offer"), (offered(CARRIED) or {}).get("runs")))
+        check("the session the hand-off started is offered to hand off in turn, carrying the jobs the one before left",
+              ("hand-off", jobs), ((offered(CARRIED) or {}).get("offer"), (offered(CARRIED) or {}).get("jobs")))
         typed_in.write_bytes(b"")
-        shutil.rmtree(suite_job)
-        for d in others:
+        for d in benches:
             shutil.rmtree(d)
-        wrote(type="api-request")  # a turn under way again, which ends with the runs below
-        wrote(type="user", message={"role": "user", "content": "<task-notification><tool-use-id>toolu_suite</tool-use-id></task-notification>"})
-        wrote(type="user", message={"role": "user", "content": "<task-notification><task-id>a7reviewer</task-id><tool-use-id>toolu_review</tool-use-id></task-notification>"})
         idle_in_pane()
 
         then.write_text(json.dumps({"sessionId": CONTINUED}))
@@ -876,7 +871,7 @@ while data := os.read(0, 4096):
         check("...takes its first prompt once it is idle, typed as the box types it, a paste with its lines as Enters", b"\x1b[200~map the columns\rthen import\x1b[201~\r",
               reached(b"\x1b[200~map the columns\rthen import\x1b[201~\r"))
         check("...and the form defaults to what it picked, the project and the prompt aside",
-              {"account": str(HOME / ".claude"), "model": "opus", "effort": "high", "mode": "auto"}, hub.start_form()["last"])
+              {"harness": "claude", "account": str(HOME / ".claude"), "model": "opus", "effort": "high", "mode": "auto"}, hub.start_form()["last"])
         (HOME / ".claude-other" / "projects").mkdir(parents=True, exist_ok=True)
         typed_after.unlink(missing_ok=True)
         status_code, answer = hub.start({"project": str(gamma), "account": str(HOME / ".claude-other")})
@@ -890,8 +885,8 @@ while data := os.read(0, 4096):
                str(HOME / ".claude-other") in [p["dir"] for p in hub.start_form()["profiles"]]))
         remembered = {p["path"]: {k: v for k, v in p.get("last", {}).items() if k != "at"} for p in hub.start_form()["projects"]}
         check("...each project offered with what its own last start here picked, gamma's though no session there wrote a "
-              "transcript yet", ({"account": str(HOME / ".claude"), "model": "opus", "effort": "high", "mode": "auto"},
-                                 {"account": str(HOME / ".claude-other"), "model": "", "effort": "", "mode": ""}),
+              "transcript yet", ({"harness": "claude", "account": str(HOME / ".claude"), "model": "opus", "effort": "high", "mode": "auto"},
+                                 {"harness": "claude", "account": str(HOME / ".claude-other"), "model": "", "effort": "", "mode": ""}),
               (remembered.get(str(alpha)), remembered.get(str(gamma))))
         slow = HOME / "repos" / "slow"
         slow.mkdir()
@@ -1036,8 +1031,8 @@ while data := os.read(0, 4096):
               (status_code, started_as(answer), answer.get("restored"), answer.get("defaulted")))
         before = len(runs())
         status_code, answer = hub.resume({"unit": STRANGER})
-        check("resuming a session that still runs is refused, the box saying why, and nothing is started",
-              (409, True, before), (status_code, "still runs" in answer.get("error", "") and answer["error"].count("hub:@0.%") == 1, len(runs())))
+        check("resuming a session that still runs starts nothing and names the unit and the pane that has it",
+              (200, {"host": hub.HOST, "unit": STRANGER}, True, before), (status_code, answer.get("went"), "open in tmux pane %" in answer.get("open", ""), len(runs())))
         check("...and so is a session there is no transcript of", (409, True), (lambda r: (r[0], "no transcript" in r[1]["error"]))(hub.resume({"unit": UNKNOWN})))
         ran(LOST, HOME / "removed-worktree")
         check("...and one whose directory is gone", (409, True), (lambda r: (r[0], "is gone" in r[1]["error"]))(hub.resume({"unit": LOST})))
@@ -1065,8 +1060,10 @@ while data := os.read(0, 4096):
         ran(SPENT, alpha, ".claude", ({"type": "assistant", "effort": "high", "message": {"model": "claude-opus-5-5"}},))
         status_code, answer = hub.resume({"unit": SPENT})
         held_in = answer.get("pane")
+        fakes.job(HOME, "spent-server", SPENT, tty=False, until_stopped=True)
         status_code, answer = hub.move_profile({"unit": SPENT, "to": str(HOME / ".claude-other")})
-        check("an idle session moved to another profile has its pane closed, and is resumed in a new window under that "
+        fakes.job(HOME, "spent-server", SPENT, ended=True)
+        check("an idle session moved to another profile, a job of its own running, has its pane closed, and is resumed in a new window under that "
               "profile, on how it last ran", (200, str(HOME / ".claude-other"), False,
                                               (SPENT, {"args": ["--resume", SPENT, "--model", "claude-opus-5-5", "--effort", "high"],
                                                        "account": str(HOME / ".claude-other"), "cwd": str(alpha), "envrc": "alpha"}, "idle", True)),
@@ -1239,9 +1236,15 @@ def pages_and_the_server() -> None:
         except ValueError:
             return status, raw
 
+    model = SCRATCH / "no-model" / "claude"   # what the hub's own calls of a model reach
+    model.parent.mkdir()
+    model.write_text("#!/bin/sh\necho no summaries here >&2\nexit 1\n")
+    model.chmod(0o755)
+
     def start() -> subprocess.Popen:
         started = subprocess.Popen([BIN / "container-hub", "--port", str(PORT), "--tailnet", LAPTOP, "--state", str(hub.STATE), *HUB_FLAGS],
-                                   env=ENV, stdout=subprocess.DEVNULL, stderr=(SCRATCH / "hub.log").open("a"), start_new_session=True)
+                                   env={**ENV, "PATH": f"{model.parent}:{ENV['PATH']}"}, stdout=subprocess.DEVNULL,
+                                   stderr=(SCRATCH / "hub.log").open("a"), start_new_session=True)
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline and started.poll() is None:
             try:  # the socket listens once the port does
@@ -1298,9 +1301,14 @@ def pages_and_the_server() -> None:
     check("the hub tab is served at the root, and at a unit", (200, 200, True),
           (request("GET", "/")[0], request("GET", f"/u/{WORKER}")[0], b"trellis" in request("GET", "/")[1]))
     tokens_served = urllib.request.urlopen(f"{ORIGIN}/static/tokens.css", timeout=10)
-    check("the house tokens every hub page links are the house style's own, as a stylesheet",
-          (200, "text/css; charset=utf-8", (READER.parents[1] / "show/house-style/tokens.css").read_bytes()),
-          (tokens_served.status, tokens_served.headers["Content-Type"], tokens_served.read()))
+    house_style = READER.parents[1] / "show/house-style"
+    css = tokens_served.read().decode()
+    check("the house tokens every hub page links are the house style's own, as one stylesheet with every scheme in it",
+          (200, "text/css; charset=utf-8", []),
+          (tokens_served.status, tokens_served.headers["Content-Type"],
+           [part.name for part in house_style.glob("schemes/*.css") if part.read_text() not in css]
+           + ["tokens.css"] * (house_style.joinpath("tokens.css").read_text().partition(":root {")[2] not in css) + ["@import"] * ("@import" in css)))
+    check("...beside the script that wears them", (200, (house_style / "schemes.js").read_bytes()), request("GET", "/static/schemes.js")[:2])
     fonts_served = {name: urllib.request.urlopen(f"{ORIGIN}/static/fonts/{name}", timeout=10) for name in ("fonts.css", "newsreader-latin-opsz-normal.woff2")}
     check("...and so are the house fonts",
           {name: (kind, (READER.parents[1] / "show/fonts" / name).read_bytes())
@@ -1440,6 +1448,10 @@ def pages_and_the_server() -> None:
     # a ticket's recorded code range, rendered on first open
     status_code, body = request("GET", recorded["url"])
     check("a ticket's recorded code range is served from its render", (200, True), (status_code, b"notes.txt" in body))
+    render = next((hub.STATE / "diffs").glob("map-columns-*.html"))
+    check("...and the hub is asked for the summary it has none of", 204, request("POST", served(render) + ".summary.json", {}, {"Origin": ORIGIN})[0])
+    settles("...which it runs a model for, and says how that went", "no summaries here",
+            lambda: (json.loads(sidecar.read_text())["error"] if (sidecar := Path(f"{render}.summary.json")).exists() else "")[-17:])
 
     # what a local tool shares: a directory of pages, or a page, served without joining a unit
     rendered_dir = page(SCRATCH / "rendered pages" / "nested" / "review.html")  # a space, which a url spells encoded
@@ -1646,7 +1658,11 @@ def pages_and_the_server() -> None:
     check("a page with no state written yet answers null, and one with no summary written yet the same", [(200, None), (200, None)],
           [request("GET", served(pages / f"fresh.html.{kind}.json")) for kind in ("state", "summary")])
     check("a url beside no page is not found", 404, request("GET", served(pages / "nopage.html.state.json"))[0])
-    check("a page no diffview watches asking for a new summary is told none runs", 409, request("POST", diff_url + ".summary.json", {}, {"Origin": ORIGIN})[0])
+    summary = Path(f"{code_diff}.summary.json")
+    summary.write_text(json.dumps({"summary": "the import reads a header"}))
+    check("a page with a summary, asking for a new one with no diffview watching, is told none runs", 409,
+          request("POST", diff_url + ".summary.json", {}, {"Origin": ORIGIN})[0])
+    summary.unlink()
     watch_record = Path(f"{code_diff}.watch.json")
     for garbage in ("not json", "[1]"):
         watch_record.write_text(garbage)
@@ -2052,8 +2068,7 @@ def pages_and_the_server() -> None:
         service("POST", "/api/open", {"target": str(alpha / "agent/show/csv-import/index.html"), "session": WORKER})
         check("a newer mx installed changes nothing: the hub reads the tracker and the session's page by its own", ("map-columns", "Imported the CSV"),
               (lambda u: (u.get("tree"), u.get("status_line")))(service("GET", f"/api/u/{WORKER}")[1]))
-        check("...and serves its own house tokens", (READER.parents[1] / "show/house-style/tokens.css").read_bytes(),
-              service("GET", "/static/tokens.css")[1])
+        check("...and serves its own house tokens", (200, css.encode()), service("GET", "/static/tokens.css")[:2])
         check("a hub with no diffview beside it says its pages cannot save", (200, {"saves": False, "url": f"http://127.0.0.1:{service_port}"}),
               service("GET", "/.health"))
     finally:
@@ -2069,24 +2084,34 @@ def pages_and_the_server() -> None:
     (fake / "bin/tmux").write_text(f"""#!/usr/bin/env bash
 # tmux -S <socket> <command> <args>, as the hub calls it
 fake={shlex.quote(str(fake))}
+rule={'─' * 30}
 command=$3; shift 3
 case $command in
   display-message) if [ "$4" = '#{{pane_pid}}' ]; then cat "$fake/pid-$3"; else echo 0; fi ;;
   capture-pane) cat "$fake/screen-$3" ;;
   load-buffer) cat > "$fake/buffer-$2" ;;
-  paste-buffer) printf '%s %s\\n' "$6" "$(cat "$fake/buffer-$4")" >> "$fake/typed" ;;
+  paste-buffer) printf '%s %s\\n' "$6" "$(cat "$fake/buffer-$4")" >> "$fake/typed"
+                printf '%s\\n' "$rule" "❯ $(cat "$fake/buffer-$4")" "$rule" > "$fake/screen-$6" ;;
+  send-keys) printf '%s\\n' "$rule" "❯ " "$rule" > "$fake/screen-$2" ;;
 esac
 """)
     (fake / "bin/tmux").chmod(0o755)
     rule = "─" * 30
     box = lambda line: f"{rule}\n{line}\n{rule}\n"
     page(HOME / ".claude/plugins/installed_plugins.json", json.dumps({"plugins": {"mx@MaxWolf-01": [{"version": "1.0.55"}]}}))
-    first, second, processes = "%71", "%72", []
-    for session, pane_id, line in (("decafbad-0000-4000-8000-000000000012", first, "❯ "), ("deadbeef-0000-4000-8000-000000000013", second, "❯ a draft")):
+    first, second, third, processes = "%71", "%72", "%74", []
+    session_in = {first: "decafbad-0000-4000-8000-000000000012", second: "deadbeef-0000-4000-8000-000000000013",
+                  third: "decade00-0000-4000-8000-000000000019"}
+
+    def due(pane_id: str, line: str) -> None:
+        """A session due a newer mx in the pane, its input box showing the line."""
         processes.append(process := subprocess.Popen(["sleep", "600"], env=ENV))
         (fake / f"pid-{pane_id}").write_text(str(process.pid))
         (fake / f"screen-{pane_id}").write_text(box(line))
-        registered(session, pid=process.pid, started=fakes.started(process.pid), tmux=f"s:@0.{pane_id}")
+        registered(session_in[pane_id], pid=process.pid, started=fakes.started(process.pid), tmux=f"s:@0.{pane_id}")
+
+    due(first, "❯ ")
+    due(second, "❯ a draft")
     typed = lambda: (fake / "typed").read_text().splitlines() if (fake / "typed").exists() else []
     new_port = free_port()
     new_origin = f"http://127.0.0.1:{new_port}"
@@ -2094,7 +2119,7 @@ esac
 
     def start_new() -> subprocess.Popen:
         started = subprocess.Popen([new_bin / "container-hub", "--socket", str(new_socket), "--port", str(new_port),
-                                    "--state", str(SCRATCH / "new-state"), *HUB_FLAGS],
+                                    "--state", str(SCRATCH / "new-state"), "--keepalive", "300", *HUB_FLAGS],
                                    env={**ENV, "PATH": f"{fake / 'bin'}:{ENV['PATH']}"}, stdout=subprocess.DEVNULL,
                                    stderr=(SCRATCH / "new-hub.log").open("a"), start_new_session=True)
         settles("the hub from its own bin/ starts", True, lambda: started.poll() is None and answers(), within=60)
@@ -2137,11 +2162,8 @@ esac
         script = (new_bin / "container-hub").read_text().replace('{"saves": diffview is not None, "url": URL}',
                                                                  '{"saves": diffview is not None, "new": True}')
         (new_bin / "container-hub").write_text(script)
-        edited = time.monotonic()
-        ended = ends(events, 20)
-        dropped = time.monotonic() - edited
-        check("the hub's script changing on disk ends an open hub tab's event stream well before a keepalive would "
-              "find it gone", (True, True), (ended, dropped < 12))
+        check("the hub's script changing on disk ends an open hub tab's event stream, long before a keepalive would "
+              "find it gone", True, ends(events, 30))
         reconnect = urllib.request.urlopen(f"{new_origin}/events", timeout=30)
         check("...which connects again at once, and is answered by the new code", (True, (200, {"saves": True, "new": True})),
               (connected(reconnect), request("GET", "/.health", origin=new_origin)))
@@ -2195,7 +2217,7 @@ esac
         check("...and a stream opened since opens naming it", last, opened_with(events))
         events.close()
         (new_bin / "container-hub").write_text(script + "\ndef half_written(\n")
-        time.sleep(4)  # a watch round, and the wait for a whole file, twice over
+        settles("(a script that does not compile is refused)", True, lambda: "staying on the code" in (SCRATCH / "new-hub.log").read_text())
         check("a script that does not compile leaves the hub on the code it runs", (None, (200, {"saves": True, "new": True})),
               (new_hub.poll(), request("GET", "/.health", origin=new_origin)))
         (new_bin / "container-hub").write_text(script)
@@ -2207,9 +2229,9 @@ esac
         new_hub = start_new()
         both = [f"{first} /reload-plugins", f"{second} /reload-plugins"]
         settles("/reload-plugins for one mx version is typed into a session once, across a hub run again twice and restarted",
-                both, typed, within=30)
-        time.sleep(2)  # a reload typed again would come in the same look, right after
-        check("...and not again in the same look", both, typed())
+                both, typed)
+        due(third, "❯ ")  # typed into by the next look, which starts once the one that typed the second has ended
+        settles("...and not again in the same look", [*both, f"{third} /reload-plugins"], typed)
     finally:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(new_hub.pid, signal.SIGKILL)
@@ -2289,6 +2311,7 @@ def a_restart() -> None:
     gated = page(SCRATCH / "gated/git", f"#!/usr/bin/env bash\nflock -s {shlex.quote(str(git_held))} true\nexec {shutil.which('git')} \"$@\"\n")
     gated.chmod(0o755)
     port, log = free_port(), SCRATCH / "again.log"
+    log.touch()
     ask = lambda method, path, body=None: fakes.request(port, method, path, body, {"X-Hub-Token": fakes.token(port)} if body else None)
 
     def answers() -> str | None:
@@ -2298,10 +2321,17 @@ def a_restart() -> None:
         except (OSError, http.client.HTTPException):
             return None
 
-    def edited(n: int) -> None:
-        script.write_text((BIN / "container-hub").read_text().replace('"url": URL}', f'"url": URL, "edit": {n}}}'))
-
     restarts = lambda: log.read_text().count("running again")
+
+    def edited(n: int) -> Callable[[], bool]:
+        """The script's code become edit n, in one step; and whether the hub has said since that it heard."""
+        said = restarts()
+        whole = script.with_name("container-hub.new")
+        whole.write_text((BIN / "container-hub").read_text().replace('"url": URL}', f'"url": URL, "edit": {n}}}'))
+        whole.chmod(0o755)
+        whole.replace(script)
+        return lambda: restarts() > said
+
     edited(0)
     started = lambda: subprocess.Popen([script, "--socket", str(SCRATCH / "again.sock"), "--port", str(port), "--state", str(SCRATCH / "again-state"),
                                         "--peer", f"silent={SCRATCH / 'silent-peer.sock'}", "--tmux-socket", str(TMUX_SOCKET), "--clear-wait", "60"],
@@ -2338,27 +2368,29 @@ def a_restart() -> None:
         with git_held.open() as holding:
             fcntl.flock(holding, fcntl.LOCK_EX)
             edited(1)
-            settles("neither keeps the hub from running new code, which waits --clear-wait and longer for work of its own", 1, answers, within=15)
+            settles("neither keeps the hub from running new code, which waits --clear-wait and longer for work of its own", 1, answers)
             check("...whose first rail has the unit as the hub last read it, though git gives the new code nothing yet", ("restart", "idle"), on_rail())
 
-        settles("a session with a handoff is offered a hand-off", "hand-off", lambda: (ask("GET", f"/api/u/{RESTARTED}")[2].get("handoff") or {}).get("offer"), within=30)
+        settles("a session with a handoff is offered a hand-off", "hand-off", lambda: (ask("GET", f"/api/u/{RESTARTED}")[2].get("handoff") or {}).get("offer"))
         offered = ask("GET", f"/api/u/{RESTARTED}")[2]["handoff"]
         pasted = lambda *lines: b"".join(b"\x1b[200~" + line + b"\x1b[201~\r" for line in lines)
         tab = urllib.request.urlopen(f"http://127.0.0.1:{port}/events", timeout=30)
         with ThreadPoolExecutor(1) as clicks:
             click = clicks.submit(ask, "POST", "/api/hand-off", {"unit": RESTARTED, **{k: offered.get(k) for k in ("offer", "path", "at", "behind")}})
             settles("a hand-off types its /clear and waits for the new session", pasted(b"/clear"),
-                    lambda: typed_in.read_bytes() if typed_in.exists() else b"", within=20)
-            edited(2)
-            settles("the hub's code changing meanwhile is heard", 2, restarts, within=30)
+                    lambda: typed_in.read_bytes() if typed_in.exists() else b"")
+            heard = edited(2)
+            settles("the hub's code changing meanwhile is heard", True, heard)
             told = []
-            for status in ("busy", "idle", "busy"):  # each a round of the disk watch, which a hub that did not wait would not live to
+            # Each status is a round of the disk watch, which a hub that did not wait would not live to.
+            # Each is one the tab was not told before: the hub sends no event for a status written and taken back within one round.
+            for status in ("busy", "shell", "waiting"):
                 in_pane(RESTARTED, status)
                 told.append(next((event["type"] for line in tab if line.startswith(b"data:") and (event := json.loads(line[5:]))["type"] == "disk"), None))
             check("...the hub serving on, on the code it runs, while the hand-off is under way, a tab told what changes on disk",
                   (["disk"] * 3, 1, False), (told, answers(), click.done() and click.result()))
             script.write_text(script.read_text() + "\ndef half_written(\n")
-            settles("code that changes again meanwhile, to what does not compile, is refused", True, lambda: "staying on the code" in log.read_text(), within=30)
+            settles("code that changes again meanwhile, to what does not compile, is refused", True, lambda: "staying on the code" in log.read_text())
             in_pane(AFTER)
             (HOME / ".claude/sessions" / f"{RESTARTED[:8]}.json").unlink()  # one process has one entry
             status, _, answer = click.result(timeout=60)
@@ -2366,21 +2398,21 @@ def a_restart() -> None:
               (status, answer.get("unit"), typed_in.read_bytes() == pasted(b"/clear", hub.pickup_line(str(handoff.resolve())).encode())))
         check("...the hub serving on, on the code it runs", 1, answers())
         edited(2)
-        settles("...and only code that compiles answers next", 2, answers, within=30)
+        settles("...and only code that compiles answers next", 2, answers)
 
         images = [f"/tmp/{n}.png" for n in range(12)]  # each a paste of its own, that waits for the pane to show it
         with ThreadPoolExecutor(1) as clicks:
             typed_in.write_bytes(b"")
             os.kill(int(pane_pid), signal.SIGSTOP)
             click = clicks.submit(ask, "POST", "/api/type", {"unit": AFTER, "text": " and ".join(images)})
-            edited(3)
-            settles("the hub's code changing under a paste is heard", 4, restarts, within=30)
+            heard = edited(3)
+            settles("the hub's code changing under a paste is heard", True, heard)
             half_typed = not click.done()
             os.kill(int(pane_pid), signal.SIGCONT)
             status, _, answer = click.result(timeout=60)
         check("the paste under way is typed whole, and its Enter", (True, 200, True, True),
               (half_typed, status, all(i.encode() in typed_in.read_bytes() for i in images), typed_in.read_bytes().endswith(b"\r")))
-        settles("...and then the new code answers", 3, answers, within=30)
+        settles("...and then the new code answers", 3, answers)
 
         # --- a-hub-started-anew-answers-at-once: killed, and started as its service starts it, while git answers nothing
         ask("POST", "/api/open", {"target": str(page(theta / "agent/show/restart/after.html")), "session": AFTER})  # or its unit goes with it

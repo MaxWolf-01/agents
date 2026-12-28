@@ -25,6 +25,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
@@ -33,6 +34,9 @@ from pathlib import Path
 import tyro
 from markdown_it import MarkdownIt
 from typing import Annotated
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "show"))
+import house_css  # noqa: E402
 
 # ---------------------------------------------------------------------------------------------------
 # Area mapping. An entry's area is the commonest area among the paths it cites in Files and Cause
@@ -872,7 +876,7 @@ def page_of(text: str, committed: list[Version], saved: dict | None, root: Path,
     header = (
         f'<header class="head"><div><h1 class="ttl">{html.escape(title)}</h1>'
         f'<p class="v-meta">{md.renderInline(re.sub(r"[. ]*ids:.*", "", run_line))}</p></div>'
-        f'<span class="tools"><button class="chrome" id="scheme" title="Switch day and night">{SUN}{MOON}</button></span></header>'
+        f'<span class="tools"><button class="chrome" id="scheme" title="Colour scheme">{SUN}{MOON}</button></span></header>'
         + (changes_block(changes, prev_run) if changes else "")
     )
     data = {
@@ -894,18 +898,20 @@ def page_of(text: str, committed: list[Version], saved: dict | None, root: Path,
                  "weeks": [day_of(w) for w in (charts or {}).get("weeks", [])],
                  "small": {c["key"]: {"title": SMALL[c["key"]][0], "bars": c["bars"]} for c in (charts or {}).get("small", [])},
                  "saved": saved, "answered": sorted(answered_in([t for v in committed for t in (v.text, v.message)] + [text]))}
-    return (
-        TEMPLATE.replace("__TITLE__", html.escape(f"{title}, {run_date(run_line)}"))
-        .replace("__HEADER__", header)
-        .replace("__PROMPTING__", prompting_block(charts, entries))
-        .replace("__AREAS__", area_pills)
-        .replace("__STATES__", state_pills)
-        .replace("__GROUPED__", grouped)
-        .replace("__FLAT__", flat)
-        .replace("__FULL__", full_report(title, run_line, intro, sections, entries, ids))
-        .replace("__ABOUT__", ABOUT + f"<details><summary>Rulings read before this run</summary>{linkify(md.render(intro), ids)}</details>")
-        .replace("__DATA__", json.dumps(page_data).replace("</", "<\\/"))
-    )
+    parts = {
+        "TITLE": html.escape(f"{title}, {run_date(run_line)}"),
+        "HEADER": header,
+        "PROMPTING": prompting_block(charts, entries),
+        "AREAS": area_pills,
+        "STATES": state_pills,
+        "GROUPED": grouped,
+        "FLAT": flat,
+        "FULL": full_report(title, run_line, intro, sections, entries, ids),
+        "ABOUT": ABOUT + f"<details><summary>Rulings read before this run</summary>{linkify(md.render(intro), ids)}</details>",
+        "DATA": json.dumps(page_data).replace("</", "<\\/").replace("<!--", "\\u003c!--"),
+    }
+    # in one pass: a report may quote one of these names, as one on this page does
+    return re.sub(f"__({'|'.join(parts)})__", lambda m: parts[m[1]], TEMPLATE)
 
 
 ABOUT = "<p>What a retro found in the work of the agents, the entry that weighs most first. An entry opens beside the list, and the next run reads what you comment on it there.</p>"
@@ -913,9 +919,8 @@ ABOUT = "<p>What a retro found in the work of the agents, the entry that weighs 
 SUN = '<svg class="sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'
 MOON = '<svg class="moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>'
 
-HOUSE_STYLE = Path(__file__).resolve().parent.parent / "show" / "house-style"
-TEMPLATE = Path(__file__).with_name("report_page.html").read_text().replace("__TOKENS__", (HOUSE_STYLE / "tokens.css").read_text()).replace(
-    "__KEYSJS__", (HOUSE_STYLE / "keys.js").read_text())
+TEMPLATE = Path(__file__).with_name("report_page.html").read_text().replace("__TOKENS__", house_css.house_tokens()).replace(
+    "__SCHEMESJS__", house_css.SCRIPTS["schemes"].read_text()).replace("__KEYSJS__", house_css.SCRIPTS["keys"].read_text())
 
 
 def changes_text(text: str, committed: list[Version]) -> str:

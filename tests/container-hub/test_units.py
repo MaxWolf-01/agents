@@ -4,6 +4,7 @@ No session here runs in a tmux pane: what the hub does in tmux, and what only it
 """
 
 import hashlib
+import json
 import os
 import shutil
 import urllib.parse
@@ -11,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from fakes import NO_COMMIT, InProcess, diffview_page, page, served, ticket, ticket_text
-from hub_checks import NOVICE, ORCHESTRATOR, SPIKER, STRANGER, TREE, WORKER, epoch, line, notice, said, titled, transcript_of, values, written
+from fakes import NO_COMMIT, SELF_STARTED, InProcess, diffview_page, page, served, ticket, ticket_text
+from hub_checks import NOVICE, ORCHESTRATOR, SPIKER, STRANGER, TREE, WORKER, epoch, line, said, titled, transcript_of, values, written
 
 RETIRER = "ffffffff-0000-4000-8000-000000000006"
 LATECOMER = "cdcdcdcd-0000-4000-8000-000000000008"  # renders its session page late
@@ -366,39 +367,95 @@ def test_a_recorded_range_clicked_in_the_hub_tab_becomes_a_member_of_its_unit(w:
         ORCHESTRATOR, "diff", "map-columns", "diff · code@1a1a1a1..2b2b2b2", "user")
 
 
-# --- what a session left running in the background
+# --- the jobs a session waits on, as `job running` lists them. Which session a job is: mx/adapters/test_session_jobs.py
 
 
-def launch(call: str, what: str, command: str, at: str) -> str:
-    """A background command's launch, as Claude Code 2.1.296 writes it."""
-    return line(type="assistant", timestamp=at, message={"role": "assistant", "content": [
-        {"type": "tool_use", "id": call, "name": "Bash", "input": {"command": command, "description": what, "run_in_background": True}}]})
+def waits(w: InProcess, session: str) -> list[tuple[str, str, bool]]:
+    return [values(r, "what", "command", "watcher") for r in w.view(session)["background"]]
 
 
-def test_a_session_shows_each_command_its_process_left_running_in_the_background(w: InProcess) -> None:
+@pytest.fixture
+def waiting(w: InProcess) -> InProcess:
+    """NOVICE's session, idle, with three jobs of its own that run, and one of an agent spawned for it."""
     w.opened(page(w.home / "notes/scratch.html"), NOVICE)
     w.registered(NOVICE)
-    transcript = transcript_of(w, NOVICE)
-    written(transcript,  # out of the order they started in, as no transcript is, to sort
-            launch("toolu_watch", "Render and watch the review page", "diffview a..b --watch --open", "2026-10-12T13:27:00.000Z"),
-            launch("toolu_wait", "Wait for the Backend worker", "dispatch wait backend", "2026-10-12T13:25:00.000Z"),
-            launch("toolu_suite", "Run the test suite", "make test", "2026-10-12T13:26:00.000Z"),
-            launch("toolu_done", "Wait for the docs worker", "dispatch wait docs", "2026-10-12T13:28:00.000Z"),
-            launch("toolu_gone", "Wait for a worker before a restart", "dispatch wait old", "2026-10-12T10:00:00.000Z"))
-    running = lambda: [values(r, "what", "watcher") for r in w.view(NOVICE)["background"]]
-    assert running() == [], "none while the registry has the session idle"
-    w.registered(NOVICE, "shell", started_at=int(epoch("2026-10-12T12:00:00+00:00") * 1000))
-    assert running() == [("Wait for the Backend worker", False), ("Run the test suite", False), ("Render and watch the review page", True),
-                         ("Wait for the docs worker", False)], "oldest first, --watch a watcher; none a process before this one started"
-    quoted = [{"type": "tool_result", "content": notice("toolu_wait")}]
-    written(transcript, said(0, quoted, toolUseResult={"stdout": notice("toolu_wait")}),  # a command's output quoting one ends nothing
-            said(0, notice("toolu_done"), origin={"kind": "task-notification"}),
-            line(type="attachment", attachment={"type": "queued_command", "prompt": notice("toolu_suite")}))
-    unit = w.view(NOVICE)
-    assert [values(r, "what", "command") for r in unit["background"]] == [
-        ("Wait for the Backend worker", "dispatch wait backend"), ("Render and watch the review page", "diffview a..b --watch --open"),
-    ], "until a notification names it, as a prompt of its own or queued into a turn"
-    assert (unit["state"], unit["background"][0]["at"]) == ("idle", epoch("2026-10-12T13:25:00+00:00"))
+    w.job("backend-wait", NOVICE, tty=False, command="gh pr checks --watch", agent=(os.getpid(), SELF_STARTED), started="2026-10-12T15:25:00+02:00")
+    w.job("review-watch", NOVICE, tty=False, command="diffview a..b --watch --open", until_stopped=True, started="2026-10-12T13:27:00+00:00")
+    w.job("make-1a2b3c", NOVICE, tty=False, command="bash -c 'eval make test'", as_="make test", call=True, returned=True,
+          started="2026-10-12T13:26:00+00:00")
+    w.job("docs-survey", "5ba5ba5b-0000-4000-8000-00000000000a", tty=False, origin=NOVICE, origin_agent=(os.getpid(), SELF_STARTED), command="make docs", as_="subagent docs",
+          started="2026-10-12T13:28:00+00:00")
+    return w
+
+
+RUNNING = [("backend-wait", "gh pr checks --watch", False), ("make-1a2b3c", "make test", False),
+           ("review-watch", "diffview a..b --watch --open", True), ("docs-survey", "subagent docs", False)]
+"""The oldest first, each as --as names it."""
+
+
+def test_an_idle_session_waits_on_each_of_its_jobs_that_still_run(waiting: InProcess) -> None:
+    waiting.job("ls-4d5e6f", NOVICE, tty=False, command="ls", call=True)  # which has not returned
+    waiting.job("old-build", NOVICE, tty=False, command="make old", ended=True)
+    waiting.job("strangers", STRANGER, tty=False, command="make strange")
+    written(transcript_of(waiting, NOVICE), line(type="assistant", timestamp="2026-10-12T13:20:00.000Z", message={"role": "assistant", "content": [
+        {"type": "tool_use", "id": "toolu_bg", "name": "Bash", "input": {"command": "make test", "run_in_background": True}}]}))
+    assert (waiting.view(NOVICE)["state"], waits(waiting, NOVICE)) == ("idle", RUNNING)
+    assert waiting.view(NOVICE)["background"][0]["at"] == epoch("2026-10-12T13:25:00+00:00")
+    waiting.job("make-1a2b3c", NOVICE, tty=False, ended=True)
+    assert waits(waiting, NOVICE) == [RUNNING[0], *RUNNING[2:]]
+
+
+def test_a_unit_says_why_its_sessions_jobs_could_not_be_read_over_those_last_read(waiting: InProcess) -> None:
+    hub = waiting.hub
+    assert waits(waiting, NOVICE) == RUNNING
+
+    def refused() -> list[dict]:
+        raise ChildProcessError("job: running: sed and perl have to be on PATH")
+
+    lists, hub.listed_jobs = hub.listed_jobs, refused
+    waiting.job("late-build", NOVICE, tty=False, command="make late", started="2026-10-12T13:29:00+00:00")
+    assert (waits(waiting, NOVICE), waiting.view(NOVICE)["jobs_unread"]) == (RUNNING, "job: running: sed and perl have to be on PATH")
+    hub.listed_jobs = lists
+    waiting.clock.tick(hub.RETRY_FIRST)
+    assert (waits(waiting, NOVICE), waiting.view(NOVICE)["jobs_unread"]) == ([*RUNNING, ("late-build", "make late", False)], None)
+
+
+def test_a_cleared_session_waits_on_the_jobs_its_process_started_and_on_those_of_an_agent_spawned_for_it(waiting: InProcess) -> None:
+    cleared = "c1ea4ed0-0000-4000-8000-00000000000b"
+    waiting.opened(page(waiting.home / "notes/cleared.html"), cleared)
+    waiting.registered(cleared, file=NOVICE[:8])  # the same process, the registry naming its new id
+    assert waits(waiting, cleared) == [RUNNING[0], RUNNING[3]]
+
+
+def releasable(w: InProcess, session: str) -> Path:
+    """The session with a transcript of this host's own; where a release of it is written."""
+    written(path := transcript_of(w, session), line(type="user", sessionId=session))
+    return path.with_name(f"{session}.release.json")
+
+
+def test_a_session_moves_to_another_host_only_once_its_jobs_have_ended(waiting: InProcess) -> None:
+    hub, release = waiting.hub, releasable(waiting, NOVICE)
+    status, answer = hub.release({"to": "laptop", "unit": NOVICE})
+    assert (status, answer["error"], release.exists()) == (409, "jobs of its own still run on this host: backend-wait, make-1a2b3c, "
+                                                           "review-watch (runs until it is stopped), docs-survey", False)
+    waiting.ended(NOVICE)
+    for name in ("backend-wait", "make-1a2b3c", "docs-survey"):
+        waiting.job(name, NOVICE, tty=False, ended=True)
+    status, answer = hub.release({"to": "laptop", "unit": NOVICE})
+    assert (status, answer["error"], release.exists()) == (
+        409, "a job of its own still runs on this host: review-watch (runs until it is stopped)", False), "one that ended too"
+    waiting.job("review-watch", NOVICE, tty=False, ended=True)
+    status, answer = hub.release({"to": "laptop", "unit": NOVICE})
+    assert (status, [r["unit"] for r in answer["released"]], json.loads(release.read_text())["to"]) == (200, [NOVICE], "laptop")
+
+
+def test_a_session_whose_jobs_cannot_be_read_moves_nowhere(waiting: InProcess) -> None:
+    def refused() -> list[dict]:
+        raise ChildProcessError("job: broken")
+
+    release, waiting.hub.listed_jobs = releasable(waiting, NOVICE), refused
+    status, answer = waiting.hub.release({"to": "laptop", "unit": NOVICE})
+    assert (status, answer["error"], release.exists()) == (409, "whether a job of its own still runs could not be read: job: broken", False)
 
 
 # --- a file pasted or dropped into a unit's box

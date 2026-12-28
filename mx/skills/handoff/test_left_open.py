@@ -11,6 +11,7 @@ The oracle is the first two criteria of the ticket a-pickup-brings-what-was-left
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -225,6 +226,25 @@ def column(directory: Path) -> str:
     """The tasks column of the session's page, as it renders now."""
     page = session_page.page(page_of(directory), datetime(2026, 12, 21))
     return page[page.index('<section class="tasks"'):page.index('id="column-title"')]
+
+
+def test_what_was_left_open_stays_on_its_page_while_a_program_with_no_pages_has_the_session_and_goes_to_the_next_page(
+    session: Session, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    before = session(OLD, ASKED)
+    monkeypatch.setenv("XDG_STATE_HOME", str(home.parent / "state"))
+    of_pi = home.parent / "state/mx/pi/session-pages" / NEW
+    of_pi.mkdir(parents=True)
+    (of_pi / "previous").write_text(f"{OLD}\n")
+    with monkeypatch.context() as patch:
+        patch.delenv("CLAUDE_CODE_SESSION_ID")
+        for name, value in {"PI_SESSION_ID": NEW, "PI_CODING_AGENT": "true", "MX_PI_PID": str(os.getpid())}.items():
+            patch.setenv(name, value)
+        printed, record = pickup.brings(f"---\nsession: {OLD}\n---\n\n# Next\n", no_runs)
+    assert "- Q3 **Which bank first?**" in printed and record is None
+    assert waiting(before) == ["Q3", "Q4", "A1", "A2"]
+    later = session(NEXT, previous=NEW)
+    assert put_on_page(left_open(NEW, no_runs)) is not None
+    assert (waiting(later), waiting(before)) == (["Q3", "Q4", "A1", "A2"], [])
 
 
 def test_what_was_taken_over_waits_on_the_new_page_alone_and_the_page_before_says_where_it_went(session: Session) -> None:

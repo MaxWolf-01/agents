@@ -78,6 +78,10 @@ from typing import Annotated, Literal, NoReturn, Union
 import tyro
 from tyro.conf import Positional, arg, subcommand
 
+sys.dont_write_bytecode = True  # its cache would land in mx's directory
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mx/adapters"))
+from base_harness import FIVE_HOURS, Limit, for_model, keep_use  # noqa: E402
+
 DOTFILES = Path.home() / ".dotfiles"
 DIR = Path(os.environ.get("QUOTA_SPENDER_DIR") or Path.home() / ".local/state/quota-spender")
 SETTINGS = Path(__file__).resolve().with_name("quota-spender.toml")
@@ -541,6 +545,7 @@ class Account:
             self.reading = read_week(self.token)
             self.unread = None
             self.log({"type": "snapshot", "used": self.reading["used"]}, now)
+            keep_week(self.name, self.reading, now)
         except UsageUnread as e:
             self.unread = f"no usage reading: {e}"
             if e.token_refused:
@@ -629,6 +634,13 @@ def read_week(token: str, api: str = API) -> dict:
     except OSError as e:
         raise UsageUnread(f"the Messages call failed: {e}") from None
     return week_from_headers({k.lower(): v for k, v in headers.items()})
+
+
+def keep_week(account: str, week: dict, now: float) -> None:
+    """Keep the reading in mx's log of each plan's use."""
+    windows = (("week", int(WEEK * 3600), week), ("5h", FIVE_HOURS, week["five_hour"] or {}))
+    limits = [Limit(name, name, seconds, one["used"], parse(one["resets_at"])) for name, seconds, one in windows if "used" in one]
+    keep_use(f"{for_model(PING['model'])}/{account}", limits, now)
 
 
 def week_from_headers(headers: dict[str, str]) -> dict:

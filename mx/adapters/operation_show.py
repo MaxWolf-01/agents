@@ -14,11 +14,6 @@ class SessionState:
     title: str = ""
     prompted: float | None = None  # when the user last sent it a prompt
     ended: float | None = None  # when its last turn ended, where none has started since
-    # what it left running in the background with no notice of its end: each id's {"what", "command", "at"}, the command
-    # `agent` for an agent
-    background: Mapping[str, dict] = field(default_factory=dict)
-    notified: frozenset = frozenset()  # every id a notice of an end named, which may be a run of the session before it
-    cleared_from: str | None = None  # the session it was started from by clearing that one
     handoffs: tuple[str, ...] = ()  # every file in a `handoffs/` directory a tool call of its named
     refused: tuple[dict, ...] = ()  # the latest slash commands no turn was started for: {"command", "says", "at"}
 
@@ -55,11 +50,11 @@ class Reply(NamedTuple):
 
 
 class Copied(NamedTuple):
-    """What another host is given of the homes in a user's home directory, to read their sessions by."""
+    """What another host is given of a user's sessions, to read them by.
+    Every path is from the user's home directory."""
 
-    homes: str  # their glob
-    whole: tuple[str, ...]  # the directories of a home taken whole
-    registry: str  # the glob of its registry's entries, one directory down
+    ran: str  # the glob of a directory that is in every home where a session ran
+    parts: tuple[str, ...]  # what is copied, as rsync's patterns: `***` is a directory's whole tree
 
 
 class Shows(Protocol):
@@ -67,10 +62,10 @@ class Shows(Protocol):
     `transcript` one it claims, and `picked` what the user picked of `model`, `effort` and `mode`, empty for the default."""
 
     NAME: str  # as the user knows it
-    COPIED: "Copied | None"  # what another host is given to read its sessions by; None where they are not copied
+    COPIED: Copied  # what another host is given to read its sessions by
     HOME_VARIABLES: tuple[str, ...]  # the environment variables that pick the home a session runs under
-    OFFERED: tuple[str, ...]  # its models a front end offers; it may take others
-    EFFORTS: tuple[str, ...]
+    OFFERED: Mapping[str, tuple[str, ...]]  # its models a front end offers, each with the efforts it takes; it may take others
+    EFFORTS: tuple[str, ...]  # those of its default model and of one not in OFFERED
     MODES: tuple[str, ...]
     PICK_FLAGS: Mapping[str, str]  # the option each of `picked` is given by
     ACCOUNTS: bool  # whether each home is an account a session is started on
@@ -102,7 +97,6 @@ class Shows(Protocol):
     def branch_of(self, transcript: Path) -> str: ...  # The git branch it last ran on; empty where that is not recorded.
     def turns_ended(self, lines: bytes) -> int: ...  # How many turns ended in these lines of a transcript.
     def bring(self, transcript: Path, home: Path) -> Path: ...  # Copy a session's transcript, another host's, into a home.
-    def drop_ended(self, home: Path, runs: Callable[[int, str], bool]) -> None: ...  # as `front_end.drop_ended`, of one home.
 
     # Command lines, for a shell. `started` runs under the id given, where the adapter does not pick its own.
     def started(self, session: str, home: Path, picked: dict[str, str], prompt: str) -> str: ...

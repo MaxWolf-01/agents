@@ -428,6 +428,16 @@ def test_the_check_that_meets_a_run_another_retro_waits_for_is_a_skip(mine: Path
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+def test_a_new_tree_clears_the_repos_older_ones_and_no_other_repos(tmp_path: Path) -> None:
+    trees, older, other = tmp_path / placed.TREES, "web-2026-10-05T020000Z", "web-2-2026-10-05T020000Z"
+    for tree in (older, other):
+        (trees / tree).mkdir(parents=True)
+    subprocess.run(["bash", "-c", placed.CLEAR, "clear", "web", "web-2026-10-12T020000Z"], env=os.environ | {"HOME": str(tmp_path)}, check=True)
+    assert sorted(p.name for p in trees.iterdir()) == [other, "web-2026-10-12T020000Z"]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
 def test_a_send_that_fails_leaves_nothing_on_the_host(stub: Path, worker: Path, mine: Path) -> None:
     run = left(mine)
     (run / placed.RECORD).unlink()
@@ -641,3 +651,19 @@ def test_a_placed_run_probes_a_repos_tests_on_its_host(user_systemd: None, stub:
 
     assert ended.status == "0", ended.printed
     assert (group / "verdicts.txt").read_text().splitlines() == ["fewer.patch: survived", "none.patch: killed: FAILED test_retries.sh"]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_placed_runs_readers_run_in_the_trees_view_of_the_home_and_their_reports_come_back(
+        stub: Path, worker: Path, mine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (stub / "bin/tmux").unlink()
+    (mine.parent / "diary.md").write_text("in the home, in no repo\n")
+    monkeypatch.setenv("STUB_READER", "looks")
+    done = ran(mine, "--place", "personal", "--since", SINCE.isoformat())
+    assert done.returncode == 0, done.stderr
+    run = run_of(mine)
+    saw = (stub / "reader-saw").read_text().split()
+    assert "agents" in saw and "diary.md" not in saw and str(run) in saw
+    assert (run / "readers/read-fresh/looks/1/report.md").read_text() == "looked\n"
+    assert list((worker / ".cache/retro").iterdir()) == [], "nothing of the run stays on the host"

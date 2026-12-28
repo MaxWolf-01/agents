@@ -3,6 +3,7 @@ AGY_PLUGIN := mx/.antigravity-plugin/plugin.json
 BUN := $(CURDIR)/node_modules/.bin/bun
 MARKETPLACE := .claude-plugin/marketplace.json
 HOOKS := mx/hooks/hooks.json
+EXTENSION := hypervisor/extension
 AGY_HOOKS := mx/hooks.json
 # Each release puts its section on top, as tools/changelog_section.py writes it. A session moved to a newer mx reads the sections it
 # skipped (mx/hooks/plugin_updates.py).
@@ -33,7 +34,7 @@ export npm_config_prefer_offline = true
 packages:
 	@[ -n "$$UV_OFFLINE" ] || tools/cache_packages.py "$(UV_RUN) true" "$(UV_COVERAGE) true" "$(RUFF) --version"
 
-check: packages node_modules
+check: packages node_modules $(EXTENSION)/node_modules
 	@jq -e . $(PLUGIN) >/dev/null
 	@[ "$$(jq -r .version $(AGY_PLUGIN))" = "$$(jq -r .version $(PLUGIN))" ] || \
 	  { echo "$(AGY_PLUGIN): its version is not $(PLUGIN)'s, which the release that wrote both left equal"; exit 1; }
@@ -61,8 +62,9 @@ check: packages node_modules
 	@uv run --quiet tools/show_conventions.py
 	@tools/model_guide.py --check
 	@$(BUN) tools/typecheck_scripts
-	@PYTHONDONTWRITEBYTECODE=1 $(PYTEST) -q --tb=short mx/adapters/test_adapters.py mx/test_launches.py mx/test_skill_files.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_house_tokens.py mx/test_house_keys.py mx/test_outside_styles.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_release.py tools/test_prompt_files.py tools/test_model_guide.py tools/test_run_stage.py tools/test_forked.py tools/test_browsing.py tools/test_coverage_target.py tools/test_contained_run.py tools/test_cache_packages.py tools/test_leak_check.py tools/test_process_starts.py tools/test_script_tests.py tools/test_may_miss.py tools/test_affected_tests.py tools/test_sembr.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
-	@echo "manifests parse and carry one version, hooks point at executables, every command and the install answer --help, every claude and agy launch written out under mx names what it inherits, Claude Code and agy load the core, every file agy loads fits under its cut and together in its budget, every sentence of the base harnesses' prompts stands in one file, the model guide's table is written from what pick-model decides by and says what it answers, every skill holds no ! line or allowed-tools and loads whole in Antigravity, base-harness/AGENTS.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no two scripts under mx share a name and no check imports another, no file outside a base harness's adapter imports it or names what it holds, no file under mx defines one name twice, only show's house-style/tokens.css declares the house tokens, no page asks another host for a font or a stylesheet, a page that wears the house style's keys.js listens for no key itself, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file, a test run the Makefile starts ends every process it started and writes no file past FILE_LIMIT, a test that leaves a process running fails naming it, a .test file gets the verdict its exit and its output give it, a test starts a process only where it is marked starts_process, which no fast test gains, the set of .test files only shrinks, the sum of what files may miss in make coverage only falls, the CLI library and every bun script under tools/ type-check, stages sharing a log each keep their output whole, a script run on a fork ends and speaks as one started by its path, a test run asks the network for no package uv has cached"
+	@$(BUN) tools/typecheck_scripts mx/adapters/pi
+	@PYTHONDONTWRITEBYTECODE=1 $(PYTEST) -q --tb=short mx/adapters/test_adapters.py mx/test_launches.py mx/test_skill_files.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_house_tokens.py mx/test_house_schemes.py mx/test_house_keys.py mx/test_outside_styles.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_release.py tools/test_prompt_files.py tools/test_model_guide.py tools/test_run_stage.py tools/test_forked.py tools/test_browsing.py tools/test_coverage_target.py tools/test_contained_run.py tools/test_cache_packages.py tools/test_leak_check.py tools/test_process_starts.py tools/test_script_tests.py tools/test_may_miss.py tools/test_affected_tests.py tools/test_sembr.py tools/test_thread_reader_check.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
+	@echo "manifests parse and carry one version, hooks point at executables, every command and the install answer --help, every claude and agy launch written out under mx names what it inherits, Claude Code and agy load the core, every file agy loads fits under its cut and together in its budget, every sentence of the base harnesses' prompts stands in one file, the model guide's table is written from what pick-model decides by and says what it answers, every skill holds no ! line or allowed-tools and loads whole in Antigravity, base-harness/AGENTS.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no two scripts under mx share a name and no check imports another, no file outside a base harness's adapter imports it or names what it holds, no file under mx defines one name twice, only the schemes of show's house style declare the house colours, each gives every colour and is readable, no page holds a colour of its own, no page asks another host for a font or a stylesheet, a page that wears the house style's keys.js listens for no key itself, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file, a test run the Makefile starts ends every process it started and writes no file past FILE_LIMIT, a test that leaves a process running fails naming it, a .test file gets the verdict its exit and its output give it, a test starts a process only where it is marked starts_process, which no fast test gains, the set of .test files only shrinks, the sum of what files may miss in make coverage only falls, the CLI library, every bun script under tools/ and pi's extension type-check, stages sharing a log each keep their output whole, a script run on a fork ends and speaks as one started by its path, a test run asks the network for no package uv has cached, the thread reader's check tells the known from what was raised for nothing"
 
 # One test process per fast CPU thread; JOBS=1 runs them one after another. On a CPU with efficiency
 # cores, processes beyond the performance threads use more CPU and finish no sooner. Only such a CPU
@@ -105,14 +107,14 @@ DIST = worksteal
 PYTEST = $(CONTAINED) $(UV_PYTEST) -n $(JOBS) --dist $(DIST)
 # The test files a run is held to, where the command line names some: test runs their fast checks, test-full-path their
 # full-path ones. Never read from the environment, so an exported TESTS cannot narrow a release.
-TESTS = tests/ mx/ $(EXTENSION_FULL_PATH) $(CLI_FULL_PATH)
+TESTS = tests/ mx/ $(EXTENSION_FULL_PATH) $(BUN_FULL_PATH)
 NAMED = $(if $(filter command line,$(origin TESTS)),$(strip $(TESTS)))
 
-EXTENSION := hypervisor/extension
 # The hypervisor extension's full-path checks, which drive real tmux and a real pi TUI.
 EXTENSION_FULL_PATH := $(wildcard $(EXTENSION)/tests/full-path/*.full.ts)
-# The CLI library's: a real zsh asked for completions, and a second repo that installs this one.
-CLI_FULL_PATH := $(wildcard mx/cli/*.full.ts)
+# What bun runs: the CLI library's, a real zsh asked for completions and a second repo that installs this one, and those of
+# pi's extension, a real pi in tmux.
+BUN_FULL_PATH := $(wildcard mx/cli/*.full.ts mx/adapters/pi/*.full.ts)
 
 # A test run writes each stage's whole output to TEST_LOG and prints a few lines of its own, one
 # `ERROR <test> - <reason>` line per failure among them (tools/run_stage). Every stage runs, so one run names
@@ -138,14 +140,15 @@ BUN_STAGE = $(STAGE) bun $(TEST_LOG) $(BUN_ERRORS) $(CONTAINED) $(BUN) test --ti
 # What the fast suite runs, by the runner of each: the whole of it, or what TESTS names.
 FAST_PYTEST = $(if $(NAMED),$(filter-out %.ts,$(NAMED)),mx/ tests/)
 FAST_NODE = $(if $(NAMED),$(filter $(EXTENSION)/%.ts,$(NAMED)),"$(EXTENSION)/tests/**/*.test.ts")
-FAST_BUN = $(if $(NAMED),$(patsubst %,./%,$(filter-out $(EXTENSION)/%,$(filter %.ts,$(NAMED)))),./mx/cli ./tools)
+FAST_BUN = $(if $(NAMED),$(patsubst %,./%,$(filter-out $(EXTENSION)/%,$(filter %.ts,$(NAMED)))),./mx/cli ./mx/adapters/pi ./tools)
 
 # The fast suite, its stages side by side; the type check belongs to the whole suite alone. A shell starts a background
 # command deaf to Ctrl-C, hence the trap.
 # A run that was killed leaves its stages' own logs, which go once they are an hour old: a run under way may hold a newer one.
 # pytest exits 5 when it ran nothing: every check in the files named was a full-path one.
 test: PYTEST_PASSING = $(if $(NAMED),--passing 5)
-test: packages $(if $(FAST_NODE),$(EXTENSION)/node_modules) $(if $(FAST_BUN),node_modules)
+# pi's extension is checked against the pi the hypervisor's extension has.
+test: packages $(if $(FAST_NODE)$(FAST_BUN),$(EXTENSION)/node_modules) $(if $(FAST_BUN),node_modules)
 	@find $(dir $(TEST_LOG)) -maxdepth 1 -name '$(notdir $(TEST_LOG)).*' -mmin +60 -delete; : >$(TEST_LOG); s=0; beside=; trap 'kill $$beside 2>/dev/null; exit 130' INT TERM; \
 	$(if $(NAMED),,$(STAGE) typecheck $(TEST_LOG) $(TSC_ERRORS) $(EXTENSION)/node_modules/.bin/tsc -p $(EXTENSION) --pretty false & beside="$$beside $$!";) \
 	$(if $(FAST_NODE),$(NODE_STAGE) $(FAST_NODE) & beside="$$beside $$!";) \
@@ -163,7 +166,7 @@ test-affected: packages
 	py=$$(echo "$$tests" | grep -E '\.(py|test)$$'); full=; \
 	[ -z "$$py" ] || full=$$($(UV_PYTEST) -q --co -m full_path $$py 2>/dev/null | sed -n 's/::.*//p' | sort -u); \
 	! echo "$$tests" | grep -q '^$(EXTENSION)/.*\.ts$$' || full="$$full $(EXTENSION_FULL_PATH)"; \
-	! echo "$$tests" | grep -qE '^(mx/cli|tools)/.*\.ts$$' || full="$$full $(CLI_FULL_PATH)"; \
+	! echo "$$tests" | grep -qE '^(mx|tools)/.*\.ts$$' || full="$$full $(BUN_FULL_PATH)"; \
 	[ -z "$$(echo $$full)" ] || echo "+ full-path checks reached: make test-full-path TESTS=\"$$(echo $$full)\""; \
 	exit $$s
 
@@ -179,7 +182,7 @@ coverage: packages
 	COVERAGE_FILE=$(CURDIR)/.coverage PYTHONPATH=$(CURDIR)/tools/coverage:$$only $(CONTAINED) $(UV_COVERAGE) pytest -p no:cacheprovider -n $(JOBS) --dist worksteal \
 	  -q -m 'not full_path' --hypothesis-seed=0 --cov --cov-report=term --cov-report=json:$$only/coverage.json $(or $(NAMED),mx/ tests/ && tools/may_miss.py measured $$only/coverage.json)
 
-# Of the .ts files in TESTS, node runs the extension's and bun the ones under mx/cli/; the rest go to pytest.
+# Of the .ts files in TESTS, node runs the extension's and bun the ones under mx/; the rest go to pytest.
 # A named file's full-path checks may all be marked user_systemd, which leaves the first stage none.
 test-full-path: PYTEST_PASSING = $(if $(NAMED),--passing 5)
 test-full-path: WITH_KEYRING_BUS = $(CURDIR)/tools/with_keyring_bus
@@ -188,7 +191,7 @@ test-full-path: WITH_KEYRING_BUS = $(CURDIR)/tools/with_keyring_bus
 test-full-path: DIST = load --maxschedchunk 1
 test-full-path: packages $(EXTENSION)/node_modules node_modules
 	@: >$(TEST_LOG); py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '^$(EXTENSION)/.*\.ts$$'); \
-	bun=$$(printf '%s\n' $(TESTS) | grep '^mx/cli/.*\.ts$$'); \
+	bun=$$(printf '%s\n' $(TESTS) | grep '^mx/.*\.ts$$'); \
 	s=0; beside=; trap 'kill $$beside 2>/dev/null; exit 130' INT TERM; \
 	[ -z "$$py" ] || { $(USER_SYSTEMD_STAGE) $$py & beside="$$beside $$!"; }; \
 	[ -z "$$ts" ] || { $(NODE_STAGE) $$ts & beside="$$beside $$!"; }; \
