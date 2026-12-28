@@ -37,22 +37,13 @@ const sessions = async (t: Parameters<typeof queue>[0]) => (await queue(t)).sess
 
 test("each open session is told once, under what it waits for, its question first in the queue's order", async (t) => {
 	const told = overview(await sessions(t), ["bbbb2222-0000-4000-8000-000000000000/Q1", "aaaa1111-0000-4000-8000-000000000000/Q1"]).split("\n");
-	const after = (heading: RegExp) => told.slice(told.findIndex((line) => heading.test(line)) + 1).slice(0, 2);
+	const after = (heading: RegExp) => told.slice(told.findIndex((line) => heading.test(line)) + 1).slice(0, 4);
 	assert.match(after(/^Held up in their own window.*: 1\.$/)[0]!, /id dddd: Move the photos/);
-	assert.deepEqual(after(/^Standing still until he answers.*: 2\.$/), ["- p2x9: Search page. asks: Which index first?", "- k7m4: Upload retries. asks: Does a third failure tell the user?"]);
+	assert.deepEqual(after(/^Standing still until he answers.*: 4\.$/), ["- p2x9: Search page. asks: Which index first?", "- k7m4: Upload retries. asks: Does a third failure tell the user?", "- z3z3: Triage form. asks: Merge the intake form?", "- id fafa: Phone form. asks: Which field first?"]);
 	assert.match(after(/^At work now: 1\.$/)[0]!, /id cccc: Login by key\. asks: Which key\? \(and 1 more\); Tests run/);
 	assert.deepEqual(after(/wanting nothing of him.*: 2\.$/), ["- id eeee: Old colours", "- id abcd: Old photos, on pc"]);
 	assert.ok(!told.some((line) => /Put aside|: Over|Last seen/.test(line)), "nor what was last read of a host that is gone");
-	for (const { title } of UNITS.slice(0, 5)) assert.equal(told.filter((line) => line.includes(title)).length, 1, title);
-});
-
-test("the-hypervisor-is-talked-to-by-voice#P3: a session at his work is counted, and neither listed nor found", async (t) => {
-	const all = await sessions(t);
-	assert.match(overview(all, []), /and 2 at his work/);
-	assert.doesNotMatch(overview(all, []), /triage|intake|z3z3|helfer/i);
-	for (const said of ["z3z3", "the triage form", "ffff"]) assert.ok(!named(all, said).some(({ title }) => title === "Triage form"), said);
-	const told = toTell(await queue(t), (href) => href, NOW);
-	assert.deepEqual(told.filter(({ id }) => /^f[fa]/.test(id)).map(({ withheld, material }) => [withheld, material]), [[true, ""], [true, ""]], "nor is what it asks");
+	for (const { title } of UNITS.slice(0, 7)) assert.equal(told.filter((line) => line.includes(title)).length, 1, title);
 });
 
 test("what he put off comes up again a day before it is due", async (t) => {
@@ -68,6 +59,7 @@ test("a session is found by its code however he spells it, by the start of its i
 	const all = await sessions(t);
 	const found = (said: string) => named(all, said).map(({ title }) => title);
 	for (const said of ["k7m4", "K seven, M four", "K 7 M 4", "aaaa", "the upload retries one", "k7n4"]) assert.deepEqual(found(said), ["Upload retries"], said);
+	for (const said of ["z3z3", "the triage form", "ffff"]) assert.deepEqual(found(said), ["Triage form"], said);
 	assert.deepEqual(found("the thing about lamps"), []);
 	assert.match(whole(named(all, "k7m4")[0]!, NOW), /^k7m4: Upload retries\n.*Last used 10m ago.*What it said last: The retries are in\nAsks him: Does a third failure/s);
 });

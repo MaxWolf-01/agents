@@ -5,8 +5,7 @@ import { overview } from "./sessions.ts";
 import { type Decision, due, type Effect, type Event, HYPERVISOR, itemOf, left, materialOf, opensWith, start, type State, step, toBrief, type Waiting } from "./core.ts";
 import { deliver } from "./hub.ts";
 import type { Mind } from "./mind.ts";
-import { namesWork } from "./outward.ts";
-import { guarded, type Sound, type Voice, type VoiceLine } from "./voice.ts";
+import type { Sound, Voice, VoiceLine } from "./voice.ts";
 import { type Memory, recollect } from "./talks.ts";
 import { toTell } from "./waiting.ts";
 
@@ -82,8 +81,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 	const log = (what: object) => config.log?.({ at: new Date(clock()).toISOString(), ...what });
 	const ended = Promise.withResolvers<View>();
 	const following = new AbortController();
-	const voice = guarded(config.voice);
-	const { past } = config;
+	const { past, voice } = config;
 	let state = start(clock(), past?.settled);
 	let items = new Map<string, Item>();
 	let line: VoiceLine | undefined;
@@ -223,7 +221,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 			case "ask": {
 				const about = itemOf(state, effect.item);
 				const said = state.lines.slice(-HISTORY).map(({ who, text }) => ({ who, text }));
-				return void config.mind.answer(effect.words, about && !about.withheld ? items.get(about.id) : undefined, said).then(
+				return void config.mind.answer(effect.words, about ? items.get(about.id) : undefined, said).then(
 					(text) => dispatch({ type: "replied", ask: effect.ask, text }),
 					(error: Error) => dispatch({ type: "replied", ask: effect.ask, text: `That could not be found out: ${error.message}` }),
 				);
@@ -242,7 +240,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 			instructions: [config.prompt.trim(), `It is ${new Date(clock()).toString()}.`, material.length ? `What waits on him, the most important first${more > 0 ? `, and ${more} more after these` : ""}:\n\n${material.join("\n\n")}` : "Nothing waits on him now.", sessions, radar.text && onRadar(), past?.recollection && `The talks you two had before, which you remember:\n\n${past.recollection}`].filter(Boolean).join("\n\n"),
 			history: state.lines.slice(-HISTORY).map(({ who, text }) => ({ who, text })),
 			say,
-			terms: termsOf([...items.values()].filter((item) => !namesWork(item)), [...material, sessions]),
+			terms: termsOf([...items.values()], [...material, sessions]),
 		};
 		if (broke) await new Promise((next) => setTimeout(next, Math.min(REOPEN_MS * 2 ** (broke - 1), REOPEN_MOST_MS)));
 		for (let tries = 1; running; tries++) {

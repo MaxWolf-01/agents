@@ -8,7 +8,7 @@ import { test } from "node:test";
 import fc from "fast-check";
 import { type Answer, type Decision, due, type Effect, type Event, HYPERVISOR, itemOf, start, type State, step, type Waiting } from "../../src/talk/core.ts";
 
-const ITEMS: Waiting[] = ["merge", "release", "colour", "work"].map((id) => ({ id, version: "1", title: `the ${id} question`, material: `about ${id}`, ...(id === "work" ? { withheld: true } : {}), ...(id === "colour" ? { minor: true } : {}) }));
+const ITEMS: Waiting[] = ["merge", "release", "colour"].map((id) => ({ id, version: "1", title: `the ${id} question`, material: `about ${id}`, ...(id === "colour" ? { minor: true } : {}) }));
 
 const decision = fc.record({
 	holds: fc.constantFrom("answer", "answer", "answer", "hypervisor", "aside", "nothing" as const),
@@ -16,7 +16,7 @@ const decision = fc.record({
 	lasting: fc.boolean(),
 	saidBack: fc.boolean(),
 	wants: fc.constantFrom("nothing", "nothing", "next", "later", "show", "ask", "end", "undo", "putoff" as const),
-	item: fc.constantFrom(undefined, null, "merge", "release", "colour", "work"),
+	item: fc.constantFrom(undefined, null, "merge", "release", "colour"),
 	word: fc.constantFrom(undefined, "yes", "yes", "no" as const),
 	back: fc.nat(6),
 }) as fc.Arbitrary<Omit<Decision, "from"> & { back: number }>;
@@ -120,7 +120,7 @@ function talk(moves: Move[]) {
 				// What he adds to an answer that is held makes one answer with it, and with all he said between.
 				const held = Math.min(...[state.holding, state.pending].map((one) => (one?.answer.item === about ? one.from : Infinity)));
 				give({ type: "decided", heard: reading, decision: { ...read, ...(from === undefined ? {} : { from }) } });
-				if (fresh && (read.holds === "answer" || read.holds === "hypervisor") && about !== "work") {
+				if (fresh && (read.holds === "answer" || read.holds === "hypervisor")) {
 					last.lasting ||= read.lasting ?? false;
 					readings.push({ word: last.word, along: his.filter((line) => line.n >= held || (line.n > state.taken && line.n >= Math.min(from ?? Infinity, unread))).flatMap((line) => wordsOf(line.text)), item: about, at: before, lasting: read.lasting ?? false, unsure: read.unsure ?? false });
 					// Read again, the same words may turn out to be about another item.
@@ -237,7 +237,6 @@ test("the-hypervisor-is-talked-to-by-voice#P1: an answer is words he said, in th
 				const before = last.get(effect.answer.words);
 				assert.ok(before === undefined || refusals.some(({ answer, at }) => answer.words === effect.answer.words && at > before && at <= i), `"${effect.answer.words}" was typed again with the first still under way`);
 				last.set(effect.answer.words, i);
-				assert.notEqual(effect.answer.item, "work", "nothing is answered on what the voice may not speak of");
 			}
 		}),
 		{ numRuns: 1000 },
