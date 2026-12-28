@@ -61,7 +61,7 @@ function talk(moves: Move[]) {
 	/** The answers that waited for his yes when a line broke: he had heard that they had not gone out, and they are brought up again. */
 	const broken: Answer[] = [];
 	/** The item each reading took his last word for an answer to, and the words before it that it took along. */
-	const readings: { word: string; along: string[]; item: string; at: number; lasting: boolean; unsure: boolean }[] = [];
+	const readings: { word: string; along: string[]; item: string; at: number; lasting: boolean; unsure: boolean; done: boolean }[] = [];
 	let reading: number | undefined;
 	/** The first of his lines the next reading is of. */
 	let unread = 1;
@@ -77,15 +77,15 @@ function talk(moves: Move[]) {
 			if (effect.type === "ask") asks.push(effect.ask);
 		}
 	};
-	let ticks = 0;
 	const pass = (ms: number) => {
 		for (const until = now + ms; now < until; ) {
 			const next = Math.max(due(state), now);
 			if (next > until) now = until;
 			else {
 				now = next;
+				const before = state;
 				give({ type: "tick" });
-				assert.ok(++ticks < 10_000, "the talk is due for ever");
+				assert.notEqual(state, before, "a tick that is due does something, or it would be due for ever");
 			}
 		}
 	};
@@ -133,7 +133,7 @@ function talk(moves: Move[]) {
 				give({ type: "decided", heard: reading, decision: { ...read, ...(from === undefined ? {} : { from }) } });
 				if (fresh && (read.holds === "answer" || read.holds === "hypervisor")) {
 					last.lasting ||= read.lasting ?? false;
-					readings.push({ word: last.word, along: his.filter((line) => line.n >= held || (line.n > state.taken && line.n >= Math.min(from ?? Infinity, unread))).flatMap((line) => wordsOf(line.text)), item: about, at: before, lasting: read.lasting ?? false, unsure: read.unsure ?? false });
+					readings.push({ word: last.word, along: his.filter((line) => line.n >= held || (line.n > state.taken && line.n >= Math.min(from ?? Infinity, unread))).flatMap((line) => wordsOf(line.text)), item: about, at: before, lasting: read.lasting ?? false, unsure: read.unsure ?? false, done: read.done ?? false });
 					// Read again, the same words may turn out to be about another item.
 					answered.set(last.word, { item: about, word: last.word, at: did.length });
 				}
@@ -357,13 +357,14 @@ test("the-acts-on-what-waits-on-him: he is told of an item as put off or back on
 	let [put, late] = [0, 0];
 	fc.assert(
 		fc.property(moves, (moves) => {
-			const { did, ruled, state } = talk(moves);
+			const { did, ruled, readings, state } = talk(moves);
 			const told = (at: number, words: RegExp) => did.slice(at).some(({ effect }) => words.test(spokenBy(effect)));
 			for (const [i, { effect }] of did.entries()) {
 				for (const [, title, , is] of spokenBy(effect).matchAll(/"the (\w+) question" is (put off, until|(on his list again))/g)) {
-					assert.ok(ruled.some(({ asked, at, takes }) => at <= i && takes && asked.id === title && asked.act === (is ? "take-back" : "later")), `${title} was told of as moved before it had`);
+					assert.ok(ruled.some(({ asked, at, takes, late }) => at <= i && takes && !late && asked.id === title && asked.act === (is ? "take-back" : "later")), `${title} was told of as moved before it had`);
 					put++;
 				}
+				if (effect.type === "deliver" && effect.answer.done) assert.ok(readings.some(({ item, done, at }) => at <= i && done && item === effect.answer.item), "what he called done is not what is marked done");
 				if (effect.type !== "act" || !effect.asked.past_deadline) continue;
 				const title = `"the ${effect.asked.id} question"`;
 				const why = ruled.filter((one) => one.late && one.asked.id === effect.asked.id && one.asked.until === effect.asked.until);

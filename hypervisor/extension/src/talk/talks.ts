@@ -19,7 +19,7 @@ export interface Past {
 /** What the talks before leave a new one, and where that one leaves its own. */
 export interface Memory {
 	recollection: string;
-	/** What he answered in the talks it remembers, as `Past` has it. */
+	/** What he answered in the talks of the last two weeks, as `Past` has it. */
 	answered: Record<string, string>;
 	/** Its log. */
 	file: string;
@@ -28,14 +28,16 @@ export interface Memory {
 /** How many talks a new one remembers, and how much of them, in characters: the voice's instructions hold 16,000 tokens. */
 const REMEMBERED = 3;
 const RECOLLECTION = 8000;
+/** How long what he answered is remembered, whose session may be at work on it still. */
+const ANSWERED_MS = 14 * 24 * 3_600_000;
 
 /** The memory of a talk that starts at `now`, whose talks are kept in `dir`. */
 export function memoryOf(dir: string, now: number): Memory {
-	const past = pastTalks(dir, REMEMBERED);
+	const past = pastTalks(dir, REMEMBERED, now - ANSWERED_MS);
 	return {
-		recollection: recollect(past, RECOLLECTION),
+		recollection: recollect(past.slice(0, REMEMBERED), RECOLLECTION),
 		answered: Object.assign({}, ...past.map(({ answered }) => answered).toReversed()),
-		file: path.join(dir, `${new Date(now).toISOString().replace(/[:.]/g, "-")}.jsonl`),
+		file: path.join(dir, nameOf(now)),
 	};
 }
 
@@ -47,11 +49,13 @@ export const logTo = (file: string) => (line: object) => {
 	} catch {}
 };
 
-/** The last `many` talks in `dir` in which he said something, the latest first. */
-export function pastTalks(dir: string, many: number): Past[] {
+const nameOf = (at: number) => `${new Date(at).toISOString().replace(/[:.]/g, "-")}.jsonl`;
+
+/** The last `many` talks in `dir` in which he said something, and all others since `since`, the latest first. */
+export function pastTalks(dir: string, many: number, since?: number): Past[] {
 	const past: Past[] = [];
 	for (const name of names(dir)) {
-		if (past.length === many) break;
+		if (past.length >= many && (since === undefined || name < nameOf(since))) break;
 		const events = readFileSync(path.join(dir, name), "utf8").split("\n").flatMap(read);
 		const said = events.filter(({ event }) => event.type === "heard" || event.type === "said");
 		const { lines } = said.reduce((state, { at, event }) => step(state, event, Date.parse(at))[0], start(0));

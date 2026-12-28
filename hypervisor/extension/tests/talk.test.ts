@@ -324,14 +324,17 @@ test("a new talk remembers the end of the last three in which he said something,
 	const dir = mkdtempSync(path.join(tmpdir(), "talks-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const day = (n: number) => Date.parse(`2026-12-0${n}T12:00:00Z`);
+	const answer = { item: "a", words: "The first.", asked: "" };
 	const said = [["The first."], ["The second, its start.", ..."abcdefgh".split("").map((letter) => letter.repeat(1000)), "The second, its end."], ["The third."], [], ["The fifth."]];
 	for (const [i, lines] of said.entries()) {
 		const { file } = memoryOf(dir, day(i + 1));
 		const log = logTo(file);
 		for (const [j, text] of ["Hello.", ...lines].entries()) log({ at: new Date(day(i + 1) + j * 60_000).toISOString(), event: { type: j ? "heard" : "said", text } });
+		if (i === 0) for (const event of [{ type: "waiting", items: [{ id: "a", version: "1" }] }, { type: "sent", answer }]) log({ at: new Date(day(1) + 60_000).toISOString(), event });
 		if (i === 4) appendFileSync(file, '{"at":"2026-12-05T12:09');
 	}
-	const { recollection } = memoryOf(dir, day(6));
+	const { recollection, answered } = memoryOf(dir, day(6));
+	assert.deepEqual(answered, { a: "1" }, "what he answered in a talk before those stays answered");
 	assert.deepEqual(recollection.match(/The \w+(, its \w+)?\./g), ["The second, its end.", "The third.", "The fifth."]);
 	assert.ok(recollection.length < 9000);
 });
@@ -515,6 +518,11 @@ test("an item he puts off while his answer to it waits for his yes stays away, a
 	const [off, out] = run(waits, [{ type: "said", text: "It goes to every machine. Go ahead?" }, 10_000], [says("I'll do that myself tonight."), 12_000], [reads("aside", { wants: "putoff" }), 13_000]);
 	assert.deepEqual([acts(out), wentTo(out)], [[{ id: "a", act: "later", until: "tomorrow" }], []]);
 	assert.notEqual(off.current, "a");
+	const [asked, words] = run(waits, [says("No, on the first of March."), 12_000], [later("other"), 13_000]);
+	assert.deepEqual([acts(words), asked.pending, asked.current, asked.done.a], [[], undefined, "a", undefined], "where his list has no name for the time, it stays in hand");
+	assert.match(JSON.stringify(words), /Nothing was sent on.*Ask him which/);
+	assert.doesNotMatch(JSON.stringify(words), /Bring this up now/);
+	assert.deepEqual(acts(run(asked, [says("In a week."), 20_000], [later("a week"), 21_000])[1]), [{ id: "a", act: "later", until: "a week" }]);
 });
 
 const acts = (effects: Effect[]) => effects.flatMap((effect) => (effect.type === "act" ? [effect.asked] : []));
@@ -529,6 +537,8 @@ test("a time past the deadline is told him, and taken only once he wants it all 
 		assert.match(JSON.stringify(words), /Merge the form\?.{0,3} is NOT put off: Mon is after its deadline, Fri/);
 		assert.deepEqual([told.current, told.done.a], ["a", undefined], "it is in hand again, and still to be spoken of");
 		assert.deepEqual(acts(run(told, [says("That one."), 10_000], [later(again), 11_000])[1]), [{ id: "a", act: "later", ...asked }]);
+		const [answers] = run(told, [says("Then merge it."), 10_000], [reads("answer"), 11_000], [{ type: "tick" }, 19_000]);
+		assert.equal(run(answers, [{ type: "sent", answer: answers.sending[0]! }, 20_000])[0].late, undefined, "which is no question any more once he answered it");
 	}
 });
 
@@ -547,6 +557,8 @@ test("what he put off he takes back, also while the hub still has it, and not an
 		assert.deepEqual([acts(back), wentTo(back)], [[{ id: "a", act: "take-back" }], []]);
 		const [again] = run(undone, ...(state === waits ? [[{ type: "acted", asked: last(out) }, 12_000] as [Event, number]] : []), [{ type: "acted", asked: last(back) }, 13_000]);
 		assert.equal(again.done.a, undefined, "and it comes up again");
+		const [, more] = run(again, [says("No, that was not for them."), 20_000], [reads("aside", { wants: "undo" }), 21_000]);
+		assert.deepEqual([acts(more), wentTo(more)[0]], [[], ["c", "Paint it.", true]], "once: what he takes back next is what came before");
 	}
 	const [answered] = run(put, [{ type: "sent", answer: { ...merged, item: "b" } }, 3000]);
 	assert.deepEqual(wentTo(run(answered, [says("No, that was not for them."), 10_000], [reads("aside", { wants: "undo" }), 11_000])[1])[0], ["b", "Paint it.", true], "but an answer he gave since is what he takes back");
@@ -559,7 +571,7 @@ test("what comes back on his list in the middle of a talk comes up again, though
 });
 
 test("his word that a thing is done goes to the hub as that, with what he adds to it, and is taken back there", () => {
-	const [held] = run(heard([], { line: "open" }), [says("I did that already."), 0], [reads("answer", { done: true }), 1000], [says("Only the logo is missing."), 2000], [reads("answer"), 3000]);
+	const [held] = run(heard([], { line: "open" }), [says("I did that already."), 0], [reads("answer", { done: true }), 1000], [says("Only the logo is missing."), 2000], [reads("answer", { done: true }), 3000]);
 	const [sent, out] = run(held, [{ type: "tick" }, 9000]);
 	const [answer] = delivered(out);
 	assert.deepEqual([answer!.done, answer!.words], [true, "I did that already. Only the logo is missing."]);
@@ -567,6 +579,8 @@ test("his word that a thing is done goes to the hub as that, with what he adds t
 	assert.match(JSON.stringify(words), /Merge the form\?.{0,3} is marked done and off his list/);
 	const [, back] = run(told, [says("No, that's not done."), 20_000], [reads("aside", { wants: "undo" }), 21_000]);
 	assert.deepEqual(delivered(back)[0], { ...answer, takesBack: true });
+	const [, corrected] = run(held, [says("No wait, it isn't. Merge it."), 4000], [reads("answer"), 5000], [{ type: "tick" }, 12_000]);
+	assert.equal(delivered(corrected)[0]!.done, undefined, "and what he corrects before it went out is an answer like any other");
 });
 
 test("an answer that arrives after the talk was stopped counts as given, and is still taken back where he had said so", () => {

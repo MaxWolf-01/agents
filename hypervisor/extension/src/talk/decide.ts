@@ -70,6 +70,8 @@ export function asked(state: State) {
 	const hand = itemOf(state, state.current ?? state.pending?.answer.item);
 	const lines = state.lines.slice(-LINES);
 	const his = lines.filter((line) => line.who === "max" && line.n > state.taken && !state.asides.includes(line.n));
+	const late = itemOf(state, state.late?.id);
+	const unsent = (state.holding ?? state.pending)?.answer;
 	const context = [
 		"max is playing a driving game while a voice assistant tells him what waits on him and takes his answers, each of which goes to the agent session that asked. He also speaks to the assistant about his work at large, and thinks aloud. The transcript numbers the lines; a transcription wrote them, so some words are misheard.",
 		"The items:",
@@ -77,7 +79,7 @@ export function asked(state: State) {
 		items.length > told.length && `More of them, by name alone:\n${items.slice(told.length).map((item, i) => `${told.length + i + 1}. ${item.title}`).join("\n")}`,
 		hand && `The one in hand, whole:\n${hand.material}`,
 		state.pending && `His answer "${state.pending.answer.words}" is held back until he says yes to it. The assistant was told after line ${state.pending.after} ${toAsk(state)}.`,
-		state.late && `He put "${itemOf(state, state.late.id)?.title}" off until ${state.late.until}, was told that this is past its deadline, and was asked until when instead. A word to that, such as another time or that he wants it all the same, is for the assistant, and puts the item off.`,
+		late && `He put "${late.title}" off until ${state.late!.until}, was told that this is past its deadline, and was asked until when instead. A word to that, such as another time or that he wants it all the same, is for the assistant, and puts the item off.`,
 	];
 	const transcript = lines.map((line) => `${line.n} ${line.who === "max" ? `max${line.n > state.taken ? "" : " (passed on already)"}` : "assistant"}: ${line.text.trim()}`);
 	const latest = his.at(-1);
@@ -114,7 +116,7 @@ export function asked(state: State) {
 		{ type: "predicate", name: "lasting", instructions: "If the session acts on max's latest words, does something happen that reverting a commit does not undo: a deploy, a release or a publish, money spent, a message, mail or post sent in his name to another person or to the public, data deleted, a key or an account changed? A merge, a design choice or more work on a branch does not count, nor does waiting or holding back, nor that such a thing has happened already, nor work he gives: \"tell them to fix that next\" is for the agents that asked." },
 		{ type: "choice", name: "minutes", instructions: "If he wants to be left alone, for how many minutes does he say?", choices: [{ value: "unsaid", description: "He names no time." }, ...MINUTES.map((minutes) => ({ value: String(minutes) }))] },
 		{ type: "choice", name: "until", instructions: "If he puts the item off, until when does he say?", choices: [{ value: "unsaid", description: "He names no time: later, when it is convenient, some time." }, ...Object.entries(TIMES).map(([value, description]) => ({ value, description }))] },
-		{ type: "predicate", name: "done", instructions: "Does max say that he has already done himself what the item asks, or that it has been settled, so that nothing of it waits on him any more? That he agrees to it, wants it done, or will do it is not that." },
+		{ type: "predicate", name: "done", instructions: `Does max say that he has already done himself what the item asks, or that it has been settled, so that nothing of it waits on him any more? That he agrees to it, wants it done, or will do it is not that.${unsent?.done ? ` He said so in "${unsent.words}", which has not gone out yet: that holds, unless his latest words correct it.` : ""}` },
 		...(state.pending
 			? [
 					{ type: "choice" as const, name: "word", instructions: `What do max's latest words say to ${state.pending.unmeant ? `whether the held answer is meant for "${itemOf(state, state.pending.answer.item)?.title}"` : "going ahead with the held answer"}?`, choices: [{ value: "yes", description: "A yes to it: yes, go ahead, do it, okay, for that one." }, { value: "no", description: "Only no, wait, or stop, without what is to be done instead." }, { value: "changed", description: "Another answer in its place, such as no, do this first, or more to it." }, { value: "goodbye", description: "That is it, that is all, or bye, with no yes to it." }, { value: "game", description: "A shout or a cheer at what happens in the game, even one with a yes or a go in it." }, { value: "neither", description: "Anything else, such as a question or a sound." }] },
