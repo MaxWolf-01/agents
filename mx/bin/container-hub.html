@@ -3996,6 +3996,11 @@ function drawOverlay(all) {
 // Both drawn anew on every render of the tab's, and put in only where something they show changed; nothing redraws
 // under a field being typed in but what the user did there.
 let queueDrawn = "";
+// The button of a list drawn anew that `was` is now: Enter, meant for it, would go into the session else.
+function sameButton(list, was) {
+  const item = (b) => b.closest("[data-id]")?.dataset.id;
+  return was.matches("button") && [...list?.querySelectorAll("button") ?? []].find((b) => b.className === was.className && b.textContent === was.textContent && item(b) === item(was));
+}
 function drawQueue(force = false) {
   const focus = document.activeElement, at = [focus?.selectionStart, focus?.selectionEnd];
   if (!force && focus?.matches?.("textarea, .q-when") && (overlay.contains(focus) || queueRoot.contains(focus))) return;
@@ -4012,7 +4017,7 @@ function drawQueue(force = false) {
     // a field typed in while the hub's answer about an item came goes on: the next letters are the list's keys else
     if (focus.isConnected && focus.matches("textarea.q-field")) focus.focus(), focus.setSelectionRange(...at);
     else if (focus.isConnected && focus.matches(".q-when")) focus.focus();
-    else inside()?.focus();
+    else ((!force && sameButton(inside(), focus)) || inside())?.focus(); // by an act of yours, the keyboard goes on to the list
   }
   document.querySelectorAll(":is(.q-drow, .q-card).current").forEach((r) => r.scrollIntoView({ block: "nearest" }));
 }

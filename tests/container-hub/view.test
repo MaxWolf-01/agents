@@ -6293,8 +6293,10 @@ def a_time_past_the_deadline_asks_first(w: World) -> None:
     v.keyboard.press("5")
     settles("one of them is said before it is taken", [True, []],
             lambda: ["is after its deadline" in (v.locator("#queue-overlay .q-said.bad").first.text_content() or ""), sent])
-    v.keyboard.press("Enter")
-    settles("...and taken once confirmed", [("life/followup:Rent", "later", True)], lambda: [(b["id"], b["act"], b.get("past_deadline")) for b in sent])
+    with v.expect_request("**/api/queue") as asked:
+        v.keyboard.press("Enter")
+    put_off = asked.value.post_data_json
+    check("...and taken once confirmed", ("life/followup:Rent", "later", True), (put_off["id"], put_off["act"], put_off.get("past_deadline")))
     v.unroute("**/api/hub")
     v.unroute("**/api/queue")
 
@@ -6385,6 +6387,11 @@ def enter_presses_the_queue_button_it_is_on(w: World) -> None:
     """With the keyboard on a button of the queue, Enter presses that button, rather than going into the session."""
     three_waiting(w)
     w.view.locator("#queue-overlay .q-card.current .q-btn", has_text="let go").focus()
+    judged = json.loads((w.scratch / "judgments.json").read_text())
+    (w.scratch / "judgments.json").write_text(json.dumps({**judged, f"{ANSWERING}/Q3": {**judged[f"{ANSWERING}/Q3"], "why": "Judged meanwhile."}}))
+    w.view.locator("#queue-overlay", has_text="Judged meanwhile.").wait_for(timeout=10000)
+    check("the list drawn anew leaves the keyboard on the button", True,
+          w.view.evaluate("document.activeElement.matches('.q-card.current .q-btn') && document.activeElement.textContent.includes('let go')"))
     w.view.keyboard.press("Enter")
     settles("Enter on let go lets the item go, the queue still open", ["The second call?", True],
             lambda: [in_hand(w), w.view.locator("#queue-overlay.on").count() == 1])

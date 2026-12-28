@@ -6025,7 +6025,8 @@ def relayed_refusal(host: str, body: bytes) -> str | None:
     """Why the relay types nothing into a peer's session that was forked here, before the peer knows it was."""
     try:
         said = json.loads(body or b"{}")
-        if "act" in said and said["act"] != "done":  # only that act types
+        kept = ((last_reads(host).get("/api/hub", {}).get("body") or {}).get("queue") or {}).get(said["id"]) if "act" in said else None
+        if "act" in said and "done" not in (said["act"], (kept or {}).get("act")):  # only done types, and what takes it back
             return None
         unit = str(said["id"]).rpartition("/")[0] if "act" in said else str(said.get("unit"))
     except (ValueError, AttributeError, KeyError, TypeError):
