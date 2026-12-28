@@ -42,7 +42,7 @@ import shlex
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
@@ -371,12 +371,12 @@ class Turns:
     why: Mapping[str, str]  # what each of the others waits for
 
 
-def turns(state: State, readings: Sequence[Reading], not_now: Mapping[str, str] = {}) -> Turns:
-    """What the queue does next, given what the machines say; <not_now> says why a machine or a worker is out of it until
-    the next look."""
+def turns(state: State, readings: Sequence[Reading], not_now: Mapping[str, str] = {}, silent: Collection[str] = ()) -> Turns:
+    """What the queue does next, given what the machines say; <not_now> says why a machine is out of it until the next look,
+    and <silent> names what did not answer since the machines did."""
     start, never, why = None, [], {}
     kept = {}  # each machine that waits for one that goes first
-    asleep = {r.target for r in readings if r.state == "unreachable"} - {hosts.here()}
+    asleep = {r.target for r in readings if r.state == "unreachable"} - {hosts.here()} | {*silent}
     for item in state.order:
         possible = [r for r in readings if hosts.could_ever(r, item.account, item.needs, item.source)]
         if not possible:
@@ -385,7 +385,7 @@ def turns(state: State, readings: Sequence[Reading], not_now: Mapping[str, str] 
         if until := state.until(item.name):
             why[item.name] = f"held until {until}"
             continue
-        if item.source in asleep or item.name in not_now:  # its command runs there
+        if item.source in asleep:  # its command runs there
             why[item.name] = f"{item.source}, where it was asked from, does not answer"
             continue
         tied = state.only.get(item.name)
@@ -471,14 +471,14 @@ def called(name: str) -> str:
 
 def one_look() -> bool:
     """Starts the next worker that finds room; whether one did."""
-    readings, not_now = look(), {}
+    readings, not_now, silent = look(), {}, set()
     with changing() as change:
         if (known_now := recovered(change.state, readings)) is None:
             return False
         change.to(settled(known_now, readings, time.time()))
     send_order(readings)
     while True:
-        now = turns(load(), readings, not_now)
+        now = turns(load(), readings, not_now, silent)
         for item in now.never:
             leave(item.name, 1, f"no machine could ever take {called(item.name)}: none on account {item.account} offers {' '.join(item.needs) or 'to run workers'}")
         if not now.start:
@@ -491,7 +491,10 @@ def one_look() -> bool:
         log(f"{item.name} starts on {target}")
         code, said = start(item, target)
         if code == FULL or code == NO_SSH and item.source != hosts.here():
-            not_now |= {target: "it turned the last worker away"} if code == FULL else {item.name: "asleep"}
+            if code == FULL:
+                not_now[target] = "it turned the last worker away"
+            else:
+                silent.add(item.source)
             log(f"{item.name} did not start on {target}, exit {code}")
             with changing() as change:
                 change.to(replace(change.state, starting=None))

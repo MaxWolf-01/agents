@@ -460,11 +460,11 @@ def here() -> str:
     return f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}"
 
 
-def place(readings: list[Reading], account: str, needs: tuple[str, ...], by: str = "") -> tuple[list[tuple[str, bool]], int]:
+def place(readings: list[Reading], account: str, needs: tuple[str, ...]) -> tuple[list[tuple[str, bool]], int]:
     """The user@hosts, each with whether it is isolated, a spawn on account needing every capability may start on
     now, best first, and the exit code `hosts place` gives: 0 for some, 3 where one may later, 1 where none ever
     could. A host that is down may take the spawn once back, unless its entry withholds what the spawn needs."""
-    possible = [r for r in readings if could_ever(r, account, needs, by or here())]
+    possible = [r for r in readings if could_ever(r, account, needs, here())]
     if fits := sorted((r for r in possible if not refusal(r)), key=rank):
         return [(r.target, r.isolated is True) for r in fits], 0
     return [], 3 if possible else 1
