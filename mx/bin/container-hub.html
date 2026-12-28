@@ -3766,16 +3766,10 @@ function rankButton(all) {
 }
 // A ranking asked for shows so until it begins, or for a minute where none does.
 const asking = (r) => !!Q.asked && Q.asked.last === r.last && now() - Q.asked.at < MIN;
-setInterval(() => { // the ring fills with no read of the hub
-  for (const el of read.ranking ? document.querySelectorAll(".q-rank") : []) {
-    const held = el === document.activeElement, drawn = rankButton(queued);
-    el.replaceWith(drawn);
-    if (held) drawn.focus();
-  }
-}, 30000);
+setInterval(() => read.ranking && drawQueue(), 30000); // the ring fills with no read of the hub
 async function rankNow() {
   const r = read.ranking;
-  if (!r) return note("no host here ranks what waits");
+  if (!r) return;
   if (r.running || asking(r)) return note("a ranking is under way");
   Q.asked = { at: now(), last: r.last };
   drawQueue(true);
