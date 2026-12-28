@@ -194,6 +194,76 @@ def test_a_session_is_read_as_it_and_its_trackers_stood_at_the_time_asked_about(
     assert "- lamp-dims (open)" not in machine.given
 
 
+PAGE = """---
+date: 2026-12-23
+written: 2026-12-23T08:02:00+00:00
+---
+
+# The dimmer works
+
+## Questions
+
+- [Q7] **Does the lamp get a name?** it would answer to it
+  - (a) Now
+  - (b) After the winter
+- [Q8] **Which colour?**
+  - (a) Red
+  - (b) Blue
+
+## To do
+
+- [A3] **Screw the lamp on** only you can reach it
+"""
+
+
+def recorded(home: Path, name: str, text: str, minute: int = 2, at: str = "claude/session-pages") -> None:
+    path = home.parent / at / OLD / "turns" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    os.utime(path, (stood := datetime.fromisoformat(f"2026-12-23T08:{minute:02d}:00+00:00").timestamp(), stood))
+
+
+@pytest.mark.parametrize("at", ["claude/session-pages", "lamp/agent/sessions"], ids=["with the account", "in the agent repo"])
+def test_the_model_reads_each_answer_line_over_the_question_it_answers_and_the_records_where_they_came(home: Path, machine: Machine, at: str) -> None:
+    said(home, *LAMP_TALK[:1], (4, "user", "Q7: b\nand dim it\nQ8: green, please\nA3: done\nQ9: a"))
+    recorded(home, "01.md", PAGE, at=at)
+    machine.answer["threads"] = [THREAD | {"words": "After the winter"}]
+    read(home)
+    first, record, answers = re.search(r"<messages>\n(.*)\n</messages>", machine.given, re.S)[1].partition('<record turn="01"')
+    assert "had a name?" in first and "(b) After the winter" in answers.partition("</record>")[0], "the questions whole"
+    assert answers.partition("</record>")[2].strip().splitlines() == [
+        "[2026-12-23T08:04] USER: Q7: b", "  [Q7 is: Does the lamp get a name? it would answer to it (b) After the winter]", "and dim it",
+        "Q8: green, please", "  [Q8 is: Which colour? (a) Red (b) Blue]", "A3: done", "  [A3 is: Screw the lamp on only you can reach it]", "Q9: a"]
+    assert machine.filed == [], "the page's words are not the user's"
+
+
+def test_a_record_counts_from_when_it_was_written_and_one_that_does_not_parse_is_read_as_text(home: Path, machine: Machine) -> None:
+    write = [{"type": "tool_use", "name": "Write", "input": {"file_path": str(home / "session-pages" / OLD / "turns" / "02.md")}}]
+    said(home, *LAMP_TALK, (3, "assistant", write))
+    unstamped = PAGE.replace("written: 2026-12-23T08:02:00+00:00\n", "")
+    recorded(home, "01.md", "no headline, a kettle", minute=1)
+    recorded(home, "02.md", unstamped.replace("dimmer works", "second page"), minute=50)
+    recorded(home, "03.md", unstamped.replace("dimmer works", "third page"), minute=50)
+    reader.read_session_of(OLD, reader.handoff_at(home.parent / "lamp" / "agent", *HANDOFF), datetime.fromisoformat("2026-12-23T08:10:00+00:00").timestamp())
+    assert "a kettle" in machine.given and "The second page" in machine.given and "The third page" not in machine.given
+
+
+def test_the_model_may_open_the_trackers_and_the_replies_whole_and_nothing_else(home: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    said(home, *LAMP_TALK, (5, "assistant", "z" * 5000))
+    opened = {}
+
+    def run(argv: list[str], **more: object) -> subprocess.CompletedProcess:
+        if argv[0] == str(reader.MODEL_RUNS):
+            assert "--bare" not in argv and argv.count("--reads") == 1
+            held = Path(argv[argv.index("--reads") + 1])
+            opened.update({str(p.relative_to(held)): p.read_text() for p in held.rglob("*") if p.is_file()})
+        return machine.run(argv, **more)
+    monkeypatch.setattr(subprocess, "run", run)
+    reader.read_session_of(OLD, reader.handoff_at(home.parent / "lamp" / "agent", *HANDOFF), AT + 20000.0, reader.Way(opens=True))
+    assert opened.keys() == {"replies.md", *(f"lamp/{name}" for name in machine.held if "deep" not in name)}
+    assert opened["lamp/tickets/lamp-dims.md"] == LAMP and "z" * 5000 in opened["replies.md"]
+
+
 ANYTHING = st.recursive(st.none() | st.integers() | st.text(), lambda inner: st.lists(inner, max_size=3) | st.dictionaries(st.text(), inner, max_size=3))
 PATHS = st.sampled_from(["~nobody-here/x", "~", "/" + "x" * 5000, "/etc/shadow/x", "~root/.ssh/id", "//", "~\ud800/x", "/root/x", "/dev/null/x", "/x\0y"])
 

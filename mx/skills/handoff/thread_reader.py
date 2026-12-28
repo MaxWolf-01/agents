@@ -6,7 +6,7 @@
 """File a ticket for each thread the user raised in a context that has no home as its handoff is picked up.
 
 A model (READER.md is its system prompt) reads what the user typed in the context, the last thing the agent wrote before each
-of those messages, the handoff, and the tracker of every project the context touched: where it worked, and the paths its tool
+of those messages, the turn records of its session page, with under each answer line the question it answers, the handoff, and the tracker of every project the context touched: where it worked, and the paths its tool
 calls name. Of a ticket it sees the title and the opening of the brief, of the rest of a tracker the titles.
 
 Each thread it names becomes an open ticket in the tracker it belongs to, with the user's words, a priority and the reason for
@@ -31,10 +31,11 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -47,12 +48,13 @@ from agent_repo import TICKETS, tickets_at  # noqa: E402
 from base_harness import by_context, homes, read_transcript, transcript_of  # noqa: E402
 from earlier import OWN  # noqa: E402
 from found_threads import THREADS, Thread  # noqa: E402
-from session_page import PAGE, goes_on_in, said  # noqa: E402
+from session_dir import SESSIONS, pages_directory  # noqa: E402
+from session_page import ANSWER_LINE, PAGE, Question, RecordError, ToDo, goes_on_in, numbered, read_turn, said, written_at  # noqa: E402
 
 INSTRUCTIONS = Path(__file__).with_name("READER.md")
 MODEL_RUNS = Path(__file__).resolve().parents[1] / "model-runs" / "model-runs"
 TRACKER = Path(__file__).resolve().parents[1] / "tracker" / "tracker.py"
-MODEL, EFFORT = "claude-sonnet-5-6", "low"  # of the five tried in agent/prototypes/what-a-handoff-has-to-carry/ANSWER.md, in the agent repo
+MODEL = "claude-sonnet-5-6"  # of the five tried in agent/prototypes/what-a-handoff-has-to-carry/ANSWER.md, in the agent repo
 TIMEOUT_S = 300
 REPLY = 1200  # characters of what the agent wrote before each message
 OPENING = 260  # characters of a ticket's brief
@@ -60,10 +62,23 @@ RETIRED_DAYS = 40  # how long a ticket that left its tracker is still listed
 PICKED_UP = "Continue from "  # what the line a pickup starts on opens with, which no user worded
 QUOTED = re.compile(r'"[^"\n]+"|“[^”]+”|^>.*', re.M)
 WORD = re.compile(r"\w+")
+OPENING_FILES = """
+In the directory you run in, each tracker's files lie whole under its name (`<tracker>/tickets/<slug>.md`, `decisions/`, `research/`), and `replies.md` holds all the agent wrote.
+Before you name a thread, open the tickets that come closest to it and search the replies for it, and leave out a thread that has a home there or was finished.
+"""
 GAP = 4  # words the model may leave out of a quote in one place, as many as "um, like, you know": a clause is longer. In all it may leave out half as many as it keeps, or a few words picked from a message would pass
 NAMED = re.compile(r"(?<![\w.~/-])(?:~|/)[\w.@+/-]*[\w@+/-]")  # an absolute path in a text, short of the full stop of its sentence
 DOUBTS = {"yes": "the model takes it for that", "unsure": "the model is in doubt", "no": ""}  # by what the model says of a thread and that work
 HOME = re.compile(r"\$HOME(?=/)|\$\{HOME\}(?=/)")
+
+
+@dataclass(frozen=True)
+class Way:
+    """How a session is read. `tools/thread_reader_check.py` holds other ways against this one."""
+
+    effort: str = "low"
+    records: bool = True  # whether the model is given the turn records, and the question under each answer line
+    opens: bool = False  # whether it may open the trackers' files and the agent's replies whole
 
 
 @dataclass(frozen=True)
@@ -77,6 +92,16 @@ class Handoff:
 class Tracker:
     texts: dict[str, str]  # each ticket, ADR and research note, by its path in the agent repo
     left: list[str]  # the slugs of the tickets that left it of late
+
+
+@dataclass(frozen=True)
+class Record:
+    """A turn record of the session's page."""
+
+    at: datetime
+    name: str
+    text: str
+    items: tuple[Question | ToDo, ...]  # what it asks of the user; empty where it does not parse
 
 
 @dataclass(frozen=True)
@@ -150,7 +175,7 @@ def shown_again(directory: Path) -> None:
 # ---- what the model is given -----------------------------------------------------
 
 
-def read_session_of(session: str, handoff: Handoff, at: float) -> Found:
+def read_session_of(session: str, handoff: Handoff, at: float, way: Way = Way()) -> Found:
     """What the model finds in the session as it stood at the time `at`, the trackers read as they stood then too."""
     home, transcript = next(((home, t) for home in homes() if (t := transcript_of(home, session))), (None, None))
     if transcript is None:
@@ -164,8 +189,11 @@ def read_session_of(session: str, handoff: Handoff, at: float) -> Found:
             trackers[name] = tracker_of(repo, int(at))
         except Exception as e:  # it costs the reading no other project
             unread[name] = str(e)
-    given = "\n\n".join([*(tracker_text(*t) for t in trackers.items()), f"<handoff>\n{handoff.text.strip()}\n</handoff>", "<messages>\n" + "\n\n".join(map(shown, talk(typed, replies(entries)))) + "\n</messages>"])
-    answer, cost = ask(given, list(trackers))
+    replied = replies(entries)
+    lines = conversation(talk(typed, replied), records_of(session, home, projects.values(), entries, at) if way.records else [])
+    given = "\n\n".join([*(tracker_text(*t) for t in trackers.items()), f"<handoff>\n{handoff.text.strip()}\n</handoff>", "<messages>\n" + "\n\n".join(lines) + "\n</messages>"])
+    whole = {f"{name}/{f}": text for name, t in trackers.items() for f, text in t.texts.items()} | {"replies.md": "\n\n".join(f"[{at:%Y-%m-%dT%H:%M}] {text}" for at, text in replied)}
+    answer, cost = ask(given, list(trackers), way.effort, whole if way.opens else {})
     ran_at = employers.ran_at(them, home, next(iter(worked_in(entries)), ""))
     held = {name: {*map(name_of, t.texts), *t.left} for name, t in trackers.items()}
     return Found(session, handoff, answer["threads"], them, ran_at, {name: projects[name] for name in trackers}, held, unread, typed, cost)
@@ -192,9 +220,47 @@ def talk(typed: list[tuple[datetime, str]], replied: list[tuple[datetime, str]])
     return [line for line, (_, then, _) in zip(lines, [*lines[1:], (None, "USER", "")]) if "USER" in (line[1], then)]
 
 
-def shown(line: tuple[datetime, str, str]) -> str:
+def records_of(session: str, home: Path, repos: Iterable[Path], entries: list[dict], at: float) -> list[Record]:
+    """The records of the session's page written by the time `at`, wherever its directory is: with an account, or in an agent repo it ended in."""
+    places = [pages_directory(place, session) for place in (home, *homes())] + [repo / SESSIONS.name / session for repo in repos]
+    directory = next((place for place in places if numbered(place / "turns")), None)
+    records = [record_at(path, entries) for path in numbered(directory / "turns")] if directory else []
+    return [record for record in records if record.at.timestamp() <= at]
+
+
+def record_at(path: Path, entries: list[dict]) -> Record:
+    try:
+        turn = read_turn(path)
+    except RecordError:  # its text can be read all the same
+        return Record(datetime.fromtimestamp(path.stat().st_mtime, UTC), path.stem, path.read_text().strip(), ())
+    # an older record has no stamp of its own, and one in an agent repo the time of the checkout
+    told = [when for when in (turn.written, written_at(entries, path.parents[1], [turn]).get(turn.number)) if when]
+    return Record(min(told, default=datetime.fromtimestamp(path.stat().st_mtime, UTC)), path.stem, path.read_text().strip(),
+                  tuple(item for item in (*turn.questions, *turn.todos) if isinstance(item, Question | ToDo)))
+
+
+def conversation(said: list[tuple[datetime, str, str]], records: list[Record]) -> list[str]:
+    """What was said and the records, as they came."""
+    asked = {item.tag: item for record in records for item in record.items}
+    lines = [(line[0], shown(line, asked)) for line in said] + [(r.at, f'<record turn="{r.name}" written="{r.at:%Y-%m-%dT%H:%M}">\n{r.text}\n</record>') for r in records]
+    return [text for _, text in sorted(lines, key=lambda line: line[0])]
+
+
+def beside(text: str, asked: dict[str, Question | ToDo]) -> str:
+    """The user's message with the question or the to-do under each line that answers one."""
+    return "\n".join(f"{line}\n  [{answered(asked[found[1]], found[2])}]" if (found := ANSWER_LINE.match(line)) and found[1] in asked else line for line in text.split("\n"))
+
+
+def answered(item: Question | ToDo, answer: str) -> str:
+    """The item as it was asked, with the option the answer picks, or all of them where it picks none."""
+    options = item.options if isinstance(item, Question) else ()
+    picked = [o for o in options if o.letter == answer.partition(",")[0].strip()]
+    return line(" ".join([f"{item.tag} is: {item.headline} {item.detail}", *(f"({o.letter}) {o.text}" for o in picked or options)]))
+
+
+def shown(line: tuple[datetime, str, str], asked: dict[str, Question | ToDo]) -> str:
     at, who, text = line
-    return f"[{at:%Y-%m-%dT%H:%M}] {who}: {text[:REPLY] + ' […]' if who == 'AGENT' and len(text) > REPLY else text}"
+    return f"[{at:%Y-%m-%dT%H:%M}] {who}: {beside(text, asked) if who == 'USER' else text[:REPLY] + ' […]' if len(text) > REPLY else text}"
 
 
 def touched(entries: list[dict]) -> list[Path]:
@@ -288,16 +354,26 @@ def git(repo: Path, *args: str) -> str:
 # ---- the model -------------------------------------------------------------------
 
 
-def ask(given: str, projects: list[str]) -> tuple[dict, float]:
-    return answer_to(given, INSTRUCTIONS.read_text(), schema(projects), "--site", "thread-reader", "--kind", "understand", "--because", "first")
+def ask(given: str, projects: list[str], effort: str, opens: dict[str, str]) -> tuple[dict, float]:
+    """`opens` holds the texts the model may open, by the path it finds each under."""
+    about = ("--site", "thread-reader", "--kind", "understand", "--because", "first")
+    if not opens:
+        return answer_to(given, INSTRUCTIONS.read_text(), schema(projects), *about, effort=effort)
+    with tempfile.TemporaryDirectory(prefix="thread-reader-") as held:
+        for name, text in opens.items():
+            path = Path(held, name.lstrip("/"))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, errors="replace")
+        return answer_to(given, INSTRUCTIONS.read_text() + OPENING_FILES, schema(projects), *about, effort=effort, reads=held)
 
 
-def answer_to(given: str, instructions: str, shape: dict, *about: str) -> tuple[dict, float]:
-    """What the model answers, and what that cost in USD. `about` tells `model-runs` what the run is."""
+def answer_to(given: str, instructions: str, shape: dict, *about: str, effort: str = Way.effort, reads: str = "") -> tuple[dict, float]:
+    """What the model answers, and what that cost in USD. `about` tells `model-runs` what the run is, `reads` is the one directory it may read."""
+    may = ("--inherit", "nothing", "--no-hooks", "--reads", reads) if reads else ("--bare",)
     done = subprocess.run(
-        [str(MODEL_RUNS), "run", *about, "--model", MODEL, "--effort", EFFORT, "--bare", "--apart", "--unsaved", "--short-cache",
+        [str(MODEL_RUNS), "run", *about, "--model", MODEL, "--effort", effort, *may, "--apart", "--unsaved", "--short-cache",
          "--timeout", str(TIMEOUT_S), "--json", "--schema", json.dumps(shape), "--system-prompt", instructions],
-        input=given, capture_output=True, text=True, errors="replace")  # half a character, as a cut string ends in, is one no pipe takes
+        input=given, capture_output=True, text=True, errors="replace", cwd=reads or None)  # half a character, as a cut string ends in, is one no pipe takes
     if done.returncode:
         raise RuntimeError(f"{MODEL} exited {done.returncode}: {(done.stderr.strip() or done.stdout.strip())[-500:]}")
     result = json.loads(done.stdout)
