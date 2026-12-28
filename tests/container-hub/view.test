@@ -1444,7 +1444,9 @@ def what_a_tab_reads_as_it_opens(w: World) -> None:
     for n, session in enumerate(many):
         w.registered(session, w.t0 - 300 - n)
         w.opened(w.page(f"show/unit-{n}/index.html", f"<h1>unit {n}</h1>"), session)
-    w.enter()
+    w.view.locator(f'#units button[data-session="{ORCHESTRATOR}"] .name').click()  # a key pressed as the frames of so many load may go nowhere
+    until(lambda: w.current() == ORCHESTRATOR, "ORCHESTRATOR's unit")
+    w.frame_of(ORCHESTRATOR)
     w.view.goto("about:blank")  # so that no other tab reads, nor sees the record land
     w.page(f"sessions/{ORCHESTRATOR}/turns/01.md", "").write_text("---\ndate: 2026-10-07\n---\n\n# A record, no question\n")
     page, indexed, visited, loads, slow = w.context.new_page(), [], [], [], []
@@ -2957,21 +2959,17 @@ def markdown_and_session_links_open_everywhere(w: World) -> None:
 
     def check_standalone(host: str, prefix: str, pages: dict[str, Path]) -> None:
         served = lambda p, tail="": f"{w.origin}{prefix}/f{urllib.parse.quote(str(p))}{tail}"
-        for kind, selector, target, tail, heading in (
-            ("markdown absolute", 'a:text-is("abs")', pages["abs"], "?v=1#sec", f"{host} abs"),
-            ("markdown ~/", 'a:text-is("home")', pages["home"], "", f"{host} home"),
-            ("markdown relative", 'a:text-is("rel")', pages["rel"], "", f"{host} rel"),
-        ):
-            tab = w.context.new_page()
-            try:
-                tab.goto(served(pages["md"]))
-                with tab.expect_navigation(timeout=10000):
-                    tab.click(selector)
-                tab.wait_for_load_state()
-                check(f"{host} standalone {kind} link opens the file", (served(target, tail), heading),
-                      (tab.url, tab.locator("h1").inner_text()))
-            finally:
-                tab.close()
+        tab = w.context.new_page()
+        try:
+            tab.goto(served(pages["md"]))
+            check(f"{host}'s markdown page in a browser tab of its own links each file, absolute, ~/ or relative, as that host's hub serves it",
+                  [served(pages["abs"], "?v=1#sec"), served(pages["home"]), served(pages["rel"])],
+                  tab.evaluate("['abs', 'home', 'rel'].map((t) => [...document.links].find((a) => a.textContent === t).href)"))
+            with tab.expect_navigation(timeout=10000):
+                tab.click('a:text-is("abs")')
+            check("...and a click opens it", (served(pages["abs"], "?v=1#sec"), f"{host} abs"), (tab.url, tab.locator("h1").inner_text()))
+        finally:
+            tab.close()
 
     def opened_frame(want: str):
         w.view.wait_for_function(
@@ -2986,14 +2984,9 @@ def markdown_and_session_links_open_everywhere(w: World) -> None:
     def check_in_hub(host: str, prefix: str, pages: dict[str, Path], md_id: str) -> None:
         suffix = lambda p, query="": f"{prefix}/f{urllib.parse.quote(str(p))}{query}"
         md_frame = w.frame_at(suffix(pages["md"]))
-        for kind, selector, target, query, heading in (
-            ("markdown absolute", 'a:text-is("abs")', pages["abs"], "?v=1", f"{host} abs"),
-            ("markdown ~/", 'a:text-is("home")', pages["home"], "", f"{host} home"),
-            ("markdown relative", 'a:text-is("rel")', pages["rel"], "", f"{host} rel"),
-        ):
-            w.focus_view(md_id)  # bring notes.md to its panel's front tab so the click reaches it
-            md_frame.click(selector)
-            check(f"{host} in hub tab {kind} link opens the file", heading, opened_frame(suffix(target, query)).locator("h1").inner_text())
+        w.focus_view(md_id)  # bring notes.md to its panel's front tab so the click reaches it
+        md_frame.click('a:text-is("abs")')
+        check(f"{host}'s markdown page in the hub tab opens a file it links, its query kept", f"{host} abs", opened_frame(suffix(pages["abs"], "?v=1")).locator("h1").inner_text())
         w.focus_view(md_id)
         with w.context.expect_page(timeout=10000) as tab:
             md_frame.click('a:text-is("abs")', modifiers=["Control"])

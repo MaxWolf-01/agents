@@ -25,8 +25,12 @@ def test_the_hubs_answers_are_what_the_contract_says(w: InProcess) -> None:
     w.turn_record(asking, 1, "Two ways", questions=("Q1",), todos=("A1",))
     w.opened(note_of(w, SPIKER), SPIKER)
     w.hub.kept.mark("pin", {"unit": ORCHESTRATOR, "place": 1})
-    said = {"Index": rail_index(w.hub.units.hub_view()), "Details": w.hub.units.unit_read(ORCHESTRATOR)}
+    page(w.home / "logs/runs/retro.jsonl", json.dumps({"ts": "2026-12-20T10:00:00+01:00", "unit": "retro", "outcome": "ok", "page": str(page(w.home / "retro.html")),
+                                                       "headline": {"open tickets": 3}}) + "\n")
+    said = {"Index": rail_index(w.hub.units.hub_view()), "Details": w.hub.units.unit_read(ORCHESTRATOR),
+            "Reports": w.hub.reports.reports_answer(), "StartOffer": w.hub.starts.start_form(), "Targets": w.hub.moves.targets()}
     assert said["Index"]["units"] and said["Details"]["members"] and said["Details"]["asks"]
+    assert said["Reports"]["reports"] and said["StartOffer"]["harnesses"]
     project = w.scratch / "contract"
     project.mkdir()
     shutil.copy(MX / "hub/page/contract.ts", project)
