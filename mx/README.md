@@ -70,7 +70,7 @@ The [reading list](../resources/README.md) has everything collected in December 
 - `pick-model`: the model, effort and subscription a piece of work goes to, by its kind and what each subscription has left.
 - `plan-use`: how much of each subscription a span of time took, from the readings made on this host.
 - `model-runs`, `retro`: the log of model runs, and the retro that reads it.
-- `job`: run a long command in tmux and be told how it ended (`/mx:tmux`).
+- `job`: run a long command in tmux and be told how it ended.
 - `container-hub`: the hub tab. `container-hub --port 8377` serves it at http://127.0.0.1:8377, and `container-hub open` hands it a page.
 - `diffview`: render a diff as one review page.
 - `hosts`: the machines that run workers, what each has free, and where the next worker goes, from a list in `~/.config/machines.json`.
@@ -261,7 +261,6 @@ The workflow's own machinery.
 | [`/mx:pickup`](skills/pickup/SKILL.md) | start a session from a handoff; what you raised in the one before and nobody took up becomes a ticket |
 | [`/mx:wrap`](skills/wrap/SKILL.md) | close a session |
 | [`/mx:codex`](skills/codex/SKILL.md) | a second opinion from a different model family |
-| [`/mx:tmux`](skills/tmux/SKILL.md) | run what might not come back on its own in tmux |
 | [`/mx:model-runs`](skills/model-runs/SKILL.md) | the log of every unattended model run the workflow starts |
 
 `/mx:writing-for-agents`'s `SKILL-MECHANICS.md` holds the convention and its test.
