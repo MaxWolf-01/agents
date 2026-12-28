@@ -1163,6 +1163,7 @@ def the_rail(w: World) -> None:
 
     # the search
     w.frame_of(ORCHESTRATOR) if w.current() == ORCHESTRATOR else w.enter()
+    w.settle()
     w.focus_session()
     names = lambda: v.locator("#units .unit").evaluate_all("rs => rs.map(r => r.dataset.unit)")
     v.keyboard.press("Control+Alt+f")
@@ -1174,6 +1175,7 @@ def the_rail(w: World) -> None:
     v.keyboard.type(SECOND[:8])
     v.keyboard.press("Enter")
     settles("enter goes to what it found, the query kept", (SECOND, SECOND[:8]), lambda: (w.current(), v.locator("#search").input_value()))
+    w.settle()
     v.locator("#search").fill("")
 
     # the view and the folds, from the keyboard
@@ -1212,9 +1214,12 @@ def the_rail(w: World) -> None:
         seen.observe(document.getElementById("aside-units"), { childList: true }); seen.observe(document.getElementById("units"), { childList: true });
         name.click(); return seen.takeRecords().filter((r) => r.target.id === "units").length; }"""))
     check("...its pages out of the layout", 0, views())
+    w.hears(lambda: None)  # a read while it is hidden, which lets its units' details go
+    v.route("**/api/hub", lambda _: None)  # what brings them back is no read the hub's news happens to start
     account.focus()
     v.keyboard.press("Enter")
     settles("Enter on it brings them back, the name keeping the keyboard", (1, True), lambda: (views(), account.evaluate("e => e === document.activeElement")))
+    v.unroute("**/api/hub")
     v.keyboard.press("Space")
     settles("...and Space hides them again", 0, views)
     v.keyboard.press("Escape")

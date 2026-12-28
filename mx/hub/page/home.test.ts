@@ -85,7 +85,7 @@ test("every other number is in one fold, which stays as you left it", () => {
   const use = (used_percentage: number, model: string) => ({ used_percentage, total_input_tokens: 1, model });
   const units = [unit("a", { repo: "alpha", last: NOW - HOUR, first: NOW - 1, context: use(60, "opus") }), unit("b", { repo: "alpha", last: NOW - DAY, first: NOW - 1, context: use(81.5, "opus") }),
     unit("w", { repo: "gamma", host: "laptop", state: "busy", account: "/home/a/.claude-work", last: NOW, first: NOW - 1, context: use(10, "sonnet") })];
-  const targets = new Map([["pc", { profiles: [{ name: "main", dir: "/home/a/.claude", paths: [], colour: "teal" }], slots: null }]]);
+  const targets = new Map([["pc", { profiles: [{ name: "main", dir: "/home/a/.main", paths: [], colour: "teal" }], slots: null }]]);
   const el = homeView(home({ units, silent: ["laptop"], targets })), fold = all(el, "details.numbers")[0]!;
   expect([fold.props.open, all(homeView(home({ units, numbers: true })), "details.numbers")[0]!.props.open]).toEqual([false, true]);
   expect(texts(fold, "figure h3")).toEqual(["sessions started per day, last 14 days, every project", "live sessions per model", "context in use, per live session",
@@ -95,7 +95,7 @@ test("every other number is in one fold, which stays as you left it", () => {
   expect(texts(fold, ".idle button")).toEqual(["b", "a"]);
   expect(cells(fold, "figure .bars")[0]).toEqual(["opus", "", "2", "sonnet", "", "1"]);
   expect(texts(fold, "figure .q").at(-1)).toBe("laptop did not answer");
-  expect(all(fold, "svg rect").map((r) => [text(r), r.props.fill])).toEqual([["claude: 2", "var(--profile-teal)"], ["claude-work: 1", "var(--muted)"]]);
+  expect(all(fold, "svg rect").map((r) => [text(r), r.props.fill])).toEqual([["claude-work: 1", "var(--muted)"], ["main: 2", "var(--profile-teal)"]]);
   expect(text({ ...el, children: el.children.slice(0, 2) })).not.toContain("%");
 });
 

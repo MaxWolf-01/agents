@@ -358,6 +358,8 @@ function toggleAccount(account) {
   localStorage.setItem("hub:accounts:hidden", JSON.stringify([...hiddenAccounts]));
   derive();
   apply();
+  // a read made while it was hidden let its units' details go
+  for (const peer of new Set(laidOut().filter((u) => due(u.unit)).map((u) => peerOf(u.unit)))) peer ? refresh([], peer) : fill();
 }
 
 // A dismissal or a pin made here moves its unit before the hub answers.

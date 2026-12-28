@@ -8,7 +8,7 @@ export const NET: Net = { home: "pc", peers: ["laptop"], origin: "https://hub.te
 
 /** An idle session's row, first seen at 0, none of whose turns has ended. */
 export const row = (unit: string, over: Partial<Row> = {}): Row => ({
-  unit, session: unit, account: "/home/a/.claude", title: unit, short: null, called: "", tree: null, repo: null, project: "alpha", state: "idle",
+  unit, session: unit, account: "/home/a/.main", title: unit, short: null, called: "", tree: null, repo: null, project: "alpha", state: "idle",
   waiting_for: null, pane: null, panes: [], untyped: null, moves: true, runs: [], refused: [], resume: null, last: 0, started: 0, prompted: null,
   first: 0, visited: 0, number: null, status_line: null, needs_you: null, asks: [], tty_job: null, background: [], jobs_unread: null, context: null,
   board: null, worked_on: [], dismissed: false, unlisted: false, pinned: null, handoff: null, forked: null, released: null, digest: "d",
