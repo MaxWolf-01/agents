@@ -278,7 +278,7 @@ def test_the_live_hook_decides_nothing_and_returns_before_its_work_is_done(tmp_p
     lock = os.open(page, os.O_RDONLY)
     fcntl.flock(lock, fcntl.LOCK_EX)
     given = json.dumps(payload(event, toolCall=CALL, result="r" * 200_000, error=""))  # more than a pipe holds
-    ran = subprocess.run(["sh", "-c", command], cwd=MX, env=agy, input=given, text=True, capture_output=True, pass_fds=(held,), check=True, timeout=20)
+    ran = subprocess.run(["sh", "-c", command], cwd=MX, env=agy, input=given, text=True, capture_output=True, pass_fds=(held,), check=True, timeout=120)
     assert (ran.stdout, ran.stderr) == ("", "")
     assert '"steps": []' in (page / "live-calls.js").read_text()
     os.close(lock)

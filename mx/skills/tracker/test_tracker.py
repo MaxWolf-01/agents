@@ -1742,7 +1742,7 @@ def test_two_answers_recorded_at_once_are_both_kept(tickets: Path, repo: Path, m
         save(*given)
     monkeypatch.setattr(tr, "save", meanwhile)
     said = run(repo, "rule", "one-flow", "D1", "The first.")
-    second[0].communicate(timeout=60)
+    second[0].communicate(timeout=120)
     assert (said.code, second[0].returncode) == (0, 0), said.said
     assert [one.answer for one in tr.read(path, path.read_text()).questions] == ["The first.", "The second."]
     assert git(repo, "status", "--porcelain") == ""

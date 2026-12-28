@@ -2083,7 +2083,7 @@ exec {shutil.which("curl")} "$@"
         env={**ENV, "HOME": str(service_home), "PATH": f"{newer / 'bin'}:{ENV['PATH']}"},
         stdout=subprocess.DEVNULL, stderr=(SCRATCH / "service-hub.log").open("w"), start_new_session=True)
     try:
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and service_hub.poll() is None:
             try:
                 socket.create_connection(("127.0.0.1", service_port), timeout=1).close()

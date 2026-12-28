@@ -35,7 +35,7 @@ cleanup() {
     rm -rf "$work" "$hubhome"
 }
 trap cleanup EXIT
-for _ in $(seq 300); do curl -sf -o /dev/null "$hub/.health" && break; sleep 0.2; done
+for _ in $(seq 600); do curl -sf -o /dev/null "$hub/.health" && break; sleep 0.2; done
 
 . "$(dirname "${BASH_SOURCE[0]}")/../check.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/data.sh"

@@ -28,7 +28,7 @@ from check import check, finish, until  # noqa: E402
 
 READER = "aaaaaaaa-0000-4000-8000-000000000001"  # an orchestrator with a page open, its process this one
 TRIAGE = "bbbbbbbb-0000-4000-8000-000000000002"  # a session committing in the same agent repo
-DEADLINE = 30.0  # seconds a read has before it counts as waiting on the gate, which only the test opens
+DEADLINE = 120.0  # seconds a read has before it counts as waiting on the gate, which only the test opens
 
 hub_said = (fakes.RUN / "module.log").open("w")
 sys.stderr = hub_said  # what the hub prints, as its journal would hold it

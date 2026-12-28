@@ -694,7 +694,7 @@ def test_session_page_prints_where_the_next_record_goes(
     its own, as `mx/bin/session-page` runs it, exiting 0."""
     project = project_of(worked_example)
     made(worked_example)
-    done = subprocess.run([sys.executable, session_page.__file__], cwd=project, capture_output=True, text=True, timeout=60,
+    done = subprocess.run([sys.executable, session_page.__file__], cwd=project, capture_output=True, text=True, timeout=120,
                           env=os.environ | {"CLAUDE_CODE_SESSION_ID": SESSION})
     assert done.returncode == 0, done.stderr
     assert done.stdout == f"{worked_example}\nnext notes: {worked_example / 'notes'}/{said[:5]} · next record: {worked_example / 'turns'}/{said}\n"

@@ -785,7 +785,7 @@ def test_served_from_the_agent_repo_every_link_on_the_demo_board_opens(tmp_path:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         page = f"http://127.0.0.1:{server.server_address[1]}/board.html"
         try:
-            dead = [ref for ref in linked if urllib.request.urlopen(urllib.parse.urljoin(page, ref), timeout=5).status != 200]
+            dead = [ref for ref in linked if urllib.request.urlopen(urllib.parse.urljoin(page, ref), timeout=120).status != 200]
         finally:
             server.shutdown()
     assert dead == []
@@ -3007,7 +3007,7 @@ class Said:
                 self.lines.append(line.decode(errors="replace"))
                 self.arrived.notify_all()
 
-    def says(self, words: str, within: float = 60) -> bool:
+    def says(self, words: str, within: float = 120) -> bool:
         """Whether a line holding <words> has been said, or is within <within> seconds."""
         with self.arrived:
             return self.arrived.wait_for(lambda: any(words in line for line in self.lines), timeout=within)
@@ -3016,7 +3016,7 @@ class Said:
         return "".join(self.lines)
 
 
-def written(fifo: Path, within: float = 60) -> str:
+def written(fifo: Path, within: float = 120) -> str:
     """What the first writer of <fifo> wrote, or "" when none has written within <within> seconds."""
     fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
     try:

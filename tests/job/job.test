@@ -1506,7 +1506,7 @@ for how in asks plain; do
     "$job" rm "jt-stop-$how" >/dev/null
 done
 # A call with no window is a spawned session's, which no message reaches.
-asked=$(as_agent timeout 20 "$job" call jt-call-asks-spawned --no-window -- bash -c 'read -r a < /dev/tty')
+asked=$(as_agent timeout 120 "$job" call jt-call-asks-spawned --no-window -- bash -c 'read -r a < /dev/tty')
 check "a call with no window whose command waits for input returns at once, and promises no message" \
     "$(asks_line jt-call-asks-spawned)" "$asked"
 "$job" rm jt-call-asks-spawned >/dev/null

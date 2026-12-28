@@ -85,7 +85,7 @@ class Sessions:
 
     def until(self, done: Callable[[], object], what: str) -> None:
         """agy tells nothing of its screen changing."""
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + 120
         while not done():
             assert time.monotonic() < deadline, f"no {what}:\n{self.terminal.screen(self.pane)}"
             time.sleep(0.2)

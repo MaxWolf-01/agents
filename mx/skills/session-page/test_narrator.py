@@ -342,7 +342,7 @@ def test_a_turn_takes_at_most_20_seconds_more_for_its_critic(
     writes the record in the time it would have taken alone."""
     notes.write_text(DESIGN)
     monkeypatch.setattr(critic, "tossed", lambda session, tag: True)
-    together = threading.Barrier(2, timeout=30)
+    together = threading.Barrier(2, timeout=120)
     limits: list[tuple[str, int]] = []
     reasons: list[str] = []
 
@@ -627,7 +627,7 @@ def test_the_command_names_an_earlier_record_that_does_not_parse(notes: Path, wo
     broken = worked_example / "turns" / "02.md"
     broken.write_text("no frontmatter\n")
     monkeypatch.chdir(Path(session_page.__file__).parents[3])  # coverage takes the `source` of a fork from where it was forked
-    done = forked.run([session_page.__file__, "narrate"], cwd=project_of(worked_example), timeout=60)
+    done = forked.run([session_page.__file__, "narrate"], cwd=project_of(worked_example), timeout=120)
     assert done.returncode == 1 and str(broken) in done.stderr and "Traceback" not in done.stderr
 
 

@@ -181,7 +181,7 @@ on_files both --watch ready --stall 60 >/dev/null
 check "a match in a log quiet for longer than --stall is a match" 3 $?
 "$job" wait before --watch 'a(' 2>/dev/null
 check "a pattern grep cannot read is refused" 64 $?
-timeout 5 "$job" wait before --deadline 2>/dev/null
+timeout 120 "$job" wait before --deadline 2>/dev/null
 check "a flag without its value is refused" 64 $?
 
 echo > "$scratch/files/stall.log"

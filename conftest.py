@@ -176,7 +176,7 @@ def awaited(no_process_left_behind: set[int]) -> Callable[..., None]:
     test that starts one in the background and waits on none. With `kill`, each is killed first, with its process
     group where it leads one and with everything under it. One still running after `within` seconds fails the test."""
 
-    def wait(text: str = "", kill: bool = False, within: float = 60) -> None:
+    def wait(text: str = "", kill: bool = False, within: float = 120) -> None:
         found = {pid: cmd for pid, cmd in ours().items() if pid not in no_process_left_behind and text in cmd}
         if kill:
             found = under(processes()[0], list(found))

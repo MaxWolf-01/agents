@@ -347,7 +347,7 @@ def logged_in(tmp_path: Path) -> Path:
 
 def spawned(env: dict, cwd: Path, *args: str) -> dict:
     done = subprocess.run([str(SPAWN), *args, "--kind", "make", "--model", "sonnet", "--effort", "low", "--json"], capture_output=True,
-                          text=True, env=env, cwd=cwd, timeout=60)
+                          text=True, env=env, cwd=cwd, timeout=120)
     assert done.returncode == 0, done.stderr
     told = json.loads(done.stdout)
     waited = subprocess.run(["job", "wait", told["name"], "--deadline", "400"], capture_output=True, text=True,

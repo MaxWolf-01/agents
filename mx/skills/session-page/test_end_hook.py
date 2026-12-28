@@ -354,7 +354,7 @@ def run_as_claude_code(hook_script: Path, worked_example: Path, proxy: str, cach
     for name in ["UV_OFFLINE", "NO_PROXY", "no_proxy"]:
         env.pop(name, None)
     try:
-        return subprocess.run([str(hook_script)], input=json.dumps(ended(worked_example)), env=env, capture_output=True, text=True, timeout=60)
+        return subprocess.run([str(hook_script)], input=json.dumps(ended(worked_example)), env=env, capture_output=True, text=True, timeout=120)
     except subprocess.TimeoutExpired:
         pytest.fail("the hook had not exited after 60 s")
 

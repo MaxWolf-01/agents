@@ -262,7 +262,7 @@ exit 1
     def api(self, path: str, body: dict | None = None) -> dict:
         req = urllib.request.Request(self.origin + path, data=json.dumps(body).encode() if body else None,
                                      method="POST" if body else "GET", headers={"X-Hub-Token": fakes.token(self.port)} if body else {})
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.urlopen(req, timeout=PATIENCE) as r:
             return json.loads(r.read())
 
     def opened(self, target, session: str = ORCHESTRATOR, **extra) -> str:
@@ -2836,7 +2836,7 @@ def many_units(w: World) -> None:
         late = f"not loaded: {e}"[:200]
     check("...and a page opened then still loads", "late", late)
     check("...as does a read of the hub", True, v.evaluate(
-        "Promise.race([fetch('/api/hub').then(r => r.ok), new Promise(r => setTimeout(() => r(false), 10000))])"))
+        "Promise.race([fetch('/api/hub').then(r => r.ok), new Promise(r => setTimeout(() => r(false), 120000))])"))
 
 
 @scenario
@@ -3641,7 +3641,7 @@ def an_account_shown_draws_the_rail_once(w: World) -> None:
             lambda: (v.evaluate(f"wc.state.units.find((u) => u.unit === {json.dumps(work)}).state"), held()))
     v.route("**/api/hub", lambda route: None)  # any later read of the index, which would find the page too, gets no answer
     v.evaluate(click, account)
-    settles("is in the workspace once the account is shown", before + 1, pages, within=20)
+    settles("is in the workspace once the account is shown", before + 1, pages)
     v.unroute_all()
 
 

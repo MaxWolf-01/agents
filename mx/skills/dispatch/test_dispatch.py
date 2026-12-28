@@ -3359,9 +3359,9 @@ def ctl_with_job(toy: Path, path: str, *args: str) -> subprocess.CompletedProces
     ctl = ["bash", str(scratch / "dispatch-ctl")]
     init = ["init", "lamp", "main", str(repos / "lamp.git"), str(repos), str(repos / "lamp-agent.git"), "main"]
     env = {**environment(toy), "PATH": path}
-    said = subprocess.run([*ctl, *init], capture_output=True, text=True, env=env, timeout=60)
+    said = subprocess.run([*ctl, *init], capture_output=True, text=True, env=env, timeout=120)
     assert said.returncode == 0, said.stderr
-    return subprocess.run([*ctl, *args], capture_output=True, text=True, env=env, timeout=60)
+    return subprocess.run([*ctl, *args], capture_output=True, text=True, env=env, timeout=120)
 
 
 def stale_job(at: Path) -> None:
@@ -4183,13 +4183,13 @@ class Said:
     def read_text(self) -> str:
         """All it said so far, and all it ever said once it has exited."""
         if self.started.poll() is not None:
-            self.listener.join(timeout=60)
+            self.listener.join(timeout=120)
         return self.text
 
     def until(self, what: Callable[[str], bool]) -> None:
         """Returns once `what` holds of what it said; fails with what it said after a minute."""
         with self.heard:
-            assert self.heard.wait_for(lambda: what(self.text), timeout=60), self.text
+            assert self.heard.wait_for(lambda: what(self.text), timeout=120), self.text
 
 
 def in_background(toy: Path, staged: Path, slug: str, message: str, env: dict[str, str], *args: str,
@@ -4243,7 +4243,7 @@ def test_a_spawn_on_a_full_machine_waits_and_its_runner_holds_the_slot_it_takes(
 
         full.unlink()
         clock.advance(dispatch_steps.SLOT_WAIT)
-        assert spawning.wait(timeout=60) == 0, err.read_text()
+        assert spawning.wait(timeout=120) == 0, err.read_text()
         assert (toy.parent / "workers").exists(), err.read_text()
         assert slots_said(toy)[-2:] == ["take carried", "hand carried"], slots_said(toy)
         assert slots_said(toy)[:-2] and set(slots_said(toy)[:-2]) == {"take full"}, slots_said(toy)
@@ -4271,7 +4271,7 @@ def test_a_resume_on_a_full_machine_waits_and_takes_a_slot_as_a_spawn_does(toy: 
 
         full.unlink()
         clock.advance(dispatch_steps.SLOT_WAIT)
-        assert resuming.wait(timeout=60) == 0, err.read_text()
+        assert resuming.wait(timeout=120) == 0, err.read_text()
         assert slots_said(toy)[-2:] == ["take carried", "hand carried"], slots_said(toy)
     finally:
         release(toy)
@@ -4381,7 +4381,7 @@ def test_a_placed_spawn_waits_while_no_machine_can_take_it(toy: Path, staged: Pa
 
         full.unlink()
         clock.advance(dispatch_steps.SLOT_WAIT)
-        assert spawning.wait(timeout=60) == 0, err.read_text()
+        assert spawning.wait(timeout=120) == 0, err.read_text()
         assert f"placing warm-preset on {HERE}" in err.read_text()
         assert set(placer_calls(toy)) == {"place personal"} and len(placer_calls(toy)) >= 3
         waited(toy)

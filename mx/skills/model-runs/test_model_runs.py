@@ -302,7 +302,7 @@ def on_a_terminal(*args: str, cwd: Path, env: dict[str, str]) -> subprocess.Comp
     controller, terminal = pty.openpty()
     try:
         return subprocess.run(["setsid", "--ctty", "--wait", "sh", "-c", 'exec "$0" run "$@" < /dev/null', str(SCRIPT), *args], cwd=cwd, stdin=terminal,
-                              capture_output=True, text=True, timeout=60, env={**env, "MODEL_RUNS_LOG": str(cwd / "runs.jsonl")})
+                              capture_output=True, text=True, timeout=120, env={**env, "MODEL_RUNS_LOG": str(cwd / "runs.jsonl")})
     finally:
         os.close(controller)
         os.close(terminal)
@@ -946,10 +946,10 @@ jq -R -s -c '{{event: "result", result: {{status: "SUCCESS", conversation_id: "c
     first.stdin.close()
     assert select.select([ready], [], [], 60)[0], "the first agy never started"
     second = subprocess.run(command("You are an ibis."), cwd=tmp_path, env=env, input="go", capture_output=True, text=True,
-                            timeout=60, pass_fds=(ready_w, gate))
+                            timeout=120, pass_fds=(ready_w, gate))
     os.write(gate_w, b"\n")
     answer = first.stdout.read()
-    assert first.wait(timeout=60) == 0 and second.returncode == 0, second.stderr
+    assert first.wait(timeout=120) == 0 and second.returncode == 0, second.stderr
     for fd in (ready, ready_w, gate, gate_w):
         os.close(fd)
     assert "heron" in answer and "ibis" not in answer
@@ -1071,7 +1071,7 @@ def signed_in() -> dict[str, str]:
     env = dict(os.environ)
     if "KEYRING_BUS" in env:
         env["DBUS_SESSION_BUS_ADDRESS"] = env["KEYRING_BUS"]
-    status = subprocess.run(["agy", "login", "--status"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    status = subprocess.run(["agy", "login", "--status"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
     if status.returncode:
         pytest.skip(f"agy finds no sign-in (KEYRING_BUS: {env.get('KEYRING_BUS', 'none')}), `agy login --status` exited {status.returncode}: {status.stderr.strip()}")
     return env

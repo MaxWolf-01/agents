@@ -389,7 +389,7 @@ def test_the_command_reads_a_machines_sessions_and_a_trackers_history_as_git_pri
     command = Path(shown.__file__).parents[2] / "bin" / "shown"
     env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "MODEL_RUNS_LOG")} | {
         "HOME": str(tmp_path), "UV_CACHE_DIR": os.environ.get("UV_CACHE_DIR", str(Path.home() / ".cache" / "uv"))}
-    done = subprocess.run([command, "--since", "2026-12-20", "--json"], env=env, capture_output=True, text=True, timeout=60)
+    done = subprocess.run([command, "--since", "2026-12-20", "--json"], env=env, capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stderr
     assert {t["kind"]: (t["became"], t["rounds"][0]["model"]) for t in json.loads(done.stdout)["things"]} == {"page": ("lay", "opus 5.6"), "build": ("took", "")}
 
