@@ -649,3 +649,70 @@ def test_claude_same_step_shown_and_large_output_fast_path(
     assert Model.heard[-1].count("Job fail-job ended with exit 0") == 1
     until(lambda: not mailbox.list_messages([mailbox.mail_dir(session_id)]), lambda: "fail-job mailbox not cleared")
 
+
+@pytest.mark.starts_process
+def test_claude_mail_shell_fast_path(own_home: Path, tmp_path: Path) -> None:
+    """`claude_mail.sh` exits silently without Python when no mail waits for this session, and hands off to
+    `record_hook.py --mail-only` when mail waits under canonical, context, or given-up ids, including over a Unix
+    socketpair stdin (as Node/Bun passes to hooks, where opening `/dev/stdin` returns ENXIO on Linux)."""
+    import socket
+
+    session = "y6m6w6kymk7k779w"
+    ctx = "ctx-fast-path"
+    script = Path(__file__).resolve().parent / "claude" / "claude_mail.sh"
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text("")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTIGRAVITY", "PI_", "MX_", "DISPATCH"))} | {
+        "HOME": str(own_home), "XDG_STATE_HOME": str(own_home / "state"),
+    }
+
+    def run(payload: dict) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([str(script)], input=json.dumps(payload), text=True, capture_output=True, env=env, check=True)
+
+    base = {"session_id": ctx, "transcript_path": str(transcript), "cwd": str(own_home), "hook_event_name": "PostToolUse"}
+
+    # 1. No mailbox directory -> silent.
+    assert run(base).stdout == ""
+
+    # 2. Mail waiting only for another session -> silent.
+    other = "m24679fkmrtwxy24"
+    mailbox.deposit(other, {"id": "jid-other", "about": "job:jid-other", "from": "job o", "subject": "s", "body": "other", "at": 1.0, "wake": True})
+    assert run(base).stdout == ""
+
+    # 3. Mail under context id directly (no record yet) -> delivered, including PostToolUseFailure and escaped session_id.
+    mailbox.deposit(ctx, {"id": "jid-ctx", "about": "job:jid-ctx", "from": "job c", "subject": "s", "body": "ctx done", "at": 2.0, "wake": True})
+    tricky = {"tool_response": '{"session_id": "wrong-id"}', **base, "hook_event_name": "PostToolUseFailure"}
+    out = json.loads(run(tricky).stdout)
+    assert out["hookSpecificOutput"]["hookEventName"] == "PostToolUseFailure"
+    assert "[mx-mail:jid-ctx]" in out["hookSpecificOutput"]["additionalContext"]
+    mailbox.remove_message(ctx, "jid-ctx")
+
+    # 4. Mail under canonical id reached through `sessions/ids/<ctx>` -> delivered.
+    ids_dir = own_home / "state" / "mx" / "sessions" / "ids"
+    ids_dir.mkdir(parents=True, exist_ok=True)
+    (ids_dir / ctx).write_text(session)
+    mailbox.deposit(session, {"id": "jid-canon", "about": "job:jid-canon", "from": "job k", "subject": "s", "body": "canon done", "at": 3.0, "wake": True})
+    out = json.loads(run(base).stdout)
+    assert "[mx-mail:jid-canon]" in out["hookSpecificOutput"]["additionalContext"]
+
+    # 5. Deliveries stopped -> silent even with mail waiting.
+    mailbox.stop_deliveries()
+    assert run(base).stdout == ""
+    mailbox.start_deliveries()
+    mailbox.remove_message(session, "jid-canon")
+
+    # 6. Mail under a given-up session id over a Unix socketpair stdin -> delivered.
+    given_up_id = "k24679fkmrtwxy24"
+    (ids_dir / given_up_id).write_text(session)  # no trailing newline, as operation_record writes it
+    mailbox.deposit(given_up_id, {"id": "jid-old", "about": "job:jid-old", "from": "job g", "subject": "s", "body": "old done", "at": 4.0, "wake": True})
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        a.sendall(json.dumps(base).encode())
+        a.shutdown(socket.SHUT_WR)
+        done = subprocess.run([str(script)], stdin=b, text=True, capture_output=True, env=env, check=True)
+    finally:
+        a.close()
+        b.close()
+    out = json.loads(done.stdout)
+    assert "[mx-mail:jid-old]" in out["hookSpecificOutput"]["additionalContext"]
+
