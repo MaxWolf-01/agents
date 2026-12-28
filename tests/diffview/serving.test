@@ -189,6 +189,7 @@ check "and is written before that summary exists" no "$([ -f "$work/async.html.s
 release_summary
 for _ in $(seq 600); do [ -f "$work/async.html.summary.json" ] && break; sleep 0.2; done
 check "the summary lands in the sidecar a served page polls" yes "$(grep -q 'a stub summary paragraph' "$work/async.html.summary.json" && echo yes)"
+for _ in $(seq 600); do grep -q 'a stub summary paragraph' "$work/async.html" && break; sleep 0.2; done
 check "and is baked into the page file too, which clears the slot" "a stub summary paragraph False" \
     "$(datum "$work/async.html" "data['summary'] + ' ' + str(data['summaryPending'])")"
 
