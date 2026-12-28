@@ -1,6 +1,6 @@
 ---
 name: ranking
-description: "Ranking what waits on max: the open questions and to-dos of his sessions and the deadlines of his life, placed in his hub's queue with waiting and judge, each with a why and a first step. Use when a ping says something is to judge, when max speaks of ranking, sorting or prioritising what waits on him, or when he or Jarvis says something that moves an item."
+description: "Placing what waits on max, his sessions' open questions and his life's deadlines, in his hub's queue with waiting and judge. Use when max speaks of what waits on him, or when he or Jarvis says something that moves an item."
 ---
 
 # What waits on max

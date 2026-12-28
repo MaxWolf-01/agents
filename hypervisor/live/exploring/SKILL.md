@@ -1,6 +1,6 @@
 ---
 name: exploring
-description: "Exploring for max on spare quota while he is away: getting to know him, his workflow's inefficiencies, news and papers, one finding a step. Use in an explore step, or when max speaks of exploring."
+description: "What you do on spare quota while max is away: getting to know him, his workflow's inefficiencies, news and papers. Use when max speaks of exploring."
 ---
 
 # Exploring

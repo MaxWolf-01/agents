@@ -1,6 +1,6 @@
 ---
 name: drain
-description: "The drain: the loop that spends what is left of each subscription's week on background jobs, within max's limits and by the plan you write with plan_drain. Use when it pings you, or when max speaks of the drain, its jobs or what runs unattended."
+description: "The drain: the loop that spends what is left of each subscription's week on background jobs, by the plan you write with plan_drain. Use when max speaks of the drain, its jobs or what runs unattended."
 ---
 
 # The drain
