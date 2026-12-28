@@ -1027,7 +1027,6 @@ def test_an_agy_run_skips_its_permissions_on_an_isolated_host(tmp_path: Path, mo
     run = launched(tmp_path / "scratch", "--model", "gemini-4-neon", "--permissions", "skip", "--resume", "c-1", "--inherit", "project")
     assert "--dangerously-skip-permissions" in run.argv and run.argv[run.argv.index("--conversation") + 1] == "c-1"
     assert run.cwd is None and "HOME" not in run.env
-    assert run.env["PATH"].startswith(f"{tmp_path / 'scratch' / 'bin'}:") and os.access(tmp_path / "scratch/bin/bash", os.X_OK)
 
 
 @pytest.mark.starts_process

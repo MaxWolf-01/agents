@@ -42,8 +42,8 @@ def launch(ask: Ask) -> Launch:
             flags += ["--settings", json.dumps(gated_directory(ask))]
         flags += ["--agent", "run", "--disable-slash-commands"]
         env, cwd = {"HOME": str(ask.scratch / "home")}, ask.scratch / "work"
-    if "bare" not in ask:
-        env["PATH"] = plain_bash_path(ask.scratch)
+    else:
+        env = {"PATH": plain_bash_path(ask.scratch), "MODEL_RUNS_LOG": None}
     return Launch(["agy", *flags, "--input-format", "stream-json", "--output-format", "stream-json"], env, cwd,
                   lambda prompt: json.dumps({"event": "user", "message": {"content": prompt}}) + "\n")
 

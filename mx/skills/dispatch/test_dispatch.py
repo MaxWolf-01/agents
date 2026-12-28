@@ -1583,8 +1583,9 @@ def test_an_agy_worker_can_run_commands_and_write_files(tmp_path: Path, runner: 
 def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules(tmp_path: Path, runner: Path) -> None:
     """The worker reads the worker prompt and the asking rule as its system prompt, the skills
     worker-skills names and none other, and nothing of the user's agy config (their rules, plugins
-    and hooks), while its shell still finds the user's home; what the run built for it goes with
-    the run, and the user's own files stay."""
+    and hooks), while its shell still finds the user's home with default SIGHUP and without
+    MODEL_RUNS_LOG (even when the runner inherited it) and its own runs are still logged; what the
+    run built for it goes with the run, and the user's own files stay."""
     home = tmp_path
     config = home / ".gemini" / "config"
     (config / "rules").mkdir(parents=True)
@@ -1635,6 +1636,13 @@ def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules
     assert not (runner / "run-1.home").exists() and not (runner / "run-1.plugin").exists()
     assert (config / "AGENTS.md").read_text() == "max's own rules\n"
     assert (home / ".gemini" / "antigravity-cli" / "login").exists()
+    # Even when the runner itself inherited MODEL_RUNS_LOG, the worker sees it unset while its run still logs there.
+    custom_log = tmp_path / "custom-runs.jsonl"
+    run_worker(runner, claude=agy, run_id="run-2", harness="agy", DISPATCH_PLUGIN_DIR=str(plugin), MODEL_RUNS_LOG=str(custom_log))
+    lines2 = dict(line.split(": ", 1) for line in seen.read_text().splitlines()[:10])
+    assert lines2["model_runs_log"] == "unset", lines2
+    logged2 = [json.loads(line) for line in custom_log.read_text().splitlines()]
+    assert any(line["site"] == "worker" and line["ticket"] == "warm-preset" for line in logged2), logged2
 
 
 @pytest.mark.full_path
@@ -1649,7 +1657,7 @@ def test_a_real_agy_workers_shell_has_default_sighup_and_no_model_runs_log(tmp_p
         env["DBUS_SESSION_BUS_ADDRESS"] = env["KEYRING_BUS"]
     status = subprocess.run(["agy", "login", "--status"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     if status.returncode:
-        pytest.skip(f"agy finds no sign-in: `agy login --status` exited {status.returncode}: {status.stderr.strip()}")
+        pytest.skip(f"agy finds no sign-in (KEYRING_BUS: {env.get('KEYRING_BUS', 'none')}), `agy login --status` exited {status.returncode}: {status.stderr.strip()}")
     home = tmp_path / "home"
     (home / ".gemini").mkdir(parents=True)
     (home / "HOST.md").write_text("---\nisolated: true\n---\n")
