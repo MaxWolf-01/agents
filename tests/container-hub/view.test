@@ -6313,6 +6313,13 @@ def what_waits_is_skipped_put_off_done_and_taken_back(w: World) -> None:
     settles("esc closes them, the queue still open, and nothing put off", [0, 1, [second, third, first]],
             lambda: [stops.count(), v.locator("#queue-overlay.on").count(), v.evaluate(CARDS)])
     v.keyboard.press("l")
+    v.keyboard.press("j")
+    v.keyboard.press("Escape")
+    settles("esc with another item in hand closes the queue, whose times are closed when it is back", 0, v.locator("#queue-overlay.on").count)
+    v.keyboard.press("Control+Alt+Space")
+    v.keyboard.press("k")
+    settles("the second is in hand once more", [second, 0], lambda: [in_hand(w), stops.count()])
+    v.keyboard.press("l")
     v.keyboard.press("l")
     settles("l and l again put it off to the marked one", [[third, first], 1], lambda: [v.evaluate(CARDS), len(v.evaluate(OFF_LIST))])
     check("...as the off-list line says", True, bool(re.search(r"^The second call\? until .*0?9:00", v.evaluate(OFF_LIST)[0])))
@@ -6397,10 +6404,18 @@ def a_time_past_the_deadline_asks_first(w: World) -> None:
     put_off = asked.value.post_data_json
     check("...and taken once confirmed", ("life/followup:Rent", "later", True), (put_off["id"], put_off["act"], put_off.get("past_deadline")))
     settles("it is in hand again", "Pay the rent", lambda: in_hand(w))
+    v.route("**/api/later", lambda route: route.fulfill(json={"times": [{"name": n, "until": due + h * 3600} for n, h in
+            (("an hour", -8), ("tonight", -2), ("tomorrow", 10), ("three days", 60), ("a week", 160))]}))
+    v.keyboard.press("l")
+    settles("where tomorrow is past the deadline, the stop before it is marked", ["tonight"], lambda: v.locator("#queue-overlay .q-stop.likely").evaluate_all(NAMED))
+    with v.expect_request("**/api/queue") as asked:
+        v.keyboard.press("Enter")
+    check("...and Enter takes it", due - 2 * 3600, asked.value.post_data_json["until"])
+    settles("it is in hand once more", "Pay the rent", lambda: in_hand(w))
     v.keyboard.press("o")
     settles("marked done, it is said to be pending in lifelog still", ["Pay the rent done; still pending in lifelog"], lambda: v.evaluate(OFF_LIST))
-    v.unroute("**/api/hub")
-    v.unroute("**/api/queue")
+    for path in ("hub", "queue", "later"):
+        v.unroute(f"**/api/{path}")
 
 
 @scenario

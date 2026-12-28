@@ -3665,7 +3665,7 @@ function otherTime() {
   Q.later.input.focus();
 }
 const pastDeadline = (i, until) => i.due > now() && until > i.due;
-// The stop that is marked, which l takes: tomorrow, or the nearest before it where the deadline comes sooner.
+// The stop that is marked, which l and Enter take: tomorrow, or the nearest before it where the deadline comes sooner.
 const likely = (i, times) => [2, 1, 0].find((n) => times[n]?.until && !pastDeadline(i, times[n].until)) ?? 0;
 // One past the item's deadline is said first, and taken once it is asked for again.
 function putOff(i, until, after) {
@@ -3707,7 +3707,7 @@ function laterRow(i, after) {
 function laterKey(e, i, after) {
   if (!i || Q.later?.id !== i.id) return false;
   const act = { Escape: closeLater, l: () => putOffNamed(i, null, after), t: otherTime,
-    ...(Q.later.late && { Enter: () => putOff(i, Q.later.late, after) }) }[e.key]
+    Enter: () => (Q.later.late ? putOff(i, Q.later.late, after) : putOffNamed(i, null, after)) }[e.key]
     ?? (/^[1-5]$/.test(e.key) ? () => putOffNamed(i, e.key - 1, after) : null);
   if (act && !e.repeat) act();
   return !!act;
@@ -4040,7 +4040,7 @@ function drawOverlay(all) {
   let list = [];
   const next = advance(() => list, focusRoot);
   const box = qel("div", { className: "qc", role: "dialog", "aria-label": "what waits on you", tabindex: "0", "data-keys": "",
-    onkeydown: (e) => { if (e.key === "Escape" && !Q.later && !e.target.matches("textarea")) { e.preventDefault(); e.stopPropagation(); return closeQueue(); }
+    onkeydown: (e) => { if (e.key === "Escape" && !(Q.later && Q.later.id === Q.sel) && !e.target.matches("textarea")) { e.preventDefault(); e.stopPropagation(); return closeQueue(); }
       listKeys(e, list, { field: () => box.querySelector(".q-hand textarea, .q-card.current textarea"), after: next }); } });
   const body = qel("div", { className: "qc-body" });
   list = drawQueueView(body, all, focusRoot, { after: next });

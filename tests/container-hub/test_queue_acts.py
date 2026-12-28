@@ -7,6 +7,7 @@ import os
 import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from hypothesis import HealthCheck, given, settings
@@ -20,6 +21,7 @@ from hub.queue import signed
 
 command = bin_module("container-hub")
 
+REPO = Path(__file__).resolve().parents[2]
 ASKER = "efefefef-0000-4000-8000-000000000009"
 QUESTION, TODO, LANDLORD = f"{ASKER}/Q1", f"{ASKER}/A1", "life/followup:Reply to the landlord"
 RECORD = """---
@@ -107,6 +109,11 @@ def test_a_question_a_to_do_and_a_thing_of_his_life_take_each_act_and_give_it_ba
 def test_the_named_times_are_his_day(w: InProcess, now: str, expected: dict) -> None:
     times = acts.later_times(datetime.fromisoformat(now).timestamp())
     assert {name: at and local(at) for name, at in times.items()} == expected
+
+
+def test_the_talk_puts_off_to_the_same_names() -> None:
+    core = (REPO / "hypervisor/extension/src/talk/core.ts").read_text()
+    assert f"UNTIL = {json.dumps(list(acts.later_times(NOON)))} as const" in core
 
 
 def test_what_is_put_off_is_back_at_its_time(w: InProcess, typed: list[str]) -> None:
@@ -274,6 +281,8 @@ def test_an_act_by_id_alone_finds_the_peer_the_item_waits_on(w: InProcess, typed
     def request(host, method, target, headers, body, timeout):
         if target == "/api/token":
             return 200, None, json.dumps({"token": next(tokens)}).encode()
+        if target == "/api/hub":
+            return 503, {}, b""
         asked.append((host, method, target, headers["X-Hub-Token"], json.loads(body)))
         return (200, None, b'{"ok": true}') if headers["X-Hub-Token"] == "new" else (403, None, b"{}")
 
@@ -305,6 +314,7 @@ def test_a_review_hub_keeps_every_act_to_itself(w: InProcess, typed: list[str], 
     status, said = act(w, f"{THEIRS}/Q2", "skip")
     assert (status, said["mark"]["act"], w.hub.acts.review_marks("laptop", laptop)) == (200, "skip", {f"{THEIRS}/Q2": said["mark"]})
     assert (typed, marks(w)) == ([], {})
+    assert (act(w, TODO, "skip")[0], typed) == (200, [])
 
 
 @pytest.fixture
@@ -328,7 +338,8 @@ def shell(w: InProcess, typed: list[str], monkeypatch: pytest.MonkeyPatch, capsy
 
 def test_the_command_does_each_act_and_says_what_became_of_the_item(w: InProcess, typed: list[str], shell: Callable) -> None:
     assert shell(TODO, "later", "--until", "tomorrow") == (0, f"{TODO}: later until Fri 18 Dec 09:00\n", "")
-    assert shell(TODO, "done", "--word", "by phone", "--json")[1].startswith('{"sig": ')
+    mark = json.loads(shell(TODO, "done", "--word", "by phone", "--json")[1])
+    assert (mark["act"], mark["word"]) == ("done", "by phone")
     assert shell(TODO, "take-back") == (0, f"{TODO}: on the list again\n", "")
     assert typed == ["A1: done, by phone", "A1: not done after all, I take that back"]
     assert shell(LANDLORD, "later", "--until", "a week")[0] == 1
@@ -352,20 +363,14 @@ MOVES = st.lists(st.tuples(st.sampled_from([TODO, LANDLORD]), st.sampled_from([
 
 @settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(moves=MOVES)
-def test_after_any_acts_the_session_knows_done_from_not_done(w: InProcess, moves: list) -> None:
-    """What the session was last told of its to-do is what the hub holds of it, and an item is off the list exactly under
-    an act that takes it off."""
-    now, held, told = NOON, {TODO: {}, LANDLORD: {}}, []
-    items = {TODO: {"sig": "s"}, LANDLORD: {"sig": "s", "due": NOON + DAY}}
+def test_after_any_acts_the_session_knows_done_from_not_done(w: InProcess, typed: list[str], moves: list) -> None:
+    """What the session was last told of its to-do is what the hub holds of it, and nothing it was told twice."""
+    w.clock.now = NOON
+    write_json(w.hub.acts.marks_file(), {})
+    typed.clear()
     for key, body, later in moves:
-        now += later
-        w.clock.now = now
-        before = {k: v for k, v in w.hub.acts.standing({key: {"sig": "s", **held[key]}}, items).get(key, {}).items() if k != "sig"}
-        try:
-            held[key] = acts.acted(before, items[key], body, now)
-        except acts.Refused:
-            continue
-        told += [says["text"]] if (says := acts.told(key, before, held[key])) else []
-    assert (told[-1:] == ["A1: done"]) == (held[TODO].get("act") == "done")
-    assert all((mark.get("act") in ("skip", "later")) == ("until" in mark) for mark in held.values())
+        w.clock.tick(later)
+        w.hub.acts.act({"id": key, **body})
+    assert (typed[-1:] == ["A1: done"]) == (marks(w).get(TODO, {}).get("act") == "done")
+    assert all(told != before for before, told in zip(typed, typed[1:]))
 

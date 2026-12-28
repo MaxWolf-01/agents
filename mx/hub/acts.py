@@ -55,12 +55,15 @@ class Acts:
         items, key = waiting({"units": self.units.hub_view()["units"], "life": self.queue.life}), str(body.get("id"))
         if key in items:
             return self.act_on(body, items)
-        everywhere = dict(items)
-        for host in sorted(self.peers.sockets):
-            theirs = self.peers_items(host)
-            if key in theirs:
-                return self.on_peer(host, body)
-            everywhere |= theirs
+        for anew in (False, True):  # it may have come since a tab last read that peer
+            everywhere = dict(items)
+            for host in sorted(self.peers.sockets):
+                if anew:
+                    self.peers.read_anew(host, "/api/hub")
+                theirs = self.peers_items(host)
+                if key in theirs:
+                    return self.on_peer(host, body)
+                everywhere |= theirs
         return self.act_on(body, everywhere)  # which refuses it, naming all that waits
 
     def on_peer(self, host: str, body: dict) -> tuple[int, dict]:
