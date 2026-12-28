@@ -350,8 +350,8 @@ def test_a_trials_sides_are_held_against_each_other_by_his_remarks_and_what_he_s
     assert {t.name[-6]: t.tried for t in things} == {name: {"page-reader": sides[name]} if name in sides else {} for name in replies}
     lines = told(things, "page-reader").splitlines()
     assert lines[1].split() == ["ten-questions", "2", "1.50", "1.50", "50%", "9%-91%", "100%"] and lines[3].startswith("not on record")
-    assert lines[-2:] == ["ten-questions less strike-test: his remarks on a page -1.00, 95% interval -3.19 to +1.19",
-                          "ten-questions less strike-test: he sent back +0 points, 95% interval -98 to +98"]
+    assert lines[-2:] == ["ten-questions less strike-test: the user's remarks on a page -1.00, 95% interval -3.19 to +1.19",
+                          "ten-questions less strike-test: the user sent back +0 points, 95% interval -98 to +98"]
     assert "less" not in told(things, "model")
 
 
