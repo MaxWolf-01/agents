@@ -46,7 +46,7 @@ misses = 105
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/moves.py"]
-misses = 209
+misses = 205
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/queue.py"]
@@ -70,7 +70,7 @@ misses = 499
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/bin/hosts"]
-misses = 126
+misses = 125
 held_by = ["tests/hosts/*.test"]
 
 # What is left talks to git and to other hosts.
