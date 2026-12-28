@@ -184,8 +184,10 @@ try:
 
     drawing = fakes.page(laptop.home / "notes" / "drawing.html", f"<!doctype html><p>{random.Random(1).randbytes(20_000).hex()}</p>")
     looks = {"a page": fakes.served(drawing), "the index": "/api/hub", "a unit": f"/api/u/{SECOND}"}
-    first = {kind: request("GET", "/h/laptop" + url)[2] for kind, url in looks.items()}
     before = {kind: len(came(url)) for kind, url in looks.items()}
+    first = {kind: request("GET", "/h/laptop" + url)[2] for kind, url in looks.items()}
+    settles("(the first look's answers noted)", dict.fromkeys(looks, 1), lambda: {kind: len(came(url)) - before[kind] for kind, url in looks.items()})
+    before = {kind: n + 1 for kind, n in before.items()}
     again = {kind: request("GET", "/h/laptop" + url)[2] for kind, url in looks.items()}
     settles("looked at again unchanged, a page, the index and a unit bring no body over the laptop's socket", dict.fromkeys(looks, [0]),
             lambda: {kind: came(url)[before[kind]:] for kind, url in looks.items()})
