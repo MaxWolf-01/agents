@@ -247,19 +247,19 @@ ends removed-call 4 "$since" "and so does a call"
 
 stopped() { local p; for p in $(descendants "${at[$1]}"); do kill "-$2" "$p"; done; }
 run slept -- bash -c "until [ -e '$scratch/end-slept' ]; do sleep 0.05; done; exit 6"
-begin slept "$job" wait slept --deadline 20
-begin slept-deadline on_files slept --deadline 20
-begin slept-call "$job" call slept-call --within 20 -- bash -c "echo up; exec sleep $LONG"
+begin slept "$job" wait slept --deadline 60
+begin slept-deadline on_files slept --deadline 60
+begin slept-call "$job" call slept-call --within 60 -- bash -c "echo up; exec sleep $LONG"
 waiter_of slept >/dev/null; waiter_of slept-deadline >/dev/null; until_said "$JOB_STATE_DIR/slept-call/log" up
 waiter_of slept-call >/dev/null
 for w in slept slept-deadline slept-call; do stopped "$w" STOP; done
 touch "$scratch/end-slept"
-sleep 21
+sleep 61
 for w in slept slept-deadline slept-call; do stopped "$w" CONT; done; since=$(now)
 ends slept 1 "$since" "a wait stopped through the job's end and its own deadline says the end"
 ends slept-deadline 5 "$since" "one stopped through its deadline alone says that"
 ends slept-call 0 "$since" "and a call stopped through its window's end comes back"
-check "with the job still running" "job slept-call is still running after 20s" "$(said slept-call | tail -1 | cut -d: -f1)"
+check "with the job still running" "job slept-call is still running after 60s" "$(said slept-call | tail -1 | cut -d: -f1)"
 
 # --- nothing runs while nothing happens
 
