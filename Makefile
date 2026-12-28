@@ -70,6 +70,12 @@ check: packages node_modules $(EXTENSION)/node_modules
 # cores, processes beyond the performance threads use more CPU and finish no sooner. Only such a CPU
 # has cpu_core; on any other, auto gives one per thread.
 JOBS ?= $(shell taskset -c "$$(cat /sys/devices/cpu_core/cpus 2>/dev/null)" nproc 2>/dev/null || echo auto)
+# How many of those a full-path run starts where JOBS is not set: as many as there are CPUs idle over two seconds, and four at
+# least. Its checks drive real browsers and terminals, which are waited for by the clock in the end, and several runs side by
+# side on one machine, each with a process per thread, leave none of them the time.
+IDLE_JOBS = $(shell { cat /proc/stat; sleep 2; cat /proc/stat; } | awk -v most=$(JOBS) '/^cpu[0-9]/ { cpus++ } \
+  /^cpu / { idle = $$5 + $$6 - idle; all = $$2 + $$3 + $$4 + $$5 + $$6 + $$7 + $$8 + $$9 - all } \
+  END { cpus /= 2; if (most == "auto") most = cpus; n = int(cpus * idle / all); if (n < 4) n = 4; print (n > most ? most : n) }')
 # What `make test-affected` measures the change from: the merge-base of this tree with BASE.
 BASE ?= master
 # Every test run runs contained: in a PID namespace of its own (bubblewrap), so whatever it started ends
@@ -104,7 +110,7 @@ UV_COVERAGE = $(UV_RUN) --with pytest-cov
 RUFF = uvx --quiet ruff@0.17.0
 # worksteal: neighbouring checks take alike long, and the default scheduler hands a file's slow ones to one process.
 DIST = worksteal
-PYTEST = $(CONTAINED) $(UV_PYTEST) -n $(JOBS) --dist $(DIST)
+PYTEST = $(CONTAINED) $(UV_PYTEST) -n $(or $(FREE_JOBS),$(JOBS)) --dist $(DIST)
 # The test files a run is held to, where the command line names some: test runs their fast checks, test-full-path their
 # full-path ones. Never read from the environment, so an exported TESTS cannot narrow a release.
 TESTS = tests/ mx/ $(EXTENSION_FULL_PATH) $(BUN_FULL_PATH)
@@ -189,6 +195,10 @@ test-full-path: WITH_KEYRING_BUS = $(CURDIR)/tools/with_keyring_bus
 # Each process holds one check beyond the one it runs, in the order collected, which puts the longest, those under
 # tests/, first: a check of a minute handed out last would run alone.
 test-full-path: DIST = load --maxschedchunk 1
+# The checks' scratch files, off a disk where one write can wait seconds behind other runs' (/home on xmg19: 4.3 s for 2 kB),
+# longer than some of what they drive waits for its own files, such as a prompt for its session's record.
+test-full-path: export TMPDIR = /tmp
+test-full-path: FREE_JOBS = $(if $(filter file,$(origin JOBS)),$(IDLE_JOBS))
 test-full-path: packages $(EXTENSION)/node_modules node_modules
 	@: >$(TEST_LOG); py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '^$(EXTENSION)/.*\.ts$$'); \
 	bun=$$(printf '%s\n' $(TESTS) | grep '^mx/.*\.ts$$'); \
