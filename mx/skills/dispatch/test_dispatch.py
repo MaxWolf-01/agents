@@ -1637,6 +1637,57 @@ def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules
     assert (home / ".gemini" / "antigravity-cli" / "login").exists()
 
 
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_real_agy_workers_shell_has_default_sighup_and_no_model_runs_log(tmp_path: Path, runner: Path) -> None:
+    """In a real Antigravity worker, SIGHUP is not ignored and MODEL_RUNS_LOG is unset, while the
+    worker's own run is still logged."""
+    if shutil.which("agy") is None:
+        pytest.skip("no agy on PATH")
+    env = dict(os.environ)
+    if "KEYRING_BUS" in env:
+        env["DBUS_SESSION_BUS_ADDRESS"] = env["KEYRING_BUS"]
+    status = subprocess.run(["agy", "login", "--status"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    if status.returncode:
+        pytest.skip(f"agy finds no sign-in: `agy login --status` exited {status.returncode}: {status.stderr.strip()}")
+    home = tmp_path / "home"
+    (home / ".gemini").mkdir(parents=True)
+    (home / "HOST.md").write_text("---\nisolated: true\n---\n")
+    for entry in (Path.home() / ".gemini").iterdir():
+        if entry.name not in ("config", "GEMINI.md", "AGENTS.md"):
+            (home / ".gemini" / entry.name).symlink_to(entry)
+    seen = tmp_path / "seen"
+    message = tmp_path / "message.md"
+    message.write_text(
+        "This is an environment check, not a ticket. Do not read any files or commit anything.\n"
+        "Run this exact shell command once and reply done:\n"
+        f'{{ grep SigIgn /proc/self/status; printf "MODEL_RUNS_LOG=%s\\n" "${{MODEL_RUNS_LOG-unset}}"; }} > {seen}\n'
+    )
+    for var in ("MODEL_RUNS_LOG", "TMUX", "TMUX_PANE", "DISPATCH_CONTEXT", "DISPATCH_WORKLOG"):
+        env.pop(var, None)
+    env |= {
+        "HOME": str(home),
+        "TMUX_TMPDIR": str(tmp_path),
+        "DISPATCH_HARNESS": "agy",
+        "DISPATCH_PERMISSION_MODE": "skip",
+        "DISPATCH_EFFORT": "low",
+        "DISPATCH_PLUGIN_DIR": str(mx(tmp_path)),
+    }
+    work = tmp_path / "work"
+    work.mkdir()
+    done = subprocess.run(
+        ["bash", str(runner / "run-worker.sh"), str(message), "warm-preset", "gemini-4-neon", "run-1"],
+        cwd=work, capture_output=True, text=True, timeout=180, env=env,
+    )
+    assert done.returncode == 0, done.stderr
+    lines = seen.read_text().splitlines()
+    sigign = next(line.split()[-1] for line in lines if line.startswith("SigIgn:"))
+    assert int(sigign, 16) & 1 == 0, lines
+    assert "MODEL_RUNS_LOG=unset" in lines, lines
+    logged = [json.loads(line) for line in (home / "logs/agent/runs.jsonl").read_text().splitlines()]
+    assert any(line["site"] == "worker" and line["ticket"] == "warm-preset" for line in logged), logged
+
+
 def path_without(program: str, links: Path) -> str:
     """This machine's PATH less `program`: a directory that holds it, and often what dispatch needs beside it, is
     stood in for by one under `links` that links to everything else in it."""
