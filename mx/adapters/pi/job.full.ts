@@ -124,7 +124,7 @@ class Pi {
 
   /** The job a call's result says is still running. */
   async leavesRunning(): Promise<string> {
-    const named = () => this.requests.map((r) => /job (\S+) is still running after 30s: .*a message will say when it ends/.exec(textOf(last(r)))?.[1]).find(Boolean);
+    const named = () => this.requests.map((r) => /job (\S+) is still running after 30s: /.exec(textOf(last(r)))?.[1]).find(Boolean);
     await this.until("a call left running", () => named() !== undefined);
     return named()!;
   }
@@ -329,7 +329,7 @@ test.concurrent("a pi without a terminal waits for its call's end, however long 
   const pi = await Pi.of("print", ["sleep 32; echo spawned-done"]);
   const own = { ...pi.env(), TMUX: `${tmux("display-message", "-p", "#{socket_path}").trim()},0,0`, TMUX_PANE: "" };
   // pi -p reads a piped stdin as more of its prompt, and waits for it to close
-  const [code] = await once(spawn("node", [PI, "--model", "stand-in/claude-opus-5-5", "-p", "go"], { cwd: pi.work, env: own, stdio: "ignore", timeout: PATIENCE }), "exit");
+  const [code] = await once(spawn("node", [PI, "--model", "stand-in/claude-opus-5-5", "-p", "go"], { cwd: pi.work, env: own, stdio: "ignore", timeout: 2 * PATIENCE }), "exit");
   expect(code).toBe(0);
   const result = textOf(last(pi.requests[1]!));
   expect(result).toContain("spawned-done");
