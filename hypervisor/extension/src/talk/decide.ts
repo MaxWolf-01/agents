@@ -3,7 +3,6 @@
 
 import type { Decision, State } from "./core.ts";
 import { HYPERVISOR, itemOf, left, opensWith } from "./core.ts";
-import { outwardLines } from "./outward.ts";
 
 /** How many of the talk's last lines are read. */
 const LINES = 16;
@@ -54,9 +53,9 @@ export async function decide(state: State, { key }: { key: string }): Promise<De
 
 /** The request: what the talk is about, its last lines, and what is asked of them. Exported for its checks. */
 export function asked(state: State) {
-	const open = opensWith(state).filter((item) => !item.withheld);
+	const open = opensWith(state);
 	const told = [...open, ...state.answered.filter(({ id }) => !open.some((item) => item.id === id))];
-	const items = [...told, ...left(state).filter((item) => !item.withheld && !told.some(({ id }) => id === item.id))];
+	const items = [...told, ...left(state).filter((item) => !told.some(({ id }) => id === item.id))];
 	const hand = itemOf(state, state.current ?? state.pending?.answer.item);
 	const lines = state.lines.slice(-LINES);
 	const his = lines.filter((line) => line.who === "max" && line.n > state.taken && !state.asides.includes(line.n));
@@ -109,7 +108,7 @@ export function asked(state: State) {
 				]
 			: []),
 	];
-	const text = (role: string, parts: (string | false | undefined)[]) => ({ role, content: [{ type: "input_text", text: outwardLines(parts.filter(Boolean).join("\n"), "(something about his work)") }] });
+	const text = (role: string, parts: (string | false | undefined)[]) => ({ role, content: [{ type: "input_text", text: parts.filter(Boolean).join("\n") }] });
 	return { items: items.map(({ id }) => id), input: [text("developer", context), text("user", [...transcript, latest && `\nmax's latest words, which the questions are about: ${latest.n} "${latest.text.trim()}"`])], questions };
 }
 

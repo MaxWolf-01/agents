@@ -49,8 +49,8 @@ page or closing it ends the talk. The page's ? says how to hear the voice over a
   --hub SOCKET   the hub whose queue it is (default ~/.local/state/container-hub/hub.sock)
 
 The voice's maker hears the talk and is given what waits on you, reminders about your health and life included. OpenAI
-reads your words whichever voice it is, with OPENAI_API_KEY, which hv takes from your secrets where it is not set. What
-names helferline goes to none of them. Claude looks up what you ask, on the hypervisor's own sign-in.
+reads your words whichever voice it is, with OPENAI_API_KEY, which hv takes from your secrets where it is not set. Claude
+looks up what you ask, on the hypervisor's own sign-in.
 
 Each talk is kept, word for word, in $HV_STORE/talks/, and the page shows the last ones. The next talk remembers them, and
 does not bring up again what you answered or put off until something about it changes (settled.json there; delete it to
