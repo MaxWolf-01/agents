@@ -268,7 +268,7 @@ test.concurrent("a job's end that a /new session answers with a command waits fo
   expect(pi.inbox()).toEqual([]);
 }, 3 * PATIENCE);
 
-test.concurrent("a job that ended while its session was closed reaches it once it is resumed outside tmux, beside the prompt it is resumed with", async () => {
+test.concurrent("a job that ended while its session was closed reaches it once it is resumed outside tmux, as does the prompt it is resumed with", async () => {
   const pi = await Pi.of("resumed", [ON_WORD]);
   await pi.start();
   await pi.type("go");
@@ -282,8 +282,10 @@ test.concurrent("a job that ended while its session was closed reaches it once i
   const resumed = spawn("python3", ["-c", "import pty, sys; pty.spawn(sys.argv[1:])", "node", PI, "--model", "stand-in/claude-opus-5-5", "--session", session, "hello again"],
     { cwd: pi.work, env: { ...pi.env(), TERM: "xterm-256color" }, stdio: ["pipe", "ignore", "ignore"] });
   try {
-    const request = await pi.hears(job);
-    expect(request.messages.map(userText).map((text) => text.trim()).filter((text) => ["go", "hello again"].includes(text))).toEqual(["go", "hello again"]);
+    await pi.hears(job);
+    // Of the two, a slow start puts the message first, in a turn of its own.
+    const typed = (request: Request) => request.messages.map((m) => userText(m).trim()).filter((text) => ["go", "hello again"].includes(text));
+    await pi.until("a request that holds both", () => pi.requests.some((r) => typed(r).join() === "go,hello again" && told(r).join() === job));
   } finally {
     resumed.kill("SIGKILL");
   }
