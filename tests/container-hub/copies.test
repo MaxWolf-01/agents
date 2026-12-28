@@ -25,7 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (a HOME's environment, and what Claude Code leaves on disk)
-from check import check, finish, free_port  # noqa: E402
+from check import check, finish, free_port, until  # noqa: E402
 
 ENDED = "aaaaaaaa-0000-4000-8000-000000000001"  # ran on pc while the laptop read it, ended before the last pull
 IDLE = "bbbbbbbb-0000-4000-8000-000000000002"  # idle at the last pull, which the laptop never read
@@ -255,7 +255,12 @@ try:
     fakes.page(pc_copies / "laptop" / f"{USER}.pulled.json", json.dumps({"at": PULLED + 200, "home": str(laptop.home)}))
     processes += [pc.running(ENDED), pc.running(WORKING)]
     pc.start()
-    status, _, unit = request("GET", f"/h/{PC}/api/u/{ENDED}")
+
+    def from_pc(path: str) -> tuple:
+        """pc's own answer: while its hub takes too long over one, the relay answers with what pc last said."""
+        return until(lambda: None if (said := request("GET", f"/h/{PC}{path}"))[2].get("unreachable") else said, f"pc's hub to answer {path}")
+
+    status, _, unit = from_pc(f"/api/u/{ENDED}")
     check("once pc answers, its own hub shows the session forked on the laptop, from the fork record in its copy of the "
           "laptop, the latest fork where there are two, with what pc wrote after the point it started from, the turns of "
           "agents left out",
@@ -265,7 +270,7 @@ try:
                for route in ("type", "hand-off", "resume")]
     check("...and pc's hub types nothing into it, nor hands it off or resumes it", [(409, True)] * 3,
           [(status, "forked on laptop" in said.get("error", "")) for status, _, said in refused])
-    status, _, index = request("GET", f"/h/{PC}/api/hub")
+    status, _, index = from_pc("/api/hub")
     working = next((u for u in index["units"] if u["unit"] == WORKING), {})
     check("a session forked here that pc does not know of yet is marked so by the relay, from the laptop's own record",
           ("laptop", FORK, {"bytes": 0, "turns": 0}),
