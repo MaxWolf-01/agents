@@ -15,7 +15,7 @@ The `tracker` command owns every mechanical read and write of those files, and `
 
 All of a ticket's metadata is frontmatter, and the fields are `tracker get --help`'s; `tracker new --help` says what the ones a ticket is filed with hold. Three of them are judgments rather than bookkeeping:
 
-- **priority**: the agent's reading of how soon the ticket matters to the user, never their chore to rank.
+- **priority**: the agent's reading of how soon the ticket matters to the user, never their chore to rank: how important it seemed in the context it came up in, and how much emphasis and enthusiasm they put behind it. An idea they only mentioned is judged the same way, so it is not the lowest by rule.
 - **size**: the user's own time on it, never the agent's. XS under 15 minutes, S about 20, M about an hour, L half a day, XL several sessions.
 - **needs-user**: the user is in the loop for this one, so dispatch keeps it from a worker and their ruling is what lands it.
 
@@ -63,7 +63,7 @@ Every ticket file is written and committed in the agent repo's main checkout, on
 `tracker` decides which status may follow which and names the rule a refusal breaks. What they mean:
 
 - **proposed**: an agent filed it on its own reading, where whether the work is wanted at all is the user's call (friction a worker hit, a taste call, a guard the spec does not name), and nobody has promoted it yet; the turn that filed it names that call. Work an agent could do or dispatch now is filed `open` and dispatched (`/mx:dispatch`, Punts get filed, never buried). It waits off the frontier for a **triage** (`/mx:triage`), which drops it, merges it into another ticket, or promotes it to open; the user's own "build this" makes it open at once. Its brief says what it was cut from. It may record a problem, bug, inefficiency or research question without offering a solution.
-- **open**: ruled, and not yet built. A ticket the user asked for in conversation is ruled already, and so is a child of a ticket being cut (SLICING.md) and a proposal a triage promotes as bookkeeping (`/mx:triage`); silence is not a ruling.
+- **open**: ruled, and not yet built. A ticket the user asked for in conversation is ruled already, and so is an idea of theirs that they only mentioned, whose brief quotes their words, a child of a ticket being cut (SLICING.md) and a proposal a triage promotes as bookkeeping (`/mx:triage`); silence is not a ruling.
 - **claimed**: a session holds it, a worker resumed to revise included. Where several run at once, one agent is the sole claim-writer.
 - **review**: the work is finished and waits for the user's **ruling**, made on the calls the landing shows them, or as a line in chat. Which tickets in review unblock their dependents is `tracker frontier --help`'s.
 - **done**: the user's accept, given or standing, and nothing less: the ticket's work has reached the branch the user's accept merges it into, for a child the branch above its parent, which the parent's accept brings it to. A listed repo is read the same way, its trunk standing in for the branch the work lands on. A ticket with no code (no range in `diff:` and no branch in any of its repos) is done on the user's ruling once every child ticket is; a ticket the user is in the loop for (`needs-user`), with no branch to merge, at the ruling itself. Each travels the same statuses to get there.

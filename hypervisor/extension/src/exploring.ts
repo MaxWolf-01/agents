@@ -185,9 +185,9 @@ export function exploring(pi: ExtensionAPI, config: RunConfig): void {
 	pi.on("agent_start", () => fire("start"));
 	pi.on("agent_settled", () => fire("settled"));
 
-	/** What the run has cost since `since`, in the cap's tokens; `undefined` when there is no usage log to count from. */
-	const spent = (since: string): number | undefined => {
-		const cost = costSince(config.usage, since);
+	/** What the run has cost since `since`, in the cap's tokens, or its turns alone; `undefined` when there is no usage log to count from. */
+	const spent = (since: string, role?: "main"): number | undefined => {
+		const cost = costSince(config.usage, since, role);
 		return cost === undefined ? undefined : Math.round(cost / OPUS_INPUT);
 	};
 
@@ -223,10 +223,12 @@ export function exploring(pi: ExtensionAPI, config: RunConfig): void {
 				const before = spent(current.started) ?? 0;
 				stopped = stopBefore(current, before, replied, Date.now()) ?? "";
 				if (stopped) break;
+				const own = spent(current.started, "main") ?? 0;
 				const done = await step(ctx, stepMessage(request, current.taken + 1, before, replied, Date.now()));
 				current.taken++;
 				const after = spent(current.started);
-				const tokens = (after ?? before) - before;
+				// The memory writes its summaries in the background, some of an earlier turn, max's among them, while the step is in flight.
+				const tokens = (spent(current.started, "main") ?? own) - own;
 				await journal({ run: current.started, step: current.taken, ...(current.taken === 1 && request.direction ? { direction: request.direction } : {}), finding: done.finding, tokens, ...(done.error ? { error: done.error } : {}) });
 				ctx.ui.notify(`explore step ${current.taken} of ${request.steps}, ${tokens} tokens: ${done.error ? `failed: ${done.error}` : done.finding}`, done.error ? "error" : "info");
 				if (done.error) {

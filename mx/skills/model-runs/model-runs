@@ -34,8 +34,8 @@
 #           nothing in it can ask there: an agy that is not signed in fails.
 #           --json prints the run's result object instead of the answer text,
 #           for a caller that reads the session id or the cost itself: result,
-#           session_id, num_turns, usage, is_error and subtype on every base
-#           harness.
+#           session_id, num_turns, usage, is_error, subtype and cost_usd, the
+#           line's, on every base harness.
 #           A run that ends without a result (killed, crashed, cut off) still
 #           gets its line: `end` says `no result`, `tokens` are summed from
 #           the messages that did arrive, `cost_usd` is null, and `printed`
@@ -57,7 +57,7 @@
 #           --inherit nothing with one --writes and at least one --command, or
 #           --inherit project or user with --permissions skip; and none of
 #           --reads, --hides, --refuse, --web, --schema, --prompt, --session, --fork,
-#           --unsaved, --append-system-prompt, --plugin or --no-subagents
+#           --unsaved, --append-system-prompt, --plugin, --no-subagents or --no-hooks
 #           holds there.
 #   What a run needs:
 #     --model <m>, --effort <e>
@@ -97,6 +97,7 @@
 #     --refuse <pattern>   a command refused although a --command lists it
 #     --web             it may search the web and fetch pages
 #     --no-subagents    it starts no subagent
+#     --no-hooks        no hook of what it loads runs, the plugins' included
 #     --short-cache     the calls come close together, so the prompt cache need not outlive a few minutes
 #     --apart           a session of its own, though the caller runs in one:
 #                       the variables that name the caller's are kept from it
@@ -136,7 +137,9 @@
 #   cost_usd, api_s   this run's cost and API time. claude reports a resumed
 #             session's running total, so a run's share is that total minus
 #             the session's total on its previous line in this log; a run
-#             that ended without a result leaves its cost to the next run's
+#             that ended without a result leaves its cost to the next run's.
+#             On a session's first line the cost is the run's own by its
+#             usage, since the total of a fork can hold its original's
 #   session_cost_usd, session_api_s   the running totals claude reported
 #             agy reports no cost and no API time, so all four are null
 #   duration_s, turns   this script's clock; the turns claude reported, or
@@ -202,7 +205,7 @@ run() {
             --because) because=${2:-}; [[ $because =~ ^(first|findings|comments|checks|unblocked|handoff|cut-off)$ ]] || die "--because takes first, findings, comments, checks, unblocked, handoff or cut-off, not ${because:-nothing}"; shift 2 ;;
             --timeout) timeout=${2:-}; [[ $timeout =~ ^[1-9][0-9]*$ ]] || die "--timeout takes a whole number of seconds"; shift 2 ;;
             --json)    json=1; shift ;;
-            --bare|--web|--unsaved|--no-subagents|--short-cache|--apart) needs+=("$1"); shift ;;
+            --bare|--web|--unsaved|--no-subagents|--no-hooks|--short-cache|--apart) needs+=("$1"); shift ;;
             --) die "run takes what the run needs, not a command line after --: model-runs --help lists the needs" ;;
             --*)
                 [ $# -gt 1 ] || die "$1 takes a value"

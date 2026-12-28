@@ -26,7 +26,7 @@ FLAGS = {
 HOLDS_TO = ("reads", "hides", "writes", "command", "refuse", "web")
 RULES = {"command": "Bash({})", "refuse": "Bash({})", "writes": "Edit(/{}/**)", "hides": "Read(/{}/**)"}
 # The needs another need's flags or the environment carry.
-CARRIED = ("plugin", "command-timeout", "no-subagents", "short-cache", "apart")
+CARRIED = ("plugin", "command-timeout", "no-subagents", "no-hooks", "short-cache", "apart")
 # `--tools ""` and `--setting-sources ""` name what to load, and `--safe-mode` turns every customisation off, so a
 # tool or customisation a later Claude Code adds stays out too.
 BARE = ["--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--disable-slash-commands"]
@@ -72,6 +72,7 @@ def inherited(source: str, ask: Ask) -> list[str]:
     (https://code.claude.com/docs/en/memory, AGENTS.md)."""
     users = source == "user"
     settings = ({} if users else {"autoMemoryEnabled": False}) | ({"permissions": {"deny": ["Agent"]}} if "no-subagents" in ask else {})
+    settings |= {"disableAllHooks": True} if "no-hooks" in ask else {}
     if source == "project":
         settings["claudeMdExcludes"] = [str(Path.home() / ".claude/CLAUDE.md")]
     return ["--setting-sources", {"user": "user,project,local", "project": "project", "nothing": ""}[source],

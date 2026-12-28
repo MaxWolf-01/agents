@@ -40,13 +40,13 @@ The [reading list](../resources/README.md) has everything collected in December 
 
 ## On your machine
 
-This is max's own setup, public the way dotfiles are: look at what is in it, take what you like and change the rest.
+This is my own setup, public the way dotfiles are: look at what is in it, take what you like and change the rest.
 Your coding agent can do that with you.
 
 - **The plugin alone** brings the skills, the commands and the hooks.
   It does not bring the standing instructions, which say when to file a ticket, prototype or dispatch, and what may merge unasked; without them an agent uses a skill you name and does not work this way by itself.
 - **The whole setup** is a clone at `~/repos/github/MaxWolf-01/agents`, the path its files name.
-  Have your agent go through [`base-harness/`](../base-harness) and the directory of your base harness ([`claude/`](../claude), [`agy/`](../agy)) with you before anything is installed: they introduce max as the user, and `claude/settings.json` names paths of max's machines and turns permission prompts off.
+  Have your agent go through [`base-harness/`](../base-harness) and the directory of your base harness ([`claude/`](../claude), [`agy/`](../agy)) with you before anything is installed: they introduce me as the user, and `claude/settings.json` names paths of my machines and turns permission prompts off.
   Then [`mx/adapters/install`](adapters/install) `claude`, `agy` or `pi` puts the instructions, the settings and the plugin where that base harness loads them, and keeps each file it replaces.
 
 It runs on Linux, on the tools `mx-check` lists, and installs none of them.
@@ -55,7 +55,7 @@ A project needs a setup command before its first worker (`dispatch --help`, `--s
 
 **The `agent/` directory** of a project holds its tickets, research and session records.
 It is a git repo of its own that the project's repo ignores, so all of it is tracked and none of it is in the source's history.
-To spare each project a second repo on GitHub, max pushes them all to one private repo, each to a branch of its own that is never merged:
+To spare each project a second repo on GitHub, I push them all to one private repo, each to a branch of its own that is never merged:
 
 ```bash
 git -C agent remote add origin git@github.com:<you>/agent-repos.git
@@ -64,12 +64,12 @@ git -C agent push -u origin HEAD:<project>
 
 In such a project every session you sit at writes its session page, which other model calls narrate on your subscription, and commits the page's turns there.
 
-Three parts fit max alone until you change them:
+Three parts fit me alone until you change them:
 
 - **`pick-model`** says which model a piece of work goes to, and passes over a subscription whose week is used up.
-  How much is used it asks [`clawd`](https://github.com/MaxWolf-01/dotfiles/blob/master/bin/clawd), a script for max's own accounts; without that script it names the default model for the kind of work, whatever is left.
-- **The retro**, which reads your sessions for the friction that recurs, calls its user max in its prompts, and its page sorts what it finds by max's projects.
-- **The house style**, which `/mx:show` gives every page, is the look max likes and uses for their own tools and sites, in several colour schemes.
+  How much is used it asks [`clawd`](https://github.com/MaxWolf-01/dotfiles/blob/master/bin/clawd), a script for my own accounts; without that script it names the default model for the kind of work, whatever is left.
+- **The retro**, which reads your sessions for the friction that recurs, labels each finding on its page with the part of the code it is about, and knows my projects by name there.
+- **The house style**, which `/mx:show` gives every page, is the look I like and use for my tools and sites, in several colour schemes.
 
 ## Layout
 
@@ -111,6 +111,7 @@ Three parts fit max alone until you change them:
 - `ratings`: rate a folder of files or texts one at a time in the browser.
 - `notify`: a desktop notification that stays up while something waits on you, with a button to its tmux session.
 - `sessions`: what this machine's sessions are and do. `sessions id` prints the id mx gave the one it runs in, whose code, its first four signs or a few more, you call it by; `sessions records` finds one on any machine by its id, a name it has or had, or a context's id, and `sessions free` lets a second window go on with it.
+- `idle-caches`: keep the prompt cache of a session alive for about four hours after its last turn, so that going on with it does not write its whole context anew, and show what that cost; it needs a timer that runs `idle-caches renew` every five minutes.
 - `session-index`: name, tag and search past Claude Code sessions.
 - `ccx`, short for `extract-conversation.py`: a Claude Code session's conversation as text, without its tool calls.
 - `gh-asset`: upload an image for a GitHub PR or issue.
@@ -263,7 +264,7 @@ A `SKILL.md` that holds in any chat, with no tickets, session page or dispatch.
 | [`/mx:unslop`](skills/unslop/SKILL.md) | the writing-for-humans pass over a file, a diff or a message |
 | [`/mx:verify`](skills/verify/SKILL.md) | make a change fully verifiable |
 | [`/mx:wait-what`](skills/wait-what/SKILL.md) | that did not land; re-pitch it in plain language |
-| [`/mx:wizard`](skills/wizard/SKILL.md) | a bash wizard that walks a human through steps only they can do |
+| [`/mx:walkthrough`](skills/walkthrough/SKILL.md) | take the user through steps only they can do, one at a time in the chat |
 | [`/mx:writing-for-agents`](skills/writing-for-agents/SKILL.md) | writing documents agents read: skills, AGENTS.md, tickets |
 | [`/mx:writing-for-humans`](skills/writing-for-humans/SKILL.md) | writing artifact text read cold: docs, comments, UI copy, commits |
 
@@ -291,7 +292,7 @@ The workflow's own machinery.
 | [`/mx:triage`](skills/triage/SKILL.md) | the proposed tickets grouped by cause, and only the design calls put to you |
 | [`/mx:retro`](skills/retro/SKILL.md) | the repo's living report, kept by a retro that runs once its repos have taken enough merges |
 | [`/mx:handoff`](skills/handoff/SKILL.md) | compact the session into a file a fresh one starts from |
-| [`/mx:pickup`](skills/pickup/SKILL.md) | start a session from a handoff |
+| [`/mx:pickup`](skills/pickup/SKILL.md) | start a session from a handoff; what you raised in the one before and nobody took up becomes a ticket |
 | [`/mx:wrap`](skills/wrap/SKILL.md) | close a session |
 | [`/mx:codex`](skills/codex/SKILL.md) | a second opinion from a different model family |
 | [`/mx:tmux`](skills/tmux/SKILL.md) | run what might not come back on its own in tmux |
