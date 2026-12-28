@@ -278,8 +278,9 @@ class Pi(Real):
 
     @classmethod
     def sets_up(cls, home: Path, url: str) -> dict[str, str]:
-        (repo := home / "repos/github/MaxWolf-01/agents").parent.mkdir(parents=True)
-        repo.symlink_to(ROOT)
+        (repo := home / "repos/github/MaxWolf-01/agents").mkdir(parents=True)
+        for one in ROOT.iterdir():
+            (repo / one.name).symlink_to(home / "mx" if one.name == "mx" else one)
         base_harness.ADAPTERS["pi"].Install().run()
         model = {"id": "claude-opus-5-5", "name": "stand-in", "reasoning": False, "input": ["text", "image"], "contextWindow": 200000, "maxTokens": 8000,
                  "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}}
@@ -316,7 +317,8 @@ def unhurried(mx: Path) -> None:
     have elsewhere, which a busy machine takes to start one."""
     shutil.copytree(ROOT / "mx", mx, ignore=shutil.ignore_patterns("node_modules", "__pycache__", ".hypothesis"))
     for path, limit, longer in (("hooks/hooks.json", r'"timeout": \d+', '"timeout": 120'), ("hooks.json", r'"timeout": \d+', '"timeout": 120'),
-                                ("hooks/record_hook.py", r"(?m)^DEADLINE = \d+", "DEADLINE = 100")):
+                                ("hooks/record_hook.py", r"(?m)^DEADLINE = \d+", "DEADLINE = 100"),
+                                ("adapters/pi/session.ts", r"(?m)^const DEADLINE = \d+_000", "const DEADLINE = 120_000")):
         text, found = re.subn(limit, longer, (mx / path).read_text())
         assert found, f"{path} sets no limit"
         (mx / path).write_text(text)

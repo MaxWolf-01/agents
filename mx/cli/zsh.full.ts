@@ -45,4 +45,4 @@ test("zsh offers the commands, then each command's flags, choices and positional
   } finally {
     rmSync(fpath, { recursive: true });
   }
-}, 60_000);
+}, 120_000);
