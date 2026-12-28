@@ -34,7 +34,7 @@ export function viewFrom(kept: string | null): View {
 
 export const viewChanged = (view: View): boolean => JSON.stringify({ ...view, hidden: [...view.hidden].sort() }) !== JSON.stringify(VIEW);
 export const projectOf = (u: Pick<Placed, "project">): string => u.project || "no project";
-export const viewGroup = (view: View, u: Placed): string => (view.group === "host" ? u.host : view.group === "project" ? projectOf(u) : "");
+export const viewGroup = (view: View, u: Pick<Placed, "host" | "project">): string => (view.group === "host" ? u.host : view.group === "project" ? projectOf(u) : "");
 export const inView = (view: View, u: Placed): boolean => !view.hidden.includes(`host:${u.host}`) && !view.hidden.includes(`project:${projectOf(u)}`);
 
 /** Nothing reaches a unit whose host does not answer, so it has no number. */

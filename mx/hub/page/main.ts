@@ -7,11 +7,16 @@ import { createWorkspace, createDocument, layout as L } from "__TRELLIS__/index.
 import * as Hosts from "./hosts.ts";
 import { keyOf, peerOf } from "./hosts.ts";
 import * as Rail from "./rail.ts";
-import { keepsPin, projectOf, SORTS, VIEW } from "./rail.ts";
+import * as Rows from "./rows.ts";
+import * as Bar from "./viewbar.ts";
+import { ACT_ICONS } from "./icons.ts";
+import { contextUse, label as labelled, limitsList, rings, weekUse } from "./limits.ts";
+import * as Finding from "./finding.ts";
+import { copyWords, forkedWords, forkTitle, mark, notAnswering, paneRefusal, releasedWords, resumable, resumeTitle, runs, silent, stateShown, unreadJobs, watchers } from "./sessions.ts";
 import { agentHours, dollarsExplained, givenBack, HOURS_UI, unheard } from "./hours.ts";
 import { mount } from "./mount.ts";
-import { clock, DAY_CLOCK, dayClock, WEEK } from "./times.ts";
-import { merged, NOT_READ, visitedAt, withNumbers } from "./reading.ts";
+import { ago as agoAt, clock, dayClock, shortTime, WEEK } from "./times.ts";
+import { merged, NOT_READ, shownOf, vid, visitedAt, withNumbers } from "./reading.ts";
 
 const RESTART = "__RESTART__"; // the hub writes in the command that brings it back
 const CODE = "__CODE__"; // the version of the code this tab runs, as the hub names it (newCode)
@@ -63,8 +68,6 @@ const unanswered = () => (read.hosts ?? []).filter((h) => h.unreachable);
 const PEER_WAIT = 1500;
 const late = new Set();
 const silentHosts = () => unanswered().filter((h) => peerReads.has(h.host) || late.has(h.host));
-const silent = (host, slow) => `${host} ${slow ? "answers too slowly" : "does not answer"}`;
-const notAnswering = (host, { at, slow }) => `${silent(host, slow)}${at ? `; as read at ${dayClock(at * 1000)}` : ""}`;
 
 let ws = null;
 let codeDue = false; // a tab that runs other code than the hub serves now; read by mayReloadTab, which a change the hub answers while the tab first reads it calls
@@ -324,11 +327,7 @@ async function fill() {
 // and its place in the search. The index goes over the details, which are read only when they change.
 function derive() {
   if (read.units.some((u) => u.unit === foundUnit)) foundUnit = null; // a unit now, resumed or a page opened in it
-  const sought = foundUnit && details.get(foundUnit);
-  const units = [...read.units, ...(sought ? [{ ...sought, number: null, found: true }] : [])]
-    .filter((u) => !hiddenAccounts.has(u.account)).map((u) => ({ ...details.get(u.unit), ...u }));
-  // every unit's members in one list, each knowing its unit, which is what the layout and the keys walk
-  state = { ...read, units, members: units.flatMap((u) => (u.members ?? []).map((m) => ({ ...m, id: vid(u.unit, m.id), mid: m.id, group: u.unit }))) };
+  state = shownOf(read, details, { hidden: hiddenAccounts, sought: foundUnit });
   for (const p of pending) p.change(state);
   renumber(state);
   // a turn record written in the unit you are in is one you see as it lands; unvisited, it would number the unit 1
@@ -350,8 +349,6 @@ function toggleAccount(account) {
 const renumber = (s) => { s.units = Rail.ordered(s.units, railView); };
 // This browser profile's own.
 let railView = Rail.viewFrom(localStorage.getItem("hub:rail-view"));
-const viewGroup = (u) => Rail.viewGroup(railView, u);
-const viewChanged = () => Rail.viewChanged(railView);
 function setView(change) {
   railView = { ...railView, ...change };
   localStorage.setItem("hub:rail-view", JSON.stringify(railView));
@@ -360,21 +357,9 @@ function setView(change) {
 }
 
 const unit = (key) => state.units.find((u) => u.unit === key);
-// A page two orchestrators opened is a member of each unit under one id; in the layout, where a view's id is
-// unique, it is a view of each.
-const vid = (U, mid) => `${U}~${mid}`;
 const numbered = () => state.units.filter((u) => u.number);
 const shown = (m) => !m.closed;
-const fresh = (u) => Rail.fresh(u, current);
 const needs = (u) => Rail.needs(u, current);
-// A session's `job run --tty` job that waits on what you type into it, in words: where its status line goes, on the rail.
-const waitsWords = (u) => `job ${u.tty_job.job} waits for you: ${u.tty_job.command}`;
-const saidLine = (u) => (u.tty_job ? waitsWords(u) : u.status_line);
-// A session's running jobs, runs and watchers apart (container-hub's docstring defines both).
-const runs = (u) => (u?.background ?? []).filter((r) => !r.watcher);
-const watchers = (u) => (u?.background ?? []).filter((r) => r.watcher);
-// Why a session's jobs could not be read, in words, which leaves those above as last read; null where they were.
-const unreadJobs = (u) => u?.jobs_unread && !u.unreachable ? `its jobs could not be read, so it may wait on one that does not show: ${u.jobs_unread}` : null;
 // A page is named by its artefact; the unit already says which ticket it works on. A diff page's artefact is the
 // ticket's diff, so it is named "review" or "diff" first, which a narrow tab keeps.
 const shortTitle = (m) =>
@@ -704,7 +689,6 @@ async function forceAside(U) {
   asideArmed = null;
   asideSaid(U, unit(U)?.title ?? U, await post(hostOf(U), "/api/dismiss", { unit: U, force: true }), true);
 }
-const resumable = (u) => u.state === "ended" && u.session && !u.unreachable && !u.forked && !u.released && !u.indexed;
 // Back from those set aside: resumed where its session was closed and can be, else into the numbers, or among the ended.
 function bringBack(U) {
   const u = unit(U);
@@ -1632,67 +1616,15 @@ addEventListener("pointermove", (e) => (e.buttons & 1) || released(), true); // 
 function render() {
   drawConn();
   if (!ws) return;
-  const unitRow = (u) => {
-    const box = Object.assign(document.createElement("div"), { className: `unit${u.number ? "" : " quiet"}${u.unlisted ? " unlisted" : ""}` });
-    box.dataset.unit = u.unit;
-    if (arrivals.has(u.unit)) { // drawn anew mid-wash, it goes on where it was
-      box.classList.add("landed");
-      box.style.animationDelay = `${-(performance.now() - arrivals.get(u.unit))}ms`;
-      box.addEventListener("animationend", () => arrivals.delete(u.unit));
-    }
-    const b = document.createElement("button");
-    b.className = `nav${u.unit === current ? " current" : ""}`;
-    const key = u.number && u.number < 10, closable = !paneRefusal(u), pinnable = keepsPin(u);
-    b.innerHTML = `<span class="mark"></span><span class="name"></span><span class="badges"></span><kbd class="cap"></kbd><span class="icons"></span>`;
-    drawMark(b.querySelector(".mark"), u);
-    b.querySelector(".name").textContent = u.title;
-    if (key) Object.assign(b.querySelector(".cap"), { textContent: u.number, title: `ctrl+alt+${u.number}` });
-    const { badges, facts } = rowIcons(u);
-    b.querySelector(".badges").append(...badges);
-    b.querySelector(".icons").append(...facts);
-    if (u.session) b.dataset.session = u.session;
-    else b.dataset.loose = "";
-    b.onclick = () => frameUnit(u.unit);
-    box.append(b);
-    const tools = Object.assign(document.createElement("span"), { className: "tools" });
-    if (pinnable) {
-      const pin = iconButton("pin", u.place ? `pinned to ${u.place}: click to unpin` : "pin to the first free place on top (ctrl+alt+p, then a number, picks the place)",
-        () => togglePin(u.unit));
-      pin.classList.toggle("on", !!u.place);
-      tools.append(pin);
-    }
-    if (closable) {
-      const x = Object.assign(document.createElement("button"), { className: "close", textContent: "✕",
-        title: "kill every tmux pane this session runs in, its shell too; a second click confirms (ctrl+alt+x)" });
-      x.onclick = () => paneKey(closePanes, u.unit);
-      tools.append(x);
-    }
-    if (tools.childElementCount) box.append(tools);
-    if (u.dismissed) box.append(asideActs(u));
-    else if (resumable(u)) {
-      const resume = Object.assign(document.createElement("button"), { className: "resume", textContent: "resume",
-        title: resumeTitle(u) });
-      resume.onclick = () => paneKey(resumeIn, u.unit);
-      box.append(resume);
-    }
-    if (u.unreachable && u.copy && !u.forked) {
-      const fork = Object.assign(document.createElement("button"), { className: "resume", textContent: `fork onto ${home}`,
-        title: forkTitle(u) });
-      fork.onclick = () => paneKey(forkIn, u.unit);
-      box.append(fork);
-    }
-    return box;
-  };
   railDue = pressing;
   if (!pressing) {
     drawUsage();
-    const unread = new Map(read.units.filter(unreadJobs).map((u) => [u.host ?? home, u.jobs_unread]));
-    const said = [...unread].map(([host, why]) => `the jobs on ${host} could not be read: ${why}`).join("\n");
+    const said = Rows.jobsUnread(read.units);
     if ($("jobs-unread").textContent !== said) $("jobs-unread").textContent = said;
     landStarts();
     const hits = found();
-    if (hits) listFound(hits, unitRow);
-    else listUnits(unitRow);
+    if (hits) listFound(hits);
+    else listUnits();
     drawView();
   }
   drawPeek();
@@ -1719,196 +1651,41 @@ function render() {
   drawPhone();
 }
 
-// A unit's state as a mark: a ring idle, turning while it works, filled where it needs you or waits on a run, red while
-// it is blocked in its terminal, two rings where it is ready to hand off. Nothing for an ended session.
-function drawMark(mark, u) {
-  for (const k of ["state", "needs", "runs", "handoff", "ttyJob", "unreachable", "jobsUnread"]) delete mark.dataset[k];
-  mark.title = "";
-  if (!u?.state || u.state === "ended") return;
-  mark.dataset.state = u.state;
-  if (u.unreachable) mark.dataset.unreachable = "";
-  const why = needs(u), waits = runs(u);
-  if (why) mark.dataset.needs = "";
-  const waiting = u.state === "idle" && waits.length;
-  if (!why && waiting) mark.dataset.runs = "";
-  const unread = unreadJobs(u);
-  if (!why && !waiting && unread) mark.dataset.jobsUnread = "";
-  mark.title = why ? `needs you: ${why.join(", ")}` : waiting ? `waiting on ${waits.map((r) => r.what).join("; ")}`
-    : u.state === "idle" ? "idle, nothing on its page waits on you"
-    : [STATE_WORDS[u.state] ?? u.state, u.waiting_for].filter(Boolean).join(": ");
-  const ready = u.state === "idle" && u.handoff?.offer === "hand-off" && !u.handoff.behind && !u.handoff.unheard;
-  if (ready && !("jobsUnread" in mark.dataset)) mark.dataset.handoff = "";
-  if (ready) mark.title += "; ready to hand off";
-  if (unread) mark.title += `; ${unread}`;
-  if (u.tty_job) { // the purple dot alone, whatever else the state's own marks would draw; their words stay in the title
-    for (const k of ["needs", "runs", "handoff", "jobsUnread"]) delete mark.dataset[k];
-    mark.dataset.ttyJob = "";
-    mark.title = `${waitsWords(u)}; ${mark.title}`;
-  }
-  if (u.unreachable) mark.title = `${notAnswering(u.host, u.unreachable)}, when it was ${mark.title}`;
+// What the rail draws from, and what a click on it does (rows.ts).
+const folded = new Set((() => { try { return JSON.parse(localStorage.getItem("hub:folded")) ?? []; } catch { return []; } })()); // this browser profile's
+const railNow = () => ({ home, hosts: read.hosts ?? [], silent: silentHosts(), units: state.units, current, view: railView, starts: [...starts.values()], folded,
+  endedUnfolded, leaving: new Set(leaving.keys()), arrived: new Map([...arrivals].map(([U, at]) => [U, performance.now() - at])), answering: answering(),
+  moving: hostMoving.moving?.what ?? null, now: now() });
+const drawnRows = (rows) => rows.map((row) => mount(row, onRail));
+$("rail").addEventListener("animationend", (e) => arrivals.delete(e.target.dataset?.unit));
+function fold(id) {
+  if (!folded.delete(id)) folded.add(id);
+  localStorage.setItem("hub:folded", JSON.stringify([...folded]));
+  render();
+  foldOf(id)?.focus({ preventScroll: true });
 }
-
-// Shows `text`; a click copies `value` where there is one, and goes no further: the row it sits in stays put.
-function copyable(el, text, value, title) {
-  Object.assign(el, { textContent: text, title });
-  if (!value) return el;
-  el.dataset.copy = value;
-  el.onclick = (e) => { e.stopPropagation(); copy(value, window, el); };
-  return el;
-}
-
-// The rail's list: the units pinned on top, in their places, then the rest as the view orders and groups them; under
-// them the hosts that do not answer, the loose pages, the ended, and last the units set aside, the latest used first.
-// A click on a section's heading, or Enter on it, folds it to its heading and the count of its rows, and unfolds it
-// again; this browser profile keeps which are folded.
-const folded = new Set((() => { try { return JSON.parse(localStorage.getItem("hub:folded")) ?? []; } catch { return []; } })());
-function section(id, label, rows, count = rows.length) {
-  const shut = folded.has(id) && count > 0;
-  const h = Object.assign(document.createElement("h2"), { className: "section" });
-  h.dataset.section = id;
-  const b = Object.assign(document.createElement("button"), { type: "button", className: "fold",
-    title: shut ? `${count} folded away: a click shows them` : "a click folds this away to its heading" });
-  b.setAttribute("aria-expanded", String(!shut));
-  b.append(span("label", label), ...(shut ? [span("count", String(count))] : []));
-  b.onclick = () => {
-    if (!folded.delete(id)) folded.add(id);
-    localStorage.setItem("hub:folded", JSON.stringify([...folded]));
-    render();
-    document.querySelector(`#rail h2[data-section="${CSS.escape(id)}"] .fold`)?.focus({ preventScroll: true });
-  };
-  h.append(b);
-  return [h, ...(shut ? [] : rows)];
-}
-function listUnits(unitRow) {
-  const heading = (text) => Object.assign(document.createElement("h2"), { textContent: text });
-  const pins = numbered().filter((u) => u.place), rest = numbered().filter((u) => !u.place);
-  const under = [...starts.values()].map((s) => ({ s, ...(unit(s.unit) ?? { host: s.host, project: projectNamed(s.project) }) }));
-  const groups = railView.group ? [...new Set([...rest, ...under].map(viewGroup))].sort((a, b) => a.localeCompare(b))
-    : [""];
-  const focused = document.activeElement?.closest?.("#rail h2.section")?.dataset.section;
-  $("units").replaceChildren(...pins.map(unitRow),
-    ...groups.flatMap((g) => {
-      const mine = (u) => !railView.group || viewGroup(u) === g;
-      const rows = [...rest.filter(mine).map(unitRow), ...under.filter(mine).map((x) => startRow(x.s))];
-      return g ? section(`${railView.group}:${g}`, g, rows) : rows;
-    }));
-  const down = silentHosts().map((h) => [`down:${h.host}`, notAnswering(h.host, h.unreachable),
-    (u) => u.host === h.host && u.session && u.state !== "ended", true]);
-  const lists = [...down, ["loose", "no session", (u) => !u.session], ["ended", "ended", (u) => u.state === "ended" && !u.dismissed],
-    ["aside", "set aside", (u) => u.dismissed && (!u.unreachable || u.state === "ended")]];
-  $("aside-units").replaceChildren(...lists.flatMap(([id, name, holds, always]) => {
-    const units = state.units.filter((u) => !u.number && holds(u) && (!u.unlisted || leaving.has(u.unit)));
-    return units.length || always ? section(id, name, id === "ended" ? endedRows(units, unitRow) : units.map(unitRow), units.length) : [];
-  }));
-  $("host-moves").replaceChildren(...hostMoves(heading));
-  $("rail").style.setProperty("--host-ch", Math.max(0, ...(read.hosts ?? []).map((h) => h.host.length)));
-  document.querySelector("#rail h2.section .fold")?.setAttribute("data-cap", "e"); // ctrl+alt+e's, shown with the rail's keys
-  if (focused) document.querySelector(`#rail h2[data-section="${CSS.escape(focused)}"] .fold`)?.focus({ preventScroll: true });
-}
-
-// A start's row: its first prompt's first line as its title, and under it what its host is at; a failed one says why,
-// with its dismissal and, where no session came of it, the form again. A click goes to its session once there is one.
-const START_PHASES = { asked: "asking the hub to start it", environment: "loading the project's environment",
-  session: "waiting for the session to register" };
-// The project a session in `path` joins on the rail, as the hub names it: its directory's name, a leading dot dropped.
-const projectNamed = (path) => path.replace(/\/+$/, "").split("/").pop().replace(/^\.+/, "");
-function startRow(s) {
-  const box = Object.assign(document.createElement("div"), { className: `unit starting${s.error ? " failed" : ""}` });
-  box.dataset.ask = s.ask;
-  const b = Object.assign(document.createElement("button"), { className: "nav" });
-  b.innerHTML = `<span class="mark"></span><span class="name"></span><span class="badges"></span><kbd class="cap"></kbd><span class="icons"></span>`;
-  b.querySelector(".mark").dataset.state = s.error ? "failed" : "starting";
-  b.querySelector(".name").textContent = s.prompt.trim().split("\n")[0] || `new session in ${s.shown}`;
-  const where = [s.shown, s.host !== home && `on ${s.host}`, s.harness, s.profile, s.model, s.effort, s.mode].filter(Boolean).join(" · ");
-  // a reason's first clause, before its advice; the whole, and where its first prompt went, in the row's tooltip
-  b.querySelector(".icons").append(span("phase", s.error ? s.error.split("; ")[0] : START_PHASES[s.phase ?? "asked"]));
-  b.title = [s.error ? `failed start: ${s.error}` : "starting", where, s.prompt.trim() && `first prompt: ${s.prompt.trim()}`,
-    s.kept].filter(Boolean).join("\n");
-  b.onclick = () => unit(s.unit) && frameUnit(s.unit);
-  box.append(b);
-  if (!s.error) return box;
-  const acts = Object.assign(document.createElement("div"), { className: "acts" });
-  const act = (className, words, title, run) => Object.assign(actButton(className, words, title), { onclick: run });
-  if (!unit(s.unit)) acts.append(act("again", "start again", `the start form as this start had it${s.prompt.trim() ? ", its first prompt in it" : ""}`, () => startAgain(s)));
-  acts.append(act("close", "dismiss", "take this failed start off the rail", () => { starts.delete(s.ask); render(); mayReloadTab(); }));
-  box.append(acts);
-  return box;
-}
-
-// What a row says of its unit, each an icon and a number or a word, its meaning in its title. Beside its title, what
-// asks for you: a --tty job waiting on you, its open questions and to-dos, the pages agents opened since you were last
-// in it, the runs it waits on, a handoff it is ready for. Under it, in columns that line up from row to row: when its
-// last turn ended, its context use, its host where there are several, and its session's name, which a click copies.
-// The rest of the unit is in its detail, beside the rail on hover.
-// Lucide's icons (ISC licence).
-const RAIL_ICONS = {
-  pin: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
-  question: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
-  todo: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/>',
-  page: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
-  hourglass: '<path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/>',
-  handoff: '<path d="m15 17 5-5-5-5"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/>',
-  terminal: '<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>',
-  back: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/>',
-  unlist: '<path d="M11 12H3"/><path d="M16 6H3"/><path d="M16 18H3"/><path d="m19 10-4 4"/><path d="m15 10 4 4"/>',
-  relist: '<path d="M11 12H3"/><path d="M16 6H3"/><path d="M16 18H3"/><path d="M18 9v6"/><path d="M21 12h-6"/>',
-  alarm: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
-  server: '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/>',
+const foldOf = (id) => document.querySelector(`#rail h2[data-section="${CSS.escape(id)}"] .fold`);
+const RAIL_ACTS = {
+  go: frameUnit, pick: (U) => goFromSearch(found().find((u) => u.unit === U)), pin: togglePin, close: (U) => paneKey(closePanes, U), resume: (U) => paneKey(resumeIn, U),
+  fork: (U) => paneKey(forkIn, U), back: bringBack, list: (U, { listed }) => setListed(U, listed), copy: (value, _, e) => copy(value, window, e.currentTarget), fold,
+  ended: () => { endedUnfolded = !endedUnfolded; render(); }, again: (id) => startAgain(starts.get(id)),
+  dismiss: (id) => { starts.delete(id); render(); mayReloadTab(); }, move: ([from, to]) => moveHost(from, to),
 };
-const railIcon = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${RAIL_ICONS[name]}</svg>`;
-function iconButton(name, title, act) {
-  const b = Object.assign(document.createElement("button"), { type: "button", className: name, title });
-  b.innerHTML = railIcon(name);
-  b.onclick = (e) => { e.stopPropagation(); act(); };
-  return b;
+function onRail(what, e) {
+  const [[act, on]] = Object.entries(what);
+  if (["copy", "pin", "back", "list"].includes(act)) e.stopPropagation(); // the row it sits in stays put
+  RAIL_ACTS[act](on, what, e);
 }
-// Under the row of a unit set aside, in its resume's place.
-function asideActs(u) {
-  const acts = span("aside-acts", "");
-  const act = (name, words, run) => {
-    const b = iconButton(name, u.unreachable ? `${words}: not while its host does not answer` : words, run);
-    b.setAttribute("aria-disabled", String(!!u.unreachable));
-    acts.append(b);
-  };
-  act("back", `bring it back (ctrl+alt+d in it)${resumable(u) ? `: ${resumeTitle(u)}` : u.state === "ended" ? ", among the ended" : ", into the numbers"}`,
-    () => bringBack(u.unit));
-  if (u.unlisted) act("relist", "put it back on the list of those set aside (ctrl+alt+shift+d in it)", () => setListed(u.unit, true));
-  else act("unlist", "take it off this list (ctrl+alt+shift+d in it): its page and transcript stay, and the search still finds it",
-    () => setListed(u.unit, false));
-  if (u.unlisted) acts.lastChild.append("put back");
-  return acts;
-}
-function rowIcons(u) {
-  const item = (name, text, title, cls) => {
-    const el = span(`ic ${cls}`, "", title);
-    el.innerHTML = railIcon(name);
-    el.append(text);
-    return el;
-  };
-  const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
-  const out = [], facts = [], n = u.needs_you ?? {}, opened = fresh(u).length, waits = u.state === "idle" ? runs(u) : [];
-  if (u.state === "waiting") out.push(item("alarm", "blocked", `blocked in its terminal${u.waiting_for ? `: ${u.waiting_for}` : ""}`, "blocked"));
-  if (u.tty_job) out.push(item("terminal", u.tty_job.job, waitsWords(u), "tty"));
-  if (n.questions) out.push(item("question", String(n.questions), plural(n.questions, "open question"), "needs"));
-  if (n.todos) out.push(item("todo", String(n.todos), plural(n.todos, "to-do"), "needs"));
-  if (opened) out.push(item("page", String(opened), `${plural(opened, "page")} an agent opened since you were last here`, "new"));
-  const unread = u.state === "idle" && unreadJobs(u);
-  if (waits.length || unread) out.push(item("hourglass", `${waits.length || ""}${unread ? "?" : ""}`,
-    [waits.length && `waiting on ${waits.map((r) => r.what).join("; ")}`, unread].filter(Boolean).join("; "), "runs"));
-  if (u.state === "idle" && u.handoff?.offer === "hand-off" && !u.handoff.behind && !u.handoff.unheard) out.push(item("handoff", "", "ready to hand off", "handoff"));
-  // ago and ctx hold their column on a row that has neither, so the columns after them line up
-  const when = span("ago", u.last ? ago(u.last) : "", u.last ? `last turn ended ${dayClock(u.last * 1000)}` : undefined);
-  if (u.last) when.dataset.at = u.last;
-  facts.push(when, u.context ? contextUse(u.context) : span("ctx", ""));
-  if ((read.hosts ?? []).length > 1) facts.push(item("server", u.host, `runs on ${u.host}`, "host"));
-  const id8 = u.session?.slice(0, 8), name = u.short || id8;
-  if (u.called) facts.push(copyable(span("called", ""), u.called, u.called, "what the session is called, the same through every handoff, move and rename: a click copies it"));
-  if (name && !(u.called && name === id8)) facts.push(copyable(span("sid", ""), name, name === id8 ? u.session : name,
-    name === id8 ? `session ${u.session}: a click copies it` : "the session's name: a click copies it"));
-  if (u.unreachable && u.copy) facts.push(span("copy", `copy, ${u.copy.state} ${dayClock(u.copy.at * 1000)}`, copyWords(u)));
-  if (u.forked) facts.push(span("forked", `forked on ${u.forked.on}`, forkedWords(u)));
-  if (u.released) facts.push(span("released", `released to ${u.released.to}`, releasedWords(u)));
-  return { badges: out, facts };
+const markNow = (u) => mount(mark(u, current));
+
+function listUnits() {
+  const r = railNow(), focused = document.activeElement?.closest?.("#rail h2.section")?.dataset.section;
+  $("units").replaceChildren(...drawnRows(Rows.listed(r)));
+  $("aside-units").replaceChildren(...drawnRows(Rows.besides(r)));
+  $("host-moves").replaceChildren(...drawnRows(Rows.hostMoves(r)));
+  $("rail").style.setProperty("--host-ch", Math.max(0, ...r.hosts.map((x) => x.host.length)));
+  document.querySelector("#rail h2.section .fold")?.setAttribute("data-cap", "e"); // ctrl+alt+e's, shown with the rail's keys
+  if (focused) foldOf(focused)?.focus({ preventScroll: true });
 }
 
 // A row's detail, beside the rail, half a second after the pointer comes to rest on it: its whole title, its status
@@ -1918,13 +1695,7 @@ function drawPeek() {
   const u = peeked && unit(peeked), box = peeked && document.querySelector(`#rail .unit[data-unit="${CSS.escape(peeked)}"]`);
   if (!u || !box || phone()) return $("peek").classList.remove("on");
   const p = $("peek");
-  p.replaceChildren(span("title", u.title), ...(saidLine(u) ? [span("said", saidLine(u))] : []),
-    span("state", (box.querySelector(".mark").title || box.querySelector(".mark").dataset.tip) || (u.state === "ended" ? "ended" : u.session ? "" : "pages no session opened")));
-  const ids = span("ids", "");
-  if (u.tree) ids.append(copyable(span("tree", ""), u.tree, u.tree, `the tree it works on${u.repo ? ` in ${u.repo}` : ""}: a click copies it`));
-  if (u.session) ids.append(copyable(span("session", ""), u.session, u.session, "a click copies the session id"));
-  if (u.started) ids.append(span("started", `first seen ${dayClock(u.started * 1000)}`));
-  p.append(ids);
+  p.replaceChildren(...drawnRows(Rows.peek(u, current)));
   const rail = $("rail").getBoundingClientRect(), row = box.getBoundingClientRect();
   p.style.left = `${rail.right + 6}px`;
   p.style.top = `${Math.max(8, Math.min(row.top, innerHeight - p.offsetHeight - 8))}px`;
@@ -1988,11 +1759,7 @@ $("rail").addEventListener("mouseleave", () => peekAt(null));
 $("peek").addEventListener("mouseover", () => clearTimeout(peekTimer));
 $("peek").addEventListener("mouseleave", () => peekAt(null));
 
-// The rail's view: one row of icons under the search, each a toggle, its words in its tooltip: the three orders, at
-// work on top, the two groupings, the filter, which carries the count of the hosts and projects it leaves out and
-// names them on hover, and the reset once the view is not the default. Ctrl+alt+v opens it and puts the keyboard on
-// it: ← → (h l) move along it, Enter or Space toggles, a control's letter, shown while the keyboard is there or ctrl+alt
-// is held, toggles it at once, and Esc puts the keyboard back where it was, the view open.
+// The rail's view (viewbar.ts). Ctrl+alt+v opens it and puts the keyboard on it, and Esc puts the keyboard back where it was, the view open.
 let viewOpen = localStorage.getItem("hub:view:open") === "1";
 let viewFrom = null; // what had the keyboard before the view took it
 function toggleViewPanel() {
@@ -2014,78 +1781,17 @@ function leaveView() {
   if ($("view").contains(document.activeElement) || $("view-filter").contains(document.activeElement)) document.activeElement.blur();
   back?.focus?.();
 }
-// Lucide's icons (ISC licence), the view's own.
-const VIEW_ICONS = {
-  started: '<path d="M10 12h11"/><path d="M10 18h11"/><path d="M10 6h11"/><path d="M4 10h2"/><path d="M4 6h1v4"/><path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"/>',
-  activity: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
-  prompted: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
-  working: '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
-  host: '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/>',
-  project: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
-  filter: '<path d="M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z"/>',
-  reset: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
-  check: '<path d="M20 6 9 17l-5-5"/>',
-  close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
-};
-const viewIcon = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${VIEW_ICONS[name]}</svg>`;
-// What the view can be set to: each control's id (data-pill, which the tests drive), its key, its icon or words,
-// whether it is taken, what it means, and what a click does. A host's or project's control is taken while it is left out.
-function viewChoices() {
-  const live = state.units.filter((u) => u.session && u.state !== "ended" && !u.unreachable);
-  const hosts = [...new Set(live.map((u) => u.host))].sort(), projects = [...new Set(live.map(projectOf))].sort();
-  const leaves = (kind, name) => {
-    const id = `${kind}:${name}`, out = railView.hidden.includes(id);
-    return { id, label: name, on: out, tip: out ? `${name}'s sessions are left out: a click lists them again` : `a click leaves ${name}'s sessions out`,
-      act: () => setView({ hidden: out ? railView.hidden.filter((h) => h !== id) : [...railView.hidden, id] }) };
-  };
-  const left = [...hosts.map((h) => `host:${h}`), ...projects.map((p) => `project:${p}`)].filter((id) => railView.hidden.includes(id));
-  return {
-    sorts: Object.entries(SORTS).map(([k, v]) => ({ id: `sort:${k}`, key: v.key, icon: k, on: railView.sort === k, tip: `order: ${v.tip}`,
-      act: () => setView({ sort: k }) })),
-    working: { id: "working", key: "w", icon: "working", on: railView.working,
-      tip: "at work on top: the sessions at work first, the order under them as it is", act: () => setView({ working: !railView.working }) },
-    groups: ["host", "project"].map((g) => ({ id: `group:${g}`, key: g[0] === "h" ? "o" : "g", icon: g, on: railView.group === g,
-      tip: railView.group === g ? `grouped by ${g}: a click lists them as one` : `a heading for each ${g}, its sessions under it`,
-      act: () => setView({ group: railView.group === g ? "" : g }) })),
-    filter: { id: "filters", key: "f", icon: "filter", on: left.length > 0, count: left.length,
-      tip: left.length ? `left out: ${left.map((id) => id.split(":").slice(1).join(":")).join(", ")}. A click picks what to leave out`
-        : "a click picks hosts or projects to leave out", act: () => showFilters(!filterShown()) },
-    leaves: [...(hosts.length > 1 ? hosts.map((h) => leaves("host", h)) : []), ...projects.map((p) => leaves("project", p))],
-    reset: { id: "reset", key: "r", icon: "reset", on: false,
-      tip: "back to the default view: every session, grouped by project, in the order the hub first saw them", act: () => setView({ ...VIEW }) },
-  };
-}
-// One kind of control: a toggle button, washed while taken, its letter in a key cap.
-function toggle(c, content) {
-  const b = Object.assign(document.createElement("button"), { type: "button", className: `toggle${c.on ? " on" : ""}`, title: c.tip, onclick: c.act });
-  b.dataset.pill = c.id;
-  b.setAttribute("aria-pressed", String(!!c.on));
-  b.append(...content, ...(c.key ? [Object.assign(document.createElement("kbd"), { className: "cap", textContent: c.key })] : []));
-  if (c.key) b.dataset.key = c.key;
-  return b;
-}
-const iconOf = (name) => Object.assign(document.createElement("span"), { className: "icon", innerHTML: viewIcon(name) });
-
+const onView = (what) => (what.filters ? showFilters(!filterShown()) : setView(what.view));
 function drawView() {
   const button = $("view-button");
-  button.classList.toggle("on", viewChanged());
+  button.classList.toggle("on", Rail.viewChanged(railView));
   button.setAttribute("aria-expanded", String(viewOpen));
   const panel = $("view");
   const focused = [panel, $("view-filter")].some((p) => p.contains(document.activeElement)) ? document.activeElement.dataset.pill : null;
   panel.hidden = !viewOpen;
   if (!viewOpen) return;
-  const v = viewChoices();
-  const group = (items) => {
-    const g = Object.assign(document.createElement("span"), { className: "icons-group", role: "group" });
-    g.append(...items.map((c) => toggle(c, [iconOf(c.icon)])));
-    return g;
-  };
-  const bar = Object.assign(document.createElement("div"), { className: "bar", role: "toolbar" });
-  bar.append(group(v.sorts), group([v.working]), group(v.groups),
-    group([v.filter]), ...(viewChanged() ? [group([v.reset])] : []));
-  if (v.filter.count) bar.querySelector('[data-pill="filters"]').append(span("count", String(v.filter.count)));
-  panel.replaceChildren(bar);
-  if (filterShown()) drawFilters(v);
+  panel.replaceChildren(mount(Bar.viewBar(state.units, railView), onView));
+  if (filterShown()) drawFilters();
   if (focused) document.querySelector(`#view [data-pill="${CSS.escape(focused)}"], #view-filter [data-pill="${CSS.escape(focused)}"]`)?.focus();
 }
 // The filter's detail, opened from it: every host and project as the same toggle, in a list over the rail just under the
@@ -2096,9 +1802,9 @@ function showFilters(open) {
   if (open) { drawView(); $("view-filter").querySelector("button")?.focus(); }
   else if ($("view-filter").contains(document.activeElement)) $("view").querySelector('[data-pill="filters"]')?.focus();
 }
-function drawFilters(v) {
+function drawFilters() {
   const list = $("view-filter");
-  list.replaceChildren(...v.leaves.map((c) => toggle(c, [span("name", c.label)])));
+  list.replaceChildren(...Bar.filterList(state.units, railView).map((c) => mount(c, onView)));
   const at = $("view").querySelector('[data-pill="filters"]').getBoundingClientRect();
   list.style.top = `${at.bottom + 4}px`;
   list.style.left = `${Math.max(6, at.left)}px`;
@@ -2108,13 +1814,13 @@ function viewKeys(e) {
   if (e.ctrlKey || e.altKey || e.metaKey) return;
   const inList = e.currentTarget === $("view-filter");
   const all = [...e.currentTarget.querySelectorAll("button")], at = all.indexOf(document.activeElement);
-  const step = { ArrowLeft: -1, ArrowUp: -1, h: -1, k: -1, ArrowRight: 1, ArrowDown: 1, l: 1, j: 1 }[e.key];
-  const keyed = !inList && all.find((b) => b.dataset.key === e.key);
-  if (step) all[(at + step + all.length) % all.length]?.focus();
-  else if (e.key === "Home" || e.key === "End") all[e.key === "Home" ? 0 : all.length - 1]?.focus();
-  else if (keyed) { keyed.focus(); keyed.click(); }
-  else if (e.key === "Escape") inList ? showFilters(false) : leaveView();
-  else return;
+  const does = Bar.alongKey(e.key, all.map((b) => (inList ? undefined : b.dataset.key)), at);
+  if (!does) return;
+  if (does === "leave") inList ? showFilters(false) : leaveView();
+  else {
+    all[does.focus]?.focus();
+    if (does.take) all[does.focus].click();
+  }
   e.preventDefault();
   e.stopPropagation();
 }
@@ -2619,9 +2325,9 @@ function appointmentStrip() {
 }
 
 function markOf(i) {
-  const m = qel("span", { className: "mark q-mark" });
+  const m = i.kind === "life" ? qel("span", { className: "mark" }) : markNow(i.u);
   if (i.kind === "life") m.dataset.life = i.source;
-  else drawMark(m, i.u);
+  m.classList.add("q-mark");
   return m;
 }
 
@@ -2800,8 +2506,7 @@ function agoOf(h, u) {
 // A session's row goes into its unit, as its row on the rail does.
 function sessionRow(h, u) {
   const row = h("button", { className: `srow${live(u) ? "" : " quiet"}`, title: `session ${u.session}`, onclick: () => frameUnit(u.unit) },
-    h("span", { className: "mark" }), h("span", { className: "t", textContent: u.title }), agoOf(h, u));
-  drawMark(row.firstChild, u);
+    markNow(u), h("span", { className: "t", textContent: u.title }), agoOf(h, u));
   return row;
 }
 
@@ -2934,70 +2639,6 @@ function sparkline(h, p) {
 // ---- the statusline's numbers, as the hub read them from what the statusline keeps
 
 const span = (className, textContent, title) => Object.assign(document.createElement("span"), { className, textContent, ...(title && { title }) });
-// A meter filled to `pct` in its tone, with a tick at `gone`, the share of its window gone by, where there is one.
-function meter(pct, tone, gone = null) {
-  const el = span("meter", "");
-  el.dataset.tone = tone;
-  const fill = span("fill", "");
-  fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
-  el.append(fill);
-  if (gone !== null && isFinite(gone)) {
-    const tick = span("tick", "");
-    tick.style.left = `${Math.max(0, Math.min(100, gone))}%`;
-    el.append(tick);
-  }
-  return el;
-}
-const shortTime = (s) => s >= 86400 ? `${Math.floor(s / 86400)}d` : s >= 3600 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 60)}m`;
-const tokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.floor(n / 1000)}k` : String(n);
-
-function contextUse({ used_percentage: pct, total_input_tokens: n }) {
-  const tone = pct < 50 ? "ok" : pct < 75 ? "ahead" : "over";
-  const el = span("ctx", "", `context ${Math.floor(pct ?? 0)}% used${n ? `, ${tokens(n)} tokens` : ""}`);
-  el.dataset.tone = tone;
-  el.append(meter(pct ?? 0, tone), span("pct", `${Math.floor(pct ?? 0)}%`));
-  return el;
-}
-
-// Where a limit stands: the share used, the share of its window gone by (null with no reset time), the seconds to its
-// reset. A window whose reset time has passed is fresh, whatever the statusline last read of it.
-function standing(l) {
-  const left = (l.resets_at ?? Infinity) - now(), fresh = left <= 0;
-  return { left, fresh, used: fresh ? 0 : Math.floor(l.used), gone: isFinite(left) && l.seconds ? 100 * (l.seconds - left) / l.seconds : null };
-}
-// What a limit needs of you at its pace so far: "out" where it is used up, or will be well before its reset; "lapse"
-// where a week ends soon with much of it unused, which is not yours to use on a shared plan, and in hand where the quota
-// spender is spending it.
-function needOf(a, l) {
-  const { left, fresh, used, gone } = standing(l);
-  if (used >= 100) return "out";
-  if (fresh || !(gone > 0)) return null;
-  if (used >= 50 && gone / used <= 6 / 7) return "out";
-  const spent = (read.spender?.accounts ?? []).some((s) => s.account === a.name && s.mode === "spending");
-  return l.window === "week" && left <= 2 * 86400 && used / gone <= 0.6 && !a.shared && !spent ? "lapse" : null;
-}
-const dayHour = (at) => new Date(at * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" }).replace(",", "");
-const needWords = (l, need) => {
-  const { used } = standing(l), at = l.resets_at ? ` ${dayHour(l.resets_at)}` : "";
-  return need === "lapse" ? `${100 - used}% lapses${at}` : used >= 100 ? `used up until${at}` : `runs out early, resets${at}`;
-};
-// The limits that get a ring: of each account its week, the one used most where it has several, and any other about to run
-// out.
-const ringed = (a) => {
-  const main = a.limits.filter((l) => l.window === "week").sort((x, y) => standing(y).used - standing(x).used)[0] ?? a.limits[0];
-  const others = a.limits.filter((l) => l !== main && needOf(a, l) === "out");
-  return [{ a, l: main, need: needOf(a, main), name: label(a.account) },
-    ...others.map((l) => ({ a, l, need: "out", name: [label(a.account), l.models !== main.models && l.models, l.window !== "week" && l.window].filter(Boolean).join(" ") }))];
-};
-function ringOf({ a, l, need, name }) {
-  const { used, left } = standing(l), full = Math.min(100, used);
-  const el = span(`ring${hiddenAccounts.has(a.account) ? " off" : ""}`, "", [`${label(a.account)}, ${limitWords(l)}`, need && needWords(l, need)].filter(Boolean).join("\n"));
-  if (need) el.dataset.need = need;
-  const arc = (cls, from, long) => (long > 0 ? `<circle class="${cls}" cx="15" cy="15" r="13" pathLength="100" stroke-dasharray="${long} 100" stroke-dashoffset="${-from}"/>` : "");
-  el.innerHTML = `<svg viewBox="0 0 30 30" aria-hidden="true">${arc("rest", full, 100 - full)}${arc("used", 0, full)}</svg>`;
-  el.append(span("in", need && isFinite(left) ? shortTime(left) : String(used)), span("name", name));
-  return el;
-}
 // The rings beside "hub"; a click on them opens every limit over the list, and esc or a click elsewhere puts it away.
 function showLimits(open = $("usage").hidden) {
   $("usage").hidden = !open;
@@ -3007,75 +2648,17 @@ function showLimits(open = $("usage").hidden) {
 $("limits").onclick = () => showLimits();
 document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#limits, #usage")) showLimits(false); }, true);
 
-const weekOf = (a) => (a?.limits ?? []).find((l) => l.window === "week" && !l.models);
-// A usage bar is coloured by pace: "ok" while usage trails the share of the window gone by, "ahead" up to 15 points
-// past it, "over" beyond; with no reset time to measure that by, "ok". Each account is named, its name the toggle that
-// hides its orchestrators, once there is more than one, or one is hidden. Its week is on its own row, under the heading;
-// a limit of some models alone, or of another window, has a row that names it. One with a ring that needs you says why.
+const label = (account) => labelled(read.accounts ?? {}, account);
 function drawUsage() {
-  const rings = (read.usage ?? []).flatMap(ringed);
-  $("limits").replaceChildren(...(rings.length ? rings.map(ringOf) : accounts().length ? [span("none", "limits")] : []));
-  const says = (l) => rings.filter((r) => r.l === l && r.need).map((r) => {
-    const el = span("says", needWords(l, r.need));
-    el.dataset.need = r.need;
-    return el;
-  });
-  const all = accounts(), named = all.length > 1 || all.some((a) => hiddenAccounts.has(a));
+  const plans = { usage: read.usage ?? [], spender: read.spender, accounts: accounts(), hidden: hiddenAccounts, names: read.accounts ?? {}, now: now() };
+  $("limits").replaceChildren(...rings(plans).map((r) => mount(r)));
   const focused = $("usage").contains(document.activeElement) ? document.activeElement.dataset.account : null;
-  const head = all.length ? [span("", ""), span("window", "week")] : [];
-  $("usage").replaceChildren(...head, ...all.flatMap((account) => {
-    const a = (read.usage ?? []).find((x) => x.account === account);
-    const name = named ? accountName(account) : span("account", label(account), account), week = weekOf(a);
-    const others = (a?.limits ?? []).filter((l) => l !== week).flatMap((l) => [span("limit", nameOf(l)), usedOf(l), ...says(l)]);
-    const cells = [name, usedOf(week), ...says(week), ...others];
-    if (hiddenAccounts.has(account)) for (const c of cells) c.classList.add("off");
-    return cells;
-  }), ...spenderRows(read.spender));
+  $("usage").replaceChildren(...limitsList(plans).map((l) => mount(l, ({ toggle }) => toggleAccount(toggle))));
   if (focused) $("usage").querySelector(`[data-account="${CSS.escape(focused)}"]`)?.focus(); // drawn anew, it keeps the keyboard
-}
-const limitWords = (l) => {
-  const { left, fresh, used, gone } = standing(l);
-  return `${nameOf(l)}: ${used}% used${gone === null ? "" : `, ${Math.floor(gone)}% of the window gone`}${isFinite(left) && !fresh ? `, resets in ${shortTime(left)}` : ""}`;
-};
-const nameOf = (l) => [l.models, l.window].filter(Boolean).join(" ");
-// How much of a limit is used, as the statusline last read it: its meter, its percent and the time to its reset, in the
-// tone of its pace; empty where the statusline read none.
-function usedOf(l) {
-  if (!l) return span("win", "");
-  const { left, fresh, used, gone } = standing(l);
-  const tone = gone === null || used <= gone ? "ok" : used <= gone + 15 ? "ahead" : "over";
-  const reset = fresh ? "fresh" : isFinite(left) ? shortTime(left) : "";
-  const cell = span("win", "", limitWords(l));
-  cell.dataset.tone = tone;
-  cell.append(meter(used, tone, fresh ? null : gone), span("pct", `${used}%`), span("reset", reset));
-  return cell;
-}
-// The quota spender's rows under the usage, while it runs: one per account it drains, in its own words
-// (`quota-spender --help`, says and detail).
-function spenderRows(s) {
-  return (s?.accounts ?? []).flatMap((a) => {
-    const row = span("spender", a.says ?? a.mode, a.detail ?? a.mode);
-    row.dataset.mode = a.mode;
-    return [span("account", `drain ${a.account}`), row];
-  });
-}
-// An account's directory as the rail names it: as the hub that lists it does.
-const label = (account) => read.accounts?.[account] ?? account.split("/").pop().replace(/^\.+/, "");
-function accountName(account) {
-  const hidden = hiddenAccounts.has(account);
-  const name = Object.assign(document.createElement("button"), { className: `account${hidden ? " off" : ""}`,
-    textContent: label(account), onclick: () => toggleAccount(account),
-    title: `${account}: click to ${hidden ? "show" : "hide"} its orchestrators; this browser profile keeps the choice` });
-  name.setAttribute("aria-pressed", String(!hidden));
-  name.dataset.account = account;
-  return name;
 }
 setInterval(drawUsage, 60000); // the time to each reset moves on with no read of the hub
 // How long ago a unit's session last finished a turn, as its row on the rail says it; the minute moves on with no read.
-const ago = (at) => {
-  const s = now() - at;
-  return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : `${Math.floor(s / 86400)}d ago`;
-};
+const ago = (at) => agoAt(at, now());
 setInterval(() => { for (const el of document.querySelectorAll(".unit .ago[data-at], #home .ago[data-at]")) el.textContent = ago(+el.dataset.at); }, 30000);
 
 // ---- finding a session by its title, a name it had, what it is called or an id, as fzf finds a line
@@ -3125,113 +2708,11 @@ async function goFound(s) {
 }
 const goTo = (u) => (u.indexed ? goFound(u) : frameUnit(u.unit));
 
-// A unit or a session is found by its title, a name it had, what it is called and every id it has: every term of the query
-// (a space splits them) is in one of them whole, or in the title as fzf finds it, its characters in that order, gaps allowed; case aside. An
-// id matches only whole: a short term's letters scattered over a hex session id would match nearly every session.
-// The code or the id the whole query is comes first, then one it starts, as a lookup by id; then those holding more of the terms
-// whole, so a title with the word typed comes before one that only scatters its letters; then the rail's order, the
-// sessions no unit holds after the units, the latest first; fzf's rank breaks a tie. The pick is a unit or a session,
-// not a place in the list, so a rail that reorders under it leaves it where it was.
 let picked = null;
 let before = null; // what had the keyboard before the search took it, which gets it back when the search ends
-function found() {
-  const terms = $("search").value.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!terms.length) return null;
-  const query = terms.join(" ");
-  const record = (u) => indexes.get(u.host)?.records[u.session];
-  const ids = (u) => [u.session, u.short, u.called, ...(record(u)?.ids ?? [])].filter(Boolean).map((id) => id.toLowerCase());
-  const names = (u) => [u.title, ...(record(u)?.names ?? [])].filter(Boolean);
-  const byId = (u) => (ids(u).includes(query) ? 2 : ids(u).some((id) => id.startsWith(query)) ? 1 : 0);
-  const whole = (u, t) => names(u).some((name) => name.toLowerCase().includes(t)) || ids(u).some((id) => id.includes(t));
-  const wholes = (u) => terms.filter((t) => whole(u, t)).length;
-  const hits = fzfRank([...state.units, ...indexed()], terms, (u) => [...names(u), ...ids(u)].join(" "), byId)
-    .filter((u) => terms.every((t) => whole(u, t) || fzfScore(u.title ?? "", t) !== null));
-  const group = (u) => (u.indexed ? 3 : u.state === "ended" ? 2 : u.number ? 0 : 1);
-  return hits.map((u, at) => ({ u, at })).sort((a, b) => byId(b.u) - byId(a.u) || wholes(b.u) - wholes(a.u) || group(a.u) - group(b.u)
-    || (b.u.last ?? 0) - (a.u.last ?? 0)
-    || a.at - b.at).map((x) => x.u);
-}
-// The items whose line every term matches, those `first` holds for first, then as fzf ranks them: the higher score,
-// then the shorter line; then the order they came in.
-function fzfRank(items, terms, lineOf, first) {
-  return items.map((item, at) => {
-    const line = lineOf(item), scores = terms.map((t) => fzfScore(line, t));
-    return scores.includes(null) ? null : { item, at, first: first(item), score: scores.reduce((a, b) => a + b, 0), length: line.length };
-  }).filter(Boolean).sort((a, b) => b.first - a.first || b.score - a.score || a.length - b.length || a.at - b.at).map((x) => x.item);
-}
-
-// fzf's score of a term in a line, or null where its characters are not in the line in order: its FuzzyMatchV2 with
-// the default scheme, as fzf 0.74 has them (src/algo/algo.go). A matched character scores, more where a word starts
-// (after a space more than after a delimiter, more than after other punctuation, then a camelCase hump or a digit
-// after a letter) and more again for the term's first; a run of matched characters keeps its first one's bonus; a
-// gap costs 3 to open and 1 for each character after.
-const FZF = { match: 16, gapStart: -3, gapExtension: -1, boundary: 8, boundaryWhite: 10, boundaryDelimiter: 9, nonWord: 8,
-  camel123: 7, consecutive: 4, firstCharMultiplier: 2 };
-const [WHITE, NONWORD, DELIMITER, LOWER, UPPER, LETTER, NUMBER] = [0, 1, 2, 3, 4, 5, 6];
-const classOf = (c) => /\p{Ll}/u.test(c) ? LOWER : /\p{Lu}/u.test(c) ? UPPER : /\p{N}/u.test(c) ? NUMBER : /\p{L}/u.test(c) ? LETTER
-  : /\s/.test(c) ? WHITE : "/,:;|".includes(c) ? DELIMITER : NONWORD;
-function bonusFor(before, here) {
-  if (here >= NONWORD && before === WHITE) return FZF.boundaryWhite;
-  if (here >= NONWORD && before === DELIMITER) return FZF.boundaryDelimiter;
-  if (here >= NONWORD && before === NONWORD) return FZF.boundary;
-  if ((before === LOWER && here === UPPER) || (before !== NUMBER && here === NUMBER)) return FZF.camel123;
-  return here === NONWORD || here === DELIMITER ? FZF.nonWord : here === WHITE ? FZF.boundaryWhite : 0;
-}
-function fzfScore(line, term) {
-  const chars = [...line], P = [...term], M = P.length;
-  const T = chars.map((c) => c.toLowerCase());
-  // the first place each of the term's characters can go, in order, and the last place its last one can
-  const F = [];
-  for (let i = 0; i < T.length && F.length < M; i++) if (T[i] === P[F.length]) F.push(i);
-  if (F.length < M) return null;
-  const B = chars.map((c, i) => bonusFor(i ? classOf(chars[i - 1]) : WHITE, classOf(c)));
-  const last = T.lastIndexOf(P[M - 1]);
-  // H[i][j]: the best score of the term's first i+1 characters within the line's first j+1, the (i+1)th at j or
-  // before; C[i][j]: the run of matched characters ending at j
-  const H = P.map(() => new Array(T.length).fill(0)), C = P.map(() => new Array(T.length).fill(0));
-  let best = 0, inGap = false;
-  for (let j = F[0]; j <= last; j++) {
-    const prev = j > F[0] ? H[0][j - 1] : 0;
-    if (T[j] === P[0]) {
-      [H[0][j], C[0][j], inGap] = [FZF.match + B[j] * FZF.firstCharMultiplier, 1, false];
-    } else [H[0][j], inGap] = [Math.max(prev + (inGap ? FZF.gapExtension : FZF.gapStart), 0), true];
-    if (M === 1) best = Math.max(best, T[j] === P[0] ? H[0][j] : 0);
-  }
-  for (let i = 1; i < M; i++) {
-    inGap = false;
-    for (let j = F[i]; j <= last; j++) {
-      const s2 = (j > F[i] ? H[i][j - 1] : 0) + (inGap ? FZF.gapExtension : FZF.gapStart);
-      let s1 = 0, run = 0;
-      if (T[j] === P[i]) {
-        let b = B[j];
-        run = C[i - 1][j - 1] + 1;
-        s1 = H[i - 1][j - 1] + FZF.match;
-        if (run > 1) {
-          const fb = B[j - run + 1];
-          if (b >= FZF.boundary && b > fb) run = 1; // a word start breaks the run
-          else b = Math.max(b, FZF.consecutive, fb);
-        }
-        if (s1 + b < s2) [s1, run] = [s1 + B[j], 0];
-        else s1 += b;
-      }
-      C[i][j] = run;
-      inGap = s1 < s2;
-      H[i][j] = Math.max(s1, s2, 0);
-      if (i === M - 1) best = Math.max(best, H[i][j]);
-    }
-  }
-  return best;
-}
-const pickedIn = (hits) => hits.find((u) => u.unit === picked) ?? hits[0];
-function listFound(hits, row) {
-  $("units").replaceChildren(...(hits.length ? hits.map((u) => {
-    const box = row(u), nav = box.querySelector(".nav");
-    nav.classList.toggle("picked", u === pickedIn(hits));
-    nav.onclick = () => goFromSearch(u);
-    return box;
-  }) : [Object.assign(document.createElement("div"), { className: "found-none", textContent: "no session matches" })]),
-  ...[...indexes].filter(([, i]) => i.unread).map(([host, i]) => Object.assign(document.createElement("div"),
-    { className: "found-none", textContent: `reading ${host}'s transcripts, ${i.unread} to go` })));
+const found = () => Finding.found($("search").value, [...state.units, ...indexed()], (u) => indexes.get(u.host)?.records[u.session]);
+function listFound(hits) {
+  $("units").replaceChildren(...drawnRows(Rows.foundRows(railNow(), hits, picked, [...indexes].map(([host, i]) => [host, i.unread]))));
   $("aside-units").replaceChildren();
 }
 function startSearch() {
@@ -3260,26 +2741,15 @@ function endSearch() {
 $("search").addEventListener("focus", readIndexes); // ctrl+alt+f, or a tap on the phone
 $("search").addEventListener("input", () => { picked = null; render(); });
 $("search").addEventListener("keydown", (e) => {
-  const hits = found() ?? [], at = hits.indexOf(pickedIn(hits));
-  if (e.key === "ArrowDown" || e.key === "ArrowUp") picked = hits[Math.max(0, Math.min(hits.length - 1, at + (e.key === "ArrowDown" ? 1 : -1)))]?.unit ?? null;
-  else if (e.key === "Enter" && hits.length) return e.preventDefault(), goFromSearch(hits[at]);
+  const hits = found() ?? [];
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") picked = Finding.movedPick(hits, picked, e.key === "ArrowDown" ? 1 : -1);
+  else if (e.key === "Enter" && hits.length) return e.preventDefault(), goFromSearch(Finding.pickedIn(hits, picked));
   else if (e.key === "Escape") return e.preventDefault(), e.stopPropagation(), endSearch();
   else return;
   e.preventDefault();
   e.stopPropagation();
   render();
 });
-
-// The ended list shows the ENDED_SHOWN latest, and the unit you are in; the rest fold under "N more".
-const ENDED_SHOWN = 5;
-function endedRows(units, row) {
-  if (units.length <= ENDED_SHOWN) return units.map(row);
-  const shown = endedUnfolded ? units : units.filter((u, i) => i < ENDED_SHOWN || u.unit === current);
-  const more = Object.assign(document.createElement("button"), { className: "more",
-    textContent: endedUnfolded ? "fewer" : `${units.length - shown.length} more` });
-  more.onclick = () => { endedUnfolded = !endedUnfolded; render(); };
-  return [...shown.map(row), more];
-}
 
 // ---- the session page: the unit's list of its pages
 
@@ -3577,20 +3047,8 @@ function underWay(U, kind) {
 const underWayAgain = (host) => {
   for (const U of new Set([...boxes.keys(), ...sessionPages.keys()])) if (!host || hostOf(U) === host) underWay(U);
 };
-// A unit's states, as the hub shows the registry's statuses; an idle session waits on you only where it needs you
-const STATE_WORDS = { busy: "working", idle: "idle", waiting: "blocked" };
-
-// The session's state as the session page's bar shows it, beside its model and context: none where the box says
-// what there is to know (ended, on another host, forked, released).
-function stateShown(u) {
-  if (!u?.session || u.state === "ended" || u.unreachable || u.forked || u.released || !u.pane) return null;
-  if (u.tty_job) return { word: `job ${u.tty_job.job} waits for you`, state: "tty-job" };
-  if (u.state === "waiting") return { word: "blocked", state: "blocked" };
-  if (u.state === "idle" && needs(u)) return { word: "waiting on you", state: "waiting", needs: true };
-  return { word: STATE_WORDS[u.state] ?? u.state, state: u.state === "busy" ? "working" : "waiting" };
-}
 function drawState(el, u) {
-  const s = stateShown(u);
+  const s = stateShown(u, current);
   el.hidden = !s;
   el.textContent = s?.word ?? "";
   el.dataset.state = s?.state ?? "";
@@ -3601,9 +3059,9 @@ function drawState(el, u) {
 // it waits on (a permission prompt, a question, a dialog) is answered there.
 function boxState(u) {
   if (!u?.session) return { state: "none", say: "" };
-  if (u.forked) return { state: "none", say: forkedWords(u), forked: true };
-  if (u.released) return { state: "none", say: releasedWords(u), released: true };
-  if (u.unreachable && u.copy) return { state: "none", say: `${notAnswering(u.host, u.unreachable)}. ${copyWords(u)}`, fork: true };
+  if (u.forked) return { state: "none", say: forkedWords(u.forked), forked: true };
+  if (u.released) return { state: "none", say: releasedWords(u.released), released: true };
+  if (u.unreachable && u.copy) return { state: "none", say: `${notAnswering(u.host, u.unreachable)}. ${copyWords(u.copy)}`, fork: true };
   if (u.unreachable) return { state: "none", say: `${notAnswering(u.host, u.unreachable)}, so nothing reaches the session until it does.` };
   if (u.state === "ended") return { state: "none", say: "the session has ended, so there is nothing to type into.", resume: true };
   if (u.untyped) return { state: "none", say: `No input box: ${u.untyped}.` };
@@ -3651,7 +3109,7 @@ function showBox(box, u) {
   }
   if (fork) {
     const go = Object.assign(document.createElement("button"), { type: "button", className: "resume-now", textContent: `fork onto ${home}`,
-      title: forkTitle(u) });
+      title: forkTitle(u, home) });
     go.onclick = () => forkIn(box);
     box.how.append(go);
   }
@@ -3672,13 +3130,6 @@ function showBox(box, u) {
     box.how.append(go);
   }
 }
-// Lucide's icons (ISC licence), one for each act.
-const ACT_ICONS = {
-  attach: '<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>',
-  jump: '<path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>',
-  close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
-  again: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
-};
 function actButton(className, words, title) {
   const b = Object.assign(document.createElement("button"), { type: "button", className, title });
   b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ACT_ICONS[className]}</svg>`;
@@ -4199,7 +3650,7 @@ function sessionTools(U, doc = sessionDoc(U)) {
   const drawn = c ? `${Math.floor(c.used_percentage ?? 0)} ${c.total_input_tokens}` : "";
   if (ctx.dataset.drawn !== drawn) {
     ctx.dataset.drawn = drawn;
-    const use = c && contextUse(c);
+    const use = c && mount(contextUse(c));
     ctx.replaceChildren(...(use ? [document.createTextNode("ctx"), ...[...use.childNodes]] : []));
     if (use) Object.assign(ctx, { title: use.title }).dataset.tone = use.dataset.tone;
   }
@@ -4283,14 +3734,6 @@ async function saveInto(area, host, key, files, say) {
 // Going to a session's tmux pane and closing it there; the hub does each, and refuses, saying why, where it cannot.
 // Where no pane holds the session these say so without asking the hub; a close refuses a session at work before
 // it asks to be confirmed, the hub refusing again should it have started work since.
-function paneRefusal(u) {
-  if (!u?.session) return "the loose pages are of no session";
-  if (u.unreachable) return silent(u.host, u.unreachable.slow);
-  if (u.state === "ended") return "the session has ended";
-  if (!u.panes?.length) return "the session runs in no tmux pane";
-  return "";
-}
-
 async function jumpTo(box) {
   const why = paneRefusal(unit(box.unit));
   if (why) return tell(box, `not gone to: ${why}`, true);
@@ -4338,9 +3781,6 @@ async function closePanes(box) {
 // A resume is said in the box, refused or not, with what it restored of how the session last ran: its base harness starts
 // in a new tmux window, and the hub answers once the session has registered there.
 const RAN_WITH = { model: "model", effort: "effort", mode: "permission mode" };
-function resumeTitle(u) {
-  return `resume it in a new tmux window, under its own id, on the model, effort and permission mode it last ran with: ${u.resume}`;
-}
 // A session that a window has already is not opened again: its host went to that window, and the tab shows its unit there.
 async function goneTo(box, { open, went }) {
   const at = keyIn(went.host, went.unit);
@@ -4395,22 +3835,6 @@ function launchAt({ phase, ask, unit }) {
 
 // A session of a host that does not answer is forked onto this tab's host from the copy this host pulled of it, under a
 // new id: at once where the copy is of an ended session, else once the box has named the pull and asked again.
-const COPY_WORDS = {
-  ended: "its process had exited, so the copy is complete",
-  idle: "its turn had ended with nothing left running, so the copy is complete unless someone typed into it since",
-  working: "it was working, so the copy is behind",
-};
-const copyWords = (u) => `Its copy was pulled at ${dayClock(u.copy.at * 1000)}, when ${COPY_WORDS[u.copy.state] ?? u.copy.state}.`;
-function forkedWords(u) {
-  const f = u.forked, after = f.after;
-  const went = !after ? "what it wrote here since is not known"
-    : !after.bytes ? "it wrote nothing after the point the fork started from"
-    : `it wrote ${Math.max(1, Math.round(after.bytes / 1024))} kB after the point the fork started from`
-      + (after.turns ? `, ${after.turns} turn${after.turns > 1 ? "s" : ""} of it ended` : ", in no turn that ended");
-  return `forked on ${f.on} at ${dayClock(f.at * 1000)} as ${f.session.slice(0, 8)}, from its copy pulled at ${dayClock(f.pulled * 1000)}; `
-    + `${went}. It goes on there, and nothing is typed into it here.`;
-}
-const forkTitle = (u) => `a new session on ${home}, under a new id, from the history in ${u.host}'s copy; ${copyWords(u)}`;
 async function forkIn(box, pulled = null) {
   const u = unit(box.unit);
   if (box.sending || !u?.copy) return;
@@ -4596,8 +4020,8 @@ function drawMenu(U, doc, chip) {
   const said = targets.get(host);
   const profiles = said?.profiles ?? [profileOf(host, u.account)];
   const usage = (dir) => {
-    const cell = usedOf(weekOf((read.usage ?? []).find((a) => a.account === dir)));
-    return cell.childNodes.length ? [cell] : [];
+    const week = weekUse((read.usage ?? []).find((a) => a.account === dir), now());
+    return week ? [mount(week)] : [];
   };
   const hosts = [...new Set([host, ...moveTargets(u)])];
   const load = (h) => {
@@ -4636,8 +4060,6 @@ async function moveProfile(box, p) {
   if (!answer.ok) return tell(box, `moved to profile ${p.name}, but ${answer.pane ? "started unconfirmed" : "not resumed"}: ${answer.error}`, true, 10000);
   tell(box, `moved to profile ${p.name}, resumed in tmux pane ${answer.pane}`, false, 8000);
 }
-const releasedWords = (u) => `released to ${u.released.to} at ${dayClock(u.released.at * 1000)}; it is ${u.released.to}'s now, `
-  + "and resumes there under its own id. Nothing is typed into it here.";
 function armed(holder, what) {
   if (holder.moving?.what === what && performance.now() < holder.moving.until) return !(holder.moving = null);
   holder.moving = { what, until: performance.now() + CONFIRM_MS };
@@ -4683,20 +4105,6 @@ async function resumeOn(box, to) {
 // At the rail's foot, for a host about to shut down: every idle or ended session of one host moved to another in one
 // step, each of the others refused, saying which.
 const hostMoving = {};
-function hostMoves(heading) {
-  const others = answering().filter((h) => h !== home);
-  if (!others.length || !answering().includes(home)) return [];
-  const button = (from, to) => {
-    const what = `${from}>${to}`, b = Object.assign(document.createElement("button"), { className: `move-host${hostMoving.moving?.what === what ? " armed" : ""}`,
-      textContent: hostMoving.moving?.what === what ? `move every idle or ended session of ${from} to ${to}? again to confirm`
-        : `move ${from}'s idle and ended sessions to ${to}`,
-      title: `for a planned shutdown of ${from}: ${from} releases each of them, closing its pane where it is idle, and ${to} takes them over; `
-        + "one at work is refused, and said so" });
-    b.onclick = () => moveHost(from, to);
-    return b;
-  };
-  return [heading("hosts"), ...others.flatMap((p) => [button(p, home), button(home, p)])];
-}
 async function moveHost(from, to) {
   if (hostMoving.sending || !armed(hostMoving, `${from}>${to}`)) return;
   hostMoving.sending = true;
@@ -4851,7 +4259,7 @@ function findProjects(keep = null) { // `keep`, a path: the highlight stays on i
   if (!start.completing?.length) start.completing = null;
   const typed = query.trim(), terms = typed.toLowerCase().split(/\s+/).filter(Boolean);
   const typedIs = (p) => [p.path, p.shown].includes(typed);
-  const ranked = terms.length ? fzfRank(start.projects, terms, (p) => p.shown, typedIs) : start.projects;
+  const ranked = terms.length ? Finding.fzfRank(start.projects, terms, (p) => p.shown, typedIs) : start.projects;
   const asTyped = /^[/~]/.test(typed) && !ranked.some(typedIs);
   const itself = { path: untilde(typed, start.host), shown: typed, typed: true, hosts: [start.host] };
   start.shown = !asTyped ? ranked : typed === start.typedDir ? [itself, ...ranked] : [...ranked, itself];
@@ -5375,7 +4783,7 @@ function drawTabs() {
   const waiting = numbered().filter((x) => x.state === "waiting" || x.tty_job || needs(x)).length;
   $("tabs").querySelector(".badge").textContent = waiting || "";
   const session = $("tabs").querySelector('[data-screen="session"]');
-  drawMark(session.querySelector(".mark"), u);
+  session.querySelector(".mark").replaceWith(markNow(u));
   session.querySelector(".label").textContent = u?.title ?? "session";
   session.title = u ? `session · ${u.title}` : "the first session on the rail";
   $("tabs").querySelector(".count").textContent = u?.pages?.length ?? "";

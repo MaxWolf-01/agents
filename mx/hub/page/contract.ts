@@ -67,10 +67,23 @@ export interface TtyJob {
 }
 
 export interface Context {
-  used: number | null;
+  used_percentage: number | null;
+  total_input_tokens: number | null;
   model?: string | null;
   effort?: string | null;
-  [more: string]: unknown;
+}
+
+/** What the session's box offers it. */
+export interface Handoff {
+  offer: "hand-off" | "update" | "write";
+  path?: string;
+  url?: string;
+  at?: number | null;
+  /** A prompt came after the handoff's commit. */
+  behind?: boolean;
+  /** What the session left running would tell its end to nobody. */
+  unheard?: boolean;
+  jobs?: { job: string; command: string }[];
 }
 
 /** A unit as both the index and its details have it. */
@@ -111,9 +124,12 @@ export interface Unit {
   dismissed: boolean;
   unlisted: boolean;
   pinned: { place: number; at: number } | null;
-  handoff: { offer: string; url?: string; [more: string]: unknown } | null;
-  forked: unknown;
-  released: unknown;
+  handoff: Handoff | null;
+  /** Where the session was forked, and what it wrote here `after` the point the fork started from, null where that is not known. */
+  forked: { on: string; session: string; at: number; pulled: number; after: { bytes: number; turns: number } | null } | null;
+  released: { to: string; at: number; [more: string]: unknown } | null;
+  /** The copy this hub's host holds of the session, where the session's own host does not answer. */
+  copy?: { state: string; at: number };
   /** The version of its details. */
   digest?: string | null;
 }
@@ -133,9 +149,27 @@ export interface Details extends Unit {
   tickets: { [more: string]: unknown }[];
 }
 
+export interface Limit {
+  id: string;
+  window: string;
+  seconds: number | null;
+  used: number;
+  resets_at: number | null;
+  /** The models it is of, where it is not of all of them. */
+  models: string;
+}
 export interface Usage {
   account: string;
-  at: number;
+  at: number | null;
+  limits: Limit[];
+  /** A declared profile's, and whether its plan is shared with others. */
+  name?: string;
+  shared?: boolean;
+}
+/** The quota spender's state, in its own words. */
+export interface Spender {
+  at: string;
+  accounts?: { account: string; mode: string; says?: string; detail?: string }[];
   [more: string]: unknown;
 }
 
@@ -153,9 +187,10 @@ export interface Life {
 /** What a numbers event lays over an index. */
 export interface Numbers {
   usage: Usage[];
-  spender?: { at: number; [more: string]: unknown } | null;
+  spender?: Spender | null;
   agent_hours?: Omit<Counted, "host"> | null;
-  accounts?: Record<string, unknown>;
+  /** Each account's name, by its directory. */
+  accounts?: Record<string, string>;
 }
 
 /** /api/hub, and what a peer's relay answers of it. A hub of another version leaves out what it does not know. */

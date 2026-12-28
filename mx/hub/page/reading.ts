@@ -1,5 +1,5 @@
 // The hosts' indexes made into the one the tab draws.
-import type { Index, Numbers, Row, Unreachable, Usage } from "./contract.ts";
+import type { Details, Index, Member, Numbers, Row, Unreachable, Usage } from "./contract.ts";
 import { hosted, type Net } from "./hosts.ts";
 
 /** A unit of the index as the tab has it: keyed and addressed by its host, unreachable where that host does not answer. */
@@ -40,7 +40,7 @@ export function merged(net: Net, own: Index, others: [host: string, index: Index
   const usage = new Map<string, Usage>(own.usage.map((a) => [a.account, a]));
   for (const [host, index] of others) {
     units.push(...index.units.map((u) => ({ ...hosted(net, host, u), unreachable: index.unreachable ?? null })));
-    for (const a of index.usage) if (!((usage.get(a.account)?.at ?? -Infinity) >= a.at)) usage.set(a.account, a);
+    for (const a of index.usage) if (!((usage.get(a.account)?.at ?? -Infinity) >= (a.at ?? -Infinity))) usage.set(a.account, a);
   }
   const every: [string, Index][] = [[net.home, own], ...others];
   return {
@@ -58,4 +58,21 @@ export function merged(net: Net, own: Index, others: [host: string, index: Index
     judgedFailed: every.flatMap(([, i]) => i.judged?.failed || []),
     hosts: every.map(([host, i], n) => ({ host, unreachable: n ? i.unreachable ?? null : null })),
   };
+}
+
+/** A page two orchestrators opened is a member of each unit under one id; in the layout, where a view's id is unique, it is a view of each. */
+export const vid = (unit: string, member: string): string => `${unit}~${member}`;
+
+export interface Shown extends Omit<Whole, "units"> {
+  /** With what the tab has read of each one's details; the one gone to from the search that no unit holds is `found`. */
+  units: (Hosted & Partial<Details> & { found?: true })[];
+  /** Every unit's in one list, each knowing its unit, which is what the layout and the keys walk. */
+  members: (Member & { mid: string; group: string })[];
+}
+/** What the tab shows of the index: nothing of the hidden accounts' units. */
+export function shownOf(read: Whole, details: ReadonlyMap<string, Details & { host: string }>, { hidden, sought }: { hidden: ReadonlySet<string>; sought?: string | null }): Shown {
+  const extra = sought ? details.get(sought) : undefined;
+  const units = [...read.units, ...(extra ? [{ ...extra, number: null, found: true } as unknown as Shown["units"][number]] : [])]
+    .filter((u) => u.account === null || !hidden.has(u.account)).map((u) => ({ ...details.get(u.unit), ...u }));
+  return { ...read, units, members: units.flatMap((u) => ((u as Partial<Details>).members ?? []).map((m) => ({ ...m, id: vid(u.unit, m.id), mid: m.id, group: u.unit }))) };
 }

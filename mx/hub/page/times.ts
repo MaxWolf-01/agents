@@ -8,3 +8,7 @@ export const clock = (ms: number): string => CLOCK.format(ms);
 /** A time that may be days ago, as a host down for days leaves its copy: the clock alone where it is today's. */
 export const dayClock = (ms: number, now = Date.now()): string => (new Date(ms).toDateString() === new Date(now).toDateString() ? clock(ms) : DAY_CLOCK.format(ms));
 export const dayOf = (at: number): string => new Date(at * 1000).toLocaleDateString([], { day: "numeric", month: "short" });
+/** A duration in seconds, to its largest unit. */
+export const shortTime = (s: number): string => (s >= 86400 ? `${Math.floor(s / 86400)}d` : s >= 3600 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 60)}m`);
+export const ago = (at: number, now: number): string => (now - at < 60 ? "now" : `${shortTime(now - at)} ago`);
+export const dayHour = (at: number): string => new Date(at * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" }).replace(",", "");
