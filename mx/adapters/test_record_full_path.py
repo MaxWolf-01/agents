@@ -308,7 +308,7 @@ class Pi(Real):
 
     def resumes(self, context: str, said: str) -> None:
         self.types("/resume")
-        until(lambda: "Resume Session" in self.shown(), lambda: f"it lists none:\n{self.screen()}")
+        until(lambda: f"› {said}" in self.shown(), lambda: f"it lists none:\n{self.screen()}")  # an Enter before the list is read is lost
         self.types(said)
 
 
