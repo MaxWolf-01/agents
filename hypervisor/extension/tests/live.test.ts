@@ -228,7 +228,7 @@ test("hv starts pi in tmux with this extension, on the profile, its turns cached
 		assert.ok(after("-e").includes("PI_CACHE_RETENTION=long"));
 		assert.ok(after("-e").includes("HV_PROFILE=hv"));
 		assert.deepEqual(after("--model"), ["anthropic/claude-opus-5-6"]);
-		assert.deepEqual(after("--thinking"), ["medium"]);
+		assert.deepEqual(after("--thinking"), ["high"]);
 		for (const off of ["--no-extensions", "--no-builtin-tools", "--no-skills", "--no-context-files"]) assert.ok(started.includes(off), off);
 
 		// hv explore, with no TUI running, starts the same TUI, the run as its first message.
@@ -252,9 +252,29 @@ test("hv starts pi in tmux with this extension, on the profile, its turns cached
 		rmSync(calls);
 		assert.equal(spawnSync(hv, ["tell", "done"], { env, cwd: at, encoding: "utf8" }).status, 0);
 		assert.equal(existsSync(calls), false, "no tmux call");
-		writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\nprintf '%s\\n' "$@" '--' >> "${calls}"\nexit 0\n`, { mode: 0o755 });
-		assert.equal(spawnSync(hv, ["tell", "--ping", "needs max"], { env, cwd: at, encoding: "utf8" }).status, 0);
-		assert.deepEqual(tmuxCalls(), [["has-session", "-t", "=hypervisor:=hv"]]);
+		/** A tmux whose window hv holds these panes, each by what it was started with. */
+		const windowOf = (...panes: string[]) => {
+			rmSync(calls, { force: true });
+			const listed = panes.map((startedWith, n) => `%${n} 99999999 ${startedWith}`).join("\n");
+			writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\nprintf '%s\\n' "$@" '--' >> "${calls}"\n[ "$1" = list-panes ] && echo '${listed}'\nexit 0\n`, { mode: 0o755 });
+		};
+		const starts = () => tmuxCalls().filter((args) => /^(new|respawn)-/.test(args[0]));
+		const PI = "node /somewhere/pi-coding-agent/dist/bundle/cli.js", SHELL = "cat pane_contents; exec zsh";
+		for (const panes of [[PI], [SHELL, PI]])
+			for (const args of [["tell", "--ping", "needs max"], []]) {
+				windowOf(...panes);
+				assert.equal(spawnSync(hv, args, { env, cwd: at, encoding: "utf8" }).status, 0);
+				assert.deepEqual(starts(), [], `hv ${args[0] ?? ""} beside ${panes}`);
+			}
+
+		// A window that tmux-resurrect brought back after a reboot holds a shell: the same TUI starts in it.
+		const respawned = ["respawn-window", "-k", "-t", "=hypervisor:=hv", ...started.slice(started.indexOf("-c"))];
+		for (const [args, message] of [[["tell", "--ping", "needs max"], []], [[], []], [["explore", "3", "papers"], ["/explore 3 papers"]]]) {
+			windowOf(SHELL);
+			assert.equal(spawnSync(hv, args, { env, cwd: at, encoding: "utf8" }).status, 0);
+			assert.deepEqual(starts(), [[...respawned, ...message]]);
+			assert.equal(tmuxCalls().some((call) => call[0] === "send-keys"), false);
+		}
 
 		writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\nprintf '%s\\n' "$@" '--' >> "${calls}"\n[ "$1" = has-session ] && exit 1\nexit 0\n`, { mode: 0o755 });
 		// A command hv does not have, as a timer of a newer hv would run on this one starts nothing.
@@ -285,7 +305,7 @@ test("hv writes max's personal account's setup-token as pi's anthropic entry, ke
 			{ mode: 0o755 },
 		);
 		writeFileSync(key, "");
-		// The other account's file beside it, which hv must never read.
+		// The other account's file beside it, which hv reads only once it is told to run on it.
 		writeFileSync(path.join(creds, "claude-helferline.env"), "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-helferline\nCLAUDE__VALID_UNTIL=2027-10-01\n");
 		const piLogin = '{"openrouter":{"type":"api_key","key":"sk-or-keep"},"anthropic":{"type":"oauth","access":"pi-login","refresh":"r","expires":1}}\n';
 		const start = (personal: string | null, { ageKey = key } = {}) => {
@@ -315,6 +335,19 @@ test("hv writes max's personal account's setup-token as pi's anthropic entry, ke
 			assert.equal(none.written, piLogin, `${what} leaves pi on what auth.json held`);
 		}
 
+		// hv account: which of the accounts with a sign-in the next start writes, personal unless set.
+		const account = (...name: string[]) => spawnSync(path.resolve(import.meta.dirname, "../../hv"), ["account", ...name], { env: { PATH: `${bin}:${process.env.PATH}`, HOME: at, HV_STORE: path.join(at, "store"), SOPS_AGE_KEY_FILE: key }, encoding: "utf8" });
+		assert.equal(account().stdout, "personal\n");
+		assert.match(account("nobody").stderr, /^hv: nobody has no sign-in/);
+		assert.equal(account().stdout, "personal\n");
+		writeFileSync(path.join(creds, "claude-unminted.env"), "CLAUDE_CODE_OAUTH_TOKEN=\nCLAUDE__VALID_UNTIL=2027-10-01\n");
+		assert.match(account("unminted").stderr, /^hv: unminted has no sign-in/);
+		assert.equal(account().stdout, "personal\n");
+		assert.equal(account("helferline").status, 0);
+		assert.equal(account().stdout, "helferline\n");
+		assert.equal(JSON.parse(start("sk-ant-oat01-personal").written).anthropic.access, "sk-ant-oat01-helferline");
+		assert.equal(account("personal").status, 0);
+
 		const locked = start("sk-ant-oat01-personal", { ageKey: path.join(at, "no-such-key") });
 		assert.equal(locked.ran.status, 1);
 		assert.match(locked.ran.stderr, /^hv: could not read CLAUDE_CODE_OAUTH_TOKEN and CLAUDE__VALID_UNTIL from .*claude-personal\.env/m);
@@ -334,7 +367,7 @@ test("hv copies the profile as pi-optchat left it, once, before the first start 
 		writeFileSync(path.join(profile, day), "as pi-optchat left it");
 		const hv = (running: boolean) => {
 			// The copy is there by the time the window opens.
-			writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\n[ "$1" = has-session ] && exit ${running ? 0 : 1}\n[ "$1" = new-session ] && ls "${copy}" > "${calls}"\nexit 0\n`, { mode: 0o755 });
+			writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\n[ "$1" = has-session ] && exit ${running ? 0 : 1}\n[ "$1" = list-panes ] && ${running ? "echo %1 99999999 pi-coding-agent" : "exit 1"}\n[ "$1" = new-session ] && ls "${copy}" > "${calls}"\nexit 0\n`, { mode: 0o755 });
 			const ran = spawnSync(path.resolve(import.meta.dirname, "../../hv"), [], { env: { PATH: `${bin}:${process.env.PATH}`, HOME: at, HV_STORE: path.join(at, "store") }, encoding: "utf8" });
 			assert.equal(ran.status, 0, ran.stderr);
 		};

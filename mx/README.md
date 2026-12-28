@@ -70,7 +70,7 @@ The [reading list](../resources/README.md) has everything collected in December 
 - `pick-model`: the model, effort and subscription a piece of work goes to, by its kind and what each subscription has left.
 - `plan-use`: how much of each subscription a span of time took, from the readings made on this host.
 - `model-runs`, `retro`: the log of model runs, and the retro that reads it.
-- `job`: run a long command in tmux and be told how it ended. It also works alone, on a host without mx: copy [`bin/job`](bin/job) onto its PATH.
+- `job`: run a long command in tmux and be told how it ended.
 - `container-hub`: the hub tab. `container-hub --port 8377` serves it at http://127.0.0.1:8377, and `container-hub open` hands it a page.
 - `diffview`: render a diff as one review page.
 - `hosts`: the machines that run workers, what each has free, and where the next worker goes, from a list in `~/.config/machines.json`.
@@ -230,7 +230,7 @@ A `SKILL.md` that holds in any chat, with no tickets, session page or dispatch.
 | [`/mx:unslop`](skills/unslop/SKILL.md) | the writing-for-humans pass over a file, a diff or a message |
 | [`/mx:verify`](skills/verify/SKILL.md) | make a change fully verifiable |
 | [`/mx:wait-what`](skills/wait-what/SKILL.md) | that did not land; re-pitch it in plain language |
-| [`/mx:wizard`](skills/wizard/SKILL.md) | a bash wizard that walks a human through steps only they can do |
+| [`/mx:walkthrough`](skills/walkthrough/SKILL.md) | take the user through steps only they can do, one at a time in the chat |
 | [`/mx:writing-for-agents`](skills/writing-for-agents/SKILL.md) | writing documents agents read: skills, AGENTS.md, tickets |
 | [`/mx:writing-for-humans`](skills/writing-for-humans/SKILL.md) | writing artifact text read cold: docs, comments, UI copy, commits |
 
