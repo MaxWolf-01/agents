@@ -9,8 +9,10 @@ A CLI is a small program that does one thing and composes with others through te
 
 A new command-line tool is written in one of two languages, each with a CLI library of our own, and the two libraries behave alike:
 
-- **Blood, where no agent's work waits on the tool**: [BLOOD.md](BLOOD.md). A wrong answer or a broken build of it stops max at most, as with a recorder of the machine's load.
-- **TypeScript on bun, for the rest**: [TYPESCRIPT.md](TYPESCRIPT.md). That is everything under `mx/`, and whatever a hook, a skill or a dispatched run calls.
+- **Blood, where no agent's work waits on the tool**: [BLOOD.md](BLOOD.md).
+  A wrong answer or a broken build of it stops max at most, as with a recorder of the machine's load.
+- **TypeScript on bun, for the rest**: [TYPESCRIPT.md](TYPESCRIPT.md).
+  That is everything under `mx/`, and whatever a hook, a skill or a dispatched run calls.
 
 Python, for a script that is Python already or sits in a Python project: [PYTHON.md](PYTHON.md).
 
