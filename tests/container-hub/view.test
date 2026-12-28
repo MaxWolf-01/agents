@@ -1263,32 +1263,136 @@ def closing_a_maximized_page(w: World) -> None:
 
 
 @scenario
-def the_rail_says_when_each_turn_ended(w: World) -> None:
-    """Each row on the rail says how long ago its session last finished a turn, and when, on hover."""
+def the_rail(w: World) -> None:
+    """In a browser for what one alone shows of the rail: where the keyboard goes and stays, the pointer's tooltip and
+    detail, the clipboard, what the profile keeps over a reload, the meters' width, a mark's colour, and that a press
+    reaches the hub. What the rail says and does is held by mx/hub/page/."""
+    v, t = w.view, time.time()
     w.second()
-    # SECOND's transcript ended its last turn three hours ago; a /reload-plugins, which mx's every release types into
-    # every session, moved the registry's status time to just now, which says nothing of a turn
-    transcript = w.home / ".claude" / "projects" / "-drop-zone" / f"{SECOND}.jsonl"
-    transcript.parent.mkdir(parents=True, exist_ok=True)
-    ended = datetime.fromtimestamp(w.t0 - 3 * 3600).astimezone().isoformat()
-    transcript.write_text(fakes.transcript(SECOND, w.home, {**fakes.TURN_END, "timestamp": ended}))
-    w.registered(SECOND, w.t0 - 30)
-    w.view.wait_for_function(f"wc.state.units.find(u => u.unit === {json.dumps(SECOND)})?.last < {w.t0 - 3600}", timeout=10000)
-    row = lambda session: w.view.locator(f'#units button[data-session="{session}"] .ago')
-    settles("ORCHESTRATOR's row: its last turn ended 100 s ago", "1m ago", lambda: row(ORCHESTRATOR).inner_text())
-    settles("SECOND's: three hours ago", "3h ago", lambda: row(SECOND).inner_text())
-    check("...the time itself on hover, in 24 hours", True,
-          bool(re.fullmatch(r"last turn ended .*\b\d\d:\d\d", row(SECOND).get_attribute("data-tip"))))
-    ticking = w.context.new_page()  # a tab whose clock the test moves on, which nothing the hub tells moves
-    ticking.clock.install()
-    ticking.goto(w.origin + "/")
-    ticking.wait_for_function("window.wc && ws.views().length > 0", timeout=30000)
-    label = lambda: ticking.locator(f'#units button[data-session="{ORCHESTRATOR}"] .ago').inner_text()
-    before = label()
-    ticking.clock.fast_forward("05:00")
-    since = ticking.evaluate("Date.now() / 1000") - (w.t0 - 100)  # as long ago as the tab's clock now says the turn ended
-    check("...and moves on as time passes, with nothing else changed", ("1m ago", f"{int(since // 60)}m ago"), (before, label()))
-    ticking.close()
+    v.clock.install()
+    row = lambda session: v.locator(f'.unit[data-unit="{session}"]')
+    text = lambda js: v.evaluate(f"(e => e?.textContent ?? null)({js})")
+    clipboard = lambda: v.evaluate("navigator.clipboard.readText()")
+
+    # the pointer
+    sid = row(ORCHESTRATOR).locator(".sid")
+    sid.hover()
+    v.clock.run_for(600)
+    check("a control's words show in the rail's own tooltip, just below it and over its middle", [f"session {ORCHESTRATOR}: a click copies it", True, True],
+          v.evaluate("""(([t, r]) => [document.getElementById('tip').textContent, t.top >= r.bottom, t.left <= (r.left + r.right) / 2 && (r.left + r.right) / 2 <= t.right])
+              (['#tip.on', '#units .sid'].map((q) => document.querySelector(q).getBoundingClientRect()))"""))
+    check("...and no control on the rail carries the browser's own", 0, v.locator("#rail [title]").count())
+    sid.click()
+    settles("a click copies the whole id, says so over it, and enters no unit", (ORCHESTRATOR, "copied", None),
+            lambda: (clipboard(), text("document.querySelector('.hub-copied-tip')"), w.current()))
+    row(ORCHESTRATOR).locator(".name").hover()
+    v.clock.run_for(600)
+    v.locator("#peek.on .session").click()
+    settles("the row's detail shows on hover, and a click in it copies", ORCHESTRATOR, clipboard)
+    row(ORCHESTRATOR).hover()
+    row(ORCHESTRATOR).locator(".tools .pin").click()
+    settles("the pin on a row, there under the pointer, pins it at the hub", 1, lambda: (w.hub_view(ORCHESTRATOR)["pinned"] or {}).get("place"))
+
+    # keys that reach the hub
+    v.keyboard.press("Control+Alt+2")
+    settles("(in the second)", SECOND, w.current)
+    v.keyboard.press("Control+Alt+p")
+    v.keyboard.press("Control+Alt+1")
+    settles("ctrl+alt+p then 1 pins the session you are in, in the other's place", (1, None),
+            lambda: ((w.hub_view(SECOND)["pinned"] or {}).get("place"), w.hub_view(ORCHESTRATOR)["pinned"]))
+    v.keyboard.press("Control+Alt+p")
+    v.keyboard.press("Escape")
+    v.keyboard.press("Control+Alt+2")
+    settles("...where a key between the two lets the pin go", ORCHESTRATOR, w.current)
+    v.keyboard.press("Control+Alt+1")
+    v.keyboard.press("Control+Alt+d")
+    v.keyboard.press("Control+Alt+Shift+d")
+    listed = lambda: [w.hub_view(SECOND)[k] for k in ("dismissed", "unlisted")]
+    settles("ctrl+alt+d sets it aside and ctrl+alt+shift+d takes it off the list, its row there to put back", ([True, True], 1),
+            lambda: (listed(), row(SECOND).locator(".relist").count()))
+    v.clock.run_for(9000)
+    settles("...for a few seconds, you still in it", (0, SECOND), lambda: (row(SECOND).count(), w.current()))
+    v.keyboard.press("Control+Alt+d")
+    settles("ctrl+alt+d brings it back", [False, False], listed)
+
+    # the search
+    w.frame_of(ORCHESTRATOR) if w.current() == ORCHESTRATOR else w.enter()
+    w.focus_session()
+    names = lambda: v.locator("#units .unit").evaluate_all("rs => rs.map(r => r.dataset.unit)")
+    v.keyboard.press("Control+Alt+f")
+    v.keyboard.type(SECOND[:8])
+    settles("ctrl+alt+f puts the keyboard in the search, which lists what it finds", ("search", [SECOND]), lambda: (v.evaluate("document.activeElement.id"), names()))
+    v.keyboard.press("Escape")
+    settles("...and escape clears it and gives the keyboard back to the page that had it", (True, 2), lambda: (w.holds_session(), len(names())))
+    v.keyboard.press("Control+Alt+f")
+    v.keyboard.type(SECOND[:8])
+    v.keyboard.press("Enter")
+    settles("enter goes to what it found, the query kept", (SECOND, SECOND[:8]), lambda: (w.current(), v.locator("#search").input_value()))
+    v.locator("#search").fill("")
+
+    # the view and the folds, from the keyboard
+    focused = lambda: v.evaluate("document.activeElement?.dataset.pill ?? document.activeElement?.closest('h2')?.dataset.section ?? null")
+    v.keyboard.press("Control+Alt+v")
+    settles("ctrl+alt+v opens the view with the keyboard on its first control, each control's letter in sight", ("sort:started", "visible"),
+            lambda: (focused(), v.evaluate("getComputedStyle(document.querySelector('#view .cap')).visibility")))
+    v.keyboard.press("t")
+    settles("a letter takes its control, which keeps the keyboard as the view is drawn anew", ("sort:activity", "true"),
+            lambda: (focused(), v.locator('#view [data-pill="sort:activity"]').get_attribute("aria-pressed")))
+    v.keyboard.press("f")
+    settles("f opens the filter's list, the keyboard on its first", "project:alpha", focused)
+    v.keyboard.press("Escape")
+    settles("...and Esc goes back to the filter", ("filters", True), lambda: (focused(), v.locator("#view-filter").is_hidden()))
+    v.keyboard.press("Escape")
+    settles("...and again gives the keyboard back, the view open", (None, True), lambda: (focused(), v.locator("#view").is_visible()))
+    v.keyboard.press("Control+Alt+e")
+    v.keyboard.press("Enter")
+    settles("ctrl+alt+e puts the keyboard on the heading of the section you are in, which Enter folds and keeps", ("project:alpha", "false"),
+            lambda: (focused(), v.locator("#units .fold").get_attribute("aria-expanded")))
+    w.hears(lambda: None)
+    check("...the rail drawn anew on the hub's news too", "project:alpha", focused())
+
+    # the limits, and an account's name
+    work = "77777777-0000-4000-8000-000000000077"  # an orchestrator under another account
+    w.registered(work, w.t0 - 307, account=".claude-work")
+    w.opened(w.page("show/unit-7/index.html", "<h1>unit 7</h1>"), work)
+    fakes.kept_status(w.home, work, w.home / ".claude-work", t, limits=[fakes.week_limit(10, t + 86400)])
+    views = lambda: v.evaluate(f"ws.views().filter(v => v.params.group === {json.dumps(work)}).length")
+    settles("(another account's orchestrator, in the layout)", 1, views)
+    v.locator("#limits").click()
+    account = v.locator("#usage button.account", has_text="work")
+    settles("a click on the rings opens the limits, each meter several times the context meter's width", True,
+            lambda: v.locator("#usage .meter").evaluate_all("ms => ms.length > 0 && ms.every(m => m.getBoundingClientRect().width > 80)"))
+    check("a click on an account's name draws the rail once", 1, account.evaluate("""(name) => { const seen = new MutationObserver(() => {});
+        seen.observe(document.getElementById("aside-units"), { childList: true }); seen.observe(document.getElementById("units"), { childList: true });
+        name.click(); return seen.takeRecords().filter((r) => r.target.id === "units").length; }"""))
+    check("...its pages out of the layout", 0, views())
+    account.focus()
+    v.keyboard.press("Enter")
+    settles("Enter on it brings them back, the name keeping the keyboard", (1, True), lambda: (views(), account.evaluate("e => e === document.activeElement")))
+    v.keyboard.press("Space")
+    settles("...and Space hides them again", 0, views)
+    v.keyboard.press("Escape")
+    settles("esc puts the limits away", False, lambda: v.locator("#usage").is_visible())
+
+    # the marks' colours
+    fakes.job(w.home, "apt", ORCHESTRATOR)
+    colour = lambda name: v.evaluate("""(name) => { const s = document.createElement("span"); s.style.color = `var(${name})`; document.body.append(s);
+        const c = getComputedStyle(s).color; s.remove(); return c; }""", name)
+    v.locator("#units .fold").click()
+    settles("a --tty job waiting on you is a purple dot", colour("--tty-job"), lambda: row(ORCHESTRATOR).locator(".mark").evaluate("m => getComputedStyle(m).backgroundColor"))
+    check("...a colour no other mark uses", False, colour("--tty-job") in [colour(c) for c in ("--accent", "--accent-2", "--alarm", "--muted")])
+
+    # what the profile keeps
+    v.locator("#units .fold").click()
+    v.reload()
+    v.wait_for_function("window.wc && ws.views().length > 0", timeout=30000)
+    settles("the profile keeps the view, open, the folds and the hidden accounts over a reload", ("true", "false", 0),
+            lambda: (v.locator('#view [data-pill="sort:activity"]').get_attribute("aria-pressed"), v.locator("#units .fold").first.get_attribute("aria-expanded"), views()))
+    v.locator("#units .fold").first.click()
+    ago = lambda: row(ORCHESTRATOR).locator(".ago").inner_text()
+    was = ago()
+    v.clock.run_for(300_000)
+    check("how long ago a turn ended moves on with nothing else changed", True, ago() != was and ago().endswith("m ago"))
 
 
 @scenario
@@ -2034,219 +2138,6 @@ def set_aside(w: World) -> None:
 
 
 @scenario
-def off_the_list(w: World) -> None:
-    """set-aside-sessions-can-leave-the-list: a unit set aside is taken off the rail's list, by its icon or its key, put
-    back for a few seconds, and found by the search after."""
-    v = w.view
-    w.second()
-    v.clock.install()
-    v.keyboard.press("Control+Alt+2")
-    until(lambda: w.current() == SECOND, "SECOND's unit, 2 on the rail")
-    v.keyboard.press("Control+Alt+Shift+d")
-    settles("ctrl+alt+shift+d in a unit not set aside takes nothing off, and says so", True,
-            lambda: "is not set aside" in w.log().split("\n")[0])
-    check("...asking the hub nothing", 0, w.posted("unlist"))
-    v.keyboard.press("Control+Alt+d")
-    row = v.locator(f'#aside-units .unit[data-unit="{SECOND}"]')
-    unlisted = lambda: w.hub_view(SECOND)["unlisted"]
-    acts = lambda: row.locator(".aside-acts button").evaluate_all("bs => bs.map(b => b.className)")
-    settles("a row set aside has its two controls", ["back", "unlist"], acts)
-    check("...each an icon with a tooltip that names its key", [[True, True], [True, True]], row.locator(".aside-acts button").evaluate_all(
-        "bs => bs.map((b, i) => [!!b.querySelector('svg'), b.dataset.tip.includes(['ctrl+alt+d', 'ctrl+alt+shift+d'][i])])"))
-    row.locator(".unlist").click()
-    settles("the second takes it off the list, its row offering for now to put it back", (["back", "relist"], True), lambda: (acts(), unlisted()))
-    row.locator(".relist").click()
-    settles("...which puts it back", (["back", "unlist"], False), lambda: (acts(), unlisted()))
-    v.clock.run_for(5000)
-    v.keyboard.press("Control+Alt+Shift+d")
-    settles("ctrl+alt+shift+d in it does the same", (["back", "relist"], True), lambda: (acts(), unlisted()))
-    v.clock.run_for(5000)
-    check("...its row there to put back for seconds from then, whenever it was taken off before", True, SECOND in w.rail_units())
-    v.clock.run_for(4000)
-    settles("...and a few seconds on, its row is gone", False, lambda: SECOND in w.rail_units())
-    check("...you still in it, its page still there", (SECOND, True), (w.current(), any(m["url"].endswith("drop-zone/index.html") for m in w.hub_view(SECOND)["members"])))
-    v.reload()
-    v.wait_for_function("window.wc && wc.state.units.length > 1", timeout=30000)
-    settles("a reload does not bring it back", [ORCHESTRATOR], w.rail_units)
-    v.keyboard.press("Control+Alt+1")
-    until(lambda: w.current() == ORCHESTRATOR, "the other unit")
-    v.locator("#search").fill(SECOND[:8])
-    settles("the search still finds it", [SECOND], w.rail_units)
-    found = v.locator(f'#units .unit[data-unit="{SECOND}"]')
-    found.locator(".relist").click()
-    settles("...its row there putting it back on the list", False, unlisted)
-    found.locator(".unlist").click()
-    settles("...or off it", True, unlisted)
-    v.clock.run_for(9000)
-    v.locator("#search").press("Enter")
-    settles("...and goes to it", SECOND, w.current)
-    v.locator("#search").fill("")
-    settles("(the search over, the rail lists it no more)", [ORCHESTRATOR], w.rail_units)
-    v.keyboard.press("Control+Alt+d")
-    settles("ctrl+alt+d in it brings it back into the numbers", ([ORCHESTRATOR, SECOND], False), lambda: (sorted(w.rail()), unlisted()))
-
-
-@scenario
-def the_rail_stays_put(w: World) -> None:
-    """hub-rail-stable-and-pinned: a click never moves a row; pins, by key and by the pin on a row, put one to five on top."""
-    v = w.view
-    second_id = w.second()
-    v.keyboard.press("Control+Alt+0")
-    until(lambda: w.current() is None, "the overview")
-    w.written()
-    # a question the orchestrator asks, unseen, which the rail used to put first
-    record = w.agent / f"sessions/{ORCHESTRATOR}/turns/01.md"
-    record.parent.mkdir(exist_ok=True)
-    record.write_text(QUESTION.format(title="Two ways to import"))
-    w.opened(w.pages[2])
-    w.registered(SECOND, time.time())  # the other one finishes a turn, later than the first
-    v.wait_for_function(f"wc.state.units.find(u => u.unit === {json.dumps(SECOND)})?.last > {time.time() - 60}", timeout=10000)
-    before = w.rail()
-    check("(the two as the hub first saw them)", [ORCHESTRATOR, SECOND], before)
-    v.locator(f'#units button[data-session="{ORCHESTRATOR}"] .name').click()
-    until(lambda: w.current() == ORCHESTRATOR, "the orchestrator's unit")
-    w.settle()
-    check("clicking the first session, which needed you, moves no row", before, w.rail())
-    v.locator(f'#units button[data-session="{SECOND}"] .name').click()
-    until(lambda: w.current() == SECOND, "the second's unit")
-    w.settle()
-    check("...nor does clicking the other", before, w.rail())
-    v.keyboard.press("Control+Alt+p")
-    v.keyboard.press("Control+Alt+1")
-    settles("ctrl+alt+p then 1 pins the session you are in to place 1, on top, the rest numbered on from it",
-            [[SECOND, 1, 1], [ORCHESTRATOR, None, 2]],
-            lambda: v.evaluate("wc.state.units.filter(u => u.number).map(u => [u.unit, u.place, u.number])"))
-    check("...the first thing under the search, with no heading over it", SECOND, v.evaluate("document.getElementById('units').firstElementChild.dataset.unit"))
-    check("...as the hub has it", {"place": 1}, {k: v for k, v in (w.hub_view(SECOND)["pinned"] or {}).items() if k == "place"})
-    row = v.locator("#units .unit", has=v.locator(f'button[data-session="{ORCHESTRATOR}"]'))
-    row.hover()  # the pin shows under the pointer
-    row.locator(".tools .pin").click()
-    settles("the pin on a row pins it to the first free place", [[SECOND, 1], [ORCHESTRATOR, 2]],
-            lambda: v.evaluate("wc.state.units.filter(u => u.place).map(u => [u.unit, u.place])"))
-    row.locator(".tools .pin").click()
-    v.keyboard.press("Control+Alt+p")
-    v.keyboard.press("Control+Alt+0")
-    settles("...and again unpins it, as ctrl+alt+p then 0 does the one you are in, both back in their places",
-            (0, before), lambda: (v.evaluate("wc.state.units.filter(u => u.place).length"), w.rail()))
-    v.keyboard.press("Control+Alt+p")
-    v.keyboard.press("Escape")
-    v.keyboard.press("Control+Alt+1")
-    settles("a key between ctrl+alt+p and the number lets the pin go: ctrl+alt+1 goes to 1 again", (ORCHESTRATOR, 0),
-            lambda: (w.current(), v.evaluate("wc.state.units.filter(u => u.place).length")))
-
-
-@scenario
-def the_rails_view(w: World) -> None:
-    """hub-rail-stable-and-pinned: the rail's view re-sorts, groups and filters the list under the pins; nothing else
-    moves a row but a session that waits on you in its terminal, which rises."""
-    v = w.view
-    w.second()
-    w.registered(SECOND, time.time())  # finished a turn after the first
-    v.wait_for_function(f"wc.state.units.find(u => u.unit === {json.dumps(SECOND)})?.last > {time.time() - 60}", timeout=10000)
-    check("(the two as the hub first saw them)", [ORCHESTRATOR, SECOND], w.rail())
-    w.registered(SECOND, w.t0 - 100, status="waiting", waitingFor="permission prompt")
-    settles("a session blocked in its terminal rises to the top", [SECOND, ORCHESTRATOR], w.rail)
-    w.registered(SECOND, time.time())
-    settles("...and goes back to its place once it no longer waits", [ORCHESTRATOR, SECOND], w.rail)
-    v.keyboard.press("Control+Alt+v")
-    until(lambda: v.locator("#view").is_visible(), "the view's pills")
-    pill = lambda name: v.locator(f'#view [data-pill="{name}"]')
-    pill("sort:activity").click()
-    settles("sorted by the last turn, the latest first", [SECOND, ORCHESTRATOR], w.rail)
-    check("...its pill filled, and the view's button too", (True, True),
-          (pill("sort:activity").get_attribute("aria-pressed") == "true", "on" in v.locator("#view-button").get_attribute("class")))
-    v.locator(f'#units button[data-session="{SECOND}"] .name').click()
-    until(lambda: w.current() == SECOND, "the second's unit")
-    w.settle()
-    check("...where a click moves nothing either", [SECOND, ORCHESTRATOR], w.rail())
-    pill("sort:started").click()
-    settles("as first seen again", [ORCHESTRATOR, SECOND], w.rail)
-    w.registered(SECOND, time.time(), status="busy")
-    pill("working").click()
-    settles("the sessions at work on top", [SECOND, ORCHESTRATOR], w.rail)
-    pill("working").click()
-    headings = lambda: v.evaluate("[...document.querySelectorAll('#units h2')].map(h => h.textContent)")
-    settles("grouped by project by default, a heading for each", ["alpha"], headings)
-    v.locator('#units h2[data-section="project:alpha"] .fold').click()
-    settles("...each heading a fold: a click shuts its section, the count of its rows in its place", ("alpha2", 0),
-            lambda: (v.inner_text('#units h2[data-section="project:alpha"]').replace("\n", ""), v.locator("#units .unit").count()))
-    v.reload()
-    v.wait_for_function("window.wc && wc.state.units.some(u => u.number)", timeout=30000)
-    check("...kept by the browser profile", "alpha2", v.inner_text('#units h2[data-section="project:alpha"]').replace("\n", ""))
-    v.locator('#units h2[data-section="project:alpha"] .fold').focus()
-    v.keyboard.press("Enter")
-    settles("...and Enter on the heading opens it again", ("alpha", 2),
-            lambda: (v.inner_text('#units h2[data-section="project:alpha"]'), v.locator("#units .unit").count()))
-    check("(the view's choices still open after the reload)", True, v.locator("#view").is_visible())
-    pill("group:project").click()
-    settles("...and one list, with no heading, once the grouping is undone", [], headings)
-    check("...the view's button marking a view other than the default", True, "on" in v.locator("#view-button").get_attribute("class"))
-    pill("filters").click()
-    v.locator('#view-filter [data-pill="project:alpha"]').click()
-    settles("a project left out leaves the rail, its sessions unnumbered", [], w.rail)
-    pill("reset").click()
-    settles("...and the view back to its default lists them again, as first seen, grouped by project",
-            ([ORCHESTRATOR, SECOND], ["alpha"]), lambda: (w.rail(), headings()))
-    v.reload()
-    v.wait_for_function("window.wc && wc.state.units.length > 0", timeout=30000)
-    pill("sort:prompted").click()
-    v.reload()
-    v.wait_for_function("window.wc && wc.state.units.some(u => u.number)", timeout=30000)
-    check("the browser profile keeps the view", "prompted", v.evaluate("JSON.parse(localStorage.getItem('hub:rail-view')).sort"))
-
-
-@scenario
-def the_rails_view_from_the_keyboard(w: World) -> None:
-    """hub-rail-stable-and-pinned: every control of the rail's view, and every section's fold, from the keyboard alone."""
-    v = w.view
-    w.second()
-    w.registered(SECOND, time.time())  # finished a turn after the first
-    v.wait_for_function(f"wc.state.units.find(u => u.unit === {json.dumps(SECOND)})?.last > {time.time() - 60}", timeout=10000)
-    focused = lambda: v.evaluate("document.activeElement?.dataset.pill ?? document.activeElement?.closest('h2')?.dataset.section ?? null")
-    v.keyboard.press("Control+Alt+v")
-    settles("ctrl+alt+v opens the view with the keyboard on its first control", "sort:started", focused)
-    check("...each control's letter shown while the keyboard is there", True,
-          v.evaluate("getComputedStyle(document.querySelector('#view [data-pill=\"sort:activity\"] .cap')).visibility === 'visible'"))
-    v.keyboard.press("t")
-    settles("its letter toggles a control: t sorts by the last turn", [SECOND, ORCHESTRATOR], w.rail)
-    v.keyboard.press("ArrowRight")
-    check("→ moves along the row", "sort:prompted", focused())
-    v.keyboard.press("ArrowLeft")
-    v.keyboard.press("h")
-    check("...← and h back", "sort:started", focused())
-    v.keyboard.press("Enter")
-    settles("...and Enter toggles the one it is on", ("true", [ORCHESTRATOR, SECOND]),
-            lambda: (v.locator('#view [data-pill="sort:started"]').get_attribute("aria-pressed"), w.rail()))
-    v.keyboard.press("t")
-    v.keyboard.press("f")
-    settles("f opens the filter's list, the keyboard on its first host or project", "project:alpha", focused)
-    v.keyboard.press("Enter")
-    settles("...where Enter leaves one out, the filter counting it", ([], "1"),
-            lambda: (w.rail(), v.inner_text('#view [data-pill="filters"] .count')))
-    check("...and naming it on hover", True, "left out: alpha" in v.locator('#view [data-pill="filters"]').get_attribute("data-tip"))
-    v.keyboard.press("Enter")
-    v.keyboard.press("Escape")
-    settles("Esc goes back from the list to the filter", ("filters", True), lambda: (focused(), v.locator("#view-filter").is_hidden()))
-    v.keyboard.press("r")
-    settles("r puts the view back to its default", ([ORCHESTRATOR, SECOND], "true"),
-            lambda: (w.rail(), v.locator('#view [data-pill="sort:started"]').get_attribute("aria-pressed")))
-    v.keyboard.press("Escape")
-    settles("...and Esc gives the keyboard back, the view open", (False, True),
-            lambda: (v.evaluate("document.getElementById('view').contains(document.activeElement)"), v.locator("#view").is_visible()))
-    v.keyboard.press("Control+Alt+e")
-    settles("ctrl+alt+e puts the keyboard on the heading of the section you are in", "project:alpha", focused)
-    w.hears(lambda: None)
-    check("...which keeps it while the rail is drawn anew on the hub's news", "project:alpha", focused())
-    v.keyboard.press("Enter")
-    settles("...Enter folds it to its count", ("alpha2", 0),
-            lambda: (v.inner_text('#units h2[data-section="project:alpha"]').replace("\n", ""), v.locator("#units .unit").count()))
-    v.keyboard.press("Enter")
-    v.keyboard.press("Escape")
-    settles("...again opens it, and Esc gives the keyboard back", (2, False),
-            lambda: (v.locator("#units .unit").count(), v.evaluate("!!document.activeElement?.closest('#rail h2')")))
-
-
-@scenario
 def a_session_waiting_on_its_jobs(w: World) -> None:
     """An idle session with a job of its own still running waits on it: a sand dot on the rail, and its session page
     lists each run at the top of its turns, the watchers after them (hub-reads-a-sessions-jobs-from-job). With
@@ -2307,75 +2198,6 @@ def jobs_that_could_not_be_read(w: World) -> None:
     jobs.refuses(None)
     settles("...until its retry reads them", (["", False, "idle, nothing on its page waits on you", None], None),
             lambda: (rail(), said()), within=20)
-
-
-@scenario
-def a_tty_job_waiting(w: World) -> None:
-    """A session with a `job run --tty` job of its own running shows a purple dot on the rail, and the job's command
-    where its status line goes, until the job ends (hub-shows-a-waiting-prompt)."""
-    fakes.job(w.home, "apt", ORCHESTRATOR)
-    row = f'#units button[data-session="{ORCHESTRATOR}"]'
-    shown = lambda: w.view.evaluate(f"""(b => b && [b.querySelector(".mark").hasAttribute("data-tty-job"),
-        getComputedStyle(b.querySelector(".mark")).backgroundColor, b.querySelector(".ic.tty")?.dataset.tip ?? null])
-        (document.querySelector({json.dumps(row)}))""")
-    purple = w.view.evaluate("""(() => { const s = document.createElement("span"); s.style.color = "var(--tty-job)";
-        document.body.append(s); const c = getComputedStyle(s).color; s.remove(); return c; })()""")
-    settles("a running --tty job of the session's: a purple dot, and the job under its title, its command on hover",
-            [True, purple, "job apt waits for you: sudo apt-get install -y pcscd"], shown)
-    check("...a colour no other mark uses", True, purple not in w.view.evaluate(
-        """["--accent", "--accent-2", "--alarm", "--muted"].map(v => { const s = document.createElement("span");
-           s.style.color = `var(${v})`; document.body.append(s); const c = getComputedStyle(s).color; s.remove(); return c; })"""))
-    asked = w.agent / f"sessions/{ORCHESTRATOR}/turns/01.md"
-    asked.parent.mkdir(exist_ok=True)
-    asked.write_text(QUESTION.format(title="One call"))
-    settles("...the dot purple still where its page has an open question, which says so on hover", [True, purple, True],
-            lambda: [*(shown() or [None, None])[:2], "open question" in w.view.evaluate(
-                f"document.querySelector({json.dumps(row)}).querySelector('.mark').dataset.tip")])
-    w.registered(ORCHESTRATOR, w.t0 - 100, status="waiting", waitingFor="permission prompt")
-    settles("...and where the session is blocked in its terminal too", [True, purple],
-            lambda: (shown() or [None, None])[:2])
-    fakes.job(w.home, "apt", ORCHESTRATOR, ended=True)
-    settles("...and once the job ends, the purple dot goes", False,
-            lambda: (shown() or [None])[0])
-
-
-@scenario
-def the_session_id_on_the_rail(w: World) -> None:
-    """A row names its session: by its name where Claude Code gave it one, else by its id's first 8 characters, and a
-    click copies it, the whole id for those 8; the row's detail holds the whole id, which a click copies too. "copied"
-    rises over what the click copied."""
-    v = w.view
-    row = v.locator("#units .unit", has=v.locator(f'button[data-session="{ORCHESTRATOR}"]'))
-    sid = lambda: row.locator(".sid").evaluate("s => [s.textContent, s.dataset.tip]")
-    clipboard = lambda: v.evaluate("navigator.clipboard.readText()")
-    settles("a row whose session has no name shows its id's first 8 characters, the whole id on hover",
-            [ORCHESTRATOR[:8], f"session {ORCHESTRATOR}: a click copies it"], sid)
-    row.locator(".sid").hover()
-    tip = lambda: v.evaluate("""(t => t.classList.contains('on') && [t.textContent, (r => [Math.round(t.getBoundingClientRect().top) >= Math.round(r.bottom),
-        t.getBoundingClientRect().left <= (r.left + r.right) / 2 && (r.left + r.right) / 2 <= t.getBoundingClientRect().right])(document.querySelector('#units .sid').getBoundingClientRect())])
-        (document.getElementById('tip'))""")
-    settles("its words in the rail's own tooltip, just below it and over its middle, once the pointer rests there",
-            [f"session {ORCHESTRATOR}: a click copies it", [True, True]], tip)
-    check("...and no control on the rail carries the browser's own", [], v.evaluate("[...document.querySelectorAll('#rail [title]')].map(e => e.outerHTML.slice(0, 80))"))
-    row.locator(".sid").click()
-    settles("a click on them copies the whole id", ORCHESTRATOR, clipboard)
-    settles("...says so over it", "copied", lambda: v.evaluate("document.querySelector('.hub-copied-tip')?.textContent ?? null"))
-    check("...and enters no orchestrator", None, w.current())
-    w.registered(ORCHESTRATOR, w.t0 - 100, name="map-columns-name")
-    settles("a session's name, where it has one, in their place", "map-columns-name", lambda: sid()[0])
-    row.locator(".sid").click()
-    settles("a click on it copies the name", "map-columns-name", clipboard)
-    check("...and enters no orchestrator either", None, w.current())
-    row.locator(".name").hover()
-    settles("the row's detail on hover holds the whole session id", ORCHESTRATOR,
-            lambda: v.evaluate("document.querySelector('#peek.on .session')?.textContent ?? null"))
-    v.locator("#peek .session").click()
-    settles("...which a click copies", ORCHESTRATOR, clipboard)
-    fakes.recorded(w.home, "k7m4xffffffffff2", ORCHESTRATOR)
-    settles("what mx calls a session is on its row", "k7m4", row.locator(".called").text_content)
-    row.locator(".called").click()
-    settles("...which a click copies", "k7m4", clipboard)
-    check("...and enters no orchestrator either", None, w.current())
 
 
 @scenario
@@ -3352,189 +3174,6 @@ def jump_and_close_panes(w: World) -> None:
 
 def five_hours(used: float, resets_at: float) -> dict:
     return {"id": "five_hour", "window": "5h", "seconds": 5 * 3600, "used": used, "resets_at": resets_at, "models": ""}
-
-
-@scenario
-def usage_and_context(w: World) -> None:
-    """hub-ui-nits 2: the statusline's numbers, from what the statusline keeps of each session's last render."""
-    v = w.view
-    t = time.time()
-    w.statusline(ORCHESTRATOR, w.home / ".claude", context=(42.5, 85000),
-                 week=(90, t + 6 * 86400 + 3700))
-    w.statusline("99999999-0000-4000-8000-00000000000f", w.home / ".claude-work",
-                 week=(70, t - 60))
-    w.statusline("99999999-0000-4000-8000-00000000000e", w.home / ".claude-pro",
-                 week=(50, None))
-    w.second()  # running, with no statusline file
-    usage_lines = lambda: v.evaluate("""[...document.querySelectorAll('#usage > :not(.says)')].map(e => [e.textContent, e.dataset.tone ?? '',
-        e.querySelector('.fill')?.style.width ?? '', e.querySelector('.tick')?.style.left.split('.')[0] ?? ''])""")
-    v.locator("#limits").click()
-    check("a click on the rings opens the limits", True, v.locator("#usage").is_visible())
-    settles("...each account's weekly usage, under the window's name: a meter in the tone of its "
-            "pace, a tick at the share of the window gone, the time to its reset", [
-        ["", "", "", ""], ["week", "", "", ""],
-        ["claude", "", "", ""], ["90%6d", "over", "90%", "13"],
-        ["pro", "", "", ""], ["50%", "ok", "50%", ""],  # no reset time: no pace to fall behind
-        ["work", "", "", ""], ["0%fresh", "ok", "0%", ""]], usage_lines)
-    limit = lambda models, window, seconds, used, left: {"id": f"{models}-{window}", "window": window, "seconds": seconds,
-                                                         "used": used, "resets_at": left and time.time() + left + 60, "models": models}
-    fakes.kept_status(w.home, "0ca5144a-6f3f-4da8-9e83-3f1b8315f066", w.home / ".local/state/mx", t, limits=[
-        limit("gemini", "5h", 5 * 3600, 90, 2 * 3600), limit("gemini", "week", 7 * 86400, 20, 3 * 86400), limit("claude", "5h", 5 * 3600, 0, None)],
-        harness="agy")
-    settles("an agy plan's limits are a row each, named by their models and window, under its own name", [
-        ["agy", "", "", ""], ["", "", "", ""], ["gemini 5h", "", "", ""], ["90%2h", "over", "90%", "59"],
-        ["gemini week", "", "", ""], ["20%3d", "ok", "20%", "57"], ["claude 5h", "", "", ""], ["0%", "ok", "0%", ""]],
-        lambda: usage_lines()[8:16])
-    check("...a meter's tip saying which limit it is of", True,
-          v.evaluate("[...document.querySelectorAll('#usage .win')].some(e => (e.dataset.tip ?? e.title).startsWith('gemini 5h: 90% used'))"))
-    check("...each meter as wide as the row leaves it, several times the context meter's", True,
-          v.evaluate("[...document.querySelectorAll('#usage .meter')].every(m => m.getBoundingClientRect().width > 80)"))
-    spender = w.home / ".local/state/quota-spender/state.json"
-    spender.parent.mkdir(parents=True, exist_ok=True)
-    drained = lambda account, mode, says, detail: {"account": account, "mode": mode, "says": says, "detail": detail}
-    spender.write_text(json.dumps({"at": "2026-12-10T22:00:00Z", "mode": "spending", "pause": None, "error": None,
-                                   "says": "…", "detail": "…", "accounts": [
-                                       drained("pro", "spending", "spending · gap 31.1", "spending\nline 91.1%, gap 31.1 points"),
-                                       drained("work", "armed", "armed · gap 0.0", "armed\nline 91.1%, gap 0.0 points")]}))
-    spender_lines = lambda: v.evaluate("""[...document.querySelectorAll('#usage > *')].slice(-4).map(e => e.textContent)
-        .concat([...document.querySelectorAll('#usage .spender')].map(e => e.dataset.tip ?? e.title ?? ''))""")
-    settles("under the usage, a quota spender row per account it drains: its state in a line, its detail in the tip, "
-            "as it words them",
-            ["drain pro", "spending · gap 31.1", "drain work", "armed · gap 0.0",
-             "spending\nline 91.1%, gap 31.1 points", "armed\nline 91.1%, gap 0.0 points"], spender_lines)
-    context_line = lambda key: v.evaluate(
-        f"(e => e && [e.textContent, e.dataset.tone, e.dataset.tip])(document.querySelector('#units button[data-session=\"{key}\"] .ctx'))")
-    settles("a running session's rail entry shows its context use", ["42%", "ok", "context 42% used, 85k tokens"], lambda: context_line(ORCHESTRATOR))
-    check("...and one with no statusline file shows none", True, v.evaluate(
-        f"(b => !!b && !b.querySelector('.ctx .meter'))(document.querySelector('#units button[data-session=\"{SECOND}\"]'))"))
-
-
-@scenario
-def the_plans_rings(w: World) -> None:
-    """A ring per plan beside "hub", its week's use in it, or the time to its reset where the plan is about to run out or
-    to lapse; the 5 hours of a plan have one while they are what runs out."""
-    v, t, day = w.view, time.time(), 86400
-    settles("with no limit known, a word stands where the rings do, for the accounts behind it", "limits", lambda: v.locator("#limits").inner_text())
-    kept = lambda n, account, *limits, **more: fakes.kept_status(w.home, session_id(n), w.home / account, t, limits=list(limits), **more)
-    week, five = fakes.week_limit, five_hours
-    of = lambda models, limit: {**limit, "id": f"{models}-week", "models": models}
-    declared = lambda *shared: fakes.page(w.home / ".config/container-hub/profiles.json", json.dumps({"default": "drip", "profiles": {
-        name: {"dir": f"~/.claude-{name}", "paths": [], "colour": "blue", "hidden": False, "shared": name in shared} for name in ("drip", "team")}}))
-    declared("team")
-    fakes.page(w.home / ".local/state/quota-spender/state.json", json.dumps({"at": "2026-12-10T22:00:00Z", "mode": "spending", "pause": None,
-        "error": None, "accounts": [{"account": "drip", "mode": "spending", "says": "gap 31.1", "detail": "spending"}]}))
-    kept(0x71, ".claude-calm", week(10, t + 4 * day + 60), five(40, t + 7200 + 60))  # little used, its end far off
-    kept(0x72, ".claude-drip", week(41, t + day + 60))  # what ebb has, the quota spender on it
-    kept(0x73, ".claude-ebb", week(41, t + day + 60))
-    kept(0x74, ".claude-fast", week(88, t + 3 * day + 60))
-    kept(0x75, ".claude-gone", week(100, t + 3 * 3600 + 60))
-    kept(0x76, ".claude-near", week(62, t + 3 * day + 60))  # 57% of its window gone
-    kept(0x77, ".claude-team", week(41, t + day + 60))
-    kept(0x78, ".claude-two", of("gemini", week(90, t - 60)), of("claude", week(40, t + 4 * day + 60)))
-    rings = lambda: v.evaluate("""[...document.querySelectorAll('#limits .ring')].map(r => [r.querySelector('.name').textContent,
-        r.querySelector('.in').textContent, r.dataset.need ?? ''])""")
-    at_rest = [["calm", "10", ""], ["drip", "41", ""], ["ebb", "1d", "lapse"], ["fast", "3d", "out"], ["gone", "3h", "out"],
-               ["near", "62", ""], ["team", "41", ""], ["two", "40", ""]]
-    settles("each plan has a ring: the share of its week used, or, about to lapse or to run out, the time to its reset; what "
-            "is left is not said to lapse on a plan shared with others, nor while the quota spender spends it; of two weeks "
-            "the ring is the one used most, a week past its reset being unused", at_rest, rings)
-    declared()
-    settles("a plan no longer declared shared may lapse", ["team", "1d", "lapse"], lambda: rings()[6])
-    kept(0x71, ".claude-calm", week(10, t + 4 * day + 60), five(91, t + 7200 + 60))
-    settles("a plan's 5 hours about to run out have a ring of their own beside its week's",
-            [["calm", "10", ""], ["calm 5h", "2h", "out"]], lambda: rings()[:2])
-    v.keyboard.press("Control+Alt+Shift+U")
-    when = lambda left: time.strftime("%a %H:%M", time.localtime(t + left + 60))
-    settles("ctrl+alt+shift+u opens every limit, the ones about to lapse or run out in words",
-            [f"runs out early, resets {when(7200)}", f"59% lapses {when(day)}", f"runs out early, resets {when(3 * day)}",
-             f"used up until {when(3 * 3600)}", f"59% lapses {when(day)}"], lambda: v.locator("#usage .says").all_inner_texts())
-    v.locator("#usage .says").first.click()
-    v.keyboard.press("Escape")
-    settles("...and esc puts them away, after a click among them too", False, lambda: v.locator("#usage").is_visible())
-
-
-@scenario
-def an_account_shown_draws_the_rail_once(w: World) -> None:
-    """A click on an account's name stays quick: the workspace mounts each of the account's pages, and tells of every
-    one, but the rail is drawn once for the click."""
-    v = w.view
-    work = "77777777-0000-4000-8000-000000000077"  # a second account, so that each account's name is a toggle
-    w.registered(work, w.t0 - 307, account=".claude-work")
-    w.opened(w.page("show/unit-7/index.html", "<h1>unit 7</h1>"), work)
-    settles("an orchestrator under another account is on the rail", True, lambda: work in w.rail_units())
-    account = v.evaluate(f"wc.state.units.find((u) => u.unit === {json.dumps(ORCHESTRATOR)}).account")
-    pages = lambda: v.evaluate(f"ws.views().filter((v) => v.params.group === {json.dumps(ORCHESTRATOR)}).length")
-    settles("the orchestrator's unit has several pages in the workspace", True, lambda: pages() >= 2)
-    w.settle()  # those mounted in the same go are in too
-    before = pages()
-    click = """(account) => {
-      const seen = new MutationObserver(() => {});
-      seen.observe(document.getElementById("units"), { childList: true });
-      document.querySelector(`#usage button.account[data-account="${account}"]`).click();
-      return seen.takeRecords().length; // the draws of the rail's list made before the click returned
-    }"""
-    check("hiding its account draws the rail once", 1, v.evaluate(click, account))
-    settles("...its pages out of the workspace", 0, pages)
-    check("showing the account again draws the rail once", 1, v.evaluate(click, account))
-    check("...every page of the unit back in the workspace before the click returned", before, pages())
-
-
-@scenario
-def an_account_hidden(w: World) -> None:
-    """hub-layout-pass 5: an account hidden or shown by its name, kept per browser profile."""
-    v = w.view
-    work = "77777777-0000-4000-8000-000000000077"  # an orchestrator under another account
-    w.registered(work, w.t0 - 307, account=".claude-work")
-    w.opened(w.page("show/unit-7/index.html", "<h1>unit 7</h1>"), work)
-    t = time.time()
-    fakes.kept_status(w.home, work, w.home / ".claude-work", t, limits=[five_hours(5, t + 7200 + 60), fakes.week_limit(10, t + 3700)])
-    settles("an orchestrator under another account is on the rail", True, lambda: work in w.rail_units())
-    ended_other = "f7f7f7f7-0000-4000-8000-0000000000f7"  # a session of that account that ended, by its transcript
-    (w.home / ".claude-work/projects/-home-repos-alpha").mkdir(parents=True, exist_ok=True)
-    (w.home / ".claude-work/projects/-home-repos-alpha" / f"{ended_other}.jsonl").write_text("")
-    w.opened(w.page("notes/ended-other.html", "an ended session's page"), ended_other)
-    settles("...and one of its that ended in the ended list", True,
-            lambda: ended_other in v.evaluate("[...document.querySelectorAll('#aside-units .nav')].map(b => b.dataset.session)"))
-    numbers_before = v.evaluate("wc.state.units.filter(u => u.number).length")
-    work_name = lambda page=v: page.locator('#usage button.account:text-is("work")')
-    shown = lambda page=v: work_name(page).get_attribute("aria-pressed")
-    v.locator("#limits").click()
-    check("an account's name is a toggle, pressed while its orchestrators are shown", "true", shown())
-    work_name().click()
-    settles("a click on its name takes its orchestrators off the rail, the ended one off the ended list", (False, False),
-            lambda: (work in w.rail_units(), ended_other in w.rail_units()))
-    check("...its name no longer pressed", "false", shown())
-    check("...it and each of its limits dimmed", ["work", "10%1h", "5h", "5%2h"],
-          v.evaluate("[...document.querySelectorAll('#usage > .off:not(.says)')].map(e => e.textContent)"))
-    check("...out of the numbers", (numbers_before - 1, False), (v.evaluate("wc.state.units.filter(u => u.number).length"),
-          v.evaluate(f"wc.state.units.some(u => u.unit === {json.dumps(work)})")))
-    check("...and out of the layout", False, v.evaluate(f"ws.views().some(v => v.params.group === {json.dumps(work)})"))
-    v.keyboard.press("Control+Alt+f")
-    v.keyboard.type(work[:8])
-    settles("...and out of the search", "no session matches",
-            lambda: v.evaluate("document.querySelector('#units .found-none')?.textContent ?? null"))
-    v.keyboard.press("Escape")
-    check("...the others staying", True, ORCHESTRATOR in w.rail_units())
-    rail_up = "window.wc && document.querySelectorAll('#units .nav').length > 0"
-    reopened = w.fresh_tab(rail_up)
-    check("the account stays hidden in the same browser profile", (False, "false"), (work in w.rail_units(reopened), shown(reopened)))
-    reopened.close()
-    other_profile = w.context.browser.new_context(viewport=VIEWPORT)
-    check("...and another profile keeps its own choice", True, work in w.rail_units(w.fresh_tab(rail_up, other_profile)))
-    other_profile.close()
-    later = w.hears(lambda: w.api("/api/open", {"target": str(w.page("show/unit-7/later.html", "<h1>later</h1>")), "session": work}))
-    check("a page an agent of a hidden account opens goes to its unit, nothing of it to this tab, and the hub, "
-          "and the hub has container-hub open open no browser tab for it", (True, False, None),
-          (any(m["url"].endswith("/later.html") for m in w.hub_view(work)["members"]),
-           v.evaluate("ws.views().some(v => v.params.url.endsWith('/later.html'))"), later["open"]))
-    w.hears(lambda: w.api("/api/open", {"target": str(w.agent / "board.html"), "session": work}))
-    check("...nor does a board it hands the hub open over this tab", False, v.evaluate("ws.views().some(v => v.params.kind === 'board')"))
-    work_name().focus()
-    v.keyboard.press("Enter")
-    settles("Enter on its name, which has the keyboard, brings it back, the name pressed again", (True, "true"),
-            lambda: (work in w.rail_units(), shown()))
-    v.keyboard.press("Space")
-    settles("...Space hides it again", False, lambda: work in w.rail_units())
 
 
 @scenario
@@ -4949,121 +4588,6 @@ def naming_another_model(w: World) -> None:
     held[0].continue_()
     settles("...and the offer coming in, which sets the form anew, takes no name half typed", ("start-line", False, ""),
             lambda: (v.evaluate(FOCUSED), *named()))
-
-
-@scenario
-def finding_an_orchestrator(w: World) -> None:
-    """hub-session-search: finding an orchestrator by its session id, its short id or its title, the ended ones folded
-    under "N more" included. Ended sessions, more than the ended list shows, each titled by the title Claude Code keeps
-    in its transcript, as 2.1.289 writes it; the last of them, which sorts last among the ended, is folded. Two titles
-    share hbrd for hub-layout-pass 7, the one fzf ranks first later on the rail."""
-    v = w.view
-    ended = [f"e{i}e{i}e{i}e{i}-0000-4000-8000-00000000001{i}" for i in range(7)]
-    titles = [*(f"Chore number {i}" for i in range(4)), "Hash bread", "Hub redesign", "Instagram saves pass 1"]
-    for i, (sid, title) in enumerate(zip(ended, titles)):
-        transcript = w.home / ".claude" / "projects" / "-home-repos-alpha" / f"{sid}.jsonl"
-        transcript.parent.mkdir(parents=True, exist_ok=True)
-        transcript.write_text("".join(json.dumps({"type": "ai-title", "aiTitle": t, "sessionId": sid}, separators=(",", ":")) + "\n"
-                                      for t in ("Chore", title)))
-        w.opened(w.page(f"notes/ended-{i}.html", "an ended session's page"), sid)
-    for n in (0x10, 0x11):  # running sessions whose ids start with what the ended ones' only hold inside
-        session = session_id(n)
-        w.registered(session, w.t0 - 300 - n)
-        w.opened(w.page(f"show/unit-{n}/index.html", f"<h1>unit {n}</h1>"), session)
-    w.registered(ORCHESTRATOR, time.time(), name="alpha-d2")
-    rail_names = lambda: v.evaluate("[...document.querySelectorAll('#units .name, #aside-units .name')].map(e => e.textContent)")
-    settles("an ended session with no session page is titled on the rail by Claude Code's own title for it",
-            True, lambda: "Chore number 0" in rail_names())
-    settles("...the orchestrator searched for below folded under the ended list's \"N more\"",
-            (False, True), lambda: ("Instagram saves pass 1" in rail_names(),
-                                    v.locator("#aside-units .more").text_content().endswith("more")))
-    found = lambda: v.evaluate("[...document.querySelectorAll('#units .name')].map(e => e.textContent)")
-
-    def search(query: str, expected: list[str], what: str, sort: bool = False) -> None:
-        v.keyboard.press("Control+Alt+f")
-        v.keyboard.type(query)
-        settles(what, expected, lambda: sorted(found()) if sort else found())
-
-    search(ended[6][:6], ["Instagram saves pass 1"], "ctrl+alt+f and a prefix of a session id finds that orchestrator alone, folded as it is")
-    check("...from a search box ctrl+alt+f put the keyboard in", "search", v.evaluate("document.activeElement.id"))
-    v.keyboard.press("Enter")
-    settles("...and enter goes to it, as a click on the rail would, the query and what it found kept",
-            (ended[6], ended[6][:6], ["Instagram saves pass 1"]),
-            lambda: (w.current(), v.evaluate("document.getElementById('search').value"), found()))
-    w.frame_at("/ended-6.html")  # its page, which has the keyboard once it loads
-    v.wait_for_function(HOLDS_KEYBOARD, timeout=10000)
-    search(ended[6], ["Instagram saves pass 1"], "a whole session id finds it too")
-    v.keyboard.press("Escape")
-    settles("...and escape clears the search, the rail back as it was", ("", True),
-            lambda: (v.evaluate("document.getElementById('search').value"), "Chore number 0" in rail_names()))
-    search("SAVES insta", ["Instagram saves pass 1"], "words of a title, in any order and either case, find its orchestrator")
-    v.keyboard.press("Escape")
-    # hub-layout-pass 7, the ranking as fzf 0.74.4 --filter hbrd ranks these units' lines (title, short id, session id)
-    search("hbrd", ["Hub redesign", "Hash bread"], "a query's characters in order with gaps find a title, ranked as fzf ranks "
-           "them: Hub redesign first, though longer and later on the rail")
-    v.keyboard.press("Escape")
-    search("HbRd", ["Hub redesign", "Hash bread"], "...whatever their case")
-    v.keyboard.press("Escape")
-    search("hub rd", ["Hub redesign"], "...and a space splits the query into terms that must all match")
-    v.keyboard.press("Escape")
-    search("chore number", [f"Chore number {i}" for i in range(4)], "...every orchestrator whose title holds them", sort=True)
-    third = found()[2]
-    v.keyboard.press("ArrowDown")
-    v.keyboard.press("ArrowDown")
-    v.keyboard.press("Enter")
-    title_here = lambda: v.evaluate("wc.state.units.find(u => u.unit === wc.current)?.title")
-    settles("...and the arrows pick the one enter goes to", third, title_here)
-    v.wait_for_function(f"{HOLDS_KEYBOARD} && document.activeElement.contentDocument?.readyState === 'complete'", timeout=10000)
-    orchestrator = v.evaluate(f"wc.state.units.find(u => u.unit === {json.dumps(ORCHESTRATOR)}).title")
-    search("alpha-d2", [orchestrator], "a short id from the registry finds its orchestrator")
-    v.keyboard.press("Enter")
-    settles("...and enter goes to it", ORCHESTRATOR, w.current)
-    search("nothing-is-called-this", [], "a query nothing matches finds nothing")
-    check("...and says so", "no session matches", v.locator("#units .found-none").text_content())
-    v.keyboard.press("Escape")
-    w.frame_of(ORCHESTRATOR)
-    w.focus_session()
-    v.keyboard.press("Control+Alt+f")
-    v.keyboard.press("Escape")
-    settles("escape gives the keyboard back to the page that had it before ctrl+alt+f", True, w.holds_session)
-    units = w.api("/api/hub")["units"]
-    prefixed = [u["title"] for u in units if u["session"] and u["session"].startswith("0000001")]
-    inside = [u["title"] for u in units if u["session"] and "0000001" in u["session"] and u["title"] not in prefixed]
-    v.keyboard.press("Control+Alt+f")
-    v.keyboard.type("0000001")
-    settles("a session id the query starts is found before one it is only inside of", (sorted(prefixed), True),
-            lambda: (sorted(found()[:len(prefixed)]), set(inside) <= set(found()[len(prefixed):])))
-    v.keyboard.press("Escape")
-
-
-
-@scenario
-def what_the_search_finds_comes_in_the_rails_order(w: World) -> None:
-    """The search lists a title holding the word typed before one that only scatters its letters, and each of those
-    as the rail would: the running before the ended, by state, and the latest turn's end first, whatever fzf scores
-    each line. A term's letters scattered over a session id match nothing."""
-    v = w.view
-    sessions = {"Map": (session_id(0x20), None), "mild apple pie": (session_id(0x21), w.t0 - 600),
-                "my aged pear": (session_id(0x22), w.t0 - 60),  # fzf ranks Map, then pie, then pear
-                "Many ants": (session_id(0x2f), w.t0 - 30)}  # m, a in its title, f only in its session id
-    for title, (sid, ran) in sessions.items():
-        transcript = w.home / ".claude" / "projects" / "-home-repos-alpha" / f"{sid}.jsonl"
-        transcript.parent.mkdir(parents=True, exist_ok=True)
-        transcript.write_text(json.dumps({"type": "ai-title", "aiTitle": title, "sessionId": sid}, separators=(",", ":")) + "\n")
-        if ran:
-            w.registered(sid, ran)
-        w.opened(w.page(f"notes/{sid}.html", "a page"), sid)
-    v.wait_for_function(f"wc.state.units.filter(u => {json.dumps(list(sessions))}.includes(u.title)).length === 4", timeout=10000)
-    found = lambda: v.evaluate("[...document.querySelectorAll('#units .name')].map(e => e.textContent)")
-    v.keyboard.press("Control+Alt+f")
-    v.keyboard.type("map")
-    settles("the ended session whose title holds the word first, then the running ones that scatter its letters, the "
-            "one whose turn ended last on top", ["Map", "my aged pear", "mild apple pie"], found)
-    v.keyboard.press("Escape")
-    v.keyboard.press("Control+Alt+f")
-    v.keyboard.type("maf")
-    settles("a term whose last letter only a session id holds, scattered, finds nothing", [], found)
-    v.keyboard.press("Escape")
 
 
 @scenario

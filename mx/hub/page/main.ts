@@ -7,12 +7,15 @@ import { createWorkspace, createDocument, layout as L } from "__TRELLIS__/index.
 import * as Hosts from "./hosts.ts";
 import { keyOf, peerOf } from "./hosts.ts";
 import * as Rail from "./rail.ts";
+import * as Aside from "./aside.ts";
+import { CONFIRM_MS, leftWords, paneWords, stillRun } from "./aside.ts";
+import * as Pins from "./pins.ts";
 import * as Rows from "./rows.ts";
 import * as Bar from "./viewbar.ts";
 import { ACT_ICONS } from "./icons.ts";
 import { contextUse, label as labelled, limitsList, rings, weekUse } from "./limits.ts";
 import * as Finding from "./finding.ts";
-import { copyWords, forkedWords, forkTitle, mark, notAnswering, paneRefusal, releasedWords, resumable, resumeTitle, runs, silent, stateShown, unreadJobs, watchers } from "./sessions.ts";
+import { copyWords, forkedWords, forkTitle, mark, notAnswering, paneRefusal, releasedWords, resumeTitle, runs, silent, stateShown, unreadJobs, watchers } from "./sessions.ts";
 import { agentHours, dollarsExplained, givenBack, HOURS_UI, unheard } from "./hours.ts";
 import { mount } from "./mount.ts";
 import { ago as agoAt, clock, dayClock, shortTime, WEEK } from "./times.ts";
@@ -673,10 +676,19 @@ function nextNewUnit() {
   frameUnit(next.unit);
 }
 
-// Set aside: out of the numbers, its session closed, until you bring it back, resume it, pin it or send it a prompt;
-// you stay where you are. One with something still running is left running, said so, until ctrl+alt+d is pressed in
-// it again within a few seconds, which closes it all the same.
-let asideArmed = null; // {unit, until}
+// Setting aside and pinning (aside.ts, pins.ts): what is decided there, done.
+let asideArmed = null;
+const doAside = (what) => {
+  if (what.note) return note(what.note);
+  if (what.aside) return setAside(what.aside, true);
+  if (what.back) return setAside(what.back, false);
+  // refused, it goes among the ended, where its row offers the resume again
+  if (what.resume) return paneKey(async (box) => { if (await resumeIn(box) === false) setAside(what.resume, false); }, what.resume);
+  if (what.close) return forceAside(what.close);
+  setListed(what.list, what.listed);
+};
+const toggleAside = () => doAside(Aside.asideKey(state.units, current, asideArmed, performance.now()));
+const toggleListed = () => doAside(Aside.listKey(state.units, current));
 function setAside(U, aside) {
   const title = unit(U)?.title ?? U;
   asideArmed = null;
@@ -689,21 +701,18 @@ async function forceAside(U) {
   asideArmed = null;
   asideSaid(U, unit(U)?.title ?? U, await post(hostOf(U), "/api/dismiss", { unit: U, force: true }), true);
 }
-// Back from those set aside: resumed where its session was closed and can be, else into the numbers, or among the ended.
-function bringBack(U) {
-  const u = unit(U);
-  if (u.unreachable) return note(`${u.title} cannot be brought back: its host does not answer`);
-  if (!resumable(u)) return setAside(U, false);
-  // refused, it goes among the ended, where its row offers the resume again
-  paneKey(async (box) => { if (await resumeIn(box) === false) setAside(U, false); }, U);
+function asideSaid(U, title, answer, forced = false) {
+  const said = Aside.asideSaid(title, answer, forced), box = boxes.get(U);
+  if (said.armed) asideArmed = { unit: U, until: performance.now() + CONFIRM_MS };
+  note(said.note);
+  if (box && said.over) tell(box, said.over.text, said.over.refused, said.armed ? CONFIRM_MS : undefined);
 }
-// Taken off the list of those set aside, and put back on it. The row taken off stays in its place for PUT_BACK_MS, faded,
-// with the way back on it; after that the search still finds the session, and its row there still puts it back.
+// The row taken off the list stays in its place for PUT_BACK_MS, faded, with the way back on it; after that the search still finds the
+// session, and its row there still puts it back.
 const PUT_BACK_MS = 8000;
 const leaving = new Map(); // the units whose rows are still in place -> the timer that ends it
 function setListed(U, listed) {
-  const { title, unreachable } = unit(U);
-  if (unreachable) return note(`${title} cannot be ${listed ? "put back on" : "taken off"} the list: its host does not answer`);
+  const { title } = unit(U);
   if (asideArmed?.unit === U) { // the box asked for a second ctrl+alt+d to close it, which now brings it back
     asideArmed = null;
     const box = boxes.get(U);
@@ -716,48 +725,13 @@ function setListed(U, listed) {
   render();
   note(listed ? `${title} back on the list` : `${title} taken off the list; the search still finds it`);
 }
-function toggleListed() {
-  const u = unit(current);
-  if (!u) return note("you are in no orchestrator");
-  if (!u.dismissed) return note(`${u.title} is not set aside; ctrl+alt+d sets it aside`);
-  setListed(current, !!u.unlisted);
-}
-// What a set aside did, in the log; over the unit's box as well where it left the session running, as the ✕ warns,
-// until the confirm window lapses, and where a second press then closed it or failed to.
-function asideSaid(U, title, a, forced = false) {
-  if (a.runs?.length) asideArmed = { unit: U, until: performance.now() + CONFIRM_MS };
-  const said = a.runs?.length ? `not closed: ${stillRun(a.runs)}; ctrl+alt+d again to close it anyway`
-    : a.error ? `not closed: ${a.error}`
-    : a.closed?.length ? `closed (tmux pane${a.closed.length > 1 ? "s" : ""} ${a.closed.join(", ")})${leftWords(a)}; ctrl+alt+d in it resumes it, as the arrow on its row does` : "";
-  note(`${title} set aside${said && `, ${said}`}`);
-  const box = boxes.get(U);
-  if (box && (a.runs?.length || forced)) tell(box, `set aside, ${said || "closed"}`, !!(a.runs?.length || a.error), a.runs?.length ? CONFIRM_MS : undefined);
-}
 
-// Pinned: on top of the rail in its place, 1 to 5, numbered by it, until you unpin it or set it aside. Pinning one set
-// aside brings it back, and the unit that held the place lets it go, on its own host as on another.
-function pinTo(U, place) {
-  const u = unit(U);
-  if (!u?.session || u.unreachable) return note(`${u?.title ?? U} cannot be pinned: ${u?.unreachable ? "its host does not answer" : "it has no session"}`);
-  const holder = place && state.units.find((x) => x.place === place && x.unit !== U);
-  local((s) => {
-    for (const x of s.units) {
-      if (x.unit === U) Object.assign(x, place ? { pinned: { place, at: now() }, dismissed: false, unlisted: false } : { pinned: null });
-      else if (place && x.pinned?.place === place) x.pinned = null;
-    }
-  }, place ? "pin" : "unpin", place ? { unit: U, place } : { unit: U });
-  if (holder && hostOf(holder.unit) !== hostOf(U)) local(() => {}, "unpin", { unit: holder.unit });
-  apply();
-  note(place ? `${u.title} pinned to ${place}${holder ? `, in place of ${holder.title}` : ""}` : `${u.title} unpinned`);
+function doPin({ note: said, posts = [], change }) {
+  posts.forEach(({ what, ...body }, i) => local(i ? () => {} : (s) => change(s.units), what, body));
+  if (posts.length) apply();
+  note(said);
 }
-// The pin on a row: unpins a pinned unit, else pins it to the first free place.
-function togglePin(U) {
-  if (unit(U)?.place) return pinTo(U, null);
-  const free = Rail.freePlace(state.units);
-  if (!free) return note("every place is taken: ctrl+alt+p and a number pins in that place's stead");
-  pinTo(U, free);
-}
-// ctrl+alt+p arms the next ctrl+alt+digit: 1 to 5 pins the unit you are in there, 0 unpins it.
+// ctrl+alt+p arms the next ctrl+alt+digit.
 let pinning = false;
 function armPin() {
   if (!current) return note("you are in no orchestrator");
@@ -766,17 +740,7 @@ function armPin() {
 }
 function pinKey(n) {
   pinning = false;
-  if (n > 5) return note("the places are 1 to 5");
-  pinTo(current, n || null);
-}
-
-function toggleAside() {
-  if (!current) return note("you are in no orchestrator");
-  const u = unit(current);
-  if (u?.dismissed && asideArmed?.unit === current && performance.now() < asideArmed.until) return forceAside(current);
-  if (u?.dismissed) return bringBack(current);
-  if (!u?.session || u.unreachable) return note(`${u?.title ?? current} cannot be set aside: ${u?.unreachable ? "its host does not answer" : "it has no session"}`);
-  setAside(current, true);
+  doPin(Pins.pinKey(state.units, current, n, now()));
 }
 
 function toggleBoard() {
@@ -1666,8 +1630,8 @@ function fold(id) {
 }
 const foldOf = (id) => document.querySelector(`#rail h2[data-section="${CSS.escape(id)}"] .fold`);
 const RAIL_ACTS = {
-  go: frameUnit, pick: (U) => goFromSearch(found().find((u) => u.unit === U)), pin: togglePin, close: (U) => paneKey(closePanes, U), resume: (U) => paneKey(resumeIn, U),
-  fork: (U) => paneKey(forkIn, U), back: bringBack, list: (U, { listed }) => setListed(U, listed), copy: (value, _, e) => copy(value, window, e.currentTarget), fold,
+  go: frameUnit, pick: (U) => goFromSearch(found().find((u) => u.unit === U)), pin: (U) => doPin(Pins.toggled(state.units, U, now())), close: (U) => paneKey(closePanes, U), resume: (U) => paneKey(resumeIn, U),
+  fork: (U) => paneKey(forkIn, U), back: (U) => doAside(Aside.broughtBack(unit(U))), list: (U, { listed }) => doAside(Aside.listed(unit(U), listed)), copy: (value, _, e) => copy(value, window, e.currentTarget), fold,
   ended: () => { endedUnfolded = !endedUnfolded; render(); }, again: (id) => startAgain(starts.get(id)),
   dismiss: (id) => { starts.delete(id); render(); mayReloadTab(); }, move: ([from, to]) => moveHost(from, to),
 };
@@ -3744,7 +3708,6 @@ async function jumpTo(box) {
 
 // A close kills nothing until it is asked again within a few seconds: the first asks to be confirmed, in place, and
 // says what of the session still runs, which only that second press kills.
-const CONFIRM_MS = 5000;
 function disarm(box) {
   box.armed = 0;
   box.forced = false;
@@ -3760,11 +3723,6 @@ function arm(box, runs) {
     : `close ${u.panes.length > 1 ? `all ${u.panes.length} panes` : "its pane"}, shell and all? again to confirm`;
   setTimeout(() => { if (box.armed && performance.now() >= box.armed) disarm(box); }, CONFIRM_MS);
 }
-const stillRun = (runs) => `${runs.join(", ")} still ${runs.length > 1 ? "run" : "runs"}`;
-// What a close that killed the session's panes could not end: the `job`s it started, each in a tmux session of its own.
-const leftWords = (a) => (!a.left?.length ? "" : a.left.length > 1 ? `; jobs ${a.left.join(", ")} still run, each in its own tmux session`
-  : `; job ${a.left[0]} still runs in its own tmux session`)
-  + (a.jobs_unread ? `; its jobs could not be read, so ${a.left?.length ? "others" : "some"} may still run: ${a.jobs_unread}` : "");
 async function closePanes(box) {
   const u = unit(box.unit);
   const why = paneRefusal(u);
@@ -3775,7 +3733,7 @@ async function closePanes(box) {
   const answer = await post(hostOf(box.unit), "/api/close-panes", { unit: box.unit, ...(force && { force: true }) });
   if (answer.runs?.length) return arm(box, answer.runs);
   if (!answer.ok) return tell(box, `not closed: ${answer.error}${answer.closed?.length ? `; closed ${answer.closed.join(", ")} before it` : ""}`, true);
-  tell(box, `closed tmux pane${answer.closed.length > 1 ? "s" : ""} ${answer.closed.join(", ")}${leftWords(answer)}; resume the session from its row once it has ended`);
+  tell(box, `closed ${paneWords(answer.closed)}${leftWords(answer)}; resume the session from its row once it has ended`);
 }
 
 // A resume is said in the box, refused or not, with what it restored of how the session last ran: its base harness starts
