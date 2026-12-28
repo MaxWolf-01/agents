@@ -179,9 +179,34 @@ export interface Unreachable {
   slow?: boolean;
 }
 
+/** What lifelog lists: something to do, or, with an `at`, an appointment. */
+export interface LifeItem {
+  id: string;
+  source: string;
+  title: string;
+  detail?: string;
+  at?: number;
+  due?: number;
+}
 export interface Life {
-  items: { id: string; [more: string]: unknown }[];
-  failed: string[];
+  items: LifeItem[];
+  failed: { source: string; why: string }[];
+}
+/** The user's mark on an item, which holds while the item is as `sig` has it. */
+export interface Mark {
+  sig?: string;
+  dismissed?: boolean;
+  /** Urgent, important; null where its judgment has it. */
+  place?: Place | null;
+  at?: number;
+}
+export type Place = [urgent: number, important: number];
+/** How urgent and how important an item is, each 0 to 3, why, and a first small step into it. */
+export interface Judgment {
+  urgent: number;
+  important: number;
+  why?: string;
+  step?: string;
 }
 
 /** What a numbers event lays over an index. */
@@ -198,9 +223,10 @@ export interface Index extends Numbers {
   units: Row[];
   host?: string;
   peers?: string[];
-  queue?: Record<string, unknown>;
+  /** The marks, by the item's id on this host. */
+  queue?: Record<string, Mark>;
   life?: Life;
-  judged?: { items: Record<string, unknown>; failed?: string | null };
+  judged?: { items: Record<string, Judgment>; failed?: string | null };
   unreachable?: Unreachable | null;
 }
 

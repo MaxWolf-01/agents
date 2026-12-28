@@ -14,6 +14,8 @@ export interface Props<Do = unknown> {
   readonly do?: Do;
   readonly className?: string;
   readonly textContent?: string | number;
+  /** Markup the hub rendered, or an icon's. */
+  readonly innerHTML?: string;
   readonly title?: string;
   readonly hidden?: boolean;
   readonly disabled?: boolean;
@@ -24,4 +26,10 @@ export const h = <Do = never>(tag: string, props: Props<Do> = {}, ...children: r
 
 /** All the text in it, as an element's textContent has it. */
 export const text = (el: Child): string =>
-  typeof el === "string" ? el : el.props.textContent !== undefined ? String(el.props.textContent) : el.children.map(text).join("");
+  typeof el === "string" ? el : el.props.textContent !== undefined ? String(el.props.textContent)
+    : el.props.innerHTML !== undefined ? plain(el.props.innerHTML) : el.children.map(text).join("");
+
+const ENTITIES: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&#x27;": "'", "&amp;": "&" };
+/** The text of markup the hub rendered, which escapes nothing but these. */
+export const plain = (markup: string): string => markup.replace(/<[^>]*>/g, "").replace(/&(?:lt|gt|quot|amp|#39|#x27);/g, (e) => ENTITIES[e]!);
+export const escaped = (words: string): string => words.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);

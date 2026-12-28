@@ -319,7 +319,7 @@ function itemsOf(index: HubIndex, peer?: string): Item[] {
 		.filter((unit) => unit.session)
 		.flatMap((unit) =>
 			(unit.asks ?? []).map((ask) => ({
-				// How the hub tab signs an item, under which it keeps max's mark on it (queueItems in bin/container-hub.html).
+				// How the hub tab signs an item, under which it keeps max's mark on it (items in mx/hub/page/queue.ts).
 				signed: JSON.stringify([ask.headline, ask.options.map((o) => o.letter), ask.written]),
 				...versioned({
 					id: `${unit.unit}/${ask.handle}`,

@@ -25,9 +25,9 @@ test("of two quota spenders the newer shows, and of two counts of the hours the 
 });
 
 test("a queue's mark is known by its item's host, a life item names its host, and a judgment holds on every host", () => {
-  const w = both({ queue: { "s/Q1": 1 }, judged: { items: { "t/A1": 2 }, failed: "unreadable" } }, { queue: { "s/Q1": 3 }, life: { items: [{ id: "l" }], failed: ["no lifelog"] } });
-  expect([w.queue, w.life, w.judged, w.judgedFailed]).toEqual([{ "pc\u0000s/Q1": 1, "laptop\u0000s/Q1": 3 },
-    { items: [{ id: "l", host: "laptop" }], failed: ["no lifelog"] }, { "t/A1": 2 }, ["unreadable"]]);
+  const w = both({ queue: { "s/Q1": { at: 1 } }, judged: { items: { "t/A1": { urgent: 2, important: 1 } }, failed: "unreadable" } }, { queue: { "s/Q1": { at: 3 } }, life: { items: [{ id: "l", source: "moodle", title: "L" }], failed: [{ source: "lifelog", why: "gone" }] } });
+  expect([w.queue, w.life, w.judged, w.judgedFailed]).toEqual([{ "pc\u0000s/Q1": { at: 1 }, "laptop\u0000s/Q1": { at: 3 } },
+    { items: [{ id: "l", source: "moodle", title: "L", host: "laptop" }], failed: [{ source: "lifelog", why: "gone" }] }, { "t/A1": { urgent: 2, important: 1 } }, ["unreadable"]]);
 });
 
 test("numbers told are laid over the rows they name and leave the rest", () => {

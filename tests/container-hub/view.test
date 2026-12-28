@@ -3326,92 +3326,97 @@ date: 2026-12-17
 
 
 @scenario
-def what_waits_on_you(w: World) -> None:
-    """waiting-on-you-queue-in-the-hub: a session's open question and to-do, the question judged and the to-do not, as
-    the queue shows them in the home and over a unit: answered into the session's pane, placed, let go, and back once
-    the item changes."""
-    v = w.view
-    p = w.pane()
+def the_queue(w: World) -> None:
+    """In a browser for what one alone shows of what waits on you: which element has the keyboard, over a redraw and an
+    answer that comes late too, the files a clipboard, a drag or a picker holds, the width on a phone, and that an answer
+    reaches the session's pane. What it lists and what a key does is held by mx/hub/page/queue.test.ts."""
+    v, p = w.view, w.pane()
     record = w.agent / "sessions" / ANSWERING / "turns" / "01.md"
     record.parent.mkdir(parents=True, exist_ok=True)
     record.write_text(QUEUE_RECORD.format(todo="Upload the raw logs"))
-    judgments = w.scratch / "judgments.json"
-    judge = lambda **by: judgments.write_text(json.dumps({f"{ANSWERING}/{h}": j for h, j in by.items()}))
-    judge(Q1={"urgent": 3, "important": 3, "why": "The picker waits on it.", "step": "Look at the list."})
-    v.keyboard.press("Control+Alt+0")
-    entry = lambda: w.homepage("(b => b && [b.firstChild.textContent, b.lastChild.textContent, b === h.querySelector('.plist button')])"
-                               "(h.querySelector('.plist .queue-entry'))")
-    settles("the home's nav opens with what waits on you: how many to start now, of how many", ["waiting on you", "1 now · 2", True], entry)
-    v.click("#home .queue-entry")
-    cards = lambda root="#home": v.evaluate(f"[...document.querySelectorAll('{root} .q-card')].map(c => [c.querySelector('h3').textContent,"
-                                            " c.querySelector('.q-why')?.textContent, c.querySelector('.q-step')?.textContent])")
-    settles("...and opens the few to start now, each with why it is there and its first step; the unjudged is not among them",
-            [["Which layout does the picker take?", "The picker waits on it.", "Look at the list."]], cards)
-    hand = lambda: w.homepage("(x => [x.querySelector('.q-recap')?.textContent.trim(), x.querySelector('.q-links a')?.getAttribute('href')])"
-                              "(h.querySelector('.q-card.current'))")
-    settles("the item in hand shows its recap and what it leans on, linked where the hub serves it",
-            ["The reader picks one voice today.", w.origin + "/f" + str(w.agent / "show/unit-1/index.html")], hand)
-    v.focus("#home .qv")
-    v.keyboard.press("b")
-    v.keyboard.type("mine")
-    v.keyboard.press("Control+Enter")
-    settles("a letter picks its option into the field, and ctrl+enter types the answer into the session's pane",
-            True, lambda: b"Q1: b mine" in p.arrived())
+    (w.scratch / "judgments.json").write_text(json.dumps({f"{ANSWERING}/{h}": {"urgent": u, "important": 3, "why": "", "step": ""} for h, u in (("Q1", 3), ("A1", 2))}))
+    v.wait_for_function("wc.state.units.some((u) => u.asks?.length)", timeout=30000)
+    hand = lambda page=v: page.evaluate("document.querySelector('#queue-overlay .q-card.current h3')?.textContent ?? null")
+    cards = lambda: v.locator("#queue-overlay .q-card").count()
+    first, second = "Which layout does the picker take?", "Upload the raw logs"
 
-    v.focus("#home .qv")
-    v.keyboard.press("p")
-    rows = lambda where, root="#home": v.evaluate(f"[...document.querySelectorAll('{root} {where} .q-drow .q-title')].map(t => t.textContent)")
-    settles("p opens the plan: the judged item where its grades place it, the unjudged apart",
-            (["Which layout does the picker take?"], ["Upload the raw logs"]), lambda: (rows(".qd-q:nth-child(1)"), rows(".qd-unjudged")))
-    v.click("#home .qd-unjudged .q-drow")
-    v.keyboard.press("4")
-    settles("a key places the item in hand in its quadrant", (["Upload the raw logs"], []), lambda: (rows(".qd-q:nth-child(4)"), rows(".qd-unjudged")))
-
-    p.enter()
     v.keyboard.press("Control+Alt+Space")
-    settles("ctrl+alt+space opens the same over a unit", ["Which layout does the picker take?"], lambda: rows(".qd-q:nth-child(1)", "#queue-overlay.on"))
+    settles("ctrl+alt+space opens it over the view, the keyboard on it", (first, "qc"), lambda: (hand(), v.evaluate("document.activeElement.className")))
     v.evaluate(f"{BOX}?.querySelector('textarea')?.focus()")  # as the unit's box does once its page has loaded
-    v.keyboard.press("p")
-    settles("...which keeps the keys while it is open, where p swaps the plan for the few to start now, of which what is placed in neither is none", ["Which layout does the picker take?"],
-            lambda: [c[0] for c in cards("#queue-overlay.on")])
-    v.keyboard.press("x")
-    settles("x lets the item in hand go", [], lambda: cards("#queue-overlay.on"))
+    check("...which it keeps from what takes focus under it", "qc", v.evaluate("document.activeElement.className"))
+    v.locator("#queue-overlay .q-card.current .q-btn", has_text="let go").focus()
+    held = []
+    v.route("**/api/queue", held.append)
+    v.keyboard.press("Enter")
+    settles("Enter on a button presses that button: let go moves on to the next", (second, 1), lambda: (hand(), cards()))
+    until(lambda: held or v.evaluate("false"), "the mark on its way")
+    v.keyboard.press("r")
+    v.keyboard.type("a fi")
+    with v.expect_response("**/api/queue"):
+        held.pop().continue_()
+    w.settle()
+    v.keyboard.type("x it")
+    check("the hub's late answer leaves the keyboard in the field being typed in", ("a fix it", 1), (v.evaluate("document.activeElement.value ?? null"), cards()))
+    v.unroute("**/api/queue")
+    v.keyboard.press("Escape")
+    v.keyboard.press("u")
+    settles("esc leaves the field for the list, whose u brings the last let go back in hand", (first, 2), lambda: (hand(), cards()))
+
+    # files into its field
+    field, png = v.locator("#queue-overlay .q-field"), b"\x89PNG"  # under names no image has: an image's path goes into a pane as a paste of its own
+    v.keyboard.press("b")
+    v.keyboard.type("see ")
+    for how, name in (("paste", "a.pdf"), ("paste-items", "b.pdf"), ("drop", "c.pdf")):
+        field.evaluate(GIVE_FILE, [how, name])
+        settles(f"a file given by {how} goes in as the path the hub saved it under", (f"<{name}>", png),
+                lambda: (dropped_into(w, field.input_value())[0].split()[-1], (dropped_into(w, field.input_value())[1] or [None])[-1]))
+    v.route("**/api/drop?*", held.append)
+    with v.expect_file_chooser() as chooser:
+        v.locator("#queue-overlay .q-btn", has_text="upload").click()
+    with v.expect_request("**/api/drop?*"):
+        chooser.value.set_files({"name": "d.pdf", "mimeType": "application/pdf", "buffer": png})
+    v.keyboard.press("Escape")
+    v.keyboard.press("p")  # the plan, drawn anew while the file is being saved
+    v.wait_for_selector("#queue-overlay .qd-grid")
+    field.press_sequentially(" and")
+    held.pop().continue_()
+    settles("a file picked goes in though the queue was drawn anew and typed in meanwhile", "Q1: b see <a.pdf> <b.pdf> <c.pdf> <d.pdf> and",
+            lambda: dropped_into(w, field.input_value())[0])
+    v.unroute("**/api/drop?*")
+    v.route("**/api/drop?*name=e.pdf", lambda r: r.fulfill(status=413, json={"error": "over the size cap"}))
+    field.evaluate(GIVE_FILE, ["paste", "e.pdf"])
+    settles("a refusal is said under the field", "e.pdf not saved: over the size cap", v.locator("#queue-overlay .q-said[role=status]").text_content)
+
+    # the plan, and the answer
+    v.locator("#queue-overlay .q-drow", has_text=second).evaluate("""(row) => { const at = (type, on, dataTransfer) => on.dispatchEvent(
+        new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true })), data = new DataTransfer(), to = document.querySelector("#queue-overlay [data-drop='3']");
+        at("dragstart", row, data); at("dragover", to, data); at("drop", to, data); }""")
+    settles("a row dragged onto a quadrant is placed there", 1, lambda: v.locator("#queue-overlay [data-drop='3'] .q-drow").count())
+    v.locator("#queue-overlay .q-drow", has_text=first).click()
+    v.keyboard.press("r")
+    v.keyboard.down("Control")
+    for _ in range(3):
+        v.keyboard.down("Enter")
+    v.keyboard.up("Enter")
+    v.keyboard.up("Control")
+    settles("ctrl+enter held a moment too long types the answer into the session's pane once, the keyboard back on the list", (1, "qc", "Q1: b see <a.pdf> <b.pdf> <c.pdf> <d.pdf> and"),
+            lambda: (w.posted("type"), v.evaluate("document.activeElement.className"), dropped_into(w, re.sub(r"\x1b\[20[01]~|\r", "", p.arrived().decode()))[0]))
     v.keyboard.press("Escape")
     settles("esc puts it away", 0, lambda: v.locator("#queue-overlay.on").count())
 
-    fresh = w.fresh_tab("window.wc && wc.state.units.some((u) => u.asks?.length)")
-    fresh.evaluate("document.activeElement.blur()")  # a key sent into a session page still loading goes nowhere
-    fresh.keyboard.press("Control+Alt+Space")
-    settles("what was let go, and what was placed, survive a reload", ([], "Upload the raw logs"), lambda: (
-        fresh.evaluate("[...document.querySelectorAll('#queue-overlay .q-card')].length ? ['shown'] : []"),
-        fresh.evaluate("(() => { document.querySelector('#queue-overlay .qc')?.dispatchEvent(new KeyboardEvent('keydown', {key: 'p', bubbles: true}));"
-                       " return [...document.querySelectorAll('#queue-overlay .qd-q:nth-child(4) .q-drow .q-title')].map(t => t.textContent)[0] ?? null; })()")))
-    fresh.close()
-    record.write_text(QUEUE_RECORD.format(todo="Upload the raw logs, all of them"))
-    os.utime(record, (time.time() + 5,) * 2)
-    v.keyboard.press("Control+Alt+Space")
-    settles("...and both lapse once their item changes: the question is back to start now, the to-do unjudged again",
-            (["Which layout does the picker take?"], ["Upload the raw logs, all of them"]),
-            lambda: ([c[0] for c in cards("#queue-overlay.on")], v.evaluate("document.querySelector('#queue-overlay .q')?.textContent.includes('1 not judged') ?"
-                                                                            " ['Upload the raw logs, all of them'] : []")))
-    judge(Q1={"urgent": 2, "important": 2, "why": "It can wait a day.", "step": ""},
-          A1={"urgent": 3, "important": 3, "why": "The logs go on Friday.", "step": "Open the lab machine's disk."})
-    settles("a judgment rewritten reorders them, as the hub reads it again: within a quadrant, the higher graded first", ["Upload the raw logs, all of them", "Which layout does the picker take?"],
-            lambda: [c[0] for c in cards("#queue-overlay.on")])
-
-    def life(route) -> None:
-        index = route.fetch().json()
-        soon = time.time() + 3 * 3600
-        index["life"] = {"items": [{"id": "calendar:primary:Dentist", "source": "primary", "title": "Dentist", "detail": "", "at": soon},
-                                   {"id": "followup:Reply to the landlord", "source": "followup", "title": "Reply to the landlord",
-                                    "detail": "", "due": soon}], "failed": [], "at": time.time()}
-        route.fulfill(json=index)
-    v.route("**/api/hub", life)
-    w.api("/api/queue", {"id": "nothing", "sig": "", "dismissed": False})  # a mark marking nothing, whose event has the tab read the index
-    settles("an appointment shows at its time, apart from the items, and a life item no judgment grades is not among the few to start now",
-            (True, ["Upload the raw logs, all of them", "Which layout does the picker take?"]),
-            lambda: ("Dentist" in v.evaluate("document.querySelector('#queue-overlay .q-appts')?.textContent ?? ''"), [c[0] for c in cards("#queue-overlay.on")]))
-    v.unroute("**/api/hub")
+    # another tab of the profile, as narrow as a phone
+    narrow = w.context.new_page()
+    narrow.set_viewport_size({"width": 400, "height": 800})
+    narrow.goto(w.origin + "/")
+    narrow.wait_for_function("window.wc && wc.state.units.some((u) => u.asks?.length)", timeout=30000)
+    narrow.evaluate("document.activeElement.blur()")
+    narrow.keyboard.press("Control+Alt+Space")
+    narrow.locator("#queue-overlay .q-field").wait_for()
+    check("where an item was placed, and the plan, are kept in another tab", 1, narrow.locator("#queue-overlay [data-drop='3'] .q-drow").count())
+    check("at 400 px nothing of it is wider than the window, the field's type large enough that iOS does not zoom", (True, True), tuple(narrow.evaluate(
+        "[document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#queue-overlay *')].every((e) => e.getBoundingClientRect().right <= innerWidth + 1),"
+        " parseFloat(getComputedStyle(document.querySelector('#queue-overlay .q-field')).fontSize) >= 16]")))
+    narrow.close()
 
 
 GIVE_FILE = """(field, [how, ...names]) => {
@@ -3434,64 +3439,6 @@ def dropped_into(w: World, text: str, home: Path | None = None, session: str = A
         saved.append(Path(path[0]).read_bytes())
         return f"<{path[1]}>"
     return re.sub(rf"{drops}/\d+-\d+-(?:\d+-)?(\S+)", name, text), saved
-
-
-@scenario
-def files_into_the_queues_field(w: World) -> None:
-    """question-fields-take-pasted-and-uploaded-files: the field of an item waiting on the user takes files as the box does."""
-    v, p = w.view, w.pane()
-    record = w.agent / "sessions" / ANSWERING / "turns" / "01.md"
-    record.parent.mkdir(parents=True, exist_ok=True)
-    record.write_text(QUEUE_RECORD.format(todo="Upload the raw logs"))
-    (w.scratch / "judgments.json").write_text(json.dumps({f"{ANSWERING}/Q1": {"urgent": 3, "important": 3, "why": "", "step": ""}}))
-    v.wait_for_function("wc.state.units.some((u) => u.asks?.length)", timeout=30000)
-    v.keyboard.press("Control+Alt+Space")
-    field = v.locator("#queue-overlay .q-field")
-    field.wait_for()
-    png = b"\x89PNG"  # under names no image has: an image's path goes into a pane as a paste of its own, which waits for the pane to show it
-    field.fill("see ")
-    field.evaluate(GIVE_FILE, ["paste", "a.pdf"])
-    settles("a file pasted goes in as the path the hub saved it under", ("see <a.pdf>", [png]), lambda: dropped_into(w, field.input_value()))
-    field.evaluate(GIVE_FILE, ["paste-items", "b.pdf"])
-    settles("...one a clipboard holds among its items alone too", ("see <a.pdf> <b.pdf>", [png] * 2), lambda: dropped_into(w, field.input_value()))
-    field.evaluate(GIVE_FILE, ["drop", "c.pdf"])
-    settles("...and one dropped", ("see <a.pdf> <b.pdf> <c.pdf>", [png] * 3), lambda: dropped_into(w, field.input_value()))
-
-    held = []
-    v.route("**/api/drop?*", held.append)
-    with v.expect_file_chooser() as chooser:
-        v.locator("#queue-overlay .q-btn", has_text="upload").click()
-    with v.expect_request("**/api/drop?*"):
-        chooser.value.set_files({"name": "d.pdf", "mimeType": "application/pdf", "buffer": png})
-    v.keyboard.press("Escape")
-    v.keyboard.press("p")  # the plan, drawn anew while the file is being saved
-    v.wait_for_selector("#queue-overlay .qd-grid")
-    field.press_sequentially(" and")
-    held.pop().continue_()
-    settles("a file picked with upload goes in though the queue was drawn anew and typed in meanwhile",
-            ("see <a.pdf> <b.pdf> <c.pdf> <d.pdf> and", [png] * 4), lambda: dropped_into(w, field.input_value()))
-    v.unroute("**/api/drop?*")
-    v.route("**/api/drop?*name=e.pdf", lambda r: r.fulfill(status=413, json={"error": "over the size cap"}))
-    field.evaluate(GIVE_FILE, ["paste", "e.pdf", "f.pdf"])
-    said = v.locator("#queue-overlay .q-said[role=status]")
-    settles("a refusal is said under the field", "e.pdf not saved: over the size cap", said.text_content)
-    check("...the words staying, and the file given with it going in", "see <a.pdf> <b.pdf> <c.pdf> <d.pdf> and <f.pdf>",
-          dropped_into(w, field.input_value())[0])
-    v.unroute("**/api/drop?*name=e.pdf")
-    field.press("Control+Enter")
-    settles("ctrl+enter sends the words and the paths", "see <a.pdf> <b.pdf> <c.pdf> <d.pdf> and <f.pdf>",
-            lambda: dropped_into(w, re.sub(r"\x1b\[20[01]~|\r", "", p.arrived().decode()))[0])
-
-    for width in (530, 400):
-        context = w.context.browser.new_context(viewport={"width": width, "height": 800})
-        narrow = w.fresh_tab("window.wc && wc.state.units.some((u) => u.asks?.length)", context=context)
-        narrow.evaluate("document.activeElement.blur()")
-        narrow.keyboard.press("Control+Alt+Space")
-        narrow.locator("#queue-overlay .q-field").wait_for()
-        check(f"at {width} px nothing of it is wider than the window, the field's type large enough that iOS does not zoom", (True, True, "16px"), tuple(narrow.evaluate(
-            """(() => { const o = document.querySelector("#queue-overlay"), f = o.querySelector(".q-field"), inside = (e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth };
-              return [document.documentElement.scrollWidth <= innerWidth, [f, ...o.querySelectorAll(".q-acts .q-btn")].every(inside), getComputedStyle(f).fontSize] })()""")))
-        context.close()
 
 
 # The session page of the directory given, as the mx plugin renders it, its transcript one that wrote record 01.
@@ -5023,19 +4970,6 @@ def a_peers_session_set_aside(w: World) -> None:
 
 
 @scenario
-def a_peers_item_judged(w: World) -> None:
-    """hypervisor-ranks-what-waits-on-max: this host's hub reads the judgments of every host's items."""
-    with laptop_relayed(w) as lap:
-        asking = lap.home / ".claude/session-pages" / PEER
-        fakes.page(asking / "index.html")
-        fakes.page(asking / "turns/01.md", QUEUE_RECORD.format(todo="Upload the raw logs"))
-        (w.scratch / "judgments.json").write_text(json.dumps({f"{PEER}/A1": {"urgent": 2, "important": 3, "why": "", "step": ""}}))
-        w.view.keyboard.press("Control+Alt+Space")
-        settles("a judgment this host's hub reads places the laptop's item too", ["Upload the raw logs"],
-                lambda: w.view.evaluate("[...document.querySelectorAll('#queue-overlay.on .q-card h3')].map(h => h.textContent)"))
-
-
-@scenario
 def files_for_a_peers_session(w: World) -> None:
     """question-fields-take-pasted-and-uploaded-files: a file for the laptop's session, from the queue's field or from its
     session page, is saved on the laptop."""
@@ -5552,75 +5486,6 @@ def in_hand(w: World):
     return w.view.evaluate("document.querySelector('#queue-overlay .q-card.current h3')?.textContent ?? null")
 
 
-@scenario
-def letting_go_moves_on_by_one(w: World) -> None:
-    """x lets the item in hand go, and the one right after it is in hand next, whether by its key or its button."""
-    three_waiting(w)
-    w.view.keyboard.press("x")
-    settles("x on the first puts the second in hand", "The second call?", lambda: in_hand(w))
-    w.view.keyboard.press("u")
-    settles("u brings it back, in hand", "The first call?", lambda: in_hand(w))
-    w.view.keyboard.press("j")
-    settles("j moves on to the second", "The second call?", lambda: in_hand(w))
-    w.view.locator("#queue-overlay .q-card.current .q-btn", has_text="let go").click()
-    settles("its let go button puts the third in hand", "The third call?", lambda: in_hand(w))
-
-
-@scenario
-def a_mark_answered_late_leaves_the_newer_one(w: World) -> None:
-    """x and then u before the hub has answered the x: the item stays on the list and in hand, whichever answer is still
-    to come."""
-    three_waiting(w)
-    v, held = w.view, []
-    hold = lambda route: held.append(route)
-    v.route("**/api/queue", hold)
-    v.keyboard.press("x")
-    until(lambda: held or v.evaluate("false"), "the first mark on its way")
-    v.keyboard.press("u")
-    settles("u brings it back, in hand", "The first call?", lambda: in_hand(w))
-    with v.expect_response("**/api/queue"):
-        held.pop(0).continue_()
-    until(lambda: held or v.evaluate("false"), "the second on its way")
-    w.settle()
-    check("...where it stays once the hub has answered the x", ["The first call?", 3],
-          [in_hand(w), v.locator("#queue-overlay .q-card").count()])
-    held.pop().continue_()
-    v.unroute("**/api/queue", hold)
-    v.keyboard.press("j")
-    settles("j moves on to the second", "The second call?", lambda: in_hand(w))
-
-
-@scenario
-def a_late_mark_keeps_the_field(w: World) -> None:
-    """The hub's answer to an item let go lands while the next one's answer is being typed: the keyboard stays in the
-    field, so the letters typed go into it and none is read as the list's key."""
-    three_waiting(w)
-    held = []
-    hold = lambda route: held.append(route)
-    w.view.route("**/api/queue", hold)
-    w.view.keyboard.press("x")
-    until(lambda: held or w.view.evaluate("false"), "the mark on its way")
-    w.view.keyboard.press("r")
-    w.view.keyboard.type("a fi")
-    for route in held:
-        route.continue_()
-    w.view.unroute("**/api/queue", hold)
-    w.view.wait_for_timeout(500)
-    w.view.keyboard.type("x it")
-    settles("the words typed across the answer are whole in the field, and only the first item was let go", ["a fix it", 2],
-            lambda: [w.view.evaluate("document.activeElement.value ?? document.activeElement.className"), w.view.locator("#queue-overlay .q-card").count()])
-
-
-@scenario
-def enter_presses_the_queue_button_it_is_on(w: World) -> None:
-    """With the keyboard on a button of the queue, Enter presses that button, rather than going into the session."""
-    three_waiting(w)
-    w.view.locator("#queue-overlay .q-card.current .q-btn", has_text="let go").focus()
-    w.view.keyboard.press("Enter")
-    settles("Enter on let go lets the item go, the queue still open", ["The second call?", True],
-            lambda: [in_hand(w), w.view.locator("#queue-overlay.on").count() == 1])
-
-
 def row_name(w: World, session: str) -> tuple[float, float]:
     """A point on the session's name on the rail, read in one step, since a redraw takes away a row found a step before."""
     at = w.view.evaluate(f"(({{x, y}}) => [x + 10, y + 5])(document.querySelector('#units button[data-session=\"{session}\"] .name').getBoundingClientRect())")
@@ -5661,22 +5526,6 @@ def a_press_that_makes_no_click_leaves_the_rail_live(w: World) -> None:
     v.mouse.up()
     w.registered(SECOND, time.time(), "idle")
     settles("...and after a press let go over the session page", "idle", state)
-
-
-@scenario
-def a_held_send_answers_once(w: World) -> None:
-    """ctrl+Enter held a moment too long in the queue's field sends the answer once."""
-    three_waiting(w)
-    v = w.view
-    v.keyboard.press("r")
-    v.keyboard.type("yes")
-    v.keyboard.down("Control")
-    for _ in range(4):
-        v.keyboard.down("Enter")
-    v.keyboard.up("Enter")
-    v.keyboard.up("Control")
-    settles("the answer is sent", True, lambda: w.posted("type") > 0)
-    check("...once", 1, w.posted("type"))
 
 
 @scenario
