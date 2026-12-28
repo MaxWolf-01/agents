@@ -9,6 +9,7 @@ import http from "node:http";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Inbox } from "./inbox.ts";
+import { by } from "./skills.ts";
 import { age } from "./time.ts";
 
 /** Where the hub listens. */
@@ -232,7 +233,7 @@ export function watchQueue(config: HubConfig, store: string, inbox: Inbox, faile
 			const key = (item: Item) => [item.id, item.version, item.judged?.at].join(" ");
 			const news = () => unjudged.some((item) => !announced.has(key(item)));
 			if (news() && now >= pinged + GAP_MS) {
-				await inbox.post({ at: new Date(now).toISOString(), from: "what waits on max", text: `${unjudged.length} of ${queue.items.length} to judge.`, ping: true });
+				await inbox.post({ at: new Date(now).toISOString(), from: "what waits on max", text: `${unjudged.length} of ${queue.items.length} to judge, ${by("ranking")}.`, ping: true });
 				pinged = now;
 				for (const item of unjudged) announced.add(key(item));
 			}

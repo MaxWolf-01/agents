@@ -7,6 +7,7 @@ import { run } from "./run.ts";
 import { formatLocalFromISO } from "./time.ts";
 
 const PICK_MODEL = fileURLToPath(new URL("../../../mx/bin/pick-model", import.meta.url));
+const HOSTS = fileURLToPath(new URL("../../../mx/bin/hosts", import.meta.url));
 const DATA = readFileSync(new URL("../../../mx/skills/pick-model/kinds.toml", import.meta.url), "utf8");
 
 /** The kinds of work, with what each says. */
@@ -80,6 +81,11 @@ export async function place(home: string, { kind, account, model, effort, wrote 
 /** What each subscription has left, a line each, or why it could not be read. */
 export async function left(home: string): Promise<string> {
 	return (await run(PICK_MODEL, ["--plain"], { env: { ...process.env, HOME: home } })).trimEnd();
+}
+
+/** Every worker user of max's machines: what each is for, whether it answers, and what it carries now, as `hosts view` says it. */
+export async function machines(home: string, signal?: AbortSignal): Promise<string> {
+	return (await run(HOSTS, ["view"], { env: { ...process.env, HOME: home }, signal })).trimEnd();
 }
 
 function parsed(said: string): Pick {

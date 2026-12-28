@@ -9,7 +9,7 @@
 
 import { names } from "./names.ts";
 
-/** One thing that waits on max, as a talk speaks of it. What names his work for helferline is left out before it gets here (`outward.ts`). */
+/** One thing that waits on max, as a talk speaks of it. */
 export interface Waiting {
 	id: string;
 	version: string;
@@ -18,8 +18,6 @@ export interface Waiting {
 	material: string;
 	/** The page it is judged by, which the talk's page shows while it is spoken of. */
 	page?: { href: string; text: string };
-	/** All the voice knows is that it is there, so it cannot be answered aloud. */
-	withheld?: boolean;
 	/** Neither urgent nor important: brought up only when he asks for more. */
 	minor?: boolean;
 	/** What he calls the session that asks by, where it has one. */
@@ -216,7 +214,7 @@ const versionOf = ({ id, version }: Pick<Waiting, "id" | "version">) => `${id} $
 /** What the voice is told of an item: what the queue has, and what the mind found out. */
 export const materialOf = (state: State, item: Waiting) => [item.material, state.briefs[versionOf(item)] && `What you may need when he asks, and do not tell unasked:\n${state.briefs[versionOf(item)]}`].filter(Boolean).join("\n");
 /** The items the mind is to have read before he asks: the one in hand, and the next. */
-export const toBrief = (state: State) => [itemOf(state, state.current), left(state).find((item) => !item.minor && item.id !== state.current)].filter((item) => item !== undefined && !item.withheld && !(versionOf(item) in state.briefs)) as Waiting[];
+export const toBrief = (state: State) => [itemOf(state, state.current), left(state).find((item) => !item.minor && item.id !== state.current)].filter((item) => item !== undefined && !(versionOf(item) in state.briefs)) as Waiting[];
 const pressing = (state: State) => left(state).find((item) => !item.minor);
 /** Whether an answer to `item` made of his lines `from` to `to` needs his yes, and why. What adds to one that waits for it needs it too. */
 function doubts(state: State, item: string, { from, to, unsure }: { from: number; to: number; unsure?: boolean }): Doubts | undefined {
@@ -314,9 +312,8 @@ const title = (state: State, id: string) => itemOf(state, id)?.title ?? "an earl
 /** Has the voice act on `text` now, over a line opened for it where none is. */
 const voice = (state: State, text: string): Effect[] => (state.line === "closed" ? [{ type: "open", say: text }] : [{ type: "instruct", text }]);
 /** What a line opens with the material of: the item in hand, and the first of those left. */
-export const opensWith = (state: State) => [...new Set([...state.items.filter(({ id }) => id === state.current), ...tellable(state)])];
-/** The first of what is left that the voice may speak of. */
-const tellable = (state: State) => left(state).filter((item) => !item.withheld).slice(0, OPENS_WITH);
+export const opensWith = (state: State) => [...new Set([...state.items.filter(({ id }) => id === state.current), ...foremost(state)])];
+const foremost = (state: State) => left(state).slice(0, OPENS_WITH);
 
 function waiting(state: State, items: Waiting[]): [State, Effect[]] {
 	const known = new Map(state.items.map(({ id, version }) => [id, version]));
@@ -327,7 +324,7 @@ function waiting(state: State, items: Waiting[]): [State, Effect[]] {
 	const answering = [state.holding?.answer, state.pending?.answer, ...state.sending, ...state.unsent.map(({ answer }) => answer)].map((answer) => answer?.item);
 	const next: State = { ...state, counted: true, items: [...items, ...state.items.filter(({ id }) => answering.includes(id) && !items.some((item) => item.id === id))] };
 	const gone = state.current !== undefined && !next.items.some(({ id }) => id === state.current);
-	const news = state.line === "open" ? tellable(next).filter(({ id }) => fresh.some((item) => item.id === id) || !state.told.includes(id)) : [];
+	const news = state.line === "open" ? foremost(next).filter(({ id }) => fresh.some((item) => item.id === id) || !state.told.includes(id)) : [];
 	return [
 		{ ...next, told: [...state.told, ...news.map(({ id }) => id)], ...(gone ? { current: undefined } : {}), ...(fresh.length && !state.hushed ? { quietUntil: 0 } : {}), sending: [...state.sending, ...retried] },
 		[...news.map((item): Effect => ({ type: "know", text: `This waits on him too now.\n${materialOf(next, item)}` })), ...retried.map((answer): Effect => ({ type: "deliver", answer }))],
@@ -371,14 +368,6 @@ function tick(state: State, now: number): [State, Effect[]] {
 
 /** Brings `item` up, after `first` where there is something to say before it. */
 function bring(state: State, item: Waiting, first: string, now: number): [State, Effect[]] {
-	if (item.withheld) {
-		// Told in one go, it is done: he can only be told of it.
-		const work = left(state).filter(({ withheld }) => withheld);
-		const told = { ...state, current: undefined, done: { ...state.done, ...Object.fromEntries(work.map(({ id, version }) => [id, version])) } };
-		const after = pressing(told);
-		const said = `${first}Say in one short sentence that ${work.length > 1 ? `${work.length} things at work wait` : "something at work waits"} on him, which this talk leaves to his hub. `;
-		return after ? bring(told, after, `${said}Then go on. `, now) : [{ ...told, used: now, quietUntil: 0 }, voice(state, `${said}Then: ${nothingPresses(told)}`)];
-	}
 	const say = `${first}Bring this up now, in two or three short spoken sentences: what it is about, then what it needs of him.${item.page ? " Its page is on his screen now." : ""}\n${materialOf(state, item)}`;
 	const shown: Effect[] = item.page ? [{ type: "show", item: item.id }] : [];
 	return [{ ...state, current: item.id, raised: { ...state.raised, [item.id]: Math.min(state.voiced, state.raised[item.id] ?? Infinity) }, used: now, quietUntil: 0 }, [...shown, ...voice(state, say)]];
@@ -424,7 +413,7 @@ function decided(state: State, read: Decision, now: number): [State, Effect[]] {
 			? [{ type: "know", ask, text: to ? "That is being passed on, and you are told where to: talk it over with him meanwhile if he expects a word on it." : "Nothing had to be looked up. Answer him yourself if he expects an answer." }]
 			: [];
 	// One further down his queue: the voice has read no more of it than its name.
-	if (item && !item.withheld && state.line === "open" && !state.told.includes(item.id)) settled.push({ type: "know", text: `He speaks of this one.\n${materialOf(state, item)}` });
+	if (item && state.line === "open" && !state.told.includes(item.id)) settled.push({ type: "know", text: `He speaks of this one.\n${materialOf(state, item)}` });
 	let next: State = { ...state, told: item ? [...new Set([...state.told, item.id])] : state.told, handed: undefined, asking: asks ? [...state.asking, ask] : state.asking, ending: wants === "end" || (state.ending && (wants === "nothing" || wants === "later")) };
 	const and = ([after, effects]: [State, Effect[]]): [State, Effect[]] => [after, [...settled, ...effects]];
 
@@ -442,7 +431,7 @@ function decided(state: State, read: Decision, now: number): [State, Effect[]] {
 			next = out.length ? free : pass(free, answer.item);
 			if (wants === "later") next = hush(next, decision.minutes, now);
 			if (wants === "putoff") {
-				const rests = item && !item.withheld ? item : itemOf(state, answer.item)!;
+				const rests = item ?? itemOf(state, answer.item)!;
 				next = putOff(next, rests);
 				settled.push({ type: "know", text: isPutOff(rests) });
 			}
@@ -457,13 +446,13 @@ function decided(state: State, read: Decision, now: number): [State, Effect[]] {
 		next = free;
 		settled.push(...out);
 	}
-	if (wants === "putoff" && item && !item.withheld) {
+	if (wants === "putoff" && item) {
 		next = putOff(next, item);
 		const said = isPutOff(item);
 		if (!to) return and(goOn(next, said, now));
 		settled.push({ type: "know", text: said });
 	}
-	if (to && !to.withheld) {
+	if (to) {
 		const { n: last } = lastOf(state, "max")!;
 		const [free, out] = besides(next, to, Math.min(decision.from ?? Infinity, last));
 		// What he said since the last reading is one answer, whatever the voice put in between.
@@ -544,7 +533,7 @@ function takeBack(state: State, answer: Answer, now: number): [State, Effect[]] 
 	return [{ ...next, sending: [...next.sending, ...all] }, [...all.map((answer): Effect => ({ type: "deliver", answer })), ...(all.length ? [] : voice(state, "It had not arrived, and is not sent any more: say so in a few words."))]];
 }
 
-const show = (item?: Waiting): Effect[] => (item?.page && !item.withheld ? [{ type: "show", item: item.id }, { type: "know", text: "Its page is on his screen now." }] : [{ type: "know", text: "It has no page to show." }]);
+const show = (item?: Waiting): Effect[] => (item?.page ? [{ type: "show", item: item.id }, { type: "know", text: "Its page is on his screen now." }] : [{ type: "know", text: "It has no page to show." }]);
 
 /** Lets the held answer go: to the hub, or first to his yes. */
 function release(state: State, now: number): [State, Effect[]] {

@@ -24,6 +24,9 @@ The machines are listed in ~/.config/machines.json (MACHINES_FILE points elsewhe
 
 `name` and a worker's `user` are required; a field left out is empty.
 
+Without that file, and with MACHINES_FILE unset, the list is this machine and you: read without ssh, and given every
+spawn it has the memory for, whatever the account.
+
 Examples:
 
     hosts
@@ -112,7 +115,7 @@ class Place:
     A spawn asks for capabilities by name, and a machine's are read off it where they are facts: its
     architecture (`x86_64`), `gpu`, and `mem=<N>G`, met where the workers may use N GiB; the entry's `has` adds to
     them and its `withholds` takes from them. A machine that neither says whether it has room (`room`) nor counts
-    slots (`host-slots`) is never chosen, only named.
+    slots (`host-slots`) is never chosen, only named, unless it is this one and no machines list exists.
 
     Placement keeps the hosts up on that account that offer every capability asked for and have room for one more
     worker: as the machine itself says, or, where it does not, with a slot and 2G free. Of those it puts any host on a
@@ -136,7 +139,7 @@ class Place:
         readings = [reading(e, a) for e, a in zip(entries, probe_all(entries))]
         print("hosts: placing from these readings:", file=sys.stderr)
         print(show(readings), file=sys.stderr)
-        chosen, code = place(readings, self.account, self.needs)
+        chosen, code = place(readings, self.account, self.needs, unlisted=any(e.get("unlisted") for e in entries))
         for target, isolated in chosen:
             print(f"{target}\t{'isolated' if isolated else 'not isolated'}")
         offering = f" that offers {' '.join(self.needs)}" if self.needs else ""
@@ -144,7 +147,7 @@ class Place:
             print(f"hosts: no host on account {self.account}{offering} can take a worker now; "
                   "the readings above say why", file=sys.stderr)
         elif code == 1:
-            print(f"hosts: no host on account {self.account}{offering} counts slots; the readings above say why",
+            print(f"hosts: no host on account {self.account}{offering} takes workers; the readings above say why",
                   file=sys.stderr)
         sys.exit(code)
 
@@ -228,6 +231,9 @@ def machines() -> list[dict]:
     try:
         return json.loads(MACHINES.read_text())
     except OSError:
+        if "MACHINES_FILE" not in os.environ and not MACHINES.is_symlink() and not MACHINES.exists():
+            user, name = here().split("@")
+            return [{"name": name, "workers": [{"user": user, "unlisted": True}]}]
         die(f"no machines list at {MACHINES}; `hosts --help` says what it holds, and MACHINES_FILE names another")
 
 
@@ -349,8 +355,8 @@ def parse(out: str) -> dict[str, list[str]]:
 def probe(entry: dict) -> Answer:
     # stderr is kept, not discarded: an unauthorized key and a machine that is off both produce no output, and only
     # the error tells you which one you are looking at. One of them you can fix in a minute.
-    done = subprocess.run(["ssh", *SSH_OPTS, target(entry), "bash", "-s"], input=REMOTE_PROBE,
-                          capture_output=True, text=True, check=False)
+    reach = [] if entry.get("unlisted") else ["ssh", *SSH_OPTS, target(entry)]
+    done = subprocess.run([*reach, "bash", "-s"], input=REMOTE_PROBE, capture_output=True, text=True, check=False)
     # One cut off partway lacks what comes last, which a reader would take for what the machine does not have.
     return Answer(parse(done.stdout) if done.returncode == 0 else {}, done.stderr)
 
@@ -466,38 +472,41 @@ def here() -> str:
     return f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}"
 
 
-def place(readings: list[Reading], account: str, needs: tuple[str, ...]) -> tuple[list[tuple[str, bool]], int]:
+def place(readings: list[Reading], account: str, needs: tuple[str, ...],
+          unlisted: bool = False) -> tuple[list[tuple[str, bool]], int]:
     """The user@hosts, each with whether it is isolated, a spawn on account needing every capability may start on
     now, best first, and the exit code `hosts place` gives: 0 for some, 3 where one may later, 1 where none ever
-    could. A host that is down may take the spawn once back, unless its entry withholds what the spawn needs."""
-    possible = [r for r in readings if could_ever(r, account, needs, here())]
-    if fits := sorted((r for r in possible if not refusal(r)), key=rank):
+    could. A host that is down may take the spawn once back, unless its entry withholds what the spawn needs.
+    The machine no list names needs neither a word of its own, nor slots, nor a CPU pressure reading: there is no other
+    to prefer."""
+    possible = [r for r in readings if could_ever(r, account, needs, here(), unlisted)]
+    if fits := sorted((r for r in possible if not refusal(r, unlisted=unlisted)), key=rank):
         return [(r.target, r.isolated is True) for r in fits], 0
     return [], 3 if possible else 1
 
 
-def could_ever(r: Reading, account: str, needs: tuple[str, ...], by: str) -> bool:
+def could_ever(r: Reading, account: str, needs: tuple[str, ...], by: str, unlisted: bool = False) -> bool:
     """Whether a spawn from the dispatcher <by>, a user@host, may go there, now or later. A record naming no account
     takes a spawn on any account from a dispatcher on its machine."""
     if r.account != account and not (r.account is None and r.target == by):
         return False
     if r.state != "up":
         return not set(needs) & set(r.withholds)
-    return (r.room is not None or r.slots is not None) and all(offers(r, need) for need in needs)
+    return (unlisted or r.room is not None or r.slots is not None) and all(offers(r, need) for need in needs)
 
 
-def refusal(r: Reading, first: bool = False) -> str | None:
+def refusal(r: Reading, first: bool = False, unlisted: bool = False) -> str | None:
     """Why no worker, or not one that goes <first>, may start there now: the machine's own word, or, where it keeps no list
     of what it has room for, what its slots and its memory say."""
     if r.state != "up":
         return r.state
     if r.room is not None:
         return r.room["first_worker" if first else "worker"]
-    if r.slots_held is None or r.slots is None or r.slots_held >= r.slots:
+    if not unlisted and (r.slots_held is None or r.slots is None or r.slots_held >= r.slots):
         return f"{r.slots_held} of {r.slots} slots held"
     if r.free_kb is None or r.free_kb < WORKER_KB:
         return f"{gib(r.free_kb)} free for workers"
-    return None if r.cpu_pressure is not None else "it does not say how long its tasks wait"
+    return None if unlisted or r.cpu_pressure is not None else "it does not say how long its tasks wait"
 
 
 def rank(r: Reading) -> tuple:
@@ -676,6 +685,9 @@ def record(entry: dict) -> str:
     """One worker user's record: the host's own, which names the tools it has, else, saying so, the list's. A locked
     host lands here too: its HOST.md is in the home `hosts unlock` opens."""
     t = target(entry)
+    if entry.get("unlisted"):
+        own = Path.home() / "HOST.md"
+        return own.read_text() if own.is_file() else f"{t} has no ~/HOST.md\n"
     remote = subprocess.run(["ssh", *SSH_OPTS, t, "cat", "HOST.md"], capture_output=True, text=True, check=False)
     if remote.returncode == 0:
         return remote.stdout

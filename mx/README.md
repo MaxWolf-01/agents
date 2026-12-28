@@ -38,6 +38,39 @@ Four texts on how agents verify, coordinate and build, each credited for one ide
 
 The [reading list](../resources/README.md) has everything collected in December 2026, with copies of the articles worth keeping.
 
+## On your machine
+
+This is my own setup, public the way dotfiles are: look at what is in it, take what you like and change the rest.
+Your coding agent can do that with you.
+
+- **The plugin alone** brings the skills, the commands and the hooks.
+  It does not bring the standing instructions, which say when to file a ticket, prototype or dispatch, and what may merge unasked; without them an agent uses a skill you name and does not work this way by itself.
+- **The whole setup** is a clone at `~/repos/github/MaxWolf-01/agents`, the path its files name.
+  Have your agent go through [`base-harness/`](../base-harness) and the directory of your base harness ([`claude/`](../claude), [`agy/`](../agy)) with you before anything is installed: they introduce me as the user, and `claude/settings.json` names paths of my machines and turns permission prompts off.
+  Then [`mx/adapters/install`](adapters/install) `claude`, `agy` or `pi` puts the instructions, the settings and the plugin where that base harness loads them, and keeps each file it replaces.
+
+It runs on Linux, on the tools `mx-check` lists, and installs none of them.
+A worker is dispatched to the machine you are on, unless `~/.config/machines.json` lists others (`hosts --help`).
+A project needs a setup command before its first worker (`dispatch --help`, `--setup-cmd`).
+
+**The `agent/` directory** of a project holds its tickets, research and session records.
+It is a git repo of its own that the project's repo ignores, so all of it is tracked and none of it is in the source's history.
+To spare each project a second repo on GitHub, I push them all to one private repo, each to a branch of its own that is never merged:
+
+```bash
+git -C agent remote add origin git@github.com:<you>/agent-repos.git
+git -C agent push -u origin HEAD:<project>
+```
+
+In such a project every session you sit at writes its session page, which other model calls narrate on your subscription, and commits the page's turns there.
+
+Three parts fit me alone until you change them:
+
+- **`pick-model`** says which model a piece of work goes to, and passes over a subscription whose week is used up.
+  How much is used it asks [`clawd`](https://github.com/MaxWolf-01/dotfiles/blob/master/bin/clawd), a script for my own accounts; without that script it names the default model for the kind of work, whatever is left.
+- **The retro**, which reads your sessions for the friction that recurs, labels each finding on its page with the part of the code it is about, and knows my projects by name there.
+- **The house style**, which `/mx:show` gives every page, is the look I like and use for my tools and sites, in several colour schemes.
+
 ## Layout
 
 - [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json): the version every machine installs by; `make release-patch` in the repo root bumps it.
@@ -56,6 +89,7 @@ The [reading list](../resources/README.md) has everything collected in December 
 <details>
 <summary><b>The commands in <code>bin/</code></b></summary>
 
+- `mx-check`: the tools this machine lacks for mx, and what each is for.
 - `tracker`, `board`: the tickets and the page that shows them (`/mx:tracker`).
 - `dispatch`: the orchestrator's side of dispatch (`/mx:dispatch`).
 - `review`: the reviewers of one code review (`/mx:code-review`).

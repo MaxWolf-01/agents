@@ -986,7 +986,7 @@ class Loop:
         if due > now:
             return due
         said = "; ".join([*(n[2] for n in state.news), *(f"{b} is open and nothing is left to do on it" for b in dry)])
-        said = f"The drain: {said}. Look with plan_drain and write its plan, by your instructions' The drain."
+        said = f"The drain: {said}. Look with plan_drain and write its plan, by your skill drain."
         fields = {"about": "change" if state.news else "dry", "upto": state.lines, "budgets": dry, "said": said}
 
         def answer(code, out, error, asked) -> None:
