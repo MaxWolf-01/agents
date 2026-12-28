@@ -765,6 +765,7 @@ with sync_playwright() as pw:
     elif scenario == "tables":
         # where a turn's tables sit against its text, its edge and the pane, and which cells wrap
         context, page = open_page(args["width"], 800)
+        settle(page)  # the page spreads a table in the frame after the one that drew it
         out.update(page.evaluate('''(([which, text]) => { const box = (el) => { const r = el.getBoundingClientRect(); return {left: r.left, right: r.right} }
           const turn = document.querySelector(which), prose = turn.querySelector(text)
           const wraps = (cell) => { const s = getComputedStyle(cell)
