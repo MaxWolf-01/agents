@@ -1,0 +1,42 @@
+import { expect, test } from "bun:test";
+import { index, NET, row } from "./fixtures.ts";
+import { merged, NOT_READ, visitedAt, withNumbers } from "./reading.ts";
+
+const both = (own: object, theirs: object) => merged(NET, index([], own), [["laptop", index([], theirs)]]);
+
+test("one rail holds every host's units, a peer's marked where it does not answer", () => {
+  const gone = { at: 5, why: "gone" };
+  const whole = merged(NET, index([row("a")]), [["laptop", index([row("b")], { unreachable: gone })]]);
+  expect(whole.units.map((u) => [u.unit, u.host, u.unreachable ?? null])).toEqual([["a", "pc", null], ["laptop/b", "laptop", gone]]);
+  expect(whole.hosts).toEqual([{ host: "pc", unreachable: null }, { host: "laptop", unreachable: gone }]);
+  expect(merged(NET, index([]), [["laptop", NOT_READ]]).hosts[1]?.unreachable?.why).toBe("not read yet");
+});
+
+test("an account two hosts count shows the usage read last, whichever host read it", () => {
+  const at = (n: number) => ({ usage: [{ account: "x", at: n }] });
+  expect([both(at(1), at(2)).usage[0]!.at, both(at(2), at(1)).usage[0]!.at, both(at(1), {}).usage[0]!.at]).toEqual([2, 2, 1]);
+});
+
+test("of two quota spenders the newer shows, and of two counts of the hours the widest, then the newer", () => {
+  expect([both({ spender: { at: 1 } }, { spender: { at: 2 } }).spender?.at, both({ spender: { at: 3 } }, {}).spender?.at, both({}, {}).spender]).toEqual([2, 3, null]);
+  const hours = (read: number, at: number) => ({ agent_hours: { at, read: Array(read).fill("home") } });
+  expect([both(hours(2, 1), hours(1, 9)), both(hours(1, 1), hours(1, 2)), both(hours(1, 2), hours(1, 1))].map((w) => (w.agent_hours as any).host))
+    .toEqual(["pc", "laptop", "pc"]);
+});
+
+test("a queue's mark is known by its item's host, a life item names its host, and a judgment holds on every host", () => {
+  const w = both({ queue: { "s/Q1": 1 }, judged: { items: { "t/A1": 2 }, failed: "unreadable" } }, { queue: { "s/Q1": 3 }, life: { items: [{ id: "l" }], failed: ["no lifelog"] } });
+  expect([w.queue, w.life, w.judged, w.judgedFailed]).toEqual([{ "pc\u0000s/Q1": 1, "laptop\u0000s/Q1": 3 },
+    { items: [{ id: "l", host: "laptop" }], failed: ["no lifelog"] }, { "t/A1": 2 }, ["unreadable"]]);
+});
+
+test("numbers told are laid over the rows they name and leave the rest", () => {
+  const told = withNumbers(index([row("a"), row("b")], { accounts: { x: "one" }, spender: { at: 1 } }), { usage: [{ account: "x", at: 9 }], accounts: { y: "two" }, rows: { b: { last: 7 } } });
+  expect([told.units.map((u) => u.last), told.usage[0]!.at, told.accounts, told.spender]).toEqual([[0, 7], 9, { x: "one", y: "two" }, null]);
+});
+
+test("a visit clears what was new before it: opens until then and the unseen record, never an open question", () => {
+  expect(visitedAt({ agent_opened_at: [1, 5], needs_you: { questions: 1, todos: 0, unseen: true } }, 3))
+    .toEqual({ visited: 3, agent_opened_at: [5], needs_you: { questions: 1, todos: 0, unseen: false } });
+  expect(visitedAt({ agent_opened_at: [], needs_you: { questions: 0, todos: 0, unseen: true } }, 3).needs_you).toBeNull();
+});

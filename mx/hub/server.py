@@ -42,6 +42,7 @@ from .serving import (
     content_type, copy_banner, fork_line, gzipped_json, house_font, html_type, listing, markdown_page, renders_with,
     review_badge, takes_gzip, unreachable_page, with_links_caught,
 )
+from .translation import Script, sources
 
 
 @dataclass(frozen=True)
@@ -303,7 +304,7 @@ class Handler(BaseHTTPRequestHandler):
         return urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
 
     def tab(self) -> None:
-        raw = self.hub.tab.read_bytes()
+        raw = self.hub.tab_page()
         tab = raw.decode().replace('"__RESTART__"', json.dumps(restart_command())).replace('"__CODE__"', json.dumps(self.hub.tab_version(raw)))
         tab = tab.replace("__TOKEN__", self.hub.kept.token if top_level(self.headers) else "").replace("__TRELLIS__", TRELLIS_PATH)
         self.send(200, tab.encode(), "text/html; charset=utf-8")
@@ -763,8 +764,10 @@ class Hub:
         self.code_heard = self.disk.watch.apart(OWN_CODE, self.look_at_code)
         """Set by the disk watch once the hub's own code or its pages' changed."""
         self.tab = self.sources.bin / "container-hub.html"
+        self.script = Script()
+        """What the hub tab runs, translated."""
         self.streams = self.sources.bin / "container-hub-streams.js"
-        self.page_code = (self.tab, self.streams, self.sources.bin / "diffview.html", TOKENS, FONTS / "fonts.css",
+        self.page_code = (self.tab, *sources(self.script.page), self.streams, self.sources.bin / "diffview.html", TOKENS, FONTS / "fonts.css",
                           *sorted(programs.house_css.SCHEMES.glob("*.css")), *programs.house_css.SCRIPTS.values())
         """The pages' code, which the hub reads at each request: a change to it is told to every event stream (tell_code)."""
         self.answering: set["Handler"] = set()
@@ -849,15 +852,19 @@ class Hub:
         with self.answered:
             return self.answered.wait_for(lambda: not self.working, timeout=within)
 
+    def tab_page(self) -> bytes:
+        """The hub tab, its script in it, before what is of one request or one hub is written in."""
+        return self.tab.read_bytes().replace(b"__HUB_TAB__", self.script.read().replace(b"</script", rb"<\/script"))
+
     def tab_version(self, tab: bytes) -> str:
-        """The version of the code a hub tab runs: its page, the shared worker holding its streams, and the trellis it loads."""
+        """The version of the code a hub tab runs: its page as tab_page has it, the shared worker holding its streams, and the trellis it loads."""
         return hashlib.sha256(tab + self.streams.read_bytes() + TRELLIS_VERSION.encode()).hexdigest()[:16]
 
     def code_versions(self) -> dict:
         """The event each stream opens with: the version of the code a hub tab and a diffview page would be served now,
         which a page that runs other code reloads on, once that loses nothing typed. None for a page the hub cannot serve."""
         try:
-            tab = self.tab_version(self.tab.read_bytes())
+            tab = self.tab_version(self.tab_page())
         except OSError:
             tab = None
         return {"type": "code", "hub": tab, "diffview": self.programs.diffview.template_version() if self.programs.diffview else None}
