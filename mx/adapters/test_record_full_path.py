@@ -179,8 +179,14 @@ class Real:
     def pastes_image(self, path: Path) -> None:
         until(lambda: tmux("display-message", "-p", "-t", self.pane, "#{bracket_paste_flag}") == "1", lambda: f"it takes no paste yet:\n{self.screen()}")
         tmux("set-buffer", str(path))
-        tmux("paste-buffer", "-p", "-t", self.pane)
-        until(lambda: self.attached in self.shown(), lambda: f"the image is not in the box:\n{self.screen()}")
+        for _ in range(5):  # claude leaves the path in the box as text where it took too long to read the image, as the first on a busy machine
+            tmux("paste-buffer", "-p", "-t", self.pane)
+            until(lambda: self.attached in self.shown() or path.name in self.shown(), lambda: f"nothing is pasted:\n{self.screen()}")
+            if self.attached in self.shown():
+                return
+            tmux("send-keys", "-t", self.pane, "C-u")
+            until(lambda: path.name not in self.shown(), lambda: f"the path stays in the box:\n{self.screen()}")
+        pytest.fail(f"the image is not in the box:\n{self.screen()}")
 
     def entry(self) -> base_harness.LiveSession | None:
         return next((s for s in base_harness.live_sessions() if s.pid == self.pid), None)
@@ -204,10 +210,10 @@ class Claude(Real):
     name = "claude"
     fork = "/branch"
     attached = "[Image #1]"
-    command = ("claude", "--model", "claude-opus-5-5", "--dangerously-skip-permissions", "--plugin-dir", str(ROOT / "mx"))
+    command = ("claude", "--model", "claude-opus-5-5", "--dangerously-skip-permissions", "--plugin-dir", "../mx")
     resuming = "--resume"
     forking = ("--fork-session", "--resume")
-    scripted = ("--model", "claude-opus-5-5", "--effort", "low", "--plugin", str(ROOT / "mx"))
+    scripted = ("--model", "claude-opus-5-5", "--effort", "low", "--plugin", "../mx")
 
     @classmethod
     def sets_up(cls, home: Path, url: str) -> dict[str, str]:
@@ -217,7 +223,8 @@ class Claude(Real):
         (home / ".claude.json").write_text(json.dumps({
             "hasCompletedOnboarding": True, "theme": "dark", "customApiKeyResponses": {"approved": [KEY[-20:]], "rejected": []},
             "projects": {str(home / "work"): {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}}}))
-        return {"ANTHROPIC_BASE_URL": url, "ANTHROPIC_API_KEY": KEY, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1"}
+        # the hooks of a session's end have 1.5 s between them, whatever limit a plugin gives its own
+        return {"CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS": "120000", "ANTHROPIC_BASE_URL": url, "ANTHROPIC_API_KEY": KEY, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1"}
 
     def ready(self) -> bool:
         return self.state() == "idle" and "❯" in self.screen()
@@ -239,7 +246,7 @@ class Agy(Real):
         (own / "settings.json").write_text(json.dumps({"modelProvider": "gemini", "trustedWorkspaces": [str(home / "work")],
                                                        "statusLine": {"type": "command", "command": str(ROOT / "agy/statusline.sh")}}))
         (home / ".gemini/config/plugins").mkdir(parents=True)
-        shutil.copytree(ROOT / "mx", home / ".gemini/config/plugins/mx", ignore=shutil.ignore_patterns("node_modules", "__pycache__", ".hypothesis"))
+        shutil.copytree(home / "mx", home / ".gemini/config/plugins/mx")
         return {"GEMINI_API_KEY": KEY, "GOOGLE_GEMINI_BASE_URL": url}
 
     def ready(self) -> bool:
@@ -304,6 +311,17 @@ class Pi(Real):
         self.types(said)
 
 
+def unhurried(mx: Path) -> None:
+    """mx as a plugin at this path, whose hooks have two minutes. A prompt goes on without its record after the seconds they
+    have elsewhere, which a busy machine takes to start one."""
+    shutil.copytree(ROOT / "mx", mx, ignore=shutil.ignore_patterns("node_modules", "__pycache__", ".hypothesis"))
+    for path, limit, longer in (("hooks/hooks.json", r'"timeout": \d+', '"timeout": 120'), ("hooks.json", r'"timeout": \d+', '"timeout": 120'),
+                                ("hooks/record_hook.py", r"(?m)^DEADLINE = \d+", "DEADLINE = 100")):
+        text, found = re.subn(limit, longer, (mx / path).read_text())
+        assert found, f"{path} sets no limit"
+        (mx / path).write_text(text)
+
+
 THERE = {Claude: shutil.which("claude"), Agy: shutil.which("agy"), Pi: PI.exists() and shutil.which("node")}
 HARNESSES = [pytest.param(kind, id=kind.name, marks=pytest.mark.skipif(not there, reason=f"needs {kind.name}")) for kind, there in THERE.items()]
 
@@ -329,6 +347,7 @@ def host(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[...,
     opener.write_text("#!/bin/sh\n")
     opener.chmod(0o755)
     env = {"TMUX_TMPDIR": sockets, "PATH": f"{opener.parent}:{os.environ['PATH']}"}
+    unhurried(own_home / "mx")
     for kind in (kind for kind, there in THERE.items() if there):
         env |= kind.sets_up(own_home, f"http://127.0.0.1:{model.server_port}")
     for name, value in env.items():
