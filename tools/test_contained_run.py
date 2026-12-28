@@ -9,6 +9,7 @@ import select
 import shutil
 import signal
 import subprocess
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -79,6 +80,20 @@ def test_says_what_it_was_handed():
 """
 
 
+INTERRUPTING = """
+import signal
+import subprocess
+import pytest
+
+@pytest.mark.full_path
+def test_interrupts_what_it_starts():
+    for sent in (signal.SIGINT, signal.SIGQUIT):
+        started = subprocess.Popen(["sleep", "60"])
+        started.send_signal(sent)
+        assert started.wait() == -sent
+"""
+
+
 def full_path_run(tmp_path: Path, tests: Path, *args: str) -> list[str]:
     """`make test-full-path` over the stand-in file `tests` alone, with no install of the extension's
     node modules, which only its .ts checks need, and its log kept out of the repo's."""
@@ -132,6 +147,14 @@ def test_what_a_run_started_ends_with_it(tmp_path: Path, awaited: Callable[..., 
 
 
 @pytest.mark.starts_process
+def test_a_run_started_behind_a_shell_has_checks_that_can_be_interrupted(tmp_path: Path) -> None:
+    """A shell starts a command behind `&` deaf to SIGINT and SIGQUIT, and what it starts inherits that."""
+    (tmp_path / "test_interrupting.py").write_text(INTERRUPTING)
+    run = subprocess.run(["env", "--ignore-signal=INT,QUIT", *full_path_run(tmp_path, tmp_path)], cwd=ROOT, capture_output=True, text=True, timeout=300)
+    assert run.returncode == 0, run.stdout + run.stderr + (tmp_path / "test.log").read_text()
+
+
+@pytest.mark.starts_process
 def test_a_file_a_run_writes_stops_at_the_limit(tmp_path: Path) -> None:
     out = tmp_path / "out"
     (tmp_path / "test_writing.py").write_text(WRITING.format(out=out))
@@ -168,7 +191,7 @@ def test_the_keyring_bus_of_a_full_path_run_reaches_the_keyring_and_not_systemd(
     called.mkdir()
     for name in ("org.freedesktop.systemd1", "org.freedesktop.secrets"):
         (services / f"{name}.service").write_text(f"[D-BUS Service]\nName={name}\nExec={shutil.which('touch')} {called / name}\n")
-    (tmp_path / "bus.conf").write_text(f"""<busconfig><type>session</type><listen>unix:path={tmp_path}/user-bus</listen>
+    (tmp_path / "bus.conf").write_text(f"""<busconfig><type>session</type><listen>unix:tmpdir={tempfile.gettempdir()}</listen>
         <servicedir>{services}</servicedir><policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy></busconfig>""")
     (tmp_path / "test_calling.py").write_text(CALLING)
     with subprocess.Popen(["dbus-daemon", f"--config-file={tmp_path}/bus.conf", "--nofork", "--print-address"], stdout=subprocess.PIPE, text=True) as daemon:

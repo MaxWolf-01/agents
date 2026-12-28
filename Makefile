@@ -88,7 +88,9 @@ BASE ?= master
 # `systemctl --user` refuses a caller in another PID namespace than the user manager's, so the checks
 # marked user_systemd, full-path checks all, run outside it, in a stage of their own, and under FILE_LIMIT all the same.
 FILE_LIMIT ?= 2147483648
-LIMITED = prlimit --fsize=$(FILE_LIMIT)
+# A shell starts a command behind `&` deaf to SIGINT and SIGQUIT, and so what that starts: a check that interrupts what it
+# started would then wait for it for ever.
+LIMITED = env --default-signal=INT,QUIT prlimit --fsize=$(FILE_LIMIT)
 RUNTIME_DIR := $(wildcard /run/user/$(shell id -u))
 NO_USER_BUS = $(if $(RUNTIME_DIR),--perms 0700 --tmpfs $(RUNTIME_DIR)) --setenv DBUS_SESSION_BUS_ADDRESS unix:path=/dev/null
 # A contained run is handed no variable naming a path in RUNTIME_DIR, empty there, nor one pointing at the caller's tmux server.
