@@ -444,7 +444,6 @@ def controller(outside, monkeypatch):
     made = qs.Controller(qs.Settings(accounts=("alpha", "beta")))
     yield made
     made.selector.close()
-    qs.os.close(made.notify.fd)
 
 
 def modes() -> tuple:
@@ -552,7 +551,6 @@ def test_a_wait_on_names_sleeps_through_any_other(tmp_path, monkeypatch):
     monkeypatch.setattr(qs.Inotify, "drain", drained)
     (tmp_path / "log.jsonl").touch()
     notify.wait({"pause"})
-    qs.os.close(notify.fd)
     assert seen == [{"log.jsonl"}, {"pause"}]
 
 

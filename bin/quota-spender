@@ -70,6 +70,7 @@ import time
 import tomllib
 import urllib.error
 import urllib.request
+import weakref
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -471,6 +472,10 @@ class Controller:
             off = described({**last, "mode": "off",
                              "accounts": [described_account({**a, "mode": "off"}) for a in last.get("accounts", [])]})
             write_atomic(DIR / "state.json", json.dumps({**off, "at": iso(time.time())}) + "\n")
+            signal.set_wakeup_fd(-1)
+            self.selector.unregister(woken)
+            os.close(woken)
+            os.close(wake)
 
     def step(self) -> None:
         now, pause = time.time(), pause_state()
@@ -763,6 +768,7 @@ class Inotify:
         self.fd = libc.inotify_init1(os.O_CLOEXEC)
         if self.fd < 0 or libc.inotify_add_watch(self.fd, str(directory).encode(), self.MASK) < 0:
             die(f"cannot watch {directory}: {os.strerror(ctypes.get_errno())}")
+        weakref.finalize(self, os.close, self.fd)
 
     def drain(self) -> set[str]:
         """The names that changed since the last read; blocks until there is one."""
