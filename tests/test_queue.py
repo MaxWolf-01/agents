@@ -275,9 +275,10 @@ def test_a_worker_that_started_first_goes_on_going_first(home: Path, machines: C
     (queue.Hold(("a",), until="nosuch"), "no worker nosuch waits or runs (have: lamp-a lamp-b)"),
     (queue.Hold(("a",), until="a"), "lamp-a would wait for itself"),
     (queue.Hold(("b",), until="a"), "lamp-b would wait for itself"),
+    (queue.Hold((), until="b"), "a move takes the workers it is for"),
     (queue.Only(("b",), on="xmg19"), "no worker b waits (have: lamp-a)"),
     (queue.Only(("a",), on="barn"), "no machine barn runs workers (have: xmg19)"),
-], ids=["nobody", "until nobody", "itself", "in a circle", "it runs already", "no such machine"])
+], ids=["nobody", "until nobody", "itself", "in a circle", "for nobody", "it runs already", "no such machine"])
 def test_a_move_that_cannot_hold_is_refused(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
                                             move: object, says: str) -> None:
     put(item("a"))

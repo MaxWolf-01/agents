@@ -192,7 +192,7 @@ class First:
     """Put each NAME before all others, in this order: it starts next, its heavy runs go before those of others, and
     what it finds no room on starts nothing else meanwhile."""
 
-    names: Positional[tuple[str, ...]]
+    names: Annotated[Positional[tuple[str, ...]], arg(metavar="NAME...")]
     """Workers that wait or run, each by its whole name or the end of it."""
 
     def run(self, _: Sequence[str]) -> int:
@@ -204,7 +204,7 @@ class First:
 class Hold:
     """Hold each NAME: one that waits does not start, and one that runs starts no further heavy run."""
 
-    names: Positional[tuple[str, ...]]
+    names: Annotated[Positional[tuple[str, ...]], arg(metavar="NAME...")]
     """Workers that wait or run, each by its whole name or the end of it."""
     until: Annotated[str, arg(metavar="NAME|HH:MM")]
     """The worker whose end lets them go, or the next time the clock shows this."""
@@ -214,14 +214,14 @@ class Hold:
             then = datetime.now().replace(hour=int(clock[1]), minute=int(clock[2]), second=0, microsecond=0)
             end = (then if then > datetime.now() else then + timedelta(days=1)).timestamp()
             return moved(self.names, lambda state, names: hold(state, names, end))
-        return moved((*self.names, self.until), lambda state, names: hold(state, names[:-1], names[-1]))
+        return moved(self.names and (*self.names, self.until), lambda state, names: hold(state, names[:-1], names[-1]))
 
 
 @dataclass(frozen=True)
 class Only:
     """Start each NAME on one machine and nowhere else."""
 
-    names: Positional[tuple[str, ...]]
+    names: Annotated[Positional[tuple[str, ...]], arg(metavar="NAME...")]
     """Workers that wait, each by its whole name or the end of it."""
     on: Annotated[str, arg(metavar="MACHINE")]
     """The machine, by its name in the list."""
@@ -236,7 +236,7 @@ class Only:
 class Go:
     """Let each NAME go: it takes the place it came in, on any machine."""
 
-    names: Positional[tuple[str, ...]]
+    names: Annotated[Positional[tuple[str, ...]], arg(metavar="NAME...")]
     """Workers that wait or run, each by its whole name or the end of it."""
 
     def run(self, _: Sequence[str]) -> int:
@@ -529,6 +529,8 @@ def tell(target: str, order: Mapping) -> None:  # pragma: no cover: starts ssh; 
 
 def moved(names: Sequence[str], move: Callable[[State, list[str]], State], running: bool = True) -> int:
     """Makes a move for the workers <names> are, those that run among them where it may be for one, and says how things stand."""
+    if not names:
+        die("a move takes the workers it is for")
     readings = look()
     with changing() as change:
         there = {one.name for one in change.state.waiting} | ({name for r in readings for name in r.runs} | set(change.state.seen) if running else set())
