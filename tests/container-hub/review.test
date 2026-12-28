@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (a HOME's environment, and what Claude Code leaves on disk)
 from check import check, finish, free_port, until  # noqa: E402
+from hub.panes import TMUX_COMMANDS, TMUX_READS  # noqa: E402
 
 SESSION = "aaaaaaaa-0000-4000-8000-000000000001"
 SCRATCH = Path(tempfile.mkdtemp(prefix="review.", dir=fakes.RUN))
@@ -93,16 +94,15 @@ pc.proc.terminate()
 pc.proc.wait(30)
 check("...and takes the copy away once it is stopped", False, copy.exists())
 
-hub = fakes.load(fakes.Clock(0), SCRATCH / "in-process")
-hub.REVIEW = True
+hub = fakes.load(fakes.Clock(0), SCRATCH / "in-process", review=True)
 refused = []
-for command in sorted(hub.TMUX_COMMANDS - hub.TMUX_READS):
+for command in sorted(TMUX_COMMANDS - TMUX_READS):
     try:
-        hub.tmux(command, "-t", "nowhere")
+        hub.panes.tmux(command, "-t", "nowhere")
     except PermissionError:
         refused.append(command)
 check("a review hub asks tmux nothing but to read: no keys, no paste, no new window, no pane killed",
-      sorted(hub.TMUX_COMMANDS - hub.TMUX_READS), refused)
+      sorted(TMUX_COMMANDS - TMUX_READS), refused)
 check("...where the keys a hub types are among what it refuses", True, {"send-keys", "paste-buffer"} <= set(refused))
 
 finish()

@@ -7,7 +7,7 @@
 session page holds them, and the life items lifelog lists; the acts on them are test_queue_acts.py's. Run it directly;
 no framework.
 
-The hub's module is loaded in this process (fakes.World), its clock the test's. lifelog is a script standing in for
+The hub is made in this process (fakes.World), its clock the test's. lifelog is a script standing in for
 it, which prints the rows each query is given in its environment.
 """
 
@@ -18,9 +18,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import fakes  # noqa: E402  (the hub's module in this process, its clock, and the world it reads)
+import fakes  # noqa: E402  (a hub in this process, its clock, and the world it reads)
 from check import check, finish, until  # noqa: E402
 from fakes import page  # noqa: E402
+from hub.queue import LIFE_EVERY  # noqa: E402
+from hub.units import disk_event  # noqa: E402
 
 ASKER = "efefefef-0000-4000-8000-000000000009"
 
@@ -87,12 +89,12 @@ check("an ended session's carries none: nothing can take its answer", [], ended[
 
 # --- the judgments of the items, which a file holds and the hub reads again as it changes
 
-judged = lambda: json.loads(json.dumps(hub.hub_view()["judged"]))
+judged = lambda: json.loads(json.dumps(hub.units.hub_view()["judged"]))
 check("a hub given no judgments judges nothing", {"items": {}, "failed": None}, judged())
 judgments = world.scratch / "judging" / "judgments.json"
-hub.JUDGMENTS = judgments
+hub.queue.judgments_file = judgments
 check("...nor one whose file is not written yet", {"items": {}, "failed": None}, judged())
-heard = hub.view_digest()
+heard = hub.units.view_digest()
 judgments.parent.mkdir()
 judgments.write_text(json.dumps({
     f"{ASKER}/Q1": {"urgent": 3, "important": 2, "why": "the picker waits on it", "step": "open the three layouts"},
@@ -105,20 +107,20 @@ check("each judgment is read with its grades, its why and its first step, an emp
        "life/followup:Reply to the landlord": {"urgent": 1, "important": 3, "why": "", "step": ""}}, judged()["items"])
 check("...and those without grades of 0 to 3 are named, and left unjudged", True,
       all(k in judged()["failed"] for k in (f"{ASKER}/Q2", f"{ASKER}/A1")) and f"{ASKER}/Q1" not in judged()["failed"])
-check("a change to the judgments is a change the hub tabs are told of", "disk", (hub.disk_event(heard, hub.view_digest()) or {}).get("type"))
+check("a change to the judgments is a change the hub tabs are told of", "disk", (disk_event(heard, hub.units.view_digest()) or {}).get("type"))
 judgments.write_text("{ not json")
 until(lambda: judged()["failed"] and not judged()["items"], "the unreadable file read")
 check("a file that does not parse is named, and judges nothing", (True, {}), (str(judgments) in judged()["failed"], judged()["items"]))
-hub.JUDGMENTS = None
+hub.queue.judgments_file = None
 
 # --- the life items lifelog lists
 
 
 def read_hub() -> dict:
     """The life items a read of the hub answers, once the asking of lifelog it set going, if any, has ended."""
-    hub.life_answer()
-    with hub.life_asking:  # held while an asking runs
-        return hub.life_answer()
+    hub.queue.life_answer()
+    with hub.queue.life_asking:  # held while an asking runs
+        return hub.queue.life_answer()
 
 
 runs = world.scratch / "lifelog-runs"
@@ -139,9 +141,9 @@ for view, rows in json.loads(os.environ["ROWS"]).items():
         print(json.dumps(rows) if view == "calendar" else "\\n".join(map(json.dumps, rows)))
 """)
 fake.chmod(0o755)
-hub.LIFELOG[:] = [str(fake)]
+hub.queue.lifelog = (str(fake),)
 told = []
-hub.broadcast = told.append
+hub.kept.broadcast = told.append
 NOW, HOUR, DAY = world.clock.now, 3600.0, 86400.0
 DENTIST, LANDLORD = NOW + 3 * HOUR, NOW + 20 * HOUR
 os.environ["ROWS"] = json.dumps({
@@ -175,12 +177,12 @@ asked = runs.read_text().count("run")
 read_hub()
 check("a read within a few minutes of the last asks lifelog nothing", asked, runs.read_text().count("run"))
 told.clear()
-world.clock.tick(hub.LIFE_EVERY + 1)
+world.clock.tick(LIFE_EVERY + 1)
 read_hub()
 check("a read once they are older asks it again, and with nothing changed no one is told", (True, []),
       (runs.read_text().count("run") > asked, told))
 os.environ["ROWS"] = json.dumps({"calendar": [], "followups": None})
-world.clock.tick(hub.LIFE_EVERY + 1)
+world.clock.tick(LIFE_EVERY + 1)
 read_hub()
 life = read_hub()
 check("a source lifelog refuses is named with why, and the others still list theirs",

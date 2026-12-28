@@ -375,6 +375,13 @@
   #keys .card { box-sizing: border-box; width: min(44rem, calc(100vw - 48px)); max-height: calc(100vh - 64px); overflow: auto;
     padding: 20px 24px 22px; background: var(--over); border: 1px solid var(--edge); border-radius: var(--radius); }
   #keys .card h2 { margin: 0 0 12px; font: 600 16px/1.3 var(--font-body); color: var(--strong); }
+  #keys .dollars { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--edge); font: 13px/1.5 var(--font-body); color: var(--body); }
+  #keys .dollars > summary { cursor: pointer; font-weight: 600; color: var(--strong); }
+  #keys .dollars p { margin: 0.8em 0 0; }
+  #keys .dollars table { margin-top: 0.8em; border-collapse: collapse; font: 11.5px/1.6 var(--font-mono); }
+  #keys .dollars :is(th, td) { padding: 0.15em 0 0.15em 1.4em; text-align: right; font-weight: 400; }
+  #keys .dollars :is(th, td):first-child { padding-left: 0; text-align: left; }
+  #keys .dollars th { color: var(--muted); }
   :root {
     /* a profile's colour, never --accent-2, the caution colour */
     --profile-blue: var(--blue); --profile-violet: var(--purple); --profile-cyan: var(--cyan); --profile-rose: var(--magenta); --profile-olive: var(--green);
@@ -628,6 +635,7 @@
   #home .agent-hours .scroll:has(.worked) { margin-top: 2em; }
   /* what the hours went on: a bar a week and a bar a role, the hours that stood still drawn beside the work */
   #home .went { container-type: inline-size; margin-top: 2em; padding: 1.3em 1.4em; border: 1px solid var(--edge); border-radius: 5px; }
+  #home .went .heads { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.3em 3em; }
   #home .went .views { display: flex; flex-wrap: wrap; gap: 0.3em 1.6em; }
   #home .went .views button { font: 400 0.72em/1.6 var(--font-mono); color: var(--muted); border-bottom: 1px solid transparent; transition: color 150ms; }
   #home .went .views button:hover { color: var(--accent); }
@@ -643,6 +651,7 @@
   #home .went .choices button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--ground); }
   #home .went .legend { margin-top: 1em; }
   #home .went .columns { position: relative; display: flex; height: 190px; margin: 1.8em 0 0 2.4em; }
+  #home .went .columns.dollars { margin-left: 3.2em; }
   #home .went .tick { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid color-mix(in srgb, var(--edge) 60%, transparent); }
   #home .went .tick:first-child { border-color: var(--muted); }
   #home .went .tick span { position: absolute; right: 100%; top: 0; transform: translate(-0.7em, -50%); }
@@ -651,7 +660,7 @@
   #home .went .stack { position: relative; display: flex; flex-direction: column-reverse; width: 1.5em; height: 100%; }
   #home .went .stack.still { width: 0.5em; margin-right: -0.7em; }
   #home .went .stack i { flex: none; box-sizing: border-box; min-height: 3px; border-top: 2px solid var(--ground); border-radius: 2px; }
-  #home .went .stack b { font: 400 0.72em/1.4 var(--font-mono); color: var(--muted); align-self: center; padding-bottom: 0.2em; }
+  #home .went .stack b { font: 400 0.72em/1.4 var(--font-mono); color: var(--muted); align-self: center; padding-bottom: 0.2em; white-space: nowrap; }
   #home .went .column > .q { position: absolute; top: 100%; margin-top: 0.4em; white-space: nowrap; }
   #home .went .reading { position: absolute; z-index: 3; bottom: calc(100% + 0.4em); left: 50%; display: none; padding: 0.5em 0.8em; border: 1px solid var(--edge); border-radius: 5px; background: var(--over); font-size: 0.85em; line-height: 1.5; white-space: nowrap; pointer-events: none; }
   #home .went .column .reading { bottom: auto; top: 0; left: calc(50% + 1.6em); }
@@ -662,6 +671,7 @@
   #home .went .swatch { flex: none; width: 0.7em; height: 0.7em; border-radius: 2px; }
   #home .went .roles { margin-top: 3em; }
   #home .went .role { display: grid; grid-template-columns: 10em 3.4em 1fr; gap: 1em; align-items: center; width: 100%; padding: 0.35em 0.25em; border-radius: 5px; text-align: left; color: var(--body); }
+  #home .went .role.rated { grid-template-columns: 10em 3.4em 1fr 6.6em; }
   #home .went .role:hover { background: var(--wash-ink); color: var(--accent); }
   #home .went .role > .q { text-align: right; white-space: nowrap; }
   #home .went .bar { display: flex; gap: 2px; height: 18px; }
@@ -669,9 +679,19 @@
   #home .went .bar > .still { margin-left: 8px; }
   #home .went .parts:not([hidden]) { display: grid; grid-template-columns: max-content max-content max-content; gap: 0.2em 1.3em; padding: 0.4em 0 0.9em 15.6em; font-size: 0.92em; }
   #home .went .parts .q { text-align: right; }
+  #home .went .jobs { padding: 0.4em 0.25em 0.9em; font-size: 0.92em; }
+  #home .went .job { display: grid; grid-template-columns: minmax(0, 1.6fr) 3.4em 1fr 2fr 4.2em; gap: 0.7em; align-items: center; padding: 0.15em 0; }
+  #home .went .job > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #home .went .job .q { text-align: right; white-space: nowrap; }
+  #home .went .job i { display: block; height: 12px; min-width: 1px; border-radius: 2px; }
+  #home .went .job .cost { display: flex; gap: 1px; }
+  #home .went .job .took i { margin-left: auto; }
+  #home .went .job .lacks { grid-column: 4 / -1; text-align: left; }
+  #home .went .more { margin-top: 0.4em; }
   #home .went .parts > span:nth-child(3n + 1) { display: inline-flex; align-items: center; gap: 0.5em; }
   @container (max-width: 34em) {
     #home .went .role { grid-template-columns: 7.5em 3.4em 1fr; gap: 0.6em; }
+    #home .went .role.rated { grid-template-columns: 7.5em 3.4em 1fr 6em; }
     #home .went .parts:not([hidden]) { padding-left: 0.3em; }
     #home .went .purpose { grid-template-columns: 1fr; }
     #home .went .purpose .legend { grid-column: 1; }
@@ -996,6 +1016,7 @@
     <div class="keys">
       <div id="framed-keys"></div>
     </div>
+    <div id="keys-more"></div>
   </div></details>
 <details id="starter"><summary>start a session</summary><div class="card" role="dialog" aria-label="start a session">
     <div class="top"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><input id="start-line"
@@ -2083,7 +2104,11 @@ const focusedPage = () => (sessionHasKeyboard() ? sessionPages.get(current) ?? n
 // The keys list, with a section of the focused page's own keys where the page declares them: a
 // <script type="application/json" id="page-keys"> of {title, keys: [{keys, does}]}, the data its own ? list renders from.
 function toggleKeys() {
-  if (!$("keys").open) $("framed-keys").replaceChildren(...framedKeys());
+  if (!$("keys").open) {
+    $("framed-keys").replaceChildren(...framedKeys());
+    const cost = read.agent_hours?.cost;
+    $("keys-more").replaceChildren(...(cost ? [dollarsExplained(builder(document), cost)] : []));
+  }
   $("keys").open = !$("keys").open;
 }
 function framedKeys() {
@@ -4153,19 +4178,44 @@ function weekLine(h, found, f, W = 260, H = 64) {
     h("div", { className: "said" }, h("b", { textContent: oneDecimal(found.last_7_days[f.key]) }), h("span", { className: "q", textContent: "last 7 days" })), plot);
 }
 
-// What the agent hours went on: a bar a week, of every role or of one, and a bar a role over the last 7 days that opens
-// into its parts. Hours that stood still are no work: they are in no bar's number, and stand beside it.
+// What the agent hours went on, or the dollars their tokens cost: a bar a week, of every role or of one, and a bar a role
+// over the last 7 days that opens into its parts, or its jobs. Hours that stood still are no work: they are in no bar's number, and stand beside it.
 let hoursOf = "all"; // the role the weeks are of
 const openRoles = new Set();
+let measure = "hours"; // or "dollars", where the hub's --agent-hours says them
+const allJobsOf = new Set(); // the roles whose every job is listed
+const JOBS_FIRST = 8;
 const GROUP_INKS = { tests: "--accent", model: "--series-2", programs: "--series-1", waiting: "--series-4", still: "--edge" };
 const inkOf = (g) => `var(${GROUP_INKS[g.key] ?? "--rest"})`;
 const inGroup = (g, parts) => g.parts.reduce((sum, p) => sum + (parts[p.key] ?? 0), 0);
 const hoursOver = (groups, parts) => groups.reduce((sum, g) => sum + inGroup(g, parts), 0);
-/** A week's hours by part, of the roles named. */
-const partsOf = (week, roles) => roles.reduce((all, r) => {
-  for (const [part, hours] of Object.entries(week.activity[r.key] ?? {})) all[part] = (all[part] ?? 0) + hours;
+/** A week's hours by part, of the roles named, or whatever else it holds by role. */
+const partsOf = (week, roles, of = "activity") => roles.reduce((all, r) => {
+  for (const [part, amount] of Object.entries(week[of][r.key] ?? {})) all[part] = (all[part] ?? 0) + amount;
   return all;
 }, {});
+/** What the bars are split into, by `key`, `name`, `ink` and whether it is work, how much of each a week has for the
+ * roles named, and an amount as each place writes it. */
+const MEASURES = {
+  hours: ({ activity: { groups } }) => ({
+    bands: groups.map((g) => ({ ...g, ink: inkOf(g) })), besideRole: (n) => `${oneDecimal(n)} h`, inReading: oneDecimal,
+    aboveBar: (n) => (n < 9.95 ? oneDecimal(n) : Math.round(n)), atTick: String,
+    of: (week, roles) => { const parts = partsOf(week, roles); return Object.fromEntries(groups.map((g) => [g.key, inGroup(g, parts)])); } }),
+  dollars: ({ cost: { kinds } }) => ({
+    bands: kinds.map((k) => ({ ...k, work: true, ink: KIND_INKS[k.key] ?? "var(--rest)" })), besideRole: usd, inReading: usd, aboveBar: usd, atTick: usd,
+    of: (week, roles) => partsOf(week, roles, "cost") }),
+};
+const overall = (bands, amounts) => bands.reduce((sum, b) => sum + (amounts[b.key] ?? 0), 0);
+const usd = (n) => `$${n > 0 && n < 9.995 ? n.toFixed(2) : Math.round(n).toLocaleString("en-US")}`;
+const KIND_INKS = { output: "var(--series-3)", first: "color-mix(in srgb, var(--series-3) 62%, var(--ground))", again: "color-mix(in srgb, var(--series-3) 32%, var(--ground))",
+  untold: "repeating-linear-gradient(135deg, color-mix(in srgb, var(--series-3) 55%, var(--ground)) 0 2px, transparent 2px 5px)" };
+/** The hours at work of a week that no price is told for. */
+const unpricedHours = (found, week, roles) => hoursOver(found.activity.groups.filter((g) => g.work), partsOf(week, roles, "unpriced"));
+/** What an agent hour at work of a role cost in the last 7 days, null where no hour of it has a price. */
+function hourly(found, role) {
+  const week = found.last_7_days, hours = hoursOver(found.activity.groups.filter((g) => g.work), week.activity[role.key] ?? {}) - unpricedHours(found, week, [role]);
+  return hours > 0.005 ? overall(found.cost.kinds, week.cost[role.key] ?? {}) / hours : null;
+}
 
 let wentView = "did"; // or "for", what the hours were for
 
@@ -4176,9 +4226,17 @@ function wentOn(h, found) {
     render();
     $("home").querySelector(`.went [data-view="${key}"]`).focus({ preventScroll: true });
   } });
-  const heading = found.purposes ? h("div", { className: "views" }, view("did", "what the agent hours went on"), view("for", "what they were for"))
-    : h("h3", { textContent: "what the agent hours went on" });
-  return h("div", { className: "went" }, heading, ...(found.purposes && wentView === "for" ? wentFor(h, found) : wentDid(h, found)));
+  const did = `what the agent hours ${found.cost && measure === "dollars" ? "cost" : "went on"}`;
+  const heading = found.purposes ? h("div", { className: "views" }, view("did", did), view("for", "what they were for")) : h("h3", { textContent: did });
+  const sorted = found.purposes && wentView === "for";
+  const measured = (key, title) => h("button", { textContent: key, title, ariaPressed: String(measure === key), dataset: { measure: key }, onclick: () => {
+    measure = key;
+    render();
+    $("home").querySelector(`.went [data-measure="${key}"]`).focus({ preventScroll: true });
+  } });
+  return h("div", { className: "went" }, h("div", { className: "heads" }, heading, ...(found.cost && !sorted ? [h("div", { className: "views" },
+    measured("hours", ""), measured("dollars", "what the tokens cost (ctrl+alt+? says how they are counted)"))] : [])),
+  ...(sorted ? wentFor(h, found) : wentDid(h, found)));
 }
 
 // What a random sample of the last week's runs was for, as a model sorted their steps, and the button that has it sort
@@ -4222,11 +4280,12 @@ async function sortPurposes(host) {
 }
 
 function wentDid(h, found) {
-  const { groups, roles } = found.activity, work = groups.filter((g) => g.work), still = groups.filter((g) => !g.work);
-  const lately = found.last_7_days, all = partsOf(lately, roles), known = found.activity.sleep_known_since;
-  const swatch = (g) => h("i", { className: "swatch", style: `background:${inkOf(g)}` });
+  const { roles, sleep_known_since: known } = found.activity, inDollars = measure === "dollars" && !!found.cost;
+  const { bands, of, besideRole, inReading, aboveBar, atTick } = MEASURES[inDollars ? "dollars" : "hours"](found);
+  const work = bands.filter((b) => b.work), still = bands.filter((b) => !b.work), lately = found.last_7_days, all = of(lately, roles);
+  const swatch = (b) => h("i", { className: "swatch", style: `background:${b.ink}` });
   const reading = (title, rows) => h("span", { className: "reading" }, h("span", { className: "q", textContent: title }),
-    ...rows.map(([g, hours, says]) => h("span", {}, swatch(g), h("b", { textContent: oneDecimal(hours) }), says)));
+    ...rows.map(([b, amount, says]) => h("span", {}, b ? swatch(b) : "", h("b", { textContent: amount }), says)));
   const worked = roles.filter((r) => lately.activity[r.key] || found.weeks.some((w) => w.activity[r.key]));
   const choice = (key, name) => h("button", { textContent: name, ariaPressed: String(hoursOf === key), dataset: { role: key }, onclick: () => {
     hoursOf = key;
@@ -4234,45 +4293,88 @@ function wentDid(h, found) {
     $("home").querySelector(`.went [data-role="${key}"]`).focus({ preventScroll: true });
   } });
 
-  const weeks = found.weeks.map((w) => ({ from: w.from, parts: partsOf(w, roles.filter((r) => hoursOf === "all" || r.key === hoursOf)) }));
-  const most = Math.max(...weeks.map(({ parts }) => Math.max(hoursOver(work, parts), hoursOver(still, parts)))) || 1;
-  const step = [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200].find((n) => most / n <= 4) ?? 500, top = Math.ceil(most / step) * step;
-  const stack = (of, parts, className) => h("span", { className }, ...of.filter((g) => inGroup(g, parts)).map((g) =>
-    h("i", { style: `height:${inGroup(g, parts) / top * 100}%;background-color:${inkOf(g)}` })));
-  const column = ({ from, parts }) => {
-    const bar = stack(work, parts, "stack"), sum = hoursOver(work, parts);
-    if (sum) bar.append(h("b", { textContent: sum < 9.95 ? oneDecimal(sum) : Math.round(sum) }));
-    return h("div", { className: "column", tabIndex: 0 }, bar, stack(still, parts, "stack still"), h("span", { className: "q", textContent: dayOf(from) }),
-      reading(`week from ${dayOf(from)}`, groups.filter((g) => inGroup(g, parts)).map((g) => [g, inGroup(g, parts), g.name])));
+  const picked = roles.filter((r) => hoursOf === "all" || r.key === hoursOf);
+  const weeks = found.weeks.map((w) => ({ from: w.from, amounts: of(w, picked), unpriced: inDollars ? unpricedHours(found, w, picked) : 0 }));
+  const most = Math.max(...weeks.map(({ amounts }) => Math.max(overall(work, amounts), overall(still, amounts)))) || 1;
+  const step = [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000].find((n) => most / n <= 4) ?? 5000, top = Math.ceil(most / step) * step;
+  const stack = (bands, amounts, className) => h("span", { className }, ...bands.filter((b) => amounts[b.key]).map((b) =>
+    h("i", { style: `height:${amounts[b.key] / top * 100}%;background:${b.ink}` })));
+  const column = ({ from, amounts, unpriced }) => {
+    const bar = stack(work, amounts, "stack"), sum = overall(work, amounts);
+    if (sum) bar.append(h("b", { textContent: aboveBar(sum) }));
+    else if (unpriced) bar.append(h("b", { textContent: "no prices" }));
+    return h("div", { className: "column", tabIndex: 0 }, bar, stack(still, amounts, "stack still"), h("span", { className: "q", textContent: dayOf(from) }),
+      reading(`week from ${dayOf(from)}`, [...bands.filter((b) => amounts[b.key]).map((b) => [b, inReading(amounts[b.key]), b.name]),
+        ...(unpriced >= 0.05 ? [[null, `${oneDecimal(unpriced)} h`, "with no price"]] : [])]));
   };
 
-  const widest = Math.max(...worked.map((r) => hoursOver(groups, lately.activity[r.key] ?? {}))) || 1;
+  const widest = Math.max(...worked.map((r) => overall(bands, of(lately, [r])))) || 1;
   const role = (r) => {
-    const parts = lately.activity[r.key], whole = hoursOver(groups, parts), share = (hours) => `${Math.round(hours / whole * 100)}%`;
-    const detail = h("div", { className: "parts", hidden: !openRoles.has(r.key) }, ...groups.flatMap((g) => g.parts.filter((p) => parts[p.key] / whole >= 0.005).flatMap((p) => [
-      h("span", {}, swatch(g), p.name), h("span", { className: "q", textContent: `${oneDecimal(parts[p.key])} h` }), h("span", { className: "q", textContent: share(parts[p.key]) })])));
-    return [h("button", { className: "role", ariaExpanded: String(openRoles.has(r.key)), onclick: (e) => {
+    const amounts = of(lately, [r]), whole = overall(bands, amounts), share = (n) => `${Math.round(n / whole * 100)}%`, rate = found.cost && hourly(found, r);
+    const detail = inDollars ? jobsOf(h, found, r, bands) : partsIn(h, found, r, swatch);
+    detail.hidden = !openRoles.has(r.key);
+    return [h("button", { className: `role${found.cost ? " rated" : ""}`, ariaExpanded: String(openRoles.has(r.key)), onclick: (e) => {
       detail.hidden = !detail.hidden;
       openRoles[detail.hidden ? "delete" : "add"](r.key);
       e.currentTarget.ariaExpanded = String(!detail.hidden);
-    } }, h("span", { textContent: r.name }), h("span", { className: "q", textContent: `${oneDecimal(hoursOver(work, parts))} h` }),
-    h("span", { className: "bar" }, ...groups.filter((g) => inGroup(g, parts) / widest >= 0.002).map((g) =>
-      h("span", { className: g.work ? "" : "still", style: `width:${inGroup(g, parts) / widest * 100}%;background:${inkOf(g)}` },
-        reading(r.name, [[g, inGroup(g, parts), `${g.name}, ${share(inGroup(g, parts))}`]]))))), detail];
+    } }, h("span", { textContent: r.name }), h("span", { className: "q", textContent: inDollars && !whole ? "–" : besideRole(overall(work, amounts)) }),
+    h("span", { className: "bar" }, ...bands.filter((b) => amounts[b.key] / widest >= 0.002).map((b) =>
+      h("span", { className: b.work ? "" : "still", style: `width:${amounts[b.key] / widest * 100}%;background:${b.ink}` },
+        reading(r.name, [[b, inReading(amounts[b.key]), `${b.name}, ${share(amounts[b.key])}`]])))),
+    ...(found.cost ? [h("span", { className: "q", textContent: rate === null ? "no price" : `${usd(rate)} an hour` })] : [])), detail];
   };
 
-  const stood = still.flatMap((g) => g.parts).filter((p) => all[p.key]).map((p) => `${oneDecimal(all[p.key])} ${p.name[0].toLowerCase()}${p.name.slice(1)}`);
   return [h("div", { className: "choices" }, choice("all", "All"), ...worked.map((r) => choice(r.key, r.name))),
-    h("div", { className: "legend q" }, ...groups.filter((g) => inGroup(g, all) || weeks.some((w) => inGroup(g, w.parts))).map((g) => h("span", {}, swatch(g), g.name))),
-    h("div", { className: "columns" }, ...Array.from({ length: Math.round(top / step) + 1 }, (_, i) =>
-      h("div", { className: "tick", style: `bottom:${i * step / top * 100}%` }, h("span", { className: "q", textContent: String(i * step) }))), ...weeks.map(column)),
+    h("div", { className: "legend q" }, ...bands.filter((b) => all[b.key] || weeks.some((w) => w.amounts[b.key])).map((b) => h("span", {}, swatch(b), b.name))),
+    h("div", { className: `columns${inDollars ? " dollars" : ""}` }, ...Array.from({ length: Math.round(top / step) + 1 }, (_, i) =>
+      h("div", { className: "tick", style: `bottom:${i * step / top * 100}%` }, h("span", { className: "q", textContent: atTick(i * step) }))), ...weeks.map(column)),
     h("div", { className: "roles" }, h("h3", { textContent: "last 7 days, by who the agent was" }), ...worked.filter((r) => lately.activity[r.key]).flatMap(role)),
-    h("p", { className: "q sum", textContent: `The last 7 days' ${oneDecimal(lately.agent_hours)} agent hours are ${oneDecimal(hoursOver(work, all))} at work and ${oneDecimal(hoursOver(still, all))} standing still${stood.length ? ` (${stood.join(", ")})` : ""}.`
-      + (known === null || known > found.weeks[0].from ? ` When ${found.host} slept is known ${known === null ? "for no week" : `from ${dayOf(known)} on`}; hours it slept through before count as the call that was open.` : "") })];
+    h("p", { className: "q sum", textContent: inDollars ? dollarsSummed(found) : hoursSummed(found, known) })];
 }
 
-/** The same as tables: the groups by week, the last 7 days on top, the last 7 days' parts by role, and the sample's hours
- * by purpose. */
+/** What a role's hours of the last 7 days went on, part by part. */
+function partsIn(h, found, r, swatch) {
+  const { groups } = found.activity, parts = found.last_7_days.activity[r.key], whole = hoursOver(groups, parts);
+  return h("div", { className: "parts" }, ...groups.flatMap((g) => g.parts.filter((p) => parts[p.key] / whole >= 0.005).flatMap((p) => [
+    h("span", {}, swatch({ ink: inkOf(g) }), p.name), h("span", { className: "q", textContent: `${oneDecimal(parts[p.key])} h` }),
+    h("span", { className: "q", textContent: `${Math.round(parts[p.key] / whole * 100)}%` })])));
+}
+
+/** A role's jobs of the last 7 days, the dearest first: the hours of each to the left, its dollars to the right. */
+function jobsOf(h, found, r, kinds) {
+  const jobs = found.cost.jobs.filter((j) => j.role === r.key), shown = allJobsOf.has(r.key) ? jobs : jobs.slice(0, JOBS_FIRST), rest = jobs.slice(JOBS_FIRST);
+  const longest = Math.max(0, ...jobs.map((j) => j.hours)) || 1, dearest = Math.max(0, ...jobs.map((j) => j.dollars)) || 1;
+  const bar = (className, ...parts) => h("span", { className }, ...parts.map(([part, ink]) => h("i", { style: `width:${part * 100}%;background:${ink}` })));
+  return h("div", { className: "jobs" }, ...shown.map((j) => h("div", { className: "job" }, h("span", { textContent: j.name, title: j.name }),
+    h("span", { className: "q", textContent: `${oneDecimal(j.hours)} h` }), bar("took", [j.hours / longest, "var(--rest)"]),
+    bar("cost", ...kinds.filter((k) => j.cost[k.key] / dearest >= 0.002).map((k) => [j.cost[k.key] / dearest, k.ink])),
+    h("span", { className: "q", textContent: j.dollars === null ? "no price" : usd(j.dollars) }),
+    ...(j.dollars !== null && j.unpriced >= 0.05 ? [h("span", { className: "q lacks", textContent: `${oneDecimal(j.unpriced)} h of it with no price` })] : []))),
+  ...(rest.length ? [h("button", { className: "q link more", dataset: { more: r.key }, onclick: () => {
+    allJobsOf[allJobsOf.has(r.key) ? "delete" : "add"](r.key);
+    render();
+    $("home").querySelector(`.went [data-more="${r.key}"]`).focus({ preventScroll: true });
+  }, textContent: allJobsOf.has(r.key) ? `the ${JOBS_FIRST} dearest` : `${rest.length} more, ${rest.some((j) => j.dollars !== null) ? usd(rest.reduce((sum, j) => sum + j.dollars, 0)) : "no price"}` })] : []));
+}
+
+function hoursSummed(found, known) {
+  const { groups, roles } = found.activity, lately = found.last_7_days, all = partsOf(lately, roles), still = groups.filter((g) => !g.work);
+  const stood = still.flatMap((g) => g.parts).filter((p) => all[p.key]).map((p) => `${oneDecimal(all[p.key])} ${p.name[0].toLowerCase()}${p.name.slice(1)}`);
+  return `The last 7 days' ${oneDecimal(lately.agent_hours)} agent hours are ${oneDecimal(hoursOver(groups.filter((g) => g.work), all))} at work and ${oneDecimal(hoursOver(still, all))} standing still${stood.length ? ` (${stood.join(", ")})` : ""}.`
+    + (known === null || known > found.weeks[0].from ? ` When ${found.host} slept is known ${known === null ? "for no week" : `from ${dayOf(known)} on`}; hours it slept through before count as the call that was open.` : "");
+}
+
+/** The last 7 days' dollars, and the hours no price is told for, of every time they are 1% or more of. */
+function dollarsSummed(found) {
+  const { roles } = found.activity, lately = found.last_7_days;
+  const lacks = [["the last 7 days", lately], ...found.weeks.toReversed().map((w) => [`the week from ${dayOf(w.from)}`, w])]
+    .map(([when, w]) => [when, unpricedHours(found, w, roles), w.agent_hours]).filter(([, hours, all]) => hours >= 0.05 && hours / all >= 0.01);
+  return (lately.dollars === null ? "No price is known for the last 7 days' agents." : `The last 7 days' agents cost ${usd(overall(found.cost.kinds, partsOf(lately, roles, "cost")))}.`)
+    + (lacks.length ? ` Hours with no price known, left out here: ${lacks.map(([when, hours]) => `${oneDecimal(hours)} in ${when}`).join(", ")}.` : "");
+}
+
+/** The same as tables: the groups by week, the last 7 days on top, the last 7 days' parts by role, the dollars alike with
+ * the dearest jobs, and the sample's hours by purpose. */
 function wentTables(found) {
   if (!found.activity) return [];
   const { groups, roles } = found.activity, parts = groups.flatMap((g) => g.parts), lately = found.last_7_days;
@@ -4280,7 +4382,30 @@ function wentTables(found) {
   const of = (r) => lately.activity[r.key] ?? {};
   return [[["agent hours, week from", ...groups.map((g) => g.name), "all"], row("last 7 days", lately), ...found.weeks.toReversed().map((w) => row(dayOf(w.from), w))],
     [["agent hours, last 7 days", ...roles.map((r) => r.name)], ...parts.map((p) => [p.name, ...roles.map((r) => oneDecimal(of(r)[p.key] ?? 0))]),
-      ["all", ...roles.map((r) => oneDecimal(hoursOver(groups, of(r))))]], ...purposesTable(found)];
+      ["all", ...roles.map((r) => oneDecimal(hoursOver(groups, of(r))))]], ...dollarTables(found), ...purposesTable(found)];
+}
+const JOBS_IN_TABLE = 20;
+function dollarTables(found) {
+  if (!found.cost) return [];
+  const { roles } = found.activity, { kinds, jobs } = found.cost, lately = found.last_7_days, cents = (n) => n?.toFixed(2) ?? "–";
+  const row = (name, week) => { const of = partsOf(week, roles, "cost"); return [name, ...kinds.map((k) => cents(of[k.key] ?? 0)), cents(week.dollars), oneDecimal(unpricedHours(found, week, roles))]; };
+  const of = (r) => lately.cost[r.key] ?? {}, name = (key) => roles.find((r) => r.key === key).name;
+  return [[["dollars, week from", ...kinds.map((k) => k.name), "all", "hours with no price"], row("last 7 days", lately), ...found.weeks.toReversed().map((w) => row(dayOf(w.from), w))],
+    [["dollars, last 7 days", ...roles.map((r) => r.name)], ...kinds.map((k) => [k.name, ...roles.map((r) => cents(of(r)[k.key] ?? 0))]),
+      ["all", ...roles.map((r) => cents(overall(kinds, of(r))))], ["an agent hour", ...roles.map((r) => cents(hourly(found, r)))]],
+    [[`the ${JOBS_IN_TABLE} dearest jobs, last 7 days`, "role", "hours", "dollars", "hours with no price"], ...jobs.slice(0, JOBS_IN_TABLE).map((j) => [j.name, name(j.role), oneDecimal(j.hours), cents(j.dollars), oneDecimal(j.unpriced)])]];
+}
+
+/** What the dollars are and the prices they are counted at, for the card behind `?`. */
+function dollarsExplained(h, cost) {
+  const rows = cost.prices.map((p) => [p.model, ...[p.input, p.cache_read, p.write_5m, p.write_1h, p.output].map((n) => (n ? `$${n.toFixed(n % 1 ? Math.max(2, String(n).split(".")[1].length) : 0)}` : "–"))]);
+  const sources = [...new Map(cost.prices.map((p) => [`${p.source} ${p.read_on}`, [p.source, p.read_on]])).values()];
+  return h("details", { className: "dollars" }, h("summary", { textContent: "the dollars beside the agent hours" }), h("p", { textContent: cost.note }),
+    h("table", {}, h("thead", {}, h("tr", {}, ...["per million tokens", "read first", "read again", "read first, kept\u00a05\u00a0min", "read first, kept\u00a01\u00a0h", "put out"].map((textContent) => h("th", { textContent })))),
+      h("tbody", {}, ...rows.map((r) => h("tr", {}, ...r.map((textContent) => h("td", { textContent })))))),
+    ...cost.prices.filter((p) => p.long_over).map((p) => h("p", { textContent: `${p.model} costs ${p.long_times} times as much for a prompt of over ${p.long_over.toLocaleString("en-US")} tokens.` })),
+    ...(cost.unknown.length ? [h("p", { textContent: `No price is known here for ${cost.unknown.join(", ")}.` })] : []),
+    h("p", {}, "Read from ", ...sources.flatMap(([url, day], i) => [i ? " and " : "", h("a", { href: url, target: "_blank", rel: "noreferrer", textContent: new URL(url).host }), ` on ${dayOf(Date.parse(`${day}T00:00`) / 1000)}`]), "."));
 }
 function purposesTable(found) {
   const sorted = found.purposes?.result;

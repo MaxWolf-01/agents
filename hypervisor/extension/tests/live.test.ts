@@ -49,12 +49,12 @@ async function loaded({ store = newStore(), clock, hub, held = false }: { store?
 	return { ...extension, reports, stop };
 }
 
-test("lifelong-hypervisor#P4: the live set is memory's zoom and date, the session tools, the inbox, plan_drain, tell_jarvis, waiting, judge and act, wait and the explorer's read tools", async () => {
+test("lifelong-hypervisor#P4: the live set is memory's zoom and date, the session tools, hosts, the inbox, plan_drain, tell_jarvis, waiting, judge and act, wait and the explorer's read tools", async () => {
 	const { active, stop } = await loaded();
 	await stop();
 	const SESSIONS = ["start_session", "tell_session", "look", "delegate"];
 	const READ = ["read", "ls", "find", "grep", "memex"];
-	assert.deepEqual([...active].sort(), ["zoom", "date", ...SESSIONS, "inbox", "plan_drain", "tell_jarvis", "waiting", "judge", "act", "wait", ...READ].sort());
+	assert.deepEqual([...active].sort(), ["zoom", "date", ...SESSIONS, "hosts", "inbox", "plan_drain", "tell_jarvis", "waiting", "judge", "act", "wait", ...READ].sort());
 });
 
 test("a ping stays in the inbox while the hypervisor's memory is not open", async () => {
@@ -92,7 +92,7 @@ test("what starts to wait in max's hub reaches the hypervisor as a report", asyn
 	const { reports, stop } = await loaded({ store: hub.store, hub: hub.config });
 	try {
 		assert.ok(await until(() => reports.length > 0));
-		assert.match(reports[0], /\[what waits on max\].* 1 of 1 to judge\./);
+		assert.match(reports[0], /\[what waits on max\].* 1 of 1 to judge, by your skill ranking\./);
 	} finally {
 		await stop();
 	}

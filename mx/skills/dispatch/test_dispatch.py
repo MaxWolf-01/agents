@@ -1583,8 +1583,9 @@ def test_an_agy_worker_can_run_commands_and_write_files(tmp_path: Path, runner: 
 def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules(tmp_path: Path, runner: Path) -> None:
     """The worker reads the worker prompt and the asking rule as its system prompt, the skills
     worker-skills names and none other, and nothing of the user's agy config (their rules, plugins
-    and hooks), while its shell still finds the user's home; what the run built for it goes with
-    the run, and the user's own files stay."""
+    and hooks), while its shell still finds the user's home with default SIGHUP and without
+    MODEL_RUNS_LOG (even when the runner inherited it) and its own runs are still logged; what the
+    run built for it goes with the run, and the user's own files stay."""
     home = tmp_path
     config = home / ".gemini" / "config"
     (config / "rules").mkdir(parents=True)
@@ -1609,17 +1610,25 @@ def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules
            'echo "skills: $(cd "$HOME/.gemini/config/plugins/mx/skills" && ls */SKILL.md | paste -sd" ")"\n'
            'echo "host: $(sed -n 2p "$HOME/HOST.md")"\n'
            'echo "login: $(cat "$HOME/.gemini/antigravity-cli/login")"\n'
+           'echo "model_runs_log: ${MODEL_RUNS_LOG-unset}"\n'
+           'trap "" HUP\n'
+           'bash -c \'echo "sigign: $(awk "/^SigIgn:/ {print \\$2}" /proc/self/status)"; echo "which_bash: $(command -v bash)"\'\n'
            'cat "$HOME/.gemini/config/agents/dispatch-worker.md" "$HOME/.gemini/config/hooks.json"\n')
 
-    run_worker(runner, claude=agy, harness="agy", DISPATCH_PLUGIN_DIR=str(plugin))
+    run_worker(runner, claude=agy, harness="agy", DISPATCH_PLUGIN_DIR=str(plugin), MODEL_RUNS_LOG=None)
 
     said = seen.read_text()
-    lines = dict(line.split(": ", 1) for line in said.splitlines()[:7])
+    lines = dict(line.split(": ", 1) for line in said.splitlines()[:10])
     assert "--dangerously-skip-permissions" in lines["args"] and "--agent dispatch-worker" in lines["args"], lines
     assert lines["gemini"] == "antigravity-cli config", lines
     assert lines["config"] == "agents hooks.json plugins" and lines["plugins"] == "mx", lines
     assert lines["skills"] == "testing/SKILL.md", lines
     assert (lines["host"], lines["login"]) == ("isolated: true", "the account"), lines
+    assert lines["model_runs_log"] == "unset", lines
+    assert int(lines["sigign"], 16) & 1 == 0, lines
+    assert lines["which_bash"] == shutil.which("bash"), lines
+    logged = [json.loads(line) for line in (home / "logs/agent/runs.jsonl").read_text().splitlines()]
+    assert any(line["site"] == "worker" and line["ticket"] == "warm-preset" for line in logged), logged
     rules = (SKILL.parent / "session-page" / "RULES.md").read_text()
     asking = re.split(r"\n#{1,2} ", rules[rules.index("## What the user decides"):])[0].strip()
     assert (SKILL / "worker-prompt.md").read_text().strip() in said and asking in said
@@ -1627,6 +1636,64 @@ def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules
     assert not (runner / "run-1.home").exists() and not (runner / "run-1.plugin").exists()
     assert (config / "AGENTS.md").read_text() == "max's own rules\n"
     assert (home / ".gemini" / "antigravity-cli" / "login").exists()
+    # Even when the runner itself inherited MODEL_RUNS_LOG, the worker sees it unset while its run still logs there.
+    custom_log = tmp_path / "custom-runs.jsonl"
+    run_worker(runner, claude=agy, run_id="run-2", harness="agy", DISPATCH_PLUGIN_DIR=str(plugin), MODEL_RUNS_LOG=str(custom_log))
+    lines2 = dict(line.split(": ", 1) for line in seen.read_text().splitlines()[:10])
+    assert lines2["model_runs_log"] == "unset", lines2
+    logged2 = [json.loads(line) for line in custom_log.read_text().splitlines()]
+    assert any(line["site"] == "worker" and line["ticket"] == "warm-preset" for line in logged2), logged2
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_real_agy_workers_shell_has_default_sighup_and_no_model_runs_log(tmp_path: Path, runner: Path) -> None:
+    """In a real Antigravity worker, SIGHUP is not ignored and MODEL_RUNS_LOG is unset, while the
+    worker's own run is still logged."""
+    if shutil.which("agy") is None:
+        pytest.skip("no agy on PATH")
+    env = dict(os.environ)
+    if "KEYRING_BUS" in env:
+        env["DBUS_SESSION_BUS_ADDRESS"] = env["KEYRING_BUS"]
+    status = subprocess.run(["agy", "login", "--status"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    if status.returncode:
+        pytest.skip(f"agy finds no sign-in (KEYRING_BUS: {env.get('KEYRING_BUS', 'none')}), `agy login --status` exited {status.returncode}: {status.stderr.strip()}")
+    home = tmp_path / "home"
+    (home / ".gemini").mkdir(parents=True)
+    (home / "HOST.md").write_text("---\nisolated: true\n---\n")
+    for entry in (Path.home() / ".gemini").iterdir():
+        if entry.name not in ("config", "GEMINI.md", "AGENTS.md"):
+            (home / ".gemini" / entry.name).symlink_to(entry)
+    seen = tmp_path / "seen"
+    message = tmp_path / "message.md"
+    message.write_text(
+        "This is an environment check, not a ticket. Do not read any files or commit anything.\n"
+        "Run this exact shell command once and reply done:\n"
+        f'{{ grep SigIgn /proc/self/status; printf "MODEL_RUNS_LOG=%s\\n" "${{MODEL_RUNS_LOG-unset}}"; }} > {seen}\n'
+    )
+    for var in ("MODEL_RUNS_LOG", "TMUX", "TMUX_PANE", "DISPATCH_CONTEXT", "DISPATCH_WORKLOG"):
+        env.pop(var, None)
+    env |= {
+        "HOME": str(home),
+        "TMUX_TMPDIR": str(tmp_path),
+        "DISPATCH_HARNESS": "agy",
+        "DISPATCH_PERMISSION_MODE": "skip",
+        "DISPATCH_EFFORT": "low",
+        "DISPATCH_PLUGIN_DIR": str(mx(tmp_path)),
+    }
+    work = tmp_path / "work"
+    work.mkdir()
+    done = subprocess.run(
+        ["bash", str(runner / "run-worker.sh"), str(message), "warm-preset", "gemini-4-neon", "run-1"],
+        cwd=work, capture_output=True, text=True, timeout=180, env=env,
+    )
+    assert done.returncode == 0, done.stderr
+    lines = seen.read_text().splitlines()
+    sigign = next(line.split()[-1] for line in lines if line.startswith("SigIgn:"))
+    assert int(sigign, 16) & 1 == 0, lines
+    assert "MODEL_RUNS_LOG=unset" in lines, lines
+    logged = [json.loads(line) for line in (home / "logs/agent/runs.jsonl").read_text().splitlines()]
+    assert any(line["site"] == "worker" and line["ticket"] == "warm-preset" for line in logged), logged
 
 
 def path_without(program: str, links: Path) -> str:

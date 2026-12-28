@@ -55,12 +55,13 @@ function fixture(name: string, options: Partial<Fixture> = {}): Fixture {
 
 /** The user messages of a request as the model reads them, without the view before the first. */
 const said = (request: Request) => request.messages.filter((m) => m.role === "user").map((m) => textOf(m, false).replace(/^<chat>[^]*<\/chat>\n+/, ""));
-/** The step's own words in the last message of `request`, after the opening every turn starts with. */
-const stepSaid = (request: Request) => said(request).at(-1)!.split("\n\n").at(-1);
+/** The step's own words in the last message of `request`, between the opening every turn starts with and its skill's text. */
+const stepSaid = (request: Request) => said(request).at(-1)!.replace(/\s*<skill name="exploring">[^]*<\/skill>$/, "").split("\n\n").at(-1);
 
 function answer(request: Request) {
-	if (isSummary(request)) return { text: "a line of memory" };
 	const f = current!;
+	// In `busy` the lines of max's turn are slow to come, so that some are written while the run's step is in flight.
+	if (isSummary(request)) return { text: "a line of memory", delay: f.name === "busy" ? 1500 : 0 };
 	f.requests.push(request);
 	const last = request.messages.at(-1)!;
 	const result = Array.isArray(last.content) && last.content.find((b) => b.type === "tool_result");
@@ -166,8 +167,12 @@ const journal = (name: string) => lines<JournalLine>(fixtures.get(name)!.store, 
 test("/explore N with a direction runs N steps on the live profile, each step's message saying it is one, of how many at most, toward the direction", async () => {
 	const run = runs.get("steps")!;
 	const firsts = fixtures.get("steps")!.requests.map(stepSaid);
-	assert.deepEqual(firsts, [1, 2, 3].map((n) => `Explore step ${n} of at most 3, toward papers on open-ended ALife.`));
-	for (const request of fixtures.get("steps")!.requests) assert.match(said(request).at(-1)!, /^(.*\n)?Now: .*\n\nExplore step/, "each step's message opens with the time now");
+	assert.deepEqual(firsts, [1, 2, 3].map((n) => `Explore step ${n} of at most 3, toward papers on open-ended ALife, by your skill exploring.`));
+	const skill = readFileSync(path.resolve(import.meta.dirname, "../../live/exploring/SKILL.md"), "utf8").replace(/^---\n[^]*?\n---\n/, "").trim();
+	for (const request of fixtures.get("steps")!.requests) {
+		assert.match(said(request).at(-1)!, /^(.*\n)?Now: .*\n\nExplore step/, "each step's message opens with the time now");
+		assert.ok(said(request).at(-1)!.includes(skill), "each step's message carries the skill's text");
+	}
 	for (let n = 1; n <= 3; n++) assert.match(run, new RegExp(`^explore step ${n} of 3, 1000 tokens: finding ${n}: max reads papers`, "m"));
 	assert.match(run, /^explore run ended after 3 steps, 3000 tokens: stopped by 3 steps\./m);
 	const lines = await journal("steps");
@@ -187,7 +192,7 @@ test("a run stops at its token cap, counted from the profile's usage log, before
 	assert.equal(fixtures.get("tokens")!.requests.length, 2);
 	assert.deepEqual(
 		fixtures.get("tokens")!.requests.map(stepSaid),
-		["Explore step 1 of at most 5, toward the default goal. 0 of 1500 tokens spent.", "Explore step 2 of at most 5, toward the default goal. 1000 of 1500 tokens spent."],
+		["Explore step 1 of at most 5, toward the default goal, by your skill exploring. 0 of 1500 tokens spent.", "Explore step 2 of at most 5, toward the default goal, by your skill exploring. 1000 of 1500 tokens spent."],
 		"each step says what the run has spent against its cap",
 	);
 });
@@ -195,12 +200,12 @@ test("a run stops at its token cap, counted from the profile's usage log, before
 test("a run stops once the week's quota reaches its share, read from the reply's rate-limit headers", () => {
 	const run = runs.get("headers")!;
 	assert.match(run, /^explore run ended after 1 step, 1000 tokens: stopped by the week at 96% used\. The week is at 96%\./m);
-	assert.equal(stepSaid(fixtures.get("headers")!.requests[0]!), "Explore step 1 of at most 5, toward the default goal. The week not read yet, the run stops at 95%.");
+	assert.equal(stepSaid(fixtures.get("headers")!.requests[0]!), "Explore step 1 of at most 5, toward the default goal, by your skill exploring. The week not read yet, the run stops at 95%.");
 });
 
 test("a step's message says where the run stands against every budget asked for, and a week past its reset as not read", () => {
 	const request = { steps: 20, direction: "the news", tokens: 300000, untilWeek: 90 };
-	assert.equal(stepMessage(request, 4, 41000, { used: 61.6, resets: now + 1 }, now), "Explore step 4 of at most 20, toward the news. 41000 of 300000 tokens spent; the week at 62%, the run stops at 90%.");
+	assert.equal(stepMessage(request, 4, 41000, { used: 61.6, resets: now + 1 }, now), "Explore step 4 of at most 20, toward the news, by your skill exploring. 41000 of 300000 tokens spent; the week at 62%, the run stops at 90%.");
 	assert.match(stepMessage(request, 4, 41000, { used: 99, resets: now - 1 }, now), /the week not read yet, the run stops at 90%\.$/);
 });
 
@@ -226,7 +231,7 @@ test("a run asked for while max's turn is in flight begins once that turn ends, 
 	assert.equal(requests.length, 3, runs.get("busy") ?? "");
 	assert.match(said(requests[0]!).at(-1)!, /^(.*\n)?Now: [^\n]*\n\nmax here, what is in flight\?/);
 	assert.doesNotMatch(JSON.stringify(requests[1]!.messages.at(-1)), /explore run is in flight/, "max's start_session ran");
-	assert.equal(stepSaid(requests[2]!), "Explore step 1 of at most 1, toward the default goal.", "the step is a turn of its own");
+	assert.equal(stepSaid(requests[2]!), "Explore step 1 of at most 1, toward the default goal, by your skill exploring.", "the step is a turn of its own");
 	const [step] = await journal("busy");
 	assert.ok(step && "finding" in step);
 	assert.match(step.finding, /^finding 3: /, "the step's reply, not the reply that ended max's turn");

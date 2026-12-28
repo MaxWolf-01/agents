@@ -34,7 +34,7 @@ The script gathers the standards sources by what the diff touches, and the promp
 
 `review`, on `PATH` and `review.py` beside this file, runs them. `review --help` is the manual: run it before your first review.
 
-It takes minutes and narrates one line per reviewer, so run it where you can watch it (`/mx:tmux`). Your judgment is how hard the reviewers work, scaled to the work:
+It takes minutes and narrates one line per reviewer, so run it as a `job`. Your judgment is how hard the reviewers work, scaled to the work:
 
 - **No `--effort`** for a change that needed judgment: read runs at the effort `pick-model` answers for a review, and tests at medium.
 - **`--effort low`** for a simpler one: a few files, one idea, no contract another piece of work depends on.

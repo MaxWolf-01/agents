@@ -12,7 +12,13 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from check import bin_module
 from fakes import InProcess, load, page
+from hub import acts
+from hub.kept import write_json
+from hub.queue import signed
+
+command = bin_module("container-hub")
 
 ASKER = "efefefef-0000-4000-8000-000000000009"
 QUESTION, TODO, LANDLORD = f"{ASKER}/Q1", f"{ASKER}/A1", "life/followup:Reply to the landlord"
@@ -53,10 +59,10 @@ def typed(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     w.clock.now = NOON
     asks(w)
     w.registered(ASKER, "idle")
-    w.hub.LIFE.update(items=w.hub.life_items("followup", [{"title": "Reply to the landlord", "due": NOON + DAY}]))
+    w.hub.queue.life.update(items=w.hub.queue.life_items("followup", [{"title": "Reply to the landlord", "due": NOON + DAY}]))
     said: list[str] = []
-    monkeypatch.setattr(w.hub, "pane_of", lambda key: ({"session": key}, "%1", ""))
-    monkeypatch.setattr(w.hub, "paste", lambda entry, pane, text: said.append(text) or "")
+    monkeypatch.setattr(w.hub.panes, "pane_of", lambda key: ({"session": key}, "%1", ""))
+    monkeypatch.setattr(w.hub.panes, "paste", lambda entry, pane, text: said.append(text) or "")
     return said
 
 
@@ -68,13 +74,17 @@ def asks(w: InProcess, todo: str = "Upload the raw logs") -> None:
 
 
 def act(w: InProcess, key: str, name: str, **more) -> tuple[int, dict]:
-    return w.hub.queue_act({"id": key, "act": name, **more})
+    return w.hub.acts.act({"id": key, "act": name, **more})
+
+
+def index(w: InProcess) -> dict:
+    return {**w.hub.units.hub_view(), "life": w.hub.queue.life}
 
 
 def marks(w: InProcess) -> dict[str, dict]:
     """The marks as GET /api/hub hands them on, but for what each is kept with."""
     return {key: {k: v for k, v in mark.items() if k not in ("sig", "at")}
-            for key, mark in w.hub.standing(w.hub.queue_marks(), w.hub.own_items()).items()}
+            for key, mark in w.hub.acts.marks_of(index(w)).items()}
 
 
 def local(at: float) -> str:
@@ -95,7 +105,7 @@ def test_a_question_a_to_do_and_a_thing_of_his_life_take_each_act_and_give_it_ba
     ("2027-03-27 12:00", {"an hour": "27 13:00", "tonight": "27 20:00", "tomorrow": "28 09:00", "three days": "30 09:00", "a week": "03 09:00"}),
 ], ids=["at noon", "in the evening", "up past midnight", "before the clocks change"])
 def test_the_named_times_are_his_day(w: InProcess, now: str, expected: dict) -> None:
-    times = w.hub.later_times(datetime.fromisoformat(now).timestamp())
+    times = acts.later_times(datetime.fromisoformat(now).timestamp())
     assert {name: at and local(at) for name, at in times.items()} == expected
 
 
@@ -111,7 +121,7 @@ def test_what_is_put_off_is_back_once_it_changes(w: InProcess, typed: list[str])
     act(w, TODO, "later", until="a week")
     act(w, LANDLORD, "later", until="tonight")
     asks(w, todo="Upload the raw logs, all of them")
-    w.hub.LIFE.update(items=w.hub.life_items("followup", [{"title": "Reply to the landlord", "due": NOON + 2 * DAY}]))
+    w.hub.queue.life.update(items=w.hub.queue.life_items("followup", [{"title": "Reply to the landlord", "due": NOON + 2 * DAY}]))
     assert marks(w) == {}
 
 
@@ -156,15 +166,15 @@ def test_no_other_act_says_anything_to_the_session(w: InProcess, typed: list[str
 
 
 def test_done_that_did_not_reach_its_session_leaves_the_item_waiting(w: InProcess, typed: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(w.hub, "pane_of", lambda key: ({}, None, "the session is blocked in its terminal"))
+    monkeypatch.setattr(w.hub.panes, "pane_of", lambda key: ({}, None, "the session is blocked in its terminal"))
     status, said = act(w, TODO, "done", word="sent")
     assert (status, said["error"], marks(w)) == (409, "its session was not told: the session is blocked in its terminal", {})
 
 
 def test_done_twice_is_told_once(w: InProcess, typed: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
     again: list[int] = []
-    paste = w.hub.paste
-    monkeypatch.setattr(w.hub, "paste", lambda *a: again.append(act(w, TODO, "done")[0]) or paste(*a))  # while it is typed
+    paste = w.hub.panes.paste
+    monkeypatch.setattr(w.hub.panes, "paste", lambda *a: again.append(act(w, TODO, "done")[0]) or paste(*a))  # while it is typed
     act(w, TODO, "done")
     assert (again, act(w, TODO, "done")[0], typed) == ([409], 409, ["A1: done"])
 
@@ -181,7 +191,7 @@ def test_an_item_is_under_one_act_and_keeps_its_place(w: InProcess, typed: list[
 def test_a_skip_holds_for_the_sitting(w: InProcess, typed: list[str]) -> None:
     act(w, TODO, "place", place=[1, 1])
     act(w, TODO, "skip")
-    w.clock.tick(w.hub.SKIP_HOLDS)
+    w.clock.tick(acts.SKIP_HOLDS)
     assert marks(w) == {TODO: {"place": [1, 1]}}
 
 
@@ -190,7 +200,7 @@ def test_a_skip_holds_for_the_sitting(w: InProcess, typed: list[str]) -> None:
     ({"id": TODO, "act": "place", "place": [1]}, 400), ({"id": TODO, "act": "done", "word": 3}, 400), ({"id": TODO, "act": "take-back"}, 409),
     ({"id": TODO, "act": "skip", "sig": "as it was"}, 409), ({"id": [], "act": "skip"}, 404), ({"act": "skip"}, 404)])
 def test_what_is_no_act_on_what_waits_is_refused_and_leaves_no_mark(w: InProcess, typed: list[str], body: dict, status: int) -> None:
-    assert (w.hub.queue_act(body)[0], marks(w), typed) == (status, {}, [])
+    assert (w.hub.acts.act(body)[0], marks(w), typed) == (status, {}, [])
 
 
 def test_an_id_nothing_has_is_answered_with_what_waits(w: InProcess, typed: list[str]) -> None:
@@ -200,9 +210,9 @@ def test_an_id_nothing_has_is_answered_with_what_waits(w: InProcess, typed: list
 
 def test_every_hub_tab_is_told_and_a_hub_started_anew_still_knows(w: InProcess, typed: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
     told: list[dict] = []
-    monkeypatch.setattr(w.hub, "broadcast", told.append)
+    monkeypatch.setattr(w.hub.kept, "broadcast", told.append)
     act(w, TODO, "let-go")
-    assert (told, load(w.clock, w.hub.STATE).queue_marks()[TODO]["act"]) == ([{"type": "queue"}], "let-go")
+    assert (told, load(w.clock, w.hub.kept.state).acts.marks()[TODO]["act"]) == ([{"type": "queue"}], "let-go")
 
 
 def test_the_hub_tabs_are_told_when_an_item_is_back(w: InProcess, typed: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -214,10 +224,10 @@ def test_the_hub_tabs_are_told_when_an_item_is_back(w: InProcess, typed: list[st
 
         start = cancel = lambda self: None
 
-    monkeypatch.setattr(w.hub.threading, "Timer", Timer)
+    monkeypatch.setattr(acts.threading, "Timer", Timer)
     told: list[dict] = []
     act(w, TODO, "later", until=NOON + 700)
-    monkeypatch.setattr(w.hub, "broadcast", told.append)
+    monkeypatch.setattr(w.hub.kept, "broadcast", told.append)
     for expected in ([], [{"type": "queue"}]):
         seconds, then = timers[-1]
         w.clock.tick(seconds)
@@ -227,14 +237,14 @@ def test_the_hub_tabs_are_told_when_an_item_is_back(w: InProcess, typed: list[st
 
 
 def test_marks_from_before_the_acts_had_names_still_hold(w: InProcess, typed: list[str]) -> None:
-    sig = w.hub.own_items()[TODO]["sig"]
-    w.hub.write_json(w.hub.queue_file(), {TODO: {"sig": sig, "at": NOON, "dismissed": True, "place": [1, 1]}})
+    sig = acts.waiting(index(w))[TODO]["sig"]
+    write_json(w.hub.acts.marks_file(), {TODO: {"sig": sig, "at": NOON, "dismissed": True, "place": [1, 1]}})
     assert marks(w) == {TODO: {"act": "let-go", "place": [1, 1]}}
 
 
 def test_an_item_is_signed_as_the_hub_tab_signed_it(w: InProcess) -> None:
-    assert w.hub.signed("Käse “b”", ["a", "b"], 1798100000.0) == '["Käse “b”",["a","b"],1798100000]'
-    assert w.hub.signed("Käse", None, 1798100000.25) == '["Käse",null,1798100000.25]'
+    assert signed("Käse “b”", ["a", "b"], 1798100000.0) == '["Käse “b”",["a","b"],1798100000]'
+    assert signed("Käse", None, 1798100000.25) == '["Käse",null,1798100000.25]'
 
 
 def test_marks_are_let_go_long_after_the_act_and_the_time_put_off_to(w: InProcess, typed: list[str]) -> None:
@@ -242,7 +252,7 @@ def test_marks_are_let_go_long_after_the_act_and_the_time_put_off_to(w: InProces
     act(w, QUESTION, "let-go")
     w.clock.now = NOON + 70 * DAY
     act(w, LANDLORD, "skip")
-    assert set(w.hub.queue_marks()) == {TODO, LANDLORD}
+    assert set(w.hub.acts.marks()) == {TODO, LANDLORD}
 
 
 THEIRS = "aaaaaaaa-0000-4000-8000-000000000001"
@@ -252,8 +262,8 @@ THEIRS = "aaaaaaaa-0000-4000-8000-000000000001"
 def laptop(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> dict:
     """What a peer was last read to hold: a session with one question, and its marks."""
     index = {"units": [{"unit": THEIRS, "session": THEIRS, "asks": [{"handle": "Q2", "headline": "Theirs?", "sig": "s"}]}], "queue": {}}
-    monkeypatch.setitem(w.hub.PEERS, "laptop", w.home / "laptop.sock")
-    monkeypatch.setattr(w.hub, "last_reads", lambda host: {"/api/hub": {"body": index}})
+    monkeypatch.setitem(w.hub.peers.sockets, "laptop", w.home / "laptop.sock")
+    monkeypatch.setattr(w.hub.peers, "last_reads", lambda host: {"/api/hub": {"body": index}})
     return index
 
 
@@ -267,22 +277,22 @@ def test_an_act_by_id_alone_finds_the_peer_the_item_waits_on(w: InProcess, typed
         asked.append((host, method, target, headers["X-Hub-Token"], json.loads(body)))
         return (200, None, b'{"ok": true}') if headers["X-Hub-Token"] == "new" else (403, None, b"{}")
 
-    monkeypatch.setattr(w.hub, "peer_request", request)
+    monkeypatch.setattr(w.hub.peers, "peer_request", request)
     body = {"id": f"{THEIRS}/Q2", "act": "later", "until": "tonight"}
-    assert w.hub.queue_act(body) == (200, {"ok": True})
+    assert w.hub.acts.act(body) == (200, {"ok": True})
     assert asked == [("laptop", "POST", "/api/queue", token, body) for token in ("old", "new")]
     assert act(w, "nobody/Q1", "skip")[1]["waits"][f"{THEIRS}/Q2"] == "Theirs?"
 
     def silent(*_):
         raise ConnectionRefusedError("refused")
 
-    monkeypatch.setattr(w.hub, "peer_request", silent)
-    assert w.hub.queue_act(body)[0] == 502
+    monkeypatch.setattr(w.hub.peers, "peer_request", silent)
+    assert w.hub.acts.act(body)[0] == 502
 
 
 def test_nothing_is_typed_into_a_peers_session_that_was_forked_here(w: InProcess, typed: list[str], laptop: dict, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(w.hub, "forks", lambda: {("laptop", THEIRS): {"fork": "bbbbbbbb-1"}})
-    refused = lambda name: w.hub.relayed_refusal("laptop", json.dumps({"id": f"{THEIRS}/Q2", "act": name}).encode()) is not None
+    monkeypatch.setattr(w.hub.owner, "forks", lambda: {("laptop", THEIRS): {"fork": "bbbbbbbb-1"}})
+    refused = lambda name: w.hub.acts.on_peer("laptop", {"id": f"{THEIRS}/Q2", "act": name})[0] == 409
     assert [refused(name) for name in ("done", "skip", "take-back")] == [True, False, False]
     assert act(w, f"{THEIRS}/Q2", "done")[0] == 409
     laptop["queue"] = {f"{THEIRS}/Q2": {"act": "done", "sig": "s"}}
@@ -290,10 +300,10 @@ def test_nothing_is_typed_into_a_peers_session_that_was_forked_here(w: InProcess
 
 
 def test_a_review_hub_keeps_every_act_to_itself(w: InProcess, typed: list[str], laptop: dict, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(w.hub, "REVIEW", True)
+    monkeypatch.setattr(w.hub.kept, "review", True)
     assert act(w, TODO, "done")[0] == 403
     status, said = act(w, f"{THEIRS}/Q2", "skip")
-    assert (status, said["mark"]["act"], w.hub.review_marks("laptop", laptop)) == (200, "skip", {f"{THEIRS}/Q2": said["mark"]})
+    assert (status, said["mark"]["act"], w.hub.acts.review_marks("laptop", laptop)) == (200, "skip", {f"{THEIRS}/Q2": said["mark"]})
     assert (typed, marks(w)) == ([], {})
 
 
@@ -304,13 +314,13 @@ def shell(w: InProcess, typed: list[str], monkeypatch: pytest.MonkeyPatch, capsy
         if target == "/api/token":
             return 200, b'{"token": "t0ken"}'
         assert (method, target, headers) == ("POST", "/api/queue", {"X-Hub-Token": "t0ken"})
-        status, said = w.hub.queue_act(body)
+        status, said = w.hub.acts.act(body)
         return status, json.dumps(said).encode()
 
-    monkeypatch.setattr(w.hub, "hub_ask", ask)
+    monkeypatch.setattr(command, "hub_ask", ask)
 
     def run(*args: str) -> tuple[int, str, str]:
-        code = w.hub.act_from_shell(w.hub.tyro.cli(w.hub.Act, args=args))
+        code = command.act_from_shell(command.tyro.cli(command.Act, args=args))
         return code, *capsys.readouterr()
 
     return run
@@ -330,7 +340,7 @@ def test_the_command_says_why_it_was_refused_and_what_waits(w: InProcess, shell:
     assert (code, out) == (1, "")
     assert err.splitlines() == ["container-hub act: nothing with the id 'nobody/Q1' waits", f"  {QUESTION}  Which layout does the picker take?",
                                 f"  {TODO}  Upload the raw logs", f"  {LANDLORD}  Reply to the landlord"]
-    monkeypatch.setattr(w.hub, "hub_ask", lambda *_, **__: (0, b""))
+    monkeypatch.setattr(command, "hub_ask", lambda *_, **__: (0, b""))
     code, out, err = shell(TODO, "skip")
     assert (code, out, "no container hub answers at" in err) == (1, "", True)
 
@@ -345,17 +355,17 @@ MOVES = st.lists(st.tuples(st.sampled_from([TODO, LANDLORD]), st.sampled_from([
 def test_after_any_acts_the_session_knows_done_from_not_done(w: InProcess, moves: list) -> None:
     """What the session was last told of its to-do is what the hub holds of it, and an item is off the list exactly under
     an act that takes it off."""
-    hub, now, held, told = w.hub, NOON, {TODO: {}, LANDLORD: {}}, []
+    now, held, told = NOON, {TODO: {}, LANDLORD: {}}, []
     items = {TODO: {"sig": "s"}, LANDLORD: {"sig": "s", "due": NOON + DAY}}
     for key, body, later in moves:
         now += later
         w.clock.now = now
-        before = {k: v for k, v in hub.standing({key: {"sig": "s", **held[key]}}, items).get(key, {}).items() if k != "sig"}
+        before = {k: v for k, v in w.hub.acts.standing({key: {"sig": "s", **held[key]}}, items).get(key, {}).items() if k != "sig"}
         try:
-            held[key] = hub.acted(before, items[key], body, now)
-        except hub.ActRefused:
+            held[key] = acts.acted(before, items[key], body, now)
+        except acts.Refused:
             continue
-        told += [says["text"]] if (says := hub.told(key, before, held[key])) else []
+        told += [says["text"]] if (says := acts.told(key, before, held[key])) else []
     assert (told[-1:] == ["A1: done"]) == (held[TODO].get("act") == "done")
     assert all((mark.get("act") in ("skip", "later")) == ("until" in mark) for mark in held.values())
 
