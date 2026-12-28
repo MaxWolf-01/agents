@@ -82,9 +82,16 @@ def inherited(source: str, ask: Ask) -> list[str]:
             *(["--settings", json.dumps(settings)] if settings else [])]
 
 
+def rule(need: str, value: str) -> list[str]:
+    # Claude Code matches Edit/Read rules against both the path a call names and its real path, so a directory
+    # reached through a symlink needs both forms to match.
+    values = dict.fromkeys((os.path.abspath(value), str(Path(value).resolve()))) if need in ("writes", "hides") else (value,)
+    return [RULES[need].format(one) for one in values]
+
+
 def held(ask: Ask) -> list[str]:
     """What the run may do, with every other call refused, since nobody is there to approve it."""
-    allowed, refused = ([RULES[need].format(value) for need, value in ask.all(*kinds)]
+    allowed, refused = ([one for need, value in ask.all(*kinds) for one in rule(need, value)]
                         for kinds in (("command", "writes"), ("refuse", "hides")))
     denied = ["--disallowedTools", *refused] if refused else []
     web = ["WebSearch", "WebFetch"] if "web" in ask else []
