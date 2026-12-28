@@ -1,0 +1,26 @@
+/* House, by night: brown-black under sand ink, moss for what can be acted on. */
+:where(:root), [data-night="house"] {
+  --night-ground: #14110e;
+  --night-ground-2: #1b1713;
+  --night-over: #14110e;
+  --night-edge: #463f37;
+
+  --night-faint: #888076;
+  --night-muted: #b0a89e;
+  --night-body: #ede3d2;
+  --night-strong: #faf2dc;
+
+  --night-accent: #75a252;
+  --night-accent-2: #cdb78a;
+  --night-add: #8b956a;
+  --night-del: #c4887e;
+
+  --night-red: #c4887e;
+  --night-orange: #b88467;
+  --night-yellow: #bda773;
+  --night-green: #8b956a;
+  --night-cyan: #72a09a;
+  --night-blue: #6583a0;
+  --night-purple: #8a85aa;
+  --night-magenta: #af7791;
+}

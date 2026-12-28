@@ -556,8 +556,9 @@ try:
     w.hub.TAB, w.hub.STREAMS, w.hub.diffview.TEMPLATE = (
         code / "container-hub.html", code / "container-hub-streams.js", code / "diffview.html")
     house = w.hub.diffview.house_css()
-    house.TOKENS, house.KEYS = (Path(shutil.copy2(file, code)) for file in (house.TOKENS, house.KEYS))
-    w.hub.PAGE_CODE = (w.hub.TAB, w.hub.STREAMS, w.hub.diffview.TEMPLATE, code / "tokens.css", code / "keys.js")
+    house.TOKENS, house.SCHEMES = Path(shutil.copy2(house.TOKENS, code)), Path(shutil.copytree(house.SCHEMES, code / "schemes"))
+    house.SCRIPTS = {name: Path(shutil.copy2(file, code)) for name, file in house.SCRIPTS.items()}
+    w.hub.PAGE_CODE = (w.hub.TAB, w.hub.STREAMS, w.hub.diffview.TEMPLATE, house.TOKENS, house.SCHEMES / "soot.css", *house.SCRIPTS.values())
     w.hub.PAGES_TOLD = tuple(map(w.hub.stamp, w.hub.PAGE_CODE))
     watched = Watched(w)
     w.hub.listeners.clear()  # code changing is heard with no tab listening
@@ -608,7 +609,7 @@ try:
     pages = queue.Queue()  # hub-pages-reload-on-new-code: the pages' code changing is told, and runs nothing again
     w.hub.page_listeners.append(pages)
     for name, kind in (("container-hub.html", "hub"), ("container-hub-streams.js", "hub"), ("diffview.html", "diffview"),
-                       ("tokens.css", "diffview"), ("keys.js", "diffview")):
+                       ("tokens.css", "diffview"), ("schemes/soot.css", "diffview"), ("schemes.js", "diffview"), ("keys.js", "diffview")):
         was = w.hub.code_versions()
         with (code / name).open("a") as f:
             f.write({".js": "\n// changed\n", ".css": "\n/* changed */\n", ".html": "\n<!-- changed -->\n"}[Path(name).suffix])

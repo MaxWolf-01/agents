@@ -104,10 +104,11 @@ foot, the session sidebar's in its session page's bar, beside the session's cont
 has a bar, else in a row over the page. Each browser profile keeps its own zooms. A unit with nothing open beside its
 session page shows the session page over the workspace's width too.
 
-The hub tab is day or night as the system is, until the sun or moon at the rail's foot pins the other; picking the
-system's scheme again unpins it, and each browser profile keeps its own pin. Every page in the tab follows the tab:
-a framed page's prefers-color-scheme is the tab's scheme, and a page served here gets `data-theme="day|night"` on its
-root too, at its load and at every switch. A page's own scheme switch still flips that page until it loads again.
+The sun or moon at the rail's foot (ctrl+alt+shift+i) opens a card of the house's colour schemes, for the hub tab as for
+every page of the house: a pick is kept for its kind of page (the hub, the diffs, the session pages, the boards, the
+reports) in each browser profile, until the card's button uses it on every page. A page in the tab with no pick of day
+or night follows the tab, as does its prefers-color-scheme; the tab with none follows the system. A page rendered by an
+mx that had no schemes gets the tab's `data-theme="day|night"` on its root, at its load and at every switch.
 
 A page on another origin (a running app, a local server) is framed in its pane where it allows framing, and the hub
 tab's keys and link handling do not reach inside it. A page refuses framing by its X-Frame-Options, or by a
@@ -176,13 +177,13 @@ show-environment, show-options, new-window, new-session and wait-for to start a 
 last takes the window with it, as closing it in tmux would.
 
 The hub tab also starts a session, from a form: on a host, this one or a peer that answers (below), whose hub starts it;
-in a project, under an account, on a model, at an effort, in a permission mode, each but the project defaulting to what
+in a project, on a base harness, under an account, on a model, at an effort, in a permission mode, each but the project defaulting to what
 the last start on that host picked, and with a first prompt where one is given. The projects offered are the directories
 the newest transcripts of sessions a person started ran in, the latest first; any other directory may be typed in. The
 hub picks the session's id and opens a window in the tmux session `hub`, which it makes where there is none. Where no
 tmux server runs, it refuses: `tms` starts one with its saved sessions restored. The window gets the tmux server's
-environment, as one opened in tmux does, and its command is tmux's default shell, interactive, running the base harness the
-model runs on under that id and then itself again: the rc files apply as in a terminal, a shell's own prompt asks in the pane and swallows
+environment, as one opened in tmux does, and its command is tmux's default shell, interactive, running the base harness
+picked under that id and then itself again: the rc files apply as in a terminal, a shell's own prompt asks in the pane and swallows
 nothing, the window stays a terminal once the session ends, and a tmux save keeps the pane as the session's resume. The
 shell first loads the project's allowed .envrc through direnv's hook, as a terminal opened there would, however long its
 `use nix` takes, and a resume's box or a start's row says so meanwhile; the account stays the one the hub picked. A
@@ -358,9 +359,10 @@ the last 7 days, each a link to its file. The host that reads the most homes cou
 a click on "table", turns the charts into tables that copy as text with the tickets.
 
 The start form offers the profiles ~/.config/container-hub/profiles.json declares: {"default": NAME, "profiles": {NAME:
-{"dir": its account directory, "paths": [the directories whose projects start under it], "colour": blue, violet, cyan,
-rose or olive, "hidden": whether the form leaves it out}, ...}}, `~` the home directory. Without that file, each account
-directory with sessions is a profile.
+{"dir": its account directory, "paths": [the directories whose projects start under it], "words": [what tells a text
+on the work of the employer whose profile it is, its name alone where left out: mx/skills/handoff/employers.py],
+"colour": blue, violet, cyan, rose or olive, "hidden": whether the form leaves it out}, ...}}, `~` the home directory.
+Without that file, each account directory with sessions is a profile.
 
 Examples:
 
@@ -462,15 +464,23 @@ TOKENS = SKILLS / "show" / "house-style" / "tokens.css"
 FONTS = SKILLS / "show" / "fonts"
 
 
+def from_skills(*names: str) -> tuple[Any, ...]:
+    """These modules, each given as `<skill>/<module>`."""
+    path = sys.path[:]
+    sys.path[:0] = [str((SKILLS / name).parent) for name in names]
+    try:
+        return tuple(importlib.import_module(Path(name).name) for name in names)
+    finally:
+        sys.path[:] = path
+
+
+house_css, = from_skills("show/house_css")
+
+
 def load_skills() -> tuple[Any, Any]:
     """The session page's reader, by whose rules the rail counts a question open as the page shows it, and the handoff
     hooks, whose code finds the handoff a /clear picks up."""
-    path = sys.path[:]
-    sys.path[:0] = [str(SKILLS / "session-page"), str(SKILLS / "handoff")]
-    try:
-        return importlib.import_module("session_page"), importlib.import_module("checkpoint")
-    finally:
-        sys.path[:] = path
+    return from_skills("session-page/session_page", "handoff/checkpoint")
 
 
 page_reader, handoff_hooks = load_skills() if sys.argv[1:2] != ["open"] else (None, None)  # `open` reads no session
@@ -649,8 +659,9 @@ class Looks:
 
 looking = threading.local()
 """Of the read under way in this thread: its Looks (`current`) and its reader (`reader`), where the disk watch records
-them (WATCH.reading), and whether it went without an answer of a child process that is still to come (`unanswered`), for
-whoever clears that before the read."""
+them (WATCH.read), and whether it went without an answer of a child process that is still to come (`unanswered`), or
+rests on one that may be another at the next read (`passing`), for whoever clears that before the read. `memo` is
+KEPT_SHARED while the thread reads for the disk watch, for the reads the adapters make (looks.once)."""
 
 
 def looked(path: Path | str, names: str | None = None) -> None:
@@ -661,6 +672,7 @@ def looked(path: Path | str, names: str | None = None) -> None:
 
 if front_end:
     front_end.looks.heard = looked
+    front_end.looks.kept = lambda key, read: once(getattr(looking, "memo", {}), key, read)
     stamp, globbed, WILDCARD = front_end.looks.stamp, front_end.looks.globbed, front_end.looks.WILDCARD
     STATUSLINE = front_end.base_harness.statuses()
 elif sys.argv[1:2] == ["open"]:  # which hands a page to xdg-open all the same
@@ -685,12 +697,45 @@ def recording():
         looking.current = outer
 
 
+KEPT_SHARED: dict = {}
+"""The memo of the disk watch's reads of the hub: what units share, by its key (once), kept from one read to the next until
+a notice names something it was read from (Watch.read_shared)."""
+READ_BY: dict = {}
+"""How each of KEPT_SHARED is read."""
+BEFORE: dict = {}
+"""What each value let go of KEPT_SHARED was, until it is read again: what the readers of it last had."""
+PASSING: dict[object, bool] = {}
+"""The keys of KEPT_SHARED whose value stands for one read alone, as one that rests on an answer of a child process still to come
+does (Behind.get), each with whether it went without one (`looking.unanswered`)."""
+
+
 def once(memo: dict, key, read):
-    """read(), once per read of the hub, of what units share: the disk watch reads it as a reader of its own, a change
-    to which reads again every reader that asked for it (WATCH.users)."""
+    """read(), once per `memo`, of what units share. In the disk watch's own reads (KEPT_SHARED) it is a reader of its own, and
+    one that gives another value than before has every other reader that asked for it (WATCH.users) read again."""
+    if memo is not KEPT_SHARED:
+        if key not in memo:
+            memo[key] = read()
+        return memo[key]
     WATCH.used(("shared", key))
     if key not in memo:
-        memo[key] = WATCH.read(("shared", key), read)
+        PASSING.pop(key, None)
+        outer = getattr(looking, "passing", False), getattr(looking, "unanswered", False)
+        looking.passing = looking.unanswered = False
+        try:
+            value = WATCH.read(("shared", key), read)
+            passing, unanswered = looking.passing, looking.unanswered
+        finally:
+            looking.passing, looking.unanswered = outer
+        if key in BEFORE:
+            if (before := BEFORE.pop(key)) == value:
+                value = before  # the one object, so that the next comparison is of itself
+            else:
+                WATCH.dirty |= WATCH.users.get(("shared", key), set()) - {getattr(looking, "reader", None)}
+        memo[key], READ_BY[key] = value, read
+        if passing:
+            PASSING[key] = unanswered
+    if key in PASSING:
+        looking.passing, looking.unanswered = True, getattr(looking, "unanswered", False) or PASSING[key]
     return memo[key]
 
 
@@ -758,6 +803,7 @@ class Behind:
                 self.tell(key)
             if stamp is not None and (held and held[0] == stamp or self.retry_waits(key, stamp)):
                 return held[1] if held else default
+            looking.passing = True  # until the answer for `stamp` is in, or its failure
             if not (wait or self.waits):
                 if not held:
                     looking.unanswered = True
@@ -899,7 +945,7 @@ def read_tracker(agent: Path) -> Tracker:
 
 
 def tracker_of(agent: Path, memo: dict) -> Tracker | None:
-    """tracker_at, once per read of the hub."""
+    """tracker_at, by `once`."""
     return once(memo, (agent, "tracker"), lambda: tracker_at(agent))
 
 
@@ -929,10 +975,15 @@ def git(cwd: Path, *args: str, timeout: float | None = None, strict: bool = Fals
 
 def session_log(agent: Path, memo: dict, wait: bool = False) -> tuple[str, dict[str, list[str]]]:
     """The refs of an agent repo, as `git for-each-ref` lists them, and the tickets each session's commits there
-    touched, the most recent first, from the `Session:` trailers on every branch: once per read of the hub, as git last
+    touched, the most recent first, from the `Session:` trailers on every branch, as git last
     gave them (BEHIND), asked again once a file git keeps the refs in has changed. One repo's worktrees share it."""
-    repo = git_dir(agent) or agent
-    return once(memo, (repo, "log"), lambda: BEHIND.get(("log", repo), refs_stamp(agent), lambda: read_log(agent, repo), ("", {}), wait))
+    repo = once(memo, (agent, "repo"), lambda: git_dir(agent) or agent)
+
+    def read() -> tuple[str, dict[str, list[str]]]:
+        if repo != agent and git_dir(agent) is None:  # each unit that asks for the log then does so through its own worktree
+            raise FileNotFoundError(f"{agent}, the worktree the log of {repo} was read through, is gone")
+        return BEHIND.get(("log", repo), refs_stamp(agent), lambda: read_log(agent, repo), ("", {}), wait)
+    return once(memo, (repo, "log"), read)
 
 
 def read_log(agent: Path, repo: Path) -> tuple[str, dict[str, list[str]]]:
@@ -942,7 +993,7 @@ def read_log(agent: Path, repo: Path) -> tuple[str, dict[str, list[str]]]:
     if (held := BEHIND.peek(("log", repo))) and held[1][0] == refs:  # packed by a gc, or in a repo no stamp tells of
         return held[1]
     by: dict[str, list[tuple[int, str]]] = {}
-    out = git(agent, "log", "--all", "--format=%x1e%ct%x1f%(trailers:key=Session,valueonly,separator=%x20)", "--name-only",
+    out = git(agent, "-c", "core.quotePath=false", "log", "--all", "--format=%x1e%ct%x1f%(trailers:key=Session,valueonly,separator=%x20)", "--name-only",
               timeout=ASK_WAIT, strict=True)
     for record in out.split("\x1e")[1:]:
         head, _, names = record.partition("\n")
@@ -987,8 +1038,9 @@ def git_dir(agent: Path) -> Path | None:
 
 
 def session_tickets(agent: Path, session: str, memo: dict, wait: bool = False) -> list[str]:
-    """The tickets a session's commits in an agent repo touched, the most recent first (session_log)."""
-    return session_log(agent, memo, wait)[1].get(session, [])
+    """The tickets a session's commits in an agent repo touched, the most recent first (session_log): a reader of the log
+    of its own, so that a commit has the unit of the session that made it read again alone."""
+    return once(memo, (agent, "log", session), lambda: session_log(agent, memo, wait)[1].get(session, []))
 
 
 RUNNING = ("busy", "background")
@@ -1084,24 +1136,34 @@ def transcript(session: str, memo: dict) -> Path | None:
     if session in transcripts and stamp(transcripts[session]) is None:  # cleaned away, or moved to another account
         del transcripts[session]
     if session not in transcripts:
-        # one look per read of the hub, however many sessions have no transcript, as one cleaned away has none
-        once(memo, "transcripts", look_for_transcripts)
+        look_for_transcript(session, memo)
     return transcripts.get(session)
 
 
 def transcripts_of(session: str, memo: dict) -> list[Path]:
-    """Every transcript of a session, as one look per read of the hub finds them."""
-    once(memo, "transcripts", look_for_transcripts)
-    return TRANSCRIPTS.get(session, [])
+    """Every transcript of a session."""
+    return look_for_transcript(session, memo)[0]
 
 
-def look_for_transcripts() -> None:
+def look_for_transcript(session: str, memo: dict) -> tuple[list[Path], Path | None]:
+    """Every transcript of a session, and the newest: a reader of the look of its own, so that a transcript that comes or
+    goes has its session's unit read again alone. One look serves every session, however many have no
+    transcript, as one cleaned away has none."""
+    def found() -> tuple[list[Path], Path | None]:
+        once(memo, "transcripts", look_for_transcripts)
+        return TRANSCRIPTS.get(session, []), transcripts.get(session)
+    return once(memo, ("transcripts", session), found)
+
+
+def look_for_transcripts() -> list[dict]:
+    """`looked_at`, looked for again."""
     global looked_at, TRANSCRIPTS
     held = [front_end.at(home).transcripts(home) for home in accounts()]
     if len(held) == len(looked_at) and all(now is before for now, before in zip(held, looked_at)):
-        return
+        return looked_at
     looked_at, TRANSCRIPTS = held, by_session(held)
     transcripts.update({session: paths[0] if len(paths) == 1 else front_end.newest(paths) for session, paths in TRANSCRIPTS.items()})
+    return looked_at
 
 
 def by_session(held: list[dict]) -> dict[str, list[Path]]:
@@ -1136,25 +1198,25 @@ statusline_read: dict[Path, tuple] = {}
 """Each file statusline_inputs read, by its stamp then."""
 
 
-def statusline_inputs() -> list[dict]:
+def statusline_inputs(memo: dict) -> list[dict]:
     """What each session's statusline last showed, one `<session id>.json` each, whatever base harness the session runs
-    on; `keep_status` in mx's `adapters/operation_status.py` has the shape."""
-    global statusline_read
-    found, kept = [], {}
-    for path in globbed(STATUSLINE, "*.json"):
-        at = stamp(path)
-        if (hit := statusline_read.get(path)) and hit[0] == at:
-            data = hit[1]
-        else:
-            try:
-                data = json.loads(path.read_text())
-            except (OSError, ValueError):
-                continue
-        kept[path] = at, data
-        if isinstance(data, dict):
-            found.append(data)
-    statusline_read = kept
-    return found
+    on; `keep_status` in mx's `adapters/operation_status.py` has the shape. A render has its own file read again alone."""
+    paths = once(memo, "statuslines", lambda: sorted(globbed(STATUSLINE, "*.json")))
+    for gone in statusline_read.keys() - set(paths):
+        del statusline_read[gone]
+    found = [once(memo, (path, "statusline"), lambda path=path: statusline_input(path)) for path in paths]
+    return [data for data in found if isinstance(data, dict)]
+
+
+def statusline_input(path: Path):
+    """What one statusline file holds, None where it does not read."""
+    at = stamp(path)
+    if not ((hit := statusline_read.get(path)) and hit[0] == at):
+        try:
+            hit = statusline_read[path] = at, json.loads(path.read_text())
+        except (OSError, ValueError):
+            return None
+    return hit[1]
 
 
 def running_jobs(wait: bool = False) -> list[dict]:
@@ -1449,6 +1511,8 @@ def read_target(target: str, cwd: str | None, origins: tuple[str, ...]) -> Page:
     """A path, a file:// URL, one of this hub's URLs (at one of its origins) or any other URL, as the page it names."""
     parts = urllib.parse.urlsplit(target)
     if parts.scheme in ("http", "https") and f"{parts.scheme}://{parts.netloc}" in origins:
+        if parts.path in ("", "/"):  # read on as a path, it would name the opener's directory, or the root of the disk
+            raise ValueError(f"{target} is the hub tab, which is no page of a unit")
         return read_target(urllib.parse.urlunsplit(("", "", parts.path, parts.query, "")), cwd, origins)
     if parts.scheme == "file":
         return page_of_path(Path(urllib.parse.unquote(parts.path)), parts.query)
@@ -1462,10 +1526,18 @@ def read_target(target: str, cwd: str | None, origins: tuple[str, ...]) -> Page:
         return Page(url=diff_url(Path(tracker), ticket), agent=Path(tracker).parent, slug=ticket, kind="diff")
     if parts.scheme:
         return page_of_url(target)
-    path = Path(target).expanduser()
+    path = expanded(target)
     if not path.is_absolute():
         path = Path(cwd or ".") / path
     return page_of_path(path)
+
+
+def expanded(path: str) -> Path:
+    """The path, its ~ the home directory it names; a ~name of no user of this host is a name like any other."""
+    try:
+        return Path(path).expanduser()
+    except RuntimeError:
+        return Path(path)
 
 
 def page_of_url(url: str) -> Page:
@@ -1610,8 +1682,8 @@ def serving(path: Path) -> Literal["whole", "rendered"] | None:
     # what diffview keeps beside a page goes where the page goes, so a page served on its own still saves
     if diffview and diffview.is_beside_page(path) and servable(diffview.page_beside(path)):
         return "whole"
-    if any(path.is_relative_to(d) for d in SHARED) or any(
-            not too_broad(base := f if f.is_dir() else f.parent) and path.is_relative_to(base) for f in OPENED):
+    if any(path.is_relative_to(d) for d in tuple(SHARED)) or any(
+            not too_broad(base := f if f.is_dir() else f.parent) and path.is_relative_to(base) for f in tuple(OPENED)):  # another request may open a page meanwhile
         return "rendered"
     return None
 
@@ -1661,15 +1733,31 @@ INLINE = re.compile(r"text/(html|plain|css|javascript)|application/(json|pdf)|(i
 
 
 def content_type(path: Path, body: bytes) -> str:
-    """Text a browser would download (TOML, YAML, Nix, shell) goes out as plain text, for the pane to show."""
+    """Text a browser would download (TOML, YAML, Nix, shell) goes out as plain text, for the pane to show. Text in UTF-8
+    says so: a browser takes text that names no encoding for windows-1252."""
     guessed = mimetypes.guess_type(path.name)[0]
-    if guessed and INLINE.fullmatch(guessed):
+    if guessed and INLINE.fullmatch(guessed) and guessed not in ("text/plain", "text/css", "text/javascript"):
         return guessed
     try:
         body.decode()
     except UnicodeDecodeError:
         return guessed or "application/octet-stream"
-    return "text/plain; charset=utf-8"
+    return f"{guessed if guessed and INLINE.fullmatch(guessed) else 'text/plain'}; charset=utf-8"
+
+
+NAMES_CHARSET = re.compile(rb"<(?:meta\b[^>]*\bcharset|\?xml\b[^>]*\bencoding)\s*=|^(?:\xef\xbb\xbf|\xff\xfe|\xfe\xff)", re.I)
+
+
+def html_type(page: bytes) -> str:
+    """The type of an HTML page, naming its encoding where it is UTF-8 and the page itself names none, for the browser to
+    read it by, as content_type does."""
+    if NAMES_CHARSET.search(page[:1024]):  # as far as a browser looks for it
+        return "text/html"
+    try:
+        page.decode()
+    except UnicodeDecodeError:
+        return "text/html"
+    return "text/html; charset=utf-8"
 
 
 TEXT = re.compile(r"text/|application/(json|javascript|xml)|application/[\w.+-]+\+(json|xml)|image/svg\+xml")
@@ -1720,9 +1808,9 @@ def markdown_page(path: Path, body: bytes) -> bytes:
 
 def file_links(self, tokens, idx, options, env) -> str:
     """A link to an absolute or ~ path would resolve against the hub's address; as a file:// URL the hub tab routes it."""
-    href = tokens[idx].attrGet("href") or ""
-    if href.startswith(("/", "~/")):
-        tokens[idx].attrSet("href", Path(href).expanduser().as_uri())
+    path, rest = re.fullmatch(r"([^?#]*)(.*)", tokens[idx].attrGet("href") or "", re.DOTALL).groups()
+    if path.startswith(("/", "~/")):  # percent-encoded already, as every link's address is once parsed
+        tokens[idx].attrSet("href", Path(urllib.parse.unquote(path)).expanduser().as_uri() + rest)
     return self.renderToken(tokens, idx, options, env)
 
 
@@ -1734,6 +1822,7 @@ MARKDOWN.add_render_rule("link_open", file_links)
 MARKDOWN_PAGE = """<!doctype html><meta charset="utf-8"><title>__TITLE__</title>
 <link rel="stylesheet" href="/static/fonts/fonts.css">
 <link rel="stylesheet" href="/static/tokens.css">
+<script src="/static/schemes.js"></script>
 <style>
   :root { --size-body: 16px; }
   main { padding: 1.5rem 1.75rem 4rem; }
@@ -1789,7 +1878,7 @@ def shared_file() -> Path:
 def share(body: dict) -> tuple[int, dict]:
     """Serve a page, or a directory of them, for a local tool. Kept on disk, so a page left open in a tab
     still saves once the hub has restarted."""
-    path = Path(body["path"]).expanduser().resolve()
+    path = expanded(body["path"]).resolve()
     if not path.exists():
         return 404, {"error": f"{path} does not exist"}
     if path.is_dir() and too_broad(path):
@@ -1863,7 +1952,8 @@ def report_pages() -> dict[Path, tuple[str, list[dict]]]:
     for log in sorted(RUN_LOGS.glob("*.jsonl")):
         lines = jsonl(log, naming='"page"')
         named = [line for line in lines if isinstance(line.get("page"), str)]
-        if named and (page := Path(named[-1]["page"])).suffix == ".html" and page.is_file():
+        # resolved, as /f/ resolves what it is asked for: a job names the page by a link in its path as often as not
+        if named and (named_page := Path(named[-1]["page"])).is_file() and (page := named_page.resolve()).suffix == ".html":
             found[page] = (log.stem, lines)
     return found
 
@@ -2174,7 +2264,8 @@ def title_of(page: Page) -> str:
     if page.kind == "session":
         return session_title(page.path.parent) or f"session {page.session[:8]}"
     if page.slug and page.kind in ("show", "prototype"):
-        return str(page.path.relative_to(page.agent / {"show": "show", "prototype": "prototypes"}[page.kind] / page.slug))
+        under = page.path.relative_to(page.agent / {"show": "show", "prototype": "prototypes"}[page.kind] / page.slug)
+        return str(under) if under.parts else page.path.name  # a page right in show/, which is its own slug
     if page.kind == "show":  # one in a session's own show/
         return str(page.path.relative_to(next(d for d in page.path.parents if d.name == "show")))
     return page.path.name
@@ -2183,7 +2274,7 @@ def title_of(page: Page) -> str:
 def session_title(directory: Path) -> str | None:
     """A session's title: the heading of the session.md its session page is rendered from."""
     md = directory / "session.md"
-    return next((line[2:] for line in md.read_text().splitlines() if line.startswith("# ")), None) if md.is_file() else None
+    return next((line[2:] for line in md.read_text(errors="replace").splitlines() if line.startswith("# ")), None) if md.is_file() else None
 
 
 def open_page(body: dict, origins: tuple[str, ...], from_page: bool) -> tuple[int, dict]:
@@ -2279,8 +2370,15 @@ def copies(path: Path) -> bool:
 
 def copying(body: dict, origins: tuple[str, ...]) -> tuple[int, dict]:
     """Which of a page's links a click copies, so the hub tab draws them as the code they are rather than as links."""
-    pages = [(t, read_target(t, None, origins)) for t in body["targets"]]
-    return 200, {"copies": [t for t, p in pages if p.path and p.path.exists() and copies(p.path)]}
+    return 200, {"copies": [t for t in body["targets"] if click_copies(t, origins)]}
+
+
+def click_copies(target: str, origins: tuple[str, ...]) -> bool:
+    try:
+        page = read_target(target, None, origins)
+    except ValueError:  # no address, such as a URL whose host is a placeholder in brackets, which no click opens either
+        return False
+    return bool(page.path and page.path.exists() and copies(page.path))
 
 
 def framing_refusal(url: str, tab: str) -> str | None:
@@ -2289,9 +2387,9 @@ def framing_refusal(url: str, tab: str) -> str | None:
     where it does not answer at all: a server not up yet is framed, and shows once it is opened again."""
     if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
         return "a frame shows only a page at an http or https address"
-    try:  # curl rather than urllib: uv's Python finds no CA bundle on NixOS
-        run = subprocess.run(["curl", "-sS", "-L", "--max-redirs", "5", "--max-time", "4", "-o", os.devnull, "-D", "-", url],
-                             capture_output=True, text=True, check=False, timeout=10)
+    try:  # curl rather than urllib: uv's Python finds no CA bundle on NixOS; -g: brackets in a URL are its own, no range to fetch
+        run = subprocess.run(["curl", "-sS", "-g", "-L", "--max-redirs", "5", "--max-time", "4", "-o", os.devnull, "-D", "-", url],
+                             capture_output=True, text=True, errors="replace", check=False, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return None
     # a block of headers per response, a redirect's before the page's own
@@ -2321,7 +2419,9 @@ def admits_hub(source: str, tab: str) -> bool:
         return False
     source_port = found["port"] or DEFAULT_PORTS.get(found["scheme"] or parts.scheme)
     tab_port = str(parts.port or DEFAULT_PORTS[parts.scheme])
-    return found["host"] == parts.hostname and source_port in ("*", tab_port)
+    host = found["host"]
+    named = parts.hostname.endswith(host[1:]) if host.startswith("*.") else parts.hostname == host  # *.a.b: any name under a.b
+    return named and source_port in ("*", tab_port)
 
 
 def open_board(page: Page, key: str, by: str) -> dict:
@@ -2390,9 +2490,18 @@ def session_links(path: Path | None) -> list[tuple[str, Page]]:
         return hit[1]
     column = COLUMN.search(path.read_bytes())
     values = dict.fromkeys(html.unescape(v.decode(errors="replace")) for v in ARTEFACT.findall(column[1] if column else b""))
-    found = [(v, page_of_path(Path(v)) if v.startswith("/") else page_of_url(v)) for v in values if v]
+    found = [(v, page) for v in values if v and (page := linked_page(v))]
     SESSION_LINKS[path] = (stat.st_mtime_ns, stat.st_size), found
     return found
+
+
+def linked_page(value: str) -> Page | None:
+    """The page a `data-artefact` value names, None for one that names none, such as a URL whose host is a placeholder in
+    brackets."""
+    try:
+        return page_of_path(Path(value)) if value.startswith("/") else page_of_url(value)
+    except (ValueError, OSError, RuntimeError):
+        return None
 
 
 def unit_pages(session_page: Path | None, members: list[dict]) -> list[dict]:
@@ -2584,6 +2693,7 @@ def stand_in_page(view: dict) -> bytes:
 
 STAND_IN_PAGE = """<!doctype html><meta charset="utf-8"><title>__TITLE__</title>
 <link rel="stylesheet" href="/static/tokens.css">
+<script src="/static/schemes.js"></script>
 <style>
   body { margin: 0; background: var(--ground); color: var(--body); font: 15px/1.6 Newsreader, Georgia, serif; }
   .bar { display: flex; align-items: center; min-height: 2.3rem; padding: 0 1.25rem; border-bottom: 1px solid var(--edge);
@@ -2667,7 +2777,7 @@ def page_says(directory: Path | None) -> dict:
         session = replace(session, turns=tuple(replace(t, written=written(t)) for t in session.turns))
         turns = list(session.turns)
         newest = page_reader.in_order(turns, list(session.chats))[-1:]
-    except (page_reader.RecordError, OSError) as e:  # a record the reader refuses, which the session's own hooks send back
+    except (page_reader.RecordError, OSError, ValueError) as e:  # a record the reader refuses, which the session's own hooks send back, or no UTF-8
         print(f"reading {directory}: {e}", file=sys.stderr, flush=True)
         said = NOTHING_SAID
     else:
@@ -2771,6 +2881,8 @@ and the context use they give (`contexts`), and the names of the units' state fi
 ROWS: dict[str, tuple[dict | None, str | None]] = {}
 """Each unit as the last read of it showed it, None once gone, with the digest of its details: what a read gives for a
 unit the disk watch heard nothing of since."""
+UNLISTED: dict[str, str] = {}
+"""The units whose last read failed, which the rail goes without, each with why, said once."""
 LAST: tuple[dict, dict[str, str]] | None = None
 """What the last read of the hub gave, which a hub running again hands on (hand_on), and any other start finds in
 --state (keep_reads)."""
@@ -2899,7 +3011,7 @@ def as_registered(row: dict, entry: dict | None) -> dict:
             "needs_you": row["needs_you"] if same else None, "handoff": row["handoff"] if same else None,
             "asks": row["asks"] if entry else [], "context": row["context"] if entry else None, "tty_job": row["tty_job"] if entry else None,
             "background": [] if quiet else row["background"],
-            "runs": [] if not entry else still_runs(row["session"], entry, {}) if quiet else row["runs"]}
+            "runs": [] if not entry else still_runs(entry, {}) if quiet else row["runs"]}
 
 
 def read_anew() -> None:
@@ -2924,10 +3036,10 @@ def read_hub(unless_quiet: bool = False) -> tuple[dict, dict[str, str]]:
     """What a read of the hub gives (LAST), ROWS brought up to what the disk watch heard since the last one;
     `unless_quiet`, the last read's where it heard nothing."""
     global LAST, LAST_FROM
-    heard = WATCH.heard()
-    if unless_quiet and heard == set():
-        return LAST
     try:
+        heard = WATCH.heard()
+        if unless_quiet and heard == set():
+            return LAST
         began = time.time()
         LAST = read_changed(heard)
         if not STALE:
@@ -2942,19 +3054,26 @@ def read_hub(unless_quiet: bool = False) -> tuple[dict, dict[str, str]]:
 def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     """Every unit, read again where `heard` is None, else where it names the unit, what the units share that the unit
     reads changed, or the unit is new; the others as ROWS has them. Of the units in STALE, one."""
-    memo, again, moved = {}, set(), set()
+    for held in (KEPT_SHARED, READ_BY, BEFORE, PASSING) if heard is None else ():
+        held.clear()
+    KEPT_SHARED.pop("stamps", None)
+    memo, again, moved = KEPT_SHARED, set(), set()
     if heard is None or REGISTRY in heard or UNITS in heard or "live" not in COMMON:
-        live, before = WATCH.read(REGISTRY, registry), COMMON.get("live", {})
+        looking.memo = memo
+        try:
+            live, before = WATCH.read(REGISTRY, registry), COMMON.get("live", {})
+        finally:
+            del looking.memo
         WATCH.processes(REGISTRY, {int(p["pid"]) for e in live.values() for p in e["processes"]})
         moved = {s for s in live.keys() | before.keys() if live.get(s) != before.get(s)}
         again |= moved
         COMMON["live"] = live
         # a unit it makes is one of this read's, though the watch hears of its state file only by the next read
-        if adopt_running(live):
+        if adopt_running(live if heard is None or UNITS in heard else {s: live[s] for s in moved if s in live}):
             COMMON.pop("names", None)
     live = COMMON["live"]
     if heard is None or STATUSLINES in heard or "inputs" not in COMMON:
-        inputs = WATCH.read(STATUSLINES, statusline_inputs)
+        inputs = WATCH.read(STATUSLINES, lambda: statusline_inputs(memo))
         contexts, before = context_use(inputs), COMMON.get("contexts", {})
         again |= {s for s in contexts.keys() | before.keys() if contexts.get(s) != before.get(s)}
         COMMON.update(inputs=inputs, contexts=contexts)
@@ -3002,30 +3121,31 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
     for key in keys:
         if key in again:
             try:
-                with WATCH.reading(key):
-                    view, digest = kept_view(key, live, memo)
-                    read = view and with_live(view, live, contexts, jobs, COMMON["unread"], memo), digest
+                read = WATCH.read(key, lambda key=key: unit_row(key, live, contexts, jobs, memo))
                 if key in STALE and looking.unanswered:
                     STALE[key] = STALE.pop(key)  # the last in line: what it had stands until the answer comes
                 else:
                     ROWS[key] = read
                     STALE.pop(key, None)
-            except OSError as e:
-                print(f"listing {state_file(key)}: {e}", file=sys.stderr, flush=True)
+            except Exception as e:  # whatever this one unit is read from, the others stay on the rail
+                if UNLISTED.get(key) != (why := f"{type(e).__name__}: {e}"):  # it is read again at every round until it reads
+                    UNLISTED[key] = why
+                    print(f"listing {state_file(key)}: {why}", file=sys.stderr, flush=True)
                 STALE.pop(key, None)
                 ROWS.pop(key, None)
                 WATCH.dirty.add(key)
                 continue
+            UNLISTED.pop(key, None)
         row, digest = ROWS[key]
         if rows is not None and key in rows and rows[key] != ROWS[key]:
             print(f"the disk watch heard nothing of a change to unit {key}: a look it does not listen for", file=sys.stderr, flush=True)
         if row:
             units.append(dict(row))
             details[key] = digest
-    gone = (KEPT.keys() | ROWS.keys()) - set(keys)
+    gone = (KEPT.keys() | ROWS.keys() | UNLISTED.keys()) - set(keys)
     if heard is None and not part:  # and what units shared that none reads any more, and the answers none asked for
         gone |= {r for r in WATCH.held if type(r) is tuple and r[0] == "shared" and r[1] not in memo}
-        for key in BEHIND.prune():
+        for key in BEHIND.prune():  # each of KEPT_SHARED was asked for anew
             WATCH.users.pop(("behind", key), None)
             if key[0] == "pane":
                 PANES_HELD.pop(key[1], None)
@@ -3033,12 +3153,20 @@ def read_changed(heard: set | None) -> tuple[dict, dict[str, str]]:
         KEPT.pop(key, None)
         STATES.pop(key, None)
         ROWS.pop(key, None)
+        UNLISTED.pop(key, None)
         WATCH.drop(key)
+        WATCH.drop(("shared", (key, "trackers")))
     WATCH.settled()
     limits = [{**row, **COMMON["plans"].get(row["account"], {})} for row in usage(COMMON["inputs"])]
     return {"units": rail_order(units), "usage": limits, "spender": COMMON["spender"],
             "agent_hours": (hours := COMMON["agent_hours"]) and hours | {"purposes": COMMON["purposes"]},
             "judged": COMMON["judged"]}, details
+
+
+def unit_row(key: str, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, list[dict]], memo: dict) -> tuple[dict | None, str | None]:
+    """A unit as ROWS holds it."""
+    view, digest = kept_view(key, live, memo)
+    return view and with_live(view, live, contexts, jobs, COMMON["unread"], memo), digest
 
 
 def unit_names() -> list[str]:
@@ -3067,7 +3195,7 @@ def unit_read(key: str) -> dict | None:
         if key in STALE and looking.unanswered:  # no digest, so that a tab given this is told again once the answers are in
             ROWS[key] = ROWS[key][0], None
         view = view or found_view(key, live, memo)
-        return view and with_live(view, live, context_use(statusline_inputs()), session_jobs(running_jobs(), live), jobs_unread(), memo)
+        return view and with_live(view, live, context_use(statusline_inputs(memo)), session_jobs(running_jobs(), live), jobs_unread(), memo)
 
 
 def with_live(view: dict, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, list[dict]],
@@ -3105,9 +3233,12 @@ def kept_view(key: str, live: dict[str, dict], memo: dict) -> tuple[dict | None,
     seen = unit_inputs(key, live, memo)
     if (hit := KEPT.get(key)) and hit[0] == seen:
         return hit[1:]
-    view = unit_view(key, live, memo)
+    with WATCH.building():
+        view = unit_view(key, live, memo)
     if view is None and key in live and adopt_running({key: live[key]}):
-        seen, view = unit_inputs(key, live, memo), unit_view(key, live, memo)
+        seen = unit_inputs(key, live, memo)
+        with WATCH.building():
+            view = unit_view(key, live, memo)
     digest = view and hashlib.sha1(json.dumps([view[k] for k in DETAIL], sort_keys=True).encode()).hexdigest()
     view = view and {**view, "digest": digest}
     KEPT[key] = seen, view, digest
@@ -3122,17 +3253,27 @@ def unit_inputs(key: str, live: dict[str, dict], memo: dict) -> tuple:
     """Everything unit_view reads a unit from, as cheaply as a change shows: a stamp for each file, and the value of
     what the units share (the registry, the trackers, the tickets the session committed on). It may hold more than unit_view reads,
     which costs a build too many, but never less, which would keep a view gone stale."""
-    at, data, plan = unit_plan(key)
-    if data is None:
+    at, plan, trackers = once(memo, (key, "trackers"), lambda: trackers_read(key, memo))
+    if plan is None:
         return (at,)
-    session, roots, files, dirs = plan
-    return (at,
-            tuple((root, is_dir(root), tracker_reads(tracker_of(agent, memo), session and session_tickets(agent, session, memo), root, data),
-                   is_file(board)) for root, agent, board in roots),
+    session, _, files, dirs = plan
+    return (at, trackers,
             tuple((stamp_once(f, memo), watched(record)) for f, record in files),
             tuple(page_dir_inputs(*d, memo) for d in dirs),
             live.get(session) if session else None,
             session and transcript_inputs(session, memo))
+
+
+def trackers_read(key: str, memo: dict) -> tuple[tuple | None, tuple | None, tuple]:
+    """A unit's state file (its stamp, the paths it names), and what the unit's view reads of each tracker its pages sit in: a
+    reader of the trackers and the logs of its own, so that a ticket no page or commit of the unit names has the unit read
+    again no more than any other file does."""
+    at, data, plan = unit_plan(key)
+    if data is None:
+        return at, None, ()
+    session, roots, _, _ = plan
+    return at, plan, tuple((root, is_dir(root), tracker_reads(tracker_of(agent, memo), session and session_tickets(agent, session, memo), root, data),
+                            is_file(board)) for root, agent, board in roots)
 
 
 def tracker_reads(tracker: Tracker | None, committed: list[str] | None, root: str, data: dict) -> tuple | None:
@@ -3215,22 +3356,21 @@ CWDS: dict[Path, tuple] = {}
 
 
 def transcript_inputs(session: str, memo: dict) -> tuple:
-    """A session's transcript, and those its resume command is read from: the stamp of each, what its adapter reads
-    beside it, and the directory each records with whether it is there, which the command goes to."""
-    path = transcripts.get(session)
-    if (at := path and stamp(path)) is None:
-        path = transcript(session, memo)
-        at = path and stamp(path)
-    written = []
-    for p in transcripts_of(session, memo):
-        p_at = at if p == path else stamp(p)
+    """What a unit's view reads of its session's transcripts: the newest and what it says, the directory each records with
+    whether it is there, and the one the session is resumed from, with the command that does. What they say rather than their
+    stamps: a transcript grows at every step of a turn, and mostly says what it did."""
+    said, written = transcript_read(session, memo), []
+    paths = transcripts_of(session, memo)
+    for p in paths:
         hit = CWDS.get(p)
         adapter = hit[2] if hit else front_end.of(p)
-        rests = p_at, adapter.beside(p)
+        rests = stamp(p), adapter.beside(p)
         if not hit or hit[0] != rests:
             hit = CWDS[p] = rests, adapter.started_in(p)[0], adapter
-        written.append((str(p), *rests, hit[1], bool(hit[1]) and is_dir(hit[1])))
-    return path and str(path), at, tuple(written)
+        written.append((str(p), hit[1], bool(hit[1]) and is_dir(hit[1])))
+    last = front_end.newest(paths) if len(paths) > 1 else next(iter(paths), None)
+    path, adapter = transcripts.get(session), last and CWDS[last][2]
+    return path and str(path), said, tuple(written), last and (str(last), adapter.resume_in_a_shell(session, adapter.home_of(last)))
 
 
 WATCHED: dict[str, tuple] = {}
@@ -3427,6 +3567,7 @@ def listing(directory: Path) -> bytes:
 
 LISTING = """<!doctype html><meta charset="utf-8"><title>__TITLE__</title>
 <link rel="stylesheet" href="/static/tokens.css">
+<script src="/static/schemes.js"></script>
 <style>
   body { margin: 0; padding: 3rem 2rem; background: var(--ground); color: var(--body); font: 15px/1.6 "IBM Plex Mono", ui-monospace, monospace; }
   h1 { font: 600 17px/1.4 Newsreader, Georgia, serif; margin: 0 0 1rem; }
@@ -3510,6 +3651,12 @@ def tmux(command: str, *args: str, given: str | None = None, env: dict[str, str]
         raise PermissionError(f"tmux {command}: {REVIEW_SAYS}")
     return subprocess.run([*tmux_server_command(), command, *args], input=given, env=tmux_env(env),
                           capture_output=True, text=True, check=False, timeout=10)
+
+
+def unformatted(text: str) -> str:
+    """Text for an argument tmux expands as a format, to come out as it is: `#S` in it would be the session's name, and
+    `#(...)` a command to run."""
+    return text.replace("#", "##")
 
 
 def tmux_env(env: dict[str, str] | None = None) -> dict[str, str]:
@@ -3780,6 +3927,19 @@ def under_way(kind: str, keeps: type, body: dict) -> tuple[int, dict]:
     return 200, {"ok": True}
 
 
+NAME_MAX = 255
+"""The bytes a file's name may have, on every file system the hub meets."""
+
+
+def shortened(name: str, most: int) -> str:
+    """The name in at most that many bytes, cut before its suffix, which says what the file is."""
+    if len(name.encode()) <= most:
+        return name
+    suffix = Path(name).suffix
+    suffix = suffix if len(suffix.encode()) < 20 else ""
+    return name.removesuffix(suffix).encode()[:most - len(suffix.encode())].decode(errors="ignore") + suffix
+
+
 def drop(key: str | None, name: str, data: bytes) -> tuple[int, dict]:
     """A file pasted or dropped into a unit's box, or, with no unit, into the first prompt of a session to start, saved
     where the session can read it, under the name it had."""
@@ -3789,13 +3949,15 @@ def drop(key: str | None, name: str, data: bytes) -> tuple[int, dict]:
     stem = re.sub(r"[^\w.+-]+", "-", Path(name).name).strip(".-") or "pasted"  # a path typed bare, with no quoting
     directory.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    path = directory / f"{stamp}-{stem}"
-    n = 1
-    while path.exists():  # several files of one name in one second
-        n += 1
-        path = directory / f"{stamp}-{n}-{stem}"
-    path.write_bytes(data)
-    return 200, {"path": str(path)}
+    for n in itertools.count(1):
+        lead = f"{stamp}-" if n == 1 else f"{stamp}-{n}-"
+        path = directory / (lead + shortened(stem, NAME_MAX - len(lead)))
+        try:
+            with path.open("xb") as f:  # made here or refused: several files of one name come in one second, and at once
+                f.write(data)
+        except FileExistsError:
+            continue
+        return 200, {"path": str(path)}
 
 
 # --------------------------------------------------------------------------
@@ -4251,7 +4413,7 @@ def start_form() -> dict:
     """What the form that starts a session offers (--help, GET /api/start)."""
     last = read_json(STATE / "last-start.json")
     kept = read_json(STATE / "project-starts.json")
-    starts = {path: picked for path, picked in kept.items() if isinstance(picked, dict)} if isinstance(kept, dict) else {}
+    starts = {path: with_harness(picked) for path, picked in kept.items() if isinstance(picked, dict)} if isinstance(kept, dict) else {}
     shown, hidden = profiles()
     projects = recent_projects()
     listed = {p["path"] for p in projects}
@@ -4260,13 +4422,19 @@ def start_form() -> dict:
                  for path, picked in starts.items() if path not in listed and os.path.isdir(path)]
     projects = sorted(({**p, **({"last": starts[p["path"]]} if p["path"] in starts else {})} for p in projects), key=lambda p: -p["at"])
     return {"projects": projects, "profiles": shown, "hidden": hidden,
-            **offered_by(default := front_end.running("")), "others": [
-                {**offered_by(a), "claims": front_end.base_harness.ADAPTERS[name].MODELS} for name, a in front_end.SHOWN.items() if a is not default],
-            "last": last if isinstance(last, dict) else {}, "home": str(HOME)}
+            "harnesses": [offered_by(name, adapter) for name, adapter in front_end.SHOWN.items()],
+            "last": with_harness(last) if last and isinstance(last, dict) else {}, "home": str(HOME)}
 
 
-def offered_by(adapter) -> dict:
-    return {"name": adapter.NAME, "accounts": adapter.ACCOUNTS, "models": adapter.OFFERED, "efforts": adapter.EFFORTS, "modes": adapter.MODES}
+def with_harness(picked: dict) -> dict:
+    """What a start picked, as kept: a hub that kept no base harness started each on the one its model runs on."""
+    return {"harness": front_end.running(str(picked.get("model") or "")).name, **picked}
+
+
+def offered_by(name: str, adapter) -> dict:
+    return {"id": name, "name": adapter.NAME, "accounts": adapter.ACCOUNTS,
+            "models": [{"name": model, "efforts": efforts} for model, efforts in adapter.OFFERED.items()],
+            "efforts": adapter.EFFORTS, "modes": adapter.MODES}
 
 
 def move_targets() -> dict:
@@ -4295,7 +4463,7 @@ def profiles() -> tuple[list[dict], list[dict]]:
     except FileNotFoundError:
         here = {account_of(a): front_end.at(a).label(a) for a in accounts() if front_end.at(a).ACCOUNTS and front_end.at(a).has_run(a)}
         found = [{"name": name, "dir": a, "paths": [], "colour": COLOURS[i % len(COLOURS)],
-                  "default": a == account_of(front_end.own_home()), "hidden": False} for i, (a, name) in enumerate(sorted(here.items()))]
+                  "default": a == account_of(front_end.default().home()), "hidden": False} for i, (a, name) in enumerate(sorted(here.items()))]
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         print(f"{PROFILES} declares no profiles the hub can read ({e!r}); the start form offers none", file=sys.stderr, flush=True)
         return [], []
@@ -4325,26 +4493,30 @@ def recent_projects() -> list[dict]:
 
 
 def start(body: dict) -> tuple[int, dict]:
-    """Start a session on the base harness its model runs on, in a new tmux window, with its first prompt typed once it is
-    idle, or handed over on the command line where the base harness picks the session's id at that prompt."""
-    project = Path(str(body.get("project") or "")).expanduser()
+    """Start a session on the base harness picked, else the one its model runs on, in a new tmux window, with its first
+    prompt typed once it is idle, or handed over on the command line where the base harness picks the session's id at that prompt."""
+    project = expanded(str(body.get("project") or ""))
     if not project.is_absolute() or not project.is_dir():
         return 400, {"error": f"{project} is no directory to start a session in" if str(project) != "." else "no project"}
     picked = {k: str(body.get(k) or "") for k in CHOICES}
     if picked["model"] and not MODEL_NAME.fullmatch(picked["model"]):
         return 400, {"error": f"{picked['model']!r} is no model name"}
-    adapter = front_end.running(picked["model"])
-    account = account_of(adapter.ACCOUNTS and body.get("account") or front_end.own_home(picked["model"]))
+    harness = str(body.get("harness") or "")
+    if harness and harness not in front_end.SHOWN:
+        return 400, {"error": f"{harness!r} is no base harness the hub starts"}
+    adapter = front_end.running(picked["model"], harness)
+    account = account_of(adapter.ACCOUNTS and body.get("account") or adapter.home())
     if adapter.ACCOUNTS and not is_account(account):
         return 400, {"error": f"{account} is no account of this host's"}
-    for k, allowed in (("effort", adapter.EFFORTS), ("mode", adapter.MODES)):
+    efforts = adapter.OFFERED.get(picked["model"], adapter.EFFORTS)
+    for k, allowed, on in (("effort", efforts, picked["model"] and f" on {picked['model']}"), ("mode", adapter.MODES, "")):
         if picked[k] and picked[k] not in allowed:
-            return 400, {"error": f"{picked[k]!r} is no {k} {adapter.NAME} takes"}
+            return 400, {"error": f"{picked[k]!r} is no {k} {adapter.NAME} takes{on}"}
     prompt = body.get("prompt") or ""
     if not isinstance(prompt, str):
         return 400, {"error": "the prompt is no text"}
     if adapter.NAMES_ITS_SESSIONS and not prompt.strip():
-        return 400, {"error": f"{adapter.NAME} makes a session at its first prompt, so a start on {picked['model']} takes one"}
+        return 400, {"error": f"{adapter.NAME} makes a session at its first prompt, so a start on it takes one"}
     session = str(uuid.uuid4())
     command = adapter.started(session, Path(account), picked, prompt)
     if not starting.acquire(timeout=START_QUEUE):
@@ -4354,10 +4526,11 @@ def start(body: dict) -> tuple[int, dict]:
     finally:
         starting.release()
     if answer.get("pane"):
-        write_json(STATE / "last-start.json", {"account": account, **picked})
+        kept = {"harness": adapter.name, "account": account, **picked}
+        write_json(STATE / "last-start.json", kept)
         starts = read_json(STATE / "project-starts.json")
         starts = starts if isinstance(starts, dict) else {}
-        write_json(STATE / "project-starts.json", {**starts, str(project): {"account": account, **picked, "at": time.time()}})
+        write_json(STATE / "project-starts.json", {**starts, str(project): {**kept, "at": time.time()}})
     return code, answer
 
 
@@ -4371,7 +4544,7 @@ def resume(body: dict) -> tuple[int, dict]:
         return 400, {"error": "the loose pages are of no session" if session == LOOSE else why}
     if why := elsewhere_refusal(session):
         return 409, {"error": why}
-    if host := fork_sources().get(session):
+    if (host := fork_sources().get(session)) and not released_here(session):
         return 409, {"error": f"this host keeps the session's transcript only as the copy a fork of it started from; it is {host}'s to resume"}
     if not starting.acquire(blocking=False):
         return 409, {"error": BUSY}
@@ -4452,7 +4625,7 @@ def launch(session: str, cwd: Path, adapter, command: str, prompt: str, ask: str
         loaded = f"hub-loaded-{session}"
         command = f"type _direnv_hook >/dev/null 2>&1 && _direnv_hook; {shlex.join(tmux_server_command())} wait-for -S {loaded}; {command}"
         shell = tmux("show-options", "-gv", "default-shell").stdout.strip() or "/bin/sh"
-        made = ["-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-c", str(cwd), "-n", cwd.name or "/"]
+        made = ["-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-c", unformatted(str(cwd)), "-n", unformatted(cwd.name or "/")]
         run_in = ["--", shell, "-ic", f"{command}; exec {shlex.quote(shell)} -i"]
         # A window opened by a client attached to no session takes that client's environment, which would be the
         # hub's own: run from the server's, it gets what a window opened in tmux gets.
@@ -5118,7 +5291,7 @@ def move_profile(body: dict) -> tuple[int, dict]:
     session = str(body["unit"])
     if why := id_refusal(session):
         return 400, {"error": "the loose pages are of no session" if session == LOOSE else why}
-    to = Path(str(body.get("to") or "")).expanduser()
+    to = expanded(str(body.get("to") or ""))
     if not to.is_absolute() or not is_account(to):
         return 400, {"error": f"{to} is no profile of this host's"}
     if not starting.acquire(blocking=False):
@@ -5137,11 +5310,11 @@ def move_profile(body: dict) -> tuple[int, dict]:
             return 409, {"error": f"the hub started the session in tmux pane {pane}, where it has not registered"}
         if (entry := registry().get(session)) and (why := closed(session, entry)):
             return 409, {"error": why}
-        local = adapter.bring(source, Path(account))
-        os.utime(local)  # copy2 kept the source's time; the copy is what the session continues from
         others = [d for d in (left / PAGES / session, *page_dirs(session)) if account_of(d.parents[1]) != account]
         if pages := next((d for d in others if d.is_dir()), None):
             shutil.copytree(pages, Path(account) / PAGES / session, dirs_exist_ok=True)
+        local = adapter.bring(source, Path(account))  # after the pages: with it there, the session runs under the target already
+        os.utime(local)  # copy2 kept the source's time; the copy is what the session continues from
         transcripts[session] = local
         print(f"moved {session} from {left} to {account}", file=sys.stderr, flush=True)
         code, answer = resumed(session, str(body.get("ask") or ""))
@@ -5228,11 +5401,12 @@ def released_here(session: str) -> tuple[dict, dict] | None:
 
 def take_over(session: str) -> str | None:
     """Take over a session another host released to this one, where a copy holds that release and this host's own
-    transcripts do not hold the session but as one it released itself since: its transcript and its agents' copied into
+    transcripts do not hold the session but as one it released itself since, or as the copy a fork of it started from: its transcript and its agents' copied into
     this host's own `projects/`, its page directory into its own `session-pages/`, and its unit as the releasing host
     kept it. The host it was taken from, or None where nothing was taken. Called under `starting`."""
     mine = release_beside(transcript(session, {}))
-    if own_transcripts(session) and not mine:
+    sources = fork_sources()
+    if own_transcripts(session) and not mine and session not in sources:
         return None
     best = released_here(session)
     if not best or (mine and best[1]["at"] <= mine["at"]):
@@ -5241,15 +5415,17 @@ def take_over(session: str) -> str | None:
     if not (account := own_account(found["account"])):
         print(f"not taking over {session}: it ran under ~/{found['account']}, which is no account of this host's", file=sys.stderr, flush=True)
         return None
-    local = front_end.of(found["transcript"]).bring(found["transcript"], account)
     if (pages := found["copy"].root / found["account"] / PAGES / session).is_dir():
         shutil.copytree(pages, account / PAGES / session, dirs_exist_ok=True)
+    local = front_end.of(found["transcript"]).bring(found["transcript"], account)  # after the pages: with it here, none is taken again
     if said["unit"] and said["unit"].get("key") == session:
         with lock:
             save(said["unit"])
         OPENED.update(Path(m["path"]) for m in said["unit"].get("members", []) if m.get("path") and m.get("agent"))
     for path in own_transcripts(session):  # the session is this host's again
         path.with_name(session + RELEASE).unlink(missing_ok=True)
+    if sources.pop(session, None):
+        write_json(STATE / "fork-sources.json", sources)
     transcripts[session] = local
     try:
         front_end.base_harness.arrived(session, found["copy"].root / front_end.base_harness.IN_A_HOME)
@@ -5613,6 +5789,7 @@ def unreachable_page(host: str, read: float | None, why: str, slow: bool) -> byt
 UNREACHABLE_PAGE = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="hub-unreachable" content="__HOST__"><title>__SILENT__</title>
 <link rel="stylesheet" href="/static/tokens.css">
+<script src="/static/schemes.js"></script>
 <style>
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--ground); color: var(--body);
     font: 15px/1.6 Newsreader, Georgia, serif; }
@@ -5735,7 +5912,7 @@ def no_page(h: "Handler") -> bool:
 
 def typed_dir(asked: str) -> bool:
     """Whether a path typed into the start form, ~ expanded, is a directory here."""
-    return bool(asked) and Path(asked).expanduser().is_dir()
+    return bool(asked) and expanded(asked).is_dir()
 
 
 def unit_answer(key: str) -> tuple[int, dict]:
@@ -5861,21 +6038,22 @@ ROUTES = (
           it counts none."""),
     Route("GET", "/api/start", lambda h: (200, start_form()),
           doc="""what the form that starts a session offers: {"projects": [{"path", "agent", "at",
-          "last"?}], "profiles", "hidden", "name", "accounts", "models", "efforts", "modes", "others", "last", "home"}, a
+          "last"?}], "profiles", "hidden", "harnesses", "last", "home"}, a
           project's "at" when a session last ran in it, its "last" what its last start here picked
-          ({"account", "model", "effort", "mode", "at"}); "profiles" those a start is offered under
+          ({"harness", "account", "model", "effort", "mode", "at"}); "profiles" those a start is offered under
           (~/.config/container-hub/profiles.json), each {"name",
-          "dir", "paths", "colour", "default"}, and "hidden" those it is not; "name" to "modes"
-          the default base harness and what it takes, "accounts" whether a profile is picked for it,
-          and "others" the same of each other one, with "claims", the patterns of the models it
-          runs; "last" what the last
+          "dir", "paths", "colour", "default"}, and "hidden" those it is not; "harnesses"
+          the base harnesses, the default first, each {"id", "name", "accounts", "models",
+          "efforts", "modes"}: "accounts" whether a profile is picked for it, "models" those offered, each
+          {"name", "efforts"}, and "efforts" what its default model and any other may take; "last" what the last
           start on this host picked, "home" the home directory a project's path shows as ~."""),
     Route("GET", "/api/dir?path=", lambda h: (200, {"dir": typed_dir(h.query().get("path", [""])[0])}),
           doc="""{"dir"}: whether the path, ~ expanded, is a directory here, which puts it ahead of the
           projects the form finds by what was typed."""),
     Route("POST", "/api/start", lambda h: start(h.json()), token=True,
-          doc="""{"project", "account"?, "model"?, "effort"?, "mode"?, "prompt"?, "ask"?}, from the hub tab with
-          its X-Hub-Token: start a session on the base harness its model runs on; an empty choice is
+          doc="""{"project", "harness"?, "account"?, "model"?, "effort"?, "mode"?, "prompt"?, "ask"?}, from the
+          hub tab with its X-Hub-Token: start a session on the base harness whose id "harness" is, else
+          the one its model runs on; an empty choice is
           that one's own default, and "ask" names
           the request in /events' launch events, as it does for /api/resume, /api/move-profile and /api/fork. Answers
           {"unit", "view", "pane"}; 409 {"error": why, "pane"?, "unit"?} where it did not start, or
@@ -6028,7 +6206,9 @@ ROUTES = (
           answering for one that is down"""),
     Route("GET", TRELLIS_PATH + "/<name>", lambda h: h.trellis()),
     Route("GET", "/static/tokens.css", lambda h: h.house_tokens(),
-          doc="""the house tokens: the one palette every page the hub writes links."""),
+          doc="""the house tokens and every colour scheme: the one palette every page the hub writes links."""),
+    Route("GET", "/static/schemes.js", lambda h: h.send(200, house_css.SCRIPTS["schemes"].read_bytes(), "text/javascript; charset=utf-8"),
+          doc="""what every page the hub writes wears its colour scheme by."""),
     Route("GET", "/static/fonts/<name>", lambda h: h.send(*house_font(h.rest)),
           doc="""the house fonts: `fonts.css` and the files it names."""),
     Route("GET", "/static/streams.js", lambda h: h.send(200, STREAMS.read_bytes().replace(b"__KEEPALIVE__", str(KEEPALIVE).encode()),
@@ -6111,6 +6291,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_page(self, page: bytes, ctype: str = "text/html; charset=utf-8") -> None:
         """A page the hub tab may frame."""
+        ctype = html_type(page) if ctype == "text/html" else ctype
         self.send(200, with_links_caught(page), ctype)
 
     def send_json(self, obj, code: int = 200, headers: dict | None = None) -> None:
@@ -6252,7 +6433,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(502, f"trellis could not be served: {e}".encode(), "text/plain")
 
     def house_tokens(self) -> None:
-        self.send(200, TOKENS.read_bytes(), "text/css; charset=utf-8")
+        self.send(200, house_css.house_tokens().encode(), "text/css; charset=utf-8")
 
     def stand_in(self) -> None:
         view = unit_read(urllib.parse.unquote(self.rest))
@@ -6570,12 +6751,26 @@ def view_digest() -> dict:
 
 
 def view_digest_of(view: dict, details: dict[str, str]) -> dict:
-    index = rail_index(view)
-    numbers = {"usage": index.pop("usage"), "spender": index.pop("spender", None), "agent_hours": index.pop("agent_hours", None),
-               "accounts": account_names(view), "rows": {u["unit"]: {k: u.pop(k) for k in ROW} for u in index["units"]}}
-    units = sorted(({k: v for k, v in u.items() if k != "number"} for u in index["units"]), key=lambda u: u["unit"])
-    index = [units, index.get("judged")]
+    global ROW_DIGESTS
+    ROW_DIGESTS = held = {u["unit"]: row_digest(u) for u in view["units"]}
+    numbers = {"usage": view["usage"], "spender": view.get("spender"), "agent_hours": view.get("agent_hours"),
+               "accounts": account_names(view), "rows": {key: rows for key, (_, _, rows) in held.items()}}
+    index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("judged")]
     return {"index": hashlib.sha1(json.dumps(index, sort_keys=True).encode()).hexdigest(), "numbers": numbers, "units": details}
+
+
+ROW_DIGESTS: dict[str, tuple[dict, str, dict]] = {}
+"""Each unit as view_digest_of last digested it, unnumbered, with the digest of its row of the rail's index but for its
+numbers (ROW), and those: a round digests the units it read again alone."""
+
+
+def row_digest(unit: dict) -> tuple[dict, str, dict]:
+    unit = {**unit, "number": None}
+    if (held := ROW_DIGESTS.get(unit["unit"])) and held[0] == unit:
+        return held
+    row = rail_index({"units": [unit]})["units"][0]
+    numbers = {k: row.pop(k) for k in ROW}
+    return unit, hashlib.sha1(json.dumps(row, sort_keys=True).encode()).hexdigest(), numbers
 
 
 ROW = ("context", "visited", "needs_you", "agent_opened_at")
@@ -6800,45 +6995,73 @@ class Watch:
         print(f"watching the disk by reading it every {PACE:g} s: {why}", file=sys.stderr, flush=True)
 
     def heard(self) -> set | None:
-        """The readers to read again, as the notices since the last read say, with the users of what they share: None
-        for every one."""
+        """The readers to read again, as the notices since the last read say, with the users of what they share that is
+        no longer what it was: None for every one."""
         if not self.on:
             return None
         self.drain()
         self.fresh.clear()
-        while grown := {u for r in self.dirty for u in self.users.get(r, ())} - self.dirty:
-            self.dirty |= grown
-        whole, dirty = self.whole, self.dirty - {OWN_CODE}
-        self.whole, self.dirty = False, self.dirty & {OWN_CODE}  # which is watch_step's to take
+        whole, dirty, code = self.whole, self.dirty - {OWN_CODE}, self.dirty & {OWN_CODE}
+        self.whole = False
+        try:
+            if not whole:
+                dirty = self.read_shared(dirty)
+        finally:
+            self.dirty = code  # which is watch_step's to take
+        self.settled()
         self.reads += bool(whole or dirty)
         return None if whole else dirty
+
+    def read_shared(self, dirty: set) -> set:
+        """The readers in `dirty` that are no shared value and no answer, with those that asked for one that is another now: each shared
+        value named there is read again here, and one that is what it was, as after a write that changes nothing it is
+        read from, has nobody read again."""
+        for key in PASSING.keys() & KEPT_SHARED.keys():
+            BEFORE[key] = KEPT_SHARED.pop(key)
+        again: set = set()
+        while dirty:
+            keys = [r[1] for r in dirty if type(r) is tuple and r[0] == "shared"]
+            again |= {r for r in dirty if type(r) is not tuple or r[0] not in ("shared", "behind")}
+            self.dirty = {u for r in dirty if type(r) is tuple and r[0] == "behind" for u in self.users.get(r, ())}
+            for key in KEPT_SHARED.keys() & keys:  # all let go before any is read, which may ask for another of them
+                BEFORE[key] = KEPT_SHARED.pop(key)
+            for key in READ_BY.keys() & keys:
+                try:
+                    once(KEPT_SHARED, key, READ_BY[key])  # which has its users read again where it changed
+                except Exception:  # as the read of each unit that asks for it finds, and says
+                    self.dirty |= self.users.get(("shared", key), set())
+            dirty = self.dirty - again
+        return again
 
     def used(self, shared) -> None:
         """The reader under way asked for what units share: read again once it changes."""
         if (reader := getattr(looking, "reader", None)) is not None and self.on:
             self.users.setdefault(shared, set()).add(reader)
 
-    def read(self, reader, read):
-        """read(), listening for changes to what it looked at, as `reader`'s."""
-        with self.reading(reader):
-            return read()
-
     @contextmanager
-    def reading(self, reader):
-        """The block, listening for changes to what it looked at, as `reader`'s."""
-        if not self.on:
-            yield
-            return
-        outer, looking.reader = getattr(looking, "reader", None), reader
+    def building(self):
+        """The block builds a view of what unit_inputs has read already, and asks for what units share as no reader of it."""
+        outer, looking.reader = getattr(looking, "reader", None), None
         try:
-            with recording() as looks:
-                yield
+            yield
         finally:
             looking.reader = outer
+
+    def read(self, reader, read):
+        """read(), listening for changes to what it looked at, as `reader`'s."""
+        if not self.on:
+            return read()
+        outer = getattr(looking, "reader", None), getattr(looking, "current", None)
+        looking.reader, looking.current = reader, (looks := Looks())
+        try:
+            got = read()
+        finally:
+            looking.reader, looking.current = outer
         self.keep(reader, looks)
+        return got
 
     def settled(self) -> None:
-        """The read is done: the readers of each directory first watched while it ran are read once more."""
+        """A read is done: the readers of each directory first watched while it ran are read once more."""
         for d in self.fresh:
             self.dirty |= self.readers_of(d)
         self.fresh.clear()
@@ -6880,19 +7103,23 @@ class Watch:
         self.held.pop(reader, None)
         self.seen.pop(reader, None)
         self.users.pop(reader, None)
+        if type(reader) is tuple and reader[0] == "shared":
+            for held in (KEPT_SHARED, READ_BY, BEFORE, PASSING):
+                held.pop(reader[1], None)
         for users in self.users.values():
             users.discard(reader)
         self.dirty.discard(reader)
 
     def listen(self, path: str, names: str | None) -> tuple[str, str, bool] | None:
         """Watch what a look was of: the directory a name sits in or a listing lists, or, where it is not there, the
-        nearest directory above it for the name that is missing. None for one this user may not read."""
+        nearest directory above it for the name that is missing. None for one this user may not read, and for a path no
+        file can be at: a name in it too long, or a link in it to itself."""
         d, name, pattern = (path, names, True) if names is not None else (*os.path.split(path), False)
         while d not in self.wds:
             try:
                 wd = self.notices.add(d)
             except OSError as e:
-                if e.errno == errno.EACCES:
+                if e.errno in (errno.EACCES, errno.ENAMETOOLONG, errno.ELOOP):
                     return None
                 if e.errno not in (errno.ENOENT, errno.ENOTDIR) or os.path.dirname(d) == d:
                     raise
@@ -7103,7 +7330,7 @@ SCRIPT = Path(__file__).resolve()
 CODE = (SCRIPT, HERE / "diffview", *ADAPTER_CODE, *SKILL_CODE)
 TAB = HERE / "container-hub.html"
 STREAMS = HERE / "container-hub-streams.js"
-PAGE_CODE = (TAB, STREAMS, HERE / "diffview.html", TOKENS, FONTS / "fonts.css", TOKENS.with_name("keys.js"))
+PAGE_CODE = (TAB, STREAMS, HERE / "diffview.html", TOKENS, *sorted(house_css.SCHEMES.glob("*.css")), FONTS / "fonts.css", *house_css.SCRIPTS.values())
 """The pages' code, which the hub reads at each request: a change to it is told to every event stream (tell_code)."""
 LOADED = tuple(map(stamp, CODE))
 LISTENING = "CONTAINER_HUB_LISTENING"
@@ -7438,7 +7665,7 @@ def open_pages(args: Open) -> int:
             say(f"no file at {path.resolve()}, so nothing opens")
             missing = 1
             continue
-        own = bool(hub) and (target == f"{hub}/" or target.startswith(f"{hub}/u/"))
+        own = bool(hub) and (target.rstrip("/") == hub or target.startswith(f"{hub}/u/"))
         if status and not own:
             asked, answer = hub_ask("POST", "/api/open", {"target": target, "cwd": os.getcwd()}
                                     | ({"session": session} if session else {}) | ({"lane": args.lane} if args.lane else {}))
@@ -7455,6 +7682,8 @@ def open_pages(args: Open) -> int:
             elif asked:
                 why = taken.get("error") or ""
                 say(f"the container hub at {SOCKET} refused it ({asked}{': ' + why if why else ''}), so xdg-open opens it")
+            else:
+                say(f"the container hub at {SOCKET} took it and has not answered yet, so xdg-open opens it")
         subprocess.Popen(["xdg-open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return missing
 

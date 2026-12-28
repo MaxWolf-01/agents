@@ -55,6 +55,7 @@ def test_the_first_rail_has_each_session_as_the_registry_has_it_now(w: InProcess
     w.registered(STAYS, at=w.clock.now - 60, name="moved", cwd=w.home)
     w.registered(BEGINS, cwd=w.home)
     hub = started(w)
+    assert hub.STALE, "started from the read that was kept, which it would let go of, and read everything, where it fails on one"
     # but for what only the read of its page and its transcript says of a session come back: what it asks, and what a close would cut off
     said = lambda view: {u["unit"]: {k: v for k, v in u.items() if u["unit"] != RESUMED or k not in ("asks", "runs")} for u in view["units"]}
     first = said(hub.hub_view())

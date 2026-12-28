@@ -53,15 +53,12 @@ def test_an_empty_file_an_old_page_starts_its_history_from_is_a_text_and_an_unre
 # --- the page's colours
 
 
-def test_every_colour_of_the_page_is_a_token_or_a_role(diffview: ModuleType) -> None:
+def test_every_colour_of_the_page_is_a_token(diffview: ModuleType) -> None:
     text = diffview.TEMPLATE.read_text()
     colour = re.compile(r"#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b|\b(?:ok)?(?:lab|lch)\(|\b(?:rgba?|hsla?|hwb|color|light-dark)\(", re.I)
     named = re.compile(r"(?<![\w-])(?:white|black|gr[ae]y|silver|red|maroon|orange|yellow|gold|olive|lime|green|teal|cyan|aqua|blue|navy|purple|fuchsia|magenta|pink|brown|beige)(?![\w-])", re.I)
-    roles = re.search(r":root \{\n(?:  --[a-z]+: light-dark\(#\w+, #\w+\);\n)+(?:  --(?:add|del): var\(--\w+\);\n)+\}", text)
-    assert set(re.findall(r"--(\w+):", roles[0])) == {"faint", "add", "del", "red", "orange", "yellow", "green", "cyan", "blue", "purple", "magenta"}
-    rest = text.replace(roles[0], "")
-    styles = re.sub(r"/\*.*?\*/", "", "".join(re.findall(r"<style>(.*?)</style>", rest, re.S)), flags=re.S)
-    assert colour.findall(rest) == [] and named.findall(styles) == []
+    styles = re.sub(r"/\*.*?\*/", "", "".join(re.findall(r"<style>(.*?)</style>", text, re.S)), flags=re.S)
+    assert colour.findall(text) == [] and named.findall(styles) == []
 
 
 # --- what wakes a watcher

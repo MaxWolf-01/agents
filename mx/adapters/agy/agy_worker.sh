@@ -65,7 +65,11 @@ harness_prepare() {
         esac
     done
     ln -s "$view" "$config/plugins/mx"
-    printf -- '---\nname: dispatch-worker\ndescription: Works one dispatched ticket, unattended.\nmainAgent: true\n---\n%s\n\n%s\n' \
+    # An agent file with no tools list gets agy's chat set (read_file, search_web, ...), no shell and no file writes;
+    # the list gives it the file and shell tools and web search, and none of agy's own subagents, messages, tasks or
+    # schedules, which mx's own primitives do.
+    printf -- '---\nname: dispatch-worker\ndescription: Works one dispatched ticket, unattended.\nmainAgent: true\ntools: [%s]\n---\n%s\n\n%s\n' \
+        "read_file, write_file, edit_file, run_command, search_web" \
         "$(cat "$prompt_file")" "$asking_rule" > "$config/agents/dispatch-worker.md"
     jq -n --arg into "$here/$run_id.session" '{session: {PreInvocation: [{type: "command", timeout: 10,
         command: "id=$(jq -r .rootConversationId) && echo \"$id\" > \($into | @sh)"}]}}' > "$config/hooks.json"

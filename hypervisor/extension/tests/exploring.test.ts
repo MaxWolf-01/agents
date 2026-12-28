@@ -274,10 +274,10 @@ test("with the hypervisor's TUI open, hv explore types the command into its pane
 	const calls = path.join(dir, "tmux.calls");
 	const started = path.join(dir, "open.calls");
 	mkdirSync(open);
-	writeFileSync(path.join(open, "tmux"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${calls}"\n`, { mode: 0o755 });
+	writeFileSync(path.join(open, "tmux"), `#!/bin/sh\n[ "$1" = list-panes ] && { echo "%4 exec zsh"; echo "%7 node pi-coding-agent/cli.js"; exit 0; }\nprintf '%s\\n' "$*" >> "${calls}"\n`, { mode: 0o755 });
 	const run = await hvExplore(["20", "the", "news"], [recorder, started], open);
 	assert.equal(run.code, 0, run.out);
-	assert.deepEqual(readFileSync(calls, "utf8").trimEnd().split("\n"), ["has-session -t =hypervisor:=hv", "send-keys -t =hypervisor:=hv -l /explore 20 the news", "send-keys -t =hypervisor:=hv Enter"]);
+	assert.deepEqual(readFileSync(calls, "utf8").trimEnd().split("\n"), ["send-keys -t %7 -l /explore 20 the news", "send-keys -t %7 Enter"]);
 	assert.equal(existsSync(started), false);
 });
 
