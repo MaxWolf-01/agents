@@ -172,9 +172,10 @@ def test_a_run_started_behind_a_shell_has_checks_that_can_be_interrupted(tmp_pat
 
 
 @pytest.mark.starts_process
-def test_a_check_that_never_ends_fails_by_name_and_the_others_run(tmp_path: Path) -> None:
-    (tmp_path / "test_stuck.py").write_text(STUCK)
-    run = subprocess.run(full_path_run(tmp_path, tmp_path, "JOBS=1", "CHECK_LIMIT=3"), cwd=ROOT, capture_output=True, text=True, timeout=300)
+@pytest.mark.parametrize("marked", ["", "@pytest.mark.user_systemd"], ids=["contained", "in the stage outside"])
+def test_a_check_that_never_ends_fails_by_name_and_the_others_run(tmp_path: Path, marked: str) -> None:
+    (tmp_path / "test_stuck.py").write_text(STUCK.replace("@pytest.mark.full_path", f"@pytest.mark.full_path\n{marked}"))
+    run = subprocess.run(full_path_run(tmp_path, tmp_path, "JOBS=1", "CHECK_LIMIT=5"), cwd=ROOT, capture_output=True, text=True, timeout=300)
     assert run.returncode != 0 and "::test_that_never_ends - " in run.stdout, run.stdout
     log = (tmp_path / "test.log").read_text()
     assert "1 failed, 3 passed" in log and "in test_that_never_ends" in log
