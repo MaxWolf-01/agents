@@ -122,11 +122,13 @@ function filter(q: Queue): Part[] {
 }
 export const queueView = (q: Queue): Part[] => (q.view === "plan" ? planView(q) : nextView(q));
 
+/** What is picked on the home where the queue is, which no repo is named. */
+export const QUEUE = "\u0000queue";
 /** The home's first entry, there while anything waits, an item let go or an appointment included. */
-export function queueEntry(q: Pick<Queue, "all" | "read" | "now">, picked: boolean): El<{ queue: true }>[] {
+export function queueEntry(q: Pick<Queue, "all" | "read" | "now">, picked: boolean): El<{ pick: string }>[] {
   if (!holds(q)) return [];
   const list = waiting(q.all), next = nextOf(list).length;
-  return [h("button", { className: `queue-entry${picked ? " current" : ""}`, do: { queue: true },
+  return [h("button", { className: `queue-entry${picked ? " current" : ""}`, do: { pick: QUEUE },
     title: `${list.length} wait on you, ${list.filter((i) => i.place).length} of them judged: the few to start now first, the rest one key away. ctrl+alt+space opens it over any view` },
   h("span", { textContent: "waiting on you" }), h("span", { className: next ? "q new" : "q", textContent: next ? `${next} now · ${list.length}` : list.length || "" })), h("div", { className: "sep" })];
 }

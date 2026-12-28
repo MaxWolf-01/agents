@@ -16,6 +16,8 @@ export interface Member {
   by: string;
   agent?: boolean;
   closed: boolean;
+  /** When it was last minimized. */
+  closed_at?: number;
   lane: Lane;
   /** Why it refuses to be framed, where it does. */
   tab?: string | null;
@@ -359,4 +361,27 @@ export interface StartOffer {
   last: Partial<Picked>;
   /** The home directory there. */
   home: string;
+}
+
+/** A page a scheduled job rewrites and names in its run log. */
+export interface Report {
+  job: string;
+  page: string;
+  title: string;
+  group: string;
+  last_run: { at: number; outcome: string | null; reason: string | null };
+  changed: number | null;
+  /** Those of the last `days`, as the looks are. */
+  changes: number[];
+  looked: number | null;
+  looks: number[];
+  fresh: boolean;
+  /** Now, and as it stood at the last look. */
+  headline: [label: string, value: string | number][] | null;
+  was: [label: string, value: string | number][] | null;
+}
+/** /api/reports, and what a look answers. */
+export interface Reports {
+  days: number;
+  reports: Report[];
 }

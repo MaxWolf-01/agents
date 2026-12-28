@@ -15,11 +15,11 @@ import * as Queueview from "./queueview.ts";
 import { h, plain } from "./view.ts";
 import * as Rows from "./rows.ts";
 import * as Bar from "./viewbar.ts";
-import { ACT_ICONS, icon, placeIcon, QUEUE_ICONS } from "./icons.ts";
-import { contextUse, label as labelled, limitsList, rings } from "./limits.ts";
+import { ACT_ICONS, icon, QUEUE_ICONS } from "./icons.ts";
+import { contextUse, limitsList, rings } from "./limits.ts";
 import * as Finding from "./finding.ts";
 import { mark, paneRefusal, silent, stateShown } from "./sessions.ts";
-import { agentHours, dollarsExplained, givenBack, HOURS_UI, unheard } from "./hours.ts";
+import { dollarsExplained, givenBack, HOURS_UI, unheard } from "./hours.ts";
 import * as Start from "./start.ts";
 import { inkOf, pickRow, profileList, projectList } from "./startview.ts";
 import * as Box from "./box.ts";
@@ -27,8 +27,9 @@ import * as Sent from "./sent.ts";
 import { runsBlock } from "./runs.ts";
 import * as Insert from "./insert.ts";
 import * as Place from "./place.ts";
+import { homeShown, homeView } from "./home.ts";
 import { mount } from "./mount.ts";
-import { ago as agoAt, WEEK } from "./times.ts";
+import { ago as agoAt } from "./times.ts";
 import { merged, NOT_READ, shownOf, vid, visitedAt, withNumbers } from "./reading.ts";
 
 const RESTART = "__RESTART__"; // the hub writes in the command that brings it back
@@ -1827,10 +1828,7 @@ $("rail").addEventListener("keydown", (e) => {
 
 // ---- the homepage: with no unit selected, the sessions by project, one project in view at a time
 
-// A project is the repository its sessions work in, as the hub names it (a unit's repo); the sessions outside any form
-// one more, which has nowhere to start a session and no board. Only the shown accounts' sessions are in state.units.
-const live = (u) => u.session && u.state !== "ended" && !u.dismissed;
-let homeProject = localStorage.getItem("hub:home:project"); // the project picked last in this browser, by its repo
+let homeProject = localStorage.getItem("hub:home:project"); // what was picked last in this browser (home.ts)
 let homeWhole = false; // the picked project's every session and ticket unfolded, until another is picked
 let numbersOpen = false; // the fold of numbers, closed at every load
 const atHome = () => !current && !(boardOpen && boardOf());
@@ -1841,166 +1839,55 @@ function goHome() {
   if ($("work").contains(document.activeElement)) document.activeElement.blur(); // a page out of sight takes no keys
 }
 
-// The 15 midnights that bound the last 14 days, today's included.
-function midnights() {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  d.setDate(d.getDate() - 13);
-  return [...Array(15)].map((_, i) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + i) / 1000);
-}
-// A session's start is its unit's first page the hub still keeps (a unit's first): the hub records no start of its own.
-const startedPerDay = (units, at = midnights()) => at.slice(0, -1).map((day, i) => units.filter((u) => u.first >= day && u.first < at[i + 1]).length);
-const tally = (xs) => [...Map.groupBy(xs, (x) => x)].map(([k, v]) => [k, v.length]).sort((a, b) => b[1] - a[1]);
-
-function projectsOf(units) {
-  const groups = Map.groupBy(units.filter((u) => u.session && !u.found), (u) => u.repo || "");
-  return [...groups].map(([repo, us]) => {
-    const byLast = us.toSorted((a, b) => (b.last ?? 0) - (a.last ?? 0));
-    const week = us.filter((u) => u.last > now() - WEEK);
-    return { repo, name: repo || "no repo", live: byLast.filter(live), rest: byLast.filter((u) => !live(u)).slice(0, 6),
-      latest: byLast[0].last ?? 0, week: week.length, board: byLast.find((u) => u.board)?.board ?? null,
-      boardUnit: byLast.find((u) => u.board)?.unit, perDay: startedPerDay(us),
-      trees: tally(week.map((u) => u.tree).filter(Boolean)).slice(0, 6), tickets: tally(week.flatMap((u) => u.worked_on ?? [])).slice(0, 8) };
-  }).sort((a, b) => b.live.length - a.live.length || b.latest - a.latest);
-}
-
-// Redrawn on every render, and put in only when something on it changed; the button the keyboard is on keeps it, as long
-// as the new page has one that reads the same. A time the ticker moves on is no change.
+// Redrawn on every render, and put in only when something on it changed; the button the keyboard is on keeps it, as long as the new page has
+// one that reads the same. The queue draws in an element of its own, which this moves over and never rebuilds.
 let homeDrawn = "";
-const homeSig = (n) => n.outerHTML.replace(/(data-at="[^"]*">)[^<]*/g, "$1");
+const reading = (el) => el.outerHTML.replace(/(data-at="[^"]*">)[^<]*/g, "$1");
+const homeNow = () => ({ units: state.units, picked: homeProject, whole: homeWhole, numbers: numbersOpen, queue: { all: queued, read }, reports, hours: hoursNow(),
+  silent: silentHosts().map((x) => x.host), names: read.accounts ?? {}, targets, now: now() });
 function drawHome() {
   document.body.classList.toggle("at-home", atHome());
   if (!atHome() || phone()) return;
   readReports();
-  const h = builder(document), P = projectsOf(state.units);
-  if (homeProject === QUEUE && Queueview.holds(queueNow())) return drawQueueHome(h, P);
-  const p = homeProject === REPORTS && reports?.length ? null
-    : P.find((x) => x.repo === homeProject) ?? P.toSorted((a, b) => b.latest - a.latest)[0] ?? (reports?.length ? null : undefined);
-  const page = p !== undefined ? homeOf(h, P, p) : h("div", { className: "home" }, h("p", { className: "none" },
-    "No session to show yet. ", h("button", { className: "start", textContent: "start a session", onclick: () => openStarter() })));
-  if (homeSig(page) === homeDrawn) return;
-  homeDrawn = homeSig(page);
-  const on = $("home").contains(document.activeElement) ? homeSig(document.activeElement) : null;
+  const view = homeView(homeNow()), shown = homeShown(view);
+  if (shown === homeDrawn) return;
+  homeDrawn = shown;
+  const page = mount(view, onHome), focus = $("home").contains(document.activeElement) ? document.activeElement : null;
+  const inQueue = queueRoot.contains(focus), on = focus && !inQueue ? reading(focus) : null;
+  page.querySelector(".queue-slot")?.replaceWith(queueRoot);
+  page.querySelector(".numbers")?.addEventListener("toggle", (e) => (numbersOpen = e.target.open));
   $("home").replaceChildren(page);
-  if (on) [...page.querySelectorAll("button, a")].find((e) => homeSig(e) === on)?.focus({ preventScroll: true });
+  if (inQueue && queueRoot.isConnected) focus.focus();
+  if (on) [...page.querySelectorAll("button, a")].find((e) => reading(e) === on)?.focus({ preventScroll: true });
 }
-
-// The queue picked: in the right pane, an element of its own the queue draws, which the home's own redraw
-// moves over and never rebuilds.
-const queueEntry = (picked) => Queueview.queueEntry(queueNow(), picked).map((part) => mount(part, () => {
-  homeProject = QUEUE;
-  localStorage.setItem("hub:home:project", QUEUE);
+function onHome(what, e) {
+  if ("go" in what) return frameUnit(what.go);
+  if ("start" in what) return openStarter(what.start);
+  if ("board" in what) return openBoard(what.board, what.of);
+  if ("look" in what) return seen(what.look);
+  if ("pick" in what) {
+    homeProject = what.pick;
+    homeWhole = false;
+    localStorage.setItem("hub:home:project", what.pick);
+  } else if ("whole" in what) homeWhole = what.whole;
+  else return onHours(what, e);
   render();
-}));
-function drawQueueHome(h, P) {
-  const page = h("div", { className: "home" }, h("nav", { className: "plist", ariaLabel: "projects" }, ...queueEntry(true), ...P.map(pickOf(h, null)),
-    ...reportsEntry(h, P, false)), h("section", { className: "pane queue-slot" }));
-  if (homeSig(page) !== homeDrawn || !queueRoot.isConnected) {
-    homeDrawn = homeSig(page);
-    const had = queueRoot.contains(document.activeElement) ? document.activeElement : null;
-    page.querySelector(".queue-slot").replaceWith(queueRoot);
-    $("home").replaceChildren(page);
-    had?.focus();
-  }
 }
 
-function homeOf(h, P, p) {
-  if (!p) return h("div", { className: "home" }, h("nav", { className: "plist", ariaLabel: "projects" }, ...queueEntry(false), ...P.map(pickOf(h, p)), ...reportsEntry(h, P, true)),
-    reportsPane(h), ...hoursPanel(), numbers(h));
-  const pick = pickOf(h, p);
-  const shown = Math.min(6, p.live.length);
-  const behind = [p.live.length > shown && `${p.live.length - shown} more live`, p.rest.length && "ended",
-    p.trees.length + p.tickets.length > 0 && "tickets"].filter(Boolean).join(", ");
-  const whole = h("button", { className: "q link more", textContent: homeWhole ? "fold" : behind, onclick: () => { homeWhole = !homeWhole; render(); } });
-  return h("div", { className: "home" },
-    h("nav", { className: "plist", ariaLabel: "projects" }, ...queueEntry(false), ...P.map(pick), ...reportsEntry(h, P, false)),
-    h("section", { className: "pane" },
-      h("div", { className: "top" }, h("div", {}, h("h2", { textContent: p.name }),
-        h("div", { className: "q", textContent: `${p.live.length} live · ${p.week} active in 7 days` })), sparkline(h, p)),
-      h("div", { className: "foot" },
-        ...(p.repo ? [h("button", { className: "start", textContent: "start a session here", onclick: () => openStarter(p.repo) })] : []),
-        ...(p.board ? [h("button", { className: "q link", textContent: "board", onclick: () => openBoard(p.board, p.boardUnit) })] : [])),
-      homeWhole ? projectWhole(h, p) : h("div", { className: "rows" }, ...p.live.slice(0, shown).map((u) => sessionRow(h, u)),
-        ...(p.live.length ? [] : [h("div", { className: "q", textContent: "no live session" })])),
-      ...(homeWhole || behind ? [h("div", { className: "foot" }, whole)] : [])),
-    ...hoursPanel(), numbers(h));
-}
-
-const pickOf = (h, p) => (x) => h("button", { className: x === p ? "current" : "",
-  onclick: () => { homeProject = x.repo; homeWhole = false; localStorage.setItem("hub:home:project", x.repo); render(); } },
-  h("span", { textContent: x.name }), h("span", { className: "q", textContent: x.live.length || "" }));
-
-// ---- the reports: every page a scheduled job rewrites and names in its job run log line (run-log --page), the
-// home's last entry. The look is a click on a report's "seen", which the hub keeps as a line in ~/logs/looks.jsonl.
-
-const REPORTS = "\u0000reports"; // homeProject while the reports are picked, which no repo is named
 let reports = null; // the hub's reports (/api/reports), as last read
-let reportDays = 14; // how many days back their changes and looks go, as the hub said
 let reportsRead = 0; // when they were, in ms: read again at home once a minute has passed, and after a look
 function readReports() {
   if (Date.now() - reportsRead < 60_000) return;
   reportsRead = Date.now();
-  hubFetch("/api/reports").then((r) => (r.ok ? r.json() : null)).then((d) => { if (d) { ({ reports, days: reportDays } = d); render(); } }, () => {});
+  hubFetch("/api/reports").then((r) => (r.ok ? r.json() : null)).then((d) => { if (d) { reports = d; render(); } }, () => {});
 }
-function reportsEntry(h, P, picked) {
-  if (!reports?.length) return [];
-  const fresh = reports.filter((r) => r.fresh).length;
-  return [...(P.length ? [h("div", { className: "sep" })] : []),
-    h("button", { className: picked ? "current" : "",
-      onclick: () => { homeProject = REPORTS; localStorage.setItem("hub:home:project", REPORTS); render(); } },
-    h("span", { textContent: "reports" }),
-    h("span", { className: fresh ? "q new" : "q", textContent: fresh || "", title: `${fresh} changed since you looked` }))];
-}
-
-function reportsPane(h) {
-  const fresh = reports.filter((r) => r.fresh).length;
-  return h("section", { className: "pane reports" },
-    h("div", { className: "top" }, h("div", {}, h("h2", { textContent: "reports" }),
-      h("div", { className: "q", textContent: `${fresh} changed since you looked · ${reports.length} reports` }))),
-    ...[...Map.groupBy(reports, (r) => r.group)].flatMap(([group, rs]) => [h("h3", { textContent: group }), ...rs.map((r) => reportRow(h, r))]),
-    h("div", { className: "q legend" }, `the last ${reportDays} days: a tick per change, `, h("i", { className: "tick" }), "one you have not looked at since, a dot per look"));
-}
-
-// What the report says now: its last run's failure, else its headline beside what it was at the last look.
-function reportSays(h, r) {
-  if (r.last_run.outcome === "fail") return h("span", { className: "q what failed", textContent: `last run failed: ${r.last_run.reason ?? ""}` });
-  const was = new Map(r.was ?? []);
-  return h("span", { className: "q what" }, ...(r.headline ?? []).flatMap(([label, value], i) => [
-    ...(i ? [" · "] : []),
-    was.has(label) && was.get(label) !== value ? h("b", { textContent: `${was.get(label)} → ${value}` }) : `${value}`, ` ${label}`]));
-}
-
-// The last days the hub sends: a tick per change, in the accent where no look came after it, and a dot per look.
-function reportStrip(h, r) {
-  const W = 200, t1 = now(), t0 = t1 - reportDays * 86400, x = (t) => (2 + ((t - t0) / (t1 - t0)) * (W - 4)).toFixed(1);
-  const svg = h("div", { className: "days", title: `the last ${reportDays} days: ${r.changes.length} changes, ${r.looks.length} looks` });
-  svg.innerHTML = `<svg viewBox="0 0 ${W} 22" preserveAspectRatio="none" aria-hidden="true"><line class="base" x1="0" x2="${W}" y1="13.5" y2="13.5"/>`
-    + r.changes.map((t) => `<line class="chg${r.looked == null || t > r.looked ? " unseen" : ""}" x1="${x(t)}" x2="${x(t)}" y1="2" y2="13"/>`).join("")
-    + r.looks.map((t) => `<circle class="look" cx="${x(t)}" cy="18" r="2.6"/>`).join("") + "</svg>";
-  return svg;
-}
-
-function reportRow(h, r) {
-  const fresh = r.fresh;
-  const justNow = r.looked != null && now() - r.looked < 120;
-  const seen = h("button", { className: "seen", dataset: { job: r.job }, title: "you looked at it now: the next change marks it again",
-    onclick: async () => {
-      const answer = await post(home, "/api/look", { job: r.job });
-      if (answer.ok) { ({ reports, days: reportDays } = answer); reportsRead = Date.now(); render(); }
-    } }, mount(placeIcon(justNow ? "check" : "eye", "1.1em")), "seen");
-  const when = (label, at) => { const el = h("span", { className: "ago", textContent: at ? ago(at) : "never" }); if (at) el.dataset.at = at; return [label, el]; };
-  return h("div", { className: `rrow${fresh ? "" : " quiet"}` },
-    h("span", { className: "rmark", dataset: { fresh }, title: fresh ? "changed since you last looked" : "nothing new since you looked" }),
-    h("div", { className: "name" },
-      h("a", { className: "t", href: "/f" + r.page.split("/").map(encodeURIComponent).join("/"), target: "_blank", textContent: r.title, title: r.page }),
-      reportSays(h, r)),
-    reportStrip(h, r),
-    h("span", { className: "q when" }, ...when("changed ", r.changed), " · ", ...when("looked ", r.looked)), seen);
+async function seen(job) {
+  const answer = await post(home, "/api/look", { job });
+  if (answer.ok) { reports = answer; reportsRead = Date.now(); render(); }
 }
 
 // ---- what waits on you (queue.ts, queueview.ts), in the home under its first entry and over any view
 
-const QUEUE = "\u0000queue"; // homeProject while the queue is picked, which no repo is named
 const Q = {
   view: localStorage.getItem("hub:queue:view") === "plan" ? "plan" : "next", // the few to start now, or the matrix to plan on
   project: "", sel: null, open: false, last: null,
@@ -2210,7 +2097,7 @@ function drawQueue(force = false) {
   const focus = document.activeElement, at = [focus?.selectionStart, focus?.selectionEnd];
   if (!force && focus?.matches?.("textarea") && (overlay.contains(focus) || queueRoot.contains(focus))) return;
   if (force) queued = queueItems();
-  const atHomeQueue = atHome() && homeProject === QUEUE && queueRoot.isConnected, shown = `${Queueview.shownOf(queueNow())}${Q.open}${atHomeQueue}`;
+  const atHomeQueue = atHome() && homeProject === Queueview.QUEUE && queueRoot.isConnected, shown = `${Queueview.shownOf(queueNow())}${Q.open}${atHomeQueue}`;
   if (!force && shown === queueDrawn) return;
   queueDrawn = shown;
   // the keyboard stays with the list it was in, whatever of it was redrawn
@@ -2225,72 +2112,14 @@ function drawQueue(force = false) {
   document.querySelectorAll(":is(.q-drow, .q-card).current").forEach((r) => r.scrollIntoView({ block: "nearest" }));
 }
 
-// When a session last finished a turn, which the rail's ticker moves on as it does the rail's.
-function agoOf(h, u) {
-  const el = h("span", { className: "q ago", textContent: u.last ? ago(u.last) : "" });
-  if (u.last) el.dataset.at = u.last;
-  return el;
-}
-
-// A session's row goes into its unit, as its row on the rail does.
-function sessionRow(h, u) {
-  const row = h("button", { className: `srow${live(u) ? "" : " quiet"}`, title: `session ${u.session}`, onclick: () => frameUnit(u.unit) },
-    markNow(u), h("span", { className: "t", textContent: u.title }), agoOf(h, u));
-  return row;
-}
-
-// Everything of a project: every live session, the latest set aside or ended, the week's ticket trees and tickets.
-function projectWhole(h, p) {
-  const chips = (xs) => h("div", { className: "chips" }, ...xs.map(([t, n]) => h("span", { textContent: t, title: `${n} session${n === 1 ? "" : "s"} this week` })));
-  return h("div", { className: "detail" },
-    h("div", {}, h("h3", { textContent: "live sessions" }), ...(p.live.length ? p.live.slice(0, 30).map((u) => sessionRow(h, u)) : [h("div", { className: "q", textContent: "none" })]),
-      ...(p.live.length > 30 ? [h("div", { className: "q", textContent: `${p.live.length - 30} more on the rail` })] : [])),
-    ...(p.rest.length ? [h("div", {}, h("h3", { textContent: "set aside or ended, latest" }), ...p.rest.map((u) => sessionRow(h, u)))] : []),
-    ...(p.trees.length + p.tickets.length ? [h("div", {},
-      ...(p.trees.length ? [h("h3", { textContent: "ticket trees this week" }), chips(p.trees)] : []),
-      ...(p.tickets.length ? [h("h3", { textContent: "tickets worked on this week" }), chips(p.tickets)] : []))] : []));
-}
-
-// Every figure but the picked project's sparkline, in one fold: the hub's starts per day by account first, then the
-// rest.
-function numbers(h) {
-  const units = state.units.filter((u) => u.session && !u.found), L = units.filter(live);
-  const fig = (label, ...kids) => h("figure", {}, h("h3", { textContent: label }), ...kids);
-  const name = (u) => h("button", { className: "one", textContent: u.title, title: `session ${u.session}`, onclick: () => frameUnit(u.unit) });
-  const bars = (rows, max, className = "bars") => h("div", { className }, ...rows.flatMap(([what, n, tone, shown]) => [
-    typeof what === "string" ? h("span", { className: "q one", textContent: what, title: what }) : name(what),
-    toned(h("div", { className: "bar" }, h("i", { style: `width:${100 * n / max}%` })), tone),
-    h("span", { className: "q", textContent: shown ?? n })]));
-  const toned = (el, tone) => { if (tone) el.dataset.tone = tone; return el; };
-  const or = (rows, none, draw) => (rows.length ? draw(rows) : h("div", { className: "q", textContent: none }));
-  const models = tally(L.map((u) => u.context?.model).filter(Boolean)), hosts = tally(L.map((u) => u.host));
-  const contexts = L.filter((u) => u.context).sort((a, b) => b.context.used_percentage - a.context.used_percentage);
-  const tone = (pct) => (pct < 50 ? null : pct < 75 ? "ahead" : "over"); // as a session's meter on the rail has it
-  const idle = L.filter((u) => u.state === "idle" && u.last).sort((a, b) => a.last - b.last).slice(0, 5);
-  const down = silentHosts().map((x) => x.host);
-  const d = h("details", { className: "numbers", open: numbersOpen }, h("summary", { className: "q", textContent: "numbers" }),
-    h("div", { className: "band" }, startsByAccount(h, units),
-      fig("live sessions per model", or(models, "none reports its model", (r) => bars(r, r[0][1])))),
-    h("div", { className: "grid" },
-      fig("context in use, per live session", or(contexts, "no live session reports its context", (r) =>
-        bars(r.map((u) => [u, u.context.used_percentage, tone(u.context.used_percentage), `${Math.floor(u.context.used_percentage)}%`]), 100, "bars ctx"))),
-      fig("idle the longest", or(idle, "no live session is idle", (r) =>
-        h("div", { className: "idle" }, ...r.flatMap((u) => [agoOf(h, u), name(u)])))),
-      fig("live sessions per host", or(hosts, "none", (r) => bars(r, r[0][1])),
-        ...(down.length ? [h("div", { className: "q", textContent: `${down.join(", ")} did not answer` })] : []))));
-  d.ontoggle = () => (numbersOpen = d.open);
-  return d;
-}
-
 // ---- the agent hours by week (hours.ts)
 
 let hoursUi = HOURS_UI;
-const drawnHours = (found) => mount(agentHours(found, hoursUi, (path) => `${base(found.host)}/f${path.split("/").map(encodeURIComponent).join("/")}`), onHours);
-function hoursPanel() {
+function hoursNow() {
   const found = read.agent_hours;
-  if (!found) return [];
+  if (!found) return null;
   if (hoursUi.asked && !unheard(found.purposes, hoursUi.asked)) hoursUi = { ...hoursUi, asked: 0 };
-  return [drawnHours(found)];
+  return { found, ui: hoursUi, address: (path) => `${base(found.host)}/f${path.split("/").map(encodeURIComponent).join("/")}` };
 }
 function onHours(what, e) {
   if (what.turn) return turnHours();
@@ -2328,46 +2157,8 @@ async function sortPurposes(host) {
   render();
 }
 
-// Sessions started per day over the last 14 days, every project's, a bar a day stacked by account in its profile's colour.
-function startsByAccount(h, units, W = 480, H = 96) {
-  const accounts = [...new Set(units.map((u) => u.account))].sort(), at = midnights();
-  const per = accounts.map((a) => startedPerDay(units.filter((u) => u.account === a), at));
-  const sums = at.slice(0, -1).map((_, i) => per.reduce((x, c) => x + c[i], 0)), top = Math.max(1, ...sums), bw = W / 14;
-  const colours = accounts.map((a) => Place.profileOf({ targets, names: {} }, units.find((u) => u.account === a).host, a).colour);
-  const fill = (k) => colours[k] ? `var(--profile-${colours[k]})` : "var(--muted)";
-  const plot = h("div");
-  plot.innerHTML = `<svg viewBox="0 0 ${W} ${H + 24}" role="img" aria-label="sessions started per day, by account">`
-    + `<line x1="0" x2="${W}" y1="${H}" y2="${H}" stroke="var(--edge)"/>`
-    + sums.map((sum, i) => {
-      let y = H;
-      return per.map((c, k) => {
-        const tall = c[i] / top * (H - 20);
-        y -= tall;
-        return c[i] ? `<rect x="${i * bw + 4}" y="${y}" width="${bw - 8}" height="${Math.max(0, tall - 1)}" rx="2" fill="${fill(k)}" data-k="${k}" data-n="${c[i]}"><title></title></rect>` : "";
-      }).join("") + (sum ? `<text x="${i * bw + bw / 2}" y="${y - 6}" text-anchor="middle">${sum}</text>` : "")
-        + `<text x="${i * bw + bw / 2}" y="${H + 15}" text-anchor="middle">${new Date(at[i] * 1000).getDate()}</text>`;
-    }).join("") + "</svg>";
-  for (const r of plot.querySelectorAll("rect[data-k]")) r.firstChild.textContent = `${label(accounts[r.dataset.k] ?? "")}: ${r.dataset.n}`;
-  return h("figure", {}, h("h3", { textContent: "sessions started per day, last 14 days, every project" }), plot,
-    h("div", { className: "legend q" }, ...accounts.map((a, k) => h("span", {}, h("i", { style: `background:${fill(k)}` }), label(a ?? "")))));
-}
-
-// The sessions started in the project per day over the last 14 days, a bar a day, scaled to its busiest.
-function sparkline(h, p) {
-  const top = Math.max(1, ...p.perDay), days = midnights(), day = (at) => new Date(at * 1000).toLocaleDateString([], { day: "numeric", month: "short" });
-  const fig = h("figure", { className: "started", title: `sessions started per day in ${p.name}: ${p.perDay.join(" ")}` },
-    h("div", { className: "q", textContent: "started, last 14 days" }), h("div"),
-    h("div", { className: "q range" }, h("span", { textContent: day(days[0]) }), h("span", { textContent: day(days[13]) })));
-  fig.children[1].innerHTML = `<svg viewBox="0 0 168 40" preserveAspectRatio="none" role="img">`
-    + p.perDay.map((n, i) => `<rect x="${i * 12 + 1}" y="${40 - Math.max(1, n / top * 39)}" width="10" height="${Math.max(1, n / top * 39)}" rx="1.5" fill="${n ? "var(--muted)" : "var(--edge)"}"/>`).join("")
-    + "</svg>";
-  fig.querySelector("svg").setAttribute("aria-label", `sessions started per day in ${p.name}`);
-  return fig;
-}
-
 // ---- the statusline's numbers, as the hub read them from what the statusline keeps
 
-const span = (className, textContent, title) => Object.assign(document.createElement("span"), { className, textContent, ...(title && { title }) });
 // The rings beside "hub"; a click on them opens every limit over the list, and esc or a click elsewhere puts it away.
 function showLimits(open = $("usage").hidden) {
   $("usage").hidden = !open;
@@ -2377,7 +2168,6 @@ function showLimits(open = $("usage").hidden) {
 $("limits").onclick = () => showLimits();
 document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#limits, #usage")) showLimits(false); }, true);
 
-const label = (account) => labelled(read.accounts ?? {}, account);
 function drawUsage() {
   const plans = { usage: read.usage ?? [], spender: read.spender, accounts: accounts(), hidden: hiddenAccounts, names: read.accounts ?? {}, now: now() };
   $("limits").replaceChildren(...rings(plans).map((r) => mount(r)));
