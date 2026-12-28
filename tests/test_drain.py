@@ -968,6 +968,8 @@ def test_the_hypervisor_is_told_once_of_what_others_changed_and_once_a_plan_that
     assert len(desktop.paid) == 2
     assert "max set agy/gemini: rate 0.0 -> 1000000.0" in change and 'max set the prompt to "mostly videos"' in change
     assert "rate 0.0 -> 3.0" not in change and f"{BUDGET} is open and nothing is left to do on it" in dry
+    # The words by which the hypervisor's harness adds a skill's text to a message (hypervisor/extension/src/skills.ts).
+    assert all(message.endswith(", by your skill drain.") for message in (change, dry))
 
 
 def test_a_drain_whose_commands_all_fail_says_so_and_starts_nothing(desktop: Desktop) -> None:
