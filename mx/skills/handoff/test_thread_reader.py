@@ -248,22 +248,6 @@ def test_a_record_counts_from_when_it_was_written_and_one_that_does_not_parse_is
     assert "a kettle" in machine.given and "The second page" in machine.given and "The third page" not in machine.given
 
 
-def test_the_model_may_open_the_trackers_and_the_replies_whole_and_nothing_else(home: Path, machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
-    said(home, *LAMP_TALK, (5, "assistant", "z" * 5000))
-    opened = {}
-
-    def run(argv: list[str], **more: object) -> subprocess.CompletedProcess:
-        if argv[0] == str(reader.MODEL_RUNS):
-            assert "--bare" not in argv and argv.count("--reads") == 1
-            held = Path(argv[argv.index("--reads") + 1])
-            opened.update({str(p.relative_to(held)): p.read_text() for p in held.rglob("*") if p.is_file()})
-        return machine.run(argv, **more)
-    monkeypatch.setattr(subprocess, "run", run)
-    reader.read_session_of(OLD, reader.handoff_at(home.parent / "lamp" / "agent", *HANDOFF), AT + 20000.0, reader.Way(opens=True))
-    assert opened.keys() == {"replies.md", *(f"lamp/{name}" for name in machine.held if "deep" not in name)}
-    assert opened["lamp/tickets/lamp-dims.md"] == LAMP and "z" * 5000 in opened["replies.md"]
-
-
 ANYTHING = st.recursive(st.none() | st.integers() | st.text(), lambda inner: st.lists(inner, max_size=3) | st.dictionaries(st.text(), inner, max_size=3))
 PATHS = st.sampled_from(["~nobody-here/x", "~", "/" + "x" * 5000, "/etc/shadow/x", "~root/.ssh/id", "//", "~\ud800/x", "/root/x", "/dev/null/x", "/x\0y"])
 

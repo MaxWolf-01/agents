@@ -6,8 +6,9 @@
 """File a ticket for each thread the user raised in a context that has no home as its handoff is picked up.
 
 A model (READER.md is its system prompt) reads what the user typed in the context, the last thing the agent wrote before each
-of those messages, the turn records of its session page, with under each answer line the question it answers, the handoff, and the tracker of every project the context touched: where it worked, and the paths its tool
-calls name. Of a ticket it sees the title and the opening of the brief, of the rest of a tracker the titles.
+of those messages, the turn records of its session page, the handoff, and the tracker of every project the context touched:
+where it worked, and the paths its tool calls name. Under each line that answers a question or a to-do of the page stands that item.
+Of a ticket it sees the title and the opening of the brief, of the rest of a tracker the titles.
 
 Each thread it names becomes an open ticket in the tracker it belongs to, with the user's words, a priority and the reason for
 it. Until somebody has looked whether the ticket should be there, the tracker lets nobody claim it (`tracker new --unchecked`).
@@ -31,7 +32,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -54,7 +54,7 @@ from session_page import ANSWER_LINE, PAGE, Question, RecordError, ToDo, goes_on
 INSTRUCTIONS = Path(__file__).with_name("READER.md")
 MODEL_RUNS = Path(__file__).resolve().parents[1] / "model-runs" / "model-runs"
 TRACKER = Path(__file__).resolve().parents[1] / "tracker" / "tracker.py"
-MODEL = "claude-sonnet-5-6"  # of the five tried in agent/prototypes/what-a-handoff-has-to-carry/ANSWER.md, in the agent repo
+MODEL, EFFORT = "claude-sonnet-5-6", "low"  # of the five tried in agent/prototypes/what-a-handoff-has-to-carry/ANSWER.md, in the agent repo
 TIMEOUT_S = 300
 REPLY = 1200  # characters of what the agent wrote before each message
 OPENING = 260  # characters of a ticket's brief
@@ -62,23 +62,10 @@ RETIRED_DAYS = 40  # how long a ticket that left its tracker is still listed
 PICKED_UP = "Continue from "  # what the line a pickup starts on opens with, which no user worded
 QUOTED = re.compile(r'"[^"\n]+"|“[^”]+”|^>.*', re.M)
 WORD = re.compile(r"\w+")
-OPENING_FILES = """
-In the directory you run in, each tracker's files lie whole under its name (`<tracker>/tickets/<slug>.md`, `decisions/`, `research/`), and `replies.md` holds all the agent wrote.
-Before you name a thread, open the tickets that come closest to it and search the replies for it, and leave out a thread that has a home there or was finished.
-"""
 GAP = 4  # words the model may leave out of a quote in one place, as many as "um, like, you know": a clause is longer. In all it may leave out half as many as it keeps, or a few words picked from a message would pass
 NAMED = re.compile(r"(?<![\w.~/-])(?:~|/)[\w.@+/-]*[\w@+/-]")  # an absolute path in a text, short of the full stop of its sentence
 DOUBTS = {"yes": "the model takes it for that", "unsure": "the model is in doubt", "no": ""}  # by what the model says of a thread and that work
 HOME = re.compile(r"\$HOME(?=/)|\$\{HOME\}(?=/)")
-
-
-@dataclass(frozen=True)
-class Way:
-    """How a session is read. `tools/thread_reader_check.py` holds other ways against this one."""
-
-    effort: str = "low"
-    records: bool = True  # whether the model is given the turn records, and the question under each answer line
-    opens: bool = False  # whether it may open the trackers' files and the agent's replies whole
 
 
 @dataclass(frozen=True)
@@ -175,7 +162,7 @@ def shown_again(directory: Path) -> None:
 # ---- what the model is given -----------------------------------------------------
 
 
-def read_session_of(session: str, handoff: Handoff, at: float, way: Way = Way()) -> Found:
+def read_session_of(session: str, handoff: Handoff, at: float) -> Found:
     """What the model finds in the session as it stood at the time `at`, the trackers read as they stood then too."""
     home, transcript = next(((home, t) for home in homes() if (t := transcript_of(home, session))), (None, None))
     if transcript is None:
@@ -189,11 +176,9 @@ def read_session_of(session: str, handoff: Handoff, at: float, way: Way = Way())
             trackers[name] = tracker_of(repo, int(at))
         except Exception as e:  # it costs the reading no other project
             unread[name] = str(e)
-    replied = replies(entries)
-    lines = conversation(talk(typed, replied), records_of(session, home, projects.values(), entries, at) if way.records else [])
+    lines = conversation(talk(typed, replies(entries)), records_of(session, home, projects.values(), entries, at))
     given = "\n\n".join([*(tracker_text(*t) for t in trackers.items()), f"<handoff>\n{handoff.text.strip()}\n</handoff>", "<messages>\n" + "\n\n".join(lines) + "\n</messages>"])
-    whole = {f"{name}/{f}": text for name, t in trackers.items() for f, text in t.texts.items()} | {"replies.md": "\n\n".join(f"[{at:%Y-%m-%dT%H:%M}] {text}" for at, text in replied)}
-    answer, cost = ask(given, list(trackers), way.effort, whole if way.opens else {})
+    answer, cost = ask(given, list(trackers))
     ran_at = employers.ran_at(them, home, next(iter(worked_in(entries)), ""))
     held = {name: {*map(name_of, t.texts), *t.left} for name, t in trackers.items()}
     return Found(session, handoff, answer["threads"], them, ran_at, {name: projects[name] for name in trackers}, held, unread, typed, cost)
@@ -239,10 +224,10 @@ def record_at(path: Path, entries: list[dict]) -> Record:
                   tuple(item for item in (*turn.questions, *turn.todos) if isinstance(item, Question | ToDo)))
 
 
-def conversation(said: list[tuple[datetime, str, str]], records: list[Record]) -> list[str]:
+def conversation(spoken: list[tuple[datetime, str, str]], records: list[Record]) -> list[str]:
     """What was said and the records, as they came."""
     asked = {item.tag: item for record in records for item in record.items}
-    lines = [(line[0], shown(line, asked)) for line in said] + [(r.at, f'<record turn="{r.name}" written="{r.at:%Y-%m-%dT%H:%M}">\n{r.text}\n</record>') for r in records]
+    lines = [(line[0], shown(line, asked)) for line in spoken] + [(r.at, f'<record turn="{r.name}" written="{r.at:%Y-%m-%dT%H:%M}">\n{r.text}\n</record>') for r in records]
     return [text for _, text in sorted(lines, key=lambda line: line[0])]
 
 
@@ -354,26 +339,16 @@ def git(repo: Path, *args: str) -> str:
 # ---- the model -------------------------------------------------------------------
 
 
-def ask(given: str, projects: list[str], effort: str, opens: dict[str, str]) -> tuple[dict, float]:
-    """`opens` holds the texts the model may open, by the path it finds each under."""
-    about = ("--site", "thread-reader", "--kind", "understand", "--because", "first")
-    if not opens:
-        return answer_to(given, INSTRUCTIONS.read_text(), schema(projects), *about, effort=effort)
-    with tempfile.TemporaryDirectory(prefix="thread-reader-") as held:
-        for name, text in opens.items():
-            path = Path(held, name.lstrip("/"))
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, errors="replace")
-        return answer_to(given, INSTRUCTIONS.read_text() + OPENING_FILES, schema(projects), *about, effort=effort, reads=held)
+def ask(given: str, projects: list[str]) -> tuple[dict, float]:
+    return answer_to(given, INSTRUCTIONS.read_text(), schema(projects), "--site", "thread-reader", "--kind", "understand", "--because", "first")
 
 
-def answer_to(given: str, instructions: str, shape: dict, *about: str, effort: str = Way.effort, reads: str = "") -> tuple[dict, float]:
-    """What the model answers, and what that cost in USD. `about` tells `model-runs` what the run is, `reads` is the one directory it may read."""
-    may = ("--inherit", "nothing", "--no-hooks", "--reads", reads) if reads else ("--bare",)
+def answer_to(given: str, instructions: str, shape: dict, *about: str) -> tuple[dict, float]:
+    """What the model answers, and what that cost in USD. `about` tells `model-runs` what the run is."""
     done = subprocess.run(
-        [str(MODEL_RUNS), "run", *about, "--model", MODEL, "--effort", effort, *may, "--apart", "--unsaved", "--short-cache",
+        [str(MODEL_RUNS), "run", *about, "--model", MODEL, "--effort", EFFORT, "--bare", "--apart", "--unsaved", "--short-cache",
          "--timeout", str(TIMEOUT_S), "--json", "--schema", json.dumps(shape), "--system-prompt", instructions],
-        input=given, capture_output=True, text=True, errors="replace", cwd=reads or None)  # half a character, as a cut string ends in, is one no pipe takes
+        input=given, capture_output=True, text=True, errors="replace")  # half a character, as a cut string ends in, is one no pipe takes
     if done.returncode:
         raise RuntimeError(f"{MODEL} exited {done.returncode}: {(done.stderr.strip() or done.stdout.strip())[-500:]}")
     result = json.loads(done.stdout)

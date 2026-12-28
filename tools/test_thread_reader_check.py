@@ -139,15 +139,6 @@ def test_the_command_without_verdicts_compares_with_nothing(given: list[str], mo
         checking.main()
 
 
-def test_the_reader_reads_the_way_the_command_names(given: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    asked = []
-    monkeypatch.setattr(checking.reader, "read_session_of", lambda *args: asked.append(args[3]) or 1 / 0)
-    for flags in ([], ["--effort", "medium", "--no-records", "--opens"]):
-        monkeypatch.setattr(sys, "argv", ["thread_reader_check.py", ONE, *flags])
-        checking.main()
-    assert asked == [checking.reader.Way("low", True, False), checking.reader.Way("medium", False, True)]
-
-
 def test_json_is_the_readings(given: list[str], monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     monkeypatch.setattr(sys, "argv", ["thread_reader_check.py", ONE, "--json"])
     checking.main()
