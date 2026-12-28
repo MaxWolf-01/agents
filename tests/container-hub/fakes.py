@@ -272,7 +272,6 @@ is too deep."""
 RUN = Path(tempfile.mkdtemp(prefix="hub.", dir=SHORT_TMP))
 """Every world's scratch directory, gone when the test ends; a world's HOME holds the hub's default socket."""
 atexit.register(shutil.rmtree, RUN, ignore_errors=True)
-WORLDS: list["World"] = []
 
 
 def hub_process(argv: list[str], env: dict[str, str], stderr) -> "subprocess.Popen | forked.Started":
@@ -490,7 +489,6 @@ exit 1
         """When each fixture commit is made: ten seconds after the one before, so their order never rests on the wall clock."""
         (state := (self.scratch / "state").resolve()).mkdir()
         self.hub = self.loaded(state)
-        WORLDS.append(self)
 
     def environment(self) -> dict[str, str]:
         return scrubbed(self.home, TMPDIR=str(self.temp))
