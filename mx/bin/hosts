@@ -23,6 +23,9 @@ The machines are listed in ~/.config/machines.json (MACHINES_FILE points elsewhe
 
 `name` and a worker's `user` are required; a field left out is empty.
 
+Without that file, and with MACHINES_FILE unset, the list is this machine and you: read without ssh, and given every
+spawn it has the memory for, whatever the account.
+
 Examples:
 
     hosts
@@ -73,7 +76,8 @@ class View:
 
     JSON (--json): a list of the readings placement decides from, null where a host did not answer, each with
     target, host, account, isolated, state (up, locked or unreachable), slots_held, slots, offers (a list),
-    free_kb, most_kb, cpu_pressure, withholds (a list), placement and description.
+    free_kb, most_kb, cpu_pressure, withholds (a list), placement, slow_line ({"cap_kbit": int, "line_kbit":
+    int | null} while `slow-line` caps the upload, else null) and description.
     """
 
     host: Annotated[Positional[str | None], arg(metavar="HOST|USER@HOST")] = None
@@ -107,13 +111,15 @@ class Place:
 
     A spawn asks for capabilities by name, and a machine's are read off it where they are facts: its
     architecture (`x86_64`), `gpu`, and `mem=<N>G`, met where the workers may use N GiB; the entry's `has` adds to
-    them and its `withholds` takes from them. A machine without slots (`host-slots`) is never chosen, only named.
+    them and its `withholds` takes from them. A machine without slots (`host-slots`) is never chosen, only named, unless
+    it is this one and no machines list exists.
 
     Placement keeps the hosts up on that account that have a slot free, offer every capability asked for, and have
-    room for one more worker: 2G free. Of those it ranks a `placement = "last"` entry after every other, then first the
-    machine whose tasks waited least for a CPU in the last 10 s (/proc/pressure/cpu), then the one holding fewer
-    slots. Load average overstates a machine running many processes that its workers' CPU weights keep responsive;
-    pressure measures how long its tasks waited for a CPU.
+    room for one more worker: 2G free. Of those it puts any host on a slow line (`slow-line` capping its upload)
+    after every other, then any `placement = "last"` entry after every other, then first the machine whose tasks
+    waited least for a CPU in the last 10 s (/proc/pressure/cpu), then the one holding fewer slots. Load average
+    overstates a machine running many processes that its workers' CPU weights keep responsive; pressure measures how
+    long its tasks waited for a CPU.
     """
 
     account: Annotated[Positional[str], arg(metavar="ACCOUNT")]
@@ -129,7 +135,7 @@ class Place:
         readings = [reading(e, a) for e, a in zip(entries, probe_all(entries))]
         print("hosts: placing from these readings:", file=sys.stderr)
         print(show(readings), file=sys.stderr)
-        chosen, code = place(readings, self.account, self.needs)
+        chosen, code = place(readings, self.account, self.needs, unlisted=any(e.get("unlisted") for e in entries))
         for target, isolated in chosen:
             print(f"{target}\t{'isolated' if isolated else 'not isolated'}")
         offering = f" that offers {' '.join(self.needs)}" if self.needs else ""
@@ -137,7 +143,7 @@ class Place:
             print(f"hosts: no host on account {self.account}{offering} can take a worker now; "
                   "the readings above say why", file=sys.stderr)
         elif code == 1:
-            print(f"hosts: no host on account {self.account}{offering} counts slots; the readings above say why",
+            print(f"hosts: no host on account {self.account}{offering} takes workers; the readings above say why",
                   file=sys.stderr)
         sys.exit(code)
 
@@ -221,6 +227,9 @@ def machines() -> list[dict]:
     try:
         return json.loads(MACHINES.read_text())
     except OSError:
+        if "MACHINES_FILE" not in os.environ and not MACHINES.is_symlink() and not MACHINES.exists():
+            user, name = here().split("@")
+            return [{"name": name, "workers": [{"user": user, "unlisted": True}]}]
         die(f"no machines list at {MACHINES}; `hosts --help` says what it holds, and MACHINES_FILE names another")
 
 
@@ -302,6 +311,9 @@ if command -v host-slots >/dev/null 2>&1 && read -r held slots < <(host-slots co
   echo "held=$held"
   echo "slots=$slots"
 fi
+if command -v slow-line >/dev/null 2>&1 && slow_line=$(slow-line status --json 2>/dev/null); then
+  echo "slow_line=$slow_line"
+fi
 tmux list-panes -a -F 'worker=#{session_name}|#{pane_current_path}' 2>/dev/null | grep '^worker=dispatch-' | sort -u
 exit 0
 """
@@ -333,8 +345,8 @@ def parse(out: str) -> dict[str, list[str]]:
 def probe(entry: dict) -> Answer:
     # stderr is kept, not discarded: an unauthorized key and a machine that is off both produce no output, and only
     # the error tells you which one you are looking at. One of them you can fix in a minute.
-    done = subprocess.run(["ssh", *SSH_OPTS, target(entry), "bash", "-s"], input=REMOTE_PROBE,
-                          capture_output=True, text=True, check=False)
+    reach = [] if entry.get("unlisted") else ["ssh", *SSH_OPTS, target(entry)]
+    done = subprocess.run([*reach, "bash", "-s"], input=REMOTE_PROBE, capture_output=True, text=True, check=False)
     return Answer(parse(done.stdout), done.stderr)
 
 
@@ -344,6 +356,14 @@ def probe_all(entries: list[dict]) -> list[Answer]:
 
 
 # --- a reading
+
+
+@dataclass(frozen=True)
+class SlowLine:
+    """An active upload cap reported by `slow-line status --json`, in kbit/s."""
+
+    cap_kbit: int
+    line_kbit: int | None = None
 
 
 @dataclass(frozen=True)
@@ -364,6 +384,7 @@ class Reading:
     cpu_pressure: float | None
     withholds: list[str]
     placement: str | None
+    slow_line: SlowLine | None = None
 
 
 def reading(entry: dict, answer: Answer) -> Reading:
@@ -379,7 +400,27 @@ def reading(entry: dict, answer: Answer) -> Reading:
         free_kb=free, most_kb=most,
         cpu_pressure=number(answer.get("pressure"), float) if up else None,
         withholds=list(entry.get("withholds") or []), placement=entry.get("placement"),
+        slow_line=parse_slow_line(answer.get("slow_line")) if up else None,
     )
+
+
+def parse_slow_line(raw: str | None) -> SlowLine | None:
+    """The host's active upload cap from `slow-line status --json`, None when off, uncapped, or unreadable."""
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None
+    if not data.get("on") or not (cap := data.get("cap_kbit")):
+        return None
+    line = None if data.get("phase") == "fixed" else data.get("line_kbit")
+    return SlowLine(cap_kbit=cap, line_kbit=line)
+
+
+def slow_line_text(slow: SlowLine) -> str:
+    cap = f"cap {slow.cap_kbit} kbit/s"
+    return f"{cap} of {slow.line_kbit}" if slow.line_kbit is not None else cap
 
 
 def number(value: str | None, kind: type[int] | type[float]):
@@ -416,11 +457,13 @@ def here() -> str:
     return f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}"
 
 
-def place(readings: list[Reading], account: str, needs: tuple[str, ...]) -> tuple[list[tuple[str, bool]], int]:
+def place(readings: list[Reading], account: str, needs: tuple[str, ...],
+          unlisted: bool = False) -> tuple[list[tuple[str, bool]], int]:
     """The user@hosts, each with whether it is isolated, a spawn on account needing every capability may start on
     now, best first, and the exit code `hosts place` gives: 0 for some, 3 where one may later, 1 where none ever
     could. A host that is down may take the spawn once back, unless its entry withholds what the spawn needs. A
-    record naming no account takes a spawn on any account from a dispatcher on its machine."""
+    record naming no account takes a spawn on any account from a dispatcher on its machine. The machine no list
+    names needs neither slots nor a CPU pressure reading: there is no other to prefer."""
     later = False
     fits: list[tuple[tuple, tuple[str, bool]]] = []
     for r in readings:
@@ -430,13 +473,15 @@ def place(readings: list[Reading], account: str, needs: tuple[str, ...]) -> tupl
             if not set(needs) & set(r.withholds):
                 later = True
             continue
-        if r.slots is None or not all(offers(r, need) for need in needs):
+        if not all(offers(r, need) for need in needs) or (r.slots is None and not unlisted):
             continue
         later = True
-        if (r.slots_held is None or r.slots_held >= r.slots or r.free_kb is None or r.free_kb < WORKER_KB
-                or r.cpu_pressure is None):
+        if r.free_kb is None or r.free_kb < WORKER_KB:
             continue
-        fits.append(((r.placement == "last", r.cpu_pressure, r.slots_held, r.target), (r.target, r.isolated is True)))
+        if not unlisted and (r.slots_held is None or r.slots_held >= r.slots or r.cpu_pressure is None):
+            continue
+        fits.append(((r.slow_line is not None, r.placement == "last", r.cpu_pressure or 0, r.slots_held or 0, r.target),
+                     (r.target, r.isolated is True)))
     if fits:
         return [chosen for _, chosen in sorted(fits)], 0
     return [], 3 if later else 1
@@ -457,6 +502,7 @@ def show(readings: list[Reading]) -> str:
         f"  {r.target:<18} {dash(r.account):<11} {r.state:<11} {dash(r.slots_held)} of {dash(r.slots)} slots held on "
         f"{r.host}   cpu {pressure(r.cpu_pressure)}% waiting   "
         f"{'-' if r.free_kb is None else f'{r.free_kb / 1048576:.1f}G'} free for workers   offers {dash(r.offers)}"
+        f"{f'   slow line ({slow_line_text(r.slow_line)})' if r.slow_line else ''}"
         for r in readings)
 
 
@@ -514,9 +560,9 @@ def gib(kb: int | None) -> str:
 
 
 def render(r: Reading, entry: dict, answer: Answer) -> str:
-    """One worker user as a person reads it: its state, slots, memory, pressure and offers from its reading, so it
-    never shows what placement would read otherwise; the rest (uptime, CPU model, GPU, disks, sessions) from the
-    probe."""
+    """One worker user as a person reads it: its state, slots, memory, pressure, offers and slow line from its
+    reading, so it never shows what placement would read otherwise; the rest (uptime, CPU model, GPU, disks,
+    sessions) from the probe."""
     def label(text: str) -> str:
         return paint(text, DIM)
 
@@ -532,6 +578,8 @@ def render(r: Reading, entry: dict, answer: Answer) -> str:
     if r.state == "locked":
         return out + paint(f"  /home locked: no worker can run until `hosts unlock {r.host}`", YELLOW) \
             + "\n\n"
+    if r.slow_line:
+        out += paint(f"  slow line: {slow_line_text(r.slow_line)}", YELLOW) + "\n"
 
     p = r.cpu_pressure
     waiting = paint(f"{pressure(p)}%", *(() if p is None else (GREEN,) if p < 5 else (YELLOW,) if p < 25 else (RED,)))
@@ -587,6 +635,9 @@ def record(entry: dict) -> str:
     """One worker user's record: the host's own, which names the tools it has, else, saying so, the list's. A locked
     host lands here too: its HOST.md is in the home `hosts unlock` opens."""
     t = target(entry)
+    if entry.get("unlisted"):
+        own = Path.home() / "HOST.md"
+        return own.read_text() if own.is_file() else f"{t} has no ~/HOST.md\n"
     remote = subprocess.run(["ssh", *SSH_OPTS, t, "cat", "HOST.md"], capture_output=True, text=True, check=False)
     if remote.returncode == 0:
         return remote.stdout

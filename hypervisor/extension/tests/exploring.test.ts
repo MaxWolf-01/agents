@@ -59,8 +59,9 @@ const said = (request: Request) => request.messages.filter((m) => m.role === "us
 const stepSaid = (request: Request) => said(request).at(-1)!.split("\n\n").at(-1);
 
 function answer(request: Request) {
-	if (isSummary(request)) return { text: "a line of memory" };
 	const f = current!;
+	// In `busy` the lines of max's turn are slow to come, so that some are written while the run's step is in flight.
+	if (isSummary(request)) return { text: "a line of memory", delay: f.name === "busy" ? 1500 : 0 };
 	f.requests.push(request);
 	const last = request.messages.at(-1)!;
 	const result = Array.isArray(last.content) && last.content.find((b) => b.type === "tool_result");
@@ -274,10 +275,10 @@ test("with the hypervisor's TUI open, hv explore types the command into its pane
 	const calls = path.join(dir, "tmux.calls");
 	const started = path.join(dir, "open.calls");
 	mkdirSync(open);
-	writeFileSync(path.join(open, "tmux"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${calls}"\n`, { mode: 0o755 });
+	writeFileSync(path.join(open, "tmux"), `#!/bin/sh\n[ "$1" = list-panes ] && { echo "%4 exec zsh"; echo "%7 node pi-coding-agent/cli.js"; exit 0; }\nprintf '%s\\n' "$*" >> "${calls}"\n`, { mode: 0o755 });
 	const run = await hvExplore(["20", "the", "news"], [recorder, started], open);
 	assert.equal(run.code, 0, run.out);
-	assert.deepEqual(readFileSync(calls, "utf8").trimEnd().split("\n"), ["has-session -t =hypervisor:=hv", "send-keys -t =hypervisor:=hv -l /explore 20 the news", "send-keys -t =hypervisor:=hv Enter"]);
+	assert.deepEqual(readFileSync(calls, "utf8").trimEnd().split("\n"), ["send-keys -t %7 -l /explore 20 the news", "send-keys -t %7 Enter"]);
 	assert.equal(existsSync(started), false);
 });
 

@@ -141,19 +141,19 @@ class Hub:
 
     def __init__(self, w: InProcess, state: Path):
         self.w, self.state, self.clock = w, state, w.clock
-        self.module = w.loaded(state)
+        self.hub = w.loaded(state)
 
     def restarted(self) -> "Hub":
         return Hub(self.w, self.state)
 
     def open(self, target: str, session: str) -> tuple[str, str]:
         """The unit the page went to, and its member id there."""
-        status, answer = self.module.serving.open_page({"target": target, "session": session}, self.w.origins, from_page=False)
+        status, answer = self.hub.serving.open_page({"target": target, "session": session}, self.w.origins, from_page=False)
         assert status == 200 and "unit" in answer, f"opening {target} as {session} answered {status}: {answer}"
         return answer["unit"], answer["id"]
 
     def close(self, key: str, member_id: str) -> None:
-        status, answer = self.module.kept.mark("close", {"unit": key, "id": member_id})
+        status, answer = self.hub.kept.mark("close", {"unit": key, "id": member_id})
         assert status == 200, f"closing {member_id} in {key} answered {status}: {answer}"
 
     def unit(self, key: str) -> dict | None:
@@ -161,7 +161,7 @@ class Hub:
         return next((u for u in self.view()["units"] if u["unit"] == key), None)
 
     def view(self) -> dict:
-        return self.module.units.hub_view()
+        return self.hub.units.hub_view()
 
     def rail(self, sessions: list[str]) -> list[tuple]:
         """What the hub derives of these sessions' units from disk: each one's title, tree and repo, its session's
@@ -490,7 +490,7 @@ def change(hub: Hub, placed: Placed, registry: list[Path], what: str, rng: rando
     elif what in ("close", "visit", "dismiss") and (units := hub.view()["units"]):
         unit = rng.choice(units)
         if what != "close":
-            hub.module.kept.mark(what, {"unit": unit["unit"]})
+            hub.hub.kept.mark(what, {"unit": unit["unit"]})
         elif unit["members"]:
             hub.close(unit["unit"], rng.choice(unit["members"])["id"])
 
@@ -526,7 +526,7 @@ def test_a_units_view_and_the_rail_are_a_function_of_what_is_on_disk_and_the_tim
     def same(world, steps, every, again, rng):
         hub = fresh_hub(w)  # whose view is this world's alone
         numberless = lambda view: {u["unit"]: {**u, "number": None} for u in view["units"]}
-        alone = lambda view, hub=hub: {u["unit"]: hub.module.units.unit_read(u["unit"]) for u in view["units"]}
+        alone = lambda view, hub=hub: {u["unit"]: hub.hub.units.unit_read(u["unit"]) for u in view["units"]}
         placed = place(world, w)
         registry = running(placed, rng)
         lived(placed, rng)
@@ -544,26 +544,26 @@ def test_a_units_view_and_the_rail_are_a_function_of_what_is_on_disk_and_the_tim
             with Builds(hub) as built:
                 assert hub.view() == first
                 assert not built, built
-                hub.module.units.views.clear()
+                hub.hub.units.views.clear()
                 hub.view()
                 assert sorted(built) == sorted(u["unit"] for u in first["units"]), built
-            assert hub.module.disk.watch.start()
+            assert hub.hub.disk.watch.start()
             for _ in range(3):  # the first reads it all, and every unit whose files were first watched then once more
                 hub.view()
-            with fakes.Reads(hub.module) as read:
+            with fakes.Reads(hub.hub) as read:
                 assert hub.view() == first
                 assert len(read.heard) == 1 and not read, f"read {read} with nothing changed"
                 assert alone(first) == numberless(first)
                 assert len(read.heard) == 1 and not read, f"asked for each unit alone, read {read} with nothing changed"
-                hub.module.disk.watch.whole = True  # as the backstop, or a notice lost, has it
+                hub.hub.disk.watch.whole = True  # as the backstop, or a notice lost, has it
                 assert alone(first) == numberless(first)
                 assert first["units"] == [] or None in read.heard, "asked for a unit alone, left a read of everything that is due"
-            done, heard, before = [], hub.module.units.view_digest(), first
+            done, heard, before = [], hub.hub.units.view_digest(), first
             for what in [*every, *again]:
                 change(hub, placed, registry, what, rng)
                 done.append(what)
                 hub.clock.tick(rng.randrange(1, 10**5))
-                with fakes.Reads(hub.module) as read:
+                with fakes.Reads(hub.hub) as read:
                     by_itself = alone(before)
                     warm = hub.view()
                     again_read = len(read.heard)
@@ -571,15 +571,15 @@ def test_a_units_view_and_the_rail_are_a_function_of_what_is_on_disk_and_the_tim
                     assert len(read.heard) <= again_read + 1, f"after {done}: a read of the hub for each unit asked for alone"
                 anew = hub.restarted()
                 cold = anew.view()
-                assert hub.module.disk.watch.on and None not in read.heard, f"after {done}: read it all"
+                assert hub.hub.disk.watch.on and None not in read.heard, f"after {done}: read it all"
                 assert by_itself == alone(before, anew), f"after {done}"
                 assert warm == cold, f"after {done}\n      kept {json.dumps(warm, sort_keys=True)}\n      anew {json.dumps(cold, sort_keys=True)}"
-                now = hub.module.units.view_digest()
+                now = hub.hub.units.view_digest()
                 told, due = disk_event(heard, now), event_due(hub, before, warm)
                 assert told == due, f"after {done}: told {told}, due {due}"
                 heard, before = now, warm
         finally:
-            hub.module.disk.watch.off("the world is done with")
+            hub.hub.disk.watch.off("the world is done with")
             for path in registry:
                 path.unlink(missing_ok=True)
 
@@ -607,12 +607,12 @@ class Builds(list):
 
     def __init__(self, hub: Hub):
         super().__init__()
-        self.module = hub.module
+        self.hub = hub.hub
 
     def __enter__(self) -> "Builds":
-        self.unit_view = self.module.units.unit_view
-        self.module.units.unit_view = lambda key, *rest: (self.append(key), self.unit_view(key, *rest))[1]
+        self.unit_view = self.hub.units.unit_view
+        self.hub.units.unit_view = lambda key, *rest: (self.append(key), self.unit_view(key, *rest))[1]
         return self
 
     def __exit__(self, *_) -> None:
-        self.module.units.unit_view = self.unit_view
+        self.hub.units.unit_view = self.unit_view

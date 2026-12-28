@@ -106,7 +106,7 @@ class Owner:
             return parts[0], parts[4]
         return None
 
-    def forks(self, memo: dict | None = None) -> dict[tuple[str, str], dict]:
+    def forks(self, memo: Memo | None = None) -> dict[tuple[str, str], dict]:
         """Every fork record this host holds, its own forks' and those the session copies carry, by the host and session
         each forks, the latest fork of a session only. A look stands while no page directory comes or goes: a record is
         written once, in a directory that appears with it, as a fork makes it and a pull copies it."""

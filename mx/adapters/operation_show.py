@@ -35,6 +35,20 @@ class Indexed(NamedTuple):
         return self.given or self.made or ""
 
 
+class Reply(NamedTuple):
+    """One reply of a model, and the tokens its request took, each counted under one of them."""
+
+    id: str  # the same in every transcript that holds it, as a fork's holds those before the fork
+    at: float
+    model: str  # by the name its maker lists it under
+    input: int
+    cache_read: int
+    write_5m: int  # to the cache, to be kept for 5 minutes
+    write_1h: int  # for an hour
+    output: int
+    fast: bool = False  # whether it was asked for at the maker's faster, dearer speed
+
+
 class Copied(NamedTuple):
     """What another host is given of a user's sessions, to read them by.
     Every path is from the user's home directory."""
@@ -50,8 +64,8 @@ class Shows(Protocol):
     NAME: str  # as the user knows it
     COPIED: Copied  # what another host is given to read its sessions by
     HOME_VARIABLES: tuple[str, ...]  # the environment variables that pick the home a session runs under
-    OFFERED: tuple[str, ...]  # its models a front end offers; it may take others
-    EFFORTS: tuple[str, ...]
+    OFFERED: Mapping[str, tuple[str, ...]]  # its models a front end offers, each with the efforts it takes; it may take others
+    EFFORTS: tuple[str, ...]  # those of its default model and of one not in OFFERED
     MODES: tuple[str, ...]
     PICK_FLAGS: Mapping[str, str]  # the option each of `picked` is given by
     ACCOUNTS: bool  # whether each home is an account a session is started on
@@ -72,6 +86,7 @@ class Shows(Protocol):
         """Every transcript by its session: the same object until one comes or goes, so a caller compares by identity."""
     def written(self, home: Path, session: str) -> list[Path]: ...  # The session's, looked for anew.
     def reading(self, transcript: Path) -> "SessionState | None": ...  # None where the transcript is gone.
+    def replies(self, transcript: Path) -> list[Reply]: ...  # Its session's, each once, its subagents' among them.
     def indexed(self, transcript: Path, st: os.stat_result, held: "Indexed") -> "Indexed":
         """`held` read on to what the file holds at `st`."""
     def beside(self, transcript: Path) -> str:

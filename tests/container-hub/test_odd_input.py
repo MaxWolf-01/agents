@@ -109,11 +109,22 @@ def test_the_hubs_own_root_is_no_page_of_a_unit(w: InProcess) -> None:
     assert w.hub.kept.load(ORCHESTRATOR) is None and not w.hub.kept.opened
 
 
-def test_a_frame_ancestors_wildcard_admits_the_hub_tab_under_it(w: InProcess) -> None:
+def test_a_frame_ancestors_wildcard_admits_the_hub_tab_under_it() -> None:
     tab = "https://pc.example.ts.net:8377"
     admitted = {"https://*.example.ts.net:8377": True, "*.ts.net:*": True, "https://*.example.ts.net": False, "https://*.pc.example.ts.net:8377": False,
                 "https://*.other.net:8377": False}
     assert {source: admits_hub(source, tab) for source in admitted} == admitted
+
+
+def test_open_loads_no_module_of_the_hub_it_does_not_need(monkeypatch: pytest.MonkeyPatch) -> None:
+    of_the_hub = lambda: {name for name in sys.modules if name.partition(".")[0] == "hub"}
+    for name in of_the_hub():
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setattr(sys, "argv", ["container-hub", "open", "x"])
+    bin_module("container-hub", "container_hub_open")
+    assert of_the_hub() == {"hub", "hub.loads", "hub.unix_http"}
+    for name in of_the_hub():
+        del sys.modules[name]
 
 
 # --- the disk watch
@@ -132,7 +143,7 @@ def test_a_name_too_long_for_a_disk_leaves_the_disk_watch_on(w: InProcess) -> No
 
 @pytest.mark.parametrize(("name", "body", "kind"), [("a.txt", "für", "text/plain; charset=utf-8"), ("a.css", "/*ü*/", "text/css; charset=utf-8"),
                                                      ("a.txt", b"f\xfcr", "text/plain")])
-def test_text_goes_out_naming_the_encoding_it_is_in(w: InProcess, name: str, body: str | bytes, kind: str) -> None:
+def test_text_goes_out_naming_the_encoding_it_is_in(name: str, body: str | bytes, kind: str) -> None:
     assert content_type(Path(name), body if isinstance(body, bytes) else body.encode()) == kind
 
 
@@ -140,7 +151,7 @@ def test_text_goes_out_naming_the_encoding_it_is_in(w: InProcess, name: str, bod
     ("<p>für</p>", "text/html; charset=utf-8"), (b"<p>f\xfcr</p>", "text/html"), ("<meta charset=utf-8><p>für</p>", "text/html"),
     ('<meta http-equiv="Content-Type" content="text/html; charset=latin1">', "text/html"),
 ])
-def test_a_page_that_names_no_encoding_goes_out_naming_the_one_it_is_in(w: InProcess, body: str | bytes, kind: str) -> None:
+def test_a_page_that_names_no_encoding_goes_out_naming_the_one_it_is_in(body: str | bytes, kind: str) -> None:
     assert html_type(body if isinstance(body, bytes) else body.encode()) == kind
 
 

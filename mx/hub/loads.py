@@ -1,5 +1,5 @@
-"""The code the hub runs of the mx it ships with: the adapters, the skills' modules and diffview's, each hub's a set of
-its own, as they were on disk when it was made."""
+"""The code the hub runs of the mx it ships with: the adapters and diffview's module, each hub's a set of its own, as they were
+on disk when it was made, and the skills' modules, which the hubs of a process share."""
 
 import importlib
 import importlib.machinery

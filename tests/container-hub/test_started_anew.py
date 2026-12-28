@@ -56,6 +56,7 @@ def test_the_first_rail_has_each_session_as_the_registry_has_it_now(w: InProcess
     w.registered(STAYS, at=w.clock.now - 60, name="moved", cwd=w.home)
     w.registered(BEGINS, cwd=w.home)
     hub = started(w)
+    assert hub.units.stale, "started from the read that was kept, which it would let go of, and read everything, where it fails on one"
     # but for what only the read of its page and its transcript says of a session come back: what it asks, and what a close would cut off
     said = lambda view: {u["unit"]: {k: v for k, v in u.items() if u["unit"] != RESUMED or k not in ("asks", "runs")} for u in view["units"]}
     first = said(hub.units.hub_view())
@@ -69,12 +70,16 @@ def test_the_first_rail_has_each_session_as_the_registry_has_it_now(w: InProcess
     assert changed == set(), "and reading each unit anew changes nothing of it"
 
 
-def test_a_session_renamed_while_no_hub_ran_leaves_the_kept_rail_the_first_one(w: InProcess, rail: list[dict]) -> None:
+def test_a_session_changed_while_no_hub_ran_leaves_the_kept_rail_the_first_one(w: InProcess, rail: list[dict]) -> None:
+    w.registered(ENDS, "shell", cwd=w.home)
+    assert w.view(ENDS)["runs"]
+    w.hub.units.keep_read(None)
+    w.registered(ENDS, cwd=w.home)
     w.registered(STAYS, name="moved", cwd=w.home)
     hub = started(w)
     with Reads(hub) as reads:
         shown = {u["unit"]: u for u in hub.units.hub_view()["units"]}
-    assert (shown[STAYS]["short"], shown[STAYS]["runs"], reads) == ("moved", [], [])
+    assert (shown[STAYS]["short"], shown[ENDS]["runs"], reads) == ("moved", [], [])
 
 
 def test_a_session_that_ends_as_the_hub_starts_is_shown_ended_from_its_first_read(w: InProcess, rail: list[dict]) -> None:

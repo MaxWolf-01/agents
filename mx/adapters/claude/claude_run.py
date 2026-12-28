@@ -26,7 +26,7 @@ FLAGS = {
 HOLDS_TO = ("reads", "hides", "writes", "command", "refuse", "web")
 RULES = {"command": "Bash({})", "refuse": "Bash({})", "writes": "Edit(/{}/**)", "hides": "Read(/{}/**)"}
 # The needs another need's flags or the environment carry.
-CARRIED = ("plugin", "command-timeout", "no-subagents", "short-cache", "apart")
+CARRIED = ("plugin", "command-timeout", "no-subagents", "no-hooks", "short-cache", "apart")
 # `--tools ""` and `--setting-sources ""` name what to load, and `--safe-mode` turns every customisation off, so a
 # tool or customisation a later Claude Code adds stays out too.
 BARE = ["--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--disable-slash-commands"]
@@ -72,6 +72,7 @@ def inherited(source: str, ask: Ask) -> list[str]:
     (https://code.claude.com/docs/en/memory, AGENTS.md)."""
     users = source == "user"
     settings = ({} if users else {"autoMemoryEnabled": False}) | ({"permissions": {"deny": ["Agent"]}} if "no-subagents" in ask else {})
+    settings |= {"disableAllHooks": True} if "no-hooks" in ask else {}
     if source == "project":
         settings["claudeMdExcludes"] = [str(Path.home() / ".claude/CLAUDE.md")]
     return ["--setting-sources", {"user": "user,project,local", "project": "project", "nothing": ""}[source],
@@ -81,9 +82,19 @@ def inherited(source: str, ask: Ask) -> list[str]:
             *(["--settings", json.dumps(settings)] if settings else [])]
 
 
+def places(need: str, value: str) -> list[str]:
+    """A directory's rule for the path as given and, where a symlink lies on it, its real path: Claude Code matches a
+    write against the real path, so a rule on the linked one alone refuses it (seen with Claude Code 2.1.354 under an
+    agy worker, whose home is a folder of links)."""
+    if need not in ("writes", "hides"):
+        return [value]
+    real = str(Path(value).resolve())
+    return [value] if real == value else [value, real]
+
+
 def held(ask: Ask) -> list[str]:
     """What the run may do, with every other call refused, since nobody is there to approve it."""
-    allowed, refused = ([RULES[need].format(value) for need, value in ask.all(*kinds)]
+    allowed, refused = ([RULES[need].format(place) for need, value in ask.all(*kinds) for place in places(need, value)]
                         for kinds in (("command", "writes"), ("refuse", "hides")))
     denied = ["--disallowedTools", *refused] if refused else []
     web = ["WebSearch", "WebFetch"] if "web" in ask else []

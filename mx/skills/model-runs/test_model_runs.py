@@ -418,6 +418,17 @@ def test_a_total_below_the_one_before_it_is_the_runs_own() -> None:
     assert line["cost_usd"] == 0.05
 
 
+def test_a_forks_first_line_holds_its_own_cost_where_claude_adds_what_its_original_had_cost() -> None:
+    """The figures of a real fork of a session that had been closed, whose own call read 67,902 tokens and wrote 980: at
+    $0.20, $8 and $20 per million read, written and answered, $0.0215."""
+    fork = {**RESULT, "session_id": "sess-fork", "total_cost_usd": 0.4192406, "model_usage_since_last_result": {"claude-opus-5-6": {"costUSD": 0.0215084}}}
+    done = ended({**INIT, "session_id": "sess-fork"}, fork, log=stream(ended(INIT, RESULT).line))
+    assert (done.line["cost_usd"], done.line["session_cost_usd"]) == (0.0215084, 0.4192406)
+    assert json.loads(done.shown(as_json=True))["cost_usd"] == 0.0215084
+    resumed = {**fork, "total_cost_usd": 0.4692406, "model_usage_since_last_result": {"claude-opus-5-6": {"costUSD": 0.01}}}
+    assert ended(INIT, resumed, log=stream(done.line)).line["cost_usd"] == 0.05, "what a run cut off in between cost is the next one's"
+
+
 def test_a_run_after_a_line_from_before_the_fix_takes_that_lines_cost_for_the_sessions_total() -> None:
     line = ended(INIT, RESULT, log=stream({"session": "sess-1", "cost_usd": 0.1, "api_s": 1})).line
     assert (line["cost_usd"], line["api_s"]) == (0.0234, 2.9)
@@ -439,12 +450,12 @@ def test_json_prints_the_result_object_for_a_caller_that_reads_it(tmp_path: Path
     fake_claude(tmp_path, stream(INIT, RESULT))
     done = model_runs(tmp_path, "run", "--site", "briefing", "--json", *ON_CLAUDE)
     assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout) == RESULT
+    assert json.loads(done.stdout) == RESULT | {"cost_usd": 0.1234}
 
 
 def test_the_last_result_of_a_stream_is_the_runs() -> None:
     run = ended(INIT, {**RESULT, "session_id": "sess-0", "result": "An earlier answer.\n"}, RESULT)
-    assert (run.shown(as_json=False), json.loads(run.shown(as_json=True)), run.line["session"]) == ("The answer.\n", RESULT, "sess-1")
+    assert (run.shown(as_json=False), json.loads(run.shown(as_json=True)), run.line["session"]) == ("The answer.\n", RESULT | {"cost_usd": 0.1234}, "sess-1")
 
 
 @pytest.mark.starts_process
@@ -511,6 +522,16 @@ def test_asking_for_the_web_adds_the_two_web_tools_and_nothing_else(tmp_path: Pa
     web = dict.fromkeys(("--allowedTools", "--tools"), {"WebSearch", "WebFetch"})
     assert asked == without | {flag: without[flag] | names for flag, names in web.items()}
     assert {"WebSearch", "WebFetch"} <= listed(tmp_path, "--web")["--allowedTools"], "it holds a run by itself"
+
+
+def test_a_run_may_write_where_its_writes_reach_through_a_symlink(tmp_path: Path) -> None:
+    """Claude Code matches a write against the real path, so the rule names it beside the linked one."""
+    (tmp_path / "real" / "out").mkdir(parents=True)
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / ".local").symlink_to(tmp_path / "real")
+    linked = str(tmp_path / "home" / ".local" / "out")
+    held = listed(tmp_path, "--writes", linked, "--command", "date")
+    assert {f"Edit(/{linked}/**)", f"Edit(/{tmp_path / 'real' / 'out'}/**)"} <= held["--allowedTools"]
 
 
 def test_a_run_held_to_commands_has_the_tools_it_asked_for_and_no_other(tmp_path: Path) -> None:

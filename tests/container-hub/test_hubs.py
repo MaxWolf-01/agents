@@ -15,9 +15,7 @@ def test_two_hubs_of_one_process_keep_to_their_own_settings_state_and_reads(w: I
     told = []
     one.kept.broadcast = told.append
     other.queue.queue_mark({"id": "s/Q1", "sig": "v1", "dismissed": True})
-    one.disk.PACE = 5.0
     assert (told, one.queue.queue_marks(), set(other.queue.queue_marks())) == ([], {}, {"s/Q1"})
     assert [(hub.serving.url, hub.sources.host, hub.kept.review, hub.kept.state) for hub in (one, other)] == [
         (urls[0], "one", False, states[0]), (urls[1], "oth", True, states[1])]
-    assert (one.kept.token != other.kept.token, other.disk.PACE != 5.0) == (True, True)
-    assert one.programs.front_end.looks is not other.programs.front_end.looks, "each hub's adapters tell its own disk watch what they look at"
+    assert (one.serving.serving(shown), other.serving.serving(shown)) == ("whole", None), "the page is served by the hub it was opened on"

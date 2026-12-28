@@ -35,13 +35,13 @@ export async function found(store: string): Promise<string> {
 	return out.join("\n");
 }
 
-/** Whether the hypervisor's TUI runs, in its tmux window. */
-function tuiOpen(): boolean {
+/** The pane the hypervisor's TUI runs in, told as `hv` tells it (`pi_pane` there); undefined where it does not run. */
+function tuiPane(): string | undefined {
 	try {
-		execFileSync("tmux", ["has-session", "-t", WINDOW], { stdio: "ignore" });
-		return true;
+		const panes = execFileSync("tmux", ["list-panes", "-t", WINDOW, "-F", "#{pane_id} #{pane_start_command}"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+		return panes.split("\n").find((pane) => pane.includes("pi-coding-agent"))?.split(" ")[0];
 	} catch {
-		return false;
+		return undefined;
 	}
 }
 
@@ -69,10 +69,11 @@ if (import.meta.main) {
 		process.exit(2);
 	}
 	const command = `/explore ${args.join(" ")}`;
-	if (tuiOpen()) {
+	const pane = tuiPane();
+	if (pane) {
 		// Literal keys, then Enter on its own, so nothing in the direction reads as a key name.
-		execFileSync("tmux", ["send-keys", "-t", WINDOW, "-l", command]);
-		execFileSync("tmux", ["send-keys", "-t", WINDOW, "Enter"]);
+		execFileSync("tmux", ["send-keys", "-t", pane, "-l", command]);
+		execFileSync("tmux", ["send-keys", "-t", pane, "Enter"]);
 		console.log("The hypervisor's TUI is open, so /explore was typed into its pane: see there that the run started (hv takes you there). A draft in its editor would have taken the text.");
 		process.exit(0);
 	}

@@ -12,15 +12,16 @@ from datetime import datetime
 from pathlib import Path
 
 import claude_sessions
-from base_harness import Copied, Indexed, SessionState, flags
+from base_harness import Copied, Indexed, Reply, SessionState, flags
 from looks import globbed, looked
+from transcripts import loaded
 
 HOLDS = ("api-request", "installed_plugins.json")
 NAME = "Claude Code"
 COPIED = Copied(".claude*", (".claude*/projects/***", ".claude*/session-pages/***", ".claude*/sessions/*.json"))
 HOME_VARIABLES = ("CLAUDE_CONFIG_DIR",)
-OFFERED = ("fable", "opus", "sonnet", "haiku")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+OFFERED = dict.fromkeys(("fable", "opus", "sonnet", "haiku"), EFFORTS)
 MODES = ("manual", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions")
 """As Claude Code 2.1.309's --help lists them; a model may be any other name it takes too."""
 PICK_FLAGS = {"model": "--model", "effort": "--effort", "mode": "--permission-mode"}
@@ -93,6 +94,26 @@ def bring(transcript: Path, home: Path) -> Path:
     finally:
         copying.unlink(missing_ok=True)
     return local
+
+
+def replies(transcript: Path) -> list[Reply]:
+    """A reply is written as several lines, the last of them whole. A subagent's are in a file of its own."""
+    found: dict[str, Reply] = {}
+    for path in (transcript, *sorted(transcript.with_suffix("").glob("subagents/**/*.jsonl"))):
+        with path.open(errors="replace") as text:
+            for line in loaded(line for line in text if '"usage"' in line):
+                if line.get("type") == "assistant" and any((reply := reply_in(line))[3:8]):
+                    found[reply.id] = reply
+    return list(found.values())
+
+
+def reply_in(line: dict) -> Reply:
+    message, usage = line["message"], line["message"].get("usage") or {}
+    count = lambda name: usage.get(name) or 0
+    hour = (usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0
+    return Reply(message.get("id") or line["uuid"], datetime.fromisoformat(line["timestamp"]).timestamp(), message.get("model") or "",
+                 count("input_tokens"), count("cache_read_input_tokens"), count("cache_creation_input_tokens") - hour, hour,
+                 count("output_tokens"), usage.get("speed") == "fast")
 
 
 # ---- its command lines --------------------------------------------------------

@@ -12,7 +12,7 @@ Most PRs are the first two parts, and a PR that is one paragraph is one paragrap
 
 1. **The change**: what behaviour changes and why it matters to someone. Draft it with `git diff <base>...HEAD | change-summary`, whose model saw only the diff, so it writes for a cold reader and nothing from the session (ticket jargon, "as discussed") reaches it. Then correct the draft, add what it missed and cut what does not matter to the reader, or write the paragraph yourself where the point is something the diff cannot show.
 2. **The issue link**, one line (`Closes #123`), when there is an issue. The body links it and leaves its content there.
-3. **What the diff, the issue and CI cannot say**, a short paragraph each: a step someone must take around the merge, a merge order across PRs or repos, what went unverified where that is worth a reader's time. Shorter wins when in doubt. The commands that were run are CI's to report. Alternatives not taken appear only when the issue discussed them or max asks for them.
+3. **What the diff, the issue and CI cannot say**, a short paragraph each: a step someone must take around the merge, a merge order across PRs or repos, what went unverified where that is worth a reader's time. Shorter wins when in doubt. The commands that were run are CI's to report. Alternatives not taken appear only when the issue discussed them or the user asks for them.
 4. **A figure** sits beside the text it explains.
 5. **`<details>` blocks** hold anything bigger that not every reader needs right away.
 
