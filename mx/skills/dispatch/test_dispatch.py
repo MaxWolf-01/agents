@@ -1996,7 +1996,8 @@ def test_a_session_with_the_workers_name_on_a_restarted_server_is_neither_typed_
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_others(toy: Path, staged: Path) -> None:
+def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_others(
+        toy: Path, staged: Path, awaited: Callable[..., None]) -> None:
     """Workers rarely `job rm` their builds and test runs, so the cleanup does: every job whose cwd
     is the ticket's worktree or under it, running or done. A sibling worktree whose name extends
     the slug and anything outside the worktrees keep theirs."""
@@ -2024,6 +2025,7 @@ def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_other
     left = sorted(p.name for p in (toy.parent / "jobs").iterdir())
     assert left == ["elsewhere", "warm-more"]
     assert sorted(s for s in sessions_on(env) if s.startswith("job-")) == ["job-elsewhere", "job-warm-more"]
+    awaited("job __exec warm-build")  # the removed job's runner, which ends a moment after its session
 
 
 @pytest.mark.starts_process
