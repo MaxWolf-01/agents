@@ -2,8 +2,10 @@
 Run: make test, or pytest on this file."""
 
 import fcntl
+import gc
 import json
 import os
+import resource
 import runpy
 import select
 import shlex
@@ -13,7 +15,8 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -766,12 +769,16 @@ class Desktop:
         return 0, json.dumps({"item": item, "title": f"item {item}"}), ""
 
     def log(self, kind: str) -> list[dict]:
-        return [e for line in self.own.says("log", "--json", "--every").splitlines() if (e := json.loads(line))["type"] == kind]
+        # Read as a file: `drain log` closes the log as one that may write, which wakes the loop that asks this each turn.
+        return [e for line in drain.LOG.read_text().splitlines() if (e := json.loads(line))["type"] == kind]
 
 
 @pytest.fixture
-def desktop(own) -> Desktop:
-    return Desktop(own)
+def desktop(own) -> Iterator[Desktop]:
+    desktop = Desktop(own)
+    yield desktop
+    for pid in list(desktop.stand.runners):
+        desktop.stand.die(pid)
 
 
 def test_a_loop_started_again_over_items_whose_runners_died_does_each_item_once(desktop: Desktop) -> None:
@@ -822,17 +829,55 @@ def test_an_item_that_failed_three_times_is_tried_no_more_until_it_is_taken_back
 def test_how_an_item_ended_is_in_the_log(desktop: Desktop, answer: object, outcome: str, error: str | None) -> None:
     def one(command: list[str]):
         if isinstance(answer, OSError):
-            raise answer
+            raise OSError(*answer.args)  # one raised itself would hold the loop's frames as long as this list of cases
         return answer
 
     if answer is None:
-        select = drain.select.select
-        desktop.own.monkeypatch.setattr(drain.select, "select", lambda r, w, x, within=None: select(r, w, x, 0))
+        readable = drain.readable
+        desktop.own.monkeypatch.setattr(drain, "readable", lambda fds, within=None: readable(fds, 0))
     desktop.answers["one"] = one
     desktop.own.says("set", BUDGET, "--rate", "1")
     desktop.stand.run(lambda: bool(desktop.log("end")))
     end = desktop.log("end")[0]
     assert (end["outcome"], end["error"]) == (outcome, error)
+
+
+def open_fds() -> dict[str, str]:
+    gc.collect()
+    held = {}
+    for fd in os.listdir("/proc/self/fd"):
+        with suppress(FileNotFoundError):  # the listing's own
+            held[fd] = os.readlink(f"/proc/self/fd/{fd}")
+    return held
+
+
+@pytest.fixture
+def past_1024() -> Iterator[None]:
+    """Every file the test opens gets a descriptor of 1024 or more, which select(2) does not take."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, min(hard, 4096)), hard))
+    held = [os.open(os.devnull, os.O_RDONLY)]
+    try:
+        while held[-1] < 1024:
+            held.append(os.dup(held[0]))
+        yield
+    finally:
+        for fd in held:
+            os.close(fd)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
+def test_an_item_is_done_where_every_descriptor_is_past_1024(desktop: Desktop, past_1024: None) -> None:
+    desktop.own.says("set", BUDGET, "--rate", "1")
+    desktop.stand.run(lambda: bool(desktop.log("end")))
+    assert [e["outcome"] for e in desktop.log("end")] == ["done"]
+
+
+def test_a_drain_that_is_over_holds_no_file(desktop: Desktop) -> None:
+    before = open_fds()
+    desktop.own.says("set", BUDGET, "--rate", "1")
+    desktop.stand.run(lambda: bool(desktop.log("end")))
+    assert open_fds() == before
 
 
 def test_a_connection_that_is_gone_is_no_failure_of_an_item(desktop: Desktop) -> None:
@@ -1015,7 +1060,7 @@ def test_a_watch_prints_a_line_a_change_and_none_where_nothing_changed(own, caps
             raise KeyboardInterrupt
         do()
 
-    own.monkeypatch.setattr(drain.select, "select", change)
+    own.monkeypatch.setattr(drain, "readable", change)
     assert own.refuses("watch") == ""
     assert [json.loads(line)["prompt"] for said in seen for line in said.splitlines()] == ["", "videos"]
 
