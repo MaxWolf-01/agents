@@ -126,7 +126,7 @@ Miscl hygiene:
 Installed here, each with a `--help` to read before guessing at flags: `tre` (gitignore-aware tree, for a codebase overview), `ast-grep` (syntax-aware search and rewrite that never matches inside strings or comments), `memex` (alias `mx`), `diffview`, `container-hub open`, `gh-asset`, `job`, `browsers` (kills only the stuck browsers this checkout launched).
 
 A shell call still running after 30 s comes back as a `job`, and the job messages you when it ends, and before that if it runs long, first after 5 minutes.
-Read `job --help` before you start your first job yourself: a job can message you only on a failure, or sooner where a long run means it hangs, hold a server that never ends, or put a prompt in front of max.
+Read `job --help` before your first `job run`: a message only on failure, an earlier reminder, a server, a prompt for max.
 Do the next thing while it runs, since even a minute or two almost always has other work in it, and end your turn once nothing is left.
 Where a job's message leaves nothing to do, your whole reply is `ok`: no summary, no reason, no list of what still waits.
 Each event gets one wait: a job's message is the whole wait on it, and a session whose run ends with its turn waits with `job wait <name> --deadline <secs>`, again until the job has ended.
