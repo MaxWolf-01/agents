@@ -471,20 +471,32 @@ exit 1
         until(lambda: self.current() == ORCHESTRATOR, "ORCHESTRATOR's unit")
         self.frame_of(ORCHESTRATOR)
 
+    def stop_clock(self) -> None:
+        """The tab's clock stands still but for the ms a check adds to `passed`, so that a busy host lets no confirm window
+        (CONFIRM_MS) run out before the second press."""
+        self.view.evaluate("(at => { window.passed = 0; performance.now = () => at + passed; })(performance.now())")
+
+    def handed(self) -> None:
+        """Wait until trellis has handed the focused page the keyboard, a frame after the page was focused: a key pressed
+        or a focus moved sooner would be undone by the handover."""
+        self.view.wait_for_function(HOLDS_KEYBOARD)
+        self.settle()
+
     def focus(self, member: str) -> None:
         """Focus a page as a click would, and wait for trellis to move the keyboard into it a frame later."""
         self.focus_view(self.ids[member])
 
     def focus_view(self, view_id: str) -> None:
-        self.view.evaluate(f"ws.focus({json.dumps(view_id)})")
-        self.view.wait_for_function(HOLDS_KEYBOARD)
+        def held() -> bool:
+            self.view.evaluate(f"ws.focus({json.dumps(view_id)})")
+            self.handed()
+            return self.focused() == view_id and self.holds_keyboard()  # until the handover of a focus before it undoes it
+        until(held, f"{view_id} to keep the keyboard")
 
     def click_into(self, frame) -> None:
-        """Click into the page, and wait for trellis to hand its panel the keyboard a frame later: a key pressed
-        sooner would be undone by the handover."""
+        """Click into the page, and wait for trellis to hand its panel the keyboard."""
         frame.click("body", position={"x": 300, "y": 200})
-        self.view.wait_for_function(HOLDS_KEYBOARD)
-        self.settle()
+        self.handed()
 
     def focus_session(self) -> None:
         """The keyboard into the session page, as a click into it would put it there."""
@@ -656,7 +668,11 @@ class Pane:
         return self.w.view.evaluate(f"{BOX}.querySelector('textarea').value")
 
     def focus(self) -> None:
-        self.w.view.evaluate(f"{BOX}.querySelector('textarea').focus()")
+        def held() -> bool:
+            self.w.view.evaluate(f"{BOX}.querySelector('textarea').focus()")
+            self.w.settle()
+            return self.w.view.evaluate(f"document.activeElement === {BOX}.querySelector('textarea')")
+        until(held, "the box to keep the keyboard")  # until the handover of a page focused before undoes it
 
     def arrived(self) -> bytes:
         return self.received.read_bytes() if self.received.exists() else b""
@@ -1207,9 +1223,10 @@ def minimized_pages_listed(w: World) -> None:
     settles("a click on its line in the column brings it back to its pane, focused", (LEFT, w.ids["map-columns"]),
             lambda: (w.panel_of(w.ids["map-columns"]), w.focused()))
     settles("...its line marked open again", ["open", "●"], lambda: w.line("/map-columns/index.html"))
+    w.handed()
     v.keyboard.press("Control+Alt+w")
     settles("minimized again", False, lambda: w.ids["map-columns"] in w.docked())
-    v.wait_for_function(HOLDS_KEYBOARD)  # the panel nearest it takes the keyboard a frame later
+    w.handed()  # to the panel nearest it
     w.frame_of(ORCHESTRATOR).press("#t01 > summary", "2")
     settles("the session page's key 2 brings back the focused turn's second page", (LEFT, w.ids["map-columns"]),
             lambda: (w.panel_of(w.ids["map-columns"]), w.focused()))
@@ -1226,6 +1243,7 @@ def minimized_pages_listed(w: World) -> None:
     settles("ctrl+alt+shift+w brings back the page minimized last, not the one minimized before it", (True, False),
             lambda: (other_id in w.docked(), w.ids["csv-import"] in w.docked()))
     laid_out = w.docked()
+    w.handed()
     w.focus_session()
     v.keyboard.press("Control+Alt+w")
     w.fence()
@@ -2144,8 +2162,7 @@ def set_aside(w: World) -> None:
     settles("...and again, in one set aside, brings it back", [ORCHESTRATOR], w.rail)
     w.registered(ORCHESTRATOR, w.t0 - 100, status="busy")
     v.wait_for_function(f"wc.state.units.find(u => u.unit === {json.dumps(ORCHESTRATOR)}).state === 'busy'")
-    # the tab's clock stands still, so that a busy host lets no confirm window (CONFIRM_MS) run out before the second press
-    v.evaluate("(at => { window.passed = 0; performance.now = () => at + passed; })(performance.now())")
+    w.stop_clock()
     v.keyboard.press("Control+Alt+d")
     settles("one at work is set aside but left running, the tab saying what still runs and how to close it anyway",
             ([], True), lambda: (w.rail(), w.log().split("\n")[0].endswith("not closed: its turn still runs; ctrl+alt+d again to close it anyway")))
@@ -3486,6 +3503,7 @@ def jump_and_close_panes(w: World) -> None:
             lambda: (w.current(), (acts() or ["", ""])[1].startswith("close all 2 panes")))
     check("...asking the hub nothing", (0, before), (w.posted("close-panes"), all_panes()))
     settles("...until it lapses too", "2", lambda: acts()[1], within=LAPSED)
+    w.stop_clock()
     v.keyboard.press("Control+Alt+x")
     settles("ctrl+alt+x asks the same", True, lambda: acts()[1].startswith("close all 2 panes"))
     check("...asking the hub nothing", (0, before), (w.posted("close-panes"), all_panes()))
@@ -4307,6 +4325,7 @@ def a_session_moved_to_another_profile(w: World) -> None:
         v.emulate_media(color_scheme="dark")  # a night system: the stand-in page follows the system, not the rail's pin
         v.wait_for_timeout(400)  # the colours' transitions
         shoot("menu-night")
+        w.stop_clock()
         v.evaluate(row_of(f"profile:{other}", "click()"))
         settles("a click on a profile arms it, and moves nothing", (["click again to move"], []),
                 lambda: ([right(f"profile:{other}")], sent))
@@ -4322,8 +4341,8 @@ def a_session_moved_to_another_profile(w: World) -> None:
         v.evaluate(row_of("host:xmg19", "click()"))
         settles("a host, confirmed so too, has that host take it over", ("receive", {"host": "laptop", "unit": ended}),
                 lambda: v.evaluate("0") or (sent[-1] if len(sent) > 1 else None))  # a call into the page runs the route's handler
+        w.settle()
         v.evaluate(MENU)
-        v.wait_for_timeout(200)
         v.keyboard.press("Escape")
         settles("esc closes the menu, the keyboard back on the chip", (None, True),
                 lambda: (v.evaluate(f"{PLACE}.getElementById('hub-place')?.id ?? null"),
@@ -5749,10 +5768,11 @@ ON_RAIL = "(host => wc.state.units.filter(u => u.host === host && u.session && d
 def soon(what: str, timed: Callable[[], list[float]], free: list[float], within: float = LOCAL_WITHIN) -> None:
     """Whether what is timed takes at most `within` seconds each, or on a busy host, than twice what the longest takes
     there with the line `free`. A wait on the other host slows every try, and a busy host only some, so one of five is enough,
-    unless one lasted a second longer than it may: a wait on the other host that only the first try has."""
+    unless one lasted two seconds longer than it may: a wait on the other host that only the first try has, as the hub gives
+    another host more than twice that to answer."""
     ms = lambda some: ", ".join(f"{t * 1000:.0f}" for t in some)
     allowed, tries = max(within, 2 * max(free)), []
-    while not tries or (allowed <= max(tries[-1]) < allowed + 1 and len(tries) < 5):
+    while not tries or (allowed <= max(tries[-1]) < allowed + 2 and len(tries) < 5):
         tries.append(timed())
     check(f"{what} ({'; '.join(map(ms, tries))} ms; with the line free {ms(free)}, allowed {allowed * 1000:.0f})", True, max(tries[-1]) < allowed)
 
@@ -6122,6 +6142,7 @@ cd {home} && HOME={home} USER={user} exec sh -c "$*"
         moves = lambda: w.view.evaluate(MENU)
         settles("the box of an ended session of the laptop's offers to resume it, and its chip to move it to pc, over a page "
                 "with no bar of its own", [True, ["profile", "claude*", "host", "laptop*", "pc"]], lambda: [how().endswith("resume"), moves()])
+        w.stop_clock()
         w.view.evaluate(row_of("host:pc", "click()"))
         settles("...a click asks to be confirmed", "click again to move", lambda: w.view.evaluate(row_of("host:pc", "querySelector('.right').textContent")))
         w.view.evaluate(row_of("host:pc", "click()"))
@@ -6144,6 +6165,7 @@ def a_key_held_down_confirms_nothing(w: World) -> None:
     """ctrl+alt+x held a moment too long repeats, which is no second press: the session's pane is not closed."""
     p = w.pane()
     v = w.view
+    w.stop_clock()
     for key in ("Control", "Alt", "x", "x", "x"):
         v.keyboard.down(key)
     for key in ("x", "Alt", "Control"):
@@ -6161,7 +6183,9 @@ def a_held_enter_presses_a_button_once(w: World) -> None:
     p = w.pane()
     v = w.view
     settles("the box has its close button", True, lambda: v.evaluate(f"!!{BOX}.querySelector('.close')?.checkVisibility()"))
+    w.handed()
     v.evaluate(f"{BOX}.querySelector('.close').focus()")
+    w.stop_clock()
     for _ in range(4):
         v.keyboard.down("Enter")
     v.keyboard.up("Enter")
@@ -6377,7 +6401,7 @@ def new_code_waits_for_words_kept_nowhere(w: World) -> None:
     v.evaluate("window.__mark = 1")
     v.keyboard.press("Control+Alt+c")
     v.locator("#start-prompt").fill("Map the columns, all of them.")
-    v.keyboard.press("Escape")
+    v.locator("#start-prompt").press("Escape")
     until(lambda: not v.evaluate("document.getElementById('starter').open"), "the form folded away")
     new_code()
     check("it waits while the start form, folded away, holds a first prompt", 1, marked())
