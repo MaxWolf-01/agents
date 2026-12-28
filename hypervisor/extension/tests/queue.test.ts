@@ -48,24 +48,48 @@ function movedClock() {
 	return { clock: () => now, after, pass, next: () => Math.min(...[...timers.values()].map(({ at }) => at)) - now };
 }
 
-test("waiting lists each question, to-do and deadline with what the asking session says it unblocks, and neither an appointment nor what max dismissed", async (t) => {
-	const dismissed = question("Q2", "Drop the old log?", { options: [{ letter: "a", text: "Yes" }, { letter: "b", text: "No" }] });
+test("waiting lists each question, to-do and deadline with what the asking session says it unblocks, no appointment, and what is off max's list apart", async (t) => {
+	const settled = question("Q2", "Drop the old log?");
 	const tax = { id: "tax", source: "life", title: "File the tax", detail: "", due: 1_798_000_000 };
-	const marks = (question: string) => ({ [`${SESSION}/Q2`]: { sig: question, dismissed: true }, "life/tax": { sig: '["File the tax",1798000000]', dismissed: true } });
-	const hub = await standInHub(t, { "/api/hub": index([...ASKS, dismissed], [...LIFE, tax], { queue: marks('["Drop the old log?",["a","b"],1798100000]') }) }, () => NOW);
+	const marks = { [`${SESSION}/Q2`]: { act: "done", word: "on the phone" }, "life/tax": { act: "later", until: NOW / 1000 + 3600 }, [KEY]: { act: "skip" } };
+	const hub = await standInHub(t, { "/api/hub": index([...ASKS, settled], [...LIFE, tax], { queue: marks }) }, () => NOW);
 	await hub.start();
 	const listing = await hub.waiting();
-	assert.deepEqual(ids(listing), [NOTICE, KEY, THESIS]);
+	assert.deepEqual(ids(listing), [NOTICE, KEY, THESIS, `${SESSION}/Q2, off his list, done: on the phone: Drop the old log?`, "life/tax, off his list, put off until Thu, 24 Dec 2026, 14:00 CET: File the tax"]);
 	assert.match(listing, /Does a third failure tell the user\?\n {2}\(a\) A notice \(b\) The log\n {2}unblocks: the notice & its test, about 30 minutes\n {2}not judged/);
 	assert.match(listing, /Rotate the storage key\n {2}unblocks: not said/);
 	assert.match(listing, /life · uni · due in \d+[dh]/);
 	assert.doesNotMatch(listing, /4 of 210/);
 	assert.match(await hub.waiting({ id: NOTICE }), /4 of 210 failed/, "one item comes with what it rests on");
 
-	hub.answers["/api/hub"] = index([dismissed], [{ ...LIFE[0], due: NOW / 1000 - 7200 }], { queue: marks("as it stood before") });
+	hub.answers["/api/hub"] = index([settled], [{ ...LIFE[0], due: NOW / 1000 - 7200 }]);
 	const later = await hub.waiting();
-	assert.deepEqual(ids(later), [`${SESSION}/Q2`, THESIS], "a dismissal lapses once the item changes");
+	assert.deepEqual(ids(later), [`${SESSION}/Q2`, THESIS], "what the hub keeps no mark of is on the list");
 	assert.match(later, /overdue 2h/);
+});
+
+test("what max put off keeps its judgment, and is not to judge while it is away", async (t) => {
+	const hub = await standInHub(t, { "/api/hub": index(ASKS) });
+	await hub.start();
+	await hub.waiting();
+	await hub.judge(judgment(NOTICE));
+	hub.answers["/api/hub"] = index(ASKS, [], { queue: { [NOTICE]: { act: "later", until: NOW / 1000 }, [KEY]: { act: "let-go" } } });
+	assert.match(await hub.judge(judgment("life/none")), /Everything that waits is judged/);
+	hub.answers["/api/hub"] = index(ASKS);
+	assert.match(await hub.waiting({ id: NOTICE }), /judged 0m ago/);
+});
+
+test("act hands the hub max's act with its token, says until when, and passes on why the hub refuses", async (t) => {
+	const heard: unknown[] = [];
+	const hub = await standInHub(t, { "/api/token": { token: "t0ken" } }, () => NOW, (body, token) => {
+		heard.push([body, token]);
+		return "past_deadline" in body ? { status: 200, body: { ok: true, mark: { act: "later", until: NOW / 1000 + 3600 } } } : { status: 409, body: { error: "Thu is after its deadline, Wed" } };
+	});
+	await hub.start();
+	const later = { id: THESIS, act: "later", until: "three days" };
+	await assert.rejects(hub.act(later), /Thu is after its deadline, Wed/);
+	assert.equal(await hub.act({ ...later, past_deadline: true }), "Off his list until Thu, 24 Dec 2026, 14:00 CET.");
+	assert.deepEqual(heard, [[later, "t0ken"], [{ ...later, past_deadline: true }, "t0ken"]]);
 });
 
 test("judge places what waits in the file the hub reads, and a changed item is not judged until it is judged again", async (t) => {

@@ -4,7 +4,8 @@ import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent
 import { drainStatus, writePlan } from "./drain.ts";
 import type { Inbox } from "./inbox.ts";
 import { type JarvisConfig, tellJarvis } from "./jarvis.ts";
-import { type HubConfig, judge, open, shownItem, waiting } from "./queue.ts";
+import { formatLocal } from "./time.ts";
+import { act, type Act, type HubConfig, judge, open, shownItem, waiting } from "./queue.ts";
 import { DELEGATE_MINUTES, delegation, look, type SessionConfig, spawn, tell } from "./sessions.ts";
 import type { Background } from "./pace.ts";
 import { EFFORTS, FAMILIES, KINDS, MODELS, PURPOSES } from "./place.ts";
@@ -77,7 +78,7 @@ export function drainTool(home: string): ToolDefinition {
 	}) as ToolDefinition;
 }
 
-/** The tools for what waits on max: `waiting` lists it as the hub `config` names has it, and `judge` ranks it, in `store`'s judgments. `clock` tells the time. */
+/** The tools for what waits on max: `waiting` lists it as the hub `config` names has it, `judge` ranks it, in `store`'s judgments, and `act` does what max says is to become of it. `clock` tells the time. */
 export function queueTools(config: HubConfig, store: string, clock = Date.now): ToolDefinition[] {
 	/** The version of each item as waiting last showed it, which is what a judgment judges. */
 	const read = new Map<string, string>();
@@ -87,16 +88,17 @@ export function queueTools(config: HubConfig, store: string, clock = Date.now): 
 			name: "waiting",
 			label: "Waiting on max",
 			description:
-				"What waits on max, in his hub's queue: the open questions and to-dos of his sessions and the things of his life with a deadline. Without an id, list everything, what is to judge first, each with its id, what an answer unblocks as the session that asks says it, and your judgment of it. With an id, that item whole, with what it rests on.",
+				"What waits on max, in his hub's queue: the open questions and to-dos of his sessions and the things of his life with a deadline. Without an id, list everything, what is to judge first, each with its id, what an answer unblocks as the session that asks says it, and your judgment of it, then in a line each what he put off, is done with or let go. With an id, that item whole, with what it rests on.",
 			parameters: Type.Object({ id: Type.Optional(Type.String({ description: "An item's id, as the list gives it." })) }),
 			execute: async (_id, { id }) => {
-				const { items, silent } = await waiting(config, store);
+				const { items, away, silent } = await waiting(config, store);
 				const missing = silent.length ? [`No answer from ${silent.join(", ")}: what waits there is missing here.`] : [];
 				const now = clock();
-				const chosen = id === undefined ? [...items.filter((item) => open(item, now)), ...items.filter((item) => !open(item, now))] : items.filter((item) => item.id === id);
+				const chosen = id === undefined ? [...items.filter((item) => open(item, now)), ...items.filter((item) => !open(item, now))] : [...items, ...away].filter((item) => item.id === id);
 				for (const item of chosen) read.set(item.id, item.version);
 				const none = id === undefined ? "Nothing waits on max." : `Nothing with the id ${id} waits on max; waiting lists what does.`;
-				return answer([...(chosen.length ? chosen.map((item) => shownItem(item, now, id !== undefined)) : [none]), ...missing].join("\n\n"));
+				const off = id === undefined ? away.map((item) => `${item.id}, off his list, ${item.away}: ${item.title}`) : [];
+				return answer([...(chosen.length ? chosen.map((item) => shownItem(item, now, id !== undefined)) : [none]), ...(off.length ? [off.join("\n")] : []), ...missing].join("\n\n"));
 			},
 		}),
 		defineTool({
@@ -129,6 +131,23 @@ export function queueTools(config: HubConfig, store: string, clock = Date.now): 
 						left.length ? `Still to judge: ${left.join(", ")}.` : "Everything that waits is judged.",
 					].join(" "),
 				);
+			},
+		}),
+		defineTool({
+			name: "act",
+			label: "Act on what waits",
+			description:
+				"Do on max's list what he said is to become of a thing that waits on him, as a press of his there would. skip: to the foot of the list for this sitting. later: off the list until a time. done: off the list, and the session that asked is told, with his word on it. let-go: off the list until it changes, its session not told. take-back: undoes the last of these on it, and a session told it is done is told it is not. Refused where a time is past the deadline or the session cannot be told, with why.",
+			parameters: Type.Object({
+				id: Type.String({ description: "The item's id, as waiting gives it." }),
+				act: Type.Unsafe<Act["act"]>({ type: "string", enum: ["skip", "later", "done", "let-go", "take-back"] }),
+				until: Type.Optional(Type.String({ description: 'For later: "an hour", "tonight", "tomorrow", "three days", "a week", or an ISO 8601 time.' })),
+				past_deadline: Type.Optional(Type.Boolean({ description: "For later: true once max, told that the time is past the deadline, wants it all the same." })),
+				word: Type.Optional(Type.String({ description: "For done: what he said of it, in his words." })),
+			}),
+			execute: async (_id, asked) => {
+				const mark = await act(config, asked);
+				return answer(mark?.until && mark.act === "later" ? `Off his list until ${formatLocal(new Date(mark.until * 1000))}.` : asked.act === "take-back" ? "On his list again." : `Taken: ${asked.act}.`);
 			},
 		}),
 	] as ToolDefinition[];

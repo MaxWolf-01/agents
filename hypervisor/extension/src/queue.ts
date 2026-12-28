@@ -9,7 +9,7 @@ import http from "node:http";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Inbox } from "./inbox.ts";
-import { age } from "./time.ts";
+import { age, formatLocal } from "./time.ts";
 
 /** Where the hub listens. */
 export interface HubConfig {
@@ -56,11 +56,23 @@ export interface Item {
 	judged?: Held;
 	/** When, in epoch milliseconds, that judgment has to be looked at again (`LOOK_AGAIN_MS`). */
 	lapses?: number;
+	/** What took it off his list for now, in words; none while it is on it. */
+	away?: string;
 }
 
-/** What waits on max now, and the hosts whose items are missing since their hub does not answer. */
+/** An act of max's on an item, as the hub's `POST /api/queue` takes it. */
+export interface Act {
+	id: string;
+	act: "skip" | "later" | "done" | "let-go" | "take-back";
+	until?: string;
+	past_deadline?: boolean;
+	word?: string;
+}
+
+/** What waits on max now, what is off his list until its time or until it changes, and the hosts whose items are missing since their hub does not answer. */
 export interface Queue {
 	items: Item[];
+	away: Item[];
 	peers: string[];
 	silent: string[];
 }
@@ -74,14 +86,14 @@ const RETRY_MS = 30_000;
 const GAP_MS = 10 * 60_000;
 /** With at least this much time left to its deadline, an item is judged again once half of that time is gone. */
 const LOOK_AGAIN_MS = 24 * 3_600_000;
-/** The hub's events after which its items may differ: the stream opened, a session's page or the life items changed, a peer is back. */
-const CHANGES = new Set(["code", "disk", "life", "reached"]);
+/** The hub's events after which its items may differ: the stream opened, a session's page, the life items or max's acts on the items changed, a peer is back. */
+const CHANGES = new Set(["code", "disk", "life", "queue", "reached"]);
 
 /** The hub's answer to `/api/hub`, as far as the queue is read from it. */
 interface HubIndex {
 	units: { unit: string; session: string | null; project?: string; title: string; asks?: Ask[] }[];
 	life?: { items: { id: string; source: string; title: string; detail?: string; at?: number; due?: number }[] };
-	queue?: Record<string, { sig: string; dismissed?: boolean }>;
+	queue?: Record<string, { act?: string; until?: number; word?: string }>;
 	peers?: string[];
 	unreachable?: unknown;
 }
@@ -103,8 +115,17 @@ export async function waiting(config: HubConfig, store: string): Promise<Queue> 
 	const theirs = await Promise.all(peers.map((peer) => get(config, `${relayed(peer)}/api/hub`).catch(() => undefined)));
 	const answered = theirs.filter((index) => index !== undefined && !index.unreachable) as HubIndex[];
 	const held = judgments(store);
-	const items = [own, ...answered].flatMap(itemsOf).map((item) => (held[item.id]?.of === item.version ? { ...item, judged: held[item.id], lapses: lapse(item, held[item.id]) } : item));
-	return { items, peers, silent: peers.filter((_, i) => !theirs[i] || theirs[i].unreachable) };
+	const all = [own, ...answered].flatMap(itemsOf).map((item) => (held[item.id]?.of === item.version ? { ...item, judged: held[item.id], lapses: lapse(item, held[item.id]) } : item));
+	return { items: all.filter((item) => !item.away), away: all.filter((item) => item.away), peers, silent: peers.filter((_, i) => !theirs[i] || theirs[i].unreachable) };
+}
+
+/** Does one act on an item, on whichever host it waits. Returns the item's mark after it, as the hub keeps it; throws with the hub's words where it refuses. */
+export async function act(config: HubConfig, asked: Act): Promise<{ act?: string; until?: number } | null> {
+	const { token } = (await get(config, "/api/token")) as unknown as { token: string };
+	const [status, body] = await request(config, "/api/queue", { method: "POST", headers: { "Content-Type": "application/json", "X-Hub-Token": token } }, JSON.stringify(asked));
+	const said = JSON.parse(body) as { mark?: { act?: string; until?: number }; error?: string };
+	if (status !== 200) throw new Error(said.error ?? `the hub answered ${status}`);
+	return said.mark ?? null;
 }
 
 /** Whether the hypervisor has to judge `item`: nothing did as it stands, or its deadline has come much closer since. */
@@ -132,9 +153,9 @@ export function judge(store: string, queue: Queue, given: ({ id: string } & Judg
 	return { gone, changed };
 }
 
-/** The judgments that still hold: those of an item that waits as it was judged, and of one a silent host may still have. */
+/** The judgments that still hold: those of an item that waits as it was judged, or will again, and of one a silent host may still have. */
 function standing(store: string, queue: Queue): Record<string, Held> {
-	const versions = new Map(queue.items.map((item) => [item.id, item.version]));
+	const versions = new Map([...queue.items, ...queue.away].map((item) => [item.id, item.version]));
 	return Object.fromEntries(Object.entries(judgments(store)).filter(([id, { of }]) => (versions.has(id) ? versions.get(id) === of : queue.silent.length > 0)));
 }
 
@@ -236,15 +257,13 @@ export function shownItem(item: Item, now: number, whole = false): string {
 /** How much of an item's words the list shows. */
 const LISTED = 400;
 
-/** What waits on max on one host, less what he dismissed. An appointment is a time to be somewhere, which the hub ranks nowhere. */
+/** What waits on max on one host, on his list or off it. An appointment is a time to be somewhere, which the hub ranks nowhere. */
 function itemsOf(index: HubIndex): Item[] {
 	const asked = index.units
 		.filter((unit) => unit.session)
 		.flatMap((unit) =>
-			(unit.asks ?? []).map((ask) => ({
-				// How the hub tab signs an item, under which it keeps max's mark on it (queueItems in bin/container-hub.html).
-				signed: JSON.stringify([ask.headline, ask.options.map((o) => o.letter), ask.written]),
-				...versioned({
+			(unit.asks ?? []).map((ask) =>
+				versioned({
 					id: `${unit.unit}/${ask.handle}`,
 					kind: ask.kind,
 					from: [unit.project, plain(unit.title)].filter(Boolean).join(", "),
@@ -255,15 +274,19 @@ function itemsOf(index: HubIndex): Item[] {
 					unblocks: plain(ask.unblocks ?? ""),
 					since: ask.written || undefined,
 				}),
-			})),
+			),
 		);
 	const life = (index.life?.items ?? [])
 		.filter((item) => !item.at)
-		.map((item) => ({
-			signed: JSON.stringify([item.title, item.due]),
-			...versioned({ id: `life/${item.id}`, kind: "life" as const, from: item.source, title: item.title, detail: item.detail ?? "", recap: "", options: [], unblocks: "", due: item.due ?? undefined }),
-		}));
-	return [...asked, ...life].filter(({ id, signed }) => !(index.queue?.[id]?.dismissed && index.queue[id].sig === signed)).map(({ signed, ...item }) => item);
+		.map((item) => versioned({ id: `life/${item.id}`, kind: "life" as const, from: item.source, title: item.title, detail: item.detail ?? "", recap: "", options: [], unblocks: "", due: item.due ?? undefined }));
+	return [...asked, ...life].map((item) => ({ ...item, away: awayBy(index.queue?.[item.id]) }));
+}
+
+/** What takes an item off max's list, in words, from the mark the hub keeps of his act on it. */
+function awayBy(mark?: { act?: string; until?: number; word?: string }): string | undefined {
+	if (mark?.act === "later") return `put off until ${formatLocal(new Date(mark.until! * 1000))}`;
+	if (mark?.act === "done") return mark.word ? `done: ${mark.word}` : "done";
+	return mark?.act === "let-go" ? "let go" : undefined;
 }
 
 /** `item` with its version: a digest of what a judgment of it rests on, so not of when its record was written. */
@@ -294,23 +317,23 @@ function write(store: string, held: Record<string, Held>) {
 const relayed = (peer: string) => `/h/${encodeURIComponent(peer)}`;
 
 /** The hub's JSON answer to a GET of `address`. */
-function get(config: HubConfig, address: string): Promise<HubIndex> {
+async function get(config: HubConfig, address: string): Promise<HubIndex> {
+	const [status, body] = await request(config, address);
+	if (status !== 200) throw new Error(`the hub answered ${address} with ${status}: ${body.slice(0, 300)}`);
+	return JSON.parse(body);
+}
+
+/** The status and the body the hub answers a request to `address` with. */
+function request(config: HubConfig, address: string, how: http.RequestOptions = {}, sent = ""): Promise<[number, string]> {
 	return new Promise((resolve, reject) => {
-		const asked = http.get({ socketPath: config.socket, path: address, agent: false, signal: AbortSignal.timeout(READ_MS) }, (answer) => {
+		const asked = http.request({ socketPath: config.socket, path: address, agent: false, signal: AbortSignal.timeout(READ_MS), ...how }, (answer) => {
 			const chunks: Buffer[] = [];
 			answer.on("data", (chunk: Buffer) => chunks.push(chunk));
 			answer.on("error", reject);
-			answer.on("end", () => {
-				const body = Buffer.concat(chunks).toString();
-				if (answer.statusCode !== 200) return reject(new Error(`the hub answered ${address} with ${answer.statusCode}: ${body.slice(0, 300)}`));
-				try {
-					resolve(JSON.parse(body));
-				} catch (error) {
-					reject(error);
-				}
-			});
+			answer.on("end", () => resolve([answer.statusCode!, Buffer.concat(chunks).toString()]));
 		});
 		asked.on("error", reject);
+		asked.end(sent);
 	});
 }
 

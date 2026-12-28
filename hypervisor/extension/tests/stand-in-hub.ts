@@ -8,8 +8,8 @@ import type { TestContext } from "node:test";
 import { queueTools } from "../src/tools.ts";
 import { resultText } from "./helpers.ts";
 
-/** A hub of the test's own whose answers, by path, the test sets. `tell` sends an event to the streams of one path, and `hangUp` ends them. The tools and the hub share `clock`. */
-export async function standInHub(t: TestContext, answers: Record<string, object>, clock = Date.now) {
+/** A hub of the test's own whose answers, by path, the test sets, and those to an act by `acted`. `tell` sends an event to the streams of one path, and `hangUp` ends them. The tools and the hub share `clock`. */
+export async function standInHub(t: TestContext, answers: Record<string, object>, clock = Date.now, acted: (body: object, token: unknown) => { status: number; body: object } = () => ({ status: 404, body: { error: "no act is stood in for" } })) {
 	const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-hub-")));
 	const socket = path.join(dir, "hub.sock");
 	const store = path.join(dir, "store");
@@ -23,6 +23,16 @@ export async function standInHub(t: TestContext, answers: Record<string, object>
 			response.on("close", () => at(request.url!).delete(response));
 			return;
 		}
+		if (request.method === "POST") {
+			let sent = "";
+			request.on("data", (chunk) => (sent += chunk));
+			request.on("end", () => {
+				const { status, body } = acted(JSON.parse(sent), request.headers["x-hub-token"]);
+				response.writeHead(status, { "Content-Type": "application/json" });
+				response.end(JSON.stringify(body));
+			});
+			return;
+		}
 		const said = answers[request.url!];
 		response.writeHead(said ? 200 : 502, { "Content-Type": "application/json" });
 		response.end(JSON.stringify(said ?? { error: "silent" }));
@@ -33,7 +43,7 @@ export async function standInHub(t: TestContext, answers: Record<string, object>
 		server.close();
 		rmSync(dir, { recursive: true, force: true });
 	});
-	const [waiting, judge] = queueTools({ socket }, store, clock);
+	const [waiting, judge, act] = queueTools({ socket }, store, clock);
 	const call = (tool: typeof waiting, params: object) => tool.execute("call", params as never, undefined, undefined, undefined as never).then(resultText);
 	return {
 		config: { socket },
@@ -44,6 +54,7 @@ export async function standInHub(t: TestContext, answers: Record<string, object>
 		tell: (type: string, address = "/events") => at(address).forEach((stream) => stream.write(`data: ${JSON.stringify({ type })}\n\n`)),
 		hangUp: (address = "/events") => at(address).forEach((stream) => stream.end()),
 		waiting: (params = {}) => call(waiting, params),
+		act: (params: object) => call(act, params),
 		judge: (...judgments: object[]) => call(judge, { judgments }),
 		file: () => JSON.parse(readFileSync(path.join(store, "judgments.json"), "utf8")) as Record<string, Record<string, unknown>>,
 	};
