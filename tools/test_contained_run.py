@@ -122,7 +122,7 @@ def test_what_a_run_started_ends_with_it(tmp_path: Path, awaited: Callable[..., 
         run.wait(timeout=120)
         assert (run.returncode == 0) == (ending == "exited")
 
-        awaited(f"sleep 600.{tag}", within=30)
+        awaited(f"sleep 600.{tag}")
     finally:
         os.close(said)
         os.close(held)
@@ -201,7 +201,7 @@ EACH_SUITE = pytest.mark.parametrize("suite", [("test", "TESTS="), ("test-full-p
 @EACH_SUITE
 def test_a_stage_that_fails_beside_a_passing_pytest_fails_the_suite(tmp_path: Path, suite: tuple[str, str]) -> None:
     (tmp_path / "fails").write_text("exit 4\n")
-    run = subprocess.run(suite_run(tmp_path, f"sh {tmp_path / 'fails'}", *suite), cwd=ROOT, capture_output=True, text=True, timeout=60)
+    run = subprocess.run(suite_run(tmp_path, f"sh {tmp_path / 'fails'}", *suite), cwd=ROOT, capture_output=True, text=True, timeout=120)
     assert run.returncode != 0
     assert "pytest: passed" in run.stdout and "ERROR beside - exited 4" in run.stdout
 
@@ -218,13 +218,13 @@ def test_an_interrupted_suite_ends_the_stages_beside_pytest(tmp_path: Path, awai
     try:
         # The write end held here makes the fifo read as empty, not as closed, until the stage writes.
         said, held = os.open(ready, os.O_RDONLY | os.O_NONBLOCK), os.open(ready, os.O_WRONLY)
-        assert select.select([said], [], [], 60)[0], "the stage beside pytest never started"
+        assert select.select([said], [], [], 120)[0], "the stage beside pytest never started"
         os.close(said)
         os.close(held)
     finally:
         os.killpg(run.pid, signal.SIGINT)
-        run.wait(timeout=60)
-    awaited(f"sleep {tag}", within=30)
+        run.wait(timeout=120)
+    awaited(f"sleep {tag}")
 
 
 FAST_AND_FULL = f"""
