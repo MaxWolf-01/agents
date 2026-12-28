@@ -117,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
         mailbox.start_deliveries()
         delivered = mailbox.sweep_jobs(wake_fn=wake_fn)
         mailbox.expire_mail()
-        woken = wake_waiting_mailboxes(skip={m["session"] for m in delivered})
+        woken = wake_waiting_mailboxes(skip={m["session"] for m in delivered if m.get("wake")})
         print(f"deliveries started ({len(delivered)} swept, {woken} woken)")
         return 0
     if args.action == "again":

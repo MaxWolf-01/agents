@@ -108,13 +108,6 @@ def _live_entry(addr: dict) -> LiveSession | None:
     return next((s for s in live if ctx and s.id == ctx), None)
 
 
-def _busy_or_starting(addr: dict) -> tuple[bool, int]:
-    entry = _live_entry(addr)
-    if entry is not None:
-        return entry.state in ("busy", "starting"), entry.pid
-    return False, 0
-
-
 def _watch_dirs(mail_folders: list[Path]) -> list[Path]:
     dirs: list[Path] = [records(), mailbox.mail_root()]
     for reg in registries():
@@ -221,10 +214,10 @@ def wake_session(
     ok, why = adapter.wake(text, addr, msg_id)
     if ok or wait <= 0:
         return ok, why
-    busy, pid = _busy_or_starting(addr)
-    if not busy:
+    entry = _live_entry(addr)
+    if entry is None or entry.state not in ("busy", "starting", "idle", "background"):
         return False, why
-    return _wait_and_wake(session_id, fallback_address, fallback_ctx, text, msg_id, pid, why, wait)
+    return _wait_and_wake(session_id, fallback_address, fallback_ctx, text, msg_id, entry.pid, why, wait)
 
 
 def deliver(

@@ -39,7 +39,7 @@ export function readsInbox(pi: ExtensionAPI) {
 	const recordsDir = path.join(stateDir, "mx", "sessions");
 	const legacyInbox = path.join(stateDir, "mx", "pi-inbox");
 	const own = { pid: String(process.pid), began: began(process.pid)! };
-	const startedAt = Date.now() / 1000;
+	let openedAt = Date.now() / 1000;
 	const given = new Set<string>();
 	const watchers = new Map<string, FSWatcher>();
 	let ctx: ExtensionContext | undefined;
@@ -124,7 +124,7 @@ export function readsInbox(pi: ExtensionAPI) {
 		}
 		const fresh = messages.filter(({ id }) => !given.has(id));
 		for (const { id } of fresh) given.add(id);
-		const triggerTurn = fresh.some((m) => m.wake !== false && (typeof m.at !== "number" || m.at >= startedAt));
+		const triggerTurn = fresh.some((m) => m.wake !== false && (typeof m.at !== "number" || m.at >= openedAt));
 		const message = fresh.length
 			? { customType: TYPE, content: fresh.map(({ body }) => body).join("\n\n"), display: true, details: { ids: fresh.map(({ id }) => id) } }
 			: undefined;
@@ -156,6 +156,9 @@ export function readsInbox(pi: ExtensionAPI) {
 			inheritedSession = resolveSession(recordsDir, idOf(event.previousSessionFile));
 		} else if (parent || event.reason === "fork" || event.reason === "resume" || event.reason === "startup") {
 			inheritedSession = undefined;
+		}
+		if (event.reason === "startup" || event.reason === "resume" || event.reason === "fork") {
+			openedAt = Date.now() / 1000;
 		}
 		mkdirSync(mailRoot, { recursive: true });
 		timer = setTimeout(look, STARTING);

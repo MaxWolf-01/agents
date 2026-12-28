@@ -5,12 +5,13 @@
 # ///
 """Keep mx's record of the session a hook's event happens in (`operation_record.py`), from its first prompt on.
 
-It reads the hook's JSON on stdin: a prompt, a turn's end, and a start that follows a `/clear`, a fork, a compaction or a
-resume. A session is told its id where that is new to its context. The user who opens a session that is open in another
-window is told so at once, and a prompt in a process that does not go on with the session is refused.
+It reads the hook's JSON on stdin: a prompt, a step between tool calls, a turn's end, and a start that follows a `/clear`, a fork, a compaction or a resume.
+With `--mail-only`, it checks only the session's mailbox between steps without touching the record or sweeping jobs.
+A session is told its id where that is new to its context.
+The user who opens a session that is open in another window is told so at once, and a prompt in a process that does not go on with the session is refused.
 
-Whatever fails here, the session goes on without its record, and the user is told once. A file `off` beside the records
-stops all of it.
+Whatever fails here, the session goes on without its record, and the user is told once.
+A file `off` beside the records stops all of it.
 Only the standard library, since every prompt waits for it.
 """
 
@@ -54,7 +55,9 @@ def mail_only_check(event) -> dict[str, str]:
     """Deliver unread mail between steps of a turn without updating the session record or sweeping jobs."""
     if event.subagent:
         return {}
-    _, pid = harness_process()
+    adapter, pid = harness_process()
+    if pid and (shown := adapter.open_in(pid)) and event.session not in shown:
+        return {}
     record = by_context(event.session)
     session_id = record["id"] if record else event.session
     ctx = mailbox.for_tool_hook(session_id, event.session, event.transcript, record, holder=_holder(pid))
@@ -116,6 +119,7 @@ def kept(event) -> dict[str, str]:
                         now=now,
                         wake_fn=lambda target, agent, msg: wake_other(target, agent, msg) if target != canonical else None,
                         incremental=event.kind != "session start",
+                        quiet_sessions={canonical} if event.kind == "session start" else (),
                     )
                 mailbox.expire_mail(now=now)
             else:

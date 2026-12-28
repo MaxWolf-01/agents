@@ -10,10 +10,20 @@ shopt -s nullglob
 any=("$mail"/*/*.json)
 (( ${#any[@]} )) || exit 0
 
-# Read fd 0 directly: Node/Bun passes a socketpair for hook stdin, where opening /dev/stdin returns ENXIO on Linux.
-IFS= read -r -d '' payload || true
-[[ $payload =~ (^|[^\\])\"session_id\"[[:space:]]*:[[:space:]]*\"([^\"\\]+)\" ]] || exit 0
-ctx=${BASH_REMATCH[2]}
+# Read fd 0 directly (Node/Bun passes a socketpair, where /dev/stdin returns ENXIO on Linux), bounded to 4096 chars so
+# a large tool response never reads byte-by-byte through bash; fall back to `cat` only if `session_id` is further in.
+IFS= read -r -N 4096 head || true
+sid_re='(^|[^\\])"session_id"[[:space:]]*:[[:space:]]*"([^"\\]+)"'
+rest_read=0
+if [[ $head =~ $sid_re ]]; then
+    ctx=${BASH_REMATCH[2]}
+else
+    rest=$(cat; printf x)
+    head+=${rest%x}
+    rest_read=1
+    [[ $head =~ $sid_re ]] || exit 0
+    ctx=${BASH_REMATCH[2]}
+fi
 
 ids="$state/sessions/ids"
 id_re='^[fkmrtwxy][fkmrtwxy24679]{15}$'
@@ -52,4 +62,7 @@ done
 
 here=${BASH_SOURCE[0]}
 [[ $here == */* ]] && here=${here%/*} || here=.
-exec "$here/../../hooks/record_hook.py" --mail-only <<<"$payload"
+if (( rest_read )); then
+    exec "$here/../../hooks/record_hook.py" --mail-only <<<"$head"
+fi
+{ printf '%s' "$head"; cat; } | "$here/../../hooks/record_hook.py" --mail-only

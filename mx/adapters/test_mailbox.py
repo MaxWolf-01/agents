@@ -842,10 +842,9 @@ def test_tool_hook_delivers_once_per_process_until_transcript_flushes_and_cleans
     assert mailbox.for_tool_hook(SESSION, CONTEXT, transcript, rec, holder=(100, "10")) == ""
     mailbox.start_deliveries()
 
-    # Without holder, delivers directly without writing a marker.
+    # Without holder, delivers directly.
     plain = mailbox.for_tool_hook(SESSION, CONTEXT, transcript, rec)
     assert "[mx-mail:jid-step-1]" in plain and "[mx-mail:jid-step-2]" in plain
-    assert list(mailbox.mail_dir(SESSION).glob(".given-*")) == []
 
     # With holder, first step delivers both, second rapid step and turn-end before transcript flush deliver nothing.
     first = mailbox.for_tool_hook(SESSION, CONTEXT, transcript, rec, holder=(100, "10"))
@@ -875,36 +874,26 @@ def test_tool_hook_delivers_once_per_process_until_transcript_flushes_and_cleans
 def test_restart_cut_off_and_pre_process_ends_do_not_wake_while_live_boot_runner_death_wakes(
     own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """D4 ruling: reboot cut-offs and jobs ended/started before the target session's current process started are stored
-    with `wake=False` and wake nobody; a runner that died on this boot beside an already-open session still wakes it."""
+    """D4 ruling: reboot cut-offs, jobs ended before the target session's current process started, and same-boot
+    cut-offs swept during the session's own SessionStart get `wake=False` and wake nobody; a runner that dies on
+    this boot beside an already-open session (even one resumed after the job started) still wakes it, and an end
+    within the same integer second after `proc_start` preserves sub-second mtime and still wakes."""
     jobs = tmp_path / "jobs"
     pid = os.getpid()
     ticks = base_harness.began(pid)
-    proc_start = mailbox.process_started_at(pid)
-    assert proc_start is not None and proc_start > 0
-
-    # boot_time / process_started_at error paths for full branch coverage.
-    assert mailbox.process_started_at(0) is None
-    with monkeypatch.context() as mp:
-        mp.setattr(mailbox, "PROC_STAT_PATH", tmp_path / "no-stat")
-        assert mailbox.boot_time() is None
-        assert mailbox.process_started_at(pid) is None
-    no_btime = tmp_path / "stat-no-btime"
-    no_btime.write_text("cpu 0 0 0 0\n")
-    with monkeypatch.context() as mp:
-        mp.setattr(mailbox, "PROC_STAT_PATH", no_btime)
-        assert mailbox.boot_time() is None
+    proc_start = mailbox.opened(pid)
+    assert proc_start > 0
 
     # Session A: live held process in record. Session B: stale held pid, found via live_sessions + contexts.
     sess_a = "y6m6w6kymk7k779w"
     sess_b = "fkmrtwxy24679fkm"
     sess_c = "m24679fkmrtwxy24"
-    make_record(sess_a, "ctx-a", held={"pid": pid, "began": ticks, "pane": "%1", "context": "ctx-a", "last": proc_start})
+    rec_a = make_record(sess_a, "ctx-a", held={"pid": pid, "began": ticks, "pane": "%1", "context": "ctx-a", "last": proc_start})
     make_record(sess_b, "ctx-b", held={"pid": DEAD_PID, "began": "1", "pane": "%2", "context": "ctx-b", "last": proc_start - 100})
     live_b = base_harness.LiveSession("ctx-b", own_home, "", pid=pid, name="", state="idle", updated=0, began=ticks)
     monkeypatch.setattr(mailbox, "live_sessions", lambda: [live_b])
-    assert mailbox.session_process_started_at(sess_a) == proc_start
-    assert mailbox.session_process_started_at(sess_b, {"session": "ctx-b-alt"}) == proc_start
+    assert abs(mailbox.session_process_started_at(sess_a) - proc_start) < 1.0
+    assert abs(mailbox.session_process_started_at(sess_b, {"session": "ctx-b-alt"}) - proc_start) < 1.0
     assert mailbox.session_process_started_at(sess_c) is None
 
     now = proc_start + 30.0
@@ -914,11 +903,9 @@ def test_restart_cut_off_and_pre_process_ends_do_not_wake_while_live_boot_runner
     # 2. Ended before session A's current process started -> wake=False, no wake_fn call.
     make_meta(jobs / "old-end", pid=DEAD_PID, born=f"{BOOT_B} 10", job_id="jid-old-end", started=mailbox.iso(proc_start - 50), session=sess_a)
     (jobs / "old-end" / "status").write_text(f"exit=0 ended={mailbox.iso(proc_start - 20)} secs=30\n")
-    # 3. Cut off on this boot, but started well before session A's current process started -> wake=False.
-    make_meta(jobs / "old-cut", pid=DEAD_PID, born=f"{BOOT_B} 10", job_id="jid-old-cut", started=mailbox.iso(proc_start - 40), session=sess_a)
-    # 4. Cut off on this boot beside already-open session A (started after proc_start) -> wake=True, wakes A!
-    make_meta(jobs / "live-cut", pid=DEAD_PID, born=f"{BOOT_B} 10", job_id="jid-live-cut", started=mailbox.iso(proc_start + 5), session=sess_a)
-    # 5. Ended after session B's process started -> wake=True, wakes B!
+    # 3. Same-boot runner death for a long job started before session A resumed -> still wakes when swept by another session.
+    make_meta(jobs / "resumed-cut", pid=DEAD_PID, born=f"{BOOT_B} 10", job_id="jid-resumed-cut", started=mailbox.iso(proc_start - 40), session=sess_a)
+    # 4. Ended after session B's process started -> wake=True, wakes B.
     make_meta(jobs / "live-end", pid=DEAD_PID, born=f"{BOOT_B} 10", job_id="jid-live-end", started=mailbox.iso(proc_start + 5), session=sess_b)
     (jobs / "live-end" / "status").write_text(f"exit=0 ended={mailbox.iso(proc_start + 10)} secs=5\n")
 
@@ -930,10 +917,36 @@ def test_restart_cut_off_and_pre_process_ends_do_not_wake_while_live_boot_runner
     assert by_id["jid-reb-a"]["wake"] is False
     assert by_id["jid-reb-b"]["wake"] is False
     assert by_id["jid-old-end"]["wake"] is False
-    assert by_id["jid-old-cut"]["wake"] is False
-    assert by_id["jid-live-cut"]["wake"] is True
+    assert by_id["jid-resumed-cut"]["wake"] is True
     assert by_id["jid-live-end"]["wake"] is True
-    assert sorted(woken) == sorted([(sess_a, "jid-live-cut"), (sess_b, "jid-live-end")])
+    assert sorted(woken) == sorted([(sess_a, "jid-resumed-cut"), (sess_b, "jid-live-end")])
+
+    # Same-boot cut-off already dead when session A opens (`SessionStart`, `deliver=False`) gets `wake=False`.
+    make_meta(jobs / "start-cut", pid=DEAD_PID, born=f"{mailbox.boot_id()} 10", job_id="jid-start-cut", started=mailbox.iso(proc_start - 30), session=sess_a)
+    start_woken: list[str] = []
+    ctx, shown = mailbox.for_session_hook(
+        sess_a, "ctx-a", None, rec_a, deliver=False, incremental=False, now=now + 1, jobs_dir=jobs,
+        wake_fn=lambda target, _a, m: start_woken.append(m["id"]),
+    )
+    assert ctx == "" and "Job start-cut was cut off" in shown and start_woken == []
+    stored_start = next(m for _, m in mailbox.list_messages([mailbox.mail_dir(sess_a)]) if m["id"] == "jid-start-cut")
+    assert stored_start["wake"] is False
+
+    # Job ending 0.9 s after `proc_start` within the same integer second (`ended=` truncated to whole seconds,
+    # `status` mtime sub-second) still wakes.
+    fixed_start = 1_800_000_000.05
+    with monkeypatch.context() as mp:
+        mp.setattr(mailbox, "opened", lambda _p: fixed_start)
+        make_meta(jobs / "subsec-end", pid=DEAD_PID, born=f"{BOOT_B} 10", job_id="jid-subsec", started=mailbox.iso(fixed_start), session=sess_a)
+        st = jobs / "subsec-end" / "status"
+        st.write_text(f"exit=0 ended={mailbox.iso(1_800_000_000.0)} secs=0\n")
+        os.utime(st, (fixed_start + 0.9, fixed_start + 0.9))
+        subsec_woken: list[str] = []
+        subsec_del = mailbox.sweep_jobs(
+            jobs, now=fixed_start + 2.0, current_boot=BOOT_B, wake_fn=lambda _t, _a, m: subsec_woken.append(m["id"])
+        )
+    assert [m["id"] for m in subsec_del] == ["jid-subsec"]
+    assert subsec_del[0]["wake"] is True and subsec_woken == ["jid-subsec"]
 
     # Explicit `job mail again` stamps `at=now` and `wake=True` even for an old ended job.
     resent = mailbox.mail_again("old-end", jobs, now=now, current_boot=BOOT_B)

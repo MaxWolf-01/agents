@@ -121,6 +121,24 @@ def test_job_mail_cli_list_stop_start_again_and_formats(
     mailbox.deposit(SESSION, {"id": "loud", "about": "", "from": "p", "subject": "s", "body": "b", "at": 2.0, "wake": True})
     assert job_mail.wake_waiting_mailboxes() == 0
 
+    # wake_waiting_mailboxes respects D4 process-start cutoff (skips pre-process mail, wakes post-process mail).
+    proc_start = mailbox.opened(os.getpid())
+    make_record(SESSION, CTX1, pid=os.getpid())
+    shutil.rmtree(mailbox.mail_root(), ignore_errors=True)
+    woken_d4: list[str] = []
+    monkeypatch.setattr(base_harness, "wake_session", lambda sid, a, t, mid="", wait=35.0: (woken_d4.append(mid) or True, "ok"))
+    mailbox.deposit(SESSION, {"id": "pre-proc", "about": "job:pre", "from": "job p", "subject": "s", "body": "b", "at": proc_start - 10, "wake": True})
+    assert job_mail.wake_waiting_mailboxes() == 0 and woken_d4 == []
+    mailbox.deposit(SESSION, {"id": "post-proc", "about": "job:post", "from": "job p2", "subject": "s", "body": "b", "at": proc_start + 10, "wake": True})
+    assert job_mail.wake_waiting_mailboxes() == 1 and woken_d4 == ["post-proc"]
+
+    # `job mail start` does not skip waking a session whose only swept mail had `wake=False` (reboot cut-off).
+    woken_d4.clear()
+    make_job(jobs, "rebooted", job_id="jid-reb", session=SESSION)
+    assert job_mail.main(["start"]) == 0
+    assert "deliveries started (1 swept, 1 woken)" in capsys.readouterr().out
+    assert woken_d4 == ["post-proc"]
+
 
 def test_operation_send_deliver_dekker_stopped_and_wake_via_record(
     own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -527,10 +545,26 @@ def test_wake_in_turn_end_gap_waits_on_event_for_idle_or_read(
     assert ok is False and "busy" in why
     assert mailbox.is_unread(SESSION, "m-dlg", CTX1) is True
 
-    # 6. `wait=0` does not wait; non-busy failure (waiting) does not wait.
+    # 6. `wait=0` does not wait; non-busy failure (waiting) and missing live entry do not wait.
     assert operation_send.wake_session(SESSION, addr, "ended", "m-dlg", wait=0) == (False, "the session in tmux pane %7 is busy")
     _write_claude_reg(own_home, pid, CTX1, "waiting")
     assert operation_send.wake_session(SESSION, addr, "ended", "m-dlg", wait=5.0) == (False, "the session in tmux pane %7 is waiting")
+    dead_addr = {"base": "claude", "pid": DEAD_PID, "started": "1", "session": "no-live-ctx", "pane": "%9"}
+    assert operation_send.wake_session("no-live-sess", dead_addr, "ended", "", wait=5.0)[0] is False
+
+    # 7. Session flips from `busy` to `idle` between `adapter.wake` failing and `_live_entry` -> still wakes once!
+    mailbox.deposit(SESSION, {"id": "m-flip", "about": "job:m-flip", "from": "job b", "subject": "s", "body": "ended-flip", "at": 5.0, "wake": True})
+    _write_claude_reg(own_home, pid, CTX1, "busy")
+    flip_calls = {"n": 0}
+    def flip_on_first_wake(text: str, target_addr: dict, mid: str = "") -> tuple[bool, str]:
+        flip_calls["n"] += 1
+        res = real_wake(text, target_addr, mid, tmux=fake_tmux)
+        if flip_calls["n"] == 1:
+            _write_claude_reg(own_home, pid, CTX1, "idle")
+        return res
+    monkeypatch.setattr(claude_adapter, "wake", flip_on_first_wake)
+    assert operation_send.wake_session(SESSION, addr, "ended-flip", "m-flip", wait=5.0) == (True, "%7")
+    assert flip_calls["n"] == 2 and sent[-1] == "ended-flip"
 
 
 def test_typing_blocks_termination_and_alarm_signals_while_pasting(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -619,14 +653,21 @@ def test_record_hook_mail_only_and_agy_step_deliver_between_steps(
     claude = next(a for a in base_harness.implementing("send") if a.name == "claude")
     monkeypatch.setattr(record_hook, "harness_process", lambda: (claude, pid))
 
-    # Subagent PostToolUse gets nothing.
+    # Subagent PostToolUse gets nothing; abandoned context after `/clear` (`open_in` shows another context) gets nothing.
     sub_payload = {"hook_event_name": "PostToolUse", "session_id": CTX1, "agent_id": "sub-1", "transcript_path": str(transcript), "cwd": str(own_home)}
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(sub_payload)))
     record_hook.main(mail_only=True)
     assert capsys.readouterr().out == ""
 
-    # Main session PostToolUse delivers `additionalContext`, and a rapid second call before transcript flush does not double it.
     payload = {"hook_event_name": "PostToolUse", "session_id": CTX1, "transcript_path": str(transcript), "cwd": str(own_home)}
+    with monkeypatch.context() as mp:
+        mp.setattr(claude, "open_in", lambda _p: [CTX2])
+        mp.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+        record_hook.main(mail_only=True)
+    assert capsys.readouterr().out == ""
+
+    # Main session PostToolUse delivers `additionalContext`, and a rapid second call before transcript flush does not double it.
+    monkeypatch.setattr(claude, "open_in", lambda _p: [CTX1])
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
     record_hook.main(mail_only=True)
     out = json.loads(capsys.readouterr().out)
@@ -667,7 +708,7 @@ def test_record_hook_mail_only_and_agy_step_deliver_between_steps(
     # Immediate PostInvocation turn end in the same process before transcript flush does not double it.
     end_ev = base_harness.read({
         "hookEventName": "PostInvocation", "conversationId": CTX2, "rootConversationId": CTX2,
-        "cwd": str(own_home), "transcriptPath": str(agy_t), "lastUserInput": "hi",
+        "cwd": str(own_home), "transcriptPath": str(agy_t), "lastUserInput": "hi", "modelName": "gemini-4-neon",
     })
     assert record_hook.kept(end_ev)["context"] == ""
 

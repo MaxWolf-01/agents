@@ -4,10 +4,9 @@ A session's mailbox is `state() / "mail" / <session id>/`, one JSON file per unr
 
     {"id": str, "about": str, "from": str, "subject": str, "body": str, "at": float, "wake": bool}
 
-Messages about the same job run (`about`, such as `job:<job id>`) share one filename, so a later reminder or end
-replaces an earlier unread message of that run atomically while leaving unread ends of earlier runs of the same name
-intact. A message stays in the mailbox until its `id` stands in the session's transcript (or 30 days pass, when
-`job log` notes the expiry).
+Messages about the same job run (`about`, such as `job:<job id>`) share one filename, so a later reminder or end replaces an earlier unread message of that run atomically while leaving unread ends of earlier runs of the same name intact.
+A message stays in the mailbox until its `id` stands in the session's transcript (or 30 days pass, when `job log` notes the expiry).
+Transient `.given-<pid>-<began>` markers inside a mailbox folder keep rapid step hooks in one process from doubling a message before the transcript flushes, and go once the folder empties.
 
 Only the standard library, since every prompt hook imports this.
 """
@@ -27,11 +26,12 @@ from pathlib import Path
 from urllib.parse import quote
 
 from operation_hook import homes, state
-from operation_record import by_context, given_up, host, led, record_in, records
+from operation_record import by_context, given_up, host, led, opened, record_in, records
 from operation_sessions import began, live_sessions
 from operation_transcript import transcript_of
 
 MAIL_TTL = 30 * 86400  # seconds unread mail is kept before expiry
+MTIME_MATCH_SECS = 2.0  # tolerance matching a status file's mtime against its whole-second `ended=` timestamp
 MAIL_MARK = "[mx-mail:{id}]"
 STATUS_RE = re.compile(r"exit=(\d+)\s+ended=(\S+)\s+secs=(\d+)(.*)")
 SECRET_RE = re.compile(
@@ -39,7 +39,6 @@ SECRET_RE = re.compile(
 )
 SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
 BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
-PROC_STAT_PATH = Path("/proc/stat")
 
 
 # ---- paths and atomic writes -------------------------------------------------
@@ -501,7 +500,13 @@ def for_session_hook(
             if wake_fn is not None
             else None
         )
-        sweep_jobs(jroot, now=at, wake_fn=other_wake, incremental=incremental)
+        sweep_jobs(
+            jroot,
+            now=at,
+            wake_fn=other_wake,
+            incremental=incremental,
+            quiet_sessions={canonical} if not deliver else (),
+        )
     expire_mail(now=at, jobs_dir=jroot)
     folders = mailboxes_for(session_id, context_id)
     if not folders:
@@ -538,41 +543,18 @@ def boot_id() -> str:
         return ""
 
 
-def boot_time() -> float | None:
-    """System boot time in Unix seconds from `/proc/stat`, or None if unreadable."""
-    try:
-        for line in PROC_STAT_PATH.read_text().splitlines():
-            if line.startswith("btime "):
-                return float(line.split()[1])
-    except (OSError, ValueError, IndexError):
-        return None
-    return None
-
-
-def process_started_at(pid: int) -> float | None:
-    """When process `pid` started in Unix seconds, or None if it is not running."""
-    ticks = began(pid) if pid > 0 else None
-    btime = boot_time()
-    if ticks is None or btime is None:
-        return None
-    return btime + int(ticks) / os.sysconf("SC_CLK_TCK")
-
-
 def session_process_started_at(session_id: str, agent: dict | None = None) -> float | None:
     """When the live process currently holding `session_id` started (Unix seconds), or None if closed."""
     rec = record_in(records(), session_id) or by_context(session_id)
-    if rec and rec.get("held"):
-        held = rec["held"]
-        pid = int(held["pid"])
-        if pid > 0 and began(pid) == held["began"]:
-            return process_started_at(pid)
+    if rec and (held := rec["held"]) and held["pid"] > 0 and began(held["pid"]) == held["began"]:
+        return opened(held["pid"])
     ids = {session_id}
     if agent and agent.get("session"):
         ids.add(str(agent["session"]))
     if rec:
-        ids.update(c["id"] for c in rec.get("contexts", []))
+        ids.update(c["id"] for c in rec["contexts"])
     match = next((s for s in live_sessions() if s.id in ids and s.pid > 0), None)
-    return process_started_at(match.pid) if match else None
+    return opened(match.pid) if match else None
 
 
 def iso(at: float) -> str:
@@ -647,10 +629,14 @@ def runner_lives(meta: dict[str, str], name: str, current_boot: str, proc_root: 
     return words[-3:-1] == ["__exec", name] or f"__exec {name}" in " ".join(words)
 
 
+def _is_reboot_cut_off(meta: dict[str, str], current_boot: str) -> bool:
+    rec_boot = meta.get("born", "").partition(" ")[0]
+    return bool(rec_boot and current_boot and rec_boot != current_boot)
+
+
 def cut_off_reason(job_dir: Path, meta: dict[str, str], current_boot: str) -> str:
     """Why a job with no `status` and a dead runner stopped."""
-    rec_boot = meta.get("born", "").partition(" ")[0]
-    if rec_boot and current_boot and rec_boot != current_boot:
+    if _is_reboot_cut_off(meta, current_boot):
         return "the machine restarted"
     try:
         server_pid = int((job_dir / "tmux").read_text().split()[0])
@@ -698,7 +684,7 @@ def job_end_message(name: str, meta: dict[str, str], status_text: str, msg_id: s
     subject = f"Job {name} ended with exit {rc}"
     body = f"{subject} after {span(secs)}{lost}: `{said_command(meta)}`. `job log {name}` shows its output."
     ended = parse_iso(ended_iso)
-    msg_at = at if ended and abs(at - ended) < 2.0 else (ended or at)
+    msg_at = at if ended and abs(at - ended) < MTIME_MATCH_SECS else (ended or at)
     return {
         "id": msg_id,
         "about": f"job:{job_id_of(msg_id)}",
@@ -806,9 +792,7 @@ def job_needs_delivery(
     if now - started_at > ttl:
         return None
     why = cut_off_reason(job_dir, meta, current_boot)
-    born_boot = (meta.get("born") or "").split()[0] if meta.get("born") else ""
-    rebooted = bool(born_boot and current_boot and born_boot != current_boot)
-    return "cut_off", job_cut_off_message(job_name, meta, why, msg_id, now, wake=not rebooted)
+    return "cut_off", job_cut_off_message(job_name, meta, why, msg_id, now, wake=not _is_reboot_cut_off(meta, current_boot))
 
 
 def iter_job_runs(jroot: Path) -> Iterator[tuple[str, Path]]:
@@ -834,12 +818,14 @@ def sweep_jobs(
     wake_fn: WakeFn | None = None,
     ttl: float = MAIL_TTL,
     incremental: bool = False,
+    quiet_sessions: Iterable[str] = (),
 ) -> list[dict]:
     """Deliver every unmailed ended or cut-off job in `jobs_dir` into its session's mailbox.
 
-    Does nothing while deliveries are stopped (`job mail stop`). When `incremental` is True and a prior sweep ran on
-    this boot, ended jobs whose `status` is older than that sweep are skipped without opening `meta`; unended jobs are
-    always checked. Returns the list of messages delivered.
+    Does nothing while deliveries are stopped (`job mail stop`).
+    When `incremental` is True and a prior sweep ran on this boot, ended jobs whose `status` is older than that sweep are skipped without opening `meta`; unended jobs are always checked.
+    Same-boot cut-off jobs targeting a session in `quiet_sessions` (such as a session just starting up) are stored with `wake=False` so they do not start a turn automatically.
+    Returns the list of messages delivered.
     """
     if is_stopped():
         return []
@@ -850,6 +836,7 @@ def sweep_jobs(
     boot = boot_id() if current_boot is None else current_boot
     prev_boot, prev_at = last_swept() if incremental else ("", 0.0)
     skip_old_ended = incremental and prev_boot == boot and prev_at > 0
+    quiet = set(quiet_sessions)
     delivered: list[dict] = []
     for name, job_dir in iter_job_runs(jroot):
         if (job_dir / "mailed").exists() or (job_dir / "untold").exists() or (job_dir / "told").exists():
@@ -872,14 +859,12 @@ def sweep_jobs(
         target = resolve_session(session)
         why = cut_off_reason(job_dir, meta, boot) if kind == "cut_off" else ""
         if msg.get("wake"):
-            proc_start = session_process_started_at(target, agent)
-            if proc_start is not None:
-                if kind == "ended" and msg["at"] < proc_start:
+            if kind == "cut_off" and target in quiet:
+                msg["wake"] = False
+            elif kind == "ended":
+                proc_start = session_process_started_at(target, agent)
+                if proc_start is not None and msg["at"] < proc_start:
                     msg["wake"] = False
-                elif kind == "cut_off":
-                    job_started = parse_iso(meta.get("started", "")) or job_dir.stat().st_mtime
-                    if job_started + 1.0 < proc_start:
-                        msg["wake"] = False
         claimed, _ = deliver_job_end(job_dir, target, msg, at, cut_off=why)
         if not claimed:
             continue

@@ -2,7 +2,7 @@
 // the end of a turn, across `/new`, `job mail stop`, 30-day expiry, and legacy `pi-inbox/`; `job.full.ts` has the real
 // pi. Run: make test TESTS=mx/adapters/pi/inbox.test.ts
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, watch, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -274,19 +274,52 @@ test("a pi without a terminal leaves its session's messages where they are", () 
 	expect([turnEnds("completed"), sent, readdirSync(dir).length]).toEqual([undefined, [], 1]);
 });
 
-test("mail from before the process started begins no turn on startup, while mail arriving after wakes an idle session", async () => {
-	deposit("a", "before", { at: Date.now() / 1000 - 10 });
+test("mail from before the process started begins no turn on startup (including legacy pi-inbox), while mail arriving after wakes an idle session", async () => {
+	const oldAt = Date.now() / 1000 - 10;
+	deposit("a", "before", { at: oldAt });
+	leftLegacy("legacy-old", "a", ENDED);
+	const legacyFile = path.join(legacyInbox, `a@${ENDED.pid}@${ENDED.began}@legacy-old.json`);
+	utimesSync(legacyFile, oldAt, oldAt);
+
 	let second = () => {};
 	const { sent } = pi({ heard: () => second() });
 	jest.advanceTimersByTime(1000);
-	expect(sent).toEqual([{ content: "before ended", turn: false }]);
+	expect(sent).toEqual([{ content: "before ended\n\nlegacy-old ended", turn: false }]);
 
 	const { promise, resolve } = Promise.withResolvers<void>();
 	second = resolve;
 	deposit("a", "after", { at: Date.now() / 1000 + 1 });
 	await promise;
 	expect(sent).toEqual([
-		{ content: "before ended", turn: false },
+		{ content: "before ended\n\nlegacy-old ended", turn: false },
 		{ content: "after ended", turn: true },
+	]);
+});
+
+test("in a long-running pi, /resume resets the no-turn cutoff to when that session was opened, while /new keeps it", () => {
+	linkId("b", SESSION);
+	const { on, sent, setSession } = pi({ session: "a" });
+	jest.advanceTimersByTime(1000);
+
+	// Process runs for an hour; mail arrives for closed session `b` halfway through.
+	jest.advanceTimersByTime(1800_000);
+	deposit(SESSION, "while-closed", { at: Date.now() / 1000 });
+	jest.advanceTimersByTime(1800_000);
+
+	// Resuming `b` now holds it only from this moment, so mail from before `/resume` begins no turn.
+	setSession("b");
+	on("session_start", { reason: "resume", previousSessionFile: "/tmp/2026-12-28_a.jsonl" });
+	jest.advanceTimersByTime(1000);
+	expect(sent).toEqual([{ content: "while-closed ended", turn: false }]);
+
+	// Mail arriving after `/resume` wakes the open session, and `/new` preserves `openedAt` for the session it left.
+	jest.advanceTimersByTime(5000);
+	deposit(SESSION, "after-resume", { at: Date.now() / 1000 });
+	setSession("b-new");
+	on("session_start", { reason: "new", previousSessionFile: "/tmp/2026-12-28_b.jsonl" });
+	jest.advanceTimersByTime(1000);
+	expect(sent).toEqual([
+		{ content: "while-closed ended", turn: false },
+		{ content: "after-resume ended", turn: true },
 	]);
 });

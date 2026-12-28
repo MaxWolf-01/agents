@@ -630,7 +630,8 @@ def test_claude_same_step_shown_and_large_output_fast_path(
     before_big = len(Model.heard)
     first.says("run: ./big-output")
     assert any("xxxxxxxx" in r for r in Model.heard[before_big:])
-    assert not any("hook error" in r.lower() for r in Model.heard[before_big:])
+    tpath = base_harness.transcript_of(own_home / ".claude", first.context())
+    assert tpath is not None and "hook_non_blocking_error" not in tpath.read_text()
 
     # 3. Failed tool call (PostToolUseFailure) also delivers a job's end before the next step, once.
     work = own_home / "work"
@@ -664,18 +665,30 @@ def test_claude_mail_shell_fast_path(own_home: Path, tmp_path: Path) -> None:
         "HOME": str(own_home), "XDG_STATE_HOME": str(own_home / "state"),
     }
 
-    def run(payload: dict) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([str(script)], input=json.dumps(payload), text=True, capture_output=True, env=env, check=True)
+    # Minimal PATH holding only bash, cat, and env (no python3/uv) to prove silent fast paths never start Python.
+    minimal_bin = tmp_path / "minimal-bin"
+    minimal_bin.mkdir()
+    for tool in ("bash", "cat", "env"):
+        found = shutil.which(tool)
+        assert found is not None
+        (minimal_bin / tool).symlink_to(found)
+    assert shutil.which("python3", path=str(minimal_bin)) is None
+    assert shutil.which("uv", path=str(minimal_bin)) is None
+    no_py_env = env | {"PATH": str(minimal_bin)}
+
+    def run(payload: dict, *, use_env: dict[str, str] = env) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([str(script)], input=json.dumps(payload), text=True, capture_output=True, env=use_env, check=True)
 
     base = {"session_id": ctx, "transcript_path": str(transcript), "cwd": str(own_home), "hook_event_name": "PostToolUse"}
 
-    # 1. No mailbox directory -> silent.
-    assert run(base).stdout == ""
+    # 1. No mailbox directory -> silent, without Python on PATH.
+    assert run(base, use_env=no_py_env).stdout == ""
 
-    # 2. Mail waiting only for another session -> silent.
+    # 2. Mail waiting only for another session -> silent, without Python on PATH (even on a 1 MB payload).
     other = "m24679fkmrtwxy24"
     mailbox.deposit(other, {"id": "jid-other", "about": "job:jid-other", "from": "job o", "subject": "s", "body": "other", "at": 1.0, "wake": True})
-    assert run(base).stdout == ""
+    assert run(base, use_env=no_py_env).stdout == ""
+    assert run({**base, "tool_response": "x" * (1024 * 1024)}, use_env=no_py_env).stdout == ""
 
     # 3. Mail under context id directly (no record yet) -> delivered, including PostToolUseFailure and escaped session_id.
     mailbox.deposit(ctx, {"id": "jid-ctx", "about": "job:jid-ctx", "from": "job c", "subject": "s", "body": "ctx done", "at": 2.0, "wake": True})
@@ -683,6 +696,10 @@ def test_claude_mail_shell_fast_path(own_home: Path, tmp_path: Path) -> None:
     out = json.loads(run(tricky).stdout)
     assert out["hookSpecificOutput"]["hookEventName"] == "PostToolUseFailure"
     assert "[mx-mail:jid-ctx]" in out["hookSpecificOutput"]["additionalContext"]
+    # Also test fallback when `session_id` sits past the 4 KB head.
+    late = {"tool_response": "y" * 6000, **base}
+    out_late = json.loads(run(late).stdout)
+    assert "[mx-mail:jid-ctx]" in out_late["hookSpecificOutput"]["additionalContext"]
     mailbox.remove_message(ctx, "jid-ctx")
 
     # 4. Mail under canonical id reached through `sessions/ids/<ctx>` -> delivered.
@@ -693,21 +710,23 @@ def test_claude_mail_shell_fast_path(own_home: Path, tmp_path: Path) -> None:
     out = json.loads(run(base).stdout)
     assert "[mx-mail:jid-canon]" in out["hookSpecificOutput"]["additionalContext"]
 
-    # 5. Deliveries stopped -> silent even with mail waiting.
+    # 5. Deliveries stopped -> silent even with mail waiting, without Python on PATH.
     mailbox.stop_deliveries()
-    assert run(base).stdout == ""
+    assert run(base, use_env=no_py_env).stdout == ""
     mailbox.start_deliveries()
     mailbox.remove_message(session, "jid-canon")
 
-    # 6. Mail under a given-up session id over a Unix socketpair stdin -> delivered.
+    # 6. Mail under a given-up session id over a Unix socketpair stdin (including >4 KB body streamed to Python) -> delivered.
     given_up_id = "k24679fkmrtwxy24"
     (ids_dir / given_up_id).write_text(session)  # no trailing newline, as operation_record writes it
     mailbox.deposit(given_up_id, {"id": "jid-old", "about": "job:jid-old", "from": "job g", "subject": "s", "body": "old done", "at": 4.0, "wake": True})
+    big_socket_payload = json.dumps({**base, "tool_response": "z" * 20000}).encode()
     a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        a.sendall(json.dumps(base).encode())
-        a.shutdown(socket.SHUT_WR)
+        writer = threading.Thread(target=lambda: (a.sendall(big_socket_payload), a.shutdown(socket.SHUT_WR)))
+        writer.start()
         done = subprocess.run([str(script)], stdin=b, text=True, capture_output=True, env=env, check=True)
+        writer.join(10)
     finally:
         a.close()
         b.close()
@@ -754,8 +773,12 @@ def test_restarted_sessions_with_reboot_cut_off_jobs_begin_no_turn_until_next_pr
     # Wait until every reboot-cut-off job has been swept and stored with `wake: false`.
     for k, sid, s in restored:
         until(lambda name=f"reboot-{k.name}": (jobs / name / "mailed").exists(), lambda name=f"reboot-{k.name}": f"{name} never swept")
+        msgs = [m for _, m in mailbox.list_messages([mailbox.mail_dir(sid)])]
+        assert all(m["wake"] is False for m in msgs), f"{k.name} stored reboot cut-off with wake!=False: {msgs}"
         if k is Pi:
             until(lambda name=f"reboot-{k.name}", sess=s: f"Job {name} was cut off" in sess.screen(), lambda sess=s: f"pi did not show cut-off:\n{sess.screen()}")
+        else:
+            assert len(msgs) == 1, f"{k.name} missing reboot cut-off in mailbox"
 
     # None of the restored sessions may have started a turn.
     assert len(Model.heard) == before_restart, f"restored session started a turn automatically: {Model.heard[before_restart:]}"
@@ -768,6 +791,11 @@ def test_restarted_sessions_with_reboot_cut_off_jobs_begin_no_turn_until_next_pr
             f"{k.name} did not hear reboot cut-off on next prompt"
         )
         until(lambda sid=sid: not mailbox.list_messages([mailbox.mail_dir(sid)]), lambda k=k: f"{k.name} mailbox not cleared")
+
+    # Every request since restart belongs to one of the explicit `continue <name>` prompts (no unsolicited turn arrived).
+    assert all(any(f"continue {k.name}" in r for k, _, _ in restored) for r in Model.heard[before_restart:]), (
+        f"unexpected turn arrived after restart: {Model.heard[before_restart:]}"
+    )
 
     # Meanwhile, an open, idle session is still woken immediately by a job that ends now.
     k0, sid0, s0 = restored[0]
