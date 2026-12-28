@@ -33,7 +33,7 @@ JSON schema (--json); a reading's times are seconds since its trouble began, and
     {"commit": "str", "cores": int, "seconds": float, "properties": {"P1": "held|broke|untold", ...},
      "troubles": [{"name": "str", "seconds": float, "readings": {"fresh|reload|click|jump|paste|prompt|health|api":
        [{"start": float, "end": float, "done": bool, "crowded": bool}]}, "marks": {"fresh|...|rest|log|words": "held|broke|untold"},
-       "cpu": float, "rest": float | null, "mb": float, "log": ["str"], "words": ["str"], "foreign": float, "stopped": "str"}]}
+       "cpu": float, "rest": float | null, "mb": float, "browser_mb": float, "log": ["str"], "words": ["str"], "foreign": float, "stopped": "str"}]}
 
 Examples:
 
@@ -196,6 +196,7 @@ class Row:
     cpu: float = 0.0
     rest: float | None = None
     mb: float = 0.0
+    browser_mb: float = 0.0
     log: list[str] = field(default_factory=list)
     words: list[str] = field(default_factory=list)
     foreign: float = 0.0
@@ -372,11 +373,17 @@ class Cgroup:
         return int((self.at / part / "cpu.stat").read_text().split()[1]) / 1e6
 
     def mb(self, part: str) -> float:
-        total = 0
+        total_kb = 0.0
         for pid in (self.at / part / "cgroup.procs").read_text().split():
-            with contextlib.suppress(OSError):
-                total += int(Path(f"/proc/{pid}/statm").read_text().split()[1])
-        return total * os.sysconf("SC_PAGE_SIZE") / 2**20
+            try:
+                for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+                    if line.startswith("Pss:"):
+                        total_kb += int(line.split()[1])
+                        break
+            except OSError:
+                with contextlib.suppress(OSError):
+                    total_kb += int(Path(f"/proc/{pid}/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 1024
+        return total_kb / 1024
 
     def freeze(self, part: str, on: bool) -> None:
         (self.at / part / "cgroup.freeze").write_text(str(int(on)))
@@ -448,7 +455,7 @@ class Sampler:
     """Reads, twice a second, what the pinned CPUs do and what the hub holds."""
 
     def __init__(self, cgroup: Cgroup, cpus: list[int]):
-        self.cgroup, self.cpus, self.machine, self.mb = cgroup, {f"cpu{i}" for i in cpus}, [], []
+        self.cgroup, self.cpus, self.machine, self.mb, self.browser_mb = cgroup, {f"cpu{i}" for i in cpus}, [], [], []
         self.stop = threading.Event()
         threading.Thread(target=self.run, daemon=True).start()
 
@@ -470,6 +477,7 @@ class Sampler:
             idle, busy, own = ((b - a) / (now[0] - was[0]) for a, b in zip(was[1:], now[1:]))
             self.machine.append(Machine(was[0], now[0], idle, max(0.0, busy - own)))
             self.mb.append((now[0], self.cgroup.mb("hub")))
+            self.browser_mb.append((now[0], self.cgroup.mb("browser")))
             was = now
 
 
@@ -1402,6 +1410,7 @@ def under(bed: Bed, name: str, rounds: int) -> Row:
     row.readings = {what: [Reading(r.start - start, r.end - start, r.done, crowded(r.start, r.end, machine, cores)) for r in found] for what, found in readings.items()}
     row.seconds, row.cpu = end - start, took / max(end - start, 0.001)
     row.mb = max((mb for at, mb in bed.sampler.mb if start <= at <= end), default=0.0)
+    row.browser_mb = max((mb for at, mb in bed.sampler.browser_mb if start <= at <= end), default=0.0)
     row.foreign = sum(m.foreign * (m.end - m.start) for m in machine) / max(sum(m.end - m.start for m in machine), 0.001)
     row.log = named(bed.hub.said(since), "|".join(one.expects for one in made if one.expects))
     row.words = misled(bed.work.sent, bed.in_pane()) + bed.work.lost_drafts
