@@ -2741,15 +2741,17 @@ const types = {
 // ---- the rail: every unit
 
 // A press on the rail holds the rail's redraw until the click it makes has landed, which a row drawn anew under the pointer
-// would never hear.
+// would never hear. So does Space on a button of it, which acts as the key is let go.
 let pressing = false, railDue = false;
 $("rail").addEventListener("pointerdown", (e) => { pressing = e.button === 0; }, true);
+$("rail").addEventListener("keydown", (e) => { if (e.key === " " && e.target.closest("button")) pressing = true; }, true);
 addEventListener("click", () => { pressing = false; }, true);
 const released = () => pressing && setTimeout(() => { // after the click
   pressing = false;
   if (railDue) render();
 });
 for (const type of ["pointerup", "pointercancel", "blur"]) addEventListener(type, released);
+addEventListener("keyup", (e) => e.key === " " && released(), true);
 addEventListener("pointermove", (e) => (e.buttons & 1) || released(), true); // let go where no event of it came here
 
 function render() {
@@ -4368,7 +4370,7 @@ function accountName(account) {
   name.dataset.account = account;
   return name;
 }
-setInterval(drawUsage, 60000); // the time to each reset moves on with no read of the hub
+setInterval(() => { if (pressing) railDue = true; else drawUsage(); }, 60000); // the time to each reset moves on with no read of the hub
 // How long ago a unit's session last finished a turn, as its row on the rail says it; the minute moves on with no read.
 const ago = (at) => {
   const s = now() - at;

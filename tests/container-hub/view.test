@@ -3717,8 +3717,12 @@ def an_account_hidden(w: World) -> None:
     v.keyboard.press("Enter")
     settles("Enter on its name, which has the keyboard, brings it back, the name pressed again", (True, "true"),
             lambda: (work in w.rail_units(), shown()))
-    v.keyboard.press("Space")
-    settles("...Space hides it again", False, lambda: work in w.rail_units())
+    # a button acts as Space is let go
+    v.keyboard.down("Space")
+    w.api("/api/open", {"target": str(w.page("notes/meanwhile.html", "meanwhile")), "session": ORCHESTRATOR})
+    until(lambda: v.evaluate("wc.state.members.some((m) => m.url?.endsWith('meanwhile.html'))"), "the page opened while Space is down")
+    v.keyboard.up("Space")
+    settles("...Space hides it again, also where the hub is read while it is down", False, lambda: work in w.rail_units())
 
 
 @scenario
