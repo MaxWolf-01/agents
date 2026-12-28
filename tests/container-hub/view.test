@@ -2206,7 +2206,7 @@ def a_session_closed_handed_on_and_resumed(w: World) -> None:
     settles("...its link opening it in the unit", True, lambda: v.evaluate(f"ws.views().some((v) => v.params.url.endsWith({json.dumps(handoff.name)}) && v.params.group === {json.dumps(ANSWERING)})"))
     p.received.write_bytes(b"")
     offer.locator("button").click()
-    until(lambda: b"/clear" in p.arrived(), "the /clear in the pane", within=10)
+    until(lambda: b"/clear" in p.arrived(), "the /clear in the pane")
     handed = session_id(0x20)  # as Claude Code does at a /clear, a session of a new name in the registry file of the same process
     w.registered(handed, w.t0 - 301, "idle", pid=p.pid, started=p.started, tmux=p.target, cwd=str(w.code))
     (w.home / ".claude/sessions" / f"{ANSWERING[:8]}.json").unlink()
