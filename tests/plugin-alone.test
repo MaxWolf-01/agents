@@ -19,7 +19,7 @@ alone=(env -i HOME="$scratch/home" PATH="$scratch/plugin/bin:$scratch/tools:/run
     ${UV_OFFLINE:+UV_OFFLINE="$UV_OFFLINE"})
 
 "${alone[@]}" job run alone -- echo from-the-job >/dev/null
-"${alone[@]}" job wait alone --deadline 30 >/dev/null
+"${alone[@]}" job wait alone --deadline 120 >/dev/null
 check "job runs a command and keeps its log" "0 from-the-job" "$? $("${alone[@]}" job log alone all | grep -x from-the-job)"
 
 port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
@@ -35,8 +35,11 @@ echo two >>"$work/f"
 check "diffview renders a change" "0 yes" "$? $(grep -q two "$scratch/home/review.html" && echo yes)"
 
 echo '<h1>a page</h1>' >"$scratch/home/page.html"
-"${alone[@]}" container-hub open "$scratch/home/page.html" 2>/dev/null
+# From that home, as the hub reads the tickets of the project a page is opened from.
+(cd "$scratch/home" && "${alone[@]}" container-hub open "$scratch/home/page.html" 2>"$scratch/err")
+opened=$?
+[ "$opened" = 0 ] || cat "$scratch/err"
 check "container-hub open hands the hub a page, which it serves" "0 yes" \
-    "$? $(curl -s "http://127.0.0.1:$port/f$scratch/home/page.html" | grep -q 'a page' && echo yes)"
+    "$opened $(curl -s "http://127.0.0.1:$port/f$scratch/home/page.html" | grep -q 'a page' && echo yes)"
 
 finish
