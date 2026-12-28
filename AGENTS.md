@@ -7,6 +7,7 @@ This is my coding agent setup (mainly claude code).
 A script under `mx/` takes what it needs of a machine as an option, a variable or a config file, never from the dotfiles.
 
 `mx/cli/` is our TypeScript CLI library (`/mx:cli`, TYPESCRIPT.md), and the repo's root is its package: other repos pin a commit of this repo, so a change to what `package.json` exports reaches them at their next bump. A script under `mx/` imports it by relative path, since the marketplace installs `mx/` alone, with no `package.json` or `node_modules`; for the same reason the library imports nothing but what bun has built in.
+`mx/cli/blood/` is the same library in Blood (`/mx:cli`, BLOOD.md), which `mx/cli/blood.full.ts` holds to `cli.ts`.
 
 Audiences: `mx/README.md` is for humans learning the workflow and may restate what the skills say; agents learn the flow from intent to merge and where each artefact lives from the workflow block of `base-harness/AGENTS.md`, and the skills stay the home of the process. `PRINCIPLES.md` is for agents changing the workflow or its harness.
 
