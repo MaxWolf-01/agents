@@ -973,7 +973,9 @@ await_command() {
                 terminal_to "$command"
                 bg %?job-exec >/dev/null
                 wait_in_loop "$command" ;;
-            19|20) wait_in_loop -f "$command" ;;  # SIGSTOP, SIGTSTP
+            # SIGSTOP, SIGTSTP. With `-n`, as bash 5.3's `wait -f` alone asks again and again, a whole core's worth, for as
+            # long as a stop lasts.
+            19|20) wait_in_loop -n -f "$command" ;;
             *) wait_in_loop "$command" ;;
         esac
         rc=$?
