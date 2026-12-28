@@ -171,3 +171,42 @@ def test_verify_limits_enforces_quota_memory_swap_and_pinning(tmp_path: Path) ->
 
     with pytest.raises(SystemExit, match="--cores must be at least 1"):
         tb.enter_scope(tb.Args(cores=0))
+
+
+def test_memory_parsing_defaults_and_available_headroom_gate() -> None:
+    assert tb.parse_bytes("4G") == 4 * 1024**3
+    assert tb.parse_bytes("7G") == 7 * 1024**3
+    assert tb.parse_bytes("512M") == 512 * 1024**2
+    with pytest.raises(SystemExit, match="invalid --memory"):
+        tb.parse_bytes("lots")
+
+    assert tb.effective_memory(tb.Args(short=True)) == "4G"
+    assert tb.effective_memory(tb.Args(short=False)) == "7G"
+    assert tb.effective_memory(tb.Args(short=True, memory="2G")) == "2G"
+
+    assert tb.effective_tabs(tb.Args(short=True)) == 4
+    assert tb.effective_tabs(tb.Args(short=False)) == 10
+    assert tb.effective_tabs(tb.Args(short=True, tabs=6)) == 6
+
+    # Requires limit + 1 GB available.
+    tb.check_available_memory("4G", available=5 * 1024**3)
+    with pytest.raises(SystemExit, match="need 5.0 GB"):
+        tb.check_available_memory("4G", available=4 * 1024**3 + 512 * 1024**2)
+
+
+def test_escaped_processes_flags_any_process_outside_browser_cgroup() -> None:
+    expected = "user.slice/user-1001.slice/user@1001.service/app.slice/run-1.scope/trouble-10/browser"
+    contained = {
+        100: ("node", expected),
+        101: ("chromium", expected),
+        102: ("chromium", expected + "/child"),
+    }
+    assert tb.escaped_processes(expected, contained) == {}
+
+    escaped = {
+        **contained,
+        200: ("chromium", "user.slice/user-1001.slice/user@1001.service/app.slice/app-org.chromium.Chromium-200.scope"),
+    }
+    assert tb.escaped_processes(expected, escaped) == {
+        200: ("chromium", "user.slice/user-1001.slice/user@1001.service/app.slice/app-org.chromium.Chromium-200.scope")
+    }

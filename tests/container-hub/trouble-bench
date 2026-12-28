@@ -26,7 +26,7 @@ P4 is not looked at.
 Exit code: 0 where every limit held, 1 where one did not, 3 where none was seen broken but the machine was too busy to tell of some.
 
 The world takes 2.5 GB under --world and is built at the first run, in about half a minute.
-Needs nix (the browsers), tmux, bwrap, taskset and `systemd-run --user`, which holds the whole run in one scope (4 cores and 4 GB by default) and refuses to start where those limits cannot be set.
+Needs nix (the browsers), tmux, bwrap, taskset and `systemd-run --user`, which holds the whole run in one scope (4 cores, 4 GB under --short and 7 GB otherwise, by default) and refuses to start where those limits cannot be set or the machine has less than the limit plus 1 GB available.
 
 JSON schema (--json); a reading's times are seconds since its trouble began, and `done` is false where it was given up on:
 
@@ -242,6 +242,45 @@ def table(rows: list[Row], plain: bool) -> str:
 # --- the machine
 
 
+def parse_bytes(spec: str) -> int:
+    """Parse a systemd-style memory limit (e.g. 4G, 7G, 512M) into bytes."""
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([KMGT]?)i?B?\s*", spec, re.IGNORECASE)
+    if not m:
+        sys.exit(f"trouble-bench: invalid --memory limit {spec!r}; use e.g. 4G, 7G, 2048M")
+    scale = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}[m.group(2).upper()]
+    return int(float(m.group(1)) * scale)
+
+
+def mem_available_bytes() -> int:
+    """Bytes available on the machine right now, from /proc/meminfo (MemAvailable)."""
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1]) * 1024
+    sys.exit("trouble-bench: MemAvailable not found in /proc/meminfo; refusing to start")
+
+
+def effective_memory(args: "Args") -> str:
+    return args.memory or ("4G" if args.short else "7G")
+
+
+def effective_tabs(args: "Args") -> int:
+    return args.tabs if args.tabs > 0 else (4 if args.short else 10)
+
+
+def check_available_memory(limit_spec: str, available: int | None = None) -> None:
+    """Refuse to start when the machine has less than `limit_spec` plus 1 GB available."""
+    limit_bytes = parse_bytes(limit_spec)
+    need = limit_bytes + 1024**3
+    avail = mem_available_bytes() if available is None else available
+    if avail < need:
+        sys.exit(f"trouble-bench: only {avail / 2**30:.1f} GB available; need {need / 2**30:.1f} GB ({limit_spec} limit + 1 GB headroom) to start")
+
+
+def escaped_processes(expected_prefix: str, pid_cgroups: dict[int, tuple[str, str]]) -> dict[int, tuple[str, str]]:
+    """Return {pid: (comm, cgroup)} for any process whose cgroup does not lie inside `expected_prefix`."""
+    return {pid: (comm, cg) for pid, (comm, cg) in pid_cgroups.items() if cg != expected_prefix and not cg.startswith(expected_prefix + "/")}
+
+
 def verify_limits(own: Path, cores: int, affinity: set[int] | None = None) -> Path:
     """Verify CPU quota, memory cap, swap cap, writable cgroup and CPU pinning on `own`; exit non-zero if any is missing."""
     try:
@@ -265,10 +304,12 @@ def verify_limits(own: Path, cores: int, affinity: set[int] | None = None) -> Pa
 
 def enter_scope(args: "Args") -> Path:
     """Ensure the whole run sits inside one systemd user scope with CPUQuota, MemoryMax, MemorySwapMax=0, CPUWeight=20
-    and taskset pinning to `args.cores` CPUs; refuse to start if those limits cannot be set."""
+    and taskset pinning to `args.cores` CPUs; refuse to start if those limits cannot be set or memory is short."""
     if args.cores < 1:
         sys.exit(f"trouble-bench: --cores must be at least 1, got {args.cores}")
+    mem = effective_memory(args)
     if SCOPED not in os.environ:
+        check_available_memory(mem)
         for tool in ("systemd-run", "taskset"):
             if not shutil.which(tool):
                 sys.exit(f"trouble-bench: {tool} not found; refusing to start without resource limits")
@@ -280,7 +321,7 @@ def enter_scope(args: "Args") -> Path:
             "systemd-run",
             ["systemd-run", "--user", "--scope", "--quiet",
              "-p", f"CPUQuota={args.cores * 100}%",
-             "-p", f"MemoryMax={args.memory}",
+             "-p", f"MemoryMax={mem}",
              "-p", "MemorySwapMax=0",
              "-p", "CPUWeight=20",
              "-p", "Delegate=yes",
@@ -351,6 +392,44 @@ class Cgroup:
             if all(not (p / "cgroup.procs").read_text().strip() for p in parts if (p / "cgroup.procs").exists()):
                 return
             time.sleep(0.02)
+
+    def verify_part_contained(self, part: str, tag: str) -> None:
+        """Verify every process in `part`, its descendants, and any process tagged with `tag` lives inside `self.at / part`."""
+        expected = str((self.at / part).relative_to("/sys/fs/cgroup"))
+        roots = {int(pid) for pid in (self.at / part / "cgroup.procs").read_text().split()}
+        children: dict[int, list[int]] = {}
+        tagged: set[int] = set()
+        needle = f"TROUBLE_BENCH_BROWSER={tag}".encode()
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            pid = int(entry.name)
+            with contextlib.suppress(OSError, IndexError, ValueError):
+                rest = (entry / "stat").read_text().rsplit(")", 1)[1].split()
+                children.setdefault(int(rest[1]), []).append(pid)
+            with contextlib.suppress(OSError):
+                if needle in (entry / "environ").read_bytes():
+                    tagged.add(pid)
+        tree, stack = set(roots) | tagged, list(roots | tagged)
+        while stack:
+            for child in children.get(stack.pop(), ()):
+                if child not in tree:
+                    tree.add(child)
+                    stack.append(child)
+        pid_cgroups: dict[int, tuple[str, str]] = {}
+        for pid in tree:
+            with contextlib.suppress(OSError, IndexError):
+                cg = Path(f"/proc/{pid}/cgroup").read_text().strip().split("::/", 1)[1]
+                comm = Path(f"/proc/{pid}/comm").read_text().strip()
+                pid_cgroups[pid] = (comm, cg)
+        if bad := escaped_processes(expected, pid_cgroups):
+            for pid in bad:
+                with contextlib.suppress(OSError):
+                    os.kill(pid, signal.SIGKILL)
+            shown = ", ".join(f"{pid} ({comm}) in {cg}" for pid, (comm, cg) in sorted(bad.items()))
+            raise RuntimeError(f"browser process escaped scope {expected}: {shown}")
+        if len(pid_cgroups) <= 1:
+            raise RuntimeError(f"no browser process found inside scope {expected} (found {pid_cgroups})")
 
     def close(self) -> None:
         with contextlib.suppress(OSError):
@@ -699,15 +778,30 @@ class Bed:
     def browse(self, name: str) -> None:
         """The hub worked in from this browser alone, with its tabs open, the first of them the one worked in."""
         self.close_browser()
+        tag = f"{os.getpid()}-{name}-{next(self.numbers)}"
+        # Chromium asks systemd over D-Bus for a scope of its own unless D-Bus and XDG_RUNTIME_DIR are withheld.
+        browser_env = {**os.environ, "DBUS_SESSION_BUS_ADDRESS": "disabled:", "TROUBLE_BENCH_BROWSER": tag}
+        browser_env.pop("XDG_RUNTIME_DIR", None)
+        saved_dbus, saved_xdg = os.environ.get("DBUS_SESSION_BUS_ADDRESS"), os.environ.get("XDG_RUNTIME_DIR")
+        os.environ["DBUS_SESSION_BUS_ADDRESS"] = "disabled:"
+        os.environ.pop("XDG_RUNTIME_DIR", None)
         self.cgroup.enter("browser")  # Playwright's driver and every browser process it launches inherit this cgroup
         try:
             self.playwright = sync_playwright().start()
-            self.browser = getattr(self.playwright, name).launch()
+            self.browser = getattr(self.playwright, name).launch(env=browser_env)
         finally:
             self.cgroup.enter("bench")
+            if saved_dbus is None:
+                os.environ.pop("DBUS_SESSION_BUS_ADDRESS", None)
+            else:
+                os.environ["DBUS_SESSION_BUS_ADDRESS"] = saved_dbus
+            if saved_xdg is not None:
+                os.environ["XDG_RUNTIME_DIR"] = saved_xdg
+        self.cgroup.verify_part_contained("browser", tag)
         self.context = self.browser.new_context(viewport={"width": 1600, "height": 950})
         self.context.add_init_script(IN_TAB.replace("LIVE", json.dumps([churn.sid(i) for i in range(self.live)])))
-        self.tabs = [self.opened(churn.sid(i % self.live)) for i in range(self.args.tabs)]
+        self.tabs = [self.opened(churn.sid(i % self.live)) for i in range(effective_tabs(self.args))]
+        self.cgroup.verify_part_contained("browser", tag)
 
     def opened(self, session: str):
         tab = self.context.new_page()
@@ -738,6 +832,44 @@ class Bed:
                     continue
             tab.close()
             self.tabs[i] = self.opened(churn.sid(i % self.live))
+
+    def verify_part_contained(self, part: str, tag: str) -> None:
+        """Verify every process in `part`, its descendants, and any process tagged with `tag` lives inside `self.at / part`."""
+        expected = str((self.at / part).relative_to("/sys/fs/cgroup"))
+        roots = {int(pid) for pid in (self.at / part / "cgroup.procs").read_text().split()}
+        children: dict[int, list[int]] = {}
+        tagged: set[int] = set()
+        needle = f"TROUBLE_BENCH_BROWSER={tag}".encode()
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            pid = int(entry.name)
+            with contextlib.suppress(OSError, IndexError, ValueError):
+                rest = (entry / "stat").read_text().rsplit(")", 1)[1].split()
+                children.setdefault(int(rest[1]), []).append(pid)
+            with contextlib.suppress(OSError):
+                if needle in (entry / "environ").read_bytes():
+                    tagged.add(pid)
+        tree, stack = set(roots) | tagged, list(roots | tagged)
+        while stack:
+            for child in children.get(stack.pop(), ()):
+                if child not in tree:
+                    tree.add(child)
+                    stack.append(child)
+        pid_cgroups: dict[int, tuple[str, str]] = {}
+        for pid in tree:
+            with contextlib.suppress(OSError, IndexError):
+                cg = Path(f"/proc/{pid}/cgroup").read_text().strip().split("::/", 1)[1]
+                comm = Path(f"/proc/{pid}/comm").read_text().strip()
+                pid_cgroups[pid] = (comm, cg)
+        if bad := escaped_processes(expected, pid_cgroups):
+            for pid in bad:
+                with contextlib.suppress(OSError):
+                    os.kill(pid, signal.SIGKILL)
+            shown = ", ".join(f"{pid} ({comm}) in {cg}" for pid, (comm, cg) in sorted(bad.items()))
+            raise RuntimeError(f"browser process escaped scope {expected}: {shown}")
+        if len(pid_cgroups) <= 1:
+            raise RuntimeError(f"no browser process found inside scope {expected} (found {pid_cgroups})")
 
     def close(self) -> None:
         for step in reversed(self.closing):
@@ -1288,9 +1420,9 @@ def apart(args: "Args", names: list[str]) -> list[Row]:
               "--ro-bind", str(resolver), str(Path("/etc/resolv.conf").resolve()),
               *(["--tmpfs", "/run/nscd"] if Path("/run/nscd").exists() else []), "--"]
     run = subprocess.run([*inside, sys.executable, __file__, "--json", "--world", str(args.world), "--commit", args.commit,
-                          "--cores", str(args.cores), "--memory", args.memory, "--sessions", str(args.sessions),
+                          "--cores", str(args.cores), "--memory", effective_memory(args), "--sessions", str(args.sessions),
                           "--live", str(args.live), "--long-kb", str(args.long_kb), "--short-kb", str(args.short_kb),
-                          "--tabs", str(args.tabs), "--rounds", str(args.rounds), "--only", *names],
+                          "--tabs", str(effective_tabs(args)), "--rounds", str(args.rounds), "--only", *names],
                          env={**os.environ, OFFLINE: "1", "UV_OFFLINE": "1"}, stdout=subprocess.PIPE, text=True)
     if not run.stdout:
         return [judged(Row(name, stopped=f"the run apart ended with {run.returncode}"), False) for name in names]
@@ -1335,8 +1467,8 @@ class Args:
     """Directory the world is built in and run from, one run at a time."""
     cores: int = 4
     """CPU cores this run is held and pinned to; `busy` loads these cores three times over."""
-    memory: str = "4G"
-    """Memory cap for the run's systemd scope (MemoryMax, with MemorySwapMax=0)."""
+    memory: str = ""
+    """Memory cap for the run's systemd scope (MemoryMax, MemorySwapMax=0); defaults to 4G for --short and 7G otherwise."""
     sessions: int = 900
     """Total units in the world."""
     live: int = 100
@@ -1345,8 +1477,8 @@ class Args:
     """KB per long transcript (the running sessions)."""
     short_kb: int = 500
     """KB per short transcript (the rest)."""
-    tabs: int = 10
-    """Hub tabs open throughout."""
+    tabs: int = 0
+    """Hub tabs open throughout; defaults to 4 under --short and 10 otherwise."""
     rounds: int = 3
     """How often each act is done under each trouble, at least."""
     json: bool = False
