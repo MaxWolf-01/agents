@@ -59,8 +59,8 @@ function setUp() {
 /** Renamed into place, since a stand-in may look between a file's creation and its content. */
 const release = (program: string, code: number, said: string) => {
 	const file = path.join(dir, `${program}.release`);
-	writeFileSync(`${file}.new`, `${code}\n${said}`);
-	renameSync(`${file}.new`, file);
+	writeFileSync(`${file}.tmp`, `${code}\n${said}`);
+	renameSync(`${file}.tmp`, file);
 };
 /** Claude Code ends its run with `said` as the answer. */
 const answers = (said: string) => release("claude", 0, `${JSON.stringify({ type: "result", subtype: "success", result: said })}\n`);
