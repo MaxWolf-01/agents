@@ -511,7 +511,6 @@ def test_a_controller_told_to_stop_says_every_drain_is_off(outside, tmp_path, mo
     try:
         in_process(qs.main, "run", "--settings", str(tmp_path / "settings.toml"))
     finally:
-        signal.set_wakeup_fd(-1)
         for sig, handler in handlers.items():
             signal.signal(sig, handler)
     assert len(outside.told) == 1

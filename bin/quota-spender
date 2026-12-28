@@ -766,9 +766,9 @@ class Inotify:
     def __init__(self, directory: Path):
         libc = ctypes.CDLL(None, use_errno=True)
         self.fd = libc.inotify_init1(os.O_CLOEXEC)
+        weakref.finalize(self, lambda fd: fd < 0 or os.close(fd), self.fd)
         if self.fd < 0 or libc.inotify_add_watch(self.fd, str(directory).encode(), self.MASK) < 0:
             die(f"cannot watch {directory}: {os.strerror(ctypes.get_errno())}")
-        weakref.finalize(self, os.close, self.fd)
 
     def drain(self) -> set[str]:
         """The names that changed since the last read; blocks until there is one."""

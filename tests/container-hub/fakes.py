@@ -98,6 +98,7 @@ def load(clock: Clock, state: Path):
     module = bin_module("container-hub", f"container_hub_{next(LOADS)}")
     module.time, module.STATE = clock, state
     module.BEHIND.waits = True
+    weakref.finalize(module.BEHIND, os.close, module.BEHIND.wake)
     module.read_agent_hours = lambda: None
     return module
 
@@ -691,7 +692,6 @@ class InProcess(World):
         hub = super().loaded(state)
         hub.git, hub.tracker_data, hub.run_diffview, hub.dispatched = self.answers, tracker_data, self.diffview, self.workers.__contains__
         hub.listed_jobs = lambda: listed_jobs(hub.JOB_STATE)
-        weakref.finalize(hub.BEHIND, os.close, hub.BEHIND.wake)
         return hub
 
     def init(self, repo: Path) -> None:

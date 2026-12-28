@@ -729,7 +729,6 @@ class Stand:
             signal.set_wakeup_fd(wakes)
             signal.signal(signal.SIGTERM, term)
             signal.signal(signal.SIGINT, interrupt)
-            os.close(loop.held)
         assert until(), "the drain never came to it:\n" + drain.described(drain.status(loop.log.state, self.now))
 
 
@@ -827,19 +826,32 @@ def test_an_item_that_failed_three_times_is_tried_no_more_until_it_is_taken_back
     (OSError("no such command"), "failed", "no such command"),
 ])
 def test_how_an_item_ended_is_in_the_log(desktop: Desktop, answer: object, outcome: str, error: str | None) -> None:
+    waits = []
+
     def one(command: list[str]):
         if isinstance(answer, OSError):
-            raise OSError(*answer.args)  # one raised itself would hold the loop's frames as long as this list of cases
+            raise OSError(*answer.args)  # a new one: the list of cases keeps `answer`, whose traceback would keep the loop
         return answer
 
     if answer is None:
-        readable = drain.readable
-        desktop.own.monkeypatch.setattr(drain, "readable", lambda fds, within=None: readable(fds, 0))
+        class Poll:
+            """A poll(2) whose time is over at once."""
+
+            def __init__(self, poll=select.poll):
+                self.real = poll()
+                self.register = self.real.register
+
+            def poll(self, within: float | None):
+                waits.append(within)
+                return self.real.poll(0)
+
+        desktop.own.monkeypatch.setattr(drain.select, "poll", Poll)
     desktop.answers["one"] = one
     desktop.own.says("set", BUDGET, "--rate", "1")
     desktop.stand.run(lambda: bool(desktop.log("end")))
     end = desktop.log("end")[0]
     assert (end["outcome"], end["error"]) == (outcome, error)
+    assert answer is not None or 60 * 60 * 1000 in waits, "an hour, in poll's milliseconds"
 
 
 def open_fds() -> dict[str, str]:
@@ -874,9 +886,17 @@ def test_an_item_is_done_where_every_descriptor_is_past_1024(desktop: Desktop, p
 
 
 def test_a_drain_that_is_over_holds_no_file(desktop: Desktop) -> None:
-    before = open_fds()
+    before, threads = open_fds(), set(threading.enumerate())
+    week = {"used": 10, "resets_at": None, "five_hour": None}
+    desktop.answers["meter"] = lambda command: None if "claude/personal" in command else (
+        0, json.dumps({budget: week for budget in command[1:]}), "")  # one still asked when the loop ends
     desktop.own.says("set", BUDGET, "--rate", "1")
     desktop.stand.run(lambda: bool(desktop.log("end")))
+    assert desktop.stand.hangs
+    for pid in list(desktop.stand.hangs):
+        os.killpg(pid, signal.SIGKILL)
+    for waiting in set(threading.enumerate()) - threads:
+        waiting.join(30)  # it holds the loop until its run is let go
     assert open_fds() == before
 
 
@@ -945,7 +965,6 @@ def test_an_item_stopped_before_its_command_started_never_starts_it(desktop: Des
             desktop.own.says("_item", "a", BUDGET, json.dumps(job), str(lock.fileno()))
     finally:
         signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
-        signal.set_wakeup_fd(-1)
         for sig, handler in was.items():
             signal.signal(sig, handler)
     assert [e["outcome"] for e in desktop.log("end")] == ["stopped"] and desktop.paid == []

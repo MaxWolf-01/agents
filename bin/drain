@@ -80,9 +80,9 @@ import tomllib
 import uuid
 import weakref
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import IO, Annotated, NoReturn, Union
@@ -706,10 +706,10 @@ def decide(state: State, jobs: dict[str, Job], budget: str, now: float) -> Start
 
 
 def closed_with(owner: object, *fds: int) -> None:
-    """Closes the fds once nothing holds their owner any more. The process's exit closes them without this, since a
-    thread may still use them then."""
+    """Closes the fds once nothing holds their owner any more, but not at exit, where a daemon thread may still write to
+    one."""
     for fd in fds:
-        weakref.finalize(owner, os.close, fd).atexit = False
+        weakref.finalize(owner, lambda fd: fd < 0 or os.close(fd), fd).atexit = False
 
 
 class Log:
@@ -849,24 +849,14 @@ def attend(child: subprocess.Popen, stop: int, within: float) -> tuple[int, str]
     """Waits for the command: its exit code, and `stopped` or `late` where it was ended for that. Nothing it left running
     outlives it."""
     ended = ""
-    with pidfd(child.pid) as exited:
-        ready = readable([exited, stop], within)
-        if exited not in ready:
+    with open(os.pidfd_open(child.pid)) as exited:
+        ready = readable([exited.fileno(), stop], within)
+        if exited.fileno() not in ready:
             ended = "stopped" if ready else "late"
             os.killpg(child.pid, signal.SIGTERM)
-            readable([exited], GRACE)
+            readable([exited.fileno()], GRACE)
     os.killpg(child.pid, signal.SIGKILL)  # before the wait, while its pid is still taken
     return child.wait(), ended
-
-
-@contextmanager
-def pidfd(pid: int) -> Iterator[int]:
-    """An fd of a process, readable once it has ended."""
-    fd = os.pidfd_open(pid)
-    try:
-        yield fd
-    finally:
-        os.close(fd)
 
 
 def readable(fds: list[int], within: float | None = None) -> list[int]:
@@ -874,8 +864,7 @@ def readable(fds: list[int], within: float | None = None) -> list[int]:
     waiting = select.poll()
     for fd in fds:
         waiting.register(fd, select.POLLIN)
-    most = 2**31 - 1  # poll(2) takes its milliseconds as an int, 24 days
-    return [fd for fd, _ in waiting.poll(None if within is None else min(within * 1000, most))]
+    return [fd for fd, _ in waiting.poll(None if within is None else within * 1000)]
 
 
 def forget(run: str) -> None:
@@ -918,6 +907,7 @@ class Loop:
         try:
             fcntl.flock(self.held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            os.close(self.held)
             die("a loop runs already; `drain status` shows what it does")
         self.meter = shlex.split(os.environ.get("DRAIN_METER") or shlex.join([sys.executable, __file__, "meter"]))
         self.teller = shlex.split(os.environ.get("DRAIN_TELL") or shlex.join([str(REPO / "bin/hv"), "tell", "--ping"]))
@@ -938,15 +928,19 @@ class Loop:
         signal.set_wakeup_fd(self.wake)
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: setattr(self, "ending", True))
-        while not self.ending:
-            due = self.step(time.time())
-            for key, _ in self.selector.select(None if due is None else max(due - time.time(), 0)):
-                if key.data == "log":
-                    self.notify.drain()
-                elif key.data == "wake":
-                    os.read(key.fd, 4096)
-                else:
-                    self.hear(key.data)
+        try:
+            while not self.ending:
+                due = self.step(time.time())
+                for key, _ in self.selector.select(None if due is None else max(due - time.time(), 0)):
+                    if key.data == "log":
+                        self.notify.drain()
+                    elif key.data == "wake":
+                        os.read(key.fd, 4096)
+                    else:
+                        self.hear(key.data)
+        finally:
+            for fd in (self.held, *(probe.exited for probe in self.probes.values())):
+                os.close(fd)
 
     def step(self, now: float) -> float | None:
         """Does everything that is due, and says when something next is."""
@@ -1355,17 +1349,17 @@ def end(run: str) -> None:
                 else:
                     for leader in command:
                         with suppress(ProcessLookupError):  # it ended, and what it left holds the run
-                            with pidfd(leader) as exited:
+                            with open(os.pidfd_open(leader)) as exited:
                                 os.killpg(leader, signal.SIGTERM)
-                                readable([exited], GRACE)
+                                readable([exited.fileno()], GRACE)
                         os.killpg(leader, signal.SIGKILL)
 
 
 def alive(pid: int) -> bool:
     """Whether a process runs, which one that has ended and that its parent has not asked after yet does not."""
     try:
-        with pidfd(pid) as exited:
-            return not readable([exited], 0)
+        with open(os.pidfd_open(pid)) as exited:
+            return not readable([exited.fileno()], 0)
     except ProcessLookupError:
         return False
 
@@ -1390,9 +1384,9 @@ class Inotify:
     def __init__(self, directory: Path):
         libc = ctypes.CDLL(None, use_errno=True)
         self.fd = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
+        closed_with(self, self.fd)
         if self.fd < 0 or libc.inotify_add_watch(self.fd, str(directory).encode(), self.MASK) < 0:
             die(f"cannot watch {directory}: {os.strerror(ctypes.get_errno())}")
-        closed_with(self, self.fd)
 
     def drain(self) -> None:
         os.read(self.fd, 65536)
