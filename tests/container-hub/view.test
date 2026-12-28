@@ -3633,6 +3633,17 @@ def an_account_shown_draws_the_rail_once(w: World) -> None:
     check("showing the account again draws the rail once", 1, v.evaluate(click, account))
     check("...every page of the unit back in the workspace before the click returned", before, pages())
 
+    v.evaluate(click, account)
+    w.opened(w.page("show/while-hidden/index.html", "<h1>while hidden</h1>"), ORCHESTRATOR)
+    held = lambda: v.evaluate(f"wc.state.units.some((u) => u.unit === {json.dumps(ORCHESTRATOR)})")
+    w.registered(work, time.time(), "idle", account=".claude-work")
+    settles("a page opened in it while its account is hidden, and the hub read since", ("idle", False),
+            lambda: (v.evaluate(f"wc.state.units.find((u) => u.unit === {json.dumps(work)}).state"), held()))
+    v.route("**/api/hub", lambda route: None)  # any later read of the index, which would find the page too, gets no answer
+    v.evaluate(click, account)
+    settles("is in the workspace once the account is shown", before + 1, pages, within=20)
+    v.unroute_all()
+
 
 @scenario
 def an_account_hidden(w: World) -> None:

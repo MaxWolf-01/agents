@@ -1427,6 +1427,9 @@ function toggleAccount(account) {
   localStorage.setItem("hub:accounts:hidden", JSON.stringify([...hiddenAccounts]));
   derive();
   apply();
+  // What changed in its units meanwhile, which no read asks for while it is hidden.
+  fill();
+  for (const host of peers) refresh([], host);
 }
 
 // The rail's order, as each hub orders its own (container-hub's docstring), over every host's units, the list under
