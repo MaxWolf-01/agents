@@ -794,6 +794,7 @@ cmd_exec() {
     until read -r copied <&"$said" || [ $? -le 128 ]; do :; done
     lost=
     [ "$copied" = copied ] || lost=" output missing: ${copied:-its copy into the log died}"
+    ask_for_room >> "$log" 2>/dev/null
     # Where the call tells the end, it forgets the job, this runner with it, once it sees the status line.
     local by_call=
     ! call_tells || by_call=1
@@ -835,6 +836,14 @@ cmd_exec() {
     # nothing can follow.
     own_tmux set-option -t "$session_id" destroy-unattached on
     exit "$rc"
+}
+
+# Prints how a command asks for room where the kernel has ended something in this pane's cgroup, as it does on a machine that
+# limits what a command may hold that did not ask (`room --help`). It alone knows: the command only sees a process gone.
+ask_for_room() {
+    local at
+    read -r at < /proc/self/cgroup
+    grep -qs '^oom_kill [1-9]' "/sys/fs/cgroup${at#0::}/memory.events.local" && as_caller room over
 }
 
 # copy <log> <tell> <mark>: becomes the copier, which copies its input into <log>, and says `copied` once everything the

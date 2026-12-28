@@ -177,6 +177,18 @@ The branch work merges into: the default branch, or dev where that layer exists.
 _In code_: `integration` (`agent/repos.toml`)
 _Avoid_: integration branch, mainline
 
+### Room
+
+**Heavy run**:
+A command that fills a machine for minutes, a test suite or a build, whose caller said so by asking for room; nothing guesses it from what a command does.
+Heavy now from its start to its end, heavy next while it waits.
+_In code_: `room run`
+_Avoid_: heavy job, check (which is any check)
+
+**Room**:
+What a machine has free for one more heavy run or worker, by its own reading of its memory and its load.
+_Avoid_: slot, capacity
+
 ### Drain
 
 **Drain**:
