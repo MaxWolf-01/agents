@@ -49,6 +49,14 @@ You are powered by the model stand-in (id: claude-opus-5-5, provider: stand-in).
 <instructions>
 (live/instructions.md)
 </instructions>
+
+The following skills provide specialized instructions for specific tasks.
+Use the read tool to load a skill's file when the task matches its description.
+Resolve relative paths against the skill's directory (parent of SKILL.md). Use absolute paths in tool calls.
+
+<available_skills>
+(live/*/SKILL.md)
+</available_skills>
 --- cached up to here: {"type":"ephemeral","ttl":"1h"}
 
 === tools

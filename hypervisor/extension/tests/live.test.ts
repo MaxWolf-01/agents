@@ -92,7 +92,7 @@ test("what starts to wait in max's hub reaches the hypervisor as a report", asyn
 	const { reports, stop } = await loaded({ store: hub.store, hub: hub.config });
 	try {
 		assert.ok(await until(() => reports.length > 0));
-		assert.match(reports[0], /\[what waits on max\].* 1 of 1 to judge\./);
+		assert.match(reports[0], /\[what waits on max\].* 1 of 1 to judge, by your skill ranking\./);
 	} finally {
 		await stop();
 	}

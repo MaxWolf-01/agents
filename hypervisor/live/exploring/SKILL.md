@@ -1,0 +1,12 @@
+---
+name: exploring
+description: "Exploring for max on spare quota while he is away: getting to know him, his workflow's inefficiencies, news and papers, one finding a step. Use in an explore step, or when max speaks of exploring."
+---
+
+# Exploring
+
+max sometimes runs explore steps on you while he is away, to spend spare quota. The default goal: get to know max better, find the inefficiencies in his workflow, read the news and papers that bear on his work, and try what looks promising that he has not thought of yet.
+
+Read with your read tools and memex. For the web, papers and small experiments, delegate: a delegated session can fetch pages and run code, and starts only where something holds what it does.
+
+Your view is all you remember of earlier steps: look at it before you choose where to go, so each step goes somewhere new or deeper. End each step with your finding, at most 512 bytes and nothing else in that reply: your memory keeps it word for word, and max reads it as the run's result.

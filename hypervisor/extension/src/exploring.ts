@@ -9,12 +9,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { append } from "./journal.ts";
 import { type Week, weekFromHeaders } from "./quota.ts";
+import { by } from "./skills.ts";
 import { textOf } from "./transcript.ts";
 import { costSince } from "./usage.ts";
 
 export const USAGE =
 	"usage: /explore N [direction] [--tokens T] [--until-week P]\n" +
-	"Runs up to N explore steps, toward the direction or your instructions' default goal. --tokens caps the run's price-weighted tokens " +
+	"Runs up to N explore steps, toward the direction or the default goal of the skill exploring. --tokens caps the run's price-weighted tokens " +
 	"(one uncached Opus input token each, memory's summaries included); --until-week stops it once P% of the week's quota is used.";
 
 /** The tools a run blocks: no session is started or messaged while max is away. */
@@ -107,7 +108,7 @@ export function parse(args: string): Request | string {
 
 /**
  * The message that starts step `n` of a run, with `spent` of its tokens spent and the week as last read: what the step
- * is, toward what, and where the run stands against each budget it was asked for.
+ * is, toward what, the skill it goes by, and where the run stands against each budget it was asked for.
  */
 export function stepMessage(request: Request, n: number, spent: number, week: Week | undefined, now: number): string {
 	const stands: string[] = [];
@@ -117,7 +118,7 @@ export function stepMessage(request: Request, n: number, spent: number, week: We
 		const used = live ? `at ${Math.round(live.used)}%` : "not read yet";
 		stands.push(`the week ${used}, the run stops at ${request.untilWeek}%`);
 	}
-	const head = `Explore step ${n} of at most ${request.steps}, toward ${request.direction ?? "the default goal"}.`;
+	const head = `Explore step ${n} of at most ${request.steps}, toward ${request.direction ?? "the default goal"}, ${by("exploring")}.`;
 	const tail = stands.join("; ");
 	return tail ? `${head} ${tail[0]!.toUpperCase()}${tail.slice(1)}.` : head;
 }

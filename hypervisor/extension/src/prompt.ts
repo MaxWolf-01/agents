@@ -4,6 +4,7 @@
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { listed } from "./skills.ts";
 
 /**
  * Read on every request, so an edit applies from the next turn on.
@@ -74,5 +75,5 @@ For conversational continuity, the memory view may be followed by the immediatel
 /** The whole prompt, for a turn or a summary on `model`. */
 export function systemPrompt(model: { name: string; id: string; provider: string } | undefined): string {
 	const powered = model ? [`<model>\nYou are powered by the model ${model.name} (id: ${model.id}, provider: ${model.provider}).\n</model>`] : [];
-	return [ROLE, VIEW, ...powered, `<instructions>\n${readFileSync(INSTRUCTIONS, "utf8").trimEnd()}\n</instructions>`].join("\n\n");
+	return [ROLE, VIEW, ...powered, `<instructions>\n${readFileSync(INSTRUCTIONS, "utf8").trimEnd()}\n</instructions>`, listed()].join("\n\n");
 }

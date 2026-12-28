@@ -85,7 +85,7 @@ const words = (request: Request) => request.messages.map((m) => textOf(m)).join(
 function readable({ system, tools, messages }: Request): string {
 	const block = ({ text, type, cache_control, ...rest }: { type?: string; text?: string; cache_control?: unknown }) => `${text ?? `(${type} ${JSON.stringify(rest)})`}${cache_control ? `\n--- cached up to here: ${JSON.stringify(cache_control)}` : ""}`;
 	const parts = [
-		["system", system!.map(block).join("\n---\n").replace(/<instructions>[^]*<\/instructions>/, "<instructions>\n(live/instructions.md)\n</instructions>")],
+		["system", system!.map(block).join("\n---\n").replace(/<instructions>[^]*<\/instructions>/, "<instructions>\n(live/instructions.md)\n</instructions>").replace(/<available_skills>[^]*<\/available_skills>/, "<available_skills>\n(live/*/SKILL.md)\n</available_skills>")],
 		["tools", tools!.map(({ name }) => name).join(", ")],
 		...messages.map(({ role, content }) => [role, typeof content === "string" ? content : content.map(block).join("\n---\n")]),
 	];
@@ -201,6 +201,34 @@ test("a ping the hypervisor had not answered when it crashed is answered after t
 	await second.end();
 	assert.match(words(hv.turns[1]), /the migration needs max/);
 	assert.equal(hv.log().filter(({ kind }) => kind === "work").length, 1);
+});
+
+/** What the three skills say, by name, read as files. */
+const SKILLS = Object.fromEntries(["drain", "exploring", "ranking"].map((name) => [name, readFileSync(path.resolve(import.meta.dirname, "../../live", name, "SKILL.md"), "utf8").replace(/^---\n[^]*?\n---\n/, "").trim()]));
+
+test("a message that names a skill carries its text to the model once in a turn, again after a crash, and neither into memory nor into the next turn", async (t) => {
+	const hv = await hypervisor(t, (_, n) => (n === 2 ? { tool: "date", input: { id: 0 } } : { text: `made-up answer ${n}`, delay: n === 1 ? 60_000 : 0 }));
+	const ping = (from: string, text: string) => inbox(hv.store).post({ at: new Date().toISOString(), from, text, ping: true });
+	const carried = (request: Request) => Object.entries(SKILLS).map(([name, text]) => [name, words(request).split(text).length - 1]);
+	await ping("what waits on max", "1 of 2 to judge, by your skill ranking.");
+	const first = hv.start();
+	assert.ok(await until(() => hv.turns.length === 1, 20_000));
+	assert.deepEqual(carried(hv.turns[0]), [["drain", 0], ["exploring", 0], ["ranking", 1]]);
+	await ping("what waits on max", "2 of 2 to judge, by your skill ranking.");
+	assert.ok(await until(() => hv.pending("reports").includes("2 of 2")));
+	await first.kill("SIGKILL");
+
+	const second = hv.start();
+	await second.settled(1);
+	assert.deepEqual(hv.turns.slice(1, 3).map(carried), Array(2).fill([["drain", 0], ["exploring", 0], ["ranking", 1]]), "both pings at once, in each request of the turn");
+	second.type("thanks, by your skill nothing");
+	await second.settled(2);
+	await second.end();
+	assert.match(words(hv.turns[3]), /2 of 2 to judge/, "the exchange before");
+	assert.deepEqual(carried(hv.turns[3]), [["drain", 0], ["exploring", 0], ["ranking", 0]]);
+	assert.doesNotMatch(JSON.stringify(hv.log()), /<skill/);
+	for (const name of Object.keys(SKILLS)) assert.ok(hv.turns[0].system!.at(-1)!.text.includes(`<name>${name}</name>`), `${name} is listed`);
+	for (const [name, text] of Object.entries(SKILLS)) for (const paragraph of text.split("\n\n").slice(1)) assert.ok(!hv.turns[0].system!.at(-1)!.text.includes(paragraph), `the prompt holds a paragraph of ${name}`);
 });
 
 test("a memory that cannot be written ends the turn, and the message is answered once it can", async (t) => {
