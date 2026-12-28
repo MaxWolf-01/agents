@@ -195,21 +195,37 @@ def test_a_session_that_starts_or_ends_reaches_the_rail_with_its_context_use(w: 
 
 
 @pytest.mark.parametrize("read", [True, False], ids=["read meanwhile", "read by no tab"])
-def test_a_change_undone_before_the_round_is_told_to_the_tab_that_read_it(w: InProcess, agent: Path, read: bool) -> None:
+@pytest.mark.parametrize("what", ["state", "ticket", "context"])
+def test_a_change_undone_before_the_round_is_told_to_the_tab_that_read_it(w: InProcess, agent: Path, what: str, read: bool) -> None:
+    change, undo, event = {
+        "state": (lambda: w.registered(ONE, "busy", cwd=agent.parent), lambda: w.registered(ONE, cwd=agent.parent),
+                  {"type": "disk", "units": []}),
+        "ticket": (lambda: fakes.ticket(agent, "map-columns", "review"), lambda: fakes.ticket(agent, "map-columns", "open"),
+                   {"type": "disk", "units": [ONE]}),
+        "context": (lambda: w.statusline(ONE, w.clock.now, context=(43, 86000)), lambda: w.statusline(ONE, w.clock.now, context=(10, 1000)),
+                    {"type": "numbers"}),
+    }[what]
+    undo()
     told = w.hub.queue.Queue()
     w.hub.listeners.append(told)
     state = w.hub.watch_round(frozenset())
     assert told.get_nowait()["type"] == "disk"
-    w.registered(ONE, "busy", cwd=agent.parent)
+    change()
     if read:
-        assert next(u["state"] for u in w.rail() if u["unit"] == ONE) == "busy"
-    w.registered(ONE, cwd=agent.parent)
+        w.rail()
+    undo()
     late = w.hub.queue.Queue()
     w.hub.seen_by[late] = [w.hub.view_digest()]
     w.hub.join(late)
     w.hub.watch_round(state)
     assert late.empty(), "one that listens since has seen it as it is"
-    assert (not told.empty()) == read, "the tab still shows it busy" if read else "nothing changed that a tab has seen"
+    if not read:
+        assert told.empty(), "nothing changed that a tab has seen"
+        return
+    said = told.get_nowait()
+    assert event.items() <= said.items()
+    if what == "context":
+        assert said["rows"][ONE]["context"]["used_percentage"] == 10
 
 
 def test_a_fork_made_of_a_session_shows_on_its_unit(w: InProcess, agent: Path) -> None:
