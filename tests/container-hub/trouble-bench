@@ -661,7 +661,7 @@ class Bed:
 
     def make(self, scratch: Path, env: dict, mx: Path) -> None:
         self.numbers = itertools.count(500_000)
-        self.env = {**env, **{k: v for k, v in uv_homes().items() if v}, **({"UV_OFFLINE": "1"} if OFFLINE in os.environ else {})}
+        self.env = {**env, **{k: v for k, v in uv_homes().items() if v}}
         self.mx, self.state, self.port = mx, scratch / "state", free_port()
         self.origin = f"http://127.0.0.1:{self.port}"
         trellis = self.home / ".cache/container-hub"
@@ -901,7 +901,7 @@ IN_TAB = """if (window === top) {
       return r;
     } catch (e) { ask.failed = true; throw e; } };
   B.until = (look, ms) => new Promise((done) => {
-    const from = now(); let over = false;
+    let over = false;
     const end = (got) => { if (!over) { over = true; done(got); } };
     const step = () => { if (over) return; let got; try { got = look(); } catch {} got ? end(got) : requestAnimationFrame(step); };
     setTimeout(() => end(null), ms); step(); });
@@ -1551,9 +1551,14 @@ def report(rows: list[Row], called: str, seconds: float, plain: bool) -> str:
     return "\n".join(lines)
 
 
+def help_text() -> str:
+    listed = "\n".join(f"- {name}: {t.says}" for name, t in TROUBLES.items())
+    return f"{__doc__}\nTroubles:\n\n{listed}\n\nPairs: {', '.join(PAIRS)}.\n"
+
+
 def main() -> None:
     global churn, fakes, sync_playwright, PlaywrightError
-    args = tyro.cli(Args, description=__doc__)
+    args = tyro.cli(Args, description=help_text())
     args.world = args.world.expanduser().resolve()
     above = enter_scope(args)
     under_nix_browsers("tyro")
