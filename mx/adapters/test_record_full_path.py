@@ -324,7 +324,8 @@ def host(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[...,
     (opener := own_home / "bin/xdg-open").parent.mkdir()  # which a session's first page would open in the user's browser
     opener.write_text("#!/bin/sh\n")
     opener.chmod(0o755)
-    env = {"TMUX_TMPDIR": sockets, "PATH": f"{opener.parent}:{os.environ['PATH']}"}
+    # A pickup starts the thread reader as a job, whose end would wake the session in the middle of a check.
+    env = {"TMUX_TMPDIR": sockets, "PATH": f"{opener.parent}:{os.environ['PATH']}", "MX_THREAD_READER": "off"}
     for kind in (kind for kind, there in THERE.items() if there):
         env |= kind.sets_up(own_home, f"http://127.0.0.1:{model.server_port}")
     for name, value in env.items():
