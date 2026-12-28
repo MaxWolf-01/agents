@@ -267,6 +267,44 @@ def test_an_act_by_id_alone_finds_the_peer_the_item_waits_on(w: InProcess, typed
     assert (w.hub.queue_act({**body, "act": "done"})[0], w.hub.relayed_refusal("laptop", json.dumps(body).encode())) == (409, None)
 
 
+@pytest.fixture
+def shell(w: InProcess, typed: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> Callable[..., tuple]:
+    """`container-hub act` as a shell runs it, the hub's socket stood in for by its answer to the request."""
+    def ask(method, target, body=None, timeout=8, headers=None) -> tuple[int, bytes]:
+        if target == "/api/token":
+            return 200, b'{"token": "t0ken"}'
+        assert (method, target, headers) == ("POST", "/api/queue", {"X-Hub-Token": "t0ken"})
+        status, said = w.hub.queue_act(body)
+        return status, json.dumps(said).encode()
+
+    monkeypatch.setattr(w.hub, "hub_ask", ask)
+
+    def run(*args: str) -> tuple[int, str, str]:
+        code = w.hub.act_from_shell(w.hub.tyro.cli(w.hub.Act, args=args))
+        return code, *capsys.readouterr()
+
+    return run
+
+
+def test_the_command_does_each_act_and_says_what_became_of_the_item(w: InProcess, typed: list[str], shell: Callable) -> None:
+    assert shell(TODO, "later", "--until", "tomorrow") == (0, f"{TODO}: later until Fri 18 Dec 09:00\n", "")
+    assert shell(TODO, "done", "--word", "by phone", "--json")[1].startswith('{"sig": ')
+    assert shell(TODO, "take-back") == (0, f"{TODO}: on the list again\n", "")
+    assert typed == ["A1: done, by phone", "A1: not done after all, I take that back"]
+    assert shell(LANDLORD, "later", "--until", "a week")[0] == 1
+    assert shell(LANDLORD, "later", "--until", "a week", "--past-deadline")[0] == 0
+
+
+def test_the_command_says_why_it_was_refused_and_what_waits(w: InProcess, shell: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+    code, out, err = shell("nobody/Q1", "skip")
+    assert (code, out) == (1, "")
+    assert err.splitlines() == ["container-hub act: nothing with the id 'nobody/Q1' waits", f"  {QUESTION}  Which layout does the picker take?",
+                                f"  {TODO}  Upload the raw logs", f"  {LANDLORD}  Reply to the landlord"]
+    monkeypatch.setattr(w.hub, "hub_ask", lambda *_, **__: (0, b""))
+    code, out, err = shell(TODO, "skip")
+    assert (code, out, "no container hub answers at" in err) == (1, "", True)
+
+
 MOVES = st.lists(st.tuples(st.sampled_from([TODO, LANDLORD]), st.sampled_from([
     {"act": "skip"}, {"act": "let-go"}, {"act": "done"}, {"act": "take-back"}, {"act": "later", "until": "an hour"},
     {"act": "later", "until": "a week", "past_deadline": True}]), st.sampled_from([0, HOUR, 13 * HOUR])), max_size=12)

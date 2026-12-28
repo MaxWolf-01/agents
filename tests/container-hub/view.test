@@ -6244,6 +6244,12 @@ def what_waits_is_skipped_put_off_done_and_taken_back(w: World) -> None:
     settles("taken back, the session is told so", [[first], True], lambda: [v.evaluate(CARDS), b"Q1: not done after all" in p.arrived()[before:]])
     button("done").click()
     settles("its button does the same", 2, lambda: p.arrived()[before:].count(b"Q1: done"))
+    held = "(id) => fetch('/api/hub').then((r) => r.json()).then((hub) => hub.queue[id]?.act)"
+    settles("...and the hub holds it done", "done", lambda: v.evaluate(held, f"{ANSWERING}/Q1"))
+    ran = subprocess.run([BIN / "container-hub", "act", f"{ANSWERING}/Q1", "take-back"], capture_output=True, text=True, timeout=120,
+                         env={**w.env, "CONTAINER_HUB_SOCKET": str(w.scratch / "hub.sock")})
+    check("container-hub act makes the same call from a shell", (0, f"{ANSWERING}/Q1: on the list again\n", ""), (ran.returncode, ran.stdout, ran.stderr))
+    settles("...and the open list shows it", [first], lambda: v.evaluate(CARDS))
 
 
 @scenario

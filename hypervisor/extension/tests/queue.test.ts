@@ -166,7 +166,8 @@ test("two judge calls of one turn keep each other's judgments, and a judgment go
 
 test("the watch pings when something is to judge, once an item and at most every 10 minutes, and takes a changed item's judgment out of the file", async (t) => {
 	const time = movedClock();
-	const hub = await standInHub(t, { "/api/hub": index([ASKS[0]], [], { peers: ["pc"] }), "/h/pc/api/hub": index([]) }, time.clock);
+	const putOff = { [KEY]: { act: "later", until: time.clock() / 1000 + 3600 } };
+	const hub = await standInHub(t, { "/api/hub": index(ASKS, [], { peers: ["pc"], queue: putOff }), "/h/pc/api/hub": index([]) }, time.clock);
 	const failures: unknown[] = [];
 	const store = hub.store;
 	const pinged = () => until(async () => (await waitingPings(store)).length > 0);
@@ -181,9 +182,9 @@ test("the watch pings when something is to judge, once an item and at most every
 	assert.ok(await pinged(), "a hub that starts later is followed once it answers");
 	assert.deepEqual(await read(), ["1 of 1 to judge."]);
 
-	// Something new within the gap: a timer is set for its end, and nothing comes before.
+	// What max put off is back within the gap: a timer is set for its end, and nothing comes before.
 	hub.answers["/api/hub"] = index(ASKS, [], { peers: ["pc"] });
-	hub.tell("disk");
+	hub.tell("queue");
 	assert.ok(await until(() => time.next() === 10 * 60_000));
 	assert.deepEqual(await read(), []);
 	time.pass(10 * 60_000);
