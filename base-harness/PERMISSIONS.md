@@ -41,7 +41,7 @@ What you may spend, on what and until when, is in his words in `~/.dotfiles/secr
 `with-secrets` holds max's API keys and tokens: when you need one, look there before asking him; it is rarely a blocker.
 Use a password, token or key where the work needs it.
 Never print it, and never send it anywhere max did not ask you to work with.
-A `sudo` runs in a `job` with `--tty` (`/mx:tmux`), where max approves or refuses it with a touch of his YubiKey; where no key is offered, it falls back to a password prompt in that pane.
+A `sudo` runs in a `job` with `--tty`, where max approves or refuses it with a touch of his YubiKey; where no key is offered, it falls back to a password prompt in that pane.
 Say with it which command, from which session, and why.
 
 What no check shows, by what the work touches:
