@@ -2,7 +2,9 @@
 // read as that hub reads it.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { type TestContext, test } from "node:test";
 import { inbox } from "../src/inbox.ts";
 import { type After, watchQueue } from "../src/queue.ts";
 import { until, waitingPings } from "./helpers.ts";
@@ -140,68 +142,123 @@ test("two judge calls of one turn keep each other's judgments, and a judgment go
 	assert.deepEqual(Object.keys(hub.file()), [NOTICE]);
 });
 
-test("the watch pings when something is to judge, once an item and at most every 10 minutes, and takes a changed item's judgment out of the file", async (t) => {
-	const time = movedClock();
-	const hub = await standInHub(t, { "/api/hub": index([ASKS[0]], [], { peers: ["pc"] }), "/h/pc/api/hub": index([]) }, time.clock);
+/**
+ * The watch beside a hub whose answers the test sets, on a clock the test moves. `took` gives what the inbox's pings said since
+ * the last call and hands them to a turn, as the live hypervisor does; `state` is how the ranking stands, as the hub reads it.
+ */
+async function ranked(t: TestContext, answers: Record<string, object>, { store: given, time = movedClock() }: { store?: string; time?: ReturnType<typeof movedClock> } = {}) {
+	const hub = await standInHub(t, answers, time.clock);
+	const store = given ?? hub.store;
 	const failures: unknown[] = [];
-	const store = hub.store;
-	const pinged = () => until(async () => (await waitingPings(store)).length > 0);
-	/** The pings since the last call. */
-	const read = async () => {
+	const ranker = watchQueue(hub.config, store, inbox(store), (error) => failures.push(error), { ...time, retry: 10 });
+	t.after(() => ranker.stop());
+	const took = async () => {
 		const pings = await waitingPings(store);
-		await inbox(store).takePings(() => true);
-		return pings.map((ping) => ping.replace("[what waits on max] ", ""));
+		await inbox(store).takePings((delivered) => ranker.taken(delivered));
+		return pings;
 	};
-	t.after(watchQueue(hub.config, store, inbox(store), (error) => failures.push(error), { ...time, retry: 10 }));
-	await hub.start();
-	assert.ok(await pinged(), "a hub that starts later is followed once it answers");
-	assert.deepEqual(await read(), ["1 of 1 to judge, by your skill ranking."]);
+	const state = () => JSON.parse(readFileSync(path.join(store, "ranking.json"), "utf8"));
+	const next = (minutes: number | null) => until(() => state().next === (minutes === null ? null : (time.clock() + minutes * MINUTE) / 1000));
+	return { ...hub, store, time, ranker, failures, took, state, next, pinged: () => until(async () => (await waitingPings(store)).length > 0) };
+}
+const MINUTE = 60_000;
+const toJudge = (count: string) => [`[what waits on max] ${count} to judge, by your skill ranking.`];
 
-	// Something new within the gap: a timer is set for its end, and nothing comes before.
+test("what comes after a ranking is gathered and ranked 50 minutes after it, or at once where that long has passed, and nothing is where nothing changed", async (t) => {
+	const hub = await ranked(t, { "/api/hub": index([ASKS[0]], [], { peers: ["pc"] }), "/h/pc/api/hub": index([]) });
+	const { time } = hub;
+	assert.deepEqual([hub.state().pid, hub.state().last, hub.state().next, hub.state().running, hub.state().every], [process.pid, null, null, false, 3000]);
+	await hub.start();
+	assert.ok(await hub.pinged(), "a hub that starts later is followed once it answers");
+	assert.deepEqual(await hub.took(), toJudge("1 of 1"));
+	assert.deepEqual([hub.state().last, hub.state().running], [NOW / 1000, true]);
+	await hub.waiting();
+	await hub.judge(judgment(NOTICE));
+	hub.ranker.settled(false);
+	assert.equal(hub.state().running, false);
+
+	// Two things come, 5 minutes apart: one ranking for both.
+	time.pass(5 * MINUTE);
 	hub.answers["/api/hub"] = index(ASKS, [], { peers: ["pc"] });
 	hub.tell("disk");
-	assert.ok(await until(() => time.next() === 10 * 60_000));
-	assert.deepEqual(await read(), []);
-	time.pass(10 * 60_000);
-	assert.ok(await pinged());
-	assert.deepEqual(await read(), ["2 of 2 to judge, by your skill ranking."]);
-
-	// Judged, then a deadline of a relayed host's, told by that host's stream alone, a gap later.
-	await hub.waiting();
-	await hub.judge(judgment(NOTICE), judgment(KEY));
-	time.pass(10 * 60_000);
+	assert.ok(await hub.next(45));
+	time.pass(5 * MINUTE);
 	const far = { ...LIFE[0], due: (time.clock() + 48 * HOUR) / 1000 };
 	hub.answers["/h/pc/api/hub"] = index([], [far]);
 	hub.tell("life", "/h/pc/events");
-	assert.ok(await pinged());
-	assert.deepEqual(await read(), ["1 of 3 to judge, by your skill ranking."], "the two judged and the one new");
-
-	// The look a changed item brings takes its judgment out; its ping is the same look's.
-	time.pass(10 * 60_000);
-	hub.hangUp();
-	assert.ok(await until(() => hub.streams("/events") === 0) && (await until(() => hub.streams("/events") === 1)), "a stream that ended is followed again");
-	hub.answers["/api/hub"] = index([ASKS[0], { ...ASKS[1], headline: "Rotate both keys" }], [], { peers: ["pc"] });
-	hub.tell("disk");
-	assert.ok(await pinged());
-	assert.deepEqual(await read(), ["2 of 3 to judge, by your skill ranking."]);
-	assert.deepEqual(Object.keys(hub.file()), [NOTICE]);
-
-	// Events that bring nothing new bring no ping; the last one is known to be looked at since it empties the file.
-	time.pass(10 * 60_000);
-	hub.tell("disk");
-	hub.answers["/api/hub"] = index([ASKS[1]], [], { peers: ["pc"] });
-	hub.answers["/h/pc/api/hub"] = index([], [far]);
+	time.pass(39 * MINUTE);
+	assert.deepEqual(await hub.took(), []);
+	time.pass(MINUTE);
+	assert.ok(await hub.pinged());
+	assert.deepEqual(await hub.took(), toJudge("2 of 3"));
 	await hub.waiting();
 	await hub.judge(judgment(KEY), judgment(THESIS));
-	hub.answers["/api/hub"] = index([], [], { peers: ["pc"] });
+	hub.ranker.settled(false);
+	assert.ok(await hub.next(null));
+
+	// Hours in which nothing changes, then a change: its judgment leaves the file, and it is ranked at once.
+	time.pass(3 * HOUR);
+	hub.hangUp();
+	assert.ok(await until(() => hub.streams("/events") === 0) && (await until(() => hub.streams("/events") === 1)), "a stream that ended is followed again");
+	assert.deepEqual(await hub.took(), []);
+	hub.answers["/api/hub"] = index([ASKS[0], { ...ASKS[1], headline: "Rotate both keys" }], [], { peers: ["pc"] });
 	hub.tell("disk");
-	assert.ok(await until(() => Object.keys(hub.file()).join() === THESIS));
-	assert.deepEqual(await read(), []);
+	assert.ok(await hub.pinged());
+	assert.deepEqual(Object.keys(hub.file()), [NOTICE, THESIS]);
+	assert.deepEqual(await hub.took(), toJudge("1 of 3"));
+	await hub.waiting();
+	await hub.judge(judgment(KEY));
+	hub.ranker.settled(false);
 
 	// Nothing but time passes: half of what was left to the deadline.
 	assert.ok(await until(() => Number.isFinite(time.next())));
 	time.pass(time.next());
-	assert.ok(await pinged());
-	assert.deepEqual(await read(), ["1 of 1 to judge, by your skill ranking."]);
-	assert.deepEqual(failures, []);
+	assert.ok(await hub.pinged());
+	assert.deepEqual(await hub.took(), toJudge("1 of 3"));
+	assert.deepEqual(hub.failures, []);
+});
+
+test("a ranking max asks for counts as one: what comes after it waits its 50 minutes, across a new start of the hypervisor too", async (t) => {
+	const hub = await ranked(t, { "/api/hub": index([ASKS[0]]) });
+	const { time, store } = hub;
+	await hub.start();
+	await hub.pinged();
+	await hub.took();
+	await hub.waiting();
+	await hub.judge(judgment(NOTICE));
+	hub.ranker.settled(false);
+	assert.ok(await hub.next(null));
+
+	time.pass(30 * MINUTE);
+	await inbox(store).post({ at: "", from: "agents:board-fix", text: "needs max", ping: true });
+	await hub.took();
+	assert.equal(hub.state().running, false, "another ping's turn is no ranking");
+	await inbox(store).post({ at: "", from: "what waits on max", text: "max wants it ranked now, by your skill ranking.", ping: true });
+	await hub.took();
+	assert.deepEqual([hub.state().last, hub.state().running], [time.clock() / 1000, true]);
+	hub.ranker.settled(false);
+	hub.ranker.stop();
+
+	time.pass(10 * MINUTE);
+	const again = await ranked(t, { "/api/hub": index(ASKS) }, { store, time });
+	await again.start();
+	assert.ok(await again.next(40));
+	assert.deepEqual(await again.took(), []);
+});
+
+test("what a ranking left to judge brings no other until it changes, unless its turn failed", async (t) => {
+	const hub = await ranked(t, { "/api/hub": index([ASKS[0]]) });
+	await hub.start();
+	await hub.pinged();
+	await hub.took();
+	hub.ranker.settled(true);
+	assert.ok(await hub.next(50), "a turn that broke off is made up for by the next ranking");
+	hub.time.pass(50 * MINUTE);
+	await hub.pinged();
+	await hub.took();
+	hub.ranker.settled(false);
+	assert.ok(await hub.next(null));
+	hub.answers["/api/hub"] = index([{ ...ASKS[0], headline: "Does the fourth failure tell the user?" }]);
+	hub.tell("disk");
+	assert.ok(await hub.next(50));
 });

@@ -36,6 +36,9 @@ export interface Inbox {
 	statusLine(now?: number): string | undefined;
 }
 
+/** The sender of each ping that asks for a ranking of what waits on max. */
+export const ASKS_RANKING = "what waits on max";
+
 /** The inbox directories a take of this process's runs on. */
 const taking = new Set<string>();
 

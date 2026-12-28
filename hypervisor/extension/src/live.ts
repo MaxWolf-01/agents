@@ -2,7 +2,7 @@
 // session tools, hosts, the inbox, plan_drain, tell_jarvis, waiting and judge, wait, the explorer's read tools and memory's `zoom` and `date`, which
 // are the whole active set. A message waits in the inbox, listed on the status line, until the hypervisor
 // reads it; a ping reaches it as a report and starts a turn, as does what wait and a background delegate post.
-// While it runs it follows the hub's queue of what waits on max, and a ping says when something there is to judge.
+// While it runs it follows the hub's queue of what waits on max, and a ping asks for a ranking when one is due.
 // Every turn, max's, a report's or an explore step's, opens with what `turns.ts` tells of the time, and
 // every tool result ends with when it finished and how long it took.
 // Each message max types is saved as a numbered file and reaches the hypervisor with that file's path under it, so it passes a
@@ -27,7 +27,7 @@ import { watch } from "./watch.ts";
 /** How often the watch takes the inbox's pings. */
 const WATCH_MS = 3000;
 
-/** Under `config.home`'s `.local/share/hypervisor-inputs/`: max's messages. Under `config.store`: `spawned.jsonl`, the windows start_session opened; `inbox/`, the messages that wait, and `inbox/read/` those read or delivered; `watch.jsonl`, a line for each take of the pings that failed; `explore.jsonl`, what explore runs found; `alive`, `last-turn` and `downtime-notice.txt`, what each turn's opening is told from (`turns.ts`), and `time.jsonl`, a line for each write of theirs that failed; `judgments.json`, the place of each thing that waits on max (`queue.ts`), and `queue.jsonl`, a line for each failure to follow the hub. `config.clock` tells the time. `optchat/profiles/<config.profile>/`, by default `hv`'s, is the hypervisor's memory, its usage log among it, and lies where pi-optchat kept it. `config.jarvis` is where tell_jarvis reaches Jarvis's mailbox, by default where the environment says, and `config.hub` where the container hub listens, by default its socket in `config.home`. */
+/** Under `config.home`'s `.local/share/hypervisor-inputs/`: max's messages. Under `config.store`: `spawned.jsonl`, the windows start_session opened; `inbox/`, the messages that wait, and `inbox/read/` those read or delivered; `watch.jsonl`, a line for each take of the pings that failed; `explore.jsonl`, what explore runs found; `alive`, `last-turn` and `downtime-notice.txt`, what each turn's opening is told from (`turns.ts`), and `time.jsonl`, a line for each write of theirs that failed; `judgments.json`, the place of each thing that waits on max, and `ranking.json`, how the ranking of them stands (`queue.ts`), and `queue.jsonl`, a line for each failure to follow the hub. `config.clock` tells the time. `optchat/profiles/<config.profile>/`, by default `hv`'s, is the hypervisor's memory, its usage log among it, and lies where pi-optchat kept it. `config.jarvis` is where tell_jarvis reaches Jarvis's mailbox, by default where the environment says, and `config.hub` where the container hub listens, by default its socket in `config.home`. */
 export function live(config: SessionConfig & { profile?: string; jarvis?: JarvisConfig; hub?: HubConfig; clock?: () => number }): (pi: ExtensionAPI) => void {
 	const clock = config.clock ?? Date.now;
 	const hub = config.hub ?? hubOf(config.home);
@@ -78,26 +78,36 @@ export function live(config: SessionConfig & { profile?: string; jarvis?: Jarvis
 			return { content: [...event.content, { type: "text" as const, text: `\n\n${took(started, clock())}` }], structuredContent: event.structuredContent };
 		});
 		let watching: ReturnType<typeof watch> | undefined;
-		let unfollow: (() => void) | undefined;
+		let ranker: ReturnType<typeof watchQueue> | undefined;
+		/** Whether the turn's last reply broke off. pi tries an error again, which ends in another agent_end, before it settles. */
+		let broke = false;
+		pi.on("agent_end", ({ messages }) => {
+			const reply = messages.findLast((message) => message.role === "assistant");
+			broke = reply?.stopReason === "error" || reply?.stopReason === "aborted";
+		});
+		pi.on("agent_settled", () => ranker?.settled(broke));
 		pi.on("session_start", () => {
 			time.started();
 			pi.setActiveTools(tools.map((tool) => tool.name));
+			ranker ??= watchQueue(hub, config.store, messages, (error) => void append(config.store, "queue.jsonl", { at: new Date().toISOString(), error: String(error) }).catch(() => {}), { clock });
 			watching ??= watch(
 				messages,
 				WATCH_MS,
 				(pings) => {
 					// With no memory open nothing takes the report, and the inbox keeps the pings for the next take.
 					const taken = memory.report([time.opening(), ...pings].join("\n"));
-					if (taken) time.shown();
+					if (taken) {
+						time.shown();
+						ranker?.taken(pings);
+					}
 					return taken;
 				},
 				(error) => void append(config.store, "watch.jsonl", { at: new Date().toISOString(), error: String(error) }).catch(() => {}),
 			);
-			unfollow ??= watchQueue(hub, config.store, messages, (error) => void append(config.store, "queue.jsonl", { at: new Date().toISOString(), error: String(error) }).catch(() => {}), { clock });
 		});
 		pi.on("session_shutdown", async () => {
-			unfollow?.();
-			unfollow = undefined;
+			ranker?.stop();
+			ranker = undefined;
 			watching?.stop();
 			watching = undefined;
 			// What still runs posts that it stopped, which the next session's watch delivers.

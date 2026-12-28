@@ -13,6 +13,7 @@ import { inbox } from "../src/inbox.ts";
 import { live } from "../src/live.ts";
 import { STOPPED } from "../src/pace.ts";
 import type { HubConfig } from "../src/queue.ts";
+import { by } from "../src/skills.ts";
 import { formatLocalFromISO } from "../src/time.ts";
 import { pinged, resultText, until, waitingPings } from "./helpers.ts";
 import { load } from "./properties/stand-in.ts";
@@ -86,13 +87,19 @@ test("a ping starts a turn as a report and leaves the inbox for read/", async ()
 	}
 });
 
-test("what starts to wait in max's hub reaches the hypervisor as a report", async (t) => {
+test("what starts to wait in max's hub reaches the hypervisor as a report, whose turn is a ranking until it ends, made up for where it broke off", async (t) => {
 	const hub = await standInHub(t, { "/api/hub": { units: [], life: { items: [{ id: "tax", source: "life", title: "File the tax", due: 1_798_300_000 }] } } });
 	await hub.start();
-	const { reports, stop } = await loaded({ store: hub.store, hub: hub.config });
+	const { reports, handlers, context, stop } = await loaded({ store: hub.store, hub: hub.config });
+	const ranking = () => JSON.parse(readFileSync(path.join(hub.store, "ranking.json"), "utf8"));
 	try {
 		assert.ok(await until(() => reports.length > 0));
 		assert.match(reports[0], /\[what waits on max\].* 1 of 1 to judge, by your skill ranking\./);
+		assert.equal(ranking().running, true);
+		const end = (stopReason: string) => ({ type: "agent_end", messages: [{ role: "assistant", content: [], stopReason }] });
+		for (const event of [end("error"), { type: "agent_settled" }]) for (const handler of handlers.get(event.type) ?? []) await handler(event, context);
+		assert.equal(ranking().running, false);
+		assert.ok(await until(() => ranking().next === ranking().last + 3000));
 	} finally {
 		await stop();
 	}
@@ -252,6 +259,19 @@ test("hv starts pi in tmux with this extension, on the profile, its turns cached
 		rmSync(calls);
 		assert.equal(spawnSync(hv, ["tell", "done"], { env, cwd: at, encoding: "utf8" }).status, 0);
 		assert.equal(existsSync(calls), false, "no tmux call");
+		// hv rank leaves a ping and starts it likewise, but in no tmux server of its own making.
+		const ranked = spawnSync(hv, ["rank"], { env, cwd: at, encoding: "utf8" });
+		assert.equal(ranked.status, 0, ranked.stderr);
+		assert.deepEqual(tmuxCalls().find((args) => args[0] === "new-session"), started);
+		assert.deepEqual(tmuxCalls().filter((args) => ["select-window", "attach", "switch-client"].includes(args[0])), []);
+		assert.equal((await waitingPings(hvStore)).at(-1), `[what waits on max] max wants it ranked now, ${by("ranking")}.`);
+		rmSync(calls);
+		writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\nprintf '%s\\n' "$@" '--' >> "${calls}"\nexit 1\n`, { mode: 0o755 });
+		const asleep = spawnSync(hv, ["rank"], { env, cwd: at, encoding: "utf8" });
+		assert.deepEqual([asleep.status, tmuxCalls().some((args) => /^new-/.test(args[0]))], [1, false]);
+		assert.match(asleep.stderr, /no tmux server/);
+		assert.equal((await waitingPings(hvStore)).length, 2, "a refused one leaves no ping");
+
 		/** A tmux whose window hv holds these panes, each by what it was started with. */
 		const windowOf = (...panes: string[]) => {
 			rmSync(calls, { force: true });
@@ -261,7 +281,7 @@ test("hv starts pi in tmux with this extension, on the profile, its turns cached
 		const starts = () => tmuxCalls().filter((args) => /^(new|respawn)-/.test(args[0]));
 		const PI = "node /somewhere/pi-coding-agent/dist/bundle/cli.js", SHELL = "cat pane_contents; exec zsh";
 		for (const panes of [[PI], [SHELL, PI]])
-			for (const args of [["tell", "--ping", "needs max"], []]) {
+			for (const args of [["tell", "--ping", "needs max"], ["rank"], []]) {
 				windowOf(...panes);
 				assert.equal(spawnSync(hv, args, { env, cwd: at, encoding: "utf8" }).status, 0);
 				assert.deepEqual(starts(), [], `hv ${args[0] ?? ""} beside ${panes}`);
