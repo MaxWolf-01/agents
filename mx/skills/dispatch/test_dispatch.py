@@ -4361,7 +4361,7 @@ def test_a_spawn_handed_to_the_queue_starts_there_and_its_wait_sees_the_run_end(
     queue.symlink_to(SKILL.resolve().parents[1] / "bin" / "queue")
     # What this machine has free is no matter of the check's.
     room.unlink()
-    room.write_text("""#!/bin/sh\n[ "$1" != list ] || echo '{"worker": null, "free": 8, "most": 8, "now": [], "next": []}'\n""")
+    room.write_text("""#!/bin/sh\n[ "$1" != list ] || echo '{"worker": null, "free": 8, "most": 8, "now": [], "next": [], "order": {"first": [], "held": {}}}'\n""")
     room.chmod(0o755)
     Path(env["MACHINES_FILE"]).write_text(json.dumps([{"name": machine, "ssh": "self", "queue": str(queue), "workers": [{"user": user, "account": "personal"}]}]))
 
@@ -4388,7 +4388,7 @@ def test_a_placed_spawn_its_best_machine_turns_away_goes_to_the_next(toy: Path, 
     spawned = spawn(toy, staged, "warm-preset", "Work it.\n", host=None, env=env)
 
     assert spawned.returncode == 0, spawned.stderr
-    assert "no room on" in spawned.stderr
+    assert "no slot free on this machine" in spawned.stderr
     assert "placing warm-preset on agent@far" in spawned.stderr
     waited(toy, remote / ".local" / "state" / "dispatch" / "lamp-main")
     assert run(toy, "ctl", "probe", **{"REMOTE_HOME": str(remote), "PATH": env["PATH"]}).stdout.startswith(

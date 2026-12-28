@@ -419,11 +419,13 @@ def test_the_command_acts_on_the_queues_machine_and_goes_there_from_any_other(
     assert in_process(queue.main, "wait", "a").returncode == 3 and len(went) == 2, "one that came over ssh goes no further"
 
 
-def test_a_worker_is_started_from_where_it_was_asked_for_with_its_agent(listed: Callable) -> None:
+def test_a_worker_is_started_from_where_it_was_asked_for_with_its_agent(home: Path, listed: Callable) -> None:
     listed()
     a = item("a", command=("start", "{}", "a b", "chmod +x {} +"))
     asked = ["env", "SSH_AUTH_SOCK=/run/s", "start", "agent@pc", "a b", "chmod +x {} +"]
-    assert queue.words(replace(a, agent="/run/s"), "agent@pc") == asked
+    (home / "agent").touch()
+    assert queue.words(replace(a, agent=str(home / "agent")), "agent@pc") == ["env", f"SSH_AUTH_SOCK={home}/agent", *asked[2:]]
+    assert queue.words(replace(a, agent=str(home / "gone")), "agent@pc") == asked[2:], "the service's own agent stands in for one that is gone"
     me = HERE.partition("@")[0]
     assert queue.words(replace(a, agent="/run/s", source=f"{me}@laptop"), "agent@pc")[-2:] == ["lap", f"cd /w/lamp && {shlex.join(asked)}"]
     for elsewhere in (f"not-{me}@laptop", f"{me}@barn"):

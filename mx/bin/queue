@@ -602,13 +602,15 @@ def moves(state: State) -> list[str]:
 
 def words(item: Item, target: str) -> list[str]:
     """Its command for <target>, over ssh where it runs on another machine."""
-    command = ["env", f"SSH_AUTH_SOCK={item.agent}", *(target if word == "{}" else word for word in item.command)]
+    command = [target if word == "{}" else word for word in item.command]
+    with_agent = ["env", f"SSH_AUTH_SOCK={item.agent}", *command]
     if item.source == hosts.here():
-        return command
+        # One forwarded here from another machine went with its connection; the service has this machine's own.
+        return with_agent if os.path.exists(item.agent) else command
     user, _, name = item.source.partition("@")
     listed = next((m["ssh"] for m in hosts.machines() if m["name"] == name and m.get("ssh")), item.source)
     to = listed if user == getpass.getuser() else item.source  # the list says how this user reaches it
-    return [*SSH, to, f"cd {shlex.quote(item.at)} && {shlex.join(command)}"]
+    return [*SSH, to, f"cd {shlex.quote(item.at)} && {shlex.join(with_agent)}"]
 
 
 def start(item: Item, target: str) -> tuple[int, str]:  # pragma: no cover: runs the command; test_a_start_* and test_a_worker_asked_* hold it
