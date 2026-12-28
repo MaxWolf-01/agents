@@ -174,6 +174,26 @@ class Job:
         return lines
 
 
+STARTS = "start 'it now'"
+"""A command an option of the hub's names, as a shell would split it."""
+
+
+def never(*_, **__) -> None:
+    raise AssertionError("the command was run")
+
+
+def ends(status: int, stderr: str = "") -> Callable:
+    """A run of the command STARTS that ends so, once it was asked for as an option names it."""
+    def run(args: list[str], **_) -> subprocess.CompletedProcess:
+        assert args == ["start", "it now"]
+        return subprocess.CompletedProcess(args, status, "", stderr)
+    return run
+
+
+def cannot(*_, **__) -> None:
+    raise FileNotFoundError("no such command")
+
+
 def started(pid: int | str = "self") -> str:
     """When the process started, as Claude Code's registry records it: /proc/<pid>/stat's starttime field."""
     return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]

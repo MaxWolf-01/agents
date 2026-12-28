@@ -2,13 +2,12 @@
 
 import json
 import os
-import subprocess
 from collections.abc import Callable
 
 import pytest
 
 import fakes
-from fakes import InProcess, page
+from fakes import InProcess, STARTS, cannot, ends, never, page
 
 KEPT = {"pid": os.getpid(), "started": fakes.started(), "last": 1000, "next": 4000, "running": False, "every": 3000}
 """How the ranking stands, as what ranks keeps it: this test's own process."""
@@ -17,28 +16,12 @@ KEPT = {"pid": os.getpid(), "started": fakes.started(), "last": 1000, "next": 40
 @pytest.fixture
 def ranks(w: InProcess) -> InProcess:
     """A hub that reads judgments and can have what waits ranked."""
-    w.hub.queue.judgments_file, w.hub.queue.rank_command = w.home / "hv/judgments.json", "rank 'it now'"
+    w.hub.queue.judgments_file, w.hub.queue.rank_command = w.home / "hv/judgments.json", STARTS
     return w
 
 
 def kept(w: InProcess, text: str) -> None:
     page(w.home / "hv/ranking.json", text)
-
-
-def never(*_, **__) -> None:
-    raise AssertionError("a ranking was asked for")
-
-
-def ends(status: int, stderr: str = "") -> Callable:
-    """A run of the command that ends so, once it was asked for as the option names it."""
-    def run(args: list[str], **_) -> subprocess.CompletedProcess:
-        assert args == ["rank", "it now"]
-        return subprocess.CompletedProcess(args, status, "", stderr)
-    return run
-
-
-def cannot(*_, **__) -> None:
-    raise FileNotFoundError("no such command")
 
 
 @pytest.mark.parametrize("lacks", ["rank_command", "judgments_file"])

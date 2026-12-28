@@ -4074,6 +4074,42 @@ def what_waits_is_ranked_on_a_press(w: World) -> None:
     settles("where nothing came since, no time is named", ["", "rank", "nothing new", "100"], lambda: button("#queue-overlay.on"))
 
 
+@scenario
+def the_ring_fills_with_time(w: World) -> None:
+    """what-waits-is-ranked-hourly-and-on-demand: with nothing read anew the ring fills on, and a press holds the button for a
+    minute, whatever becomes of the one before."""
+    v, held = w.view, []
+    began = time.time()
+    fakes.page(w.scratch / "ranking.json", json.dumps({"pid": os.getpid(), "started": SELF_STARTED, "last": began, "next": began + 3000, "running": False, "every": 3000}))
+    w.kill_hub()
+    w.hub_args += ["--rank", "true"]
+    w.start_hub()
+    v.clock.install(time=began + 750)
+    v.route("**/api/rank", lambda route: held.append(route))
+    v.reload()
+    v.wait_for_function("window.wc && wc.state.units.length", timeout=30000)
+    v.keyboard.press("Control+Alt+Space")
+    ring = lambda: v.evaluate("(b => b && [b.querySelector('.q-when')?.textContent ?? b.querySelector('span').textContent,"
+                              " Math.round(parseFloat(b.querySelector('.full')?.getAttribute('stroke-dasharray')) / 5) * 5])(document.querySelector('#queue-overlay .q-rank'))")
+    settles("a quarter of the way to the next ranking, the ring is a quarter full", 25, lambda: (ring() or [None, None])[1])
+    v.clock.run_for(750_000)
+    settles("...half full a quarter later, with nothing read since", ["in 25 min", 50], ring)
+    v.clock.run_for(1_560_000)
+    settles("...and full once the next is due", ["now", 100], ring)
+    label = lambda: v.locator("#queue-overlay .q-rank span").first.text_content()
+    refused = lambda route, why: route.fulfill(status=502, content_type="application/json", body=json.dumps({"error": why}))
+    v.keyboard.press("n")
+    until(lambda: len(held) == 1, "the first press asks the hub")
+    check("a press shows at once", "asked", label())
+    v.clock.run_for(90_000)
+    settles("...and gives the button back where no ranking begins within a minute", "rank", label)
+    v.keyboard.press("n")
+    until(lambda: len(held) == 2, "the second press asks the hub")
+    refused(held[0], "refused late")
+    settles("a refusal that comes late is told", True, lambda: "refused late" in v.evaluate("document.getElementById('log').textContent"))
+    check("...and leaves the button to the press since", "asked", label())
+
+
 GIVE_FILE = """(field, [how, ...names]) => {
   const data = new DataTransfer();
   for (const name of names) data.items.add(new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" }));
@@ -5599,10 +5635,10 @@ class Laptop:
         self.figure = fakes.page(self.home / "notes/figure.svg",
                                  '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>')
 
-    def start(self) -> None:
+    def start(self, *args: str) -> None:
         self.hub = fakes.hub_process(
             [str(BIN / "container-hub"), "--socket", str(self.sock), "--url", "http://laptop.invalid", "--state", str(self.w.scratch / "lap-state"),
-             "--host", "laptop", "--tmux-socket", str(self.w.tmux_socket)],
+             "--host", "laptop", "--tmux-socket", str(self.w.tmux_socket), *args],
             {**self.w.env, "HOME": str(self.home)}, (self.w.scratch / "lap.log").open("a"))
         until(lambda: self.sock.exists() or self.hub.poll() is not None, "the laptop's hub to listen")
 
@@ -5623,10 +5659,10 @@ class Laptop:
 
 
 @contextmanager
-def laptop_relayed(w: World):
-    """The world's Laptop, its hub up, and the hub tab in its session's unit."""
+def laptop_relayed(w: World, *args: str):
+    """The world's Laptop, its hub up, with `args`, and the hub tab in its session's unit."""
     lap = Laptop(w)
-    lap.start()
+    lap.start(*args)
     try:
         # the page in the right pane, a frame there, beside the figure in the left, an image there
         for opened in ({"target": str(lap.shown), "lane": "code"}, {"target": str(lap.figure)}):
@@ -5808,6 +5844,18 @@ def a_peers_item_judged(w: World) -> None:
         w.view.keyboard.press("Control+Alt+Space")
         settles("a judgment this host's hub reads places the laptop's item too", ["Upload the raw logs"],
                 lambda: w.view.evaluate("[...document.querySelectorAll('#queue-overlay.on .q-card h3')].map(h => h.textContent)"))
+
+
+@scenario
+def a_peers_ranking(w: World) -> None:
+    """what-waits-is-ranked-hourly-and-on-demand: what ranks may run on another host than the tab's hub, which a press then asks."""
+    asked = w.scratch / "asked"
+    with laptop_relayed(w, "--judgments", str(w.scratch / "laptop/judgments.json"), "--rank", f"touch {asked}"):
+        w.view.keyboard.press("Control+Alt+Space")
+        settles("the laptop's hypervisor being off shows in this host's tab", "hypervisor off",
+                lambda: w.view.evaluate("document.querySelector('#queue-overlay .q-rank .q-when')?.textContent"))
+        w.view.keyboard.press("n")
+        settles("...and a press runs the laptop's command", True, asked.exists)
 
 
 @scenario

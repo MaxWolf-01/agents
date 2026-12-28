@@ -3,12 +3,11 @@ and the life items lifelog lists."""
 
 import json
 import re
-import shlex
 import subprocess
 import threading
 from pathlib import Path
 
-from .disk import ASK_WAIT, Disk, still_runs
+from .disk import Disk, refusal, still_runs
 from .kept import Kept, read_json, write_json
 from .peers import RELAY
 
@@ -138,11 +137,8 @@ class Queue:
             return 409, {"error": "this hub asks for no ranking: it has no --rank, or no --judgments"}
         if ranking["running"]:
             return 409, {"error": "a ranking is under way"}
-        try:
-            ran = run(shlex.split(self.rank_command), capture_output=True, text=True, timeout=ASK_WAIT, check=False)
-        except (OSError, subprocess.TimeoutExpired) as e:
-            return 502, {"error": str(e)}
-        return (502, {"error": ran.stderr.strip()[-300:]}) if ran.returncode else (200, {"ok": True})
+        why = refusal(self.rank_command, run)
+        return (200, {"ok": True}) if why is None else (502, {"error": why})
 
     def life_answer(self) -> dict:
         """The life items as last listed, asking lifelog again in the background once they are LIFE_EVERY old: a read of the

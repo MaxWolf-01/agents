@@ -12,7 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from .loads import BIN, SKILLS
-from .disk import ASK_WAIT, Disk, Memo, still_runs
+from .disk import ASK_WAIT, Disk, Memo, refusal, still_runs
 
 
 @dataclass
@@ -376,11 +376,8 @@ class Sources:
             return 409, {"error": f"{self.host} sorts no hours by purpose: its hub has no --sort-purposes"}
         if (state := self.purposes_state()) and state["running"]:
             return 409, {"error": "a sorting is under way"}
-        try:
-            ran = run(shlex.split(self.sort_command), capture_output=True, text=True, timeout=ASK_WAIT, check=False)
-        except (OSError, subprocess.TimeoutExpired) as e:
-            return 502, {"error": f"the sorting did not start: {e}"}
-        return (502, {"error": f"the sorting did not start: {ran.stderr.strip()[-300:]}"}) if ran.returncode else (200, {"ok": True})
+        why = refusal(self.sort_command, run)
+        return (200, {"ok": True}) if why is None else (502, {"error": f"the sorting did not start: {why}"})
 
     def agent_hours(self, before: dict | None) -> dict | None:
         """What --agent-hours says, None without one and where no agent worked in the last 7 days. Asked again

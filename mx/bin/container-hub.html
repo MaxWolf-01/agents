@@ -3753,16 +3753,20 @@ addEventListener("blur", keysOff);
 function rankButton(all) {
   const r = read.ranking;
   if (!r) return null;
-  const since = r.last && now() - r.last, fresh = all.filter((i) => !i.judgment && !i.dismissed).length;
-  const last = r.last ? `The last ranking was ${agoQ(r.last)} ago.` : "";
-  const [state, full, label, when, tip] = r.running ? ["running", 1, "ranking", "", "What waits on you is being ranked."]
-    : asking(r) ? ["running", 0, "asked", "", r.on ? "The hypervisor is asked to rank." : "The hypervisor starts, and ranks."]
-    : !r.on ? ["off", 0, "rank", "hypervisor off", `The hypervisor is off, so nothing is ranked. A press starts it, and it ranks. ${last}`]
-    : r.next ? ["", Math.min(1, since === null ? 1 : since / r.every), "rank", r.next > now() ? untilQ(r.next) : "now", `Ranks what waits now, ${fresh} not ranked yet, rather than ${r.next > now() ? `at ${clock(new Date(r.next * 1000))}` : "within moments"}. ${last}`]
-    : ["", Math.min(1, since === null ? 1 : since / r.every), "rank", "nothing new", `Ranks what waits again, though nothing came since. ${last}`];
+  const { state = "", full, label = "rank", when, tip } = rankingShown(r, all.filter((i) => !i.judgment && !i.dismissed).length);
   const ring = `<svg class="i q-ring" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/>${full ? `<circle class="full" cx="8" cy="8" r="6.5" pathLength="100" stroke-dasharray="${full * 100} 100"/>` : ""}</svg>`;
-  return qel("button", { className: "q-btn q-rank", dataset: { state }, title: tip.trim(), html: `${ring}<span>${label}</span>`, onclick: rankNow },
+  return qel("button", { className: "q-btn q-rank", dataset: { state }, title: tip, html: `${ring}<span>${label}</span>`, onclick: rankNow },
     when && qel("span", { className: "q-when" }, when), qk("n"));
+}
+function rankingShown(r, fresh) {
+  if (r.running) return { state: "running", full: 1, label: "ranking", tip: "What waits on you is being ranked." };
+  if (asking(r)) return { state: "running", full: 0, label: "asked", tip: r.on ? "The hypervisor is asked to rank." : "The hypervisor starts, and ranks." };
+  const last = r.last ? ` The last ranking was ${agoQ(r.last)} ago.` : "";
+  if (!r.on) return { state: "off", full: 0, when: "hypervisor off", tip: `The hypervisor is off, so nothing is ranked. A press starts it, and it ranks.${last}` };
+  const full = r.last ? Math.min(1, (now() - r.last) / r.every) : 1;
+  if (!r.next) return { full, when: "nothing new", tip: `Ranks what waits again, though nothing came since.${last}` };
+  const [when, then] = r.next > now() ? [untilQ(r.next), `at ${clock(new Date(r.next * 1000))}`] : ["now", "within moments"];
+  return { full, when, tip: `Ranks what waits now, ${fresh} not ranked yet, rather than ${then}.${last}` };
 }
 // A ranking asked for shows so until it begins, or for a minute where none does.
 const asking = (r) => !!Q.asked && Q.asked.last === r.last && now() - Q.asked.at < MIN;
@@ -3771,11 +3775,11 @@ async function rankNow() {
   const r = read.ranking;
   if (!r) return;
   if (r.running || asking(r)) return note("a ranking is under way");
-  Q.asked = { at: now(), last: r.last };
+  const press = Q.asked = { at: now(), last: r.last };
   drawQueue(true);
   const a = await post(r.host, "/api/rank", {});
   if (a.ok) return;
-  Q.asked = null;
+  if (Q.asked === press) Q.asked = null; // a refusal that comes late leaves a later press its own
   note(`not ranked: ${a.error}`);
   drawQueue(true);
 }

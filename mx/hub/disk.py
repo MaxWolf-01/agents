@@ -8,7 +8,9 @@ import itertools
 import math
 import os
 import select
+import shlex
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -650,6 +652,15 @@ class Watch:
         waiting.register(notices.fd, select.POLLIN)
         waiting.register(self.disk.behind.wake, select.POLLIN)
         return bool(waiting.poll(math.ceil(timeout * 1000)))
+
+
+def refusal(command: str, run=subprocess.run) -> str | None:
+    """Runs a command that starts something and returns at once: why it did not, or None once it did."""
+    try:
+        ran = run(shlex.split(command), capture_output=True, text=True, timeout=ASK_WAIT, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return str(e)
+    return ran.stderr.strip()[-300:] if ran.returncode else None
 
 
 def still_runs(process: dict) -> bool:
