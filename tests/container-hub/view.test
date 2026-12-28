@@ -6284,6 +6284,7 @@ def letting_go_moves_on_by_one(w: World) -> None:
 
 
 CARDS = "[...document.querySelectorAll('#queue-overlay .q-card h3')].map((h) => h.textContent)"
+NAMED = "(stops) => stops.map((stop) => stop.children[1].firstChild.textContent)"
 OFF_LIST = "[...document.querySelectorAll('#queue-overlay .q-gone > span')].map((s) => s.textContent)"
 
 
@@ -6305,20 +6306,23 @@ def what_waits_is_skipped_put_off_done_and_taken_back(w: World) -> None:
     settles("u takes the last skip back", [second, [second, third, first]], waiting)
 
     v.keyboard.press("l")
-    pills = v.locator("#queue-overlay .q-later .q-pill")
-    settles("l opens the five times", ["an hour", "tonight", "tomorrow", "three days", "a week"],
-            lambda: pills.evaluate_all("ps => ps.map((p) => p.firstChild.textContent)"))
+    stops = v.locator("#queue-overlay .q-stop")
+    settles("l opens the five times in the place of the buttons, tomorrow marked", [["1 hour", "tonight", "tomorrow", "3 days", "a week"], ["tomorrow"], 0],
+            lambda: [stops.evaluate_all(NAMED), v.locator("#queue-overlay .q-stop.likely").evaluate_all(NAMED), button("done").count()])
     v.keyboard.press("Escape")
     settles("esc closes them, the queue still open, and nothing put off", [0, 1, [second, third, first]],
-            lambda: [pills.count(), v.locator("#queue-overlay.on").count(), v.evaluate(CARDS)])
+            lambda: [stops.count(), v.locator("#queue-overlay.on").count(), v.evaluate(CARDS)])
     v.keyboard.press("l")
-    v.keyboard.press("3")
-    settles("l and 3 put it off to tomorrow", [[third, first], 1], lambda: [v.evaluate(CARDS), len(v.evaluate(OFF_LIST))])
+    v.keyboard.press("l")
+    settles("l and l again put it off to the marked one", [[third, first], 1], lambda: [v.evaluate(CARDS), len(v.evaluate(OFF_LIST))])
     check("...as the off-list line says", True, bool(re.search(r"^The second call\? until .*0?9:00", v.evaluate(OFF_LIST)[0])))
     button("later").click()
-    pills.filter(has_text="a week").click()
+    stops.filter(has_text="a week").click()
     settles("a press on later and a time puts off as well", [[first], 2], lambda: [v.evaluate(CARDS), len(v.evaluate(OFF_LIST))])
     v.keyboard.press("l")
+    settles("the times are read", 5, stops.count)
+    check("the field for any other time is behind them", 0, v.locator("#queue-overlay .q-when").count())
+    v.keyboard.press("t")
     v.locator("#queue-overlay .q-when").fill("2030-01-02T10:30")
     v.locator("#queue-overlay .q-when").press("Enter")
     settles("any other time is typed", [[], 3], lambda: [v.evaluate(CARDS), len(v.evaluate(OFF_LIST))])
@@ -6371,8 +6375,10 @@ def a_time_past_the_deadline_asks_first(w: World) -> None:
         route.fulfill(json=index)
 
     def act(route) -> None:
-        sent.append(route.request.post_data_json)
-        route.fulfill(json={"ok": True, "queue": {}, "mark": None})
+        asked = route.request.post_data_json
+        sent.append(asked)
+        done = {asked["id"]: {"sig": "s", "act": "done", "at": time.time()}} if asked["act"] == "done" else {}
+        route.fulfill(json={"ok": True, "queue": done, "mark": done.get(asked["id"])})
 
     v.route("**/api/hub", life)
     v.route("**/api/queue", act)
@@ -6382,8 +6388,7 @@ def a_time_past_the_deadline_asks_first(w: World) -> None:
     v.keyboard.press("Control+Alt+Space")
     settles("a thing of his life is in hand", "Pay the rent", lambda: in_hand(w))
     v.keyboard.press("l")
-    late = v.locator("#queue-overlay .q-later .q-pill.late")
-    settles("the times past its deadline are marked", ["three days", "a week"], lambda: late.evaluate_all("ps => ps.map((p) => p.firstChild.textContent)"))
+    settles("the times past its deadline are shown as that", ["3 days", "a week"], lambda: v.locator("#queue-overlay .q-stop.late").evaluate_all(NAMED))
     v.keyboard.press("5")
     settles("one of them is said before it is taken", [True, []],
             lambda: ["is after its deadline" in (v.locator("#queue-overlay .q-said.bad").first.text_content() or ""), sent])
@@ -6391,6 +6396,9 @@ def a_time_past_the_deadline_asks_first(w: World) -> None:
         v.keyboard.press("Enter")
     put_off = asked.value.post_data_json
     check("...and taken once confirmed", ("life/followup:Rent", "later", True), (put_off["id"], put_off["act"], put_off.get("past_deadline")))
+    settles("it is in hand again", "Pay the rent", lambda: in_hand(w))
+    v.keyboard.press("o")
+    settles("marked done, it is said to be pending in lifelog still", ["Pay the rent done; still pending in lifelog"], lambda: v.evaluate(OFF_LIST))
     v.unroute("**/api/hub")
     v.unroute("**/api/queue")
 
@@ -6408,7 +6416,7 @@ def what_waits_on_the_phone(w: World) -> None:
         cards = lambda: ph.evaluate(CARDS)
         settles("its tab opens the list", ["The first call?", "The second call?", "The third call?"], cards)
         ph.locator("#queue-overlay .q-card.current .q-btn", has_text="later").tap()
-        ph.locator("#queue-overlay .q-pill", has_text="tomorrow").tap()
+        ph.locator("#queue-overlay .q-stop", has_text="tomorrow").tap()
         settles("later and a time put it off", ["The second call?", "The third call?"], cards)
         ph.locator("#queue-overlay .q-card.current .q-btn", has_text="skip").tap()
         settles("skip puts it at the foot", ["The third call?", "The second call?"], cards)
