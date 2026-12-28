@@ -579,7 +579,10 @@ class Handler(BaseHTTPRequestHandler):
                 if peer in ready:
                     if not (got := peer.recv(65536)):
                         return
-                    self.wfile.write((b'data: {"type": "reached"}\n\n' if said_slow else b"") + got)
+                    with self.hub.peers.lock:
+                        was_failed = self.hub.peers.failed.pop(host, None) is not None
+                        self.hub.peers.slow_peers.discard(host)
+                    self.wfile.write((b'data: {"type": "reached"}\n\n' if (said_slow or was_failed) else b"") + got)
                     self.wfile.flush()
                     last, said_slow = time.monotonic(), False
                     self.hub.peers.last_heard[host] = last
