@@ -23,7 +23,7 @@ test("an account another host alone counts shows too, though its limits were nev
 test("of two quota spenders the newer shows, and of two counts of the hours the widest, then the newer", () => {
   expect([both({ spender: { at: "1" } }, { spender: { at: "2" } }).spender?.at, both({ spender: { at: "3" } }, {}).spender?.at, both({}, {}).spender]).toEqual(["2", "3", null]);
   const hours = (read: number, at: number) => ({ agent_hours: { at, read: Array(read).fill("home") } });
-  expect([both(hours(2, 1), hours(1, 9)), both(hours(1, 1), hours(1, 2)), both(hours(1, 2), hours(1, 1))].map((w) => (w.agent_hours as any).host))
+  expect([both(hours(2, 1), hours(1, 9)), both(hours(1, 1), hours(1, 2)), both(hours(1, 2), hours(1, 1))].map((w) => w.agent_hours?.host))
     .toEqual(["pc", "laptop", "pc"]);
 });
 

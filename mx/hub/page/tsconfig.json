@@ -3,5 +3,6 @@
   "compilerOptions": {
     "lib": ["esnext", "dom", "dom.iterable", "dom.asynciterable"]
   },
-  "include": ["."]
+  "include": ["."],
+  "exclude": ["main.ts", "shell"]
 }

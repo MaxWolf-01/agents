@@ -350,6 +350,12 @@ export interface Harness {
   efforts: string[];
   modes: string[];
 }
+/** GET /api/move-targets: what a host offers a session moving to it, its job slots null where it counts none. */
+export interface Targets {
+  profiles: Profile[];
+  slots: { slots: number; held: number } | null;
+}
+
 /** GET /api/start: what a host offers the form that starts a session. */
 export interface StartOffer {
   projects: { path: string; agent: boolean; at: number; last?: Picked }[];

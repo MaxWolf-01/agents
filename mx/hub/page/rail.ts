@@ -72,7 +72,7 @@ export const fresh = (u: Placed, current: string | null): number[] =>
  * the unit you are in has none of. */
 export function needs(u: Placed, current: string | null): string[] | null {
   const why = [count(u.needs_you?.questions ?? 0, "open question"), count(u.needs_you?.todos ?? 0, "to-do"),
-    !!u.needs_you?.unseen && u.unit !== current && "a turn record you have not seen"].filter((w) => w !== false);
+    !!u.needs_you?.unseen && u.unit !== current && "a turn record you have not seen"].filter((w) => typeof w === "string");
   return why.length ? why : null;
 }
 

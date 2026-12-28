@@ -1,9 +1,9 @@
-// @ts-nocheck: the script as it stood in container-hub.html, untyped; what is cut out of it into a module of its own is checked.
 // The layout is not edited step by step: every change rebuilds it from the hub's state (units, members, closes,
 // statuses), keeping the arrangement the user left each unit in and the framing they are in, so a reload shows the
 // same thing.
 // A key's effect is applied to that state here at once, and the hub's answer confirms it.
 import { createWorkspace, createDocument, layout as L } from "__TRELLIS__/index.js";
+import type { Handoff } from "./contract.ts";
 import * as Hosts from "./hosts.ts";
 import { keyOf, peerOf } from "./hosts.ts";
 import * as Rail from "./rail.ts";
@@ -37,7 +37,7 @@ import * as Events from "./events.ts";
 import { fitted as fittedIn, isStep, percent, scaledAbout, sizeOf, stepped } from "./zoom.ts";
 import { mount } from "./mount.ts";
 import { ago as agoAt } from "./times.ts";
-import { lacks, merged, NOT_READ, shownOf, vid, visitedAt, withNumbers } from "./reading.ts";
+import { type Shown, type Whole, lacks, merged, NOT_READ, shownOf, vid, visitedAt, withNumbers } from "./reading.ts";
 
 const RESTART = "__RESTART__"; // the hub writes in the command that brings it back
 const CODE = "__CODE__"; // the version of the code this tab runs, as the hub names it (newCode)
@@ -68,7 +68,7 @@ streamsPort.onmessage = ({ data }) => {
 };
 addEventListener("pagehide", (e) => e.persisted || streamsPort.postMessage({ bye: true }));
 function hubStream(url) {
-  const stream = { readyState: EventSource.CONNECTING, onopen: null, onerror: null, onmessage: null };
+  const stream = { readyState: EventSource.CONNECTING as number, onopen: null, onerror: null, onmessage: null };
   followed.set(url, stream);
   streamsPort.postMessage({ follow: url });
   return stream;
@@ -92,17 +92,17 @@ const silentHosts = () => unanswered().filter((h) => peerReads.has(h.host) || la
 
 let ws = null;
 let codeDue = false; // a tab that runs other code than the hub serves now; read by mayReloadTab, which a change the hub answers while the tab first reads it calls
-let read = { units: [], usage: [], hosts: [], queue: {}, life: { items: [], failed: [] }, judged: {}, judgedFailed: [] }; // the hub's last index (/api/hub), every account's units in it
+let read: Whole = { units: [], usage: [], hosts: [], queue: {}, life: { items: [], failed: [] }, judged: {}, judgedFailed: [] }; // the hub's last index (/api/hub), every account's units in it
 let ownRead = null; // this hub's own part of it, as /api/hub answered it, the numbers told since laid over it
 const details = new Map(); // /api/u/<key> of each unit the tab lays out: its pages and members, which the index leaves out
-let state = { units: [], members: [] }; // those answers as the tab shows them: the shown accounts', with the user's changes
+let state: Pick<Shown, "units" | "members"> = { units: [], members: [] }; // those answers as the tab shows them: the shown accounts', with the user's changes
 // The unit you are in, by its session, so a reorder of the rail never moves you; null on the homepage. An address
 // at a unit (/u/<key>, the Stop hook's link) puts you there.
 const asked = location.pathname.startsWith("/u/") ? decodeURIComponent(location.pathname.slice(3)) : null;
 let current = asked ?? localStorage.getItem("hub:current") ?? null;
 // The accounts hidden from the rail, by their directories: this browser profile's alone. An account the hub comes to know
 // later shows until it is hidden.
-const hiddenAccounts = new Set(JSON.parse(localStorage.getItem("hub:accounts:hidden") || "[]"));
+const hiddenAccounts = new Set<string>(JSON.parse(localStorage.getItem("hub:accounts:hidden") || "[]"));
 let boardOpen = localStorage.getItem("hub:board") === "1";
 let endedUnfolded = false;
 // The board opens over the whole workspace, as a maximized window does; a drag moves it until it closes.
@@ -130,7 +130,7 @@ document.body.classList.toggle("phone", phone()); // before the first read of th
 // A change made here waits on the hub. It stays laid over every state read until a read that started after
 // the hub answered it, which holds it already. One the hub never got is sent again once the hub is back; one
 // it refused goes with the next read.
-const pending = new Set();
+const pending = new Set<any>();
 function local(change, what, body, then = null) {
   const p = { change, what, body, then, answered: null, unsent: false };
   pending.add(p);
@@ -152,11 +152,11 @@ function alone(kind, host, act) {
   lanes.set(lane, turn.catch(() => {}));
   return turn;
 }
-const ask = (host, url, how) => alone(how ? "change" : "read", host, () => fetch(url, how));
+const ask = (host, url, how?) => alone(how ? "change" : "read", host, () => fetch(url, how));
 // One after another to each host: a hub takes each request on a thread of its own, so a close and the reopen right after
 // it sent at once could land the other way round, and the hub would keep the page closed.
 const turns = new Map(); // host -> the last request in turn there
-let sending = Promise.resolve(); // the last to every host
+let sending: Promise<unknown> = Promise.resolve(); // the last to every host
 function inTurn(host, act) {
   const turn = (turns.get(host) ?? Promise.resolve()).then(act);
   turns.set(host, turn);
@@ -302,11 +302,11 @@ function detail(U) {
   })();
 }
 const due = (U, again = new Set()) => lacks(unit(U), details.get(U), { asked: asks.get(U)?.at, indexed: readers.get(peerOf(U)).indexed, named: again.has(U) });
-async function bring(U, again) {
+async function bring(U, again?) {
   await asks.get(U)?.done;
   if (due(U, again)) await detail(U);
 }
-const laidOutOf = (peer) => laidOut().map((u) => u.unit).filter((U) => peerOf(U) === peer).sort((a, b) => (b === current) - (a === current));
+const laidOutOf = (peer) => laidOut().map((u) => u.unit).filter((U) => peerOf(U) === peer).sort((a, b) => +(b === current) - +(a === current));
 
 // The details a read of a host waits for; those of units no longer laid out are let go. A peer's are all that are due,
 // one after another (alone), the unit you are in first, each drawn as it comes. False where a newer read of the peer
@@ -458,7 +458,7 @@ const boardUnit = () => [current, handed?.unit].map(unit).find((u) => u?.board &
 // or loses included; anything else keeps the panels it framed.
 let applying = false;
 let rebuilding = false; // the workspace tells of every page it mounts and every badge set: the tab is drawn once, at the end
-function apply({ select } = {}) {
+function apply({ select }: { select?: string } = {}) {
   const before = ws.getDocument();
   // a unit alone in the layout framed whole reads as no framing at all; a unit with nothing open had no framing, and
   // gets one with its first pane
@@ -608,7 +608,7 @@ function setListed(U, listed) {
   note(listed ? `${title} back on the list` : `${title} taken off the list; the search still finds it`);
 }
 
-function doPin({ note: said, posts = [], change }) {
+function doPin({ note: said, posts = [], change }: Pins.Pinned) {
   posts.forEach(({ what, ...body }, i) => local(i ? () => {} : (s) => change(s.units), what, body));
   if (posts.length) apply();
   note(said);
@@ -709,14 +709,14 @@ function route(href, U, win = window, el = null) {
     .then((r) => r.json()).then((r) => (r.host ? { ...r, unit: keyIn(r.host, r.unit) } : hosted(host, r))).then((r) => {
       const does = Links.opened(r, U, phone());
       if (!does) return;
-      if (does.board) return openBoard(does.board, U);
-      if (does.go) {
+      if ("board" in does) return openBoard(does.board, U);
+      if ("go" in does) {
         const going = refresh([], hostOf(does.go)).then(() => frameUnit(does.go));
         return hostOf(does.go) === host ? going : undefined; // what goes to this host next waits on no other
       }
-      if (does.copy) return copy(does.copy, win, el);
-      if (does.note) return note(does.note);
-      if (does.over) return refresh([does.of], hostOf(does.of)).then(() => {
+      if ("copy" in does) return copy(does.copy, win, el);
+      if ("note" in does) return note(does.note);
+      if ("over" in does) return refresh([does.of], hostOf(does.of)).then(() => {
         const m = state.members.find((x) => x.group === does.of && x.mid === does.over);
         openOnPhone(does.of, m?.url ?? under(host, target), m ? titleOf(m) : target);
       });
@@ -762,7 +762,7 @@ const tabUrl = (href, host) => Links.inTab(net(), href, host);
 
 // A page on its own, where the browser's zoom, save and print act on it rather than on the hub tab. An image its page holds
 // in itself opens from a copy, since a browser opens no tab at a data: address.
-const openInTab = (url, host) => (url.startsWith("data:")
+const openInTab = (url, host = home) => (url.startsWith("data:")
   ? fetch(url).then((r) => r.blob()).then((b) => window.open(URL.createObjectURL(b), "_blank"))
   : window.open(tabUrl(new URL(url, location.href).href, host), "_blank"));
 function openFocusedInTab() {
@@ -811,11 +811,11 @@ function onKey(e) {
   if ("act" in does) KEY_ACTS[does.act]();
   else if ("zoom" in does) zoomFocused(does.zoom);
   else if ("pin" in does) pinKey(does.pin);
-  else if (does.home) goHome();
-  else if (does.card) toggleKeys();
+  else if ("home" in does) goHome();
+  else if ("card" in does) toggleKeys();
   else if ("unit" in does) {
     const to = Keys.numberedAs(state.units, does.unit);
-    to.go ? frameUnit(to.go) : note(to.note);
+    "go" in to ? frameUnit(to.go) : note(to.note);
   }
   e.preventDefault();
   e.stopPropagation();
@@ -1049,8 +1049,8 @@ function catchLinks(win, view) {
     const does = Links.onLink(location.href, { href: a.href, artefact: a.dataset?.artefact, download: a.hasAttribute("download") }, here(), e, phone() ? unit(U)?.pages : null);
     if (!does) return;
     e.preventDefault();
-    if (does.tab) window.open(tabUrl(does.tab, hostOf(U)), "_blank");
-    else if (does.over) openOnPhone(U, does.over.url, pageTitle(U, does.over));
+    if ("tab" in does) window.open(tabUrl(does.tab, hostOf(U)), "_blank");
+    else if ("over" in does) openOnPhone(U, does.over.url, pageTitle(U, does.over));
     else route(does.route, U, win, e.target.closest(LINK));
   });
   doc.addEventListener("auxclick", (e) => {
@@ -1228,11 +1228,11 @@ function look(url, alt, U, from) {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     const does = Links.lookKey(e.key, url);
     if (!does) return;
-    if (does.note) note(does.note);
+    if ("note" in does) note(does.note);
     else {
       unlook();
-      if (does.keep) route(new URL(url, location.href).href, U);
-      if (does.tab) openInTab(url, hostOf(U));
+      if ("keep" in does) route(new URL(url, location.href).href, U);
+      if ("tab" in does) openInTab(url, hostOf(U));
     }
     e.preventDefault();
   });
@@ -1281,7 +1281,7 @@ function loadIn(frame, view) {
     }
     frame.src = view.params.url;
     if (!host) return;
-    return new Promise((leave) => {
+    return new Promise<void>((leave) => {
       inLane.set(frame, { host, leave });
       setTimeout(() => inLane.has(frame) && refresh([], host).then(() => heldOf(host).unreachable || leave()), PAGE_WAIT);
     });
@@ -1309,7 +1309,7 @@ function loaded(frame) {
 }
 const blank = (iframe) => { try { return iframe.contentDocument?.URL === "about:blank"; } catch { return false; } };
 
-function frame(element, view, { onClose } = {}) {
+function frame(element, view, { onClose }: { onClose?: () => boolean } = {}) {
   const pane = document.createElement("div");
   pane.className = "pane";
   const iframe = document.createElement("iframe");
@@ -1397,7 +1397,7 @@ function render() {
 }
 
 // What the rail draws from, and what a click on it does (rows.ts).
-const folded = new Set((() => { try { return JSON.parse(localStorage.getItem("hub:folded")) ?? []; } catch { return []; } })()); // this browser profile's
+const folded = new Set<string>((() => { try { return JSON.parse(localStorage.getItem("hub:folded")) ?? []; } catch { return []; } })()); // this browser profile's
 const railNow = () => ({ home, hosts: read.hosts ?? [], silent: silentHosts(), units: state.units, current, view: railView, starts: [...starts.values()], folded,
   endedUnfolded, leaving: new Set(leaving.keys()), arrived: new Map([...arrivals].map(([U, at]) => [U, performance.now() - at])), answering: answering(),
   moving: hostMoving.moving?.what ?? null, now: now() });
@@ -1417,7 +1417,7 @@ const RAIL_ACTS = {
   dismiss: (id) => { starts.delete(id); render(); mayReloadTab(); }, move: ([from, to]) => moveHost(from, to),
 };
 function onRail(what, e) {
-  const [[act, on]] = Object.entries(what);
+  const [[act, on]] = Object.entries<any>(what);
   if (["copy", "pin", "back", "list"].includes(act)) e.stopPropagation(); // the row it sits in stays put
   RAIL_ACTS[act](on, what, e);
 }
@@ -1428,7 +1428,7 @@ function listUnits() {
   $("units").replaceChildren(...drawnRows(Rows.listed(r)));
   $("aside-units").replaceChildren(...drawnRows(Rows.besides(r)));
   $("host-moves").replaceChildren(...drawnRows(Rows.hostMoves(r)));
-  $("rail").style.setProperty("--host-ch", Math.max(0, ...r.hosts.map((x) => x.host.length)));
+  $("rail").style.setProperty("--host-ch", `${Math.max(0, ...r.hosts.map((x) => x.host.length))}`);
   document.querySelector("#rail h2.section .fold")?.setAttribute("data-cap", "e"); // ctrl+alt+e's, shown with the rail's keys
   if (focused) foldOf(focused)?.focus({ preventScroll: true });
 }
@@ -1587,7 +1587,7 @@ function enterSections() {
 }
 $("rail").addEventListener("keydown", (e) => {
   if (!e.target.matches?.("h2.section .fold") || e.ctrlKey || e.altKey || e.metaKey) return;
-  const headings = [...document.querySelectorAll("#rail h2.section .fold")], at = headings.indexOf(e.target);
+  const headings = [...document.querySelectorAll("#rail h2.section .fold")], at = headings.indexOf(e.target as Element);
   const step = { ArrowUp: -1, k: -1, ArrowDown: 1, j: 1 }[e.key];
   if (step) headings[(at + step + headings.length) % headings.length].focus();
   else if (e.key === "Escape") { e.target.blur(); sectionsFrom?.focus?.(); sectionsFrom = null; }
@@ -1658,7 +1658,7 @@ async function seen(job) {
 
 // ---- what waits on you (queue.ts, queueview.ts), in the home under its first entry and over any view
 
-const Q = {
+const Q: { from?: any; view: Queueview.Queue["view"]; [state: string]: any } = {
   view: localStorage.getItem("hub:queue:view") === "plan" ? "plan" : "next", // the few to start now, or the matrix to plan on
   project: "", sel: null, open: false, last: null,
   sent: new Map(), // item id → {at, text} once the hub typed it into the session's pane
@@ -1759,7 +1759,7 @@ const QUEUE_ACTS = {
   place: (i, { quadrant }) => markItem(i, { place: quadrant === null ? null : [...Queue.QUADRANTS[quadrant].place] }),
 };
 function onQueue(what, e) {
-  const root = keysOf(e.currentTarget), [[act, on]] = Object.entries(what);
+  const root = keysOf(e.currentTarget), [[act, on]] = Object.entries<any>(what);
   if (act === "close") return closeQueue();
   if (act === "project") { Q.project = on; return drawQueue(true); }
   if (act === "view") {
@@ -1789,7 +1789,7 @@ function listKeys(e) {
 }
 
 // The keys show once ctrl has been held alone for 400 ms, and go at any other key, a pointer press, or ctrl let go.
-let keysAfter = 0;
+let keysAfter: ReturnType<typeof setTimeout>;
 const keysOff = () => { clearTimeout(keysAfter); document.body.classList.remove("q-keys-on"); };
 addEventListener("keydown", (e) => {
   if (e.repeat && e.key === "Control") return;
@@ -1831,7 +1831,7 @@ for (const host of [overlay, queueRoot]) {
 }
 // Open, it keeps the keyboard, as a dialog does: a view under it that takes focus once it has loaded (a unit's box, a
 // page in a frame) would take the keys meant for it.
-document.addEventListener("focusin", (e) => { if (Q.open && !overlay.contains(e.target)) overlay.querySelector(".qc")?.focus(); });
+document.addEventListener("focusin", (e) => { if (Q.open && !overlay.contains(e.target as Node)) overlay.querySelector(".qc")?.focus(); });
 function toggleQueue() { Q.open ? closeQueue() : openQueue(); }
 function openQueue() {
   Q.from = document.activeElement;
@@ -2303,7 +2303,7 @@ async function readDraft(box) {
 }
 const syncDraft = (box) => (box.unsaved ? saveDraft(box) : readDraft(box));
 // Another tab changed what is under way in a unit: its words, or what is staged on its session page.
-function underWay(U, kind) {
+function underWay(U, kind?) {
   if (kind !== "staged" && boxes.has(U)) syncDraft(boxes.get(U));
   if (kind !== "draft") sessionWin(U)?.waitingChanged?.();
 }
@@ -2355,8 +2355,8 @@ function showOffer(box, u) {
   if (box.offer.dataset.shows === shows) return;
   box.offer.dataset.shows = shows;
   box.offer.replaceChildren(...Box.offerRow(u, confirming).map((part) => mount(part, (does, e) => {
-    if (does.handOff) return handOff(box, does.handOff, does.as);
-    if (does.read) { e.preventDefault(); return route(new URL(does.read, location.href).href, box.unit); }
+    if ("handOff" in does) return handOff(box, does.handOff, does.as);
+    if ("read" in does) { e.preventDefault(); return route(new URL(does.read, location.href).href, box.unit); }
     box.confirming = { offer, until: performance.now() + CONFIRM_MS };
     showOffer(box, unit(box.unit));
     setTimeout(() => showOffer(box, unit(box.unit)), CONFIRM_MS);
@@ -2379,7 +2379,7 @@ async function requested(box, text, host, path, body, doing = null) {
   return answer;
 }
 
-async function handOff(box, { path, at, behind, unheard }, offer) {
+async function handOff(box, { path, at, behind, unheard }: Partial<Handoff>, offer) {
   const answer = await requested(box, offer === "hand-off" ? "handing off: /clear, then the new session picks up the handoff" : `asking the session to ${offer} its handoff`,
     hostOf(box.unit), "/api/hand-off", { unit: box.unit, offer, path, at, behind, unheard });
   if (!answer) return;
@@ -2414,7 +2414,7 @@ function tell(box, text, refused = false, ms = refused ? 6000 : 2500) {
   box.how.classList.toggle("refused", refused);
   setTimeout(() => showBox(box, unit(box.unit)), ms);
 }
-const said = (box, { text, refused, ms }) => tell(box, text, refused, ms);
+const said = (box, { text, refused, ms }: Box.Said) => tell(box, text, refused, ms);
 
 function boxOf(U) {
   if (boxes.has(U)) return boxes.get(U);
@@ -2599,7 +2599,7 @@ const sessionDoc = (U) => {
 const pageShows = (doc) => ({ yours: [...doc.querySelectorAll(".said.you .msg")].filter((m) => !m.closest("#hub-sent")).map((m) => m.textContent),
   ended: [...doc.querySelectorAll("[data-block][data-at]")].map((t) => t.dataset.at) });
 
-const builder = (doc) => (tag, { dataset = {}, ...props } = {}, ...children) => {
+const builder = (doc) => (tag, { dataset = {}, ...props }: Record<string, any> = {}, ...children) => {
   const e = Object.assign(doc.createElement(tag), props);
   Object.assign(e.dataset, dataset); // a read-only property of the element, set through
   e.append(...children);
@@ -2839,9 +2839,9 @@ function arm(box, runs) {
 }
 async function closePanes(box) {
   const does = Box.closePress(unit(box.unit), box.closes, performance.now());
-  if (does.ask) return arm(box, does.ask);
+  if ("ask" in does) return arm(box, does.ask);
   if (box.closes) disarm(box);
-  if (does.refused) return tell(box, does.refused, true);
+  if ("refused" in does) return tell(box, does.refused, true);
   const answer = await post(hostOf(box.unit), "/api/close-panes", { unit: box.unit, ...(does.force && { force: true }) });
   answer.runs?.length ? arm(box, answer.runs) : said(box, Box.closedSaid(answer));
 }
@@ -3020,10 +3020,10 @@ function drawMenu(U, doc, chip) {
     }
   }
   const focused = pop.contains(doc.activeElement) ? doc.activeElement.dataset.what : null;
-  pop.replaceChildren(...Place.menu(placesNow(unit(U))).map((part) => mount(part, ({ to, profile, host }) => {
-    if (!armed(moveMenu, to)) return;
+  pop.replaceChildren(...Place.menu(placesNow(unit(U))).map((part) => mount(part, (does) => {
+    if ("menu" in does || !armed(moveMenu, does.to)) return;
     closePlace();
-    profile ? moveProfile(boxOf(U), profile) : moveIn(boxOf(U), host);
+    "profile" in does ? moveProfile(boxOf(U), does.profile) : moveIn(boxOf(U), does.host);
   })));
   const r = chip.getBoundingClientRect(), width = pop.offsetWidth;
   pop.style.left = `${Math.max(6, Math.min(r.left - 6, doc.documentElement.clientWidth - width - 6))}px`;
@@ -3072,7 +3072,7 @@ async function resumeOn(box, to) {
 }
 // At the rail's foot, for a host about to shut down: every idle or ended session of one host moved to another in one
 // step, each of the others refused, saying which.
-const hostMoving = {};
+const hostMoving: { sending?: boolean; moving?: { what: string } | null } = {};
 async function moveHost(from, to) {
   if (hostMoving.sending || !armed(hostMoving, `${from}>${to}`)) return;
   hostMoving.sending = true;
@@ -3234,7 +3234,7 @@ async function openStarter(repo = null) {
 async function startSession() {
   if (document.activeElement === otherModel) rowOf("model").focus(); // which takes the name in it
   const held = Start.submitted(start, $("start-prompt").value, newAsk());
-  if (held.refused) return say(held.refused, true);
+  if ("refused" in held) return say(held.refused, true);
   const id = held.start.ask, host = held.start.host;
   starts.set(id, held.start);
   $("starter").open = false;
@@ -3442,12 +3442,12 @@ function drawTabs() {
     else b.removeAttribute("aria-current");
     if (b.dataset.screen !== "rail") b.disabled = bar.none;
   }
-  $("tabs").querySelector(".badge").textContent = bar.waiting;
+  $("tabs").querySelector(".badge").textContent = `${bar.waiting}`;
   const session = $("tabs").querySelector('[data-screen="session"]');
   session.querySelector(".mark").replaceWith(markNow(u));
   session.querySelector(".label").textContent = bar.label;
   session.title = bar.title;
-  $("tabs").querySelector(".count").textContent = bar.pages;
+  $("tabs").querySelector(".count").textContent = `${bar.pages}`;
 }
 
 // A page's title as its line on the session page says it, where the page is loaded and lists it; else the hub's.
@@ -3461,7 +3461,7 @@ function drawPages() {
   const rows = u ? Phone.pagesList(u, (u.pages ?? []).map((p) => pageTitle(u.unit, p))) : [], drawn = JSON.stringify(rows);
   if (list.dataset.drawn === drawn) return;
   list.dataset.drawn = drawn;
-  list.replaceChildren(...rows.map((row) => mount(row, ({ tab, over }) => (tab ? openAsTab(tab) : openOnPhone(over.unit, over.url, over.title)))));
+  list.replaceChildren(...rows.map((row) => mount(row, (does) => ("tab" in does ? openAsTab(does.tab) : openOnPhone(does.over.unit, does.over.url, does.over.title)))));
 }
 
 function drawPaged() {
@@ -3633,7 +3633,7 @@ if (answered) begin();
 // A page that would lose what the user is typing (a diffview comment, say) answers reloadWouldLose(); it is
 // reloaded once that answer is no, which the page says by calling pageFree, as a key or a click in it may end what it
 // would lose.
-const waiting = new Set(); // the frames whose reload waits on pageFree, one each however often reopened meanwhile
+const waiting = new Set<any>(); // the frames whose reload waits on pageFree, one each however often reopened meanwhile
 function reloadWhenFree(iframe) {
   if (!iframe?.isConnected) return waiting.delete(iframe);
   let w;
@@ -3658,7 +3658,7 @@ window.pageFree = (w) => {
 // hub tab's, and a diffview page's, which a diffview page in a frame compares with its own, if the stream is of the hub
 // that serves it. A tab that runs other code reloads once that loses nothing, and its frames with it; another host's
 // hub serves none of its code.
-function newCode(ev, host) {
+function newCode(ev, host?) {
   tellPages({ type: "code", diffview: ev.diffview, base: base(host) });
   if (host || !ev.hub || ev.hub === CODE) return;
   codeDue = true;

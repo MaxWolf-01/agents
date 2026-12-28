@@ -1,12 +1,14 @@
 // The hosts' indexes made into the one the tab draws.
-import type { Details, Index, Judgment, Life, LifeItem, Mark, Member, Numbers, Row, Unreachable, Usage } from "./contract.ts";
+import type { Counted, Details, Index, Judgment, Life, LifeItem, Mark, Member, Numbers, Row, Unreachable, Usage } from "./contract.ts";
 import { hosted, type Net } from "./hosts.ts";
 
 /** A unit of the index as the tab has it: keyed and addressed by its host, unreachable where that host does not answer. */
 export type Hosted = Row & { host: string; unreachable?: Unreachable | null };
 
-export interface Whole extends Omit<Index, "units" | "queue" | "life" | "judged"> {
+export interface Whole extends Omit<Index, "units" | "queue" | "life" | "judged" | "agent_hours"> {
   units: Hosted[];
+  /** With the host that counted them. */
+  agent_hours?: Counted | null;
   hosts: { host: string; unreachable: Unreachable | null }[];
   /** The marks by the item's host and its id there. */
   queue: Record<string, Mark>;

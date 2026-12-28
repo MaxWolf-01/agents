@@ -1,16 +1,11 @@
 // Where a session runs, its profile and its host, and the places it may move to: each profile with its week's usage, each host with its free
 // slots and its sessions at work.
-import type { Profile, Usage } from "./contract.ts";
+import type { Profile, Targets, Usage } from "./contract.ts";
 import { placeIcon as icon } from "./icons.ts";
 import { label, weekUse } from "./limits.ts";
 import type { Placed } from "./rail.ts";
 import { h, type El } from "./view.ts";
 
-/** What a host's hub says of moving there (GET /api/move-targets). */
-export interface Targets {
-  profiles: Profile[];
-  slots: { slots: number; held: number } | null;
-}
 /** An idle or ended session its host still owns, of a base harness whose sessions move. */
 export const movable = (u: Placed | null | undefined): u is Placed =>
   !!u?.session && !u.unreachable && !u.forked && !u.released && u.moves !== false && ["idle", "ended"].includes(u.state);
