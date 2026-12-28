@@ -47,7 +47,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (the hub's module in this process, its clock, and the world it reads)
-from check import BIN, PATIENCE, check, finish, free_port, named, needs, run_scenario, scenario, settles, skipped, until  # noqa: E402
+from check import BIN, PATIENCE, check, finish, free_port, let_on, named, needs, run_scenario, scenario, settles, skipped, until  # noqa: E402
 from fakes import GZIP, READER, page, served, ticket  # noqa: E402
 
 needs("tmux")
@@ -913,8 +913,7 @@ while data := os.read(0, 4096):
         loading = told_of("slow") or {}
         slow_start.join(timeout=2 * hub.START_WAIT)
         hub.START_WAIT = PATIENCE  # read once the environment has loaded; a start counting from before has had its time
-        with open(built, "w"):
-            pass
+        let_on(built)
         slow_start.join()
         hub.listeners.remove(told)
         status_code, answer = first.get("code"), first.get("answer", {})

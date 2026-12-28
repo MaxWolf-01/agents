@@ -93,7 +93,7 @@ with sync_playwright() as pw:
         serve(context, default_root())
         page = context.new_page()
         page.add_init_script("window.errors = []; addEventListener('error', (e) => errors.push(e.message))")
-        page.goto(url, timeout=60000)
+        page.goto(url)
         page.evaluate("document.fonts.ready")
         return context, page
 
@@ -129,7 +129,7 @@ with sync_playwright() as pw:
         context.grant_permissions(["clipboard-read", "clipboard-write"])
         page.click("#session-id")
         # the word that says so, over the id
-        page.wait_for_function("document.querySelector('.copied-tip')?.textContent === 'copied'", timeout=60000)
+        page.wait_for_function("document.querySelector('.copied-tip')?.textContent === 'copied'")
         out["copied"] = page.evaluate("navigator.clipboard.readText()")
         # the title scrolls away with the turns: scrolled to the turns' end, it sits above the pane's top edge
         out["title_scrolls"] = page.evaluate('''(() => {
@@ -147,7 +147,7 @@ with sync_playwright() as pw:
                                      document.querySelector("#artefacts .group.cur")?.id ?? null]''')
 
         def opened(key):
-            with context.expect_page(timeout=60000) as tab:
+            with context.expect_page() as tab:
                 page.keyboard.press(key)
             tab.value.wait_for_load_state()
             url = tab.value.url
@@ -167,7 +167,7 @@ with sync_playwright() as pw:
         out["opened"]["t03 1"] = opened("1")
         out["clicked"] = page.evaluate("clicked")
         page.keyboard.press("2")
-        page.wait_for_function("document.querySelector('#toast').textContent.startsWith('turn ')", timeout=60000)
+        page.wait_for_function("document.querySelector('#toast').textContent.startsWith('turn ')")
         out["toast"] = page.text_content("#toast")
         out["help"] = page.evaluate('''[...document.querySelectorAll("#help td:first-child")].map((td) =>
             [...td.querySelectorAll("kbd")].map((k) => k.textContent).join(" "))''')
@@ -215,7 +215,7 @@ with sync_playwright() as pw:
         out["corner"] = page.evaluate(f'''(() => {{ const b = document.querySelector("{button}").getBoundingClientRect(),
             p = document.querySelector("{pre}").getBoundingClientRect(); return [p.right - b.right, b.top - p.top] }})()''')
         page.click(button)
-        page.wait_for_function("document.querySelector('.copied-tip')?.textContent === 'copied'", timeout=60000)
+        page.wait_for_function("document.querySelector('.copied-tip')?.textContent === 'copied'")
         out["copied"] = page.evaluate("navigator.clipboard.readText()")
 
     elif scenario == "copy-turn":
@@ -260,7 +260,7 @@ with sync_playwright() as pw:
             page.hover(target)
             seen_hint = hint()
             page.keyboard.press("c")
-            page.wait_for_function("navigator.clipboard.readText().then((t) => t !== '')", timeout=60000)
+            page.wait_for_function("navigator.clipboard.readText().then((t) => t !== '')")
             out["hovered"][target] = [seen_hint, page.evaluate("navigator.clipboard.readText()")]
         page.hover(args["in_page"])
         out["hint_in_page"] = hint()
@@ -273,7 +273,7 @@ with sync_playwright() as pw:
         page.evaluate("navigator.clipboard.writeText('')")
         page.focus(args["targets"][0])
         page.keyboard.press("c")
-        page.wait_for_function("navigator.clipboard.readText().then((t) => t !== '')", timeout=60000)
+        page.wait_for_function("navigator.clipboard.readText().then((t) => t !== '')")
         out["copied_focused"] = page.evaluate("navigator.clipboard.readText()")
 
     elif scenario == "reload":
@@ -347,8 +347,7 @@ with sync_playwright() as pw:
         short.keyboard.press("G")
         try:
             short.wait_for_function('''() => { const c = document.querySelector("#artefacts").getBoundingClientRect(),
-                g = document.querySelector("#tl01").getBoundingClientRect(); return c.top <= g.top && g.bottom <= c.bottom }''',
-                timeout=60000)
+                g = document.querySelector("#tl01").getBoundingClientRect(); return c.top <= g.top && g.bottom <= c.bottom }''')
         except Exception:
             pass  # the assertion below says where the row was left
         out["short"] = {"column": short.eval_on_selector("#artefacts", BOX), "row": short.eval_on_selector("#tl01", BOX),
@@ -461,7 +460,7 @@ with sync_playwright() as pw:
         step("r")
         page.evaluate("navigator.clipboard.writeText('')")
         step("Enter")
-        page.wait_for_function("navigator.clipboard.readText().then((t) => t !== '')", timeout=60000)
+        page.wait_for_function("navigator.clipboard.readText().then((t) => t !== '')")
         out["copied"] = page.evaluate("navigator.clipboard.readText()")
         step("Escape")                 # back to the card
         step("Escape")                 # out of the dialog
@@ -546,22 +545,22 @@ with sync_playwright() as pw:
         try:
             context, page = open_page(args.get("width", 1280), 900, fresh(server.server_address[1], args["tab"]))
             # the frame's script runs as it parses; its load waits on fonts, which the page cache answers for the tab alone
-            page.wait_for_function("document.querySelector('iframe')?.contentDocument?.getElementById('open-questions')", timeout=60000)
+            page.wait_for_function("document.querySelector('iframe')?.contentDocument?.getElementById('open-questions')")
             inner = next(f for f in page.frames if f.url.endswith("/" + Path(page_url).name))
-            page.wait_for_function("window.restaged", timeout=60000)  # the page has read what the hub kept
+            page.wait_for_function("window.restaged")  # the page has read what the hub kept
             out["loaded"] = inner.evaluate(SHOWN)
             if args.get("files"):
                 note = inner.locator(".note-in")
                 give = lambda how, *names: note.evaluate(GIVE, [how, *names])
-                asked = lambda n: page.wait_for_function("(n) => window.dropped.length === n", arg=n, timeout=60000)
+                asked = lambda n: page.wait_for_function("(n) => window.dropped.length === n", arg=n)
                 answer = lambda n, r: page.evaluate("([n, r]) => window.dropped[n].answer(r)", [n, r])
-                toast = lambda words: inner.wait_for_function("(w) => document.getElementById('toast').textContent.includes(w)", arg=words, timeout=60000)
-                holds = lambda words: inner.wait_for_function("(w) => document.querySelector('.note-in').value === w", arg=words, timeout=60000)
+                toast = lambda words: inner.wait_for_function("(w) => document.getElementById('toast').textContent.includes(w)", arg=words)
+                holds = lambda words: inner.wait_for_function("(w) => document.querySelector('.note-in').value === w", arg=words)
                 fits = lambda: inner.evaluate('''(() => { const f = document.querySelector(".note-in").getBoundingClientRect(), u = document.querySelector(".note-box .ib").getBoundingClientRect()
                   return {sideways: document.documentElement.scrollWidth > innerWidth, inside: f.left >= 0 && u.right <= innerWidth && f.right <= u.left && f.width > 200,
                           size: getComputedStyle(document.querySelector(".note-in")).fontSize} })()''')
                 def pick(name):
-                    with page.expect_file_chooser(timeout=60000) as chooser:
+                    with page.expect_file_chooser() as chooser:
                         inner.click(".note-box .ib")
                     # the picker takes the focus from the page
                     note.evaluate("(f) => f.dispatchEvent(new FocusEvent('focusout', {bubbles: true}))")
@@ -598,14 +597,14 @@ with sync_playwright() as pw:
                 page.keyboard.press("Enter")
                 out["held_closed"] = [note.count(), inner.evaluate("window.reloadWouldLose()"), page.evaluate("window.freed")]
                 answer(4, {"ok": True, "path": "/drops/d.png"})
-                page.wait_for_function("window.freed", timeout=60000)
+                page.wait_for_function("window.freed")
                 # an edit dropped takes its file with it
                 page.keyboard.press("n")
                 give("paste", "e.png")
                 asked(6)
                 page.keyboard.press("Escape")
                 answer(5, {"ok": True, "path": "/drops/e.png"})
-                inner.wait_for_function("!window.reloadWouldLose()", timeout=60000)
+                inner.wait_for_function("!window.reloadWouldLose()")
                 out["inline"] = inner.evaluate("window.waitingBatch()")
                 # and in the to-do's card, from the picker
                 page.keyboard.press("]")
@@ -647,7 +646,7 @@ with sync_playwright() as pw:
                     page.evaluate("([there, here]) => { window.elsewhere = there; window.kept = here; window.moved = window.saved.length }", [there, here])
                     inner.evaluate("window.waitingChanged()")
                     page.wait_for_function('''window.saved.length > window.moved
-                      || document.querySelector("iframe").contentDocument.body.textContent.includes("still staged here: no unit")''', timeout=60000)
+                      || document.querySelector("iframe").contentDocument.body.textContent.includes("still staged here: no unit")''')
                     out["later"].append([page.evaluate("window.elsewhere"), inner.evaluate(SHOWN)["badge"]])
                 # and with no hub, where the browser keeps what is staged
                 page.goto(page.url.rsplit("/", 1)[0] + "/" + Path(page_url).name)
@@ -655,7 +654,7 @@ with sync_playwright() as pw:
                   const keys = [document.getElementById("session-id").dataset.copy, document.querySelector(".t-on").dataset.to].map(key)
                   localStorage.setItem(keys[0], JSON.stringify(doc)); return keys }''', [args["later"][0][1]])
                 page.reload()
-                page.wait_for_function("(key) => localStorage.getItem(key)", arg=other, timeout=60000)
+                page.wait_for_function("(key) => localStorage.getItem(key)", arg=other)
                 out["alone"] = [json.loads(page.evaluate("(key) => localStorage.getItem(key)", key))["staged"] for key in (own, other)]
             if args.get("send"):
                 inner.focus("#open-questions")
@@ -663,7 +662,7 @@ with sync_playwright() as pw:
                 for key in args["keys"]:
                     page.keyboard.type(key[5:]) if key.startswith("type:") else page.keyboard.press(key)
                     out["steps"].append(inner.evaluate(STAGED))
-                inner.wait_for_function("window.waitingReviewing()", timeout=60000)  # the last key opens the review
+                inner.wait_for_function("window.waitingReviewing()")  # the last key opens the review
                 out["typed"] = inner.evaluate("document.querySelector('#review pre').textContent")
                 out["reviewing"] = inner.evaluate("window.waitingReviewing()")  # what the box's Enter asks before it sends
                 page.evaluate("window.words = 'and go on'")
@@ -673,9 +672,9 @@ with sync_playwright() as pw:
                 out["before"] = page.evaluate("window.sent")
                 kept = page.evaluate("window.saved.length")
                 page.keyboard.press("Enter")
-                inner.wait_for_function("!window.waitingReviewing()", timeout=60000)
+                inner.wait_for_function("!window.waitingReviewing()")
                 # the hub is handed the staging the send left, which the page saves once its earlier saves are in
-                page.wait_for_function("(n) => window.saved.length > n", arg=kept, timeout=60000)
+                page.wait_for_function("(n) => window.saved.length > n", arg=kept)
                 out["sent"] = page.evaluate("window.sent")
                 out["saved"] = page.evaluate("window.saved.at(-1)")
                 out["after"] = inner.evaluate(SHOWN)
@@ -698,12 +697,12 @@ with sync_playwright() as pw:
                 if args.get("elsewhere_after"):
                     page.evaluate("(d) => { window.kept = {...window.saved.at(-1), ...d}; window.restaged = false }", args["elsewhere_after"])
                     inner.evaluate("window.waitingChanged()")
-                    page.wait_for_function("window.restaged", timeout=60000)
+                    page.wait_for_function("window.restaged")
                     out["told_after"] = inner.evaluate(PAST)
             if args.get("elsewhere"):
                 # what the hub tab does when another browser changes the staging: the kept doc moves, and the page is told
                 told = lambda doc: (page.evaluate("(d) => { window.kept = d; window.restaged = false }", doc),
-                                    inner.evaluate("window.waitingChanged()"), page.wait_for_function("window.restaged", timeout=60000))
+                                    inner.evaluate("window.waitingChanged()"), page.wait_for_function("window.restaged"))
                 told(args["elsewhere"])
                 out["told"] = inner.evaluate(SHOWN)
                 inner.focus("#open-questions")
@@ -717,7 +716,7 @@ with sync_playwright() as pw:
                 kept = page.evaluate("window.saved.length")  # every earlier save is in: the page reads the hub again only then
                 page.keyboard.press("Enter")
                 out["noted"] = inner.evaluate(SHOWN)
-                page.wait_for_function("(n) => window.saved.length > n", arg=kept, timeout=60000)
+                page.wait_for_function("(n) => window.saved.length > n", arg=kept)
                 out["saved"] = page.evaluate("window.saved.at(-1)")
                 told(args["emptied"])
                 out["emptied"] = inner.evaluate(SHOWN)
@@ -731,9 +730,9 @@ with sync_playwright() as pw:
         try:
             context, page = open_page(args["width"], 900, fresh(server.server_address[1], args["tab"]))
             context.grant_permissions(["clipboard-read", "clipboard-write"])
-            page.wait_for_function("document.querySelector('iframe')?.contentDocument?.getElementById('earlier')", timeout=60000)
+            page.wait_for_function("document.querySelector('iframe')?.contentDocument?.getElementById('earlier')")
             inner = next(f for f in page.frames if f.url.endswith("/" + Path(page_url).name))
-            page.wait_for_function("window.restaged", timeout=60000)
+            page.wait_for_function("window.restaged")
             LIST = '''(() => { const l = document.getElementById("earlier"), r = l.getBoundingClientRect(), o = document.getElementById("earlier-open")
               return {open: !l.hidden, under: r.top >= o.getBoundingClientRect().bottom && o.checkVisibility(), reviewing: window.waitingReviewing(), at: l.querySelector("li.at")?.dataset.id ?? null, focus: document.activeElement.dataset.id ?? document.activeElement.id,
                       expanded: o.getAttribute("aria-expanded"), inside: r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
@@ -745,18 +744,18 @@ with sync_playwright() as pw:
                 inner.click(step[6:]) if step.startswith("click:") else page.keyboard.press(step)
                 out["steps"].append(inner.evaluate(LIST))
                 if step in args["copying"]:
-                    inner.wait_for_function("navigator.clipboard.readText().then((t) => t !== '')", timeout=60000)
+                    inner.wait_for_function("navigator.clipboard.readText().then((t) => t !== '')")
                     out.setdefault("copied", []).append(inner.evaluate("navigator.clipboard.readText()"))
                     inner.evaluate("navigator.clipboard.writeText('')")
             out["went"] = inner.evaluate("window.went")
-            page.wait_for_function("(n) => window.saved.at(-1)?.earlier.length === n", arg=args["uses"], timeout=60000)
+            page.wait_for_function("(n) => window.saved.at(-1)?.earlier.length === n", arg=args["uses"])
             out["saved"] = page.evaluate("window.saved.at(-1)")
             # a render while the list is open reloads the page under it, the keyboard being in the hub's box
             page.evaluate("document.body.append(Object.assign(document.createElement('input'), {id: 'box'}))")
             page.focus("#box")
             inner.evaluate("window.before = true; location.reload()")
             page.wait_for_function('''(() => { const w = document.querySelector("iframe").contentWindow
-              return !w.before && w.document.querySelector("#earlier:not([hidden]) li.at") })()''', timeout=60000)
+              return !w.before && w.document.querySelector("#earlier:not([hidden]) li.at") })()''')
             out["reloaded"] = next(f for f in page.frames if f.url.endswith("/" + Path(page_url).name)).evaluate(LIST)
             page.keyboard.type("so e")
             out["typed"] = page.input_value("#box")
@@ -822,12 +821,12 @@ with sync_playwright() as pw:
             page.wait_for_selector(".copied-tip")
             out["small"] |= page.evaluate(SMALL)
             page.keyboard.press("l")
-            page.wait_for_function("document.querySelector('#log .stretch')", timeout=60000)
+            page.wait_for_function("document.querySelector('#log .stretch')")
             page.click("#log [data-level=steps]")
             page.evaluate("document.querySelectorAll('#log .step > button').forEach((b) => b.click())")
-            page.wait_for_selector("#log .detail .more", timeout=60000)
+            page.wait_for_selector("#log .detail .more")
             page.hover("#log .levels [data-tip]")
-            page.wait_for_selector(".tip.on", timeout=60000)
+            page.wait_for_selector(".tip.on")
             out["small"] |= page.evaluate(SMALL)
             page.keyboard.press("?")
             out["small"] |= page.evaluate(SMALL)
@@ -844,7 +843,7 @@ with sync_playwright() as pw:
         STEP = '''(verb) => [...document.querySelectorAll("#log .step")].find((s) => s.querySelector(".kind")?.dataset.tip === verb)'''
         out["closed"] = page.evaluate(SHOWN) | {"loaded": page.evaluate(LOADED)}
         page.keyboard.press("l")
-        page.wait_for_function("document.querySelector('#log .stretch')", timeout=60000)
+        page.wait_for_function("document.querySelector('#log .stretch')")
         page.click("#log [data-level=steps]")
         out["newest"] = page.evaluate(SHOWN) | {"loaded": page.evaluate(LOADED)}
         page.keyboard.press("j")
@@ -855,7 +854,7 @@ with sync_playwright() as pw:
 
         def opened(verb):
             page.evaluate(f"(verb) => ({STEP})(verb).querySelector('button').click()", verb)
-            page.wait_for_function(f"(verb) => ({STEP})(verb).querySelector('.detail [class^=hljs-]')", arg=verb, timeout=60000)
+            page.wait_for_function(f"(verb) => ({STEP})(verb).querySelector('.detail [class^=hljs-]')", arg=verb)
             return page.evaluate(f'''(verb) => [...({STEP})(verb).querySelectorAll(".detail pre")].map((p) => ({{lang: p.dataset.lang,
                 cls: p.className, text: p.textContent, lit: !!p.querySelector("[class^=hljs-]"), more: !!p.nextElementSibling?.matches(".more")}}))''', verb)
         out["bash_size"] = page.evaluate(f'''[...({STEP})('ran').querySelectorAll('.size .amount')]
@@ -863,7 +862,7 @@ with sync_playwright() as pw:
         page.evaluate(f"({STEP})('ran').querySelector('.size').scrollIntoView()")
         page.mouse.move(*page.evaluate(f'''(() => {{ const r = ({STEP})('ran').querySelector('.size').getBoundingClientRect()
             return [r.left + r.width / 2, r.top + r.height / 2] }})()'''))
-        page.wait_for_selector(".tip.on", timeout=60000)
+        page.wait_for_selector(".tip.on")
         out["bash_tip"] = page.evaluate("document.querySelector('.tip.on').textContent")
         page.mouse.move(0, 0)
         out["bash"], out["edit"], out["read"] = opened("ran"), opened("edited"), opened("read")
@@ -887,7 +886,7 @@ with sync_playwright() as pw:
         BLOCKS = '''[...document.querySelectorAll("#log .step")].map((s) => [s.querySelector(".subject").textContent,
           [...s.querySelectorAll("pre.code")].map((p) => ({text: p.textContent, lang: p.dataset.lang, lit: !!p.querySelector("[class^=hljs-]"), box: [p.getBoundingClientRect().top, p.getBoundingClientRect().height]}))])'''
         page.keyboard.press("l")
-        page.wait_for_function("document.querySelector('#log .stretch')", timeout=60000)
+        page.wait_for_function("document.querySelector('#log .stretch')")
         page.click("#log [data-level=everything]")
         for more in page.query_selector_all("#log .more"):
             more.click()
@@ -899,7 +898,7 @@ with sync_playwright() as pw:
             if step.query_selector(".subject").text_content() in args["named"]:
                 for pre in step.query_selector_all("pre.code:not([data-lang=''])"):
                     pre.scroll_into_view_if_needed()
-                    page.wait_for_function("(p) => p.querySelector('[class^=hljs-]')", arg=pre, timeout=60000)
+                    page.wait_for_function("(p) => p.querySelector('[class^=hljs-]')", arg=pre)
         page.evaluate(f"{box}.scrollTop = 120")
         out["answered"] = page.evaluate(BLOCKS)
         out["scrolled"].append(page.evaluate(f"{box}.scrollTop"))
@@ -908,11 +907,11 @@ with sync_playwright() as pw:
         page = browser.new_context(viewport={"width": args["width"], "height": 800}, reduced_motion="reduce").new_page()
         page.route(re.compile("^https?:"), lambda route: None)
         page.goto(page_url, wait_until="commit")
-        page.wait_for_function("document.readyState === 'complete'", timeout=60000)
+        page.wait_for_function("document.readyState === 'complete'")
         out["tasks"] = page.is_visible("#" + args["tasks"])
         out["timeline"] = page.locator("#artefacts .group:visible").count()
         page.keyboard.press("l")
-        page.wait_for_selector("#log .stretch", timeout=60000)
+        page.wait_for_selector("#log .stretch")
         out["faces"] = page.evaluate('''async (faces) => {
             const got = await Promise.all(faces.map((f) => document.fonts.load(f)))
             return got.map((g) => g.map((f) => [f.style, f.weight, f.status])) }''', args["faces"])
@@ -925,15 +924,15 @@ with sync_playwright() as pw:
         if not page.is_visible("#turns-pane"):  # a phone opens on the tasks
             page.click("#view-toggle")
         page.keyboard.press("l")
-        page.wait_for_function("document.querySelector('#log .log-steps')", timeout=60000)
+        page.wait_for_function("document.querySelector('#log .log-steps')")
         out["loaded_closed"] = [url for url in asked if url.endswith(".png")]
         page.click("#log [data-level=steps]")
         page.click("#log .step:has([data-tip=read]) > button")
-        page.wait_for_function("document.querySelector('#log .detail img')?.naturalWidth", timeout=60000)
+        page.wait_for_function("document.querySelector('#log .detail img')?.naturalWidth")
         out["shown"] = page.evaluate('''() => { const img = document.querySelector("#log .detail img"), r = img.getBoundingClientRect(), log = document.getElementById("log").getBoundingClientRect()
           return {whole: [img.naturalWidth, img.naturalHeight], height: r.height, inside: r.left >= log.left && r.right <= log.right,
                   text: [...document.querySelectorAll("#log .detail pre")].map((p) => p.textContent)} }''')
-        with context.expect_page(timeout=60000) as tab:
+        with context.expect_page() as tab:
             page.click("#log .detail img")
         out["loaded_open"] = len([url for url in asked if url.endswith(".png")])
         tab.value.wait_for_load_state()
@@ -953,13 +952,13 @@ with sync_playwright() as pw:
                   details: [...log.querySelectorAll(".detail")].filter(seen).length,
                   over: [...log.querySelectorAll(".levels, .log-steps :not(pre *)")].filter((el) => seen(el) && el.getBoundingClientRect().right > innerWidth + 1).map((el) => el.outerHTML.slice(0, 200))} })()'''
         page.keyboard.press("l")
-        page.wait_for_function("document.querySelector('#log .stretch')", timeout=60000)
+        page.wait_for_function("document.querySelector('#log .stretch')")
         out["opened"] = page.evaluate(SHOWN)
         for name, keys in args["walk"]:
             if keys == "reload":
                 page.reload()
                 page.keyboard.press("l")
-                page.wait_for_function("document.querySelector('#log .stretch')", timeout=60000)
+                page.wait_for_function("document.querySelector('#log .stretch')")
             for key in keys.split() if keys != "reload" else []:
                 page.click(key[6:]) if key.startswith("click:") else page.keyboard.press(key)
             out[name] = page.evaluate(SHOWN)
@@ -973,12 +972,12 @@ with sync_playwright() as pw:
                     s.querySelector(".subject").textContent, s.querySelector(".took").classList.contains("running")])} })()'''
         live.write_text(args["first"])
         page.keyboard.press("l")
-        page.wait_for_function("document.querySelector('#log .log-steps')", timeout=60000)
+        page.wait_for_function("document.querySelector('#log .log-steps')")
         NAMES = "[...document.querySelectorAll('#log .name, #log .step .subject')].filter((el) => el.checkVisibility()).map((el) => el.textContent)"
         out["summary"] = page.evaluate(NAMES)
         page.click("#log .stretch-head")
         live.write_text(args["said"])
-        page.wait_for_function("document.querySelectorAll('#log .stretch').length === 2", timeout=60000)
+        page.wait_for_function("document.querySelectorAll('#log .stretch').length === 2")
         out["said"] = page.evaluate(NAMES)
         CUT = "(() => { const el = document.querySelectorAll('#log .name')[1]; return [el.scrollHeight > el.clientHeight + 1, document.querySelectorAll('#log .said').length] })()"
         out["cut"] = page.evaluate(CUT)
@@ -989,7 +988,7 @@ with sync_playwright() as pw:
         page.click("#log [data-level=steps]")
         out["first"] = page.evaluate(SHOWN)
         live.write_text(args["second"])
-        page.wait_for_function("document.querySelectorAll('#log .step').length === 2", timeout=60000)
+        page.wait_for_function("document.querySelectorAll('#log .step').length === 2")
         out["second"] = page.evaluate(SHOWN)
         page.keyboard.press("j")
         out["turn"] = page.evaluate(SHOWN)
@@ -1004,7 +1003,7 @@ with sync_playwright() as pw:
         out["now"] = page.inner_text("#now")
         page.keyboard.press("Escape")
         page.click("#now")
-        page.wait_for_function("document.querySelector('#log.open .which > .now-line')", timeout=60000)
+        page.wait_for_function("document.querySelector('#log.open .which > .now-line')")
         out["clicked"] = page.evaluate(SHOWN)["which"]
         page.emulate_media(reduced_motion="no-preference")
         out["moving"] = page.evaluate("document.getAnimations().map((a) => a.animationName).filter(Boolean)")
@@ -1014,7 +1013,7 @@ with sync_playwright() as pw:
         page.keyboard.press("k")
         out["edges"] = page.evaluate('[document.getElementById("log").getBoundingClientRect().left, document.querySelector(".tasks").getBoundingClientRect().left]')
         live.write_text("window.liveCalls = null\n")  # as the Stop hook leaves it
-        page.wait_for_function("!document.querySelector('#log .which > .now-line')", timeout=60000)
+        page.wait_for_function("!document.querySelector('#log .which > .now-line')")
         out["ended"] = page.evaluate(SHOWN)
         out["now_after"] = page.inner_text("#now")
         # a click there between turns, then a turn begins: the log stays on the turn it shows
@@ -1022,8 +1021,8 @@ with sync_playwright() as pw:
         page.click("#now")
         live.write_text(args["second"])
         page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-        page.wait_for_function("window.liveCalls", timeout=60000)
-        page.wait_for_function("document.querySelector('#now > .now-line').checkVisibility()", timeout=60000)
+        page.wait_for_function("window.liveCalls")
+        page.wait_for_function("document.querySelector('#now > .now-line').checkVisibility()")
         out["begun"] = page.evaluate(SHOWN)["which"]
     elif scenario == "chats":
         # the chat replies folded between two records: which row wears the cursor's mark, and what a reload keeps
@@ -1034,7 +1033,7 @@ with sync_playwright() as pw:
         page.keyboard.press("j")
         out["folded"] = page.evaluate(MARKED)
         page.click("#artefacts .chats > summary")
-        page.wait_for_function("document.querySelector('#artefacts .chats').open", timeout=60000)
+        page.wait_for_function("document.querySelector('#artefacts .chats').open")
         out["opened"] = page.evaluate(MARKED)
         page.keyboard.press("l")
         out["log"] = page.text_content("#log .which")
@@ -1154,7 +1153,7 @@ with sync_playwright() as pw:
             page.clock.set_fixed_time(at)
             Path(args["live"]).write_text("window.liveCalls = " + json.dumps(doc | {"n": n}))
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # which looks at once
-            page.wait_for_function("(n) => window.liveCalls?.n === n", arg=n, timeout=60000)
+            page.wait_for_function("(n) => window.liveCalls?.n === n", arg=n)
             out["says"].append(page.inner_text("#now"))
             out["over"] += page.evaluate('''(() => { const edge = (el) => (el.closest(".tasks, .column") ?? document.body).getBoundingClientRect().right
               return [...document.querySelectorAll("#now, #now *, .rest, .t-task, .t-when")].filter((el) => el.checkVisibility() && el.getBoundingClientRect().right > edge(el) + 1).map((el) => el.outerHTML) })()''')
@@ -1171,7 +1170,7 @@ with sync_playwright() as pw:
         out["idle"] = page.evaluate("[document.querySelectorAll('.ring').length, document.querySelectorAll('.live .ring').length, document.getAnimations().length, window.loads]")
         Path(args["live"]).write_text(args["calls"])
         page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # as a tab coming back into view
-        page.wait_for_function("document.querySelector('.live .ring')", timeout=60000)
+        page.wait_for_function("document.querySelector('.live .ring')")
         out["marked"] = page.evaluate("document.getAnimations().length")
     elif scenario == "phone":
         # a phone: the page opens on the tasks and the timeline; an artefact opens from its turn there by a tap, a turn's tool calls by its
@@ -1183,15 +1182,15 @@ with sync_playwright() as pw:
         out["view"] = page.evaluate("document.body.dataset.view")
         out["between"] = page.is_visible("#now")
         Path(args["live"]).write_text(args["calls"])
-        page.wait_for_function("document.querySelector('#now > .now-line').checkVisibility()", timeout=60000)
+        page.wait_for_function("document.querySelector('#now > .now-line').checkVisibility()")
         out["now"] = page.inner_text("#now")
-        with context.expect_page(timeout=60000) as tab:
+        with context.expect_page() as tab:
             page.tap("#artefacts a.artefact")
         out["opened"] = tab.value.url
         tab.value.close()
         page.tap("#view-toggle")
         page.tap("#t01 .turn-log")
-        page.wait_for_function("document.querySelector('#log .which')", timeout=60000)
+        page.wait_for_function("document.querySelector('#log .which')")
         out["log"] = page.text_content("#log .which")
 
     elif scenario == "served":
@@ -1211,11 +1210,11 @@ with sync_playwright() as pw:
                     for selector in before:
                         click(selector)
                     if page.get_attribute(link, "target") == "_blank":
-                        with context.expect_page(timeout=60000) as tab:
+                        with context.expect_page() as tab:
                             click(link)
                         went = tab.value
                     else:
-                        with page.expect_navigation(timeout=60000):
+                        with page.expect_navigation():
                             click(link)
                         went = page
                     went.wait_for_load_state()
@@ -1231,7 +1230,7 @@ with sync_playwright() as pw:
         page.focus("#artefacts a.artefact")
         page.evaluate("navigator.clipboard.writeText('')")
         page.keyboard.press("c")
-        page.wait_for_function("navigator.clipboard.readText().then((t) => t !== '')", timeout=60000)
+        page.wait_for_function("navigator.clipboard.readText().then((t) => t !== '')")
         out["copied"] = page.evaluate("navigator.clipboard.readText()")
         # a hub tab as the page meets one: it defines wcCatch before it frames the page
         page.route("**/hub-tab", lambda route: route.fulfill(content_type="text/html", body=f'''<!doctype html>

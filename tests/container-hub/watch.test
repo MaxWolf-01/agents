@@ -526,12 +526,18 @@ try:
     time.sleep(0.3)  # and with the tab, until a change
     while not tab.empty():
         tab.get()
-    opened.unlink()
-    try:
-        told = tab.get(timeout=PATIENCE)
-    except queue.Empty:
-        told = None
-    check("a tab that joins the loop's wait is told of the next change", {"type": "disk", "units": [READER]}, told)
+    took = []
+    while not took or (took[-1] >= 1 and len(took) < 5):  # a busy machine slows some changes, a loop deaf to PACE each one
+        opened.unlink() if opened.exists() else page(opened)
+        start = time.monotonic()
+        try:
+            told = tab.get(timeout=PATIENCE)
+        except queue.Empty:
+            told = None
+        took.append(time.monotonic() - start)
+        if len(took) == 1:
+            check("a tab that joins the loop's wait is told of the next change", {"type": "disk", "units": [READER]}, told)
+    check(f"...within a second, half the PACE a hub has by itself (took {', '.join(f'{t:.2f}' for t in took)} s)", True, took[-1] < 1)
     over.set()
     loop.join()  # a hub loaded while another one reads loses modules to it: both keep mx's in sys.modules under the same names
 

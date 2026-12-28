@@ -6,6 +6,7 @@ and finish() ends the file. What the runner makes of the exit code and the skip 
 """
 
 import argparse
+import errno
 import importlib.util
 import os
 import shutil
@@ -38,7 +39,7 @@ def check(what: str, expected, actual) -> None:
 PATIENCE = 120
 """Seconds a wait lasts for what never comes, and no measure of how fast it should come: beside other test runs, what takes a
 second alone has taken twenty. The hub's own look at everything (container-hub, BACKSTOP) comes later than this, so it cannot
-stand in for an event that was missed."""
+stand in for an event that was missed; a tab opening a silent stream anew (container-hub-streams.js, 45 s) comes sooner."""
 
 
 def settles(what: str, expected, read: Callable[[], object], within: float = PATIENCE) -> None:
@@ -58,6 +59,20 @@ def until(read: Callable[[], object], what: str, within: float = PATIENCE):
             raise RuntimeError(f"gave up waiting for {what}")
         time.sleep(0.05)
     return got
+
+
+def let_on(fifo: Path) -> None:
+    """Lets what reads a line from the fifo go on, once it has come to read: a plain open waits for ever for one that never comes."""
+    def reader() -> int | None:
+        try:
+            return os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+        except OSError as e:
+            if e.errno != errno.ENXIO:
+                raise
+            return None
+    to = until(reader, f"something to read {fifo}")
+    os.write(to, b"\n")
+    os.close(to)
 
 
 def passed(what: str) -> None:

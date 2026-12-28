@@ -3470,13 +3470,13 @@ def jump_and_close_panes(w: World) -> None:
     at_work = "not closed: its turn still runs; again to close it anyway, all of it"
     settles("a first click on close of a session at work says what still runs, and that a second closes it anyway", at_work, lambda: acts()[1])
     check("...and kills no pane, asking the hub nothing", (0, before), (w.posted("close-panes"), all_panes()))
-    settles("...until it lapses", "2", lambda: acts()[1])
+    settles("...until it lapses", "2", lambda: acts()[1], within=LAPSED)
     both()
     v.wait_for_function(f"wc.state.units.find(u => u.unit === {json.dumps(ANSWERING)}).state === 'idle'")
     act(1)
     check("a first click on close asks to be confirmed, in place", "close all 2 panes, shell and all? again to confirm", acts()[1])
     check("...and kills nothing, asking the hub nothing", (0, before), (w.posted("close-panes"), all_panes()))
-    settles("...until it lapses, a few seconds on", "2", lambda: acts()[1])
+    settles("...until it lapses, a few seconds on", "2", lambda: acts()[1], within=LAPSED)
     v.locator(f'#units button[data-session="{ORCHESTRATOR}"]').click()
     until(lambda: w.current() == ORCHESTRATOR, "the orchestrator's unit")
     row = v.locator(".unit", has=v.locator(f'button[data-session="{ANSWERING}"]'))
@@ -3485,7 +3485,7 @@ def jump_and_close_panes(w: World) -> None:
     settles("the ✕ on its row on the rail goes into its unit, and asks the same", (ANSWERING, True),
             lambda: (w.current(), (acts() or ["", ""])[1].startswith("close all 2 panes")))
     check("...asking the hub nothing", (0, before), (w.posted("close-panes"), all_panes()))
-    settles("...until it lapses too", "2", lambda: acts()[1])
+    settles("...until it lapses too", "2", lambda: acts()[1], within=LAPSED)
     v.keyboard.press("Control+Alt+x")
     settles("ctrl+alt+x asks the same", True, lambda: acts()[1].startswith("close all 2 panes"))
     check("...asking the hub nothing", (0, before), (w.posted("close-panes"), all_panes()))
@@ -5708,9 +5708,10 @@ def a_peers_session_closed(w: World) -> None:
         settles("ctrl+alt+x twice closes it, through the laptop's hub", False, lap.pane_open)
 
 
+LAPSED = 40  # seconds within which a confirm window (CONFIRM_MS, 5 s) is over, on a busy host too
 FAR = [session_id(0x50 + n) for n in range(6)]  # sessions on a laptop, each with a page or a figure open
 LOCAL_WITHIN = 0.3  # seconds what this host answers alone has, whatever another host does
-UNHELD = 4.5  # seconds: what came sooner waited on no host that answers nothing, which the relay gives READ_WAIT, 5 s
+UNHELD = 0.9 * float(re.search(r"^READ_WAIT = (.+)", (BIN / "container-hub").read_text(), re.M)[1])  # seconds: what came sooner waited on no host that answers nothing
 
 
 @contextmanager
@@ -5748,10 +5749,10 @@ ON_RAIL = "(host => wc.state.units.filter(u => u.host === host && u.session && d
 def soon(what: str, timed: Callable[[], list[float]], free: list[float], within: float = LOCAL_WITHIN) -> None:
     """Whether what is timed takes at most `within` seconds each, or on a busy host, than twice what the longest takes
     there with the line `free`. A wait on the other host slows every try, and a busy host only some, so one of five is enough,
-    unless one lasted as long as the relay waits."""
+    unless one lasted a second longer than it may: a wait on the other host that only the first try has."""
     ms = lambda some: ", ".join(f"{t * 1000:.0f}" for t in some)
     allowed, tries = max(within, 2 * max(free)), []
-    while not tries or (allowed <= max(tries[-1]) < UNHELD and len(tries) < 5):
+    while not tries or (allowed <= max(tries[-1]) < allowed + 1 and len(tries) < 5):
         tries.append(timed())
     check(f"{what} ({'; '.join(map(ms, tries))} ms; with the line free {ms(free)}, allowed {allowed * 1000:.0f})", True, max(tries[-1]) < allowed)
 

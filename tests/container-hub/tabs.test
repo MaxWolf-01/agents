@@ -136,7 +136,8 @@ def shows(tabs, key: str) -> list[bool]:
 
 def every_tab_hears(what: str, tabs, hosts: Hosts, host: str, n: int) -> None:
     key = hosts.session(host, n)
-    settles(what, [True] * len(tabs), lambda: shows(tabs, key))
+    # sooner than a silent stream is opened anew (container-hub-streams.js, 45 s), which reads what it missed
+    settles(what, [True] * len(tabs), lambda: shows(tabs, key), within=40)
 
 
 def opened(context, origin: str, sid: str):

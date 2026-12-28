@@ -46,7 +46,7 @@ from pathlib import Path
 from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from check import PATIENCE, Skip, check, chromium, finish, free_port, named, run_scenario, scenario, skip, uv_homes  # noqa: E402
+from check import PATIENCE, Skip, check, chromium, finish, free_port, let_on, named, run_scenario, scenario, skip, uv_homes  # noqa: E402
 
 DIFFVIEW = Path(__file__).resolve().parents[2] / "mx/bin/diffview"
 
@@ -1839,7 +1839,7 @@ def quiet(w: World) -> None:
     page.on("pageerror", lambda e: failed.append(f"page error: {e}"))
     page.goto(f"{base}/{out.name}")
     page.wait_for_selector(".summary.pending")
-    opened.write_text("\n")
+    let_on(opened)
     page.wait_for_selector(".summary:not(.pending)")
     page.wait_for_timeout(4_500)   # two polls of the state file, and whatever the landed summary asks next
     check("the summary lands into the page that waited for it, and nothing along the way failed",
