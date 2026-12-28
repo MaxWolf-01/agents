@@ -50,6 +50,12 @@ export const resumeTitle = (u: Placed): string => `resume it in a new tmux windo
 export const forkTitle = (u: Placed, home: string): string =>
   `a new session on ${home}, under a new id, from the history in ${u.host}'s copy; ${u.copy ? copyWords(u.copy) : ""}`;
 
+/** The dot beside "hub": slow where a peer answers too slowly, else gone where one does not answer, each named with why. */
+export const connShown = (peers: readonly { host: string; unreachable: Pick<Unreachable, "why" | "slow"> }[]): { state: "slow" | "gone" | ""; title: string } => ({
+  state: peers.some((h) => h.unreachable.slow) ? "slow" : peers.length ? "gone" : "",
+  title: peers.map(({ host, unreachable: { why, slow } }) => (why?.startsWith(`${host} `) ? why : `${silent(host, slow)}${why ? `: ${why}` : ""}`)).join("\n"),
+});
+
 /** Its state in the session page's bar: null where the box says what there is to know (ended, on another host, forked, released). */
 export function stateShown(u: Placed | undefined | null, current: string | null): { word: string; state: string; needs?: true } | null {
   if (!u?.session || u.state === "ended" || u.unreachable || u.forked || u.released || !u.pane) return null;

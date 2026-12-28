@@ -47,6 +47,10 @@ export type OpenedDo = { board: string } | { go: string } | { copy: string } | {
 export const opened = (r: Opened, U: string | null, phone: boolean): OpenedDo => r.board ? { board: r.board } : r.unit && r.unit !== U ? { go: r.unit }
   : r.copy ? { copy: r.copy } : r.error ? { note: `not opened: ${r.error}` } : phone && r.id && r.unit ? { over: r.id, of: r.unit } : r.tab ? { tab: true } : null;
 
+/** A link to a session goes there at once where the tab holds it, else once the hub has read it, seconds on a busy host. It takes nobody
+ * away who has gone elsewhere since the click, made in unit `from`. */
+export const follows = (held: boolean, from: string | null, current: string | null): "now" | "once read" | null => current !== from ? null : held ? "now" : "once read";
+
 /** The image a click looks at closer: one not in a link, or in a link to itself, and no icon. */
 export const lookable = (img: { src: string; width: number; height: number }, link: string | null): boolean =>
   !!img.src && (link === null || link.split("#")[0] === img.src.split("#")[0]) && img.width >= 48 && img.height >= 48;

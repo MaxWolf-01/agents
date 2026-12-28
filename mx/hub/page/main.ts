@@ -18,7 +18,7 @@ import * as Bar from "./viewbar.ts";
 import { ACT_ICONS, icon, QUEUE_ICONS } from "./icons.ts";
 import { contextUse, limitsList, rings } from "./limits.ts";
 import * as Finding from "./finding.ts";
-import { mark, paneRefusal, silent, stateShown } from "./sessions.ts";
+import { connShown, mark, paneRefusal, silent, stateShown } from "./sessions.ts";
 import { dollarsExplained, givenBack, HOURS_UI, unheard } from "./hours.ts";
 import * as Start from "./start.ts";
 import { inkOf, pickRow, profileList, projectList } from "./startview.ts";
@@ -38,7 +38,7 @@ import * as Events from "./events.ts";
 import { fitted as fittedIn, isStep, percent, scaledAbout, sizeOf, stepped } from "./zoom.ts";
 import { mount } from "./mount.ts";
 import { ago as agoAt } from "./times.ts";
-import { type Shown, type Whole, lacks, merged, NOT_READ, shownOf, vid, visitedAt, withNumbers } from "./reading.ts";
+import { type Shown, type Whole, lacks, merged, NOT_READ, overtaken, shownOf, vid, visitedAt, withNumbers } from "./reading.ts";
 
 const RESTART = "__RESTART__"; // the hub writes in the command that brings it back
 const CODE = "__CODE__"; // the version of the code this tab runs, as the hub names it (newCode)
@@ -275,8 +275,7 @@ let tellings = 0;
 const withTold = (stream, index, since) => (told.get(stream)?.at > since && !index.unreachable ? withNumbers(index, told.get(stream).ev) : index);
 function layOver(stream, ev) {
   if (ev.type === "numbers") told.set(stream, { ev, at: ++tellings });
-  // the hub holds this tab's own visits of the unit now: laid over every derive, an old one would hide what came since
-  else for (const p of pending) if (p.what === "visit" && p.body.unit === ev.unit) pending.delete(p);
+  else for (const p of overtaken(pending, ev.unit)) pending.delete(p);
   const index = stream === null ? ownRead : peerReads.get(stream);
   if (!ownRead || !index || index.unreachable) return; // a read under way holds it, the numbers laid over what it reads
   const key = keyOf(ev.unit);
@@ -704,6 +703,7 @@ function route(href, U, win = window, el = null) {
   if (!/^(https?|file):/.test(href)) return window.open(href, "_blank"); // a mailto: link, say
   if (refuses(href)) return openAsTab(href);
   const { host, target } = Links.targetOf(net(), href, U);
+  const from = current;
   // After what the tab sent before it, and before what it sends next, so a page minimized and its link clicked at once
   // stays open. What it sends next waits while the hub asks another origin whether it may be framed.
   inTurn(host, () => ask(host, `${base(host)}/api/open`, { method: "POST", headers: { "Content-Type": "application/json" },
@@ -714,8 +714,12 @@ function route(href, U, win = window, el = null) {
       if (!does) return;
       if ("board" in does) return openBoard(does.board, U);
       if ("go" in does) {
-        const going = refresh([], hostOf(does.go)).then(() => frameUnit(does.go));
-        return hostOf(does.go) === host ? going : undefined; // what goes to this host next waits on no other
+        const when = Links.follows(!!unit(does.go), from, current);
+        if (when === "now") return frameUnit(does.go);
+        if (!when) return;
+        note(`session ${keyOf(does.go).slice(0, 8)} opens once the hub has read it`);
+        refresh([], hostOf(does.go)).then(() => { if (current === from) frameUnit(does.go); }); // what the tab sends next does not wait for it
+        return;
       }
       if ("copy" in does) return copy(does.copy, win, el);
       if ("note" in does) return note(does.note);
@@ -791,7 +795,9 @@ function toggleKeys() {
 }
 const framedKeys = () => Keys.pageKeys(focusedPage()?.element.querySelector("iframe")?.contentDocument?.getElementById("page-keys")?.textContent).map((k) => mount(k));
 $("framed-keys").before(...Keys.keyCard().map((k) => mount(k)));
-const KEY_ACTS = {
+// What each press is named by, without what else it carries: an act missing below is an error of the type check's.
+type NameOf<Do> = Exclude<Do extends unknown ? keyof Do : never, "listed" | "letter" | "quadrant">;
+const KEY_ACTS: Record<Keys.Act, () => unknown> = {
   armPin, enterSections, toggleViewPanel, startSearch, nextUnit: () => stepUnit(1), previousUnit: () => stepUnit(-1), nextNewUnit, toggleAside, toggleListed,
   paneLeft: () => focusPane(-1), paneRight: () => focusPane(1), toggleSession, toggleQuestions, toNewestTurn, focusBox, jump: () => paneKey(jumpTo),
   closePanes: () => paneKey(closePanes), toggleMaximize: () => toggleMaximize(), previousTab: () => cycleTab(-1), nextTab: () => cycleTab(1),
@@ -1410,7 +1416,7 @@ function fold(id) {
   foldOf(id)?.focus({ preventScroll: true });
 }
 const foldOf = (id) => document.querySelector(`#rail h2[data-section="${CSS.escape(id)}"] .fold`);
-const RAIL_ACTS = {
+const RAIL_ACTS: Record<NameOf<Rows.RailDo>, (on: any, what: any, e: any) => unknown> = {
   go: frameUnit, pick: (U) => goFromSearch(found().find((u) => u.unit === U)), pin: (U) => doPin(Pins.toggled(state.units, U, now())), close: (U) => paneKey(closePanes, U), resume: (U) => paneKey(resumeIn, U),
   fork: (U) => paneKey(forkIn, U), back: (U) => doAside(Aside.broughtBack(unit(U))), list: (U, { listed }) => doAside(Aside.listed(unit(U), listed)), copy: (value, _, e) => copy(value, window, e.currentTarget), fold,
   ended: () => { endedUnfolded = !endedUnfolded; render(); }, again: (id) => startAgain(starts.get(id)),
@@ -1458,9 +1464,9 @@ addEventListener("pointerdown", () => { pinning = false; }, true);
 // each named with why in its tip. This hub's own stream lost turns it the alarm's (#status).
 function drawConn() {
   const peers = silentHosts(), dot = document.querySelector("#rail .conn");
-  dot.dataset.peers = peers.some((h) => h.unreachable.slow) ? "slow" : peers.length ? "gone" : "";
-  dot.title = peers.map(({ host, unreachable: { why, slow } }) =>
-    (why?.startsWith(`${host} `) ? why : `${silent(host, slow)}${why ? `: ${why}` : ""}`)).join("\n");
+  const { state: how, title } = connShown(peers);
+  dot.dataset.peers = how;
+  dot.title = title;
 }
 
 // The rail's tooltips: an overlay just below its control, centred on it, half a second after the pointer comes to rest
@@ -1675,12 +1681,12 @@ const itemOf = (id) => queued.find((i) => i.id === id);
 // A mark, laid over the hub's at once and sent to the item's host.
 async function markItem(i, change) {
   const mark = Queue.marked(i, Q.marking.get(i.id) ?? read.queue[i.id], change);
-  Q.marking.set(i.id, mark);
+  Q.marking = new Map(Q.marking).set(i.id, mark);
   drawQueue(true);
   const a = await inTurn(i.host, () => post(i.host, "/api/queue", { id: i.local, sig: i.sig, ...change }));
   if (a.ok) read.queue = Queue.answered(read.queue, i.host, a.queue);
   else note(`the hub kept no mark: ${a.error}`);
-  if (Q.marking.get(i.id) === mark) Q.marking.delete(i.id); // else you marked it again meanwhile
+  Q.marking = Queue.stillMarking(Q.marking, i.id, mark);
   drawQueue(true);
 }
 async function sendTo(i, words) {
@@ -1742,7 +1748,7 @@ function advance(i, root) {
   (root === queueRoot ? root : overlay.querySelector(".qc"))?.focus();
 }
 const sendOn = async (i, words, root) => { if (await sendTo(i, words)) { fieldOf(i).said.hidden = true; advance(i, root); } };
-const QUEUE_ACTS = {
+const QUEUE_ACTS: Record<Exclude<NameOf<Queue.QueueDo>, "close" | "project" | "view" | "back">, (i: any, what?: any, root?: any) => unknown> = {
   hand: (i, _, root) => { Q.sel = i.id; drawQueue(true); (root === queueRoot ? root : overlay.querySelector(".qc"))?.focus(); },
   option: (i, { letter }) => draft(i, `${Queue.answerOf(i, letter)} `),
   field: (i) => Queue.typeable(i) && fieldOf(i).field.focus(),
@@ -1867,6 +1873,7 @@ function drawQueue(force = false) {
   const focus = document.activeElement, at = [focus?.selectionStart, focus?.selectionEnd];
   if (!force && focus?.matches?.("textarea") && (overlay.contains(focus) || queueRoot.contains(focus))) return;
   if (force) queued = queueItems();
+  Q.sel = Queueview.inHand(queueNow())?.id ?? null; // what is in hand stays so, whatever comes to stand above it
   const atHomeQueue = atHome() && homeProject === Queueview.QUEUE && queueRoot.isConnected, shown = `${Queueview.shownOf(queueNow())}${Q.open}${atHomeQueue}`;
   if (!force && shown === queueDrawn) return;
   queueDrawn = shown;
@@ -2344,8 +2351,7 @@ function showBox(box, u) {
   box.how.toggleAttribute("data-needs", Box.needsYou(u, current));
 }
 function actButton(className, words, title) {
-  const b = mount(h("button", { type: "button", className, title }, icon(ACT_ICONS[className]), h("span", { textContent: words })));
-  return b;
+  return mount(h("button", { type: "button", className, title }, icon(ACT_ICONS[className]), h("span", { textContent: words })));
 }
 
 // Drawn again only when the offer changes, or a click asked to be confirmed.
@@ -2383,9 +2389,9 @@ async function handOff(box, { path, at, behind, unheard }: Partial<Handoff>, off
   const answer = await requested(box, offer === "hand-off" ? "handing off: /clear, then the new session picks up the handoff" : `asking the session to ${offer} its handoff`,
     hostOf(box.unit), "/api/hand-off", { unit: box.unit, offer, path, at, behind, unheard });
   if (!answer) return;
-  const came = Box.handedSaid(answer, offer);
-  if (!answer.unit) {
-    if (answer.ok) return said(box, came);
+  const { to, said: came, refused } = Box.handed(answer, offer);
+  if (!to) {
+    if (!refused) return said(box, came);
     const refusal = refuse(box, came.text, null);
     await refresh([], hostOf(box.unit));
     if (box.held === refusal) refusal.offer = Box.offerKey(unit(box.unit));
@@ -2393,10 +2399,10 @@ async function handOff(box, { path, at, behind, unheard }: Partial<Handoff>, off
   }
   // a step refused after the /clear started a new session: the old one is gone, and the new one is where to act
   await refresh([], hostOf(box.unit));
-  frameUnit(answer.unit);
-  if (current !== answer.unit) return came ? refuse(box, came.text) : tell(box, `handed off to session ${answer.unit.slice(0, 8)}`);
+  frameUnit(to);
+  if (current !== to) return came ? refuse(box, came.text) : tell(box, `handed off to session ${to.slice(0, 8)}`);
   focusBox();
-  if (came) refuse(boxOf(answer.unit), came.text);
+  if (came) refuse(boxOf(to), came.text);
 }
 
 // A refused hand-off stays said until the next click, or until what the box offers changes from what it offered
@@ -2843,7 +2849,8 @@ async function closePanes(box) {
   if (box.closes) disarm(box);
   if ("refused" in does) return tell(box, does.refused, true);
   const answer = await post(hostOf(box.unit), "/api/close-panes", { unit: box.unit, ...(does.force && { force: true }) });
-  answer.runs?.length ? arm(box, answer.runs) : said(box, Box.closedSaid(answer));
+  const then = Box.closedDoes(answer);
+  "ask" in then ? arm(box, then.ask) : said(box, then.said);
 }
 
 // A session that a window has already is not opened again: its host went to that window, and the tab shows its unit there.
@@ -2997,6 +3004,7 @@ function closePlace(refocus = false) {
   doc?.getElementById("hub-place")?.remove();
   const chip = doc?.querySelector("#session-account .hub-chip");
   chip?.setAttribute("aria-expanded", "false");
+  if (chip) delete chip.closest("#session-account").dataset.drawn; // it is no longer the chip drawn for the open menu
   if (refocus) chip?.focus();
 }
 function drawMenu(U, doc, chip) {
@@ -3087,14 +3095,14 @@ async function moveHost(from, to) {
 
 const starter = $("starter").querySelector(".card");
 let start = Start.empty("");
-const offering = { asked: new Map(), at: null, dir: null }; // each host's offer as it comes, `acted` at the opening, the path asked about
+const offering = { asked: new Map(), at: null, dir: null }; // each host's offer as it comes, `acted` at the opening, the host and path asked about
 // The form as it is from here on, drawn, and the hub asked about a path typed that no project is.
 function toForm(form) {
   start = form;
   if ($("start-line").value !== form.line) $("start-line").value = form.line;
   drawStarter();
-  const path = Start.unknownPath(form);
-  if (path !== offering.dir && (offering.dir = path)) askDir(path, form.host);
+  const ask = Start.dirAsked(form);
+  if (ask !== offering.dir && (offering.dir = ask)) askDir(Start.unknownPath(form), form.host);
 }
 async function askDir(path, host) {
   const answer = await hubFetch(`${base(host)}/api/dir?path=${encodeURIComponent(path)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
@@ -3214,8 +3222,9 @@ async function openStarter(repo = null) {
   const offered = async (host) => {
     const o = await asked.get(host);
     if (!o || offering.asked !== asked || !card.open) return;
-    if (!o.harnesses) return say(`${host} runs an older hub: update it to start a session there`, true);
-    const untouched = offering.at === at && acted === at, anew = untouched || !start.offers.size;
+    const old = Start.tooOld(host, o);
+    if (old) return say(old, true);
+    const untouched = offering.at === at && acted === at, anew = Start.setsAnew(start, untouched);
     if (anew) otherModel.value = "";
     toForm(Start.joined(start, host, o, hosts, untouched, repo));
     if (!anew) return;
@@ -3243,9 +3252,8 @@ async function startSession() {
   const answer = await post(host, "/api/start", held.body), s = Start.answered(starts.get(id) ?? held.start, answer);
   if (starts.has(id) || s.error) starts.set(id, s); // its row back where its session's row took its place, the session having registered before it failed
   await refresh([], host);
-  // started under an account hidden from the rail, the session would never show there: you just picked that account
-  const account = read.units.find((u) => u.unit === s.unit)?.account;
-  if (hiddenAccounts.has(account)) toggleAccount(account);
+  const account = Start.accountShown(s, read.units, hiddenAccounts);
+  if (account) toggleAccount(account);
   if (s.error && s.prompt.trim()) keepPrompt(s);
   render();
   mayReloadTab();
@@ -3259,7 +3267,7 @@ function keepPrompt(s) {
     const box = boxOf(s.unit);
     box.area.value = Start.belowTyped(box.area.value, s.prompt);
     keepDraft(box, 0);
-    starts.set(s.ask, { ...s, kept: "its first prompt is in the session's box" });
+    if (starts.has(s.ask)) starts.set(s.ask, { ...s, kept: "its first prompt is in the session's box" });
   }
 }
 // A start whose session the rail lists gives way to it; one that failed stays until dismissed.
@@ -3272,10 +3280,10 @@ function landStarts() {
 }
 // The form again, as a failed start had it.
 async function startAgain(s) {
-  const { prompt, stays } = Start.promptAgain($("start-prompt").value, s);
-  if (!stays) starts.delete(s.ask);
   if (!$("starter").open) await openStarter();
   await offering.asked.get(s.host);
+  const { prompt, stays } = Start.promptAgain($("start-prompt").value, s); // as typed by now
+  if (!stays) starts.delete(s.ask);
   offering.at = null; // its picks are this start's, whatever offer comes later
   toForm(Start.again(start, s));
   if (start.taken) toPrompt();

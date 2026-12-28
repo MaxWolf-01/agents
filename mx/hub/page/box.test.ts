@@ -103,6 +103,13 @@ test("a hand-off refused says whether it was handed off or not asked, one that s
   expect([said({ ok: true, asked: "write" }, "write"), said({ ok: true, unit: "u2" }, "hand-off")]).toEqual(["asked the session to write its handoff; read it before you hand off", undefined]);
 });
 
+test("a hand-off leaves you in the session its /clear started, a refusal after that included, else where you are", () => {
+  expect(B.handed({ ok: true, unit: "u2" }, "hand-off")).toEqual({ to: "u2", said: null, refused: false });
+  expect(B.handed({ ok: false, error: "it took no prompt", unit: "u2" }, "hand-off")).toEqual({ to: "u2", said: { text: "not handed off: it took no prompt", refused: true }, refused: true });
+  expect(B.handed({ ok: false, error: "a prompt waits" }, "hand-off")).toMatchObject({ to: null, refused: true });
+  expect(B.handed({ ok: true, asked: "write" }, "write")).toMatchObject({ to: null, refused: false });
+});
+
 // ---- keys and sends
 test("enter sends, held down nothing; shift+enter is the field's, ctrl+enter sends the words alone", () => {
   const key = (over: object, enter = true, reviewing = false) =>
@@ -133,12 +140,18 @@ test("a message stuck in the session's input box gets its enter, changed words g
 test("a close asks first, saying what still runs, and closes at a second press before it lapses", () => {
   const two = answering({ panes: ["%3", "%4"] }), busy = answering({ state: "busy", runs: ["its turn"] });
   expect(B.closePress(two, null, 0)).toEqual({ ask: [] });
-  expect([B.closeAsks(two, []), B.closeAsks(answering(), []), B.closeAsks(busy, busy.runs)]).toEqual(["close all 2 panes, shell and all? again to confirm",
+  expect([B.closeAsks(two, []), B.closeAsks(answering(), []), B.closeAsks(busy, ["its turn"])]).toEqual(["close all 2 panes, shell and all? again to confirm",
     "close its pane, shell and all? again to confirm", "not closed: its turn still runs; again to close it anyway, all of it"]);
   const armed = { until: 5000, force: false };
   expect([B.closePress(two, armed, 4999), B.closePress(two, armed, 5001), B.closePress(busy, { until: 5000, force: true }, 1)]).toEqual([{ close: true, force: false }, { ask: [] }, { close: true, force: true }]);
   expect(B.closePress(answering({ panes: [] }), armed, 1)).toEqual({ refused: "not closed: the session runs in no tmux pane" });
   expect(B.closedSaid({ ok: true, closed: ["%3"], left: ["bench"] }).text).toBe("closed tmux pane %3; job bench still runs in its own tmux session; resume the session from its row once it has ended");
+});
+
+test("a close the hub refused, the session at work since, asks again with what runs, and the press after closes that too", () => {
+  expect(B.closedDoes({ ok: false, error: "its turn still runs", runs: ["its turn"] })).toEqual({ ask: ["its turn"] });
+  expect(B.closedDoes({ ok: false, error: "no tmux server runs" })).toEqual({ said: { text: "not closed: no tmux server runs", refused: true } });
+  expect(B.closedDoes({ ok: true, closed: ["%3"], runs: [] })).toHaveProperty("said");
 });
 
 // ---- what came of it

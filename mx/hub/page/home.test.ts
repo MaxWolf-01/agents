@@ -6,9 +6,9 @@ import { QUEUE } from "./queueview.ts";
 import { text, type El } from "./view.ts";
 
 const NOW = +new Date(2026, 11, 28, 15) / 1000, HOUR = 3600, DAY = 86400;
-const life = (items: { id: string; source: string; title: string }[] = []) => ({ queue: {}, life: { items, failed: [] }, judged: {}, judgedFailed: null });
+const life = (items: { id: string; source: string; title: string; host: string }[] = []) => ({ queue: {}, life: { items, failed: [] }, judged: {}, judgedFailed: [] });
 const home = (over: Partial<Home> = {}): Home => ({ units: [], picked: null, whole: false, numbers: false, queue: { all: [], read: life() }, reports: null, hours: null,
-  silent: [], names: {}, targets: new Map(), now: NOW, ...over } as Home);
+  silent: [], names: {}, targets: new Map(), now: NOW, ...over });
 const a = unit("a", { repo: "alpha", last: NOW - 2 * HOUR, first: NOW - 2 * HOUR }), b = unit("b", { repo: "alpha", last: NOW - HOUR, first: NOW - 2 * DAY });
 const c = unit("c", { repo: "beta", last: NOW - 60, first: NOW - 60 });
 const list = (el: El<any>) => cells(el, "nav.plist button"), rows = (el: El<any>) => texts(el, "section.pane .srow .t");
@@ -76,9 +76,18 @@ test("a project's sparkline has a bar a day of the last 14, today's last", () =>
 });
 
 test("the days are the calendar's, one a clock change shortens or lengthens included", () => {
-  const at = midnights(NOW);
-  expect(at.map((t) => new Date(t * 1000).getDate())).toEqual([15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]);
-  expect(at.every((t) => new Date(t * 1000).getHours() === 0)).toBe(true);
+  const zone = process.env["TZ"], days = (month: number, day: number) => midnights(+new Date(2026, month, day, 15) / 1000);
+  process.env["TZ"] = "Europe/Berlin";
+  try {
+    const autumn = days(9, 28), spring = days(2, 31);
+    expect(autumn.map((t) => new Date(t * 1000).getDate())).toEqual([15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]);
+    expect([...autumn, ...spring].every((t) => new Date(t * 1000).getHours() === 0)).toBe(true);
+    const hours = (at: number[]) => at.slice(1).map((t, i) => (t - at[i]!) / HOUR).filter((n) => n !== 24);
+    expect([hours(autumn), hours(spring)]).toEqual([[25], [23]]);
+  } finally {
+    if (zone === undefined) delete process.env["TZ"];
+    else process.env["TZ"] = zone;
+  }
 });
 
 test("every other number is in one fold, which stays as you left it", () => {
@@ -122,7 +131,7 @@ test("a report says its headline beside what it was at your last look, or how it
 });
 
 test("the queue picked leaves its slot to the list, while anything waits", () => {
-  const read = life([{ id: "mail", source: "mail", title: "Answer" }]) as unknown as Home["queue"]["read"], all1 = [{ id: "life:mail", kind: "life", source: "mail", title: "Answer", host: "pc" }] as unknown as Home["queue"]["all"];
+  const read = life([{ id: "mail", source: "mail", title: "Answer", host: "pc" }]) as unknown as Home["queue"]["read"], all1 = [{ id: "life:mail", kind: "life", source: "mail", title: "Answer", host: "pc" }] as unknown as Home["queue"]["all"];
   const el = homeView(home({ units: [a], picked: QUEUE, queue: { all: all1, read } }));
   expect([all(el, ".queue-slot").length, texts(el, "h2")]).toEqual([1, []]);
   expect(click(el, ".queue-entry")).toEqual({ pick: QUEUE });

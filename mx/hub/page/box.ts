@@ -150,10 +150,15 @@ export const sentSaid = (a: Answer & { stuck?: boolean }, staged = 0): Said => a
 export const handedSaid = (a: Answer & { asked?: string; unit?: string }, as: Handoff["offer"]): Said | null =>
   a.ok ? (a.asked ? { text: `asked the session to ${a.asked} its handoff; read it before you hand off` } : null)
     : refused(`${as === "hand-off" || a.unit ? "not handed off" : "not asked"}: ${a.error}`);
+/** Where a hand-off's answer leaves you: in the session its /clear started, though a step after that was refused, else where you are. */
+export const handed = (a: Answer & { asked?: string; unit?: string }, as: Handoff["offer"]): { to: string | null; said: Said | null; refused: boolean } =>
+  ({ to: a.unit ?? null, said: handedSaid(a, as), refused: !a.ok });
 export const jumpedSaid = (a: Answer & { client?: string; of?: number }): Said => a.ok
   ? { text: `tmux client ${a.client} is on pane ${a.pane}${(a.of ?? 1) > 1 ? ` (one of ${a.of})` : ""}; switch to the terminal` } : refused(`not gone to: ${a.error}`);
 export const closedSaid = (a: Answer): Said => a.ok ? { text: `closed ${paneWords(a.closed ?? [])}${leftWords(a)}; resume the session from its row once it has ended` }
   : refused(`not closed: ${a.error}${a.closed?.length ? `; closed ${a.closed.join(", ")} before it` : ""}`);
+/** A close the hub refused since the session went to work meanwhile asks again, saying what runs, and the press after closes that too. */
+export const closedDoes = (a: Answer & { runs?: string[] }): { ask: string[] } | { said: Said } => (a.runs?.length ? { ask: a.runs } : { said: closedSaid(a) });
 /** Started in a window, a session may still register there. */
 const notStarted = (a: Answer, not: string, on = ""): Said => refused(a.pane ? `started${on}, unconfirmed: ${a.error}` : `${not}${on}: ${a.error}`);
 const RAN_WITH: Record<string, string> = { model: "model", effort: "effort", mode: "permission mode" };

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Listed } from "./contract.ts";
 import { NET, unit } from "./fixtures.ts";
-import { inTab, lookable, lookKey, onLink, opened, refuses, targetOf, type Link } from "./links.ts";
+import { follows, inTab, lookable, lookKey, onLink, opened, refuses, targetOf, type Link } from "./links.ts";
 
 const HERE = "https://hub.test/f/a/index.html", NONE = { ctrlKey: false, metaKey: false, shiftKey: false };
 const link = (href: string, over: Partial<Link> = {}): Link => ({ href, download: false, ...over });
@@ -41,6 +41,10 @@ test("what the hub made of a link: the board, another session's unit, a path to 
   expect(opened({ unit: "u", id: "p", tab: "refuses" }, "u", false)).toEqual({ tab: true });
   expect(opened({ unit: "u", id: "p" }, "u", false)).toBeNull();
   expect(opened({ unit: "u", id: "p" }, "u", true)).toEqual({ over: "p", of: "u" });
+});
+
+test("a link to a session goes there at once where the tab holds it, else once it is read, and takes nobody away who went elsewhere", () => {
+  expect([follows(true, "u", "u"), follows(false, "u", "u"), follows(true, "u", "v"), follows(false, "u", null)]).toEqual(["now", "once read", null, null]);
 });
 
 test("a click looks at an image closer unless it is an icon or links elsewhere", () => {

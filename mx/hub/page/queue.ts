@@ -62,7 +62,7 @@ export function items(units: readonly Placed[], read: Read, marking: ReadonlyMap
     const judgment = read.judged[local] ?? null;
     return { ...of, id, host, local, sig, judgment, dismissed: !!mark.dismissed, placed: !!mark.place, place: mark.place ?? graded(judgment), score: judgment ? judgment.urgent + judgment.important : 0 };
   };
-  const asked = units.filter((u) => u.session && !u.unreachable && ["idle", "busy", "waiting"].includes(u.state)).flatMap((u) => u.asks.map((a) =>
+  const asked = units.filter((u) => u.session && !u.unreachable && ["idle", "busy", "waiting"].includes(u.state)).flatMap((u) => (u.asks ?? []).map((a) =>
     item(u.host, `${keyOf(u.unit)}/${a.handle}`, [a.headline, a.options.map((o) => o.letter), a.written],
       { ...a, title: a.headline, u, project: u.project || "no project", context: u.title, since: a.written || u.last || u.started || now })));
   return [...asked, ...read.life.items.filter((l) => !l.at).map((l) => item(l.host, `life/${l.id}`, [l.title, l.due],
@@ -78,6 +78,8 @@ export const nextOf = (list: readonly Item[]): Item[] => list.filter((i) => quad
 
 /** `kept`, with the change laid over it where it still holds of the item. */
 export const marked = (i: Item, kept: Mark | undefined, change: Mark): Mark => ({ ...(kept?.sig === i.sig ? kept : {}), ...change, sig: i.sig });
+/** The marks still under way once `mark` is answered: one made of the item meanwhile stays, laid over the hub's until its own answer. */
+export const stillMarking = (marking: ReadonlyMap<string, Mark>, id: string, mark: Mark): ReadonlyMap<string, Mark> => new Map([...marking].filter(([of, m]) => of !== id || m !== mark));
 /** A host answers a mark with every mark it keeps, which replace what the tab had of that host's. */
 export const answered = (queue: Read["queue"], host: string, marks: Record<string, Mark>): Read["queue"] => ({
   ...Object.fromEntries(Object.entries(queue).filter(([id]) => !id.startsWith(`${host}\u0000`))), ...Object.fromEntries(Object.entries(marks).map(([id, m]) => [`${host}\u0000${id}`, m])) });

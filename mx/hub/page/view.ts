@@ -23,6 +23,8 @@ export interface Props<Do = unknown> {
 }
 
 export const h = <Do = never>(tag: string, props: Props<Do> = {}, ...children: readonly Child<Do>[]): El<Do> => ({ tag, props, children });
+/** The parts drawn, without those a condition left out. */
+export const kept = <T>(xs: (T | false | null | undefined | "" | 0)[]): T[] => xs.filter((x): x is T => !!x);
 
 /** All the text in it, as an element's textContent has it. */
 export const text = (el: Child): string =>

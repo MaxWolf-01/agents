@@ -3,7 +3,7 @@ import { icon, QUEUE_ICONS } from "./icons.ts";
 import type { Whole } from "./reading.ts";
 import { agoWords, answerOf, appointments, dayTime, gradeWords, lifeName, nextOf, QUADRANTS, quadrantOf, typeable, untilWords, waiting, whenWords, type Item, type QueueDo } from "./queue.ts";
 import { mark } from "./sessions.ts";
-import { h, plain, type El } from "./view.ts";
+import { type El, h, kept, plain } from "./view.ts";
 
 type Part = El<QueueDo>;
 export interface Queue {
@@ -27,7 +27,6 @@ export interface Queue {
 export const listOf = (q: Queue): Item[] => { const list = waiting(q.all, q.project); return q.view === "plan" ? list : nextOf(list); };
 export const inHand = (q: Queue): Item | undefined => { const list = listOf(q); return list.find((i) => i.id === q.hand) ?? list[0]; };
 
-const kept = <T>(xs: (T | false | null | undefined | "" | 0)[]): T[] => xs.filter((x): x is T => !!x);
 /** A key, shown beside its control while ctrl is held alone. */
 const cap = (key: string): Part => h("kbd", { className: "q-k", textContent: key });
 const line = (textContent: string, className = "q-said", title?: string): Part => h("p", { className, textContent, ...(title && { title }) });

@@ -7,8 +7,9 @@ import subprocess
 import pytest
 
 from fakes import MX, InProcess, page
+from hub.owner import USER
 from hub.units import rail_index
-from hub_checks import ORCHESTRATOR, SPIKER, note_of
+from hub_checks import ORCHESTRATOR, SPIKER, note_of, titled
 
 TSC = MX.parent / "node_modules" / ".bin" / "tsc"
 
@@ -29,12 +30,17 @@ def test_the_hubs_answers_are_what_the_contract_says(w: InProcess) -> None:
                                                        "headline": {"open tickets": 3}}) + "\n")
     said = {"Index": rail_index(w.hub.units.hub_view()), "Details": w.hub.units.unit_read(ORCHESTRATOR),
             "Reports": w.hub.reports.reports_answer(), "StartOffer": w.hub.starts.start_form(), "Targets": w.hub.moves.targets()}
-    assert said["Index"]["units"] and said["Details"]["members"] and said["Details"]["asks"]
+    copied, gone = w.hub.owner.copies / "pc" / USER, "77777777-0000-4000-8000-000000000077"
+    page(copied / ".claude/projects/-alpha" / f"{gone}.jsonl", titled("ai", "on the host that is down", gone))
+    page(copied.with_name(f"{USER}.pulled.json"), json.dumps({"at": 3, "home": "/home/a"}))
+    from_copy = w.hub.units.with_copies("pc", None, f"/api/u/{gone}")
+    assert from_copy and said["Index"]["units"] and said["Details"]["members"] and said["Details"]["asks"]
     assert said["Reports"]["reports"] and said["StartOffer"]["harnesses"]
     project = w.scratch / "contract"
     project.mkdir()
     shutil.copy(MX / "hub/page/contract.ts", project)
     lines = [f"export const {name}: C.{name} = {json.dumps(answer)};" for name, answer in said.items()]
+    lines.append(f"export const fromACopy: C.Details = {json.dumps(from_copy)};")
     (project / "said.ts").write_text("\n".join(["import type * as C from './contract.ts';", *lines]))
     ran = subprocess.run([str(TSC), "--strict", "--noEmit", "--module", "preserve", "--allowImportingTsExtensions", "--target", "esnext",
                           "--types", "", str(project / "said.ts")], capture_output=True, text=True, check=False)

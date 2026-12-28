@@ -660,7 +660,7 @@ class Pane:
 
 @scenario
 def the_home(w: World) -> None:
-    """The homepage, whose decisions home.test.ts, reports.test.ts and hours.test.ts hold. In a browser: where it stands in the tab, what a
+    """The homepage, whose decisions home.test.ts and hours.test.ts hold. In a browser: where it stands in the tab, what a
     redraw leaves the keyboard on, the clipboard, its fold, its colours, and what outlives a reload."""
     v, looks = w.view, w.home / "logs/looks.jsonl"
     noon = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=1)  # no week begins near it
@@ -1106,6 +1106,31 @@ def the_pages_and_their_links(w: World) -> None:
             (after, True), lambda: (w.current(), (w.sidebar_url() or "").endswith(f"/sessions/{after}/index.html")))
     w.frame_of(after).click("#handoffs a")
     settles("...and its link back goes back to the unit before it", ORCHESTRATOR, w.current)
+    # a busy host's hub takes seconds to read its units
+    third, held, asked, busy = "9b9b9b9b-0000-4000-8000-00000000009b", [], [], True
+    w.page(f"sessions/{third}/index.html", "<h1>a third session</h1>")
+    v.route("**/api/hub", lambda route: held.append(route) if busy else route.continue_())
+    w.frame_of(ORCHESTRATOR).click("#handoffs a")
+    settles("a link to a session the tab has goes there while the hub's read of its units is still to come", after, w.current)
+    w.frame_of(after).evaluate("html => document.body.insertAdjacentHTML('afterbegin', html)", handoff("continued in", third).replace("handoffs", "third"))
+    w.frame_of(after).click("#third a")
+    settles("...one to a session it has not says that it waits", True, lambda: f"session {third[:8]} opens once the hub has read it" in w.log())
+    w.frame_of(after).click("#handoffs a")
+    settles("...and holds up no other link meanwhile", ORCHESTRATOR, w.current)
+    busy = False
+    for route in held:
+        route.continue_()
+    v.wait_for_function(f"wc.state.units.some(u => u.unit === {json.dumps(third)})", timeout=30000)
+    w.hears(lambda: None)  # a read after the one the link waited on, drawn
+    check("...where the read, once it comes, leaves the user", ORCHESTRATOR, w.current())
+    v.route("**/api/open", asked.append)
+    w.frame_of(ORCHESTRATOR).click("#handoffs a")
+    until(lambda: v.evaluate("1") and asked, "the tab to ask the hub for the link")
+    v.locator(f'.nav[data-session="{third}"]').first.click()
+    settles("a user who goes elsewhere before the hub has answered a link's click", third, w.current)
+    asked[0].continue_()
+    w.written()
+    check("...stays there", third, w.current())
 
 
 @scenario
@@ -1220,6 +1245,7 @@ def the_rail(w: World) -> None:
     v.keyboard.press("Enter")
     settles("Enter on it brings them back, the name keeping the keyboard", (1, True), lambda: (views(), account.evaluate("e => e === document.activeElement")))
     v.unroute("**/api/hub")
+    w.hears(lambda: None)  # what they load is drawn, so nothing redraws the name between the key's press and its release
     v.keyboard.press("Space")
     settles("...and Space hides them again", 0, views)
     v.keyboard.press("Escape")
@@ -1277,9 +1303,9 @@ def scheme_card(w: World) -> None:
     v.keyboard.press("Escape")
     page = v.frame_locator("#session-frames > .current iframe")
     page.locator("#scheme").click()
-    page.locator(sample("Slate", "night")).hover()
+    page.locator(sample("Slate", "night")).focus()
     settles("on the session page's own card a scheme shows on it alone", ["night soot", "night slate"], reading(worn))
-    page.locator(sample("House", "day")).click()
+    page.locator(sample("House", "day")).press("Enter")
     settles("...and its pick of day holds against the tab's night", ["night soot", "day house"], reading(worn))
     kept = w.fresh_tab(f"window.wc && {SIDEBAR_PAGE}?.contentDocument?.readyState === 'complete'")
     kept.emulate_media(color_scheme="null")
@@ -1414,7 +1440,7 @@ def sessions_beyond_the_two(w: World) -> None:
     w.api("/api/pin", {"unit": SECOND, "place": 1})
     settles("the unit you are in pinned to the top of the rail", SECOND, lambda: w.rail()[0])
     w.settle()  # the tab redraws in the same task it takes the new numbers in; trellis moves a frame later
-    check("...a reorder leaves you in it, the focus and the keyboard on the page you are on", (SECOND, second_id, True), (w.current(), w.focused(), w.holds_keyboard()))
+    settles("...a reorder leaves you in it, the focus and the keyboard on the page you are on", (SECOND, second_id, True), lambda: (w.current(), w.focused(), w.holds_keyboard()))
     v.keyboard.press("Control+Alt+d")
     settles("ctrl+alt+d sets it aside, you still in it", (False, SECOND, True), lambda: (SECOND in w.rail(), w.current(), second_id in w.docked()))
     v.keyboard.press("Control+Alt+j")
@@ -1454,6 +1480,10 @@ def what_a_tab_reads_as_it_opens(w: World) -> None:
     w.frame_of(ORCHESTRATOR)
     w.view.goto("about:blank")  # so that no other tab reads, nor sees the record land
     w.page(f"sessions/{ORCHESTRATOR}/turns/01.md", "").write_text("---\ndate: 2026-10-07\n---\n\n# A record, no question\n")
+    work = "77777777-0000-4000-8000-000000000077"  # a session under another account
+    w.registered(work, w.t0 - 307, account=".claude-work")
+    w.opened(w.page("show/work/index.html", "<h1>work</h1>"), work)
+    fakes.kept_status(w.home, work, w.home / ".claude-work", time.time(), limits=[fakes.week_limit(10, time.time() + 3700)])
     page, indexed, visited, loads, slow = w.context.new_page(), [], [], [], []
     details = Details(page)
     page.on("requestfinished", lambda r: r.url.endswith("/api/hub") and indexed.append(r))
@@ -1469,7 +1499,7 @@ def what_a_tab_reads_as_it_opens(w: World) -> None:
     details.awaited(ORCHESTRATOR)
     until(lambda: page.evaluate("1") and visited, "the hub to answer the visit of the unit, its details held")
     details.give(ORCHESTRATOR)  # a change answered during the first read throws nothing, as w.errors says at the end
-    page.wait_for_function("document.querySelectorAll('#units .nav[data-session]').length === 7", timeout=20000)
+    page.wait_for_function("document.querySelectorAll('#units .nav[data-session]').length === 8", timeout=20000)
     w.frame_at("/map-columns/index.html", page)
     waited_on = details.awaited()
     check("with no other unit's details in, a fresh tab shows every session, and the unit it is in, whose details it asked for first",
@@ -1489,11 +1519,18 @@ def what_a_tab_reads_as_it_opens(w: World) -> None:
     check("...and one whose details come after ctrl+alt+f was pressed leaves the search the keyboard and what was typed", ["search", "zz"],
           page.evaluate("[document.activeElement.id, document.getElementById('search').value]"))
     page.keyboard.press("Escape")
+    click(work)
+    details.awaited(work)
+    page.locator("#limits").click()
+    page.locator('#usage button.account:text-is("work")').click()
+    settles("an account hidden while the details of its session are on their way leaves the rail", False, lambda: page.locator(f'#units .nav[data-session="{work}"]').count() > 0)
+    page.keyboard.press("Escape")
+    click(late)
     own = {w.session_url(p) for p in w.pages}
     others = lambda: [p for p in loads if "/show/unit-" in p]
     seen = {f"/unit-{many.index(s)}/index.html" for s in (clicked, late)}
     details.give(*many)
-    settles("the others' pages join the layout once theirs come", 7, lambda: page.evaluate("new Set(ws.views().map(v => v.params.group)).size"))
+    settles("the others' pages join the layout once theirs come, the hidden one's never answered", 7, lambda: page.evaluate("new Set(ws.views().map(v => v.params.group)).size"))
     page.evaluate("new Promise(r => requestIdleCallback(() => requestIdleCallback(r)))")  # what the rest load on, once nothing is on its way
     check("while a page of the unit it opened in still loads, the tab has loaded no other unit's but those gone into", (True, []),
           (own <= {*loads}, [p for p in others() if not any(p.endswith(s) for s in seen)]))
@@ -1502,7 +1539,7 @@ def what_a_tab_reads_as_it_opens(w: World) -> None:
     page.unroute("**/show/csv-import/index.html")
     settles("...and every other once that has", 6, lambda: page.evaluate("1") and len({*others()}))
     until(lambda: len(indexed) >= 2 or page.evaluate("false"), "the tab to read the hub again once its event stream has opened")
-    check("the tab read the details of each unit once", sorted([ORCHESTRATOR, *many]), sorted(asked_for()))
+    check("the tab read the details of each unit once", sorted([ORCHESTRATOR, work, *many]), sorted(asked_for()))
 
     first, second = many[2:4]
     details.asked.clear()
@@ -1728,6 +1765,12 @@ def the_queue(w: World) -> None:
 
     v.keyboard.press("Control+Alt+Space")
     settles("ctrl+alt+space opens it over the view, the keyboard on it", (first, "qc"), lambda: (hand(), v.evaluate("document.activeElement.className")))
+    order, judged = lambda: v.locator("#queue-overlay .q-card h3").all_text_contents(), json.loads((w.scratch / "judgments.json").read_text())
+    judgments = lambda items: (w.scratch / "judgments.json").write_text(json.dumps(items))
+    judgments({f"{ANSWERING}/Q1": {**judged[f"{ANSWERING}/Q1"], "urgent": 2}, f"{ANSWERING}/A1": {**judged[f"{ANSWERING}/A1"], "urgent": 3}})
+    settles("an item judged more urgent since stands above the one in hand, which stays in hand", ([second, first], first), lambda: (order(), hand()))
+    judgments(judged)
+    settles("(as they were)", [first, second], order)
     v.evaluate(f"{BOX}?.querySelector('textarea')?.focus()")  # as the unit's box does once its page has loaded
     check("...which it keeps from what takes focus under it", "qc", v.evaluate("document.activeElement.className"))
     v.locator("#queue-overlay .q-card.current .q-btn", has_text="let go").focus()
@@ -2026,6 +2069,9 @@ def the_session_box(w: World) -> None:
     settles("...by a reload neither, and they reach the other browser once the hub answers", words + " alone", p.text)
     until(lambda: in_page("p.told", there) is not None, "the other browser's session page")
     v.evaluate(f"((p) => p.parent.hubWaiting.save(p, {{ staged: {{}}, seen: [], sent: {{}} }}))({page})")
+    check("what a page stages on an item another session's took over is kept with that session, this one's as it was", [{"staged": {"Q1": {"pick": "b"}}, "seen": [], "sent": {}}, {}],
+          v.evaluate(f"""(async (p) => {{ const hub = p.parent.hubWaiting, on = {json.dumps(ORCHESTRATOR)}; await hub.stageOn(p, on, {{ staged: {{ Q1: {{ pick: "b" }} }}, seen: [], sent: {{}} }});
+              return [(await hub.stagedOf(p, on)).staged, (await hub.load(p)).staged.staged]; }})({page})"""))
     settles("what one browser stages tells the session page in the other, not its own", (True, 0), lambda: ((in_page("p.told", there) or 0) > 0, in_page("p.told")))
 
     # --- what goes into the pane, and with what the page has staged
@@ -2226,6 +2272,9 @@ def a_session_closed_handed_on_and_resumed(w: World) -> None:
     v.keyboard.press("Escape")
     settles("esc closes it, the keyboard back on the chip", (0, True), lambda: (sum(menus()), v.evaluate(f"{PLACE}.activeElement?.classList.contains('hub-chip')")))
     v.keyboard.press("Enter")
+    settles("...where enter opens it again, the chip saying so", (1, "true"), lambda: (sum(menus()), v.evaluate(f"{PLACE}.querySelector('#session-account .hub-chip').ariaExpanded")))
+    v.keyboard.press("Escape")
+    v.keyboard.press("Enter")
     v.keyboard.press("ArrowDown")
     at = v.evaluate(f"{PLACE}.activeElement?.dataset.what")
     v.keyboard.press("ArrowUp")
@@ -2260,6 +2309,22 @@ def the_start_form(w: World) -> None:
         code, body = answers.pop(0)
         route.fulfill(status=code, json=body)
     v.route("**/api/start", answering)
+
+    offers = []
+    v.route("**/api/start", offers.append)
+    v.locator("#start-button").click()
+    name_a_model = lambda: (v.locator("#starter .pick[data-k=model]").focus(), v.keyboard.press("t"), v.keyboard.type("half-a-na"))
+    name_a_model()
+    v.keyboard.press("Control+Enter")
+    check("a start refused before the hub has said what it offers leaves the keyboard in the model row", ("not started: no project picked", "model"),
+          (v.locator("#starter .say").text_content(), v.evaluate(FOCUSED)))
+    name_a_model()
+    until(lambda: offers or v.evaluate("false"), "the form asking what the hub offers")
+    v.unroute("**/api/start", offers.append)
+    offers.pop().continue_()
+    settles("...and the offer coming in, which sets the form anew, takes no name half typed", ("start-line", False, ""), lambda: (v.evaluate(FOCUSED), field.is_visible(), field.input_value()))
+    v.keyboard.press("Escape")
+    settles("(the form put away)", False, form)
 
     v.locator("#start-button").click()
     settles("the + on the rail's head opens the form, the keyboard in its line", (True, "start-line", 2), lambda: (form(), v.evaluate(FOCUSED), len(PROJECTS(v))))
@@ -2334,6 +2399,16 @@ def the_start_form(w: World) -> None:
     v.keyboard.press("Control+Enter")
     settles("ctrl+enter in the field starts with the name typed; the form closes, and the refusal is on its row, in the alarm colour",
             ([("sonnet[1m]", "map the columns")], False, True), lambda: ([(s["model"], s["prompt"]) for s in sent], form(), v.evaluate(IN_ALARM.replace("$", "#units .unit.failed .phase"))))
+    v.route("**/api/start", offers.append)
+    failed.locator("button", has_text="start again").click()
+    prompt.fill("mend the lamp")
+    until(lambda: offers or v.evaluate("false"), "start again to ask what the hub offers")
+    v.unroute("**/api/start", offers.append)
+    offers.pop().continue_()
+    settles("start again takes nothing typed before the hub's offer came, its own prompt kept on its row", ("mend the lamp", "the form holds another first prompt: this start's stays on its row", 1),
+            lambda: (words(), v.locator("#starter .say").text_content(), failed.count()))
+    prompt.fill("")
+    v.keyboard.press("Escape")
     failed.locator("button", has_text="start again").click()
     settles("start again opens the form as that start had it, the keyboard in its first prompt", ([str(w.code), "sonnet[1m]", "low"], "map the columns", "start-prompt", 0),
             lambda: ([v.evaluate(PICKS)[i] for i in (0, 2, 3)], words(), v.evaluate(FOCUSED), failed.count()))

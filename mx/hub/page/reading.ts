@@ -32,6 +32,10 @@ export const visitedAt = (u: Pick<Row, "agent_opened_at" | "needs_you">, at: num
   needs_you: u.needs_you?.questions ? { ...u.needs_you, unseen: false } : null,
 });
 
+/** The changes made here and not yet in the index that a visit the hub tells of overtakes: its own of the unit, which would hide what came since. */
+export const overtaken = <C extends { what: string; body: { unit?: string } }>(pending: Iterable<C>, unit: string): C[] =>
+  [...pending].filter((p) => p.what === "visit" && p.body.unit === unit);
+
 const newest = <T>(all: T[], newer: (a: T, b: T) => boolean): T | null =>
   all.reduce<T | null>((a, b) => (a === null || newer(b, a) ? b : a), null);
 

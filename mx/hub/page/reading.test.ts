@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { index, NET, row } from "./fixtures.ts";
-import { lacks, merged, NOT_READ, visitedAt, withNumbers, shownOf } from "./reading.ts";
+import { lacks, merged, NOT_READ, overtaken, visitedAt, withNumbers, shownOf } from "./reading.ts";
 
 const both = (own: object, theirs: object) => merged(NET, index([], own), [["laptop", index([], theirs)]]);
 
@@ -63,4 +63,9 @@ test("a unit's details are read again when the index names others, when a hub th
     lacks({} as any, {}, { ...seen, named: true })]).toEqual([true, true, true, true]);
   expect([lacks({ digest: "x" }, { digest: "x" }, { ...seen, named: true }), lacks({} as any, {}, seen), lacks({ digest: "x", unreachable: { at: 1, why: "" } }, { digest: "x", unreachable: {} }, seen),
     lacks({ digest: "x" }, undefined, { ...seen, asked: 6 }), lacks(undefined, undefined, seen)]).toEqual([false, false, false, false, false]);
+});
+
+test("a visit the hub tells of takes the place of this tab's own of that unit, and of nothing else", () => {
+  const change = (what: string, unit: string) => ({ what, body: { unit } }), mine = change("visit", "a");
+  expect(overtaken([mine, change("visit", "b"), change("dismiss", "a")], "a")).toEqual([mine]);
 });

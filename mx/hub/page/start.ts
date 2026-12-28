@@ -174,6 +174,8 @@ export function find(f: Form, keep?: string): Form {
 }
 /** The path typed that the host's hub is to be asked whether it is a directory. */
 export const unknownPath = (f: Form): string | null => { const path = f.shown.find((p) => p.typed)?.shown; return path && path !== f.typedDir ? path : null; };
+/** That question, for the host picked: another host is asked anew. Null where there is nothing to ask. */
+export const dirAsked = (f: Form): string | null => { const path = unknownPath(f); return path && `${f.host} ${path}`; };
 /** The host's answer that the path is one, where nothing else was typed or picked since. */
 export const isDirectory = (f: Form, path: string, host: string): Form => (query(f) === path && f.host === host ? find({ ...f, typedDir: path }) : f);
 
@@ -241,6 +243,10 @@ export function options(f: Form, k: Setting): Option[] {
 export const optionAt = (row: readonly Option[], key: string): Option | undefined =>
   /^[1-9]$/.test(key) ? row[+key - 1] : row.find((o) => o.key >= 0 && o.label[o.key]!.toLowerCase() === key.toLowerCase());
 
+/** Why a host whose hub predates the base harnesses' row offers nothing. */
+export const tooOld = (host: string, offer: Partial<StartOffer>): string | null => (offer.harnesses ? null : `${host} runs an older hub: update it to start a session there`);
+/** Whether a host's offer sets the form anew, dropping a model's name half typed: where you did nothing yet, or no host had offered. */
+export const setsAnew = (f: Form, untouched: boolean): boolean => untouched || !f.offers.size;
 /** A host's offer come in, of the `hosts` asked: it sets the form anew where you did nothing yet, a repo's checkout taken where one is asked
  * for, or the repo's name typed in for the list to find; else it joins what is there, the highlight where it was. */
 export function joined(f: Form, host: string, offer: StartOffer, hosts: readonly string[], untouched: boolean, repo: string | null = null): Form {
@@ -265,6 +271,11 @@ export function submitted(f: Form, prompt: string, ask: string): { start: Start;
 /** A start as its host's hub answered it. */
 export const answered = (s: Start, answer: { ok: boolean; unit?: string; pane?: string; error?: string }): Start => ({ ...s, unit: answer.unit ?? s.unit,
   error: answer.ok ? null : answer.unit ? answer.error! : answer.pane ? `started, unconfirmed: ${answer.error}` : `not started: ${answer.error}` });
+/** The hidden account a start ran under, which is shown again: you just picked it. */
+export const accountShown = (s: Pick<Start, "unit">, units: readonly { unit: string; account: string | null }[], hidden: ReadonlySet<string>): string | null => {
+  const account = units.find((u) => u.unit === s.unit)?.account;
+  return account && hidden.has(account) ? account : null;
+};
 /** The form as a failed start had it. */
 export function again(f: Form, s: Start): Form {
   f = find({ ...(f.offers.has(s.host) ? picked(f, "host", s.host) : f), line: s.shown });

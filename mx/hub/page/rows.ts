@@ -8,7 +8,7 @@ import { fresh, keepsPin, viewGroup, type Placed, type View } from "./rail.ts";
 import type { Whole } from "./reading.ts";
 import { copyWords, forkedWords, forkTitle, mark, notAnswering, paneRefusal, readyToHandOff, releasedWords, resumable, resumeTitle, runs, saidLine, unreadJobs } from "./sessions.ts";
 import { ago, dayClock } from "./times.ts";
-import { h, type Child, type El, type Props } from "./view.ts";
+import { type Child, type El, h, kept, type Props } from "./view.ts";
 
 /** What a click on the rail does, by the unit, the start's ask or the text it is about. */
 export type RailDo =
@@ -62,7 +62,6 @@ export interface Rail {
 
 const span = (className: string, textContent: string, title?: string): Row => h("span", { className, textContent, ...(title && { title }) });
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-const kept = <T>(xs: (T | false | null | undefined | "" | 0)[]): T[] => xs.filter((x): x is T => !!x);
 const badge = (name: keyof typeof RAIL_ICONS, className: string, says: string, title: string): Row =>
   h("span", { className: `ic ${className}`, title }, icon(RAIL_ICONS[name], "i"), says);
 /** Shows `says`; a click copies `value`. */

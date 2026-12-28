@@ -64,6 +64,17 @@ test("a mark sent is laid over the hub's until it answers with every one it keep
   expect(Queue.answered({ "pc\u0000old": {}, "laptop\u0000kept": {} }, "pc", { new: { at: 1 } })).toEqual({ "laptop\u0000kept": {}, "pc\u0000new": { at: 1 } });
 });
 
+test("an item marked again before its first mark is answered keeps the second", () => {
+  const i = queue(THREE, JUDGED).all[0]!, other = { sig: "o" }, first = Queue.marked(i, undefined, { dismissed: true }), second = Queue.marked(i, first, { dismissed: false });
+  const left = Queue.stillMarking(new Map([[i.id, second], ["other", other]]), i.id, first);
+  expect([left.get(i.id), Queue.stillMarking(left, i.id, second)]).toEqual([second, new Map([["other", other]])]);
+});
+
+test("a session whose hub names no questions has none", () => {
+  const { asks, ...older } = session([]);
+  expect(queue([older as Placed]).all).toEqual([]);
+});
+
 test("an appointment shows at its time, apart from the items, and a life item no judgment grades is not among the few to start now", () => {
   const life = { items: [{ id: "c", source: "primary", title: "Dentist", detail: "Main St", at: NOW + 3 * HOUR, host: "pc" }, { id: "past", source: "primary", title: "Gone", at: NOW - HOUR, host: "pc" },
     { id: "f", source: "followup", title: "Reply <now>", due: NOW - 2 * HOUR, host: "pc" }], failed: [{ source: "moodle", why: "no login" }] };

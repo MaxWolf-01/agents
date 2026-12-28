@@ -105,7 +105,8 @@ export interface Unit {
   panes: unknown[];
   untyped: string | null;
   moves: boolean;
-  runs: string[];
+  /** Left out of a session shown from its copy, as `asks` and `released` are. */
+  runs?: string[];
   /** The slash commands its base harness refused, and what it said of each. */
   refused: { command: string; at: number; says: string }[];
   resume: string | null;
@@ -117,7 +118,7 @@ export interface Unit {
   number: number | null;
   status_line: string | null;
   needs_you: NeedsYou | null;
-  asks: Ask[];
+  asks?: Ask[];
   tty_job: TtyJob | null;
   background: Background[];
   jobs_unread: string | null;
@@ -130,7 +131,7 @@ export interface Unit {
   handoff: Handoff | null;
   /** Where the session was forked, and what it wrote here `after` the point the fork started from, null where that is not known. */
   forked: { on: string; session: string; at: number; pulled: number; after: { bytes: number; turns: number } | null } | null;
-  released: { to: string; at: number; [more: string]: unknown } | null;
+  released?: { to: string; at: number; [more: string]: unknown } | null;
   /** The copy this hub's host holds of the session, where the session's own host does not answer. */
   copy?: { state: string; at: number };
   /** The version of its details. */

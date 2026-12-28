@@ -72,6 +72,8 @@ test("a path the hub says is a directory goes ahead of what it finds, unless som
   expect(S.isDirectory(since, "~/repos", "pc")).toBe(since);
   expect(S.isDirectory(f, "~/repos", "laptop")).toBe(f);
   expect(S.unknownPath(S.typed(f, "~/repos/alpha"))).toBeNull();
+  const two = S.typed(both(), "~/scratch/foo");
+  expect([two, S.picked(two, "host", "pc"), S.picked(two, "host", "laptop"), said].map(S.dirAsked)).toEqual(["pc ~/scratch/foo", "pc ~/scratch/foo", "laptop ~/scratch/foo", null]);
 });
 
 test("typing finds as fzf ranks, the first found picked; the arrows and ctrl+j, k go along the list and stop at its ends", () => {
@@ -231,6 +233,20 @@ test("its first prompt goes back where the form holds none, and into its session
   expect([S.promptAgain(" ", s), S.promptAgain("mend the lamp ", s), S.promptAgain("other", s)])
     .toEqual([{ prompt: "mend the lamp", stays: false }, { prompt: "mend the lamp ", stays: false }, { prompt: "other", stays: true }]);
   expect([S.belowTyped("typed there\n", "mend"), S.belowTyped("", "mend")]).toEqual(["typed there\n\nmend", "mend"]);
+});
+
+test("a start under a hidden account shows that account again", () => {
+  const units = [{ unit: "u", account: "work" }, { unit: "v", account: "main" }], hidden = new Set(["work"]);
+  expect(["u", "v", null].map((unit) => S.accountShown({ unit }, units, hidden))).toEqual(["work", null, null]);
+});
+
+test("a host whose hub predates the harnesses is not offered, the form saying so", () => {
+  expect(S.tooOld("laptop", { projects: [] })).toBe("laptop runs an older hub: update it to start a session there");
+  expect(S.tooOld("laptop", offer())).toBeNull();
+});
+
+test("an offer sets the form anew where nothing was done yet or none had come, and only joins it else", () => {
+  expect([S.setsAnew(S.empty("pc"), false), S.setsAnew(opened(), true), S.setsAnew(opened(), false)]).toEqual([true, true, false]);
 });
 
 test("the profiles fold open as declared, the hidden ones too", () => {
