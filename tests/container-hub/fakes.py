@@ -195,10 +195,13 @@ def with_trellis(home: Path) -> None:
     """The trellis of this user's own cache under `home`, so a hub there fetches only what no hub of this user has yet,
     and what it fetches stays for the next run."""
     version = re.search(r'TRELLIS_VERSION = "(.+)"', (BIN / "container-hub").read_text())[1]
-    cached = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "container-hub" / f"trellis-{version}"
+    cached = (Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "container-hub" / f"trellis-{version}").resolve()
     cached.mkdir(parents=True, exist_ok=True)
     (home / ".cache/container-hub").mkdir(parents=True, exist_ok=True)
-    (home / ".cache/container-hub" / cached.name).symlink_to(cached)
+    link = home / ".cache/container-hub" / cached.name
+    if link.is_symlink() or link.exists():
+        link.unlink()
+    link.symlink_to(cached)
 
 
 def page(path: Path, body: str = "<!doctype html><p>a page</p>") -> Path:

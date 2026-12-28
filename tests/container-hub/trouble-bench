@@ -578,8 +578,10 @@ class Bed:
         self.mx, self.state, self.port = mx, scratch / "state", free_port()
         self.origin = f"http://127.0.0.1:{self.port}"
         trellis = self.home / ".cache/container-hub"
-        if not trellis.exists():
-            fakes.with_trellis(self.home)
+        for old in trellis.glob("trellis-*"):
+            if old.is_symlink():
+                old.unlink()
+        fakes.with_trellis(self.home)
         self.tmux_socket = fakes.RUN / "tmux.sock"
         self.pane = churn.sid(0)
         self.typed, self.heard = [], threading.Condition()
@@ -773,7 +775,9 @@ IN_TAB = """if (window === top) {
   B.write = (text) => { const a = B.box(); a.focus(); a.value = text; a.dispatchEvent(new Event('input', { bubbles: true })); };
   B.paste = (ms) => { const a = B.box(), data = new DataTransfer(), bytes = new Uint8Array(1.8e6).map((_, i) => (i * 2654435761) >>> 13);
     B.write(''); data.items.add(new File([bytes], 'shot.png', { type: 'image/png' }));
-    a.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    const ev = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, 'clipboardData', { value: data });
+    a.dispatchEvent(ev);
     return B.until(() => /\\S+shot\\.png/.exec(a.value)?.[0], ms); };
   B.mark = () => B.asks.length;
   B.answer = (path, from, ms) => B.until(() => { const a = B.asks.slice(from).find((a) => a.path === path);
@@ -1373,7 +1377,8 @@ def run(args: Args, above: Path) -> tuple[list[Row], str]:
                     try:
                         for name in here:
                             rows.append(under(bed, name, args.rounds))
-                            print(told(rows[-1]), file=sys.stderr, flush=True)
+                            if OFFLINE not in os.environ:
+                                print(told(rows[-1]), file=sys.stderr, flush=True)
                     finally:
                         bed.close()
             finally:
