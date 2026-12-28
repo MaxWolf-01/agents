@@ -45,6 +45,8 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def given(home: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """What the two models are given, the reader first; it raises a name, a dimmer, a hunch and one with no verdict."""
     given = []
+    clock = [0]
+    monkeypatch.setattr(checking.time, "monotonic", lambda: clock[0])
     # the pairing answers for a thread that is not there, and with a verdict that is not
     pairs = [{"raised": 0, "judged": 0}, {"raised": 1, "judged": 2}, {"raised": 2, "judged": 4}, {"raised": 3, "judged": 9}, {"raised": 7, "judged": 1}]
     answers = [{"threads": [thread("Name"), thread("Dimmer") | {"employers_work": "unsure"}, thread("Hunch"), thread("Kettle", "sing to me")]}, {"pairs": pairs}]
@@ -54,6 +56,7 @@ def given(home: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
             return subprocess.CompletedProcess(argv, 0, out, "")
         if argv[0] != "git":
             given.append(input)
+            clock[0] += 25 * len(given)  # the pairing, which comes second, is not the reader's time
             return done(json.dumps({"structured_output": answers[len(given) - 1], "total_cost_usd": 0.2}))
         if argv[2].endswith("/kettle/agent"):
             return subprocess.CompletedProcess(argv, 128, "", "fatal: detected dubious ownership")
@@ -118,7 +121,7 @@ def test_the_command_prints_what_was_found_missed_and_raised_for_nothing(given: 
     monkeypatch.setattr(sys, "argv", ["thread_reader_check.py", "--verdicts", str(tmp_path / "verdicts.csv"), "--trial", "trial"])
     checking.main()
     out = " ".join(capsys.readouterr().out.split())
-    assert "1 readings of 1 sessions, 1 not read" in out and "not read no session on this host" in out
+    assert "1 readings of 1 sessions, 1 not read" in out and "$0.20, 25 s in the median" in out and "not read no session on this host" in out
     assert "known threads found 1 of 2; the trial found 1.5 of them" in out and "missed A lamp that sings" in out
     assert "raised for nothing 1; the trial raised 0.5" in out and "other judged threads 1" in out
     assert "new, to be judged 1" in out and '"sing to me"' in out and "NOT THE WORDS OF THE USER" in out and "words not the user's 1" in out
@@ -143,4 +146,4 @@ def test_json_is_the_readings(given: list[str], monkeypatch: pytest.MonkeyPatch,
     monkeypatch.setattr(sys, "argv", ["thread_reader_check.py", ONE, "--json"])
     checking.main()
     [checked] = json.loads(capsys.readouterr().out)
-    assert checked["session"] == ONE and checked["cost_usd"] == 0.2 and checked["seconds"] >= 0
+    assert checked["session"] == ONE and checked["cost_usd"] == 0.2

@@ -49,7 +49,7 @@ from base_harness import by_context, homes, read_transcript, transcript_of  # no
 from earlier import OWN  # noqa: E402
 from found_threads import THREADS, Thread  # noqa: E402
 from session_dir import SESSIONS, pages_directory  # noqa: E402
-from session_page import ANSWER_LINE, PAGE, Question, RecordError, ToDo, goes_on_in, numbered, read_turn, said, written_at  # noqa: E402
+from session_page import ANSWER_LINE, PAGE, Question, RecordError, ToDo, goes_on_in, numbered, read_turn, said, writes  # noqa: E402
 
 INSTRUCTIONS = Path(__file__).with_name("READER.md")
 MODEL_RUNS = Path(__file__).resolve().parents[1] / "model-runs" / "model-runs"
@@ -176,7 +176,7 @@ def read_session_of(session: str, handoff: Handoff, at: float) -> Found:
             trackers[name] = tracker_of(repo, int(at))
         except Exception as e:  # it costs the reading no other project
             unread[name] = str(e)
-    lines = conversation(talk(typed, replies(entries)), records_of(session, home, projects.values(), entries, at))
+    lines = conversation(talk(typed, replies(entries)), records_of(session, projects.values(), entries, at))
     given = "\n\n".join([*(tracker_text(*t) for t in trackers.items()), f"<handoff>\n{handoff.text.strip()}\n</handoff>", "<messages>\n" + "\n\n".join(lines) + "\n</messages>"])
     answer, cost = ask(given, list(trackers))
     ran_at = employers.ran_at(them, home, next(iter(worked_in(entries)), ""))
@@ -205,35 +205,40 @@ def talk(typed: list[tuple[datetime, str]], replied: list[tuple[datetime, str]])
     return [line for line, (_, then, _) in zip(lines, [*lines[1:], (None, "USER", "")]) if "USER" in (line[1], then)]
 
 
-def records_of(session: str, home: Path, repos: Iterable[Path], entries: list[dict], at: float) -> list[Record]:
+def records_of(session: str, repos: Iterable[Path], entries: list[dict], at: float) -> list[Record]:
     """The records of the session's page written by the time `at`, wherever its directory is: with an account, or in an agent repo it ended in."""
-    places = [pages_directory(place, session) for place in (home, *homes())] + [repo / SESSIONS.name / session for repo in repos]
-    directory = next((place for place in places if numbered(place / "turns")), None)
-    records = [record_at(path, entries) for path in numbered(directory / "turns")] if directory else []
-    return [record for record in records if record.at.timestamp() <= at]
+    places = [pages_directory(home, session) for home in homes()] + [repo / SESSIONS.name / session for repo in repos]
+    paths = next((found for place in places if (found := numbered(place / "turns"))), [])
+    wrote = {target.name: when for when, target in sorted(writes(entries), reverse=True) if target.parts[-3:-1] == (session, "turns")}
+    return [record for path in paths if (record := record_at(path, wrote.get(path.name))).at.timestamp() <= at]
 
 
-def record_at(path: Path, entries: list[dict]) -> Record:
+def record_at(path: Path, wrote: datetime | None) -> Record:
+    """The record, from its stamp or the call that `wrote` it, whichever is earlier. The file's time comes last: in an agent repo it is the checkout's."""
     try:
         turn = read_turn(path)
-    except RecordError:  # its text can be read all the same
-        return Record(datetime.fromtimestamp(path.stat().st_mtime, UTC), path.stem, path.read_text().strip(), ())
-    # an older record has no stamp of its own, and one in an agent repo the time of the checkout
-    told = [when for when in (turn.written, written_at(entries, path.parents[1], [turn]).get(turn.number)) if when]
-    return Record(min(told, default=datetime.fromtimestamp(path.stat().st_mtime, UTC)), path.stem, path.read_text().strip(),
-                  tuple(item for item in (*turn.questions, *turn.todos) if isinstance(item, Question | ToDo)))
+    except (RecordError, UnicodeDecodeError):  # its text can be read all the same
+        turn = None
+    at = min(filter(None, (turn and turn.written, wrote)), default=None) or datetime.fromtimestamp(path.stat().st_mtime, UTC)
+    items = (*turn.questions, *turn.todos) if turn else ()
+    return Record(at, path.stem, path.read_text(errors="replace").strip(), tuple(item for item in items if isinstance(item, Question | ToDo)))
 
 
 def conversation(spoken: list[tuple[datetime, str, str]], records: list[Record]) -> list[str]:
-    """What was said and the records, as they came."""
-    asked = {item.tag: item for record in records for item in record.items}
-    lines = [(line[0], shown(line, asked)) for line in spoken] + [(r.at, f'<record turn="{r.name}" written="{r.at:%Y-%m-%dT%H:%M}">\n{r.text}\n</record>') for r in records]
+    """What was said and the records, as they came, each message with what the records before it asked."""
+    lines = [(said[0], shown(said, {item.tag: item for record in records if record.at < said[0] for item in record.items})) for said in spoken]
+    lines += [(r.at, f'<record turn="{r.name}" written="{r.at:%Y-%m-%dT%H:%M}">\n{r.text}\n</record>') for r in records]
     return [text for _, text in sorted(lines, key=lambda line: line[0])]
 
 
 def beside(text: str, asked: dict[str, Question | ToDo]) -> str:
     """The user's message with the question or the to-do under each line that answers one."""
-    return "\n".join(f"{line}\n  [{answered(asked[found[1]], found[2])}]" if (found := ANSWER_LINE.match(line)) and found[1] in asked else line for line in text.split("\n"))
+    lines = []
+    for typed in text.split("\n"):
+        lines.append(typed)
+        if (answer := ANSWER_LINE.match(typed)) and (item := asked.get(answer[1])):
+            lines.append(f"  [{answered(item, answer[2])}]")
+    return "\n".join(lines)
 
 
 def answered(item: Question | ToDo, answer: str) -> str:
@@ -245,7 +250,11 @@ def answered(item: Question | ToDo, answer: str) -> str:
 
 def shown(line: tuple[datetime, str, str], asked: dict[str, Question | ToDo]) -> str:
     at, who, text = line
-    return f"[{at:%Y-%m-%dT%H:%M}] {who}: {beside(text, asked) if who == 'USER' else text[:REPLY] + ' […]' if len(text) > REPLY else text}"
+    if who == "USER":
+        text = beside(text, asked)
+    elif len(text) > REPLY:
+        text = f"{text[:REPLY]} […]"
+    return f"[{at:%Y-%m-%dT%H:%M}] {who}: {text}"
 
 
 def touched(entries: list[dict]) -> list[Path]:

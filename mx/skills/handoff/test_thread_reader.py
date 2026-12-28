@@ -225,23 +225,24 @@ def recorded(home: Path, name: str, text: str, minute: int = 2, at: str = "claud
 
 @pytest.mark.parametrize("at", ["claude/session-pages", "lamp/agent/sessions"], ids=["with the account", "in the agent repo"])
 def test_the_model_reads_each_answer_line_over_the_question_it_answers_and_the_records_where_they_came(home: Path, machine: Machine, at: str) -> None:
-    said(home, *LAMP_TALK[:1], (4, "user", "Q7: b\nand dim it\nQ8: green, please\nA3: done\nQ9: a"))
-    recorded(home, "01.md", PAGE, at=at)
+    said(home, (1, "user", "What if the lamp had a name?\nA3: a third wish"), (4, "user", "Q7: b, but not before Easter\nand dim it\nQ8: green, please\nA3: done\nQ9: a"))
+    recorded(home, "01.md", PAGE, minute=50, at=at)
     machine.answer["threads"] = [THREAD | {"words": "After the winter"}]
     read(home)
     first, record, answers = re.search(r"<messages>\n(.*)\n</messages>", machine.given, re.S)[1].partition('<record turn="01"')
-    assert "had a name?" in first and "(b) After the winter" in answers.partition("</record>")[0], "the questions whole"
+    assert first.strip().endswith("A3: a third wish"), "nothing had asked A3 yet"
+    assert "(b) After the winter" in answers.partition("</record>")[0], "the questions whole"
     assert answers.partition("</record>")[2].strip().splitlines() == [
-        "[2026-12-23T08:04] USER: Q7: b", "  [Q7 is: Does the lamp get a name? it would answer to it (b) After the winter]", "and dim it",
+        "[2026-12-23T08:04] USER: Q7: b, but not before Easter", "  [Q7 is: Does the lamp get a name? it would answer to it (b) After the winter]", "and dim it",
         "Q8: green, please", "  [Q8 is: Which colour? (a) Red (b) Blue]", "A3: done", "  [A3 is: Screw the lamp on only you can reach it]", "Q9: a"]
     assert machine.filed == [], "the page's words are not the user's"
 
 
 def test_a_record_counts_from_when_it_was_written_and_one_that_does_not_parse_is_read_as_text(home: Path, machine: Machine) -> None:
-    write = [{"type": "tool_use", "name": "Write", "input": {"file_path": str(home / "session-pages" / OLD / "turns" / "02.md")}}]
-    said(home, *LAMP_TALK, (3, "assistant", write))
+    writes = [{"type": "tool_use", "name": "Write", "input": {"file_path": str(home / "session-pages" / OLD / "turns" / name)}} for name in ("01.md", "02.md")]
+    said(home, *LAMP_TALK, (3, "assistant", writes))
     unstamped = PAGE.replace("written: 2026-12-23T08:02:00+00:00\n", "")
-    recorded(home, "01.md", "no headline, a kettle", minute=1)
+    recorded(home, "01.md", "no headline, a kettle", minute=50)
     recorded(home, "02.md", unstamped.replace("dimmer works", "second page"), minute=50)
     recorded(home, "03.md", unstamped.replace("dimmer works", "third page"), minute=50)
     reader.read_session_of(OLD, reader.handoff_at(home.parent / "lamp" / "agent", *HANDOFF), datetime.fromisoformat("2026-12-23T08:10:00+00:00").timestamp())
