@@ -2,8 +2,10 @@
 Run: make test, or pytest on this file."""
 
 import fcntl
+import gc
 import json
 import os
+import resource
 import runpy
 import select
 import shlex
@@ -13,7 +15,8 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -726,7 +729,6 @@ class Stand:
             signal.set_wakeup_fd(wakes)
             signal.signal(signal.SIGTERM, term)
             signal.signal(signal.SIGINT, interrupt)
-            os.close(loop.held)
         assert until(), "the drain never came to it:\n" + drain.described(drain.status(loop.log.state, self.now))
 
 
@@ -766,12 +768,16 @@ class Desktop:
         return 0, json.dumps({"item": item, "title": f"item {item}"}), ""
 
     def log(self, kind: str) -> list[dict]:
-        return [e for line in self.own.says("log", "--json", "--every").splitlines() if (e := json.loads(line))["type"] == kind]
+        # Read as a file: `drain log` closes the log as one that may write, which wakes the loop that asks this each turn.
+        return [e for line in drain.LOG.read_text().splitlines() if (e := json.loads(line))["type"] == kind]
 
 
 @pytest.fixture
-def desktop(own) -> Desktop:
-    return Desktop(own)
+def desktop(own) -> Iterator[Desktop]:
+    desktop = Desktop(own)
+    yield desktop
+    for pid in list(desktop.stand.runners):
+        desktop.stand.die(pid)
 
 
 def test_a_loop_started_again_over_items_whose_runners_died_does_each_item_once(desktop: Desktop) -> None:
@@ -820,19 +826,78 @@ def test_an_item_that_failed_three_times_is_tried_no_more_until_it_is_taken_back
     (OSError("no such command"), "failed", "no such command"),
 ])
 def test_how_an_item_ended_is_in_the_log(desktop: Desktop, answer: object, outcome: str, error: str | None) -> None:
+    waits = []
+
     def one(command: list[str]):
         if isinstance(answer, OSError):
-            raise answer
+            raise OSError(*answer.args)  # a new one: the list of cases keeps `answer`, whose traceback would keep the loop
         return answer
 
     if answer is None:
-        select = drain.select.select
-        desktop.own.monkeypatch.setattr(drain.select, "select", lambda r, w, x, within=None: select(r, w, x, 0))
+        class Poll:
+            """A poll(2) whose time is over at once."""
+
+            def __init__(self, poll=select.poll):
+                self.real = poll()
+                self.register = self.real.register
+
+            def poll(self, within: float | None):
+                waits.append(within)
+                return self.real.poll(0)
+
+        desktop.own.monkeypatch.setattr(drain.select, "poll", Poll)
     desktop.answers["one"] = one
     desktop.own.says("set", BUDGET, "--rate", "1")
     desktop.stand.run(lambda: bool(desktop.log("end")))
     end = desktop.log("end")[0]
     assert (end["outcome"], end["error"]) == (outcome, error)
+    assert answer is not None or 60 * 60 * 1000 in waits, "an hour, in poll's milliseconds"
+
+
+def open_fds() -> dict[str, str]:
+    gc.collect()
+    held = {}
+    for fd in os.listdir("/proc/self/fd"):
+        with suppress(FileNotFoundError):  # the listing's own
+            held[fd] = os.readlink(f"/proc/self/fd/{fd}")
+    return held
+
+
+@pytest.fixture
+def past_1024() -> Iterator[None]:
+    """Every file the test opens gets a descriptor of 1024 or more, which select(2) does not take."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, min(hard, 4096)), hard))
+    held = [os.open(os.devnull, os.O_RDONLY)]
+    try:
+        while held[-1] < 1024:
+            held.append(os.dup(held[0]))
+        yield
+    finally:
+        for fd in held:
+            os.close(fd)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
+def test_an_item_is_done_where_every_descriptor_is_past_1024(desktop: Desktop, past_1024: None) -> None:
+    desktop.own.says("set", BUDGET, "--rate", "1")
+    desktop.stand.run(lambda: bool(desktop.log("end")))
+    assert [e["outcome"] for e in desktop.log("end")] == ["done"]
+
+
+def test_a_drain_that_is_over_holds_no_file(desktop: Desktop) -> None:
+    before, threads = open_fds(), set(threading.enumerate())
+    week = {"used": 10, "resets_at": None, "five_hour": None}
+    desktop.answers["meter"] = lambda command: None if "claude/personal" in command else (
+        0, json.dumps({budget: week for budget in command[1:]}), "")  # one still asked when the loop ends
+    desktop.own.says("set", BUDGET, "--rate", "1")
+    desktop.stand.run(lambda: bool(desktop.log("end")))
+    assert desktop.stand.hangs
+    for pid in list(desktop.stand.hangs):
+        os.killpg(pid, signal.SIGKILL)
+    for waiting in set(threading.enumerate()) - threads:
+        waiting.join(30)  # it holds the loop until its run is let go
+    assert open_fds() == before
 
 
 def test_a_connection_that_is_gone_is_no_failure_of_an_item(desktop: Desktop) -> None:
@@ -900,7 +965,6 @@ def test_an_item_stopped_before_its_command_started_never_starts_it(desktop: Des
             desktop.own.says("_item", "a", BUDGET, json.dumps(job), str(lock.fileno()))
     finally:
         signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
-        signal.set_wakeup_fd(-1)
         for sig, handler in was.items():
             signal.signal(sig, handler)
     assert [e["outcome"] for e in desktop.log("end")] == ["stopped"] and desktop.paid == []
@@ -1017,7 +1081,7 @@ def test_a_watch_prints_a_line_a_change_and_none_where_nothing_changed(own, caps
             raise KeyboardInterrupt
         do()
 
-    own.monkeypatch.setattr(drain.select, "select", change)
+    own.monkeypatch.setattr(drain, "readable", change)
     assert own.refuses("watch") == ""
     assert [json.loads(line)["prompt"] for said in seen for line in said.splitlines()] == ["", "videos"]
 
