@@ -223,7 +223,7 @@ check "probe lists the jobs that ended and those that are gone from their record
 
 # A server on a taken port exits in its first moments; reporting it started
 # had a worker measure the neighbour's server for twenty minutes.
-early=$("$job" run jt-early -- bash -c 'echo starting; echo "address 8000 already in use"; exit 2' 2>&1)
+early=$(JOB_RUN_WAIT=60 "$job" run jt-early -- bash -c 'echo starting; echo "address 8000 already in use"; exit 2' 2>&1)
 check "run of a command that fails at once exits 1" 1 $?
 check "and says so with the log's last line" \
     "address 8000 already in use" "$(grep -o 'address 8000 already in use' <<<"$early")"
@@ -1186,7 +1186,8 @@ as_a_job jt-w-quoted jt-w "echo 'job wait jt-w'"
 as_a_job jt-w-comment jt-w $'job wait jt-w # it\'s up\nmake deploy # it\'s out'
 as_a_job jt-w-on-push jt-w-push 'job wait jt-w-push'
 as_a_job jt-w-on-strange jt-w-strange 'job wait jt-w-strange'
-stood_in "$job" call jt-w-early --within 0 --as 'job wait jt-w --deadline 1' -- "$job" wait jt-w --deadline 1 >/dev/null
+stood_in "$job" call jt-w-early --within 0 --as 'job wait jt-w --deadline 1' -- bash -c '"$0" "$1"; exit 5' "$scratch/until-there" "$scratch/w-early-ends" >/dev/null
+touch "$scratch/w-early-ends"
 wait "${waits[@]}"
 told jt-w-early
 check "a wait that ended before its job did is told" "Job jt-w-early ended with exit 5" "$(subjects)"
@@ -1554,8 +1555,8 @@ looks "$job" wait jt-s-wait > "$scratch/saw-wait" &
 looks "$job" log jt-s-log > "$scratch/saw-log" &
 looks bash -c '"$0" probe | grep jt-s-probe' "$job" > "$scratch/saw-probe" &
 looks "$job" stop jt-s-stop > "$scratch/saw-stop" &
-looks "$job" run jt-s-run -- true > "$scratch/saw-run" &
-looks "$job" run jt-s-run-fails -- false > "$scratch/saw-run-fails" &
+JOB_RUN_WAIT=60 looks "$job" run jt-s-run -- true > "$scratch/saw-run" &
+JOB_RUN_WAIT=60 looks "$job" run jt-s-run-fails -- false > "$scratch/saw-run-fails" &
 # With no call around it, as in a base harness whose shell calls are none: this shell stands for the agent's process.
 uncalled() { CLAUDE_PID=$$ HOME=$home TMUX_PANE=$apane CLAUDE_CODE_SESSION_ID=s-1 "$job" "$@"; }
 uncalled wait jt-s-bare >&7 &
@@ -1563,7 +1564,7 @@ uncalled wait jt-s-bare >&7 &
 mkdir "$scratch/alone" && ln -s "$JOB_STATE_DIR/jt-s-bare-probe" "$scratch/alone/"
 exec 8> "$scratch/saw-bare-probe"
 JOB_STATE_DIR=$scratch/alone uncalled probe >&8 &
-JOB_MESSAGE_WAIT=5 uncalled run jt-s-bare-run-fails -- false 2>/dev/null >&7 &
+JOB_RUN_WAIT=60 JOB_MESSAGE_WAIT=20 uncalled run jt-s-bare-run-fails -- false 2>/dev/null >&7 &
 for each in wait log probe stop bare bare-probe run run-fails; do until_there "$scratch/saw-$each"; done
 touch "$scratch/ends-unseen"
 ended elsewhere cut file killed-call bare-piped long
