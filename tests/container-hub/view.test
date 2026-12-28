@@ -362,7 +362,7 @@ exit 1
         page.wait_for_function(f"[...document.querySelectorAll('iframe')].some(f => f.contentDocument?.readyState === 'complete'"
                                f" && f.contentWindow.location.pathname.endsWith({json.dumps(suffix)}))")
         # playwright hears of the navigation after the page shows it
-        return until(lambda: next((f for f in page.frames if f.url.endswith(suffix)), None) or page.evaluate("false"),
+        return until(lambda: next((f for f in page.frames if f.url.endswith(suffix)), None),
                      f"a frame showing {suffix}")
 
     def frame_of(self, member: str):
@@ -1971,7 +1971,7 @@ def a_late_answer_keeps_the_keyboard(w: World) -> None:
     v.keyboard.press("Control+Alt+f")
     v.keyboard.type(ended[:8])
     v.keyboard.press("Enter")
-    until(lambda: held or v.evaluate("false"), "the tab to ask for the unit's pages")
+    until(lambda: held, "the tab to ask for the unit's pages")
     settles("the unit is entered", ended, w.current)
     v.keyboard.press("Control+Alt+f")
     v.keyboard.type("zz")
@@ -2657,7 +2657,7 @@ def a_reload_loads_the_unit_on_screen_first(w: World) -> None:
     page = w.context.new_page()
     page.route("**/show/csv-import/index.html", lambda route: held.append(route))
     page.goto(w.origin + "/", wait_until="commit")  # its load waits on every frame's, the held page's too
-    until(lambda: held or page.evaluate("false"), "the reloaded tab to ask for the unit's page")
+    until(lambda: held, "the reloaded tab to ask for the unit's page")
     framed = lambda: sorted(page.evaluate("[...document.querySelectorAll('iframe[src]')].map(f => new URL(f.src).pathname)"))
     w.frame_at(f"/{ORCHESTRATOR}/index.html", page)
     w.frame_at("/map-columns/index.html", page)
@@ -2700,7 +2700,7 @@ def a_reload_while_the_hub_restarts(w: World) -> None:
     page = w.context.new_page()
     page.route("**/api/hub", lambda route: held.append(route))
     page.goto(w.origin + "/")
-    until(lambda: held or page.evaluate("false"), "the reloaded tab's first read of the hub")
+    until(lambda: held, "the reloaded tab's first read of the hub")
     w.kill_hub()
     for route in held:
         route.continue_()  # to a hub that is gone
@@ -2733,7 +2733,7 @@ class Details:
 
     def awaited(self, unit: str | None = None) -> str:
         """The unit whose details the page waits for, or that one's, once it asks."""
-        until(lambda: (unit in self.held if unit else self.held) or self.page.evaluate("false"), "the tab to ask for a unit's details")
+        until(lambda: unit in self.held if unit else self.held, "the tab to ask for a unit's details")
         return unit or next(iter(self.held))
 
 
@@ -2772,7 +2772,7 @@ def a_tab_draws_before_every_detail_is_read(w: World) -> None:
     check("...as does one on a session whose details came before the others'", f"unit {many.index(waited_on)}", shown(waited_on))
     details.give(*many)
     settles("the others' pages join the layout once theirs come", 7, lambda: page.evaluate("new Set(ws.views().map(v => v.params.group)).size"))
-    until(lambda: len(indexed) >= 2 or page.evaluate("false"), "the tab to read the hub again once its event stream has opened")
+    until(lambda: len(indexed) >= 2, "the tab to read the hub again once its event stream has opened")
     check("the tab read the details of each unit once", sorted([ORCHESTRATOR, *many]), sorted(asked_for()))
 
     first, second = many[2:4]
@@ -2818,12 +2818,12 @@ def an_account_hidden_while_its_details_come(w: World) -> None:
     page.on("pageerror", lambda e: w.errors.append(str(e)))
     page.goto(w.origin + "/", wait_until="commit")
     details.awaited(waiting)
-    until(lambda: len(indexed) >= 2 or page.evaluate("false"), "the tab to read the hub again once its event stream has opened")
+    until(lambda: len(indexed) >= 2, "the tab to read the hub again once its event stream has opened")
     page.locator(f'#units button[data-session="{work}"] .name').click()
     details.awaited(work)
     before = len(indexed)
     w.opened(w.page("show/map-columns/news.html", "<h1>news</h1>"))
-    until(lambda: len(indexed) > before or page.evaluate("false"), "the tab to read the hub after the details were asked for")
+    until(lambda: len(indexed) > before, "the tab to read the hub after the details were asked for")
     details.give(waiting)
     page.locator("#limits").click()
     page.locator('#usage button.account:text-is("work")').click()
@@ -4162,10 +4162,10 @@ def links_before_a_page_loads(w: World) -> None:
         early = w.page("show/map-columns/early.html", f'<a id="early" href="{app}/deny">deny</a>'
                        f'<iframe src="inner.html"></iframe><img src="{app}/slow">')
         w.focus_view(w.opened(early))
-        outer = until(lambda: next((f for f in v.frames if f.url.endswith("/early.html")), None) or v.evaluate("false"),
+        outer = until(lambda: next((f for f in v.frames if f.url.endswith("/early.html")), None),
                       "a frame showing /early.html")
         outer.wait_for_selector("#early")
-        inner = until(lambda: next((f for f in outer.child_frames if f.url.endswith("/inner.html")), None) or v.evaluate("false"),
+        inner = until(lambda: next((f for f in outer.child_frames if f.url.endswith("/inner.html")), None),
                       "a frame inside /early.html showing /inner.html")
         inner.wait_for_selector("#nested")
 
@@ -5910,9 +5910,9 @@ def a_peer_of_another_version(w: World) -> None:
         events = w.listen("/h/laptop/events")
         holding.add(FAR[1])
         rendered(1), rendered(3)
-        until(lambda: held or page.evaluate("false"), "the tab to ask for the details of the first unit named")
+        until(lambda: held, "the tab to ask for the details of the first unit named")
         rendered(5)
-        until(lambda: any(FAR[5] in e.get("units", ()) for e in events) or page.evaluate("false"), "the laptop to tell of the third")
+        until(lambda: any(FAR[5] in e.get("units", ()) for e in events), "the laptop to tell of the third")
         holding.clear()
         for route in held:
             without_digests(route)
@@ -6261,12 +6261,12 @@ def a_mark_answered_late_leaves_the_newer_one(w: World) -> None:
     hold = lambda route: held.append(route)
     v.route("**/api/queue", hold)
     v.keyboard.press("x")
-    until(lambda: held or v.evaluate("false"), "the first mark on its way")
+    until(lambda: held, "the first mark on its way")
     v.keyboard.press("u")
     settles("u brings it back, in hand", "The first call?", lambda: in_hand(w))
     with v.expect_response("**/api/queue"):
         held.pop(0).continue_()
-    until(lambda: held or v.evaluate("false"), "the second on its way")
+    until(lambda: held, "the second on its way")
     w.settle()
     check("...where it stays once the hub has answered the x", ["The first call?", 3],
           [in_hand(w), v.locator("#queue-overlay .q-card").count()])
@@ -6285,7 +6285,7 @@ def a_late_mark_keeps_the_field(w: World) -> None:
     hold = lambda route: held.append(route)
     w.view.route("**/api/queue", hold)
     w.view.keyboard.press("x")
-    until(lambda: held or w.view.evaluate("false"), "the mark on its way")
+    until(lambda: held, "the mark on its way")
     w.view.keyboard.press("r")
     w.view.keyboard.type("a fi")
     for route in held:
@@ -6440,7 +6440,7 @@ def a_failed_starts_prompt_joins_the_box(w: World) -> None:
     until(lambda: PROJECTS(v) == [str(w.code)], "the form's projects")
     v.locator("#start-prompt").fill("Map the columns.")
     v.locator("#start-prompt").press("Control+Enter")
-    until(lambda: held or v.evaluate("false"), "the start on its way")
+    until(lambda: held, "the start on its way")
     p.focus()
     v.keyboard.type("Mind the header row.")
     held[0].fulfill(status=409, json={"error": "its first prompt was not typed", "unit": ANSWERING, "pane": p.id})

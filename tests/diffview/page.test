@@ -46,7 +46,7 @@ from pathlib import Path
 from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from check import PATIENCE, Skip, check, chromium, finish, free_port, let_on, named, run_scenario, scenario, settles, skip, until, uv_homes  # noqa: E402
+from check import PATIENCE, Skip, check, chromium, finish, free_port, let_on, named, pause, run_scenario, scenario, settles, skip, until, uv_homes  # noqa: E402
 
 DIFFVIEW = Path(__file__).resolve().parents[2] / "mx/bin/diffview"
 
@@ -615,7 +615,7 @@ def layer(w: World) -> None:
     cdp.on("LayerTree.layerTreeDidChange", lambda e: tree.update(layers=e.get("layers") or []))
     cdp.send("LayerTree.enable")
     page.screenshot()   # a frame, which is what reports the layer tree
-    until(lambda: page.wait_for_timeout(50) or tree.get("layers"), "the browser to report its layers")
+    until(lambda: tree.get("layers"), "the browser to report its layers")
     drawing = sorted((l for l in tree.get("layers", []) if l.get("drawsContent")), key=lambda l: l["height"])
     too_tall = [f'{l["width"]:.0f}x{l["height"]:.0f}' for l in drawing[:-1] if l["height"] > 720]   # the tallest is the document
     check("the browser reported its layers, and none but the document's is taller than the window", (True, []), (bool(drawing), too_tall))
@@ -684,7 +684,7 @@ def drawn(page) -> None:
 def eventually(cond) -> bool:
     deadline = time.monotonic() + PATIENCE
     while time.monotonic() < deadline and not cond():
-        time.sleep(0.2)
+        pause()
     return cond()
 
 
@@ -1487,12 +1487,6 @@ def outage(w: World) -> None:
     subprocess.run([str(DIFFVIEW), f"{repo}@base..HEAD", "--no-auto-summary", "-o", str(out)], check=True, capture_output=True)
     on_disk = lambda: [c["text"] for c in json.loads(state.read_text())["comments"]] if state.is_file() else []
 
-    def wait_for(cond) -> bool:
-        deadline = time.monotonic() + PATIENCE
-        while time.monotonic() < deadline and not cond():
-            time.sleep(0.2)
-        return cond()
-
     stop, restart = stop_hub, functools.partial(start_hub, pages)
     context = browser.new_context()   # one context: the local copy lives in it, as it does in a real browser profile
     page = context.new_page()
@@ -1505,7 +1499,7 @@ def outage(w: World) -> None:
         page.keyboard.press("Control+Enter")
 
     comment("saved while the server lived", 20)
-    check("a comment lands while the server is up", True, wait_for(lambda: on_disk() == ["saved while the server lived"]))
+    check("a comment lands while the server is up", True, eventually(lambda: on_disk() == ["saved while the server lived"]))
     stop()
     comment("typed while it was gone", 21)
     page.wait_for_selector(".savefail")
@@ -1514,8 +1508,8 @@ def outage(w: World) -> None:
     check("and the file did not get it", ["saved while the server lived"], on_disk())
     restart()
     check("a restarted server gets what was typed meanwhile", True,
-          wait_for(lambda: on_disk() == ["saved while the server lived", "typed while it was gone"]))
-    check("and the warning clears", True, wait_for(lambda: page.locator(".savefail").count() == 0))
+          eventually(lambda: on_disk() == ["saved while the server lived", "typed while it was gone"]))
+    check("and the warning clears", True, eventually(lambda: page.locator(".savefail").count() == 0))
     page.reload()
     page.wait_for_selector("tbody.hunk")
     check("a reload shows both, with no warning", (2, 0), (page.locator(".cbox .ctext").count(), page.locator(".savefail").count()))
@@ -1536,7 +1530,7 @@ def outage(w: World) -> None:
     page.goto(served(out))
     page.wait_for_selector("tbody.hunk")
     check("a fresh tab merges the local copy into the file: the hand restore and the outage's comment both land", True,
-          wait_for(lambda: on_disk() == ["saved while the server lived", "typed while it was gone", "restored by hand", "typed during the second outage"]))
+          eventually(lambda: on_disk() == ["saved while the server lived", "typed while it was gone", "restored by hand", "typed during the second outage"]))
     check("with no bar, and the local copy spent", (4, 0, False),
           (page.locator(".cbox .ctext").count(), page.locator(".savefail").count(),
            page.evaluate("texts => Object.values(localStorage).some(v => texts.some(t => v.includes(t)))", on_disk())))
@@ -1558,7 +1552,7 @@ def outage(w: World) -> None:
     page.goto(served(out))
     page.wait_for_selector("tbody.hunk")
     check("a comment deleted by hand stays deleted, and the outage's comment lands beside the rest", True,
-          wait_for(lambda: on_disk() == ["saved while the server lived", "restored by hand", "typed during the second outage", "typed during the third outage"]))
+          eventually(lambda: on_disk() == ["saved while the server lived", "restored by hand", "typed during the second outage", "typed during the third outage"]))
     check("again with no bar", 0, page.locator(".savefail").count())
     context.close()
 
@@ -1578,13 +1572,6 @@ def two_tabs(w: World) -> None:
     on_disk = lambda: [(c["id"], c["text"]) for c in json.loads(state.read_text())["comments"]] if state.is_file() else []
     texts = lambda page: page.locator(".cbox .ctext").all_inner_texts()
     gutter = lambda page, line: page.locator(f'tbody.hunk[data-key="0:a.txt"][data-hi="0"] td.no[data-side="new"][data-no="{line}"]')
-
-    def wait_for(cond) -> bool:
-        # the wait runs the browser's event loop: a routed request stays held until Python is inside a playwright call
-        deadline = time.monotonic() + PATIENCE
-        while time.monotonic() < deadline and not cond():
-            a.wait_for_timeout(200)
-        return cond()
 
     def comment(page, text: str, line: int) -> None:
         gutter(page, line).click()
@@ -1631,20 +1618,20 @@ def two_tabs(w: World) -> None:
     one, other = browser.new_context(viewport=viewport), browser.new_context(viewport=viewport)   # two browsers: nothing in common but the server
     a, b = open_page(one), open_page(other)
     comment(a, "from A", 20)
-    check("a comment typed in one browser shows in the other, with no reload", True, wait_for(lambda: texts(b) == ["from A"]))
+    check("a comment typed in one browser shows in the other, with no reload", True, eventually(lambda: texts(b) == ["from A"]))
 
     # a draft in A survives B's save, and saves with the next id
     gutter(a, 21).click()
     a.keyboard.type("half a thought")
     comment(b, "from B", 22)
-    check("B's comment reaches A while A types", True, wait_for(lambda: "from B" in texts(a)))
+    check("B's comment reaches A while A types", True, eventually(lambda: "from B" in texts(a)))
     draft = a.locator(".cbox[data-editing] textarea")
     check("the draft A was typing is still open, with its text, the caret at its end, and the focus", ("half a thought", 14, True),
           (draft.input_value(), draft.evaluate("el => el.selectionStart"), draft.evaluate("el => el === document.activeElement")))
     a.keyboard.type(", finished")
     a.keyboard.press("Control+Enter")
     check("and it saves with the next id, nothing refused", True,
-          wait_for(lambda: on_disk() == [(1, "from A"), (2, "from B"), (3, "half a thought, finished")]))
+          eventually(lambda: on_disk() == [(1, "from A"), (2, "from B"), (3, "half a thought, finished")]))
     check("and no save was refused along the way", 0, refusals())
 
     # a save that raced the poll: A's write is held while another page writes first, so the server refuses
@@ -1653,11 +1640,11 @@ def two_tabs(w: World) -> None:
     race["pending"] = {"text": "raced in"}
     comment(a, "typed as the race ran", 23)
     check("the refused save is merged and sent again: both comments land, A's renumbered", True,
-          wait_for(lambda: on_disk() == [(1, "from A"), (2, "from B"), (3, "half a thought, finished"), (4, "raced in"), (5, "typed as the race ran")]))
+          eventually(lambda: on_disk() == [(1, "from A"), (2, "from B"), (3, "half a thought, finished"), (4, "raced in"), (5, "typed as the race ran")]))
     check("and A says which number moved", True, "C4 is now C5" in a.locator("#toast").inner_text())
     # a resend can be refused again, when a poll's read from before the race is the file it merged (refused() in diffview.html)
     check("the server did refuse the held save", 409, race["held"].response().status)
-    check("B follows", True, wait_for(lambda: "raced in" in texts(b) and "typed as the race ran" in texts(b)))
+    check("B follows", True, eventually(lambda: "raced in" in texts(b) and "typed as the race ran" in texts(b)))
 
     # the same race against a deletion: A's edit of a comment the other page deleted is dropped, and A says so
     jump(a, "c2")
@@ -1667,33 +1654,33 @@ def two_tabs(w: World) -> None:
     race["pending"] = {"drop": "from B"}
     a.keyboard.press("Control+Enter")
     check("the deletion holds and the edit is dropped", True,
-          wait_for(lambda: on_disk() == [(1, "from A"), (3, "half a thought, finished"), (4, "raced in"), (5, "typed as the race ran")]))
-    check("with a word about it", True, wait_for(lambda: "your edit of C2 was dropped" in a.locator("#toast").inner_text()))
+          eventually(lambda: on_disk() == [(1, "from A"), (3, "half a thought, finished"), (4, "raced in"), (5, "typed as the race ran")]))
+    check("with a word about it", True, eventually(lambda: "your edit of C2 was dropped" in a.locator("#toast").inner_text()))
 
     # a comment restored with u after its deletion landed keeps its number through a merge
     jump(a, "c1")
     a.keyboard.press("Backspace"); a.keyboard.press("Enter")
-    check("the deletion lands", True, wait_for(lambda: (1, "from A") not in on_disk()))
+    check("the deletion lands", True, eventually(lambda: (1, "from A") not in on_disk()))
     race["pending"] = {"text": "meanwhile"}
     a.keyboard.press("u")
     check("the restore lands under its old number, beside what the other page wrote meanwhile", True,
-          wait_for(lambda: (1, "from A") in on_disk() and (6, "meanwhile") in on_disk()))
+          eventually(lambda: (1, "from A") in on_disk() and (6, "meanwhile") in on_disk()))
 
     # a read of the file that A began on the hub's word of its own save answers after A's next save landed: A does not
     # merge that older file over what it saved since
     stalled = race["stalled"] = []
     comment(a, "about to be edited", 20)
-    check("A goes to read the file on the hub's word of its own save", True, wait_for(lambda: bool(stalled)))
+    check("A goes to read the file on the hub's word of its own save", True, eventually(lambda: bool(stalled)))
     race["stalled"] = None
     jump(a, "c7")
     a.keyboard.press("e")
     a.keyboard.press("End")
     a.keyboard.type(", edited as the read hung")
     a.keyboard.press("Control+Enter")
-    check("A's edit lands", True, wait_for(lambda: (7, "about to be edited, edited as the read hung") in on_disk()))
+    check("A's edit lands", True, eventually(lambda: (7, "about to be edited, edited as the read hung") in on_disk()))
     for route, answer in stalled:
         route.fulfill(response=answer)
-    wait_for(lambda: a.evaluate("SYNC === null"))
+    eventually(lambda: a.evaluate("SYNC === null"))
     check("the late read leaves A's edit as it landed", True, "about to be edited, edited as the read hung" in texts(a))
     a.unroute(f"**/{out.name}.state.json")
 
@@ -1706,10 +1693,10 @@ def two_tabs(w: World) -> None:
           (b.locator(".fcard.viewed").count(), "viewed" in json.loads(state.read_text())))
     a2.locator('.fcard[data-key="0:a.txt"] .fhead input').uncheck()
     check("unticking it in one tab unticks it in the other within a poll", True,
-          wait_for(lambda: a.locator(".fcard.viewed").count() == 0 and not a.locator('.fcard[data-key="0:a.txt"] .fhead input').is_checked()))
+          eventually(lambda: a.locator(".fcard.viewed").count() == 0 and not a.locator('.fcard[data-key="0:a.txt"] .fhead input').is_checked()))
     # the two tabs of one browser also share the local copy; review state still flows between them through the file
     comment(a2, "from the second tab", 24)
-    check("a comment from a second tab of the same browser reaches the first", True, wait_for(lambda: "from the second tab" in texts(a)))
+    check("a comment from a second tab of the same browser reaches the first", True, eventually(lambda: "from the second tab" in texts(a)))
     a2.close()
 
     # a state file that still carries viewed marks, from before they were the browser's, hands them over once
@@ -1722,12 +1709,12 @@ def two_tabs(w: World) -> None:
     c.locator('.fcard[data-key="0:a.txt"] .fhead input').uncheck()
     comment(c, "from a third browser", 17)
     check("and its next save writes the file without them", True,
-          wait_for(lambda: "from a third browser" in [t for _, t in on_disk()] and "viewed" not in json.loads(state.read_text())))
+          eventually(lambda: "from a third browser" in [t for _, t in on_disk()] and "viewed" not in json.loads(state.read_text())))
     third.close()
 
     # a merge changes nothing on screen but the annotation it brought: the row under the header stays the same
     # element at the same place, and a fetch that finds the file unchanged touches nothing at all
-    check("A shows everything the file holds", True, wait_for(lambda: sorted(texts(a)) == sorted(t for _, t in on_disk())))
+    check("A shows everything the file holds", True, eventually(lambda: sorted(texts(a)) == sorted(t for _, t in on_disk())))
     a.locator('tbody.hunk[data-key="0:a.txt"][data-hi="1"]').evaluate("el => el.scrollIntoView()")
     drawn(a)
     top_before = a.evaluate("""() => {
@@ -1747,7 +1734,7 @@ def two_tabs(w: World) -> None:
     a.wait_for_timeout(4500)   # two polls of a file that did not change
     check("a fetch that finds the file unchanged touches nothing on the page", 0, a.evaluate("window.mutations"))
     comment(b, "from B, above what A reads", 18)
-    check("B's comment reaches A", True, wait_for(lambda: "from B, above what A reads" in texts(a)))
+    check("B's comment reaches A", True, eventually(lambda: "from B, above what A reads" in texts(a)))
     # to within a pixel: the scroll offset snaps to whole pixels while a row's top is fractional
     check("the row A was reading is the same element at the same place; the hunk that took the comment and the untouched card's note were not rebuilt",
           (True, True, True, True),
@@ -1759,7 +1746,7 @@ def two_tabs(w: World) -> None:
     # a seen mark is review state too, and crosses the same way
     b.keyboard.press("a")
     b.keyboard.press("r")
-    check("a note marked seen in one browser folds in the other", True, wait_for(lambda: a.locator('.fcard[data-key="0:b.txt"] .abox.seen').count() == 1))
+    check("a note marked seen in one browser folds in the other", True, eventually(lambda: a.locator('.fcard[data-key="0:b.txt"] .abox.seen').count() == 1))
 
     # the case the browser's own scroll anchoring cannot hold: the thing right under the header is a comment
     # row, which the merge makes again, while a new comment lands above it. The code row above the comment
@@ -1773,7 +1760,7 @@ def two_tabs(w: World) -> None:
     }}""")
     drawn(a)
     comment(b, "from B, higher up", 17)
-    check("B's higher comment reaches A", True, wait_for(lambda: "from B, higher up" in texts(a)))
+    check("B's higher comment reaches A", True, eventually(lambda: "from B, higher up" in texts(a)))
     check("and the row under the header stays where it was, though a comment landed above it and the one below it was redrawn", True,
           abs(a.evaluate('document.querySelector(\'[data-probe="above"]\').getBoundingClientRect().top') - top_before) < 1)
 
@@ -1784,7 +1771,7 @@ def two_tabs(w: World) -> None:
     a.keyboard.type(" (still typing)")
     jump(b, f"c{cid}")
     b.keyboard.press("Backspace"); b.keyboard.press("Enter")
-    check("the deletion reaches A while A edits that comment", True, wait_for(lambda: f"C{cid} was deleted in another tab" in a.locator("#toast").inner_text()))
+    check("the deletion reaches A while A edits that comment", True, eventually(lambda: f"C{cid} was deleted in another tab" in a.locator("#toast").inner_text()))
     editor = a.locator(".cbox[data-editing]")
     check("the editor is still open, as a new comment, with the text", (1, None, True),
           (editor.count(), editor.get_attribute("data-existing-id"), editor.locator("textarea").input_value().endswith("(still typing)")))
@@ -1806,7 +1793,7 @@ def heartbeat(w: World) -> None:
     page.clock.install()
     page.goto(url)
     page.wait_for_selector("tbody.hunk")
-    until(lambda: page.wait_for_timeout(50) or fetches, "the look a page makes once its stream has opened")
+    until(lambda: fetches, "the look a page makes once its stream has opened")
     page.wait_for_timeout(500)   # any look past that one
     before = len(fetches)
     for _ in range(30):
@@ -1814,7 +1801,7 @@ def heartbeat(w: World) -> None:
         page.wait_for_timeout(60)
     check("a page the hub serves fetches its file not once in a minute of nothing changing", 0, len(fetches) - before)
     page.evaluate("dispatchEvent(new Event('focus'))")
-    settles("a tab coming to the front fetches at once", before + 1, lambda: page.wait_for_timeout(50) or len(fetches))
+    settles("a tab coming to the front fetches at once", before + 1, lambda: len(fetches))
     page.close()
 
 

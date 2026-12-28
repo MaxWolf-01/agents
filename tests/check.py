@@ -42,12 +42,24 @@ second alone has taken twenty. The hub's own look at everything (container-hub, 
 stand in for an event that was missed; a tab opening a silent stream anew (container-hub-streams.js, 45 s) comes sooner."""
 
 
+browsers: list = []
+"""A session with each browser running that chromium() launched."""
+
+
+def pause() -> None:
+    """The moment between two looks at what is waited for. Playwright runs the test's handlers, of a route or of an event,
+    only inside a call of it, so each browser gets one."""
+    time.sleep(0.05)
+    for session in browsers:
+        session.send("Browser.getVersion")
+
+
 def settles(what: str, expected, read: Callable[[], object], within: float = PATIENCE) -> None:
     """check() on what read() returns once it equals expected, or at the deadline: for a page or a process that
     gets there a moment after the action that moves it."""
     deadline = time.monotonic() + within
     while (actual := read()) != expected and time.monotonic() < deadline:
-        time.sleep(0.05)
+        pause()
     check(what, expected, actual)
 
 
@@ -57,7 +69,7 @@ def until(read: Callable[[], object], what: str, within: float = PATIENCE):
     while not (got := read()):
         if time.monotonic() > deadline:
             raise RuntimeError(f"gave up waiting for {what}")
-        time.sleep(0.05)
+        pause()
     return got
 
 
@@ -184,11 +196,14 @@ def chromium(playwright, **launch):
 
     exe = os.environ.get("CHROMIUM") or shutil.which("chromium")
     try:
-        return playwright.chromium.launch(executable_path=exe, **launch)
+        browser = playwright.chromium.launch(executable_path=exe, **launch)
     except Error as e:
         if exe or "Executable doesn't exist" not in str(e):
             raise
         raise Skip("no Chromium: `playwright install chromium-headless-shell` fetches Playwright's, $CHROMIUM names one, or one is on PATH") from None
+    browsers.append(session := browser.new_browser_cdp_session())
+    browser.on("disconnected", lambda _: browsers.remove(session))
+    return browser
 
 
 # --- properties
