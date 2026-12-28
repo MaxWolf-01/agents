@@ -674,7 +674,7 @@ try:
     w.opened(opened, READER)
     w.registered(READER)
     w.hub.own_code = script_module.own_code(w.hub.programs)
-    code_dirs = {str(p.parent) for p in w.hub.own_code.files}
+    code_dirs = {str(w.hub.script.page), *(str(p.parent) for p in w.hub.own_code.files)}
     added = []
 
     class FewWatches(Inotify):
