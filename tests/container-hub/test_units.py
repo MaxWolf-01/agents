@@ -14,6 +14,7 @@ import pytest
 
 from fakes import NO_COMMIT, SELF_STARTED, InProcess, diffview_page, page, served, ticket, ticket_text
 from hub_checks import NOVICE, ORCHESTRATOR, SPIKER, STRANGER, TREE, WORKER, epoch, line, said, titled, transcript_of, values, written
+from hub.disk import RETRY_FIRST
 
 RETIRER = "ffffffff-0000-4000-8000-000000000006"
 LATECOMER = "cdcdcdcd-0000-4000-8000-000000000008"  # renders its session page late
@@ -45,7 +46,7 @@ def test_a_page_goes_to_the_unit_of_the_session_that_opened_it(w: InProcess, alp
 
 def test_a_second_open_of_a_page_brings_the_same_member_forward(w: InProcess, alpha: Path) -> None:
     first = w.opened(page(alpha / "agent/show/csv-import/index.html"), WORKER)
-    w.hub.mark("close", {"unit": WORKER, "id": first["id"]})
+    w.hub.kept.mark("close", {"unit": WORKER, "id": first["id"]})
     assert w.member_of(first)["closed"] is True, "a closed page stays a member"
     again = w.opened(alpha / "agent/show/csv-import/index.html", WORKER)
     assert values(again, "action", "id") == ("reopened", first["id"])
@@ -142,7 +143,7 @@ def test_a_session_page_under_an_account_that_is_a_link_heads_its_unit(w: InProc
     page(kept / "index.html")
     page(kept / "agent-repo", f"{alpha / 'agent'}\n")
     record = page(kept / "session.md", "---\nsession: x\n---\n\n# Spike\n")
-    assert w.hub.servable(record), "/f/ serves what the page is rendered from, opened or not"
+    assert w.hub.serving.servable(record), "/f/ serves what the page is rendered from, opened or not"
     opened = w.opened(w.home / ".claude-linked/session-pages" / SPIKER / "index.html")
     assert (opened["unit"], w.member_of(opened)["kind"]) == (SPIKER, "session")
 
@@ -154,9 +155,9 @@ def test_a_page_in_a_sessions_own_show_is_a_page_of_the_unit_like_any_other(w: I
     assert w.clicked(kept / "show/proxy/index.html", WORKER)["unit"] == WORKER, "clicked in another unit's page, it joins that unit"
     committed = w.opened(page(alpha / f"agent/sessions/{STRANGER}/show/figure.html"), STRANGER)
     assert values(w.member_of(committed), "kind", "title") == ("show", "figure.html"), "one committed into the agent repo too"
-    filed = w.hub.load(ORCHESTRATOR)
+    filed = w.hub.kept.load(ORCHESTRATOR)
     next(m for m in filed["members"] if m["id"] == shown["id"]).update(kind="session", title="session x")
-    w.hub.save(filed)
+    w.hub.kept.save(filed)
     w.opened(kept / "show/proxy/index.html", ORCHESTRATOR)
     assert values(w.member_of(shown), "kind", "title") == ("show", "proxy/index.html"), "one an older hub filed as the session page, once opened"
 
@@ -179,7 +180,7 @@ def test_a_units_session_page_lists_every_page_of_the_unit(w: InProcess, alpha: 
       </ol></section></aside></main>""")
     w.opened(session_page, STRANGER)
     stray = w.opened(stray_path := page(w.home / "notes/stray.html"), STRANGER)
-    w.hub.mark("close", {"unit": STRANGER, "id": stray["id"]})
+    w.hub.kept.mark("close", {"unit": STRANGER, "id": stray["id"]})
     w.clock.tick()
     aside = w.opened(aside_path := page(w.home / "notes/aside.html"), STRANGER)  # opened after stray, though named before it
     pages, app = w.view(STRANGER)["pages"], "https://example.invalid/app?x=1&y=2"
@@ -205,7 +206,7 @@ def test_a_page_no_session_opened_lands_with_the_loose_pages(w: InProcess, alpha
     unit = w.view(loose["unit"])
     assert (loose["unit"], w.number("loose"), *values(unit, "title", "resume", "state", "account")) == ("loose", None, "loose pages", "", None, None)
     assert unit["session_page"]["url"] == "/pages/loose"
-    assert 'id="artefacts"' in w.hub.stand_in_page(unit).decode(), "with the column the hub tab fills"
+    assert 'id="artefacts"' in w.hub.serving.stand_in_page(unit).decode(), "with the column the hub tab fills"
     eta = w.repo("eta", [("lonely", None, STRANGER)])
     w.opened(page(eta / "agent/show/lonely/index.html"))
     w.view("loose")
@@ -309,7 +310,7 @@ def test_an_agents_lane_overrides_it_until_an_agent_names_another(w: InProcess) 
 
 def test_a_lane_there_is_none_of_is_refused_naming_the_lanes(w: InProcess) -> None:
     body = {"target": str(page(w.home / "notes/scratch.html")), "session": ORCHESTRATOR, "lane": "diff"}
-    status, answer = w.hub.open_page(body, w.origins, from_page=False)
+    status, answer = w.hub.serving.open_page(body, w.origins, from_page=False)
     assert status == 400 and "session, concept, output, code" in answer["error"]
 
 
@@ -340,22 +341,22 @@ def test_a_tickets_recorded_code_ranges_render_when_opened_without_its_agent_ran
     recorded(agent, "map-columns", "code@1a1a1a1..2b2b2b2", "agent@3c3c3c3..4d4d4d4")
     # what the hub cached before it left agent ranges out: one page of both ranges, keyed by both
     old = hashlib.sha1(f"{alpha}@1a1a1a1..2b2b2b2 {agent}@3c3c3c3..4d4d4d4".encode()).hexdigest()[:8]
-    page(w.hub.STATE / "diffs" / f"map-columns-{old}.html", "stale render")
-    rendered, status, _ = w.hub.render_diff(agent / "tickets", "map-columns")
+    page(w.hub.kept.state / "diffs" / f"map-columns-{old}.html", "stale render")
+    rendered, status, _ = w.hub.serving.render_diff(agent / "tickets", "map-columns")
     assert (status, w.renders) == (200, [[f"{alpha.resolve()}@1a1a1a1..2b2b2b2"]])
     assert "stale render" not in rendered.read_text()
-    assert w.hub.render_diff(agent / "tickets", "map-columns")[0] == rendered and len(w.renders) == 1, "a range is rendered once"
+    assert w.hub.serving.render_diff(agent / "tickets", "map-columns")[0] == rendered and len(w.renders) == 1, "a range is rendered once"
 
 
 def test_a_ticket_with_no_code_range_recorded_has_no_diff_to_render(w: InProcess, alpha: Path) -> None:
     agent = alpha / "agent"
     recorded(agent, "drop-zone", "agent@3c3c3c3..4d4d4d4")
-    assert [w.hub.render_diff(agent / "tickets", slug)[1] for slug in ("drop-zone", "csv-import")] == [404, 404]
+    assert [w.hub.serving.render_diff(agent / "tickets", slug)[1] for slug in ("drop-zone", "csv-import")] == [404, 404]
 
 
 def test_a_recorded_range_diffview_cannot_render_answers_why(w: InProcess, alpha: Path) -> None:
     recorded(alpha / "agent", "map-columns", f"code@1a1a1a1..{NO_COMMIT}")
-    rendered, status, why = w.hub.render_diff(alpha / "agent/tickets", "map-columns")
+    rendered, status, why = w.hub.serving.render_diff(alpha / "agent/tickets", "map-columns")
     assert (rendered, status) == (None, 502) and NO_COMMIT in why
 
 
@@ -412,11 +413,11 @@ def test_a_unit_says_why_its_sessions_jobs_could_not_be_read_over_those_last_rea
     def refused() -> list[dict]:
         raise ChildProcessError("job: running: sed and perl have to be on PATH")
 
-    lists, hub.listed_jobs = hub.listed_jobs, refused
+    lists, hub.sources.listed_jobs = hub.sources.listed_jobs, refused
     waiting.job("late-build", NOVICE, waits=False, command="make late", started="2026-10-12T13:29:00+00:00")
     assert (waits(waiting, NOVICE), waiting.view(NOVICE)["jobs_unread"]) == (RUNNING, "job: running: sed and perl have to be on PATH")
-    hub.listed_jobs = lists
-    waiting.clock.tick(hub.RETRY_FIRST)
+    hub.sources.listed_jobs = lists
+    waiting.clock.tick(RETRY_FIRST)
     assert (waits(waiting, NOVICE), waiting.view(NOVICE)["jobs_unread"]) == ([*RUNNING, ("late-build", "make late", False)], None)
 
 
@@ -435,17 +436,17 @@ def releasable(w: InProcess, session: str) -> Path:
 
 def test_a_session_moves_to_another_host_only_once_its_jobs_have_ended(waiting: InProcess) -> None:
     hub, release = waiting.hub, releasable(waiting, NOVICE)
-    status, answer = hub.release({"to": "laptop", "unit": NOVICE})
+    status, answer = hub.moves.release({"to": "laptop", "unit": NOVICE}, hub.units.units_as)
     assert (status, answer["error"], release.exists()) == (409, "jobs of its own still run on this host: backend-wait, make-1a2b3c, "
                                                            "review-watch (runs until it is stopped), docs-survey", False)
     waiting.ended(NOVICE)
     for name in ("backend-wait", "make-1a2b3c", "docs-survey"):
         waiting.job(name, NOVICE, waits=False, ended=True)
-    status, answer = hub.release({"to": "laptop", "unit": NOVICE})
+    status, answer = hub.moves.release({"to": "laptop", "unit": NOVICE}, hub.units.units_as)
     assert (status, answer["error"], release.exists()) == (
         409, "a job of its own still runs on this host: review-watch (runs until it is stopped)", False), "one that ended too"
     waiting.job("review-watch", NOVICE, waits=False, ended=True)
-    status, answer = hub.release({"to": "laptop", "unit": NOVICE})
+    status, answer = hub.moves.release({"to": "laptop", "unit": NOVICE}, hub.units.units_as)
     assert (status, [r["unit"] for r in answer["released"]], json.loads(release.read_text())["to"]) == (200, [NOVICE], "laptop")
 
 
@@ -453,8 +454,8 @@ def test_a_session_whose_jobs_cannot_be_read_moves_nowhere(waiting: InProcess) -
     def refused() -> list[dict]:
         raise ChildProcessError("job: broken")
 
-    release, waiting.hub.listed_jobs = releasable(waiting, NOVICE), refused
-    status, answer = waiting.hub.release({"to": "laptop", "unit": NOVICE})
+    release, waiting.hub.sources.listed_jobs = releasable(waiting, NOVICE), refused
+    status, answer = waiting.hub.moves.release({"to": "laptop", "unit": NOVICE}, waiting.hub.units.units_as)
     assert (status, answer["error"], release.exists()) == (409, "whether a job of its own still runs could not be read: job: broken", False)
 
 
@@ -464,15 +465,15 @@ def test_a_session_whose_jobs_cannot_be_read_moves_nowhere(waiting: InProcess) -
 def test_a_file_dropped_into_a_units_box_is_saved_where_its_session_can_read_it(w: InProcess) -> None:
     w.opened(page(w.home / "notes/answering.html"), WORKER)
     screenshot = b"\x89PNG\r\n\x1a\n not really a png"
-    status, answer = w.hub.drop(WORKER, "Screenshot from today.png", screenshot)
+    status, answer = w.hub.panes.drop(WORKER, "Screenshot from today.png", screenshot)
     saved = Path(answer["path"])
     assert (status, saved.parent, saved.read_bytes()) == (200, w.home / ".cache/container-hub/drops" / WORKER, screenshot)
     assert saved.name.endswith("-Screenshot-from-today.png"), "under its own name, typed bare"
-    assert w.hub.drop(WORKER, "Screenshot from today.png", screenshot)[1]["path"] != str(saved), "a second of the name is kept beside it"
+    assert w.hub.panes.drop(WORKER, "Screenshot from today.png", screenshot)[1]["path"] != str(saved), "a second of the name is kept beside it"
 
 
 def test_a_file_dropped_for_a_unit_there_is_none_of_is_refused(w: InProcess) -> None:
-    assert [w.hub.drop(key, "x.png", b"x")[0] for key in ("no-such-unit", "..")] == [404, 404]
+    assert [w.hub.panes.drop(key, "x.png", b"x")[0] for key in ("no-such-unit", "..")] == [404, 404]
     assert not list((w.home / ".cache").rglob("*x.png"))
 
 
@@ -486,7 +487,7 @@ def test_a_link_to_what_the_hub_does_not_serve_gives_its_path_to_copy(w: InProce
     secret = page(w.home / ".ssh/id_ed25519", "not a page")
     assert w.clicked(secret, WORKER)["copy"] == str(secret), "a file no agent opened, outside every agent directory"
     assert w.clicked(note.parent, WORKER)["copy"] == str(note.parent), "a directory"
-    copies = lambda *targets: w.hub.copying({"targets": list(targets)}, w.origins)
+    copies = lambda *targets: w.hub.serving.copying({"targets": list(targets)}, w.origins)
     assert copies(f"file://{note.parent}", str(secret), w.member_of(shown)["url"], str(w.home / "gone")) == (
         200, {"copies": [f"file://{note.parent}", str(secret)]}), "the hub tab hears so beforehand"
     beside = [str(page(note.parent / name, "x")) for name in ("other.html", "notes.md", "chart.png", "data.json", ".env", "style.css")]

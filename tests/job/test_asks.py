@@ -110,7 +110,7 @@ class Desk:
         self.tmux("switch-client", "-c", self.client, "-t", f"={session}")
 
     def types(self, *keys: str) -> None:
-        for key in keys:  # one at a time: tmux takes a burst for a paste, which passes its key tables by
+        for key in keys:  # one at a time: a tmux before 3.8 takes a burst for a paste, which passes its key tables by
             self.tmux("send-keys", "-t", "=max:", key)
             time.sleep(0.05)
 

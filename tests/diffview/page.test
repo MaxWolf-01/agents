@@ -345,6 +345,7 @@ def history(w: World) -> None:
           (3, ["notes.txt"] * 3), (page.locator("#commits .hc").count(), page.locator("#commits .hc-file .hc-p").all_inner_texts()))
 
     commit("late: line 25").click()
+    page.locator("#commits .hc.sel", has_text="late: line 25").wait_for()
     check("one commit selected shows its own change", (["n 25 late"], ["late: line 25"]), (added(), selected()))
     page.keyboard.press("j")
     page.keyboard.press("F")
@@ -1977,7 +1978,7 @@ def images(w: World) -> None:
     view = lambda path: card(path).locator(".imgview").get_attribute("class")
     at = lambda *points: pixels(browser, stage.screenshot(), points)
     inside, outside = (160, 110), (5, 150)
-    page.keyboard.press("i")                  # 2-up → swipe
+    page.keyboard.press("l")                  # 2-up → swipe
     page.keyboard.press("}")
     swiped_new = at(inside)[0]
     page.keyboard.press("{")
@@ -1987,7 +1988,7 @@ def images(w: World) -> None:
     check("] moves the slider one step toward the new version", "10", slider.input_value())
     check("the view is the page's: another image follows it, one with a single version stays 2-up", (True, True),
           ("swipe" in view("wide.png"), "twoup" in view("added.png")))
-    page.keyboard.press("i")                  # → onion skin
+    page.keyboard.press("l")                  # → onion skin
     check("the slider keeps its place across views", "10", slider.input_value())
     page.keyboard.press("{")
     check("onion skin at its old end shows the old version", True, near(at(inside)[0], blue))

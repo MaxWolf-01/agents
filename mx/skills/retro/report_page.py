@@ -12,7 +12,7 @@ changed in each entry since the newest committed version that differs from it, a
 across every committed version. Comments typed on the page are kept beside it, in
 `<page>.state.json`, which the container hub writes; a state file found there is baked in, so the page
 shows its comments read-only anywhere. Where `prompting.json` stands beside the report, as a run leaves it, what it
-holds of a month of max's messages opens the page, each bar opening the messages behind it and each line an example.
+holds of a month of the user's messages opens the page, each bar opening the messages behind it and each line an example.
 
 Example:
 
@@ -25,6 +25,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
@@ -34,6 +35,9 @@ import tyro
 from markdown_it import MarkdownIt
 from typing import Annotated
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "show"))
+import house_css  # noqa: E402
+
 # ---------------------------------------------------------------------------------------------------
 # Area mapping. An entry's area is the commonest area among the paths it cites in Files and Cause
 # (the whole entry when those cite none); a bare `:123` line reference counts toward the path before
@@ -41,7 +45,7 @@ from typing import Annotated
 
 # Matched against a cited path (its `:line` suffix stripped), first match wins. `\1` takes a group.
 AREA_RULES: list[tuple[str, str]] = [
-    (r"container-hub", "hub"),
+    (r"container-hub|^mx/hub/", "hub"),
     (r"^mx/skills/([^/]+)/", r"\1"),
     (r"^mx/hooks/", "mx hooks"),
     (r"^mx/(?:bin|services)/([^/]+)", r"\1"),
@@ -394,8 +398,8 @@ STATE_TIPS = {
     "taken up": "Taken up: a ticket was filed for it.",
     "fix landed": "Fix landed: a commit addresses it; the next runs read whether it holds.",
     "held": "Held: a landed fix has held since.",
-    "to take up": "To take up: max asked for it to be taken up, in a comment on the page; the next run files its ticket.",
-    "dismissed": "Dismissed by max; returns only on newer evidence.",
+    "to take up": "To take up: you asked for it to be taken up, in a comment on the page; the next run files its ticket.",
+    "dismissed": "Dismissed by you; returns only on newer evidence.",
 }
 
 
@@ -479,7 +483,7 @@ RECORD = re.compile(r"^#### Evidence and references[ \t]*$", flags=re.M)
 
 def entry_body(body: str) -> str:
     """An entry's body as HTML: its top as written, and what stands under its Evidence and references
-    heading folded beneath it, so the sheet opens on the part max reads to rule."""
+    heading folded beneath it, so the sheet opens on the part the user reads to rule."""
     top, *record = RECORD.split(body, maxsplit=1)
     folded = (f'<details class="rec"><summary>Evidence and references</summary>{md.render(record[0])}</details>'
               if record else "")
@@ -697,7 +701,7 @@ def repo_root(report: Path) -> Path:
 
 
 # ---------------------------------------------------------------------------------------------------
-# How max prompts: what `prompting.month` drew up of a month of his messages. The patterns are findings of their own lens.
+# How the user prompts: what `prompting.month` drew up of a month of their messages. The patterns are findings of their own lens.
 
 CHARTS = "prompting.json"  # beside the report
 PROMPTING = "prompting"
@@ -735,7 +739,7 @@ def small_chart(chart: dict, weeks: list[str]) -> str:
 
 
 def said_lines(title: str, lines: list[tuple[str, dict]], of: int | None = None, note: str = "") -> str:
-    """Lines with a bar each, and under each line, folded, an example in his words; empty where no line counts a message."""
+    """Lines with a bar each, and under each line, folded, an example in their words; empty where no line counts a message."""
     if not (top := max((line["n"] for _, line in lines), default=0)):
         return ""
     out = []
@@ -753,7 +757,7 @@ def said_lines(title: str, lines: list[tuple[str, dict]], of: int | None = None,
 
 
 def prompting_block(drawn: dict | None, entries: list[Entry]) -> str:
-    """The part on how max prompts; empty where no message was read, so a report from before it has none."""
+    """The part on how the user prompts; empty where no message was read, so a report from before it has none."""
     if not (drawn or {}).get("messages"):
         return ""
     part = {key: [(names[line["key"]], line) for line in drawn[key]] for key, names in LINES.items()}
@@ -794,17 +798,17 @@ def answered_in(texts: list[str]) -> set[str]:
 
 
 def open_comments(text: str, committed: list[Version], state: dict | None) -> str:
-    """max's comments on the page that are neither deleted nor answered in the report's `text` or any
+    """The user's comments on the page that are neither deleted nor answered in the report's `text` or any
     committed version of it, as markdown grouped by entry, for a run's stages to read."""
     titles = {e.id or e.anchor.upper(): plain(e.title) for e in load(text)[4]}
     answered = answered_in([t for v in committed for t in (v.text, v.message)] + [text])
     pending = [c for c in (state or {}).get("comments", []) if not c.get("deleted") and c["id"] not in answered]
     if not pending:
-        return "No comment of max's on the report's page is open.\n"
+        return "No comment of the user's on the report's page is open.\n"
     by: dict[str, list[dict]] = {}
     for c in pending:
         by.setdefault(c["entry"], []).append(c)
-    out = ["# max's open comments on the report's page"]
+    out = ["# The user's open comments on the report's page"]
     for entry, cs in by.items():
         out += ["", f"## {entry} {titles.get(entry, '(no longer in the report)')}", ""]
         for c in cs:
@@ -838,7 +842,7 @@ def area_filters(areas: Counter[str]) -> str:
 def page_of(text: str, committed: list[Version], saved: dict | None, root: Path, page: Path,
             charts: dict | None = None) -> str:
     """The page at `page` of a report with this `text`, given its committed versions, the comments
-    saved on the page, the root of the repo its artefacts' paths start from and what a run read of how max prompts."""
+    saved on the page, the root of the repo its artefacts' paths start from and what a run read of how the user prompts."""
     title, run_line, intro, sections, entries = load(text)
     by_id = {e.id: e for e in entries if e.id}
     ids = set(by_id)
@@ -872,7 +876,7 @@ def page_of(text: str, committed: list[Version], saved: dict | None, root: Path,
     header = (
         f'<header class="head"><div><h1 class="ttl">{html.escape(title)}</h1>'
         f'<p class="v-meta">{md.renderInline(re.sub(r"[. ]*ids:.*", "", run_line))}</p></div>'
-        f'<span class="tools"><button class="chrome" id="scheme" title="Switch day and night">{SUN}{MOON}</button></span></header>'
+        f'<span class="tools"><button class="chrome" id="scheme" title="Colour scheme">{SUN}{MOON}</button></span></header>'
         + (changes_block(changes, prev_run) if changes else "")
     )
     data = {
@@ -915,9 +919,8 @@ ABOUT = "<p>What a retro found in the work of the agents, the entry that weighs 
 SUN = '<svg class="sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'
 MOON = '<svg class="moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>'
 
-HOUSE_STYLE = Path(__file__).resolve().parent.parent / "show" / "house-style"
-TEMPLATE = Path(__file__).with_name("report_page.html").read_text().replace("__TOKENS__", (HOUSE_STYLE / "tokens.css").read_text()).replace(
-    "__KEYSJS__", (HOUSE_STYLE / "keys.js").read_text())
+TEMPLATE = Path(__file__).with_name("report_page.html").read_text().replace("__TOKENS__", house_css.house_tokens()).replace(
+    "__SCHEMESJS__", house_css.SCRIPTS["schemes"].read_text()).replace("__KEYSJS__", house_css.SCRIPTS["keys"].read_text())
 
 
 def changes_text(text: str, committed: list[Version]) -> str:

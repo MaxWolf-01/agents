@@ -1100,6 +1100,104 @@ timeout 10 tail --pid="$hung_up" -f /dev/null
 check "a --tty job whose pane is closed tells its end" "Job jt-hangup-tty ended with exit 129|done" \
     "$(heard "$scratch/heard" | cut -d'|' -f10)|$("$job" probe | awk '$1 == "jt-hangup-tty" { print $2 }')"
 
+# --- a reminder says when the next one comes
+
+# first_reminder <job> <run or call> [<flag>...]: the first message that the job's agent hears.
+first_reminder() {
+    PATH=$scratch/stand-in:$PATH HEARD=$scratch/$1.heard "$job" "$2" "$1" "${@:3}" -- sleep "6161.$$" >/dev/null
+    until_there "$scratch/$1.heard"
+    cut -d'|' -f2 "$scratch/$1.heard" | sed 's/: `.* shows its output\././'
+}
+# clock <job> <secs>: the time that many seconds after the job's start, with the day where that is another.
+clock() {
+    local at
+    at=$(( $(date -d "$(sed -n 's/^started=//p' "$JOB_STATE_DIR/$1/meta")" +%s) + $2 ))
+    [ "$(date -d "@$at" +%F)" = "$(date +%F)" ] && date -d "@$at" +%H:%M || date -d "@$at" "+%H:%M on %F"
+}
+reminding=()
+JOB_REMIND_CALL_AT=1 first_reminder jt-next-call call --within 0 > "$scratch/next-call" & reminding+=($!)
+JOB_REMIND_AT="5400 1" first_reminder jt-next-run run > "$scratch/next-run" & reminding+=($!)
+JOB_REMIND_AT="1 90000" first_reminder jt-next-day run > "$scratch/next-day" & reminding+=($!)
+JOB_REMIND_AT=1 first_reminder jt-next-none run > "$scratch/next-none" & reminding+=($!)
+JOB_REMIND_AT="1 2 3 600" UNTIL=$scratch/next-answers first_reminder jt-next-passed run > "$scratch/next-passed" & reminding+=($!)
+until_there "$JOB_STATE_DIR/jt-next-passed/meta"
+sleep 4  # past three of its marks
+touch "$scratch/next-answers"
+wait "${reminding[@]}"
+check "the reminder of a call's own mark says when the first of every job's comes, by the job's age and the clock" \
+    "Job jt-next-call is still running, 1 s after it started. The next reminder comes 50 min after it started, at $(clock jt-next-call 3000)." "$(cat "$scratch/next-call")"
+check "so does one of other marks" \
+    "Job jt-next-run is still running, 1 s after it started. The next reminder comes 1 h 30 min after it started, at $(clock jt-next-run 5400)." "$(cat "$scratch/next-run")"
+check "with the day, where that is another" \
+    "Job jt-next-day is still running, 1 s after it started. The next reminder comes 25 h after it started, at $(clock jt-next-day 90000)." "$(cat "$scratch/next-day")"
+check "the last says that it is" "Job jt-next-none is still running, 1 s after it started. This is the last reminder." "$(cat "$scratch/next-none")"
+check "and of marks that passed before one could be told, the latest alone is, so that none names a time that is over" \
+    "Job jt-next-passed is still running, 3 s after it started. The next reminder comes 10 min after it started, at $(clock jt-next-passed 600)." "$(cat "$scratch/next-passed")"
+waits=$(cut -d'|' -f6 "$scratch/jt-next-passed.heard")
+check "which waits to be taken until the next is due, however late it is itself" yes "$([ "$waits" -gt 0 ] && [ "$waits" -le 596 ] && echo yes || echo "$waits s")"
+for each in call run day none passed; do "$job" rm "jt-next-$each" >/dev/null; done
+
+# --- a job whose success nothing waits on
+
+told_why() { "$job" log "$@" | sed -n 's/^-- no message told its end: //p'; }
+stood_in "$job" run jt-pushed --only-failure -- true >/dev/null
+told jt-pushed
+check "a job started with --only-failure sends no message when it exits 0, and job log says so and why" \
+    "|it exited 0, and was started with --only-failure" "$(subjects)|$(told_why jt-pushed)"
+stood_in "$job" run jt-pushed --only-failure -- bash -c 'exit 3' >/dev/null 2>&1
+told jt-pushed
+check "its failure is told, and the log then names no reason" "Job jt-pushed ended with exit 3|" "$(subjects)|$(told_why jt-pushed)"
+check "while the run before it keeps its own" "it exited 0, and was started with --only-failure" "$(told_why jt-pushed --prev)"
+JOB_REMIND_AT="1 30" stood_in "$job" run jt-pushes --only-failure -- bash -c 'until [ -s "$0" ]; do sleep 0.1; done' "$scratch/heard" >/dev/null
+told jt-pushes
+check "it is reminded of as any job, and still not told of when it exits 0" "Job jt-pushes is still running" "$(subjects)"
+check "and the loss of its runner is told" "$(lost jt-push-killed)" "$(killed jt-push-killed run --only-failure)"
+
+# --- a wait that became a job
+
+# Each call below waits for the same job and is named by the text beside it; `job` runs the wait by its path, as only the
+# text is read.
+stood_in "$job" run jt-w -- "$scratch/until-there" "$scratch/w-ends" >/dev/null
+stood_in "$job" run jt-w-push --only-failure -- "$scratch/until-there" "$scratch/w-ends" >/dev/null
+for how in "" --only-failure; do
+    stood_in "$job" run "jt-w-fails$how" $how -- bash -c '"$0" "$1"; exit 3' "$scratch/until-there" "$scratch/w-ends" >/dev/null
+done
+"$job" run jt-w-strange -- "$scratch/until-there" "$scratch/w-ends" >/dev/null
+waits=()
+# as_a_job <job> <waits for> <the shell's text>
+as_a_job() {
+    stood_in "$job" call "$1" --within 0 --as "$3" -- "$job" wait "$2" > "$scratch/$1.said" &
+    waits+=($!)
+}
+as_a_job jt-w-plain jt-w 'job wait jt-w --deadline 600'
+as_a_job jt-w-shown jt-w $'cd /tmp && timeout 90 job wait jt-w 2>&1 | grep -E "^a|;b" | tail -3; echo "exit $?"\njob log jt-w 5 >/dev/null'
+as_a_job jt-w-both jt-w 'job wait jt-w; job wait jt-pushed'
+as_a_job jt-w-failure jt-w-fails 'job wait jt-w-fails'
+as_a_job jt-w-push-failure jt-w-fails--only-failure 'job wait jt-w-fails--only-failure'
+PATH="$PATH:$(dirname "$job")" stood_in "$job" call jt-w-bare --within 0 -- job wait jt-w >/dev/null &
+waits+=($!)
+as_a_job jt-w-tail jt-w 'job wait jt-w; tail --pid=1 -f /dev/null'
+as_a_job jt-w-then jt-w 'job wait jt-w && make deploy'
+as_a_job jt-w-beside jt-w 'job wait jt-w & make deploy'
+as_a_job jt-w-inside jt-w 'job wait jt-w | tail -n $(make deploy)'
+as_a_job jt-w-into jt-w 'job wait jt-w > waited'
+as_a_job jt-w-quoted jt-w "echo 'job wait jt-w'"
+as_a_job jt-w-comment jt-w $'job wait jt-w # it\'s up\nmake deploy # it\'s out'
+as_a_job jt-w-on-push jt-w-push 'job wait jt-w-push'
+as_a_job jt-w-on-strange jt-w-strange 'job wait jt-w-strange'
+stood_in "$job" call jt-w-early --within 0 --as 'job wait jt-w --deadline 1' -- "$job" wait jt-w --deadline 1 >/dev/null
+wait "${waits[@]}"
+told jt-w-early
+check "a wait that ended before its job did is told" "Job jt-w-early ended with exit 5" "$(subjects)"
+touch "$scratch/w-ends"
+for each in jt-w jt-w-{push,fails,fails--only-failure,strange,plain,shown,both,failure,push-failure,bare,tail,then,beside,inside,into,quoted,comment,on-push,on-strange}; do told "$each"; done
+check "a wait that became a job is not told of beside the end it saw; it is where its call did more than wait and show, or where nobody else tells the agent that end" \
+    "$( (printf 'Job %s ended with exit 0\n' jt-w jt-w-{tail,then,beside,inside,into,quoted,comment,on-push,on-strange}
+          printf 'Job %s ended with exit 3\n' jt-w-fails{,--only-failure}) | sort)" "$(subjects | sort)"
+check "and job log says why" "it did nothing but wait for jt-w and jt-pushed, whose own end is told" "$(told_why jt-w-both)"
+check "such a call says which end will be told" "and a message will say when jt-w ends, or when this wait ends first, and before that if it runs long, first after 5 min" \
+    "$(grep -o 'and a message.*' "$scratch/jt-w-plain.said")"
+
 # --- into the pane of a Claude Code session
 
 
@@ -1141,7 +1239,7 @@ told jt-reminded
 check "a job still running at each mark reminds the agent, then tells it the end" \
     'Job jt-reminded is still running, 1 s after it started: `…`. `job log jt-reminded` shows its output.
 Job jt-reminded is still running, 4 s after it started: `…`. `job log jt-reminded` shows its output.
-Job jt-reminded ended with exit 0 after … s: `…`. `job log jt-reminded` shows its output.' "$(heard | sed 's/: `[^`]*`/: `…`/')"
+Job jt-reminded ended with exit 0 after … s: `…`. `job log jt-reminded` shows its output.' "$(heard | sed 's/: `[^`]*`/: `…`/; s/ The next reminder .*//')"
 check "and the reminders of marks after its end go with it" "" "$(pgrep -f "__exec jt-reminded")"
 # jt-marked-beside, started after it, has had its own reminder by the time jt-until-stopped is stopped.
 JOB_REMIND_AT="1 30" as_agent "$job" run jt-until-stopped --until-stopped -- sleep 600 >/dev/null
@@ -1396,6 +1494,19 @@ tmux send-keys -t "=job-jt-ctrlz-asks:" Enter
 told jt-ctrlz-asks
 check "and once the command was continued and has ended, the agent hears of that end alone, with its exit" \
     "4|Job jt-ctrlz-asks ended with exit 4 after … s" "$(exit_in jt-ctrlz-asks)|$(heard | sed 's/: `.*//')"
+# Stopped by a signal where it never asked: Ctrl-Z in the pane goes to the runner then.
+"$job" run jt-stop-asks -- bash -c 'echo $$ > "$0"; stty echo < /dev/tty; read -r -p "answer: " a < /dev/tty' "$scratch/stop-asks" >/dev/null
+await jt-stop-asks "answer:"
+press_ctrlz jt-stop-asks "$(runner jt-stop-asks)"
+"$job" run jt-stop-plain -- bash -c 'echo $$ > "$0"; echo ready; while :; do sleep 0.1; done' "$scratch/stop-plain" >/dev/null
+await jt-stop-plain ready
+kill -STOP "$(cat "$scratch/stop-plain")"
+for how in asks plain; do
+    state=$(ps -o state= -p "$(cat "$scratch/stop-$how")")
+    "$job" stop "jt-stop-$how" >/dev/null 2>&1
+    check "job stop ends a stopped command with the exit it makes of the TERM: $how" "T|0|143" "$state|$?|$(exit_in "jt-stop-$how")"
+    "$job" rm "jt-stop-$how" >/dev/null
+done
 # A call with no window is a spawned session's, which no message reaches.
 asked=$(as_agent timeout 20 "$job" call jt-call-asks-spawned --no-window -- bash -c 'read -r a < /dev/tty')
 check "a call with no window whose command waits for input returns at once, and promises no message" \
@@ -1403,13 +1514,17 @@ check "a call with no window whose command waits for input returns at once, and 
 "$job" rm jt-call-asks-spawned >/dev/null
 
 promised() { sed 1d; } # what a run says under its first line
-check "a run says the same, by its own first mark" "a message will say when it ends, and before that if it runs long, first after 1 h" \
+check "a run says the same, by its own first mark" "a message will say when it ends, and before that if it runs long, first after 50 min" \
     "$(as_agent "$job" run jt-promised -- sleep 6158 | promised)"
+check "which is when the reminder is due" 50 "$(minutes_left jt-promised)"
+check "one started with --only-failure promises word of a failure" "a message will say if it fails, and before that if it runs long, first after 50 min" \
+    "$(as_agent "$job" run jt-promised-failure --only-failure -- sleep 6158 | promised)"
 check "one that runs until it is stopped says that its end will be told" "a message will say when it ends" \
     "$(as_agent "$job" run jt-promised-server --until-stopped -- sleep 6158 | promised)"
 check "and one of a session that ran unattended promises none" "" "$(MX_SPAWNED=1 as_agent "$job" run jt-promised-spawned -- sleep 6158 | promised)"
 "$job" rm jt-promised-spawned >/dev/null
 "$job" rm jt-promised >/dev/null
+"$job" rm jt-promised-failure >/dev/null
 "$job" rm jt-promised-server >/dev/null
 
 # --- an end the agent has been shown

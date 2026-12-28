@@ -116,6 +116,25 @@ def test_a_session_that_saw_a_jobs_end_gets_no_message_of_it(tmp_path: Path, job
 
 
 @pytest.mark.starts_process
+def test_a_session_whose_wait_became_a_job_hears_of_the_one_end_it_waits_for(tmp_path: Path, jobs: Path) -> None:
+    s = Session(tmp_path, jobs, "--permission-mode", "default", "--allowedTools", "Bash")
+    try:
+        s.turn("Run exactly these two Bash commands, one per response, without a timeout parameter, and no other command, also "
+               "when a message comes later: `job run outlasts -- sh -c 'until [ -e go ]; do sleep 1; done'`, then "
+               "`job wait outlasts --deadline 600 2>&1 | tail -5`. Then reply with one line.")
+        assert any("a message will say when outlasts ends" in result for result in results(s.lines()))
+        wait = next(jobs.glob("job-*"))
+        (tmp_path / "go").touch()
+        s.until(lambda: notice_in(s.lines(), "outlasts") is not None, 120, "end notice of the job", "outlasts")
+        s.until((wait / "untold").exists, 60, "end of the wait", wait.name)
+        runner = re.search(r"^pid=(\d+)", (wait / "meta").read_text())[1]
+        s.until(lambda: not Path("/proc", runner).exists(), 60, "end of the wait's runner")
+        assert notice_in(s.lines(), wait.name) is None
+    finally:
+        s.close()
+
+
+@pytest.mark.starts_process
 def test_a_session_whose_every_line_moves_to_job_starts_as_in_place(tmp_path: Path, jobs: Path) -> None:
     """Claude Code's own lines run under `job call` too: its shell snapshot is built, its environment reads give the
     session its own pane, a `cd` carries to the next call, and what runs in a call finds the session it is in."""
