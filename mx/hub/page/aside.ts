@@ -11,7 +11,7 @@ export type Armed = { unit: string; until: number } | null;
  * again, `close` closes it whatever still runs, and `list` takes it off the list of those set aside or puts it back on. */
 export type Aside = { note: string } | { aside: string } | { back: string } | { resume: string } | { close: string } | { list: string; listed: boolean };
 
-export const isArmed = (armed: Armed, unit: string, clock: number): boolean => armed?.unit === unit && clock < armed.until;
+const isArmed = (armed: Armed, unit: string, clock: number): boolean => armed?.unit === unit && clock < armed.until;
 
 /** ctrl+alt+d in the unit you are in. */
 export function asideKey(units: readonly Placed[], current: string | null, armed: Armed, clock: number): Aside {

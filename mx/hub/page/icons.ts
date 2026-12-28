@@ -55,7 +55,7 @@ export const QUEUE_ICONS = {
 };
 
 /** On where a session runs. */
-export const PLACE_ICONS = {
+const PLACE_ICONS = {
   server: '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',

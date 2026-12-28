@@ -4,6 +4,7 @@ This is my coding agent setup (mainly claude code).
 
 `mx/bin/` holds the commands agents call, `mx/services/` what only a timer or a service runs, and the root `bin/` what only max's machines need, outside the plugin.
 `mx/hub/` is what `mx/bin/container-hub` is made of: modules in the order `mx/test_hub_modules.py` holds, each importing only from those above it.
+`mx/hub/page/` is the hub tab's script. Its modules take values and return values, held by bun tests that call them; `main.ts` and `mount.ts` alone touch the document, and a decision made there can only be tested in a browser.
 A script under `mx/` takes what it needs of a machine as an option, a variable or a config file, never from the dotfiles.
 
 `mx/cli/` is our TypeScript CLI library (`/mx:cli`, TYPESCRIPT.md), and the repo's root is its package: other repos pin a commit of this repo, so a change to what `package.json` exports reaches them at their next bump. A script under `mx/` imports it by relative path, since the marketplace installs `mx/` alone, with no `package.json` or `node_modules`; for the same reason the library imports nothing but what bun has built in.

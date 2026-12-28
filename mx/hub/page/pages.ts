@@ -11,7 +11,7 @@ export type Page = Shown["members"][number];
 export const shown = (m: Pick<Page, "closed">): boolean => !m.closed;
 const own = (net: Net, url: string): string => toHost(net, hostIn(net, url), url);
 /** The review page an agent rendered reads "review", the render of the code ranges the ticket records reads "diff". */
-export const diffLabel = (net: Net, m: Pick<Page, "url">): string => (own(net, m.url).startsWith("/diff?") ? "diff" : "review");
+const diffLabel = (net: Net, m: Pick<Page, "url">): string => (own(net, m.url).startsWith("/diff?") ? "diff" : "review");
 /** A page is named by its artefact; the unit already says which ticket it works on. A diff page's artefact is the ticket's diff, so it is
  * named "review" or "diff" first, which a narrow tab keeps. */
 export const pageTitle = (net: Net, units: readonly Pick<Placed, "unit" | "title">[], m: Pick<Page, "kind" | "url" | "ticket" | "title"> & { group?: string }): string =>

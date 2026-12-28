@@ -9,7 +9,7 @@ export const refuses = (units: readonly Pick<Placed, "refusing">[], href: string
 
 /** The page a link in one of the unit's pages goes to: by the path the session page's line names, else by its address. */
 export const samePage = (origin: string, a: string, b: string): boolean => new URL(a, origin).href.split("#")[0] === new URL(b, origin).href.split("#")[0];
-export const pageOf = (origin: string, pages: readonly Listed[] | undefined, link: { href: string; artefact?: string | undefined }): Listed | null =>
+const pageOf = (origin: string, pages: readonly Listed[] | undefined, link: { href: string; artefact?: string | undefined }): Listed | null =>
   pages?.find((p) => (!!link.artefact && p.artefact === link.artefact) || samePage(origin, p.url, link.href)) ?? null;
 
 type Keys = Pick<MouseEvent, "ctrlKey" | "metaKey" | "shiftKey">;
