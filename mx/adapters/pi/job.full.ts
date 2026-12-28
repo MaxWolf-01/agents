@@ -3,12 +3,13 @@
 // run at once, since a call left running takes job's 30 s window. Run: make test-full-path TESTS=mx/adapters/pi/job.full.ts
 import { afterAll, expect, test } from "bun:test";
 import { Glob } from "bun";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
 import { type Reply, type Request, standInAnthropic, standInModels, textOf } from "../../../hypervisor/extension/tests/stand-in-anthropic.ts";
 
 const REPO = path.resolve(import.meta.dirname, "../../..");
@@ -21,15 +22,19 @@ const ENDED = /Job (\S+) ended with exit 0 after/;
 const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "pi-job-")));
 // Nothing of the session that runs this check, which may be a spawned one, is in what it starts.
 const CLEAN = { PATH: process.env.PATH!, LANG: "C.UTF-8" };
-const tmux = (...args: string[]) => execFileSync("tmux", ["-L", path.basename(dir), ...args], { encoding: "utf8", env: CLEAN });
+// The model answers from this process, which a call that blocks it would keep from answering the other pis: on a busy machine for minutes.
+const ran = promisify(execFile);
+const tmux = async (...args: string[]) => (await ran("tmux", ["-L", path.basename(dir), ...args], { env: CLEAN })).stdout;
+const uv = (what: string) => execFileSync("uv", [what, "dir"], { encoding: "utf8" }).trim();
+const UV = { UV_CACHE_DIR: process.env.UV_CACHE_DIR ?? uv("cache"), UV_PYTHON_INSTALL_DIR: process.env.UV_PYTHON_INSTALL_DIR ?? uv("python") };
 const closing: (() => Promise<void>)[] = [];
 afterAll(async () => {
-  tmux("kill-server");
+  await tmux("kill-server");
   await Promise.all(closing.map((close) => close()));
   rmSync(dir, { recursive: true, force: true });
 });
 // Holds the server open while a check ends its pi's session.
-tmux("-f", "/dev/null", "new-session", "-d", "-s", "server", "sleep", "infinity");
+await tmux("-f", "/dev/null", "new-session", "-d", "-s", "server", "sleep", "infinity");
 
 const userText = (m: Request["messages"][number]) => (m.role === "user" ? textOf(m, false) : "");
 const calls = (messages: Request["messages"]) => messages.filter((m) => m.role === "assistant" && Array.isArray(m.content) && m.content.some((b) => b.type === "tool_use")).length;
@@ -54,7 +59,7 @@ class Pi {
     const github = path.join(pi.home, "repos/github/MaxWolf-01");
     for (const made of [github, pi.work]) mkdirSync(made, { recursive: true });
     symlinkSync(REPO, path.join(github, "agents"));
-    execFileSync(path.join(REPO, "mx/adapters/install"), ["pi"], { env: pi.env(), stdio: "pipe" });
+    await ran(path.join(REPO, "mx/adapters/install"), ["pi"], { env: pi.env() });
     const anthropic = await standInAnthropic((request) => {
       if (ENDED.test(userText(last(request)))) return answer;
       const made = calls(request.messages.slice(request.messages.findLastIndex((m) => userText(m).trim() === "go")));
@@ -68,49 +73,45 @@ class Pi {
   }
 
   env(): Record<string, string> {
-    const uv = (what: string) => execFileSync("uv", [what, "dir"], { encoding: "utf8" }).trim();
-    return {
-      ...CLEAN, HOME: this.home, PI_OFFLINE: "1",
-      UV_CACHE_DIR: process.env.UV_CACHE_DIR ?? uv("cache"), UV_PYTHON_INSTALL_DIR: process.env.UV_PYTHON_INSTALL_DIR ?? uv("python"),
-    };
+    return { ...CLEAN, ...UV, HOME: this.home, PI_OFFLINE: "1" };
   }
 
   /** Starts it in a tmux session of its own, and returns once its editor is drawn. */
   async start(args: string[] = [], more: Record<string, string> = {}): Promise<void> {
     const vars = Object.entries({ ...this.env(), ...more }).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
-    this.pane = tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", `${this.name}${args.length}`, "-x", "150", "-y", "40", "-c", this.work, ...vars,
-      "node", PI, "--model", "stand-in/claude-opus-5-5", ...args).trim();
-    await this.until("its editor", () => this.editor() !== undefined);
+    this.pane = (await tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", `${this.name}${args.length}`, "-x", "150", "-y", "40", "-c", this.work, ...vars,
+      "node", PI, "--model", "stand-in/claude-opus-5-5", ...args)).trim();
+    await this.until("its editor", async () => (await this.editor()) !== undefined);
   }
 
   screen = () => tmux("capture-pane", "-p", "-t", this.pane);
 
-  shown(): string {
+  async shown(): Promise<string> {
     try {
-      return this.screen();
+      return await this.screen();
     } catch {
       return "(it is closed)";
     }
   }
 
   /** The text between the last two rules on the screen, undefined while none are drawn. */
-  editor(): string | undefined {
-    const lines = this.screen().trimEnd().split("\n");
+  async editor(): Promise<string | undefined> {
+    const lines = (await this.screen()).trimEnd().split("\n");
     const rules = lines.flatMap((line, i) => (line.startsWith("─") ? [i] : []));
     return rules.length < 2 ? undefined : lines.slice(rules.at(-2)! + 1, rules.at(-1)).join("\n").trim();
   }
 
-  async until(what: string, check: () => boolean) {
-    for (const end = Date.now() + PATIENCE; !check(); await sleep(100)) {
-      if (Date.now() > end) throw new Error(`${this.name}: ${what} not within ${PATIENCE} ms; the pane reads:\n${this.shown()}`);
+  async until(what: string, check: () => boolean | Promise<boolean>) {
+    for (const end = Date.now() + PATIENCE; !(await check()); await sleep(100)) {
+      if (Date.now() > end) throw new Error(`${this.name}: ${what} not within ${PATIENCE} ms; the pane reads:\n${await this.shown()}`);
     }
   }
 
   async type(text: string) {
-    await this.until("an empty editor", () => this.editor() === "");
-    tmux("send-keys", "-t", this.pane, "-l", text);
-    await this.until("the text typed", () => this.editor() === text);
-    tmux("send-keys", "-t", this.pane, "Enter");
+    await this.until("an empty editor", async () => (await this.editor()) === "");
+    await tmux("send-keys", "-t", this.pane, "-l", text);
+    await this.until("the text typed", async () => (await this.editor()) === text);
+    await tmux("send-keys", "-t", this.pane, "Enter");
   }
 
   toldIn = () => this.requests.find((r) => ENDED.test(userText(last(r))));
@@ -132,7 +133,7 @@ class Pi {
   /** The same, once the turn that made the call is over. */
   async leavesRunningAndRests(): Promise<string> {
     const job = await this.leavesRunning();
-    await this.until("the end of the turn", () => !this.screen().split("\n").some((line) => line.startsWith("─") && line.includes("Working")));
+    await this.until("the end of the turn", async () => !(await this.screen()).split("\n").some((line) => line.startsWith("─") && line.includes("Working")));
     return job;
   }
 
@@ -149,7 +150,7 @@ class Pi {
     return /_([^_]+)\.jsonl$/.exec(file!)![1]!;
   }
 
-  pid = () => Number(tmux("display-message", "-p", "-t", this.pane, "#{pane_pid}"));
+  pid = async () => Number(await tmux("display-message", "-p", "-t", this.pane, "#{pane_pid}"));
 
   inbox(): string[] {
     const at = path.join(this.home, ".local/state/mx/pi-inbox");
@@ -180,7 +181,7 @@ test.concurrent("a pi started from a Claude Code session is the one its calls na
   await pi.type("go");
   await pi.until("the call's result", () => pi.requests.length > 1);
   const said = textOf(last(pi.requests[1]!)).replaceAll("\\n", "\n").replaceAll('\\"', '"');
-  expect(said).toContain(`{"base": "pi", "unattended": false, "pid": ${pi.pid()},`);
+  expect(said).toContain(`{"base": "pi", "unattended": false, "pid": ${await pi.pid()},`);
   expect(said).toContain("in the pane:\nexit 0");
 }, 3 * PATIENCE);
 
@@ -191,14 +192,14 @@ test.concurrent("Escape and a call's timeout end the command it runs", async () 
     await pi.start();
     await pi.type("go");
     await pi.until("the command", () => existsSync(path.join(pi.work, "began")));
-    if (!timeout) tmux("send-keys", "-t", pi.pane, "Escape");
-    await pi.until("the call's end", () => pi.screen().includes(said));
+    if (!timeout) await tmux("send-keys", "-t", pi.pane, "Escape");
+    await pi.until("the call's end", async () => (await pi.screen()).includes(said));
     await pi.until("the command's end", () => existsSync(path.join(pi.work, "ended")));
   }
 }, 3 * PATIENCE);
 
 test.concurrent("a job's end reaches the session mid-turn, before the turn's answer", async () => {
-  const pi = await Pi.of("mid-turn", [ON_WORD, "touch end; sleep 12"]);
+  const pi = await Pi.of("mid-turn", [ON_WORD, "touch end; until [ -n \"$(ls ~/.local/state/mx/pi-inbox)\" ]; do sleep 0.2; done"]);
   await pi.start();
   await pi.type("go");
   const request = await pi.hears(await pi.leavesRunning());
@@ -211,11 +212,11 @@ test.concurrent("a job's end wakes an idle session at once, and leaves the draft
   await pi.start();
   await pi.type("go");
   const job = await pi.leavesRunningAndRests();
-  tmux("send-keys", "-t", pi.pane, "-l", "half typed");
-  await pi.until("the draft", () => pi.editor() === "half typed");
+  await tmux("send-keys", "-t", pi.pane, "-l", "half typed");
+  await pi.until("the draft", async () => (await pi.editor()) === "half typed");
   expect(userText(last(await pi.endsAndTells(job)))).toStartWith(`Job ${job} ended with exit 0 after`);
-  await pi.until("the answer", () => pi.screen().includes("noted"));
-  expect(pi.editor()).toBe("half typed");
+  await pi.until("the answer", async () => (await pi.screen()).includes("noted"));
+  expect(await pi.editor()).toBe("half typed");
   expect(pi.inbox()).toEqual([]);
 }, 3 * PATIENCE);
 
@@ -225,9 +226,9 @@ test.concurrent("a job's end reaches the session behind an open dialog of pi's, 
   await pi.type("go");
   const job = await pi.leavesRunningAndRests();
   await pi.type("/settings");
-  await pi.until("the settings", () => pi.screen().includes("to cancel"));
+  await pi.until("the settings", async () => (await pi.screen()).includes("to cancel"));
   await pi.endsAndTells(job);
-  expect(pi.screen()).toContain("to cancel");
+  expect(await pi.screen()).toContain("to cancel");
 }, 3 * PATIENCE);
 
 test.concurrent("a job's end that came in a turn Escape ends starts no other, and is there at the next prompt", async () => {
@@ -237,8 +238,8 @@ test.concurrent("a job's end that came in a turn Escape ends starts no other, an
   const job = await pi.leavesRunning();
   await pi.until("its message", () => pi.inbox().length === 1);
   const asked = pi.requests.length;
-  tmux("send-keys", "-t", pi.pane, "Escape");
-  await pi.until("the message on the screen", () => ENDED.test(pi.screen()));
+  await tmux("send-keys", "-t", pi.pane, "Escape");
+  await pi.until("the message on the screen", async () => ENDED.test(await pi.screen()));
   await pi.type("what now");
   await pi.until("the next request", () => pi.requests.length > asked);
   const next = pi.requests[asked]!;
@@ -252,7 +253,7 @@ test.concurrent("a job's end reaches the session pi's /new started in the same p
   await pi.type("go");
   const job = await pi.leavesRunningAndRests();
   await pi.type("/new");
-  await pi.until("the new session", () => !pi.screen().includes("done"));
+  await pi.until("the new session", async () => !(await pi.screen()).includes("done"));
   expect((await pi.endsAndTells(job)).messages.length).toBe(1);
 }, 3 * PATIENCE);
 
@@ -262,7 +263,7 @@ test.concurrent("a job's end that a /new session answers with a command waits fo
   await pi.type("go");
   const job = await pi.leavesRunningAndRests();
   await pi.type("/new");
-  await pi.until("the new session", () => !pi.screen().includes("done"));
+  await pi.until("the new session", async () => !(await pi.screen()).includes("done"));
   await pi.endsAndTells(job);
   await pi.until("the command", () => existsSync(path.join(pi.work, "answering")));
   expect(pi.inbox()).toEqual([]);
@@ -272,8 +273,8 @@ test.concurrent("a job that ended while its session was closed reaches it once i
   const pi = await Pi.of("resumed", [ON_WORD]);
   await pi.start();
   await pi.type("go");
-  const [job, session, pid] = [await pi.leavesRunningAndRests(), pi.session(), pi.pid()];
-  tmux("kill-session", "-t", "=resumed0");
+  const [job, session, pid] = [await pi.leavesRunningAndRests(), pi.session(), await pi.pid()];
+  await tmux("kill-session", "-t", "=resumed0");
   await pi.until("the end of the closed pi", () => !existsSync(`/proc/${pid}`));
   writeFileSync(path.join(pi.work, "end"), "");
   await pi.until("the job's message", () => pi.inbox().length === 1);
@@ -295,9 +296,9 @@ test.concurrent("the prompt a session is resumed with is answered though a job's
   const pi = await Pi.of("overtaken", [], undefined, { text: "noted", delay: 5000 });
   await pi.start();
   await pi.type("go");
-  await pi.until("the answer", () => pi.screen().includes("done"));
-  const [session, pid] = [pi.session(), pi.pid()];
-  tmux("kill-session", "-t", "=overtaken0");
+  await pi.until("the answer", async () => (await pi.screen()).includes("done"));
+  const [session, pid] = [pi.session(), await pi.pid()];
+  await tmux("kill-session", "-t", "=overtaken0");
   await pi.until("the end of the closed pi", () => !existsSync(`/proc/${pid}`));
   writeFileSync(path.join(pi.home, ".local/state/mx/pi-inbox", `${session}@${pid}@0@1.json`), JSON.stringify({ id: "1", body: "Job build ended with exit 0 after 1 s" }));
   // pi asks the extensions of its command line about a prompt first, so the message's turn has begun when mx's is asked.
@@ -316,7 +317,7 @@ test.concurrent("a pi killed as it answers a job's end does not hear of it again
   const session = pi.session();
   await pi.endsAndTells(job);
   expect(pi.inbox().length).toBe(1); // taken, and not removed yet
-  process.kill(pi.pid(), "SIGKILL");
+  process.kill(await pi.pid(), "SIGKILL");
   await pi.start(["--session", session]);
   await pi.until("the file's removal", () => pi.inbox().length === 0);
   const asked = pi.requests.length;
@@ -327,7 +328,7 @@ test.concurrent("a pi killed as it answers a job's end does not hear of it again
 
 test.concurrent("a pi without a terminal waits for its call's end, however long it runs, and is promised no message", async () => {
   const pi = await Pi.of("print", ["sleep 32; echo spawned-done"]);
-  const own = { ...pi.env(), TMUX: `${tmux("display-message", "-p", "#{socket_path}").trim()},0,0`, TMUX_PANE: "" };
+  const own = { ...pi.env(), TMUX: `${(await tmux("display-message", "-p", "#{socket_path}")).trim()},0,0`, TMUX_PANE: "" };
   // pi -p reads a piped stdin as more of its prompt, and waits for it to close
   const [code] = await once(spawn("node", [PI, "--model", "stand-in/claude-opus-5-5", "-p", "go"], { cwd: pi.work, env: own, stdio: "ignore", timeout: 2 * PATIENCE }), "exit");
   expect(code).toBe(0);
