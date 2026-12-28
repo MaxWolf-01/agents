@@ -69,6 +69,7 @@ check: packages node_modules $(EXTENSION)/node_modules
 # One test process per fast CPU thread; JOBS=1 runs them one after another. On a CPU with efficiency
 # cores, processes beyond the performance threads use more CPU and finish no sooner. Only such a CPU
 # has cpu_core; on any other, auto gives one per thread.
+# Read once, here: a $(shell) read inside a recipe runs in that recipe's shell, which for a test run asks for room.
 ifeq ($(origin JOBS),undefined)
 JOBS := $(shell taskset -c "$$(cat /sys/devices/cpu_core/cpus 2>/dev/null)" nproc 2>/dev/null || echo auto)
 endif

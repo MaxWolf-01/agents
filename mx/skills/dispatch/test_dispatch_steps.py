@@ -561,13 +561,13 @@ def test_a_spawn_without_a_host_is_handed_to_the_queue_with_what_starts_it_later
 
 
 @pytest.mark.parametrize("code, says", [
-    (255, f"{SLUG} is not started. Without the queue it starts on a machine you name: `hosts place personal` names those with room, and "
+    (255, f"{SLUG} is not started. Without the queue it starts on a machine you name: `hosts place personal --needs gpu` names those with room, and "
           f"`dispatch ctl --host <user@host> spawn {SLUG} …` starts it there"),
     (1, f"`queue add` failed, so {SLUG} is not started")])
 def test_a_spawn_the_queue_does_not_take_starts_nothing_and_says_how_to_go_on(code: int, says: str) -> None:
     world = spawning()
     world.answers["^queue add"] = code
-    assert (world.play("ctl", "spawn", SLUG, "opus"), world.said, started(world)) == (1, [says], [])
+    assert (world.play("ctl", "--needs", "gpu", "spawn", SLUG, "opus"), world.said, started(world)) == (1, [says], [])
 
 
 def test_a_spawn_with_no_message_stays_out_of_the_queue() -> None:
@@ -609,6 +609,26 @@ def test_a_wait_begins_in_the_queue_and_its_deadline_covers_both() -> None:
 def test_a_wait_for_a_worker_that_did_not_start_ends_as_the_queue_says(code: int, says: list[str]) -> None:
     world = World(answers={"^queue wait": code})
     assert (world.play("wait", SLUG), world.said) == (code if code != 3 else 1, says)
+
+
+@pytest.mark.parametrize("code, ends", [(0, 0), (3, 0), (255, 0), (1, 1)], ids=["it started", "it left the queue before", "the queue is away", "its start failed"])
+def test_a_wait_for_a_recorded_run_begins_in_the_queue_where_its_start_is_under_way(code: int, ends: int) -> None:
+    world = on_far(answers={"^queue wait": code})
+    world.recorded(("main", SLUG, FAR))
+    assert world.play("wait", SLUG) == ends
+    assert [line.partition("dispatch-ctl ")[2] or line for line in world.ran if " wait " in line] == [
+        f"queue wait dispatch-lamp-{SLUG} --now", *([f"wait {SLUG}"] if ends == 0 else [])]
+
+
+def test_a_probe_names_the_workers_of_this_checkout_that_wait() -> None:
+    def waits(name: str, at: Path = LAMP, source: str = ME) -> dict:
+        return {"name": name, "source": source, "at": str(at), "why": "xmg19: it is full"}
+    world = World(answers={"^queue --json": json.dumps({"waiting": [waits("dispatch-lamp-a"), waits("dispatch-lamp-b", at=LAMP / "docs"),
+                                                                   waits("dispatch-lamp-c", at=Path("/w/lamp-2")), waits("dispatch-lamp-d", source=FAR)]})})
+    assert world.play("ctl", "probe") == 0
+    assert world.printed == ["queue  dispatch-lamp-a waits  (xmg19: it is full)", "queue  dispatch-lamp-b waits  (xmg19: it is full)"]
+    away = World(answers={"^queue --json": 255})
+    assert away.play("ctl", "probe") == 1 and away.said[0] == "the queue does not answer, so workers that have not started yet are missing here"
 
 
 # ---- resume ----------------------------------------------------------------------------------

@@ -588,6 +588,21 @@ def test_a_spawn_starts_the_worker_on_its_tickets_context_with_the_orchestrators
     assert run_id.with_suffix(".prompt").read_text() == read
 
 
+def test_what_a_queue_says_of_one_spawn_reaches_nothing_the_spawn_starts(monkeypatch: pytest.MonkeyPatch) -> None:
+    callers = []
+
+    def steps_of(command: str, args: list[str], caller: dispatch_steps.Caller) -> Iterator:
+        callers.append(caller)
+        return 0
+        yield
+    monkeypatch.setattr(dispatch_steps, "dispatched", steps_of)
+    monkeypatch.setenv("DISPATCH_SESSION", "s1")
+    monkeypatch.setenv("DISPATCH_QUEUED", "main")
+    assert dispatch.main(["ps"]) == 0
+    assert (callers[0].session, callers[0].env["DISPATCH_QUEUED"]) == ("s1", "main")
+    assert not {"DISPATCH_SESSION", "DISPATCH_QUEUED"} & os.environ.keys()
+
+
 @pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_run_takes_the_next_second_no_run_of_its_ticket_holds(toy: Path, staged: Path) -> None:
@@ -4346,7 +4361,7 @@ def test_a_spawn_handed_to_the_queue_starts_there_and_its_wait_sees_the_run_end(
     queue.symlink_to(SKILL.resolve().parents[1] / "bin" / "queue")
     # What this machine has free is no matter of the check's.
     room.unlink()
-    room.write_text("""#!/bin/sh\n[ "$1" != list ] || echo '{"worker": null, "battery": false, "now": [], "next": []}'\n""")
+    room.write_text("""#!/bin/sh\n[ "$1" != list ] || echo '{"worker": null, "free": 8, "most": 8, "now": [], "next": []}'\n""")
     room.chmod(0o755)
     Path(env["MACHINES_FILE"]).write_text(json.dumps([{"name": machine, "ssh": "self", "queue": str(queue), "workers": [{"user": user, "account": "personal"}]}]))
 

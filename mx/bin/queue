@@ -34,6 +34,7 @@ Examples:
 import contextlib
 import ctypes
 import fcntl
+import getpass
 import json
 import os
 import re
@@ -41,6 +42,7 @@ import select
 import shlex
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -70,7 +72,7 @@ Reading = hosts.Reading
 
 DIR = Path(os.environ.get("QUEUE_DIR") or Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "mx/queue")
 LOOK = 30  # seconds between two looks at the machines while something waits: another machine tells nobody here that room came free
-START_LASTS = 1800  # seconds a start may take, the setup of a new worktree among it; one that hangs holds up everything behind it
+START_LASTS = 1800  # seconds a start may take: it sets up a new worktree, and nothing else starts until it is through
 FULL, NO_SSH = 3, 255  # a start's exits where the machine had no room after all, and where the one it was asked from does not answer
 REMEMBERED = 7 * 86400  # seconds the end of a start is kept for a `queue wait` that comes later
 SSH = ["ssh", *hosts.SSH_OPTS, "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2"]
@@ -84,7 +86,7 @@ class View:
     """The machines, what runs heavy on each and what comes next, then the workers that wait and what each waits for.
 
     JSON (--json): {"runs": whether `queue run` is at work, "waiting": [{"name", "asked": seconds since the epoch, "source":
-    the user@host it was asked from, "account", "needs": [str], "why": what it waits for}], "starting": str|null,
+    the user@host it was asked from, "at": the directory there, "account", "needs": [str], "why": what it waits for}], "starting": str|null,
     "first": [name], "held": {name: until when}, "only": {name: machine}, "machines": [as `hosts --json`]}.
     """
 
@@ -99,8 +101,8 @@ class View:
 
 @dataclass(frozen=True)
 class Add:
-    """Put the worker NAME at the end of the queue. COMMAND, after `--`, starts it: `{}` in it is the user@host it is to
-    start on. It runs in the directory this runs in, on the machine this runs on, and exits 0 once the worker runs, 3
+    """Put the worker NAME at the end of the queue. COMMAND, after `--`, starts it: the word `{}` in it is the user@host it is
+    to start on. It runs in the directory this runs in, on the machine this runs on, and exits 0 once the worker runs, 3
     where that machine has no room after all.
 
     Exit 1: it waits already.
@@ -147,9 +149,13 @@ class Wait:
     """The worker, by its whole name or the end of it."""
     deadline: float | None = None
     """Seconds after which to stop waiting."""
+    now: bool = False
+    """Exit 3 at once where it does not wait or start now, saying nothing of how it left before."""
 
     def run(self, _: Sequence[str]) -> int:
         until = time.monotonic() + self.deadline if self.deadline is not None else None
+        if self.now and not known(self.name, {one.name for one in load().waiting}):
+            return 3
         changed = Watch(DIR)
         while True:
             state = load()
@@ -189,8 +195,8 @@ class Drop:
 
 @dataclass(frozen=True)
 class First:
-    """Put each NAME before all others, in this order: it starts next, its heavy runs go before those of others, and
-    what it finds no room on starts nothing else meanwhile."""
+    """Put each NAME before all others, in this order: it starts next, and its heavy runs go before those of others. A
+    machine without room for it starts nothing else until it has started."""
 
     names: Annotated[Positional[tuple[str, ...]], arg(metavar="NAME...")]
     """Workers that wait or run, each by its whole name or the end of it."""
@@ -260,10 +266,11 @@ class Starter:
                 return 0
             changed = Watch(DIR)
             while True:
-                started = one_look()
+                seen = one_look()
                 if not load().open:
                     break
-                if not started:  # one that did is followed by the next look at once: the machines read differently now
+                changed.drain()  # what the look itself wrote is no change
+                if seen == load():
                     changed.wait(LOOK)
         return 0
 
@@ -286,7 +293,7 @@ def main() -> None:
         print("queue: no machine keeps a queue (`hosts --help`: \"queue\")", file=sys.stderr)
         sys.exit(4)
     # One that came over ssh is where it belongs, whatever the list there says, so none goes round in circles.
-    if not os.environ.get("QUEUE_HERE") and (keeper["name"] != os.uname().nodename or not os.access(keeper["queue"], os.X_OK)):
+    if not os.environ.get("QUEUE_HERE") and (keeper["name"] != os.uname().nodename or not is_mine(keeper["queue"])):
         sys.exit(there(keeper, asked, args, command))
     sys.exit(asked.run(command))
 
@@ -299,6 +306,14 @@ def die(message: str) -> NoReturn:
 def queue_machine() -> dict | None:
     """The entry of the machine that keeps the queue."""
     return next((m for m in hosts.machines() if m.get("queue")), None) if hosts.MACHINES.exists() else None
+
+
+def is_mine(path: str) -> bool:
+    """Whether the queue whose command this is belongs to this user; another one of that machine goes there over ssh too."""
+    try:
+        return os.stat(path).st_uid == os.getuid()
+    except OSError:
+        return False
 
 
 def there(keeper: Mapping, asked: object, args: Sequence[str], command: Sequence[str]) -> int:
@@ -390,14 +405,17 @@ def turns(state: State, readings: Sequence[Reading], not_now: Mapping[str, str] 
             continue
         tied = state.only.get(item.name)
         on = [r for r in possible if tied in (None, r.host)]
-        said = {r.target: hosts.refusal(r) or not_now.get(r.target) or kept.get(r.host) for r in on}
+        first = item.name in state.first
+        said = {r.target: hosts.refusal(r, first) or not_now.get(r.target) or kept.get(r.host) for r in on}
         fits = sorted((r for r in on if not said[r.target]), key=hosts.rank)
-        if fits and not start:
-            start = (item, fits[0].target)
-        if not fits and item.name in state.first:
-            kept |= {r.host: f"{called(item.name)} goes first" for r in on}
-        why[item.name] = ("after the one before it" if start[0] != item else "it starts") if fits else \
-            "; ".join(f"{r.host}: {said[r.target]}" for r in on) or f"it may go to {tied} alone, which does not offer what it needs"
+        if fits:
+            why[item.name] = "after the one before it" if start else "it starts"
+            start = start or (item, fits[0].target)
+        elif on:
+            why[item.name] = "; ".join(f"{r.host}: {said[r.target]}" for r in on)
+            kept |= {r.host: f"{called(item.name)} goes first" for r in on if first}
+        else:
+            why[item.name] = f"it may go to {tied} alone, which does not offer what it needs"
     return Turns(start, tuple(never), why)
 
 
@@ -444,7 +462,8 @@ def recovered(state: State, readings: Sequence[Reading]) -> State | None:
 def left(state: State, name: str, how: Ended) -> State:
     """The state once the worker has left the queue; the ends of a week ago go."""
     kept = {one: ended for one, ended in state.ended.items() if how.at - ended.at < REMEMBERED}
-    return replace(state, waiting=tuple(one for one in state.waiting if one.name != name), starting=None, ended={**kept, name: how},
+    return replace(state, waiting=tuple(one for one in state.waiting if one.name != name),
+                   starting=state.starting if state.starting and state.starting[0] != name else None, ended={**kept, name: how},
                    seen={**state.seen, name: how.on} if how.on else state.seen)
 
 
@@ -469,27 +488,32 @@ def called(name: str) -> str:
 # --- starting
 
 
-def one_look() -> bool:
-    """Starts the next worker that finds room; whether one did."""
-    readings, not_now, silent = look(), {}, set()
+def one_look() -> State:
+    """Starts the next worker that finds room, if one does; the state as it was decided on."""
+    readings = look()
     with changing() as change:
         if (known_now := recovered(change.state, readings)) is None:
-            return False
+            return change.state
         change.to(settled(known_now, readings, time.time()))
     send_order(readings)
+    not_now, silent = {}, set()
     while True:
-        now = turns(load(), readings, not_now, silent)
+        state = load()
+        now = turns(state, readings, not_now, silent)
         for item in now.never:
             leave(item.name, 1, f"no machine could ever take {called(item.name)}: none on account {item.account} offers {' '.join(item.needs) or 'to run workers'}")
         if not now.start:
-            return False
+            if now.never:
+                continue
+            return state
         item, target = now.start
         with changing() as change:
             if item not in change.state.waiting:  # dropped since
                 continue
             change.to(replace(change.state, starting=(item.name, target)))
         log(f"{item.name} starts on {target}")
-        code, said = start(item, target)
+        with order_kept():
+            code, said = start(item, target)
         if code == FULL or code == NO_SSH and item.source != hosts.here():
             if code == FULL:
                 not_now[target] = "it turned the last worker away"
@@ -499,12 +523,33 @@ def one_look() -> bool:
             with changing() as change:
                 change.to(replace(change.state, starting=None))
             continue
-        waited = span(time.time() - item.asked)
+        waited = hosts.span(time.time() - item.asked)
         if code == 0:
             leave(item.name, code, f"{called(item.name)} started on {target}, after {waited} in the queue", target)
         else:
             leave(item.name, code, f"{called(item.name)} did not start on {target}, exit {code}:\n{said}")
-        return True
+        return state
+
+
+@contextlib.contextmanager
+def order_kept() -> Iterator[None]:
+    """Goes on telling the machines of the moves, and ending those that are over, while a start takes its time."""
+    over = threading.Event()
+
+    def keep() -> None:
+        while not over.wait(LOOK):
+            readings = look()
+            with changing() as change:
+                change.to(settled(change.state, readings, time.time()))
+            send_order(readings)
+    keeping = threading.Thread(target=keep)
+    keeping.start()
+    try:
+        yield
+    finally:
+        over.set()
+        # Before the worker leaves the queue: a look from before it ran would take it for over.
+        keeping.join()
 
 
 def leave(name: str, code: int, said: str, on: str = "") -> None:
@@ -540,7 +585,8 @@ def moved(names: Sequence[str], move: Callable[[State, list[str]], State], runni
         found = [known(name, there) for name in names]
         if lost := [name for name, one in zip(names, found) if one is None]:
             die(f"no worker {', '.join(lost)} {'waits or runs' if running else 'waits'} (have: {' '.join(sorted(called(one) for one in there)) or 'none'})")
-        change.to(settled(move(change.state, found), readings, time.time()))
+        # Only `queue run` ends moves: a start may have been made since these readings.
+        change.to(move(change.state, found))
         now = change.state
     log(f"moved: {shlex.join(sys.argv[1:])}")
     print("\n".join(moves(now)) or "no move stands")
@@ -556,11 +602,13 @@ def moves(state: State) -> list[str]:
 
 def words(item: Item, target: str) -> list[str]:
     """Its command for <target>, over ssh where it runs on another machine."""
-    command = [word.replace("{}", target) for word in item.command]
+    command = ["env", f"SSH_AUTH_SOCK={item.agent}", *(target if word == "{}" else word for word in item.command)]
     if item.source == hosts.here():
         return command
-    to = next((m["ssh"] for m in hosts.machines() if m["name"] == item.source.partition("@")[2]), item.source)
-    return [*SSH, to, f"cd {shlex.quote(item.at)} && SSH_AUTH_SOCK={shlex.quote(item.agent)} {shlex.join(command)}"]
+    user, _, name = item.source.partition("@")
+    listed = next((m["ssh"] for m in hosts.machines() if m["name"] == name and m.get("ssh")), item.source)
+    to = listed if user == getpass.getuser() else item.source  # the list says how this user reaches it
+    return [*SSH, to, f"cd {shlex.quote(item.at)} && {shlex.join(command)}"]
 
 
 def start(item: Item, target: str) -> tuple[int, str]:  # pragma: no cover: runs the command; test_a_start_* and test_a_worker_asked_* hold it
@@ -664,6 +712,10 @@ class Watch:
         # An ssh that lost its caller closes this one's output, which nothing else would tell it.
         self.poller.register(1, 0)
 
+    def drain(self) -> None:
+        with contextlib.suppress(BlockingIOError):
+            os.read(self.fd, 65536)
+
     def wait(self, seconds: float | None) -> str:
         """Returns at the next change, after <seconds>, or once nobody reads what this prints."""
         for fd, _ in self.poller.poll(None if seconds is None else max(0, seconds) * 1000):
@@ -685,7 +737,7 @@ def look() -> list[Reading]:
 def as_data(state: State, readings: Sequence[Reading], working: bool) -> dict:
     now = turns(state, readings)
     return {"runs": working, "starting": state.starting and state.starting[0],
-            "waiting": [{"name": one.name, "asked": round(one.asked), "source": one.source, "account": one.account, "needs": list(one.needs),
+            "waiting": [{"name": one.name, "asked": round(one.asked), "source": one.source, "at": one.at, "account": one.account, "needs": list(one.needs),
                          "why": waits_for(state, now, one)} for one in state.order],
             **order_of(state), "only": dict(state.only),
             "machines": [asdict(r) for r in readings]}
@@ -695,7 +747,7 @@ def as_text(state: State, readings: Sequence[Reading], working: bool, at: float)
     lines = [line for host in dict.fromkeys(r.host for r in readings) for line in machine_lines([r for r in readings if r.host == host])]
     lines += ["", "waiting to start" if state.waiting else "nothing waits to start"]
     now, width = turns(state, readings), max((len(called(one.name)) for one in state.waiting), default=0)
-    lines += [f"  {number:<2} {called(one.name):<{width}}  {span(at - one.asked):>6}   {waits_for(state, now, one)}" for number, one in enumerate(state.order, 1)]
+    lines += [f"  {number:<2} {called(one.name):<{width}}  {hosts.span(at - one.asked):>6}   {waits_for(state, now, one)}" for number, one in enumerate(state.order, 1)]
     lines += ["", "moves", *(f"  {move}" for move in moves(state))] if moves(state) else []
     if state.open and not working:
         lines += ["", f"nothing starts them: no `queue run` is at work on {os.uname().nodename}"]
@@ -717,10 +769,6 @@ def machine_lines(readings: Sequence[Reading]) -> list[str]:
     holds = f"{room['running']} processes on {room['threads']} threads   {room['most'] - room['free']:.1f}G of {room['most']:.0f}G held   " if room else ""
     return [f"{first.host:<10}{holds}{workers} worker{'' if workers == 1 else 's'}   {hosts.taking(first).removeprefix(f'{first.host} ')}",
             *(f"{'':<12}{when.rstrip(':'):<12}{run}" for when, run in hosts.heavy(first))]
-
-
-def span(seconds: float) -> str:
-    return f"{seconds:.0f} s" if seconds < 90 else f"{seconds / 60:.0f} min"
 
 
 if __name__ == "__main__":  # pragma: no cover: as started

@@ -7,7 +7,9 @@ here as `hosts` reads it; mx/bin/queue itself, driven as a command with a stand-
 
 import json
 import os
+import shlex
 import subprocess
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import replace
@@ -27,7 +29,7 @@ NO_ORDER = {"first": [], "held": {}}
 def reads(target: str, *, room: str | None = None, runs: tuple[str, ...] = (), state: str = "up", account: str | None = "personal",
           offers: tuple[str, ...] = (), pressure: float = 1, **said: object):
     """A machine as `hosts` reads it; <room> is why it takes no worker now."""
-    listed = {"worker": room, "battery": False, "now": [], "next": [], "running": 6, "threads": 12, "most": 24.0, "free": 14.0, "order": NO_ORDER, **said}
+    listed = {"worker": room, "first_worker": room, "now": [], "next": [], "running": 6, "threads": 12, "most": 24.0, "free": 14.0, "order": NO_ORDER, **said}
     return hosts.Reading(target, target.split("@")[1], account, True, state, None, None, list(offers), None, None, pressure, [], None, None,
                          list(runs), listed if state == "up" else None)
 
@@ -80,6 +82,8 @@ A, B, C = (f"dispatch-lamp-{one}" for one in "abc")
                  {"b": "xmg19: it is full", "a": "xmg19: it is full"}, id="where nothing has room each says so"),
     pytest.param({"first": (A,), "only": {A: "pc"}}, [reads("agent@pc", room="it is full"), XMG], ("b", "agent@xmg19"),
                  {"a": "pc: it is full", "b": "it starts"}, id="one that goes first keeps only the machines it may go to"),
+    pytest.param({"first": (B,)}, [reads("agent@xmg19", room="2 heavy runs wait here already", first_worker=None)], ("b", "agent@xmg19"),
+                 {"a": "xmg19: 2 heavy runs wait here already", "b": "it starts"}, id="one that goes first starts past the heavy runs that wait there"),
     pytest.param({"held": {A: "dispatch-yapit-training"}}, [XMG], ("b", "agent@xmg19"), {"a": "held until yapit-training is over", "b": "it starts"},
                  id="one that is held lets the next one past"),
     pytest.param({"only": {A: "pc"}}, [PC, XMG], ("a", "agent@pc"), {"a": "it starts", "b": "after the one before it"}, id="one tied to a machine starts there, however busy it is"),
@@ -167,7 +171,7 @@ def told(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict]]:
 def test_a_worker_leaves_the_queue_as_it_starts_and_its_wait_says_where(home: Path, machines: Callable, capsys: pytest.CaptureFixture[str]) -> None:
     put(item("a"), item("b"))
     starts = machines([XMG], 0, 7)
-    assert queue.one_look() and queue.one_look() and not queue.one_look()
+    assert [queue.one_look() == queue.load() for _ in range(3)] == [False, False, True], "after a start the next look follows at once"
     assert starts == [("a", "agent@xmg19"), ("b", "agent@xmg19")] and queue.load().waiting == ()
     assert queue.Wait("a").run([]) == 0 and "lamp-a started on agent@xmg19, after " in capsys.readouterr().out
     assert queue.Wait("b").run([]) == 1 and capsys.readouterr().out == "lamp-b did not start on agent@xmg19, exit 7:\nno such setup\n\n"
@@ -177,22 +181,23 @@ def test_a_worker_leaves_the_queue_as_it_starts_and_its_wait_says_where(home: Pa
 def test_a_machine_that_turns_a_worker_away_is_asked_no_more_until_the_next_look(home: Path, machines: Callable) -> None:
     put(item("a"), item("b"))
     starts = machines([PC, XMG], queue.FULL, queue.FULL)
-    assert not queue.one_look()
+    assert queue.one_look() == queue.load()
     assert starts == [("a", "agent@xmg19"), ("a", "agent@pc")]
     assert [one.name for one in queue.load().waiting] == ["dispatch-lamp-a", "dispatch-lamp-b"] and queue.load().starting is None
     assert (home / "queue/open").exists()
 
 
 def test_a_laptop_that_falls_asleep_during_a_start_holds_up_nobody_else(home: Path, machines: Callable) -> None:
-    put(item("a", source=FAR), item("b"))
-    assert machines([XMG], queue.NO_SSH, 0) == [] and queue.one_look()
-    assert [one.name for one in queue.load().waiting] == ["dispatch-lamp-a"]
+    put(item("a", source=FAR), item("c", source=FAR), item("b"))
+    starts = machines([XMG], queue.NO_SSH, 0)
+    queue.one_look()
+    assert starts == [("a", "agent@xmg19"), ("b", "agent@xmg19")] and [one.name for one in queue.load().waiting] == [A, C]
 
 
 def test_a_worker_no_machine_could_take_leaves_with_what_it_lacked(home: Path, machines: Callable, capsys: pytest.CaptureFixture[str]) -> None:
     put(item("a", needs=("gpu",)))
     machines([XMG])
-    assert not queue.one_look()
+    queue.one_look()
     assert queue.Wait("a").run([]) == 1
     assert capsys.readouterr().out == "no machine could ever take lamp-a: none on account personal offers gpu\n"
 
@@ -206,7 +211,7 @@ def test_a_start_the_queue_was_cut_off_in_is_made_once(home: Path, machines: Cal
     with queue.changing() as change:
         change.to(replace(waiting(item("a"), item("b")), starting=("dispatch-lamp-a", "agent@xmg19")))
     starts = machines([reading, PC], 0)
-    assert queue.one_look() == (becomes != "unknown")
+    queue.one_look()
     assert [name for name, _ in starts] == {"started": ["b"], "waits": ["a"], "unknown": []}[becomes]
 
 
@@ -220,7 +225,7 @@ def test_a_worker_is_added_once_and_dropped_by_the_end_of_its_name(home: Path, c
     assert queue.Wait("hub", deadline=0).run([]) == 5
     assert queue.Drop("hub").run([]) == 0 and queue.Drop("hub").run([]) == 1
     assert queue.Wait("hub").run([]) == 1 and capsys.readouterr().out == "lamp-hub was taken out of the queue\n"
-    assert queue.Wait("nosuch").run([]) == 3
+    assert queue.Wait("nosuch").run([]) == queue.Wait("hub", now=True).run([]) == 3
     assert add.run(["start", "{}"]) == 0, "one that left may come back"
 
 
@@ -228,6 +233,9 @@ def test_one_that_starts_is_not_dropped_and_a_name_that_fits_two_is_refused(home
     with queue.changing() as change:
         change.to(replace(waiting(item("hub")), starting=("dispatch-lamp-hub", "agent@pc")))
     assert queue.Drop("hub").run([]) == 1 and "hub is starting" in capsys.readouterr().err
+    with queue.changing() as change:
+        change.to(replace(change.state, waiting=(*change.state.waiting, item("later"))))
+    assert queue.Drop("later").run([]) == 0 and queue.load().starting == ("dispatch-lamp-hub", "agent@pc"), "another that goes leaves its start alone"
     with pytest.raises(SystemExit):
         queue.known("hub", {"dispatch-lamp-hub", "dispatch-barn-hub"})
     assert "hub may be dispatch-barn-hub or dispatch-lamp-hub" in capsys.readouterr().err
@@ -241,11 +249,13 @@ def test_a_move_reaches_the_machines_and_is_taken_back_once_it_is_over(
     assert queue.Hold(("a", "b"), until="training").run([]) == 0
     assert capsys.readouterr().out == "hold   lamp-a until yapit-training is over\nhold   lamp-b until yapit-training is over\n"
     held = {"first": [], "held": {A: "yapit-training is over", B: "yapit-training is over"}}
-    assert not queue.one_look() and sorted(told) == [("agent@pc", held), ("agent@xmg19", held)]
+    queue.one_look()
+    assert sorted(told) == [("agent@pc", held), ("agent@xmg19", held)]
 
     told.clear()
     starts = machines([reads("agent@pc", order=held), XMG], 0)
-    assert queue.one_look() and starts == [("a", "agent@pc")]
+    queue.one_look()
+    assert starts == [("a", "agent@pc")]
     assert told == [("agent@pc", NO_ORDER)] and queue.load().held == {}
 
 
@@ -261,13 +271,12 @@ def test_a_worker_that_runs_can_go_first_and_be_let_go(home: Path, machines: Cal
 
 def test_a_worker_that_started_first_goes_on_going_first(home: Path, machines: Callable, told: list) -> None:
     put(item("a"))
-    machines([XMG], 0)
-    queue.First((A,)).run([])
-    assert queue.one_look() and queue.load().first == (A,)
-    machines([RUNS_A])
-    assert not queue.one_look() and queue.load().first == (A,)
     machines([XMG])
-    assert not queue.one_look() and queue.load().first == ()
+    queue.First((A,)).run([])
+    for readings, first in (([XMG], (A,)), ([RUNS_A], (A,)), ([XMG], ())):
+        machines(readings, 0)
+        queue.one_look()
+        assert queue.load().first == first
 
 
 @pytest.mark.parametrize(("move", "says"), [
@@ -305,6 +314,37 @@ def test_a_hold_until_a_time_ends_the_next_time_the_clock_shows_it(home: Path, m
     queue.Hold(("a",), until="07:30").run([])
     end = queue.load().held[A]
     assert 0 < end - time.time() <= 86400 and time.strftime("%H:%M", time.localtime(end)) == queue.load().until(A) == "07:30"
+
+
+def test_the_order_is_given_again_while_a_start_takes_long(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+    put(item("a"), item("b"))
+    machines([RUNS_C := reads("agent@xmg19", runs=(C,))])
+    told, twice = [], threading.Event()
+
+    def tell(target: str, order: dict) -> None:
+        told.append(order["held"])
+        if len(told) == 3:
+            twice.set()
+
+    def slow(one, target: str) -> tuple[int, str]:
+        assert queue.Hold(("c",), until="07:30").run([]) == 0
+        assert twice.wait(20)
+        return 0, ""
+    monkeypatch.setattr(queue, "tell", tell)
+    monkeypatch.setattr(queue, "LOOK", 0.01)
+    monkeypatch.setattr(queue, "start", slow)
+    queue.Hold(("b",), until="c").run([])
+    queue.one_look()
+    assert told[0] == {B: "lamp-c is over"} and told[-1] == {B: "lamp-c is over", C: "07:30"}, "a move made meanwhile among them"
+    assert [one.name for one in queue.load().waiting] == [B] and queue.load().held.keys() == {B, C} and RUNS_C.runs == [C]
+
+
+def test_a_move_ends_none_by_what_the_machines_said_before_a_start(home: Path, machines: Callable) -> None:
+    with queue.changing() as change:
+        change.to(waiting(item("b"), item("c"), held={B: A}, seen={A: "agent@xmg19"}))
+    machines([XMG])  # read before a started there
+    queue.First(("c",)).run([])
+    assert queue.load().held == {B: A}
 
 
 def test_what_left_a_week_ago_is_forgotten() -> None:
@@ -379,12 +419,15 @@ def test_the_command_acts_on_the_queues_machine_and_goes_there_from_any_other(
     assert in_process(queue.main, "wait", "a").returncode == 3 and len(went) == 2, "one that came over ssh goes no further"
 
 
-def test_a_worker_is_started_from_where_it_was_asked_for(listed: Callable) -> None:
+def test_a_worker_is_started_from_where_it_was_asked_for_with_its_agent(listed: Callable) -> None:
     listed()
-    assert queue.words(item("a"), "agent@pc") == ["start", "agent@pc"]
-    assert queue.words(replace(item("a", source=FAR), agent="/run/s", command=("start", "{}", "a b")), "agent@pc")[-2:] == [
-        "lap", "cd /w/lamp && SSH_AUTH_SOCK=/run/s start agent@pc 'a b'"]
-    assert queue.words(item("a", source="max@barn"), "agent@pc")[-2] == "max@barn"
+    a = item("a", command=("start", "{}", "a b", "chmod +x {} +"))
+    asked = ["env", "SSH_AUTH_SOCK=/run/s", "start", "agent@pc", "a b", "chmod +x {} +"]
+    assert queue.words(replace(a, agent="/run/s"), "agent@pc") == asked
+    me = HERE.partition("@")[0]
+    assert queue.words(replace(a, agent="/run/s", source=f"{me}@laptop"), "agent@pc")[-2:] == ["lap", f"cd /w/lamp && {shlex.join(asked)}"]
+    for elsewhere in (f"not-{me}@laptop", f"{me}@barn"):
+        assert queue.words(replace(a, source=elsewhere), "agent@pc")[-2] == elsewhere, "the list says how this user reaches it"
 
 
 def test_the_service_starts_what_waits_until_nothing_is_left(home: Path, monkeypatch: pytest.MonkeyPatch, machines: Callable) -> None:
@@ -394,10 +437,12 @@ def test_the_service_starts_what_waits_until_nothing_is_left(home: Path, monkeyp
     put(item("a"), item("b"))
     starts = machines([XMG], 0, 0)
     monkeypatch.setattr(queue, "look", lambda: next(looks))
-    monkeypatch.setattr(queue.Watch, "wait", lambda self, seconds: waits.append((seconds, queue.at_work())))
+    real = queue.Watch.wait
+    # It would return at once for a change, its own writes among them.
+    monkeypatch.setattr(queue.Watch, "wait", lambda self, seconds: waits.append((seconds, queue.at_work(), real(self, 0), bool(self.poller.poll(0)))))
     assert not queue.at_work() and not queue.at_work(within=0.1)
     assert queue.Starter().run([]) == 0
-    assert (starts, waits, queue.at_work()) == ([("a", "agent@xmg19"), ("b", "agent@xmg19")], [(queue.LOOK, True)], False)
+    assert (starts, waits, queue.at_work()) == ([("a", "agent@xmg19"), ("b", "agent@xmg19")], [(queue.LOOK, True, "changed", False)], False)
 
 
 def test_a_second_service_leaves_the_queue_to_the_first(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -447,7 +492,8 @@ def test_what_is_dropped_while_the_machines_are_asked_does_not_start(home: Path,
             queue.Drop("a").run([])
         return now
     monkeypatch.setattr(queue, "turns", dropped_meanwhile)
-    assert queue.one_look() and starts == [("b", "agent@xmg19")]
+    queue.one_look()
+    assert starts == [("b", "agent@xmg19")]
 
 
 def test_a_move_nobody_carries_out_says_so(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -471,8 +517,8 @@ def test_a_start_that_hangs_or_cannot_run_ends_and_says_so(home: Path, monkeypat
     here = replace(item("a"), at=str(home))
     code, said = queue.start(replace(here, command=("sh", "-c", "echo setting up; exec sleep 60")), "agent@pc")
     assert code == 124 and said.startswith("setting up\nqueue: stopped after 0.3 s\n(")
-    code, said = queue.start(replace(here, command=("nosuch",)), "agent@pc")
-    assert code == 127 and "No such file or directory: 'nosuch'" in said
+    code, said = queue.start(replace(here, at=str(home / "gone")), "agent@pc")
+    assert code == 127 and f"No such file or directory: '{home / 'gone'}'" in said
 
 
 SSH = """#!/usr/bin/env bash
@@ -490,7 +536,7 @@ ROOM = """#!/usr/bin/env bash
 orders=$SCRATCH/orders
 if [ "$1" = order ]; then { cat; echo; } >> "$orders"; exit; fi
 order=$(tail -n1 "$orders" 2>/dev/null)
-echo "{\\"worker\\": null, \\"battery\\": false, \\"now\\": [], \\"next\\": [], \\"order\\": ${order:-null}, \\"running\\": 1, \\"threads\\": 2, \\"most\\": 8, \\"free\\": 8}"
+echo "{\\"worker\\": null, \\"first_worker\\": null, \\"now\\": [], \\"next\\": [], \\"order\\": ${order:-null}, \\"running\\": 1, \\"threads\\": 2, \\"most\\": 8, \\"free\\": 8}"
 """
 
 

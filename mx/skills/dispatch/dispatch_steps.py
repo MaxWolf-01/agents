@@ -33,6 +33,7 @@ FULL = 3  # dispatch-ctl's exit for a machine with no room
 LOCKED, UNSTAGED = 3, 4  # `host_gap`'s exits
 SLOT_WAIT = 60  # seconds between two rounds of asking machines that were all full
 QUEUED = "DISPATCH_QUEUED"  # set for a spawn that `queue run` makes, to the branch it was handed to the queue from
+SESSION = "DISPATCH_SESSION"  # set beside it, to the session that asked
 NOT_WAITING, NO_QUEUE = 3, 4  # `queue wait`'s exit for a worker the queue knows nothing of, and `queue`'s where no machine keeps one
 
 
@@ -355,13 +356,13 @@ def handed_to_the_queue(here: Here, asked: Ctl) -> Steps[bool]:
         raise Died(no_message(asked.name))
     env = {key: value for key in ("PATH", "DISPATCH_PERMISSION_MODE", "DISPATCH_EFFORT") if (value := here.caller.env.get(key))}
     env |= {"DISPATCH_RUNNER": here.caller.runner} if here.caller.runner else {}
-    env |= {"DISPATCH_SESSION": here.caller.session, QUEUED: here.base}
+    env |= {SESSION: here.caller.session, QUEUED: here.base}
     setup = ("--setup-cmd", asked.setup) if asked.setup else ()
     rc = (yield Run(("queue", "add", session_of(here, asked.name), "--account", asked.account, *asked.needs, "--",
                      "env", *(f"{key}={value}" for key, value in env.items()),
                      str(here.caller.skill / "dispatch.py"), "ctl", "--host", "{}", *setup, *asked.args))).code
     if rc == SSH_LOST:
-        raise Died(f"{asked.name} is not started. Without the queue it starts on a machine you name: `hosts place {asked.account}` names those "
+        raise Died(f"{asked.name} is not started. Without the queue it starts on a machine you name: `hosts place {' '.join([asked.account, *asked.needs])}` names those "
                    f"with room, and `dispatch ctl --host <user@host> spawn {asked.name} …` starts it there")
     if rc not in (0, NO_QUEUE):
         raise Died(f"`queue add` failed, so {asked.name} is not started")
@@ -501,10 +502,16 @@ def place_spawn(name: str, asked: Ctl) -> Steps[list[str]]:
 def wait(args: list[str], caller: Caller) -> Steps[int]:
     here = yield from locate(caller)
     slug, options = args[0], args[1:]
-    if not host_of((yield from recorded(here)), here.base, slug) and (yield Installed("queue")):
+    if (yield Installed("queue")):
         at = options.index("--deadline") + 1 if "--deadline" in options[:-1] else None
         began = datetime.fromisoformat((yield Now()))
-        rc = yield from asked_until_it_answers("the queue", Run(("queue", "wait", session_of(here, slug), *(options[at - 1:at + 1] if at else ()))))
+        asked = ("queue", "wait", session_of(here, slug), *(options[at - 1:at + 1] if at else ()))
+        if host_of((yield from recorded(here)), here.base, slug):
+            # The record is written as the start begins. The run it names is waited for with the queue away, too.
+            rc = (yield Run((*asked, "--now"))).code
+            rc = NOT_WAITING if rc == SSH_LOST else rc
+        else:
+            rc = yield from asked_until_it_answers("the queue", Run(asked))
         if rc not in (0, NOT_WAITING, NO_QUEUE):
             return rc
         if at:  # what is left of it for the run
@@ -1127,10 +1134,16 @@ def pull_runs(here: Here, host: str) -> Steps[None]:
 
 def probe_all(here: Here) -> Steps[int]:
     """The probe of every host this branch has a run on (`probed`), after the sweep, whose lines go
-    to stderr. A host that does not answer is said there too."""
+    to stderr. A host that does not answer is said there too. First, each worker asked for from here that has
+    not started yet."""
     yield OnStderr(sweep(here))
     record = yield from recorded(here)
     hosts = hosts_used(record, here.base)
+    queued = yield from still_queued(here)
+    for line in queued:
+        yield Print(line)
+    if queued and not hosts:
+        return 0
     if not hosts:
         raise Died(f"no run recorded for {here.base}; nothing has been spawned from here")
     ok = True
@@ -1144,6 +1157,15 @@ def probe_all(here: Here) -> Steps[int]:
         for line in lines or ():
             yield Print(line)
     return 0 if ok else 1
+
+
+def still_queued(here: Here) -> Steps[list[str]]:
+    """A line for each worker of this checkout that waits in the queue."""
+    said = (yield Run(("queue", "--json"), "kept")) if (yield Installed("queue")) else Done(NO_QUEUE)
+    if said.code not in (0, NO_QUEUE):
+        yield Say("the queue does not answer, so workers that have not started yet are missing here")
+    return [f"queue  {one['name']} waits  ({one['why']})" for one in (json.loads(said.out)["waiting"] if said.code == 0 else ())
+            if one["source"] == here.me and Path(one["at"]).is_relative_to(here.root)]
 
 
 def probed(host: str, repo: str, slugs: Sequence[str], said: Done, gap: int) -> list[str] | None:

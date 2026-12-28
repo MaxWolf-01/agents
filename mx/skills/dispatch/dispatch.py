@@ -119,8 +119,11 @@ def main(argv: Sequence[str]) -> int:
         return 0
     clock = FileClock(os.environ["DISPATCH_CLOCK"]) if os.environ.get("DISPATCH_CLOCK") else CLOCK
     runner = os.environ.get("DISPATCH_RUNNER")
-    caller = steps.Caller(f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}", Path.home(), dict(os.environ), SKILL,
-                          os.environ.get("DISPATCH_SESSION") or base_harness.session_id(), os.getpid(), os.path.realpath(runner) if runner else "")
+    env = dict(os.environ)
+    # What a queue says of this one spawn. A tmux server the spawn starts would hand it to every session after.
+    session = [os.environ.pop(name, "") for name in (steps.SESSION, steps.QUEUED)][0]
+    caller = steps.Caller(f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}", Path.home(), env, SKILL,
+                          session or base_harness.session_id(), os.getpid(), os.path.realpath(runner) if runner else "")
     with contextlib.ExitStack() as leaving:
         try:
             return perform(steps.dispatched(argv[0], list(argv[1:]), caller), Shell(clock, leaving))

@@ -58,6 +58,7 @@ SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKe
 WATCH_SECONDS = 10
 # A worker fits where this much memory is free for workers: its own few hundred MB, and room for the checks it
 # runs.
+GIB_KB = 1024 * 1024
 WORKER_KB = 2 * 1048576
 
 
@@ -304,8 +305,11 @@ fi
 # run, so each line counts once.
 pgrep -a -u "$(id -un)" -f '^bash [^ ]*/\.local/state/dispatch/[^/ ]+/(run-worker\.sh|runner-[^/ ]+) ' |
   cut -d' ' -f2- | sort -u | awk '{sub(/-[0-9]+$/, "", $6); print "run=" $6}'
-if command -v room >/dev/null 2>&1 && room=$(room list --json 2>/dev/null); then
-  echo "room=$room"
+# Exit 4 is a machine that keeps no list. A list that cannot be read says nothing of whether there is room, so neither does
+# this answer.
+if command -v room >/dev/null 2>&1; then
+  room=$(room list --json)
+  case $? in 0) echo "room=$room" ;; 4) ;; *) exit 1 ;; esac
 fi
 if command -v host-slots >/dev/null 2>&1 && read -r held slots < <(host-slots count); then
   echo "held=$held"
@@ -347,7 +351,8 @@ def probe(entry: dict) -> Answer:
     # the error tells you which one you are looking at. One of them you can fix in a minute.
     done = subprocess.run(["ssh", *SSH_OPTS, target(entry), "bash", "-s"], input=REMOTE_PROBE,
                           capture_output=True, text=True, check=False)
-    return Answer(parse(done.stdout), done.stderr)
+    # One cut off partway lacks what comes last, which a reader would take for what the machine does not have.
+    return Answer(parse(done.stdout) if done.returncode == 0 else {}, done.stderr)
 
 
 def probe_all(entries: list[dict]) -> list[Answer]:
@@ -392,7 +397,8 @@ class Reading:
 def reading(entry: dict, answer: Answer) -> Reading:
     state = "unreachable" if not answer.values else "locked" if answer.get("locked") == "1" else "up"
     up = state == "up"
-    free, most = memory(answer) if up else (None, None)
+    room = json.loads(answer.get("room") or "null") if up else None
+    free, most = (int(room["free"] * GIB_KB), int(room["most"] * GIB_KB)) if room else memory(answer) if up else (None, None)
     return Reading(
         target=target(entry), host=entry["host"], account=entry.get("account"), isolated=entry.get("isolated"),
         state=state,
@@ -403,7 +409,7 @@ def reading(entry: dict, answer: Answer) -> Reading:
         cpu_pressure=number(answer.get("pressure"), float) if up else None,
         withholds=list(entry.get("withholds") or []), placement=entry.get("placement"),
         slow_line=parse_slow_line(answer.get("slow_line")) if up else None,
-        runs=answer.all("run"), room=json.loads(answer.get("room") or "null") if up else None,
+        runs=answer.all("run"), room=room,
     )
 
 
@@ -480,13 +486,13 @@ def could_ever(r: Reading, account: str, needs: tuple[str, ...], by: str) -> boo
     return (r.room is not None or r.slots is not None) and all(offers(r, need) for need in needs)
 
 
-def refusal(r: Reading) -> str | None:
-    """Why no worker may start there now: the machine's own word, or, where it keeps no list of what it has room for,
-    what its slots and its memory say."""
+def refusal(r: Reading, first: bool = False) -> str | None:
+    """Why no worker, or not one that goes <first>, may start there now: the machine's own word, or, where it keeps no list
+    of what it has room for, what its slots and its memory say."""
     if r.state != "up":
         return r.state
     if r.room is not None:
-        return "it runs on battery" if r.room["battery"] else r.room["worker"]
+        return r.room["first_worker" if first else "worker"]
     if r.slots_held is None or r.slots is None or r.slots_held >= r.slots:
         return f"{r.slots_held} of {r.slots} slots held"
     if r.free_kb is None or r.free_kb < WORKER_KB:
@@ -633,11 +639,15 @@ def heavy(r: Reading) -> list[tuple[str, str]]:
     """What runs heavy on the machine now and what comes next, every user's: a run is one of them by having been
     started through `room run`, whichever user's worker did it."""
     def called(run: dict) -> str:
-        return f"{run['label']} of {(run['of'] or run['project']).removeprefix('dispatch-')}, for {round((time.time() - run['since']) / 60)} min"
+        return f"{run['label']} of {(run['of'] or run['project']).removeprefix('dispatch-')}, for {span(time.time() - run['since'])}"
     if r.room is None:
         return []
     return [("heavy now:", f"{called(run)}, {run['holds']:g}G held") for run in r.room["now"]] \
         + [("heavy next:", f"{called(run)}: {run['why']}") for run in r.room["next"]]
+
+
+def span(seconds: float) -> str:
+    return f"{seconds:.0f} s" if seconds < 90 else f"{seconds / 60:.0f} min"
 
 
 def cpu_model(answer: Answer) -> str:

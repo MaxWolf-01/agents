@@ -35,9 +35,9 @@ def r(target: str, *, account="personal", isolated=True, state="up", held=0, slo
                    pressure, list(withholds), placement, slow, [], room)
 
 
-def keeps(*, worker=None, battery=False, now=(), next=()) -> dict:
+def keeps(*, worker=None, now=(), next=()) -> dict:
     """What `room list --json` says on a machine that keeps a list, of what `hosts` reads there."""
-    return {"worker": worker, "battery": battery, "now": list(now), "next": list(next)}
+    return {"worker": worker, "now": list(now), "next": list(next)}
 
 
 # --- a reading, from a probe's answer
@@ -53,6 +53,17 @@ def keeps(*, worker=None, battery=False, now=(), next=()) -> dict:
 ])
 def test_the_memory_a_host_offers_is_what_its_workers_may_use(lines: list[str], free_and_most: tuple[int, int]) -> None:
     assert hosts.memory(answer("memtotal_kb=16000000", *lines)) == free_and_most
+
+
+def test_a_machine_that_keeps_a_list_is_shown_with_the_memory_it_decides_by() -> None:
+    read = hosts.reading(entry(), answer("memtotal_kb=16000000", "memavail_kb=9000000", 'room={"worker": null, "free": 1.5, "most": 10}'))
+    assert (read.free_kb, read.most_kb) == (1572864, 10485760)
+
+
+@pytest.mark.parametrize("code, state", [(0, "up"), (255, "unreachable"), (1, "unreachable")], ids=["whole", "cut off partway", "its list cannot be read"])
+def test_an_answer_that_is_not_whole_is_none(monkeypatch: pytest.MonkeyPatch, code: int, state: str) -> None:
+    monkeypatch.setattr(hosts.subprocess, "run", lambda *_, **__: hosts.subprocess.CompletedProcess([], code, "uptime=1d\ncores=8\n", ""))
+    assert hosts.reading(entry(), hosts.probe(entry())).state == state
 
 
 def test_a_host_offers_what_was_probed_and_its_entrys_has_less_its_withholds() -> None:
@@ -153,8 +164,6 @@ WAITS, NEVER = 3, 1
                  [r("agent@pc", room=keeps(worker="0.2G is free for it, and it needs 0.6G")),
                   r("agent@xmg19", slots=6, held=6, free=1048576, pressure=None, room=keeps())],
                  id="where a machine keeps a list, its own word and no slot, memory or pressure read beside it"),
-    pytest.param(["agent@xmg19"], "personal", (), [r("max@zephylux", room=keeps(battery=True)), r("agent@xmg19", pressure=40)],
-                 id="one that runs on battery is passed over"),
     pytest.param([hosts.here()], "helferline", (), [r(hosts.here(), account=None)],
                  id="a record naming no account takes a spawn on any from a dispatcher on its machine"),
 ])

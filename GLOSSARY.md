@@ -186,15 +186,16 @@ _In code_: `room run`
 _Avoid_: heavy job, check (which is any check)
 
 **Room**:
-What a machine has free for one more heavy run or worker, by its own reading of its memory and its load.
+Whether a machine can take one more heavy run or worker now, by its own word.
 _Avoid_: slot, capacity
 
-**Queue**:
+**Worker queue**:
 The workers of every machine that have not started yet, in the order they start, kept on one machine.
-_Avoid_: merge queue (`mq`), backlog
+_In code_: `queue`
+_Avoid_: backlog, the queue where the merge queue (`mq`) could be meant
 
-**Move**:
-A change to the order of the queue, by the hypervisor or a person: a worker first, held, on one machine only, or let go.
+**Queue move**:
+A change to the order of the worker queue, by the hypervisor or a person: a worker first, held, on one machine only, or let go.
 A move ends by itself once what it names is over.
 _Avoid_: priority, override
 

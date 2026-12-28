@@ -108,10 +108,15 @@ def test_what_starts_leaves_the_eighth_free_and_everything_else_has_a_reason(ask
     pytest.param("2 heavy runs wait here already", on(XMG19, heavy("a"), heavy("b")), id="behind two it could not be moved any more"),
     pytest.param(None, on(XMG19, heavy("a"), heavy("b"), held={"dispatch-lamp-a": "x"}), id="a held one is no line"),
     pytest.param("make test of lamp-a goes first", on(XMG19, heavy("a"), first=("dispatch-lamp-a",)), id="one that is first waits"),
+    pytest.param(None, on(XMG19, heavy("a"), heavy("b"), first=("dispatch-lamp-new",)), id="one that is first waits behind no line"),
+    pytest.param("make test of lamp-a goes first", on(XMG19, heavy("a"), first=("dispatch-lamp-new", "dispatch-lamp-a")), id="but behind a run that is first"),
     pytest.param("held until noon", on(held={"dispatch-lamp-new": "noon"}), id="it is held itself"),
+    pytest.param(None, replace(on(), orders={"agent-hl": Order((), {"dispatch-lamp-new": "noon"})}), id="another user's order holds it not"),
+    pytest.param("it runs on battery", on(battery=True), id="on battery"),
     pytest.param("0.2G is free for it, and it needs 0.6G", on(free=3), id="no memory"),
 ])
-def test_a_worker_starts_where_there_is_room_and_no_line(why: str | None, here: Machine) -> None:
+def test_a_worker_starts_where_there_is_room_and_no_line(monkeypatch: pytest.MonkeyPatch, why: str | None, here: Machine) -> None:
+    monkeypatch.setattr(room.getpass, "getuser", lambda: "agent")
     assert room.no_worker(here, NOW, "dispatch-lamp-new") == why
 
 
@@ -185,6 +190,16 @@ def test_a_run_is_listed_while_its_process_holds_it_and_gone_once_none_does(kept
     assert list(room.entries()) == []
     room.listed("a").write_bytes(left)
     assert list(room.entries()) == [] and not room.listed("a").exists(), "one whose process died without a word"
+
+
+def test_a_run_that_waits_and_looks_no_more_holds_up_nobody(kept: Path) -> None:
+    now = time.time()
+    with room.entered(heavy("a")) as waits, room.entered(heavy("b", started=now)) as runs:
+        for entry in (waits, runs):
+            os.utime(entry, (now - room.GONE - 1,) * 2)
+        assert [one.id for one in room.entries()] == ["b"]
+        os.utime(waits)
+        assert {one.id for one in room.entries()} == {"a", "b"}
 
 
 def test_a_run_waits_for_its_turn_says_what_for_and_starts(kept: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
@@ -303,13 +318,14 @@ def test_what_a_cgroup_holds_leaves_out_file_cache(kernel: Callable[..., Path]) 
 
 
 def test_the_memory_of_a_machine_is_what_its_users_may_hold_less_what_is_kept_for_max(kernel: Callable[..., Path], monkeypatch: pytest.MonkeyPatch) -> None:
-    users = kernel("user.slice", memory_max=str(2**30), memory_current=str(2**29), memory_stat="inactive_file 0\nactive_file 0")
-    for user, low in (("user-1000.slice", str(2**28)), ("user-1002.slice", "max")):
-        (users / user).mkdir()
-        (users / user / "memory.low").write_text(low)
+    def slice(name: str, held: int, **files: str) -> Path:
+        return kernel(name, memory_current=str(held), memory_stat="inactive_file 0\nactive_file 0", **files)
+    users = slice("user.slice", 2**29, memory_max=str(2**30))
+    slice("user.slice/user-1002.slice", 2**28, memory_low="max")
     monkeypatch.setattr(room, "USERS", users)
-    most, free = room.memory()
-    assert most == 0.75 and 0 <= free <= 0.5
+    for held, left in ((0, 0.25), (2**27, 0.375), (2**28, 0.5), (2**29, 0.5)):  # what max holds, of the quarter kept for max
+        slice("user.slice/user-1000.slice", held, memory_low=str(2**28))
+        assert room.memory() == (0.75, left)
     monkeypatch.setattr(room, "USERS", users / "none")
     most, free = room.memory()
     assert most > free > 0
@@ -358,7 +374,8 @@ def limited(limit: str, *command: str) -> list[str]:
 @pytest.mark.starts_process
 def test_a_heavy_run_is_listed_held_to_its_limit_and_asks_for_more_the_next_time(env: dict[str, str]) -> None:
     def run(needs: str, *command: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["room", "run", "--needs", needs, "--as", "suite", "--", *command], env=env, capture_output=True, text=True, timeout=60)
+        # In a scope of its own, as this may run inside a heavy run, where asking is over.
+        return subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--", "room", "run", "--needs", needs, "--as", "suite", "--", *command], env=env, capture_output=True, text=True, timeout=60)
     # `room run` inside it is in it already, and waits for nothing.
     seen = run("0.1G", "sh", "-c", "room list --json; room run --needs 9999G -- cat /proc/self/cgroup; exit 7")
     listed, cgroup = seen.stdout.splitlines()
