@@ -784,6 +784,10 @@
   body.phone #start-projects li > .age { display: none; }
   body.phone #start-profiles { margin-left: 0; }
   body.phone #start-profiles .list { grid-template-columns: auto minmax(0, 1fr); }
+  body.phone #queue-overlay .qc { width: 100%; height: 100%; max-height: none; border: 0; border-radius: 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
+  body.phone #queue-overlay .q-btn { padding: 9px 12px; }
+  body.phone #queue-overlay .q-pill { padding: 6px 12px; }
+  body.phone #queue-overlay .q-when { font-size: 16px; }
   body.phone .reply { padding: 8px 10px; }
   body.phone .reply textarea { max-height: 35vh; }
   body.phone .reply .send { display: block; flex: none; width: 36px; height: 36px; margin: 0 6px 6px 0; border-radius: 50%;
@@ -896,8 +900,11 @@
     .q-said { margin: 0; font: 12px/1.5 var(--font-mono); color: var(--muted); }
     .q-said.bad { color: var(--accent-2); }
     .q-empty { margin: 4px 0; color: var(--muted); font-size: 14px; line-height: 1.5; max-width: 36em; }
-    .q-dismissed { margin-top: 18px; }
-    .q-dismissed summary { cursor: pointer; }
+    .q-away { margin-top: 18px; }
+    .q-away summary { cursor: pointer; }
+    .q-later .q-when { width: auto; padding: 4px 8px; font: 12px/1.5 var(--font-mono); }
+    .q-pill.late { color: var(--accent-2); border-color: var(--accent-2); }
+    .q-pill:disabled { opacity: 0.45; cursor: default; }
     .q-gone { display: flex; justify-content: space-between; gap: 1em; align-items: center; color: var(--muted); font-size: 13.5px; }
 
     /* the next view: a few cards, the one in hand open */
@@ -1021,7 +1028,8 @@
   <button class="next" title="the unit's next page" aria-label="next page">›</button></header></section>
 <nav id="tabs"><button data-screen="rail"><span class="label">sessions</span><span class="badge" title="sessions that need you"></span></button>
   <button data-screen="session"><span class="mark"></span><span class="label">session</span></button>
-  <button data-screen="pages"><span class="label">pages</span><span class="count"></span></button></nav>
+  <button data-screen="pages"><span class="label">pages</span><span class="count"></span></button>
+  <button id="queue-tab" title="what waits on you, the few to start now first"><span class="label">for you</span><span class="count"></span></button></nav>
 
 <script type="module">
 // The layout is not edited step by step: every change rebuilds it from the hub's state (units, members, closes,
@@ -3435,8 +3443,8 @@ function reportRow(h, r) {
 
 // ---- what waits on you: one item per question or to-do of every host's sessions, and per life item lifelog lists, in
 // the home under its first entry and over any view (ctrl+alt+space). A judgment, which the hub reads, grades each
-// item; a mark the user puts on an item (let go, placed by hand) is kept by the item's host with the item as it
-// stood, and lapses once the item changes.
+// item; what the acts left of an item (skipped, put off, done, let go, placed by hand) its host keeps, whose
+// POST /api/queue says what each does and how long it holds.
 
 const QUEUE = "\u0000queue"; // homeProject while the queue is picked, which no repo is named
 const MIN = 60, HOUR = 3600;
@@ -3448,6 +3456,8 @@ const Q = {
   drafts: new Map(), // item id → what is typed in its field
   fields: new Map(), // item id → its field, drawn again as the same element, since a file being saved goes into it
   marking: new Map(), // item id → the mark sent and not yet answered, laid over the hub's
+  unfolded: false, // whether what is off the list is unfolded
+  later: null, // the item being put off: {id, times: what /api/later answers, input: its field for any other time, late: the time past its deadline said and not yet confirmed}
 };
 const KINDS = { question: "question", todo: "to do", life: "" };
 const LIFE_NAMES = { followup: "Jarvis", moodle: "Moodle", kusss: "KUSSS", primary: "calendar" };
@@ -3461,31 +3471,34 @@ const QUADRANTS = [[1, 1, "urgent, important", "start these first"], [0, 1, "imp
 const NEXT_FEW = 3;
 const graded = (j) => (j ? [+(j.urgent >= 2), +(j.important >= 2)] : null);
 const quadrantOf = (place) => (place ? QUADRANTS.findIndex(([u, im]) => u === place[0] && im === place[1]) : QUADRANTS.length);
-const byPlace = (a, b) => quadrantOf(a.place) - quadrantOf(b.place) || b.score - a.score || a.since - b.since;
+// A skipped item is at the foot of its quadrant, and of the next view's few, the one skipped first before the others.
+const byPlace = (a, b) => quadrantOf(a.place) - quadrantOf(b.place) || a.skipped - b.skipped || b.score - a.score || a.since - b.since;
+const AWAY = ["later", "done", "let-go"]; // the acts that take an item off the list
 
 // Every item, each with its host, its id there (which its mark and its judgment are kept by), and its sig: the item as
-// it stands, which a mark kept under another sig no longer holds. A title and a detail are HTML, as the hub renders a
+// it stands, as its host signs it. A title and a detail are HTML, as the hub renders a
 // question's. What the rail shows already (a session blocked in its terminal, a job waiting on a touch, a turn to read)
 // is no item.
 function queueItems() {
   const out = [];
-  const add = (host, local, sigOf, item) => {
-    const id = `${host}\u0000${local}`, sig = JSON.stringify(sigOf);
+  const add = (host, local, sig, item) => {
+    const id = `${host}\u0000${local}`;
     const kept = Q.marking.has(id) ? Q.marking.get(id) : read.queue?.[id];
-    const mark = kept?.sig === sig ? kept : {};
-    const judgment = read.judged?.[local] ?? null;
-    out.push({ ...item, host, local, id, sig, judgment, dismissed: !!mark.dismissed, placed: !!mark.place,
+    const mark = kept && kept.sig === sig ? kept : {};
+    const judgment = read.judged?.[local] ?? null, act = mark.until <= now() ? undefined : mark.act;
+    out.push({ ...item, host, local, id, sig, judgment, act, until: mark.until, word: mark.word, actedAt: mark.at ?? now(),
+      away: AWAY.includes(act), skipped: act === "skip" ? mark.until : 0, placed: !!mark.place,
       place: mark.place ?? graded(judgment), score: judgment ? judgment.urgent + judgment.important : 0 });
   };
   for (const u of state.units) {
     if (!u.session || u.unreachable || !["idle", "busy", "waiting"].includes(u.state)) continue;
     const of = { unit: u.unit, u, project: u.project || "no project", context: u.title, since: u.last || u.started || now() };
     for (const a of u.asks ?? [])
-      add(u.host, `${keyOf(u.unit)}/${a.handle}`, [a.headline, a.options.map((o) => o.letter), a.written], { ...of, ...a, title: a.headline, since: a.written || of.since });
+      add(u.host, `${keyOf(u.unit)}/${a.handle}`, a.sig, { ...of, ...a, title: a.headline, since: a.written || of.since });
   }
   for (const l of read.life?.items ?? []) {
     if (l.at) continue; // an appointment is a time to be somewhere: appointments() lists it
-    add(l.host, `life/${l.id}`, [l.title, l.due], { kind: "life", source: l.source, project: lifeName(l.source), context: lifeName(l.source),
+    add(l.host, `life/${l.id}`, l.sig, { kind: "life", source: l.source, project: lifeName(l.source), context: lifeName(l.source),
       title: escQ(l.title), detail: escQ(l.detail ?? ""), due: l.due ?? null, since: l.due ?? now() });
   }
   return out;
@@ -3496,8 +3509,8 @@ const textOf = (markup) => Object.assign(document.createElement("div"), { innerH
 // The appointments of the next two days still ahead, at their time, apart from what is ranked.
 const appointments = () => (read.life?.items ?? []).filter((l) => l.at && l.at > now() - 15 * MIN).sort((a, b) => a.at - b.at);
 
-const queueShown = (all) => all.filter((i) => !i.dismissed && (!Q.project || i.project === Q.project)).sort(byPlace);
-const nextOf = (list) => list.filter((i) => quadrantOf(i.place) < 3).slice(0, NEXT_FEW);
+const queueShown = (all) => all.filter((i) => !i.away && (!Q.project || i.project === Q.project)).sort(byPlace);
+const nextOf = (list) => list.filter((i) => quadrantOf(i.place) < 3).sort((a, b) => a.skipped - b.skipped).slice(0, NEXT_FEW);
 
 // ---- words
 
@@ -3506,6 +3519,9 @@ const untilQ = (t) => { const s = t - now(); return s < 0 ? `${agoQ(t)} ago` : s
 const whenQ = (i) => (i.kind === "life" ? (!i.due ? "" : i.due < now() ? `overdue ${agoQ(i.due)}` : `due ${untilQ(i.due)}`) : `waiting ${agoQ(i.since)}`);
 const metaQ = (i) => [i.kind === "life" ? i.context : i.project, KINDS[i.kind], whenQ(i)].filter(Boolean).join(" · ");
 const dayTime = (t) => { const d = new Date(t * 1000); return `${d.toDateString() === new Date().toDateString() ? "today" : d.toLocaleDateString([], { weekday: "short" })} ${clock(d)}`; };
+// A time an item is put off to: its day only where that is another, its date from a week on.
+const atQ = (t) => { const d = new Date(t * 1000), today = d.toDateString() === new Date().toDateString();
+  return `${today ? "" : `${d.toLocaleDateString([], { weekday: "short", ...(t - now() > 6 * 86400 && { day: "numeric", month: "short" }) })} `}${clock(d)}`; };
 const gradeTip = (i) => (i.placed ? `placed here by you; 0 puts it where ${i.judgment ? "its judgment has it" : "it was, unjudged"}`
   : i.judgment ? `urgent ${i.judgment.urgent} of 3, important ${i.judgment.important} of 3${i.judgment.why ? `: ${i.judgment.why}` : ""}`
   : "not judged yet: 1 to 4 places it");
@@ -3524,6 +3540,8 @@ const QUEUE_ICONS = {
   plan: '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
   next: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
   step: '<path d="m9 18 6-6-6-6"/>',
+  skip: '<path d="M5 4v16l10-8z"/><path d="M19 5v14"/>',
+  later: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
 };
 const qIcon = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${QUEUE_ICONS[name]}</svg>`;
 const qel = (tag, props = {}, ...kids) => {
@@ -3542,33 +3560,107 @@ const qk = (key) => qel("kbd", { className: "q-k" }, key);
 const qbutton = (icon, label, title, onclick, { cls = "", key = null } = {}) =>
   qel("button", { className: `q-btn ${cls}`, title, html: `${qIcon(icon)}${label ? `<span>${label}</span>` : ""}`, onclick }, key && qk(key));
 
-// A mark, laid over the hub's at once and sent to the item's host, which answers with every mark it keeps.
-async function markItem(i, change) {
-  const kept = Q.marking.get(i.id) ?? read.queue?.[i.id];
-  const mark = { ...(kept?.sig === i.sig ? kept : {}), ...change, sig: i.sig };
+// An act, laid over the hub's marks at once and sent to the item's host, which answers with every mark it keeps. One it
+// refuses puts the item back, in hand, saying why.
+async function actOn(i, act, more = {}) {
+  const last = Q.marking.get(i.id) ?? read.queue?.[i.id], was = last && last.sig === i.sig ? last : {};
+  const mark = { sig: i.sig, at: now(), ...(act === "place" ? { ...was, ...more } : { place: was.place, ...(act !== "take-back" && { act, until: act === "skip" ? Infinity : undefined, ...more }) }) };
   Q.marking.set(i.id, mark);
+  Q.failed.delete(i.id);
+  if (Q.later?.id === i.id) Q.later = null;
   drawQueue(true);
-  const a = await inTurn(i.host, () => post(i.host, "/api/queue", { id: i.local, sig: i.sig, ...change }));
+  const a = await inTurn(i.host, () => post(i.host, "/api/queue", { id: i.local, sig: i.sig, act, ...more }));
   if (a.ok) read.queue = { ...Object.fromEntries(Object.entries(read.queue ?? {}).filter(([id]) => !id.startsWith(`${i.host}\u0000`))),
     ...Object.fromEntries(Object.entries(a.queue).map(([id, m]) => [`${i.host}\u0000${id}`, m])) };
-  else note(`the hub kept no mark: ${a.error}`);
-  if (Q.marking.get(i.id) === mark) Q.marking.delete(i.id); // else you marked it again meanwhile
+  if (Q.marking.get(i.id) === mark) { // else you acted on it again meanwhile
+    Q.marking.delete(i.id);
+    if (!a.ok) {
+      Q.sel = i.id;
+      Q.failed.set(i.id, `${{ skip: "not skipped", later: "not put off", done: "not done", "let-go": "not let go", place: "not placed", "take-back": "not taken back" }[act]}: ${a.error}`);
+      note(Q.failed.get(i.id));
+    }
+  }
   drawQueue(true);
+  return a.ok;
 }
-function dismiss(i) {
-  Q.last = i;
-  markItem(i, { dismissed: true });
+const putAway = (act) => (i) => { Q.last = i.id; return actOn(i, act); };
+const letGo = putAway("let-go"), skip = putAway("skip");
+// Done, with what its field holds as the word on it.
+async function finish(i) {
+  const draft = Q.drafts.get(i.id) ?? "", word = draft.replace(new RegExp(`^${i.handle}: `), "").trim();
+  Q.last = i.id;
+  if (await actOn(i, "done", word ? { word } : {}) && Q.drafts.get(i.id) === draft) Q.drafts.delete(i.id); // else you typed on meanwhile
+  mayReloadTab();
 }
-// The last let go: this tab's last, else the one whose mark is newest, as a reload leaves it.
-function undoDismiss(i = Q.last ?? queueItems().filter((x) => x.dismissed).sort((a, b) => (read.queue?.[b.id]?.at ?? 0) - (read.queue?.[a.id]?.at ?? 0))[0]) {
-  if (!i) return note("nothing let go to bring back");
+// The last act taken back: this tab's last, else the newest its hosts keep, as a reload leaves it.
+function takeBack(i) {
+  const under = queueItems().filter((x) => x.act);
+  i ??= under.find((x) => x.id === Q.last) ?? under.sort((a, b) => b.actedAt - a.actedAt)[0];
+  if (!i) return note("nothing to take back");
   Q.last = null;
   Q.sel = i.id;
-  markItem(i, { dismissed: false });
+  return actOn(i, "take-back");
 }
+
+// Putting off: the times by name, as the hub reckons them, and a field for any other, in the place of the item's buttons.
+function openLater(i) {
+  const input = qel("input", { type: "datetime-local", className: "q-field q-when", "aria-label": "any other time" });
+  const held = Q.later = { id: i.id, times: [], input, late: null };
+  held.read = ask(home, "/api/later").then((r) => r.json()).then(({ times }) => { held.times = times; drawQueue(true); })
+    .catch(() => { if (Q.later === held) { Q.later = null; note("the hub is down; nothing was put off"); drawQueue(true); } });
+  drawQueue(true);
+}
+function closeLater() {
+  Q.later = null;
+  drawQueue(true);
+  (Q.open ? overlay.querySelector(".qc") : queueRoot).focus();
+}
+const pastDeadline = (i, until) => i.due > now() && until > i.due;
+// One past the item's deadline is said first, and taken once it is asked for again.
+function putOff(i, until, after) {
+  if (!until) return;
+  if (pastDeadline(i, until) && Q.later?.late !== until) {
+    Q.later.late = until;
+    return drawQueue(true);
+  }
+  after(i);
+  Q.last = i.id;
+  actOn(i, "later", { until, ...(pastDeadline(i, until) && { past_deadline: true }) });
+}
+async function putOffNamed(i, n, after) {
+  const held = Q.later;
+  await held.read;
+  if (Q.later === held) putOff(i, held.times[n]?.until, after); // else you closed it, or put it off already
+}
+function laterRow(i, after) {
+  const { times, input, late } = Q.later;
+  const typed = () => (input.value ? putOff(i, new Date(input.value).getTime() / 1000, after) : input.focus());
+  input.onkeydown = (e) => {
+    if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); if (!e.repeat) typed(); }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeLater(); }
+  };
+  return [qel("div", { className: "q-acts q-later" },
+    times.map(({ name, until }, n) => qel("button", { className: `q-pill${until && pastDeadline(i, until) ? " late" : ""}`, disabled: !until,
+      title: !until ? "it has begun" : `off the list until ${atQ(until)}${pastDeadline(i, until) ? `, after its deadline, ${atQ(i.due)}` : ""}`, onclick: () => putOff(i, until, after) },
+    name, until && qel("span", { className: "n" }, ` ${atQ(until)}`), qk(String(n + 1)))),
+    input, qbutton("later", "put off", "off the list until the time in the field", typed, { key: "t" }),
+    qbutton("undo", "", "keeps it on the list", closeLater, { cls: "ghost", key: "esc" })),
+  late && qel("p", { className: "q-said bad", role: "alert" }, `${atQ(late)} is after its deadline, ${atQ(i.due)}. `,
+    qbutton("later", "put off all the same", "off the list until then, past its deadline", () => putOff(i, late, after), { key: "enter" }))];
+}
+// The keys while an item is being put off; true where one was taken.
+function laterKey(e, i, after) {
+  if (!i || Q.later?.id !== i.id) return false;
+  const act = { Escape: closeLater, l: () => putOffNamed(i, 0, after), t: () => Q.later.input.focus(),
+    ...(Q.later.late && { Enter: () => putOff(i, Q.later.late, after) }) }[e.key]
+    ?? (/^[1-5]$/.test(e.key) ? () => putOffNamed(i, e.key - 1, after) : null);
+  if (act && !e.repeat) act();
+  return !!act;
+}
+
 function switchIn(i) {
   if (i.kind === "life") return note(`${textOf(i.title)}: a life item has no session`);
-  closeQueue();
+  closeQueue({ stepped: true }); // so a phone's back gesture comes back to the list
   frameUnit(i.unit);
 }
 async function toPane(i) {
@@ -3589,7 +3681,7 @@ async function sendTo(i, text) {
     Q.sent.set(i.id, { at: now(), text });
     if (Q.drafts.get(i.id)?.trim() === text) Q.drafts.delete(i.id); // else you typed on meanwhile
   }
-  else Q.failed.set(i.id, a.error);
+  else Q.failed.set(i.id, `not sent: ${a.error}`);
   drawQueue(true);
   mayReloadTab();
   return a.ok;
@@ -3627,7 +3719,7 @@ function fieldOf(i) {
     said.hidden = false;
     said.classList.toggle("bad", refused);
   });
-  takesFiles(field, attach);
+  if (i.kind !== "life") takesFiles(field, attach);
   const picker = qel("input", { type: "file", multiple: true, hidden: true, onchange: () => {
     if (picker.files.length) attach([...picker.files]);
     picker.value = ""; // the same file picked again is a change too
@@ -3640,7 +3732,8 @@ function answerer(i, { after = () => {} } = {}) {
   const sent = Q.sent.get(i.id), failed = Q.failed.get(i.id), can = typeable(i);
   const { field, picker, said } = fieldOf(i), draft = Q.drafts.get(i.id) ?? "";
   if (field.value !== draft) field.value = draft;
-  const go = async () => { if (await sendTo(i, field.value)) { said.hidden = true; after(i); } };
+  const done = () => { after(i); finish(i); };
+  const go = i.kind === "life" ? done : async () => { if (can && await sendTo(i, field.value)) { said.hidden = true; after(i); } };
   field.onkeydown = (e) => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) go(); }
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); field.closest("[data-keys]")?.focus(); }
@@ -3654,37 +3747,43 @@ function answerer(i, { after = () => {} } = {}) {
     i.options?.length ? qel("div", { className: "q-options" }, i.options.map((o) => qel("button", { className: "q-opt",
       title: `puts "${answerOf(i, o.letter)}" in the field, for your words after it; ctrl+enter sends it` , onclick: () => pick(o) },
       qel("b", {}, o.letter), qel("span", { html: o.text })))) : null,
-    can && [field, picker, said],
-    !can && i.kind !== "life" && qel("p", { className: "q-said" }, "The session is at work: its pane takes words once its turn ends."),
+    field, can && [picker, said],
+    !can && i.kind !== "life" && qel("p", { className: "q-said" }, "The session is at work: it takes an answer once its turn ends."),
     sent && qel("p", { className: "q-said" }, `sent ${now() - sent.at < MIN ? "just now" : `${agoQ(sent.at)} ago`}: ${sent.text}`),
-    failed && qel("p", { className: "q-said bad" }, `not sent: ${failed}`),
-    qel("div", { className: "q-acts" },
+    failed && qel("p", { className: "q-said bad" }, failed),
+    Q.later?.id === i.id ? laterRow(i, after) : qel("div", { className: "q-acts" },
       can && qbutton("send", "send", "types what the field holds into the session's pane, and presses Enter", go, { cls: "solid", key: "ctrl+enter" }),
       can && qbutton("attach", "upload", "a file from this device, which goes into the field as the path the hub saved it under", () => picker.click()),
-      i.kind === "todo" && can && qbutton("done", "done", `tells the session it is done: types "${i.handle}: done"`, async () => { if (await sendTo(i, `${i.handle}: done`)) after(i); }, { key: "o" }),
+      qbutton("done", "done", i.kind === "life" ? "off the list, what the field holds kept as a word on it"
+        : `tells the session: types "${i.handle}: done" and what the field holds after it`, done, { key: "o" }),
+      qbutton("skip", "skip", "to the foot of the list, for this sitting", () => { after(i); skip(i); }, { key: "s" }),
+      qbutton("later", "later", "off the list until a time you pick, or until it changes", () => openLater(i), { key: "l" }),
       i.kind !== "life" && qbutton("enter", "switch in", "into the session: its page, and its box to type in", () => switchIn(i), { key: "enter" }),
       i.kind !== "life" && qbutton("pane", "pane", "moves your terminal to the session's tmux pane", () => toPane(i), { cls: "ghost", key: "g" }),
-      qbutton("x", "let go", `off the list until it changes${i.kind === "life" ? "" : "; the session is not told"}`, () => { after(i); dismiss(i); }, { cls: "ghost", key: "x" })));
+      qbutton("x", "let go", `off the list until it changes${i.kind === "life" ? "" : "; the session is not told"}`, () => { after(i); letGo(i); }, { cls: "ghost", key: "x" })));
 }
 
-// The keys of a list: j k move, Enter switches in, a letter picks an option, r goes to the field, o tells a to-do's
-// session it is done, g goes to its pane, v opens what it links, x lets it go, u brings the last let go back, 1 to 4
-// place it in a quadrant and 0 back where its judgment has it, p swaps the next view and the plan.
+// The keys of a list: j k move, Enter switches in, a letter picks an option, r goes to the field, o is done with what the
+// field holds, s skips, l puts off (laterKey has its keys), g goes to its pane, v opens what it links, x lets it go, u takes
+// the last act back, 1 to 4 place it in a quadrant and 0 back where its judgment has it, p swaps the next view and the plan.
 function listKeys(e, list, { field, after = () => {} } = {}) {
   if (e.ctrlKey || e.altKey || e.metaKey || e.target.matches("textarea, input")) return;
   if (e.key === "Enter" && e.target.closest("button, a, summary")) return; // the press of what the keyboard is on
   const i = list.find((x) => x.id === Q.sel), at = list.indexOf(i);
+  if (laterKey(e, i, after)) { e.preventDefault(); return e.stopPropagation(); }
   const move = (step) => { Q.sel = list[Math.max(0, Math.min(list.length - 1, at + step))]?.id; drawQueue(true); };
-  const place = (q) => i && markItem(i, { place: q === null ? null : QUADRANTS[q].slice(0, 2) });
+  const place = (q) => i && actOn(i, "place", { place: q === null ? null : QUADRANTS[q].slice(0, 2) });
   const act = {
     j: () => move(1), ArrowDown: () => move(1), k: () => move(-1), ArrowUp: () => move(-1),
     Enter: () => i && switchIn(i),
     g: () => i && i.kind !== "life" && toPane(i),
     v: () => i && openLink(i),
-    x: () => { if (!i) return; after(i); dismiss(i); },
-    u: () => undoDismiss(),
+    x: () => { if (!i) return; after(i); letGo(i); },
+    s: () => { if (!i) return; after(i); skip(i); },
+    l: () => i && openLater(i),
+    u: () => takeBack(),
     r: () => field()?.focus(),
-    o: () => i?.kind === "todo" && typeable(i) && sendTo(i, `${i.handle}: done`).then((ok) => ok && after(i)),
+    o: () => { if (!i) return; after(i); finish(i); },
     p: () => queueView(Q.view === "plan" ? "next" : "plan"),
     1: () => place(0), 2: () => place(1), 3: () => place(2), 4: () => place(3), 0: () => place(null),
   }[e.key];
@@ -3709,7 +3808,7 @@ addEventListener("pointerdown", keysOff, true);
 addEventListener("blur", keysOff);
 
 function whereFilter(all) {
-  const live = all.filter((i) => !i.dismissed), projects = [...new Set(live.map((i) => i.project))].sort();
+  const live = all.filter((i) => !i.away), projects = [...new Set(live.map((i) => i.project))].sort();
   if (projects.length < 2) return null;
   const pill = (on, label, title, set, count) => qel("button", { className: `q-pill${on ? " on" : ""}`, title, onclick: () => { set(); drawQueue(true); } },
     label, qel("span", { className: "n" }, ` ${count}`));
@@ -3717,12 +3816,14 @@ function whereFilter(all) {
     () => { Q.project = Q.project === p ? "" : p; }, live.filter((i) => i.project === p).length)));
 }
 
-function dismissedLine(all) {
-  const gone = all.filter((i) => i.dismissed);
-  if (!gone.length) return null;
-  return qel("details", { className: "q-dismissed" }, qel("summary", { className: "q", title: "what you let go; each comes back on its own once it changes" }, `${gone.length} let go`),
-    gone.map((i) => qel("div", { className: "q-gone" }, qel("span", { html: i.title }),
-      qbutton("undo", "back", "back on the list", () => undoDismiss(i), { cls: "ghost" }))));
+const AWAY_WORDS = { later: (i) => `until ${atQ(i.until)}`, done: (i) => (i.word ? `done, ${i.word}` : "done"), "let-go": () => "let go" };
+function awayLine(all) {
+  const away = all.filter((i) => i.away).sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity) || b.actedAt - a.actedAt);
+  if (!away.length) return null;
+  return qel("details", { className: "q-away", open: Q.unfolded, ontoggle: (e) => { Q.unfolded = e.target.open; } },
+    qel("summary", { className: "q", title: "put off, done and let go: each comes back at its time, or once it changes" }, `${away.length} off the list`),
+    away.map((i) => qel("div", { className: "q-gone" }, qel("span", {}, qel("span", { html: i.title }), qel("span", { className: "q" }, ` ${AWAY_WORDS[i.act](i)}`)),
+      qbutton("undo", "take back", "on the list again; a session told it is done is told it is not", () => takeBack(i), { cls: "ghost" }))));
 }
 
 function failedLines() {
@@ -3795,7 +3896,8 @@ function nextView(all, focusRoot, { after } = {}) {
     qbutton("plan", "plan", "every item on the urgent × important matrix, where you place an item or let it go", () => queueView("plan"), { key: "p" })),
   appointmentStrip(), ...failedLines(),
   next.length ? qel("div", { className: "q-cards" }, next.map(card))
-    : qel("p", { className: "q-empty" }, list.length ? "Nothing judged is worth starting now. The plan holds the rest: place an item there to bring it here." : "Nothing waits on you.")];
+    : qel("p", { className: "q-empty" }, list.length ? "Nothing judged is worth starting now. The plan holds the rest: place an item there to bring it here." : "Nothing waits on you."),
+  awayLine(all)];
 }
 
 // The plan: every item on the matrix, the unjudged apart, the item in hand beside them.
@@ -3813,7 +3915,7 @@ function planView(all, focusRoot, { after } = {}) {
   const drop = (place) => ({
     ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add("over"); },
     ondragleave: (e) => e.currentTarget.classList.remove("over"),
-    ondrop: (e) => { e.preventDefault(); const x = list.find((y) => y.id === e.dataTransfer.getData("text/plain")); if (x) markItem(x, { place }); } });
+    ondrop: (e) => { e.preventDefault(); const x = list.find((y) => y.id === e.dataTransfer.getData("text/plain")); if (x) actOn(x, "place", { place }); } });
   const quad = ([u, im, name, hint], q) => {
     const here = list.filter((x) => quadrantOf(x.place) === q);
     return qel("section", { className: "qd-q", ...drop([u, im]) },
@@ -3833,7 +3935,7 @@ function planView(all, focusRoot, { after } = {}) {
         qel("h3", { className: "q", title: "what no judgment places yet: 1 to 4 places the highlighted one" }, qel("span", { className: "qd-name" }, "not judged"),
           qel("span", { className: "qd-sum" }, String(unjudged.length))), unjudged.map(row)) : null),
     qel("div", { className: "q-hand" }, i ? [itemHead(i, "h3"), answerer(i, { after })] : qel("p", { className: "q-empty" }, list.length ? "" : "Nothing waits on you."),
-      dismissedLine(all)))];
+      awayLine(all)))];
 }
 
 function drawQueueView(root, all, focusRoot, how = {}) {
@@ -3858,15 +3960,19 @@ for (const host of [overlay, queueRoot]) {
 // page in a frame) would take the keys meant for it.
 document.addEventListener("focusin", (e) => { if (Q.open && !overlay.contains(e.target)) overlay.querySelector(".qc")?.focus(); });
 function toggleQueue() { Q.open ? closeQueue() : openQueue(); }
-function openQueue() {
+// On a phone it is a step of the history too, which the back gesture closes; `stepped` where that step was taken already.
+function openQueue({ stepped = false } = {}) {
   Q.from = document.activeElement;
   Q.open = true;
+  if (phone() && !stepped) history.pushState(step(), "");
   drawQueue(true);
   overlay.querySelector(".qc")?.focus();
 }
-function closeQueue() {
+function closeQueue({ stepped = false } = {}) {
   if (!Q.open) return;
+  if (phone() && !stepped && history.state?.queue) return history.back();
   Q.open = false;
+  Q.later = null;
   drawQueue(true);
   Q.from?.focus?.();
 }
@@ -3877,13 +3983,13 @@ function drawOverlay(all) {
   let list = [];
   const next = advance(() => list, focusRoot);
   const box = qel("div", { className: "qc", role: "dialog", "aria-label": "what waits on you", tabindex: "0", "data-keys": "",
-    onkeydown: (e) => { if (e.key === "Escape" && !e.target.matches("textarea")) { e.preventDefault(); e.stopPropagation(); return closeQueue(); }
+    onkeydown: (e) => { if (e.key === "Escape" && !Q.later && !e.target.matches("textarea")) { e.preventDefault(); e.stopPropagation(); return closeQueue(); }
       listKeys(e, list, { field: () => box.querySelector(".q-hand textarea, .q-card.current textarea"), after: next }); } });
   const body = qel("div", { className: "qc-body" });
   list = drawQueueView(body, all, focusRoot, { after: next });
   box.dataset.view = Q.view;
   box.append(body, qel("button", { className: "qc-close", title: "closes it; ctrl+alt+space opens it again", "aria-label": "close", html: qIcon("x") }, qk("esc")));
-  box.querySelector(".qc-close").onclick = closeQueue;
+  box.querySelector(".qc-close").onclick = () => closeQueue();
   overlay.replaceChildren(box);
 }
 
@@ -3892,10 +3998,10 @@ function drawOverlay(all) {
 let queueDrawn = "";
 function drawQueue(force = false) {
   const focus = document.activeElement, at = [focus?.selectionStart, focus?.selectionEnd];
-  if (!force && focus?.matches?.("textarea") && (overlay.contains(focus) || queueRoot.contains(focus))) return;
+  if (!force && focus?.matches?.("textarea, .q-when") && (overlay.contains(focus) || queueRoot.contains(focus))) return;
   const all = force ? (queued = queueItems()) : queued, atHomeQueue = atHome() && homeProject === QUEUE && queueRoot.isConnected;
-  const sig = JSON.stringify([all.map((i) => [i.id, i.sig, i.dismissed, i.place, i.judgment, i.u?.state]), appointments().map((a) => a.id),
-    read.life?.failed, read.judgedFailed, Q.sel, Q.view, Q.project, Q.open, [...Q.sent.keys()], [...Q.failed], atHomeQueue, Math.floor(now() / MIN)]);
+  const sig = JSON.stringify([all.map((i) => [i.id, i.sig, i.act, i.until, i.word, i.place, i.judgment, i.u?.state]), appointments().map((a) => a.id),
+    read.life?.failed, read.judgedFailed, Q.sel, Q.view, Q.project, Q.open, [...Q.sent.keys()], [...Q.failed], Q.later?.id, atHomeQueue, Math.floor(now() / MIN)]);
   if (!force && sig === queueDrawn) return;
   queueDrawn = sig;
   // the keyboard stays with the list it was in, whatever of it was redrawn
@@ -3904,7 +4010,8 @@ function drawQueue(force = false) {
   drawOverlay(all);
   if (inside && document.activeElement !== focus) {
     // a field typed in while the hub's answer about an item came goes on: the next letters are the list's keys else
-    if (focus.isConnected && focus.matches(".q-field")) focus.focus(), focus.setSelectionRange(...at);
+    if (focus.isConnected && focus.matches("textarea.q-field")) focus.focus(), focus.setSelectionRange(...at);
+    else if (focus.isConnected && focus.matches(".q-when")) focus.focus();
     else inside()?.focus();
   }
   document.querySelectorAll(":is(.q-drow, .q-card).current").forEach((r) => r.scrollIntoView({ block: "nearest" }));
@@ -6610,7 +6717,7 @@ let screen = null; // "rail", "session" or "pages"; null until the tab is at pho
 let paged = null; // the page over the screens: { unit, url, title }
 
 // The step of history the phone is at, which the back gesture comes back to.
-const step = () => ({ screen, unit: current, page: paged });
+const step = () => ({ screen, unit: current, page: paged, queue: Q.open });
 
 function showScreen(to) {
   if (!screen) return; // the tab is starting, and startPhone says where
@@ -6637,6 +6744,7 @@ function openOnPhone(U, url, title) {
 addEventListener("popstate", (e) => {
   if (!phone()) return;
   const was = e.state ?? {};
+  if (Q.open !== !!was.queue) was.queue ? openQueue({ stepped: true }) : closeQueue({ stepped: true });
   if (was.unit && was.unit !== current && unit(was.unit)) {
     enter(was.unit);
     if (!unit(was.unit).number) apply();
@@ -6668,7 +6776,7 @@ function drawPhone() {
 
 function drawTabs() {
   const u = unit(current), none = !u && !numbered().length;
-  for (const b of $("tabs").querySelectorAll("button")) {
+  for (const b of $("tabs").querySelectorAll("[data-screen]")) {
     if (b.dataset.screen === screen) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
     if (b.dataset.screen !== "rail") b.disabled = none;
@@ -6679,7 +6787,8 @@ function drawTabs() {
   drawMark(session.querySelector(".mark"), u);
   session.querySelector(".label").textContent = u?.title ?? "session";
   session.title = u ? `session · ${u.title}` : "the first session on the rail";
-  $("tabs").querySelector(".count").textContent = u?.pages?.length ?? "";
+  $("tabs").querySelector('[data-screen="pages"] .count').textContent = u?.pages?.length ?? "";
+  $("queue-tab").querySelector(".count").textContent = queueShown(queued).length || "";
 }
 
 // A page's title as its line on the session page says it, where the page is loaded and lists it; else the hub's.
@@ -6740,7 +6849,8 @@ function stepPage(by) {
   drawPhone();
 }
 
-for (const b of $("tabs").querySelectorAll("button")) b.onclick = () => showScreen(b.dataset.screen);
+for (const b of $("tabs").querySelectorAll("[data-screen]")) b.onclick = () => showScreen(b.dataset.screen);
+$("queue-tab").onclick = openQueue;
 $("page").querySelector(".shut").onclick = () => history.back();
 $("page").querySelector(".back").onclick = () => stepPage(-1);
 $("page").querySelector(".next").onclick = () => stepPage(1);

@@ -413,7 +413,7 @@ import weakref
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Literal
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -2017,10 +2017,18 @@ def reports_answer() -> dict:
     return {"days": REPORT_DAYS, "reports": reports()}
 
 
-# ---- the queue of what waits on the user: what the hub tab marked of its items, and the life items lifelog lists
+# ---- the queue of what waits on the user: the acts on its items, and the life items lifelog lists
 
 QUEUE_KEPT = 60 * 86400
-"""Seconds a mark on an item of the queue is kept: one on an item that has gone since is let go after it."""
+"""Seconds a mark on an item of the queue is kept, from the act or from the time it put the item off to: one on an item
+that has gone since is let go after it."""
+ACTS = ("skip", "later", "done", "let-go", "place", "take-back")
+AWAY = ("later", "done", "let-go")
+"""The acts that take an item off the list."""
+SKIP_HOLDS = 12 * 3600.0
+"""Seconds a skipped item stays at the foot of the list: a skip is for this sitting, and no ranking of the item."""
+DAY_STARTS, MORNING, EVENING = 4, 9, 20
+"""Hours of the day: when "tomorrow" stops being the day after the one before, and what a morning and tonight are."""
 
 
 def queue_file() -> Path:
@@ -2028,48 +2036,223 @@ def queue_file() -> Path:
 
 
 def queue_marks() -> dict[str, dict]:
-    """What the user marked of the queue's items, by the item's id as the hub tab names it: {"sig", "at", "dismissed"?,
-    "place"?}. "sig" is the item as it stood when marked, by which the tab lets the mark lapse once the item changes."""
+    """What the acts left of the queue's items, by item id: {"sig", "at", "act"?, "until"?, "word"?, "place"?}. "sig" is
+    the item as it stood at the act; `standing` tells which still hold."""
     marks = read_json(queue_file())
-    return marks if isinstance(marks, dict) else {}
+    if not isinstance(marks, dict):
+        return {}
+    # a mark from before the acts had names
+    return {k: {**{f: v for f, v in m.items() if f != "dismissed"}, **({"act": "let-go"} if m.get("dismissed") else {})} for k, m in marks.items()}
 
 
-def queue_mark(body: dict) -> tuple[int, dict]:
-    """The user dismissed an item of the queue, or took it back, or placed it in a quadrant of the matrix ([urgent,
-    important]), or put it back where its judgment places it: what a body leaves out stays as it was."""
-    item, sig = body.get("id"), body.get("sig")
-    if not isinstance(item, str) or not item or not isinstance(sig, str):
-        return 400, {"error": "a mark names its item's id and sig"}
-    place = body.get("place")
-    if "place" in body and place is not None and not (isinstance(place, list) and len(place) == 2 and set(place) <= {0, 1}):
-        return 400, {"error": f"no place {place!r}: a quadrant is [urgent, important], each 0 or 1"}
+def signed(*parts) -> str:
+    """An item as it stands, which a mark on it is kept with: the parts as JSON, a whole number without its point."""
+    return json.dumps([int(p) if isinstance(p, float) and p.is_integer() else p for p in parts], ensure_ascii=False, separators=(",", ":"))
+
+
+def queue_items(index: dict) -> dict[str, dict]:
+    """What waits on the user in a hub's index (GET /api/hub), by item id. An appointment is no item."""
+    asked = {f"{u['unit']}/{a['handle']}": a for u in index.get("units", []) if u.get("session") for a in u.get("asks") or []}
+    return asked | {f"life/{i['id']}": i for i in (index.get("life") or {}).get("items", []) if "due" in i}
+
+
+def own_items() -> dict[str, dict]:
+    return queue_items({"units": hub_view()["units"], "life": LIFE})
+
+
+def standing(marks: dict[str, dict], items: dict[str, dict]) -> dict[str, dict]:
+    """Each item's mark as it holds now: none once the item changed, and no act whose time is up."""
+    held = {}
+    for key, mark in marks.items():
+        if key in items and mark.get("sig") == items[key].get("sig"):
+            if mark.get("until", math.inf) <= time.time():
+                mark = {k: v for k, v in mark.items() if k not in ("act", "until")}
+            if mark.get("act") or mark.get("place"):
+                held[key] = mark
+    return held
+
+
+def later_times(now: float) -> dict[str, float | None]:
+    """The times an item is put off to by name, in this host's time zone; None for a tonight that has begun."""
+    day = (datetime.fromtimestamp(now) - timedelta(hours=DAY_STARTS)).date()
+    at = lambda days, hour: (datetime(day.year, day.month, day.day, hour) + timedelta(days=days)).timestamp()
+    tonight = at(0, EVENING)
+    return {"an hour": now + 3600, "tonight": tonight if tonight > now else None,
+            "tomorrow": at(1, MORNING), "three days": at(3, MORNING), "a week": at(7, MORNING)}
+
+
+class ActRefused(Exception):
+    """An act on an item of the queue the hub does not take: the answer's status, and its body."""
+
+    def __init__(self, status: int, error: str, **more):
+        super().__init__(error)
+        self.status, self.said = status, {"error": error, **more}
+
+
+def put_off_to(until, now: float) -> float:
+    """The time `until` gives: a name of later_times, epoch seconds, or an ISO 8601 time, in this host's zone where it
+    names none."""
+    named = later_times(now)
+    if isinstance(until, str) and until in named:
+        if named[until] is None:
+            raise ActRefused(400, f"{until} has begun; give a time")
+        return named[until]
+    try:
+        at = datetime.fromisoformat(until).timestamp() if isinstance(until, str) else float(until)
+        datetime.fromtimestamp(at)
+    except (TypeError, ValueError, OverflowError, OSError):
+        raise ActRefused(400, f"no time {until!r}: give one of {', '.join(named)}, an ISO 8601 time, or epoch seconds") from None
+    if at <= now:
+        raise ActRefused(400, f"{datetime.fromtimestamp(at):%Y-%m-%d %H:%M} has passed")
+    return at
+
+
+def acted(mark: dict, item: dict, body: dict, now: float) -> dict:
+    """What an act leaves of an item's mark: the act it is under, one at most, and the quadrant it was placed in."""
+    act, place = body.get("act"), {k: v for k, v in mark.items() if k == "place"}
+    if act == "place":
+        to = body.get("place")
+        if to is not None and not (isinstance(to, list) and len(to) == 2 and set(to) <= {0, 1}):
+            raise ActRefused(400, f"no place {to!r}: a quadrant is [urgent, important], each 0 or 1")
+        return {k: v for k, v in {**mark, "place": to}.items() if v is not None}
+    if act == "take-back":
+        if not mark.get("act"):
+            raise ActRefused(409, "nothing was done with it that could be taken back")
+        return place
+    if act == "skip":
+        return {**place, "act": act, "until": now + SKIP_HOLDS}
+    if act == "let-go":
+        return {**place, "act": act}
+    if act == "later":
+        until, due = put_off_to(body.get("until"), now), item.get("due")
+        if due and now < due < until and body.get("past_deadline") is not True:
+            raise ActRefused(409, f"{datetime.fromtimestamp(until):%a %d %b %H:%M} is after its deadline, {datetime.fromtimestamp(due):%a %d %b %H:%M}",
+                             past_deadline=due, until=until)
+        return {**place, "act": act, "until": until}
+    if act == "done":
+        if mark.get("act") == "done":
+            raise ActRefused(409, "it is done already; take it back first to say something else")
+        word = body.get("word") or ""
+        if not isinstance(word, str):
+            raise ActRefused(400, "a word on what is done is a string")
+        return {**place, "act": act, **({"word": word.strip()} if word.strip() else {})}
+    raise ActRefused(400, f"no act {act!r}: one of {', '.join(ACTS)}")
+
+
+def told(key: str, before: dict, after: dict) -> dict | None:
+    """What /api/type types into the session that asked, where the act is one it hears of: done, and done taken back."""
+    unit, _, handle = key.rpartition("/")
+    if key.startswith("life/") or (before.get("act") == "done") == (after.get("act") == "done"):
+        return None
+    if after.get("act") == "done":
+        return {"unit": unit, "text": f"{handle}: done" + (f", {after['word']}" if after.get("word") else "")}
+    return {"unit": unit, "text": f"{handle}: not done after all, I take that back"}
+
+
+ACTING: set[str] = set()
+"""The items an act is under way on: one that types into a session takes seconds, and a second would type it twice."""
+
+
+def act_on(body: dict, items: dict[str, dict], prefix: str = "") -> tuple[int, dict]:
+    """One of ACTS on one of `items`, its mark kept under its id after `prefix`. What the session that asked has to hear is
+    typed there first, so an act it did not hear of is refused and leaves the item where it was."""
+    key = body.get("id")
+    if not isinstance(key, str) or key not in items:
+        return 404, {"error": f"nothing with the id {key!r} waits", "waits": {k: i.get("headline") or i.get("title") for k, i in items.items()}}
+    item, kept_as = items[key], prefix + key
+    if "sig" in body and body["sig"] != item.get("sig"):
+        return 409, {"error": "it has changed since; look at it again"}
     with lock:
-        marks = {k: m for k, m in queue_marks().items() if m.get("at", 0) > time.time() - QUEUE_KEPT}
-        mark = {k: v for k, v in marks.get(item, {}).items() if k in ("dismissed", "place")} if marks.get(item, {}).get("sig") == sig else {}
-        if "dismissed" in body:
-            mark["dismissed"] = bool(body["dismissed"])
-        if "place" in body:
-            mark["place"] = place
-        mark = {k: v for k, v in mark.items() if v}
-        if mark:
-            marks[item] = {"sig": sig, "at": time.time(), **mark}
-        else:
-            marks.pop(item, None)
-        write_json(queue_file(), marks)
+        if kept_as in ACTING:
+            return 409, {"error": "another act on it is under way"}
+        ACTING.add(kept_as)
+    try:
+        before = standing({key: queue_marks().get(kept_as, {})}, items).get(key, {})
+        after = acted({k: v for k, v in before.items() if k not in ("sig", "at")}, item, body, time.time())
+        if says := told(key, before, after):
+            if REVIEW:
+                return 403, {"error": REVIEW_SAYS}
+            status, said = type_into(says)
+            if status != 200:
+                return status, {**said, "error": f"its session was not told: {said['error']}"}
+        with lock:
+            now = time.time()
+            marks = {k: m for k, m in queue_marks().items() if max(m.get("at", 0), m.get("until", 0)) > now - QUEUE_KEPT and k != kept_as}
+            if after:
+                marks[kept_as] = {"sig": item.get("sig"), "at": now, **after}
+            write_json(queue_file(), marks)
+    except ActRefused as e:
+        return e.status, e.said
+    finally:
+        with lock:
+            ACTING.discard(kept_as)
+    watch_lapses()
     broadcast({"type": "queue"})
-    return 200, {"ok": True, "queue": marks}
+    held = standing({k.removeprefix(prefix): m for k, m in marks.items() if k.startswith(prefix)}, items)
+    return 200, {"ok": True, "queue": held, "mark": held.get(key)}
 
 
+def queue_act(body: dict) -> tuple[int, dict]:
+    """An act on an item of this host's, or, asked by an id that waits only on a peer, on that peer's."""
+    items, key = own_items(), str(body.get("id"))
+    if key in items:
+        return act_on(body, items)
+    everywhere = dict(items)
+    for host in sorted(PEERS):
+        theirs = queue_items(last_reads(host).get("/api/hub", {}).get("body") or {})
+        if key in theirs:
+            return (review_act if REVIEW else peer_act)(host, body)
+        everywhere |= theirs
+    return act_on(body, everywhere)  # which refuses it, naming all that waits
 
-def review_marks(host: str) -> dict[str, dict]:
+
+def peer_act(host: str, body: dict) -> tuple[int, dict]:
+    if why := relayed_refusal(host, raw := json.dumps(body).encode()):
+        return 409, {"error": why}
+    try:
+        for again in (False, True):
+            status, _, answer = peer_request(host, "POST", "/api/queue", {"Content-Type": "application/json", "X-Hub-Token": peer_token(host, again)}, raw, LONG_WAIT)
+            if status != 403:  # a token the peer made anew since it was asked
+                break
+        return status, json.loads(answer)
+    except (OSError, http.client.HTTPException, ValueError, KeyError) as e:
+        return 502, {"error": f"{host} does not answer: {e}"}
+
+
+LAPSE_LOOK = 600.0
+"""Seconds at most from one look at the marks' times to the next while one is to come: a backstop for a host that slept
+meanwhile, whose timers stood still."""
+lapsing: threading.Timer | None = None
+
+
+def watch_lapses(since: float | None = None) -> None:
+    """Tell the hub tabs once an item put off or skipped is back: a timer to the next such time, set anew at each act.
+    `since` is the last look, by a timer that ran out."""
+    global lapsing
+    with lock:
+        if lapsing:
+            lapsing.cancel()
+        now = time.time()
+        times = [m["until"] for m in queue_marks().values() if m.get("until")]
+        lapsing = None
+        if ahead := [t for t in times if t > now]:
+            lapsing = threading.Timer(min(min(ahead) - now, LAPSE_LOOK), watch_lapses, [now])
+            lapsing.daemon = True
+            lapsing.start()
+    if since is not None and any(since < t <= now for t in times):
+        broadcast({"type": "queue"})
+
+
+def review_act(host: str, body: dict) -> tuple[int, dict]:
+    """An act on a peer's item, kept by a review hub as its own, answered as the peer would answer it."""
+    return act_on(body, queue_items(last_reads(host).get("/api/hub", {}).get("body") or {}), f"{RELAY}{host}/")
+
+
+def review_marks(host: str, index: dict) -> dict[str, dict]:
     """The marks a review hub keeps of a peer's items, by the ids the peer gives them."""
-    return {k.removeprefix(f"{RELAY}{host}/"): m for k, m in queue_marks().items() if k.startswith(f"{RELAY}{host}/")}
+    start = f"{RELAY}{host}/"
+    return standing({k.removeprefix(start): m for k, m in queue_marks().items() if k.startswith(start)}, queue_items(index))
 
-
-def review_mark(host: str, body: dict) -> tuple[int, dict]:
-    """A mark on a peer's item, kept by a review hub as its own, answered as the peer would answer it."""
-    code, said = queue_mark({**body, "id": f"{RELAY}{host}/{body.get('id')}"} if isinstance(body.get("id"), str) and body["id"] else body)
-    return (code, {**said, "queue": review_marks(host)}) if code == 200 else (code, said)
 
 JUDGMENTS: Path | None = None
 """The file the judgments of the queue's items are read from (--judgments); None where this hub reads none."""
@@ -2166,10 +2349,12 @@ def lifelog_rows(query: str) -> list[dict]:
 
 def life_items(source: str, rows: list[dict]) -> list[dict]:
     """A source's rows as the queue's items: {"id", "source", "title", "detail", "at"} for an appointment, where the
-    user has to be at a time, and "due" in its stead for what has to be done by one."""
+    user has to be at a time, and "due" in its stead for what has to be done by one,
+    with the item's "sig" (signed)."""
     if source == "calendar":
         return [item for r in rows if (item := calendar_item(r))]
-    return [{"id": f"{source}:{r['title']}", "source": source, "title": r["title"], "detail": "", "due": r.get("due")} for r in rows]
+    return [{"id": f"{source}:{r['title']}", "source": source, "title": r["title"], "detail": "", "due": r.get("due"),
+             "sig": signed(r["title"], r.get("due"))} for r in rows]
 
 
 def calendar_item(r: dict) -> dict | None:
@@ -2180,7 +2365,7 @@ def calendar_item(r: dict) -> dict | None:
         return None
     item = {"id": f"calendar:{feed}:{title}:{start:.0f}", "source": feed, "title": title, "detail": f"{feed} calendar"}
     if feed in DEADLINE_FEEDS and re.search(r"\bcloses\s*$|\bdue\b", title, re.I):
-        return {**item, "due": start}
+        return {**item, "due": start, "sig": signed(title, start)}
     if feed in DEADLINE_FEEDS and re.search(r"\bopens\s*$", title, re.I) or start > time.time() + APPOINTMENTS_AHEAD:
         return None
     return {**item, "at": start}
@@ -2805,9 +2990,9 @@ def asks(session, questions: list, todos: list) -> list[dict]:
                           "href": page_reader.href(page_reader.ticket_path(ticket.split()[0]), session.root, session.directory)})
         named = getattr(item, "named", None)
         detail = getattr(item, "detail", "") or (named.detail if named and not hasattr(item, "detail") else "")
-        return {"handle": item.handle, "kind": kind,
-                "written": turn.written.timestamp() if turn.written else 0,
-                "headline": page_reader.inline(item.headline), "detail": page_reader.inline(detail),
+        written, headline = turn.written.timestamp() if turn.written else 0, page_reader.inline(item.headline)
+        return {"handle": item.handle, "kind": kind, "written": written, "headline": headline,
+                "sig": signed(headline, [o.letter for o in getattr(item, "options", ())], written), "detail": page_reader.inline(detail),
                 "recap": page_reader.block(item.recap) if getattr(item, "recap", "") else "",
                 "unblocks": page_reader.inline(getattr(item, "unblocks", "")),
                 "options": [{"letter": o.letter, "text": page_reader.inline(o.text)} for o in getattr(item, "options", ())],
@@ -2898,7 +3083,7 @@ read, but for an answer of git's or the tracker's still to come."""
 
 KEEP_EVERY = 60.0
 """Seconds from one write of the last read to --state to the next, at least."""
-READ_VERSION = 1
+READ_VERSION = 2
 """The shape of the last read as --state keeps it; one kept in another is let go. A field of a unit's row that comes,
 goes or changes its meaning makes another."""
 NEWS = threading.Event()
@@ -5835,8 +6020,11 @@ def fork_line(directory: Path) -> bytes:
 def relayed_refusal(host: str, body: bytes) -> str | None:
     """Why the relay types nothing into a peer's session that was forked here, before the peer knows it was."""
     try:
-        unit = str(json.loads(body or b"{}").get("unit"))
-    except (ValueError, AttributeError):
+        said = json.loads(body or b"{}")
+        if "act" in said and said["act"] != "done":  # only that act types
+            return None
+        unit = str(said["id"]).rpartition("/")[0] if "act" in said else str(said.get("unit"))
+    except (ValueError, AttributeError, KeyError, TypeError):
         return None
     said = forks().get((host, unit))
     return f"the session was forked here as {said['fork'][:8]}; it goes on there, and nothing more goes into it on {host}" if said else None
@@ -6101,14 +6289,24 @@ ROUTES = (
           doc="""{"path"}: from a local tool only, serve a page with what sits beside it, or a
           directory with everything under it, without making it a member. Answers {"url"}, at
           the hub's --url."""),
-    Route("POST", "/api/queue", lambda h: queue_mark(h.json()),
+    Route("POST", "/api/queue", lambda h: queue_act(h.json()), token=True, unforked=True,
           review=True,
-          doc="""{"id", "sig", "dismissed"?, "place"?}: the user dismissed an item of what waits on them (true), or took
-          it back (false); placed it in a quadrant of the matrix ([urgent, important], each 0 or 1), or put it back
-          where its judgment places it (null). A mark is kept with the item's "sig", and one under another sig is let go.
-          Answers {"ok", "queue"}, the marks as GET /api/hub has them."""),
+          doc="""{"id", "act", "sig"?, "until"?, "past_deadline"?, "word"?, "place"?}: an act on an item of what waits on
+          the user. Its id is <unit key>/<handle> for a question or to-do of a session's, life/<id> for a life item, as
+          GET /api/hub lists them; one that waits on a peer alone is acted on there. With "sig", the item's as listed, an
+          item changed since is left alone (409). The acts, of which an item is under one at most:
+          "skip", to the foot of the list for 12 hours; "later", off the list "until" a name GET /api/later lists, an ISO
+          8601 time or epoch seconds, refused past the item's deadline (409, with "past_deadline", the deadline)
+          unless "past_deadline" is true; "done", off the list, "<handle>: done, <word>" typed into the session that
+          asked as /api/type does, and refused where that is; "let-go", off the list, its session not told; "take-back"
+          undoes any of these, and tells the session where it was told; "place" puts the item in a quadrant of the
+          matrix ([urgent, important], each 0 or 1), or back where its judgment has it (null).
+          Each holds until the item changes. Answers {"ok", "mark", "queue"}: the item's mark, null
+          where none is left, and every item's as GET /api/hub has them; 404 has "waits", the title of each item by its id."""),
+    Route("GET", "/api/later", lambda h: (200, {"times": [{"name": n, "until": t} for n, t in later_times(time.time()).items()]}),
+          doc="""{"times": [{"name", "until"}]}: the times an item is put off to by name, null for one that has begun."""),
     Route("GET", "/api/hub", lambda h: (200, {**rail_index(view := hub_view()), "accounts": account_names(view, *accounts()), "host": HOST, "peers": sorted(PEERS),
-                                              "queue": queue_marks(), "life": life_answer()}),
+                                              "queue": standing(queue_marks(), queue_items({**view, "life": LIFE})), "life": life_answer()}),
           doc="""{"units": [...], "usage": [...], "spender", "agent_hours", "accounts"}: the rail's index. Every unit, the numbered ones
           first in the rail's order, then the loose pages, then the ended, the latest turn first,
           then the dismissed, the latest used first, as /api/u/<key> has it but for its details:
@@ -6122,9 +6320,10 @@ ROUTES = (
           counts (--agent-hours), null before it has or where there are none, with "purposes", null where this host sorts
           none: the "result", "failed" and "running" that --sort-purposes says, and "can_sort", whether /api/sort-purposes starts one;
           "accounts", what each account's directory is called; "host", this host's name, and "peers", the hosts it relays.
-          "queue", what the user marked of what waits on them (POST
-          /api/queue), by item; "life", the life items lifelog lists where this hub reads it
-          (--lifelog): {"items": [{"id", "source", "title", "detail", "at" or "due"}], "failed":
+          "queue", what the acts on what waits on the user left of it (POST /api/queue), by item id, as it holds now:
+          {"sig", "at", "act"?, "until"?, "word"?, "place"?}, an item off the list under "later", "done" and "let-go";
+          "life", the life items lifelog lists where this hub reads it
+          (--lifelog): {"items": [{"id", "source", "title", "detail", "at" or "due", "sig"}], "failed":
           [{"source", "why"}], "at"}, "at" an appointment's start and "due" a deadline; "judged",
           the judgments of the queue's items --judgments holds: {"items": {id: {"urgent",
           "important", "why", "step"}}, "failed"}."""),
@@ -6156,7 +6355,7 @@ ROUTES = (
           statusline last had them),
           "last", "number", "status_line", "needs_you" ({"questions", "todos", "unseen"},
           where it needs you), "asks" (its session page's open questions and to-dos while it runs,
-          as its cards hold them: [{"handle", "kind", "written", "headline", "detail",
+          as its cards hold them: [{"handle", "kind", "written", "headline", "sig", "detail",
           "recap", "unblocks", "options": [{"letter", "text"}], "links": [{"text", "href"}]}], the words HTML), "tty_job" (the --tty job it started that waits on you, the one
           waiting longest: {"job", "command", "at"}), "board", "worked_on" (the tickets the board
           marks),
@@ -6542,7 +6741,7 @@ class Handler(BaseHTTPRequestHandler):
                 if asked != "/api/queue":
                     self.skip_body()
                     return self.send_json({"error": REVIEW_SAYS}, 403)
-                return self.send_json(*reversed(review_mark(host, self.json())))
+                return self.send_json(*reversed(review_act(host, self.json())))
             size = int(self.headers.get("Content-Length") or 0)
             if size > DROP_LIMIT:  # the relay holds a body whole, so every one it carries has the drop's limit
                 return self.send_json({"error": f"over {DROP_LIMIT // 2**20} MB; give the session its path instead"}, 413)
@@ -6580,7 +6779,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 said = marked(host, json.loads(answer))
                 if REVIEW and asked == "/api/hub":
-                    said["queue"] = review_marks(host)
+                    said["queue"] = review_marks(host, said)
                 answer = json.dumps(said).encode()
             except ValueError:
                 pass
@@ -7548,6 +7747,7 @@ def main(args: Args) -> None:
         threading.Thread(target=read_anew, daemon=True).start()
     threading.Thread(target=keep_reads, daemon=True).start()
     threading.Thread(target=watch_disk, args=(servers,), daemon=True).start()
+    watch_lapses()
     if not REVIEW:
         threading.Thread(target=keep_plugins_current, daemon=True).start()
     for server in servers[1:]:

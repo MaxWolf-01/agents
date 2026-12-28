@@ -3915,7 +3915,7 @@ def what_waits_on_you(w: World) -> None:
                                     "detail": "", "due": soon}], "failed": [], "at": time.time()}
         route.fulfill(json=index)
     v.route("**/api/hub", life)
-    w.api("/api/queue", {"id": "nothing", "sig": "", "dismissed": False})  # a mark marking nothing, whose event has the tab read the index
+    w.api("/api/queue", {"id": f"{ANSWERING}/Q1", "act": "place", "place": None})  # its event has the tab read the index
     settles("an appointment shows at its time, apart from the items, and a life item no judgment grades is not among the few to start now",
             (True, ["Upload the raw logs, all of them", "Which layout does the picker take?"]),
             lambda: ("Dentist" in v.evaluate("document.querySelector('#queue-overlay .q-appts')?.textContent ?? ''"), [c[0] for c in cards("#queue-overlay.on")]))
@@ -6187,6 +6187,146 @@ def letting_go_moves_on_by_one(w: World) -> None:
     settles("j moves on to the second", "The second call?", lambda: in_hand(w))
     w.view.locator("#queue-overlay .q-card.current .q-btn", has_text="let go").click()
     settles("its let go button puts the third in hand", "The third call?", lambda: in_hand(w))
+
+
+CARDS = "[...document.querySelectorAll('#queue-overlay .q-card h3')].map((h) => h.textContent)"
+OFF_LIST = "[...document.querySelectorAll('#queue-overlay .q-gone > span')].map((s) => s.textContent)"
+
+
+@scenario
+def what_waits_is_skipped_put_off_done_and_taken_back(w: World) -> None:
+    """the-acts-on-what-waits-on-him: each act by its key and by its button, and done with its word in the pane of the
+    session that asked."""
+    p, v = three_waiting(w), w.view
+    first, second, third = "The first call?", "The second call?", "The third call?"
+    button = lambda name: v.locator("#queue-overlay .q-card.current .q-btn", has_text=name)
+    waiting = lambda: [in_hand(w), v.evaluate(CARDS)]
+    off = lambda: [v.evaluate(CARDS), v.evaluate(OFF_LIST)]
+
+    v.keyboard.press("s")
+    settles("s skips: the item goes to the foot, the next in hand", [second, [second, third, first]], waiting)
+    button("skip").click()
+    settles("...as its button does, and the one skipped first comes round first", [third, [third, first, second]], waiting)
+    v.keyboard.press("u")
+    settles("u takes the last skip back", [second, [second, third, first]], waiting)
+
+    v.keyboard.press("l")
+    pills = v.locator("#queue-overlay .q-later .q-pill")
+    settles("l opens the five times", ["an hour", "tonight", "tomorrow", "three days", "a week"],
+            lambda: pills.evaluate_all("ps => ps.map((p) => p.firstChild.textContent)"))
+    v.keyboard.press("Escape")
+    settles("esc closes them, the queue still open, and nothing put off", [0, 1, [second, third, first]],
+            lambda: [pills.count(), v.locator("#queue-overlay.on").count(), v.evaluate(CARDS)])
+    v.keyboard.press("l")
+    v.keyboard.press("3")
+    settles("l and 3 put it off to tomorrow", [[third, first], 1], lambda: [v.evaluate(CARDS), len(v.evaluate(OFF_LIST))])
+    check("...as the off-list line says", True, bool(re.search(r"^The second call\? until .*0?9:00", v.evaluate(OFF_LIST)[0])))
+    button("later").click()
+    pills.filter(has_text="a week").click()
+    settles("a press on later and a time puts off as well", [[first], 2], lambda: [v.evaluate(CARDS), len(v.evaluate(OFF_LIST))])
+    v.keyboard.press("l")
+    v.locator("#queue-overlay .q-when").fill("2030-01-02T10:30")
+    v.locator("#queue-overlay .q-when").press("Enter")
+    settles("any other time is typed", [[], 3], lambda: [v.evaluate(CARDS), len(v.evaluate(OFF_LIST))])
+    v.locator("#queue-overlay .q-away summary").click()
+    v.locator("#queue-overlay .q-gone", has_text=first).get_by_role("button").click()
+    settles("a press on take back brings back the one it is beside", [first, [first]], waiting)
+
+    before = len(p.arrived())
+    v.keyboard.press("r")
+    v.keyboard.type("changed the second number")
+    v.keyboard.press("Escape")
+    v.keyboard.press("o")
+    settles("o is done with it, the word typed in its field reaching the session", [[], True],
+            lambda: [v.evaluate(CARDS), b"Q1: done, changed the second number" in p.arrived()[before:]])
+    settles("...and kept beside it", True, lambda: "The first call? done, changed the second number" in v.evaluate(OFF_LIST))
+    v.keyboard.press("u")
+    settles("taken back, the session is told so", [[first], True], lambda: [v.evaluate(CARDS), b"Q1: not done after all" in p.arrived()[before:]])
+    button("done").click()
+    settles("its button does the same", 2, lambda: p.arrived()[before:].count(b"Q1: done"))
+
+
+@scenario
+def done_that_did_not_arrive_is_back_in_hand(w: World) -> None:
+    """A session that is blocked in its terminal takes no word: the item is back, saying why, its word still in its field."""
+    p, v = three_waiting(w), w.view
+    w.registered(ANSWERING, w.t0 - 300, "waiting", pid=p.pid, started=p.started, tmux=p.target, cwd=str(w.code), waitingFor="permission prompt")
+    v.wait_for_function(f"wc.state.units.find((u) => u.unit === {json.dumps(ANSWERING)})?.state === 'waiting'", timeout=10000)
+    v.locator("#queue-overlay .q-field").fill("sent")
+    v.locator("#queue-overlay .q-card.current .q-btn", has_text="done").click()
+    settles("the first is in hand again, its word kept and the reason said", ["The first call?", "sent", True],
+            lambda: [in_hand(w), v.locator("#queue-overlay .q-field").input_value(),
+                     "blocked in its terminal" in v.locator("#queue-overlay .q-said.bad").text_content()])
+
+
+@scenario
+def a_time_past_the_deadline_asks_first(w: World) -> None:
+    v, sent = w.view, []
+    due = time.time() + 2 * 86400
+
+    def life(route) -> None:
+        index = route.fetch().json()
+        index["life"] = {"items": [{"id": "followup:Rent", "source": "followup", "title": "Pay the rent", "detail": "", "due": due, "sig": "s"}], "failed": [], "at": 0}
+        index["judged"] = {"items": {"life/followup:Rent": {"urgent": 3, "important": 3, "why": "", "step": ""}}, "failed": None}
+        route.fulfill(json=index)
+
+    def act(route) -> None:
+        sent.append(route.request.post_data_json)
+        route.fulfill(json={"ok": True, "queue": {}, "mark": None})
+
+    v.route("**/api/hub", life)
+    v.route("**/api/queue", act)
+    v.reload()
+    v.wait_for_function("window.wc && wc.state.life?.items.length", timeout=20000)
+    v.evaluate("document.activeElement.blur()")
+    v.keyboard.press("Control+Alt+Space")
+    settles("a thing of his life is in hand", "Pay the rent", lambda: in_hand(w))
+    v.keyboard.press("l")
+    late = v.locator("#queue-overlay .q-later .q-pill.late")
+    settles("the times past its deadline are marked", ["three days", "a week"], lambda: late.evaluate_all("ps => ps.map((p) => p.firstChild.textContent)"))
+    v.keyboard.press("5")
+    settles("one of them is said before it is taken", [True, []],
+            lambda: ["is after its deadline" in (v.locator("#queue-overlay .q-said.bad").first.text_content() or ""), sent])
+    v.keyboard.press("Enter")
+    settles("...and taken once confirmed", [("life/followup:Rent", "later", True)], lambda: [(b["id"], b["act"], b.get("past_deadline")) for b in sent])
+    v.unroute("**/api/hub")
+    v.unroute("**/api/queue")
+
+
+@scenario
+def what_waits_on_the_phone(w: World) -> None:
+    """The list on a phone, from its tab in the bar: an item put off and taken back by touch, and the way back out."""
+    three_waiting(w)
+    w.view.keyboard.press("Escape")
+    ph = phone_tab(w)
+    try:
+        tab, on = ph.locator("#queue-tab"), lambda: ph.locator("#queue-overlay.on").count()
+        settles("the bar counts what waits", "3", lambda: tab.locator(".count").text_content())
+        tab.tap()
+        cards = lambda: ph.evaluate(CARDS)
+        settles("its tab opens the list", ["The first call?", "The second call?", "The third call?"], cards)
+        ph.locator("#queue-overlay .q-card.current .q-btn", has_text="later").tap()
+        ph.locator("#queue-overlay .q-pill", has_text="tomorrow").tap()
+        settles("later and a time put it off", ["The second call?", "The third call?"], cards)
+        ph.locator("#queue-overlay .q-card.current .q-btn", has_text="skip").tap()
+        settles("skip puts it at the foot", ["The third call?", "The second call?"], cards)
+        ph.locator("#queue-overlay .q-away summary").tap()
+        ph.locator("#queue-overlay .q-gone button").tap()
+        settles("take back brings it back", 3, lambda: len(cards()))
+        check("nothing of it is wider than the phone", True, ph.evaluate(
+            "document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#queue-overlay .q-acts > *')].every((e) => e.getBoundingClientRect().right <= innerWidth)"))
+        ph.go_back()
+        settles("the back gesture closes the list", (0, "rail"), lambda: (on(), ph.evaluate("document.body.dataset.screen")))
+        tab.tap()
+        settles("the tab opens it again", 1, on)
+        ph.locator("#queue-overlay .q-card.current .q-btn", has_text="switch in").tap()
+        settles("switch in goes to the session", (0, "session"), lambda: (on(), ph.evaluate("document.body.dataset.screen")))
+        ph.go_back()
+        settles("...and back is the list again", 1, on)
+        ph.locator("#queue-overlay .qc-close").tap()
+        settles("its close button closes it", 0, on)
+    finally:
+        ph.context.close()
 
 
 @scenario
