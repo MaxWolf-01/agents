@@ -354,9 +354,10 @@ would stand spread evenly over the window; and under them, while the quota spend
 is doing (`quota-spender --help`). The keys are behind the ? at the rail's foot (ctrl+alt+?), as a card over the tab.
 
 The homepage draws the agent hours by week that --agent-hours counts: a line per figure, what the hours went on by week
-and by role, what they were for by the last sample sorted (--sort-purposes), and the tickets that took the most work in
-the last 7 days, each a link to its file. The host that reads the most homes counts them, each hour anew. Ctrl+alt+y, or
-a click on "table", turns the charts into tables that copy as text with the tickets.
+and by role, or at a click the dollars their tokens cost, what they were for by the last sample sorted
+(--sort-purposes), and the tickets that took the most work in the last 7 days, each a link to its file. The host that
+reads the most homes counts them, each hour anew. Ctrl+alt+y, or a click on "table", turns the charts into tables that
+copy as text with the tickets.
 
 The start form offers the profiles ~/.config/container-hub/profiles.json declares: {"default": NAME, "profiles": {NAME:
 {"dir": its account directory, "paths": [the directories whose projects start under it], "words": [what tells a text
@@ -582,9 +583,15 @@ class Args:
     null}, ...], "last_7_days": WEEK, "weeks": [WEEK, ...] oldest first, "activity": what the hours went on, {"roles":
     [{"key", "name"}, ...], "groups": [{"key", "name", "work": false for hours that stood still, "parts": [{"key",
     "name"}, ...]}, ...], "sleep_known_since": epoch, or null where the hours a host slept through are never known},
-    "tickets": [{"title", "slug", "repo", "path", "hours", "became"}, ...]}, a WEEK {"from": epoch, "to": epoch,
-    "activity": {role key: {part key: hours}}, and each figure's number under its key}, "agent_hours" among them. Without
-    "activity", it draws the figures and the tickets alone."""
+    "cost": what the tokens cost, {"note": what the dollars are, "kinds": [{"key", "name"}, ...] of what a token did,
+    "jobs": [{"role", "name", "hours", "unpriced": those with no price, "dollars" or null, "cost": {kind key:
+    dollars}}, ...] of the last 7 days, the dearest first, "prices": [{"model", "input", "cache_read", "write_5m",
+    "write_1h", "output", "source", "read_on", "long_over", "long_times"}, ...], "unknown": [model with no price,
+    ...]}, "tickets": [{"title", "slug", "repo", "path", "hours", "became"}, ...]}, a WEEK {"from": epoch, "to":
+    epoch, "activity": {role key: {part key: hours}}, "cost": {role key: {kind key: dollars}}, "unpriced": the hours
+    no price is known for, as "activity" has them, and each figure's number under its key}, "agent_hours" and, with
+    "cost", "dollars" among them. Without "activity", it draws the figures and the tickets alone, and without "cost"
+    no dollars."""
     sort_purposes: str = ""
     """The command, as a shell would split it, that starts a sorting of a sample of the agents' hours by what they were for
     and returns at once, which a press on the homepage runs; with none, the homepage has no button for it. Started again
