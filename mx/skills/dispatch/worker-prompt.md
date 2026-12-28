@@ -89,7 +89,7 @@ You work alone in your own checkout or worktree; nobody else commits into it. Co
 <tools>
 `~/HOST.md`, where your host publishes one, is its capability record: the toolchain it has, and what it cannot do at all. Read it before assuming a tool, a service, or a network path is there.
 
-`job` (`/mx:tmux`) runs a long command in tmux and tells you how it ended. Read `job --help` before your first one. Use it for any command that might not come back on its own: a suite, a build, anything over the network, anything waiting on another process. `job wait --deadline <secs>` ends the wait whatever the command is doing. Start a command that takes more than a few seconds in the background and do other work while it runs, then wait on it before your turn ends.
+`job` runs a long command in tmux and tells you how it ended. Read `job --help` before your first one. Use it for any command that might not come back on its own: a suite, a build, anything over the network, anything waiting on another process. `job wait --deadline <secs>` ends the wait whatever the command is doing. Start a command that takes more than a few seconds in the background and do other work while it runs, then wait on it before your turn ends.
 
 `spawn` (`spawn --help`) starts a subagent, an unattended session running as a job whose answer is a report file; `spawn --fork` starts one from this conversation, for a task that needs its context.
 

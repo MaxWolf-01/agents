@@ -16,7 +16,7 @@ verdicts. "Known" is a thread the verdict calls lost or carried, "for nothing" o
 
 JSON schema (--json):
 
-    [{"session": "str", "failed": "str", "ran_at": "str: what says that it ran at an employer's", "trackers": ["str"], "unread": {"tracker": "why"}, "cost_usd": 0.2,
+    [{"session": "str", "failed": "str", "ran_at": "str: what says that it ran at an employer's", "trackers": ["str"], "unread": {"tracker": "why"}, "cost_usd": 0.2, "seconds": 25.0,
       "missed": ["str"], "raised": [{"is": "known|for nothing|other|new", "verdict": "str|null", "users_words": bool, "held_back": "str: why it touches an employer's work",
       "thread": "str", "words": "str", "why": "str", "employers_work": "yes|unsure|no", "nearest": "str|null", "why_not": "str", "tracker": "str", "title": "str",
       "priority": 1, "why_priority": "str", "size": "str"}]}]
@@ -29,7 +29,9 @@ Examples:
 
 import csv
 import json
+import statistics
 import sys
+import time
 from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -81,14 +83,16 @@ def check(session: str, judged: list[dict]) -> dict:
         whole, transcript = recorded(session)
         verdicts = [v for v in judged if whole.startswith(v["session"])]
         handoff, at = last_handoff(whole, reader.touched(read_transcript(transcript)))
+        began = time.monotonic()
         found = reader.read_session_of(whole, handoff, at)
+        seconds = round(time.monotonic() - began, 1)
         same = pair(found.threads, verdicts) if found.threads and verdicts else [None] * len(found.threads)
     except Exception as e:
-        return {"session": session, "failed": str(e) or repr(e), "ran_at": "", "trackers": [], "unread": {}, "cost_usd": 0, "missed": [], "raised": []}
+        return {"session": session, "failed": str(e) or repr(e), "ran_at": "", "trackers": [], "unread": {}, "cost_usd": 0, "seconds": 0, "missed": [], "raised": []}
     raised = [{"is": NEW if n is None else kind(verdicts[n]), "verdict": None if n is None else verdicts[n]["thread"], "users_words": bool(reader.quoted(t["words"], found)[0]),
                "held_back": reader.held_back(t, found, reader.ticket_for(t, found)), **t}
               for t, n in zip(found.threads, same)]
-    return {"session": whole, "failed": "", "ran_at": found.ran_at, "trackers": list(found.projects), "unread": found.unread, "cost_usd": found.cost,
+    return {"session": whole, "failed": "", "ran_at": found.ran_at, "trackers": list(found.projects), "unread": found.unread, "cost_usd": found.cost, "seconds": seconds,
             "missed": [v["thread"] for n, v in enumerate(verdicts) if kind(v) == KNOWN and n not in same], "raised": raised}
 
 
@@ -138,7 +142,7 @@ def pair(raised: list[dict], verdicts: list[dict]) -> list[int | None]:
 
 def report(checked: list[dict], verdicts: list[dict], trial: str, runs: int) -> Iterator[str]:
     for c in checked:
-        yield f"{c['session'][:8]}  {', '.join(c['trackers'])}  ${c['cost_usd']:.2f}  {c['ran_at']}".rstrip()
+        yield f"{c['session'][:8]}  {', '.join(c['trackers'])}  ${c['cost_usd']:.2f}  {c['seconds']:.0f} s  {c['ran_at']}".rstrip()
         yield from (f"  no tracker   {name}: {why}" for name, why in c["unread"].items())
         if c["failed"]:
             yield f"  not read     {c['failed']}"
@@ -153,7 +157,7 @@ def report(checked: list[dict], verdicts: list[dict], trial: str, runs: int) -> 
     before = {is_: sum(int(v[trial]) for v in held if kind(v) == is_) / 2 for is_ in (KNOWN, NOTHING)}  # each trial's column counts two runs
     known = sum(kind(v) == KNOWN for v in held)
     yield ""
-    yield f"{len(read)} readings of {len({c['session'] for c in read})} sessions, {len(checked) - len(read)} not read, {runs} a session, ${sum(c['cost_usd'] for c in read):.2f}"
+    yield f"{len(read)} readings of {len({c['session'] for c in read})} sessions, {len(checked) - len(read)} not read, {runs} a session, ${sum(c['cost_usd'] for c in read):.2f}, {statistics.median([c['seconds'] for c in read] or [0]):.0f} s in the median"
     if held:
         yield f"known threads found    {known - sum(len(c['missed']) for c in read)} of {known}; the trial found {before[KNOWN]:g} of them"
         yield f"raised for nothing     {count[NOTHING]}; the trial raised {before[NOTHING]:g}"

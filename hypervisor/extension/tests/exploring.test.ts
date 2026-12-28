@@ -59,8 +59,9 @@ const said = (request: Request) => request.messages.filter((m) => m.role === "us
 const stepSaid = (request: Request) => said(request).at(-1)!.replace(/\s*<skill name="exploring">[^]*<\/skill>$/, "").split("\n\n").at(-1);
 
 function answer(request: Request) {
-	if (isSummary(request)) return { text: "a line of memory" };
 	const f = current!;
+	// In `busy` the lines of max's turn are slow to come, so that some are written while the run's step is in flight.
+	if (isSummary(request)) return { text: "a line of memory", delay: f.name === "busy" ? 1500 : 0 };
 	f.requests.push(request);
 	const last = request.messages.at(-1)!;
 	const result = Array.isArray(last.content) && last.content.find((b) => b.type === "tool_result");

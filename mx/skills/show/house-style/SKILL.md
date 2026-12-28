@@ -1,11 +1,11 @@
 ---
 name: house-style
-description: "House style for max's own sites and tools: parchment over brown ink by day, charcoal and sand by night, one moss accent, serif text, mono for data. Load before building or styling any page, app, report, board, figure or HTML artefact that is max's own, and when asked for the house style, the palette, or to make something look like mwolf.dev."
+description: "House style for the user's own sites and tools: parchment over brown ink by day, charcoal and sand by night, one moss accent, serif text, mono for data. Load before building or styling any page, app, report, board, figure or HTML artefact that is the user's own, and when asked for the house style, the palette, or to make something look like mwolf.dev."
 ---
 
 # House style
 
-The look of [mwolf.dev](https://mwolf.dev) as a floor: a quiet page, separated by space rather than by boxes, on which nothing raises its voice. Bring the house's CSS in, then fit the serif, its size and leading, the measure and the spacing to the project. The colours, the muted/strong split and the habits make it the house, so they stay.
+The look the user likes for their own sites and tools, [mwolf.dev](https://mwolf.dev) among them, as a floor: a quiet page, separated by space rather than by boxes, on which nothing raises its voice. Bring the house's CSS in, then fit the serif, its size and leading, the measure and the spacing to the project. The colours, the muted/strong split and the habits make it the house, so they stay.
 
 The fit goes after the house, as the page's own declarations: a token redeclared in `:root` wins over the house's, and a rule of the page's own wins over the house's rules, which sit in layers. So the house is a baseline the page links and overrides, never one it copies and edits:
 
@@ -105,7 +105,7 @@ Copy on the page is artefact text: `/mx:writing-for-humans` binds every label an
 
 ## How a UI behaves
 
-Every page or app of max's that the user clicks, types into or reads more than once behaves like this; `PARTS.md` says how each part looks doing it, and [`docs/how-a-ui-behaves.html`](../../../../docs/how-a-ui-behaves.html), in this repo, shows each rule broken beside kept.
+Every page or app of the user's that they click, type into or read more than once behaves like this; `PARTS.md` says how each part looks doing it, and [`docs/how-a-ui-behaves.html`](../../../../docs/how-a-ui-behaves.html), in this repo, shows each rule broken beside kept.
 
 - **Anything clickable is a control and looks like one.** It answers hover, its on and off states differ at a glance, and an action is a button rather than a bare click zone.
 - **Every action carries an icon**, from the project's one icon set ([Lucide](https://lucide.dev) where it has none). An action is a control that does something (save, delete, open); a choice among options (a pill, a switch, a select) and a field are none. A word joins the icon only where the icon alone would be a guess.
@@ -131,4 +131,4 @@ The default-page kit: a middle dot between facts, a hero with a big number and a
 - `keys.js`: a page's keys, bound, shown on a held Ctrl and listed behind `?`, whose button it adds; its head comment is the interface. Linked, or put in by `house-css` where the page is one file.
 - `demo.html`: every token, role and part rendered, with the scheme button and the keys to copy.
 
-Before presenting anything built on this, lint it, have it read cold, look at it by day and by night and drive it, as show's [`SKILL.md`](../SKILL.md) says under Produce and present. Then go through Habits and How a UI behaves rule by rule on the render, and fix what breaks: most of what max sends back was already written here.
+Before presenting anything built on this, lint it, have it read cold, look at it by day and by night and drive it, as show's [`SKILL.md`](../SKILL.md) says under Produce and present. Then go through Habits and How a UI behaves rule by rule on the render, and fix what breaks: most of what the user sends back was already written here.
