@@ -411,6 +411,11 @@ def test_the_command_acts_on_the_queues_machine_and_goes_there_from_any_other(
     assert (gone.returncode, gone.stderr) == (255, "queue: pc, which keeps the queue, does not answer\n")
     at = f"{BIN / 'queue'}"
     assert went == [["pc", f"env QUEUE_HERE=1 {at} add dispatch-lamp-a --agent /s --source {HERE} --at {os.getcwd()} --agent /s -- start 'a b'"]]
+    # On its own machine, a user whose it is not goes to the one whose it is.
+    listed(queue="/nowhere/queue")
+    in_process(queue.main, "wait", "a")
+    assert went.pop() == ["self", "env QUEUE_HERE=1 /nowhere/queue wait a"]
+    listed(name="pc", ssh="pc")
     in_process(queue.main, "wait", "a")
     assert went[1:] == [["pc", f"env QUEUE_HERE=1 {at} wait a"]]
     monkeypatch.setattr(queue.subprocess, "call", lambda command: 5)

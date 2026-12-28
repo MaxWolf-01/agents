@@ -620,6 +620,12 @@ def test_a_wait_for_a_recorded_run_begins_in_the_queue_where_its_start_is_under_
         f"queue wait dispatch-lamp-{SLUG} --now", *([f"wait {SLUG}"] if ends == 0 else [])]
 
 
+def test_a_wait_without_the_queues_command_goes_to_the_run() -> None:
+    world = on_far(installed=False)
+    world.recorded(("main", SLUG, FAR))
+    assert world.play("wait", SLUG) == 0 and not [line for line in world.ran if line.startswith("queue ")]
+
+
 def test_a_probe_names_the_workers_of_this_checkout_that_wait() -> None:
     def waits(name: str, at: Path = LAMP, source: str = ME) -> dict:
         return {"name": name, "source": source, "at": str(at), "why": "xmg19: it is full"}
