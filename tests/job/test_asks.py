@@ -143,7 +143,13 @@ class Desk:
         return next(iter(up.values()), None)
 
     def begins(self, name: str, why: str) -> None:
-        until(f"{name} waits: {why}", lambda: self.waits(name) and self.shown())
+        try:
+            until(f"{name} waits: {why}", lambda: self.waits(name) and self.shown())
+        except AssertionError as late:
+            # A command stopped (T) with no `waits` is an ask the runner lost, and not a slow host.
+            sid = os.getsid(int(self.meta(name, "pid")))
+            processes = self.ran("ps", "-s", str(sid), "-o", "pid,ppid,pgid,stat,args").stdout
+            raise AssertionError(f"{late}\n{(self.jobs / name / 'meta').read_text()}\n{processes}") from None
 
     def ends(self, name: str, why: str) -> None:
         until(f"{name} waits no more: {why}", lambda: not self.waits(name) and not self.shown())
