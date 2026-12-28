@@ -6301,6 +6301,32 @@ def a_late_mark_keeps_the_field(w: World) -> None:
 
 
 @scenario
+def a_read_older_than_a_mark_moves_no_hand(w: World) -> None:
+    """An item brought back stays in hand though a read of the hub that began before it was arrives after: the hand moved
+    on by that read would stay moved, and the next key would act on an item nobody picked."""
+    three_waiting(w)
+    held, after = [], []
+
+    def hold(route) -> None:
+        answer = route.fetch()
+        if not held and any(mark.get("dismissed") for mark in answer.json()["queue"].values()):
+            return held.append((route, answer))
+        route.fulfill(response=answer)
+        if held:
+            after.append(route)
+    intercept(w.view, "**/api/hub", hold)
+    w.view.keyboard.press("x")
+    until(lambda: held, "a read that has the first item let go")
+    with w.view.expect_response("**/api/queue"):
+        w.view.keyboard.press("u")
+    route, answer = held[0]
+    route.fulfill(response=answer)
+    until(lambda: after, "the read after it, which starts once that one is drawn")
+    w.view.keyboard.press("j")
+    settles("j from the item brought back goes to the second", "The second call?", lambda: in_hand(w))
+
+
+@scenario
 def enter_presses_the_queue_button_it_is_on(w: World) -> None:
     """With the keyboard on a button of the queue, Enter presses that button, rather than going into the session."""
     three_waiting(w)

@@ -1228,6 +1228,7 @@ async function readHost(peer, r) {
   if (peer) draw();
   if (!(await hold(peer, again))) return { newer: r.next }; // for who asked; awaited here, it would wait on this read
   for (const p of answered) pending.delete(p);
+  for (const [id, mark] of Q.marking) if (mark.answered !== null && mark.answered < started && id.startsWith(`${peer ?? home}\u0000`)) Q.marking.delete(id);
   derive();
   if (peer) settled.add(peer);
   for (const k of Object.keys(localStorage)) {
@@ -3453,7 +3454,7 @@ const Q = {
   failed: new Map(), // item id → why the hub refused
   drafts: new Map(), // item id → what is typed in its field
   fields: new Map(), // item id → its field, drawn again as the same element, since a file being saved goes into it
-  marking: new Map(), // item id → the mark sent and not yet answered, laid over the hub's
+  marking: new Map(), // item id → the mark made here, laid over the hub's as a change in pending is: until a read that started after its answer
 };
 const KINDS = { question: "question", todo: "to do", life: "" };
 const LIFE_NAMES = { followup: "Jarvis", moodle: "Moodle", kusss: "KUSSS", primary: "calendar" };
@@ -3551,14 +3552,15 @@ const qbutton = (icon, label, title, onclick, { cls = "", key = null } = {}) =>
 // A mark, laid over the hub's at once and sent to the item's host, which answers with every mark it keeps.
 async function markItem(i, change) {
   const kept = Q.marking.get(i.id) ?? read.queue?.[i.id];
-  const mark = { ...(kept?.sig === i.sig ? kept : {}), ...change, sig: i.sig };
+  const mark = { ...(kept?.sig === i.sig ? kept : {}), ...change, sig: i.sig, answered: null };
   Q.marking.set(i.id, mark);
   drawQueue(true);
   const a = await inTurn(i.host, () => post(i.host, "/api/queue", { id: i.local, sig: i.sig, ...change }));
   if (a.ok) read.queue = { ...Object.fromEntries(Object.entries(read.queue ?? {}).filter(([id]) => !id.startsWith(`${i.host}\u0000`))),
     ...Object.fromEntries(Object.entries(a.queue).map(([id, m]) => [`${i.host}\u0000${id}`, m])) };
   else note(`the hub kept no mark: ${a.error}`);
-  if (Q.marking.get(i.id) === mark) Q.marking.delete(i.id); // else you marked it again meanwhile
+  if (a.ok) mark.answered = performance.now();
+  else if (Q.marking.get(i.id) === mark) Q.marking.delete(i.id); // else you marked it again meanwhile
   drawQueue(true);
 }
 function dismiss(i) {
