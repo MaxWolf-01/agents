@@ -269,7 +269,7 @@ def test_a_prompt_names_the_repos_the_code_and_the_focus_and_an_unknown_name_in_
     repos = [AGENTS, DOTFILES]
     workflow = decide.prompt_values(WORKFLOW, TERMS, RUN, AGENT, repos)
     assert (workflow["repos"], workflow["code"]) == ("- /agents\n- /home/u/.dotfiles", "- /agents")
-    assert workflow["focus"] == "max named no focus for this run." and "every interactive session" in workflow["sessions"]
+    assert workflow["focus"] == "The user named no focus for this run." and "every interactive session" in workflow["sessions"]
     repo = decide.prompt_values(REPO, KEPT, RUN, AGENT, repos)
     assert repo["code"] == repo["repos"] and '"the suite"' in repo["focus"] and "worked in its repos" in repo["sessions"]
     assert decide.render("{{kind}} of {{repo}}, {{since}}", workflow) == "workflow retro of /agents, 2026-10-05T00:00:00Z"
@@ -511,7 +511,7 @@ def synthesis(state: str, asked: object, changes: str = "- F1: C1 took it up", c
     (synthesis("live", [FAST]), ["F1's State does not say `taken up as fast-suite`"]),
     (synthesis("to take up, C1", []), ["F1's State is `to take up, C1`, and the run files a take-up itself"]),
     (synthesis("live", [], changes="- F1 sharpened, C11"), ["changes.md does not say how it read C1"]),
-    (synthesis("taken up as fast-suite", [FAST | {"comment": "C9"}]), ["fast-suite answers C9, which is no open comment of max's"]),
+    (synthesis("taken up as fast-suite", [FAST | {"comment": "C9"}]), ["fast-suite answers C9, which is no open comment of the user's"]),
     (synthesis("live", [{"entry": "F1"}]), ["take-ups.json is no list of take-ups ("]),
 ])
 def test_a_synthesis_whose_take_ups_and_report_disagree_is_named_where_they_do(files: dict[str, str], says: list[str]) -> None:
@@ -526,8 +526,8 @@ COMMENTS = [{"id": "C1", "at": "2026-10-14T09:00:00Z", "text": "definitely fix t
 def test_a_ticket_is_filed_open_its_brief_opening_on_the_entry_the_report_and_maxs_words() -> None:
     assert decide.filing(TAKE_UP, COMMENTS, "", FIRST + WEEK) == decide.Filing(
         ["fast-suite", "--status", "open", "--priority", "2", "--size", "S", "--title", "Run the suite in parallel",
-         "--message", "file fast-suite: max took up the retro's F1 in C1"],
-        "From the retro's F1, `retro/report.md` of 2026-10-19, which max took up in his comment C1 on its page, 2026-10-14:\n\n"
+         "--message", "file fast-suite: the user took up the retro's F1 in C1"],
+        "From the retro's F1, `retro/report.md` of 2026-10-19, which the user took up in their comment C1 on its page, 2026-10-14:\n\n"
         "> definitely fix this\n>\n> please\n\nThe suite takes nine minutes.\n",
         "- [ ] Under two minutes\n- [ ] No test is skipped\n")
 
@@ -537,6 +537,8 @@ def test_a_ticket_already_filed_for_the_same_entry_and_comment_is_not_filed_agai
     assert decide.filing(TAKE_UP, COMMENTS, filed, FIRST + WEEK) == ""
     assert isinstance(decide.filing(TAKE_UP, COMMENTS, filed.replace("comment C1", "comment C2"), FIRST), decide.Filing), \
         "the tracker refuses a slug another ticket holds"
+    named = "From the retro's F1, `retro/report.md` of 2026-10-12, which max took up in his comment C1 on its page, 2026-10-14:"
+    assert decide.filing(TAKE_UP, COMMENTS, named, FIRST + WEEK) == "", "one filed when the brief still named max"
 
 
 def test_a_take_up_of_a_comment_the_page_lost_is_not_filed_without_maxs_words() -> None:
