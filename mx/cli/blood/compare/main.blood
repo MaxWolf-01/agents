@@ -1,0 +1,115 @@
+/// Answers a command line per line of stdin, for ../../blood.full.ts to compare with what `cli.ts` answers.
+namespace compare
+
+/// Where a spawn may start: best first. More of it.
+@derive(tool.Args, std.Json)
+pub struct Place {
+    /// the account.
+    @tool.Args(pos: true)
+    account: Account
+    /// a capability [gpu], said at such length that its line has to be wrapped to fit beside the flag's own name.
+    needs_a_capability_with_a_long_name: Vec<str>
+    /// its size.
+    @tool.Args(default: "S")
+    size: compare.tracker.Size
+}
+
+@derive(tool.Value, std.Json)
+pub enum Account {
+    @tool.Value(word: "personal") personal
+    @tool.Value(word: "work") work
+}
+
+/// List hosts.
+@derive(tool.Args)
+pub struct List {}
+
+/// Every machine you work on, what runs there and how full it is, e.g. the laptop and the two servers in the flat. The rest of this paragraph is long enough to be wrapped once or twice.
+///
+///   hosts pc   kept as written
+@derive(tool.Args, std.Json)
+pub struct View {
+    /// a host.
+    @tool.Args(pos: true)
+    target: Option<str>
+    /// redraw it.
+    @tool.Args(short: "w")
+    watch: bool
+}
+
+@derive(tool.Args)
+pub enum Hosts {
+    @tool.Args(own: true) View(View)
+    Place(Place)
+    List(List)
+}
+
+/// A program made up by the comparison, for its help page and its completion.
+@derive(std.Json)
+struct Made { name: str, help: str, examples: str, schema: str, runs: bool, fields: Vec<MadeField>, subs: Vec<Made> }
+
+@derive(std.Json)
+struct MadeField { name: str, help: str, short: str, pos: bool, kind: str, default: Option<str> }
+
+@derive(std.Json)
+struct Ask { app: str, argv: Vec<str>, styled: bool, width: u64, made: Option<Made>, rows: Vec<Vec<str>> }
+
+@derive(std.Json)
+struct Said { code: u8, out: str, err: str }
+
+priv fn program(m: Made) -> tool.Program {
+    tool.Program {
+        name: m.name.clone(), help: m.help.clone(), examples: m.examples.clone(), schema: m.schema.clone(), runs: m.runs,
+        fields: [field(f) for f in m.fields], subs: [program(s) for s in m.subs],
+    }
+}
+
+priv fn field(f: MadeField) -> tool.Field {
+    let has = f.default is .Some(_)
+    let text = f.default ?? ""
+    match f.kind {
+        "INT" => tool.field<i64>(f.name, f.help, f.short, f.pos, has, text),
+        "{S,M}" => tool.field<compare.tracker.Size>(f.name, f.help, f.short, f.pos, has, text),
+        "flag" => tool.field<bool>(f.name, f.help, f.short, f.pos, has, text),
+        "optional" => tool.field<Option<str>>(f.name, f.help, f.short, f.pos, has, text),
+        "list" => tool.field<Vec<str>>(f.name, f.help, f.short, f.pos, has, text),
+        _ => tool.field<str>(f.name, f.help, f.short, f.pos, has, text),
+    }
+}
+
+priv fn run<T: tool.Args>(name: str, a: Ask, show: (T, tool.Io) -> str) -> Said {
+    match move tool.answer<T>(name, a.argv, tool.Screen { out_styled: a.styled, err_styled: a.styled, width: a.width }) {
+        .Run { args, io } => Said { code: 0, out: "${show(args, io)}\n", err: "" },
+        .Say { code, out, err } => Said { code, out, err },
+    }
+}
+
+priv fn said(a: Ask) -> Said {
+    if a.made is .Some(m) {
+        let p = program(m)
+        let io = tool.Io { styled: a.styled, width: a.width }
+        let page = tool.help_text(m.name, p, true, io)
+        return Said { code: 0, out: "$page\n${tool.zsh_completion(m.name, p)}", err: "" }
+    }
+    if a.app == "hosts" {
+        run<Hosts>("hosts", a, { t, io => match t {
+            .View(v) => std.json.encode(v),
+            .Place(p) => std.json.encode(p),
+            .List(_) => io.table(["host", "state"], a.rows, { cell, _ => if cell == "up" { "32" } else { "" } }),
+        } })
+    } else {
+        run<compare.tracker.Tracker>("tracker", a, { t, _ => match t { .New(n) => std.json.encode(n), .Check(c) => std.json.encode(c) } })
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let text = std.sys.Stdio.read_all_bytes(1 << 30)?.to_str()?
+    let out = std.bytes.Bytes.new()
+    for l in text.split("\n") {
+        if l.is_empty() { continue }
+        let a: Ask = std.json.decode(l)?
+        out.push_str(std.json.encode(said(a)))
+        out.push_str("\n")
+    }
+    std.sys.Stdio.write_out(out)?
+}
