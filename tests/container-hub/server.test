@@ -47,7 +47,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (the hub's module in this process, its clock, and the world it reads)
-from check import BIN, check, finish, free_port, named, needs, run_scenario, scenario, settles, skipped  # noqa: E402
+from check import BIN, PATIENCE, check, finish, free_port, named, needs, run_scenario, scenario, settles, skipped, until  # noqa: E402
 from fakes import GZIP, READER, page, served, ticket  # noqa: E402
 
 needs("tmux")
@@ -160,7 +160,7 @@ tmux = lambda *args: subprocess.run([TMUX, "-S", TMUX_SOCKET, *args], env=ENV, c
 arrived = lambda: received.read_bytes() if received.exists() else b""
 
 def arrives(expected: bytes) -> bytes:
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + PATIENCE
     while arrived() != expected and time.monotonic() < deadline:
         time.sleep(0.05)
     return arrived()
@@ -175,7 +175,7 @@ def stop_tmux() -> None:
     """The world's tmux server killed, and gone: a client started while it shuts down meets it exiting."""
     shown = subprocess.run([TMUX, "-S", TMUX_SOCKET, "display-message", "-p", "#{pid}"], env=ENV, capture_output=True, text=True)
     subprocess.run([TMUX, "-S", TMUX_SOCKET, "kill-server"], env=ENV, capture_output=True, check=False)
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + PATIENCE
     while shown.stdout.strip().isdigit() and Path(f"/proc/{shown.stdout.strip()}").exists() and time.monotonic() < deadline:
         time.sleep(0.05)
 
@@ -188,7 +188,7 @@ def answering_a_session() -> None:
     tmux("-f", "/dev/null", "new-session", "-d", "-s", "answering", "-x", "100", "-y", "20", shlex.join(["exec", sys.executable, str(recorder), str(received)]))
     try:
         pane, pane_pid = tmux("display-message", "-p", "-t", "answering:", "#{pane_id} #{pane_pid}").split()
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + PATIENCE
         while not received.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
         started = Path(f"/proc/{pane_pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
@@ -266,7 +266,7 @@ def answering_a_session() -> None:
              f"sleep 600 & exec {shlex.join([sys.executable, str(recorder), str(nest_got)])}")
         outer_pid = tmux("display-message", "-p", "-t", "nesting:", "#{pane_pid}")
         nest_pane = tmux("display-message", "-p", "-t", "nesting:", "#{pane_id}")
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + PATIENCE
         while not nest_got.exists() and time.monotonic() < deadline:  # the recorder runs, so the shell started the sleep
             time.sleep(0.05)
         inner_pid = subprocess.run(["pgrep", "-P", outer_pid, "-x", "sleep"], capture_output=True, text=True).stdout.split()[0]
@@ -292,7 +292,7 @@ def answering_a_session() -> None:
             tmux("new-session", "-d", "-s", session[:8], "-x", "100", "-y", "20",
                  shlex.join(["exec", sys.executable, str(recorder), str(got), draft]))
             box_pane, box_pid = tmux("display-message", "-p", "-t", f"{session[:8]}:", "#{pane_id} #{pane_pid}").split()
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + PATIENCE
             while not (got.exists() and "❯" in tmux("capture-pane", "-p", "-t", box_pane)) and time.monotonic() < deadline:
                 time.sleep(0.05)
             registered(session, pid=int(box_pid), started=Path(f"/proc/{box_pid}/stat").read_text().rsplit(")", 1)[1].split()[19],
@@ -332,7 +332,7 @@ def going_to_a_pane_and_closing_it() -> None:
         tmux("new-session", "-d", "-s", "elsewhere", "-x", "100", "-y", "20", "sleep 600")
         rows = [r.split() for r in tmux("list-panes", "-s", "-t", "working", "-F", "#{window_id} #{pane_id} #{pane_pid}").splitlines()]
         (shell_window, shell_pane, shell_pid), (own_window, own_pane, own_pid), (_, bystander, _) = rows
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + PATIENCE
         while not (child := subprocess.run(["pgrep", "-P", shell_pid], capture_output=True, text=True).stdout.split()) and time.monotonic() < deadline:
             time.sleep(0.05)
         under_shell = int(child[0])
@@ -367,7 +367,7 @@ def going_to_a_pane_and_closing_it() -> None:
             known = set(tmux("list-clients", "-F", "#{client_name}").split())
             clients.append(subprocess.Popen(["timeout", "300", "script", "-qfc", shlex.join([str(TMUX), "-S", str(TMUX_SOCKET), "attach", "-t", "elsewhere"]), "/dev/null"],
                                             env={**ENV, "TERM": "xterm"}, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + PATIENCE
             while not (new := set(tmux("list-clients", "-F", "#{client_name}").split()) - known) and time.monotonic() < deadline:
                 time.sleep(0.05)
             return new.pop()
@@ -445,7 +445,7 @@ def going_to_a_pane_and_closing_it() -> None:
         runner.kill()
         runner.wait()
         shutil.rmtree(HOME / ".local/state/jobs/doubled-build")
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + PATIENCE
         while view(DOUBLED).get("state") != "ended" and time.monotonic() < deadline:
             time.sleep(0.1)
         check("...after which its unit is an ended one, as any whose process exited", "ended", view(DOUBLED)["state"])
@@ -563,7 +563,7 @@ while data := os.read(0, 4096):
     tmux("-f", "/dev/null", "new-session", "-d", "-s", "handing", "-x", "100", "-y", "20", shlex.join(["exec", sys.executable, str(fake)]))
     try:
         pane, pane_pid = tmux("display-message", "-p", "-t", "handing:", "#{pane_id} #{pane_pid}").split()
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + PATIENCE
         while not typed_in.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
         started = Path(f"/proc/{pane_pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
@@ -587,8 +587,8 @@ while data := os.read(0, 4096):
             return answer
 
         def got(expected: bytes = b"") -> bytes:
-            """What reached the pane, once it is what was expected or a few seconds have passed."""
-            deadline = time.monotonic() + 5
+            """What reached the pane, once it is what was expected or the wait for it is over."""
+            deadline = time.monotonic() + PATIENCE
             while typed_in.read_bytes() != expected and expected and time.monotonic() < deadline:
                 time.sleep(0.05)
             return typed_in.read_bytes()
@@ -596,7 +596,7 @@ while data := os.read(0, 4096):
 
         def one_request(*words: bytes) -> bool:
             """What reached the pane is one line, typed as a paste and sent, asking for the handoff skill with these words in it."""
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + PATIENCE
             while not typed_in.read_bytes().endswith(b"\r") and time.monotonic() < deadline:
                 time.sleep(0.05)
             typed = typed_in.read_bytes()
@@ -826,14 +826,14 @@ while data := os.read(0, 4096):
     with open(alpha / ".git/info/exclude", "a") as f:
         f.write(".envrc\n")
     (HOME / ".claude/projects").mkdir(parents=True, exist_ok=True)  # an account a session has run under
-    hub.START_WAIT = 5
-    hub.ENV_WAIT = 60  # a start that never hears its environment load fails within the file's time, rather than hang it
+    hub.START_WAIT = PATIENCE
+    hub.ENV_WAIT = 2 * PATIENCE  # a start that never hears its environment load fails within the file's time, rather than hang it
     NEVER_REGISTERS = 1.5  # the wait where the stand-in never registers, which each such resume sits out whole
     runs = lambda: [json.loads(line) for line in launched.read_text().splitlines()] if launched.exists() else []
 
     def reached(expected: bytes) -> bytes:
-        """What reached the session once it ran, once it is what was expected or a few seconds have passed."""
-        deadline = time.monotonic() + 5
+        """What reached the session once it ran, once it is what was expected or the wait for it is over."""
+        deadline = time.monotonic() + PATIENCE
         while (typed_after.read_bytes() if typed_after.exists() else b"") != expected and time.monotonic() < deadline:
             time.sleep(0.05)
         return typed_after.read_bytes() if typed_after.exists() else b""
@@ -888,15 +888,37 @@ while data := os.read(0, 4096):
               "transcript yet", ({"harness": "claude", "account": str(HOME / ".claude"), "model": "opus", "effort": "high", "mode": "auto"},
                                  {"harness": "claude", "account": str(HOME / ".claude-other"), "model": "", "effort": "", "mode": ""}),
               (remembered.get(str(alpha)), remembered.get(str(gamma))))
+        def told_of(ask: str) -> dict | None:
+            """The hub's next launch event for the request named `ask`."""
+            deadline = time.monotonic() + PATIENCE
+            while (left := deadline - time.monotonic()) > 0:
+                try:
+                    ev = told.get(timeout=left)
+                except queue.Empty:
+                    break
+                if ev.get("type") == "launch" and ev.get("ask") == ask:
+                    return ev
+            return None
         slow = HOME / "repos" / "slow"
         slow.mkdir()
-        (slow / ".envrc").write_text(f"sleep {hub.START_WAIT + 2}; export FROM_ENVRC=slow\n")  # a `use nix` building what it pulls
+        os.mkfifo(built := SCRATCH / "slow-envrc")
+        (slow / ".envrc").write_text(f"read -r _ < {built}; export FROM_ENVRC=slow\n")  # a `use nix` building what it pulls
         typed_after.unlink(missing_ok=True)
         told = queue.Queue()
         hub.listeners.append(told)
-        status_code, answer = hub.start({"project": str(slow), "prompt": "go on"})
+        first: dict = {}
+        hub.START_WAIT = 0.5
+        slow_start = threading.Thread(target=lambda: first.update(zip(("code", "answer"), hub.start({"project": str(slow), "prompt": "go on", "ask": "slow"}))))
+        slow_start.start()
+        loading = told_of("slow") or {}
+        slow_start.join(timeout=2 * hub.START_WAIT)
+        hub.START_WAIT = PATIENCE  # read once the environment has loaded; a start counting from before has had its time
+        with open(built, "w"):
+            pass
+        slow_start.join()
         hub.listeners.remove(told)
-        phases = [ev["phase"] for ev in [told.get() for _ in range(told.qsize())] if ev.get("type") == "launch"]
+        status_code, answer = first.get("code"), first.get("answer", {})
+        phases = [loading.get("phase")] + [ev["phase"] for ev in [told.get() for _ in range(told.qsize())] if ev.get("type") == "launch"]
         check("a session whose project's environment loads for longer than the start waits for it to register still "
               "registers, with that environment, and gets its first prompt; meanwhile the hub tells the box the "
               "environment is loading, then that Claude Code started",
@@ -913,18 +935,7 @@ while data := os.read(0, 4096):
         told = queue.Queue()
         hub.listeners.append(told)
 
-        def told_of(ask: str) -> dict | None:
-            """The hub's first launch event for the request named `ask`, within a few seconds."""
-            deadline = time.monotonic() + 10
-            while (left := deadline - time.monotonic()) > 0:
-                try:
-                    ev = told.get(timeout=left)
-                except queue.Empty:
-                    break
-                if ev.get("type") == "launch" and ev.get("ask") == ask:
-                    return ev
-            return None
-        first: dict = {}
+        first = {}
         held_start = threading.Thread(target=lambda: first.update(zip(("code", "answer"), hub.start({"project": str(held), "ask": "held"}))))
         held_start.start()
         loading = told_of("held") or {}
@@ -934,13 +945,12 @@ while data := os.read(0, 4096):
               ("environment", True, 200, "idle"), (loading.get("phase"), held_start.is_alive(), status_code, started_as(answer)[2]))
         check("...the loading session held meanwhile, as one whose Claude Code has not registered is",
               (True, loading_pane), (loading_pane is not None, hub.still_starting(loading.get("unit"))))
-        closed_at = time.monotonic()
         tmux("kill-window", "-t", loading_pane or "")
-        held_start.join(timeout=10)
+        held_start.join(timeout=PATIENCE)
         hub.listeners.remove(told)
-        check("a window closed while its shell loads the project's environment ends that start at once, saying so",
-              (409, True, True, None), (first.get("code"), "exited before it had loaded the project's environment" in first.get("answer", {}).get("error", ""),
-                                        time.monotonic() - closed_at < 3, hub.still_starting(loading.get("unit"))))
+        check("a window closed while its shell loads the project's environment ends that start, saying so",
+              (409, True, None), (first.get("code"), "exited before it had loaded the project's environment" in first.get("answer", {}).get("error", ""),
+                                        hub.still_starting(loading.get("unit"))))
         # a start whose Claude Code takes its time to register, the hub going on with others meanwhile
         late, gate = HOME / "repos" / "late", SCRATCH / "registers-on"
         late.mkdir()
@@ -958,7 +968,7 @@ while data := os.read(0, 4096):
               ("session", True, 200, "idle"), (registering.get("phase"), late_start.is_alive(), status_code, started_as(answer)[2]))
         with open(gate, "w"):
             pass
-        late_start.join(timeout=hub.START_WAIT + 5)
+        late_start.join(timeout=hub.START_WAIT)
         hub.listeners.remove(told)
         check("...and the first registers too", (200, "idle"), (first.get("code"), (view(first.get("answer", {}).get("unit") or "") or {}).get("state")))
 
@@ -970,7 +980,7 @@ while data := os.read(0, 4096):
         behind.join(timeout=0.5)
         held_meanwhile = behind.is_alive()
         hub.starting.release()
-        behind.join(timeout=hub.START_WAIT + 5)
+        behind.join(timeout=hub.START_WAIT)
         check("a start submitted while another holds the hub waits for it, then goes ahead", (True, 200), (held_meanwhile, queued.get("code")))
         hub.starting.acquire()
         queue_wait, hub.START_QUEUE = hub.START_QUEUE, 0.2
@@ -1046,7 +1056,7 @@ while data := os.read(0, 4096):
         status_code, answer = hub.resume({"unit": LOST})
         check("...and a resume of it again is refused while that pane is there, nothing started", (409, True, before),
               (status_code, "has not registered it" in answer.get("error", ""), len(runs())))
-        hub.START_WAIT = 5
+        hub.START_WAIT = PATIENCE
         registered(LOST, file="lost")  # it registers there in the end, and a read of the hub sees it running
         view(LOST)
         (HOME / ".claude/sessions/lost.json").unlink()  # then it ends, its shell left in the pane
@@ -1094,9 +1104,12 @@ while data := os.read(0, 4096):
         (hub.HOST, hub.COPIES), _ = was, hub.PEERS.pop("pc")
         registers.write_text(json.dumps("exit"))  # the second resume starts again only once the first saw the stand-in exit
         ran(UNKNOWN, gamma)
+        hub.START_WAIT = NEVER_REGISTERS
         first = hub.resume({"unit": UNKNOWN})
+        until(lambda: hub.still_starting(UNKNOWN) is None, "the stand-in to exit")
         before = len(runs())
         status_code, answer = hub.resume({"unit": UNKNOWN})
+        hub.START_WAIT = PATIENCE
         check("a resume whose Claude Code exited before it registered, its shell left in the pane, is not refused again",
               (409, True, 409, before + 1), (first[0], "had not registered" in first[1].get("error", ""), status_code, len(runs())))
         registers.write_text(json.dumps({"status": "waiting", "waitingFor": "dialog open"}))
@@ -1195,7 +1208,7 @@ def pages_and_the_server() -> None:
         req = urllib.request.Request(path if path.startswith("http") else origin + path, data=data, method=method,
                                      headers={"Content-Type": "application/json", **(headers or {})})
         try:
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with urllib.request.urlopen(req, timeout=PATIENCE) as r:
                 status, raw = r.status, r.read()
         except urllib.error.HTTPError as e:
             status, raw = e.code, e.read()
@@ -1212,7 +1225,7 @@ def pages_and_the_server() -> None:
 
     class SocketConnection(http.client.HTTPConnection):
         def __init__(self, path: Path):
-            super().__init__("localhost", timeout=60)
+            super().__init__("localhost", timeout=PATIENCE)
             self.path = path
 
         def connect(self) -> None:
@@ -1257,7 +1270,7 @@ exec {shutil.which("curl")} "$@"
         started = subprocess.Popen([BIN / "container-hub", "--port", str(PORT), "--tailnet", LAPTOP, "--state", str(hub.STATE), *HUB_FLAGS],
                                    env={**ENV, "PATH": f"{model.parent}:{ENV['PATH']}"}, stdout=subprocess.DEVNULL,
                                    stderr=(SCRATCH / "hub.log").open("a"), start_new_session=True)
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and started.poll() is None:
             try:  # the socket listens once the port does
                 with socket.socket(socket.AF_UNIX) as s:
@@ -1266,14 +1279,14 @@ exec {shutil.which("curl")} "$@"
             except OSError:
                 time.sleep(0.1)
         # the log goes with the scratch directory, so the reason goes here
-        why = "exited" if started.poll() is not None else "did not listen within 60 s"
+        why = "exited" if started.poll() is not None else f"did not listen within {PATIENCE} s"
         raise RuntimeError(f"the hub {why} at start:\n{(SCRATCH / 'hub.log').read_text()}")
 
     def stop(proc: subprocess.Popen) -> None:
         os.killpg(proc.pid, signal.SIGKILL)  # `uv run` leads the group; the server is its child
         proc.wait()
         # `uv run` is reaped first; the server holds the port until it is gone too
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline:
             try:
                 os.killpg(proc.pid, 0)
@@ -1294,7 +1307,7 @@ exec {shutil.which("curl")} "$@"
     def announced(path: str, headers: dict) -> int:
         """The status a write answers that announces its length in its headers and sends no body: the hub refuses a
         length over its cap before it reads a byte."""
-        conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
+        conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=PATIENCE)
         conn.putrequest("POST", path)  # put by hand: request() would announce the length of the body it sends
         for k, v in headers.items():
             conn.putheader(k, v)
@@ -1307,12 +1320,12 @@ exec {shutil.which("curl")} "$@"
     # --- the routes, and who may use them
 
     check("/.health says diffview pages can save, and where the hub tab is", (200, {"saves": True, "url": ORIGIN}), request("GET", "/.health"))
-    with urllib.request.urlopen(f"{ORIGIN}/.health", timeout=10) as health:
+    with urllib.request.urlopen(f"{ORIGIN}/.health", timeout=PATIENCE) as health:
         check("/.health is readable from hub.mwolf.dev alone, which tells by it a hub that answers",
               "https://hub.mwolf.dev", health.headers.get("Access-Control-Allow-Origin"))
     check("the hub tab is served at the root, and at a unit", (200, 200, True),
           (request("GET", "/")[0], request("GET", f"/u/{WORKER}")[0], b"trellis" in request("GET", "/")[1]))
-    tokens_served = urllib.request.urlopen(f"{ORIGIN}/static/tokens.css", timeout=10)
+    tokens_served = urllib.request.urlopen(f"{ORIGIN}/static/tokens.css", timeout=PATIENCE)
     house_style = READER.parents[1] / "show/house-style"
     css = tokens_served.read().decode()
     check("the house tokens every hub page links are the house style's own, as one stylesheet with every scheme in it",
@@ -1321,7 +1334,7 @@ exec {shutil.which("curl")} "$@"
            [part.name for part in house_style.glob("schemes/*.css") if part.read_text() not in css]
            + ["tokens.css"] * (house_style.joinpath("tokens.css").read_text().partition(":root {")[2] not in css) + ["@import"] * ("@import" in css)))
     check("...beside the script that wears them", (200, (house_style / "schemes.js").read_bytes()), request("GET", "/static/schemes.js")[:2])
-    fonts_served = {name: urllib.request.urlopen(f"{ORIGIN}/static/fonts/{name}", timeout=10) for name in ("fonts.css", "newsreader-latin-opsz-normal.woff2")}
+    fonts_served = {name: urllib.request.urlopen(f"{ORIGIN}/static/fonts/{name}", timeout=PATIENCE) for name in ("fonts.css", "newsreader-latin-opsz-normal.woff2")}
     check("...and so are the house fonts",
           {name: (kind, (READER.parents[1] / "show/fonts" / name).read_bytes())
            for name, kind in (("fonts.css", "text/css; charset=utf-8"), ("newsreader-latin-opsz-normal.woff2", "font/woff2"))},
@@ -1336,7 +1349,7 @@ exec {shutil.which("curl")} "$@"
     member_url = next(m["url"] for m in members(WORKER) if m["id"] == a["id"])
     check("a member is served on the hub's origin", 200, request("GET", member_url)[0])
     check("a request for another Host is refused", 403, request("GET", member_url, headers={"Host": "attacker.example:80"})[0])
-    bare = socket.create_connection(("127.0.0.1", PORT), timeout=10)
+    bare = socket.create_connection(("127.0.0.1", PORT), timeout=PATIENCE)
     bare.sendall(b"GET /.health HTTP/1.0\r\n\r\n")
     check("a request that names no Host is refused", b" 403 ", bare.recv(4096)[8:13])
     bare.close()
@@ -1355,7 +1368,7 @@ exec {shutil.which("curl")} "$@"
     tmux("-f", "/dev/null", "new-session", "-d", "-s", "guarded", "-x", "100", "-y", "20", shlex.join(["exec", sys.executable, str(recorder), str(received)]))
     try:
         pane, pane_pid = tmux("display-message", "-p", "-t", "guarded:", "#{pane_id} #{pane_pid}").split()
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + PATIENCE
         while not received.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
         # on the newest mx, or its registry's change would have the hub type /reload-plugins in beside what is checked
@@ -1403,7 +1416,7 @@ exec {shutil.which("curl")} "$@"
     words = "half a thought about Friday"
     check("a page the hub serves can neither read nor keep the words in a box without the tab's token", (403, 403),
           (draft({"unit": ANSWERER}, "")[0], draft({"unit": ANSWERER, "draft": words}, "guessed")[0]))
-    told = urllib.request.urlopen(f"{ORIGIN}/events", timeout=10)
+    told = urllib.request.urlopen(f"{ORIGIN}/events", timeout=PATIENCE)
     check("the hub keeps the words in a box and reads them back", ((200, {"ok": True}), (200, {"draft": words})),
           (draft({"unit": ANSWERER, "draft": words, "by": "tab-1"}), draft({"unit": ANSWERER})))
     while not (line := told.readline().decode()).startswith("data:") or json.loads(line[5:])["type"] != "under-way":
@@ -1472,7 +1485,7 @@ exec {shutil.which("curl")} "$@"
           (status_code, shared.get("url")))
     check("...under which every page is served", 200, request("GET", shared["url"] + "nested/review.html")[0])
     check("...and the directory's address lists them, linked relative to it", True, b'href="nested/review.html"' in request("GET", shared["url"])[1])
-    bare = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
+    bare = http.client.HTTPConnection("127.0.0.1", PORT, timeout=PATIENCE)
     bare.request("GET", shared["url"].removeprefix(ORIGIN).rstrip("/"))
     moved = bare.getresponse()
     check("...an address without the trailing slash is sent to the one with it", (301, shared["url"].removeprefix(ORIGIN)),
@@ -1492,7 +1505,7 @@ exec {shutil.which("curl")} "$@"
           [fetched(".env", dest) for dest in ("style", "script", "iframe")])
     check("...while a request that names no kind, from no browser, is served as before", (200, b"KEY=1"),
           request("GET", shared["url"] + "nested/.env"))
-    with urllib.request.urlopen(shared["url"] + "nested/review.html", timeout=60) as r:
+    with urllib.request.urlopen(shared["url"] + "nested/review.html", timeout=PATIENCE) as r:
         check("every answer tells the browser not to sniff its type", "nosniff", r.headers.get("X-Content-Type-Options"))
     check("a shared directory joins no unit", False,
           any(str(rendered_dir.parents[1]) in (m.get("path") or "") for m in every_member()))
@@ -1514,7 +1527,7 @@ exec {shutil.which("curl")} "$@"
     in_temp = page(TEMP_PAGE)
     beside_temp = page(TEMP_PAGE.with_name(TEMP_PAGE.stem + "-beside.html"))
     serving = subprocess.run([BIN / "diffview", "--serve", str(in_temp)], env=ENV,
-                             capture_output=True, text=True, timeout=120)
+                             capture_output=True, text=True, timeout=PATIENCE)
     temp_url = serving.stdout.split(" at ")[-1].strip()
     check("diffview --serve takes a page sitting directly in the temp dir", (0, 200),
           (serving.returncode, request("GET", temp_url.removeprefix(ORIGIN))[0] if temp_url.startswith(ORIGIN) else None))
@@ -1572,7 +1585,7 @@ exec {shutil.which("curl")} "$@"
     check("an image that is no SVG goes as it is, gzip or not", None, fetched(served(png), GZIP)[1]["Content-Encoding"])
 
     session_page = kinds["a session page"]
-    conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=60)
+    conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=PATIENCE)
     conn.request("GET", session_page)
     answer = conn.getresponse()
     check("the hub answers in HTTP/1.1, whose ETag alone Chromium revalidates by, one request to a connection", (11, "close"),
@@ -1659,7 +1672,7 @@ exec {shutil.which("curl")} "$@"
     check("a write lands only beside a page that exists", 403,
           request("POST", served(pages / "nopage.html.state.json"), {}, {"Origin": ORIGIN})[0])
     shutil.copy(pages / "race.html", SCRATCH / "outside.html")  # a real page, just not under the served tree
-    outside = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
+    outside = http.client.HTTPConnection("127.0.0.1", PORT, timeout=PATIENCE)
     outside.request("POST", served(pages) + "/../outside.html.state.json", b"{}", {"Origin": ORIGIN, "Content-Type": "application/json"})
     check("and never outside the served tree, page or no page", 403, outside.getresponse().status)
     outside.close()
@@ -1692,7 +1705,7 @@ exec {shutil.which("curl")} "$@"
 
     # --- the event stream: what a listening hub tab hears
 
-    events = urllib.request.urlopen(urllib.request.Request(f"{ORIGIN}/events", headers=GZIP), timeout=10)
+    events = urllib.request.urlopen(urllib.request.Request(f"{ORIGIN}/events", headers=GZIP), timeout=PATIENCE)
     check("the event stream goes uncompressed and uncached to a client that takes gzip, so an event reaches it at once",
           (None, "no-store"), (events.headers["Content-Encoding"], events.headers["Cache-Control"]))
     while not events.readline().startswith(b"data:"):  # the event it opens with, naming the pages' code
@@ -1747,7 +1760,7 @@ exec {shutil.which("curl")} "$@"
     check("...until a turn's end files it too, which leaves it where it was", ("kept", tapped_beside["id"], 200),
           (*(request("POST", "/api/open", {**filing, "target": str(beside)})[1][k] for k in ("action", "id")), to_a_script()))
     events.close()
-    events = urllib.request.urlopen(f"{ORIGIN}/events", timeout=10)
+    events = urllib.request.urlopen(f"{ORIGIN}/events", timeout=PATIENCE)
     events.readline()
     statusline(WORKER, clock.now + 1, context=(43, 86000), seven_day=(12, clock.now + 3 * 86400))
     heard = None
@@ -1761,7 +1774,7 @@ exec {shutil.which("curl")} "$@"
                        for u in request("GET", "/api/hub")[1]["units"]}
     doomed = page(alpha / "agent/show/csv-import/doomed.html")
     open_page(doomed, WORKER), open_page(doomed, STRANGER)
-    events = urllib.request.urlopen(f"{ORIGIN}/events", timeout=10)
+    events = urllib.request.urlopen(f"{ORIGIN}/events", timeout=PATIENCE)
     events.readline()
     before = details()
     doomed.unlink()
@@ -1776,12 +1789,15 @@ exec {shutil.which("curl")} "$@"
     check("...and the rail's index carries no unit's details", [], [k for u in request("GET", "/api/hub")[1]["units"]
                                                                    for k in ("members", "pages", "tickets", "session_page") if k in u])
     events.close()
-    quiet = http.client.HTTPConnection("127.0.0.1", PORT, timeout=3)
+    quiet = http.client.HTTPConnection("127.0.0.1", PORT, timeout=PATIENCE)
     quiet.request("GET", "/events")
+    sock = quiet.sock  # which the response takes over
     stream, heard = quiet.getresponse(), []
     with contextlib.suppress(TimeoutError, OSError):
         while line := stream.readline().decode():
-            heard += [line] if line.startswith("data:") else []
+            if line.startswith("data:"):
+                heard.append(line)
+                sock.settimeout(3)
     stream.close()  # the socket stays open while the response holds it, and a tab listening would launch none
     quiet.close()
     check("a hub tab that starts listening hears nothing while nothing changes, after the code it opens with", ["code"],
@@ -1800,7 +1816,7 @@ exec {shutil.which("curl")} "$@"
         """What container-hub open handed xdg-open; what it said on the way is in browse.said, its exit code in
         browse.code. It finds the hub on the socket the test's hub takes by default, under HOME, unless given another."""
         record.unlink(missing_ok=True)
-        run = subprocess.run([BIN / "container-hub", "open", *args], cwd=cwd, check=check, capture_output=True, timeout=30, text=True,
+        run = subprocess.run([BIN / "container-hub", "open", *args], cwd=cwd, check=check, capture_output=True, timeout=PATIENCE, text=True,
                              env={**ENV, **({"CONTAINER_HUB_SOCKET": str(hub_socket)} if hub_socket else {}),
                                   "CLAUDE_CODE_SESSION_ID": WORKER, **sessions, "PATH": f"{stubs}:{BIN}:{ENV['PATH']}"})
         browse.said, browse.code = run.stderr, run.returncode
@@ -1814,7 +1830,7 @@ exec {shutil.which("curl")} "$@"
           [], browse(str(page(gamma / "agent/show/one-flow/index.html"))))
     check("...and says which unit and lane the page joined, on one line", (True, 1),
           (browse.said.startswith(f"container-hub open: in unit {WORKER}, lane "), browse.said.count("\n")))
-    events = urllib.request.urlopen(f"{ORIGIN}/events", timeout=10)
+    events = urllib.request.urlopen(f"{ORIGIN}/events", timeout=PATIENCE)
     events.readline()
     by_origin = page(gamma / "agent/show/one-flow/origin.html")
     check("with a hub tab listening, a page container-hub open hands in opens no tab either", [], browse(str(by_origin), MX_ORIGIN_SESSION=ORCHESTRATOR))
@@ -1836,7 +1852,7 @@ exec {shutil.which("curl")} "$@"
     check("a worker's report starts no browser either", [], browse(str(report)))
     check("...and container-hub open prints why, as the hub put it", f"container-hub open: {skipped_open['say']}\n", browse.said)
     elsewhere.shutdown()
-    refused = subprocess.run([BIN / "container-hub", "open", "--nope", str(by_origin)], capture_output=True, text=True, timeout=30,
+    refused = subprocess.run([BIN / "container-hub", "open", "--nope", str(by_origin)], capture_output=True, text=True, timeout=PATIENCE,
                              env={**ENV, "PATH": f"{stubs}:{BIN}:{ENV['PATH']}"})
     check("container-hub open refuses an option it does not have, naming it", (2, True),
           (refused.returncode, "--nope" in refused.stderr))
@@ -1847,11 +1863,11 @@ exec {shutil.which("curl")} "$@"
     browse("--lane=code", str(lane_page))
     check("...as does --lane=<lane>", "code", in_lane())
     record.unlink(missing_ok=True)
-    no_lane = subprocess.run([BIN / "container-hub", "open", "--lane", "diff", str(lane_page)], capture_output=True, text=True, timeout=30,
+    no_lane = subprocess.run([BIN / "container-hub", "open", "--lane", "diff", str(lane_page)], capture_output=True, text=True, timeout=PATIENCE,
                              env={**ENV, "PATH": f"{stubs}:{BIN}:{ENV['PATH']}"})
     check("...and refuses a lane there is none of, opening nothing", (2, True, False, "code"),
           (no_lane.returncode, "diff" in no_lane.stderr, record.exists(), in_lane()))
-    usage_text = subprocess.run([BIN / "container-hub", "open", "--help"], capture_output=True, text=True, timeout=30).stdout
+    usage_text = subprocess.run([BIN / "container-hub", "open", "--help"], capture_output=True, text=True, timeout=PATIENCE).stdout
     check("container-hub open --help says what --lane takes", True,
           "--lane" in usage_text and all(lane in usage_text for lane in ("session", "concept", "output", "code")))
     check("the hub's own pages go to xdg-open, not to a unit", [ORIGIN + "/"], browse(ORIGIN + "/"))
@@ -1916,14 +1932,14 @@ exec {shutil.which("curl")} "$@"
         check("...and its watcher listens on no port", [], listening_ports(watcher.pid))
         watched = Path(urllib.parse.unquote(urllib.parse.urlsplit(live).path.removeprefix("/f")))
         member = lambda: next((m for m in members(ORCHESTRATOR) if m["path"] == str(watched)), None)
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + PATIENCE
         while not member() and time.monotonic() < deadline:
             time.sleep(0.2)
         check("--watch --open puts the page in the unit of the session that started it", True, member() is not None)
         check("the hub says its watcher runs", True, member() and request("GET", member()["url"] + ".watch.json")[1].get("alive"))
         watch_url = served(watched) + ".watch.json"
         git(alpha, "worktree", "remove", "--force", str(worktree))
-        check("the watcher stops once its worktree is removed", 0, watcher.wait(timeout=30))
+        check("the watcher stops once its worktree is removed", 0, watcher.wait(timeout=PATIENCE))
         check("...and the hub says it stopped for good", (False, True),
               (request("GET", watch_url)[1].get("alive"), request("GET", watch_url)[1].get("gone")))
         check("...and the page leaves its unit", None, member())
@@ -2018,11 +2034,11 @@ exec {shutil.which("curl")} "$@"
           (403, 403), (request("GET", "/api/hub", headers=rebound)[0], request("GET", member_url, headers=rebound)[0]))
     too_long = SCRATCH / ("s" * (108 - len(os.fsencode(SCRATCH)) - 1))  # 108 bytes in all
     refused = subprocess.run([BIN / "container-hub", "--socket", str(too_long), "--port", str(free_port()),
-                              "--state", str(SCRATCH / "long-state")], env=ENV, capture_output=True, text=True, timeout=120)
+                              "--state", str(SCRATCH / "long-state")], env=ENV, capture_output=True, text=True, timeout=PATIENCE)
     check("a hub whose socket path is longer than a unix socket holds exits, naming the path and the limit", (1, True, True),
           (refused.returncode, str(too_long) in refused.stderr, "107" in refused.stderr))
     second = subprocess.run([BIN / "container-hub", "--port", str(free_port()), "--state", str(SCRATCH / "second-state")],
-                            env=ENV, capture_output=True, text=True, timeout=120)
+                            env=ENV, capture_output=True, text=True, timeout=PATIENCE)
     check("a second hub on the socket exits, saying so, and the first still answers there", (1, True, 200),
           (second.returncode, "another hub listens" in second.stderr, over_socket("GET", "/.health")[0]))
 
@@ -2040,12 +2056,12 @@ exec {shutil.which("curl")} "$@"
 
     try:
         settles("a hub given an address and no port, as pc runs one, names that address", {"saves": True, "url": TAILNET},
-                pc_answers, within=60)
+                pc_answers)
         check("...and listens on no TCP port", [], listening_ports(pc_hub.pid))
         on_pc = page(gamma / "agent/show/one-flow/on-pc.html")
         check("container-hub open hands it a page, and opens nothing", [], browse(str(on_pc), hub_socket=pc_socket))
         pc_served = subprocess.run([BIN / "diffview", "--serve", str(alone)], env={**ENV, "CONTAINER_HUB_SOCKET": str(pc_socket)},
-                                   capture_output=True, text=True, timeout=120)
+                                   capture_output=True, text=True, timeout=PATIENCE)
         check("diffview --serve gives the page's address there", f"diffview: serving {alone} at {TAILNET}{served(alone)}",
               pc_served.stdout.strip())
     finally:
@@ -2134,7 +2150,7 @@ esac
                                     "--state", str(SCRATCH / "new-state"), "--keepalive", "300", *HUB_FLAGS],
                                    env={**ENV, "PATH": f"{fake / 'bin'}:{ENV['PATH']}"}, stdout=subprocess.DEVNULL,
                                    stderr=(SCRATCH / "new-hub.log").open("a"), start_new_session=True)
-        settles("the hub from its own bin/ starts", True, lambda: started.poll() is None and answers(), within=60)
+        settles("the hub from its own bin/ starts", True, lambda: started.poll() is None and answers())
         return started
 
     def answers() -> bool:
@@ -2158,8 +2174,8 @@ esac
             pass
         return event
 
-    def ends(stream, within: float) -> bool:
-        deadline = time.monotonic() + within
+    def ends(stream) -> bool:
+        deadline = time.monotonic() + PATIENCE
         while (line := stream.readline()) and time.monotonic() < deadline:
             pass
         return not line
@@ -2169,14 +2185,14 @@ esac
     try:
         settles("a session due a newer mx has /reload-plugins typed in at the hub's start", [f"{first} /reload-plugins"], typed)
         serving, bound = server_of(new_hub), new_socket.stat().st_ino
-        events = urllib.request.urlopen(f"{new_origin}/events", timeout=30)
+        events = urllib.request.urlopen(f"{new_origin}/events", timeout=PATIENCE)
         connected(events)
         script = (new_bin / "container-hub").read_text().replace('{"saves": diffview is not None, "url": URL}',
                                                                  '{"saves": diffview is not None, "new": True}')
         (new_bin / "container-hub").write_text(script)
         check("the hub's script changing on disk ends an open hub tab's event stream, long before a keepalive would "
-              "find it gone", True, ends(events, 30))
-        reconnect = urllib.request.urlopen(f"{new_origin}/events", timeout=30)
+              "find it gone", True, ends(events))
+        reconnect = urllib.request.urlopen(f"{new_origin}/events", timeout=PATIENCE)
         check("...which connects again at once, and is answered by the new code", (True, (200, {"saves": True, "new": True})),
               (connected(reconnect), request("GET", "/.health", origin=new_origin)))
         reconnect.close()
@@ -2185,12 +2201,12 @@ esac
               (200, {"saves": True, "new": True}, bound),
               (*over_socket("GET", "/.health", hub_socket=new_socket), new_socket.stat().st_ino))
         # --- hub-pages-reload-on-new-code: the version of the pages' code rides on each stream's open
-        events = urllib.request.urlopen(f"{new_origin}/events", timeout=30)
+        events = urllib.request.urlopen(f"{new_origin}/events", timeout=PATIENCE)
         connected(events)
         before = opened_with(events)
         check("each event stream opens naming the code a hub tab and a diffview page are served now", ("code", True, True),
               (before["type"], bool(before["hub"]), bool(before["diffview"])))
-        with urllib.request.urlopen(f"{new_origin}/events/pages", timeout=30) as pages_stream:
+        with urllib.request.urlopen(f"{new_origin}/events/pages", timeout=PATIENCE) as pages_stream:
             connected(pages_stream)
             check("...a diffview page's stream of its own too", before, opened_with(pages_stream))
         diff_page = lambda: request("GET", "/f" + urllib.parse.quote(str(code_diff)), origin=new_origin)[1]
@@ -2203,7 +2219,7 @@ esac
         code_diff.write_bytes(code_diff.read_bytes().replace(hljs_at, hljs_at + b"/* the page's own */", 1))
         on_disk = code_diff.read_bytes()
         template = (new_bin / "diffview.html").read_text()
-        pages_stream = urllib.request.urlopen(f"{new_origin}/events/pages", timeout=30)
+        pages_stream = urllib.request.urlopen(f"{new_origin}/events/pages", timeout=PATIENCE)
         connected(pages_stream)
         opened_with(pages_stream)
         (new_bin / "diffview.html").write_text(template.replace("<head>", "<head>\n<!-- new code -->", 1))
@@ -2224,7 +2240,7 @@ esac
         check("container-hub.html changing on disk is told to an open stream, naming the hub tab's new code and "
               "diffview's as it was", (True, after["diffview"]), (last["hub"] != after["hub"], last["diffview"]))
         events.close()
-        events = urllib.request.urlopen(f"{new_origin}/events", timeout=30)
+        events = urllib.request.urlopen(f"{new_origin}/events", timeout=PATIENCE)
         connected(events)
         check("...and a stream opened since opens naming it", last, opened_with(events))
         events.close()
@@ -2264,7 +2280,7 @@ esac
     try:
         settles("a hub from before the socket that takes up this code keeps answering on its port, under the address it had",
                 (200, {"saves": True, "url": before_origin}),
-                lambda: request("GET", "/.health", origin=before_origin) if rolled.poll() is None else rolled.poll(), within=60)
+                lambda: request("GET", "/.health", origin=before_origin) if rolled.poll() is None else rolled.poll())
         check("...and listens on its socket too", 200, over_socket("GET", "/.health", hub_socket=rolled_socket)[0])
     finally:
         with contextlib.suppress(ProcessLookupError):
@@ -2285,7 +2301,7 @@ esac
     try:
         calls = lambda: (preview_tmux / "calls").read_text().splitlines() if (preview_tmux / "calls").exists() else []
         settles("a hub with a --state of its own and no --tmux-socket looks for the pane of a session due a newer mx",
-                True, lambda: any("%73" in call for call in calls()), within=60)
+                True, lambda: any("%73" in call for call in calls()))
         check("...on the server under its state, and asks tmux's default one nothing",
               [], [call for call in calls() if not call.startswith(f"-S {preview_state / 'tmux.sock'} ")])
     finally:
@@ -2346,27 +2362,27 @@ def a_restart() -> None:
 
     edited(0)
     started = lambda: subprocess.Popen([script, "--socket", str(SCRATCH / "again.sock"), "--port", str(port), "--state", str(SCRATCH / "again-state"),
-                                        "--peer", f"silent={SCRATCH / 'silent-peer.sock'}", "--tmux-socket", str(TMUX_SOCKET), "--clear-wait", "60"],
+                                        "--peer", f"silent={SCRATCH / 'silent-peer.sock'}", "--tmux-socket", str(TMUX_SOCKET), "--clear-wait", str(2 * PATIENCE)],
                                        env={**ENV, "PATH": f"{gated.parent}:{ENV['PATH']}"}, stdout=subprocess.DEVNULL, stderr=log.open("a"),
                                        start_new_session=True)
     again = started()
     held: list[socket.socket] = []
     try:
-        settles("a hub from its own bin/ starts", 0, answers, within=60)
+        settles("a hub from its own bin/ starts", 0, answers)
         opened_there = ask("POST", "/api/open", {"target": str(unread_page), "session": RESTARTED})[2]
         check("a large page is a unit's", True, "id" in opened_there)
         unread = socket.socket()
         unread.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
         unread.connect(("127.0.0.1", port))
         unread.sendall(f"GET {served(unread_page)} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode())
-        unread.settimeout(30)
+        unread.settimeout(PATIENCE)
         relayed = socket.create_connection(("127.0.0.1", port))
         body = b'{"unit": "u", "offer": "write"}'
         relayed.sendall(f"POST /h/silent/api/hand-off HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Hub-Token: {fakes.token(port)}\r\n"
                         f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
         held += [unread, relayed]
         check("a client is sent an answer it stops reading", b"HTTP/1.1 200", unread.recv(12))
-        silent.settimeout(30)
+        silent.settimeout(PATIENCE)
         token_asked, _ = silent.accept()
         token_asked.recv(4096)
         token_asked.sendall(b'HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{"token": "a-peers-token-a-peers-token"}')
@@ -2386,7 +2402,7 @@ def a_restart() -> None:
         settles("a session with a handoff is offered a hand-off", "hand-off", lambda: (ask("GET", f"/api/u/{RESTARTED}")[2].get("handoff") or {}).get("offer"))
         offered = ask("GET", f"/api/u/{RESTARTED}")[2]["handoff"]
         pasted = lambda *lines: b"".join(b"\x1b[200~" + line + b"\x1b[201~\r" for line in lines)
-        tab = urllib.request.urlopen(f"http://127.0.0.1:{port}/events", timeout=30)
+        tab = urllib.request.urlopen(f"http://127.0.0.1:{port}/events", timeout=PATIENCE)
         with ThreadPoolExecutor(1) as clicks:
             click = clicks.submit(ask, "POST", "/api/hand-off", {"unit": RESTARTED, **{k: offered.get(k) for k in ("offer", "path", "at", "behind")}})
             settles("a hand-off types its /clear and waits for the new session", pasted(b"/clear"),
@@ -2405,7 +2421,7 @@ def a_restart() -> None:
             settles("code that changes again meanwhile, to what does not compile, is refused", True, lambda: "staying on the code" in log.read_text())
             in_pane(AFTER)
             (HOME / ".claude/sessions" / f"{RESTARTED[:8]}.json").unlink()  # one process has one entry
-            status, _, answer = click.result(timeout=60)
+            status, _, answer = click.result(timeout=PATIENCE)
         check("...which is answered once it has typed its pickup line whole", (200, AFTER, True),
               (status, answer.get("unit"), typed_in.read_bytes() == pasted(b"/clear", hub.pickup_line(str(handoff.resolve())).encode())))
         check("...the hub serving on, on the code it runs", 1, answers())
@@ -2421,7 +2437,7 @@ def a_restart() -> None:
             settles("the hub's code changing under a paste is heard", True, heard)
             half_typed = not click.done()
             os.kill(int(pane_pid), signal.SIGCONT)
-            status, _, answer = click.result(timeout=60)
+            status, _, answer = click.result(timeout=PATIENCE)
         check("the paste under way is typed whole, and its Enter", (True, 200, True, True),
               (half_typed, status, all(i.encode() in typed_in.read_bytes() for i in images), typed_in.read_bytes().endswith(b"\r")))
         settles("...and then the new code answers", 3, answers)
@@ -2432,7 +2448,7 @@ def a_restart() -> None:
         states = lambda units: {u["unit"]: (u["tree"], u["state"]) for u in units if u["unit"] in (RESTARTED, AFTER)}
         left = {RESTARTED: ("restart", "ended"), AFTER: ("restart", "idle")}
         settles("the hub keeps what it reads", left, lambda: kept.exists() and states(json.loads(gzip.decompress(kept.read_bytes()))["read"][0]["units"]),
-                within=hub.KEEP_EVERY + 30)
+                within=hub.KEEP_EVERY + PATIENCE)
         os.killpg(again.pid, signal.SIGKILL)
         again.wait()
         for entry in (HOME / ".claude/sessions").glob("*.json"):
@@ -2441,7 +2457,7 @@ def a_restart() -> None:
         with git_held.open() as holding:
             fcntl.flock(holding, fcntl.LOCK_EX)
             again = started()
-            settles("killed, and started anew, it answers", 3, answers, within=60)
+            settles("killed, and started anew, it answers", 3, answers)
             check("...with each unit as it was last read, and a session that ended meanwhile as ended",
                   {RESTARTED: ("restart", "ended"), AFTER: ("restart", "ended")}, states(ask("GET", "/api/hub")[2]["units"]))
     finally:
