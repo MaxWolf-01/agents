@@ -46,7 +46,7 @@ from pathlib import Path
 from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from check import PATIENCE, Skip, check, chromium, finish, free_port, let_on, named, run_scenario, scenario, skip, uv_homes  # noqa: E402
+from check import PATIENCE, Skip, check, chromium, finish, free_port, let_on, named, run_scenario, scenario, settles, skip, until, uv_homes  # noqa: E402
 
 DIFFVIEW = Path(__file__).resolve().parents[2] / "mx/bin/diffview"
 
@@ -166,7 +166,7 @@ class Watcher:
         threading.Thread(target=lambda: [self.lines.put(line) for line in self.proc.stdout], daemon=True).start()
         self.url = ""
 
-    def printed(self, word: str, seconds: float = 60) -> bool:
+    def printed(self, word: str, seconds: float = PATIENCE) -> bool:
         deadline = time.monotonic() + seconds
         while (left := deadline - time.monotonic()) > 0:
             try:
@@ -374,9 +374,8 @@ def history(w: World) -> None:
     check("the copied comments name that commit too", True,
           "## on selected commits" in exported and f"new line 25 · in commit {sha}" in exported)
     page.locator(".cbox .btn", has_text="show those commits").click()
-    page.wait_for_timeout(100)
-    check("its button selects that commit again, with the comment back on its own line", (["late: line 25"], "25"),
-          (selected(), page.locator('.main tr:has(+ tr.crow) td.no[data-side="new"]').inner_text()))
+    settles("its button selects that commit again, with the comment back on its own line", (["late: line 25"], ["25"]),
+            lambda: (selected(), page.locator('.main tr:has(+ tr.crow) td.no[data-side="new"]').all_inner_texts()))
     page.keyboard.press("H")
     page.wait_for_selector(".fcard .cbox.file")
     jump(page, page.locator(".cbox[data-ann]").first.get_attribute("data-ann"))
@@ -431,7 +430,7 @@ def yanked(page, key: str) -> str:
     comments as markdown, for the authoring agent."""
     page.evaluate("navigator.clipboard.writeText('')")
     page.keyboard.press(key)
-    eventually(lambda: page.evaluate("navigator.clipboard.readText()") != "", 5)
+    eventually(lambda: page.evaluate("navigator.clipboard.readText()") != "")
     return page.evaluate("navigator.clipboard.readText()")
 
 
@@ -552,7 +551,7 @@ def mouse(w: World) -> None:
 
     def show(locator):   # in view before the click, so the page moving afterwards is the page's own doing
         locator.evaluate("el => el.scrollIntoView({ block: 'center' })")
-        page.wait_for_timeout(50)
+        drawn(page)
         return page.evaluate("scrollY")
 
     page.locator('.tree-file[data-key="0:b.txt"]').click()
@@ -616,10 +615,7 @@ def layer(w: World) -> None:
     cdp.on("LayerTree.layerTreeDidChange", lambda e: tree.update(layers=e.get("layers") or []))
     cdp.send("LayerTree.enable")
     page.screenshot()   # a frame, which is what reports the layer tree
-    for _ in range(20):
-        if tree.get("layers"):
-            break
-        page.wait_for_timeout(100)
+    until(lambda: page.wait_for_timeout(50) or tree.get("layers"), "the browser to report its layers")
     drawing = sorted((l for l in tree.get("layers", []) if l.get("drawsContent")), key=lambda l: l["height"])
     too_tall = [f'{l["width"]:.0f}x{l["height"]:.0f}' for l in drawing[:-1] if l["height"] > 720]   # the tallest is the document
     check("the browser reported its layers, and none but the document's is taller than the window", (True, []), (bool(drawing), too_tall))
@@ -680,8 +676,13 @@ def folded(page, handle: str) -> bool:
     return page.locator(f'[data-ann="{handle.lower()}"]').locator(".ctext, .atext").is_hidden()
 
 
-def eventually(cond, seconds: float = 10) -> bool:
-    deadline = time.monotonic() + seconds
+def drawn(page) -> None:
+    """Returns once the page has drawn what it holds now, and what it does on a frame after a scroll has run."""
+    page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+
+
+def eventually(cond) -> bool:
+    deadline = time.monotonic() + PATIENCE
     while time.monotonic() < deadline and not cond():
         time.sleep(0.2)
     return cond()
@@ -846,11 +847,11 @@ def keys(w: World) -> None:
     comments = lambda: json.loads(state.read_text())["comments"] if state.is_file() else []
     where = lambda text: next(((c["hi"], c["side"], c["start"], c["end"]) for c in comments() if c["text"] == text), None)
 
-    def says(text: str) -> tuple | None:
+    def says(text: str, after: str = "") -> tuple | None:
         page.keyboard.type(text)
         page.keyboard.press("Control+Enter")
-        eventually(lambda: where(text) is not None)
-        return where(text)
+        eventually(lambda: where(after + text) is not None)
+        return where(after + text)
 
     picked = lambda: page.locator("td.no.csel").all_inner_texts()
     page.keyboard.press("g")
@@ -898,7 +899,7 @@ def keys(w: World) -> None:
     page.keyboard.type("begun, ")
     number(10).click()
     check("a click on another line while one is being written leaves it, its line still marked", ["8"], picked())
-    check("and the text goes on", (0, "new", 8, 8), says("and done") or where("begun, and done"))
+    check("and the text goes on", (0, "new", 8, 8), says("and done", after="begun, "))
     page.keyboard.press("a"); page.keyboard.press("N"); page.keyboard.press("c")
     says("no reply")
     check("with the notes hidden, c no longer answers the one that was in hand", [None], [c.get("re") for c in comments() if c["text"] == "no reply"])
@@ -1486,8 +1487,8 @@ def outage(w: World) -> None:
     subprocess.run([str(DIFFVIEW), f"{repo}@base..HEAD", "--no-auto-summary", "-o", str(out)], check=True, capture_output=True)
     on_disk = lambda: [c["text"] for c in json.loads(state.read_text())["comments"]] if state.is_file() else []
 
-    def wait_for(cond, seconds: float = 10) -> bool:
-        deadline = time.monotonic() + seconds
+    def wait_for(cond) -> bool:
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and not cond():
             time.sleep(0.2)
         return cond()
@@ -1578,9 +1579,9 @@ def two_tabs(w: World) -> None:
     texts = lambda page: page.locator(".cbox .ctext").all_inner_texts()
     gutter = lambda page, line: page.locator(f'tbody.hunk[data-key="0:a.txt"][data-hi="0"] td.no[data-side="new"][data-no="{line}"]')
 
-    def wait_for(cond, seconds: float = 8) -> bool:
+    def wait_for(cond) -> bool:
         # the wait runs the browser's event loop: a routed request stays held until Python is inside a playwright call
-        deadline = time.monotonic() + seconds
+        deadline = time.monotonic() + PATIENCE
         while time.monotonic() < deadline and not cond():
             a.wait_for_timeout(200)
         return cond()
@@ -1728,7 +1729,7 @@ def two_tabs(w: World) -> None:
     # element at the same place, and a fetch that finds the file unchanged touches nothing at all
     check("A shows everything the file holds", True, wait_for(lambda: sorted(texts(a)) == sorted(t for _, t in on_disk())))
     a.locator('tbody.hunk[data-key="0:a.txt"][data-hi="1"]').evaluate("el => el.scrollIntoView()")
-    a.wait_for_timeout(100)
+    drawn(a)
     top_before = a.evaluate("""() => {
       const under = document.querySelector(".top").offsetHeight + document.querySelector(".fhead").offsetHeight;
       const hunk = hi => document.querySelector(`tbody.hunk[data-key="0:a.txt"][data-hi="${hi}"]`);
@@ -1770,7 +1771,7 @@ def two_tabs(w: World) -> None:
       crow.previousElementSibling.dataset.probe = "above";
       return crow.previousElementSibling.getBoundingClientRect().top;
     }}""")
-    a.wait_for_timeout(100)
+    drawn(a)
     comment(b, "from B, higher up", 17)
     check("B's higher comment reaches A", True, wait_for(lambda: "from B, higher up" in texts(a)))
     check("and the row under the header stays where it was, though a comment landed above it and the one below it was redrawn", True,
@@ -1805,15 +1806,15 @@ def heartbeat(w: World) -> None:
     page.clock.install()
     page.goto(url)
     page.wait_for_selector("tbody.hunk")
-    page.wait_for_timeout(500)   # the stream opened, and the one look it makes then
+    until(lambda: page.wait_for_timeout(50) or fetches, "the look a page makes once its stream has opened")
+    page.wait_for_timeout(500)   # any look past that one
     before = len(fetches)
     for _ in range(30):
         page.clock.run_for(2_000)
         page.wait_for_timeout(60)
     check("a page the hub serves fetches its file not once in a minute of nothing changing", 0, len(fetches) - before)
     page.evaluate("dispatchEvent(new Event('focus'))")
-    page.wait_for_timeout(200)
-    check("a tab coming to the front fetches at once", before + 1, len(fetches))
+    settles("a tab coming to the front fetches at once", before + 1, lambda: page.wait_for_timeout(50) or len(fetches))
     page.close()
 
 
@@ -2006,11 +2007,10 @@ def images(w: World) -> None:
 
     wide = card("wide.png").locator(".imgside.new img")
     width = lambda: wide.evaluate("img => img.getBoundingClientRect().width")
-    settled = lambda: page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
     page.evaluate('window.errors = []; addEventListener("error", e => errors.push(e.message))')
-    page.keyboard.press("b"); settled()   # the tree: every card's width changes, the top bar's does not
+    page.keyboard.press("b"); drawn(page)   # the tree: every card's width changes, the top bar's does not
     untreed = width()
-    page.keyboard.press("b"); settled()
+    page.keyboard.press("b"); drawn(page)
     check("the tree toggled, an image wider than its column refits it, and the page raises no error", (True, []),
           (untreed > width(), page.evaluate("errors")))
     fitted = width()
@@ -2034,10 +2034,11 @@ def images(w: World) -> None:
     check("+ zooms the focused image a stop at a time, both versions at once", [960, 960], widths())
     old_box, new_box = windows.nth(0).bounding_box(), windows.nth(1).bounding_box()
     page.mouse.move(old_box["x"] + 100, old_box["y"] + 100)
+    began = scrolls()[0][0]
     page.mouse.wheel(120, 0)
-    page.wait_for_timeout(400)
+    settles("scrolling the old version's window scrolls the new one to the same place", (True, True),
+            lambda: (scrolls()[0] == scrolls()[1], scrolls()[0][0] == began + 120))
     moved = scrolls()
-    check("scrolling the old version's window scrolls the new one to the same place", (True, True), (moved[0] == moved[1], moved[0][0] > 0))
     page.mouse.move(new_box["x"] + 300, new_box["y"] + 100)
     page.mouse.down()
     page.mouse.move(new_box["x"] + 300 - (400 - moved[1][0]), new_box["y"] + 100, steps=6)
@@ -2137,8 +2138,7 @@ def a_review_page(w: World) -> None:
     original = ["⋯ 16 unchanged lines", "⋯ 33 unchanged lines", "⋯ 17 unchanged lines"]
     check("gaps before, between and after the hunks", original, gaps())
     check("no toast on load", "", page.locator("#toast").inner_text())
-    page.wait_for_timeout(50)
-    check("before any scroll, the first file is the current one in the tree", ["0:a.txt"], page.locator(".tree-file.current").evaluate_all("els => els.map(e => e.dataset.key)"))
+    settles("before any scroll, the first file is the current one in the tree", ["0:a.txt"], lambda: page.locator(".tree-file.current").evaluate_all("els => els.map(e => e.dataset.key)"))
     check("and its header names its first hunk", "hunk 1/2 · @@ −17 +17 line 16", page.locator('.fcard[data-key="0:a.txt"] .fhead .pos').inner_text())
 
     header = lambda hi: page.locator(f'tbody.hunk[data-key="0:a.txt"][data-hi="{hi}"] tr.hunkhdr').inner_text()
@@ -2167,7 +2167,6 @@ def a_review_page(w: World) -> None:
     page.keyboard.press("F")
     check("F again folds back to what [ ] { had opened, not further", ["⋯ 17 unchanged lines"], gaps())
 
-    page.wait_for_timeout(300)                            # the state POST is fire-and-forget
     # a --watch rebuild bakes the saved state back into the page, then the page reloads
     subprocess.run(render, check=True, capture_output=True)
     page.reload()
@@ -2212,7 +2211,7 @@ def a_review_page(w: World) -> None:
     check("and git applies that patch too", "", applies.stderr.strip())
     (repo / "c.txt").unlink()
     git(repo, "checkout", "--", "b.txt")
-    page.wait_for_timeout(300)
+    until(lambda: "comment on an expanded line" in Path(f"{out}.state.json").read_text(), "the comment to be saved")
     page.reload()                     # no rebuild this time: the page must read its own state file
     page.wait_for_selector("tbody.hunk")
     check("a plain reload of a served page keeps the comment typed since the last render", 1, page.locator(".cbox .ctext", has_text="comment on an expanded line").count())
@@ -2251,23 +2250,21 @@ def a_review_page(w: World) -> None:
     page.keyboard.press("k")          # pages up inside hunk 1 until its top shows, then lands on hunk 0
     while focus_at(page) == ["a.txt", 1]:
         page.keyboard.press("k")
-    page.wait_for_timeout(50)         # the spy runs on the next frame
-    check("the header follows the keyboard back to hunk 1/2", "hunk 1/2 · @@ −17 +17 line 16", pos())
+    settles("the header follows the keyboard back to hunk 1/2", "hunk 1/2 · @@ −17 +17 line 16", pos)
+    drawn(page)
     page.mouse.wheel(0, 100000)       # to the bottom by mouse: b.txt is now under the header
-    page.wait_for_timeout(100)
-    check("the tree follows the mouse wheel, not the keyboard focus", ["0:b.txt"], page.locator(".tree-file.current").evaluate_all("els => els.map(e => e.dataset.key)"))
+    settles("the tree follows the mouse wheel, not the keyboard focus", ["0:b.txt"], lambda: page.locator(".tree-file.current").evaluate_all("els => els.map(e => e.dataset.key)"))
     # a narrow window: the bar folds to one row, ⋯ opens the rest, and what sticks below it follows its measured height;
     # the tree hides, b slides it over
     page.set_viewport_size({"width": 700, "height": 700})
     page.reload()
     page.wait_for_selector("tbody.hunk")
-    page.wait_for_timeout(200)
     no_side = lambda: page.evaluate("document.body.classList.contains('no-side')")
-    check("a narrow window starts unified and without the tree", (True, True),
-          (page.locator(".main tr.add").count() > 0 and page.locator(".main tr.split").count() == 0, no_side()))
+    settles("a narrow window starts unified and without the tree", (True, True),
+            lambda: (page.locator(".main tr.add").count() > 0 and page.locator(".main tr.split").count() == 0, no_side()))
     bar_height = lambda: page.evaluate("document.querySelector('.top').offsetHeight")
-    check("the bar is one row at 700, every control in it", (True, True, 0),
-          (bar_height() < 60, page.evaluate("document.querySelector('.top').scrollWidth <= innerWidth"), page.locator("#more-btn:visible").count()))
+    settles("the bar is one row at 700, every control in it", (True, True, 0),
+            lambda: (bar_height() < 60, page.evaluate("document.querySelector('.top').scrollWidth <= innerWidth"), page.locator("#more-btn:visible").count()))
     page.set_viewport_size({"width": 420, "height": 700})
     page.wait_for_selector(".top.compact")
     in_bar = lambda: page.evaluate("!document.querySelector('.folded #split-btn') || document.querySelector('.top').classList.contains('more')")
@@ -2279,10 +2276,9 @@ def a_review_page(w: World) -> None:
     check("the title still ends in an ellipsis when cut", True,
           page.evaluate("(b => b.scrollWidth <= b.clientWidth || getComputedStyle(b).textOverflow === 'ellipsis')(document.querySelector('.top h1 .root-copy'))"))
     page.locator("#more-btn").click()
-    page.wait_for_timeout(100)
-    check("⋯ opens the folded controls onto more rows", (True, True), (bar_height() > 60, in_bar()))
-    check("and the sticky offset follows its height", f"{bar_height()}px",
-          page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--topbar-h').trim()"))
+    settles("⋯ opens the folded controls onto more rows", (True, True), lambda: (bar_height() > 60, in_bar()))
+    settles("and the sticky offset follows its height", f"{bar_height()}px",
+            lambda: page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--topbar-h').trim()"))
     page.locator("#more-btn").click()
     page.keyboard.press("/")
     check("/ opens ⋯ when the filter is folded, and focuses it", (True, "filter"),
@@ -2291,11 +2287,9 @@ def a_review_page(w: World) -> None:
     page.locator("#more-btn").click()
     page.set_viewport_size({"width": 700, "height": 700})
     page.keyboard.press("b")
-    page.wait_for_timeout(100)
-    check("b slides the tree over the diff", ("fixed", False), (page.evaluate("getComputedStyle(document.querySelector('.side')).position"), no_side()))
+    settles("b slides the tree over the diff", ("fixed", False), lambda: (page.evaluate("getComputedStyle(document.querySelector('.side')).position"), no_side()))
     page.locator('.tree-file[data-key="0:a.txt"]').click()
-    page.wait_for_timeout(100)
-    check("picking a file closes it again", True, no_side())
+    settles("picking a file closes it again", True, no_side)
     page.keyboard.press("b")
     page.keyboard.press("a")           # to the note on b.txt, which the tree would otherwise cover
     check("so does going to an annotation", (True, "A1"), (no_side(), at(page)))
