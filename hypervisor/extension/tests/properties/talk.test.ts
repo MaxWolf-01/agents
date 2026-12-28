@@ -1,12 +1,13 @@
 // the-hypervisor-is-talked-to-by-voice at the talk's core: P1, that an answer is what he said, to something the talk spoke
 // of; P2, that one a revert does not undo waits for his yes to what the voice said back; P5, that he is told what did not
-// arrive, and nothing as arrived that did not. A talk is run against a world that hears, decides, delivers, refuses and hangs up in any order.
+// arrive, and nothing as arrived that did not. the-acts-on-what-waits-on-him: what he puts off, by the hub's word alone. A talk is run against a world that hears, decides, delivers, refuses and hangs up in any order.
 // Each word said in it is said once, so where a word of an answer comes from can be told from the word.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
-import { type Answer, type Decision, due, type Effect, type Event, HYPERVISOR, itemOf, start, type State, step, type Waiting } from "../../src/talk/core.ts";
+import type { Act } from "../../src/acts.ts";
+import { type Answer, type Decision, due, type Effect, type Event, HYPERVISOR, itemOf, start, type State, step, UNTIL, type Waiting } from "../../src/talk/core.ts";
 
 const ITEMS: Waiting[] = ["merge", "release", "colour"].map((id) => ({ id, version: "1", title: `the ${id} question`, material: `about ${id}`, ...(id === "colour" ? { minor: true } : {}) }));
 
@@ -18,6 +19,8 @@ const decision = fc.record({
 	wants: fc.constantFrom("nothing", "nothing", "next", "later", "show", "ask", "end", "undo", "putoff" as const),
 	item: fc.constantFrom(undefined, null, "merge", "release", "colour"),
 	word: fc.constantFrom(undefined, "yes", "yes", "no" as const),
+	until: fc.constantFrom(undefined, "other" as const, ...UNTIL),
+	done: fc.boolean(),
 	back: fc.nat(6),
 }) as fc.Arbitrary<Omit<Decision, "from"> & { back: number }>;
 /** The item a word names, by the word of its title that no other has. */
@@ -50,7 +53,9 @@ function talk(moves: Move[]) {
 	const did: { effect: Effect; heard: number; event: Event }[] = [];
 	const refusals: { answer: Answer; at: number }[] = [];
 	const arrivals: { answer: Answer; at: number }[] = [];
-	const hub: Answer[] = [];
+	const hub: (Answer | Act)[] = [];
+	/** What the hub said to each act, each with how much was done by then. */
+	const ruled: { asked: Act; at: number; takes: boolean; late: boolean }[] = [];
 	const asks: string[] = [];
 	const answered = new Map<string, { item: string; word: string; at: number }>();
 	/** The answers that waited for his yes when a line broke: he had heard that they had not gone out, and they are brought up again. */
@@ -67,25 +72,31 @@ function talk(moves: Move[]) {
 		for (const effect of effects) {
 			did.push({ effect, heard: heard.length, event });
 			if (effect.type === "deliver") hub.push(effect.answer);
+			if (effect.type === "act") hub.push(effect.asked);
 			if (effect.type === "decide") reading = effect.heard;
 			if (effect.type === "ask") asks.push(effect.ask);
 		}
 	};
+	let ticks = 0;
 	const pass = (ms: number) => {
 		for (const until = now + ms; now < until; ) {
 			const next = Math.max(due(state), now);
 			if (next > until) now = until;
 			else {
 				now = next;
-				const before = state;
 				give({ type: "tick" });
-				assert.notEqual(state, before, "a tick that is due does something, or it would be due for ever");
+				assert.ok(++ticks < 10_000, "the talk is due for ever");
 			}
 		}
 	};
 	const settle = (takes: boolean) => {
 		const answer = hub.shift();
 		if (!answer) return;
+		if ("act" in answer) {
+			const late = !answer.past_deadline && answer.until === "a week";
+			ruled.push({ asked: answer, at: did.length, takes, late });
+			return give(takes && !late ? { type: "acted", asked: answer, until: 1_800_000_000 } : { type: "unacted", asked: answer, why: "the hub will not", late });
+		}
 		(takes ? arrivals : refusals).push({ answer, at: did.length });
 		give(takes ? { type: "sent", answer } : { type: "refused", answer, why: "its session is gone" });
 	};
@@ -160,7 +171,7 @@ function talk(moves: Move[]) {
 				give({ type: "waiting", items: one.items });
 		}
 	}
-	return { state, heard, did, refusals, arrivals, broken, readings, answered: [...answered.values()] };
+	return { state, heard, did, ruled, refusals, arrivals, broken, readings, answered: [...answered.values()] };
 }
 
 /** He answers what a revert does not undo, and says something to what the voice says back: rarely met by chance. */
@@ -174,6 +185,15 @@ const lasting: fc.Arbitrary<Move[]> = fc.tuple(decision, decision, fc.boolean())
 	{ do: "time passes", ms: 1000 },
 	{ do: "he is read", decision: clear ? { ...second, holds: "nothing", word: "yes", saidBack: true, wants: "nothing" } : second },
 ]);
+/** He puts an item off for a week, which its deadline forbids, and speaks of it again. */
+const late: fc.Arbitrary<Move[]> = fc.tuple(decision, decision).map(([first, second]) =>
+	[{ ...first, until: "a week" as const }, second].flatMap((decision): Move[] => [
+		{ do: "he speaks", names: undefined },
+		{ do: "time passes", ms: 1000 },
+		{ do: "he is read", decision: { ...decision, holds: "aside", wants: "putoff", item: undefined } },
+		{ do: "the hub answers", takes: true },
+	]),
+);
 /** What he says is read one way, the voice hands it over, and it is read again. */
 const readAgain: fc.Arbitrary<Move[]> = fc.tuple(decision, decision).map(([first, second]) => [
 	{ do: "he speaks", names: undefined },
@@ -183,7 +203,7 @@ const readAgain: fc.Arbitrary<Move[]> = fc.tuple(decision, decision).map(([first
 	{ do: "time passes", ms: 1000 },
 	{ do: "he is read", decision: second },
 ]);
-const moves = fc.array(fc.oneof({ weight: 15, arbitrary: move.map((one) => [one]) }, { weight: 1, arbitrary: lasting }, { weight: 3, arbitrary: readAgain }), { minLength: 10, maxLength: 80, size: "max" }).map((all) => all.flat());
+const moves = fc.array(fc.oneof({ weight: 15, arbitrary: move.map((one) => [one]) }, { weight: 1, arbitrary: lasting }, { weight: 1, arbitrary: late }, { weight: 3, arbitrary: readAgain }), { minLength: 10, maxLength: 80, size: "max" }).map((all) => all.flat());
 /** The items `word` was read as an answer to by then: where it was last read for itself, and wherever a later reading took it along. */
 const readFor = (readings: ReturnType<typeof talk>["readings"], word: string, at = Infinity) => {
 	const by = readings.filter((one) => one.at <= at);
@@ -331,4 +351,28 @@ test("the-hypervisor-is-talked-to-by-voice#P5: whatever was read as an answer go
 		}),
 		{ numRuns: 1000 },
 	);
+});
+
+test("the-acts-on-what-waits-on-him: he is told of an item as put off or back on his list only once the hub has it so, of each refusal why, and a time past the deadline goes to the hub again only after he was told", () => {
+	let [put, late] = [0, 0];
+	fc.assert(
+		fc.property(moves, (moves) => {
+			const { did, ruled, state } = talk(moves);
+			const told = (at: number, words: RegExp) => did.slice(at).some(({ effect }) => words.test(spokenBy(effect)));
+			for (const [i, { effect }] of did.entries()) {
+				for (const [, title, , is] of spokenBy(effect).matchAll(/"the (\w+) question" is (put off, until|(on his list again))/g)) {
+					assert.ok(ruled.some(({ asked, at, takes }) => at <= i && takes && asked.id === title && asked.act === (is ? "take-back" : "later")), `${title} was told of as moved before it had`);
+					put++;
+				}
+				if (effect.type !== "act" || !effect.asked.past_deadline) continue;
+				const title = `"the ${effect.asked.id} question"`;
+				const why = ruled.filter((one) => one.late && one.asked.id === effect.asked.id && one.asked.until === effect.asked.until);
+				assert.ok(why.some(({ at }) => did.slice(at, i).some(({ effect }) => spokenBy(effect).includes(`${title} is NOT put off: the hub will not`))), "a deadline was passed over that he had not heard of");
+				late++;
+			}
+			for (const { asked, at, takes, late } of ruled) if (asked.act === "later" && (!takes || late) && !state.over) assert.ok(told(at, new RegExp(`the ${asked.id} question" is NOT put off`)), "a refusal he never heard of");
+		}),
+		{ numRuns: 1500 },
+	);
+	assert.ok(put > 20 && late > 5, `the talks held ${put} and ${late} of them`);
 });

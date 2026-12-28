@@ -65,6 +65,8 @@ export interface Item {
 	lapses?: number;
 	/** What took it off his list for now, in words; none while it is on it. */
 	away?: string;
+	/** Until when, in epoch seconds, he skipped it: it comes after the others. */
+	skipped?: number;
 }
 
 /** One of his sessions that has not ended, as its hub shows it. */
@@ -351,7 +353,7 @@ function itemsOf(index: HubIndex, peer?: string): Item[] {
 		.map((item) => versioned({ id: `life/${item.id}`, kind: "life" as const, from: item.source, title: item.title, detail: item.detail ?? "", recap: "", options: [], unblocks: "", due: item.due ?? undefined, links: [] }));
 	return [...asked, ...life].map((item) => {
 		const mark = index.queue?.[item.id];
-		return { ...item, away: awayBy(mark), ...(mark?.place ? { placed: mark.place } : {}) };
+		return { ...item, away: awayBy(mark), ...(mark?.act === "skip" ? { skipped: mark.until } : {}), ...(mark?.place ? { placed: mark.place } : {}) };
 	});
 }
 

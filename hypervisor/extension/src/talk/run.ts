@@ -1,6 +1,7 @@
 // Runs one talk: takes the core's effects to the voice, the hub, the hypervisor and the page, and what comes of them back.
 
 import { followQueue, type HubConfig, type Item, type Queue } from "../queue.ts";
+import { act } from "../acts.ts";
 import { overview } from "./sessions.ts";
 import { type Decision, due, type Effect, type Event, HYPERVISOR, itemOf, left, materialOf, opensWith, start, type State, step, toBrief, type Waiting } from "./core.ts";
 import { deliver } from "./hub.ts";
@@ -82,7 +83,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 	const ended = Promise.withResolvers<View>();
 	const following = new AbortController();
 	const { past, voice } = config;
-	let state = start(clock(), past?.settled);
+	let state = start(clock(), past?.answered);
 	let items = new Map<string, Item>();
 	let line: VoiceLine | undefined;
 	let opening: Promise<void> | undefined;
@@ -125,13 +126,11 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 
 	let logged = "";
 	/** The hub sends the whole queue at every change on its hosts, and the ages in it always differ. */
-	const isNews = (waiting: Waiting[]) => logged !== (logged = waiting.map(({ id, version }) => `${id} ${version}`).join());
+	const isNews = (waiting: Waiting[], away: string[] = []) => logged !== (logged = [...waiting.map(({ id, version }) => `${id} ${version}`), "off", ...away].join());
 	const dispatch = (event: Event) => {
-		if (event.type === "waiting" ? isNews(event.items) : event.type !== "tick") log({ event });
+		if (event.type === "waiting" ? isNews(event.items, event.away) : event.type !== "tick") log({ event });
 		let effects: Effect[];
-		const { settled } = state;
 		[state, effects] = step(state, event, clock());
-		if (state.settled !== settled) past?.settle(state.settled);
 		// The talk is over: all there is to do is take back what has arrived since.
 		if (!running) return effects.forEach((effect) => run(effect, event));
 		for (const effect of effects) {
@@ -177,6 +176,13 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 		}
 	};
 
+	/** Asks the hub about `item` once what was asked before of it is settled: what takes an answer back must not overtake it. */
+	const inTurn = (item: string, asks: () => Promise<void>) => {
+		const asking = (underWay.get(item) ?? Promise.resolve()).then(asks);
+		underWay.set(item, asking);
+		void asking.finally(() => underWay.get(item) === asking && underWay.delete(item));
+	};
+
 	const run = (effect: Effect, event: Event) => {
 		switch (effect.type) {
 			case "open":
@@ -199,10 +205,9 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 			case "deliver": {
 				const { answer } = effect;
 				const id = answer.item;
-				// What takes one back must not overtake it.
-				const sending = (underWay.get(id) ?? Promise.resolve())
-					.then(() => deliver(config.hub, config.tell, items.get(id), answer))
-					.then(
+				const send = () => (answer.done ? act(config.hub, answer.takesBack ? { id, act: "take-back" } : { id, act: "done", word: answer.words }) : deliver(config.hub, config.tell, items.get(id), answer));
+				return inTurn(id, () =>
+					send().then(
 						() => {
 							const sent = gone.findLast((one) => one.item === nameOf(id) && one.words === answer.words && one.fate === "sent");
 							if (answer.takesBack && sent) sent.fate = "back";
@@ -214,9 +219,17 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 							log({ refused: id, why: error.message });
 							dispatch({ type: "refused", answer, why: error.message });
 						},
-					);
-				underWay.set(id, sending);
-				return void sending.finally(() => underWay.get(id) === sending && underWay.delete(id));
+					),
+				);
+			}
+			case "act": {
+				const { asked } = effect;
+				return inTurn(asked.id, () =>
+					act(config.hub, asked).then(
+						(mark) => dispatch({ type: "acted", asked, until: mark?.until }),
+						(error: Error) => dispatch({ type: "unacted", asked, why: error.message, late: (error.cause as { past_deadline?: number } | undefined)?.past_deadline !== undefined }),
+					),
+				);
 			}
 			case "ask": {
 				const about = itemOf(state, effect.item);
@@ -343,7 +356,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 			const order = waits.map(({ id }) => id);
 			sessions = overview(queue.sessions, order);
 			config.mind.see(queue.sessions, order, past?.recollection ?? "");
-			dispatch({ type: "waiting", items: waits });
+			dispatch({ type: "waiting", items: waits, away: queue.away.map(({ id }) => id) });
 		},
 		(error) => {
 			trouble = `What waits on you could not be read: ${(error as Error).message}`;

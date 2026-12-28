@@ -38,12 +38,12 @@ export async function pageText(config: HubConfig, href: string, peer?: string): 
 	return /^\s*</.test(page.text) ? plain(page.text.replace(/<(script|style|svg|head)\b[\s\S]*?<\/\1>/gi, " ")) : page.text;
 }
 
-/** Asks the hub, and answers with its JSON; throws with what it said where it refused. */
+/** Asks the hub, and answers with its JSON; throws with what it said where it refused, its whole answer as the cause. */
 export async function ask(config: HubConfig, method: string, path: string, body?: object, token?: string): Promise<unknown> {
 	const { status, text } = await fetched(config, method, path, body, token);
 	const said = parse(text);
 	if (status === 200) return said;
-	throw new Error(typeof said?.error === "string" ? said.error : `the hub answered ${status}`);
+	throw new Error(typeof said?.error === "string" ? said.error : `the hub answered ${status}`, { cause: said });
 }
 
 function fetched(config: HubConfig, method: string, path: string, body?: object, token?: string): Promise<{ status?: number; text: string }> {
