@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script --quiet
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["tyro"]
+# dependencies = ["tyro", "markdown-it-py"]
 # ///
 """Render a blind test from a pairs file: an HTML page beside it under the same name (`blind-q7.json`
 makes `blind-q7.html`), its path printed.
@@ -17,7 +17,8 @@ pick by its ref:
 
 The pairs file is JSON. `options` are short names for the two sides; `pick` and `why` are the
 agent's, both left out where it has no pick; `ref` names a pair in the answer line (its row number
-where it has none), and every pair holds both sides:
+where it has none), and every pair holds both sides. Samples show as the text they are, or, under
+`"markdown": true`, rendered:
 
     {"question": "Q7", "title": "Commit subject style",
      "options": {"a": "outcome-phrased", "b": "conventional commits"},
@@ -34,24 +35,28 @@ Examples:
 
 import html
 import json
-import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 import tyro
+from house_css import SCRIPTS, house_css
+from markdown_it import MarkdownIt
 
 HERE = Path(__file__).resolve().parent
-TOKENS = HERE / "house-style" / "tokens.css"
+sys.path.insert(0, str(HERE.parents[1] / "adapters"))
+from base_harness import origin_session, resume_command  # noqa: E402
+
 FIELDS = ("question", "title", "options", "pairs")
+MARKDOWN = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
 
 
 @dataclass
 class Args:
     pairs: tyro.conf.Positional[Path]
     """The pairs file, JSON in the shape above."""
-    session: str = os.environ.get("MX_ORIGIN_SESSION") or os.environ.get("CLAUDE_CODE_SESSION_ID", "")
-    """The session the page names, which its resume button copies; none where empty."""
+    session: str = origin_session()
+    """The session the page names on a button that copies the command resuming it; none where empty, or where no command does."""
 
 
 def main(args: Args) -> None:
@@ -90,11 +95,13 @@ def check(data: object) -> list[str]:
 
 def page(data: dict, session: str) -> str:
     title = html.escape(f"{data['question']}: {data['title']}")
-    meta = (f'&emsp;session <button class="session" id="session" data-copy="claude --resume {html.escape(session)}" '
+    meta = (f'&emsp;session <button class="session" id="session" data-copy="{html.escape(resume_command(session))}" '
             f'title="copy the resume command">{html.escape(session[:8])}</button>') if session else ""
-    # JSON inside a <script>: a `</` in a sample would otherwise close the element early.
-    embedded = json.dumps(data).replace("</", "<\\/")
-    return (TEMPLATE.replace("{{TOKENS}}", TOKENS.read_text()).replace("{{TITLE}}", title)
+    if data.get("markdown"):
+        data = data | {"pairs": [p | {side: MARKDOWN.render(p[side]) for side in ("a", "b")} for p in data["pairs"]]}
+    # JSON inside a <script>: a `</` in a sample would otherwise close the element early, and a `<!--` before a `<script` keep it open.
+    embedded = json.dumps(data).replace("</", "<\\/").replace("<!--", "\\u003c!--")
+    return (TEMPLATE.replace("{{HOUSE}}", house_css()).replace("{{SCHEMES}}", SCRIPTS["schemes"].read_text()).replace("{{TITLE}}", title)
             .replace("{{META}}", meta).replace("{{DATA}}", embedded))
 
 
@@ -104,18 +111,8 @@ TEMPLATE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{TITLE}}, blind test</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400;1,6..72,600&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<script>
-  (() => {
-    const t = new URLSearchParams(location.search).get("theme")
-    const night = t ? t === "night" : matchMedia("(prefers-color-scheme: dark)").matches
-    document.documentElement.dataset.theme = night ? "night" : "day"
-  })()
-</script>
 <style>
-{{TOKENS}}
+{{HOUSE}}
   [hidden] { display: none !important; }
   .page { max-width: var(--page); margin: 0 auto; padding: 0 2rem 5rem; }
   .bar { display: flex; align-items: center; padding: 1rem 0; border-bottom: 1px solid var(--edge); }
@@ -131,17 +128,28 @@ TEMPLATE = r"""<!doctype html>
   .row { display: grid; grid-template-columns: 5.5rem 1fr 1fr; gap: 1rem; align-items: stretch; padding: 0.6rem 0; }
   .row + .row { border-top: 1px solid var(--edge); }
   .ref { padding-top: 0.85rem; overflow-wrap: anywhere; }
-  .cell { font: inherit; color: inherit; text-align: left; background: none; border: 1px solid transparent; border-radius: var(--radius); padding: 0.7rem 0.9rem; cursor: pointer; white-space: pre-wrap; transition: color 150ms, border-color 150ms, background-color 150ms, opacity 150ms; }
+  .cell { display: flex; flex-direction: column; justify-content: flex-start; font: inherit; color: inherit; text-align: left; background: none; border: 1px solid transparent; border-radius: var(--radius); padding: 0.7rem 0.9rem; cursor: pointer; white-space: pre-wrap; transition: color 150ms, border-color 150ms, background-color 150ms, opacity 150ms; }
   .cell:hover { border-color: var(--edge); }
   .cell.chosen { border-color: var(--accent); background: var(--wash); color: var(--strong); }
   .cell.passed { opacity: 0.42; }
+  .rendered { white-space: normal; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .rendered > :first-child { margin-top: 0; }
+  .rendered :is(h1, h2, h3) { margin: 1.4rem 0 0.4rem; line-height: 1.25; color: var(--strong); font-weight: 600; }
+  .rendered h1 { font-size: 1.35em; }
+  .rendered h2 { font-size: 1.12em; }
+  .rendered h3 { font-size: 1em; }
+  .rendered :is(p, ul, ol, table, pre) { margin: 0.5rem 0; }
+  .rendered :is(ul, ol) { padding-left: 1.2rem; }
+  .rendered :is(code, pre) { font-size: 0.85em; white-space: pre-wrap; }
+  .rendered a { pointer-events: none; }
+  .rendered :is(th, td) { padding: 0.2rem 0.6rem 0.2rem 0; vertical-align: top; }
   .cell .label { display: block; margin-top: 0.35rem; white-space: normal; }
   .cell .label.mine { color: var(--accent); }
   .revealed .cell { cursor: default; }
   .revealed .cell:hover { border-color: transparent; }
   .revealed .cell.chosen:hover { border-color: var(--accent); }
 
-  .button { font: 500 0.95rem / 1 var(--font-body); padding: 0.6rem 1.1rem; border-radius: var(--radius); cursor: pointer; transition: color 150ms, background-color 150ms, border-color 150ms; }
+  .button { font: 400 0.95rem / 1 var(--font-body); padding: 0.6rem 1.1rem; border-radius: var(--radius); cursor: pointer; transition: color 150ms, background-color 150ms, border-color 150ms; }
   .solid { background: var(--accent); color: var(--ground); border: 1px solid var(--accent); }
   .solid:hover { background: color-mix(in srgb, var(--accent) 85%, var(--strong)); }
   .quiet { background: none; color: var(--body); border: 1px solid var(--edge); }
@@ -162,12 +170,14 @@ TEMPLATE = r"""<!doctype html>
     .ref { padding-top: 0; }
   }
 </style>
+<script>
+{{SCHEMES}}</script>
 </head>
 <body>
 <div class="page">
   <header class="bar">
     <span class="v-meta">blind test{{META}}</span>
-    <button class="scheme" id="scheme" aria-label="switch to night">
+    <button class="scheme" id="scheme" aria-label="colour scheme">
       <svg class="sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
       <svg class="moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>
     </button>
@@ -185,16 +195,7 @@ TEMPLATE = r"""<!doctype html>
 </div>
 <script>
 const DATA = {{DATA}}
-const root = document.documentElement
 const $ = (id) => document.getElementById(id)
-
-const scheme = $("scheme")
-const setTheme = (night) => {
-  root.dataset.theme = night ? "night" : "day"
-  scheme.setAttribute("aria-label", night ? "switch to day" : "switch to night")
-}
-scheme.addEventListener("click", () => setTheme(root.dataset.theme !== "night"))
-setTheme(root.dataset.theme === "night")
 
 const copy = async (text) => {
   try { await navigator.clipboard.writeText(text) }
@@ -230,8 +231,9 @@ rows.forEach((r) => {
     cell.className = "cell"
     cell.type = "button"
     cell.dataset.side = side
-    const text = document.createElement("span")
-    text.textContent = r[side]
+    const text = document.createElement("div")
+    if (DATA.markdown) { text.className = "rendered"; text.innerHTML = r[side] }
+    else text.textContent = r[side]
     const label = document.createElement("span")
     label.className = "v-meta label"
     label.hidden = true

@@ -17,7 +17,7 @@ The house worn by a figure whose coordinates are placed by hand: its tokens and 
 | zone fill, a phase banner's ramp | `wash-ink` |
 | a security boundary, a caution | `accent-2` |
 
-The scheme, its `?theme=` reading and the toggle are the house's, copied from `demo.html`; on a figure's own page the toggle sits at the right of the title. A standalone `.svg` has no script, so it gets both renders and no toggle.
+The scheme button and its script are the house's, copied from `demo.html`; on a figure's own page the button sits at the right of the title. A standalone `.svg` has no script, so it gets both renders and no button.
 
 **The accent goes on the thing the reader should look at first.**
 
@@ -47,7 +47,7 @@ In an 80px node every text block sits 12px in from the box on every side, on bas
 
 A node carries a name, a role, and a detail, one line each, and a label is a name, not a clause: `pc` with the role line `backup hub`, never `pc — backup hub`; `repos, docs, config`, never `repos · docs · config`. Grey is for the one detail line; a card that is mostly grey text reads as unfinished.
 
-The font link is the one in `demo.html`'s head.
+The figure's file links the house's CSS as `demo.html`'s head does, and `house-css` puts it inside.
 
 ## Markers and page
 

@@ -1,4 +1,4 @@
-"""Every module the scripts under mx import by its bare name names one file. Run: pytest
+"""Every module the scripts under mx and the tests under tests/ import by its bare name names one file. Run: pytest
 test_module_names.py, or `make check`.
 
 The scripts import each other by bare name, across skills too (the board reads the session page,
@@ -14,13 +14,14 @@ from collections import defaultdict
 from pathlib import Path
 
 MX = Path(__file__).resolve().parent
+TESTS = MX.parent / "tests"
 
 
-def test_no_two_scripts_under_mx_share_a_name() -> None:
+def test_no_two_modules_share_a_name() -> None:
     by_name = defaultdict(list)
-    for path in MX.rglob("*.py"):
+    for path in (*MX.rglob("*.py"), *TESTS.rglob("*.py")):
         if path.name != "conftest.py" and not path.name.startswith("test_"):
-            by_name[path.stem].append(path.relative_to(MX))
+            by_name[path.stem].append(path.relative_to(MX.parent))
     assert {name: paths for name, paths in by_name.items() if len(paths) > 1} == {}
 
 

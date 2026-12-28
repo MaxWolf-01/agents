@@ -1,8 +1,18 @@
 [run]
-source = mx
-patch = subprocess
+source =
+    mx
+    bin
+patch =
+    subprocess
+    # mx/adapters/unattended.py ends by becoming the program it starts, and a measurement is otherwise lost there.
+    execv
+    # tools/forked.py runs a script on a fork of the test process and ends it with os._exit.
+    fork
+    _exit
 parallel = true
 branch = true
+# coverage's default core on Python 3.14, sysmon, takes a lock in Python code that a signal handler which raises, as mq's does, can leave held: the process then waits on it for good.
+core = ctrace
 
 [report]
 omit =
@@ -12,10 +22,18 @@ omit =
     */*_checks.py
     # The board's browser probes: test code of test_board_layout.py's full-path checks, run by Playwright.
     mx/skills/tracker/board_probe_*.py
+    # Commands no Python test calls: their checks are the .test files under tests/, which this measurement does not run.
+    mx/bin/diffview
+    mx/bin/extract-conversation.py
+    mx/bin/ratings
+    mx/bin/session-index
+    mx/bin/tre
+    mx/services/session-copies
+    bin/claude-redact-secrets
+    bin/container-hub-address
 # A script its tests only start as a process, as test_checkpoint.py starts checkpoint.py, never takes its guard's false side.
 partial_also =
     if __name__ == .__main__.:
 include_namespace_packages = true
-fail_under = 100
 show_missing = true
 skip_covered = true

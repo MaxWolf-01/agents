@@ -62,6 +62,7 @@ from pathlib import Path
 
 import pytest
 
+import browsing
 from board import PAGE, Failing, render, restamp
 from briefing import Briefing, cache_path
 from demo_tracker import Demo
@@ -101,11 +102,7 @@ def lint(pages: list[str], width: int) -> list[dict]:
     A page it could not measure comes back as its own finding rather than as a clean run."""
     # 60s: the suite runs a browser per core, and under that load the board has taken past 20s to
     # load with nothing wrong with it.
-    done = subprocess.run(
-        ["uv", "run", str(RENDER_LINT), *pages, "--width", str(width), "--json", "--cache", str(default_root()),
-         "--patience", "60"],
-        capture_output=True, text=True,
-    )
+    done = browsing.run([RENDER_LINT, *pages, "--width", str(width), "--json", "--cache", default_root(), "--patience", "60"])
     # A run that never got as far as findings is its own failure, said here rather than left to a
     # decode error further down: the tool crashing, a browser going with it, or uv failing to start
     # it all arrive as an exit code with nothing on stdout.
@@ -156,6 +153,7 @@ def named(found: dict[int, list[dict]]) -> str:
     )
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("view", VIEWS)
 @pytest.mark.parametrize("width", WIDTHS)
@@ -182,6 +180,7 @@ DEFECTS = {
 }
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("width", WIDTHS)
 def test_defects_put_back_into_the_board_are_reported_at_every_band_width(transcribed: Demo, tmp_path: Path, path_with: Callable[..., Path], width: int) -> None:
@@ -225,16 +224,14 @@ def cut_off(offline: bool, tmp_path: Path) -> dict[str, str]:
 
 
 def probe(page: Path, width: int, env: dict[str, str]) -> dict:
-    done = subprocess.run(
-        ["uv", "run", str(HERE / "board_probe_marks.py"), str(page), str(width), ",".join(MARKS), f"{OPENED},{FOLDED}"],
-        capture_output=True, text=True, env=env,
-    )
+    done = browsing.run([HERE / "board_probe_marks.py", page, str(width), ",".join(MARKS), f"{OPENED},{FOLDED}"], env=env)
     assert done.returncode == 0, f"probe: {done.stderr.strip()[-2000:]}"
     return json.loads(done.stdout)
 
 
 # the row beside the graph panel, the row on its own, and the row reflowed; and the first of them
 # with no graph engine to draw with
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize(("width", "offline"), [(1500, False), (1100, False), (920, False), (1500, True)])
 def test_every_mark_shows_its_words_on_hover_inside_the_viewport(transcribed: Demo, tmp_path: Path, width: int, offline: bool, path_with: Callable[..., Path]) -> None:
@@ -324,14 +321,12 @@ def test_every_mark_shows_its_words_on_hover_inside_the_viewport(transcribed: De
 
 
 def graph_probe(page: Path, env: dict[str, str]) -> dict:
-    done = subprocess.run(
-        ["uv", "run", str(HERE / "board_probe_graph.py"), str(page)],
-        capture_output=True, text=True, env=env,
-    )
+    done = browsing.run([HERE / "board_probe_graph.py", page], env=env)
     assert done.returncode == 0, f"graph probe: {done.stderr.strip()[-3000:]}"
     return json.loads(done.stdout)
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("offline", [False, True])
 def test_the_preview_opens_the_graph_at_full_size_over_the_board_and_in_a_window(transcribed: Demo, tmp_path: Path, offline: bool, path_with: Callable[..., Path]) -> None:
@@ -407,7 +402,7 @@ def test_the_preview_opens_the_graph_at_full_size_over_the_board_and_in_a_window
 
     win = seen["window"]
     assert win["title"].endswith("dependencies"), win["title"]
-    assert win["scheme"] == "night" and win["ground"] == seen["ground"], (
+    assert win["scheme"] == "slate" and win["ground"] == seen["ground"], (
         f"the window is not in the board's scheme: {win['scheme']}, {win['ground']}"
     )
     assert win["font"] == seen["font"], f"the window letters its head in {win['font']}, the board in {seen['font']}"
@@ -443,6 +438,7 @@ def test_the_preview_opens_the_graph_at_full_size_over_the_board_and_in_a_window
     assert {width: f for width in (450, 900, 1600) if (f := lint([str(doc)], width))} == {}
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_an_engine_changed_from_its_pin_is_refused_and_the_board_says_the_engine_did_not_load(transcribed: Demo, tmp_path: Path) -> None:
     """The ticket's acceptance criterion: a file whose bytes differ from its pinned hash is refused,
@@ -453,10 +449,7 @@ def test_an_engine_changed_from_its_pin_is_refused_and_the_board_says_the_engine
             pytest.skip(f"no {tool} to render the page with")
     out = tmp_path / "board.html"
     render(transcribed.root, transcribed.repo, out)
-    done = subprocess.run(
-        ["uv", "run", str(HERE / "board_probe_tampered.py"), str(out), "/pele.global.js", str(tmp_path / "changed")],
-        capture_output=True, text=True,
-    )
+    done = browsing.run([HERE / "board_probe_tampered.py", out, "/pele.global.js", tmp_path / "changed"])
     assert done.returncode == 0, f"probe: {done.stderr.strip()[-3000:]}"
     seen = json.loads(done.stdout)
     if not seen["cdn"]:
@@ -468,6 +461,7 @@ def test_an_engine_changed_from_its_pin_is_refused_and_the_board_says_the_engine
     assert seen["rest"] == {"folded": True, "scheme": "night", "errors": []}, f"the rest of the board: {seen['rest']}"
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 def test_an_open_tab_says_the_board_is_stale_while_the_watchers_passes_fail(transcribed: Demo, tmp_path: Path) -> None:
     """`board-watcher-restarts-on-new-code#P3`: the note shows in a tab already open, without
@@ -482,10 +476,7 @@ def test_an_open_tab_says_the_board_is_stale_while_the_watchers_passes_fail(tran
     restamp(out, Failing(since, "second.md:2: `flavour` is no ticket field\nsecond.md:3: and a second line"))
     stale = Path(f"{out}.stamp.js").read_text()
     Path(f"{out}.stamp.js").write_text(drawn)
-    done = subprocess.run(
-        ["uv", "run", str(HERE / "board_probe_stale.py"), str(out), stale],
-        capture_output=True, text=True, timeout=180,
-    )
+    done = browsing.run([HERE / "board_probe_stale.py", out, stale])
     assert done.returncode == 0, f"probe: {done.stderr.strip()[-3000:]}"
     seen = json.loads(done.stdout)
     assert not seen["before"]

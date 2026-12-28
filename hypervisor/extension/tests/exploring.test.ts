@@ -1,10 +1,10 @@
 // Explore runs on the live hypervisor, end to end: `/explore` sent to a real pi over RPC with the live extension,
-// against a stand-in for the Anthropic endpoint, runs until the first of its budgets stops it. The stand-in logs
-// each call's cost to the profile's usage log, as pi-optchat does.
+// against a stand-in for the Anthropic endpoint, runs until the first of its budgets stops it. Each call costs
+// 1000 tokens at the price of an uncached Opus input token.
 
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -12,15 +12,12 @@ import { type JournalLine, parse, stepMessage, stopBefore } from "../src/explori
 import { found } from "../src/hv-explore.ts";
 import { lines } from "../src/journal.ts";
 import { weekFromHeaders } from "../src/quota.ts";
-import { type Request, standInAnthropic, standInModels, textOf } from "./stand-in-anthropic.ts";
+import { isSummary, type Request, standInAnthropic, standInModels, textOf } from "./stand-in-anthropic.ts";
 
-/** The pi this package installs, which the test starts in place of the fork's that `hv` starts. */
 const PI = path.resolve(import.meta.dirname, "../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
 
 const HV_EXPLORE = path.resolve(import.meta.dirname, "../src/hv-explore.ts");
 const LIVE = path.resolve(import.meta.dirname, "../src/live.ts");
-/** What each call costs, as the stand-in logs it: 1000 tokens at the price of an uncached Opus input token. */
-const CALL_COST = 0.004;
 
 const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-exploring-")));
 const agent = path.join(dir, "agent");
@@ -29,6 +26,8 @@ mkdirSync(agent);
 mkdirSync(bin);
 // No hypervisor TUI runs, whatever this host's tmux holds.
 writeFileSync(path.join(bin, "tmux"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+// Nor is any quota read.
+writeFileSync(path.join(bin, "clawd"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
 /** A stand-in for the command that starts the TUI: it writes the arguments after its first, one a line, to the file its first names. */
 const recorder = path.join(bin, "record");
 writeFileSync(recorder, `#!/bin/sh\nout=$1; shift; printf '%s\\n' "$@" >> "$out"\n`, { mode: 0o755 });
@@ -38,7 +37,6 @@ interface Fixture {
 	name: string;
 	store: string;
 	home: string;
-	optchat: string;
 	requests: Request[];
 	/** How the model answers: a finding each request, or first a tool call. */
 	tool?: string;
@@ -49,28 +47,29 @@ let current: Fixture | undefined;
 
 function fixture(name: string, options: Partial<Fixture> = {}): Fixture {
 	const at = path.join(dir, name);
-	const f = { name, store: path.join(at, "store"), home: path.join(at, "home"), optchat: path.join(at, "optchat"), requests: [], ...options };
-	for (const d of [f.store, f.home, path.join(f.optchat, "profiles", "hv")]) mkdirSync(d, { recursive: true });
+	const f = { name, store: path.join(at, "store"), home: path.join(at, "home"), requests: [], ...options };
+	for (const d of [f.store, f.home]) mkdirSync(d, { recursive: true });
 	fixtures.set(name, f);
 	return f;
 }
 
-/** The user messages of a request after the first, the view's place, as the model reads them. */
-const said = (request: Request) => request.messages.filter((m) => m.role === "user").map((m) => textOf(m, false));
-/** The step's own words in the last message of `request`, after the opening every turn starts with. */
-const stepSaid = (request: Request) => said(request).at(-1)!.split("\n\n").at(-1);
+/** The user messages of a request as the model reads them, without the view before the first. */
+const said = (request: Request) => request.messages.filter((m) => m.role === "user").map((m) => textOf(m, false).replace(/^<chat>[^]*<\/chat>\n+/, ""));
+/** The step's own words in the last message of `request`, between the opening every turn starts with and its skill's text. */
+const stepSaid = (request: Request) => said(request).at(-1)!.replace(/\s*<skill name="exploring">[^]*<\/skill>$/, "").split("\n\n").at(-1);
 
 function answer(request: Request) {
 	const f = current!;
+	// In `busy` the lines of max's turn are slow to come, so that some are written while the run's step is in flight.
+	if (isSummary(request)) return { text: "a line of memory", delay: f.name === "busy" ? 1500 : 0 };
 	f.requests.push(request);
-	appendFileSync(path.join(f.optchat, "profiles", "hv", "usage.jsonl"), `${JSON.stringify({ date: new Date().toISOString(), role: "main", usage: { cost: { total: CALL_COST } } })}\n`);
 	const last = request.messages.at(-1)!;
 	const result = Array.isArray(last.content) && last.content.find((b) => b.type === "tool_result");
 	if (f.name === "failing") return { status: 400, error: "the stand-in refuses" };
 	// max's turn, in flight when /explore arrives: in one he writes again, in the other it starts a session.
 	if (f.name === "called-off" && f.requests.length === 1) return { text: "noted", delay: 400 };
-	if (f.name === "busy" && f.requests.length === 1) return { tool: "start_session", input: { dir: "~", name: "x", prompt: "y" }, delay: 400 };
-	if (f.tool && !result) return { tool: f.tool, input: { dir: "~", name: "x", prompt: "y" } };
+	if (f.name === "busy" && f.requests.length === 1) return { tool: "start_session", input: { dir: "~", name: "x", prompt: "y", kind: "code" }, delay: 400 };
+	if (f.tool && !result) return { tool: f.tool, input: { dir: "~", name: "x", prompt: "y", kind: "code" } };
 	return { text: `finding ${f.requests.length}: ${result ? JSON.stringify(result.content) : "max reads papers on ALife"}`, delay: f.name === "interrupted" ? 400 : 0 };
 }
 
@@ -80,7 +79,6 @@ const env = (f: Fixture) => ({
 	HOME: f.home,
 	HV_HOME: f.home,
 	HV_STORE: f.store,
-	OPTCHAT_HOME: f.optchat,
 	HV_PROFILE: "hv",
 	PI_CODING_AGENT_DIR: agent,
 	PI_OFFLINE: "1",
@@ -169,8 +167,12 @@ const journal = (name: string) => lines<JournalLine>(fixtures.get(name)!.store, 
 test("/explore N with a direction runs N steps on the live profile, each step's message saying it is one, of how many at most, toward the direction", async () => {
 	const run = runs.get("steps")!;
 	const firsts = fixtures.get("steps")!.requests.map(stepSaid);
-	assert.deepEqual(firsts, [1, 2, 3].map((n) => `Explore step ${n} of at most 3, toward papers on open-ended ALife.`));
-	for (const request of fixtures.get("steps")!.requests) assert.match(said(request).at(-1)!, /^(.*\n)?Now: .*\n\nExplore step/, "each step's message opens with the time now");
+	assert.deepEqual(firsts, [1, 2, 3].map((n) => `Explore step ${n} of at most 3, toward papers on open-ended ALife, by your skill exploring.`));
+	const skill = readFileSync(path.resolve(import.meta.dirname, "../../live/exploring/SKILL.md"), "utf8").replace(/^---\n[^]*?\n---\n/, "").trim();
+	for (const request of fixtures.get("steps")!.requests) {
+		assert.match(said(request).at(-1)!, /^(.*\n)?Now: .*\n\nExplore step/, "each step's message opens with the time now");
+		assert.ok(said(request).at(-1)!.includes(skill), "each step's message carries the skill's text");
+	}
 	for (let n = 1; n <= 3; n++) assert.match(run, new RegExp(`^explore step ${n} of 3, 1000 tokens: finding ${n}: max reads papers`, "m"));
 	assert.match(run, /^explore run ended after 3 steps, 3000 tokens: stopped by 3 steps\./m);
 	const lines = await journal("steps");
@@ -190,7 +192,7 @@ test("a run stops at its token cap, counted from the profile's usage log, before
 	assert.equal(fixtures.get("tokens")!.requests.length, 2);
 	assert.deepEqual(
 		fixtures.get("tokens")!.requests.map(stepSaid),
-		["Explore step 1 of at most 5, toward the default goal. 0 of 1500 tokens spent.", "Explore step 2 of at most 5, toward the default goal. 1000 of 1500 tokens spent."],
+		["Explore step 1 of at most 5, toward the default goal, by your skill exploring. 0 of 1500 tokens spent.", "Explore step 2 of at most 5, toward the default goal, by your skill exploring. 1000 of 1500 tokens spent."],
 		"each step says what the run has spent against its cap",
 	);
 });
@@ -198,12 +200,12 @@ test("a run stops at its token cap, counted from the profile's usage log, before
 test("a run stops once the week's quota reaches its share, read from the reply's rate-limit headers", () => {
 	const run = runs.get("headers")!;
 	assert.match(run, /^explore run ended after 1 step, 1000 tokens: stopped by the week at 96% used\. The week is at 96%\./m);
-	assert.equal(stepSaid(fixtures.get("headers")!.requests[0]!), "Explore step 1 of at most 5, toward the default goal. The week not read yet, the run stops at 95%.");
+	assert.equal(stepSaid(fixtures.get("headers")!.requests[0]!), "Explore step 1 of at most 5, toward the default goal, by your skill exploring. The week not read yet, the run stops at 95%.");
 });
 
 test("a step's message says where the run stands against every budget asked for, and a week past its reset as not read", () => {
 	const request = { steps: 20, direction: "the news", tokens: 300000, untilWeek: 90 };
-	assert.equal(stepMessage(request, 4, 41000, { used: 61.6, resets: now + 1 }, now), "Explore step 4 of at most 20, toward the news. 41000 of 300000 tokens spent; the week at 62%, the run stops at 90%.");
+	assert.equal(stepMessage(request, 4, 41000, { used: 61.6, resets: now + 1 }, now), "Explore step 4 of at most 20, toward the news, by your skill exploring. 41000 of 300000 tokens spent; the week at 62%, the run stops at 90%.");
 	assert.match(stepMessage(request, 4, 41000, { used: 99, resets: now - 1 }, now), /the week not read yet, the run stops at 90%\.$/);
 });
 
@@ -229,7 +231,7 @@ test("a run asked for while max's turn is in flight begins once that turn ends, 
 	assert.equal(requests.length, 3, runs.get("busy") ?? "");
 	assert.match(said(requests[0]!).at(-1)!, /^(.*\n)?Now: [^\n]*\n\nmax here, what is in flight\?/);
 	assert.doesNotMatch(JSON.stringify(requests[1]!.messages.at(-1)), /explore run is in flight/, "max's start_session ran");
-	assert.equal(stepSaid(requests[2]!), "Explore step 1 of at most 1, toward the default goal.", "the step is a turn of its own");
+	assert.equal(stepSaid(requests[2]!), "Explore step 1 of at most 1, toward the default goal, by your skill exploring.", "the step is a turn of its own");
 	const [step] = await journal("busy");
 	assert.ok(step && "finding" in step);
 	assert.match(step.finding, /^finding 3: /, "the step's reply, not the reply that ended max's turn");
@@ -277,10 +279,10 @@ test("with the hypervisor's TUI open, hv explore types the command into its pane
 	const calls = path.join(dir, "tmux.calls");
 	const started = path.join(dir, "open.calls");
 	mkdirSync(open);
-	writeFileSync(path.join(open, "tmux"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${calls}"\n`, { mode: 0o755 });
+	writeFileSync(path.join(open, "tmux"), `#!/bin/sh\n[ "$1" = list-panes ] && { echo "%4 exec zsh"; echo "%7 node pi-coding-agent/cli.js"; exit 0; }\nprintf '%s\\n' "$*" >> "${calls}"\n`, { mode: 0o755 });
 	const run = await hvExplore(["20", "the", "news"], [recorder, started], open);
 	assert.equal(run.code, 0, run.out);
-	assert.deepEqual(readFileSync(calls, "utf8").trimEnd().split("\n"), ["has-session -t =hypervisor:=hv", "send-keys -t =hypervisor:=hv -l /explore 20 the news", "send-keys -t =hypervisor:=hv Enter"]);
+	assert.deepEqual(readFileSync(calls, "utf8").trimEnd().split("\n"), ["send-keys -t %7 -l /explore 20 the news", "send-keys -t %7 Enter"]);
 	assert.equal(existsSync(started), false);
 });
 

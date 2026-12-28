@@ -1,0 +1,32 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["tyro"]
+# ///
+"""Print the base harness a model runs on, as its adapter's directory under mx/adapters is named.
+
+Examples:
+
+    runs-on gemini-4-neon     # agy
+    runs-on opus              # claude
+"""
+
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Annotated
+
+import tyro
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from base_harness import for_model  # noqa: E402
+
+
+@dataclass
+class Args:
+    model: Annotated[str, tyro.conf.Positional]
+    """The model's name, as the base harness is given it."""
+
+
+if __name__ == "__main__":
+    print(for_model(tyro.cli(Args, description=__doc__).model))

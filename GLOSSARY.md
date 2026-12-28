@@ -7,12 +7,16 @@ The words the mx plugin uses for a piece of work on its way from idea to shipped
 ### Agents
 
 **Hypervisor**:
-The tactical agent over max's coding work: it turns what is to be done into work and orchestrates the orchestrators that carry it out.
+The tactical agent over max's coding work: it ranks the day-to-day, what waits on him included, and orchestrates the orchestrators that carry it out.
 _Avoid_: laptop agent
 
 **Jarvis**:
-max's life assistant and strategic agent: it holds the context of his life and judges what matters to him, and when.
+max's life assistant and strategic agent: it holds the context of his life and keeps its own view of what matters to him over the long run.
 _Avoid_: life agent, assistant
+
+**Talk**:
+A conversation by voice between max and the hypervisor about what waits on him and all his sessions, held while his hands and eyes are elsewhere.
+_Avoid_: call (a design decision), voice session
 
 ### Planning
 
@@ -80,8 +84,17 @@ The user's answer on what a ticket built: accept, amend, redo or reject.
 _Avoid_: approval, triage (a triage is over proposed tickets, before any build), verdict (a verdict settles a call in grilling)
 
 **Standing yes**:
-The user's accept, given in advance, of every build that carries no call of theirs they have not already made, as far as its parent ticket's branch.
+The user's accept, given in advance, of every build that carries no call of theirs they have not already made, unless its merge is an Ask.
 _Avoid_: auto-accept, auto-merge, silent approval
+
+**Ship / Show / Ask**:
+What a merge into the trunk needs of the user: nothing, a look afterwards, or their word before it.
+_Avoid_: show (bare and lower case; that is an artefact), auto-merge, gated merge
+
+**Unseen build**:
+A build that landed as a Show and that the user has not looked at yet.
+_Avoid_: unseen (bare; a session's turn is unseen too), unreviewed (its review passed before it landed)
+_In code_: `unseen`
 
 **Ticket question**:
 A decision only the user can make, asked as part of the ticket it concerns.
@@ -126,7 +139,7 @@ _Avoid_: deprecation notice, banner
 ### Harness
 
 **Base harness**:
-The program that runs a coding agent's model loop and its tools, such as Claude Code, pi or Codex.
+The program that runs a coding agent's model loop and its tools, such as Claude Code, Antigravity, pi or Codex.
 _Avoid_: host (the machine an agent runs on), coding agent, runner
 
 **Harness**:
@@ -164,6 +177,24 @@ The branch work merges into: the default branch, or dev where that layer exists.
 _In code_: `integration` (`agent/repos.toml`)
 _Avoid_: integration branch, mainline
 
+### Drain
+
+**Drain**:
+The loop that runs background work out of what each budget has left, inside the limits the user sets.
+_Avoid_: quota spender, usage drain (the tickets once filed for one account's last days before a reset)
+
+**Budget**:
+One subscription's week, counted in points, each a percent of it.
+_Avoid_: account (one may hold several budgets), quota
+
+**Drain job**:
+A command the drain runs again and again, one item a call, on the budgets its file lists.
+_Avoid_: task, kind
+
+**Drain plan**:
+The order in which each budget works through its drain jobs, written by the hypervisor from the user's prompt and limits.
+_Avoid_: schedule, plan (bare, where a ticket's plan could be meant)
+
 ### Testing
 
 **Oracle**:
@@ -171,7 +202,7 @@ What a test compares the code's behaviour against, chosen so that it is not the 
 _Avoid_: expected value, ground truth, reference (an oracle may be one)
 
 **Fast suite**:
-The tests that run on every change: nothing outside the checkout and a scratch directory, with no browser, desktop, network or sleeps. A test that runs a project script as a subprocess in the scratch directory is one.
+The tests that run on every change: nothing outside the checkout and a scratch directory, with no browser, desktop, network or sleeps.
 _Avoid_: unit tests (a fast test may enter at any seam)
 _In code_: `make test`, `make test-affected`
 
@@ -188,6 +219,34 @@ _Avoid_: demo (the user's word for a show of the built thing's own output)
 
 ### Sessions
 
+**Session**:
+One persistent agent through time: what the user and other agents know by its name and write to. It goes on while its context is replaced; a "continual session" where that is the point.
+_Avoid_: thread (reads as something branched off a larger one), conversation, persistent agent, project (for a session the user keeps coming back to)
+
+**Context**:
+What a session has in mind at one time, in one context window. A session has one after another, and what one knew reaches the next only as far as it was written down.
+_Avoid_: session (for what ends at a `/clear`), context (bare, where a ticket context could be meant)
+
+**Session id**:
+What names one session for good, on every machine and base harness, and says nothing of it. An id given up where two sessions turn out to be one leads to the other.
+_Avoid_: session number, the base harness's session id (a context's)
+
+**Session code**:
+What the user and agents call a session by: the start of its session id, settled when the session is made.
+_Avoid_: short form, short id, handle, number, code (bare, where source code could be meant)
+
+**Session record**:
+What mx keeps of a session on the machine it runs on: its id, its code, its names, every context it has had, and which process goes on with it.
+_Avoid_: registry entry (a base harness's of a process), transcript
+
+**Pause**:
+The time from a session's last call of its model to the next, or to the end of its context.
+_Avoid_: idle time, gap, break
+
+**Renewal**:
+A reading of an idle session's whole context that keeps its prompt cache alive and leaves nothing in the session.
+_Avoid_: refresh, ping, keep-alive
+
 **Smart zone**:
 The stretch of a context window within which reasoning stays sharp; the limit is a fraction of the window, not a feeling.
 _Avoid_: context budget, token budget
@@ -195,6 +254,26 @@ _Avoid_: context budget, token budget
 **Session page**:
 The one page a session's answers live on, and where the user sees what waits on them and where the work stands.
 _Avoid_: session artifact, transcript, notebook, log
+
+**Turn notes**:
+What a session hands over of one turn for its page: the facts, the user's calls with their options, the to-dos and the artefacts, in no reader's words yet.
+_Avoid_: draft, summary, report
+
+**Narrator**:
+The one that writes a turn of the session page from its turn notes, having read the page as the user has and nothing of the session's own work.
+_Avoid_: writer, summarizer, reviewer
+
+**Critic**:
+The one that reads a design question before the user does, knowing the question and its artefacts and nothing of the session's own work, and names the answers missing from it.
+_Avoid_: reviewer (a diff's), judge
+
+**Thread**:
+Something the user raised in a context, a wish, a question or an idea, that is neither finished nor taken back. Its home is where it stands once that context is gone: a ticket, an ADR, a file.
+_Avoid_: idea (one kind of thread), loose end, topic
+
+**Thread reader**:
+The one that reads a context as its handoff is picked up, and files a ticket for each of the user's threads that has no home.
+_Avoid_: critic, narrator, sweeper
 
 **Session plan**:
 The steps a session keeps of its own work: where it stands, and what waits on what.
@@ -225,6 +304,14 @@ _Avoid_: architecture pass
 **Code lens**:
 One angle a lens pass reads a repo's code from; architecture is one.
 _Avoid_: lens (bare; a workflow retro's finding has a lens, whose friction it is)
+
+**Prompting finding**:
+A finding on how the user prompts: two of their own messages, the way that took longer beside the way that went straight.
+_Avoid_: prompting score, prompting tip
+
+**Replay**:
+Messages of the user's put to a model again, as typed and worded another way, to see whether the first reply changes.
+_Avoid_: simulation, A/B test (a coin on live work)
 
 **Living report**:
 A retro's one report for its tracker, which each run rewrites whole from the last few, so the newest holds what the earlier runs found.

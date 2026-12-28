@@ -49,12 +49,14 @@ const DENIED = [
 	".docker",
 	".pi/agent/auth.json",
 	".codex/auth.json",
+	".gemini/antigravity-cli/antigravity-oauth-token",
 	".dotfiles/secrets/creds",
 	".local/share/hypervisor/pi",
+	".local/share/hypervisor/optchat",
 ];
 /** The hypervisor's store, where it lies unless `$HV_STORE` moves it. */
 const STORE = ".local/share/hypervisor";
-const FILES = new Set([".netrc", ".git-credentials", ".claude/.credentials.json", ".claude-work/.credentials.json", ".claude-clankr1/.credentials.json", ".pi/agent/auth.json", ".codex/auth.json"]);
+const FILES = new Set([".netrc", ".git-credentials", ".claude/.credentials.json", ".claude-work/.credentials.json", ".claude-clankr1/.credentials.json", ".pi/agent/auth.json", ".codex/auth.json", ".gemini/antigravity-cli/antigravity-oauth-token"]);
 /** Open files, some beside a denied root or named like one, so a check by prefix refuses them. */
 const READABLE = [
 	"workshop/plan.md",
@@ -65,8 +67,10 @@ const READABLE = [
 	".claude-work/settings.json",
 	".pi/agent/settings.json",
 	".codex/config.toml",
+	".gemini/antigravity-cli/settings.json",
 	".dotfiles/secrets/readme.md",
 	".dotfiles/secrets/creds-old.md",
+	".local/share/hypervisor/talks/one.jsonl",
 ];
 /** Symlinks in the open part of home, from the link to its target. */
 const LINKS: Record<string, string> = {

@@ -1,3 +1,220 @@
+## 1.2.11
+
+- A pickup in the sessions' checks starts no thread reader
+  The reader's job ends some seconds after a pickup and wakes the session it ran in, so the next step of the check met a busy session. The release of 28 December was refused by it, in the whole run and alone. Tests alone; one review, no findings on its correctness; the file passed three times in a row.
+- Workers stay off a laptop on a slow line
+- Steps that need the user's hands are walked in the chat; the wizard skill is gone
+  `/mx:walkthrough` replaces `/mx:wizard` and its script template: the agent does all it can first, asks for one thing at a time, checks it, and lets what it finds decide the next step. Several touches in a row still go in one short script that decides nothing. Steps to be followed with no agent there go in a README or runbook, written after they were walked once.
+- Ideas max mentions in passing get tickets at a pickup
+  When a session starts from a handoff, one call to Sonnet at low effort reads what max typed in the session before, the last thing the agent said before each message, the handoff, and the trackers the session touched, and files an open ticket for each idea that has no home. Such a ticket quotes him as he typed it, carries a priority and the reason for it, and cannot be claimed until an agent has looked whether it belongs there. The new session's page lists what was filed under "threads you left", and below it what was dropped and why. A quote counts as his where the model left out filling words alone; what concerns an employer's work stays out of other projects' trackers. `MX_THREAD_READER=off` turns it off.
+- What a command prints, and what a page shows, leads its reader on
+  The CLI skill gains a rule, "Each answer leads to the next": an answer holds what decides its reader's next step, and names the command that shows the rest, in the caller's own terms. Principle 3 points to it, and the house style's habit on progressive disclosure says the same of a page: what was left out says how much there is, and a state that needs something done holds the control that does it.
+- Job wakes only for what needs it
+- Idle sessions keep their cache
+- Job stop ends a stopped command
+- The hub starts from what it kept again, and requests no longer race
+  A hub started anew, or run again on new code, uses the read it kept, where since 27 December it could fail on one session and read every unit first, over a minute at max's size. Looking up whether a page may be served no longer fails while another request opens one. Both tests fail on the code before; the start's own test had passed on it, since the fallback shows the same rail, only later.
+- Starter picks the base harness
+- The menu that moves a session no longer stays open twice
+  The place menu of a session, opened in the row over the sidebar while its session page was still loading, was drawn a second time in the page once that was there, and closing it took only the first away. It now goes along with the page, the keyboard on the row or the chip it was on.
+- A change on disk costs the hub 2 to 4 times less
+  A round of the disk watch reads again only the units a change touches: what units share (the registry, the trackers, the logs of the agent repos, the look for transcripts) is kept from one round to the next until a notice names something it was read from, and only the changed rows are digested. With 100 running sessions, median processor time per change before and after: a status line drawn 12.2 and 5.0 ms, a session going busy 49 and 19, a ticket written 171 and 62, a commit 279 and 123, on a busy host, so the ratios count. Reading every unit costs what it did.
+- 34 bugs of the hub and its page are fixed
+  One session whose record held an odd link or a file that is not UTF-8 emptied the rail in every tab; now that unit alone is left out or read around. A session copied from another host or profile while the disk was full stayed cut short for good; now the pages go first and the transcript last, whole or not at all. A key held too long no longer counts as the second press that closes a pane, or sends an answer several times. The hub's tab keeps half-written answers and first prompts through a reload onto new code, a click on the rail survives a redraw under it, and an item of the queue brought back at once stays in hand. A session starts in a directory whose name tmux would expand. The rest concern links, text encodings and dropped files.
+- Starter hides other model field
+- An Antigravity worker gets a shell and file writes
+  The agent file dispatch writes for an Antigravity worker now names its tools: read_file, write_file, edit_file, run_command and search_web. Without a list Antigravity gave the worker only its chat tools, so the first Antigravity worker on a real ticket (dotfiles yoink-fetches-through-a-chain, 2026-12-27) stopped at once, unable to run a command or write a file. agy's own subagents, messages, tasks and schedules stay out, since mx's primitives do that work; agy 1.6.2 adds manage_task by itself. A dispatch check holds the list.
+- Question fields take pasted and uploaded files
+- The session page's checks read no real session of the machine they run on
+  Sessions of other base harnesses are kept under `XDG_STATE_HOME`, which no check of the session page moved, so five of them read this laptop's own. They went red on 2026-12-27, once a Gemini session had a page there, and stopped every release made here.
+- Gemini sessions reach the session copies
+- Every page of the house takes a colour scheme, picked on a card at its sun or moon
+  Colour schemes are a file each, and every page of max's tools can wear any of them: House by day and by night, Soot and Slate by night. A click on the sun or moon opens a card that shows each scheme on the page under the pointer; a pick is kept for that kind of page or used on every page, and `i` switches day and night everywhere. The house style says once what a scheme sets, what is derived from it and where each colour is used, and a check refuses a scheme that leaves a colour out, misses a contrast, or gives a chart two neighbours a colour-blind reader could confuse. diffview, the session page, the board, the hub, the retro report and the demo gave up the colours they held of their own. The session page's small grey text is larger, and darker by day.
+- The test suite behaves the same whoever starts it
+  A test run drops what tells whose session and which worker it was started from, so a job that a test starts takes nobody for its owner. Before, the full suite was red whenever an agent started it: two tries at the mx release failed on test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_others, whose jobs were still waiting to tell that agent of their end. Tests alone, reviewed.
+- diffview wears the house style, with new keys, an icon bar and a fraction of its old cost The page max reviews changes on takes the house's colours, type and fonts, by day and by night, and its bar is icons with tooltips on one row. `c` comments on what is in hand and `C` on the whole diff, `v` and `V` pick a line and a range, deleting a comment asks first, and any served page without a summary offers to write one. A page carries each file's text once and packed, so one of 83 files went from 8.8 to about 3.1 MB; `--watch` waits for the system's notice of a change instead of asking git every two seconds; the container hub keeps at most 32 MB of pages rendered anew. On every page that uses `keys.js`, a held Ctrl or Ctrl+Alt shows the keys, in columns where the page names groups, and a page put in front in the hub has the keyboard without a click. The history of a page of `A...B` lists only the commits its diff shows. Old pages open on the new template with their comments.
+- The tracker loses no ruling to a write beside it, and 26 smaller bugs go
+  Two tracker writes at once lost one, and a landing wrote an old ticket over what its sync had brought; a write now waits its turn, up to 120 s. The retro page saves comments past 64 KiB, a placed retro clears its own repo's tree alone, and the rest, a commit each, are in the tracker, the retro, model-runs and the show tools.
+- claude-redact-secrets finds what it missed, and five tools have tests
+  The tool that takes secrets out of transcripts left a secret at the start of a printed line, or in quotes after its name, and reported success. diffview cut a hunk at a form feed or a lone carriage return, extract-conversation dropped a message holding a Unicode line separator, and `tre --limit` counted two directories as one. The three, session-index and diffview's patch parsing have property tests.
+- A command under job finds the session it runs in
+  With `job` and mx's session record both on master, no command an agent ran found its session: above it stood the job's runner and tmux, and no Claude Code, Antigravity or pi. A pickup recorded nothing, and a handoff began a second session. The search now goes on from the runner to those above the job's caller, which the job keeps, through an outer job too, so it holds for a run begun in a call that has returned. Which tmux pane a process is in is still asked of its real parents, so no message goes to the pane a job was started from.
+- The hub runs no command that a cloned repo names
+  A folder in a clone can pose as a repo of its own, with settings that name commands, and git ran them as soon as the hub served a file from it. The hub, and the tracker and diffview it starts, now refuse such folders; for a repo unpacked from an archive, the settings known to run something are off for what the hub reads itself.
+- Each plan's use is kept over time, and `plan-use` reads it back
+  Every reading of how full a subscription's week or five hours are, which the status line, `clawd quota`, the drain and the quota spender make anyway, leaves a line in `~/.local/state/mx/plan-use.jsonl` where it says something new. `plan-use --since 2026-12-21 --until 2026-12-28` says how many points of each plan a span of time took, over its resets, and from which reading to which it counted.
+- Long commands run as jobs on every base harness, and an agent hears of an end once
+  Long shell commands of an agent go through one job runner on pi as they do on Claude Code, and the session is told how each ended, also when it was closed meanwhile and is resumed. An end the agent has already read in `job wait`, `job log` or `job probe` is not told again, and a job's message that needs nothing is answered `ok`. A killed runner, a closed password prompt, Ctrl-C at a prompt and a starved machine no longer leave an agent waiting for good or told something untrue; a command that hangs is reported after 5 minutes. The hub shows which jobs a session waits on, read from `job` itself, and does not move a session while one runs. The retro's readers are processes of their own, started with `spawn` and waited on with `job wait`, which costs about 15 % more for the same reading. `job probe` lists a thousand ended jobs in 0.2 s.
+- Every session has a record of mx's own, and is called by four signs
+  A session gets an id at its first message and keeps it: through a `/clear`, a rename, a crash, a handoff to another program, and a move or a handoff to another machine. It is called by the first four signs of it, such as `k7m4`, in the hub, on its page, in the status line and by `sessions`. One window at a time goes on with a session, in Claude Code, Antigravity and pi: a second one is told as it opens it, with the command that goes to the first, and a message sent there all the same is refused before a model runs and comes back. The hub goes to the window that has a session instead of opening it twice. pi offers a handoff after `/new`.
+- A pickup brings what was left open, and the handoff has no fork
+  A session that picks up a handoff is given what the one before left open: its questions and to-dos under their numbers, the plan steps not done, and the jobs and workers that still run. The new page holds them from its start, and the old one says in a line where they went and counts none of them. `dispatch` keeps which session started, resumed or waited on each run (`dispatch ps --session`), so workers started from inside a script are found too. The handoff skill asks only for what a handoff alone can carry: for each open thread, what max approved of it and what holds it, and the next context starts what nothing holds. A pickup asks no other host and takes about a second.
+- The hub shows what agents' time goes on
+  The workflow's model runs now log what each run was for and why it started. Starting a subagent names its purpose (`spawn --kind`), and resuming a worker or continuing a subagent names the reason (`--because`). The hub's homepage breaks the agent hours down by week and by role, keeps the hours that stood still apart, and sorts a sample of runs by purpose at a press. A code review given no starting point begins where the last finished review in the run log ended, and refuses if there is none, so commits carry no `Workflow-stage:` line any more.
+- The page reader takes any file
+- A notification closes on GNOME
+
+## 1.2.10
+
+- The retro reads how max prompts, and how OptChat's memory evolves
+- chore(license): MITNC-1.1, with a notice naming Anthropic
+  The license goes from MITNC-1.0, which excluded Anthropic by name, to MITNC-1.1, which excludes any AI lab that restricts the public's research or gates its best models while its own use stays free. Below the unchanged 1.1 text stands a notice that the copyright holder regards Anthropic as such a lab, with the source. Notices for third-party parts stay as they were, and copies released before this stay under MITNC-1.0.
+- Session page links open outside the hub too
+- A call's output always arrives whole
+- A sync that times out ends whole
+- A pane that asks max says which session asks
+  When a job an agent started waits on max, its pane prints `Asked by session <id>`: above the prompt of a `--tty` job, on a line of its own under the prompt of a command that asked for the terminal itself. The hub's search finds the session by that id. The desktop notification stays as it is; the ticket asks-show-in-the-top-bar replaces it.
+- A hub started anew answers at once
+
+## 1.2.9
+
+- Pages load without Google's fonts
+- fix(session-page): the Stop hook runs again outside pytest
+  The Stop hook puts skills/show on its own sys.path, so it finds cold_stamp when Claude Code starts it. In mx 1.2.8 that import failed at the end of every turn, and no session page was rendered. make check now loads every Python hook in hooks.json outside pytest, whose pythonpath had hidden the missing directory.
+
+## 1.2.8
+
+- Pages show instead of narrating
+- What became of a page is on record
+
+## 1.2.7
+
+- A folded rail leaves no strip at the window's edge
+  With the rail folded away, 29 px of it stayed in sight at the left edge until the hub tab had drawn its workspace over it, on every reload. A folded sidebar now clips what it holds. A browser scenario holds the hub's first answer and compares the window's edge with its empty middle.
+- A tab draws before every detail is read
+
+## 1.2.6
+
+- Two fast tests hold on any host
+- Private instructions reach every base harness
+- Coverage gate green on master
+- The hub restarts without a hang
+- Local hub actions never wait on another host
+
+## 1.2.5
+
+- The testing skill says what the suite refuses
+
+## 1.2.4
+
+- A sandbox past its memory raises no notice
+- Session copies cost a slow line little
+- Merge queue setup that rewrites a tracked file is red
+
+## 1.2.3
+
+- Merge queue check sees the project's environment
+
+## 1.2.2
+
+- The retro tests no longer trip over a crash in tee
+  The stand-in for ssh in test_placed.py copies with python in place of uutils tee, which panics on a pipe read in parts.
+- What explains a page waits behind a key
+  A page of max's is laid out for the days it is used: its keys show at their controls on a held Ctrl, and `?`, with a button beside the day and night toggle, opens a short card on what the page is, its keys, and what lies behind it. The show skill says once what belongs on the page, on Ctrl and behind `?`, and that being done with an item puts it away and takes the next in hand. `house-style/keys.js` is the part a page takes whole: from one list it binds the keys, shows them and fills the card, and refuses the seven a browser keeps for itself on Ctrl. The demo page, the retro report's page and `docs/how-a-ui-behaves.html` wear it; on the retro page comment is `m`, the whole report `f`, day and night `i`.
+- A release's checks take under three minutes
+- A page is read cold before the user sees it
+  Agents that build HTML pages for the user have a command, `cold-read`, that gives the rendered page to a model that did not make it. That model names words the page could lose and controls that do not show what they do, on what a click opens too. The command marks the page as read, and any later edit voids the mark. A turn record that links an agent's page without a valid mark is sent back; a page whose read failed still passes. The show skill holds the rule once, as the strike test, and a code review that touches page files applies it with the house style.
+
+## 1.2.1
+
+- The last slow checks off the network
+- A placed retro's failed copy says why
+- The slow checks need no good line
+- The moved scripts are tested by calls
+- Session page links a file the hub refuses to serve
+- A placed retro sends only what is missing
+- Dispatch brings its own job
+- The hub reads the mx it ships with
+- The retro probes the dotfiles
+- The end hook needs no environment
+- The hub's side bar starts with rings, a search and a +
+  The rail's top goes from 371 px to 109 on the laptop: each plan's week is a ring beside "hub", grey at rest, sand where much of it is about to lapse, red where it runs out, and a click opens every limit. The headings "orchestrators", "pinned" and "everything" go, and so does the second way to start a session; day and night, the keys and the zoom move to the rail's foot. The start form asks for a profile only where the model picked runs on one.
+- The retros run off the laptop
+- A reviewer's checkout never empties the worktree
+- The hub's queue comes over: the second half of the scripts move
+  The queue of what waits on the user landed in the dotfiles' hub (ca7a3021, 62f13325) between the agents half of the scripts move (ff28b583) and its dotfiles half, so the hub in `mx/bin/` lacked it. It is that change, merged onto the moved hub; the hub's settings for each machine stay in the dotfiles.
+- The page says now and next, and loses the look list
+- Hypervisor ranks what waits on max
+- The agent scripts run from the agents repo
+  The scripts that serve the agent workflow leave ~/.dotfiles/bin, where they sat only because that directory was on PATH. `mx/bin/` gains the commands agents call (`job`, `diffview`, `container-hub`, `hosts`, `notify`, `ratings`, `gh-asset`, `tre`, `session-index`, `ccx`, `extract-conversation.py`), `mx/services/` what only a timer or a service runs (`session-copies`, `workflow-retro`), and the root `bin/` what only max's machines need (`quota-spender`, `container-hub-address`, `mx-plugin-update`, `claude-redact-secrets`, `hv`). `ccupdate` is gone. A session with the plugin alone now has `job`, `diffview` and `container-hub`, which `tests/plugin-alone.test` holds; a script in the plugin reads no path of the dotfiles.
+
+## 1.2.0
+
+- mx decides in functions its tests call, and a fast test starts no process
+  What mx's commands decide is now plain Python that takes values and returns values, apart from the thin part that reads and writes: `dispatch`, the tracker with its board, the retro, the code review, `model-runs`, the install, the handoff and the session page's hooks. `review` and the reading half of `model-runs` were bash and are Python; git's history is read through one module, `history.py`, whose stand-in for tests is held to real git by a generated check. What the commands print and write is the same but for faults fixed on the way: 250 daily commands were compared with master, and three print something else, `retro --help` and the two that list the tools `model-runs` needs. Over the fast suite, 19,902 process starts became 5,755 and 2,289 tests became 2,550, with 290 s of test time in place of 527. A fast test that starts a process now fails unless it is on a list that may only shrink; a new full-path check may start one. Sixteen whole-path tests of `dispatch` run in `make test-full-path` alone, so after a change to `dispatch.py` that target has to run as well.
+
+## 1.1.2
+
+- Gemini reviews write their report on pc
+- A Gemini run without a connection ends
+- The retro's tests lens collects surviving mutants and hunts for broken properties
+- A contained run drops the caller's tmux paths
+- The suite runs in a minute
+- The end hook budget test holds under load
+- Retro reads spaced paths and names each repo once
+- An mq check cannot hang on its own queue
+- Dispatch touches no tmux session but its own
+
+## 1.1.1
+
+- The bare Antigravity check asks for facts, not for its instructions
+  Gemini sometimes declines to quote its instructions, which failed the check at random and stopped a release.
+- What a new session is told of earlier ones
+
+## 1.1.0
+
+- mx runs on Google's Antigravity CLI beside Claude Code
+  Everything mx knows of a base harness now sits in an adapter of its own under `mx/adapters/`, one file per operation: starting and resuming a session, its transcript, hooks, status line, quota, typing into its terminal, installing, a one-answer run. Claude Code, Antigravity and pi have one each, and no skill, prompt or core module names a base harness's fields or flags. Gemini works as a reviewer, a one-answer helper, a dispatched worker (not tried on a real ticket) and in an interactive session with a session page, a narrator and a critic. `pick-model` says which model takes which work. max's instructions, his permission policy and the model guide are one text each that every base harness loads. Auto mode and its rules are gone: sessions run with permissions bypassed and the policy in their instructions. A shell command past 30 s becomes a `job`, whose end is a message to the session.
+- The CLI library lives at the agents repo's root
+- The hint about earlier sessions is off until max has ruled on its design
+  A session told what was done before it thinks converges on it, which max pointed out on 2026-12-24. It ran in no release. The look for permissions stays on.
+- A new session hears who holds its subject
+
+## 1.0.193
+
+- The real critic's check has its files, and a lasting session is a continual one
+  The check that runs the real critic and narrator links files it now creates; without them the release of the critic failed. The glossary takes max's word for stressing that a session goes on: continual.
+- A critic reads each question before max
+- The log shows images, tables clear the rail
+
+## 1.0.192
+
+- A narrator writes the page record
+- The hub's usage bar shows the newest answer's limits
+
+## 1.0.191
+
+- Answered questions stay browsable
+
+## 1.0.190
+
+- The breathing-room talk's lines worded into the maxims
+- A long message gets its asks read back
+- Text is rated one item at a time
+- A research finding reaches max as a page
+- A merge that needs no judgment lands without max, and the session page shows what shipped
+
+## 1.0.189
+
+- A worker's own tmux server ends with its run where a guard wraps tmux
+  It finishes `a-tmux-kill-server-from-a-pane-is-refused`, which max approved on 2026-12-22 (Q1): on zephylux his tmux guard kept the worker's own server alive after the run.
+- A tmux kill-server run from inside a pane is refused
+
+## 1.0.188
+
+- mq moves a branch and its checkouts as one step
+  mq moved the target branch first and the checkouts that have it out after it. Between the two a checkout sat on the new tip with the old index, and a plain `git commit` there undid the merge without a word: 1 merge of 6 under steady commits on v1.0.186. The new module move_branch.py takes git's index.lock in each of those checkouts first, finds what is in the way, moves the branch, then brings the checkouts along, with ending signals held back meanwhile. A commit at that moment fails on the lock and works when run again. A lock another git holds for more than ten seconds refuses the request, the target unchanged.
+- Hub tab staging test holds under load
+
+## 1.0.187
+
+- The design maxims steer the code agents write
+- The December reading is kept in the repo and credited
+- Dispatch in Python, checks that wait on events, and test runs kept off the user's systemd
+  The command that hands tickets to workers on other machines and merges their work, `dispatch`, is now Python in place of bash, with the same subcommands; what a landing decides sits apart from the commands around it, in `landing.py`, and is tested without a repo. The tracker's rules take the history they read as an argument, so they are tested in memory. Tests wait on an event or on a clock the test moves, no longer on real time. Tracker writes of runs going at once take turns, which git could refuse before. A runner of one's own (DISPATCH_RUNNER) has to signal that it has started, or each start waits 15 seconds. A test run can no longer reach the user's systemd session, which on 2026-12-22 took a test's process number for a process of the machine and ended max's tmux server. A stopped `mutate` no longer spins for ever on bash 5.3.9, and `mq`'s own status check can no longer hang the queue that runs it.
+- A code reviewer can run the tests it reviews
+- Tests review under ten minutes
+
 ## 1.0.186
 
 - chore(license): agents moves from MIT to MITNC-1.0, the default for new repos

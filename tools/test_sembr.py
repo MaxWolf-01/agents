@@ -70,6 +70,7 @@ def test_a_sentence_wrapped_by_hand_is_flagged_and_a_deliberate_break_is_not() -
     assert sembr.flagged("x.md", "Intro.\n\nOne. Two.\n") == [(3, "two sentences")]
 
 
+@pytest.mark.starts_process
 def test_a_commit_is_hinted_at_the_line_it_adds_and_takes_it_as_staged(
     tmp_path: Path,
 ) -> None:
@@ -90,6 +91,7 @@ def test_a_commit_is_hinted_at_the_line_it_adds_and_takes_it_as_staged(
     assert git(repo, "show", "HEAD:notes.md") == "Old. Two.\n\nNew. Two.\n"
 
 
+@pytest.mark.starts_process
 def test_a_commit_is_hinted_at_each_line_that_breaks_the_rule_and_the_hints_list_them(
     tmp_path: Path,
 ) -> None:
@@ -121,6 +123,7 @@ def test_a_commit_is_hinted_at_each_line_that_breaks_the_rule_and_the_hints_list
     ]
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("prefix", sembr.EXCLUDED)
 def test_an_excluded_file_is_never_hinted_at(prefix: str, tmp_path: Path) -> None:
     repo = hooked_repo(tmp_path)
@@ -133,6 +136,7 @@ def test_an_excluded_file_is_never_hinted_at(prefix: str, tmp_path: Path) -> Non
     assert run(["tools/sembr.py", "--staged", "--json"], repo).stdout == "[]\n"
 
 
+@pytest.mark.starts_process
 def test_the_tool_writes_no_file_it_is_handed(tmp_path: Path) -> None:
     repo = scratch_repo(tmp_path)
     (repo / "notes.md").write_text("One. Two.\n")
@@ -141,6 +145,7 @@ def test_the_tool_writes_no_file_it_is_handed(tmp_path: Path) -> None:
     assert (repo / "notes.md").read_text() == "One. Two.\n"
 
 
+@pytest.mark.starts_process
 def test_install_leaves_another_pre_commit_hook_standing_and_names_it(
     tmp_path: Path,
 ) -> None:

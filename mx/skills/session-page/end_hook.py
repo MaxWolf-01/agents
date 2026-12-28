@@ -1,11 +1,12 @@
-#!/usr/bin/env -S uv run --script --quiet --offline
+#!/usr/bin/env -S uv run --script --quiet
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]
+# dependencies = []
 # ///
-"""SessionEnd hook: a session's records reach the agent repo's history as the session ends.
+"""SessionEnd hook, and the hook of each turn's end under Antigravity, which has no event for a session's: a session's
+records reach the agent repo's history.
 
-It reads the SessionEnd hook JSON on stdin, copies the session's `session.md`, `turns/`, `plan` and
+It reads the hook's JSON on stdin, copies the session's `session.md`, `turns/`, `notes/`, `plan` and
 the record of the session it forks (`FORKED_FROM`), with the artefacts of its own work under
 `show/`, from its directory, which is outside every checkout, into
 `sessions/<id>/` of the agent repo the directory names, so that they stand there as they stand in
@@ -20,10 +21,10 @@ The commit runs in a child detached from the hook, since every SessionEnd hook s
 about a second and a half, and git killed mid-commit leaves the index locked for every session
 sharing the checkout. The child waits out another session's lock for a few seconds.
 
-It leaves alone a session nobody reads the page of (`session_page.left_alone`): a dispatched
+It leaves alone a session nobody reads the page of (`session_dir.left_alone`): a dispatched
 worker's records sit in its own worktree, and committing them would put them in the ticket's diff.
 
-Every decision, and what came of the commit, is one JSON line in `turn_review.LOG`.
+Every decision, and what came of the commit, is one JSON line in `session_log.LOG`.
 """
 
 import json
@@ -32,31 +33,37 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "adapters")]
 
-import turn_review  # noqa: E402
-from session_page import ARTEFACTS, FORKED_FROM, SESSIONS, agent_repo_of, left_alone, session_directory  # noqa: E402
+import session_log  # noqa: E402
+from base_harness import read  # noqa: E402
+from session_dir import ARTEFACTS, FORKED_FROM, NOTES, SESSIONS, agent_repo_of, left_alone, session_directory  # noqa: E402
 from session_plan import PLAN  # noqa: E402
 
-OWN = ("session.md", "turns", PLAN)  # what the session itself writes, without which there is nothing to commit
+OWN = ("session.md", "turns", NOTES, PLAN)  # what the session itself writes, without which there is nothing to commit
 RECORDS = (*OWN, FORKED_FROM)  # what a session's directory holds that its history keeps
 LOCK_WAIT = 5.0  # seconds the child waits out another process holding the agent repo's index lock
 
 
 def main() -> None:
     if sys.argv[1:2] == ["commit"]:  # the detached child, told the session's directory and the log
-        directory, turn_review.LOG = Path(sys.argv[2]), Path(sys.argv[3])
+        directory, session_log.LOG = Path(sys.argv[2]), Path(sys.argv[3])
         try:
             committed = commit_records(directory)
         except Exception as error:  # the child's stderr goes nowhere, so the log is the one place a failure shows
             committed = f"failed: {error!r}"
-        turn_review.log(directory.name, committed=committed)
+        session_log.log(directory.name, committed=committed)
         return
-    hook = json.load(sys.stdin)
-    session_id = hook["session_id"]
-    directory = session_directory(Path(hook["cwd"]), session_id)
+    end_session(json.load(sys.stdin), start_commit)
+
+
+def end_session(hook: dict, starts: Callable[[Path], object]) -> None:
+    """Have `starts` commit the records of the session the hook JSON describes, where it has any and someone reads its page."""
+    event = read(hook)
+    directory = session_directory(event.cwd, event.session)
     if unread := left_alone():
         why = unread
     elif directory is None:
@@ -64,10 +71,14 @@ def main() -> None:
     elif not any((directory / name).exists() for name in OWN):
         why = "no records"
     else:
-        subprocess.Popen([sys.executable, __file__, "commit", str(directory), str(turn_review.LOG)],
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        starts(directory)
         why = "commit started"
-    turn_review.log(session_id, ended=hook.get("reason"), why=why, directory=directory and str(directory))
+    session_log.log(event.session, ended=event.why, why=why, directory=directory and str(directory))
+
+
+def start_commit(directory: Path) -> None:
+    subprocess.Popen([sys.executable, __file__, "commit", str(directory), str(session_log.LOG)],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def commit_records(directory: Path) -> str:
@@ -112,7 +123,7 @@ def commit_records(directory: Path) -> str:
     for path in tracked - wanted:
         (sessions / path).unlink(missing_ok=True)
     paths = sorted(wanted | tracked)
-    message = f"session {session_id}: its records as it ended"
+    message = f"session {session_id}: its records"
     deadline = time.monotonic() + LOCK_WAIT
     while True:
         done = git(sessions, "add", "--force", "--", *paths)

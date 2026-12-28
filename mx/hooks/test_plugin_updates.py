@@ -128,6 +128,7 @@ def test_a_session_that_runs_keeps_its_record_however_old_the_others(run, plugin
     assert run(plugin, "UserPromptSubmit", data) is None
 
 
+@pytest.mark.starts_process
 def test_the_hook_run_by_its_path_reads_the_version_and_changelog_of_the_tree_it_sits_in(tmp_path: Path) -> None:
     """This checkout's mx tree: the version its plugin.json carries, the changelog beside it."""
     mx = HOOK.parents[1]

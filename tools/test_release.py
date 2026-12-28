@@ -1,4 +1,4 @@
-"""`make release-patch`, run on a scratch repo holding this repo's Makefile and what its release recipe runs."""
+"""`make release-patch`, run on a scratch repo holding this repo's Makefile and what its release recipe and the setup mq gives each check run."""
 
 import json
 import os
@@ -6,13 +6,17 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
-RELEASE_RUNS = ("Makefile", "tools/changelog_section.py", "mx/bin/mq", "mx/skills/mq/mq.py")
+RELEASE_RUNS = ("Makefile", ".githooks/pre-commit", "tools/changelog_section.py", "mx/bin/mq", "mx/skills/mq/mq.py", "mx/skills/mq/move_branch.py")
 PLUGIN = "mx/.claude-plugin/plugin.json"
+MANIFESTS = ("mx/.antigravity-plugin/plugin.json", PLUGIN)
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
+@pytest.mark.starts_process
 def test_a_release_queued_behind_a_merge_lands_after_it_and_holds_the_version_and_the_changelog_alone(tmp_path: Path) -> None:
     """2026-11-29: a release run in the master checkout while another session's merge was in progress there failed to
     commit and left its changelog section staged, which that merge's commit swept in. Here the checkout holds an
@@ -21,8 +25,9 @@ def test_a_release_queued_behind_a_merge_lands_after_it_and_holds_the_version_an
     for path in RELEASE_RUNS:
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / path, repo / path)
-    (repo / PLUGIN).parent.mkdir()
-    (repo / PLUGIN).write_text('{"version": "1.0.0"}\n')
+    for manifest in MANIFESTS:
+        (repo / manifest).parent.mkdir()
+        (repo / manifest).write_text('{"version": "1.0.0"}\n')
     (repo / "mx/CHANGELOG.md").write_text("## 1.0.0\n\n- the first release\n\n")
     (tmp_path / "scratch").mkdir()
     env = {**ENV, "TMPDIR": str(tmp_path / "scratch")}
@@ -52,8 +57,8 @@ def test_a_release_queued_behind_a_merge_lands_after_it_and_holds_the_version_an
     assert (merge.wait(), release.wait()) == (0, 0)
     assert git(repo, "log", "--first-parent", "--format=%s", "master").splitlines() == [
         "mx v1.0.1", "feat: the feature the release ships", "mx v1.0.0"]
-    assert git(repo, "show", "--format=", "--name-only", "master").splitlines() == ["mx/.claude-plugin/plugin.json", "mx/CHANGELOG.md"]
-    assert json.loads(git(repo, "show", f"master:{PLUGIN}")) == {"version": "1.0.1"}
+    assert git(repo, "show", "--format=", "--name-only", "master").splitlines() == [*MANIFESTS, "mx/CHANGELOG.md"]
+    assert [json.loads(git(repo, "show", f"master:{manifest}")) for manifest in MANIFESTS] == [{"version": "1.0.1"}] * 2
     assert git(repo, "show", "master:mx/CHANGELOG.md") == "## 1.0.1\n\n- feat: the feature the release ships\n\n## 1.0.0\n\n- the first release"
     assert git(repo, "rev-parse", "mx-v1.0.1^{commit}") == git(repo, "rev-parse", "master")
     assert git(repo, "cat-file", "-t", "mx-v1.0.1") == "tag"

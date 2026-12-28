@@ -1,13 +1,13 @@
 # mx: Agent Workflow Plugin
 
-mx is a Claude Code plugin for working with many agents at once and keeping the overview. Its parts:
+mx is a plugin for Claude Code and Antigravity for working with many agents at once and keeping the overview. Its parts:
 
 - **Skills**, one directory each under [`skills/`](skills/). A knowledge skill holds in any chat with any model (how to show a thing, how to write, how to test); a workflow skill runs this setup's machinery; a skill that is both keeps its workflow text in a `WORKFLOW.md` beside its `SKILL.md`.
 - **The tracker**: file-based tickets in an agent repo at the project's `agent/`, and the board, which renders them as one page.
 - **Dispatch**: one orchestrator hands each ticket to a fresh worker in a worktree of its own, on this machine or another, and lands what comes back.
-- **The review page and the show**: a landing reaches you as a diff with the agent's reasoning on the lines it concerns, which `diffview` renders and the plugin assumes on the machine, and, unless the diff makes the change plain, a page explaining what was built.
-- **The session page**: one page per session you sit at, with what waits on you at the top.
-- **Commands and hooks**: the scripts under [`bin/`](bin/) that skills call, and the hooks in [`hooks/hooks.json`](hooks/hooks.json) that keep the session page and the context checkpoint current.
+- **The review page and the show**: a landing reaches you as a diff with the agent's reasoning on the lines it concerns, which [`diffview`](bin/diffview) renders, and, unless the diff makes the change plain, a page explaining what was built.
+- **The session page**: one page per session you sit at, with what waits on you, what comes next and, at the top of its timeline, what the agent does now.
+- **Commands and hooks**: the scripts under [`bin/`](bin/) that skills call, and the hooks that keep the session page, each session's record, the context checkpoint and Antigravity's list of running sessions current, wired in [`hooks/hooks.json`](hooks/hooks.json) for Claude Code and in [`hooks.json`](hooks.json) for Antigravity.
 
 Tests, the `tracker` and `dispatch` scripts, which refuse what the rules forbid, and a reviewer in a fresh context catch what a machine can check; what needs you is put in front of you as something to look at, at a few numbered stops.
 
@@ -18,13 +18,70 @@ Tests, the `tracker` and `dispatch` scripts, which refuse what the rules forbid,
   <img alt="The mx workflow as a transit map: one main line runs left to right from an intent in chat through the draft, which picks the route, to the ticket, dispatched at once, then dispatch with one orchestrator, workers, one per ticket, and the landing, where the calls are sorted, to your ruling and merged. Three branches leave at the draft: session work runs along the top, the session committing with no ticket and no worker, to the review page and on to merged; rival shapes go through a prototype or a figure per rival, judged side by side; fog dips below the line through grilling rounds; both rejoin at the ticket. Work bigger than one worker leaves the ticket as child tickets, cut and filed open by the agent, and returns through a shape question only when a slice raises one, the close-out's suite and review, and your ruling on the whole tree. After a landing a loop runs through QA, where your raw findings are sorted: they go back to dispatch filed open, and a reopened decision goes back to grilling. What agents file on their own reading, a worker's punt or a review's finding, runs dashed and proposed, off the frontier, to a triage you start, and rejoins at the ticket once promoted to open. A strip along the bottom holds what outlives every session: the tickets, the glossary, the decisions, and the board's needs-me group, where everything waiting on you sits. The nine numbered stops in moss are the only places the workflow asks for you" src="assets/workflow-map-light.png">
 </picture>
 
+## Where mx took its ideas from
+
+- **Matt Pocock**, [skills](https://github.com/mattpocock/skills): many of mx's skills are adapted from his, grilling a plan before building it among them. His talks [Software Fundamentals Matter More Than Ever](https://youtu.be/v4F1gFy-hqg) and [Full Walkthrough: Workflow for AI Coding](https://youtu.be/-QFHIoCo-Ko) give the reasons.
+- **Lauren Tan**, [pstack](https://github.com/cursor/plugins/tree/main/pstack): fix a recurring mistake in the codebase's own structure first, and in an instruction last. Two skills, `benchmark-checklist` and `attack-the-premise`, are adapted from it.
+- **Rich Hickey**, [Simple Made Easy](https://mwolf.dev/library/simple-made-easy/simple-made-easy): the table of complex constructs and their simple counterparts that every session loads.
+- **Stewart Brand**, [pace layers](https://en.wikipedia.org/wiki/Pace_layers): each check runs at the pace of what it judges.
+- **Herbert Simon**, *The Architecture of Complexity* (1962): cut a system where interaction is sparse, the rule for where a module's seam goes.
+- **Armin Ronacher and Earendil**, [their RFCs](https://rfc.earendil.com): the shape and voice of a decision record. Some of the first commands here were adapted from Ronacher's [agent-stuff](https://github.com/mitsuhiko/agent-stuff).
+- **Ben Vinegar**, on [State of Agentic Coding](https://www.youtube.com/playlist?list=PLg3sejGUAdUZMKADp-KCcC6m5qKjD88bT) with Armin Ronacher: a goal stated alone is met by sacrificing whatever it does not name, so a step also names what it must keep.
+- **Cathryn Lavery**, [diagram-design](https://github.com/cathrynlavery/diagram-design): how to draw an SVG figure by hand.
+
+Four texts on how agents verify, coordinate and build, each credited for one idea:
+
+- **Anthropic's Claude Code team**, [How the Claude Code team thinks about verification](https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification/): a change cannot edit the check that judges it.
+- **Anthropic**, [Evidence from scaling agents](https://www.anthropic.com/institute/scaling-agents): agents that post what they need to a shared queue avoid doing the same work twice.
+- **Cursor**, [Towards self-driving codebases](https://cursor.com/blog/self-driving-codebases): one owner per scope works where a shared file with locks failed.
+- **Earendil**, [Engineering for Breathing Room](https://rfc.earendil.com/rfc/0020): a system is built so that its failures stay bounded and can be stopped.
+
+The [reading list](../resources/README.md) has everything collected in December 2026, with copies of the articles worth keeping.
+
+## On your machine
+
+This is my own setup, public the way dotfiles are: look at what is in it, take what you like and change the rest.
+Your coding agent can do that with you.
+
+- **The plugin alone** brings the skills, the commands and the hooks.
+  It does not bring the standing instructions, which say when to file a ticket, prototype or dispatch, and what may merge unasked; without them an agent uses a skill you name and does not work this way by itself.
+- **The whole setup** is a clone at `~/repos/github/MaxWolf-01/agents`, the path its files name.
+  Have your agent go through [`base-harness/`](../base-harness) and the directory of your base harness ([`claude/`](../claude), [`agy/`](../agy)) with you before anything is installed: they introduce me as the user, and `claude/settings.json` names paths of my machines and turns permission prompts off.
+  Then [`mx/adapters/install`](adapters/install) `claude`, `agy` or `pi` puts the instructions, the settings and the plugin where that base harness loads them, and keeps each file it replaces.
+
+It runs on Linux, on the tools `mx-check` lists, and installs none of them.
+A worker is dispatched to the machine you are on, unless `~/.config/machines.json` lists others (`hosts --help`).
+A project needs a setup command before its first worker (`dispatch --help`, `--setup-cmd`).
+
+**The `agent/` directory** of a project holds its tickets, research and session records.
+It is a git repo of its own that the project's repo ignores, so all of it is tracked and none of it is in the source's history.
+To spare each project a second repo on GitHub, I push them all to one private repo, each to a branch of its own that is never merged:
+
+```bash
+git -C agent remote add origin git@github.com:<you>/agent-repos.git
+git -C agent push -u origin HEAD:<project>
+```
+
+In such a project every session you sit at writes its session page, which other model calls narrate on your subscription, and commits the page's turns there.
+
+Three parts fit me alone until you change them:
+
+- **`pick-model`** says which model a piece of work goes to, and passes over a subscription whose week is used up.
+  How much is used it asks [`clawd`](https://github.com/MaxWolf-01/dotfiles/blob/master/bin/clawd), a script for my own accounts; without that script it names the default model for the kind of work, whatever is left.
+- **The retro**, which reads your sessions for the friction that recurs, labels each finding on its page with the part of the code it is about, and knows my projects by name there.
+- **The house style**, which `/mx:show` gives every page, is the look I like and use for my tools and sites, in several colour schemes.
+
 ## Layout
 
 - [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json): the version every machine installs by; `make release-patch` in the repo root bumps it.
+- [`.antigravity-plugin/plugin.json`](.antigravity-plugin/plugin.json): the same plugin to Antigravity, which reads the same `skills/`; the release writes its version too.
 - [`CHANGELOG.md`](CHANGELOG.md): one section per release; a session moved to a newer mx reads the sections it skipped.
-- [`bin/`](bin/): the commands skills call, on PATH in every session with the plugin enabled, each running the script in its skill and answering `--help`.
-- [`hooks/`](hooks/): `hooks.json`, which wires the session page, the context checkpoint and the update notice to session events.
+- [`bin/`](bin/): the commands skills call, on PATH in every Claude Code session with the plugin enabled (Antigravity puts no plugin's commands there, so its shell's own PATH has to), each answering `--help`: a script of its own, or the way to one in its skill.
+- [`services/`](services/): the scripts a timer or a service runs by path, on no PATH: `session-copies` pulls other hosts' sessions to this one, `workflow-retro` runs the retros that are due.
+- [`hooks/`](hooks/): `hooks.json`, which wires the session page, the context checkpoint and the update notice to Claude Code's session events, and the few hooks no skill holds.
+- [`hooks.json`](hooks.json): the same for Antigravity, which reads a plugin's hooks from here alone.
 - [`skills/`](skills/): one directory per skill, listed by kind under [Skills](#skills), plus `session-page/`, the scripts and rules behind the session page. [`skills/show/mermaid/`](skills/show/mermaid/) and [`skills/show/struktogramm/`](skills/show/struktogramm/) are skills inside a skill: `show` points to them for Mermaid diagrams, validated with Pele, and for Nassi-Shneiderman diagrams; Claude Code does not list them, and each folder imports into claude.ai as it stands.
+- [`adapters/`](adapters/): one directory per base harness, holding what mx knows of it, behind the interface `base_harness.py` names.
 - [`assets/`](assets/): the images this README embeds, rendered from [`../docs/figures/`](../docs/figures/).
 - [`docs/`](docs/): how the parts work in depth.
 - `test_*.py`: checks over every skill and script, run by `make check` in the repo root.
@@ -32,21 +89,39 @@ Tests, the `tracker` and `dispatch` scripts, which refuse what the rules forbid,
 <details>
 <summary><b>The commands in <code>bin/</code></b></summary>
 
+- `mx-check`: the tools this machine lacks for mx, and what each is for.
 - `tracker`, `board`: the tickets and the page that shows them (`/mx:tracker`).
 - `dispatch`: the orchestrator's side of dispatch (`/mx:dispatch`).
 - `review`: the reviewers of one code review (`/mx:code-review`).
 - `mq`: the merge queue, which lands a merge or a release on a branch, built and checked outside every checkout, one at a time per branch.
-- `session-page`: the session page of the session that runs it.
-- `render-lint`, `browsers`, `blind-test`: lint a rendered page, list or kill the browsers a run launched, and render a blind test (`/mx:show`, `/mx:grilling`).
+- `session-page`: the session page of the session that runs it, and the narrator that writes a turn of it.
+- `session-message`: give an agent's session a message from outside it, as `job` does when a job ends.
+- `critic-report`: whether the user rejects fewer of the design questions a critic read first.
+- `shown`: every page, prototype and build you were shown, with what made and read it, your words on each round, and what became of it; `--by model` compares them, and `--by page-reader` the two page readers a coin decides between.
+- `render-lint`, `house-css`, `cold-read`, `browsers`, `blind-test`: lint a rendered page, put the house's fonts and tokens into one, have a model that did not make a page, a document or a source file name what a person would stop at in it, list or kill the browsers a run launched, and render a blind test (`/mx:show`, `/mx:grilling`).
 - `glossary-lint`: check a `GLOSSARY.md` (`/mx:domain-modelling`).
 - `change-summary`: a cold reader's summary of a diff, for a PR (`/mx:github`).
+- `pick-model`: the model, effort and subscription a piece of work goes to, by its kind and what each subscription has left.
+- `plan-use`: how much of each subscription a span of time took, from the readings made on this host.
 - `model-runs`, `retro`: the log of model runs, and the retro that reads it.
+- `job`: run a long command in tmux and be told how it ended.
+- `container-hub`: the hub tab. `container-hub --port 8377` serves it at http://127.0.0.1:8377, and `container-hub open` hands it a page.
+- `diffview`: render a diff as one review page.
+- `hosts`: the machines that run workers, what each has free, and where the next worker goes, from a list in `~/.config/machines.json`.
+- `ratings`: rate a folder of files or texts one at a time in the browser.
+- `notify`: a desktop notification that stays up while something waits on you, with a button to its tmux session.
+- `sessions`: what this machine's sessions are and do. `sessions id` prints the id mx gave the one it runs in, whose code, its first four signs or a few more, you call it by; `sessions records` finds one on any machine by its id, a name it has or had, or a context's id, and `sessions free` lets a second window go on with it.
+- `idle-caches`: keep the prompt cache of a session alive for about four hours after its last turn, so that going on with it does not write its whole context anew, and show what that cost; it needs a timer that runs `idle-caches renew` every five minutes.
+- `session-index`: name, tag and search past Claude Code sessions.
+- `ccx`, short for `extract-conversation.py`: a Claude Code session's conversation as text, without its tool calls.
+- `gh-asset`: upload an image for a GitHub PR or issue.
+- `tre`: print a directory tree without what git ignores.
 
 </details>
 
 ## How a piece of work goes through
 
-The workflow block of [`claude/CLAUDE.md`](../claude/CLAUDE.md), which every session loads and the worker prompt copies, routes each intent, and the skills carry each step; in short:
+The workflow block of [`base-harness/AGENTS.md`](../base-harness/AGENTS.md), which every session loads and the worker prompt copies, routes each intent, and the skills carry each step; in short:
 
 1. **You state an intent** in a session. It drafts a ticket, and the draft picks the first thing you judge.
 2. **The draft picks the route.** An intent with one sensible shape is built and you judge the build. One with rival shapes gets a prototype, or a figure per rival (`/mx:prototype`). One too foggy to brief is grilled: each round delivers the design whole and writes it to the ticket, and glossary terms and ADRs land as it goes (`/mx:grilling`). The pick comes back whenever a build misses or a new question appears.
@@ -84,7 +159,7 @@ The worker's last act is its report: its closing comment, the questions only you
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/landing.png">
-  <img alt="A sequence diagram with three lifelines: worker, orchestrator, and you. While you are away the worker builds and tests, reviews its own branch, and commits its report; the orchestrator meanwhile shows a sand dot on the hub's rail, idle on a run. When the report arrives, the orchestrator's mark turns to a turning ring, working. It fetches the report, reads the diff against the ticket, files the punts (a punt not fixed now becomes a question on its ticket or a proposed ticket that waits for your triage), imports the report, and sorts the build's calls. In a fragment, the sort takes one of two regions. With nothing yours to make, it merges on the yes the merge needs and sends you one line. With calls yours to make, it writes each as a question on its ticket, shows each on the session page with its artefact, and has a fork build the show; its mark becomes a moss dot, needs you. Your ruling turns it back to working, and a second fragment shows the four outcomes: accept, amend, redo, reject. A key explains the three marks" src="assets/landing-light.png">
+  <img alt="A sequence diagram with three lifelines: worker, orchestrator, and you. While you are away the worker builds and tests, reviews its own branch, and commits its report; the orchestrator meanwhile shows a sand dot on the hub's rail, idle on a run. When the report arrives, the orchestrator's mark turns to a turning ring, working. It fetches the report, reads the diff against the ticket, files the punts (a punt not fixed now becomes a question on its ticket or a proposed ticket that waits for your triage), imports the report, and sorts the build's calls. In a fragment, the sort takes one of two regions. With nothing yours to make, it merges, marked unseen until you look, and sends you one line; a merge a revert would not undo, or one that changes an ask path, waits for your word first. With calls yours to make, it writes each as a question on its ticket, shows each on the session page with its artefact, and has a fork build the show; its mark becomes a moss dot, needs you. Your ruling turns it back to working, and a second fragment shows the four outcomes: accept, amend, redo, reject. A key explains the three marks" src="assets/landing-light.png">
 </picture>
 
 </details>
@@ -102,6 +177,7 @@ Every landed ticket gets one, rendered by `dispatch review` and linked from its 
 
 - **Grilling**, when an intent is too foggy to brief.
 - **Your ruling** on a landing that carries calls you have not made.
+- **A look at what landed without you**, in batches, from the board's "landed, not seen" group.
 - **QA**, by hand, per landed slice.
 - **A triage** of the tickets agents filed on their own reading, when you start one (`/mx:triage`).
 
@@ -133,7 +209,7 @@ One tree of tickets, the rest hidden by their chips; a ticket opened to its ques
 <details>
 <summary><b>The session page, in the hub tab</b></summary>
 
-Every session you sit at answers on its session page, which [docs/why.md](docs/why.md) describes under "A session answers on its page". The [container hub](https://github.com/MaxWolf-01/dotfiles/blob/master/bin/container-hub), a local server in the dotfiles and not part of mx, gathers every session's pages in one browser tab: a rail with one unit per session, its state and the headline of its newest turn, and the selected session's page in a sidebar, with the pages its turns opened in panes beside it, figures and shows on one side, review pages on the other. The box under the session page types into that session's terminal, and hands the session off to a fresh one once its handoff is committed. A screenshot of fictional sessions, rebuilt by [`docs/figures/hub-fixture/build.py`](../docs/figures/hub-fixture/build.py).
+Every session you sit at answers on its session page, which [docs/why.md](docs/why.md) describes under "A session answers on its page". The [container hub](bin/container-hub), a local server, gathers every session's pages in one browser tab: a rail with one unit per session, its state and the headline of its newest turn, and the selected session's page in a sidebar, with the pages its turns opened in panes beside it, figures and shows on one side, review pages on the other. The box under the session page types into that session's terminal, and hands the session off to a fresh one once its handoff is committed. A screenshot of fictional sessions, rebuilt by [`docs/figures/hub-fixture/build.py`](../docs/figures/hub-fixture/build.py).
 
 <img alt="The hub tab, dark. On the left, a rail of five orchestrator sessions on a small ledger app, each with its state mark, its newest turn as a status line and its context use: one blocked on a permission prompt (red), the selected one waiting on a question and ready to hand off (two rings), one with two new pages, one idle while its dispatched workers run, one at work. In the middle, the selected session's page: a bar naming its repo, session id and short name beside its context use; under the title, the session it continues; an open question at its top, whether a shared link carries the saved view or a snapshot of its rows, with two options and the agent's pick, and the turn that asked it below; beside them the timeline, each turn's headline with the artefacts it opened, a chat turn as a quieter row, and the previous session at its foot; under the page, a box that answers the session, jumps to its terminal or hands it off from its committed handoff. On the right, two panes: the figure comparing the two answers, and the review page of the slice that landed, with the agent's notes on the diff" src="assets/hub.png">
 
@@ -188,13 +264,13 @@ A `SKILL.md` that holds in any chat, with no tickets, session page or dispatch.
 | [`/mx:unslop`](skills/unslop/SKILL.md) | the writing-for-humans pass over a file, a diff or a message |
 | [`/mx:verify`](skills/verify/SKILL.md) | make a change fully verifiable |
 | [`/mx:wait-what`](skills/wait-what/SKILL.md) | that did not land; re-pitch it in plain language |
-| [`/mx:wizard`](skills/wizard/SKILL.md) | a bash wizard that walks a human through steps only they can do |
+| [`/mx:walkthrough`](skills/walkthrough/SKILL.md) | take the user through steps only they can do, one at a time in the chat |
 | [`/mx:writing-for-agents`](skills/writing-for-agents/SKILL.md) | writing documents agents read: skills, AGENTS.md, tickets |
 | [`/mx:writing-for-humans`](skills/writing-for-humans/SKILL.md) | writing artifact text read cold: docs, comments, UI copy, commits |
 
 ### Both
 
-Knowledge in `SKILL.md`, and in `WORKFLOW.md` beside it what is particular to that skill in the workflow, which `claude/CLAUDE.md` tells every session to read with it.
+Knowledge in `SKILL.md`, and in `WORKFLOW.md` beside it what is particular to that skill in the workflow, which the workflow block of `base-harness/AGENTS.md` tells every session to read with it.
 
 | Skill | What it is for |
 | --- | --- |
@@ -215,13 +291,11 @@ The workflow's own machinery.
 | [`/mx:review-pr`](skills/review-pr/SKILL.md) | code-review driven against a GitHub PR |
 | [`/mx:triage`](skills/triage/SKILL.md) | the proposed tickets grouped by cause, and only the design calls put to you |
 | [`/mx:retro`](skills/retro/SKILL.md) | the repo's living report, kept by a retro that runs once its repos have taken enough merges |
-| [`/mx:fork`](skills/fork/SKILL.md) | delegate to an agent that inherits the whole conversation |
 | [`/mx:handoff`](skills/handoff/SKILL.md) | compact the session into a file a fresh one starts from |
-| [`/mx:pickup`](skills/pickup/SKILL.md) | start a session from a handoff |
+| [`/mx:pickup`](skills/pickup/SKILL.md) | start a session from a handoff; what you raised in the one before and nobody took up becomes a ticket |
 | [`/mx:wrap`](skills/wrap/SKILL.md) | close a session |
 | [`/mx:codex`](skills/codex/SKILL.md) | a second opinion from a different model family |
-| [`/mx:tmux`](skills/tmux/SKILL.md) | run what might not come back on its own in tmux |
-| [`/mx:model-runs`](skills/model-runs/SKILL.md) | the log of every `claude -p` the workflow starts |
+| [`/mx:model-runs`](skills/model-runs/SKILL.md) | the log of every unattended model run the workflow starts |
 
 `/mx:writing-for-agents`'s `SKILL-MECHANICS.md` holds the convention and its test.
 
@@ -230,8 +304,7 @@ The workflow's own machinery.
 **Local development:**
 
 ```bash
-rm -rf ~/.claude/plugins/cache/MaxWolf-01/mx/0.1.0
-ln -s /path/to/mx ~/.claude/plugins/cache/MaxWolf-01/mx/0.1.0
+claude --plugin-dir /path/to/mx
 ```
 
-`claude plugin update mx@MaxWolf-01` replaces the symlink.
+The session loads that directory in place of the installed plugin.

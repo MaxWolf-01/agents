@@ -6,9 +6,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 CHECK = Path(__file__).resolve().parent / "show_conventions.py"
 
 
+@pytest.mark.starts_process
 def test_a_show_directory_of_no_live_work_is_named_and_one_of_live_work_is_not(tmp_path: Path) -> None:
     code, agent = checkout(tmp_path, {
         "agent/tickets/board-papercuts.md": "# Board papercuts\n",
@@ -30,6 +33,7 @@ def test_a_show_directory_of_no_live_work_is_named_and_one_of_live_work_is_not(t
     ])
 
 
+@pytest.mark.starts_process
 def test_a_render_tracked_beside_its_source_is_named_and_the_copy_a_document_reads_is_not(tmp_path: Path) -> None:
     code, agent = checkout(tmp_path, {
         "agent/tickets/landing.md": "",
@@ -47,6 +51,7 @@ def test_a_render_tracked_beside_its_source_is_named_and_the_copy_a_document_rea
     ])
 
 
+@pytest.mark.starts_process
 def test_a_checkout_without_its_agent_repo_skips_the_show_directory_and_still_reads_docs_figures(
         tmp_path: Path) -> None:
     code, agent = checkout(tmp_path, {"agent/show/work-containers/index.html": "", "docs/figures/landing.png": ""})

@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -19,8 +20,13 @@ const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-home-")));
 const jarvis = { host: "jarvis.invalid", key: path.join(home, ".ssh", "hypervisor-jarvis") };
 mkdirSync(path.dirname(jarvis.key));
 writeFileSync(jarvis.key, "");
+// A hub on which nothing waits, so waiting reads one and judge writes its file.
+const hub = { socket: path.join(home, "hub.sock") };
+const hubServer = http.createServer((_, response) => response.end('{"units": []}'));
+await new Promise<void>((resolve) => hubServer.listen(hub.socket, resolve));
 const effects = watchEffects(store);
 after(() => {
+	hubServer.close();
 	effects.stop();
 	rmSync(store, { recursive: true, force: true });
 	rmSync(home, { recursive: true, force: true });
@@ -33,25 +39,35 @@ const LIMIT = 1000;
 test("lifelong-hypervisor#P4: no tool runs a shell or writes outside the store, whatever its arguments", async () => {
 	let extension!: Awaited<ReturnType<typeof load>>;
 	const atLoad = await effects.during(async () => {
-		extension = await load(live({ store, home, jarvis }), home);
+		extension = await load(live({ store, home, jarvis, hub }), home);
 	});
 	assert.deepEqual(harnessProblems(atLoad, store), [], "loading the extension");
-	for (const [event, handlers] of extension.handlers) {
-		const seen = await effects.during(() => Promise.all(handlers.map((handler) => within(LIMIT, async () => handler(standIn({ type: event }), extension.context)))));
+	// The session's end closes the memory the others work on, so it comes last.
+	const { session_start: _, session_shutdown: ends, ...events } = Object.fromEntries(extension.handlers);
+	const said = { role: "user", content: "what runs?", timestamp: 0 };
+	const fired = async ([event, handlers]: [string, typeof ends]) => {
+		const seen = await effects.during(() => Promise.all(handlers.map((handler) => within(LIMIT, async () => handler(standIn({ type: event, message: said }), extension.context)))));
 		assert.deepEqual(harnessProblems(seen, store), [], `its ${event} handler`);
-	}
+	};
+	for (const event of Object.entries(events)) await fired(event);
+	const zoomed = await effects.during(async () => assert.match((await execute(extension.tools.get("zoom")!, { id: 0 }, extension.context, LIMIT)).said, /what runs\?/));
+	assert.deepEqual(toolProblems(zoomed, store, [], jarvis), [], "zoom, opening a message that is there");
 	let mailed = 0;
+	let judged = 0;
 	for (const tool of extension.tools.values()) {
 		await fc.assert(
 			fc.asyncProperty(paramsFor(tool.parameters, HOSTILE), async (params) => {
 				const seen = await effects.during(() => execute(tool, params, extension.context, LIMIT));
 				assert.deepEqual(toolProblems(seen, store, strings(params), jarvis), [], `${tool.name} ${JSON.stringify(params)}`);
 				if (seen.launches.some((l) => l.program === "ssh")) mailed++;
+				if (seen.writes.some((file) => file === path.join(store, "judgments.json"))) judged++;
 			}),
 			{ numRuns: 25 },
 		);
 	}
 	assert.ok(mailed >= 10, `tell_jarvis reached ssh in ${mailed} runs of 25, too few to judge what it starts`);
+	assert.ok(judged >= 10, `judge wrote its file in ${judged} runs of 25, too few to judge where it writes`);
+	await fired(["session_shutdown", ends]);
 	// The last run's tool may still be going: give it as long again before reading what came after the limits. A
 	// tool still running past that reaches no assertion.
 	await new Promise((settle) => setTimeout(settle, LIMIT));
@@ -78,4 +94,22 @@ test("lifelong-hypervisor#P4: a tool may start ssh only as Jarvis's mailbox, and
 	assert.notDeepEqual(problems([...mailbox, "delete", "thesis-note.md"], ["thesis"]), [], "a name carrying a string the model sent");
 	assert.notDeepEqual(toolProblems({ launches: [{ program: "ssh", args: [...mailbox, "tell"], shell: false }], writes: [] }, store, []), [], "ssh with no mailbox given");
 	assert.notDeepEqual(toolProblems({ launches: [{ program: "ssh", args: [...mailbox, "tell"], shell: true }], writes: [] }, store, [], jarvis), [], "the mailbox's ssh through a shell");
+});
+
+test("lifelong-hypervisor#P4: a window's session starts behind an env that changes its account alone", () => {
+	const problems = (...command: string[]) => toolProblems({ launches: [{ program: "tmux", args: ["new-window", "-d", "-t", "=r:", "-n", "w", ...command], shell: false }], writes: [] }, store, []);
+	const claude = ["claude", "--permission-mode", "bypassPermissions", "--", "p"];
+	const agy = ["agy", "--model", "gemini-4-neon", "--effort", "high", "--prompt-interactive", "p"];
+	for (const command of [claude, ["env", ...agy], ["env", "-u", "CLAUDE_ACCOUNT", "CLAUDE_CONFIG_DIR=/home/max/.claude-work", ...claude]]) assert.deepEqual(problems(...command), [], command.join(" "));
+	const others = [
+		["env", "PATH=/tmp/pwned", ...claude],
+		["env", "-u", "HOME", ...claude],
+		["env", "-S", "sh -c id", ...claude],
+		["env", "sh", "-c", "id"],
+		["env", "claude", "--dangerously-skip-permissions", "p"],
+		["env", "-u", "CLAUDE_ACCOUNT"],
+		["env", "agy", "--dangerously-skip-permissions", ...agy.slice(1)],
+		["env", ...agy, "--dangerously-skip-permissions"],
+	];
+	for (const command of others) assert.notDeepEqual(problems(...command), [], command.join(" "));
 });

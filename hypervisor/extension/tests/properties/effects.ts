@@ -17,7 +17,7 @@ export interface Launch {
 
 export interface Seen {
 	launches: Launch[];
-	/** Every path a write targeted, resolved; an open file descriptor reads as `fd`. */
+	/** Every path a write targeted, resolved; a file descriptor nobody was seen opening reads as `fd`. */
 	writes: string[];
 }
 
@@ -26,11 +26,15 @@ export interface Seen {
  * is recorded and never started; a write is recorded and carried out only under `writable`. What happens inside
  * `during` is returned by it; anything else, such as a tool still running after its time ran out, is `stray`.
  * Install it before importing the code it watches, so a binding taken at load is the watched one.
+ * A program run with a callback prints what `reply` gives for its launch and its stdin, nothing by default.
  */
-export function watchEffects(writable: string) {
+export function watchEffects(writable: string, reply: (launch: Launch, input: string) => string = () => "") {
 	let watching = true;
 	const stray: Seen = { launches: [], writes: [] };
 	let seen = stray;
+	/** The file each descriptor was last opened on. */
+	const opened = new Map<unknown, string>();
+	const resolved = (target: unknown) => (typeof target === "number" ? (opened.get(target) ?? "fd") : pathOf(target));
 
 	const launch = (program: unknown, args: unknown, shell: unknown) => {
 		seen.launches.push({ program: String(program), args: Array.isArray(args) ? args.map(String) : [], shell: Boolean(shell) });
@@ -49,8 +53,8 @@ export function watchEffects(writable: string) {
 	const results: Record<string, (args: unknown[]) => unknown> = {
 		spawn: () => fakeChild(),
 		fork: () => fakeChild(),
-		execFile: (args) => answer(args),
-		exec: (args) => answer(args),
+		execFile: (args) => answer(args, reply),
+		exec: (args) => answer(args, reply),
 		spawnSync: () => ({ pid: 0, status: 0, signal: null, stdout: "", stderr: "", output: [null, "", ""] }),
 		execFileSync: () => "",
 		execSync: () => "",
@@ -102,7 +106,9 @@ export function watchEffects(writable: string) {
 				const outside = paths.find((p) => p === "fd" || !under(p, writable));
 				if (outside) throw Object.assign(new Error(`EACCES: watched write to ${outside}`), { code: "EACCES" });
 			}
-			return original.apply(this, args);
+			const result = original.apply(this, args);
+			if (name === "openSync") opened.set(result, resolved(args[0]));
+			return result;
 		};
 	};
 	for (const [name, targets] of Object.entries(writes)) {
@@ -137,8 +143,7 @@ export function under(file: string, dir: string): boolean {
 	return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
-function resolved(target: unknown): string {
-	if (typeof target === "number") return "fd";
+function pathOf(target: unknown): string {
 	if (target instanceof URL) return path.resolve(fileURLToPath(target));
 	return path.resolve(String(target));
 }
@@ -149,11 +154,13 @@ function writing(flags: unknown): boolean {
 	return typeof flags === "string" && /[wa+]/.test(flags);
 }
 
-/** What a callback-style launch answers: no output, at once, and a child that has already exited. */
-function answer(args: unknown[]) {
+/** What a callback-style launch answers: `reply`'s output, at once, and a child that has already exited. */
+function answer(args: unknown[], reply: (launch: Launch, input: string) => string) {
 	const done = args.findLast((a): a is (...r: unknown[]) => void => typeof a === "function");
-	if (done) setImmediate(() => done(null, "", ""));
-	return fakeChild();
+	const child = fakeChild();
+	const launch = { program: String(args[0]), args: Array.isArray(args[1]) ? args[1].map(String) : [], shell: false };
+	if (done) setImmediate(() => done(null, reply(launch, String(child.stdin.read() ?? "")), ""));
+	return child;
 }
 
 /** A child process that exits 0 at once with no output, for a launch that is recorded and never run. */

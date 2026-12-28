@@ -3,7 +3,7 @@ import { open, readdir, readFile, readlink, realpath, stat } from "node:fs/promi
 import path from "node:path";
 import { Type } from "typebox";
 import { detectSupportedImageMimeTypeFromFile, defineTool, resizeImage, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { absolute, claudeConfigs, inside, shown } from "./paths.ts";
+import { absolute, inside, shown } from "./paths.ts";
 import { run } from "./run.ts";
 import type { SessionConfig } from "./sessions.ts";
 import { answer } from "./tools.ts";
@@ -11,7 +11,7 @@ import { answer } from "./tools.ts";
 /**
  * The denied roots under home, as ruled under `hypervisor-property-checks` D5: keys, credential stores, browser
  * profiles and caches. `/proc` is denied too, since a process's environment there can hold a token, and so is the
- * hypervisor's store, which holds its own pi's credentials.
+ * hypervisor's store, which holds its own pi's credentials, all but `TALKS`.
  */
 const DENIED = [
 	".ssh",
@@ -33,9 +33,18 @@ const DENIED = [
 	".docker",
 	".pi/agent/auth.json",
 	".codex/auth.json",
+	".gemini/antigravity-cli/antigravity-oauth-token",
 	".dotfiles/secrets/creds",
 ];
 const DENIED_ANYWHERE = ["/proc"];
+/** The one directory of the store that is open: max's talks with the hypervisor, word for word. */
+const TALKS = "talks";
+
+/** The Claude Code config directories in `home`, by name: `.claude`, and any `.claude-<profile>` beside it. */
+async function claudeConfigs(home: string): Promise<string[]> {
+	return (await readdir(home).catch(() => [] as string[])).filter((name) => name === ".claude" || name.startsWith(".claude-"));
+}
+
 /** The file each Claude Code config directory keeps its credentials in. `.claude`'s is also in `DENIED`, as D5 ruled. */
 const CREDENTIALS = ".credentials.json";
 
@@ -152,12 +161,14 @@ async function places({ home, store }: ReadToolsConfig) {
 	const spelled = [...DENIED.map((root) => path.join(home, root)), ...profiles, ...DENIED_ANYWHERE, ...(store ? [store] : [])];
 	const resolved = await Promise.all(spelled.map((root) => realpath(root).catch(() => root)));
 	const roots = [...new Set([...spelled, ...resolved])];
+	// Not itself resolved: were it a symlink, what it leads to is judged like any other place.
+	const talks = store && path.join(await realpath(store).catch(() => store), TALKS);
 
 	return {
 		home,
 		/** Whether a resolved path lies in a denied root. */
 		denied(real: string): boolean {
-			return roots.some((root) => inside(real, root));
+			return !(talks && inside(real, talks)) && roots.some((root) => inside(real, root));
 		},
 		/**
 		 * The resolved path `spelled` leads to. The kernel resolves it as spelled, so a `..` after a symlink leaves
@@ -167,7 +178,7 @@ async function places({ home, store }: ReadToolsConfig) {
 			const real = await realpath(absolute(home, spelled)).catch((error: NodeJS.ErrnoException) => {
 				throw new Error(`${spelled}: ${error.code === "ENOENT" ? "no such file or directory" : error.code}`);
 			});
-			if (this.denied(real)) throw new Error(`${spelled}: denied, the explorer does not read keys, credentials, browser profiles, a process's files under /proc, or the hypervisor's own store`);
+			if (this.denied(real)) throw new Error(`${spelled}: denied, the explorer does not read keys, credentials, browser profiles, a process's files under /proc, or the hypervisor's own store but for its ${TALKS}/`);
 			return real;
 		},
 		shown: (real: string) => shown(home, real),

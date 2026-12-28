@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 import render_lint
-from lint_pages import LINT
+from lint_checks import LINT
 from render_lint import Args, main, measure
 
 
@@ -30,23 +30,23 @@ class Tab:
     """A tab holding a page `tall` pixels high, opened scrolled `scrolled` down, whose in-page
     measurement finds `found[width]` at each window width. At the widths in `moving` it never comes
     to rest, and at every width it moves for `settling` seconds after the window changes; a `slow`
-    page never loads; a `pending` one starts a request that never finishes. Its clock moves only
-    while render-lint waits on it."""
+    page never loads; a `pending` one starts a request that never finishes; what it shows is `undrawn`
+    by the browser for that many real seconds, and found once drawn. Its own clock moves only
+    as render-lint runs it forward, and the real one only while render-lint waits on a request or a draw."""
 
     def __init__(self, found: dict[int, list[dict]] | None = None, tall: int = 900, scrolled: int = 0,
-                 moving: tuple[int, ...] = (), settling: float = 0, slow: bool = False, pending: bool = False) -> None:
+                 moving: tuple[int, ...] = (), settling: float = 0, slow: bool = False, pending: bool = False,
+                 undrawn: float = 0) -> None:
         self.found, self.tall, self.scrolled, self.moving = found or {}, tall, scrolled, moving
-        self.slow, self.pending, self.settling = slow, pending, settling
+        self.slow, self.pending, self.settling, self.undrawn = slow, pending, settling, undrawn
         self.resized = 0.0
         self.viewport_size: dict = {}
-        self.now, self.ticks = 0.0, 0
+        self.now, self.real, self.ticks = 0.0, 0.0, 0
+        self.clock = PageClock(self)
         self.handlers: dict = {}
         self.url = ""
         self.read: list[tuple[int, int, int]] = []  # (width, height, scrolled) at each measurement
         self.crops: list[dict] = []
-
-    def clock(self) -> float:
-        return self.now
 
     def on(self, event: str, handler) -> None:
         self.handlers[event] = handler
@@ -54,7 +54,7 @@ class Tab:
     def goto(self, url: str, timeout: float) -> None:
         self.url = url
         if self.pending:
-            self.handlers["request"](object())
+            self.handlers["request"](type("Request", (), {"resource_type": "stylesheet"})())
         if self.slow:
             raise Slow
 
@@ -63,6 +63,7 @@ class Tab:
 
     def wait_for_timeout(self, ms: float) -> None:
         self.now += ms / 1000
+        self.real += ms / 1000
 
     def screenshot(self, path: str, full_page: bool, clip: dict) -> None:
         self.crops.append({"path": path, "clip": clip})
@@ -73,6 +74,12 @@ class Tab:
             self.ticks += 1
             moves = width in self.moving or self.now - self.resized < self.settling
             return f"{width}x{height}:{self.scrolled}:{self.ticks if moves else 0}"
+        if script == render_lint.FRAME:
+            return None
+        if script == render_lint.UNRENDERED:
+            return int(self.real < self.undrawn)
+        if script == "document.documentElement.scrollWidth":
+            return width
         if script == "document.documentElement.scrollHeight":
             return self.tall
         if script == "scrollX || scrollY":
@@ -82,7 +89,17 @@ class Tab:
             return None
         assert script == render_lint.MEASURE
         self.read.append((width, height, self.scrolled))
-        return [dict(f) for f in self.found.get(width, [])]
+        return [dict(f) for f in self.found.get(width, [])] if self.real >= self.undrawn else []
+
+
+class PageClock:
+    """The page's own clock, as Playwright's `page.clock` runs it forward."""
+
+    def __init__(self, tab: Tab) -> None:
+        self.tab = tab
+
+    def run_for(self, ms: float) -> None:
+        self.tab.now += ms / 1000
 
 
 def finding(kind: str, el: str, text: str = "Row label") -> dict:
@@ -90,11 +107,11 @@ def finding(kind: str, el: str, text: str = "Row label") -> dict:
     return {"kind": kind, "where": "html", "el": el, "text": text, "by": 3, "box": {"x": 40, "y": 600, "w": 120, "h": 18}}
 
 
-def lint(tab: Tab, spec: str = "page.html", **flags) -> list[dict]:
+def lint(tab: Tab, spec: str = "page.html", before: int = 0, **flags) -> list[dict]:
     """measure() on the tab, opened as wide as --width says, the way chromium() opens it."""
     args = Args(files=[Path(spec)], **flags)
     tab.viewport_size = {"width": args.width, "height": 900}
-    return measure(tab, Path(spec), args, Slow, tab.clock)
+    return measure(tab, Path(spec), args, Slow, lambda: tab.real, before)
 
 
 def widths_read(tab: Tab) -> list[int]:
@@ -127,6 +144,9 @@ def test_a_query_and_a_fragment_go_on_the_address(tmp_path):
     tab = Tab()
     lint(tab, f"{tmp_path}/page.html?theme=night#row-3")
     assert tab.url == (tmp_path / "page.html").as_uri() + "?theme=night#row-3"
+    (tmp_path / "c# or f?.html").write_text("")
+    assert render_lint.address(tmp_path / "c# or f?.html") == (tmp_path / "c# or f?.html").as_uri(), "a file's own name is no query"
+    assert render_lint.address("http://127.0.0.1:5199/?view=list#row-3") == "http://127.0.0.1:5199/?view=list#row-3", "an app's stands as it is"
 
 
 def test_a_page_is_read_at_rest_in_a_window_as_tall_as_it_at_the_top():
@@ -143,6 +163,17 @@ def test_a_page_that_never_loads_is_unmeasurable():
 
 def test_a_page_with_a_request_that_never_finishes_is_unmeasurable_and_never_read():
     tab = Tab(pending=True)
+    found = lint(tab, patience=2)
+    assert [(f["kind"], f["text"]) for f in found] == [("unmeasurable", "still loading after 2s")]
+    assert tab.read == []
+
+
+def test_a_page_is_read_once_the_browser_has_drawn_what_is_in_view():
+    assert [f["el"] for f in lint(Tab({1400: [B]}, undrawn=1))] == ["div#b"]
+
+
+def test_a_page_whose_view_is_never_drawn_is_unmeasurable_and_never_read():
+    tab = Tab(undrawn=100)
     found = lint(tab, patience=2)
     assert [(f["kind"], f["text"]) for f in found] == [("unmeasurable", "still loading after 2s")]
     assert tab.read == []
@@ -165,7 +196,7 @@ def test_each_width_gets_the_whole_patience_to_come_to_rest():
 
 def test_each_finding_gets_a_crop_of_its_box_with_a_margin_around_it(tmp_path):
     lower = B | {"box": {"x": 600, "y": 1400, "w": 80, "h": 18}}
-    tab = Tab({1400: [A, lower]})
+    tab = Tab({1400: [A, lower]}, tall=1500)
     found = lint(tab, crops=tmp_path)
     assert [f["crop"] for f in found] == [c["path"] for c in tab.crops]
     assert len({f["crop"] for f in found}) == 2 and all(Path(f["crop"]).parent == tmp_path for f in found)
@@ -173,6 +204,29 @@ def test_each_finding_gets_a_crop_of_its_box_with_a_margin_around_it(tmp_path):
         clip, box = crop["clip"], f["box"]
         assert clip["x"] < box["x"] and clip["y"] < box["y"]
         assert clip["x"] + clip["width"] > box["x"] + box["w"] and clip["y"] + clip["height"] > box["y"] + box["h"]
+
+
+def test_pages_of_one_name_get_crops_of_their_own(tmp_path):
+    first = lint(Tab({1400: [A, B]}), "a/index.html", crops=tmp_path)
+    second = lint(Tab({1400: [A]}), "b/index.html", before=len(first), crops=tmp_path)
+    assert len({f["crop"] for f in first + second}) == 3
+
+
+def test_a_crop_is_named_after_its_page_whatever_the_name_holds(tmp_path):
+    (page := tmp_path / "a#1" / "draft?.html").parent.mkdir()
+    page.touch()
+    (crop,) = [Path(f["crop"]).name for f in lint(Tab({1400: [A]}), str(page), crops=tmp_path)]
+    assert crop.startswith("draft?-01-")
+
+
+def test_a_finding_past_the_pages_edge_is_reported_without_a_crop(tmp_path):
+    """The browser refuses a picture of nothing, and the page's other findings are not lost with it."""
+    past = [A | {"el": side, "box": A["box"] | at} for side, at in
+            {"right": {"x": 3000}, "left": {"x": -500}, "below": {"y": 2000}, "above": {"y": -300}}.items()]
+    tab = Tab({1400: [*past, B]})
+    assert [(f["el"], bool(f.get("crop"))) for f in lint(tab, crops=tmp_path)] == [
+        ("right", False), ("left", False), ("below", False), ("above", False), ("div#b", True)]
+    assert len(tab.crops) == 1
 
 
 def found_in(*kinds: str) -> list[dict]:
@@ -213,11 +267,13 @@ def run(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, str(LINT), *args], capture_output=True, text=True, timeout=60)
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("args, code", [((), 3), (("--help",), 0)], ids=["no page", "help"])
 def test_a_usage_error_is_the_run_failing_and_help_is_not(args, code):
     assert run(*args).returncode == code
 
 
+@pytest.mark.starts_process
 def test_a_run_that_fails_exits_3_saying_why(tmp_path):
     """The crops directory cannot be made under a file."""
     (tmp_path / "file").write_text("")

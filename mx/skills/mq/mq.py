@@ -7,9 +7,13 @@
 
 Each target branch has one queue. Requests into one target land one at a time, in the order they were queued; requests into different targets run at the same time. A call queues its request, says on stderr at once whether it is running or at which position it waits and behind what, says so again when its turn comes, and returns when the request has landed or been refused. A call that is killed gives up its place. `status` lists the queues without joining one.
 
-In its turn the request is built on the target's tip in a scratch worktree of its own, never in a checkout: `merge` makes a merge commit there (always one, as --no-ff does, its message read from stdin), `commit` runs a command there that makes the commits. The check then runs in that worktree, on the exact tree the target would point at. A green check moves the target from that tip to the new commit. A tip that moved in the meantime sends the request round again on the new tip.
+In its turn the request is built on the target's tip in a scratch worktree of its own, never in a checkout: `merge` makes a merge commit there (always one, as --no-ff does, its message read from stdin), `commit` runs a command there that makes the commits. Before a check, a setup command installs the project's environment in that worktree. A setup that changes a tracked file, as one that rewrites a lockfile does, makes the request red before the check runs, each changed path in the reason; ignored and untracked files do not count. The check then runs there, on the exact tree the target would point at. Every command mq runs gets the caller's environment, less what `uv run` set for mq's own Python, so a project's tools find the project's environment and never mq's. A green check moves the target from that tip to the new commit. A setup, check or build still running at --deadline is stopped with its process group, which is killed where that does not end it, and its request is refused; a process it moved to a session of its own, as a daemon does, runs on. Nothing a request runs can use the queues of its repo: any mq call made there, `status` included, is refused. A tip that moved in the meantime sends the request round again on the new tip.
 
-Every checkout that has the target out then follows it to the new commit and keeps its uncommitted changes. A checkout with an uncommitted change to a file the new commits also changed is not touched: its HEAD is detached at the old tip, and `git checkout <target>` there catches it up once that change is out of the way.
+Every checkout that has the target out follows it to the new commit and keeps its uncommitted changes. A checkout with an uncommitted change to a file the new commits also changed is not touched: its HEAD is detached at the old tip, and `git checkout <target>` there catches it up once that change is out of the way.
+
+The target moves with git's own lock on the index of each of those checkouts held, so a `git commit` there at that moment fails on `index.lock` rather than undo what landed, and works a moment later. Where another git holds that lock, mq waits for it, and after ten seconds refuses the request.
+
+A call ended by a signal has either landed the request, every checkout brought along, or left the target and every checkout as they were; `git reflog <target>` says which. One ended by SIGKILL can leave an `index.lock` in a checkout, which keeps every commit out of it. Where `git status` there shows what landed as staged for reversal, remove `index.lock` and any `index.lock.lock` and run `git reset` there at once: no plain commit then undoes what landed, and `git diff` shows each file still to be brought along with `git checkout <target> -- <file>`, beside your own changes.
 
 The landed commit's id goes to stdout, progress and refusals to stderr.
 
@@ -19,13 +23,13 @@ Exit codes:
 - 1: refused for another reason, which stderr gives; the target is unchanged.
 - 2: usage error.
 - 3: conflict: the branch does not merge into the target's tip; the target is unchanged.
-- 4: red: the check failed; the target is unchanged, and the check's whole output stays in the file stderr names.
+- 4: red: the setup or the check failed or was still running at --deadline, or the setup changed a tracked file; the target is unchanged, and that command's whole output stays in the file stderr names.
 
 JSON schema (merge and commit, --json), on stdout for every outcome but a usage error:
 
     {"outcome": "landed|conflict|red|refused", "target": "str", "commit": "the landed commit, or null",
-     "reason": "str, for refused", "conflicts": ["path"], "tail": "the failed command's last lines",
-     "log": "the failed check's whole output, a path, or null", "followed": ["checkout"],
+     "reason": "str, empty for landed", "conflicts": ["path"], "tail": "the failed command's last lines",
+     "log": "the failed setup's or check's whole output, a path, or null", "followed": ["checkout"],
      "left": [{"checkout": "path", "at": "the old tip its HEAD is detached at", "why": "str"}]}
 
 JSON schema (status --json), one entry per target with a request, each queue in the order queued:
@@ -33,7 +37,7 @@ JSON schema (status --json), one entry per target with a request, each queue in 
     [{"target": "str", "running": REQUEST, "waiting": [REQUEST]}]
 
     REQUEST = {"what": "the branch, or the build command", "queued": "ISO time", "started": "ISO time, or null while it waits",
-               "check": "the check running, or null before one runs", "log": "the running check's output, a path, or null"}
+               "check": "the setup or check running, or null before one runs", "log": "its output, a path, or null"}
 
 Examples:
 
@@ -46,13 +50,15 @@ Examples:
 import fcntl
 import json
 import os
+import select
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+import time
+from collections.abc import Callable, Iterator, MutableMapping
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -61,8 +67,16 @@ from urllib.parse import quote, unquote
 
 import tyro
 
+import move_branch
+from move_branch import git, must, signals_deferred
+
 EXIT = {"landed": 0, "refused": 1, "conflict": 3, "red": 4}
 TAIL = 30
+STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+GRACE = 30
+"""Seconds a stopped check or build has to end before it is killed. An mq it runs in another repo gets a part of them for its own check, and ends only once `move_branch.move` is done: killed before that, it leaves that repo's checkouts behind their branch."""
+RUNS_FOR = "MX_MQ_RUNS_FOR"
+"""In the environment of everything a request runs: the git directory of each repo whose queue waits for it, one a line."""
 
 
 @dataclass
@@ -77,6 +91,12 @@ class Merge:
 
     check: str = ""
     """Shell command that checks the result, run in the scratch worktree. Default: `make check` where the Makefile there has a check target, else `make test` where it has a test target, else nothing."""
+
+    setup: str = ""
+    """Shell command that installs the project's environment in the scratch worktree, run before each check. Default: `make install` where the Makefile there has an install target, inside `nix develop -c` where a flake.nix sits beside it, else nothing."""
+
+    deadline: int = 3600
+    """Seconds the setup and the check may each run before it is stopped."""
 
     json: bool = False
     """Print the outcome as JSON on stdout."""
@@ -94,6 +114,12 @@ class Commit:
 
     check: str = ""
     """Shell command that checks the result, run in the scratch worktree. Default: `make check` where the Makefile there has a check target, else `make test` where it has a test target, else nothing."""
+
+    setup: str = ""
+    """Shell command that installs the project's environment in the scratch worktree, run before each check. Default: `make install` where the Makefile there has an install target, inside `nix develop -c` where a flake.nix sits beside it, else nothing."""
+
+    deadline: int = 3600
+    """Seconds the build, the setup and the check may each run before it is stopped."""
 
     json: bool = False
     """Print the outcome as JSON on stdout."""
@@ -121,15 +147,22 @@ class Outcome(Exception):
 
 
 def main(args: "Merge | Commit | Status") -> int:
+    # A git alias or hook exports the checkout it runs in, and every git here would then act on that one instead of the scratch worktree.
+    for name in must("rev-parse", "--local-env-vars").split():
+        if not name.startswith("GIT_CONFIG"):
+            os.environ.pop(name, None)
     if isinstance(args, Status):
         return status(args)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    for ending in STOPS:
+        if signal.getsignal(ending) != signal.SIG_IGN:
+            signal.signal(ending, stop)
+    leave_mqs_own_environment(os.environ)
     try:
         if isinstance(args, Merge):
             what, candidate = args.branch, merging(args.branch, args.into, sys.stdin.read())
         else:
-            what, candidate = args.build, building(args.build, args.into)
-        result = land(args.into, what, candidate, args.check)
+            what, candidate = args.build, building(args.build, args.into, args.deadline)
+        result = land(args.into, what, candidate, args.check, args.setup, args.deadline)
     except Outcome as refusal:
         result = refusal
     report(result)
@@ -138,6 +171,21 @@ def main(args: "Merge | Commit | Status") -> int:
     elif result.commit:
         print(result.commit)
     return EXIT[result.outcome]
+
+
+def stop(number: int, _: object) -> None:
+    """Ends the call. What it started is then cleaned up, which a second signal, or the same one through `uv run`, leaves to finish."""
+    for ending in STOPS:
+        signal.signal(ending, signal.SIG_IGN)
+    sys.exit(128 + number)
+
+
+def leave_mqs_own_environment(env: MutableMapping[str, str]) -> None:
+    """Takes out what `uv run` set to run mq: its virtualenv, that virtualenv's bin/ on PATH, and uv's own markers."""
+    venv = env.pop("VIRTUAL_ENV", None)
+    for set_by_uv in ("UV", "UV_RUN_RECURSION_DEPTH"):
+        env.pop(set_by_uv, None)
+    env["PATH"] = os.pathsep.join(entry for entry in env.get("PATH", "").split(os.pathsep) if entry != f"{venv}/bin")
 
 
 def report(result: Outcome) -> None:
@@ -150,7 +198,7 @@ def report(result: Outcome) -> None:
     if result.tail:
         print(result.tail, file=sys.stderr)
     if result.log:
-        say(f"the check's whole output: {result.log}")
+        say(f"the failed command's whole output: {result.log}")
     for left in result.left:
         say(f"{left['checkout']} did not follow and its HEAD is detached at {left['at']}, the old tip: {left['why']}. "
             f"With that out of the way, `git checkout {result.target}` there catches it up.")
@@ -175,7 +223,7 @@ def merging(branch: str, target: str, message: str) -> Candidate:
     def merge(tree: Path, scratch: Path, tip: str) -> None:
         (scratch / "message").write_text(message)
         merged = git("merge", "--no-ff", "-F", str(scratch / "message"), commit, cwd=tree)
-        conflicts = git("diff", "--name-only", "--diff-filter=U", cwd=tree).stdout.split()
+        conflicts = git("diff", "--name-only", "-z", "--diff-filter=U", cwd=tree).stdout.split("\0")[:-1]
         if conflicts:
             raise Outcome("conflict", target, reason=f"{branch} does not merge into {target} at {tip}", conflicts=conflicts)
         if merged.returncode:
@@ -186,10 +234,10 @@ def merging(branch: str, target: str, message: str) -> Candidate:
     return merge
 
 
-def building(command: str, target: str) -> Candidate:
+def building(command: str, target: str, deadline: int) -> Candidate:
     def build(tree: Path, scratch: Path, tip: str) -> None:
-        if not passes(command, tree, scratch / "build.log"):
-            raise Outcome("refused", target, reason=f"`{command}` failed on {target} at {tip}", tail=tail(scratch / "build.log"))
+        if failed := failure(command, tree, scratch / "build.log", deadline):
+            raise Outcome("refused", target, reason=f"on {target} at {tip}, `{command}` {failed}", tail=tail(scratch / "build.log"))
         head = git("rev-parse", "HEAD", cwd=tree).stdout.strip()
         if head == tip or git("merge-base", "--is-ancestor", tip, head, cwd=tree).returncode:
             raise Outcome("refused", target, reason=f"`{command}` left HEAD at {head}, which adds no commit to {target} at {tip}")
@@ -197,16 +245,21 @@ def building(command: str, target: str) -> Candidate:
     return build
 
 
-def land(target: str, what: str, candidate: Candidate, check: str) -> Outcome:
+def land(target: str, what: str, candidate: Candidate, check: str, setup: str, deadline: int) -> Outcome:
     ref = f"refs/heads/{target}"
-    common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
-    if common.returncode or git("rev-parse", "--verify", "-q", ref).returncode:
+    found = git("rev-parse", "--path-format=absolute", "--git-common-dir")
+    if found.returncode or git("rev-parse", "--verify", "-q", ref).returncode:
         raise Outcome("refused", target, reason=f"{Path.cwd()} is in no git repo with a branch {target}")
-    with turn(Path(common.stdout.strip()) / "mq" / quote(target, safe=""), what, target) as note:
+    common = found.stdout.strip()
+    if refusal := inside(common):
+        raise Outcome("refused", target, reason=refusal)
+    os.environ[RUNS_FOR] = "\n".join([common, *running_for()])
+    with turn(Path(common) / "mq" / quote(target, safe=""), what, target) as note:
         scratch = Path(tempfile.mkdtemp(prefix="mq-"))
         tree = scratch / "tree"
-        must("worktree", "add", "-q", "--detach", str(tree), ref)
         try:
+            with signals_deferred():
+                must("worktree", "add", "-q", "--detach", str(tree), ref)
             while True:
                 tip = must("rev-parse", ref)
                 must("reset", "-q", "--hard", tip, cwd=tree)
@@ -217,20 +270,39 @@ def land(target: str, what: str, candidate: Candidate, check: str) -> Outcome:
                 if not command:
                     say(f"{target} has no check (no --check, no Makefile check or test target), so this lands unchecked")
                 else:
-                    note(check=command, log=str(scratch / "check.log"))
-                    say(f"checking {new} with `{command}`, its output in {scratch / 'check.log'}")
-                    if not passes(command, tree, scratch / "check.log"):
-                        kept = tempfile.mkstemp(prefix="mq-", suffix=".log")[1]
-                        shutil.move(scratch / "check.log", kept)
-                        raise Outcome("red", target, reason=f"`{command}` failed on {what} on top of {target} at {tip}", tail=tail(Path(kept)), log=kept)
-                if not git("update-ref", "-m", f"mq: {what}", ref, new, tip).returncode:
+                    for doing, step, log in (("setting up", setup or default_setup(tree), scratch / "setup.log"), ("checking", command, scratch / "check.log")):
+                        if not step:
+                            continue
+                        note(check=step, log=str(log))
+                        say(f"{doing} {new} with `{step}`, its output in {log}")
+                        before = tracked(tree, scratch) if doing == "setting up" else ""
+                        failed = failure(step, tree, log, deadline)
+                        if before and not failed and (changed := must("diff", "--name-only", "--no-renames", "-z", before, tracked(tree, scratch)).split("\0")[:-1]):
+                            failed = f"changed tracked files, which would land without the change: {', '.join(changed)}"
+                        if failed:
+                            kept = tempfile.mkstemp(prefix="mq-", suffix=".log")[1]
+                            shutil.move(log, kept)
+                            raise Outcome("red", target, reason=f"on {what} on top of {target} at {tip}, `{step}` {failed}", tail=tail(Path(kept)), log=kept)
+                try:
+                    moved = move_branch.move(ref, tip, new, f"mq: {what}")
+                except move_branch.Refused as refusal:
+                    raise Outcome("refused", target, reason=str(refusal)) from None
+                if moved:
                     break
                 say(f"{target} moved off {tip} during the check, so the request goes round again on its new tip")
         finally:
             git("worktree", "remove", "--force", str(tree))
             shutil.rmtree(scratch)
-        followed, left = follow(ref, tip, new)
-        return Outcome("landed", target, commit=new, followed=followed, left=left)
+        left = [{"checkout": checkout, "at": tip, "why": why} for checkout, why in moved.left.items()]
+        return Outcome("landed", target, commit=new, followed=moved.followed, left=left)
+
+
+def tracked(tree: Path, scratch: Path) -> str:
+    """The id of a git tree holding the worktree's tracked files as they are on disk. The worktree's own index stays as it is."""
+    index = scratch / "index"
+    shutil.copyfile(must("rev-parse", "--path-format=absolute", "--git-path", "index", cwd=tree), index)
+    must("add", "-u", cwd=tree, index=index)
+    return must("write-tree", cwd=tree, index=index)
 
 
 @contextmanager
@@ -265,7 +337,7 @@ def turn(queue: Path, what: str, target: str) -> Iterator[Callable[..., None]]:
 
     def note(**fields: str) -> None:
         request.update(fields)
-        with open(queue / "lock") as lock:
+        with signals_deferred(), open(queue / "lock") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             own.seek(0)
             own.truncate()
@@ -283,7 +355,9 @@ def turn(queue: Path, what: str, target: str) -> Iterator[Callable[..., None]]:
     try:
         yield note
     finally:
-        mine.unlink()
+        with open(queue / "lock") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            mine.unlink()
         own.close()
 
 
@@ -313,6 +387,9 @@ def status(args: "Status") -> int:
     if common.returncode:
         say(f"{Path.cwd()} is in no git repo")
         return 1
+    if refusal := inside(common.stdout.strip()):
+        say(refusal)
+        return 1
     listed = queues(Path(common.stdout.strip()) / "mq")
     if args.json:
         print(json.dumps(listed))
@@ -332,54 +409,91 @@ def now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def follow(ref: str, old: str, new: str) -> tuple[list[str], list[dict[str, str]]]:
-    followed, left = [], []
-    for entry in must("worktree", "list", "--porcelain", "-z").split("\0\0"):
-        fields = dict(line.partition(" ")[::2] for line in entry.split("\0"))
-        checkout = fields.get("worktree", "")
-        if fields.get("branch") != ref or not Path(checkout).is_dir():
-            continue
-        # A two-tree read-tree moves the index and the files from old to new as a checkout of new would, and touches
-        # nothing where a local change is in the way. Unlike a checkout it trusts the index's timestamps, so they are
-        # refreshed first: a file rewritten with the content it had is no local change.
-        git("update-index", "-q", "--refresh", cwd=checkout)
-        moved = git("read-tree", "-m", "-u", old, new, cwd=checkout)
-        if moved.returncode:
-            must("update-ref", "--no-deref", "-m", f"mq: left on {old}, local changes in the way of {new}", "HEAD", old, cwd=checkout)
-            left.append({"checkout": checkout, "at": old, "why": " ".join(moved.stderr.split()).rstrip(".")})
-        else:
-            followed.append(checkout)
-    return followed, left
-
-
 def default_check(tree: Path) -> str:
+    return next((f"make {target}" for target in ("check", "test") if target in make_targets(tree)), "")
+
+
+def default_setup(tree: Path) -> str:
+    if "install" not in make_targets(tree):
+        return ""
+    return "nix develop -c make install" if (tree / "flake.nix").exists() else "make install"
+
+
+def make_targets(tree: Path) -> set[str]:
     makefile = tree / "Makefile"
-    targets = {line.split(":")[0] for line in makefile.read_text().splitlines()} if makefile.exists() else set()
-    return next((f"make {target}" for target in ("check", "test") if target in targets), "")
+    return {line.split(":")[0] for line in makefile.read_text().splitlines()} if makefile.exists() else set()
 
 
-def passes(command: str, tree: Path, log: Path) -> bool:
-    """Whether the command exits 0. It runs in a process group of its own, which goes with this process when it is stopped."""
+def inside(common: str) -> str:
+    """Why this call is refused, where a request in the same repo's queues runs it."""
+    if common not in running_for():
+        return ""
+    return f"what a request in {common} runs cannot use the queues there, one of which waits for it to end; {RUNS_FOR} in the environment says so, and what outlived that request may unset it"
+
+
+def running_for() -> list[str]:
+    return list(filter(None, os.environ.get(RUNS_FOR, "").split("\n")))
+
+
+def failure(command: str, tree: Path, log: Path, deadline: int) -> str:
+    """How the command failed, empty where it exits 0. It runs in a process group of its own, which goes with this process when it is stopped."""
     with open(log, "wb") as out:
-        process = subprocess.Popen(command, shell=True, cwd=tree, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        # Held back until the `try` that ends the command, since a signal before it would leave the command running.
+        unheld = signal.pthread_sigmask(signal.SIG_BLOCK, move_branch.ENDINGS)
+        process = subprocess.Popen(command, shell=True, cwd=tree, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
+                                   preexec_fn=lambda: let_through(unheld))
         try:
-            return process.wait() == 0
+            signal.pthread_sigmask(signal.SIG_SETMASK, unheld)
+            if ended(process.pid, deadline):
+                return "failed" if process.wait() else ""
+            end(process)
+            return f"was still running after {deadline} s and was killed"
         except BaseException:
-            os.killpg(process.pid, signal.SIGTERM)
+            end(process)
             raise
+
+
+def let_through(mask: set[signal.Signals]) -> None:  # pragma: no cover: runs between fork and exec; test_a_call_signalled_at_an_edge_of_its_check_ends_with_it holds it
+    """In the forked child: a signal that reached it too ends it, where this process's handler would raise in Popen."""
+    for ending in STOPS:
+        if signal.getsignal(ending) != signal.SIG_IGN:
+            signal.signal(ending, signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+
+def end(process: subprocess.Popen[bytes]) -> None:
+    """Stops the command's process group, and kills what is left of it once the grace is over. Each mq further in has a smaller one, so it is done before the mq that runs it kills it."""
+    with suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGTERM)
+        until = time.monotonic() + GRACE / len(running_for())
+        while (left := until - time.monotonic()) > 0 and (pids := running(process.pid)):
+            ended(pids[0], left)
+        os.killpg(process.pid, signal.SIGKILL)
+    process.wait()
+
+
+def running(group: int) -> list[int]:
+    """The processes of the group that have not ended."""
+    pids = []
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        with suppress(FileNotFoundError, ProcessLookupError):
+            # The command name sits in parentheses and may hold any byte; the state, the parent and the group follow it.
+            state, _, of = stat.read_bytes().rsplit(b")", 1)[1].split()[:3]
+            if int(of) == group and state != b"Z":
+                pids.append(int(stat.parent.name))
+    return pids
+
+
+def ended(pid: int, within: float) -> bool:
+    """Whether the process has ended, waiting up to that many seconds for it."""
+    ready = [pid]
+    with suppress(ProcessLookupError), open(os.pidfd_open(pid)) as process:
+        ready = select.select([process], [], [], max(0, within))[0]
+    return bool(ready)
 
 
 def tail(log: Path) -> str:
     return "\n".join(log.read_text(errors="replace").splitlines()[-TAIL:])
-
-
-def must(*args: str, cwd: Path | str | None = None) -> str:
-    """The output of a git command that fails only where the repo is broken: git says how, and the call ends there."""
-    return subprocess.run(["git", *args], cwd=cwd, stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
-
-
-def git(*args: str, cwd: Path | str | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
 
 
 if __name__ == "__main__":

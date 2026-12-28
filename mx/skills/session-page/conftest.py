@@ -1,32 +1,39 @@
-"""What the session page's checks share: a session someone is sitting at whose prose reviewer is
-stubbed, and the worked example the seams read. The reviewer stub sits at `turn_review.review`, the
-one call that reaches a model."""
+"""What the session page's checks share: a session someone is sitting at whose narrator is
+stubbed, and the worked example the seams read. The stubs sit at `model_call.answer` and
+`earlier.ask`, the two calls that reach a model, and where a hook starts a process that makes one."""
 
 import json
 import os
 import shutil
 import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 
-import turn_review
-from session_checks import BEFORE_IT, SESSION, SPOKEN_AFTER, UNATTENDED
-from session_page import ACCOUNT_VARIABLE, AGENT_REPO, pages_directory
+import earlier
+import live_hook
+import model_call
+import session_log
+from session_checks import ACCOUNT_VARIABLE, BEFORE_IT, SESSION, SPOKEN_AFTER, UNATTENDED, unreachable
+from session_page import AGENT_REPO, pages_directory
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
 @pytest.fixture(autouse=True)
 def attended(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """Every check is a turn of a session someone is sitting at, whose record the prose
-    reviewer finds nothing in unless the check says otherwise: no check spends a model call. The
+    """Every check is a turn of a session someone is sitting at, and one that
+    reaches a model without a stand-in of its own fails: no check spends a model call. The
     log is the check's own, and handed back."""
     for marker in UNATTENDED:
         monkeypatch.delenv(marker, raising=False)
-    monkeypatch.setattr(turn_review, "review", lambda system, prompt, schema=None, site="": [])
-    monkeypatch.setattr(turn_review, "LOG", tmp_path / "session-page.jsonl")
-    return turn_review.LOG
+    monkeypatch.setattr(model_call, "answer", unreachable)
+    monkeypatch.setattr(earlier, "ask", unreachable)
+    monkeypatch.setattr(earlier, "LOGS", tmp_path / "earlier-sessions")
+    monkeypatch.setattr(live_hook, "ask_now_line", lambda *_: None)
+    monkeypatch.setattr(session_log, "LOG", tmp_path / "session-page.jsonl")
+    return session_log.LOG
 
 
 @pytest.fixture(autouse=True)
@@ -37,8 +44,21 @@ def registry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     config = tmp_path / "claude-config"
     (config / "sessions").mkdir(parents=True)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))  # where the sessions of other base harnesses are kept
     monkeypatch.delenv(ACCOUNT_VARIABLE, raising=False)
     return config / "sessions"
+
+
+@pytest.fixture
+def clock_in() -> Iterator[Callable[[str], None]]:
+    """Sets the local clock to a timezone until the check ends."""
+    with pytest.MonkeyPatch.context() as patch:
+        def set_to(zone: str) -> None:
+            patch.setenv("TZ", zone)
+            time.tzset()
+
+        yield set_to
+    time.tzset()
 
 
 @pytest.fixture

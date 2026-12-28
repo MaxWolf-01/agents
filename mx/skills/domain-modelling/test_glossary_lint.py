@@ -62,6 +62,7 @@ def test_a_definition_ends_at_the_blank_line(tmp_path):
     assert kinds(tmp_path, text) == []
 
 
+@pytest.mark.starts_process
 def test_the_command_fails_on_a_finding_naming_its_file_line_and_term_and_passes_a_clean_glossary(tmp_path):
     (tmp_path / "GLOSSARY.md").write_text("## Language\n\n**Clean**:\nA tight one.\n\n**Chatty**:\nOne. Two. Three.\n")
     done = subprocess.run([str(COMMAND)], cwd=tmp_path, capture_output=True, text=True, timeout=120)

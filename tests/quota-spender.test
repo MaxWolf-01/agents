@@ -1,0 +1,137 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["tyro"]
+# ///
+"""The quota spender's parts are joined: the controller as a process, on a stub API and a stub hypervisor in a scratch
+HOME, tells of two accounts' weeks, wakes on a pause, finds the drain's tickets in a real agent repo, and says off when
+stopped. What it decides is test_quota_spender.py's."""
+
+import http.server
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check import ROOT_BIN, bin_module, check, finish, settles, uv_homes
+
+qs = bin_module("quota-spender", where=ROOT_BIN)
+t = Path(tempfile.mkdtemp())
+reset = int(time.time() + 10 * 3600) // 60 * 60
+drain, beta = (qs.drain_id(account, qs.iso(reset)) for account in ("alpha", "beta"))
+
+# The agent repo: ticket a filed for alpha's drain, b filed by hand and edited by a commit carrying the drain's trailer.
+agent = t / "code" / "agent"
+git = lambda *a: subprocess.run(["git", "-C", str(agent), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True,
+                                capture_output=True)
+(agent / "tickets").mkdir(parents=True)
+git("init", "-q")
+for slug, text, trailer in (("a", "a", f"\n\nUsage-drain: {drain}"), ("b", "b", ""), ("b", "criteria", f"\n\nUsage-drain: {drain}")):
+    (agent / "tickets" / f"{slug}.md").write_text(text)
+    git("add", ".")
+    git("commit", "-q", "-m", f"{text}{trailer}")
+runs = t / "runs.jsonl"
+runs.write_text("".join(json.dumps({"at": qs.iso(reset), "repo": "code", "ticket": slug, "tokens": {"input": 1_000_000}}) + "\n"
+                        for slug in "ab"))
+
+# alpha's week is at 50%, behind the line at 94%; beta's at 95%, past it.
+used = {"Bearer tok-alpha": "0.5", "Bearer tok-beta": "0.95"}
+asked = []
+
+
+class Anthropic(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        asked.append((self.headers["authorization"], self.headers["anthropic-beta"], body["model"], body["max_tokens"]))
+        self.send_response(200)
+        self.send_header("anthropic-ratelimit-unified-7d-utilization", used[self.headers["authorization"]])
+        self.send_header("anthropic-ratelimit-unified-7d-reset", str(reset))
+        self.send_header("content-type", "application/json")
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+    def log_message(self, *_):
+        pass
+
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Anthropic)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+
+home, stubs, state_dir = t / "home", t / "stubs", t / "state"
+core = home / ".dotfiles/nix/home/claude-accounts.sh"
+core.parent.mkdir(parents=True)
+core.write_text('claude_account_token() { echo "tok-$1"; }\n')
+stubs.mkdir()
+# The stub hypervisor: each message a line of $t/told.
+(stubs / "hv-tell").write_text(f"""#!/bin/sh
+tr '\\n' ' ' >> {t / "told"}; echo >> {t / "told"}
+""")
+(stubs / "hv-tell").chmod(0o755)
+(t / "accounts.toml").write_text('accounts = ["alpha", "beta"]\n')
+(t / "settings.toml").write_text(f'agent_repos = ["{agent}"]\nruns_log = "{runs}"\n')
+env = os.environ | uv_homes() | {"HOME": str(home), "PATH": f"{stubs}:{os.environ['PATH']}", "QUOTA_SPENDER_DIR": str(state_dir),
+                         "XDG_STATE_HOME": str(t / "xdg"),
+                         "QUOTA_SPENDER_API": f"http://127.0.0.1:{server.server_port}",
+                         "QUOTA_SPENDER_TELL": str(stubs / "hv-tell"),
+                         "QUOTA_SPENDER_ACCOUNTS": str(t / "accounts.toml")}
+
+
+def spender(*args):
+    return subprocess.run([str(ROOT_BIN / "quota-spender"), *args], env=env, capture_output=True, text=True, timeout=60,
+                          check=False)
+
+
+def state():
+    try:
+        return json.loads((state_dir / "state.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def told_lines():
+    try:
+        return (t / "told").read_text().splitlines()
+    except OSError:
+        return []
+
+
+def accounts(*keys):
+    return [tuple(a.get(k) for k in keys) for a in state().get("accounts", [])]
+
+
+controller = subprocess.Popen([str(ROOT_BIN / "quota-spender"), "run", "--settings", str(t / "settings.toml")], env=env,
+                              stdout=(t / "controller.log").open("w"), stderr=subprocess.STDOUT,
+                              start_new_session=True)
+try:
+    settles("ten hours before the reset, the account behind the line spends its drain, the one past it is armed",
+            [("alpha", "spending", drain), ("beta", "armed", beta)], lambda: accounts("account", "mode", "drain"), within=30)
+    check("the hypervisor is told what is spendable, on which account, and nothing of the other", (1, True),
+          (len(told_lines()), f"Usage drain {drain}: 44 points of the alpha account's week" in "".join(told_lines())))
+    check("each week was read on its own account's setup-token, one token of haiku, as Claude Code's OAuth client",
+          [("Bearer tok-alpha", "oauth-2025-04-20", "claude-haiku-5-5", 1),
+           ("Bearer tok-beta", "oauth-2025-04-20", "claude-haiku-5-5", 1)], asked)
+    spender("pause", "run")
+    settles("a pause wakes the controller, five minutes before its next poll, and holds for every account",
+            ("paused", [("paused",), ("paused",)]), lambda: (state().get("mode"), accounts("mode")))
+    check("and the hypervisor is told to stop the drain's runs", True, "stop its live runs resumably" in told_lines()[-1])
+    burn = json.loads(spender("burn", "--json", "--settings", str(t / "settings.toml")).stdout)
+    check("burn has a drain per account, with the runs on the ticket filed for it, not on one only edited for it",
+          [("alpha", drain, ["a"]), ("beta", beta, [])],
+          [(r["account"], r["drain"], [x["ticket"] for x in r["tickets"]]) for r in burn])
+    controller.send_signal(signal.SIGTERM)
+    controller.wait(timeout=60)
+    check("stopped, the controller and each account say off", ("off", [("off",), ("off",)]),
+          (state().get("mode"), accounts("mode")))
+finally:
+    if controller.poll() is None:
+        os.killpg(controller.pid, signal.SIGKILL)
+    server.shutdown()
+    print((t / "controller.log").read_text())
+
+finish()

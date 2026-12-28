@@ -1,6 +1,6 @@
 # A workflow retro: go deep
 
-You run the go-deep stage of a workflow retro over max's Claude Code sessions from {{since}} to {{until}}, for the repo `{{repo}}`. Its job is depth: a few patterns traced to the lines that produce them, with a fix at the cause for each; a search of the whole period for the retro's leading words; and a reading of what auto mode's classifier blocked that max wanted, and let through that he did not. max found the first retro's broad, ranked list of findings mostly noise, and used only its two deep-dives.
+You run the go-deep stage of a workflow retro over the user's sessions from {{since}} to {{until}}, for the repo `{{repo}}`. Its job is depth: a few patterns traced to the lines that produce them, with a fix at the cause for each; a search of the whole period for the retro's leading words; and a reading of what agents asked the user needlessly, and did unasked that the user did not want.
 
 {{focus}}
 
@@ -12,36 +12,36 @@ You may read the repos below and run git's read commands in them as `git -C <rep
 
 ## Steps
 
-1. Pick the patterns: one to three, by the weighing, from the fresh notes and the standing findings that recurred or came back. A focus max named is one of them. A pattern stage 2 saw in several of the period's sessions outranks one seen once, and one the older sample shows too is no new one, and one that cost max outranks one that cost an agent the same.
-2. Spawn, in parallel, one subagent per pattern, one for the leading words and one for the permissions, each with its prompt below and the paths it needs.
-3. When they return, check each wrote its file; spawn a fresh one for any that did not.
+1. Pick the patterns: one to three, by the weighing, from the fresh notes and the standing findings that recurred or came back. A focus the user named is one of them. A pattern stage 2 saw in several of the period's sessions outranks one seen once, and one the older sample shows too is no new one, and one that cost the user outranks one that cost an agent the same.
+2. Start one reader per pattern, one for the leading words and one for the permissions, as Readers below says, each at {{effort}} effort, following its prompt below, with the paths it needs.
+3. When they have ended, check each wrote its file; start a fresh reader for any that did not.
 
-The stage is done when `deep/` holds a file per pattern, `deep/leading-words.md`, `deep/permissions.md` and `deep/critique.md`.
+The stage is done when `deep/` holds a file per pattern, `deep/leading-words.md` and `deep/permissions.md`.
 
+{{readers}}
 ## A deep-dive's prompt
 
 Pattern: <the pattern, and the notes and follow-up sections it comes from>. Write `{{run}}/deep/<a slug for the pattern>.md`.
 
 Read the sources qualitatively, past the notes: the digests the pattern shows in, the git history of what produces it, the skill text and scripts in the agents repo. Find where it happens and where it does not, and what differs. Trace it to its cause: the skill line, script, check, hook or config that produces it, by path and line, with the commit that added it and the failure that commit names, or the habit when no line produces it. Then propose the fix at that cause that leaves the least to keep up: a deletion or a narrowing first; a mechanism only where the pattern recurs and no deletion or narrowing would hold, with its upkeep named. Weigh it as REPORT.md's weighing says.
 
-The file: the pattern in a sentence; how often and where, with quotes, each with its source and absolute date; the cause; the proposal, naming what it deletes or narrows and where it lands; the weighing; and what you could not settle. Reply with the file's path alone.
+The file: the pattern in a sentence; how often and where, with quotes, each with its source and absolute date; the cause; the proposal, naming what it deletes or narrows and where it lands; the weighing; and what you could not settle. Name the file's path in your report.
 
 ## The leading words' prompt
 
 Write `{{run}}/deep/leading-words.md`.
 
-`{{skills}}/retro/LEADING-WORDS.md` holds the retro's leading words and max's questions, which the readers of stage 2 were not given. Search the whole period for what each word names and for each question's answer, in the data the question names: read every file in `notes/`, and search the digests in `sessions/`, the older sample's in `sample/` and the records in `git/` for their signs, reading the passages a search finds rather than every digest whole. A word or a question is a lead, never a quota: report what the period shows and leave out one it does not show.
+`{{skills}}/retro/LEADING-WORDS.md` holds the retro's leading words and the user's questions, which the readers of stage 2 were not given. Search the whole period for what each word names and for each question's answer, in the data the question names: read every file in `notes/`, and search the digests in `sessions/`, the older sample's in `sample/` and the records in `git/` for their signs, reading the passages a search finds rather than every digest whole. A word or a question is a lead, never a quota: report what the period shows and leave out one it does not show.
 
-The file: a section per word and per question the period shows, a question's under its number and its text, each instance with what happened, a quote with its source and absolute date, and its cause where you can tell; whether the older sample shows it too; and, last, what recurs across words and questions. Reply with the file's path alone.
+The file: a section per word and per question the period shows, a question's under its number and its text, each instance with what happened, a quote with its source and absolute date, and its cause where you can tell; whether the older sample shows it too; and, last, what recurs across words and questions. Name the file's path in your report.
 
 ## The permissions' prompt
 
-Write `{{run}}/deep/permissions.md`, and `{{run}}/deep/auto-mode.json` for the critique, which writes `{{run}}/deep/critique.md`.
+Write `{{run}}/deep/permissions.md`.
 
-Read `{{skills}}/retro/PERMISSIONS.md`: the permission data, the two directions the classifier errs in, and the shape of an entry. Then:
+Read `{{skills}}/retro/PERMISSIONS.md`: the permission data, the two directions the policy errs in, and where a remedy goes. Then:
 
-1. Find the period's false blocks and false allows. Read every `! DENIED` line in `sessions/`, each with the turns around it, so what max did next is in view; then the `[classifier allowed]` calls max's next turn stopped, undid or corrected, and the incidents nothing blocked, found in what he said after them. Read each profile's `rules.json` and `auto-mode.json`.
-2. Group the false blocks by what the classifier lacked (the rule that fired, the fact it did not have) and the false allows by the class of action, and word an entry per group. Done when every event you found is in a group, or named as one a single entry would overfit to.
-3. Write the entries into `deep/auto-mode.json` in the shape a settings file's `autoMode` takes, `{"allow": [...], "soft_deny": [...]}`, each section a list of entries: without `$defaults`, which the critique adds itself, and without a section you have no entry for, `{}` where you have none at all. Then run `{{critique}}`, written exactly so, which is the one command besides git's reads you may run. It writes what `claude auto-mode critique` found into `deep/critique.md`. Rework an entry the critique shows too wide, too narrow or unclear, and run it again; where it printed no critique, run it once more.
+1. Find the period's steps asked about needlessly and steps taken wrongly. Read every ask before a step and every `! DENIED` line in `sessions/`, each with the turns around it, so what the user did next is in view; then the steps the user's next turn stopped, undid or corrected, and the incidents, found in what the user said after them.
+2. Group them by what the agent lacked: a look it did not take, a fact no look shows, or a line of the policy it read wrongly. Word a remedy per group. Done when every event you found is in a group, or named as one a single remedy would overfit to.
 
-The file: a section per direction, each entry with its section of `autoMode`, its text whole, the events it would have changed (each with a quote, its source and absolute date), how often, and what the critique found of it and what you changed in answer; then the events left out of any entry, and why. Where the critique printed none, say the entries go to max unchecked. Reply with the file's path alone.
+The file: a section per direction, each remedy with where it goes, its text whole, the events it would have changed (each with a quote, its source and absolute date) and how often; then the events left out of any remedy, and why. Name the file's path in your report.

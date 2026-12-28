@@ -24,7 +24,7 @@ Vocabulary: `.scratch/` → `agent/`, `/skill` → `/mx:skill`, `docs/adr/` → 
 
 ### Mapping (mx ← upstream)
 
-Same-named: grilling, code-review, codebase-design, diagnosing-bugs, improve-codebase-architecture, prototype, research, handoff, wait-what, to-questionnaire, wizard, writing-for-agents.
+Same-named: grilling, code-review, codebase-design, diagnosing-bugs, improve-codebase-architecture, prototype, research, handoff, wait-what, to-questionnaire, writing-for-agents.
 
 Dissolved:
 - implement → the worker contract in `mx/skills/dispatch/worker-prompt.md`, which every ticket worker starts with; upstream changes to implement's process map onto that prompt, its review hand-off onto code-review.
@@ -32,20 +32,21 @@ Dissolved:
 - to-spec → grilling writes the design into the ticket round by round; upstream changes to to-spec's design sections map onto `mx/skills/grilling/DESIGN.md`, to its frontmatter or section order onto `mx/skills/tracker/SKILL.md`'s The ticket file, and to its process onto grilling's rounds.
 - to-tickets → cutting a ticket into child tickets, `mx/skills/tracker/SLICING.md`; upstream changes to its slicing rules map there.
 - wayfinder → grilling spans sessions through child tickets the user is in the loop for; upstream changes to wayfinder's map body map onto `mx/skills/tracker/SKILL.md`'s The ticket file for the shape and `mx/skills/grilling/DESIGN.md` for the design sections, to its charting or work-through process onto grilling's Across sessions. Its ticket types map onto nothing: mx has one kind of ticket.
-- ask-matt → the routing paragraphs of `claude/CLAUDE.md`'s workflow block, copied for workers into `mx/skills/dispatch/worker-prompt.md`; upstream changes to its routing map there, to a step's detail onto the skill that owns the step.
+- ask-matt → the routing paragraphs of the workflow block of `base-harness/AGENTS.md`, copied for workers into `mx/skills/dispatch/worker-prompt.md`; upstream changes to its routing map there, to a step's detail onto the skill that owns the step.
 
 Renamed:
 - testing ← tdd (red-green is no longer the frame: upstream changes to tdd's loop map onto diagnosing-bugs' regression test, its test-quality material onto `code-review/TEST-SMELLS.md`)
 - domain-modelling ← domain-modeling
+- walkthrough ← wizard (the agent walks the user through in the chat; a script only where no agent is there, so upstream changes to the template map onto nothing)
 - tracker ← the one-file-per-ticket local tracker conventions (upstream folded these into setup-matt-pocock-skills)
 
 Everything else upstream is unadopted; flag interesting new skills, don't auto-adopt them.
 
 ## Cursor's pstack
 
-`https://github.com/cursor/plugins`, the path `pstack/` alone (MIT, Lauren Tan). **Baseline**: `e1cc031` (2026-11-16).
+`https://github.com/cursor/plugins`, the path `pstack/` alone (MIT, Lauren Tan). **Baseline**: `aa9d1df` (2026-12-03).
 
-Vocabulary: a playbook of `/poteto-mode` → an mx skill or flow (`claude/CLAUDE.md`'s workflow block routes); a `principle-*` skill → an mx skill or a line of `PRINCIPLES.md`; Cursor's subagents and model roles → `/mx:dispatch` and the Agent tool.
+Vocabulary: a playbook of `/poteto-mode` → an mx skill or flow (the workflow block of `base-harness/AGENTS.md` routes); a `principle-*` skill → an mx skill or a line of `PRINCIPLES.md`; Cursor's subagents and model roles → `/mx:dispatch` and `spawn`.
 
 ### Mapping (mx ← upstream)
 

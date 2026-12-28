@@ -269,8 +269,7 @@ class Session:
     name: str
     """Its short name in Claude Code's registry, `<repo>-<n>`."""
     status: str
-    """The registry's: idle, busy, waiting on something in the terminal, or shell (idle with a command it left
-    running in the background)."""
+    """The registry's: idle, busy, or waiting on something in the terminal."""
     tickets: tuple[str, ...]
     """The tickets it filed or committed on, which give its unit a tree on the rail."""
     title: str
@@ -287,7 +286,7 @@ class Session:
     handoff: tuple[str, str] | None = None
     """Its continuation handoff, committed after its last prompt, so fresh: the file's slug and its body."""
     runs: tuple[tuple[str, str], ...] = ()
-    """What its last turn left running in the background, which no task notification has ended: description, command."""
+    """The jobs its last turn left running: name, command."""
     continues: "Session | None" = None
     """The session whose continuation handoff it picked up, which its page links as the previous one."""
     running: bool = True
@@ -416,8 +415,8 @@ date: {date}
 )
 
 IMPORT = Session(
-    id="8a1d5e07-3c92-4f6b-b2e8-71c94d0a5e26", name="ledger-11", status="shell", context=(63, 126_000),
-    runs=(("wait for the wave-2 workers to land", "dispatch-ctl wait map-columns-to-fields duplicate-rule"),),
+    id="8a1d5e07-3c92-4f6b-b2e8-71c94d0a5e26", name="ledger-11", status="idle", context=(63, 126_000),
+    runs=(("wave-2", "dispatch-ctl wait map-columns-to-fields duplicate-rule"),),
     tickets=("csv-import", "upload-and-parse-report", "map-columns-to-fields", "duplicate-rule", "commit-the-import"),
     title="CSV import: wave 2, mapping columns and the duplicate rule",
     opens=("show/csv-import/waves.html",),
@@ -524,10 +523,7 @@ FRONT = "show/share-a-view-by-link/link-resolves.html"  # the page the shot brin
 
 SHOW_HEAD = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>{title}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400;1,6..72,600&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<style>{tokens}
+<style>{house}
   body {{ font-size: 18px; padding: 24px 28px 40px; }}
   h1 {{ font-size: 1.35rem; line-height: 1.3; margin: 0 0 4px; color: var(--strong); font-weight: 600; }}
   .meta {{ font: 14px/1.5 var(--font-mono); color: var(--muted); margin: 0 0 18px; }}
@@ -574,7 +570,7 @@ def lane(x: int, tag: str, head: str, steps: list[list[str]], pick: bool) -> str
     return "".join(out)
 
 
-LINK_RESOLVES = SHOW_HEAD.format(title="How a shared link resolves", tokens="__TOKENS__") + """
+LINK_RESOLVES = SHOW_HEAD.format(title="How a shared link resolves", house="__HOUSE__") + """
 <h1>How a shared link resolves</h1>
 <p class="meta">share-a-view-by-link · Q1, the two answers side by side</p>
 <svg viewBox="0 0 520 430" role="img" aria-label="Two flows from the sender's share to what the reader sees">
@@ -603,7 +599,7 @@ was the moment Sam shared it.</p>
 </body></html>
 """
 
-WHAT_A_VIEW_HOLDS = SHOW_HEAD.format(title="What a view holds", tokens="__TOKENS__") + """
+WHAT_A_VIEW_HOLDS = SHOW_HEAD.format(title="What a view holds", house="__HOUSE__") + """
 <h1>What a view holds</h1>
 <p class="meta">saved-views · Q1 and Q2</p>
 <table>
@@ -616,7 +612,7 @@ WHAT_A_VIEW_HOLDS = SHOW_HEAD.format(title="What a view holds", tokens="__TOKENS
 </body></html>
 """
 
-WAVES = SHOW_HEAD.format(title="csv-import waves", tokens="__TOKENS__") + """
+WAVES = SHOW_HEAD.format(title="csv-import waves", house="__HOUSE__") + """
 <h1>The csv-import waves</h1>
 <p class="meta">csv-import · dispatch</p>
 <table>
@@ -628,7 +624,7 @@ WAVES = SHOW_HEAD.format(title="csv-import waves", tokens="__TOKENS__") + """
 </body></html>
 """
 
-RUNS = SHOW_HEAD.format(title="Four hundred runs", tokens="__TOKENS__") + """
+RUNS = SHOW_HEAD.format(title="Four hundred runs", house="__HOUSE__") + """
 <h1>Four hundred runs under load</h1>
 <p class="meta">flaky-upload-test</p>
 <table>
@@ -639,7 +635,7 @@ RUNS = SHOW_HEAD.format(title="Four hundred runs", tokens="__TOKENS__") + """
 </body></html>
 """
 
-THREE_CHARTS = SHOW_HEAD.format(title="Three charts", tokens="__TOKENS__") + """
+THREE_CHARTS = SHOW_HEAD.format(title="Three charts", house="__HOUSE__") + """
 <h1>Three ways to draw a month against its budget</h1>
 <p class="meta">budget-chart · September</p>
 <p>Bars against a budget line; a bullet per category; the month's running total against the budget's.</p>
@@ -654,5 +650,5 @@ PAGES = {
     "show/budget-chart/three-charts.html": THREE_CHARTS,
 }
 
-# What the statusline last read of the account's rate limits: percent used, and hours until the window resets.
-USAGE = {"five_hour": (34, 2.2), "seven_day": (58, 76)}
+# What the statusline last read of the account's week: percent used, and hours until it resets.
+WEEK = (58, 76)

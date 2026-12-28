@@ -1,5 +1,5 @@
 """What the session page's checks share beside their fixtures: the worked example's session,
-the markers of a session nobody is sitting at, a turn that wrote no record, a reviewer no check may
+the markers of a session nobody is sitting at, a turn that wrote no record, a model no check may
 reach, sessions drawn as data with the records they are written as, the page as the values it
 formats and its HTML read back by anchor, and the hooks' payloads and cases.
 
@@ -24,6 +24,8 @@ SESSION = "e5ca76dc-3093-419b-aa93-b8eb8f35811f"  # the session the worked examp
 # the sessions the hooks leave alone are marked in the environment, and the suite runs in one of
 # them whenever a dispatched worker verifies its branch
 UNATTENDED = ("DISPATCH_WORKLOG", "CLAUDE_CODE_SESSION_ATTENDED")
+# What max's `claude` wrapper names the account a session runs on in.
+ACCOUNT_VARIABLE = "CLAUDE_ACCOUNT"
 
 # The worked example's transcript ends with record 4's Write call, after the last prompt: that
 # turn wrote its record. A prompt after it, with the records last touched before it, is a turn
@@ -35,10 +37,9 @@ BEFORE_IT = datetime(2026, 9, 23, 1, 31, tzinfo=UTC).timestamp()
 RECORD_05 = "---\ndate: 2026-09-23\n---\n\n# Round 4\n\n## Details\n\nThe second bank.\n"
 
 
-def unreachable(system: str, prompt: str, schema: dict | None = None, site: str = "") -> list[dict]:
-    """A reviewer stand-in for a check where no model call may be made. It fails the check through
-    `pytest.fail`, which the review's fail-open handler does not catch."""
-    pytest.fail("the reviewer was called where no model call may be made")
+def unreachable(*prompts: str, **call: object) -> str:
+    """A stand-in for a model in a check where no model call may be made."""
+    pytest.fail("a model was called where no model call may be made")
 
 
 # ---- sessions drawn as data ------------------------------------------------
@@ -212,6 +213,11 @@ def turns_on(page: str) -> dict[str, str]:
     return {anchor: text_of(turn) for anchor, turn in elements(page, TURN_ANCHOR).items()}
 
 
+def answered_rows(page: str) -> list[str]:
+    """The rows the page lists as answered, the ones an item still waiting keeps hidden left out."""
+    return [row for tag, row in re.findall(r'<div ([^>]*\bclass="t-row past\b[^>]*)>(.*?)</div>', page, re.S) if not re.search(r"\shidden\b", tag)]
+
+
 def view_of(directory: Path, transcript: Path) -> View:
     """The page `render_session` renders for the session, as the values it formats."""
     return view(read_session(directory, transcript))
@@ -259,12 +265,12 @@ def payload(directory: Path, transcript: Path, reply: str = "", **rest: object) 
 
 # A clause asking the recap to name or list questions, as the recap rule once did: "each open
 # question named by what it decides". A send-back's own wording is its last line, under the
-# reader's error or the review's findings it carries.
+# reader's error it carries.
 LISTS_A_QUESTION = re.compile(r"\b(?:each|every|name|names|named|list|lists)\b[^;]*\bquestions?\b")
 
 
 def logged(log: Path, key: str) -> list[dict]:
-    """The log's lines that carry `key`: `decision` the review's, `verb` the hook's."""
+    """The log's lines that carry `key`: `narrated` the narrator's, `verb` the hook's."""
     lines = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     return [entry for entry in lines if key in entry]
 
@@ -329,11 +335,13 @@ UNPARSEABLE = {
     "frontmatter with no date": ("04.md", "---\nanswered: {}\n---\n\n# Round 3\n\n## Details\n\nThe round.\n", 2),
     "a second headline": ("04.md", f"{ROUND_3}# Round 3, again\n\n## Details\n\nThe round.\n", 7),
     "a section twice": ("04.md", f"{ROUND_3}## Details\n\nThe round.\n\n## Details\n\nAgain.\n", 11),
-    "text between the headline and the first section": ("04.md", f"{ROUND_3}The round.\n\n## Details\n\nThe round.\n", 7),
+    "text before the headline": ("04.md", "---\ndate: 2026-09-23\n---\n\nThe round.\n\n# Round 3\n", 5),
     "frontmatter and nothing else": ("04.md", "---\ndate: 2026-09-23\n---\n\n", None),
     "a second Recap": (
         "04.md", f"{ROUND_3}## Questions\n\n- [Q7] **What reviews the prose?**\n  - Recap: the hook.\n  - Recap: the hook again.\n"
                  "  - (a) A light review.\n  - (b) None.\n", 11),
+    "a second Unblocks": (
+        "04.md", f"{ROUND_3}## To do\n\n- [A1] **Review devops #3**\n  - Unblocks: the merge.\n  - Unblocks: the release.\n", 11),
     "a question's link that climbs out of the repo": (
         "04.md", f"{ROUND_3}## Questions\n\n- [Q7] **What reviews the prose?**\n  - [The round](../round.html): it\n"
                  "  - (a) A light review.\n  - (b) None.\n", 10),
@@ -405,47 +413,3 @@ TURN_STARTS = {"a finished task": (TASK_DONE,), "a subagent's hand-back": (HANDE
 def appended(transcript: Path, out: Path, *entries: dict) -> Path:
     out.write_text(transcript.read_text() + "".join(json.dumps(e) + "\n" for e in entries))
     return out
-
-
-CATALOGUE_FIXTURE = """# Tells
-
-Prose about the tags.
-
-## Content
-
-- `3` `both` **A rule.** Its first line.
-  Before: "indented continuation". After: "rides with its rule".
-
-- `51` `artifact` **A rule for files only.** Dropped.
-
-## Style
-
-- `13` `chat` **A rule for replies.** Kept.
-"""
-
-RULES_FIXTURE = """# The session page
-
-Prose before the shape.
-
-## The turn record
-
-The shape's prose.
-
-```markdown
----
-date: 2026-09-28
----
-
-# A headline inside the example
-
-## Details
-
-The example's own section.
-```
-
-- A rule about the record.
-
-## Another section
-
-After the shape.
-"""

@@ -29,7 +29,7 @@ import pytest
 from hypothesis import given, strategies as st
 
 import briefing
-from briefing import (CADENCE, DENIED, EFFORT, IDLE, MODEL, PING_CAP, QUIET, TOOLS, UNCHANGED, Briefing, cache_path,
+from briefing import (CADENCE, EFFORT, IDLE, MODEL, PING_CAP, QUIET, UNCHANGED, Briefing, cache_path,
                       on_change, ping)
 
 START = datetime.fromisoformat("2026-09-21T09:00:00+02:00")
@@ -156,6 +156,7 @@ def answered(said: str) -> str:
         {"type": "result", "subtype": "success", "is_error": False, "session_id": "def-456", "result": said}))
 
 
+@pytest.mark.starts_process
 def test_a_ping_the_session_answers_unchanged_keeps_the_briefing_and_spends_a_ping(
     tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -170,7 +171,8 @@ def test_a_ping_the_session_answers_unchanged_keeps_the_briefing_and_spends_a_pi
     assert (said.session, said.last_activity, said.pings) == ("def-456", now, 4)
     run = claude.read_text()
     assert f"--resume {cached.session}" in run, "the ping started a session of its own instead of resuming"
-    assert f"--allowedTools {TOOLS}" in run and f"--disallowedTools {DENIED}" in run, "the unattended run could write"
+    assert ("--tools Read,Grep,Glob,Bash --permission-mode manual "
+            "--allowedTools Read Grep Glob Bash(git log:*) Bash(git show:*) Bash(git diff:*) --verbose") in run, "the unattended run could write"
     # `unattended-launch`: the ruling of 2026-09-26, that the briefing gets none of the machine's
     # settings, CLAUDE.md, output style, hooks, MCP servers, skills or memory. The stub records its
     # arguments joined by spaces, so the empty value of --setting-sources is the doubled space.
@@ -181,6 +183,7 @@ def test_a_ping_the_session_answers_unchanged_keeps_the_briefing_and_spends_a_pi
     assert (logged["site"], logged["session"], logged["end"]) == ("briefing", "def-456", "success"), "the run left no line in the run log"
 
 
+@pytest.mark.starts_process
 def test_a_ping_the_session_answers_with_a_rewrite_replaces_the_briefing(
     tmp_path: Path, path_with: Callable[..., Path]
 ) -> None:
@@ -192,9 +195,13 @@ def test_a_ping_the_session_answers_with_a_rewrite_replaces_the_briefing(
     assert (said.written, said.pings) == (now, 4), "a rewritten briefing is one written now"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("answer, words", [
     ("echo '{\"type\": \"result\", \"is_error\": true}'", None),  # an error that gives no words of its own
     ("echo 'Invalid API key · Please run /login' >&2; exit 1", "Invalid API key"),  # a login that lapsed prints no JSON at all
+    ("""echo '{"type": "system", "prompt_submit_outcome": {"kind": "blocked_by_hook", "reason": "session k7m4x is open"}}'
+        echo '{"type": "result", "session_id": "abc-123", "is_error": false, "result": "blocked by hook", "prompt_ending": {"kind": "blocked_by_hook"}}'""",
+     "session k7m4x is open"),  # its prompt was refused, which claude ends as a success
 ])
 def test_a_ping_the_session_does_not_answer_leaves_the_cache_where_it_is(
     tmp_path: Path, path_with: Callable[..., Path], answer: str, words: str | None
@@ -206,6 +213,7 @@ def test_a_ping_the_session_does_not_answer_leaves_the_cache_where_it_is(
     assert words is None or words in briefing.SILENT, "the page does not say it in the words the run used"
 
 
+@pytest.mark.starts_process
 def test_a_run_that_cannot_start_writes_no_briefing_and_says_why_in_its_own_words(
     tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -216,6 +224,7 @@ def test_a_run_that_cannot_start_writes_no_briefing_and_says_why_in_its_own_word
     assert "No such file or directory" in briefing.SILENT, "the page does not say it in the words the failure used"
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("run", ["first", "ping"])
 def test_a_tracker_state_or_change_note_past_the_argument_limit_reaches_the_model_whole(
     run: str, tmp_path: Path, path_with: Callable[..., Path]
@@ -231,6 +240,8 @@ def test_a_tracker_state_or_change_note_past_the_argument_limit_reaches_the_mode
         said = ping(Briefing("where things stand", START, "abc-123", START, START, 3), told, tmp_path, START + timedelta(minutes=20))
     assert said and said.text == "Two builds wait on your ruling.", briefing.SILENT
     assert told in received.read_text()
+    logged = json.loads((tmp_path / "runs.jsonl").read_text())
+    assert (logged["kind"], logged["because"]) == ("pass-on", "first" if run == "first" else None)
 
 
 def test_the_cache_file_reads_back_what_it_was_written_with(tmp_path: Path) -> None:

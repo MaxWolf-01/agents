@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Usage: tools/with_keyring_bus <command>...
+#
+# Runs <command> with KEYRING_BUS set to the address of a D-Bus that reaches the user's keyring
+# (org.freedesktop.secrets) and no other service of the user's session: xdg-dbus-proxy hides the rest, systemd
+# included. The bus ends with <command>, whose exit status this exits with. Where the bus cannot be started,
+# <command> runs without KEYRING_BUS and stderr says so.
+set -u
+case "${1:---}" in --*) sed -n '2,/^set -u/p' "$0" | sed 's/^# \{0,1\}//;$d'; [ "${1:-}" = --help ] && exit 0; exit 2 ;; esac
+unset KEYRING_BUS
+dir=$(mktemp -d) || exit 1
+user_bus=${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR:-/run/user/$UID}/bus}
+# The proxy writes a byte to --fd once it listens, and ends when the other end of that pipe closes.
+exec {proxy}< <(exec xdg-dbus-proxy --fd=1 "$user_bus" "$dir/bus" --filter --talk=org.freedesktop.secrets)
+pid=$!
+trap 'exec {proxy}<&-; wait "$pid"; rm -rf "$dir"' EXIT
+if read -rN1 -u "$proxy"; then
+    export KEYRING_BUS=unix:path=$dir/bus
+else
+    echo "with_keyring_bus: xdg-dbus-proxy did not start, so there is no KEYRING_BUS" >&2
+fi
+"$@" {proxy}<&-

@@ -13,9 +13,9 @@ import briefing
 from demo_tracker import Demo, build
 
 MODEL_RUNS = Path(__file__).resolve().parents[1] / "model-runs" / "model-runs"
-# What a check may still need: the repo, a script's own run, a browser, and what `model-runs` wraps a
+# What a check may still need: the repo, a script's own run, a browser, a stand-in that stays up, and what `model-runs` wraps a
 # model run with, which it names itself.
-KEPT = tuple(dict.fromkeys(("git", "uv", "chromium", *subprocess.run([str(MODEL_RUNS), "needs"], capture_output=True, text=True, check=True).stdout.split())))
+KEPT = tuple(dict.fromkeys(("git", "uv", "chromium", "tail", *subprocess.run([str(MODEL_RUNS), "needs"], capture_output=True, text=True, check=True).stdout.split())))
 
 
 @pytest.fixture(scope="session")
@@ -35,7 +35,8 @@ def fresh_caches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     and the fixtures hand out a new one of each per check while the process lives on. The run log
     a briefing's model run appends to goes under the check's own directory, never this machine's."""
     board.session_log.cache_clear()
-    board.read_transcript.cache_clear()
+    board.recorded_here.cache_clear()
+    board.told.cache_clear()
     board.toplevel.cache_clear()
     briefing.SILENT = ""  # what the last run of the model said, which the page says once
     monkeypatch.setenv("MODEL_RUNS_LOG", str(tmp_path / "runs.jsonl"))
@@ -45,7 +46,7 @@ def fresh_caches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def transcribed(demo: Demo, monkeypatch: pytest.MonkeyPatch) -> Demo:
     """The demo tracker with its transcripts where this machine keeps its own, so the sessions its
     commits name are ones the board can read a title and a working directory for."""
-    monkeypatch.setattr(board, "TRANSCRIPTS", demo.transcripts)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(demo.transcripts.parent))
     return demo
 
 

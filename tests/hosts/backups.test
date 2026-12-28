@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Run `hosts backups` (mx/bin/hosts) on machines lists of its own. Run it directly; no framework.
+#
+# What a watchdog relies on: each backup is named under the host whose entry lists it; a backup two hosts run is
+# refused, since the watchdog could not tell whose run log to read; and a list that names none is refused rather than
+# answered with nothing, which would read as "no host runs any backup".
+
+set -uo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+
+. "$repo/tests/check.sh"
+
+hosts() { # <machines list as JSON>
+    echo "$1" >"$scratch/machines.json"
+    out=$(MACHINES_FILE="$scratch/machines.json" "$repo/mx/bin/hosts" backups 2>&1)
+    status=$?
+}
+
+hosts '[{"name": "desk", "backups": ["working-rsyncnet", "working-box"]}, {"name": "box", "backups": ["phone-rsyncnet"]},
+        {"name": "vault"}]'
+check "each backup is named under the host whose entry lists it; a host with none runs none" \
+    "0 phone-rsyncnet	box
+working-box	desk
+working-rsyncnet	desk" "$status $out"
+
+hosts '[{"name": "desk", "backups": ["working-rsyncnet", "working-box"]}, {"name": "box", "backups": ["working-box"]}]'
+[ "$status" -eq 2 ] && [[ $out == *"more than one host: working-box"* ]] &&
+    passed "a backup two hosts run is refused, naming it" ||
+    fail "a backup two hosts run is refused, naming it" "$status $out"
+
+hosts '[{"name": "vault", "backups": []}]'
+[ "$status" -eq 2 ] && [[ $out == *"names a backup it runs"* ]] &&
+    passed "a list in which no machine names a backup is refused" ||
+    fail "a list in which no machine names a backup is refused" "$status $out"
+
+rm "$scratch/machines.json"
+out=$(MACHINES_FILE="$scratch/machines.json" "$repo/mx/bin/hosts" backups 2>&1)
+status=$?
+[ "$status" -eq 2 ] && [[ $out == *"no machines list at $scratch/machines.json"* ]] &&
+    passed "no machines list is refused, naming where it was looked for" ||
+    fail "no machines list is refused, naming where it was looked for" "$status $out"
+
+finish

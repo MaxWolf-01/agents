@@ -1,0 +1,842 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]  # diffview's and the session page reader's too, whose modules this loads
+# ///
+"""The container hub: one local server for every page an agent opens, and the one hub tab that shows them, a unit per
+orchestrator.
+
+`container-hub open` (its own --help) hands every page here. A unit is one orchestrator session: a page goes to the unit of the
+session that opened it ($MX_ORIGIN_SESSION, as `container-hub open` passes it), a session page to its own session's,
+and a page no session opened to the loose pages. Every session running on the host is a unit from its start,
+one started in a terminal included, but a dispatched worker's and one nobody types into (an unattended run); until
+it opens a page, its unit holds the stand-in for its session page (below), and it goes once its session ends. A unit is
+labelled by its session's title (its session page's heading, else the title its base harness keeps for it,
+the user's from /rename over its own, else its name in the session registry)
+with what the session is called under it, the code mx gave it (`decisions/0005`), which outlives its
+contexts, and its name in the registry while it runs. One mx keeps no record of has the first 8 characters of its session
+id instead.
+Its detail, beside the rail on hover, adds its tree: the tree of the ticket the session last committed on (its
+`Session:` trailers), else of the ticket a page of it names (`agent/show/<slug>/`, `agent/prototypes/<slug>/`,
+`agent/diffviews/<slug>.html`, `agent/tickets/<slug>.md`), and its whole session id. A click on the tree, the short id
+or the session id copies it (the whole session id for its first 8 characters), and "copied" rises over it, as it does
+over anything a click in the hub tab copies.
+
+The hub tab (`/`) shows every unit, switched between on its rail, whose order nothing but you changes, a click least of
+all. On top are the units pinned to places 1 to 5 (ctrl+alt+p then a number, or the pin on a row), each numbered by its
+place. Under them the other units whose sessions run, in the order the hub first saw them, the oldest first; a new one
+joins at the foot. Only a session blocked in its terminal (red) or with a `--tty` job waiting on you (purple) rises,
+to the top of that list, and goes back to its place once it no longer waits. They are numbered on from the highest
+place pinned. A unit whose session's process has exited leaves the numbers for the ended list, and gets one again
+when the session is resumed; a pinned one keeps its place, ended or not, until it is unpinned.
+Ctrl+alt+d sets the unit you are in aside, and pressed in a unit set aside, brings it back, as the arrow on its row
+does, resuming its session where that was closed: one set aside is out of the numbers and unpinned, under every other
+row, the latest used first, running or ended, until you bring it back, resume it, pin it or send it a prompt. Setting it
+aside closes its session as the ✕ does, its transcript kept for its resume, unless its turn is under way, blocked in its
+terminal or not, or it left a command or an agent running in the background: that one is set aside but left running, the
+hub tab saying what still runs, over its box as the ✕ does, until ctrl+alt+d is pressed again within a few seconds,
+which closes it all the same. Ctrl+alt+shift+d, or the icon on its row, takes a unit set aside off the list on every
+host's hub tab: its row stays a few seconds with the way to put it back, its session page and transcript stay, and the
+search still finds it. It is listed again once put back, brought back or set aside anew. The loose pages, of no session,
+have no number. A unit goes once its tree is retired, or, with no tree, once every page of it is deleted. The hub tab
+groups the unpinned list by project, each group in that order. A view, which each browser profile keeps and the button
+at the search's end opens, can sort it by the latest turn's end or the latest prompt you sent instead, put the sessions
+at work on top, group it by host or not at all, and filter it by host and by project. A click on a section's heading
+folds the section to its heading and the count of its rows, which each browser profile keeps too.
+
+A unit's mark on the rail is its session's state: a turning three-quarter ring while it works (still where motion is
+reduced), red while it is blocked in its terminal, and while it is idle, a filled dot where it needs you, a filled sand
+one where it waits on a run and does not need you, and a hollow one otherwise. Whatever its state, a session with a `job
+run --tty` job of its own running needs you, for the job waits on what you type into it (a password, a PIN, a touch):
+its mark is a purple dot, the job's name under its title and its command in its status line, until the job ends.
+A session whose turn ended with a job of its own still running is idle, waiting on it. A job started as one that runs
+until it is stopped (`job run --until-stopped`: a server, `diffview --watch`) is a watcher, and any other is a run. Only
+a run fills the dot. The session page shows each run at the top of
+its turns, with its name, age and command, and the watchers in one line after them.
+A session's jobs are those it started that still run, and those of an agent spawned for it. The hub asks `job running`
+(`job --help`) for them, of the job state directory of the user it runs as ($JOB_STATE_DIR, else `~/.local/state/jobs`).
+Where that fails or does not answer, the hub tab and the session page say that the jobs could not be read, and why, over
+those last read.
+They stay the session's across a /clear, which gives it another id: a job goes by the process of the session it was
+started in, or for, while that holds a session.
+An idle session needs you when its session page has a question or a to-do
+no later turn answered or superseded, or a turn record written since you last visited its unit; a session idle on a
+worker or a run, whose turns since were chat turns, does not. Its detail on hover holds its status line: the headline of
+its newest turn, a turn record's heading or the first line of a chat turn. Both are read from the session's page
+directory by the session page's own reader. That directory is `<account>/session-pages/<session id>/`, outside every
+checkout, or, for a session whose page an older mx wrote, its agent repo's `sessions/<session id>/`.
+
+The rail's search box (ctrl+alt+f) finds every session a person started, on every host, as fzf finds a line of its
+title and the names it had, what it is called and its ids, a prefix of one of those first: every unit, ended ones
+included, and every other session whose transcript a host keeps, ended, its unit gone or never made; a host that does not answer lists its sessions from
+its copy. Left out are a dispatched worker's session and an SDK's, as from the rail, and one released to another host,
+which that host lists. Enter goes to the one picked. A session no unit holds opens as its unit would, its session page
+or its stand-in, from where it resumes on its owner or forks as any unit does; its unit is kept nowhere, so it is in the
+hub tab while you are in it and the rail stays as it was, until a page opened in it or its resume makes it a unit. Each
+hub reads its transcripts for the search once and keeps what it read under --state, reading on only what was written
+since; a first read of 10 GB takes about half a minute, the search listing meanwhile what it read and how many are left.
+
+The sessions are those of every base harness mx has an adapter for (`mx/adapters/`): the adapter says which run, what each
+is doing, what its transcript says, and the command that starts or resumes one, and names nothing here. A unit's account
+is the directory its session runs under, as its adapter gives it: a profile's, or the one directory of a base harness
+that has no profiles. A click on an
+account's name among the limits, or Enter or Space on it, hides the account, and another shows it again; each browser
+profile keeps its own choice, and leaves a hidden account's units out of everything but the hub's state.
+
+Membership, minimized pages, visits and dismissals live in one JSON file per unit under --state, and beside them which
+mx each running session had a reload typed in for (below) in `reloaded.json`, what the last start picked in
+`last-start.json`, what each peer last answered (below) under `peers/`, the search's index of the transcripts in
+`session-index.json`, and what the hub last read of all the units in `last-read.json.gz`, written as it changes, once a
+minute at most. Everything else is read from disk, so the hub's state can go and only those marks go with it, but
+for one: `fork-sources.json` names the sessions whose transcripts this host keeps only because a fork started from them
+(below), and with it gone the hub takes each for a session of its own, to resume under its id. The hub keeps each unit
+as it last read it, with the stat of every file it read it from, and reads again only the units one of whose files has
+changed. What it read of the transcripts, which only grow, it keeps too, and reads on from.
+
+Every page has a lane, its level of abstraction, from the highest to the lowest: session, concept, output, code. A
+page's lane follows from what it is: a session page goes to session, a diffview page to code, an image to concept, a
+page on another origin to output, any other page in a show directory to concept, and anything else to output. An agent's
+`lane` overrides that, and holds until another names a lane. The hub tab shows a unit's session page in a sidebar of its
+own, its concept and output pages in a pane on the left, and its code in a pane on the right. In the hub tab, ctrl+alt+
++ - # zoom what holds the keyboard, apart from the rest of the tab: the focused page, remembered per page; the session
+sidebar, every unit's session page and its input box at once; the rail. Each sidebar also has − % +: the rail's at its
+foot, the session sidebar's in its session page's bar, beside the session's context use, where the page
+has a bar, else in a row over the page. Each browser profile keeps its own zooms. A unit with nothing open beside its
+session page shows the session page over the workspace's width too.
+
+The sun or moon at the rail's foot (ctrl+alt+shift+i) opens a card of the house's colour schemes, for the hub tab as for
+every page of the house: a pick is kept for its kind of page (the hub, the diffs, the session pages, the boards, the
+reports) in each browser profile, until the card's button uses it on every page. A page in the tab with no pick of day
+or night follows the tab, as does its prefers-color-scheme; the tab with none follows the system. A page rendered by an
+mx that had no schemes gets the tab's `data-theme="day|night"` on its root, at its load and at every switch.
+
+A page on another origin (a running app, a local server) is framed in its pane where it allows framing, and the hub
+tab's keys and link handling do not reach inside it. A page refuses framing by its X-Frame-Options, or by a
+Content-Security-Policy whose frame-ancestors leaves out the hub tab's origin. Such a page is a member all the
+same, though laid out nowhere. Its unit's session page lists it, and a click on its line, or ctrl+alt+shift+w, opens
+it as a browser tab. So does a click on a link to it in the hub tab; an agent opening it opens no tab. The hub asks
+the page at every open, and frames one that does not answer.
+
+A unit's session page is the list of its pages: the artefacts the page's column links, then every page of the unit
+no turn links, which the hub tab adds at the column's end. The hub tab marks each line open, minimized or not opened
+yet. A page the user closes is minimized: it stays a member, and comes back from its line in that list, or when an
+agent opens it again. A unit whose session has rendered no session page yet, and the loose pages, have a stand-in for
+one, served by the hub. It is a page with an empty column, which the hub tab fills the same way. It goes once
+the session page exists.
+
+The board (a tracker's `agent/board.html`) is no page of a unit. Handed to the hub, by an agent or by a link clicked
+in a page, it opens over the hub tab, as ctrl+alt+b does there, and a unit never lists it. Over a unit, the board is
+its tree's. It marks the tickets that are not done among those the session claimed or committed on (its `Session:`
+trailers), and scrolls the first of them into view.
+
+The hub tab's home, shown while no unit is, lists the sessions by project and, as its last entry, the reports: every
+page a scheduled job rewrites and names in its job run log line (`run-log --page`), grouped by the directory it is in.
+Each shows what its headline says (`run-log --headline`), beside what it said when you last looked, its recent changes
+and your looks, and a "seen" button. A page changes when its headline moves, or, with none, at each ok run.
+A click on "seen" is a look, one line in ~/logs/looks.jsonl.
+
+Pages are served from here (`/f/<absolute path>`), so the hub tab shares their origin and reaches into them:
+their links and keys. A link there to a directory, or to a file the hub does not serve to a frame, copies its path instead,
+and looks like the code it is rather than a link; a plain click on inline code copies its text, and one on an image
+not linked elsewhere shows it over the whole tab, zoomed and panned as a figure is, and keeps nothing. A markdown file
+is served rendered, in the house style, its frontmatter shown as the YAML it is; a button at its top right, which shows
+while the pointer is on the page, and the key y copy the file as written. A link to another
+session's session page (a handoff's "continues" or "continued in") takes the tab to that session's unit, as
+/u/<session id> does, and makes it a unit again where it had gone. A diffview page served here saves its comments
+through diffview's own code; `diffview --open`, `--watch` and `--serve` hand their pages here to be served. Worker
+reports and diffviews of nothing but ticket files are for agents and never open.
+
+A unit's session page carries an input box that types into the session's tmux pane, the one the registry names, so
+the user answers a turn where they read it, and the terminal and the hub show one conversation. The text goes in as
+a paste followed by Enter, as if typed there; a pane scrolled up in leaves copy mode first, which would otherwise
+take the Enter. Nothing goes to a session blocked in its terminal (the registry's `waiting`: a permission prompt, a
+question, a dialog), to one whose base harness's screen the hub cannot read, to one that runs in no tmux pane, or to a pane that no longer holds the session's process. What
+the box sent shows at the top of the session page's turns, as the turn under way, until a render of the page shows
+it or the session ends, since the page shows a message only once its turn ends. A file pasted or dropped into the
+box, or into the first prompt of the form that starts a session, is saved under the cache's `container-hub/drops/`
+and its path typed in its place; the session attaches an image's as the image. A message the base harness did not take, though the hub pressed Enter twice, stays in its input box,
+and the box says so; its next send of the same words presses Enter there instead of typing them a second time. What
+is typed in the box and not sent yet is kept by the session's hub, so every browser open on the session shows the same
+words, and a send empties the box in all of them. A browser keeps its own copy only until the hub has it, and a box
+holding words the hub has not got yet is not written over.
+
+Beside the box, jump (ctrl+alt+g) takes you to the session's tmux pane: it moves the tmux client you typed in last to
+that pane, its tmux session and window with it, and leaves raising the terminal's window to you. Close (ctrl+alt+x, or
+the ✕ on the unit's row on the rail, which goes into the unit; then again to confirm) kills every pane that holds one
+of the session's processes, the shell the session was started from included, and with them the shells and agents
+it left running in the background, but not a `job` it started; the transcript stays, and a resume (below) brings the
+session back. On a session at work (blocked in its terminal included, its turn under way) or with something left
+running in the background by its base harness, the first press says what still runs, and only the second kills it; a
+job is no reason for one. Once none of its
+processes runs, its unit goes to the ended ones, as any whose process exited. A session resumed in a second pane while the first still runs shows how many panes it runs in,
+and each jump goes to the next of them. Neither acts on a pane that no longer holds the session's own process; jump
+refuses one with no tmux client attached. So the
+hub runs these in tmux: display-message and capture-pane to read a pane, load-buffer, paste-buffer, delete-buffer and
+send-keys to type into one, list-clients and switch-client to jump, kill-pane to close, and list-sessions,
+show-environment, show-options, new-window, new-session and wait-for to start a session. A pane killed that was its window's
+last takes the window with it, as closing it in tmux would.
+
+The hub tab also starts a session, from a form: on a host, this one or a peer that answers (below), whose hub starts it;
+in a project, on a base harness, under an account, on a model, at an effort, in a permission mode, each but the project defaulting to what
+the last start on that host picked, and with a first prompt where one is given. The projects offered are the directories
+the newest transcripts of sessions a person started ran in, the latest first; any other directory may be typed in. The
+hub picks the session's id and opens a window in the tmux session `hub`, which it makes where there is none. Where no
+tmux server runs, it refuses: `tms` starts one with its saved sessions restored. The window gets the tmux server's
+environment, as one opened in tmux does, and its command is tmux's default shell, interactive, running the base harness
+picked under that id and then itself again: the rc files apply as in a terminal, a shell's own prompt asks in the pane and swallows
+nothing, the window stays a terminal once the session ends, and a tmux save keeps the pane as the session's resume. The
+shell first loads the project's allowed .envrc through direnv's hook, as a terminal opened there would, however long its
+`use nix` takes, and a resume's box or a start's row says so meanwhile; the account stays the one the hub picked. A
+window closed then ends the start, said there. Once the base harness starts, the
+hub waits up to --start-wait seconds for the registry to name the session idle, then types the first prompt as the box
+does. One that picks its sessions' ids itself, at their first prompt, is started with that prompt, and a start on it
+without one is refused. The form closes at its submit, and the start is a row on the rail, where its session will be, saying what its
+host is at, until the session's own row takes its place there; a refused or failed one stays, saying why, until it is
+dismissed. An ended session's row (by its arrow where it is set aside) and its box resume it the same way, under its own
+id, in the directory,
+under the account and on the model, effort and permission mode its newest transcript records; one it does not record is
+the base harness's default, and the box says which. A session is never opened twice: where a window has it, in this
+context or a later one and whatever base harness runs there, a resume, or a move of the context, goes to that window as
+jump does, shows its unit where it has one, and says so; one that went on on another host is shown there, where that
+host answers. A resume is refused, said in the box, while the session's base harness still runs, unregistered, in a window
+the hub started it in, or its shell still loads the project's environment there, and on any host but the session's owner (below). A taken-over session whose
+directory this host lacks resumes in a worktree made there as a fork's is. A start, resume or release runs at a time,
+but for the waits on a new window, its shell loading the project's environment and the base harness registering, during
+which others go ahead; a start waits for the one under way, the rest are refused.
+
+The hub also keeps every session it can type into on the newest mx installed for its account. Where the version mx's own
+hook last recorded for the session is older, or there is none, it types the base harness's reload into the session's pane, once
+per version however often the hub restarts, while the session is idle and its input box empty; never into a dispatched
+worker, which stays on the mx its run started with, nor into a session forked elsewhere (below). The session then loads
+that version's skills and hooks, and mx tells the agent at its next prompt what changed. Each reload typed is a line of
+the hub's log.
+
+A unit's box can also hand its session off to a new session in the same pane, from the session's handoff
+(/mx:handoff). It does so where the session runs idle in a pane the box can type into, in a project with an agent
+repo. A session idle but for a job of its own, or for what its base harness runs in the background for it, counts: a
+/clear keeps those running. The handoff is the one a /clear would hand the new session. It sits in the agent repo of the
+session's working directory, and mx's own hook (`handoff/checkpoint.py`) finds it.
+
+The box offers one of three things, the handoff linked beside it where there is one:
+
+- hand off, while the handoff is fresh. It is fresh while it is committed, unedited since, and last committed after
+  the user's last prompt to the session. A prompt is a line of the session's transcript the user sent; a tool's
+  result, text a hook or a skill put in, and a task notification are none. The rail marks such a session ready to
+  hand off.
+- update handoff, where the handoff is stale.
+- write handoff, where there is none.
+
+A click on update or write types one request, `/mx:handoff` with what to do, and the user reads what the session
+commits before the next click hands off. A click on hand off types `/clear` into the pane. It waits up to --clear-wait
+seconds for the registry entry of the same process to name a new session that is not working, then types `continue`,
+which that session answers by picking the handoff up. Those two lines are all it types.
+What the session's base harness runs in the background ends unheard where that tells only the session the /clear left,
+where nobody sees it: the box says so and hands off at a second click, and the rail does not mark the session ready.
+The box says, beside its offer, which jobs the hand-off carries over: each whose end is told to the new session.
+The line that picks the handoff up names them.
+The new session is a unit from then, its session page a stand-in until it renders one, and the hub tab goes to it; the
+old one is among the ended.
+
+A step is refused, said in the box, and nothing more typed, where the session is working or blocked, its pane no
+longer holds it, its handoff is another or was committed again since the box offered it, or no new session starts in
+time.
+
+The hub listens on a unix socket (--socket) that only its own user can open, and on 127.0.0.1:<port> as well where
+it is given a port, which every user of the host can open. The tools on the host (`container-hub open`, diffview, the Stop
+hook) reach it on the socket, and a browser on another device through `tailscale serve`, which puts the socket on the
+tailnet over HTTPS. The hub knows that address by the X-Forwarded-Host tailscaled sends. Serving a socket takes root.
+Where the hub runs as a user, `tailscale serve` puts its port on the tailnet instead, and --tailnet names that address.
+tailscaled keeps the browser's Host when it forwards to the port, so the hub answers a request there whose Host is that
+address's host. A browser on the host itself uses the port. The hub's --url is the address the tools open and link.
+Who may open the hub over the tailnet is the tailnet policy's to say, and the hub has no login of its own. tailscaled
+also answers the host's own users at its tailnet address, and the tailnet policy does not cover them. A host with users
+other than the hub's needs a firewall rule that keeps them off the port `tailscale serve` uses; pc's is in
+nix/nixos/pc/container-hub.nix.
+
+A hub can relay the hubs of other hosts, its peers (--peer). Each is reached at a unix socket only this user can
+open, such as an ssh forward of the peer's own socket. A peer's API, its event stream and its pages answer here under
+/h/<host>/, as the peer answers them at its own root, so the hub tab shows every host's units from one address and
+acts on each unit through the hub of the host its session runs on. The tab names a unit's host on its row. This hub's
+guards (the Host, the Origin, the token) apply first. The peer then sees the request as one from a page of this hub's
+origin, carrying the peer's own token, which the relay asks the peer for at /api/token, as a local tool may. What a
+peer answered to a GET stays in the relay's memory with its ETag, and asked again the peer sends a body only where it
+changed. The relay keeps what the peer last answered to its rail's index and to each of its units' details on disk too,
+under --state, and reads a unit's details itself where no tab has. Where the peer does not answer, those reads are
+answered from what it kept, marked "unreachable", so the tab shows the peer's units as they were last read and not
+as ended; anything else is refused, saying so. A unit's details are answered so at once, the peer not asked, while its
+index timed out last. A peer that takes the request and says nothing for as long as the
+relay waits, though it answered within the last SILENT_STREAM seconds, is slow, which the mark says, and the tab with
+it, and is waited on longer until it answers in time again; one silent for longer, or whose socket refuses or closes,
+is gone. A dot beside "hub" on the rail is yellow while a peer is slow, and grey while one is gone, its tip
+naming each and why; there is none while every host answers. The peer's event stream then sends one event, {"type": "unreachable", "slow"}, and ends, for the
+tab to open again in a few seconds; a stream that reaches the peer starts with {"type": "reached"}. A stream whose
+peer falls silent for longer than its keepalive takes says the peer is slow in the same event, and goes on, and says
+{"type": "reached"} once the peer speaks again.
+
+A peer that does not answer is read from its session copies too, which `session-copies` pulls to this host (--copies):
+the copy of the peer's sessions run by this hub's own user, as the pull recorded it. Each unit whose session the copy
+holds is marked with how current the copy is: the time of the last pull, and the session's state then, as the copied
+registry entry says it. `ended`, its process had exited, so the copy is complete; `idle`, its turn had ended with
+nothing left running, so it is complete unless someone typed into it since; `working`, any other, so the copy is behind.
+A session that ran at the last pull and that the relay never read is a unit too, read from the copy alone. A file of the
+peer's session page directories is served from the copy, and a page served that way opens with a line saying it is the
+copy.
+
+The hub tab forks such a session onto this host: the transcript is copied among this host's own, under the
+account of the same name, and its base harness forks it in a new tmux window as a start does, under an id
+the hub picks, in the directory the session ran in. Where this host has no such directory, the hub makes one there: a
+worktree of the session's last branch as origin has it, in whichever of this host's repos holds that path. It refuses
+where this host's own branch of that name has commits origin's does not. A directory this host has already it leaves as
+it is, since it may hold this host's own work, and says where it is on another branch or apart from origin's. A copy of
+an ended session forks at once. For any other, the tab asks the user first, naming the pull, and the hub forks only once
+the tab sends that pull's time back. A fork is refused while the peer answers: where the forward to it is up, its
+hub's /.health is asked three times over a few seconds, so a hub that restarts is not taken for a host that is down.
+It is refused too where this host's own transcripts hold the session, unless this host released it. The copy of the transcript a fork started from is never
+resumed here. The fork is a new session, with a session page of its own, whose directory the hub makes holding the fork
+record: which session of which host it forks, and how far into the copy's transcript it started. That page, and its
+stand-in, open with a link to the copy of the forked session's page, which the hub tab follows to that session's unit.
+The fork record travels with the fork's page directory, so the forked session's own host reads it from its copy of this
+one. From then that host's hub marks the session forked, with what its transcript holds past the fork's starting point,
+and types nothing more into it, nor hands it off or resumes it. Until then the relay on the forking host marks it so,
+and refuses typing, hand-off and resume for it.
+
+A session moves to another host under its own id only by a release from its session owner, the host whose own
+transcripts hold it. The hub tab asks the receiving host's hub, which asks the owner's: the owner closes the session's
+panes where it is idle, waits for its process to exit, and writes the release beside its transcript, naming the
+receiving host and carrying the session's unit as the owner kept it. One session at work, blocked in its terminal, with
+something its base harness left running in the background, or running where the hub cannot close it, is refused, saying
+why. So is one, idle or ended, with a job of its own still running, a watcher too, each named, since a job stays on the
+owner and could not tell the session its end on another host; and one whose jobs could not be read. Asked for no session in
+particular, the owner releases every one of its units' sessions that is idle or ended with no job running, and refuses
+each other one, for a host about to shut down. The receiving hub then pulls the owner's copy once more (--pull) and takes over each session
+whose release the copy now holds: the transcript among its own, the page directory into its own
+`session-pages/`, the unit as it was. A release whose pull did not bring it is taken over at the session's resume, from
+whichever pull brought it, while the owner answers or not. The owner shows the session released, and types nothing
+more into it, nor hands it off or resumes it; neither does any host but the one that owns it, which a refused resume
+names. Only a session whose adapter can bring it to another account moves at all. A session released back to the host that released it is that host's again once its copy of the receiver holds
+the later release, and is taken over at its resume. A host that does not answer keeps its sessions: none of them is
+resumed elsewhere under its id, and a fork is the way to go on with one.
+
+Typing, dropping a file, handing off, jumping, closing, starting, resuming, forking and releasing each want the token
+the hub hands to a top-level load of / alone, so a page the hub serves cannot act on a session by fetching their routes.
+It shares the tab's origin all the same, so a page that scripts the tab itself is not stopped; only a page served from
+another origin would be.
+
+The hub runs its own code, diffview's beside it, and, of the mx it ships with, the adapters, the session page's reader and the
+handoff hooks, as they were when it started; that mx's tracker it runs from disk at each ask. An mx installed elsewhere on
+the host is none of it. Within a few seconds of any of them
+changing on disk it runs again, in the same process and on the same sockets. It first finishes its own work for the requests
+under way, such as a hand-off or a paste, and answers other requests meanwhile. An answer still going out to a client, or one
+a peer owes, is cut off after half a second; the peer goes on with what it was asked. A request made as it starts waits for
+the new code, and every event stream is back within a second. The new code answers with each unit as the hub last read it until it has read
+that unit anew, one after another, those heard to have changed first. A hub started any other way, at a boot or after a
+crash, does the same from what the hub before it kept in --state, each session shown running or ended as it is now; with
+nothing kept, or what another version kept, it reads every unit before its first answer. Code that does not compile it leaves on disk, and says so once in its log. The pages' code
+(container-hub.html, diffview.html and the house fonts, tokens and keys it takes in) it reads at every request. Each event stream opens by naming the version of the code a hub tab and a diffview page are served now,
+and names it again once the pages' code changes on disk; a page that runs other code reloads, once that loses nothing
+being typed, and a hub tab's frames reload with it. A diffview page is served on the template on disk, whichever one
+its file was rendered with.
+
+The line the Stop hook prints under a finished turn links the hub tab at that session's unit, /u/<session id> at the
+hub's --url, wherever the hub answers on its socket; where none does, the session page's file:// link.
+The hook also files in the unit, minimized, each file the session page links that the hub would refuse to serve, but
+for one that holds a secret by its place.
+
+The rail shows what the statusline shows: each session's context use where the hub knows it runs, and each limit of each
+account's plan, read from what mx's status line keeps under `~/.local/state/mx/status/`. A session with no file there
+shows none. Each account's week is a ring beside "hub", filled to the share used, the percentage in it; where a plan has
+a week for each of several models, the one used most. A ring that needs you says the time to its reset instead: red
+where the limit is used up, or will be well before its reset at the pace so far; sand, for what is left, where the week
+ends soon with much of it unused, but never on a plan its profile declares shared, nor while the quota spender spends
+it. Any other limit, such as a plan's 5 hours, has a ring only while it is red. A click on the rings (ctrl+alt+shift+u)
+shows every limit, each a meter in the tone of its pace with a tick at the share of its window gone by, where the use
+would stand spread evenly over the window; and under them, while the quota spender runs on a host the hub reads, what it
+is doing (`quota-spender --help`). The keys are behind the ? at the rail's foot (ctrl+alt+?), as a card over the tab.
+
+The homepage draws the agent hours by week that --agent-hours counts: a line per figure, what the hours went on by week
+and by role, or at a click the dollars their tokens cost, what they were for by the last sample sorted
+(--sort-purposes), and the tickets that took the most work in the last 7 days, each a link to its file. The host that
+reads the most homes counts them, each hour anew. Ctrl+alt+y, or a click on "table", turns the charts into tables that
+copy as text with the tickets.
+
+The start form offers the profiles ~/.config/container-hub/profiles.json declares: {"default": NAME, "profiles": {NAME:
+{"dir": its account directory, "paths": [the directories whose projects start under it], "words": [what tells a text
+on the work of the employer whose profile it is, its name alone where left out: mx/skills/handoff/employers.py],
+"colour": blue, violet, cyan, rose or olive, "hidden": whether the form leaves it out}, ...}}, `~` the home directory.
+Without that file, each account directory with sessions is a profile.
+
+Examples:
+
+    container-hub --port 8377
+    container-hub --url https://pc.tail710178.ts.net:8377 --peer zephylux=~/.local/state/container-hub/peers/zephylux.sock
+    container-hub --port 8377 --tailnet https://zephylux.tail710178.ts.net:8377
+    container-hub --socket /tmp/hub.sock --port 18377 --state /tmp/hub-state --copies /tmp/copies
+"""
+
+import atexit
+import fcntl
+import http.client
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from dataclasses import dataclass
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from typing import Callable, Literal
+
+import tyro
+
+HUB = Path(__file__).resolve().parent.parent / "hub"
+sys.path.insert(0, str(HUB.parent))
+sys.dont_write_bytecode = True  # its cache would land in mx's directory
+from hub.loads import load_adapters, load_programs, loaded_from  # noqa: E402
+from hub.unix_http import PeerConnection  # noqa: E402
+if sys.argv[1:2] != ["open"]:  # which reads no session
+    from hub.kept import REVIEW_SAYS
+    from hub.loads import Programs
+    from hub.server import SEND_WAIT, Handler, Hub, Settings, routes_help
+
+
+SOCKET_PATH_MAX = 107
+"""The longest unix socket path, in bytes, that the hub's bind and a client's connect take: sun_path holds 108, and
+each keeps one of them for the terminating NUL."""
+SOCKET = Path(os.environ.get("CONTAINER_HUB_SOCKET") or "~/.local/state/container-hub/hub.sock").expanduser()
+"""Where the hub listens, and where `container-hub open`, diffview and the Stop hook look for it."""
+HOSTNAME = socket.gethostname().split(".")[0]
+
+
+@dataclass
+class Args:
+    socket: Path = SOCKET
+    """Unix socket to listen on, which only this user can open; $CONTAINER_HUB_SOCKET moves it, for the tools too."""
+    port: int | None = None
+    """Port to listen on as well, on 127.0.0.1. Every user of the host can open it, so it is only for a host where all
+    of them are this one."""
+    url: str | None = None
+    """The hub tab's address for a browser on this host's side, which the tools open and link. That is where
+    `tailscale serve` puts the socket, or http://127.0.0.1:<port> by default."""
+    tailnet: str | None = None
+    """Where `tailscale serve` puts the hub's port on the tailnet, on a host whose operator may serve a port but not a
+    socket."""
+    state: Path = Path("~/.local/state/container-hub")
+    """Directory the hub keeps each unit's members and the user's marks in, and the mx reloads it typed."""
+    tmux_socket: Path | None = None
+    """Socket of the tmux server the sessions run under. Unset, tmux's default one ($TMUX_TMPDIR) under the default
+    --state, and `tmux.sock` in the state directory under any other, so a hub previewing a branch types into none of
+    the live sessions."""
+    clear_wait: float = 30.0
+    """Seconds a hand-off waits, after the /clear it typed, for the new session to start."""
+    start_wait: float = 30.0
+    """Seconds a start or a resume waits, after starting it in its new window, for the session to register."""
+    keepalive: float = 15.0
+    """Seconds an event stream goes quiet before the hub sends it a keepalive. A hub tab opens anew a stream that misses
+    three (container-hub-streams.js), so three must outlast the longest a relay waits on a peer (SLOW_READ_WAIT);
+    and a relay takes a peer's stream silent for SILENT_STREAM for gone, so a peer's three stay under that."""
+    host: str = HOSTNAME
+    """This host's name, which the hub tab gives each of its units' rows where it shows more than one host."""
+    peer: tuple[str, ...] = ()
+    """Another host's hub to relay, as <host>=<socket>: the unix socket that reaches that hub, such as an ssh forward
+    of its own socket."""
+    copies: Path = Path("~/.local/share/session-copies")
+    """Where `session-copies` keeps the other hosts' sessions as this host last pulled them, a directory per host."""
+    lifelog: Path | None = None
+    """lifelog's project directory. With it, the hub lists lifelog's appointments, deadlines and follow-ups among what
+    waits on the user. Give it only on the host that holds lifelog's sources: a hub that relays this one shows them."""
+    judgments: Path | None = None
+    """A JSON file of judgments of the queue's items, by item id: {"urgent", "important", "why", "step"}, the grades 0
+    to 3, why the item sits there, and the first small step to start it with. An item's id is <unit key>/<handle> for
+    a session's question or to-do, and life/<id> for a life item as /api/hub lists it. It judges the items of every
+    host a hub tab shows, so give it on one host. The hub reads it again as it changes; an item it does not judge the
+    tab shows as unjudged."""
+    review: bool = False
+    """Start a hub for someone to try on the live sessions: it types into no pane, reloads no session, writes nothing
+    outside a copy of --state made for it and gone once it stops, and says so on every page it serves."""
+    pull: str = ""
+    """The command, as a shell would split it, that pulls the peers' session copies once, which this hub runs once a
+    peer has released sessions to it; with none, they move here at the copies' next pull."""
+    agent_hours: str = ""
+    """The command, as a shell would split it, that prints the agent hours by week as JSON, which the homepage draws; with
+    none, it draws none. The JSON: {"at": epoch seconds, "read": ["<machine>/<user>", ...], "note": how they are counted,
+    "figures": [{"key", "head", "label", "says", "chart": whether to draw it over time, "band": [low key, high key] or
+    null}, ...], "last_7_days": WEEK, "weeks": [WEEK, ...] oldest first, "activity": what the hours went on, {"roles":
+    [{"key", "name"}, ...], "groups": [{"key", "name", "work": false for hours that stood still, "parts": [{"key",
+    "name"}, ...]}, ...], "sleep_known_since": epoch, or null where the hours a host slept through are never known},
+    "cost": what the tokens cost, {"note": what the dollars are, "kinds": [{"key", "name"}, ...] of what a token did,
+    "jobs": [{"role", "name", "hours", "unpriced": those with no price, "dollars" or null, "cost": {kind key:
+    dollars}}, ...] of the last 7 days, the dearest first, "prices": [{"model", "input", "cache_read", "write_5m",
+    "write_1h", "output", "source", "read_on", "long_over", "long_times"}, ...], "unknown": [model with no price,
+    ...]}, "tickets": [{"title", "slug", "repo", "path", "hours", "became"}, ...]}, a WEEK {"from": epoch, "to":
+    epoch, "activity": {role key: {part key: hours}}, "cost": {role key: {kind key: dollars}}, "unpriced": the hours
+    no price is known for, as "activity" has them, and each figure's number under its key}, "agent_hours" and, with
+    "cost", "dollars" among them. Without "activity", it draws the figures and the tickets alone, and without "cost"
+    no dollars."""
+    sort_purposes: str = ""
+    """The command, as a shell would split it, that starts a sorting of a sample of the agents' hours by what they were for
+    and returns at once, which a press on the homepage runs; with none, the homepage has no button for it. Started again
+    before the first says it is running, it has to start no second one. What it sorts is read from
+    ~/.local/state/sort-purposes/state.json, with or without the command, and drawn beside the "activity" of --agent-hours:
+    {"result": {"at", "runs": {"worker": how many, "session": how many}, "cost": USD, "purposes": [{"key", "name", "says"},
+    ...], "hours": {"worker" or "session": {purpose key: hours}}} or null, "failed": {"at", "why"} or null, "running":
+    {"pid", "started": that process's start time in /proc, "at"} or null}, each "at" in epoch seconds."""
+
+
+def main(args: Args, programs: "Programs") -> None:
+    if (handed := os.environ.get(LISTENING, "")).isdigit() and args.port is None:
+        # a hub from before the socket ran this code on its unit's bare argv, handing over its port alone: keep it
+        with socket.socket(fileno=os.dup(int(handed))) as port:
+            args.port = port.getsockname()[1]
+    args.socket = args.socket.expanduser().absolute()
+    settings = settings_of(args)
+    code = own_code(programs)
+    hub = Hub(settings, programs, code)
+    hub.serving.serve_again()
+    hub.handoff.recall_reloads()
+    servers, held = listen(args, hub)
+    hub.units.take_up(held.pop(LAST_READ, None))
+    with hub.disk.reading:
+        hub.disk.watch.start()
+    if hub.units.stale:
+        threading.Thread(target=hub.units.read_anew, daemon=True).start()
+    threading.Thread(target=hub.units.keep_reads, daemon=True).start()
+    threading.Thread(target=watch_disk, args=(hub, code, servers), daemon=True).start()
+    if not settings.review:
+        threading.Thread(target=hub.handoff.keep_plugins_current, daemon=True).start()
+    for server in servers[1:]:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    print(f"container-hub on {args.socket}" + (f" and http://127.0.0.1:{args.port}/" if args.port else "")
+          + f", at {settings.url}/, state in {settings.state}", flush=True)
+    servers[0].serve_forever()  # until the code on disk changes
+    run_again(hub, code, held)
+    sys.exit(1)
+
+
+def settings_of(args: Args) -> "Settings":
+    """What the arguments ask for; exits, saying why, where they ask for no hub that can run."""
+    if args.url is None and args.port is None:
+        sys.exit("container-hub: no address a browser opens the hub at; give it --port, or --url where `tailscale serve` "
+                 "puts its socket")
+    if args.tailnet and args.port is None:
+        sys.exit("container-hub: --tailnet names where tailscale serve puts the hub's port; give it --port as well")
+    if (length := len(os.fsencode(args.socket))) > SOCKET_PATH_MAX:
+        sys.exit(f"container-hub: the socket path {args.socket} is {length} bytes, over the {SOCKET_PATH_MAX} a unix "
+                 "socket's path may hold; give --socket a shorter one, or set CONTAINER_HUB_SOCKET for the tools too")
+    peers = {}
+    for peer in args.peer:
+        name, _, path = peer.partition("=")
+        if not name or not path or "/" in name or name == args.host:
+            sys.exit(f"container-hub: --peer {peer} is no <host>=<socket> of another host")
+        peers[name] = Path(path).expanduser()
+    state = args.state.expanduser().resolve()
+    return Settings(
+        state=review_state(state) if args.review else state, review=args.review, tmux_socket=tmux_server(state, args.tmux_socket),
+        url=(args.url or f"http://127.0.0.1:{args.port}").rstrip("/"), tailnet=(args.tailnet or "").rstrip("/"),
+        host=args.host, peers=peers, copies=args.copies.expanduser().absolute(), pull="" if args.review else args.pull,
+        clear_wait=args.clear_wait, start_wait=args.start_wait, keepalive=args.keepalive,
+        agent_hours=args.agent_hours, sort_purposes=args.sort_purposes,
+        judgments=args.judgments.expanduser().absolute() if args.judgments else None,
+        lifelog=("uv", "run", "--quiet", "--project", str(args.lifelog.expanduser()), "lifelog") if args.lifelog else ())
+
+
+def review_state(state: Path) -> Path:
+    """A copy of `state` for a review hub to write to, which goes with the hub: its files as they are, its sockets
+    and pipes left behind."""
+    copy = Path(tempfile.mkdtemp(prefix="container-hub-review-"))
+    atexit.register(shutil.rmtree, copy, ignore_errors=True)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # a stop runs the atexit that takes the copy away
+    print(f"reviewing: {REVIEW_SAYS}; the copy of {state} is {copy}", file=sys.stderr, flush=True)
+    if state.is_dir():
+        shutil.copytree(state, copy, dirs_exist_ok=True, symlinks=True,
+                        ignore=lambda d, names: [n for n in names if not (os.path.isdir(os.path.join(d, n)) or os.path.isfile(os.path.join(d, n)))])
+    return copy
+
+
+def tmux_server(state: Path, given: Path | None) -> Path | None:
+    """The socket Args.tmux_socket says the hub types into, for the resolved --state; None for tmux's default."""
+    return given or (None if state == Args.state.expanduser().resolve() else state / "tmux.sock")
+
+
+# How many connections wait for the hub to take them. The socketserver default of 5 is too few: a page loading its
+# images through a peer arrives as that many connects at once on the peer's socket, over the ssh forward, and the
+# forward resets each one the socket refuses, which shows as a 502 in the hub tab.
+BACKLOG = 128
+
+
+class ThreadingUnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+    request_queue_size = BACKLOG
+
+
+class HubHTTPServer(ThreadingHTTPServer):
+    request_queue_size = BACKLOG
+
+
+def listen(args: Args, hub: "Hub") -> tuple[list[socketserver.BaseServer], dict[str, int]]:
+    """The hub's servers, on its socket and on its port where it has one, and the descriptors run_again hands on.
+    The hub run again takes over those it had; a hub starting makes its socket anew, under a lock it holds for as
+    long as it runs, so a second hub on the same socket exits rather than taking it over."""
+    held = json.loads(os.environ.pop(LISTENING, None) or "{}")
+    if isinstance(held, int):  # the port of a hub from before the socket
+        held = {"port": held}
+    if "lock" not in held:
+        args.socket.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        held["lock"] = os.open(args.socket.with_name(args.socket.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(held["lock"], fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit(f"container-hub: another hub listens on {args.socket}")
+    os.set_inheritable(held["lock"], False)
+
+    def inherit(server: socketserver.BaseServer, name: str) -> socketserver.BaseServer:
+        if name in held:
+            server.socket.close()
+            server.socket = socket.socket(fileno=held[name])
+            server.socket.listen(server.request_queue_size)  # a hub from before BACKLOG listened with fewer
+        server.hub = hub
+        held[name] = server.fileno()
+        os.set_inheritable(server.fileno(), False)
+        return server
+
+    # the port first: whoever reaches the socket takes the hub to be up, on both
+    port = None if args.port is None else inherit(HubHTTPServer(("127.0.0.1", args.port), Handler,
+                                                                 bind_and_activate="port" not in held), "port")
+    unix = ThreadingUnixServer(str(args.socket), Handler, bind_and_activate=False)
+    if "socket" not in held:  # where a hub that died left its socket, the lock says it is gone
+        args.socket.unlink(missing_ok=True)
+        unix.server_bind()
+        os.chmod(args.socket, 0o600)
+        unix.server_activate()
+    return [inherit(unix, "socket"), *([port] if port else [])], held
+
+
+# --------------------------------------------------------------------------
+# new code: the hub runs again, in its own process, once its code, diffview's or mx's that it loaded changes on disk
+# --------------------------------------------------------------------------
+
+LISTENING = "CONTAINER_HUB_LISTENING"
+"""Where the hub run again finds the descriptors of its listening sockets and of its lock, as JSON, which stay open
+across the exec: a connection made meanwhile waits in its queue for the new code rather than being refused."""
+LAST_READ = "last read"
+"""Where it finds, beside them, the descriptor of what this one last read (hand_on)."""
+
+
+class Code:
+    """The code this process runs, the script's file first, and whether the code on disk is to take its place."""
+
+    def __init__(self, stamp: Callable[[Path], tuple | None], files: tuple[Path, ...]):
+        self.stamp, self.files, self.script = stamp, files, files[0]
+        self.loaded = self.on_disk()
+        self.refused: tuple | None = None
+        """The code on disk this one last found would not start: looked at again once it changes."""
+        self.dependencies = dependencies(self.script)
+
+    def on_disk(self) -> tuple:
+        return tuple(map(self.stamp, self.files))
+
+    def changed(self) -> bool:
+        """The code on disk differs from what the hub runs, starts, and holds still for as long as that takes to find out, so a
+        file being written is left until it is whole. A missing script does not start; a missing diffview is a hub without
+        it, and a missing file of mx's one that mx no longer has."""
+        if (now := self.on_disk()) in (self.loaded, self.refused):
+            return False
+        if why := self.new_fails():
+            time.sleep(0.5)  # a file half written fails at once
+        if self.on_disk() != now:
+            return False
+        if why:
+            print(f"staying on the code the hub runs: {why}", file=sys.stderr, flush=True)
+            self.refused = now
+        return not why
+
+    def new_fails(self) -> str:
+        """Why a hub started now would not start; empty where it would."""
+        if not (failure := self.mx_fails()):
+            return ""
+        for path in self.files:
+            try:
+                if path == self.script or path.exists():
+                    compile(path.read_bytes(), str(path), "exec")
+            except (OSError, SyntaxError, ValueError) as e:
+                return f"{path.name} does not compile ({e})"
+        return f"its mx does not load ({failure})"
+
+    def mx_fails(self) -> str:
+        """Why a hub started now could not import mx's modules, or not be made; empty where it would."""
+        try:
+            loaded = subprocess.run(self.start_commands("--help")[0], env={**os.environ, TRIAL: "1"}, capture_output=True, text=True, check=False)
+        except OSError as e:  # the script gone, as while a checkout writes it
+            return str(e)
+        return loaded.stderr.strip() if loaded.returncode != 0 else ""
+
+    def start_commands(self, *args: str) -> tuple[list[str], ...]:
+        """What starts the script on disk, the first to try first: this interpreter, whose environment holds the script's
+        packages, unless the script names others since; then its `#!`, which has uv install them."""
+        own = [str(self.script), *args]
+        return ([sys.executable, *own], own) if dependencies(self.script) == self.dependencies else (own,)
+
+
+TRIAL = "CONTAINER_HUB_TRIAL"
+"""In the environment of a `--help` that is to make a hub as well, as a start does (Code.mx_fails)."""
+
+
+def tried(programs: "Programs") -> None:
+    """Make a hub on a state of its own, which goes with it; what keeps one from being made is raised."""
+    with tempfile.TemporaryDirectory(prefix="container-hub-trial-") as state:
+        Hub(settings_of(Args(port=0, state=Path(state))), programs, own_code(programs))
+
+
+def own_code(programs: "Programs") -> Code:
+    """What this process runs: this script, the hub's modules and the programs they were given."""
+    return Code(programs.front_end.looks.stamp, (Path(__file__).resolve(), *loaded_from(HUB), *programs.code))
+
+
+def dependencies(script: Path) -> str | None:
+    """The script's PEP 723 block: the packages uv installs for it."""
+    try:
+        found = re.search(r"^# /// script$.*?^# ///$", script.read_text(), re.MULTILINE | re.DOTALL)
+    except OSError:
+        return None
+    return found[0] if found else None
+
+
+def watch_disk(hub: "Hub", code: Code, servers: list[socketserver.BaseServer]) -> None:
+    """A hub tab that is showing hears when the disk under it changes: a ticket's status, a page deleted, a new
+    artefact, a session finishing a turn. Read only while a tab listens, and only once the disk watch hears a change.
+    A step that finds the hub's own code changed stops the servers, for main() to run the new code, once the requests
+    this hub works on itself are answered, or have had --clear-wait and 30 s: a hand-off waits up to the one for its new
+    session, then types once more. Until then it serves on as it is."""
+    decided = None
+    while code.on_disk() != decided and not (decided and code.changed()):  # or changed since
+        while not hub.watch_step():
+            pass
+        decided = code.on_disk()
+        changed = [p.name for p, was, now in zip(code.files, code.loaded, decided) if was != now]
+        print(f"running again: {' and '.join(changed)} changed on disk", file=sys.stderr, flush=True)
+        deadline = time.monotonic() + hub.handoff.clear_wait + 30
+        while not hub.work_done(hub.disk.PACE) and time.monotonic() < deadline:
+            hub.watch_step(longest=0)
+    if time.monotonic() >= deadline:
+        with hub.answered:
+            hub.working.clear()
+    for server in reversed(servers):  # main() goes on once the first has stopped
+        stopping = threading.Thread(target=server.shutdown, daemon=True)
+        stopping.start()
+        with socket.socket(server.address_family) as wake:  # its loop looks whether to stop at each connection, else twice a second
+            wake.settimeout(SEND_WAIT)
+            wake.connect_ex(server.socket.getsockname())
+        stopping.join()
+
+
+def run_again(hub: "Hub", code: Code, held: dict[str, int]) -> None:
+    """Exec the script anew in this process, on its flags, lock and listening sockets, once the requests this hub works on
+    itself are answered and no paste is half typed. Returns only where no exec started."""
+    with hub.answered:  # held to the exec, so that no request starts its work after the last look
+        hub.answered.wait_for(lambda: not hub.working, timeout=hub.handoff.clear_wait + 30)  # those taken on since watch_disk's last look
+        hub.answered.wait_for(lambda: not hub.answering, timeout=SEND_WAIT)
+        with hub.panes.typing, hub.kept.lock:
+            if hub.units.last:
+                held[LAST_READ] = hub.units.hand_on()
+            for fd in held.values():
+                os.set_inheritable(fd, True)
+            env = {**os.environ, LISTENING: json.dumps(held)}
+            for command in code.start_commands(*sys.argv[1:]):
+                try:
+                    os.execve(command[0], command, env)
+                except OSError as e:
+                    print(f"running again as {command[0]}: {e}", file=sys.stderr, flush=True)
+
+
+# --------------------------------------------------------------------------
+# `container-hub open`: an agent's pages, handed to the hub that runs here
+# --------------------------------------------------------------------------
+
+
+@dataclass
+class Open:
+    """Put pages on the container hub, in the unit of the session that opens them: $MX_ORIGIN_SESSION, so a dispatched
+    worker's page lands with its orchestrator, else the session it runs in. Nothing opens: a hub tab that listens shows
+    each page, and one opened later finds it in its unit. Each page gets one line on stderr, the hub's: which unit and
+    lane it joined, or why it goes nowhere (a page meant for agents). The hub's own pages (its root, a unit's /u/<id>),
+    and every page where no hub answers or the hub refuses it, go to xdg-open instead, with a line saying why where the
+    hub was asked. Exits 1 where a file does not exist, after handing over the rest."""
+
+    targets: tyro.conf.Positional[tuple[str, ...]]
+    """URLs or files: anything a browser renders, at a URL or a path anywhere on disk."""
+    lane: Literal["session", "concept", "output", "code"] | None = None
+    """The lane of its unit a page goes to; without one the hub works it out from what the page is (see the hub's
+    --help), and a lane given once holds when the page is opened again without one."""
+
+
+def hub_ask(method: str, target: str, body: dict | None = None, timeout: float = 8) -> tuple[int, bytes]:
+    """The hub's answer on SOCKET; status 0 where nothing answers within `timeout` seconds."""
+    conn = PeerConnection(SOCKET, timeout=timeout)
+    try:
+        conn.request(method, target, body=json.dumps(body).encode() if body is not None else None,
+                     headers={"Content-Type": "application/json"} if body is not None else {})
+        answer = conn.getresponse()
+        return answer.status, answer.read()
+    except (OSError, http.client.HTTPException):
+        return 0, b""
+    finally:
+        conn.close()
+
+
+def open_pages(args: Open) -> int:
+    say = lambda line: print(f"container-hub open: {line}", file=sys.stderr)
+    status, health = hub_ask("GET", "/.health", timeout=4)
+    try:
+        hub = str(json.loads(health).get("url") or "").rstrip("/") if status == 200 else ""
+    except ValueError:
+        hub = ""
+    front_end, _ = load_adapters()  # with none, a page is handed on without its session
+    session = front_end.base_harness.origin_session() if front_end else ""
+    missing = 0
+    for given in args.targets:
+        path = Path(given).expanduser()
+        if path.exists():
+            target = str(path.resolve())
+        elif re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", given):
+            target = given
+        else:
+            say(f"no file at {path.resolve()}, so nothing opens")
+            missing = 1
+            continue
+        own = bool(hub) and (target.rstrip("/") == hub or target.startswith(f"{hub}/u/"))
+        if status and not own:
+            asked, answer = hub_ask("POST", "/api/open", {"target": target, "cwd": os.getcwd()}
+                                    | ({"session": session} if session else {}) | ({"lane": args.lane} if args.lane else {}))
+            try:
+                taken = json.loads(answer)
+            except ValueError:
+                taken = None
+            taken = taken if isinstance(taken, dict) else {}
+            if asked == 200 and isinstance(taken.get("say"), str) and "open" in taken:
+                say(taken["say"])
+                continue
+            if asked == 200:
+                say(f"what answers at {SOCKET} is no container hub, so xdg-open opens it")
+            elif asked:
+                why = taken.get("error") or ""
+                say(f"the container hub at {SOCKET} refused it ({asked}{': ' + why if why else ''}), so xdg-open opens it")
+            else:
+                say(f"the container hub at {SOCKET} took it and has not answered yet, so xdg-open opens it")
+        subprocess.Popen(["xdg-open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return missing
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["open"]:
+        sys.exit(open_pages(tyro.cli(Open, args=sys.argv[2:], prog="container-hub open", description=Open.__doc__)))
+    if not (loaded := load_programs()):
+        sys.exit("container-hub: it reads every session through mx's adapters, which do not load")
+    if TRIAL in os.environ:
+        tried(loaded)
+    main(tyro.cli(Args, description=__doc__.replace("\n\nExamples:\n", f"\n\n{routes_help()}\n\nExamples:\n", 1)), loaded)

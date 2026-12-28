@@ -218,7 +218,7 @@ FINDING = re.compile(r"#{2,4} ([A-Z]\d+)\b[.:]?\s*(.*)")
 def findings(span: str) -> dict[str, tuple[str, str]]:
     """Every finding in the reports of the review of `span`, by id: its report and its claim. A
     review's reports are kept in this machine's state directory, under the repo it reviewed
-    (code-review/review); a citation names no repo, and its range is one repo's alone. Empty where
+    (code-review/review.py); a citation names no repo, and its range is one repo's alone. Empty where
     this machine holds no report of that range."""
     found: dict[str, tuple[str, str]] = {}
     reviews = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "mx" / "reviews"
@@ -232,7 +232,7 @@ def findings(span: str) -> dict[str, tuple[str, str]]:
 def ever_tracked(agent: Path) -> set[str]:
     """Every slug git's history of the tracker ever added a file for, retired tickets among them;
     none where the agent repo has no history, whose tracker then never retired a ticket."""
-    done = tracker.tried(agent, "log", "--format=", "--name-only", "--diff-filter=A", "--", str(TICKETS))
+    done = tracker.tried(agent, "log", "--format=", "--name-only", "--full-history", "--diff-filter=A", "--", str(TICKETS))
     return {Path(name).stem for name in done.stdout.split()} if done.returncode == 0 else set()
 
 

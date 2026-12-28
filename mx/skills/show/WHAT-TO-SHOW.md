@@ -28,6 +28,7 @@ The code level is the same for every shape, the diff on the review page, so a sh
 | A prompt, a skill, a process change | sequence or dependency diagram, when the workflow moved | a role-played exchange: what the agent answered before, what it answers now, marked as role-play; a real session is output nobody reads, and most often the diff is all such a change needs |
 | A script, a hook, a CLI | component diagram: the modules it reads and writes, when that moved | usage scenarios grouped by actor (the user, their agents, other programs): what each types, and what it produced |
 | A page or a UI | | the page itself, running; screenshots beside it as the record; before the page exists, a prototype's render (`/mx:prototype`) |
+| A research finding | a page of figures ([`PAGES.md`](PAGES.md), A research finding) | |
 | A config or a keybinding | | the setting or the keystroke, and what it does |
 
 Shape decides, never size: a one-column change gets no ER diagram, a two-table schema gets one. A thing of several shapes gets every row it hits. An empty cell owes nothing and is never padded. Every document takes this table, an ADR included, though most ADRs hit no row.

@@ -73,7 +73,7 @@ import shutil
 import sys
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
@@ -101,8 +101,31 @@ STILL = r"""
 }
 """
 # Readings that have to agree before a page counts as at rest: three, so the quiet window is two
-# poll intervals wide and a tab the machine stopped scheduling for one cannot answer for the page.
+# settle intervals of the page's clock wide.
 AGREE = 3
+# Seconds between looks at the requests still in flight, and at what the browser has yet to render,
+# while a page waits on them.
+REQUEST_POLL = 0.05
+# What the browser renders in real time, on a rendering update the page's clock does not drive: a
+# content-visibility:auto section in view whose content is still skipped, a lazy image in view not
+# yet loaded, and fonts still loading. Its count, which is nothing once the page has drawn them.
+UNRENDERED = r"""
+() => {
+  const seen = (b) => b.bottom > 0 && b.top < innerHeight && b.right > 0 && b.left < innerWidth && b.width + b.height > 0
+  let n = document.fonts.status === 'loading' ? 1 : 0
+  for (const el of document.querySelectorAll('body *')) {
+    if (!seen(el.getBoundingClientRect())) continue
+    const inner = el.firstElementChild
+    if (inner && getComputedStyle(el).contentVisibility === 'auto' && inner.checkVisibility() && !inner.checkVisibility({ contentVisibilityAuto: true })) n++
+    else if (el.tagName === 'IMG' && el.loading === 'lazy' && !el.complete) n++
+  }
+  return n
+}
+"""
+# Resolves on the browser's next rendering update, where it decides what in view to render and
+# delivers intersection observers: a ResizeObserver's first delivery comes there, and the page's
+# clock, which fakes animation frames, has no hold on it.
+FRAME = "() => new Promise((done) => { const o = new ResizeObserver(() => { o.disconnect(); done() }); o.observe(document.documentElement) })"
 
 MEASURE = r"""
 (pad) => {
@@ -412,10 +435,12 @@ class Args:
     pad: float = 6.0
     """Clearance in pixels an SVG text needs from its rect's edge before it counts as tight."""
     settle: float = 0.25
-    """Seconds between readings of the page's geometry; three that agree mean it is at rest."""
+    """Seconds the page's clock runs forward between readings of its geometry; three that agree mean
+    it is at rest."""
     patience: float = 20.0
     """Seconds a page gets to load and come to rest, and again to come to rest at each later width,
-    before it is reported unmeasurable."""
+    before it is reported unmeasurable: the time waited on its requests and the time its clock was
+    run forward, together."""
     crops: Path | None = None
     """Directory for one PNG per finding, the finding's box with a margin around it."""
     cache: Path | None = None
@@ -423,7 +448,7 @@ class Args:
     (page_cache.py says how). A copy is never refreshed, so a page linking an address whose content
     moves is measured against the day it was first fetched."""
     json: bool = False
-    """Emit findings as a JSON array. Schema: [{"file": str, "width": int, "kind": "escapes"|"overlap"|"tight"|"clipped"|"unmeasurable", "where": str, "el": str, "text": str, "by": float, "box": {"x","y","w","h"}, "crop": str|null}], and a clipped finding adds "cutters": [str], every box that cuts off what the boxes inside it left showing."""
+    """Emit findings as a JSON array. Schema: [{"file": str, "width": int, "kind": "escapes"|"overlap"|"tight"|"clipped"|"unmeasurable", "where": str, "el": str, "text": str, "by": float, "box": {"x","y","w","h"}, "crop": str|null}], `crop` null without --crops and for a finding past the page's edge, and a clipped finding adds "cutters": [str], every box that cuts off what the boxes inside it left showing."""
 
 
 def chromium(args: Args) -> list[dict]:  # pragma: no cover: drives Chromium, which test_render_lint.py's checks run
@@ -439,12 +464,13 @@ def chromium(args: Args) -> list[dict]:  # pragma: no cover: drives Chromium, wh
         context = browser.new_context(viewport={"width": args.width, "height": 900})
         for spec in args.files:
             page = context.new_page()
+            page.clock.install()
             if args.cache:
                 from page_cache import serve
 
                 serve(context, args.cache)
             try:
-                for f in measure(page, spec, args, TimeoutError):
+                for f in measure(page, spec, args, TimeoutError, before=len(findings)):
                     findings.append({"file": str(spec), "crop": None} | f)
             finally:
                 page.close()
@@ -472,55 +498,91 @@ def main(args: Args, browse: Callable[[Args], list[dict]] = chromium) -> int:
 
 
 def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
-            clock: Callable[[], float] = time.monotonic) -> list[dict]:
-    """One address, in a tab of its own, at each width: at rest, in a window as tall as the page, at
-    the top. A later width resizes the same tab rather than loading the page again. `slow` is what
-    the page raises when it outlasts the patience it was given to load.
-
-    The patience is each width's, not each wait's: the rests and the scroll at one width share one
-    deadline, and the load shares the first width's."""
-    head, mark, fragment = str(spec).partition("#")
-    path, _, query = head.partition("?")
-    url = Path(path).resolve().as_uri() + (f"?{query}" if query else "") + (mark + fragment)
-    loading: set = set()
-    page.on("request", lambda r: loading.add(r))
-    page.on("requestfinished", lambda r: loading.discard(r))
-    page.on("requestfailed", lambda r: loading.discard(r))
-    until = clock() + args.patience
-    try:
-        page.goto(url, timeout=args.patience * 1000)
-    except slow:
-        return [unmeasurable(args.width, f"still loading after {args.patience:g}s")]
+            clock: Callable[[], float] = time.monotonic, before: int = 0) -> list[dict]:
+    """What one address, in a tab of its own, holds at each width it comes to rest at (`at_widths`).
+    `before` is how many findings the run has made on other pages: a crop is named by its number in
+    the run, since many a page is called index.html."""
+    path = str(spec) if Path(spec).is_file() else str(spec).partition("#")[0].partition("?")[0]
     found: list[dict] = []
     made: set[tuple] = set()
-    narrower = sorted({w for w in (round(args.width / 1.5), 700) if w < args.width}, reverse=True)
-    for n, width in enumerate([args.width, *(narrower if args.narrow else [])]):
-        if n:
-            # The window keeps the last width's height, so a page that is as tall here costs one rest.
-            until = clock() + args.patience
-            page.set_viewport_size({"width": width, "height": page.viewport_size["height"]})
-        still = at_rest(page, loading, args, until, clock)
-        tall = page.evaluate("document.documentElement.scrollHeight")
-        if still and tall != page.viewport_size["height"]:
-            page.set_viewport_size({"width": width, "height": tall})
-            still = at_rest(page, loading, args, until, clock)
-        if still and page.evaluate("scrollX || scrollY"):
-            # instant, because a page set to scroll smoothly would still be travelling on the next call
-            page.evaluate("scrollTo({top: 0, left: 0, behavior: 'instant'})")
-            still = at_rest(page, loading, args, until, clock)
-        if not still:
-            return [*found, unmeasurable(width, f"still {'loading' if loading else 'moving'} after {args.patience:g}s")]
+    for width, restless in at_widths(page, spec, args, slow, clock):
+        if restless:
+            found.append(unmeasurable(width, restless))
+            continue
         here = page.evaluate(MEASURE, args.pad)
         for f in [f for f in here if same(f) not in made]:
             f["width"] = width
             if args.crops:
                 b, m = f["box"], 24
-                out = args.crops / f"{Path(path).stem}-{len(found) + 1:02d}-{f['kind']}.png"
+                # not the window's height: a page laid out in vh outgrows the window made as tall as it
+                wide, tall = (page.evaluate(f"document.documentElement.{side}") for side in ("scrollWidth", "scrollHeight"))
+                if b["x"] - m >= wide or b["y"] - m >= tall or b["x"] + b["w"] + m <= 0 or b["y"] + b["h"] + m <= 0:
+                    found.append(f)  # past the page's edge, where there is nothing to picture
+                    continue
+                out = args.crops / f"{Path(path).stem}-{before + len(found) + 1:02d}-{f['kind']}.png"
                 page.screenshot(path=str(out), full_page=True, clip={"x": max(0, b["x"] - m), "y": max(0, b["y"] - m), "width": b["w"] + 2 * m, "height": b["h"] + 2 * m})
                 f["crop"] = str(out)
             found.append(f)
         made |= {same(f) for f in here}
     return found
+
+
+def address(spec: Path | str) -> str:
+    """Where a tab opens `spec`: a file, with the query and the fragment that follow its path, or an address as it stands."""
+    if str(spec).startswith(("http://", "https://")):
+        return str(spec)
+    if Path(spec).is_file():  # its name may hold a `#` or a `?`
+        return Path(spec).resolve().as_uri()
+    head, mark, fragment = str(spec).partition("#")
+    path, _, query = head.partition("?")
+    return Path(path).resolve().as_uri() + (f"?{query}" if query else "") + mark + fragment
+
+
+def loading_on(page: Page) -> set:
+    """The page's requests in flight from here on, kept current as they come and go."""
+    loading: set = set()
+    # An event stream stays open for as long as its page does.
+    page.on("request", lambda r: loading.add(r) if r.resource_type != "eventsource" else None)
+    page.on("requestfinished", lambda r: loading.discard(r))
+    page.on("requestfailed", lambda r: loading.discard(r))
+    return loading
+
+
+def at_widths(page: Page, spec: Path | str, args: Args, slow: type[Exception],
+              clock: Callable[[], float] = time.monotonic) -> Iterator[tuple[int, str]]:
+    """Bring one address to each width in turn: at rest, in a window as tall as the page, at the top. Yields the
+    width, and why the page never rested there, which ends the walk; empty where it did. A later width resizes the
+    same tab rather than loading the page again. `slow` is what the page raises when it outlasts the patience it was
+    given to load.
+
+    The patience is each width's, not each wait's: the rests and the scroll at one width share one
+    deadline, and the load shares the first width's."""
+    loading, left = loading_on(page), args.patience
+    try:
+        page.goto(address(spec), timeout=args.patience * 1000)
+    except slow:
+        yield args.width, f"still loading after {args.patience:g}s"
+        return
+    narrower = sorted({w for w in (round(args.width / 1.5), 700) if w < args.width}, reverse=True)
+    for n, width in enumerate([args.width, *(narrower if args.narrow else [])]):
+        if n:
+            # The window keeps the last width's height, so a page that is as tall here costs one rest.
+            left = args.patience
+            page.set_viewport_size({"width": width, "height": page.viewport_size["height"]})
+        still, left = at_rest(page, loading, args, left, clock)
+        tall = page.evaluate("document.documentElement.scrollHeight")
+        if still and tall != page.viewport_size["height"]:
+            page.set_viewport_size({"width": width, "height": tall})
+            still, left = at_rest(page, loading, args, left, clock)
+        if still and page.evaluate("scrollX || scrollY"):
+            # instant, because a page set to scroll smoothly would still be travelling on the next call
+            page.evaluate("scrollTo({top: 0, left: 0, behavior: 'instant'})")
+            still, left = at_rest(page, loading, args, left, clock)
+        if not still:
+            waiting = loading or page.evaluate(UNRENDERED)
+            yield width, f"still {'loading' if waiting else 'moving'} after {args.patience:g}s"
+            return
+        yield width, ""
 
 
 def same(finding: dict) -> tuple:
@@ -532,18 +594,31 @@ def unmeasurable(width: int, why: str) -> dict:
     return {"width": width, "kind": "unmeasurable", "where": "page", "el": "", "by": 0, "text": why, "box": {"x": 0, "y": 0, "w": 0, "h": 0}}
 
 
-def at_rest(page: Page, loading: set, args: Args, until: float, clock: Callable[[], float]) -> bool:
+def at_rest(page: Page, loading: set, args: Args, left: float, clock: Callable[[], float]) -> tuple[bool, float]:
     """Block until AGREE readings of the page's geometry in a row agree with none of its requests
-    in flight, or `until` passes. A request pending drops every reading before it, since what it
-    brings (a module, a stylesheet, a font) moves the page when it lands."""
+    in flight, or `left` seconds of patience are spent; answers whether it rested, and the patience
+    left. A request pending drops every reading before it, since what it brings (a module, a
+    stylesheet, a font) moves the page when it lands, and so does what the browser has yet to render
+    in view (UNRENDERED). Each reading follows a rendering update of the browser's own; between
+    readings the page's own clock runs `settle` forward, firing its timers and frames at once. A
+    request and an unrendered section are waited on in real time, as Playwright reports a request's
+    end only to a wait in progress."""
     seen: list[str] = []
+    started, ran = clock(), 0.0
     while True:
-        seen = [] if loading else [*seen, page.evaluate(STILL)]
+        page.evaluate(FRAME)
+        pending = loading or page.evaluate(UNRENDERED)
+        seen = [] if pending else [*seen, page.evaluate(STILL)]
+        spent = clock() - started + ran
         if seen and seen[-AGREE:].count(seen[-1]) == AGREE:
-            return True
-        if clock() > until:
-            return False
-        page.wait_for_timeout(args.settle * 1000)
+            return True, left - spent
+        if spent > left:
+            return False, 0.0
+        if pending:
+            page.wait_for_timeout(REQUEST_POLL * 1000)
+        else:
+            page.clock.run_for(args.settle * 1000)
+            ran += args.settle
 
 
 def browser_path() -> str | None:
@@ -558,6 +633,9 @@ def cli() -> None:
         args = tyro.cli(Args, description=__doc__)
     except SystemExit as stop:  # argparse answers a usage error with 2, which a page holds here
         raise SystemExit(3 if stop.code else 0) from None
+    if not args.files:  # tyro takes a list of none, as an unset variable or an empty glob leaves it
+        print("no page to measure", file=sys.stderr)
+        sys.exit(3)
     try:
         code = main(args)
     except Exception:

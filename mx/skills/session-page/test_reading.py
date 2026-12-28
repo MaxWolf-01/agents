@@ -108,14 +108,10 @@ def test_a_record_the_transcript_shows_no_write_for_carries_no_message_and_says_
 
 
 @pytest.fixture
-def new_york(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def new_york(clock_in: Callable[[str], None]) -> None:
     """The local clock four hours behind UTC, where the worked example's 2026-09-23 00:20Z is still
     the evening of the 22nd."""
-    monkeypatch.setenv("TZ", "America/New_York")
-    time.tzset()
-    yield
-    monkeypatch.undo()
-    time.tzset()
+    clock_in("America/New_York")
 
 
 # When the turn's record lands on disk, after SPOKEN_AFTER: where a Write call writes it, or where
@@ -436,7 +432,7 @@ def test_a_link_is_a_path_from_the_repo_root(worked_example: Path, transcript: P
 
 
 def test_a_path_under_show_is_the_sessions_own_artefact(worked_example: Path, transcript: Path, tmp_path: Path) -> None:
-    """The artefacts of work a session did without a ticket sit in `show/` of the session's directory (claude/CLAUDE.md's artefact table), which is in
+    """The artefacts of work a session did without a ticket sit in `show/` of the session's directory (the artefact table in base-harness/AGENTS.md's workflow block), which is in
     no repo, so a record's `show/…` is from there, as a link, a link in prose and a path in code;
     the repo root's own `show/` is reached by no such path."""
     (worked_example / "show").mkdir()
@@ -689,6 +685,7 @@ NEXT = {
 }
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("made, said", NEXT.values(), ids=NEXT)
 def test_session_page_prints_where_the_next_record_goes(
     made: Callable[[Path], object], said: str, worked_example: Path,
@@ -700,7 +697,7 @@ def test_session_page_prints_where_the_next_record_goes(
     done = subprocess.run([sys.executable, session_page.__file__], cwd=project, capture_output=True, text=True, timeout=60,
                           env=os.environ | {"CLAUDE_CODE_SESSION_ID": SESSION})
     assert done.returncode == 0, done.stderr
-    assert done.stdout == f"{worked_example}\nnext record: {worked_example / 'turns'}/{said}\n"
+    assert done.stdout == f"{worked_example}\nnext notes: {worked_example / 'notes'}/{said[:5]} · next record: {worked_example / 'turns'}/{said}\n"
 
 
 def test_the_turns_carry_no_heading_and_the_column_heading_no_rule(worked_example: Path, transcript: Path) -> None:
@@ -709,7 +706,7 @@ def test_the_turns_carry_no_heading_and_the_column_heading_no_rule(worked_exampl
     page = render_session(worked_example, transcript, now=NOW)
     turns = re.search(r'<section class="turns"[^>]*>(.*?)<(?:details|article)', page, re.S).group(1)
     assert turns.strip() == ""
-    assert re.search(r'<aside class="column"[^>]*>\s*<div class="column-head"><h2 class="v-meta" id="column-title">timeline</h2>', page)
+    assert re.search(r'<aside class="column"[^>]*>\s*<div class="column-head"><h2 [^>]*id="column-title">Timeline</h2>', page)
 
 
 def did(at: str, *blocks: dict) -> str:
@@ -769,6 +766,20 @@ def test_thinking_is_a_step_only_where_the_transcript_kept_its_text(worked_examp
     assert (thought.tool, thought.output) == ("", "The grid wants a leading word.")
 
 
+@pytest.mark.parametrize("text, line", [
+    ("The suite is red.", "The suite is red."),
+    ("It is `log.js`, v1.2. Now I am **reading** it.", "It is log.js, v1.2. Now I am reading it."),
+    ("# Found\n\n- one\n- see [the page](a/b.html)\n", "Found one see the page"),
+    ("I will run this:\n```\nmake\n```\n", "I will run this:"),
+])
+def test_what_the_agent_says_between_its_calls_is_a_step_named_by_all_of_it(
+    worked_example: Path, transcript: Path, tmp_path: Path, text: str, line: str,
+) -> None:
+    worked = with_work(transcript, tmp_path / "t.jsonl", did("2026-09-22T22:06:00Z", {"type": "text", "text": text}))
+    said = next(step for step in session_page.read_session(worked_example, worked).log["t03"] if step.said)
+    assert said.output == text and steps.shown(said)["subject"] == line
+
+
 def reply(at: str, id: str, block: dict, input: int, cached: int, output: int) -> str:
     """One block of the reply `id`, as Claude Code writes each block of a reply, with the reply's usage as it stood then."""
     usage = {"input_tokens": input, "cache_read_input_tokens": cached, "cache_creation_input_tokens": 5, "output_tokens": output}
@@ -811,6 +822,8 @@ def test_a_turn_shows_what_it_consumed_and_produced_and_each_prompt_its_size(wor
         "turn 04's prompts, counted behind the glyph that says what is counted"
     sizes = [(html.unescape(tip), shown) for tip, shown in re.findall(r'<span class="(?:v-meta )?size" data-tip="([^"]*)">(.*?)</span>', page)]
     assert ("15 bytes, ≈4 tokens", "15 B") in sizes, "13 characters, two of them two bytes each, and no glyph: a prompt has no direction"
+    assert n > 1 and re.findall(r'data-tip="(your messages?): [\d,]+ bytes', turn_04) == ["your messages"], \
+        "a turn's own count stands away from them, so it says whose text it counts"
 
 
 def amounts(html_text: str) -> list[tuple[str, str]]:
@@ -845,7 +858,7 @@ def test_a_steps_line_names_what_it_acted_on(tool: str, input: dict, line: tuple
 
 # ---- the sessions a handoff links ------------------------------------------
 
-# A chain of sessions, each picking up the one before's continuation handoff, and one more that
+# A chain of sessions, each picking up the one before's handoff, and one more that
 # picked up the first's under another account: the first is continued twice, in two places.
 CHAIN = [f"00000000-0000-0000-0000-{n:012d}" for n in range(1, 25)]
 SPLIT = "0a0b0c0d-0000-0000-0000-000000000000"

@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pytest
 
+import browsing
 import check_layout
 from check_layout import band_lines, faults
 from struktogramm import fragment, main, page
@@ -38,6 +39,7 @@ def stdlib_python(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, "-I", "-S", *args], capture_output=True, text=True, timeout=60)
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("example", EXAMPLES, ids=lambda p: p.stem)
 def test_renderer_draws_each_example_on_the_standard_library_alone(example: Path) -> None:
     done = stdlib_python(str(HERE / "struktogramm.py"), str(example))
@@ -46,6 +48,7 @@ def test_renderer_draws_each_example_on_the_standard_library_alone(example: Path
     assert missing == []
 
 
+@pytest.mark.starts_process
 def test_the_renderer_writes_its_page_to_the_file_o_names(tmp_path: Path) -> None:
     """SKILL.md step 2 renders with `-o out.html`, the file the layout check then reads."""
     example = HERE.parent / "examples" / "troubleshooting.json"
@@ -131,6 +134,7 @@ def test_a_node_of_no_known_type_is_refused_naming_it() -> None:
         fragment([{"type": "if", "cond": "c", "yes": {"body": [{"type": "whiel", "cond": "x", "body": []}]}}])
 
 
+@pytest.mark.starts_process
 def test_checker_without_playwright_says_the_layout_is_unverified(tmp_path: Path) -> None:
     page = tmp_path / "diagram.html"
     page.write_text((FIXTURES / "original-roast-dinner-parallel.html").read_text())
@@ -252,6 +256,7 @@ def test_dump_prints_the_raw_measurements_as_json(monkeypatch: pytest.MonkeyPatc
     assert dumped == measured()
 
 
+@pytest.mark.starts_process
 def test_preview_without_a_browser_still_writes_the_page_and_says_the_layout_is_unseen(tmp_path: Path) -> None:
     """preview.py's docstring: needs a Chromium binary, and without one still writes the HTML and
     says the layout is unseen. Its PATH here holds no browser."""
@@ -286,6 +291,7 @@ def preview_with(tmp_path: Path, chromium: str, *args: str) -> subprocess.Comple
 SCREENSHOTS = 'for arg; do case "$arg" in --screenshot=*) printf png > "${arg#--screenshot=}";; esac; done'
 
 
+@pytest.mark.starts_process
 @pytest.mark.parametrize("scheme, dark", [("light", False), ("dark", True)])
 def test_preview_says_where_the_picture_is_to_look_at(tmp_path: Path, scheme: str, dark: bool) -> None:
     """SKILL.md step 3: the agent renders a picture with preview.py and looks at it, so the PNG's
@@ -298,8 +304,11 @@ def test_preview_says_where_the_picture_is_to_look_at(tmp_path: Path, scheme: st
     assert ("--force-dark-mode" in (tmp_path / "argv").read_text().splitlines()) == dark
 
 
+@pytest.mark.starts_process
 def test_a_browser_that_takes_no_picture_fails_the_preview_saying_why(tmp_path: Path) -> None:
-    """With no picture there is nothing to look at: the preview exits 1 with the browser's own words."""
+    """With no picture there is nothing to look at: the preview exits 1 with the browser's own words, and
+    an earlier run's picture is not shown for this one's."""
+    (tmp_path / "preview.png").write_text("an earlier run's")
     done = preview_with(tmp_path, 'echo "Missing X server to draw on" >&2')
     assert done.returncode == 1
     assert "Missing X server to draw on" in done.stderr
@@ -308,9 +317,7 @@ def test_a_browser_that_takes_no_picture_fails_the_preview_saying_why(tmp_path: 
 
 def faults_of(html: Path, scheme: str = "light", width: int = 680) -> list[str]:
     """The checker's FAIL lines on a page, run as a caller runs it, with Playwright installed."""
-    done = subprocess.run(["uv", "run", "--quiet", "--with", "playwright", "python", str(HERE / "check_layout.py"),
-                           str(html), "--scheme", scheme, "--width", str(width)],
-                          capture_output=True, text=True, timeout=180)
+    done = browsing.run([HERE / "check_layout.py", html, "--scheme", scheme, "--width", str(width)])
     assert done.returncode in (0, 1), done.stderr
     return [line.removeprefix("FAIL ") for line in done.stdout.splitlines() if line.startswith("FAIL ")]
 
@@ -347,6 +354,7 @@ FAULTY_RENDERS = {
 }
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("fixture,width", sorted(FAULTY_RENDERS))
 def test_checker_names_every_fault_of_a_faulty_render(fixture: str, width: int) -> None:
@@ -361,6 +369,7 @@ def page_of(nodes: list, tmp_path: Path, name: str) -> Path:
     return out
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 @pytest.mark.parametrize("example", EXAMPLES, ids=lambda p: p.stem)
@@ -400,6 +409,7 @@ INNER = {
 }
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_every_construct_nested_in_every_other_passes_the_checker(scheme: str, tmp_path: Path) -> None:
@@ -407,6 +417,7 @@ def test_every_construct_nested_in_every_other_passes_the_checker(scheme: str, t
     assert faults_of(page_of(nodes, tmp_path, "nested"), scheme, width=900) == []
 
 
+@pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_a_fragment_embedded_in_a_themed_host_page_passes_the_checker(scheme: str, tmp_path: Path) -> None:

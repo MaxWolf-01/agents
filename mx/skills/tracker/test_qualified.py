@@ -124,7 +124,7 @@ def git(repo: Path, *args: str) -> None:
 
 
 def reviews(agent: Path) -> Path:
-    """Where code-review/review keeps a review's reports on this machine, one directory per repo."""
+    """Where code-review/review.py keeps a review's reports on this machine, one directory per repo."""
     return agent / "state" / "mx" / "reviews"
 
 
@@ -156,6 +156,7 @@ def cited(agent: Path, text: str):
     return found and (found.path, found.anchor, found.preview)
 
 
+@pytest.mark.starts_process
 def test_a_ticket_tag_cites_its_ticket_file_and_one_the_tracker_no_longer_holds_is_gone(agent) -> None:
     """A tag its ticket holds links that file; a tag the ticket dropped, or one of a retired ticket,
     names what no longer exists; a slug that never was a ticket's is prose, and names nothing."""
@@ -165,6 +166,7 @@ def test_a_ticket_tag_cites_its_ticket_file_and_one_the_tracker_no_longer_holds_
     assert cited(agent, "and P3") is None
 
 
+@pytest.mark.starts_process
 def test_a_retro_entry_cites_its_place_on_the_retros_page_and_a_dropped_one_is_gone(agent) -> None:
     """A finding at the anchor its page gives it, a candidate the page gave none at the page's top,
     a dismissed one by its line under Dismissed, and an id the report no longer holds as gone."""
@@ -179,6 +181,7 @@ def test_a_retro_entry_cites_its_place_on_the_retros_page_and_a_dropped_one_is_g
     assert cited(agent, "retro F2") == (None, "", "retro F2 · no longer in the retro's report"), "no retro at all"
 
 
+@pytest.mark.starts_process
 def test_a_review_finding_cites_its_report_where_this_machine_has_it(agent) -> None:
     assert cited(agent, "review 2339177..8424220 S1") == (
         str(reviews(agent) / "-code" / "2339177..8424220" / "standards.md"), "", "review 2339177..8424220 S1 · `QUALIFIED` copies the slug pattern")
@@ -186,6 +189,7 @@ def test_a_review_finding_cites_its_report_where_this_machine_has_it(agent) -> N
     assert cited(agent, "review 1111111..2222222 S1") == (None, "", "review 1111111..2222222 S1 · not in a report of that review on this machine")
 
 
+@pytest.mark.starts_process
 def test_a_review_finding_cites_its_report_whichever_repo_the_review_read(agent) -> None:
     """A citation names a range and no repo, so a review of a listed repo or of the agent repo is
     found as one of the code repo is."""
@@ -200,6 +204,7 @@ def link(agent: Path, page: str) -> str:
     return link_html(page, cites(agent), lambda c: f"#t-{c.ticket}" if c.ticket else c.path + c.anchor)
 
 
+@pytest.mark.starts_process
 def test_a_page_links_what_lives_elsewhere_from_its_own_directory_and_a_place_on_itself_within_it(agent) -> None:
     """The retro's page citing its own entry jumps to it, and its tickets by the path up to them."""
     page = agent / "retro" / "report.html"
@@ -207,6 +212,7 @@ def test_a_page_links_what_lives_elsewhere_from_its_own_directory_and_a_place_on
     assert 'href="#f2" title=' in linked and 'href="../tickets/sync.md" target="_blank"' in linked
 
 
+@pytest.mark.starts_process
 def test_every_qualified_tag_in_a_pages_prose_links_to_what_it_names(agent) -> None:
     """Written plain, as code, or with its slug alone as code: each a link with its preview as the
     link's hover words, and a link off the page opening in its own tab."""
@@ -218,11 +224,13 @@ def test_every_qualified_tag_in_a_pages_prose_links_to_what_it_names(agent) -> N
         '<a class="qualified" href="#t-sync" title="sync D1 · Sync on every commit? Or on a timer."><code>sync</code> D1</a>.</p>')
 
 
+@pytest.mark.starts_process
 def test_a_tag_naming_what_no_longer_exists_is_struck_through_saying_why_and_links_nowhere(agent) -> None:
     assert link(agent, "<p>old-sync D1</p>") == (
         '<p><s class="qualified gone" title="old-sync D1 · its ticket is no longer in the tracker">old-sync D1</s></p>')
 
 
+@pytest.mark.starts_process
 def test_text_that_is_no_prose_of_the_page_stays_as_it_is(agent) -> None:
     """A link, code inside one, a code block, a figure (one closed where it opens included), a
     script, a style, a title, a text area, a button, an attribute, prose that only looks like a tag,

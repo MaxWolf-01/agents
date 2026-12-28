@@ -1,0 +1,329 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.11"
+# ///
+"""Check what mx/services/session-copies pulls, where it lands, and what a peer that does not answer leaves. Run it directly;
+no framework.
+
+The pull runs as the timer runs it, as a subprocess, against homes in a scratch directory: an ssh stub on PATH
+plays each user@host by running the command it is handed in that user's home, as the user sshd would name in USER,
+and a destination without a user as max, so rsync and the probe are the real ones, and a host marked down answers as an unreachable one does. The registry entries that name a running process
+name this test's own, with its start time read from /proc.
+
+Example:
+
+    tests/session-copies.test
+"""
+
+import json
+import os
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check import check, finish, needs
+
+SCRIPT = Path(__file__).resolve().parents[1] / "mx/services/session-copies"
+DEAD_PID = 4194305  # above the kernel's pid_max ceiling, so no process ever has it
+
+SSH_STUB = r"""#!/usr/bin/env bash
+# The login is the first argument that is not an option, [user@]host or, as rsync passes it, `-l user host`; what
+# follows is the command, which ssh hands a shell.
+while [[ $1 == -* ]]; do [ "$1" = -l ] && { user=$2; shift; }; shift; done
+host=${1#*@}; [[ $1 == *@* ]] && user=${user:-${1%@*}}; user=${user:-max}; shift
+home="$HOMES/$host/$user"
+[ -e "$HOMES/$host/down" ] && { echo "ssh: connect to host $host port 22: Connection timed out" >&2; exit 255; }
+[ -e "$HOMES/$host/locked" ] && { echo "$user@$host: Permission denied (publickey)." >&2; exit 255; }
+[ -e "$HOMES/$host/drops-after" ] && [[ $1 == rsync* ]] && {
+  cd "$home" && HOME="$home" USER="$user" exec python3 -c "$DROPPING" "$(cat "$HOMES/$host/drops-after")" "$*"; }
+cd "$home" && HOME="$home" USER="$user" exec sh -c "$*"
+"""
+
+# ssh over a line that drops once the source has sent so many bytes, which ssh exits 255 on.
+DROPPING = r"""
+import os, subprocess, sys
+left = int(sys.argv[1])
+far = subprocess.Popen(["sh", "-c", sys.argv[2]], stdout=subprocess.PIPE)
+os.set_blocking(1, True)  # rsync hands ssh a non-blocking socket
+while left and (data := far.stdout.read1(min(left, 65536))):
+    sys.stdout.buffer.write(data)
+    sys.stdout.buffer.flush()
+    left -= len(data)
+if not left:
+    far.kill()
+sys.exit(far.wait() if left else 255)
+"""
+
+
+def started(pid: int) -> str:
+    return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+
+
+def write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def tree(root: Path) -> set[str]:
+    """Every file and link under root, by its path relative to root."""
+    return {str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() or p.is_symlink()}
+
+
+def account(home: Path, name: str = ".claude") -> Path:
+    """An account directory as Claude Code leaves one: what the pull copies, and beside it what it must not."""
+    acct = home / name
+    write(acct / "projects/-home-x-repo/aaaa.jsonl", '{"type":"user"}\n')
+    write(acct / "projects/-home-x-repo/aaaa/subagents/agent-1.jsonl", "{}\n")
+    write(acct / "session-pages/aaaa/review.html", "<p>page</p>")
+    write(acct / "session-pages/bbbb/old.html", "<p>an ended session's page</p>")
+    pid = os.getpid()
+    write(acct / f"sessions/{pid}.json", json.dumps({"pid": pid, "sessionId": "aaaa", "procStart": started(pid)}))
+    write(acct / f"sessions/{pid}.0123abcd.key", "a key")
+    write(acct / f"sessions/{DEAD_PID}.json", json.dumps({"pid": DEAD_PID, "sessionId": "cccc", "procStart": "1"}))
+    write(acct / ".credentials.json", "{}")
+    write(acct / "settings.json", "{}")
+    write(acct / "plugins/cache/x", "")
+    write(acct / "projects/-home-x-repo/.git/HEAD", "ref: refs/heads/master\n")
+    (acct / "projects/-home-x-repo/link.jsonl").symlink_to(home / ".ssh-key")
+    return acct
+
+
+def conversation(home: Path, session: str) -> set[str]:
+    """A conversation as agy 1.6.2 leaves one, with mx's note of where it ran, and the files of it that are copied."""
+    own = home / ".gemini/antigravity-cli"
+    generated = own / "brain" / session / ".system_generated"
+    transcript = write(generated / "logs/transcript_full.jsonl", '{"step_index":0,"type":"USER_INPUT"}\n')
+    write(generated / "logs/transcript.jsonl", "the same, its long lines cut")
+    write(generated / "logs/chunks/transcript_full/00000000.jsonl", "the same in pieces")
+    write(generated / "steps/4/output.txt", "a call's whole output")
+    write(generated / "tasks/task-12.log", "a background command's")
+    write(generated / "messages/read.json", "[]")
+    write(own / "brain" / session / ".tempmediaStorage/media_0.jpg", "an image it read")
+    write(own / "brain" / session / "plan.md", "an artifact")
+    for beside in ("antigravity-oauth-token", "settings.json", "installation_id", "conversation_summaries.db", f"conversations/{session}.db",
+                   "cache/onboarding.json", "log/cli.log", "brain/antigravity-oauth-token"):
+        write(own / beside, "not to be copied")
+    write(home / ".gemini/config/config.json", "{}")
+    about = write(home / f".local/state/mx/agy-sessions/{session}.json", '{"cwd": "/", "interactive": true}')
+    return {str(p.relative_to(home)) for p in (transcript, about)}
+
+
+def main() -> None:
+    needs("rsync", "ssh")
+    work = Path(tempfile.mkdtemp(prefix="session-copies-test-"))
+    try:
+        run_cases(work)
+    finally:
+        shutil.rmtree(work)
+    finish()
+
+
+def run_cases(work: Path) -> None:
+    homes, stub, root, logs = work / "homes", work / "stub", work / "copies", work / "logs"
+    stub.mkdir()
+    (stub / "ssh").write_text(SSH_STUB)
+    (stub / "ssh-add").write_text("#!/bin/sh\nexit \"${AGENT_RC:-0}\"\n")
+    for exe in stub.iterdir():
+        exe.chmod(0o755)
+    env = {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}", "HOMES": str(homes), "DROPPING": DROPPING, "RUN_LOG_DIR": str(logs)}
+
+    def pull(*sources: str, worker_hosts: bool = False, run_log: str = str(Path(__file__).with_name("fake-run-log")),
+             **extra: str) -> subprocess.CompletedProcess:
+        return subprocess.run([str(SCRIPT), "--sources", *sources, *(["--worker-hosts"] if worker_hosts else []),
+                               "--root", str(root), "--run-log", run_log],
+                              env={**env, **extra}, capture_output=True, text=True, timeout=60, check=False)
+
+    def last_run() -> dict:
+        return json.loads((logs / "session-copies.jsonl").read_text().splitlines()[-1])
+
+    pid = os.getpid()
+    account(homes / "peer/max")
+    account(homes / "peer/max", ".claude-helferline")
+    (homes / "peer/max/.claude-work").symlink_to(homes / "peer/max/.claude")
+    worker = account(homes / "peer/agent")
+    talked = {name: conversation(homes / "peer" / name, session) for name, session in (("max", "5e55-1"), ("agent", "5e55-2"))}
+    write(homes / "peer/max/.claude.json", "{}")
+    write(homes / "peer/max/repos/x/agent/tickets/t.md", "a checkout")
+    write(homes / "peer/max/logs/agent/runs.jsonl", '{"id":"r1"}\n')
+    write(homes / "peer/max/logs/agent/lamp/state", "another log's")
+    write(homes / "peer/max/logs/runs/backup.jsonl", "a timer's")
+    state = homes / "peer/max/.local/state"
+    write(state / "mx/sessions/k7m4xk7m4xk7m4xk.json", "{}")
+    write(state / "mx/sessions/ids/aaaa", "k7m4xk7m4xk7m4xk")
+    for registry in ("mx/agy-running", "mx/pi/running"):
+        for its, began in ((pid, started(pid)), (DEAD_PID, "1")):
+            write(state / registry / f"{its}.json", json.dumps({"session": "aaaa", "began": began, "state": "idle", "changed": 1, "updated": 1,
+                                                                "cwd": "/", "mode": "tui", "interactive": True}))
+    write(state / "mx/hook-errors.log", "another of mx's files")
+    write(state / "container-hub/token", "a token")
+
+    # --- a pull copies each account's sessions, and nothing else of the home
+
+    before_pull = time.time()
+    done = pull("max@peer", "agent@peer")
+    check("a pull from two answering sources exits 0", 0, done.returncode)
+    pulled = json.loads((root / "peer/max.pulled.json").read_text())
+    check("beside each copy, the pull records the source's home and when it read the source",
+          (str(homes / "peer/max"), True), (pulled["home"], before_pull <= pulled["at"] <= time.time()))
+    check("the run log says ok, with both pulled", ("ok", 2), (last_run()["outcome"], last_run()["stats"]["pulled"]))
+    expected = {
+        f"{name}/{part}"
+        for name in (".claude", ".claude-helferline")
+        for part in ("projects/-home-x-repo/aaaa.jsonl", "projects/-home-x-repo/aaaa/subagents/agent-1.jsonl",
+                     "session-pages/aaaa/review.html", "session-pages/bbbb/old.html", f"sessions/{pid}.json")
+    } | {"logs/agent/runs.jsonl", *(f".local/state/mx/{name}" for name in (
+        "sessions/k7m4xk7m4xk7m4xk.json", "sessions/ids/aaaa", f"agy-running/{pid}.json", f"pi/running/{pid}.json"))} | talked["max"]
+    check("max's copy holds each account's transcripts and agy's, every session page and the running session's registry entry,"
+          " with mx's record of every session, the registry entries of agy and pi, and the model run log, and nothing else: no other state, log, key, credentials, settings, plugins, .git, link, checkout or linked account",
+          expected, tree(root / "peer/max"))
+    check("each user's sessions land in a directory of their own",
+          {p for p in expected if p.startswith(".claude/")} | talked["agent"], tree(root / "peer/agent"))
+
+    # --- a named source lands under its name, as the user its login lands as
+
+    done = pull("laptop=peer")
+    check("a source named after its host in the list lands under that name, as the user ssh logs in as",
+          (0, expected), (done.returncode, tree(root / "laptop/max")))
+
+    # --- a copy follows its source
+
+    with (worker / "projects/-home-x-repo/aaaa.jsonl").open("a") as f:
+        f.write('{"type":"assistant"}\n')
+    write(worker / "projects/-home-y/dddd.jsonl", "{}\n")
+    (worker / "session-pages/bbbb/old.html").unlink()
+    write(worker / f"sessions/{pid}.json", json.dumps({"pid": pid, "sessionId": "aaaa", "procStart": "1"}))
+    pull("agent@peer")
+    copy = root / "peer/agent/.claude"
+    check("a transcript the source appended to is appended in the copy",
+          '{"type":"user"}\n{"type":"assistant"}\n', (copy / "projects/-home-x-repo/aaaa.jsonl").read_text())
+    check("a new transcript arrives", True, (copy / "projects/-home-y/dddd.jsonl").exists())
+    check("a page the source deleted is gone from the copy", False, (copy / "session-pages/bbbb/old.html").exists())
+    check("an entry whose pid another process holds now is no running session", False,
+          (copy / f"sessions/{pid}.json").exists())
+
+    # --- a peer that does not answer is a skip, and its copy stays
+
+    before, last_pull = tree(root / "peer"), (root / "peer/agent.pulled.json").read_text()
+    write(homes / "peer/down", "")
+    write(worker / "projects/-home-y/eeee.jsonl", "{}\n")
+    done = pull("max@peer", "agent@peer")
+    check("with the peer down, the pull exits 0", 0, done.returncode)
+    check("and its run is a skip, saying so", ("skip", True),
+          (last_run()["outcome"], "does not answer" in (last_run()["reason"] or "")))
+    check("and the copies are as they were, with the time of the pull that last reached the peer", (before, last_pull),
+          (tree(root / "peer"), (root / "peer/agent.pulled.json").read_text()))
+
+    write(homes / "other/agent/.claude/projects/p/ffff.jsonl", "{}\n")
+    pull("agent@peer", "agent@other")
+    check("one peer down and another answering is an ok run, the skip counted",
+          ("ok", 1, 1), (last_run()["outcome"], last_run()["stats"]["pulled"], last_run()["stats"]["skipped"]))
+    check("the answering peer's copy is there", True, (root / "other/agent/.claude/projects/p/ffff.jsonl").exists())
+    (homes / "peer/down").unlink()
+
+    # --- a line that drops after 100 kB of each pull
+
+    drops = write(homes / "slow/drops-after", "100000")
+    big = homes / "slow/agent/.claude/projects/p/hhhh.jsonl"
+    slow, arrived = root / "slow/agent", root / "slow/agent/.claude/projects/p/hhhh.jsonl"
+    write(big, '{"type":"user","text":"the same words again"}\n' * 20_000)
+    done = pull("agent@slow")
+    check("a transcript of 900 kB that repeats itself gets through compressed", (0, "ok", True),
+          (done.returncode, last_run()["outcome"], arrived.exists() and arrived.read_text() == big.read_text()))
+    before = tree(slow), arrived.read_text()
+    with big.open("a") as f:
+        f.write(random.Random(0).randbytes(200_000).hex() + "\n")  # about 200 kB compressed
+    pull("agent@slow")
+    check("a pull cut off inside a transcript is a skip", "skip", last_run()["outcome"])
+    check("and leaves the copy as it was, no half-sent transcript in it", before, (tree(slow), arrived.read_text()))
+
+    def pull_until_through() -> str:
+        """The outcome of the first pull that no drop cut off, or of the sixth."""
+        for _ in range(6):
+            pull("agent@slow")
+            if last_run()["outcome"] != "skip":
+                break
+        return last_run()["outcome"]
+
+    check("the pulls after it go on from what arrived, until the transcript is whole", ("ok", True),
+          (pull_until_through(), arrived.read_text() == big.read_text()))
+    namesake = write(homes / "slow/agent/.claude-b/projects/p/hhhh.jsonl", random.Random(1).randbytes(200_000).hex())
+    arrived = slow / ".claude-b/projects/p/hhhh.jsonl"
+    check("and so they do for a transcript with the name of one in another account", ("ok", True),
+          (pull_until_through(), arrived.exists() and arrived.read_text() == namesake.read_text()))
+    cut = write(big.with_name("iiii.jsonl"), random.Random(2).randbytes(200_000).hex())
+    pull("agent@slow")
+    check("what arrived of a cut transcript waits beside the copy", {".claude/projects/p/iiii.jsonl"},
+          tree(root / "slow/agent.partial"))
+    cut.unlink()
+    drops.unlink()
+    pull("agent@slow")
+    check("and goes at the next pull that finishes, where the source has deleted the transcript",
+          ("ok", {"agent", "agent.pulled.json"}), (last_run()["outcome"], {p.name for p in (root / "slow").iterdir()}))
+    write(big.with_name("jjjj.jsonl"), "{}\n").chmod(0)
+    done = pull("agent@slow")
+    check("a transcript the source cannot read is a failure", (1, "fail"), (done.returncode, last_run()["outcome"]))
+
+    # --- the worker hosts, by the machines list
+
+    machines = write(work / "machines.json", json.dumps([{"name": "crew", "ssh": "crew", "workers": [{"user": "agent"}]}]))
+    write(homes / "crew/agent/.claude/projects/p/gggg.jsonl", "{}\n")
+    done = pull(worker_hosts=True, MACHINES_FILE=str(machines))
+    check("--worker-hosts pulls each worker user the machines list names", (0, True),
+          (done.returncode, (root / "crew/agent/.claude/projects/p/gggg.jsonl").exists()))
+    done = pull(worker_hosts=True, MACHINES_FILE=str(work / "none.json"))
+    check("...and with no list to read, the run fails before a pull, saying why", (1, "fail", True),
+          (done.returncode, last_run()["outcome"], "none.json" in last_run()["reason"]))
+
+    # --- a run log that cannot be written to
+
+    done = pull("agent@other", run_log=str(work / "no-log"))
+    check("a run log command that is not there is refused, naming it", (1, f"session-copies: no command {work}/no-log to log to\n"),
+          (done.returncode, done.stderr))
+
+    # --- a locked key is a skip; a refused one is a failure
+
+    write(homes / "peer/locked", "")
+    done = pull("agent@peer", AGENT_RC="1")
+    check("a key not in the ssh agent is a skip", (0, "skip"), (done.returncode, last_run()["outcome"]))
+    done = pull("agent@peer", AGENT_RC="0")
+    check("a key the agent holds and the peer refuses is a failure", (1, "fail"), (done.returncode, last_run()["outcome"]))
+    (homes / "peer/locked").unlink()
+
+    # --- a home with no account directory leaves the copy alone
+
+    shutil.move(homes / "peer/agent", work / "agent-home")
+    (homes / "peer/agent").mkdir()
+    before = tree(root / "peer/agent")
+    pull("agent@peer")
+    check("a source whose home holds no account directory (a home not yet unlocked) is a skip", "skip",
+          last_run()["outcome"])
+    check("and its copy is not emptied", before, tree(root / "peer/agent"))
+    write(homes / "peer/agent/.local/state/mx/sessions/k7m4xffffffffff2.json", "{}")
+    pull("agent@peer")
+    check("a home that holds mx's records of sessions and no account is pulled", ("ok", True),
+          (last_run()["outcome"], (root / "peer/agent/.local/state/mx/sessions/k7m4xffffffffff2.json").exists()))
+    transcript = ".gemini/antigravity-cli/brain/5e55-3/.system_generated/logs/transcript_full.jsonl"
+    write(homes / "gemini/agent" / transcript, "{}\n")
+    pull("agent@gemini")
+    check("a home in which agy alone ever ran is pulled", {transcript}, tree(root / "gemini/agent"))
+
+    # --- this host is never a source
+
+    this = os.uname().nodename
+    account(homes / this / "max")
+    done = pull(f"max@{this}")
+    check("a source on this host is left out", False, (root / this).exists())
+    check("and a run with nothing left to pull is a skip", (0, "skip"), (done.returncode, last_run()["outcome"]))
+    done = pull(f"{this}=elsewhere")
+    check("and so is one named after this host, wherever its login reaches", (False, 0, "skip"),
+          ((root / this).exists(), done.returncode, last_run()["outcome"]))
+
+
+if __name__ == "__main__":
+    main()

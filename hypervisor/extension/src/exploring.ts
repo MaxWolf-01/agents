@@ -5,17 +5,18 @@
 // turn comes first. The week's quota is read from the rate-limit headers of the hypervisor's replies. While a run is in
 // flight, the hypervisor reads and delegates, and starts or messages no session.
 
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { append } from "./journal.ts";
 import { type Week, weekFromHeaders } from "./quota.ts";
+import { by } from "./skills.ts";
+import { textOf } from "./transcript.ts";
+import { costSince } from "./usage.ts";
 
 export const USAGE =
 	"usage: /explore N [direction] [--tokens T] [--until-week P]\n" +
-	"Runs up to N explore steps, toward the direction or your instructions' default goal. --tokens caps the run's price-weighted tokens " +
-	"(one uncached Opus input token each, the profile's summaries included); --until-week stops it once P% of the week's quota is used.";
+	"Runs up to N explore steps, toward the direction or the default goal of the skill exploring. --tokens caps the run's price-weighted tokens " +
+	"(one uncached Opus input token each, memory's summaries included); --until-week stops it once P% of the week's quota is used.";
 
 /** The tools a run blocks: no session is started or messaged while max is away. */
 const BLOCKED = ["start_session", "tell_session"];
@@ -42,8 +43,8 @@ export interface Request {
 export interface RunConfig {
 	/** The hypervisor's store: `explore.jsonl` keeps each step's finding and each run's end. */
 	store: string;
-	/** OptChat's usage log for the profile, a line per model call with its cost; without it, a run takes no token cap. */
-	usage?: string;
+	/** The usage log, a line per model call with its cost. */
+	usage: string;
 	/** The lines a turn opens with, the time now among them, which each step's message starts with. */
 	open?: () => string;
 }
@@ -107,7 +108,7 @@ export function parse(args: string): Request | string {
 
 /**
  * The message that starts step `n` of a run, with `spent` of its tokens spent and the week as last read: what the step
- * is, toward what, and where the run stands against each budget it was asked for.
+ * is, toward what, the skill it goes by, and where the run stands against each budget it was asked for.
  */
 export function stepMessage(request: Request, n: number, spent: number, week: Week | undefined, now: number): string {
 	const stands: string[] = [];
@@ -117,7 +118,7 @@ export function stepMessage(request: Request, n: number, spent: number, week: We
 		const used = live ? `at ${Math.round(live.used)}%` : "not read yet";
 		stands.push(`the week ${used}, the run stops at ${request.untilWeek}%`);
 	}
-	const head = `Explore step ${n} of at most ${request.steps}, toward ${request.direction ?? "the default goal"}.`;
+	const head = `Explore step ${n} of at most ${request.steps}, toward ${request.direction ?? "the default goal"}, ${by("exploring")}.`;
 	const tail = stands.join("; ");
 	return tail ? `${head} ${tail[0]!.toUpperCase()}${tail.slice(1)}.` : head;
 }
@@ -185,38 +186,24 @@ export function exploring(pi: ExtensionAPI, config: RunConfig): void {
 	pi.on("agent_start", () => fire("start"));
 	pi.on("agent_settled", () => fire("settled"));
 
-	/** What the run has cost since `since`, in the cap's tokens; `undefined` when there is no usage log to count from. */
-	const spent = (since: string): number | undefined => {
-		if (!config.usage) return 0;
-		let text: string;
-		try {
-			text = readFileSync(config.usage, "utf8");
-		} catch {
-			return undefined;
-		}
-		let cost = 0;
-		for (const line of text.split("\n")) {
-			// The last line may be one OptChat is still writing.
-			try {
-				const record = JSON.parse(line) as { date: string; usage: { cost: { total: number } } };
-				if (record.date >= since) cost += record.usage.cost.total;
-			} catch {}
-		}
-		return Math.round(cost / OPUS_INPUT);
+	/** What the run has cost since `since`, in the cap's tokens, or its turns alone; `undefined` when there is no usage log to count from. */
+	const spent = (since: string, role?: "main"): number | undefined => {
+		const cost = costSince(config.usage, since, role);
+		return cost === undefined ? undefined : Math.round(cost / OPUS_INPUT);
 	};
 
 	const step = async (ctx: ExtensionContext, prompt: string) => {
 		const message = config.open ? `${config.open()}\n\n${prompt}` : prompt;
-		const started = next("start");
-		const settled = next("settled");
+		// pi counts as idle while the turn before still settles, so only a settling after the step's start is the step's.
+		const settled = next("start").then(() => ({ ended: next("settled") }));
 		sent = message;
 		ended = { finding: "" };
 		// pi runs the input handlers before it looks whether a turn is in flight, so a ping's turn can start in between:
 		// the step then follows that turn, and its finding is still the reply to its own message.
 		pi.sendUserMessage(message, { deliverAs: "followUp" });
-		const began = await Promise.race([started.then(() => true), sleep(START_MS, false, { ref: false })]);
+		const began = await Promise.race([settled, sleep(START_MS, undefined, { ref: false })]);
 		if (!began) return { finding: "", error: `its turn did not start within ${START_MS / 1000} s` };
-		await settled;
+		await began.ended;
 		return ended;
 	};
 
@@ -237,10 +224,12 @@ export function exploring(pi: ExtensionAPI, config: RunConfig): void {
 				const before = spent(current.started) ?? 0;
 				stopped = stopBefore(current, before, replied, Date.now()) ?? "";
 				if (stopped) break;
+				const own = spent(current.started, "main") ?? 0;
 				const done = await step(ctx, stepMessage(request, current.taken + 1, before, replied, Date.now()));
 				current.taken++;
 				const after = spent(current.started);
-				const tokens = (after ?? before) - before;
+				// The memory writes its summaries in the background, some of an earlier turn, max's among them, while the step is in flight.
+				const tokens = (spent(current.started, "main") ?? own) - own;
 				await journal({ run: current.started, step: current.taken, ...(current.taken === 1 && request.direction ? { direction: request.direction } : {}), finding: done.finding, tokens, ...(done.error ? { error: done.error } : {}) });
 				ctx.ui.notify(`explore step ${current.taken} of ${request.steps}, ${tokens} tokens: ${done.error ? `failed: ${done.error}` : done.finding}`, done.error ? "error" : "info");
 				if (done.error) {
@@ -272,27 +261,8 @@ export function exploring(pi: ExtensionAPI, config: RunConfig): void {
 			const request = parse(args);
 			if (typeof request === "string") return ctx.ui.notify(`explore run refused: ${request}\n${USAGE}`, "error");
 			if (run) return ctx.ui.notify(`explore: a run is in flight already; a message from you ends it after its step.`, "warning");
-			if (request.tokens !== undefined && !config.usage) return ctx.ui.notify(`explore run refused: --tokens needs the profile's usage log, which OPTCHAT_HOME and HV_PROFILE locate.`, "error");
 			// Not awaited, so the editor stays max's while the run goes on.
 			void explore(request, ctx);
 		},
 	});
-}
-
-/** The OptChat profile `hv` runs on, as its environment locates it. */
-function profileDir(): string | undefined {
-	const home = process.env.OPTCHAT_HOME;
-	const profile = process.env.HV_PROFILE;
-	return home && profile ? path.join(home, "profiles", profile) : undefined;
-}
-
-/** OptChat's usage log for that profile. */
-export function usageLog(): string | undefined {
-	const profile = profileDir();
-	return profile && path.join(profile, "usage.jsonl");
-}
-
-/** A message's text, as pi holds it: a string, or its text parts. */
-function textOf(content: string | { type: string; text?: string }[]): string {
-	return typeof content === "string" ? content : content.flatMap((part) => (part.type === "text" && part.text !== undefined ? [part.text] : [])).join("\n");
 }

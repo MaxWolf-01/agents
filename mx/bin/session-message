@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# On PATH in every session with the plugin enabled; the script beside the adapters is the reference.
+exec "$(readlink -f "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../adapters/session-message")" "$@"

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-kind="report">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,6 +8,8 @@
 __TOKENS__
 /* The report's fit of the house tokens: a smaller body and a wider page, room for the sheet beside it */
 :root{--font-body:"Newsreader","Literata","Source Serif 4",Georgia,serif;--size-body:18px;--leading-body:1.55;--page:64rem;--sheet:min(46rem,47vw)}
+/* The room beside each control is its key's */
+.tools{display:flex;gap:1.2rem;padding-right:1.2rem}
 [hidden]{display:none!important}
 code{font-size:.85em}
 .v-title{font-size:clamp(1.6rem,3vw,2.1rem);line-height:1.15;letter-spacing:-.02em}
@@ -23,8 +25,8 @@ code{font-size:.85em}
 .head{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem}
 .ttl{margin:0;font-weight:600;font-size:1.5rem;line-height:1.2;color:var(--strong)}
 .head p{margin:.2rem 0 0}
-#scheme{background:none;border:0;padding:.35rem;color:var(--muted);cursor:pointer;line-height:0}
-#scheme:hover{color:var(--accent)}
+.chrome{background:none;border:0;padding:.35rem;color:var(--muted);cursor:pointer;line-height:0}
+.chrome:hover{color:var(--accent)}
 [data-theme=night] .sun,[data-theme=day] .moon{display:none}
 .top-rec{margin-top:1.1rem;padding-left:1rem;border-left:2px solid var(--accent)}
 .top-rec .lbl{margin:0}
@@ -33,29 +35,23 @@ details summary{cursor:pointer;color:var(--muted);font-size:.92em}
 details summary:hover{color:var(--accent)}
 details[open]>summary{margin-bottom:.5rem}
 .top-rec details{margin-top:.3rem}
-.fold{margin-top:.6rem}
-.fold>*:not(summary){font-size:.92em}
 .n{font-family:var(--font-mono);font-size:.75rem;color:var(--muted);font-weight:400}
 
 .bar{padding-bottom:.6rem;border-bottom:1px solid var(--edge)}
-.line.stick{margin-top:1rem;position:sticky;top:0;z-index:5;background:var(--ground);padding:.6rem 0 .5rem}
+.line.stick{column-gap:1.6rem;margin-top:1rem;position:sticky;top:0;z-index:5;background:var(--over);padding:.6rem 0 .5rem}
 .line{display:flex;flex-wrap:wrap;gap:.35rem .4rem;align-items:center}
 .bar .line+.line{margin-top:.45rem}
-.bar .lbl{font-family:var(--font-mono);font-size:.75rem;color:var(--muted);margin-right:.2rem;min-width:2.6rem}
+.bar .lbl{font-family:var(--font-mono);font-size:.75rem;color:var(--muted);margin-right:1.1rem}
 #q{flex:1 1 14rem;min-width:10rem;font:inherit;font-size:.95rem;background:var(--ground-2);color:var(--body);border:1px solid var(--edge);border-radius:var(--radius);padding:.3rem .6rem}
 #q:focus{outline:none;border-color:var(--accent)}
 .pill{font-family:var(--font-mono);font-size:.75rem;line-height:1;background:none;color:var(--body);border:1px solid var(--edge);border-radius:999px;padding:.32rem .6rem;cursor:pointer;transition:color 150ms,border-color 150ms}
 .pill:hover{color:var(--accent);border-color:var(--accent)}
 .pill.on{background:var(--accent);border-color:var(--accent);color:var(--ground)}
 .pill.on .n{color:var(--ground)}
-/* a control's key over it, while Ctrl+Alt is held */
-.key-over{position:fixed;z-index:60;translate:-50% -50%;padding:.05rem .35rem;border:1px solid var(--accent);border-radius:4px;background:var(--ground);color:var(--accent);font:500 .72rem/1.4 var(--font-mono);white-space:nowrap;pointer-events:none}
-#help{border:1px solid var(--edge);border-radius:var(--radius);background:var(--ground);color:var(--body);padding:1rem 1.3rem;max-width:min(34rem,92vw)}
-#help::backdrop{background:color-mix(in srgb,var(--strong) 40%,transparent)}
-#help td{padding:.15rem .6rem .15rem 0;vertical-align:baseline;font-size:.92rem}
-#help td:first-child{font-family:var(--font-mono);font-size:.78rem;color:var(--accent);white-space:nowrap}
-kbd{font-size:.7rem;border:1px solid var(--edge);border-radius:3px;padding:0 .25rem}
 .more-filters{display:contents}
+.more-filters:not(.open) .pill:not(.on){display:none}
+#more{border-style:dashed}
+.views{display:flex;gap:.4rem}
 
 .grp{margin-top:1.6rem}
 .sec{font-size:1.15rem;font-weight:600;color:var(--strong);margin:0 0 .2rem}
@@ -92,11 +88,13 @@ kbd{font-size:.7rem;border:1px solid var(--edge);border-radius:3px;padding:0 .25
 .full li.entry{margin-top:.6em}
 
 /* Sheet */
-#sheet{position:fixed;top:0;right:0;bottom:0;width:var(--sheet);background:var(--ground);border-left:1px solid var(--edge);z-index:20;display:flex;flex-direction:column;opacity:0;pointer-events:none;transition:opacity 200ms}
+#sheet{position:fixed;top:0;right:0;bottom:0;width:var(--sheet);background:var(--over);border-left:1px solid var(--edge);z-index:20;display:flex;flex-direction:column;opacity:0;pointer-events:none;transition:opacity 200ms}
 body.open #sheet{opacity:1;pointer-events:auto}
 .sh-head{display:flex;align-items:center;gap:.5rem;padding:.6rem 1rem;border-bottom:1px solid var(--edge)}
 .sh-head .pos{flex:1}
 .ib{background:none;border:1px solid var(--edge);border-radius:var(--radius);color:var(--muted);cursor:pointer;padding:.25rem .45rem;line-height:0}
+.ib+.ib{margin-left:2.4rem}
+.sh-head .ib:last-child{margin-right:1.6rem}
 .ib:hover{color:var(--accent);border-color:var(--accent)}
 .sh-body{overflow-y:auto;padding:1rem 1.4rem 3rem;font-size:.95rem;overscroll-behavior:contain}
 .sh-body h3{font-size:1.25rem;line-height:1.3;margin:0 0 .5rem}
@@ -128,7 +126,6 @@ body.open #sheet{opacity:1;pointer-events:auto}
   #q{flex:1 0 7rem;min-width:7rem}
   .line.stick{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
   .line.stick .pill{flex:none}
-  .changes .line{gap:.3rem}
   .bar .line{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
   .bar .line .pill,.bar .lbl{flex:none}
   .sh-body{padding:.9rem 1rem 3rem}
@@ -136,6 +133,7 @@ body.open #sheet{opacity:1;pointer-events:auto}
 
 /* Changes since the previous report */
 .changes{margin-top:1rem}
+.changes .line{column-gap:1.6rem}
 .changes .lbl{font-family:var(--font-mono);font-size:.75rem;color:var(--muted);margin-right:.2rem}
 .cgb.on{background:var(--accent);border-color:var(--accent);color:var(--ground)}
 .cgb.on .n{color:var(--ground)}
@@ -145,6 +143,38 @@ body.open #sheet{opacity:1;pointer-events:auto}
 .crow .id{font-family:var(--font-mono);font-size:.8rem;font-weight:500;color:var(--strong)}
 .crow .tt code{font-size:.82em;background:var(--ground-2);padding:0 .25em;border-radius:3px}
 .crow .mv{font-family:var(--font-mono);font-size:.72rem;color:var(--muted);white-space:nowrap}
+
+/* How the user prompts */
+.hp{margin:1.8rem 0 2.4rem;container-type:inline-size}
+.hp h3{font-size:1.05rem;font-weight:600;line-height:1.35;color:var(--strong);margin:1.9rem 0 .6rem}
+.hp h4{font-weight:400;font-size:.95rem;line-height:1.35;color:var(--body);margin:0 0 .6rem}
+.hp-s{font-size:.88rem;color:var(--muted);margin:.5rem 0}
+.hp-small{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.8rem 2.6rem;margin:1.4rem 0 .6rem}
+.hp-small>div{display:flex;flex-direction:column;justify-content:space-between}
+.hp-bars{display:flex;gap:2px;height:6.2rem}
+.hp .hp-bar{flex:1;max-width:3.4rem;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:.3rem;font:400 .75rem/1 var(--font-mono);color:var(--body);border:0;background:none;padding:0}
+.hp button.hp-bar:enabled{cursor:pointer}
+.hp-bar b{font-weight:400}
+.hp-bar i{--share:0;width:70%;max-width:24px;height:calc((100% - 2.4rem) * var(--share));min-height:1px;background:var(--accent);opacity:.45;border-radius:4px 4px 0 0;transition:opacity 150ms}
+.hp-bar:last-child i,.hp-bar.sel i,.hp-bar:hover:enabled i{opacity:1}
+.hp-bar span{white-space:nowrap;font-size:.68rem;color:var(--muted)}
+.hp-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 3.5rem}
+.hp-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 2.6rem}
+.hp-line{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 2.2rem;gap:.8rem;align-items:center;padding:.22rem 0;font-size:.95rem;line-height:1.35;color:var(--body);list-style:none}
+.hp-three .hp-line{grid-template-columns:minmax(0,1fr) 4rem 2rem}
+.hp summary.hp-line{font-size:.95rem;color:var(--body);margin:0}
+.hp summary.hp-line::-webkit-details-marker{display:none}
+.hp summary.hp-line:hover,.hp details[open]>summary.hp-line{color:var(--accent)}
+.hp-line b{font:400 .8rem var(--font-mono);color:var(--muted);text-align:right}
+.hp-tr i{display:block;height:.5rem;min-width:1px;background:var(--series-5);border-radius:2px}
+.hp blockquote{margin:.1rem 0 .7rem;padding-left:.8rem;border-left:2px solid var(--edge);font-size:.9rem;font-style:normal;color:var(--body);white-space:pre-line;overflow-wrap:anywhere}
+.hp blockquote footer{color:var(--muted);font:400 .72rem var(--font-mono);margin-top:.2rem}
+.hp-guess{font-size:.9rem;color:var(--muted);margin:.2rem 0 .4rem}
+.hp-none{margin:.6rem 0 0}
+.said{margin-top:1.1rem}
+.said .txt{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:.1rem}
+.said .q{color:var(--muted);margin-top:.1rem}
+@container (max-width:44rem){.hp-small{grid-template-columns:repeat(2,minmax(0,1fr))}.hp-two,.hp-three{grid-template-columns:minmax(0,1fr)}}
 
 /* Comments */
 .row .cc{font-family:var(--font-mono);font-size:.68rem;color:var(--muted);margin-left:.5em;white-space:nowrap}
@@ -172,19 +202,21 @@ body.open #sheet{opacity:1;pointer-events:auto}
 .art img{max-width:100%;height:auto;border:1px solid var(--edge);border-radius:var(--radius);background:var(--ground-2)}
 .art iframe{width:100%;height:28rem;border:1px solid var(--edge);border-radius:var(--radius);background:var(--ground)}
 .art figcaption{font-family:var(--font-mono);font-size:.72rem;color:var(--muted);margin-top:.2rem}
-#toast{position:fixed;left:50%;bottom:1.2rem;transform:translateX(-50%);background:var(--ground);border:1px solid var(--accent-2);border-radius:var(--radius);padding:.5rem .9rem;font-size:.9rem;z-index:30;max-width:min(36rem,92vw)}
+#toast{position:fixed;left:50%;bottom:1.2rem;transform:translateX(-50%);background:var(--over);border:1px solid var(--accent-2);border-radius:var(--radius);padding:.5rem .9rem;font-size:.9rem;z-index:30;max-width:min(36rem,92vw)}
 </style>
+<script>
+__SCHEMESJS__</script>
 </head>
 <body>
 <div class="wrap">
 __HEADER__
+__PROMPTING__
 <div class="line stick">
-  <input id="q" type="search" placeholder="Filter by id or title" autocomplete="off" aria-keyshortcuts="/">
-    <button class="pill" id="view" title="Group by lens, or list every entry in the report's order" aria-keyshortcuts="g">grouped by lens</button>
-    <button class="pill" id="commented" title="Show only entries with a comment" aria-keyshortcuts="c">commented <span class="n" id="ncom">0</span></button>
-    <button class="pill" id="copy" title="Copy every comment as markdown, grouped by entry, to paste to an agent" aria-keyshortcuts="y">copy comments</button>
-    <a class="pill" id="whole" href="#full" title="The report's whole text, in its order, below the overview" aria-keyshortcuts="w">whole report</a>
-    <button class="pill" id="keys" title="Every key on this page" aria-keyshortcuts="?">keys</button>
+  <input id="q" type="search" placeholder="Filter by id or title" autocomplete="off">
+    <span class="views" id="view"><button class="pill on" data-view="grouped" aria-pressed="true" title="Findings and candidates, each grouped by what they are about">by kind</button><button class="pill" data-view="flat" aria-pressed="false" title="One list, what weighs most first">by weight</button></span>
+    <button class="pill" id="commented" title="Show only entries with a comment">commented <span class="n" id="ncom">0</span></button>
+    <button class="pill" id="copy" title="Copy every comment as markdown, grouped by entry, to paste to an agent">copy comments</button>
+    <a class="pill" id="whole" href="#full" title="The report's whole text, in its order, below the overview">whole report</a>
   </div>
 <div class="bar">
   <div class="line" id="areas"><span class="lbl">area</span>__AREAS__</div>
@@ -200,26 +232,22 @@ __HEADER__
 <aside id="sheet" aria-label="Entry">
   <div class="sh-head">
     <span class="pos v-meta" id="pos"></span>
-    <button class="ib" id="prev" title="Previous entry" aria-keyshortcuts="k"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg></button>
-    <button class="ib" id="next" title="Next entry" aria-keyshortcuts="j"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
-    <button class="ib" id="close" title="Close" aria-keyshortcuts="Escape"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <button class="ib" id="prev" title="Previous entry"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg></button>
+    <button class="ib" id="next" title="Next entry"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
+    <button class="ib" id="close" title="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
   </div>
   <div class="sh-body prose" id="sh-body"></div>
 </aside>
-<dialog id="help" aria-label="Keys"><table id="help-keys"></table></dialog>
-<script type="application/json" id="page-keys">__PAGEKEYS__</script>
+<template id="about">__ABOUT__</template>
 <script type="application/json" id="data">__DATA__</script>
+<script>
+__KEYSJS__</script>
 <script>
 const DATA = JSON.parse(document.getElementById('data').textContent);
 const ENTRIES = DATA.entries;
 const root = document.documentElement, body = document.body;
 const $ = id => document.getElementById(id);
 const esc = t => String(t).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
-const theme = new URLSearchParams(location.search).get('theme');
-root.dataset.theme = theme === 'day' || theme === 'night' ? theme
-  : (matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day');
-$('scheme').onclick = () => { root.dataset.theme = root.dataset.theme === 'night' ? 'day' : 'night'; };
-
 /* ---- overview: filters, views, the sheet ---- */
 let view = 'grouped', current = null;
 const filt = {q: '', area: new Set(), state: new Set(), commented: false};
@@ -246,7 +274,7 @@ function apply() {
 $('q').addEventListener('input', e => { filt.q = e.target.value.trim().toLowerCase(); apply(); });
 for (const [box, key] of [['areas', 'area'], ['states', 'state']]) {
   $(box).addEventListener('click', e => {
-    const b = e.target.closest('.pill'); if (!b) return;
+    const b = e.target.closest(`[data-${key}]`); if (!b) return;
     const v = b.dataset[key];
     filt[key].has(v) ? filt[key].delete(v) : filt[key].add(v);
     b.classList.toggle('on', filt[key].has(v));
@@ -254,12 +282,19 @@ for (const [box, key] of [['areas', 'area'], ['states', 'state']]) {
   });
 }
 $('commented').onclick = e => { filt.commented = !filt.commented; e.currentTarget.classList.toggle('on', filt.commented); apply(); };
-$('view').onclick = e => {
-  view = view === 'grouped' ? 'flat' : 'grouped';
-  views.grouped.hidden = view !== 'grouped'; views.flat.hidden = view !== 'flat';
-  e.target.textContent = view === 'grouped' ? 'grouped by lens' : "in the report's order";
-  if (current) mark(current);
+const more = $('more'), closed = more?.textContent;
+if (more) more.onclick = () => {
+  const open = document.querySelector('.more-filters').classList.toggle('open');
+  more.setAttribute('aria-expanded', open);
+  more.textContent = open ? 'fewer' : closed;
 };
+function show(v) {
+  view = v;
+  views.grouped.hidden = view !== 'grouped'; views.flat.hidden = view !== 'flat';
+  for (const b of $('view').children) { b.classList.toggle('on', b.dataset.view === v); b.setAttribute('aria-pressed', b.dataset.view === v); }
+  if (current) mark(current);
+}
+for (const b of $('view').children) b.onclick = () => show(b.dataset.view);
 for (const b of document.querySelectorAll('.cgb')) {
   b.onclick = () => {
     const open = !b.classList.contains('on');
@@ -270,7 +305,7 @@ for (const b of document.querySelectorAll('.cgb')) {
 }
 
 function mark(a) {
-  for (const r of document.querySelectorAll('.row.sel, .crow.sel')) r.classList.remove('sel');
+  for (const r of document.querySelectorAll('.row.sel, .crow.sel, .hp .sel')) r.classList.remove('sel');
   for (const r of document.querySelectorAll(`.row[data-a="${a}"]`)) r.classList.add('sel');
   const r = views[view].querySelector(`.row[data-a="${a}"]`);
   if (r && !r.hidden) r.scrollIntoView({block: 'nearest'});
@@ -319,9 +354,26 @@ function artefact(x) {
   return `<p class="art v-meta"><a href="${href}">${name}</a></p>`;
 }
 
+/* the messages a bar of the charts counts */
+function openBar(b) {
+  const chart = DATA.small[b.dataset.chart], shown = chart.bars[b.dataset.week];
+  current = null;
+  if (ENTRIES[location.hash.slice(1)]) history.replaceState(null, '', location.pathname + location.search);
+  mark('');
+  b.classList.add('sel');
+  $('pos').textContent = `week of ${DATA.weeks[b.dataset.week]}`;
+  sheetBody.innerHTML = `<h3>${esc(chart.title)}</h3><p class="v-meta">${shown.opens.length} of ${shown.of}</p>`
+    + shown.opens.map(m => `<div class="said"><div class="v-meta">${when(m.at)} ${esc(m.session)}</div>`
+      + (m.question ? `<div class="q">${esc(m.question)}</div>` : '') + `<div class="txt">${esc(m.text)}</div></div>`).join('');
+  sheetBody.scrollTop = 0;
+  body.classList.add('open');
+}
+const bars = [...document.querySelectorAll('.hp-bar:enabled')];
+for (const b of bars) b.onclick = () => openBar(b);
+
 function close() {
   body.classList.remove('open'); current = null;
-  for (const r of document.querySelectorAll('.row.sel')) r.classList.remove('sel');
+  for (const r of document.querySelectorAll('.row.sel, .hp .sel')) r.classList.remove('sel');
   if (ENTRIES[location.hash.slice(1)]) history.replaceState(null, '', location.pathname + location.search);
 }
 
@@ -344,70 +396,44 @@ $('close').onclick = close;
 $('backdrop').onclick = close;
 $('prev').onclick = () => step(-1);
 $('next').onclick = () => step(1);
-/* ---- the keys ----
-   Every control carries its key in aria-keyshortcuts; Ctrl+Alt held shows each over its control, and only
-   then: the container hub's own keys are Ctrl+Alt and another key, so the page takes none of those. */
-// The list is the page-keys block, which the hub reads to list a framed page's keys beside its own.
-$('help-keys').innerHTML = JSON.parse($('page-keys').textContent).keys
-  .map(k => `<tr><td>${esc(k.keys)}</td><td>${esc(k.does)}</td></tr>`).join('');
-const help = $('help');
-const toggleHelp = () => (help.open ? help.close() : help.showModal());
-$('keys').onclick = toggleHelp;
-help.addEventListener('click', e => { if (e.target === help) help.close(); });
-
-let overKeys = [];
-const hideKeys = () => { overKeys.forEach(k => k.remove()); overKeys = []; };
-const showKeys = () => {
-  for (const el of document.querySelectorAll('[aria-keyshortcuts]')) {
-    const r = el.getBoundingClientRect();
-    if (!el.checkVisibility({opacityProperty: true, visibilityProperty: true}) || r.bottom < 0 || r.top > innerHeight) continue;
-    const k = Object.assign(document.createElement('kbd'), {className: 'key-over', textContent: el.getAttribute('aria-keyshortcuts')});
-    Object.assign(k.style, {left: `${r.left + r.width / 2}px`, top: `${r.top + r.height / 2}px`});
-    body.append(k);
-    overKeys.push(k);
-  }
-};
-addEventListener('keydown', e => {
-  if (e.ctrlKey && e.altKey && (e.key === 'Control' || e.key === 'Alt')) { if (!overKeys.length) showKeys(); return; }
-  hideKeys();
-}, true);
-addEventListener('keyup', e => { if (e.key === 'Control' || e.key === 'Alt') hideKeys(); }, true);
-addEventListener('blur', hideKeys);
-addEventListener('scroll', hideKeys, {capture: true, passive: true});
-
-const firstPill = box => () => $(box).querySelector('.pill')?.focus();
-function newComment() {
-  if (!current) return toast('No entry is open: j opens one.');
-  const ta = $('cm')?.querySelector('.new textarea');
-  if (ta) ta.focus(); else toast('Comments are read-only here.');
-}
-const onNewest = which => () => {
-  const b = current && $('cm')?.querySelector(`.cmt:last-child .${which}`);
-  if (b) b.click(); else toast(current ? 'This entry has no comment to change here.' : 'No entry is open: j opens one.');
-};
-const ACTIONS = {
-  j: () => step(1), k: () => step(-1), '/': () => $('q').focus(), a: firstPill('areas'), s: firstPill('states'),
-  g: () => $('view').click(), c: () => $('commented').click(), n: newComment, e: onNewest('edit'), d: onNewest('del'), y: () => $('copy').click(),
-  r: () => document.querySelector('.fold summary')?.click(), w: () => $('whole').click(), t: () => $('scheme').click(), '?': toggleHelp,
-};
-document.addEventListener('keydown', e => {
-  if (e.altKey || e.ctrlKey || e.metaKey) return;
-  const typing = e.target.matches('input, textarea');
-  if (e.key === 'Escape') { if (typing) e.target.blur(); else if (current) close(); return; }
-  if (typing) return;
-  const pill = e.target.closest && e.target.closest('.line .pill, .line .cgb');
-  if (pill && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
-    const ps = [...pill.parentElement.querySelectorAll('.pill')], i = ps.indexOf(pill);
-    ps[Math.max(0, Math.min(ps.length - 1, i + (e.key === 'ArrowRight' ? 1 : -1)))].focus();
-    e.preventDefault(); return;
-  }
-  const inSheet = e.target.closest && e.target.closest('#sheet');
-  const act = ACTIONS[e.key]
-    || (!inSheet && {ArrowDown: () => step(1), ArrowUp: () => step(-1)}[e.key])
-    || (/^[1-5]$/.test(e.key) && (() => document.querySelectorAll('.cgb')[+e.key - 1]?.click()));
-  if (!act) return;
-  e.preventDefault(); act();
-});
+/* ---- the keys ---- */
+const focused = () => document.activeElement;
+const row = () => (current ? $('next') : visible()[0]);
+const above = () => (current ? $('prev') : row());
+const outsideSheet = at => () => (focused().closest('#sheet') ? null : at());
+const filter = () => focused().closest('.line .pill');
+const nextFilter = n => () => { const ps = [...filter().closest('.line').querySelectorAll('.pill')].filter(p => p.offsetParent); ps[ps.indexOf(filter()) + n]?.focus(); };
+const bar = () => focused().closest('.hp-bar');
+const nextBar = n => () => bars[bars.indexOf(bar()) + n]?.focus();
+const typing = () => focused().closest('input, textarea');
+const editing = () => focused().closest('.ed');
+const newest = which => () => (current ? $('cm')?.querySelector(`.cmt:last-child .${which}`) : null);
+pageKeys([
+  {key: 'j', does: 'next entry', at: row, run: () => step(1)},
+  {key: 'k', does: 'previous entry', at: above, run: () => step(-1)},
+  {key: 'ArrowDown', does: 'next entry, from outside the sheet', at: outsideSheet(row), run: () => step(1)},
+  {key: 'ArrowUp', does: 'previous entry, from outside the sheet', at: outsideSheet(above), run: () => step(-1)},
+  {key: 'Escape', does: 'close the sheet, or leave a field', at: () => typing() || (body.classList.contains('open') ? $('close') : null),
+    run: () => { if (editing()) editing().querySelector('.cancel').click(); else if (typing()) typing().blur(); else close(); }},
+  {key: '/', does: 'filter by id or title', at: '#q'},
+  {key: 'a', does: 'to the area filters', at: '#areas .lbl', run: () => $('areas').querySelector('.pill').focus()},
+  {key: 's', does: 'to the state filters', at: '#states .lbl', run: () => $('states').querySelector('.pill').focus()},
+  ...(bars.length ? [{key: 'p', does: 'to the charts of how you prompt', at: () => bars[0], run: () => bars[0].focus()},
+    {key: 'ArrowRight', does: 'next bar of the charts', at: bar, run: nextBar(1)},
+    {key: 'ArrowLeft', does: 'previous bar of the charts', at: bar, run: nextBar(-1)}] : []),
+  {key: 'ArrowRight', does: 'next filter in the row', at: filter, run: nextFilter(1)},
+  {key: 'ArrowLeft', does: 'previous filter in the row', at: filter, run: nextFilter(-1)},
+  ...[...document.querySelectorAll('.cgb')].map((b, i) => ({key: String(i + 1), does: `what changed: ${b.firstChild.textContent.trim()}`, at: () => b})),
+  {key: 'g', does: 'by kind, or by weight', at: '#view', run: () => show(view === 'grouped' ? 'flat' : 'grouped')},
+  {key: 'c', does: 'only entries with a comment', at: '#commented'},
+  {key: 'm', does: 'comment on the open entry', at: () => (current ? $('cm')?.querySelector('.new textarea') : null)},
+  {key: 'e', does: 'edit its newest comment', at: newest('edit')},
+  {key: 'd', does: 'delete its newest comment', at: newest('del')},
+  {key: 'ctrl+Enter', does: 'add or save the comment', at: () => focused().closest('.new, .ed')?.querySelector('.add, .save')},
+  {key: 'y', does: 'copy every comment as markdown', at: '#copy'},
+  {key: 'f', does: 'to the whole report', at: '#whole'},
+  ...schemeKeys,
+], DATA.title);
 
 /* ---- comments ----
    Kept beside the page in <page>.state.json, which the container hub writes, by the protocol diffview
@@ -473,7 +499,10 @@ function persist() {
   const blob = {writer: WRITER, savedAt: LAST_SAVED, since: SINCE, comments: clone(C)};
   try { localStorage.setItem(LOCAL_KEY, JSON.stringify({...blob, landed: LANDED})); } catch (e) {}
   INFLIGHT++;
-  fetch(STATE_URL, {method: 'POST', body: JSON.stringify(blob), keepalive: true})
+  // A browser fails a save that is to outlive the page once 64 KiB of them are under way; a larger one goes without,
+  // and the copy above brings back what a reload cuts off.
+  const whole = JSON.stringify(blob), outlives = new Blob([whole]).size * INFLIGHT < 60000;
+  fetch(STATE_URL, {method: 'POST', body: whole, keepalive: outlives})
     .then(res => {
       if (res.status === 409) return takeFile().then(persist);
       if (!res.ok) throw new Error(res.status);
@@ -597,12 +626,11 @@ function drawComments(fresh) {
     box.innerHTML = '';
     if (!READY) { box.innerHTML = '<p class="v-meta">reading comments…</p>'; return; }
     if (SERVED) {
-      box.insertAdjacentHTML('beforeend', `<div class="new"><textarea placeholder="Comment on ${esc(entry)}" aria-keyshortcuts="n"></textarea>`
-        + `<div class="acts"><button class="btn solid add" aria-keyshortcuts="Control+Enter">add comment</button></div></div>`);
+      box.insertAdjacentHTML('beforeend', `<div class="new"><textarea placeholder="Comment on ${esc(entry)}"></textarea>`
+        + `<div class="acts"><button class="btn solid add">add comment</button></div></div>`);
       const ta = box.querySelector('.new textarea');
       const add = () => { const t = ta.value.trim(); if (!t) return; ta.value = ''; addComment(entry, t); };
       box.querySelector('.add').onclick = add;
-      ta.addEventListener('keydown', e => { if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); add(); } });
     } else {
       box.insertAdjacentHTML('beforeend', `<p class="ro">Comments are read-only here: ${HTTP ? 'this server does not save them' : 'the page is opened as a file'}. Open it through the container hub to add one.</p>`);
     }
@@ -617,8 +645,6 @@ function drawComments(fresh) {
     + (ANSWERED.has(c.id) ? '<span title="A run answered it in the entry\'s History">answered</span>' : '')
     + (SERVED ? '<button class="btn ghost edit">edit</button><button class="btn ghost del">delete</button>' : '')
     + `</div><div class="txt">${esc(c.text)}</div></div>`).join('');
-  list.querySelector('.cmt:last-child .edit')?.setAttribute('aria-keyshortcuts', 'e');
-  list.querySelector('.cmt:last-child .del')?.setAttribute('aria-keyshortcuts', 'd');
   for (const el of list.querySelectorAll('.cmt')) {
     const id = el.dataset.id;
     el.querySelector('.del')?.addEventListener('click', () => deleteComment(id));
@@ -631,7 +657,6 @@ function drawComments(fresh) {
       const save = () => { const t = ta.value.trim(); if (!t) return; el.querySelector('.ed').remove(); editComment(id, t); };
       el.querySelector('.save').onclick = save;
       el.querySelector('.cancel').onclick = done;
-      ta.addEventListener('keydown', e => { if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); save(); } if (e.key === 'Escape') { e.stopPropagation(); done(); } });
     });
   }
 }

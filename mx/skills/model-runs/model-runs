@@ -1,53 +1,120 @@
 #!/usr/bin/env bash
 # One line per model run the workflow starts, and what those lines add up to.
 #
-# Usage: model-runs run --site <site> [--ticket <slug>] [--axis <axis>] [--attempt <n>]
-#                    [--range <a..b>] [--timeout <secs>] [--json] [--bare] -- claude <args...>
+# Usage: model-runs run --site <site> --model <model> [--ticket <slug>] [--axis <axis>] [--attempt <n>]
+#                    [--kind <kind>] [--because <why>] [--range <a..b>] [--about <file>] [--tried <trial>=<side>]
+#                    [--mx <dir>] [--timeout <secs>] [--json] <what the run needs...> < <prompt>
 #        model-runs bare
 #        model-runs pull <user@host>
 #        model-runs report [--since <YYYY-MM-DD>] [--repo <name>] [--site <site>] [--json]
 #        model-runs needs
-#   run     runs the `claude` command line after `--` with `--verbose
-#           --output-format stream-json` added, prints what the model answered,
-#           exits with claude's status (1 where claude exited 0 with no
-#           result), and appends one line to the log. --site
-#           names the call site (worker, review, briefing, change-summary,
-#           turn-review); the repo is read off the working directory's git
-#           dir, the model and effort off the command line, the rest off what
-#           claude reported. --range is the commit range a review ran over.
-#           --timeout ends the run after that many seconds as TERM does, so
-#           the line is still written and claude is not left running.
-#           --json prints claude's own result object instead of the answer
-#           text, for a caller that reads the session id or the cost itself.
-#           --bare adds the flags `bare` prints, for a call that wants one
-#           answer and no tools, settings or plugins: the command line has to carry
-#           its own --system-prompt, since Claude Code's default one is
-#           written for a session with tools. The call runs from the site's
-#           own empty directory, $XDG_STATE_HOME/model-runs/<site>
-#           (~/.local/state unset), so its saved sessions group under one
-#           project and no project file is in reach. A call whose session is
-#           not worth keeping adds claude's --no-session-persistence itself.
+#   run     runs <model> once, unattended, on the base harness it belongs to
+#           (`adapters/runs-on` names it), whose adapter writes the command
+#           line from what the run needs, below. The prompt is stdin. It prints
+#           what the model answered, exits with the base harness's status, and
+#           appends one line to the log. --site names the call site, such as
+#           review or narrator; the repo is read off the working directory's
+#           git dir. --range is the commit range a review ran over, --about
+#           the file a run read or judged, --tried the side of a trial that
+#           file is on (trial.py). Without --ticket, the ticket is the
+#           one whose branch, ticket/<slug>, the working directory has out.
+#           --mx is the mx install the run works by, where that is not the one
+#           this script is in.
+#           --kind is what the run is for: understand (find out how things
+#           are, settle what is to be done), make (produce or change the thing
+#           asked for), check (judge something already made) or pass-on (hand
+#           work or its record to an agent or the user).
+#           --because is why it was started: first (nothing went before it),
+#           findings (a review's), comments (the user's), checks (they
+#           failed), unblocked (what it waited on is there), handoff (it takes
+#           over from another run) or cut-off (the run before it ended early).
+#           --timeout ends the run after that many seconds as TERM does:
+#           every process of it gets TERM, what is left 2 seconds later (20
+#           after a TERM) gets KILL, and the line is still written. The run has no terminal, so
+#           nothing in it can ask there: an agy that is not signed in fails.
+#           --json prints the run's result object instead of the answer text,
+#           for a caller that reads the session id or the cost itself: result,
+#           session_id, num_turns, usage, is_error, subtype and cost_usd, the
+#           line's, on every base harness.
 #           A run that ends without a result (killed, crashed, cut off) still
 #           gets its line: `end` says `no result`, `tokens` are summed from
 #           the messages that did arrive, `cost_usd` is null, and `printed`
-#           keeps the end of what claude wrote. Such a run exits non-zero
-#           even where claude exited 0, so what it printed instead of a
-#           result never passes for an answer. claude's stderr reaches the
-#           caller once claude has ended, not as it is written.
+#           keeps the end of what it wrote. Such a run exits non-zero even
+#           where the base harness exited 0, so what it printed instead of a
+#           result never passes for an answer. Its stderr reaches the caller
+#           once it has ended, not as it is written.
+#           Where the base harness exits 0 on a run that gave no whole answer,
+#           as agy does, the status is 1 for an error, a cut-off or empty
+#           answer, or one refused for want of approval, and 4 for an answer
+#           that came although an action was refused that way. Each refused
+#           action is named on stderr, and so is each call a rule blocked,
+#           which leaves the status as it is.
+#           Where a hook refused the prompt, so that no model ran, the status
+#           is 5 on every base harness, `end` and subtype say `refused`, the
+#           answer is empty, and stderr and the result's `error` say why.
+#           A need the base harness cannot hold refuses the run before it
+#           starts, with status 1 and no line. On agy a run is --bare,
+#           --inherit nothing with one --writes and at least one --command, or
+#           --inherit project or user with --permissions skip; and none of
+#           --reads, --hides, --refuse, --web, --schema, --prompt, --session, --fork,
+#           --unsaved, --append-system-prompt, --plugin, --no-subagents or --no-hooks
+#           holds there.
+#   What a run needs:
+#     --model <m>, --effort <e>
+#     --system-prompt <text>   in place of the base harness's own
+#     --append-system-prompt <text>, --append-system-prompt-file <file>   after it
+#     --prompt <text>   the prompt, for a run whose stdin is not it
+#     --schema <json>   a JSON schema the answer follows, in the result's structured_output
+#     --agent <name>    an agent definition of the project's or the plugin's
+#     --session <uuid>  the id a new session gets
+#     --resume <id>, --fork <id>   the session it goes on with, or starts from a copy of
+#     --unsaved         the session is not kept, so nothing can resume it
+#     --bare            one answer, and no tool, setting, plugin, hook, MCP
+#                       server, skill, slash command or CLAUDE.md. It takes a
+#                       --system-prompt, and runs from an empty directory: the
+#                       site's own, $XDG_STATE_HOME/model-runs/<site>
+#                       (~/.local/state unset), under which Claude Code groups
+#                       its saved sessions, or on agy one of the run's own.
+#     --inherit nothing|project|user   what a run that is not bare loads: no
+#                       setting, skill or memory; the project's settings and
+#                       instructions, without the user's or an MCP server; or
+#                       all that the user's own sessions load. On agy the
+#                       project's come with the user's either way
+#     --plugin <dir>    the plugin it loads beside that
+#     --permissions auto|skip   auto judges each call by a classifier, skip
+#                       allows every one, for a host that isolates its runs; on
+#                       Claude Code also any other permission mode of its own
+#     Any of --command to --web holds the run to what it allows, any other call refused:
+#     --command <pattern>   a command it may run, one per flag: its words,
+#                       whose last may be `*` for one argument or more
+#                       (`git log *`); on Claude Code `:*` after the words is
+#                       any argument or none
+#     --command-timeout <secs>   how long one command may take, where a run
+#                       goes past the base harness's own limit; not on agy
+#     --writes <dir>    where it may write; without it, nowhere
+#     --reads <dir>     the only places it may read, one per flag; without it, anywhere
+#     --hides <dir>     a directory in those it may not read
+#     --refuse <pattern>   a command refused although a --command lists it
+#     --web             it may search the web and fetch pages
+#     --no-subagents    it starts no subagent
+#     --no-hooks        no hook of what it loads runs, the plugins' included
+#     --short-cache     the calls come close together, so the prompt cache need not outlive a few minutes
+#     --apart           a session of its own, though the caller runs in one:
+#                       the variables that name the caller's are kept from it
+#   On agy a run held by --writes starts in an empty directory, since agy runs
+#   the hooks of the tree it starts in. A listed command runs in the directory
+#   this one was called from, its words taken literally, and a git option that
+#   writes or starts a program is refused.
 #   bare    prints, one per line, the flags that make a claude command line
-#           bare: no tool, setting, plugin, hook, MCP server, skill, slash
-#           command or CLAUDE.md. --tools "" and
-#           --setting-sources "" name what to load, and --safe-mode turns
-#           every customisation off, so a tool or customisation a later
-#           Claude Code adds stays out too. For a caller that
-#           runs claude where this script is not, such as another host.
+#           bare, for a caller that runs claude where this script is not, such
+#           as another host.
 #   pull    appends the lines a worker host's log holds that this one does
 #           not, by id, reading the same path there over ssh.
 #   report  cost, time and runs per site, per ticket, per review axis and per
 #           model and effort, over the lines --since, --repo and --site keep;
 #           --json prints the rows as one JSON object instead of tables. Cost
 #           is summed over the runs that reported one; `no_result` counts the
-#           runs that did not. A line no reader can read is counted on stderr.
+#           runs that ended without a result. A line no reader can read is counted on stderr.
 #           A line written before `session_cost_usd` existed holds the
 #           session's running total in `cost_usd`; report counts such a line
 #           as that total minus the session's total on its previous line.
@@ -58,224 +125,154 @@
 #   id        this run's own id (a uuid), what `pull` deduplicates on
 #   at        when the run started, UTC
 #   site, repo, ticket, axis, attempt, range, host   where it ran and for what
+#   kind, because   as given, null where the caller named none
 #   model, effort                             what was asked for
-#   session   the Claude Code session id, which names the transcript
+#   mx        {version, skills} of the mx it worked by, `skills` a hash of its
+#             skills' text; null where the host holds this script alone
+#   about     the file --about named
+#   tried     {<trial>: <side>} as --tried named them, null without
+#   session   the Claude Code session id, or agy's conversation id, which
+#             names the transcript
 #   ran       the models that answered, canonical names
 #   cost_usd, api_s   this run's cost and API time. claude reports a resumed
 #             session's running total, so a run's share is that total minus
 #             the session's total on its previous line in this log; a run
-#             that ended without a result leaves its cost to the next run's
+#             that ended without a result leaves its cost to the next run's.
+#             On a session's first line the cost is the run's own by its
+#             usage, since the total of a fork can hold its original's
 #   session_cost_usd, session_api_s   the running totals claude reported
-#   duration_s, turns   this script's clock; the turns claude reported
-#   tokens    {input, output, cache_read, cache_write}
-#   exit      claude's exit status, `stopped` for a run ended by TERM or an
-#             interrupt, `timeout` for one --timeout ended
+#             agy reports no cost and no API time, so all four are null
+#   duration_s, turns   this script's clock; the turns claude reported, or
+#             the model calls agy made
+#   tokens    {input, output, cache_read, cache_write}; agy reports no
+#             cache_write, which is null
+#   exit      the base harness's exit status, `stopped` for a run ended by TERM or an
+#             interrupt, `timeout` for one --timeout ended; agy's is 0 on
+#             many a run that failed, which `end` and `denied` tell
 #   end       claude's result subtype (success, error_max_turns, ...), or
-#             `no result`
+#             `no result`; for agy success, denied (no answer, an action
+#             refused for want of approval), no answer, error, or agy's own
+#             finished_reason (print_timeout, interrupted)
+#   denied, blocked   on an agy line only, where there are any: the actions
+#             refused for want of approval, and the calls a deny rule or the
+#             gate of a --writes run blocked
 #   printed   on a `no result` line only: {stdout, stderr}, the last 2 KB
-#             claude wrote to each, stdout without its stream-json events
+#             it wrote to each, stdout without its stream-json events
 #
 # Env:
 #   MODEL_RUNS_LOG   the log file; ~/logs/agent/runs.jsonl unless set. `pull`
 #                    reads the same path on the host.
-# Needs: bash jq git hostname realpath basename dirname mktemp date cat grep tail sed wc mkdir rm tee touch column ssh timeout kill tr
+# Needs: bash git realpath dirname mktemp mkdir date cat sed wc rm tee touch ssh tar kill tr python3
 set -u
 
 log=${MODEL_RUNS_LOG:-$HOME/logs/agent/runs.jsonl}
-
-# What `bare` prints and `run --bare` adds.
-BARE=(--safe-mode --setting-sources "" --strict-mcp-config --tools "" --disable-slash-commands)
+here=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
+adapters=$here/../../adapters
+# By its own path: python finds its library from the path it is started by, and PATH may lose it during a run.
+# Without one, the one uv runs mx's other scripts on.
+python=$(realpath "$(type -P python3 || uv python find '>=3.11' 2> /dev/null)" 2> /dev/null)
 
 die() { echo "model-runs: $1" >&2; exit 1; }
+[ -n "$python" ] || case ${1:-} in run|bare|pull|report) die "no python3 on PATH, and none that uv has installed" ;; esac
+# A directory of this command's own, gone when it ends. `dispatch` stages the adapters on a host as an archive beside
+# this script. A run reads its output, hours later, by the version it started on, whatever was staged since.
+unpack() {
+    scratch=$(mktemp -d) || die "no directory for this run"
+    trap 'rm -rf "$scratch"' EXIT
+    [ -f "$here/adapters.tar" ] || return 0
+    tar -C "$scratch" -xmf "$here/adapters.tar" || die "the adapters beside this script do not unpack"
+    adapters=$scratch/adapters
+}
 help() { sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//;$d'; }
 needs() { sed -n 's/^# Needs: //p' "${BASH_SOURCE[0]}" | tr ' ' '\n'; }
 
-# The repo's name off the common git dir: <repo>/.git in a checkout, <repo>.git
-# in a bare repo whose worktree this is (a worker host's), the same rule
-# `dispatch` reads it by. Empty outside any repo.
-repo_name() {
-    local gitdir
-    gitdir=$(git rev-parse --git-common-dir 2>/dev/null) || return 0
-    gitdir=$(realpath "$gitdir")
-    gitdir=${gitdir%.git}
-    basename "${gitdir%/}"
-}
-
-# The line with cost_usd and api_s cut down to this run's share of the
-# session's running totals, which is what claude reports for a resumed
-# session: the totals minus those on the session's last line here that has
-# them. A line written before session_cost_usd existed holds them in
-# cost_usd and api_s.
-this_runs_share() {
-    local line=$1 session earlier
-    session=$(jq -r '.session // empty' <<< "$line")
-    earlier=$( { [ -z "$session" ] || [ ! -f "$log" ] || grep -F "\"session\":\"$session\"" "$log"; } | jq -c -s '
-        map(if has("session_cost_usd") then [.session_cost_usd, .session_api_s] else [.cost_usd, .api_s] end)
-        | map(select(.[0] != null)) | last // [0, 0]')
-    jq -c --argjson earlier "$earlier" '
-        def share($total; $before): if $total == null then null
-            else ($total - ($before // 0)) | if . < 0 then $total else . * 1e7 | round / 1e7 end end;
-        . + {cost_usd: share(.cost_usd; $earlier[0]), api_s: share(.api_s; $earlier[1]),
-             session_cost_usd: .cost_usd, session_api_s: .api_s}' <<< "$line"
-}
-
 run() {
-    local site= ticket= axis= attempt= range= timeout= json= bare=
+    local site= ticket= axis= attempt= kind= because= range= about= tried= mx= timeout= json= model= effort= needs=()
     while [ $# -gt 0 ]; do
+        case $1 in --*=*) set -- "${1%%=*}" "${1#*=}" "${@:2}" ;; esac
         case $1 in
+            # Without a value `shift 2` shifts nothing, and this loop would go round for ever.
+            --site|--ticket|--axis|--attempt|--range|--about|--mx) [ $# -gt 1 ] || die "$1 takes a value" ;;&
             --site)    site=${2:-};    shift 2 ;;
             --ticket)  ticket=${2:-};  shift 2 ;;
             --axis)    axis=${2:-};    shift 2 ;;
             --attempt) attempt=${2:-}; shift 2 ;;
             --range)   range=${2:-};   shift 2 ;;
+            --about)   about=${2:-};   shift 2 ;;
+            --tried)   tried=${2:-}; [[ $tried == ?*=?* ]] || die "--tried takes <trial>=<side>"; shift 2 ;;
+            --mx)      mx=${2:-};      shift 2 ;;
+            --kind)    kind=${2:-};    [[ $kind =~ ^(understand|make|check|pass-on)$ ]] || die "--kind takes understand, make, check or pass-on, not ${kind:-nothing}"; shift 2 ;;
+            --because) because=${2:-}; [[ $because =~ ^(first|findings|comments|checks|unblocked|handoff|cut-off)$ ]] || die "--because takes first, findings, comments, checks, unblocked, handoff or cut-off, not ${because:-nothing}"; shift 2 ;;
             --timeout) timeout=${2:-}; [[ $timeout =~ ^[1-9][0-9]*$ ]] || die "--timeout takes a whole number of seconds"; shift 2 ;;
             --json)    json=1; shift ;;
-            --bare)    bare=1; shift ;;
-            --) shift; break ;;
-            *) die "unknown argument to run: $1 (the claude command line goes after --)" ;;
+            --bare|--web|--unsaved|--no-subagents|--no-hooks|--short-cache|--apart) needs+=("$1"); shift ;;
+            --) die "run takes what the run needs, not a command line after --: model-runs --help lists the needs" ;;
+            --*)
+                [ $# -gt 1 ] || die "$1 takes a value"
+                case $1 in --model) model=$2 ;; --effort) effort=$2 ;; esac
+                needs+=("$1=$2"); shift 2 ;;
+            *) die "unknown argument to run: $1 (the prompt goes on stdin)" ;;
         esac
     done
     [ -n "$site" ] || die "run takes --site <site>"
-    [ $# -gt 0 ] || die "run takes the claude command line after --"
-    local repo here=
-    repo=$(repo_name)
-    if [ -n "$bare" ]; then
-        [[ $site =~ ^[A-Za-z0-9._-]+$ ]] || die "a --bare run's site names its directory, so it takes letters, digits, . _ and - only"
-        here=${XDG_STATE_HOME:-$HOME/.local/state}/model-runs/$site
-        mkdir -p "$here" || die "cannot make $here, which a --bare run of $site runs from"
-        local own= a
-        for a in "$@"; do case $a in --system-prompt|--system-prompt=*) own=1 ;; esac; done
-        [ -n "$own" ] || die "a --bare run takes its own --system-prompt: Claude Code's default one is written for a session with tools"
-        set -- "$@" "${BARE[@]}"
-    fi
-    command -v "$1" > /dev/null || { echo "model-runs: $1 is not on PATH, so no run was started" >&2; exit 127; }
+    local gitdir branch
+    branch=$(git symbolic-ref -q --short HEAD 2> /dev/null)
+    [ -n "$ticket" ] || case $branch in ticket/*) ticket=${branch#ticket/} ;; esac
+    gitdir=$(git rev-parse --git-common-dir 2> /dev/null) && gitdir=$(realpath "$gitdir")
     # A standalone home-manager switch removes the profile's packages before
-    # it installs the new set, so a run that ends in that gap finds no jq:
+    # it installs the new set, so a run that ends in that gap finds no rm:
     # https://github.com/nix-community/home-manager/blob/master/modules/home-environment.nix
     # (installPackages). Each tool is held to the file it resolves to now;
     # bash still passes the command's name as argv[0], which a multi-call
     # coreutils reads.
-    local tool path
-    for tool in $(needs); do
-        path=$(type -P "$tool") && path=$(realpath "$path") && hash -p "$path" "$tool"
-    done
-    # What was asked for, read off the command line: the alias is what the
-    # caller chose, the result says what answered.
-    local model= effort= a i=0 args=("$@")
-    for a in "$@"; do
-        i=$((i + 1))
-        case $a in
-            --model)  model=${args[$i]:-} ;;
-            --effort) effort=${args[$i]:-} ;;
-        esac
-    done
+    local i tools paths
+    hash $(needs) 2>/dev/null
+    tools=("${!BASH_CMDS[@]}")
+    mapfile -t paths < <(realpath -m "${BASH_CMDS[@]}")
+    [ ${#paths[@]} -ne ${#tools[@]} ] || for i in "${!tools[@]}"; do hash -p "${paths[$i]}" "${tools[$i]}"; done
 
-    local id at t0 raw err rc ended= child
-    id=$(cat /proc/sys/kernel/random/uuid)
-    at=$(date -u +%FT%TZ)
+    local t0 raw err rc ended= child
     t0=$(date +%s)
-    raw=$(mktemp)
-    err=$(mktemp)
-    # `timeout` wraps claude itself and sends it TERM at the limit, so nothing
-    # of this script's is left holding the caller's pipes afterwards.
-    [ -z "$timeout" ] || set -- timeout "$timeout" "$@"
+    unpack
+    mkdir "$scratch/run"
+    raw=$scratch/stdout err=$scratch/stderr
+    # The adapter becomes the base harness's process, under the holder that
+    # ends it and all it started.
+    set -- "$python" "$adapters/hold.py" $$ "${timeout:-0}" \
+        "$python" "$adapters/unattended.py" start "$scratch/run" "$site" "${needs[@]}"
     # TERM ends the run as `dispatch-ctl stop` does, and an interrupt the same
-    # way: claude gets TERM, the line then says `stopped` and carries the
-    # session id a resume needs. `<&0`: a background command in a script reads
-    # /dev/null unless its stdin is redirected, and the caller's stdin is the
-    # worker's message.
+    # way: the holder gets TERM, the line then says `stopped` and
+    # carries the session id a resume needs. `<&0`: a background command in a
+    # script reads /dev/null unless its stdin is redirected.
     trap 'ended=stopped; kill -TERM "$child" 2>/dev/null' TERM INT
-    ( cd "${here:-.}" && exec "$@" --verbose --output-format stream-json ) > "$raw" 2> "$err" <&0 &
+    "$@" > "$raw" 2> "$err" <&0 &
     child=$!
     wait "$child"
     rc=$?
     # A second wait, in case the trap interrupted the first before the child ended.
     wait "$child" 2>/dev/null
     trap - TERM INT
-    # Not streamed through tee: anything claude left running would hold
+    # Not streamed through tee: anything the run left running would hold
     # that pipe open, and this script would wait on it.
     cat "$err" >&2
     [ -n "$timeout" ] && [ "$rc" -eq 124 ] && [ -z "$ended" ] && ended=timeout
+    # The adapter refused the run. One ended before the adapter started it is a run that ended all the same.
+    [ -e "$scratch/run/started" ] || [ -n "$ended" ] || return "$rc"
 
-    local line
-    line=$(jq -R -s -c \
-        --arg id "$id" --arg at "$at" --arg site "$site" --arg repo "$repo" \
-        --arg ticket "$ticket" --arg axis "$axis" --arg attempt "$attempt" --arg range "$range" \
-        --arg host "$(hostname -s)" --arg model "$model" --arg effort "$effort" \
-        --arg ended "$ended" --arg rc "$rc" --arg out "$(grep -v '^{"type":' "$raw" | tail -c 2048)" --arg err "$(tail -c 2048 "$err")" \
-        --argjson duration "$(( $(date +%s) - t0 ))" '
-        split("\n") | map(fromjson? // empty) as $events
-        | ($events | map(select(.type == "system" and .subtype == "init")) | first) as $init
-        | ($events | map(select(.type == "result")) | last) as $res
-        # one usage per message: a message streams as several lines, the last
-        # of them is the whole message
-        | ($events | map(select(.type == "assistant")) | group_by(.message.id) | map(last.message)) as $msgs
-        | {
-            id: $id, at: $at, site: $site, repo: $repo, ticket: $ticket, axis: $axis,
-            attempt: (if $attempt == "" then null else ($attempt | tonumber) end),
-            range: $range, host: $host, model: $model, effort: $effort,
-            session: ($res.session_id // $init.session_id),
-            ran: (if $res.modelUsage then [$res.modelUsage | to_entries[] | .value.canonicalModel // .key] | unique
-                  else [$msgs[].model | select(. != "<synthetic>")] | unique end),
-            cost_usd: $res.total_cost_usd,
-            duration_s: $duration,
-            api_s: ($res.duration_api_ms | if . == null then null else . / 1000 end),
-            turns: $res.num_turns,
-            tokens: (($res.usage // {
-                input_tokens: ([$msgs[].usage.input_tokens] | add),
-                output_tokens: ([$msgs[].usage.output_tokens] | add),
-                cache_read_input_tokens: ([$msgs[].usage.cache_read_input_tokens] | add),
-                cache_creation_input_tokens: ([$msgs[].usage.cache_creation_input_tokens] | add)
-              }) | {input: (.input_tokens // 0), output: (.output_tokens // 0),
-                    cache_read: (.cache_read_input_tokens // 0), cache_write: (.cache_creation_input_tokens // 0)}),
-            exit: (if $ended != "" then $ended else ($rc | tonumber) end),
-            end: ($res.subtype // "no result")
-          } + if $res == null then {printed: {stdout: $out, stderr: $err}} else {} end' "$raw")
-    mkdir -p "$(dirname "$log")"
-    [ -z "$line" ] || line=$(this_runs_share "$line")
-    if [ -n "$line" ]; then
-        printf '%s\n' "$line" >> "$log"
-    else
-        echo "model-runs: no line written for this run of $site; the jq error above says why" >&2
-    fi
-
-    # What the caller sees: the answer, or the result object it asked for,
-    # and the raw output where no result came, which is what a claude that
-    # printed an error instead would have shown.
-    local answered=
-    jq -e 'select(.type == "result")' "$raw" > /dev/null 2>&1 && answered=1
-    if [ -n "$answered" ]; then
-        if [ -n "$json" ]; then
-            jq -c -s '[.[] | select(.type == "result")] | last' "$raw"
-        else
-            jq -r -s '[.[] | select(.type == "result")] | last | .result // "" | rtrimstr("\n")' "$raw"
-        fi
-    else
-        grep -v '^{"type":' "$raw"
-    fi
-    rm -f "$raw" "$err"
-    case $ended in
-        stopped) return 143 ;;
-        timeout) return 124 ;;
-    esac
-    [ -n "$answered" ] || [ "$rc" -ne 0 ] || return 1
-    return "$rc"
+    "$python" "$adapters/model_runs.py" finish "$log" "$raw" "$err" "$rc" "$ended" "$t0" "$gitdir" "$json" \
+        "site=$site" "ticket=$ticket" "axis=$axis" "attempt=$attempt" "kind=$kind" "because=$because" "range=$range" "model=$model" "effort=$effort" "about=$about" "tried=$tried" "mx=${mx:-$here/../..}"
 }
 
 pull() {
     local host=${1:-}
     [ -n "$host" ] || die "pull takes user@host"
-    local have remote_lines n=0
+    local remote_lines n
+    unpack
     mkdir -p "$(dirname "$log")"
     touch "$log"
-    have=$(mktemp)
-    jq -r '.id' "$log" > "$have" 2>/dev/null
     remote_lines=$(ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=2 "$host" \
         "cat \${MODEL_RUNS_LOG:-\$HOME/logs/agent/runs.jsonl} 2>/dev/null") || die "cannot read the log on $host"
-    n=$(printf '%s\n' "$remote_lines" | jq -c -R --rawfile have "$have" '
-        ($have | split("\n") | map(select(. != ""))) as $ids
-        | fromjson? // empty | select(.id as $i | $ids | index($i) | not)' | tee -a "$log" | wc -l)
-    rm -f "$have"
+    n=$(printf '%s\n' "$remote_lines" | "$python" "$adapters/model_runs.py" lacking "$log" | tee -a "$log" | wc -l)
     echo "pulled $n new run(s) from $host into $log"
 }
 
@@ -283,6 +280,7 @@ report() {
     local since= repo= site= json=
     while [ $# -gt 0 ]; do
         case $1 in
+            --since|--repo|--site) [ $# -gt 1 ] || die "$1 takes a value" ;;&  # as in run
             --since) since=${2:-}; shift 2 ;;
             --repo)  repo=${2:-};  shift 2 ;;
             --site)  site=${2:-};  shift 2 ;;
@@ -291,49 +289,13 @@ report() {
         esac
     done
     [ -s "$log" ] || die "no runs logged at $log"
-    local unread
-    unread=$(jq -R 'fromjson? // "unread"' "$log" | grep -c '^"unread"$')
-    [ "$unread" -eq 0 ] || echo "report: $unread line(s) of $log could not be read and are left out" >&2
-    local rows
-    rows=$(jq -c -R -s --arg since "$since" --arg repo "$repo" --arg site "$site" '
-        split("\n") | map(fromjson? // empty)
-        # a line from before session_cost_usd: its cost_usd is the running total
-        | group_by(.session) | map(
-            if .[0].session == null then . else sort_by(.at) | reduce .[] as $l ({before: 0, lines: []};
-                (if ($l | has("session_cost_usd")) then $l.session_cost_usd else $l.cost_usd end) as $total
-                | .lines += [if ($l | has("session_cost_usd")) or $total == null then $l else $l + {cost_usd: ($total - .before)} end]
-                | .before = ($total // .before)) | .lines end) | add // []
-        | map(select(($since == "" or .at >= $since) and ($repo == "" or .repo == $repo) and ($site == "" or .site == $site)))
-        | def rollup(f): group_by(f) | map({
-            key: (.[0] | f), runs: length,
-            cost_usd: (map(.cost_usd // 0) | add | . * 10000 | round / 10000),
-            minutes: (map(.duration_s) | add / 60 | . * 10 | round / 10),
-            mean_minutes: (map(.duration_s) | add / length / 60 | . * 10 | round / 10),
-            no_result: map(select(.end == "no result")) | length
-          });
-        {
-          by_site: rollup(.site),
-          by_ticket: (map(select(.ticket != "")) | rollup(.ticket)),
-          by_axis: (map(select(.axis != "")) | rollup(.axis)),
-          by_effort: rollup("\(.site) \(.model) \(.effort)")
-        }' "$log")
-    if [ -n "$json" ]; then
-        printf '%s\n' "$rows"
-        return
-    fi
-    local group
-    for group in by_site by_ticket by_axis by_effort; do
-        printf '%s\n' "$rows" | jq -r --arg g "$group" '
-            .[$g] | select(length > 0)
-            | (["\($g)", "runs", "cost_usd", "minutes", "mean_min", "no_result"] | @tsv),
-              (.[] | [.key, .runs, .cost_usd, .minutes, .mean_minutes, .no_result] | @tsv)' | column -t -s $'\t'
-        echo
-    done
+    unpack
+    "$python" "$adapters/model_runs.py" report "$log" "$since" "$repo" "$site" "$json"
 }
 
 case ${1:-} in
     run)    shift; run "$@" ;;
-    bare)   printf '%s\n' "${BARE[@]}" ;;
+    bare)   "$python" "$adapters/unattended.py" bare ;;
     pull)   shift; pull "$@" ;;
     report) shift; report "$@" ;;
     needs)  needs ;;
