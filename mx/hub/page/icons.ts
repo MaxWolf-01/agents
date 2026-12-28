@@ -54,5 +54,15 @@ export const QUEUE_ICONS = {
   step: '<path d="m9 18 6-6-6-6"/>',
 };
 
+/** On where a session runs. */
+export const PLACE_ICONS = {
+  server: '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/>',
+  chevron: '<path d="m6 9 6 6 6-6"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+};
+export const placeIcon = (name: keyof typeof PLACE_ICONS, size: number | string): El<never> =>
+  h("svg", { viewBox: "0 0 24 24", width: size, height: size, "aria-hidden": "true", innerHTML: PLACE_ICONS[name] });
+
 export const icon = (paths: string, className?: string): El<never> =>
   h("svg", { ...(className && { className }), viewBox: "0 0 24 24", "aria-hidden": "true", innerHTML: paths });

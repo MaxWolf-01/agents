@@ -104,7 +104,8 @@ export interface Unit {
   untyped: string | null;
   moves: boolean;
   runs: string[];
-  refused: unknown[];
+  /** The slash commands its base harness refused, and what it said of each. */
+  refused: { command: string; at: number; says: string }[];
   resume: string | null;
   last: number;
   started: number;

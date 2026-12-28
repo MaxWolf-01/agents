@@ -8,22 +8,27 @@ import * as Hosts from "./hosts.ts";
 import { keyOf, peerOf } from "./hosts.ts";
 import * as Rail from "./rail.ts";
 import * as Aside from "./aside.ts";
-import { CONFIRM_MS, leftWords, paneWords, stillRun } from "./aside.ts";
+import { CONFIRM_MS } from "./aside.ts";
 import * as Pins from "./pins.ts";
 import * as Queue from "./queue.ts";
 import * as Queueview from "./queueview.ts";
 import { h, plain } from "./view.ts";
 import * as Rows from "./rows.ts";
 import * as Bar from "./viewbar.ts";
-import { ACT_ICONS, icon, QUEUE_ICONS } from "./icons.ts";
-import { contextUse, label as labelled, limitsList, rings, weekUse } from "./limits.ts";
+import { ACT_ICONS, icon, placeIcon, QUEUE_ICONS } from "./icons.ts";
+import { contextUse, label as labelled, limitsList, rings } from "./limits.ts";
 import * as Finding from "./finding.ts";
-import { copyWords, forkedWords, forkTitle, mark, notAnswering, paneRefusal, releasedWords, resumeTitle, runs, silent, stateShown, unreadJobs, watchers } from "./sessions.ts";
+import { mark, paneRefusal, silent, stateShown } from "./sessions.ts";
 import { agentHours, dollarsExplained, givenBack, HOURS_UI, unheard } from "./hours.ts";
 import * as Start from "./start.ts";
 import { inkOf, pickRow, profileList, projectList } from "./startview.ts";
+import * as Box from "./box.ts";
+import * as Sent from "./sent.ts";
+import { runsBlock } from "./runs.ts";
+import * as Insert from "./insert.ts";
+import * as Place from "./place.ts";
 import { mount } from "./mount.ts";
-import { ago as agoAt, clock, dayClock, shortTime, WEEK } from "./times.ts";
+import { ago as agoAt, WEEK } from "./times.ts";
 import { merged, NOT_READ, shownOf, vid, visitedAt, withNumbers } from "./reading.ts";
 
 const RESTART = "__RESTART__"; // the hub writes in the command that brings it back
@@ -1607,7 +1612,7 @@ function render() {
   markBoard();
   drawSession();
   markSessionPages();
-  for (const U of sessionPages.keys()) { drawSentState(U); showRuns(U); sessionTools(U); }
+  for (const U of sessionPages.keys()) { showSent(U, undefined, false); showRuns(U); sessionTools(U); }
   drawTools();
   for (const [U, box] of boxes) showBox(box, unit(U));
   document.body.classList.toggle("bare", (bare() || starting()) && !(boardOpen && boardOf())); // the board floats over all as it is
@@ -1982,7 +1987,7 @@ function reportRow(h, r) {
     onclick: async () => {
       const answer = await post(home, "/api/look", { job: r.job });
       if (answer.ok) { ({ reports, days: reportDays } = answer); reportsRead = Date.now(); render(); }
-    } }, placeIcon(document, justNow ? "check" : "eye", "1.1em"), "seen");
+    } }, mount(placeIcon(justNow ? "check" : "eye", "1.1em")), "seen");
   const when = (label, at) => { const el = h("span", { className: "ago", textContent: at ? ago(at) : "never" }); if (at) el.dataset.at = at; return [label, el]; };
   return h("div", { className: `rrow${fresh ? "" : " quiet"}` },
     h("span", { className: "rmark", dataset: { fresh }, title: fresh ? "changed since you last looked" : "nothing new since you looked" }),
@@ -2328,7 +2333,7 @@ function startsByAccount(h, units, W = 480, H = 96) {
   const accounts = [...new Set(units.map((u) => u.account))].sort(), at = midnights();
   const per = accounts.map((a) => startedPerDay(units.filter((u) => u.account === a), at));
   const sums = at.slice(0, -1).map((_, i) => per.reduce((x, c) => x + c[i], 0)), top = Math.max(1, ...sums), bw = W / 14;
-  const colours = accounts.map((a) => profileOf(units.find((u) => u.account === a).host, a).colour);
+  const colours = accounts.map((a) => Place.profileOf({ targets, names: {} }, units.find((u) => u.account === a).host, a).colour);
   const fill = (k) => colours[k] ? `var(--profile-${colours[k]})` : "var(--muted)";
   const plot = h("div");
   plot.innerHTML = `<svg viewBox="0 0 ${W} ${H + 24}" role="img" aria-label="sessions started per day, by account">`
@@ -2779,163 +2784,88 @@ function drawState(el, u) {
   el.toggleAttribute("data-needs", !!s?.needs);
 }
 
-// What the box says of its session, and whether it sends. Nothing goes to a session blocked in its terminal: what
-// it waits on (a permission prompt, a question, a dialog) is answered there.
-function boxState(u) {
-  if (!u?.session) return { state: "none", say: "" };
-  if (u.forked) return { state: "none", say: forkedWords(u.forked), forked: true };
-  if (u.released) return { state: "none", say: releasedWords(u.released), released: true };
-  if (u.unreachable && u.copy) return { state: "none", say: `${notAnswering(u.host, u.unreachable)}. ${copyWords(u.copy)}`, fork: true };
-  if (u.unreachable) return { state: "none", say: `${notAnswering(u.host, u.unreachable)}, so nothing reaches the session until it does.` };
-  if (u.state === "ended") return { state: "none", say: "the session has ended, so there is nothing to type into.", resume: true };
-  if (u.untyped) return { state: "none", say: `No input box: ${u.untyped}.` };
-  if (!u.pane) return { state: "none", say: "No input box. The session runs in no tmux pane, so the hub has nowhere to type; answer it in its terminal." };
-  const where = u.pane.includes(":") ? `tmux session ${u.pane.split(":")[0]}` : `tmux pane ${u.pane}`;
-  if (u.state === "waiting") return { state: "blocked", say: `blocked in its terminal (${u.waiting_for ?? "waiting"}). Answer it in ${where}; nothing is sent from here meanwhile.` };
-  const working = u.state === "busy";
-  return { state: working ? "working" : "waiting", say: "",
-    title: `${enterSends() ? "enter" : "↑"} types into ${where}${working ? ", queued as typing there would be" : ""}` };
-}
-
+const boxNow = (U) => ({ u: unit(U), net: net(), answering: answering(), units: state.units, enter: enterSends() });
+// What a click under the box does, by the first word of its data (box.ts).
+const onBox = (box) => (does) => {
+  if (does.alone) return sendBox(box, true);
+  if (does.resume) return resumeIn(box);
+  if (does.resumeOn) return resumeOn(box, does.resumeOn);
+  return does.go ? frameUnit(does.go) : forkIn(box, does.fork);
+};
 function showBox(box, u) {
+  const { state, title } = Box.boxState(u, enterSends()), panes = Box.panesOf(u);
   showOffer(box, u);
-  box.area.placeholder = "";
-  const { state, say, title, resume, fork, forked, released } = boxState(u);
   box.root.dataset.state = state;
-  const panes = u?.state !== "ended" ? u?.panes ?? [] : [];
-  for (const b of [box.pick, box.jump, box.close]) b.hidden = !panes.length;
-  box.acts.hidden = !panes.length || !!u?.unreachable; // a host that does not answer is reached by none of them
-  box.jump.lastChild.textContent = panes.length > 1 ? `jump · ${panes.length} panes` : "jump";
-  if (!box.armed) box.close.lastChild.textContent = panes.length > 1 ? `${panes.length}` : "";
-  if (typeof box.held === "object") {
-    if (box.held.offer === null || box.held.offer === offerShows(u)) return;
-    box.held = 0;
-  }
-  if (box.held && performance.now() < box.held) return; // a refusal or a sending in progress stays up a while
+  for (const b of [box.pick, box.jump, box.close]) b.hidden = !panes;
+  box.acts.hidden = !panes?.reached;
+  box.jump.lastChild.textContent = panes?.jump ?? "";
+  if (!box.closes) box.close.lastChild.textContent = panes?.close ?? "";
+  if (Box.stays(box.held, u, performance.now())) return;
+  box.held = null;
   box.how.classList.remove("refused");
   box.area.title = title ?? "";
-  const [word, ...rest] = say.split(" · ");
-  box.how.replaceChildren(...(rest.length ? [Object.assign(document.createElement("span"), { className: "state", textContent: word }), ` · ${rest.join(" · ")}`] : say ? [say] : []));
-  box.how.toggleAttribute("data-needs", !!(u && needs(u)));
-  const left = state === "none" ? 0 : stagedOn(box.unit), key = enterSends() ? "enter" : "↑";
-  if (left) {
-    const alone = Object.assign(document.createElement("button"), { type: "button", className: "alone", textContent: "send the text alone",
-      title: "ctrl+enter; the answers stay staged" });
-    alone.onclick = () => sendBox(box, true);
-    box.how.append(Object.assign(document.createElement("span"), { className: "staged",
-      textContent: `${box.how.textContent ? " · " : ""}${left} staged: ${key} shows them with your text, ${key} again sends both` }), alone);
-  }
-  if (resume) {
-    const go = Object.assign(document.createElement("button"), { type: "button", className: "resume-now", textContent: "resume",
-      title: resumeTitle(u) });
-    go.onclick = () => resumeIn(box);
-    box.how.append(go);
-  }
-  if (fork) {
-    const go = Object.assign(document.createElement("button"), { type: "button", className: "resume-now", textContent: `fork onto ${home}`,
-      title: forkTitle(u, home) });
-    go.onclick = () => forkIn(box);
-    box.how.append(go);
-  }
-  if (forked && unit(keyIn(u.forked.on, u.forked.session))) {
-    const go = Object.assign(document.createElement("button"), { type: "button", className: "resume-now", textContent: "go to the fork" });
-    go.onclick = () => frameUnit(keyIn(u.forked.on, u.forked.session));
-    box.how.append(go);
-  }
-  const there = released && keyIn(u.released.to, u.session);
-  if (released && unit(there)) {
-    const go = Object.assign(document.createElement("button"), { type: "button", className: "resume-now", textContent: `go to it on ${u.released.to}` });
-    go.onclick = () => frameUnit(there);
-    box.how.append(go);
-  } else if (released && answering().includes(u.released.to)) {
-    const go = Object.assign(document.createElement("button"), { type: "button", className: "resume-now", textContent: `resume on ${u.released.to}`,
-      title: `${u.released.to} takes the session over from its copy, and resumes it under its own id` });
-    go.onclick = () => resumeOn(box, u.released.to);
-    box.how.append(go);
-  }
+  box.how.replaceChildren(...Box.under(boxNow(box.unit), stagedOn(box.unit)).map((part) => (typeof part === "string" ? part : mount(part, onBox(box)))));
+  box.how.toggleAttribute("data-needs", Box.needsYou(u, current));
 }
 function actButton(className, words, title) {
-  const b = Object.assign(document.createElement("button"), { type: "button", className, title });
-  b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ACT_ICONS[className]}</svg>`;
-  b.append(Object.assign(document.createElement("span"), { textContent: words }));
+  const b = mount(h("button", { type: "button", className, title }, icon(ACT_ICONS[className]), h("span", { textContent: words })));
   return b;
 }
 
-// What the box offers its session where the hub makes an offer: to hand off from its committed handoff, else to have
-// the session write one or update one edited since its commit. A handoff a prompt came after is still handed off
-// from, once a second click confirms it, and offered to update beside that; so is one from a session whose command left
-// running would tell the new session nothing of its end, with no update. The handoff's link opens it in the unit,
-// to be read before the click that hands off.
-const OFFERS = {
-  "hand-off": { button: "hand off", says: "handoff", title: "/clear in the session's pane, and the new session picks this handoff up; the tab goes with it" },
-  update: { button: "update", says: "handoff edited since its commit", title: "asks the session to bring its handoff up to date and commit it" },
-  write: { button: "write handoff", says: "no handoff yet", title: "asks the session to write its handoff and commit it" },
-};
-const offerOf = (u) => u?.unreachable ? null : u?.handoff;
-const offerShows = (u) => (h => h ? `${h.offer} ${h.path ?? ""} ${h.at ?? ""} ${!!h.behind} ${!!h.unheard} ${(h.jobs ?? []).map(j => j.job)}` : "")(offerOf(u));
-// The session's jobs a hand-off carries to the new session: "carries 2 jobs", each named in its tip.
-function carried(jobs) {
-  if (!jobs?.length) return [];
-  return [Object.assign(document.createElement("span"), { className: "carries", textContent: `carries ${jobs.length} job${jobs.length > 1 ? "s" : ""}`,
-    title: `a hand-off carries these to the new session, which the pickup line names:\n${jobs.map(j => `${j.command} (${j.job})`).join("\n")}` })];
-}
+// Drawn again only when the offer changes, or a click asked to be confirmed.
 function showOffer(box, u) {
-  const h = offerOf(u);
-  box.offer.hidden = !h;
-  const shows = offerShows(u);
-  if (!h || box.offer.dataset.shows === shows) return;
+  const offer = Box.offerKey(u), confirming = box.confirming?.offer === offer && performance.now() < box.confirming.until, shows = `${offer} ${confirming}`;
+  box.offer.hidden = !Box.offerOf(u);
+  if (box.offer.dataset.shows === shows) return;
   box.offer.dataset.shows = shows;
-  const button = (offer) => {
-    const { button: text, title } = OFFERS[offer];
-    const go = Object.assign(document.createElement("button"), { type: "button", textContent: text, title });
-    go.onclick = () => handOff(box, h, offer);
-    return go;
-  };
-  const jobs = carried(h.jobs);
-  if (!h.path) return box.offer.replaceChildren(...jobs, Object.assign(button(h.offer), { title: `${OFFERS[h.offer].says}: ${OFFERS[h.offer].title}` }));
-  const said = h.behind ? "written before your last message" : h.offer === "update" ? "edited since its commit" : "committed";
-  const link = Object.assign(document.createElement("a"), { href: h.url, textContent: "handoff", title: `${h.path}\n${said}` });
-  link.onclick = (e) => { e.preventDefault(); route(new URL(h.url, location.href).href, box.unit); };
-  if (!h.behind && !h.unheard) return box.offer.replaceChildren(link, ...jobs, button(h.offer));
-  const go = button("hand-off");
-  if (h.unheard) go.title = `a command it left running still runs, and the new session will not hear of its end\n${go.title}`;
-  go.classList.add("behind");
-  go.onclick = () => {
-    if (performance.now() < (go.armedUntil ?? 0)) return handOff(box, h, "hand-off");
-    go.armedUntil = performance.now() + CONFIRM_MS;
-    go.textContent = "hand off anyway? again to confirm";
-    setTimeout(() => { go.textContent = OFFERS["hand-off"].button; }, CONFIRM_MS);
-  };
-  box.offer.replaceChildren(link, ...jobs, go, ...(h.behind ? [button("update")] : []));
+  box.offer.replaceChildren(...Box.offerRow(u, confirming).map((part) => mount(part, (does, e) => {
+    if (does.handOff) return handOff(box, does.handOff, does.as);
+    if (does.read) { e.preventDefault(); return route(new URL(does.read, location.href).href, box.unit); }
+    box.confirming = { offer, until: performance.now() + CONFIRM_MS };
+    showOffer(box, unit(box.unit));
+    setTimeout(() => showOffer(box, unit(box.unit)), CONFIRM_MS);
+  })));
+}
+
+// One request of the box at a time, said under it until the hub answers; null where one is under way. `doing`: a launch, whose events say
+// what its host is at.
+async function requested(box, text, host, path, body, doing = null) {
+  if (box.sending) return null;
+  box.sending = true;
+  box.held = { until: Infinity };
+  box.how.classList.remove("refused");
+  box.how.textContent = text;
+  box.launch = doing && { ask: newAsk(), doing };
+  const answer = await post(host, path, { ...body, ...(doing && { ask: box.launch.ask }) });
+  box.sending = false;
+  box.launch = null;
+  box.held = null;
+  return answer;
 }
 
 async function handOff(box, { path, at, behind, unheard }, offer) {
-  if (box.sending) return;
-  box.sending = true;
-  box.held = Infinity;
-  box.how.classList.remove("refused");
-  box.how.textContent = offer === "hand-off" ? "handing off: /clear, then the new session picks up the handoff" : `asking the session to ${offer} its handoff`;
-  const answer = await post(hostOf(box.unit), "/api/hand-off", { unit: box.unit, offer, path, at, behind, unheard });
-  box.sending = false;
-  box.held = 0;
-  if (answer.ok && answer.asked) return tell(box, `asked the session to ${answer.asked} its handoff; read it before you hand off`);
-  // a step refused after the /clear started a new session: the old one is gone, and the new one is where to act
-  if (!answer.ok && !answer.unit) {
-    const refusal = refuse(box, `${offer === "hand-off" ? "not handed off" : "not asked"}: ${answer.error}`, null);
+  const answer = await requested(box, offer === "hand-off" ? "handing off: /clear, then the new session picks up the handoff" : `asking the session to ${offer} its handoff`,
+    hostOf(box.unit), "/api/hand-off", { unit: box.unit, offer, path, at, behind, unheard });
+  if (!answer) return;
+  const came = Box.handedSaid(answer, offer);
+  if (!answer.unit) {
+    if (answer.ok) return said(box, came);
+    const refusal = refuse(box, came.text, null);
     await refresh([], hostOf(box.unit));
-    if (box.held === refusal) refusal.offer = offerShows(unit(box.unit));
+    if (box.held === refusal) refusal.offer = Box.offerKey(unit(box.unit));
     return;
   }
+  // a step refused after the /clear started a new session: the old one is gone, and the new one is where to act
   await refresh([], hostOf(box.unit));
   frameUnit(answer.unit);
-  if (current !== answer.unit) return answer.ok ? tell(box, `handed off to session ${answer.unit.slice(0, 8)}`) : refuse(box, `not handed off: ${answer.error}`);
+  if (current !== answer.unit) return came ? refuse(box, came.text) : tell(box, `handed off to session ${answer.unit.slice(0, 8)}`);
   focusBox();
-  if (!answer.ok) refuse(boxOf(answer.unit), `not handed off: ${answer.error}`);
+  if (came) refuse(boxOf(answer.unit), came.text);
 }
 
 // A refused hand-off stays said until the next click, or until what the box offers changes from what it offered
 // once the refusal came, which the refusal's hold holds: none yet before the tab has read the units again (showBox).
-function refuse(box, text, offer = offerShows(unit(box.unit))) {
+function refuse(box, text, offer = Box.offerKey(unit(box.unit))) {
   box.held = { offer };
   box.how.textContent = text;
   box.how.classList.add("refused");
@@ -2943,11 +2873,12 @@ function refuse(box, text, offer = offerShows(unit(box.unit))) {
 }
 
 function tell(box, text, refused = false, ms = refused ? 6000 : 2500) {
-  box.held = performance.now() + ms;
+  box.held = { until: performance.now() + ms };
   box.how.textContent = text;
   box.how.classList.toggle("refused", refused);
   setTimeout(() => showBox(box, unit(box.unit)), ms);
 }
+const said = (box, { text, refused, ms }) => tell(box, text, refused, ms);
 
 function boxOf(U) {
   if (boxes.has(U)) return boxes.get(U);
@@ -2982,7 +2913,7 @@ function boxOf(U) {
   const composer = Object.assign(document.createElement("div"), { className: "composer" });
   composer.append(line, foot);
   root.append(bar, composer, picker);
-  const box = { unit: U, root, how, offer, area, acts, pick, jump, close, held: 0, sending: false, armed: 0, stuck: null, unsaved: unsaved !== null };
+  const box = { unit: U, root, how, offer, area, acts, pick, jump, close, held: null, sending: false, closes: null, stuck: null, unsaved: unsaved !== null };
   pick.addEventListener("click", () => picker.click());
   picker.addEventListener("change", () => {
     if (picker.files.length) attach(box, [...picker.files]);
@@ -2995,11 +2926,11 @@ function boxOf(U) {
   area.addEventListener("input", () => { keepDraft(box); sessionWin(box.unit)?.waitingWords?.(); }); // the page's review shows the words below its batch
   // Only the user's own Enter sends, never one a page in the tab made up.
   area.addEventListener("keydown", (e) => {
-    if (!e.isTrusted || e.isComposing || e.shiftKey || e.altKey || e.metaKey) return;
-    if (e.key === "Escape" && !e.ctrlKey && reviewing(U)) return e.preventDefault(), closeReview(box);
-    if (e.key !== "Enter" || !(enterSends() || e.ctrlKey)) return;
+    const does = e.isTrusted && !e.isComposing && Box.boxKey(e, enterSends(), reviewing(U));
+    if (!does) return;
     e.preventDefault();
-    if (!e.repeat) sendBox(box, e.ctrlKey); // held down, it would send the review it opened before you read it
+    if (does === "leave review") closeReview(box);
+    else if (does !== "nothing") sendBox(box, does === "alone");
   });
   takesFiles(area, (files) => attach(box, files));
   showBox(box, unit(U));
@@ -3015,21 +2946,16 @@ const post = (host, path, body, type = "application/json") =>
     .then(async (r) => hosted(host, { ok: r.ok, ...(await r.json().catch(() => ({ error: `the hub answered ${r.status}` }))) }),
       () => ({ ok: false, error: "the hub is down; nothing was sent" }));
 
-// The box's own send. With answers staged on the session page, the first opens the page's review, which shows them with
-// the box's words below, and the next sends what it shows; `alone` sends the words and leaves the answers staged. A slash
-// command goes alone too, since Claude Code reads one only at a message's start. Where the last send is stuck in the
-// session's input box and the box's words are still those, it presses Enter there instead, as typing them again would
-// put them in a second time.
-const COMMAND = /^\/[\w:-]+(\s|$)/;
 async function sendBox(box, alone = false) {
-  const text = box.area.value;
-  if (box.stuck && text === box.stuck.typed) return enterAgain(box);
-  if (!alone && reviewing(box.unit)) return sendBatch(box.unit);
-  if (!alone && !COMMAND.test(text) && stagedOn(box.unit) && openReview(box)) return;
-  if (!text.trim()) return;
+  const text = box.area.value, staged = stagedOn(box.unit), sends = (alone) => Box.sends(text, { stuck: box.stuck?.typed ?? null, alone, reviewing: reviewing(box.unit), staged });
+  let does = sends(alone);
+  if (does === "review") does = openReview(box) ? null : sends(true); // a page of an mx from before it has no review
+  if (does === "enter") return enterAgain(box);
+  if (does === "batch") return sendBatch(box.unit);
+  if (does !== "words") return;
   if (reviewing(box.unit)) closeReview(box);
   const answer = await typeInto(box, text, text), left = stagedOn(box.unit);
-  if (answer.ok && left) tell(box, `sent to tmux pane ${answer.pane} · ${left} staged, not sent`);
+  if (answer.ok && left) said(box, Box.sentSaid(answer, left));
 }
 
 // The session page's review, by the page's own controls, the keyboard staying in the box; on a phone it goes down, so
@@ -3058,14 +2984,13 @@ async function enterAgain(box) {
 
 async function sendToPane(box, body, route, { text, typed, then }) {
   if (box.sending) return { ok: false, error: "a send is under way" };
-  const { state, say } = boxState(unit(box.unit));
+  const { state, say } = Box.boxState(unit(box.unit));
   if (state === "blocked" || state === "none") { tell(box, say, true); return { ok: false, error: say }; }
   box.sending = true;
   const answer = await post(hostOf(box.unit), route, body);
   box.sending = false;
   if (answer.ok || "stuck" in answer) box.stuck = answer.stuck ? { text, typed, then } : null; // a hub that never answered knows nothing of it
-  if (answer.stuck) { tell(box, `not sent: ${answer.error} · Enter here presses Enter there`, true); return answer; }
-  if (!answer.ok) { tell(box, `not sent: ${answer.error}`, true); return answer; }
+  if (!answer.ok) { said(box, Box.sentSaid(answer)); return answer; }
   then();
   // Cleared through the browser's own editing, so ctrl+z brings back what was sent; what was typed meanwhile stays.
   const area = box.area;
@@ -3076,9 +3001,9 @@ async function sendToPane(box, body, route, { text, typed, then }) {
   keepDraft(box, 0);
   if (phone()) area.blur(); // the phone's keyboard goes down, the session page in sight again
   const doc = sessionDoc(box.unit);
-  keepSent(box.unit, [...sentOf(box.unit), { text, at: Date.now(), seen: doc ? shownAs(doc, text) : 0 }]);
+  keepSent(box.unit, [...sentOf(box.unit), { text, at: Date.now(), seen: doc ? Sent.shownAs(pageShows(doc), text) : 0 }]);
   showSent(box.unit);
-  tell(box, `sent to tmux pane ${answer.pane}`);
+  said(box, Box.sentSaid(answer));
   return answer;
 }
 
@@ -3117,7 +3042,7 @@ window.hubWaiting = {
 // The batch staged on U's session page with the box's words below it, as one message; the lines that went leave the
 // page's cards.
 function sendBatch(U) {
-  const batch = sessionWin(U).waitingBatch(), box = boxOf(U), typed = box.area.value, text = [batch, typed.trim()].filter(Boolean).join("\n\n");
+  const batch = sessionWin(U).waitingBatch(), box = boxOf(U), typed = box.area.value, text = Box.batchWith(batch, typed);
   if (!text) return { ok: false, error: "nothing to send" };
   return typeInto(box, text, typed, async () => {
     if (!batch) return;
@@ -3127,30 +3052,17 @@ function sendBatch(U) {
   });
 }
 
-// What the box sent that the session page does not show yet, since the page renders the user's messages only as a
-// turn ends: shown meanwhile at the top of the page's turns as the turn under way, the words whole, until a render
-// shows them, or shows a turn that ended after it was sent (the session takes a message sent while it works into the
-// turn under way). Kept per unit in localStorage, so a reload keeps them too, and dropped once the session ends. `seen`
-// counts the messages the page showed that read as this one when it was sent, so an older message of the same words
-// does not count as it.
+// What the box sent that the session page does not show yet (sent.ts), kept per unit in localStorage, so a reload keeps it too, and dropped
+// once the session ends.
 const sentKey = (U) => `hub:sent:${U}`;
 const sentOf = (U) => JSON.parse(localStorage.getItem(sentKey(U)) || "[]");
 const keepSent = (U, list) => list.length ? localStorage.setItem(sentKey(U), JSON.stringify(list)) : localStorage.removeItem(sentKey(U));
 const sessionDoc = (U) => {
   try { return sessionWin(U)?.document ?? null; } catch { return null; }
 };
-// The page shows a message whole, its line breaks as markup, and only the later of two where the later one extends
-// the first, as a resubmission does; so words alone compare, and a later message that starts with this one counts.
-// Claude Code keeps a message other than as it was typed: a file's path in it as the image it attached ([Image #2]),
-// a long paste wrapped in <pasted_content>. Those leave the words compared on both sides.
-const words = (text) => text.replace(/<\/?pasted_content\b[^>]*>/g, "").replace(/\[Image[^\]]*\]/g, "")
-  .replace(/\S*\/container-hub\/drops\/\S*/g, "").replace(/\s+/g, "");
-const shownAs = (doc, text) =>
-  [...doc.querySelectorAll(".said.you .msg")].filter((m) => !m.closest("#hub-sent") && words(m.textContent).startsWith(words(text))).length;
-// A turn of the page that ended after `at`, as its data-at says (a page of an older mx carries none).
-const turnSince = (doc, at) => [...doc.querySelectorAll("[data-block][data-at]")].some((t) => Date.parse(t.dataset.at) > at);
+const pageShows = (doc) => ({ yours: [...doc.querySelectorAll(".said.you .msg")].filter((m) => !m.closest("#hub-sent")).map((m) => m.textContent),
+  ended: [...doc.querySelectorAll("[data-block][data-at]")].map((t) => t.dataset.at) });
 
-// What the hub adds to a session page: an element of its document, a style sheet once, and a time as the page's own.
 const builder = (doc) => (tag, { dataset = {}, ...props } = {}, ...children) => {
   const e = Object.assign(doc.createElement(tag), props);
   Object.assign(e.dataset, dataset); // a read-only property of the element, set through
@@ -3182,76 +3094,33 @@ const SENT_STYLE = `
 // parser has not filled yet, above the page's bar.
 const ready = (doc) => doc?.body && doc.readyState !== "loading";
 
-function showSent(U, doc = sessionDoc(U)) {
+// `rendered`: the page is one the messages have not been held against yet.
+function showSent(U, doc = sessionDoc(U), rendered = true) {
   if (!ready(doc)) return;
-  const list = sentOf(U).filter((m) => shownAs(doc, m.text) <= m.seen && !turnSince(doc, m.at));
-  keepSent(U, list);
-  doc.getElementById("hub-sent")?.remove();
-  if (!list.length) return;
+  const u = unit(U);
+  if (rendered || u?.state === "ended") keepSent(U, u?.state === "ended" ? [] : Sent.stillUnder(sentOf(U), pageShows(doc)));
+  const list = sentOf(U), was = doc.getElementById("hub-sent");
+  if (!list.length || !u) return was?.remove();
+  const turn = Sent.sentTurn(list, u, !!was && !was.querySelector(".said-text").classList.contains("clamped") && !!was.querySelector(".more"));
+  if (was?.dataset.drawn === JSON.stringify(turn)) return;
   addStyle(doc, "hub-block-style", BLOCK_STYLE);
   addStyle(doc, "hub-sent-style", SENT_STYLE);
-  const section = sentTurn(doc, list);
-  const turns = doc.querySelector(".turns");
-  turns ? turns.prepend(section) : doc.body.append(section);
+  const section = mount(turn, () => {
+    const text = section.querySelector(".said-text");
+    text.classList.toggle("clamped");
+    showSent(U, doc, false);
+  }), turns = doc.querySelector(".turns");
+  section.dataset.drawn = JSON.stringify(turn);
+  was ? was.replaceWith(section) : turns ? turns.prepend(section) : doc.body.append(section);
   const text = section.querySelector(".said-text");
-  if (text.scrollHeight <= text.clientHeight + 2) {
+  if (text.classList.contains("clamped") && text.scrollHeight <= text.clientHeight + 2) {
     text.classList.remove("clamped");
     section.querySelector(".more").remove();
   }
-  drawSentState(U, doc);
 }
 
-// The messages as the turn under way: who and when, what the session is doing with them, then their words.
-function sentTurn(doc, list) {
-  const el = builder(doc), at = clock(list[0].at);
-  const count = list.length > 1 ? ` · ${list.length} messages` : "";
-  const msgs = list.map((m) => el("div", { className: "msg", dataset: { at: m.at, command: slashCommand(m.text) } }, ...m.text.split(/\n[ \t]*\n+/).filter((p) => p.trim())
-    .map((p) => el("p", {}, ...p.trim().split("\n").flatMap((line, i) => (i ? [doc.createElement("br"), line] : [line]))))));
-  const text = el("div", { className: "said-text clamped" }, ...msgs);
-  const n = list.reduce((sum, m) => sum + m.text.split(/\s+/).filter(Boolean).length, 0);
-  const more = el("button", { className: "more v-meta", textContent: `show all · ${n.toLocaleString()} words` });
-  more.addEventListener("click", () => {
-    const folded = text.classList.toggle("clamped");
-    more.textContent = folded ? `show all · ${n.toLocaleString()} words` : "show less";
-  });
-  return el("section", { id: "hub-sent", ariaLabel: "sent from the hub, no turn has answered it yet" },
-    el("span", { className: "mark" }),
-    el("div", {}, el("p", { className: "v-meta head" }, el("span", { className: "who", textContent: "you" }),
-      ` · ${at}${count} · `, el("span", { className: "state" })), text, more));
-}
-
-// The slash command a message is, as a base harness reads one: its first word, where that starts with a slash.
-const slashCommand = (text) => /^\/\S+/.exec(text.trim())?.[0] ?? "";
-// The refusal of a message sent at `at` (ms), as the transcript has it: a slash command of that name
-// refused after the message went. A refusal has a second of grace, for a host whose clock runs behind the tab's.
-const refusalOf = (u, command, at) => (command && (u.refused ?? []).find((r) => r.command === command && r.at * 1000 >= at - 1000)) || null;
-
-// What the session is doing with what was sent, as the registry has it, and under each message its base harness refused,
-// what it said; an ended session has done all it will.
-function drawSentState(U, doc = sessionDoc(U)) {
-  const section = doc?.getElementById("hub-sent"), u = unit(U);
-  if (!section || !u) return;
-  if (u.state === "ended") {
-    keepSent(U, []);
-    return section.remove();
-  }
-  const msgs = [...section.querySelectorAll(".msg")];
-  for (const m of msgs) {
-    const refusal = refusalOf(u, m.dataset.command, Number(m.dataset.at));
-    m.querySelector(".refused")?.remove();
-    if (refusal) m.append(Object.assign(doc.createElement("p"), { className: "refused v-meta", textContent: `not run: ${refusal.says}` }));
-  }
-  const refused = msgs.every((m) => m.querySelector(".refused"));
-  const [state, says] = u.state === "waiting" ? ["blocked", `blocked in its terminal (${u.waiting_for ?? "waiting"})`]
-    : u.state === "busy" ? ["working", "working on it"] : refused ? ["refused", "refused by its base harness"] : ["idle", "not taken up yet"];
-  section.dataset.state = state;
-  section.querySelector(".state").textContent = says;
-}
-
-// What an idle session waits on, at the top of its session page's turns, under what the box sent: one line naming the
-// run, or how many, and how long the oldest has run, which opens to each run's age and command and the watchers in
-// one quiet line after them. Drawn again only when the list or the minute changes, since the rail redraws on every
-// event, and left open where the reader opened it.
+// What an idle session waits on (runs.ts), at the top of its session page's turns, under what the box sent. Drawn again only when what it
+// says changes, since the rail redraws on every event, and left open where the reader opened it.
 const RUNS_STYLE = `
   #hub-runs { display: block; padding: 0.45rem 0 0.6rem; }
   #hub-runs .mark { background: var(--accent-2, gray); margin-top: 0.3rem; }
@@ -3274,44 +3143,17 @@ const RUNS_STYLE = `
   #hub-runs .watching { margin-top: 0.2rem; }
   #hub-runs .unread { color: var(--red, var(--accent-2)); }`;
 
-// When a command started, the day too where that was before today, and how long it has run.
-const started = (at) => {
-  const day = new Date(at * 1000).toDateString() === new Date().toDateString() ? ""
-    : `${new Date(at * 1000).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} `;
-  return `since ${day}${clock(at * 1000)} · ${shortTime(Math.max(0, Date.now() / 1000 - at))}`;
-};
-
 function showRuns(U, doc = sessionDoc(U)) {
   if (!ready(doc)) return;
-  const u = unit(U), waits = runs(u), quiet = watchers(u), unread = unreadJobs(u);
-  const drawn = JSON.stringify([waits, quiet, unread, u?.state, Math.floor(Date.now() / 60000)]);
-  const was = doc.getElementById("hub-runs");
-  if (was?.dataset.drawn === drawn) return;
-  was?.remove();
-  if (!["idle", "busy"].includes(u?.state) || !(waits.length || unread)) return;
+  const block = runsBlock(unit(U), now()), was = doc.getElementById("hub-runs");
+  if (!block) return was?.remove();
+  if (was?.dataset.drawn === JSON.stringify(block)) return;
   addStyle(doc, "hub-block-style", BLOCK_STYLE);
   addStyle(doc, "hub-runs-style", RUNS_STYLE);
-  const el = builder(doc);
-  const n = waits.length, oldest = Math.min(...waits.map((r) => r.at || Infinity));
-  const what = n === 1 ? waits[0].what : `${n} jobs`;
-  const age = Number.isFinite(oldest) ? ` · ${shortTime(Math.max(0, Date.now() / 1000 - oldest))}` : "";
-  const doing = !n ? "" : u.state === "idle" ? " · waiting on " : " · also running ";
-  const section = el("details", { id: "hub-runs", ariaLabel: "the session's jobs that still run", open: !!was?.open },
-    el("summary", { title: waits.map((r) => r.what).join("\n") }, el("span", { className: "mark" }),
-      el("span", { className: "v-meta head" },
-        el("span", { className: "who", textContent: u.state === "idle" ? "idle" : "working" }),
-        el("span", { textContent: doing }),
-        el("span", { className: "what", textContent: n ? what : "" }), el("span", { textContent: age }),
-        ...(unread ? [el("span", { className: "unread", textContent: " · its jobs could not be read" })] : []))),
-    el("div", { className: "body" },
-      ...(unread ? [el("p", { className: "v-meta unread", textContent: `it may wait on one that does not show: ${u.jobs_unread}` })] : []),
-      ...(n ? [el("ul", {}, ...waits.map((r) => el("li", {}, r.what,
-        el("span", { className: "v-meta age", textContent: r.at ? started(r.at) : "" }),
-        el("code", { textContent: r.command }))))] : []),
-      ...(quiet.length ? [el("p", { className: "v-meta watching", title: quiet.map((r) => r.command).join("\n"),
-        textContent: `also running until stopped: ${quiet.map((r) => r.at ? `${r.what} · ${shortTime(Date.now() / 1000 - r.at)}` : r.what).join("; ")}` })] : [])));
-  section.dataset.drawn = drawn;
-  const sent = doc.getElementById("hub-sent"), turns = doc.querySelector(".turns");
+  const section = mount(block), sent = doc.getElementById("hub-sent"), turns = doc.querySelector(".turns");
+  section.dataset.drawn = JSON.stringify(block);
+  section.open = !!was?.open;
+  was?.remove();
   sent ? sent.after(section) : turns ? turns.prepend(section) : doc.body.append(section);
 }
 
@@ -3412,19 +3254,8 @@ let pastes = 0, putting = 0; // counted, so of two at one place the later's path
 async function saveInto(area, host, key, files, say) {
   const n = ++pastes;
   area.focus();
-  let { selectionStart: from, selectionEnd: to, value: was } = area;
-  // One edit since `was`, as the browser leaves it: the cursor at its end.
-  const edited = () => {
-    const now = area.value;
-    if (now === was) return;
-    let tail = Math.min(was.length, now.length - area.selectionEnd), head = 0;
-    while (was.slice(was.length - tail) !== now.slice(now.length - tail)) tail--;
-    while (head < Math.min(was.length, now.length) - tail && was[head] === now[head]) head++;
-    const end = was.length - tail, by = now.length - was.length;
-    if (head < to && end > from) from = to = Math.min(head, from); // typed over: what was typed stays, after the place
-    else if (from < to ? end <= from : head < from || (head === from && putting && putting < n)) { from += by; to += by; }
-    was = now;
-  };
+  let place = { from: area.selectionStart, to: area.selectionEnd, was: area.value };
+  const edited = () => { place = Insert.edited(place, area.value, area.selectionEnd, putting && putting < n); };
   area.addEventListener("input", edited);
   say(`saving ${files.map((f) => f.name || "a pasted file").join(", ")}`);
   const paths = [], refused = [];
@@ -3436,21 +3267,17 @@ async function saveInto(area, host, key, files, say) {
   edited(); // a draft read from the hub, or a message sent, changes the text with no event
   area.removeEventListener("input", edited);
   if (!paths.length) return say(refused.join("; "), true);
-  // a path set apart from the words around it, which the session reads as one
-  const before = from > 0 && !/\s/.test(was[from - 1]) ? " " : "";
-  const after = to < was.length && !/\s/.test(was[to]) ? " " : "";
-  const put = before + paths.join(" ") + after;
-  const cursor = [area.selectionStart, area.selectionEnd].map((at) => (at < from ? at : Math.max(at, to) + put.length - (to - from)));
+  const { put, selection } = Insert.putIn(place, paths, [area.selectionStart, area.selectionEnd]);
   putting = n;
   if (document.activeElement === area) { // the browser's own editing, which ctrl+z undoes
-    area.setSelectionRange(from, to);
+    area.setSelectionRange(place.from, place.to);
     document.execCommand("insertText", false, put);
   } else { // you went elsewhere: the keyboard stays there
-    area.setRangeText(put, from, to);
+    area.setRangeText(put, place.from, place.to);
     area.dispatchEvent(new Event("input", { bubbles: true }));
   }
   putting = 0;
-  area.setSelectionRange(...cursor);
+  area.setSelectionRange(...selection);
   if (refused.length) say(refused.join("; "), true);
   else say(`saved: ${paths.join(" ")}`);
 }
@@ -3460,45 +3287,29 @@ async function saveInto(area, host, key, files, say) {
 // it asks to be confirmed, the hub refusing again should it have started work since.
 async function jumpTo(box) {
   const why = paneRefusal(unit(box.unit));
-  if (why) return tell(box, `not gone to: ${why}`, true);
-  const answer = await post(hostOf(box.unit), "/api/jump", { unit: box.unit });
-  if (!answer.ok) return tell(box, `not gone to: ${answer.error}`, true);
-  tell(box, `tmux client ${answer.client} is on pane ${answer.pane}${answer.of > 1 ? ` (one of ${answer.of})` : ""}; switch to the terminal`);
+  said(box, Box.jumpedSaid(why ? { ok: false, error: why } : await post(hostOf(box.unit), "/api/jump", { unit: box.unit })));
 }
 
-// A close kills nothing until it is asked again within a few seconds: the first asks to be confirmed, in place, and
-// says what of the session still runs, which only that second press kills.
 function disarm(box) {
-  box.armed = 0;
-  box.forced = false;
+  box.closes = null;
   box.close.classList.remove("armed");
   showBox(box, unit(box.unit));
 }
 function arm(box, runs) {
-  const u = unit(box.unit);
-  box.armed = performance.now() + CONFIRM_MS;
-  box.forced = runs.length > 0;
+  const closes = box.closes = { until: performance.now() + CONFIRM_MS, force: runs.length > 0 };
   box.close.classList.add("armed");
-  box.close.lastChild.textContent = runs.length ? `not closed: ${stillRun(runs)}; again to close it anyway, all of it`
-    : `close ${u.panes.length > 1 ? `all ${u.panes.length} panes` : "its pane"}, shell and all? again to confirm`;
-  setTimeout(() => { if (box.armed && performance.now() >= box.armed) disarm(box); }, CONFIRM_MS);
+  box.close.lastChild.textContent = Box.closeAsks(unit(box.unit), runs);
+  setTimeout(() => { if (box.closes === closes) disarm(box); }, CONFIRM_MS);
 }
 async function closePanes(box) {
-  const u = unit(box.unit);
-  const why = paneRefusal(u);
-  if (why) { if (box.armed) disarm(box); return tell(box, `not closed: ${why}`, true); }
-  if (!box.armed || performance.now() > box.armed) return arm(box, u.runs ?? []);
-  const force = box.forced;
-  disarm(box);
-  const answer = await post(hostOf(box.unit), "/api/close-panes", { unit: box.unit, ...(force && { force: true }) });
-  if (answer.runs?.length) return arm(box, answer.runs);
-  if (!answer.ok) return tell(box, `not closed: ${answer.error}${answer.closed?.length ? `; closed ${answer.closed.join(", ")} before it` : ""}`, true);
-  tell(box, `closed ${paneWords(answer.closed)}${leftWords(answer)}; resume the session from its row once it has ended`);
+  const does = Box.closePress(unit(box.unit), box.closes, performance.now());
+  if (does.ask) return arm(box, does.ask);
+  if (box.closes) disarm(box);
+  if (does.refused) return tell(box, does.refused, true);
+  const answer = await post(hostOf(box.unit), "/api/close-panes", { unit: box.unit, ...(does.force && { force: true }) });
+  answer.runs?.length ? arm(box, answer.runs) : said(box, Box.closedSaid(answer));
 }
 
-// A resume is said in the box, refused or not, with what it restored of how the session last ran: its base harness starts
-// in a new tmux window, and the hub answers once the session has registered there.
-const RAN_WITH = { model: "model", effort: "effort", mode: "permission mode" };
 // A session that a window has already is not opened again: its host went to that window, and the tab shows its unit there.
 async function goneTo(box, { open, went }) {
   const at = keyIn(went.host, went.unit);
@@ -3509,40 +3320,20 @@ async function goneTo(box, { open, went }) {
 }
 // False where its host refused it and started nothing.
 async function resumeIn(box) {
-  if (box.sending) return;
-  box.sending = true;
-  box.held = Infinity;
-  box.how.classList.remove("refused");
-  box.how.textContent = "resuming: started in a new tmux window, waiting for the session to register there";
-  box.launch = { ask: newAsk(), doing: "resuming" };
-  const answer = await post(hostOf(box.unit), "/api/resume", { unit: box.unit, ask: box.launch.ask });
-  box.sending = false;
-  box.launch = null;
-  box.held = 0;
+  const answer = await requested(box, "resuming: started in a new tmux window, waiting for the session to register there", hostOf(box.unit), "/api/resume", { unit: box.unit }, "resuming");
+  if (!answer) return;
   if (answer.went) return goneTo(box, answer);
-  // started in a window, it may still register there: a second click would be refused while it runs
-  if (!answer.ok) {
-    tell(box, answer.pane ? `started, unconfirmed: ${answer.error}` : `not resumed: ${answer.error}`, true);
-    return !!answer.pane;
-  }
-  await refresh([box.unit], hostOf(box.unit));
-  const ran = answer.restored ?? {}, left = (answer.defaulted ?? []).map((k) => RAN_WITH[k]);
-  const on = [ran.model && `on ${ran.model}`, ran.effort && `at ${ran.effort} effort`, ran.mode && `in ${ran.mode} mode`].filter(Boolean);
-  tell(box, `resumed in tmux pane ${answer.pane}${on.length ? ` ${on.join(", ")}` : ""}`
-    + (left.length ? `; its ${left.join(" and ")} recorded nowhere in its transcript, so the base harness's default` : ""), false, 8000);
+  if (answer.ok) await refresh([box.unit], hostOf(box.unit));
+  said(box, Box.resumedSaid(answer));
+  return answer.ok || !!answer.pane; // started in a window, it may still register there: a second click would be refused while it runs
 }
 
-// A resume, move or fork under way says in its box, and a start on its row in the rail (START_PHASES), what its host is at: the new window's
-// shell loading the project's environment, however long that takes, then the base harness starting there. Each request
-// names itself (`ask`), which its host's events carry, as several may load at once.
-const LAUNCH_WORDS = {
-  environment: "the new tmux window's shell is loading the project's environment; the session starts once it has",
-  session: "started in a new tmux window, waiting for the session to register there",
-};
+// A resume, move or fork under way says in its box, and a start on its row in the rail, what its host is at. Each request names itself
+// (`ask`), which its host's events carry, as several may load at once.
 let launches = 0;
 const newAsk = () => `${TAB}-${++launches}`;
 function launchAt({ phase, ask, unit }) {
-  const words = LAUNCH_WORDS[phase];
+  const words = Box.LAUNCH_WORDS[phase];
   if (!words) return;
   for (const box of boxes.values()) if (ask && box.launch?.ask === ask) box.how.textContent = `${box.launch.doing}: ${words}`;
   const s = ask && starts.get(ask);
@@ -3555,23 +3346,16 @@ function launchAt({ phase, ask, unit }) {
 // new id: at once where the copy is of an ended session, else once the box has named the pull and asked again.
 async function forkIn(box, pulled = null) {
   const u = unit(box.unit);
-  if (box.sending || !u?.copy) return;
-  box.sending = true;
-  box.held = Infinity;
-  box.how.classList.remove("refused");
-  box.how.textContent = `forking onto ${home}: started on the copy in a new tmux window, waiting for the fork to register there`;
-  box.launch = { ask: newAsk(), doing: `forking onto ${home}` };
-  const answer = await post(home, "/api/fork", { host: u.host, session: u.session, ask: box.launch.ask, ...(pulled !== null && { pulled }) });
-  box.sending = false;
-  box.launch = null;
-  box.held = 0;
+  if (!u?.copy) return;
+  const answer = await requested(box, `forking onto ${home}: started on the copy in a new tmux window, waiting for the fork to register there`,
+    home, "/api/fork", { host: u.host, session: u.session, ...(pulled !== null && { pulled }) }, `forking onto ${home}`);
+  if (!answer) return;
   if (answer.confirm) {
-    tell(box, `${answer.error}: pulled at ${dayClock(answer.confirm.at * 1000)}. Fork from it all the same?`, false, 15000);
-    const go = Object.assign(document.createElement("button"), { type: "button", className: "resume-now", textContent: "fork anyway" });
-    go.onclick = () => forkIn(box, answer.confirm.at);
-    return box.how.append(go);
+    const asked = Box.forkAsks(answer);
+    said(box, asked.said);
+    return box.how.append(mount(asked.go, onBox(box)));
   }
-  if (!answer.ok) return tell(box, answer.pane ? `started, unconfirmed: ${answer.error}` : `not forked: ${answer.error}`, true);
+  if (!answer.ok) return said(box, Box.forkedSaid(answer));
   await refresh();
   frameUnit(answer.unit);
   note(`forked ${u.title} onto ${home} in tmux pane ${answer.pane}${answer.said ? `; ${answer.said}` : ""}`);
@@ -3581,13 +3365,6 @@ async function forkIn(box, pulled = null) {
 // docstring): the receiving host's hub asks for it, pulls it, and takes it over. Only an idle or ended session moves,
 // between this tab's host and a peer that answers; a click asks to be confirmed, as a close does.
 const answering = () => (read.hosts ?? [{ host: home }]).filter((h) => !h.unreachable).map((h) => h.host);
-// Whether a session may move, to another host or another profile: an idle or ended one this host still owns, of a base
-// harness whose sessions move.
-const movable = (u) => u?.session && !u.unreachable && !u.forked && !u.released && u.moves !== false && ["idle", "ended"].includes(u.state);
-function moveTargets(u) {
-  if (!movable(u)) return [];
-  return u.host === home ? answering().filter((h) => h !== home) : answering().includes(home) ? [home] : [];
-}
 // Where a session runs, its profile and its host, as a chip on its session page's account label (#session-account);
 // a click opens the places it may move to under it, each profile with its week's usage and each host with its free
 // slots and its sessions at work, read from each host's hub at each opening (/api/move-targets). A click on one arms
@@ -3599,18 +3376,6 @@ function readTargets(host) {
 }
 const moveMenu = { U: null, doc: null, moving: null }; // the menu open, in which unit's page; `moving` the row armed
 document.addEventListener("pointerdown", (e) => { if (moveMenu.U && !e.target.closest?.("#hub-place, #session-account")) closePlace(); }, true);
-const PLACE_ICON = {
-  server: '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/>',
-  chevron: '<path d="m6 9 6 6 6-6"/>',
-  check: '<path d="M20 6 9 17l-5-5"/>',
-  eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
-};
-const placeIcon = (doc, name, size) => {
-  const i = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
-  Object.entries({ viewBox: "0 0 24 24", width: size, height: size, "aria-hidden": "true" }).forEach(([k, v]) => i.setAttribute(k, v));
-  i.innerHTML = PLACE_ICON[name];
-  return i;
-};
 // The profile colours as the hub tab draws them, for a session page, which has its own palette.
 const PROFILE_INKS = ["blue", "violet", "cyan", "rose", "olive"];
 const placeStyle = (doc) => `:root { ${["--series-2", "--series-4", "--accent-2", ...PROFILE_INKS.map((c) => `--profile-${c}`)]
@@ -3651,32 +3416,28 @@ const placeStyle = (doc) => `:root { ${["--series-2", "--series-4", "--accent-2"
 function drawPlace(U, doc, where) {
   const u = unit(U);
   let label = doc.getElementById("session-account");
-  if (moveMenu.U === U && !movable(u)) closePlace();
-  if (!movable(u)) {
+  if (moveMenu.U === U && !Place.movable(u)) closePlace();
+  if (!Place.movable(u)) {
     if (label?.dataset.hub === "made") label.previousElementSibling?.remove(), label.remove();
     else if (label && "plain" in label.dataset) label.replaceChildren(label.dataset.plain), delete label.dataset.plain, delete label.dataset.drawn;
     return;
   }
-  const el = builder(doc), host = hostOf(U);
+  const host = hostOf(U), open = moveMenu.U === U;
   if (!label) { // a page that names no account: the hub's own label, where the page's would be
-    label = el("span", { id: "session-account", className: "account", dataset: { hub: "made" } });
-    if (doc === document) where.querySelector(".zoomer").before(el("span", { className: "sep" }), label); // the row over the sidebar
-    else where.append(...(where.textContent.trim() ? [el("span", { className: "sep hub-sep", textContent: "|" })] : []), label);
+    label = mount(h("span", { id: "session-account", className: "account", dataset: { hub: "made" } }));
+    if (doc === document) where.querySelector(".zoomer").before(mount(h("span", { className: "sep" })), label); // the row over the sidebar
+    else where.append(...(where.textContent.trim() ? [mount(h("span", { className: "sep hub-sep", textContent: "|" }))] : []), label);
   } else if (!("plain" in label.dataset) && label.dataset.hub !== "made") label.dataset.plain = label.textContent;
   if (!targets.has(host)) targets.set(host, null), readTargets(host);
   addStyle(doc, "hub-place-style", placeStyle(doc));
-  const p = profileOf(host, u.account), open = moveMenu.U === U;
-  const drawn = `${p.name} ${p.colour} ${host}`;
-  if (label.dataset.drawn !== drawn) {
-    label.dataset.drawn = drawn;
-    const chip = el("button", { type: "button", className: "hub-chip", title: `${u.account} on ${host}: move the session to another profile or host` },
-      el("span", {}, dotOf(el, p.colour), p.name), el("span", {}, placeIcon(doc, "server", 12), host), placeIcon(doc, "chevron", 12));
-    chip.setAttribute("aria-haspopup", "menu");
-    chip.onclick = () => (moveMenu.U === U ? closePlace(true) : openPlace(U, doc));
-    label.replaceChildren(chip);
+  const drawn = Place.chip(placesNow(u), open), had = label.querySelector(".hub-chip"), shows = JSON.stringify([U, drawn]); // the row over the sidebar is every unit's
+  if (label.dataset.drawn !== shows) {
+    label.dataset.drawn = shows;
+    const kept = !!had && doc.activeElement === had;
+    label.replaceChildren(mount(drawn, () => (moveMenu.U === U ? closePlace(true) : openPlace(U, doc))));
+    if (kept) label.querySelector(".hub-chip").focus();
   }
   const chip = label.querySelector(".hub-chip");
-  chip.setAttribute("aria-expanded", String(open));
   if (open) {
     const menu = moveMenu.doc === doc ? null : moveMenu.doc.getElementById("hub-place"); // opened before this page was there: it goes along
     const at = menu && moveMenu.doc.activeElement?.closest("#hub-place, #session-account") && moveMenu.doc.activeElement;
@@ -3686,13 +3447,11 @@ function drawPlace(U, doc, where) {
     if (at) (doc.querySelector(`#hub-place [data-what="${CSS.escape(at.dataset.what ?? "")}"]`) ?? chip).focus();
   }
 }
-const dotOf = (el, colour) => { const d = el("span", { className: "hub-dot" }); return colour ? inked(d, colour) : d; };
-// A profile of `host` by its directory, as its hub names and colours it; named by its directory where it declares none.
-const profileOf = (host, dir) => targets.get(host)?.profiles?.find((p) => p.dir === dir) ?? { name: label(dir ?? ""), dir, colour: null };
+const placesNow = (u) => ({ u, home, answering: answering(), targets, units: read.units ?? [], usage: read.usage ?? [], names: read.accounts ?? {}, armed: moveMenu.moving?.what ?? null, now: now() });
 function openPlace(U, doc) {
   closePlace();
   Object.assign(moveMenu, { U, doc, moving: null });
-  for (const host of new Set([hostOf(U), ...moveTargets(unit(U))])) readTargets(host); // the slots and the usage as they are now
+  for (const host of new Set([hostOf(U), ...Place.moveTargets(unit(U), home, answering())])) readTargets(host); // the slots and the usage as they are now
   drawTools();
   doc.getElementById("hub-place")?.querySelector(".row:not([aria-current])")?.focus();
 }
@@ -3705,10 +3464,9 @@ function closePlace(refocus = false) {
   if (refocus) chip?.focus();
 }
 function drawMenu(U, doc, chip) {
-  const u = unit(U), host = hostOf(U), el = builder(doc);
   let pop = doc.getElementById("hub-place");
   if (!pop) {
-    pop = el("div", { id: "hub-place", className: "hub-place", role: "menu" });
+    pop = mount(h("div", { id: "hub-place", className: "hub-place", role: "menu" }));
     doc.body.append(pop);
     if (!doc.hubPlaceKeys) { // once per page: esc, the arrows, and a click elsewhere
       doc.hubPlaceKeys = true;
@@ -3726,57 +3484,25 @@ function drawMenu(U, doc, chip) {
     }
   }
   const focused = pop.contains(doc.activeElement) ? doc.activeElement.dataset.what : null;
-  const row = (what, lead, name, right, here, go) => {
-    const armedHere = moveMenu.moving?.what === what;
-    const r = el("button", { type: "button", className: `row${armedHere ? " armed" : ""}`, role: "menuitem", dataset: { what } },
-      lead, el("span", { textContent: name }), el("span", { className: "right" }, ...(armedHere ? ["click again to move"] : right)));
-    if (here) r.setAttribute("aria-current", "true");
-    else r.onclick = () => { if (armed(moveMenu, what)) { closePlace(); go(); } };
-    return r;
-  };
-  const check = (here) => (here ? [placeIcon(doc, "check", 13)] : []);
-  const said = targets.get(host);
-  const profiles = said?.profiles ?? [profileOf(host, u.account)];
-  const usage = (dir) => {
-    const week = weekUse((read.usage ?? []).find((a) => a.account === dir), now());
-    return week ? [mount(week)] : [];
-  };
-  const hosts = [...new Set([host, ...moveTargets(u)])];
-  const load = (h) => {
-    const s = targets.get(h)?.slots, busy = (read.units ?? []).filter((x) => (x.host ?? home) === h && x.state === "busy").length;
-    return [s ? `${Math.max(0, s.slots - s.held)} of ${s.slots} slots free` : "", busy ? `${busy} at work` : ""].filter(Boolean).join(" · ");
-  };
-  pop.replaceChildren(el("div", { className: "head", textContent: "profile" }),
-    ...profiles.map((p) => {
-      const here = p.dir === u.account;
-      return row(`profile:${p.dir}`, dotOf(el, p.colour), p.name, [...check(here), ...usage(p.dir)], here,
-        () => moveProfile(boxOf(U), p));
-    }),
-    el("div", { className: "hr" }), el("div", { className: "head", textContent: "host" }),
-    ...hosts.map((h) => row(`host:${h}`, placeIcon(doc, "server", 13), h, [...check(h === host), load(h)], h === host, () => moveIn(boxOf(U), h))));
+  pop.replaceChildren(...Place.menu(placesNow(unit(U))).map((part) => mount(part, ({ to, profile, host }) => {
+    if (!armed(moveMenu, to)) return;
+    closePlace();
+    profile ? moveProfile(boxOf(U), profile) : moveIn(boxOf(U), host);
+  })));
   const r = chip.getBoundingClientRect(), width = pop.offsetWidth;
   pop.style.left = `${Math.max(6, Math.min(r.left - 6, doc.documentElement.clientWidth - width - 6))}px`;
   pop.style.top = `${r.bottom + 6}px`;
   if (focused) pop.querySelector(`[data-what="${CSS.escape(focused)}"]`)?.focus(); // drawn anew, it keeps the keyboard
 }
 async function moveProfile(box, p) {
-  const u = unit(box.unit);
-  if (box.sending || !u) return;
-  box.sending = true;
-  box.held = Infinity;
-  box.how.classList.remove("refused");
-  box.how.textContent = `moving to profile ${p.name}: ${u.state === "idle" ? "its pane closed, " : ""}its transcript and page copied there, `
-    + "and resumed under it in a new tmux window";
-  box.launch = { ask: newAsk(), doing: `moving to profile ${p.name}` };
-  const answer = await post(hostOf(box.unit), "/api/move-profile", { unit: box.unit, to: p.dir, ask: box.launch.ask });
-  box.sending = false;
-  box.launch = null;
-  box.held = 0;
+  const u = unit(box.unit), doing = `moving to profile ${p.name}`;
+  if (!u) return;
+  const answer = await requested(box, `${doing}: ${u.state === "idle" ? "its pane closed, " : ""}its transcript and page copied there, and resumed under it in a new tmux window`,
+    hostOf(box.unit), "/api/move-profile", { unit: box.unit, to: p.dir }, doing);
+  if (!answer) return;
   if (answer.went) return goneTo(box, answer);
-  if (!answer.moved) return tell(box, `not moved: ${answer.error}`, true);
-  await refresh([box.unit], hostOf(box.unit));
-  if (!answer.ok) return tell(box, `moved to profile ${p.name}, but ${answer.pane ? "started unconfirmed" : "not resumed"}: ${answer.error}`, true, 10000);
-  tell(box, `moved to profile ${p.name}, resumed in tmux pane ${answer.pane}`, false, 8000);
+  if (answer.moved) await refresh([box.unit], hostOf(box.unit));
+  said(box, Box.profileMovedSaid(answer, p.name));
 }
 function armed(holder, what) {
   if (holder.moving?.what === what && performance.now() < holder.moving.until) return !(holder.moving = null);
@@ -3787,35 +3513,23 @@ function armed(holder, what) {
 }
 async function moveIn(box, to) {
   const u = unit(box.unit);
-  if (box.sending || !u) return;
-  box.sending = true;
-  box.held = Infinity;
-  box.how.classList.remove("refused");
-  box.how.textContent = `moving to host ${to}: ${u.host} releases the session, then ${to} pulls it and takes it over`;
-  const answer = await post(to, "/api/receive", { host: u.host, unit: box.unit });
-  box.sending = false;
-  box.held = 0;
+  if (!u) return;
+  const answer = await requested(box, `moving to host ${to}: ${u.host} releases the session, then ${to} pulls it and takes it over`, to, "/api/receive", { host: u.host, unit: box.unit });
+  if (!answer) return;
   if (answer.went) return goneTo(box, answer);
-  if (!answer.ok) return tell(box, `not moved: ${answer.error}`, true);
-  await Promise.all([refresh([], u.host), refresh([], to)]);
-  if (!answer.taken?.length) return tell(box, `released to ${to}, which takes it over at its resume: ${answer.pulled}`, true, 10000);
+  if (answer.ok) await Promise.all([refresh([], u.host), refresh([], to)]);
+  const stopped = Box.movedSaid(answer, to);
+  if (stopped) return said(box, stopped);
   frameUnit(keyIn(to, u.session));
   note(`moved ${u.title} to ${to}; resume it there from its row`);
 }
 async function resumeOn(box, to) {
   const u = unit(box.unit);
-  if (box.sending || !u) return;
-  box.sending = true;
-  box.held = Infinity;
-  box.how.classList.remove("refused");
-  box.how.textContent = `resuming on ${to}: it takes the session over, and starts it in a new tmux window there`;
-  box.launch = { ask: newAsk(), doing: `resuming on ${to}` };
-  const answer = await post(to, "/api/resume", { unit: u.session, ask: box.launch.ask });
-  box.sending = false;
-  box.launch = null;
-  box.held = 0;
+  if (!u) return;
+  const answer = await requested(box, `resuming on ${to}: it takes the session over, and starts it in a new tmux window there`, to, "/api/resume", { unit: u.session }, `resuming on ${to}`);
+  if (!answer) return;
   if (answer.went) return goneTo(box, answer);
-  if (!answer.ok) return tell(box, answer.pane ? `started on ${to}, unconfirmed: ${answer.error}` : `not resumed on ${to}: ${answer.error}`, true);
+  if (!answer.ok) return said(box, Box.resumedOnSaid(answer, to));
   await Promise.all([refresh([], u.host), refresh([], to)]);
   frameUnit(keyIn(to, u.session));
   note(`resumed ${u.title} on ${to} in tmux pane ${answer.pane}${answer.said ? `; ${answer.said}` : ""}`);
@@ -3829,12 +3543,8 @@ async function moveHost(from, to) {
   note(`moving ${from}'s sessions to ${to}…`);
   const answer = await post(to, "/api/receive", { host: from });
   hostMoving.sending = false;
-  if (!answer.ok) return note(`nothing moved from ${from} to ${to}: ${answer.error}`);
-  await Promise.all([refresh([], from), refresh([], to)]);
-  const refused = answer.refused.map((r) => `${r.title} (${r.error})`);
-  note(`moved ${answer.taken.length} of ${from}'s sessions to ${to}`
-    + (answer.released.length > answer.taken.length ? `; ${answer.released.length - answer.taken.length} more released, taken over at their resume: ${answer.pulled}` : "")
-    + (refused.length ? `; refused: ${refused.join("; ")}` : ""));
+  if (answer.ok) await Promise.all([refresh([], from), refresh([], to)]);
+  note(Box.hostMovedSaid(answer, from, to));
 }
 
 // ---- the form that starts a session (start.ts), read from each answering host's hub at each opening
@@ -3842,7 +3552,6 @@ async function moveHost(from, to) {
 const starter = $("starter").querySelector(".card");
 let start = Start.empty("");
 const offering = { asked: new Map(), at: null, dir: null }; // each host's offer as it comes, `acted` at the opening, the path asked about
-const inked = (e, colour) => (e.style.setProperty("--ink", `var(--profile-${colour})`), e);
 // The form as it is from here on, drawn, and the hub asked about a path typed that no project is.
 function toForm(form) {
   start = form;

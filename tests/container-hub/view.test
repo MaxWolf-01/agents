@@ -1494,46 +1494,6 @@ def the_keys_list_holds_the_focused_pages_keys(w: World) -> None:
 
 
 @scenario
-def sidebar_zoom(w: World) -> None:
-    """hub-sidebar-zoom: the rail and the session sidebar each zoom on their own, by the keys where the keyboard is
-    and by their − % +, and keep it across a reload."""
-    v = w.view
-    w.enter()
-
-    def zooms(page=v):
-        """The rail's zoom, the session sidebar's, its session page's and box's as drawn, and every page's."""
-        return page.evaluate(f"""[localStorage.getItem("wc:side:rail:zoom"), localStorage.getItem("wc:side:session:zoom"),
-            getComputedStyle(document.querySelector("#rail > .head")).zoom, {SIDEBAR_PAGE}.contentDocument.documentElement.style.zoom,
-            getComputedStyle(document.getElementById("session-box")).zoom, localStorage.getItem("wc:zoom")]""")
-    unzoomed = zooms()
-    pages_zoom = unzoomed[5]
-    check("both sidebars start at 100%", [None, None, "1", "", "1"], unzoomed[:5])
-    v.focus("#search")
-    v.keyboard.press("Control+Alt+Equal")
-    settles("ctrl+alt++ with the keyboard in the rail's search box zooms the rail alone", ["1.1", None, "1.1", "", "1", pages_zoom], zooms)
-    w.focus_session()
-    v.keyboard.press("Control+Alt+Minus")
-    v.keyboard.press("Control+Alt+Minus")
-    settles("ctrl+alt+- twice in the session page zooms the session sidebar alone, its page and box both",
-            ["1.1", "0.8", "1.1", "0.8", "0.8", pages_zoom], zooms)
-    zoomer = lambda side, part: v.locator(f'.zoomer[data-side="{side}"] .{part}')
-    zoomer("rail", "in").click()
-    zoomer("session", "out").click()
-    settles("the + at the rail's foot and the − at the session sidebar's top do the same",
-            ["1.25", "0.7", "1.25", "0.7", "0.7", pages_zoom], zooms)
-    check("...each showing its sidebar's percentage", ["125%", "70%"], [zoomer("rail", "pct").inner_text(), zoomer("session", "pct").inner_text()])
-    if shot := os.environ.get("HUB_VIEW_SCREENSHOT"):
-        v.screenshot(path=shot)
-    kept = w.fresh_tab(f"window.wc && {SIDEBAR_PAGE}?.contentDocument?.readyState === 'complete'")
-    settles("a reloaded hub tab keeps both", ["1.25", "0.7", "1.25", "0.7", "0.7", pages_zoom], reading(lambda: zooms(kept)))
-    kept.close()
-    w.focus_session()
-    v.keyboard.press("Control+Alt+Shift+Digit3")  # # on a US layout
-    zoomer("rail", "pct").click()
-    settles("ctrl+alt+# in the session page, and a click on the rail's percentage, put them back at 100%", unzoomed, zooms)
-
-
-@scenario
 def scheme_card(w: World) -> None:
     """hub-scheme-card: the card at the rail's foot switches the tab by day and by night, and every page in it that has no
     pick of its own; a pick made on a page in the tab is kept from the tab, for every page of its kind, over a reload."""
@@ -2138,69 +2098,6 @@ def set_aside(w: World) -> None:
 
 
 @scenario
-def a_session_waiting_on_its_jobs(w: World) -> None:
-    """An idle session with a job of its own still running waits on it: a sand dot on the rail, and its session page
-    lists each run at the top of its turns, the watchers after them (hub-reads-a-sessions-jobs-from-job). With
-    HUB_JOBS_SCREENSHOT set, the hub tab is photographed there."""
-    v = w.view
-    w.enter()
-    ago = lambda seconds: datetime.fromtimestamp(time.time() - seconds).astimezone().isoformat(timespec="seconds")
-    fakes.job(w.home, "review-watch", ORCHESTRATOR, tty=False, command="diffview main.. --watch --open", until_stopped=True, started=ago(1800))
-    fakes.job(w.home, "backend-wait", ORCHESTRATOR, tty=False, command="dispatch wait backend", started=ago(720))
-    fakes.job(w.home, "make-3f9a1c", ORCHESTRATOR, tty=False, command="bash -c 'eval make test-full-path'",
-              as_="make test-full-path", call=True, returned=True, started=ago(95))
-    mark = lambda: v.evaluate(f"""(m => m && [m.hasAttribute("data-runs"), m.dataset.tip])
-        (document.querySelector('#units button[data-session="{ORCHESTRATOR}"] .mark'))""")
-    settles("an idle session with jobs of its own running: a sand dot, saying which runs it waits on",
-            [True, "waiting on backend-wait; make-3f9a1c"], mark)
-    shown = lambda: v.evaluate(f"""(d => d && [[...d.querySelectorAll("#hub-runs li")].map(li => [li.firstChild.textContent,
-        li.querySelector("code").textContent]), d.querySelector("#hub-runs .watching")?.textContent ?? null])
-        ({SIDEBAR_PAGE}?.contentDocument)""")
-    settles("...its session page lists each run at the top of its turns, by name and command, the oldest first, and the "
-            "watchers after them", [[["backend-wait", "dispatch wait backend"], ["make-3f9a1c", "make test-full-path"]],
-                                    "also running until stopped: review-watch · 30m"], shown)
-    if shot := os.environ.get("HUB_JOBS_SCREENSHOT"):
-        v.evaluate(f"(runs => runs && (runs.open = true))({SIDEBAR_PAGE}.contentDocument.getElementById('hub-runs'))")
-        v.screenshot(path=shot)
-    for name in ("backend-wait", "make-3f9a1c"):
-        fakes.job(w.home, name, ORCHESTRATOR, tty=False, ended=True)
-    settles("...until its runs end, the watcher alone filling no dot", [False, []], lambda: [(mark() or [None])[0], (shown() or [None])[0]])
-
-
-@scenario
-def jobs_that_could_not_be_read(w: World) -> None:
-    """While `job running` fails, no idle session reads as one that waits on nothing: the rail says above its rows that the
-    jobs could not be read, and why, each idle row marks it, and the session page says it
-    (hub-reads-a-sessions-jobs-from-job). With HUB_UNREAD_SCREENSHOT set, the hub tab is photographed there."""
-    own_bin = fakes.own_bin(w.scratch / "plugin", "container-hub", "container-hub.html", "container-hub-streams.js", "diffview", "diffview.html")
-    jobs = fakes.Job(own_bin / "job")
-    why = "job: running: sed and perl have to be on PATH"
-    jobs.refuses(why)
-    w.kill_hub()
-    w.hub_args[0] = str(own_bin / "container-hub")
-    w.hub_args += ["--host", "laptop"]
-    w.start_hub()
-    v = w.view
-    v.reload()
-    v.wait_for_function("window.wc && ws.views().length === 2", timeout=30000)
-    w.enter()
-    rail = lambda: v.evaluate(f"""(b => b && [document.getElementById("jobs-unread").textContent, b.querySelector(".mark").hasAttribute("data-jobs-unread"),
-        b.querySelector(".mark").dataset.tip, b.querySelector(".ic.runs")?.textContent ?? null])
-        (document.querySelector('#units button[data-session="{ORCHESTRATOR}"]'))""")
-    settles("with `job running` failing, the rail says the jobs could not be read, and why, and an idle session's row marks "
-            "that it may wait on one", [f"the jobs on laptop could not be read: {why}", True,
-            f"idle, nothing on its page waits on you; its jobs could not be read, so it may wait on one that does not show: {why}", "?"], rail)
-    said = lambda: v.evaluate(f"""(d => d?.querySelector("#hub-runs summary .head")?.textContent ?? null)({SIDEBAR_PAGE}?.contentDocument)""")
-    settles("...and its session page says so at the top of its turns", "idle · its jobs could not be read", said)
-    if shot := os.environ.get("HUB_UNREAD_SCREENSHOT"):
-        v.evaluate(f"(runs => runs && (runs.open = true))({SIDEBAR_PAGE}.contentDocument.getElementById('hub-runs'))")
-        v.screenshot(path=shot)
-    jobs.refuses(None)
-    settles("...until its retry reads them", (["", False, "idle, nothing on its page waits on you", None], None),
-            lambda: (rail(), said()), within=20)
-
-
-@scenario
 def loose_pages(w: World) -> None:
     """one-hub-tab#P2 for the loose pages. No session page lists them, so a stand-in in the sidebar does."""
     v = w.view
@@ -2523,784 +2420,8 @@ def a_session_page_nobody_opened(w: World) -> None:
 
 # ---- the input box under a unit's session page, which types into the session's tmux pane
 
-@scenario
-def the_input_box_says_what_the_session_does(w: World) -> None:
-    p = w.pane()
-    shown = lambda: w.view.evaluate("(s => s.checkVisibility() ? s.textContent : null)(document.querySelector('#session .head .state'))")
-    check("a unit whose session runs in a tmux pane has an input box under its session page, saying nothing under it, "
-          "its session idle over the page", [["waiting", ""], "idle"], [p.says(), shown()])
-    check("...the box's tooltip naming the tmux session enter types into", "enter types into tmux session answering",
-          w.view.evaluate(f"{BOX}.querySelector('textarea').title"))
-    # hub-rail-marks-sessions-needing-you D5: it waits on you only where it needs you
-    asked = w.agent / f"sessions/{ANSWERING}/turns/01.md"
-    asked.parent.mkdir()
-    asked.write_text(QUESTION.format(title="One call"))
-    settles("...which says it waits on you while its page has an open question",
-            "waiting on you", shown)
-    asked.unlink()
-    settles("...and idle again once it has none", "idle", shown)
-    number_of = lambda: w.view.evaluate(f"(u => [u.number, u.needs_you])(wc.state.units.find(u => u.unit === {json.dumps(ANSWERING)}))")
-    was = number_of()[0]
-    with w.view.expect_request(lambda r: r.url.endswith("/api/visit"), timeout=30000):
-        asked.write_text("---\ndate: 2026-10-07\n---\n\n# A record, no question\n")
-    w.written()
-    settles("a turn record landing in the unit you are in keeps its number, it being seen as it lands", [was, None], number_of)
-    asked.unlink()
-    p.in_pane("waiting", waitingFor="permission prompt")
-    settles("a session blocked in its terminal: the box says so, on what, and where to go", [
-        "blocked", "blocked in its terminal (permission prompt). Answer it in tmux session answering; nothing is sent from here meanwhile."],
-        p.says)
-    p.focus()
-    w.view.keyboard.type("then ")
-    w.view.keyboard.press("Enter")  # the box decides in the key's own handler whether to send
-    check("...and sends it nothing, keeping the text", (0, b"", "then "), (w.posted("type"), p.arrived(), p.text()))
-    p.in_no_pane()
-    settles("a session with no tmux pane in the registry: no box, and the unit says why",
-            ["none", "No input box. The session runs in no tmux pane, so the hub has nowhere to type; answer it in its terminal."],
-            p.says)
-    check("...the box's text area hidden", False, w.view.evaluate(f"{BOX}.querySelector('textarea').checkVisibility()"))
-    why = "its base harness takes no typing; answer it in its terminal"
-
-    def untyped(route) -> None:
-        answer = route.fetch()
-        found = answer.json()
-        route.fulfill(response=answer, json={**found, "units": [{**u, "untyped": why} for u in found["units"]]})
-    w.view.route("**/api/hub", untyped)
-    p.in_pane()
-    settles("a session in a pane whose base harness takes no typing: no box either, and the unit says why", ["none", f"No input box: {why}."],
-            p.says)
-    w.view.unroute("**/api/hub")
-
-
-@scenario
-def a_message_stuck_in_the_session_gets_its_enter_from_the_box(w: World) -> None:
-    """A message the hub typed that Claude Code did not take stays in the box, which says so; Enter there again asks
-    the hub only for an Enter, so the words never go in twice, and once it goes the box clears as after a send. Words
-    changed since are a new message, typed in full. The hub's answers are made up here: what it does in tmux is
-    server.test's."""
-    v = w.view
-    p = w.pane()
-    sent, answers = [], []
-
-    def answering(route) -> None:
-        sent.append((route.request.url.rsplit("/", 1)[-1], route.request.post_data_json))
-        code, body = answers.pop(0)
-        route.fulfill(status=code, content_type="application/json", body=json.dumps(body))
-    v.route("**/api/type", answering)
-    v.route("**/api/enter", answering)
-    error = f"typed into tmux pane {p.id}, but Claude Code did not take it after Enter was pressed 2 time(s); it waits in the session's input box"
-    stuck, went = (502, {"error": error, "pane": p.id, "stuck": True}), (200, {"ok": True, "pane": p.id})
-    p.focus()
-    v.keyboard.type("go on")
-    answers.append(stuck)
-    v.keyboard.press("Enter")
-    settles("a message typed but not taken stays in the box, which says so, and that Enter presses Enter there",
-            ("go on", f"not sent: {error} · Enter here presses Enter there"), lambda: (p.text(), p.how()))
-    answers.append(went)
-    v.keyboard.press("Enter")
-    settles("...Enter again asks the hub only for an Enter, and the box clears as after a send",
-            ([("type", {"unit": ANSWERING, "text": "go on"}), ("enter", {"unit": ANSWERING})], "", f"sent to tmux pane {p.id}"),
-            lambda: (sent, p.text(), p.how()))
-    sent.clear()
-    v.keyboard.type("stop")
-    answers.append(stuck)
-    v.keyboard.press("Enter")
-    until(lambda: p.how().startswith("not sent"), "the second message, stuck")
-    v.keyboard.type(" now")
-    answers.append(went)
-    v.keyboard.press("Enter")
-    # read through the page: Playwright's sync API runs the route's handler only while a call into it is under way
-    settles("...words changed since are a new message, typed in full",
-            ([("type", {"unit": ANSWERING, "text": "stop"}), ("type", {"unit": ANSWERING, "text": "stop now"})], f"sent to tmux pane {p.id}"),
-            lambda: (sent, p.how()))
-    v.unroute("**/api/type")
-    v.unroute("**/api/enter")
-
-
-@scenario
-def what_is_under_way_follows_into_another_browser(w: World) -> None:
-    """Two browsers open on one session show the same words in its box: each change reaches the other as it is typed, a
-    send empties both, and a browser opened later reads them. Words the hub has not got yet are not written over, and
-    reach it once it answers; a session page is told when the other browser changed what is staged on it."""
-    v = w.view
-    p = w.pane()
-    w.page(f"sessions/{ANSWERING}/index.html", """<h1>staged</h1><script>
-      window.told = 0
-      window.waitingChanged = () => { window.told++ }
-    </script>""")
-    profile = w.context.browser.new_context(viewport=VIEWPORT)
-    area = f"{BOX}.querySelector('textarea')"
-    ready = f"(() => {{ try {{ return !!{area} && !!{SIDEBAR_PAGE}.contentWindow.waitingChanged; }} catch {{ return false; }} }})()"
-    there = profile.new_page()
-    there.goto(f"{w.origin}/u/{ANSWERING}")
-    there.wait_for_function(ready, timeout=30000)
-    w.frame_at(f"/{ANSWERING}/index.html")
-    v.wait_for_function(ready, timeout=30000)
-    other = lambda: there.evaluate(f"{area}.value")
-    p.focus()
-    v.keyboard.type("half a thought")
-    settles("words typed in one browser show in the other", "half a thought", other)
-    there.locator("#session-box .reply textarea").click()
-    there.keyboard.press("End")
-    there.keyboard.type(", finished here")
-    settles("...and the other way", "half a thought, finished here", p.text)
-    check("a browser opened later reads them", "half a thought, finished here", p.after_reload("half a thought, finished here"))
-
-    there.route("**/api/draft", lambda route: route.abort())
-    there.keyboard.type(" and more")
-    p.focus()
-    v.keyboard.press("End")
-    v.keyboard.type("!")
-    check("the browser the hub answers keeps saving", "half a thought, finished here!", p.after_reload("half a thought, finished here!"))
-    check("words the hub has not got yet are not written over", "half a thought, finished here and more", other())
-    there.reload()
-    there.wait_for_function(ready, timeout=30000)
-    check("...not by a reload either, with the hub still away", "half a thought, finished here and more", other())
-    there.unroute("**/api/draft")
-    there.reload()
-    there.wait_for_function(ready, timeout=30000)
-    settles("...and they reach the hub and the other browser once it answers", "half a thought, finished here and more", p.text)
-
-    p.focus()
-    v.keyboard.press("Enter")
-    settles("a send empties the box in both browsers", ["", ""], lambda: [p.text(), other()])
-
-    told = lambda tab: tab.evaluate(f"{SIDEBAR_PAGE}.contentWindow.told")
-    v.evaluate(f"(page => page.parent.hubWaiting.save(page, {{ staged: {{}}, seen: [], sent: {{}} }}))({SIDEBAR_PAGE}.contentWindow)")
-    settles("what one browser stages tells the session page in the other", 1, lambda: told(there))
-    check("...and not its own", 0, told(v))
-    profile.close()
-
-
-@scenario
-def a_batch_staged_on_the_session_page_goes_from_its_review(w: World) -> None:
-    """work-through-what-waits-one-item-at-a-time#P2 and #P3, the tab's half: the session page keeps what the user
-    staged through the tab's `hubWaiting`, which the hub holds under the tab's token; the box's own Enter opens
-    the page's review, and while it is open sends what it shows; ctrl+enter, and a slash command's Enter, send the words alone; each change to the box's words is told to the page, whose review shows them; the page's send, on the user's own key there, sends the batch with the box's words
-    below it as one message, and a send no key of the user's started is refused."""
-    v = w.view
-    p = w.pane()
-    page = f"{SIDEBAR_PAGE}.contentWindow"
-    # a session page that stages and sends as the mx plugin's page.js does, its batch fixed, its review's Enter sending
-    w.page(f"sessions/{ANSWERING}/index.html", """<h1>staged</h1>
-      <button data-act="review" onclick="window.reviewing = true; document.getElementById('card-dialog').focus()">review</button>
-      <div id="card-dialog" tabindex="-1" onclick="window.reviewing = false">the review</div><script>
-      window.held = !!parent.hubWaiting?.holds(window)
-      window.batch = "Q1: a, after Friday\\nA1: done"
-      window.waitingBatch = () => window.batch
-      window.waitingStaged = () => window.batch ? window.batch.split("\\n").length : 0
-      window.waitingSent = async (text) => { window.sentLines = text; window.reviewing = false; document.querySelector("button").focus() }
-      window.waitingWords = () => { window.heardWords = parent.hubWaiting.words(window) }
-      window.waitingReviewing = () => !!window.reviewing
-      document.addEventListener("keydown", (e) => { if (e.key === "Enter") parent.hubWaiting.send(window).then((r) => { window.answer = r }) })
-    </script>""")
-    in_page = lambda js: v.evaluate(f"(() => {{ try {{ return {js} }} catch {{ return null }} }})()")
-    settles("the tab holds the unit's own session page", True, lambda: in_page(f"{page}.held ?? null"))
-    check("a send no key of the user's started is refused, and nothing reaches the pane",
-          [False, "a send wants your own key or click on the page", b""],
-          v.evaluate(f"{page}.parent.hubWaiting.send({page}).then((r) => [r.ok, r.error])") + [p.arrived()])
-    kept = {"staged": {"Q1": {"pick": "a", "note": "after Friday"}, "A1": {"act": "done"}}, "seen": [], "sent": {}}
-    check("what the page stages is kept by the hub and read back as kept", [True, kept],
-          v.evaluate(f"(doc => {page}.parent.hubWaiting.save({page}, doc).then(() => {page}.parent.hubWaiting.load({page})).then((r) => [r.ok, r.staged]))({json.dumps(kept)})"))
-    onward = {"staged": {"Q1": {"pick": "b"}}, "seen": [], "sent": {}}
-    check("what is staged on an item another session's page took over is kept with that session, and with this one as it was", [True, onward, kept],
-          v.evaluate(f"(doc => {page}.parent.hubWaiting.stageOn({page}, {json.dumps(ORCHESTRATOR)}, doc).then((r) => Promise.all([r.ok, {page}.parent.hubWaiting.stagedOf({page}, {json.dumps(ORCHESTRATOR)}).then((r) => r.staged), {page}.parent.hubWaiting.load({page}).then((r) => r.staged)])))({json.dumps(onward)})"))
-    p.focus()
-    in_box = lambda: v.evaluate(f"document.activeElement === {BOX}.querySelector('textarea')")
-    settles("the box says what is staged, and how to send it with its words or without",
-            "2 staged: enter shows them with your text, enter again sends bothsend the text alone", lambda: v.evaluate(f"{BOX}.querySelector('.how').textContent").rsplit(" · ", 1)[-1])
-    v.keyboard.type("hold on")
-    v.keyboard.press("Enter")
-    settles("with answers staged, the box's Enter opens the page's review, the keyboard staying in the box",
-            [True, True], lambda: [in_page(f"{page}.reviewing"), in_box()])
-    v.keyboard.press("Escape")
-    check("...Esc in the box closes it, the words kept", [False, True, "hold on"], [in_page(f"{page}.reviewing"), in_box(), p.text()])
-    check("...and nothing has gone", b"", p.arrived())
-    v.keyboard.press("Enter")
-    v.keyboard.press("Control+Enter")
-    settles("ctrl+enter sends the box's words alone, the review closing", [b"\x1b[200~hold on\x1b[201~\r", False],
-            lambda: [p.arrived(), in_page(f"{page}.reviewing")])
-    check("...the answers staying on the page", None, in_page(f"{page}.sentLines ?? null"))
-    settles("...and the box saying so", "2 staged, not sent", lambda: v.evaluate(f"{BOX}.querySelector('.how').textContent").rsplit(" · ", 1)[-1])
-    settles("...and emptying", "", p.text)
-    n = len(p.arrived())
-    v.keyboard.type("/compact")
-    v.keyboard.press("Enter")
-    settles("a slash command goes alone at once, since one is read only at a message's start", b"\x1b[200~/compact\x1b[201~\r", lambda: p.arrived()[n:])
-    settles("...the box emptying", "", p.text)
-    after = lambda n: (lambda: p.arrived()[n:])  # what reached the pane since its first n bytes
-    n = len(p.arrived())
-    v.keyboard.type("and then deploy")
-    check("...the box's words the page shows below its batch, told of each change as it is typed", "and then deploy", in_page(f"{page}.heardWords ?? null"))
-    w.focus_session()
-    v.keyboard.press("Enter")
-    settles("the page's send, on the user's Enter there, sends its batch and the box's words below it, as one paste and one Enter",
-            b"\x1b[200~Q1: a, after Friday\rA1: done\r\rand then deploy\x1b[201~\r", after(n))
-    settles("...the page hears the lines that went and that it went, and the box empties",
-            ["Q1: a, after Friday\nA1: done", True, ""], lambda: [in_page(f"{page}.sentLines ?? null"), in_page(f"{page}.answer?.ok ?? null"), p.text()])
-    n = len(p.arrived())
-    v.evaluate(f"{page}.answer = null")
-    v.keyboard.press("Enter")
-    settles("...a batch with the box empty goes alone", (b"\x1b[200~Q1: a, after Friday\rA1: done\x1b[201~\r", True),
-            lambda: (after(n)(), in_page(f"{page}.answer?.ok ?? null")))
-    v.evaluate(f"{page}.batch = ''; {page}.answer = null")
-    v.keyboard.press("Enter")
-    settles("...and with nothing staged and nothing typed, nothing goes", [False, "nothing to send"],
-            lambda: in_page(f"{page}.answer && [{page}.answer.ok, {page}.answer.error]"))
-    v.evaluate(f"{page}.batch = 'Q1: b'; {page}.sentLines = null")
-    n = len(p.arrived())
-    p.focus()
-    v.keyboard.type("ship it")
-    v.keyboard.press("Enter")
-    settles("the box's Enter opens the review again", True, lambda: in_page(f"{page}.reviewing"))
-    v.keyboard.press("Enter")
-    settles("...and a second Enter sends what the review shows, the batch with the words below it",
-            b"\x1b[200~Q1: b\r\rship it\x1b[201~\r", after(n))
-    settles("...the page hearing the lines that went, and the box empties, the keyboard back in it", ["Q1: b", "", True],
-            lambda: [in_page(f"{page}.sentLines ?? null"), p.text(), in_box()])
-
-
-@scenario
-def typing_into_the_pane(w: World) -> None:
-    v = w.view
-    p = w.pane()
-    p.focus()
-    v.keyboard.type("go on")
-    v.keyboard.press("Shift+Enter")
-    v.keyboard.type("but leave the tests")
-    check("shift+enter is a new line in the box, sending nothing", ("go on\nbut leave the tests", 0), (p.text(), w.posted("type")))
-    check("the box's unsent text survives a reload", "go on\nbut leave the tests", p.after_reload("go on\nbut leave the tests"))
-    v.evaluate(f"{BOX}.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Enter', bubbles: true, cancelable: true }}))")
-    # dispatchEvent returns once the box's handler has run, and a send starts in it
-    check("an Enter a page made up sends nothing", ("go on\nbut leave the tests", 0), (p.text(), w.posted("type")))
-    # what the box sent, shown on the session page until a render of the page shows it
-    sidebar_doc = f"{SIDEBAR_PAGE}?.contentDocument"
-    pending = lambda page=v: page.evaluate(f"""(d => d && [d.querySelector('h1')?.textContent,
-        d.querySelector('#hub-sent .state')?.textContent ?? null, [...d.querySelectorAll('#hub-sent .msg')].map(m => m.innerHTML)])({sidebar_doc})""")
-    pending_key = lambda: v.evaluate(f"localStorage.getItem({json.dumps('hub:sent:' + ANSWERING)})")
-    older = "go on<br>but leave the tests"  # the words about to be sent, as the page shows them
-    p.rendered("render 1", older)
-    settles("a render of the session page shows in its sidebar", ["render 1", None, []], pending)
-    p.focus()
-    v.keyboard.press("Enter")
-    settles("enter types the box's text into the session's pane, a paste and then Enter",
-            b"\x1b[200~go on\rbut leave the tests\x1b[201~\r", p.arrived)
-    settles("...and empties the box", "", p.text)
-    sent_row = ["<p>go on<br>but leave the tests</p>"]
-    settles("...and shows what it sent at the top of the session page's turns, open, its line breaks kept, the session idle",
-            ["render 1", "not taken up yet", sent_row], pending)
-    p.in_pane("busy")
-    settles("...saying the session works on it once it does", ["render 1", "working on it", sent_row], pending)
-    p.rendered("render 2", older)
-    settles("...where a render showing only an older message of the same words keeps it", ["render 2", "working on it", sent_row], pending)
-    fresh = w.fresh_tab(f"(() => {{ try {{ return !!{sidebar_doc}.getElementById('hub-sent'); }} catch {{ return false; }} }})()")
-    check("...as does a hub tab opened afresh", ["render 2", "working on it", sent_row], pending(fresh))
-    fresh.close()
-    p.rendered("render 3", older, older)
-    settles("...and drops it once a render of the page shows it", (["render 3", None, []], None), lambda: (pending(), pending_key()))
-    p.in_pane()
-    check("...which a reload finds empty", "", p.after_reload())
-    p.focus()
-    v.keyboard.press("Control+z")
-    check("...which ctrl+z undoes, the browser's own editing having emptied it", "go on\nbut leave the tests", p.text())
-    v.keyboard.press("Control+a")
-    v.keyboard.type("then ")
-    check("select-all selects the box's text", "then ", p.text())
-    check("...and a reload finds what was typed last", "then ", p.after_reload("then "))
-
-
-@scenario
-def a_sent_message_the_page_shows_otherwise(w: World) -> None:
-    """What the box sent leaves the top of the session page once the page shows it as Claude Code kept it, a dropped
-    file's path as the image it attached, or once the page shows a turn that ended after it was sent."""
-    p = w.pane()
-    drop = w.home / ".cache/container-hub/drops" / ANSWERING / "20261014-171130-image.png"
-    sent = lambda text, at: w.view.evaluate(
-        f"localStorage.setItem({json.dumps('hub:sent:' + ANSWERING)}, JSON.stringify([{{ text: {json.dumps(text)}, at: {at}, seen: 0 }}]))")
-    held = reading(lambda: w.frame_at(f"/{ANSWERING}/index.html").evaluate("!!document.getElementById('hub-sent')"))
-    sent(f"{drop}\n\nis this a bug", 1)
-    p.rendered("render 1")
-    settles("a message sent with a dropped file's path shows at the top of the page", True, held)
-    p.rendered("render 2", "<span>[Image #1]</span><br><br>is this a bug")
-    settles("...and leaves once the page shows it with the image in the path's place", False, held)
-    at = int(time.time() * 1000)
-    sent("fix it", at)
-    p.rendered("render 3", ended=datetime.fromtimestamp(at / 1000 - 60).astimezone().isoformat())
-    settles("a message sent after the page's newest turn ended shows at the top of the page", True, held)
-    p.rendered("render 4", ended=datetime.fromtimestamp(at / 1000 + 60).astimezone().isoformat())
-    settles("...and leaves once the page shows a turn that ended after it was sent, whatever it shows of its words", False, held)
-    at = int(time.time() * 1000)
-    sent("/wrp", at)
-    block = reading(lambda: w.frame_at(f"/{ANSWERING}/index.html").evaluate(
-        "(s => s && [s.dataset.state, s.querySelector('.state').textContent, s.querySelector('.refused')?.textContent ?? null])(document.getElementById('hub-sent'))"))
-    p.rendered("render 5", ended=datetime.fromtimestamp(at / 1000 - 60).astimezone().isoformat())
-    settles("a slash command sent shows as not taken up yet", ["idle", "not taken up yet", None], block)
-    transcript = w.home / ".claude/projects/-alpha" / f"{ANSWERING}.jsonl"
-    transcript.parent.mkdir(parents=True, exist_ok=True)
-    transcript.write_text(json.dumps({"type": "system", "subtype": "informational", "level": "warning",
-                                      "content": "Unknown command: /wrp. Did you mean /wrap?", "isSidechain": False,
-                                      "timestamp": datetime.fromtimestamp(at / 1000 + 1, timezone.utc).isoformat()},
-                                     separators=(",", ":")) + "\n")
-    settles("...and as refused, with what Claude Code said, once its transcript says it knows no such command",
-            ["refused", "refused by its base harness", "not run: Unknown command: /wrp. Did you mean /wrap?"], block)
-
-
-@scenario
-def the_session_pages_bar_holds_its_tools(w: World) -> None:
-    """The session sidebar's zoom and the session's context use sit in its session page's bar, at their size whatever
-    the zoom, and the row over the sidebar goes."""
-    p = w.pane()
-    w.statusline(ANSWERING, w.home / ".claude", context=(42.5, 85000))
-    w.page(f"sessions/{ANSWERING}/index.html",
-           "<header class='bar'><span class='where'>alpha</span></header><h1>with a bar</h1><section class='turns'></section>")
-    w.opened(p.session_page, ANSWERING)
-    frame = lambda: w.frame_at(f"/{ANSWERING}/index.html")
-    tools = reading(lambda: frame().evaluate("""(t => t && [t.querySelector('.ctx').textContent, t.querySelector('.zoom .pct').textContent,
-        t.style.zoom])(document.querySelector('.bar > .where + #hub-tools'))"""))
-    settles("the session page's bar holds the session's context use and the sidebar's zoom", ["ctx42%", "100%", "1"], tools)
-    check("...and the row over the sidebar goes", False, w.view.evaluate("document.querySelector('#session > .head').checkVisibility()"))
-    frame().click("#hub-tools .zoom .in")
-    settles("+ in the bar zooms the session sidebar, the tools staying their size", ("1.1", ["ctx42%", "110%", "0.909091"]),
-            lambda: (w.view.evaluate("localStorage.getItem('wc:side:session:zoom')"), tools()))
-
-
-@scenario
-def files_into_the_box(w: World) -> None:
-    """A file pasted, and one dropped: each saved by the hub, its path typed where the cursor is."""
-    p = w.pane()
-    p.focus()
-    w.view.keyboard.type("then ")
-    w.view.evaluate(f"""(() => {{
-        const area = {BOX}.querySelector('textarea'), dt = new DataTransfer();
-        dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'image.png', {{ type: 'image/png' }}));
-        area.dispatchEvent(new ClipboardEvent('paste', {{ clipboardData: dt, bubbles: true, cancelable: true }}));
-    }})()""")
-    drops = w.home / ".cache/container-hub/drops" / ANSWERING
-    pasted = lambda: re.fullmatch(rf"then ({re.escape(str(drops))}/\S+-image\.png)", p.text())
-    settles("a pasted screenshot goes in as its path, at the cursor", True, lambda: bool(pasted()))
-    check("...the file saved there with what was pasted", b"\x89PNG", Path(pasted()[1]).read_bytes() if pasted() else None)
-    w.view.evaluate(f"""(() => {{
-        const area = {BOX}.querySelector('textarea'), dt = new DataTransfer();
-        area.setSelectionRange(5, 5);
-        dt.items.add(new File(['notes'], 'my notes.txt', {{ type: 'text/plain' }}));
-        area.dispatchEvent(new DragEvent('drop', {{ dataTransfer: dt, bubbles: true, cancelable: true }}));
-    }})()""")
-    settles("a dropped file goes in as its path at the cursor, set apart from the words around it", True,
-            lambda: bool(re.fullmatch(rf"then {re.escape(str(drops))}/\S+-my-notes\.txt {re.escape(str(drops))}/\S+-image\.png", p.text())))
-    picked = w.scratch / "from the phone.jpg"
-    picked.write_bytes(b"\xff\xd8\xff")
-    w.view.evaluate(f"(a => a.setSelectionRange(a.value.length, a.value.length))({BOX}.querySelector('textarea'))")
-    with w.view.expect_file_chooser() as chooser:
-        w.view.evaluate(f"{BOX}.querySelector('.acts .attach').click()")
-    chooser.value.set_files(picked)
-    settles("a file picked with \"attach file\", as a phone attaches one, goes in as its path too", True,
-            lambda: bool(re.search(rf"\.png {re.escape(str(drops))}/\S+-from-the-phone\.jpg$", p.text())))
-
-
-@scenario
-def typing_while_a_pasted_file_is_saved(w: World) -> None:
-    """What you type while the hub saves a pasted file stays whole and the cursor where the typing left it, the path
-    landing where you pasted."""
-    p, held = w.pane(), []
-    w.view.route("**/api/drop?*", held.append)
-    area = f"{BOX}.querySelector('textarea')"
-
-    def paste(name: str) -> None:
-        with w.view.expect_request(f"**/api/drop?*{name}"):
-            w.view.evaluate(f"""(() => {{
-                const area = {area}, dt = new DataTransfer();
-                dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], {json.dumps(name)}, {{ type: 'image/png' }}));
-                area.dispatchEvent(new ClipboardEvent('paste', {{ clipboardData: dt, bubbles: true, cancelable: true }}));
-            }})()""")
-
-    def holding(text: str, at: int, to: int) -> None:
-        p.focus()
-        w.view.evaluate(f"(a => {{ a.select(); document.execCommand('insertText', false, {json.dumps(text)}); a.setSelectionRange({at}, {to}); }})({area})")
-
-    def saved(which: int = 0) -> tuple[str, str]:
-        """What the box holds once the hub has saved the held file `which`, its path by the file's name, and what of it
-        is before the cursor."""
-        before = w.view.evaluate(f"{area}.value")
-        held.pop(which).continue_()
-        w.view.wait_for_function(f"{area}.value !== {json.dumps(before)}")
-        return tuple(re.sub(r"/\S+-(\w+)\.png", r"<\1>", part) for part in
-                     w.view.evaluate(f"(a => [a.value, a.value.slice(0, a.selectionStart)])({area})"))
-
-    def pasted(text: str, at: int, to: int, *keys: str) -> tuple[str, str]:
-        """A file pasted over what is from `at` to `to` in `text`, and `keys` typed before the hub has saved it."""
-        holding(text, at, to)
-        paste("shot.png")
-        for key in keys:
-            w.view.keyboard.press(key) if key in ("Home", "End") else w.view.keyboard.type(key)
-        return saved()
-
-    check("typed on from the place, the words stay whole after the path, the cursor at their end",
-          ("then <shot> look", "then <shot> look"), pasted("then ", 5, 5, "look"))
-    check("typed at the end and then at the start, both stay, the cursor at the start's",
-          ("please see <shot> for this now", "please "), pasted("see  for this", 4, 4, "End", " now", "Home", "please "))
-    check("typed over the words pasted over, what was typed stays, after the path", ("see <shot> that now", "see <shot> that"),
-          pasted("see this now", 4, 8, "that"))
-    holding("see ", 4, 4)
-    paste("one.png")
-    paste("two.png")
-    saved(1)
-    check("two files pasted one after the other land in that order, the second saved first", "see <one> <two>", saved()[0])
-    holding("see ", 4, 4)
-    paste("shot.png")
-    w.view.focus("#search")
-    check("with the keyboard elsewhere by the time it is saved, the path lands all the same", "see <shot>", saved()[0])
-    check("...and the keyboard stays there", "search", w.view.evaluate("document.activeElement.id"))
-
-
-@scenario
-def a_long_message_sent(w: World) -> None:
-    p = w.pane()
-    long = "\n\n".join(f"paragraph {i} of a long message" for i in range(30))
-    w.view.evaluate(f"localStorage.setItem({json.dumps('hub:sent:' + ANSWERING)}, JSON.stringify([{{ text: {json.dumps(long)}, at: 1, seen: 0 }}]))")
-    p.rendered("render 4")
-    folded = reading(lambda: w.frame_at(f"/{ANSWERING}/index.html").evaluate(
-        "[document.querySelector('#hub-sent .said-text')?.classList.contains('clamped'), document.querySelector('#hub-sent .more')?.textContent]"))
-    settles("a long message sent is shown folded to its first lines, with what unfolds it", [True, "show all · 180 words"], folded)
-    w.frame_at(f"/{ANSWERING}/index.html").click("#hub-sent .more")
-    check("...which a click unfolds", [False, "show less"], folded())
-
-
-@scenario
-def the_box_folded_and_zoomed(w: World) -> None:
-    v = w.view
-    w.pane()
-    check("the token that lets the tab type is out of its document before any page is framed", None,
-          v.evaluate("document.querySelector('meta[name=\"hub-token\"]')"))
-    v.keyboard.press("Control+Alt+s")
-    settles("ctrl+alt+s folds the session page's sidebar away", False, lambda: w.shown("session-side"))
-    v.keyboard.press("Control+Alt+r")
-    settles("ctrl+alt+r unfolds it, and puts the keyboard in the box", [True, True], lambda: [
-        w.shown("session-side"), v.evaluate(f"document.activeElement === {BOX}.querySelector('textarea')")])
-    box_zoom = lambda: v.evaluate("[localStorage.getItem('wc:side:session:zoom'), getComputedStyle(document.getElementById('session-box')).zoom]")
-    v.keyboard.press("Control+Alt+Equal")
-    settles("ctrl+alt++ in the box zooms the session sidebar", ["1.1", "1.1"], box_zoom)
-    v.keyboard.press("Control+Alt+Shift+Digit3")  # # on a US layout
-    settles("...and ctrl+alt+# puts it back", [None, "1"], box_zoom)
-
-
-@scenario
-def the_questions_folded_from_the_box(w: World) -> None:
-    """ctrl+alt+q folds and shows the session page's questions by the page's own fold button, the keyboard staying in
-    the box."""
-    p = w.pane()
-    # the band and button the session page renders, folding as page.js folds them
-    w.page(f"sessions/{ANSWERING}/index.html", "<section id='open-questions'><button id='fold-band'"
-           " onclick=\"document.getElementById('open-questions').classList.toggle('collapsed')\">fold</button></section>")
-    w.opened(p.session_page, ANSWERING)
-    folded = reading(lambda: w.frame_at(f"/{ANSWERING}/index.html").evaluate(
-        "document.getElementById('open-questions')?.classList.contains('collapsed') ?? null"))
-    settles("the session page shows its questions", False, folded)
-    p.focus()
-    in_box = lambda: w.view.evaluate(f"document.activeElement === {BOX}.querySelector('textarea')")
-    w.view.keyboard.press("Control+Alt+q")
-    settles("ctrl+alt+q in the box folds the session page's questions", True, folded)
-    check("...the keyboard staying in the box", True, in_box())
-    w.view.keyboard.press("Control+Alt+q")
-    settles("...and again shows them", False, folded)
-    w.view.keyboard.press("Control+Alt+q")
-    w.view.keyboard.press("Control+Alt+s")
-    settles("with the questions folded and the sidebar folded away", [True, False], lambda: [folded(), w.shown("session-side")])
-    w.view.keyboard.press("Control+Alt+q")
-    settles("...ctrl+alt+q brings the sidebar back with the questions shown", [False, True], lambda: [folded(), w.shown("session-side")])
-
-
-@scenario
-def the_newest_turn_from_the_box(w: World) -> None:
-    """ctrl+alt+n goes to the session page's newest turn by the page's own control, the keyboard staying in the box;
-    from inside the session page, the keyboard goes to the turn, as the page's own n takes it."""
-    p = w.pane()
-    # the control the session page renders, focusing the newest turn as page.js does
-    w.page(f"sessions/{ANSWERING}/index.html", "<button data-newest onclick=\"window.went = (window.went ?? 0) + 1;"
-           " document.querySelector('#t02 summary').focus()\">newest</button><details id='t02'><summary>02</summary></details>")
-    w.opened(p.session_page, ANSWERING)
-    page = lambda: w.frame_at(f"/{ANSWERING}/index.html")
-    went = reading(lambda: page().evaluate("window.went ?? 0"))
-    in_box = lambda: w.view.evaluate(f"document.activeElement === {BOX}.querySelector('textarea')")
-    settles("the session page shows its newest control", True, reading(lambda: page().evaluate("!!document.querySelector('[data-newest]')")))
-    p.focus()
-    w.view.keyboard.press("Control+Alt+n")
-    settles("ctrl+alt+n in the box goes to the session page's newest turn", 1, went)
-    check("...the keyboard staying in the box", True, in_box())
-    w.view.keyboard.press("Control+Alt+s")
-    settles("with the sidebar folded away", False, lambda: w.shown("session-side"))
-    w.view.keyboard.press("Control+Alt+n")
-    settles("...ctrl+alt+n brings it back at the newest turn", [2, True], lambda: [went(), w.shown("session-side")])
-    w.focus_session()
-    w.view.keyboard.press("Control+Alt+n")
-    settles("from inside the session page, the keyboard goes to the turn", [3, "02"],
-            lambda: [went(), page().evaluate("document.activeElement.textContent")])
-
-
-@scenario
-def the_box_resized(w: World) -> None:
-    v = w.view
-    w.pane()
-    height = lambda: v.evaluate(f"{BOX}.querySelector('textarea').getBoundingClientRect().height")
-    near = lambda want: lambda: abs(height() - want) <= 1
-
-    def drag(dy: float) -> None:
-        grip = v.locator("#box-grip").bounding_box()
-        x, y = grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] / 2
-        v.mouse.move(x, y)
-        v.mouse.down()
-        v.mouse.move(x, y + dy, steps=5)
-        v.mouse.up()
-
-    natural = height()
-    drag(-100)
-    settles("a drag up on the box's top edge makes it taller by as much", True, near(natural + 100))
-    fresh = w.fresh_tab(f"(() => {{ try {{ return !!{BOX}.querySelector('textarea'); }} catch {{ return false; }} }})()")
-    check("...and a tab opened afresh has it as tall", True,
-          abs(fresh.evaluate(f"{BOX}.querySelector('textarea').getBoundingClientRect().height") - natural - 100) <= 1)
-    fresh.close()
-    drag(60)
-    settles("a drag down makes it shorter", True, near(natural + 40))
-    v.locator("#box-grip").dblclick()
-    settles("a double-click on the edge fits it to its text again", [True, None],
-            lambda: [near(natural)(), v.evaluate("localStorage.getItem('wc:box:height')")])
-    area = v.locator("#session-box .reply textarea")
-    area.fill("\n".join(f"line {n} of a long draft" for n in range(1, 41)))
-    settles("a long draft makes the box taller than it is empty", True, lambda: height() > natural + 100)
-    share = lambda: round(v.evaluate(f"{BOX}.getBoundingClientRect().height / document.getElementById('session').getBoundingClientRect().height"), 2)
-    # the caret at the draft's end is in view when the box shows the last line's text, its font size tall
-    caret_shown = lambda: v.evaluate("(a => { const s = getComputedStyle(a), top = a.scrollHeight - parseFloat(s.paddingBottom) - parseFloat(s.lineHeight);"
-                                     " return a.selectionStart === a.value.length && a.scrollTop <= top"
-                                     " && a.scrollTop + a.clientHeight >= top + parseFloat(s.fontSize); })"
-                                     f"({BOX}.querySelector('textarea'))")
-    v.keyboard.press("Control+Alt+r")
-    settles("ctrl+alt+r in the box makes it half the sidebar", 0.5, share)
-    if shot := os.environ.get("HUB_BOX_HALF_SCREENSHOT"):
-        v.screenshot(path=shot)
-    v.keyboard.press("Control+Alt+r")
-    settles("...again makes it as tall as it is empty, the draft scrolling in it and the caret in view", [True, True, None, True],
-            lambda: [near(natural)(), caret_shown(), v.evaluate("localStorage.getItem('wc:box:height')"),
-                     v.evaluate(f"document.activeElement === {BOX}.querySelector('textarea')")])
-    if shot := os.environ.get("HUB_BOX_EMPTY_SCREENSHOT"):
-        v.screenshot(path=shot)
-    v.keyboard.press("Shift+Enter")
-    v.keyboard.type("one more line")
-    settles("...and typing in it keeps it that small", [True, True], lambda: [near(natural)(), caret_shown()])
-    fresh = w.fresh_tab(f"(() => {{ try {{ return !!{BOX}.querySelector('textarea'); }} catch {{ return false; }} }})()")
-    settles("...as does a tab opened afresh, the draft in it", [True, True],
-            lambda: fresh.evaluate(f"(a => [a.value.endsWith('one more line'), Math.abs(a.getBoundingClientRect().height - {natural}) <= 1])"
-                                   f"({BOX}.querySelector('textarea'))"))
-    fresh.close()
-    v.keyboard.press("Control+Alt+r")
-    settles("...and ctrl+alt+r makes it half the sidebar again", 0.5, share)
-    v.locator("#box-grip").dblclick()
-    settles("a double-click on the edge fits it to its draft", [True, None, None],
-            lambda: [height() > natural + 100, v.evaluate("localStorage.getItem('wc:box:height')"), v.evaluate("localStorage.getItem('wc:box:step')")])
-    area.fill("")
-    settles("...and to an empty box once the draft is gone", True, near(natural))
-    v.evaluate(f"{BOX}.querySelector('textarea').focus()")
-    v.keyboard.press("Control+Alt+Equal")
-    v.keyboard.press("Control+Alt+Equal")
-    settles("the session sidebar zoomed to 125%", "1.25", lambda: v.evaluate("localStorage.getItem('wc:side:session:zoom')"))
-    zoomed = height()
-    drag(-100)
-    settles("...a drag takes the box as far as the pointer went", True, near(zoomed + 100))
-
-@scenario
-def jump_and_close_panes(w: World) -> None:
-    """Jump and close over the box. The session runs in a second pane too, and a bystander session keeps the tmux
-    server up once both are closed."""
-    v = w.view
-    p = w.pane()
-    acts = lambda: v.evaluate(f"(a => a.checkVisibility() ? [...a.querySelectorAll('button:not(.attach, [hidden])')].map(b => b.textContent) : null)({BOX}.querySelector('.acts'))")
-    p.in_no_pane()
-    settles("a unit whose session runs in no tmux pane has no jump or close over its box", ("none", None), lambda: (p.says()[0], acts()))
-    w.tmux("new-session", "-d", "-s", "bystander", "sleep 600")
-    w.tmux("new-window", "-d", "-t", "answering:", "sleep 600")
-    second, second_pid = w.tmux("display-message", "-p", "-t", "answering:1", "#{pane_id} #{pane_pid}").split()
-    all_panes = lambda: sorted(w.tmux("list-panes", "-a", "-F", "#{pane_id}").split())
-    before = all_panes()
-    p.in_pane()
-    settles("a unit whose session runs in a tmux pane has jump and close over its box", ["jump", ""], acts)
-    second_started = started(second_pid)
-
-    def both(status: str = "idle") -> None:
-        """The unit's state is read from either of its session's processes, so both change together."""
-        p.in_pane(status)
-        w.registered(ANSWERING, w.t0 - 301, status, pid=int(second_pid), started=second_started, file="second", tmux=f"answering:@1.{second}")
-
-    both()
-    settles("...and says how many panes where it runs in more than one", ["jump · 2 panes", "2"], acts)
-    act = lambda n: v.locator(f"#session-box .reply .acts button:not(.attach, [hidden]) >> nth={n}").click()
-    act(0)
-    settles("a jump with no tmux client attached goes nowhere, the unit saying why", "not gone to: no tmux client is attached to go to it in", p.how)
-    both("busy")
-    v.wait_for_function(f"wc.state.units.find(u => u.unit === {json.dumps(ANSWERING)}).state === 'busy'", timeout=10000)
-    act(1)
-    at_work = "not closed: its turn still runs; again to close it anyway, all of it"
-    settles("a first click on close of a session at work says what still runs, and that a second closes it anyway", at_work, lambda: acts()[1])
-    check("...and kills no pane, asking the hub nothing", (0, before), (w.posted("close-panes"), all_panes()))
-    settles("...until it lapses", "2", lambda: acts()[1], within=8)
-    both()
-    v.wait_for_function(f"wc.state.units.find(u => u.unit === {json.dumps(ANSWERING)}).state === 'idle'", timeout=10000)
-    act(1)
-    check("a first click on close asks to be confirmed, in place", "close all 2 panes, shell and all? again to confirm", acts()[1])
-    check("...and kills nothing, asking the hub nothing", (0, before), (w.posted("close-panes"), all_panes()))
-    settles("...until it lapses, a few seconds on", "2", lambda: acts()[1], within=8)
-    v.locator(f'#units button[data-session="{ORCHESTRATOR}"]').click()
-    until(lambda: w.current() == ORCHESTRATOR, "the orchestrator's unit")
-    row = v.locator(".unit", has=v.locator(f'button[data-session="{ANSWERING}"]'))
-    row.hover()  # the ✕ shows under the pointer
-    row.locator(".close").click()
-    settles("the ✕ on its row on the rail goes into its unit, and asks the same", (ANSWERING, True),
-            lambda: (w.current(), (acts() or ["", ""])[1].startswith("close all 2 panes")))
-    check("...asking the hub nothing", (0, before), (w.posted("close-panes"), all_panes()))
-    settles("...until it lapses too", "2", lambda: acts()[1], within=8)
-    v.keyboard.press("Control+Alt+x")
-    settles("ctrl+alt+x asks the same", True, lambda: acts()[1].startswith("close all 2 panes"))
-    check("...asking the hub nothing", (0, before), (w.posted("close-panes"), all_panes()))
-    both("busy")
-    v.wait_for_function(f"wc.state.units.find(u => u.unit === {json.dumps(ANSWERING)}).state === 'busy'", timeout=10000)
-    v.keyboard.press("Control+Alt+x")
-    settles("a session that went to work between the two presses is not closed by the second: the hub says what now runs, "
-            "and the press after closes it anyway", (1, at_work, before), lambda: (w.posted("close-panes"), acts()[1], all_panes()))
-    fakes.job(w.home, "bench", ANSWERING, tty=False, command="make bench")
-    v.keyboard.press("Control+Alt+x")
-    settles("...and confirmed by it, every pane the session runs in is closed, and no other",
-            sorted(set(before) - {p.id, second}), all_panes)
-    settles("...the unit naming the job of its own that runs on", True, lambda: "; job bench still runs in its own tmux session" in p.how())
-    settles("...after which its unit is an ended one, with nothing over its box", ("ended", None),
-            lambda: (v.evaluate(f"wc.state.units.find(u => u.unit === {json.dumps(ANSWERING)}).state"), acts()))
-
-
 def five_hours(used: float, resets_at: float) -> dict:
     return {"id": "five_hour", "window": "5h", "seconds": 5 * 3600, "used": used, "resets_at": resets_at, "models": ""}
-
-
-@scenario
-def continuing_from_a_handoff(w: World) -> None:
-    """hub-continues-a-session-from-its-handoff: the box offers to write, update or hand off from the session's handoff."""
-    v = w.view
-    p = w.pane()
-    handoff = w.agent / "handoffs" / "2026-10-07-unit-1.md"
-    handoff_url = "/f" + urllib.parse.quote(str(handoff.resolve()))
-    offer = f"{BOX}.querySelector('.handoff')"
-    offers = lambda: v.evaluate(f"(o => o.checkVisibility() ? [o.textContent, o.querySelector('a')?.getAttribute('href') ?? null] : null)({offer})")
-    mark = lambda: v.evaluate(f"""(m => m && [m.hasAttribute('data-handoff'), m.hasAttribute('data-needs'), m.dataset.tip.endsWith('ready to hand off')])
-        (document.querySelector('#units button[data-session="{ANSWERING}"] .mark'))""")
-
-    def commit_handoff(at: int, text: str) -> None:
-        """The session writes its handoff and commits it at `at`."""
-        handoff.parent.mkdir(exist_ok=True)
-        handoff.write_text(f"---\nsession: {ANSWERING}\n---\n\n{text}")
-        w.git(w.agent, "add", "handoffs")
-        w.git(w.agent, "commit", "-q", "-m", "handoff", at=at)
-
-    p.in_pane(cwd=str(w.code))
-    settles("the box of a session idle in its pane, with no handoff, offers to write one",
-            ["write handoff", None], offers)
-    p.received.write_bytes(b"")
-    v.locator("#session-box .reply .handoff button").click()
-    settles("a click types one request for the handoff skill into the pane, and says "
-            "to read what it writes", [True, True], lambda: [p.arrived().startswith(b"\x1b[200~/mx:handoff ") and p.arrived().count(b"\r") == 1,
-                                                             "read it before you hand off" in p.how()])
-    h0 = int(time.time())
-    commit_handoff(h0, "# Unit 1, handed on\n")
-    settles("once the session committed it, the box offers to hand off from it, "
-            "with a link to it", ["handoffhand off", handoff_url], offers)
-    settles("the rail marks the session ready to hand off, its tooltip saying so",
-            [True, False, True], mark)
-    benches = [fakes.job(w.home, f"alpha-bench-{n}", ANSWERING, tty=False, command=f"python bench.py {n}") for n in (1, 2)]
-    carries = lambda: v.evaluate(f"(c => c && [c.textContent, c.title])({offer}.querySelector('.carries'))")
-    settles("jobs the session started that still run: the box says the hand-off carries them to the new session, "
-            "naming each in its tip", ["carries 2 jobs", True],
-            lambda: (lambda c: c and [c[0], all(f"python bench.py {n} (alpha-bench-{n})" in c[1] for n in (1, 2))])(carries()))
-    for bench in benches:
-        shutil.rmtree(bench)
-    settles("...and nothing once it has ended", None, carries)
-    question = w.agent / f"sessions/{ANSWERING}/turns/02.md"
-    question.parent.mkdir(parents=True, exist_ok=True)
-    question.write_text(QUESTION.format(title="One call"))
-    settles("...and where it needs you too, marks both", [True, True, True], mark)
-    question.unlink()
-    transcript = w.home / ".claude/projects/-alpha" / f"{ANSWERING}.jsonl"
-    transcript.parent.mkdir(parents=True, exist_ok=True)
-    transcript.write_text(json.dumps({"type": "user", "message": {"role": "user", "content": "keep going"}, "origin": {"kind": "human"},
-                                      "promptSource": "typed", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(h0 + 5))},
-                                     separators=(",", ":")) + "\n")
-    settles("a prompt sent after it puts it behind: the box still offers to hand off from it, and to update it",
-            ["handoffhand offupdate", handoff_url], offers)
-    settles("...and the rail no longer marks the session ready", False, lambda: mark()[0])
-    if shot := os.environ.get("HUB_BOX_SCREENSHOT"):
-        v.screenshot(path=shot)
-    p.received.write_bytes(b"")
-    v.locator("#session-box .reply .handoff button.behind").click()
-    settles("...a click on hand off asks to be confirmed, typing nothing", ["hand off anyway? again to confirm", b""],
-            lambda: [v.locator("#session-box .reply .handoff button.behind").text_content(), p.arrived()])
-    commit_handoff(h0 + 10, "# Unit 1, handed on, updated\n")
-    settles("...until the session commits it again", "handoffhand off", lambda: (offers() or [None])[0])
-
-    def read_anew() -> None:
-        """Have the tab read the units again, which it does at a change alone."""
-        p.in_no_pane()
-        until(lambda: not offers(), "the box of a session in no pane", within=10)
-        p.in_pane(cwd=str(w.code))
-
-    def unheard(route) -> None:
-        answer = route.fetch()
-        found = answer.json()
-        route.fulfill(response=answer, json={**found, "units": [{**u, "handoff": u["handoff"] and {**u["handoff"], "unheard": True}} for u in found["units"]]})
-    v.route("**/api/hub", unheard)
-    read_anew()
-    settles("one from a session whose command's end the new session would not hear of asks to be confirmed too, and the rail "
-            "does not mark the session ready", ["handoffhand off", True, False],
-            lambda: [(offers() or [None])[0], v.locator("#session-box .reply .handoff button.behind").count() == 1, mark()[0]])
-    v.locator("#session-box .reply .handoff button.behind").click()
-    settles("...which a click does not hand off", ["hand off anyway? again to confirm", b""],
-            lambda: [v.locator("#session-box .reply .handoff button.behind").text_content(), p.arrived()])
-    v.unroute("**/api/hub")
-    read_anew()
-    settles("...and is handed off from as any other once that has ended", 0, lambda: v.locator("#session-box .reply .handoff button.behind").count())
-    v.locator("#session-box .reply .handoff a").click()
-    settles("...and its link opens the handoff in the unit, to be read before the click", True,
-            lambda: v.evaluate(f"ws.views().some(v => v.params.url === {json.dumps(handoff_url)} && v.params.group === {json.dumps(ANSWERING)})"))
-
-    def cleared_into(session: str, status: str = "idle", **extra) -> None:
-        """Click the control, and once its /clear reaches the pane, do what Claude Code does: name the session it
-        started in the registry file of the same process."""
-        p.received.write_bytes(b"")
-        v.locator("#session-box .reply .handoff button").click()
-        until(lambda: b"/clear" in p.arrived(), "the /clear in the pane", within=10)
-        w.registered(session, w.t0 - 301, status, pid=p.pid, started=p.started, tmux=p.target, cwd=str(w.code), **extra)
-        (w.home / ".claude/sessions" / f"{ANSWERING[:8]}.json").unlink()
-
-    stalled = session_id(0x21)
-    cleared_into(stalled, "waiting", waitingFor="permission prompt")
-    settles("a refusal after the /clear started a session takes the tab to that "
-            "session's unit, its box saying why", [stalled, True],
-            lambda: [w.current(), (lambda how: how.startswith("not handed off:") and "permission prompt" in how)(
-                v.evaluate(f"{BOX}?.querySelector('.how').textContent ?? ''"))], within=20)
-    check("...having typed the /clear alone", b"\x1b[200~/clear\x1b[201~\r", p.arrived())
-    how = lambda: v.evaluate(f"{BOX}?.querySelector('.how').textContent ?? ''")
-    time.sleep(7)  # longer than any timed message the box shows
-    check("...and the refusal stays said while the box offers what it offered then", True, how().startswith("not handed off:"))
-    w.registered(stalled, w.t0 - 301, "idle", pid=p.pid, started=p.started, tmux=p.target, cwd=str(w.code))
-    settles("...until what it offers changes", False, lambda: how().startswith("not handed off:"))
-    (w.home / ".claude/sessions" / f"{stalled[:8]}.json").unlink()
-    p.in_pane(cwd=str(w.code))
-    # the stalled session ended, its unit with it, and the one it came from runs again
-    v.wait_for_function(f"!wc.state.units.some(u => u.unit === {json.dumps(stalled)}) && "
-                        f"wc.state.units.find(u => u.unit === {json.dumps(ANSWERING)})?.state === 'idle'", timeout=20000)
-    v.locator(f'#units button[data-session="{ANSWERING}"] .name').click()  # its middle may be the id, which copies
-    settles("back in the session the refusal left", [ANSWERING, True],
-            lambda: [w.current(), v.evaluate(f"{offer}?.checkVisibility() ?? false")])
-    handed_to = session_id(0x20)
-    cleared_into(handed_to)
-    settles("a click takes the tab to the new session's unit, its stand-in in the sidebar "
-            "and its input box live", [handed_to, f"/pages/{handed_to}", "waiting", True],
-            lambda: [w.current(), w.sidebar_url(), v.evaluate(f"{BOX}?.dataset.state"),
-                     v.evaluate(f"document.activeElement === {BOX}?.querySelector('textarea')")], within=20)
-    check("...having typed /clear, then the line that picks up the handoff by its path", True,
-          p.arrived().startswith(b"\x1b[200~/clear\x1b[201~\r\x1b[200~Continue from " + str(handoff.resolve()).encode() + b": "))
 
 
 # ---- what waits on you: the home's first entry, the few to start now and the plan, and the same over any view
@@ -3620,157 +2741,6 @@ marked *; None where the unit has no chip."""
 row_of = lambda what, then: f"(d => d.querySelector('#hub-place .row[data-what=\"' + {json.dumps(what)} + '\"]')?.{then})({PLACE})"
 
 
-@scenario
-def the_place_menu_goes_with_its_page(w: World) -> None:
-    """The place menu opened in the row over the sidebar, before the session page is there, is the page's once that has
-    loaded: one menu, which esc closes."""
-    v, held = w.view, []
-    ended, other = session_id(0x40), (w.home / ".claude-other").resolve()
-    w.opened(w.page("show/spent/index.html", "<h1>spent</h1>"), ended)
-    fakes.page(w.home / ".claude/projects/-alpha" / f"{ended}.jsonl",
-               json.dumps({"type": "user", "cwd": str(w.code), "entrypoint": "cli", "sessionId": ended}) + "\n")
-    (other / "projects").mkdir(parents=True)
-    page = f"**/pages/{ended}*"  # the stand-in for its session page
-    v.route(page, lambda route: held.append(route))
-    v.locator(f'button[data-session="{ended}"] .name').first.click()
-    until(lambda: w.current() == ended and held, "the session page on its way")
-    menus = lambda: v.evaluate("""[document, ...[...document.querySelectorAll('#session-frames iframe')].map((f) => f.contentDocument)]
-        .map((d) => d?.querySelectorAll('#hub-place').length ?? 0)""")
-    v.locator("#session-account .hub-chip").click()
-    settles("the menu opens in the row over the sidebar", ["profile", "claude*", "other", "host"],
-            lambda: [row.rstrip("*") if i > 2 else row for i, row in enumerate(v.evaluate(MENU) or [])][:4])
-    check("...there alone", 1, menus()[0])
-    for route in held:
-        route.continue_()
-    v.unroute(page)
-    settles("once the page has loaded, the one menu is the page's", (True, [0, 1]),
-            lambda: (v.evaluate(f"{PLACE} !== document"), [menus()[0], sum(menus()[1:])]))
-    settles("...the keyboard with it", True, lambda: v.evaluate(f"!!{PLACE}.activeElement?.closest('#hub-place, #session-account')"))
-    v.keyboard.press("Escape")
-    settles("...which esc closes", 0, lambda: sum(menus()))
-
-
-@scenario
-def a_session_moved_to_another_profile(w: World) -> None:
-    """move-a-session-to-another-profile: an ended session's session page names where it runs, its profile and its host,
-    in a chip whose menu, in a session pane at its narrow width, offers each profile of its host with its week's usage
-    and each answering host with its free slots and its sessions at work; a profile named like a host apart from it. A
-    click on one arms it, a second moves the session; esc closes it. The hub's answers to a move are made up here: what
-    it does on disk is move-profile.test's and release.test's, and in tmux server.test's. With HUB_MOVE_SCREENSHOTS set,
-    the session pane is saved there, its chip at rest and its menu open, by day and by night."""
-    v, shots = w.view, os.environ.get("HUB_MOVE_SCREENSHOTS")
-    ended, other, named_pc = session_id(0x40), (w.home / ".claude-other").resolve(), (w.home / ".claude-pc").resolve()
-    w.opened(w.page("show/spent/index.html", "<h1>spent</h1>"), ended)
-    fakes.page(w.home / ".claude/projects/-alpha" / f"{ended}.jsonl",
-               json.dumps({"type": "user", "cwd": str(w.code), "entrypoint": "cli", "sessionId": ended}) + "\n")
-    for profile in (other, named_pc):  # profiles the start form offers, with none declared; one named as a host is
-        (profile / "projects").mkdir(parents=True)
-    t = time.time()
-    w.statusline(session_id(0x41), w.home / ".claude", week=(100, t + 2 * 86400 + 60))
-    fakes.kept_status(w.home, session_id(0x42), other, t, limits=[five_hours(80, t + 3600), fakes.week_limit(31, t + 16 * 3600 + 60)])
-    peers = [fakes.Hub(w.scratch, name, "--url", f"http://{name}.invalid") for name in ("pc", "xmg19")]
-    for peer, counted in zip(peers, ("2 6", "1 8")):  # the slots each host's workers hold of all it has, as host-slots says
-        fakes.page(w.scratch / peer.name / "bin/host-slots", f"#!/bin/sh\necho {counted}\n").chmod(0o755)
-        peer.env["PATH"] = f"{w.scratch / peer.name / 'bin'}:{peer.env['PATH']}"
-    at_work = session_id(0x43)  # a session at work on pc
-    sent = []
-
-    def answering(code: int, body: dict):
-        def answer(route) -> None:
-            sent.append((route.request.url.split("/api/", 1)[1], unasked(route.request.post_data_json)))
-            route.fulfill(status=code, content_type="application/json", body=json.dumps(body))
-        return answer
-    processes = []
-    try:
-        for peer in peers:
-            peer.start()
-        processes.append(peers[0].running(at_work))
-        entry = next((peers[0].home / ".claude/sessions").glob("*.json"))
-        entry.write_text(json.dumps({**json.loads(entry.read_text()), "status": "busy"}))
-        fakes.page(peers[0].home / ".claude/session-pages" / at_work / "index.html", "<!doctype html><h1>at work</h1>")
-        fakes.request(peers[0].socket, "POST", "/api/open", {"target": str(peers[0].home / ".claude/session-pages" / at_work / "index.html"), "session": at_work})
-        w.kill_hub()
-        w.hub_args += ["--host", "laptop", "--peer", *(f"{peer.name}={peer.socket}" for peer in peers)]
-        w.start_hub()
-        v.route("**/api/move-profile", answering(409, {"error": "it is at work, or a shell or an agent it left in the background still runs"}))
-        v.route("**/h/xmg19/api/receive", answering(409, {"error": "xmg19 does not answer: a made-up refusal"}))
-        v.evaluate("localStorage.setItem('wc:side:session:width', '360')")
-        v.reload()
-        until(lambda: v.locator(f'button[data-session="{ended}"] .name').count(), "the ended session's row")
-        v.locator(f'button[data-session="{ended}"] .name').first.click()
-        until(lambda: w.current() == ended, "the ended session's unit")
-        chip = lambda: v.evaluate(f"{PLACE}.querySelector('#session-account')?.textContent ?? null")
-        settles("an ended session's page names where it runs in a chip: its profile, then its host", "claudelaptop", chip)
-        acts = lambda: v.evaluate(f"[...{BOX}.querySelectorAll('.acts > button')].filter(b => b.checkVisibility()).map(b => b.textContent)")
-        check("...and its box offers no move of its own", [], acts())
-        frame = lambda: v.locator("#session").bounding_box()
-        shoot = lambda name: shots and v.screenshot(path=f"{shots}/{name}.png", clip={**frame(), "height": 300})
-        shoot("chip")
-        settles("a click on it opens its host's profiles, then the hosts that answer, the ones it runs on marked",
-                ["profile", "claude*", "other", "pc", "host", "laptop*", "pc", "xmg19"], lambda: v.evaluate(MENU))
-        right = lambda what: v.evaluate(row_of(what, "querySelector('.right').textContent"))
-        settles("...each profile with its week's usage and the time to its reset, as the rail shows it, the one used up in "
-                "the alarm's colour", ("100%2d", "31%16h", "", True),
-                lambda: (right(f"profile:{(w.home / '.claude').resolve()}"), right(f"profile:{other}"), right(f"profile:{named_pc}"),
-                         v.evaluate(row_of(f"profile:{(w.home / '.claude').resolve()}", "querySelector('.win').dataset.tone === 'over'"))))
-        settles("...each other host with its free slots and its sessions at work", ("4 of 6 slots free · 1 at work", "7 of 8 slots free"),
-                lambda: (right("host:pc"), right("host:xmg19")))
-        check("...a profile under a coloured dot, a host under the server icon, so the profile pc is not the host pc",
-              (True, True), (v.evaluate(row_of(f"profile:{named_pc}", "querySelector('.hub-dot') !== null")),
-                             v.evaluate(row_of("host:pc", "querySelector('svg') !== null"))))
-        check("...the whole menu inside the pane, 360 px wide, none of its words cut off", [True, []], v.evaluate(f"""(d => {{
-            const m = d.getElementById('hub-place').getBoundingClientRect();
-            return [m.left >= 0 && m.right <= d.documentElement.clientWidth,
-                    [...d.querySelectorAll('#hub-place .row > *')].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.textContent)];
-            }})({PLACE})"""))
-        shoot("menu")
-        v.emulate_media(color_scheme="dark")  # a night system: the stand-in page follows the system, not the rail's pin
-        v.wait_for_timeout(400)  # the colours' transitions
-        shoot("menu-night")
-        v.evaluate(row_of(f"profile:{other}", "click()"))
-        settles("a click on a profile arms it, and moves nothing", (["click again to move"], []),
-                lambda: ([right(f"profile:{other}")], sent))
-        shoot("menu-armed-night")
-        v.evaluate(row_of(f"profile:{other}", "click()"))
-        settles("...a second moves the session there, the menu closed, the box saying what the hub answered",
-                (None, "not moved: it is at work, or a shell or an agent it left in the background still runs"),
-                lambda: (v.evaluate(f"{PLACE}.getElementById('hub-place')?.id ?? null"), v.evaluate(f"{BOX}.querySelector('.how').textContent")))
-        check("...having asked the session's hub to move it to that profile's config dir", [("move-profile", {"unit": ended, "to": str(other)})], sent)
-        v.emulate_media(color_scheme="light")
-        v.evaluate(MENU)
-        v.evaluate(row_of("host:xmg19", "click()"))
-        v.evaluate(row_of("host:xmg19", "click()"))
-        settles("a host, confirmed so too, has that host take it over", ("receive", {"host": "laptop", "unit": ended}),
-                lambda: v.evaluate("0") or (sent[-1] if len(sent) > 1 else None))  # a call into the page runs the route's handler
-        v.evaluate(MENU)
-        v.wait_for_timeout(200)
-        v.keyboard.press("Escape")
-        settles("esc closes the menu, the keyboard back on the chip", (None, True),
-                lambda: (v.evaluate(f"{PLACE}.getElementById('hub-place')?.id ?? null"),
-                         v.evaluate(f"{PLACE}.activeElement?.classList.contains('hub-chip') ?? false")))
-        v.keyboard.press("Enter")
-        v.keyboard.press("ArrowDown")
-        check("...and the keyboard opens it again, and goes down its rows", f"profile:{named_pc}",
-              v.evaluate(f"{PLACE}.activeElement?.dataset.what ?? null"))
-        v.keyboard.press("Escape")
-        v.emulate_media(color_scheme="dark")
-        v.wait_for_timeout(400)
-        shoot("chip-night")
-        said = "the session is open in tmux pane %7, where tmux client /dev/pts/1 is now"
-        v.route("**/h/pc/api/receive", answering(409, {"error": said, "open": said, "went": {"host": "pc", "unit": at_work}}))
-        v.evaluate(MENU)
-        v.evaluate(row_of("host:pc", "click()"))
-        v.evaluate(row_of("host:pc", "click()"))
-        settles("a move of a session that a window of another host has shows the unit of that one, and says where it is", (f"pc/{at_work}", True),
-                lambda: (w.current(), said in v.evaluate("document.getElementById('log').textContent")))
-    finally:
-        for process in processes:
-            process.kill()
-        for peer in peers:
-            if peer.proc and peer.proc.poll() is None:
-                peer.stop()
-
-
 # Claude Code's stand-in, which registers its session once its gate opens
 REGISTERS_AT_GATE = """#!{python}
 import json, os, sys, time
@@ -3797,6 +2767,302 @@ PICKS = """[document.querySelector('#start-projects li.picked .path')?.title ?? 
     const o = document.querySelector(`#starter .pick[data-k=${k}] .o.on`);
     return !o ? '' : o.dataset.value === '\\u0000other' ? o.textContent.replace(/^other: /, '').replace(/\\d+$/, '') : o.dataset.value; })]"""
 FOCUSED = "document.activeElement.closest('#starter .pick')?.dataset.k ?? document.activeElement.id"
+
+
+# A session page with what the mx plugin's own has for the tab: the bar, its newest turn, its questions' fold, and answers staged, reviewed
+# and sent, `window.batch` in place of what the user staged.
+STAGING_PAGE = """<header class='bar'><span class='where'>alpha</span></header><h1>{heading}</h1>
+<button data-newest onclick="window.went = (window.went ?? 0) + 1; document.querySelector('#t02 summary').focus()">newest</button>
+<section id='open-questions'><button id='fold-band' onclick="document.getElementById('open-questions').classList.toggle('collapsed')">fold</button></section>
+<button data-act="review" onclick="window.reviewing = true; document.getElementById('card-dialog').focus()">review</button>
+<div id="card-dialog" tabindex="-1" onclick="window.reviewing = false">the review</div>
+<section class='turns'><details id='t02'><summary>02</summary></details>{said}</section><script>
+  window.batch = ""; window.told = 0
+  window.waitingBatch = () => window.batch
+  window.waitingStaged = () => window.batch ? window.batch.split("\\n").length : 0
+  window.waitingSent = async (text) => {{ window.sentLines = text; window.batch = ""; window.reviewing = false; document.querySelector("button").focus() }}
+  window.waitingWords = () => {{ window.heardWords = parent.hubWaiting.words(window) }}
+  window.waitingReviewing = () => !!window.reviewing
+  window.waitingChanged = () => {{ window.told++ }}
+  document.addEventListener("keydown", (e) => {{ if (e.key === "Enter") parent.hubWaiting.send(window).then((r) => {{ window.answer = r }}) }})
+</script>"""
+
+
+@scenario
+def the_session_box(w: World) -> None:
+    """In a browser for what one alone shows of a session's page and the box under it: which has the keyboard, a real key
+    against one a page made up, the browser's own undo, what crosses from the page's window to the tab's, the words another
+    browser shows, files, and how tall and how large things stand. What the box says, sends and offers is held by
+    mx/hub/page/box.test.ts, where a file's path goes by insert.test.ts."""
+    v, p = w.view, w.pane()
+    w.statusline(ANSWERING, w.home / ".claude", context=(42.5, 85000))
+
+    def render(heading: str, *yours: str) -> None:
+        said = "".join(f"<details class='said you'><summary>you</summary><div class='said-text'><div class='msg'><p>{m}</p></div></div></details>" for m in yours)
+        w.page(f"sessions/{ANSWERING}/index.html", STAGING_PAGE.format(heading=heading, said=said))
+        w.opened(p.session_page, ANSWERING)
+        settles(f"the session page shows its {heading}", heading, lambda: in_page("d.querySelector('h1').textContent"))
+    page, area = f"{SIDEBAR_PAGE}.contentWindow", f"{BOX}.querySelector('textarea')"
+    in_page = lambda js, tab=v: tab.evaluate(f"(() => {{ try {{ const p = {page}, d = p.document; return {js} }} catch {{ return null }} }})()")
+    in_box, value = lambda: v.evaluate(f"document.activeElement === {area}"), lambda tab: tab.evaluate(f"{area}?.value")
+    check("the token that lets the tab type is out of its document before any page is framed", None, v.evaluate("document.querySelector('meta[name=\"hub-token\"]')"))
+    render("first render")
+
+    # --- the page's bar, the sidebars' zooms, and the keys from the box
+    settles("the page's bar holds the session's context use and the sidebar's zoom, the row over the sidebar gone", ("ctx42%", "100%", False),
+            lambda: (in_page("d.querySelector('.bar > .where + #hub-tools .ctx').textContent"), in_page("d.querySelector('#hub-tools .zoom .pct').textContent"),
+                     v.locator("#session > .head").is_visible()))
+    zooms = lambda: v.evaluate("""['#rail > .head', '#session-box'].map((s) => getComputedStyle(document.querySelector(s)).zoom)""")
+    w.frame_at(f"/{ANSWERING}/index.html").click("#hub-tools .zoom .in")
+    settles("+ in the bar zooms the session sidebar, its page and box both, the tools staying their size", (["1", "1.1"], "1.1", "0.909091"),
+            lambda: (zooms(), in_page("d.documentElement.style.zoom"), in_page("d.getElementById('hub-tools').style.zoom")))
+    v.focus("#search")
+    v.keyboard.press("Control+Alt+Equal")
+    settles("ctrl+alt++ with the keyboard in the rail zooms the rail alone", ["1.1", "1.1"], zooms)
+    p.focus()
+    v.keyboard.press("Control+Alt+Shift+Digit3")  # # on a US layout
+    settles("...and ctrl+alt+# in the box puts the session's back", ["1.1", "1"], zooms)
+    v.keyboard.press("Control+Alt+s")
+    settles("ctrl+alt+s folds the sidebar away, the keyboard out of it", (False, False), lambda: (w.shown("session-side"), in_box()))
+    v.keyboard.press("Control+Alt+r")
+    settles("ctrl+alt+r unfolds it, the keyboard in the box", (True, True), lambda: (w.shown("session-side"), in_box()))
+    v.keyboard.press("Control+Alt+n")
+    v.keyboard.press("Control+Alt+q")
+    settles("from the box, ctrl+alt+n goes to the page's newest turn and ctrl+alt+q folds its questions, the keyboard staying", (1, True, True),
+            lambda: (in_page("p.went"), in_page("d.getElementById('open-questions').classList.contains('collapsed')"), in_box()))
+    v.keyboard.press("Control+Alt+s")
+    v.keyboard.press("Control+Alt+q")
+    settles("...ctrl+alt+q with the sidebar folded away brings both back", (False, True), lambda: (in_page("d.getElementById('open-questions').classList.contains('collapsed')"), w.shown("session-side")))
+    w.focus_session()
+    v.keyboard.press("Control+Alt+n")
+    settles("from inside the page, the keyboard goes to the turn", "02", lambda: in_page("d.activeElement.textContent"))
+
+    # --- the same words in another browser
+    profile = w.context.browser.new_context(viewport=VIEWPORT)
+    there = profile.new_page()
+    there.goto(f"{w.origin}/u/{ANSWERING}")
+    there.wait_for_function(f"(() => {{ try {{ return !!{area} && !!{page}.waitingChanged; }} catch {{ return false; }} }})()", timeout=30000)
+    p.focus()
+    v.keyboard.type("go on")
+    v.keyboard.press("Shift+Enter")
+    v.keyboard.type("but leave the tests")
+    words = "go on\nbut leave the tests"
+    settles("words typed in one browser show in the other, shift+enter a new line", words, lambda: value(there))
+    there.route("**/api/draft", lambda route: route.abort())
+    there.locator("#session-box .reply textarea").click()
+    there.keyboard.press("Control+End")
+    there.keyboard.type(" alone")
+    v.keyboard.type("!")
+    until(lambda: w.api("/api/draft", {"unit": ANSWERING})["draft"] == words + "!", "the hub with the one browser's words")
+    settles("words the hub has not got are not written over", words + " alone", lambda: value(there))
+    there.unroute("**/api/draft")
+    there.reload()
+    settles("...by a reload neither, and they reach the other browser once the hub answers", words + " alone", p.text)
+    until(lambda: in_page("p.told", there) is not None, "the other browser's session page")
+    v.evaluate(f"((p) => p.parent.hubWaiting.save(p, {{ staged: {{}}, seen: [], sent: {{}} }}))({page})")
+    settles("what one browser stages tells the session page in the other, not its own", (True, 0), lambda: ((in_page("p.told", there) or 0) > 0, in_page("p.told")))
+
+    # --- what goes into the pane, and with what the page has staged
+    p.focus()
+    v.evaluate(f"{area}.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Enter', bubbles: true, cancelable: true }}))")
+    refused = v.evaluate(f"{page}.parent.hubWaiting.send({page}).then((r) => r.error)")
+    check("an Enter a page made up sends nothing, nor does a page's send no key of the user's started", (0, b"", "a send wants your own key or click on the page"),
+          (w.posted("type"), p.arrived(), refused))
+    v.evaluate(f"{page}.batch = 'Q1: a, after Friday\\nA1: done'")
+    v.keyboard.press("Enter")
+    settles("with answers staged, enter opens the page's review, the keyboard staying in the box", (True, True), lambda: (in_page("p.reviewing"), in_box()))
+    v.keyboard.press("Escape")
+    check("...which esc closes, nothing sent", (False, True, b""), (in_page("p.reviewing"), in_box(), p.arrived()))
+    v.keyboard.press("Control+Enter")
+    settles("ctrl+enter types the words alone into the session's pane, a paste and then Enter", b"\x1b[200~go on\rbut leave the tests alone\x1b[201~\r", p.arrived)
+    settles("...emptying the box in both browsers", ("", ""), lambda: (p.text(), value(there)))
+    profile.close()
+    v.keyboard.press("Control+z")
+    check("...which ctrl+z undoes, the browser's own editing having emptied it", words + " alone", p.text())
+    sent = lambda: in_page("[d.querySelector('.turns').firstElementChild.id, ...[...d.querySelectorAll('#hub-sent .msg')].map((m) => m.innerHTML)]")
+    shown = "<p>go on<br>but leave the tests alone</p>"
+    settles("...the page showing them at the top of its turns", ["hub-sent", shown], sent)
+    v.keyboard.press("Control+a")
+    v.keyboard.type("and then deploy")
+    n = len(p.arrived())
+    w.focus_session()
+    v.keyboard.press("Enter")
+    settles("the page's send, on the user's Enter there, sends its batch with the box's words below it", b"\x1b[200~Q1: a, after Friday\rA1: done\r\rand then deploy\x1b[201~\r",
+            lambda: p.arrived()[n:])
+    settles("...the page told of the words as they were typed, and of the lines that went", ("and then deploy", "Q1: a, after Friday\nA1: done", True, ""),
+            lambda: (in_page("p.heardWords"), in_page("p.sentLines"), in_page("p.answer?.ok"), p.text()))
+    render("second render", "go on<br>but leave the tests alone")
+    settles("a render that shows a message drops it from the top, and keeps the other", 1, lambda: in_page("d.querySelectorAll('#hub-sent .msg').length"))
+    v.evaluate(f"localStorage.setItem({json.dumps('hub:sent:' + ANSWERING)}, JSON.stringify([{{ text: Array(30).fill('a long message').join('\\n\\n'), at: Date.now() + 1e6, seen: 0 }}]))")
+    render("third render")
+    tall = lambda: in_page("d.querySelector('#hub-sent .said-text').clientHeight")
+    settles("one longer than its fold is cut short", True, lambda: 0 < (tall() or 0) < 400)
+    w.frame_at(f"/{ANSWERING}/index.html").click("#hub-sent .more")
+    settles("...until a click unfolds it", True, lambda: tall() > 400)
+
+    # --- files, the hub slow to save the first
+    box, held = v.locator("#session-box .reply textarea"), []
+    v.route("**/api/drop?*", held.append)
+    box.fill("see  now")
+    box.evaluate("(a) => a.setSelectionRange(4, 4)")
+    with v.expect_request("**/api/drop?*one.png"):
+        box.evaluate(GIVE_FILE, ["paste-items", "one.png"])
+    v.keyboard.press("End")
+    v.keyboard.type("!")
+    held.pop().continue_()
+    v.unroute("**/api/drop?*")
+    settles("a file pasted goes in as its path where it was pasted, the cursor where the typing went on", ("see <one.png> now!", [b"\x89PNG"], True),
+            lambda: (*dropped_into(w, p.text()), v.evaluate(f"{area}.selectionStart === {area}.value.length")))
+    v.focus("#search")
+    box.evaluate(GIVE_FILE, ["drop", "two.png"])
+    settles("...and one dropped", "see <one.png> now! <two.png>", lambda: dropped_into(w, p.text())[0])
+    v.route("**/api/drop?*", lambda route: route.fulfill(status=413, json={"error": "over 50 MB"}) if "name=big" in route.request.url else route.continue_())
+    with v.expect_file_chooser() as chooser:
+        v.locator("#session-box .acts .attach").click()
+    chooser.value.set_files([{"name": name, "mimeType": "text/plain", "buffer": b"x"} for name in ("big.bin", "last.txt")])
+    settles("...and one picked, another refused and named", ("see <one.png> now! <two.png> <last.txt>", "big.bin not saved: over 50 MB"), lambda: (dropped_into(w, p.text())[0], p.how()))
+    v.unroute("**/api/drop?*")
+
+    # --- how tall it stands
+    box.fill("")
+    height = lambda: box.bounding_box()["height"]
+    near = lambda want: abs(height() - want) <= 1
+    natural = height()
+
+    def drag(dy: float) -> None:
+        grip = v.locator("#box-grip").bounding_box()
+        x, y = grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] / 2
+        v.mouse.move(x, y)
+        v.mouse.down()
+        v.mouse.move(x, y + dy, steps=5)
+        v.mouse.up()
+    drag(-100)
+    settles("a drag up on the box's top edge makes it taller by as much", True, lambda: near(natural + 100))
+    fresh = w.fresh_tab(f"(() => {{ try {{ return !!{area}; }} catch {{ return false; }} }})()")
+    check("...and a tab opened afresh has it as tall, and the rail as large", (True, "1.1"),
+          (abs(fresh.evaluate(f"{area}.getBoundingClientRect().height") - natural - 100) <= 1, fresh.evaluate("getComputedStyle(document.querySelector('#rail > .head')).zoom")))
+    fresh.close()
+    v.locator('.zoomer[data-side="rail"] .pct').click()
+    settles("a click on the rail's percentage puts it back", ["1", "1"], zooms)
+    v.locator("#box-grip").dblclick()
+    settles("a double-click there fits it to its text again", True, lambda: near(natural))
+    box.fill("\n".join(f"line {n} of a long draft" for n in range(1, 41)))
+    settles("a long draft makes it taller", True, lambda: height() > natural + 100)
+    share = lambda: round(v.evaluate(f"{BOX}.getBoundingClientRect().height / document.getElementById('session').getBoundingClientRect().height"), 1)
+    v.keyboard.press("Control+Alt+r")
+    settles("ctrl+alt+r in it makes it half the sidebar", 0.5, share)
+    v.keyboard.press("Control+Alt+0")
+    until(lambda: w.current() is None, "the homepage")
+    v.set_viewport_size({"width": 1500, "height": 900})
+    p.enter()
+    settles("...still so after the window was resized with the box out of sight", 0.5, share)
+    p.focus()
+    v.keyboard.press("Control+Alt+r")
+    settles("...and again as tall as it is empty, the caret in view", (True, True), lambda: (near(natural), v.evaluate(
+        f"((a) => a.scrollTop + a.clientHeight >= a.scrollHeight - parseFloat(getComputedStyle(a).paddingBottom) - parseFloat(getComputedStyle(a).lineHeight) / 2)({area})")))
+
+
+@scenario
+def a_session_closed_handed_on_and_resumed(w: World) -> None:
+    """In a browser for a key held down, the menu that goes from the tab's document to the session page's with the
+    keyboard, and the way of a close and a hand-off through real panes and the hub's events to where the tab ends up.
+    What each press asks and says is held by mx/hub/page/box.test.ts and place.test.ts, what the hub does by its own
+    tests."""
+    v, p = w.view, w.pane()
+    how = lambda: v.evaluate(f"{BOX}?.querySelector('.how').textContent ?? ''")
+    panes = lambda: sorted(w.tmux("list-panes", "-a", "-F", "#{pane_id}").split())
+
+    # --- handed on
+    p.in_pane(cwd=str(w.code))
+    offer = v.locator("#session-box .reply .handoff")
+    settles("a session with no handoff is offered to write one", "write handoff", offer.inner_text)
+    offer.locator("button").click()
+    settles("...a click types the request into its pane", True, lambda: p.arrived().startswith(b"\x1b[200~/mx:handoff "))
+    handoff = fakes.page(w.agent / "handoffs/2026-10-07-unit-1.md", f"---\nsession: {ANSWERING}\n---\n\n# Unit 1, handed on\n")
+    w.git(w.agent, "add", "handoffs")
+    w.git(w.agent, "commit", "-q", "-m", "handoff", at=int(time.time()))
+    settles("once it is committed the box offers to hand off from it", "hand off", lambda: offer.locator("button").inner_text())
+    offer.locator("a").click()
+    settles("...its link opening it in the unit", True, lambda: v.evaluate(f"ws.views().some((v) => v.params.url.endsWith({json.dumps(handoff.name)}) && v.params.group === {json.dumps(ANSWERING)})"))
+    p.received.write_bytes(b"")
+    offer.locator("button").click()
+    until(lambda: b"/clear" in p.arrived(), "the /clear in the pane", within=10)
+    handed = session_id(0x20)  # as Claude Code does at a /clear, a session of a new name in the registry file of the same process
+    w.registered(handed, w.t0 - 301, "idle", pid=p.pid, started=p.started, tmux=p.target, cwd=str(w.code))
+    (w.home / ".claude/sessions" / f"{ANSWERING[:8]}.json").unlink()
+    settles("a click takes the tab to the new session's unit, the keyboard in its box", (handed, True),
+            lambda: (w.current(), v.evaluate(f"document.activeElement === {BOX}?.querySelector('textarea')")), within=20)
+    settles("...having typed the /clear and the line that picks the handoff up", True, lambda: b"Continue from " + str(handoff.resolve()).encode() in p.arrived())
+
+    # --- closed
+    w.tmux("new-session", "-d", "-s", "bystander", "sleep 600")
+    for key in ("Control", "Alt", "x", "x", "x"):
+        v.keyboard.down(key)
+    for key in ("x", "Alt", "Control"):
+        v.keyboard.up(key)
+    close = v.locator("#session-box .reply .acts .close")
+    settles("ctrl+alt+x held down asks to be confirmed", "close its pane, shell and all? again to confirm", close.inner_text)
+    check("...and closes nothing", (0, True), (w.posted("close-panes"), p.id in panes()))
+    v.locator(f'#units button[data-session="{ORCHESTRATOR}"] .name').click()
+    until(lambda: w.current() == ORCHESTRATOR, "the orchestrator's unit")
+    row = v.locator(f'.unit[data-unit="{handed}"]')
+    row.hover()  # the ✕ shows under the pointer
+    row.locator(".close").click()
+    settles("the ✕ on its row goes into it, and confirms", (handed, False), lambda: (w.current(), p.id in panes()))
+    settles("...the box saying so, with nothing over it once the session has ended", (True, False), lambda: (how().startswith("closed tmux pane"), close.is_visible()))
+
+    # --- resumed, refused, and shown where a window has it already
+    answers = [(409, {"error": "the directory it ran in is gone"}),
+               (200, {"open": "the session is open in tmux pane %7", "went": {"host": v.evaluate("fetch('/api/hub').then((r) => r.json()).then((d) => d.host)"), "unit": ORCHESTRATOR}})]
+
+    def answering(route) -> None:
+        code, body = answers.pop(0)
+        route.fulfill(status=code, json=body)
+    v.route("**/api/resume", answering)
+    ended, other = session_id(0x40), (w.home / ".claude-other").resolve()
+    w.opened(w.page("show/spent/index.html", "<h1>spent</h1>"), ended)
+    fakes.page(w.home / f".claude/projects/-alpha/{ended}.jsonl", json.dumps({"type": "user", "cwd": str(w.code), "entrypoint": "cli", "sessionId": ended}) + "\n")
+    resume = v.locator(f'.unit[data-unit="{ended}"] .resume')
+    resume.click()
+    settles("a resume the hub refuses is said in the box", "not resumed: the directory it ran in is gone", how)
+    resume.click()
+    settles("one of a session a window has already goes to its unit, and says where it is", (ORCHESTRATOR, True),
+            lambda: (w.current(), "open in tmux pane %7" in v.evaluate("document.getElementById('log').textContent")))
+
+    # --- the place menu, opened before the session page is there
+    for profile in (other, w.home / ".claude-third"):
+        (profile / "projects").mkdir(parents=True)
+    ended = session_id(0x41)
+    w.opened(w.page("show/left/index.html", "<h1>left</h1>"), ended)
+    fakes.page(w.home / f".claude/projects/-alpha/{ended}.jsonl", json.dumps({"type": "user", "cwd": str(w.code), "entrypoint": "cli", "sessionId": ended}) + "\n")
+    page, held, asked = f"**/pages/{ended}*", [], []
+    v.evaluate("localStorage.setItem('wc:side:session:width', '360')")
+    v.reload()
+    v.route(page, held.append)
+    v.locator(f'button[data-session="{ended}"] .name').first.click()
+    until(lambda: w.current() == ended and held, "the session page on its way")
+    menus = lambda: v.evaluate("""[document, ...[...document.querySelectorAll('#session-frames iframe')].map((f) => f.contentDocument)].map((d) => d?.querySelectorAll('#hub-place').length ?? 0)""")
+    v.locator("#session-account .hub-chip").click()
+    settles("the menu opens in the row over the sidebar", 1, lambda: menus()[0])
+    for route in held:
+        route.continue_()
+    v.unroute(page)
+    settles("...and is the page's once that has loaded, the keyboard with it", (0, 1, True),
+            lambda: (menus()[0], sum(menus()[1:]), v.evaluate(f"!!{PLACE}.activeElement?.closest('#hub-place, #session-account')")))
+    check("...whole inside the pane", True, v.evaluate(f"((d) => {{ const m = d.getElementById('hub-place').getBoundingClientRect(); return m.left >= 0 && m.right <= d.documentElement.clientWidth; }})({PLACE})"))
+    v.keyboard.press("Escape")
+    settles("esc closes it, the keyboard back on the chip", (0, True), lambda: (sum(menus()), v.evaluate(f"{PLACE}.activeElement?.classList.contains('hub-chip')")))
+    v.keyboard.press("Enter")
+    v.keyboard.press("ArrowDown")
+    at = v.evaluate(f"{PLACE}.activeElement?.dataset.what")
+    v.keyboard.press("ArrowUp")
+    check("the keyboard opens it again, and goes along its rows", (True, True), (at != v.evaluate(f"{PLACE}.activeElement?.dataset.what"), sum(menus()) == 1))
+    v.route("**/api/move-profile", lambda route: (asked.append(unasked(route.request.post_data_json)), route.fulfill(status=409, json={"error": "it is at work"})))
+    there = f"profile:{other}"
+    v.evaluate(row_of(there, "click()"))
+    settles("a click on a row asks for a second", ("click again to move", []), lambda: (v.evaluate(row_of(there, "querySelector('.right').textContent")), asked))
+    v.evaluate(row_of(there, "click()"))
+    settles("...which moves the session, the menu closed and the box saying what came of it", ([{"unit": ended, "to": str(other)}], 0, "not moved: it is at work"), lambda: (asked, sum(menus()), how()))
 
 
 @scenario
@@ -3940,49 +3206,6 @@ def the_start_form(w: World) -> None:
     settles("a project tapped folds the list and the keyboard away", (False, True), lambda: (ph.locator("#start-projects").is_visible(), ph.evaluate("document.activeElement === document.body")))
     ph.locator("#start-line").tap()
     settles("...and a tap on the line brings the list back", True, ph.locator("#start-projects").is_visible)
-
-
-@scenario
-def resuming_from_the_rail_and_the_box(w: World) -> None:
-    """The resume on an ended session's row and in its box, each saying in place what the hub answered. The hub's answers are
-    made up here: what it does in tmux is server.test's."""
-    v = w.view
-    ended = session_id(0x12)
-    w.opened(w.page("show/old/index.html", "<h1>old</h1>"), ended)  # a unit whose session runs nowhere
-    transcript = w.home / ".claude" / "projects" / "-alpha" / f"{ended}.jsonl"
-    transcript.parent.mkdir(parents=True)
-    transcript.write_text(json.dumps({"type": "user", "cwd": str(w.code), "entrypoint": "cli", "sessionId": ended}) + "\n")
-    sent, answers = [], []
-
-    def answering(route) -> None:
-        sent.append((route.request.url.rsplit("/", 1)[-1], unasked(route.request.post_data_json)))
-        code, body = answers.pop(0)
-        route.fulfill(status=code, content_type="application/json", body=json.dumps(body))
-    v.route("**/api/resume", answering)
-
-    row = v.locator(".unit", has=v.locator(f'button[data-session="{ended}"]'))
-    until(lambda: row.locator(".resume").count(), "the ended session's row")
-    answers.append((409, {"error": "the directory the session ran in, /gone, is gone"}))
-    row.locator(".resume").click()
-    settles("a resume on an ended session's row goes into its unit, and a resume the hub refuses is said in its box",
-            (ended, "not resumed: the directory the session ran in, /gone, is gone"),
-            lambda: (w.current(), v.evaluate(f"{BOX}.querySelector('.how').textContent")))
-    check("...having asked the hub to resume that session", [("resume", {"unit": ended})], sent)
-    said = "the session is open in tmux pane %7, where tmux client /dev/pts/1 is now"
-    answers.append((200, {"open": said, "went": {"host": v.evaluate("fetch('/api/hub').then((r) => r.json()).then((d) => d.host)"), "unit": ORCHESTRATOR}}))
-    row.locator(".resume").click()
-    settles("a resume of a session that a window has in a later context shows the unit of that one, and says where it is", (ORCHESTRATOR, True),
-            lambda: (w.current(), said in v.evaluate("document.getElementById('log').textContent")))
-    row.locator(f'button[data-session="{ended}"]').click()
-    answers.append((200, {"unit": ended, "view": f"/u/{ended}", "pane": "%3", "restored": {"model": "claude-opus-5-5", "effort": "high"},
-                          "defaulted": ["mode"]}))
-    settles("its box offers the resume too, once the refusal has been read", True,
-            lambda: v.evaluate(f"!!{BOX}.querySelector('.how .resume-now')"), within=10)
-    v.locator(f"#session-box .reply .how .resume-now").click()
-    settles("...whose resume the hub carries out is said there too, with what it restored and what it left to Claude Code",
-            "resumed in tmux pane %3 on claude-opus-5-5, at high effort; its permission mode recorded nowhere in its transcript, "
-            "so the base harness's default",
-            lambda: v.evaluate(f"{BOX}.querySelector('.how').textContent"))
 
 
 @scenario
@@ -4860,22 +4083,6 @@ cd {home} && HOME={home} USER={user} exec sh -c "$*"
 # ---- what a wrong key, a late answer or a refusal may not do
 
 @scenario
-def a_key_held_down_confirms_nothing(w: World) -> None:
-    """ctrl+alt+x held a moment too long repeats, which is no second press: the session's pane is not closed."""
-    p = w.pane()
-    v = w.view
-    for key in ("Control", "Alt", "x", "x", "x"):
-        v.keyboard.down(key)
-    for key in ("x", "Alt", "Control"):
-        v.keyboard.up(key)
-    v.wait_for_timeout(1000)
-    check("the pane is open, and closing it still waits to be confirmed", (True, 0, True),
-          (p.id in w.tmux("list-panes", "-a", "-F", "#{pane_id}").split(), w.posted("close-panes"), v.evaluate(f"{BOX}.querySelector('.close').classList.contains('armed')")))
-    v.keyboard.press("Control+Alt+x")
-    settles("a second press closes it", 1, lambda: w.posted("close-panes"))
-
-
-@scenario
 def a_held_enter_presses_a_button_once(w: World) -> None:
     """Enter held a moment too long on a session's focused close button repeats, which is no second press either."""
     p = w.pane()
@@ -5033,45 +4240,6 @@ def links_in_a_drawing(w: World) -> None:
         settles(f"a click on the {link} link opens its page in the unit", True,
                 lambda: w.view.evaluate(f"ws.views().some((v) => v.params.url.endsWith('/{page}'))"))
         check("...the page it is in still there", True, any(f.url.endswith("/map-columns/index.html") for f in w.view.frames))
-
-
-@scenario
-def one_file_of_several_refused(w: World) -> None:
-    """Of several files dropped at once, those saved go into the box though the hub refused one, which the box names."""
-    p = w.pane()
-    v = w.view
-    v.route("**/api/drop?*", lambda route: route.fulfill(status=413, json={"error": "over 50 MB; give the session its path instead"})
-            if "name=big.bin" in route.request.url else route.continue_())
-    v.locator("#session-box input[type=file]").set_input_files(
-        [{"name": n, "mimeType": "text/plain", "buffer": b"x"} for n in ("first.txt", "big.bin", "last.txt")])
-    settles("the box holds the paths of the two saved", True, lambda: "first.txt" in p.text() and "last.txt" in p.text() and "big.bin" not in p.text())
-    settles("...and says which was not", True, lambda: "big.bin not saved: over 50 MB" in p.how())
-
-
-@scenario
-def a_box_at_half_height_stays_so(w: World) -> None:
-    """The box stepped to half the sidebar keeps that height through a resize of the window while the box is out of
-    sight: at the homepage, or with its sidebar folded away."""
-    p = w.pane()
-    v = w.view
-    tall = lambda: v.evaluate(f"Math.round({BOX}.querySelector('textarea').getBoundingClientRect().height)")
-    p.focus()
-    v.keyboard.press("Control+Alt+r")
-    settles("ctrl+alt+r in the box makes it half the sidebar", True, lambda: tall() > 300)
-    v.wait_for_timeout(400)
-    v.keyboard.press("Control+Alt+0")
-    until(lambda: w.current() is None, "the homepage")
-    v.set_viewport_size({"width": 1500, "height": 900})
-    v.wait_for_timeout(200)
-    p.enter()
-    settles("...still so after the window was resized at the homepage", (True, "half"), lambda: (tall() > 300, v.evaluate("localStorage.getItem('wc:box:step')")))
-    v.keyboard.press("Control+Alt+s")
-    until(lambda: not w.shown("session-side"), "the sidebar folded away")
-    v.set_viewport_size(VIEWPORT)
-    v.wait_for_timeout(200)
-    v.keyboard.press("Control+Alt+s")
-    until(lambda: w.shown("session-side"), "the sidebar back")
-    settles("...and after it was resized with the sidebar folded away", True, lambda: tall() > 300)
 
 
 @scenario
