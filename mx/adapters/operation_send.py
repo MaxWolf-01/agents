@@ -178,13 +178,14 @@ def _wait_and_wake(
             if adapter is None or addr is None:
                 return False, "session is closed"
             entry = _live_entry(addr)
-            if entry is not None and entry.state in ("idle", "background"):
+            if entry is None:
+                return False, last_why
+            if entry.state in ("idle", "background"):
                 if msg_id and not mailbox.is_unread(session_id, msg_id, fallback_ctx):
                     return False, "already delivered"
                 return adapter.wake(text, addr, msg_id)
-            still_busy, _ = _busy_or_starting(addr)
-            if not still_busy:
-                return False, last_why if entry is None else f"session is {entry.state}"
+            if entry.state not in ("busy", "starting"):
+                return False, f"session is {entry.state}"
             left = deadline - time.monotonic()
             if left <= 0:
                 return False, last_why
