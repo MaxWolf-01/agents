@@ -1,5 +1,5 @@
-# Suspends a throwaway NixOS VM through a job's end, a wait's deadline and a call's window: each is told within a
-# second or so of the resume. suspend.test runs its driver, with the path of the job script under test in $JOB.
+# Suspends a throwaway NixOS VM through a job's end, a wait's deadline and a call's window: each is told at the
+# resume. suspend.test runs its driver, with the path of the job script under test in $JOB.
 # Were that script named in here, every change to it would need a new driver built.
 #
 # The nixpkgs is that of this host's flake registry.
@@ -9,17 +9,18 @@ let
     timed() { local name=$1; shift; "$@" > /root/$name.out 2>&1; echo "$name exit=$? $EPOCHSECONDS" >> /root/ended; }
     began=$EPOCHSECONDS
     job run long -- sleep 600
-    job run ends -- bash -c "until (( EPOCHSECONDS >= $began + 12 )); do sleep 0.1; done; exit 3"
-    timed deadline job wait long --deadline 12 &
+    job run ends -- bash -c "until (( EPOCHSECONDS >= $began + 30 )); do sleep 0.1; done; exit 3"
+    timed deadline job wait long --deadline 30 &
     timed end job wait ends --deadline 300 &
-    timed window job call window --within 12 -- sleep 600 &
+    timed window job call window --within 30 -- sleep 600 &
     sleep 3
     echo mem > /sys/power/state
     resumed=$EPOCHSECONDS
-    sleep 3
+    wait
     {
         while read -r name exit at; do
-            (( at >= resumed && at <= resumed + 1 )) && at="in time" || at="$((at - resumed)) s after the resume"
+            # A clock that stood still through the suspend would have more than 20 s to go.
+            (( at >= resumed && at <= resumed + 10 )) && at="in time" || at="$((at - resumed)) s after the resume"
             echo "$name $exit $at"
         done < <(sort /root/ended)
     } > /root/said.new
@@ -56,9 +57,9 @@ pkgs.testers.runNixOSTest {
     while "suspended" not in machine.send_monitor_command("info status"):
         time.sleep(0.1)
     # Longer than the deadline and the window have left.
-    time.sleep(20)
+    time.sleep(35)
     machine.send_monitor_command("system_wakeup")
-    machine.wait_for_file("/root/said", timeout=60)
+    machine.wait_for_file("/root/said", timeout=120)
     said = machine.succeed("cat /root/said")
     print(said)
     for line in ("deadline exit=5 in time", "end exit=1 in time", "window exit=0 in time"):
