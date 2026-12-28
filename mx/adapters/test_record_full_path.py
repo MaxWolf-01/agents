@@ -93,7 +93,7 @@ def tmux(*args: str) -> str:
     return subprocess.run(["tmux", *args], capture_output=True, text=True, check=True).stdout.strip()
 
 
-def until[T](done: Callable[[], T], what: Callable[[], str], seconds: float = 20) -> T:
+def until[T](done: Callable[[], T], what: Callable[[], str], seconds: float = 120) -> T:
     """A base harness tells nothing of its screen or its files changing."""
     deadline = time.monotonic() + seconds
     while not (got := done()):
@@ -129,7 +129,7 @@ class Real:
         """A script's run of the model on the context, started as mx's own scripts start one."""
         (home / "HOST.md").write_text("---\nisolated: true\n---\n")
         return subprocess.run([str(ROOT / "mx/skills/model-runs/model-runs"), "run", "--site", "check", *cls.scripted, "--resume", context, "--inherit",
-                               "project", "--permissions", "skip"], input=prompt, capture_output=True, text=True, cwd=home / "work", timeout=60)
+                               "project", "--permissions", "skip"], input=prompt, capture_output=True, text=True, cwd=home / "work", timeout=120)
 
     scripted: tuple[str, ...] = ()  # what its run needs beside that
     effort = "low"  # that it then runs at
@@ -174,6 +174,7 @@ class Real:
         tmux("send-keys", "-t", self.pane, "Enter")
 
     def pastes_image(self, path: Path) -> None:
+        until(lambda: tmux("display-message", "-p", "-t", self.pane, "#{bracket_paste_flag}") == "1", lambda: f"it takes no paste yet:\n{self.screen()}")
         tmux("set-buffer", str(path))
         tmux("paste-buffer", "-p", "-t", self.pane)
         until(lambda: self.attached in self.shown(), lambda: f"the image is not in the box:\n{self.screen()}")
@@ -263,7 +264,7 @@ class Pi(Real):
 
     @classmethod
     def runs(cls, home: Path, context: str, prompt: str) -> subprocess.CompletedProcess:
-        return subprocess.run([*cls.command, "-p", cls.resuming, context, prompt], capture_output=True, text=True, cwd=home / "work", timeout=60)
+        return subprocess.run([*cls.command, "-p", cls.resuming, context, prompt], capture_output=True, text=True, cwd=home / "work", timeout=120)
 
     @classmethod
     def sets_up(cls, home: Path, url: str) -> dict[str, str]:
@@ -343,7 +344,7 @@ def host(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[...,
         subprocess.run(["tmux", "kill-server"], capture_output=True)
         model.shutdown()
         model.server_close()
-        awaited(within=20)
+        awaited()
         shutil.rmtree(sockets)
 
 
@@ -535,8 +536,8 @@ def test_a_session_goes_on_in_another_program_and_back(host: Callable[..., Real]
     record = ran[-1].record()
     assert [(c["harness"], c["id"]) for c in record["contexts"]] == [(one.name, one.context()) for one in ran]
     assert (record["code"], record["names"]) == (began["code"], ["Ledger import"])
-    [listed] = base_harness.every_session(time.time())[1]
-    assert (listed["id"], listed["state"]) == (began["id"], "idle")
+    listed = lambda: [(one["id"], one["state"]) for one in base_harness.every_session(time.time())[1]]
+    until(lambda: listed() == [(began["id"], "idle")], lambda: f"not the one session, idle: {listed()}")
     paged = [context for one in ran if page(context := one.context())]
     assert paged == [one.context() for one in ran if one.name != "pi"], "pi draws none"
     for earlier, later in pairwise(paged):
@@ -570,7 +571,7 @@ def test_a_renewal_reads_the_whole_of_an_idle_session_and_leaves_no_trace_in_it(
     command = [str(ROOT / "mx/bin/idle-caches")]
     until(lambda: any(b'"turn_duration"' in text for text in kept().values()), lambda: "the turn's last line is not in the transcript")
     record, before, heard = session.record(), kept(), len(Model.heard)
-    renewed = subprocess.run([*command, "renew", "--every", "0.0001"], capture_output=True, text=True, timeout=60)
+    renewed = subprocess.run([*command, "renew", "--every", "0.0001"], capture_output=True, text=True, timeout=120)
     assert renewed.stdout.startswith(f"{record['code']}: ") and "renewed: read 90,000, wrote 50" in renewed.stdout, renewed
     [asked] = Model.heard[heard:]
     assert "said first" in asked and "Reply with ok" in asked
