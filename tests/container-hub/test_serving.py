@@ -35,6 +35,14 @@ def test_what_diffview_keeps_beside_an_opened_page_is_served_whole(w: InProcess)
     assert [w.hub.serving(beside / f"{name}.state.json") for name in ("other.html", "nopage.html")] == ["whole", "rendered"]
 
 
+def test_a_page_opened_while_another_is_looked_up_breaks_neither(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+    beside = w.home / "notes"
+    w.opened(page(beside / "one.html"), ORCHESTRATOR)
+    broad = w.hub.too_broad
+    monkeypatch.setattr(w.hub, "too_broad", lambda directory: w.hub.OPENED.add(beside / f"{len(w.hub.OPENED)}.html") or broad(directory))
+    assert w.hub.serving(page(w.home / "elsewhere.png")) is None
+
+
 @pytest.fixture
 def real(tmp_path: Path) -> Iterator[World]:
     with process_kept():

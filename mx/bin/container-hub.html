@@ -405,6 +405,7 @@
   #start-projects li.fresh .c { color: var(--muted); opacity: 0.75; }
   #start-projects .age { color: var(--muted); text-align: right; }
   #start-projects li > .who { text-align: right; }
+  #start-projects li > .who.bare { color: var(--muted); }
   #start-projects li.completion { grid-template-columns: 12ch auto 1fr; }
   #start-projects .word { font: 600 12px var(--font-mono); color: var(--accent); }
   #start-projects .sub { font: 11px/1.3 var(--font-mono); color: var(--muted); white-space: nowrap; }
@@ -413,7 +414,7 @@
   #starter .rows { display: flex; flex-direction: column; gap: 3px; }
   /* a row of direct picks: its name, then every option, each with its letter underlined and its digit as a key */
   #starter .pick { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 2px 4px; margin: 0 -4px; border-radius: var(--radius); outline: none; }
-  #starter .pick[hidden] { visibility: hidden; } /* its place kept, so the model just clicked stays under the pointer */
+  #starter .pick[hidden] { visibility: hidden; } /* its place kept, so the rows below it stay where they are */
   #starter .pick:focus { background: var(--wash-ink); box-shadow: inset 2px 0 0 var(--accent); }
   #starter .pick .k { position: relative; width: 7ch; margin-right: 12px; flex: none; padding: 0; border: 0; background: none; text-align: left;
     font: 11px var(--font-mono); color: var(--muted); }
@@ -996,11 +997,13 @@
     <div class="cols" aria-hidden="true"><span></span><span>model</span><span>effort</span><span>mode</span><span>host</span><span></span><span>profile</span></div>
     <ol id="start-projects" role="listbox"></ol>
     <div class="body">
-      <div class="rows"><div class="pick" data-k="profile" tabindex="0" role="radiogroup" aria-label="profile"></div><div id="start-profiles" hidden>
+      <div class="rows"><div class="pick" data-k="harness" tabindex="0" role="radiogroup" aria-label="base harness"></div><div
+        class="pick" data-k="profile" tabindex="0" role="radiogroup" aria-label="profile"></div><div id="start-profiles" hidden>
         <p class="v-meta"><span class="where"></span> A project starts under the shown profile owning the longest prefix of its path, else the
           default. They are declared in <code>~/.config/container-hub/profiles.json</code> (<code>container-hub --help</code>).</p>
         <div class="list"></div></div><div class="pick" data-k="host" tabindex="0"
-        role="radiogroup" aria-label="host"></div><div class="pick" data-k="model" tabindex="0" role="radiogroup" aria-label="model"></div><div class="pick"
+        role="radiogroup" aria-label="host"></div><div class="pick" data-k="model" tabindex="0" role="radiogroup" aria-label="model"><input
+        class="other" placeholder="model name" spellcheck="false" aria-label="another model's name" hidden></div><div class="pick"
         data-k="effort" tabindex="0" role="radiogroup" aria-label="effort"></div><div class="pick" data-k="mode" tabindex="0" role="radiogroup"
         aria-label="permission mode"></div></div>
       <div class="comp"><textarea id="start-prompt" spellcheck="true" rows="3" placeholder="first prompt (optional): paste or drop files here"></textarea>
@@ -2053,8 +2056,11 @@ function openBoard(url, U, focus = true) {
 // A browser tab cannot open file:// from an http page; the hub of the host the file is on serves the same file.
 const tabUrl = (href, host) => (href.startsWith("file://") ? `${location.origin}${base(host)}/f${new URL(href).pathname}` : href);
 
-// A page on its own, where the browser's zoom, save and print act on it rather than on the hub tab.
-const openInTab = (url, host) => window.open(tabUrl(new URL(url, location.href).href, host), "_blank");
+// A page on its own, where the browser's zoom, save and print act on it rather than on the hub tab. An image its page holds
+// in itself opens from a copy, since a browser opens no tab at a data: address.
+const openInTab = (url, host) => (url.startsWith("data:")
+  ? fetch(url).then((r) => r.blob()).then((b) => window.open(URL.createObjectURL(b), "_blank"))
+  : window.open(tabUrl(new URL(url, location.href).href, host), "_blank"));
 function openFocusedInTab() {
   const view = focusedPage();
   if (!view) return note("focus a page first (click it, or ctrl+alt+h/l)");
@@ -2084,18 +2090,19 @@ function framedKeys() {
 function keyCell(tag, text) { return Object.assign(document.createElement(tag), { textContent: text }); }
 
 // The keys card, a row each, and what onKey does for a key a row names in its acts: ctrl+alt and that key, with shift
-// held or not as the row's shift says, either where it says nothing. A row with keys of its own the card only lists.
+// held or not as the row's shift says, either where it says nothing. A row with keys of its own the card only lists. A
+// key held down acts once, but one that steps, whose row says it repeats.
 const KEYS = [
   { keys: "ctrl+alt+1…9", words: "the orchestrator with that number on the rail: 1 to 5 the places pinned on top, the rest numbered on down the list" },
   { acts: { p: armPin }, then: ", then 1…5", words: "pin the orchestrator you are in to that place on top of the rail, as the pin on its row does; then 0, unpin it" },
   { acts: { e: enterSections }, words: "the keyboard to the rail's section headings, at the section you are in: ↑ ↓ (j k) to another, enter or space folds it to its heading and the count of its rows, and back, as a click on it does; esc, back where you were" },
   { acts: { v: toggleViewPanel }, words: "the rail's view, the keyboard on it: its order, the sessions at work on top, grouped by host or project, hosts or projects left out. ← → (h l) to a control, enter or space or its letter toggles it, esc back where you were; again, it folds away" },
   { acts: { f: startSearch }, words: 'find a session of any host, ended ones and those the rail does not list too, by its title as fzf would, or by a name it had, its code (k7m4) or an id, whole (hbrd finds "Hub redesign"; a space starts another term; a title holding the word typed comes first); ↑ ↓ pick, enter goes there and keeps the query, esc clears' },
-  { acts: { j: () => stepUnit(1), k: () => stepUnit(-1) }, words: "the next, previous orchestrator down the rail, past nine too" },
+  { acts: { j: () => stepUnit(1), k: () => stepUnit(-1) }, repeats: true, words: "the next, previous orchestrator down the rail, past nine too" },
   { acts: { enter: nextNewUnit }, words: "next orchestrator with something new" },
   { acts: { d: toggleAside }, shift: false, words: "set the orchestrator you are in aside, at the rail's foot and out of the numbers, and close its session; one with something still running is left running unless you press again within a few seconds. It stays aside until you resume, pin or prompt it; again, back, its session resumed where it was closed" },
   { acts: { d: toggleListed }, shift: true, words: "take the orchestrator you are in, set aside, off the rail's list, as the icon on its row does; its page and transcript stay, and the search still finds it. Again, back on the list" },
-  { acts: { h: () => focusPane(-1), l: () => focusPane(1) }, shift: false, words: "the keyboard to the pane left, right; left of the panes is the session page" },
+  { acts: { h: () => focusPane(-1), l: () => focusPane(1) }, shift: false, repeats: true, words: "the keyboard to the pane left, right; left of the panes is the session page" },
   { acts: { s: toggleSession }, words: "fold the session page's sidebar away, and back" },
   { acts: { q: toggleQuestions }, words: "show or fold the questions waiting on you at the session page's top, as q does inside it, from the box too" },
   { acts: { n: toNewestTurn }, words: "the session page's newest turn, as n does inside it, from the box too, the keyboard staying there" },
@@ -2105,7 +2112,7 @@ const KEYS = [
   { acts: { g: () => paneKey(jumpTo) }, words: 'the tmux client you typed in last to the session\'s pane, as "jump" over the box does; again, to its next pane where it runs in several. The terminal\'s window you raise yourself' },
   { acts: { x: () => paneKey(closePanes) }, words: 'close every tmux pane the session runs in, shell and all, as "close" over the box and the ✕ on its row on the rail do; again to confirm. One at work, or with something running in the background, is told what still runs, and killed only by the second press' },
   { acts: { z: () => toggleMaximize() }, words: "the focused panel over the whole window, the sidebars out of sight, and back, as a double-click on a panel's tabs does for that panel; with the keyboard in the session page or its box, the session page over the whole window. Moving the keyboard to another pane, ctrl+alt+a or s, or another orchestrator brings everything back" },
-  { acts: { u: () => cycleTab(-1), i: () => cycleTab(1) }, shift: false, words: "previous, next tab in the panel" },
+  { acts: { u: () => cycleTab(-1), i: () => cycleTab(1) }, shift: false, repeats: true, words: "previous, next tab in the panel" },
   { acts: { u: () => { $("limits").focus(); showLimits(); } }, shift: true, words: "every limit of every plan, as a click on the rings beside the hub's name shows them, tab then to an account's name, which hides its orchestrators; again, or esc, away" },
   { acts: { i: () => { if (SIDES.rail.classList.contains("folded")) toggleRail(); $("scheme").click(); } }, shift: true, words: "the hub's colour scheme, picked on a card at the rail's foot: ← → to another, ↑ ↓ between night, day and the button under them, enter keeps it, esc away. Each kind of page keeps a pick of its own" },
   { keys: "i, I", words: "with the keyboard in no page or field: the hub by day or by night, and the same card" },
@@ -2123,7 +2130,7 @@ const KEYS = [
   { acts: { y: turnHours }, words: "the agent hours by week as a table, on the homepage, the keyboard on its copy, so enter copies it as text; again, back to the charts" },
   { keys: "ctrl+alt+space", acts: { " ": () => toggleQueue() }, words: "what waits on you over any view, and away again: the few to start now, or the plan on the urgent × important matrix (p swaps them); hold ctrl for its keys. The home's first entry opens the same in the home" },
   { acts: { c: () => openStarter() }, words: "start a session, on the host the form names, in a new window of its tmux session hub, as the + beside the rail's search does; esc folds the form away" },
-  { keys: "type, ↑ ↓", words: "in the start form's line: find a project as fzf would, and the next, previous one found (ctrl+j / k too), which is the pick; a word naming a model, effort or mode sets it, @host a host, #profile a profile, m:name another model" },
+  { keys: "type, ↑ ↓", words: "in the start form's line: find a project as fzf would, and the next, previous one found (ctrl+j / k too), which is the pick; a word naming a model, effort or mode sets it, a model with the base harness it runs on, @host a host, #profile a profile, m:name another model" },
   { keys: "tab, enter", words: "in the start form's line: take the @ or # completion offered; enter takes the project and goes to the first prompt, ↓ then to the rows" },
   { keys: "a letter, 1…9", words: "in a row of the start form: the option with that letter underlined, or that number; ↑ ↓ to the row above, below, enter to the first prompt, whose ↑ at its start goes back to the rows" },
   { keys: "ctrl+enter", words: "in the start form: start" },
@@ -2148,6 +2155,8 @@ function onKey(e) {
   document.body.classList.toggle("keys-held", e.ctrlKey && e.altKey);
   // ctrl+alt+p is armed for the next ctrl+alt+digit alone: any other key lets it go
   if (pinning && !MODIFIERS.includes(e.key) && !(e.ctrlKey && e.altKey && /^Digit\d$/.test(e.code))) pinning = false;
+  // Enter held on a button of the hub's presses it once: its repeats would confirm what the first asked about
+  if (e.repeat && e.key === "Enter" && e.target.closest?.(e.view === window ? "button" : ".hub-place button")) e.preventDefault();
   if (!(e.ctrlKey && e.altKey)) return false;
   // the keys that zoom act on an image looked at closer; any other puts it away first
   const zooming = ["+", "-", "#"].includes(e.key) || ["Equal", "Minus", "NumpadAdd", "NumpadSubtract"].includes(e.code);
@@ -2156,6 +2165,7 @@ function onKey(e) {
   const letter = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code.startsWith("Key") ? e.code.slice(3).toLowerCase() : null;
   const name = letter ?? e.key.toLowerCase();
   const row = KEYS.find((k) => k.acts?.[name] && (k.shift ?? e.shiftKey) === e.shiftKey);
+  const held = e.repeat && !row?.repeats; // a key held down repeats: that steps on, and is no second press to confirm by
   if (/^Digit\d$/.test(e.code) && !e.shiftKey) {
     const n = Number(e.code.slice(5));
     const u = numbered().find((x) => x.number === n);
@@ -2163,7 +2173,7 @@ function onKey(e) {
     else if (n === 0) goHome();
     else if (u) frameUnit(u.unit);
     else note(n <= 5 ? `nothing is pinned to ${n}` : `nothing on ${n}`);
-  } else if (row) row.acts[name]();
+  } else if (row) held || row.acts[name]();
   // ? is shift+ß on a German layout, the key US layouts have - on, and ctrl+alt can act as AltGr there and type \
   else if (e.key === "?" || (e.shiftKey && e.code === "Minus" && e.key !== "_")) toggleKeys();
   // By the character, not the key's position: + and - have keys of their own on a German layout.
@@ -2371,6 +2381,7 @@ function wireKeys(iframe, view) {
     }));
   }, true);
   doc.addEventListener("keyup", keysHeld, true);
+  doc.addEventListener("pointerup", released, true); // a press on the rail let go over the page
 }
 
 // Every page the hub serves calls this from its first script (container-hub puts the call there), since the page
@@ -2384,6 +2395,17 @@ window.wcCatch = (win) => {
   if (framed.has(win.frameElement)) wireKeys(win.frameElement, framed.get(win.frameElement));
 };
 
+// The link an event in a page is on: one of a drawing's, whose href is an object and may be an xlink:href, as an HTML link to the
+// same place.
+const LINK = "a[*|href]";
+function linkAt(target) {
+  const a = target.closest?.(LINK);
+  if (!a || typeof a.href === "string") return a;
+  const link = Object.assign(a.ownerDocument.createElement("a"), { href: a.href.baseVal });
+  if (a.hasAttribute("download")) link.setAttribute("download", "");
+  return link;
+}
+
 const caught = new WeakSet(); // the documents whose links are the hub's, each once
 function catchLinks(win, view) {
   const doc = win.document;
@@ -2395,7 +2417,7 @@ function catchLinks(win, view) {
   // handled stays the page's.
   win.addEventListener("click", (e) => {
     if (e.defaultPrevented || e.altKey) return;
-    const a = e.target.closest?.("a[href]");
+    const a = linkAt(e.target);
     const img = lookable(e.target, a);
     if (img) {
       e.preventDefault();
@@ -2410,10 +2432,10 @@ function catchLinks(win, view) {
     const page = phone() && pageOf(G() ?? current, a);
     if (e.ctrlKey || e.metaKey || e.shiftKey) window.open(tabUrl(a.href, hostOf(G() ?? current)), "_blank");
     else if (page) openOnPhone(G() ?? current, page.url, pageTitle(G() ?? current, page));
-    else route(a.href, G() ?? current, win, a);
+    else route(a.href, G() ?? current, win, e.target.closest(LINK));
   });
   doc.addEventListener("auxclick", (e) => {
-    const a = e.target.closest?.("a[href]");
+    const a = linkAt(e.target);
     if (e.button !== 1 || !a) return;
     e.preventDefault();
     window.open(tabUrl(a.href, hostOf(G() ?? current)), "_blank");
@@ -2429,7 +2451,7 @@ function catchLinks(win, view) {
   else markCopies(doc);
   // an image a click looks at closer says so under the pointer
   doc.addEventListener("pointerover", (e) => {
-    const img = lookable(e.target, e.target.closest?.("a[href]"));
+    const img = lookable(e.target, linkAt(e.target));
     if (img) img.style.cursor = "zoom-in";
   });
 }
@@ -2597,6 +2619,7 @@ function look(url, alt, U, from) {
   el.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     if (e.key === "Escape") unlook();
+    else if (e.key === "p" && url.startsWith("data:")) note("the image is part of its page, with no address to keep it by; o opens it as a browser tab");
     else if (e.key === "p") { unlook(); route(new URL(url, location.href).href, U); }
     else if (e.key === "o") { unlook(); openInTab(url, hostOf(U)); }
     else return;
@@ -2713,6 +2736,18 @@ const types = {
 
 // ---- the rail: every unit
 
+// A press on the rail holds the rail's redraw until the click it makes has landed, which a row drawn anew under the pointer
+// would never hear.
+let pressing = false, railDue = false;
+$("rail").addEventListener("pointerdown", (e) => { pressing = e.button === 0; }, true);
+addEventListener("click", () => { pressing = false; }, true);
+const released = () => pressing && setTimeout(() => { // after the click
+  pressing = false;
+  if (railDue) render();
+});
+for (const type of ["pointerup", "pointercancel", "blur"]) addEventListener(type, released);
+addEventListener("pointermove", (e) => (e.buttons & 1) || released(), true); // let go where no event of it came here
+
 function render() {
   drawConn();
   if (!ws) return;
@@ -2767,15 +2802,18 @@ function render() {
     }
     return box;
   };
-  drawUsage();
-  const unread = new Map(read.units.filter(unreadJobs).map((u) => [u.host ?? home, u.jobs_unread]));
-  const said = [...unread].map(([host, why]) => `the jobs on ${host} could not be read: ${why}`).join("\n");
-  if ($("jobs-unread").textContent !== said) $("jobs-unread").textContent = said;
-  landStarts();
-  const hits = found();
-  if (hits) listFound(hits, unitRow);
-  else listUnits(unitRow);
-  drawView();
+  railDue = pressing;
+  if (!pressing) {
+    drawUsage();
+    const unread = new Map(read.units.filter(unreadJobs).map((u) => [u.host ?? home, u.jobs_unread]));
+    const said = [...unread].map(([host, why]) => `the jobs on ${host} could not be read: ${why}`).join("\n");
+    if ($("jobs-unread").textContent !== said) $("jobs-unread").textContent = said;
+    landStarts();
+    const hits = found();
+    if (hits) listFound(hits, unitRow);
+    else listUnits(unitRow);
+    drawView();
+  }
   drawPeek();
   $("home-entry").classList.toggle("current", !current);
   // the board's entry sits on the rail alone, and says whose tickets it marks, or why the unit you are in has none
@@ -2900,7 +2938,7 @@ function startRow(s) {
   b.innerHTML = `<span class="mark"></span><span class="name"></span><span class="badges"></span><kbd class="cap"></kbd><span class="icons"></span>`;
   b.querySelector(".mark").dataset.state = s.error ? "failed" : "starting";
   b.querySelector(".name").textContent = s.prompt.trim().split("\n")[0] || `new session in ${s.shown}`;
-  const where = [s.shown, s.host !== home && `on ${s.host}`, takesProfile(offer(s.host), s.model) && s.profile, s.model, s.effort, s.mode].filter(Boolean).join(" · ");
+  const where = [s.shown, s.host !== home && `on ${s.host}`, s.harness, s.profile, s.model, s.effort, s.mode].filter(Boolean).join(" · ");
   // a reason's first clause, before its advice; the whole, and where its first prompt went, in the row's tooltip
   b.querySelector(".icons").append(span("phase", s.error ? s.error.split("; ")[0] : START_PHASES[s.phase ?? "asked"]));
   b.title = [s.error ? `failed start: ${s.error}` : "starting", where, s.prompt.trim() && `first prompt: ${s.prompt.trim()}`,
@@ -2911,7 +2949,7 @@ function startRow(s) {
   const acts = Object.assign(document.createElement("div"), { className: "acts" });
   const act = (className, words, title, run) => Object.assign(actButton(className, words, title), { onclick: run });
   if (!unit(s.unit)) acts.append(act("again", "start again", `the start form as this start had it${s.prompt.trim() ? ", its first prompt in it" : ""}`, () => startAgain(s)));
-  acts.append(act("close", "dismiss", "take this failed start off the rail", () => { starts.delete(s.ask); render(); }));
+  acts.append(act("close", "dismiss", "take this failed start off the rail", () => { starts.delete(s.ask); render(); mayReloadTab(); }));
   box.append(acts);
   return box;
 }
@@ -3506,15 +3544,15 @@ const qbutton = (icon, label, title, onclick, { cls = "", key = null } = {}) =>
 
 // A mark, laid over the hub's at once and sent to the item's host, which answers with every mark it keeps.
 async function markItem(i, change) {
-  const was = read.queue?.[i.id]?.sig === i.sig ? read.queue[i.id] : {};
-  const mark = { ...was, ...change, sig: i.sig };
+  const kept = Q.marking.get(i.id) ?? read.queue?.[i.id];
+  const mark = { ...(kept?.sig === i.sig ? kept : {}), ...change, sig: i.sig };
   Q.marking.set(i.id, mark);
   drawQueue(true);
-  const a = await post(i.host, "/api/queue", { id: i.local, sig: i.sig, ...change });
+  const a = await inTurn(i.host, () => post(i.host, "/api/queue", { id: i.local, sig: i.sig, ...change }));
   if (a.ok) read.queue = { ...Object.fromEntries(Object.entries(read.queue ?? {}).filter(([id]) => !id.startsWith(`${i.host}\u0000`))),
     ...Object.fromEntries(Object.entries(a.queue).map(([id, m]) => [`${i.host}\u0000${id}`, m])) };
   else note(`the hub kept no mark: ${a.error}`);
-  Q.marking.delete(i.id);
+  if (Q.marking.get(i.id) === mark) Q.marking.delete(i.id); // else you marked it again meanwhile
   drawQueue(true);
 }
 function dismiss(i) {
@@ -3547,9 +3585,13 @@ async function sendTo(i, text) {
   if (!text) return false;
   Q.failed.delete(i.id);
   const a = await post(i.host, "/api/type", { unit: i.unit, text });
-  if (a.ok) { Q.sent.set(i.id, { at: now(), text }); Q.drafts.delete(i.id); }
+  if (a.ok) {
+    Q.sent.set(i.id, { at: now(), text });
+    if (Q.drafts.get(i.id)?.trim() === text) Q.drafts.delete(i.id); // else you typed on meanwhile
+  }
   else Q.failed.set(i.id, a.error);
   drawQueue(true);
+  mayReloadTab();
   return a.ok;
 }
 // The line the session page's own batch sends for an answer: the handle, then the letter or the words.
@@ -3598,9 +3640,9 @@ function answerer(i, { after = () => {} } = {}) {
   const sent = Q.sent.get(i.id), failed = Q.failed.get(i.id), can = typeable(i);
   const { field, picker, said } = fieldOf(i), draft = Q.drafts.get(i.id) ?? "";
   if (field.value !== draft) field.value = draft;
-  const go = async () => { if (await sendTo(i, field.value)) { said.hidden = true; after(); } };
+  const go = async () => { if (await sendTo(i, field.value)) { said.hidden = true; after(i); } };
   field.onkeydown = (e) => {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); go(); }
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) go(); }
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); field.closest("[data-keys]")?.focus(); }
   };
   const pick = (o) => { field.value = `${answerOf(i, o.letter)} `; Q.drafts.set(i.id, field.value); field.focus(); };
@@ -3619,10 +3661,10 @@ function answerer(i, { after = () => {} } = {}) {
     qel("div", { className: "q-acts" },
       can && qbutton("send", "send", "types what the field holds into the session's pane, and presses Enter", go, { cls: "solid", key: "ctrl+enter" }),
       can && qbutton("attach", "upload", "a file from this device, which goes into the field as the path the hub saved it under", () => picker.click()),
-      i.kind === "todo" && can && qbutton("done", "done", `tells the session it is done: types "${i.handle}: done"`, async () => { if (await sendTo(i, `${i.handle}: done`)) after(); }, { key: "o" }),
+      i.kind === "todo" && can && qbutton("done", "done", `tells the session it is done: types "${i.handle}: done"`, async () => { if (await sendTo(i, `${i.handle}: done`)) after(i); }, { key: "o" }),
       i.kind !== "life" && qbutton("enter", "switch in", "into the session: its page, and its box to type in", () => switchIn(i), { key: "enter" }),
       i.kind !== "life" && qbutton("pane", "pane", "moves your terminal to the session's tmux pane", () => toPane(i), { cls: "ghost", key: "g" }),
-      qbutton("x", "let go", `off the list until it changes${i.kind === "life" ? "" : "; the session is not told"}`, () => { dismiss(i); after(); }, { cls: "ghost", key: "x" })));
+      qbutton("x", "let go", `off the list until it changes${i.kind === "life" ? "" : "; the session is not told"}`, () => { after(i); dismiss(i); }, { cls: "ghost", key: "x" })));
 }
 
 // The keys of a list: j k move, Enter switches in, a letter picks an option, r goes to the field, o tells a to-do's
@@ -3630,6 +3672,7 @@ function answerer(i, { after = () => {} } = {}) {
 // place it in a quadrant and 0 back where its judgment has it, p swaps the next view and the plan.
 function listKeys(e, list, { field, after = () => {} } = {}) {
   if (e.ctrlKey || e.altKey || e.metaKey || e.target.matches("textarea, input")) return;
+  if (e.key === "Enter" && e.target.closest("button, a, summary")) return; // the press of what the keyboard is on
   const i = list.find((x) => x.id === Q.sel), at = list.indexOf(i);
   const move = (step) => { Q.sel = list[Math.max(0, Math.min(list.length - 1, at + step))]?.id; drawQueue(true); };
   const place = (q) => i && markItem(i, { place: q === null ? null : QUADRANTS[q].slice(0, 2) });
@@ -3638,15 +3681,15 @@ function listKeys(e, list, { field, after = () => {} } = {}) {
     Enter: () => i && switchIn(i),
     g: () => i && i.kind !== "life" && toPane(i),
     v: () => i && openLink(i),
-    x: () => { if (!i) return; Q.sel = (list[at + 1] ?? list[at - 1])?.id; dismiss(i); after(); },
+    x: () => { if (!i) return; after(i); dismiss(i); },
     u: () => undoDismiss(),
     r: () => field()?.focus(),
-    o: () => i?.kind === "todo" && typeable(i) && sendTo(i, `${i.handle}: done`).then((ok) => ok && after()),
+    o: () => i?.kind === "todo" && typeable(i) && sendTo(i, `${i.handle}: done`).then((ok) => ok && after(i)),
     p: () => queueView(Q.view === "plan" ? "next" : "plan"),
     1: () => place(0), 2: () => place(1), 3: () => place(2), 4: () => place(3), 0: () => place(null),
   }[e.key];
   const opt = !act && i?.options?.find((o) => o.letter === e.key);
-  if (act) act();
+  if (act) { if (!e.repeat || ["j", "k", "ArrowDown", "ArrowUp"].includes(e.key)) act(); } // held down, x would let go of one after another
   else if (opt) { const f = field(); if (f) { f.value = `${answerOf(i, opt.letter)} `; Q.drafts.set(i.id, f.value); f.focus(); } }
   else return;
   e.preventDefault();
@@ -3718,9 +3761,11 @@ function queueEntry(h, picked) {
   h("div", { className: "sep" })];
 }
 
-// Once an item is answered or let go, the one after it is in hand, the keyboard on the list.
-const advance = (list, root) => () => {
-  const at = list().findIndex((x) => x.id === Q.sel);
+// Once `i` is answered, or as it is let go, the one after it is in hand, the keyboard on the list; unless you went on to
+// another before the answer came.
+const advance = (list, root) => (i) => {
+  if (Q.sel !== i.id || (Q.drafts.get(i.id) && document.activeElement?.matches(".q-field"))) return; // or typed on in its field
+  const at = list().findIndex((x) => x.id === i.id);
   Q.sel = (list()[at + 1] ?? list()[at - 1])?.id;
   drawQueue(true);
   root()?.focus();
@@ -3846,7 +3891,7 @@ function drawOverlay(all) {
 // under a field being typed in but what the user did there.
 let queueDrawn = "";
 function drawQueue(force = false) {
-  const focus = document.activeElement;
+  const focus = document.activeElement, at = [focus?.selectionStart, focus?.selectionEnd];
   if (!force && focus?.matches?.("textarea") && (overlay.contains(focus) || queueRoot.contains(focus))) return;
   const all = force ? (queued = queueItems()) : queued, atHomeQueue = atHome() && homeProject === QUEUE && queueRoot.isConnected;
   const sig = JSON.stringify([all.map((i) => [i.id, i.sig, i.dismissed, i.place, i.judgment, i.u?.state]), appointments().map((a) => a.id),
@@ -3857,7 +3902,11 @@ function drawQueue(force = false) {
   const inside = Q.open && overlay.contains(focus) ? () => overlay.querySelector(".qc") : queueRoot.contains(focus) ? () => queueRoot : null;
   if (atHomeQueue) rootList = drawQueueView(queueRoot, all, () => queueRoot, { after: rootAfter });
   drawOverlay(all);
-  if (inside && !focus.isConnected) inside()?.focus();
+  if (inside && document.activeElement !== focus) {
+    // a field typed in while the hub's answer about an item came goes on: the next letters are the list's keys else
+    if (focus.isConnected && focus.matches(".q-field")) focus.focus(), focus.setSelectionRange(...at);
+    else inside()?.focus();
+  }
   document.querySelectorAll(":is(.q-drow, .q-card).current").forEach((r) => r.scrollIntoView({ block: "nearest" }));
 }
 
@@ -4666,7 +4715,10 @@ function stepBox(step = localStorage.getItem(BOX_STEP) === "half" ? "empty" : "h
   localStorage.setItem(BOX_HEIGHT, String(px));
   localStorage.setItem(BOX_STEP, step);
 }
-addEventListener("resize", () => { if (localStorage.getItem(BOX_STEP) === "half") stepBox("half"); });
+// half the sidebar as it is now, once it is in sight: a unit gone to or the sidebar unfolded gives it its size too
+new ResizeObserver(() => {
+  if (localStorage.getItem(BOX_STEP) === "half" && SIDES.session.clientWidth && boxes.get(current)?.area.checkVisibility()) stepBox("half");
+}).observe(SIDES.session);
 $("box-grip").ondblclick = () => stepBox("fit");
 $("box-grip").onpointerdown = (e) => {
   const grip = e.currentTarget, area = $("session-box").querySelector("textarea");
@@ -5066,7 +5118,7 @@ function boxOf(U) {
     if (e.key === "Escape" && !e.ctrlKey && reviewing(U)) return e.preventDefault(), closeReview(box);
     if (e.key !== "Enter" || !(enterSends() || e.ctrlKey)) return;
     e.preventDefault();
-    sendBox(box, e.ctrlKey);
+    if (!e.repeat) sendBox(box, e.ctrlKey); // held down, it would send the review it opened before you read it
   });
   takesFiles(area, (files) => attach(box, files));
   showBox(box, unit(U));
@@ -5784,7 +5836,14 @@ function drawPlace(U, doc, where) {
   }
   const chip = label.querySelector(".hub-chip");
   chip.setAttribute("aria-expanded", String(open));
-  if (open) drawMenu(U, doc, chip);
+  if (open) {
+    const menu = moveMenu.doc === doc ? null : moveMenu.doc.getElementById("hub-place"); // opened before this page was there: it goes along
+    const at = menu && moveMenu.doc.activeElement?.closest("#hub-place, #session-account") && moveMenu.doc.activeElement;
+    menu?.remove();
+    moveMenu.doc = doc;
+    drawMenu(U, doc, chip);
+    if (at) (doc.querySelector(`#hub-place [data-what="${CSS.escape(at.dataset.what ?? "")}"]`) ?? chip).focus();
+  }
 }
 const dotOf = (el, colour) => { const d = el("span", { className: "hub-dot" }); return colour ? inked(d, colour) : d; };
 // A profile of `host` by its directory, as its hub names and colours it; named by its directory where it declares none.
@@ -5959,7 +6018,7 @@ async function moveHost(from, to) {
 
 const starter = $("starter").querySelector(".card");
 const start = { asked: new Map(), at: null, offers: new Map(), projects: [], shown: [], hl: 0, taken: false, completing: null, typedDir: null,
-  project: null, host: "", profile: "", model: "", effort: "", mode: "", touched: new Set() };
+  project: null, host: "", harness: "", profile: "", model: "", effort: "", mode: "", touched: new Set() };
 const offer = (host = start.host) => start.offers.get(host);
 const shownProfiles = (host = start.host) => offer(host)?.profiles ?? [];
 const profileNamed = (name, host = start.host) => shownProfiles(host).find((p) => p.name === name);
@@ -5975,8 +6034,12 @@ function ownerOf(path, host = start.host) {
     if ((full === x || full.startsWith(x === "/" ? x : `${x}/`)) && x.length > prefix.length) [best, prefix] = [p, x];
   return { profile: best ?? shownProfiles(host).find((p) => p.default) ?? shownProfiles(host)[0], prefix };
 }
-// Whether a profile is picked for a model: its base harness has accounts.
-const takesProfile = (o = offer(), model = start.model) => runsOn(o, model)?.accounts !== false;
+// A base harness as a host's hub offers it; the default one, the first, where that hub offers no such.
+const harnessOf = (host = start.host, id = start.harness) => offer(host)?.harnesses.find((h) => h.id === id) ?? offer(host)?.harnesses[0];
+// Whether a profile is picked for a start: its base harness has accounts.
+const takesProfile = (host = start.host, id = start.harness) => harnessOf(host, id)?.accounts !== false;
+const offers = (harness, model) => !!harness?.models.some((m) => m.name === model);
+const effortsOf = (harness, model) => harness.models.find((m) => m.name === model)?.efforts ?? harness.efforts;
 const usual = () => (start.project ? ownerOf(start.project.path).profile?.name : null);
 const overridden = () => !!start.project && !!start.profile && start.profile !== usual();
 function why() {
@@ -6007,25 +6070,31 @@ function defaultsFor(p) {
   const hosts = [...start.offers.keys()];
   const host = p?.last?.host ?? (p?.hosts?.includes(home) || !p?.hosts ? (hosts.includes(home) ? home : hosts[0]) : p.hosts[0]);
   const last = p?.last ?? offer(host)?.last ?? {};
-  return { host, model: last.model ?? "", effort: last.effort ?? "", mode: last.mode ?? "", profile: ownerOf(p?.path ?? "", host).profile?.name ?? "" };
+  return { host, harness: harnessOf(host, last.harness ?? "")?.id ?? "", model: last.model ?? "", effort: last.effort ?? "", mode: last.mode ?? "", profile: ownerOf(p?.path ?? "", host).profile?.name ?? "" };
 }
 // A project brings its defaults: its profile always, so an override is this project's alone, the rest where untouched.
 function pickProject(p) {
   start.project = p;
   const d = defaultsFor(p);
-  for (const k of ["host", "model", "effort", "mode"]) if (!start.touched.has(k)) start[k] = d[k];
+  for (const k of ["host", "harness", "model", "effort", "mode"]) if (!start.touched.has(k)) start[k] = d[k];
+  if (start.harness !== d.harness && !start.touched.has("model")) start.model = ""; // its last model ran on another base harness
   start.profile = p ? ownerOf(p.path).profile?.name ?? "" : d.profile;
   dropUntaken();
 }
-// Another base harness may take neither the effort nor the mode picked for the one before.
+// Another host may lack the base harness picked, and another base harness or model may take neither the effort nor the
+// mode picked for the one before.
 function dropUntaken() {
-  const on = runsOn(offer(), start.model);
-  if (on && !on.efforts.includes(start.effort)) start.effort = "";
-  if (on && !on.modes.includes(start.mode)) start.mode = "";
+  const on = harnessOf();
+  if (!on) return;
+  if (on.id !== start.harness) Object.assign(start, { harness: on.id, model: "" });
+  if (!effortsOf(on, start.model).includes(start.effort)) start.effort = "";
+  if (!on.modes.includes(start.mode)) start.mode = "";
 }
 function setPick(k, v) {
+  if (k === "harness" && v !== start.harness && !offers(harnessOf(start.host, v), start.model)) start.model = "";
   start[k] = v;
   start.touched.add(k);
+  if (k === "model") start.touched.add("harness"); // a model is picked on the base harness it is picked under
   if (k === "host") {
     // another host has profiles of its own: the one picked where it has it, else the project's usual there
     if (!profileNamed(start.profile) || !start.touched.has("profile")) start.profile = usual() ?? defaultsFor(null).profile;
@@ -6036,18 +6105,20 @@ function setPick(k, v) {
 }
 
 // ---- the line: a word that names a value sets it, the rest finds the project
-// The base harness a model runs on, as a host's offer describes it: the first other whose claims match it, else the default.
-const runsOn = (o, model) => o?.others?.find((x) => x.claims.some((c) => new RegExp(`^${c.split("*").map((t) => t.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(model))) ?? o;
-const modelsOf = (o) => [...(o?.models ?? []), ...(o?.others ?? []).flatMap((x) => x.models)];
+// An effort or a mode only another base harness or model takes is a setting too, which dropUntaken drops, rather than a
+// part of the project's name. A model comes with the base harness it runs on: the one picked where that offers it, else one
+// that does; a name after m: is the picked one's to take, as one under other is.
 function token(word) {
-  const w = word.toLowerCase(), o = offer();
-  if (!o) return null;
-  const on = runsOn(o, start.model), mode = on.modes.find((m) => [m, m.split(/-|(?=[A-Z])/)[0]].some((x) => x.toLowerCase() === w));
+  const w = word.toLowerCase();
+  if (!offer()) return null;
+  const all = [harnessOf(), ...offer().harnesses];
+  const mode = all.flatMap((h) => h.modes).find((m) => [m, m.split(/-|(?=[A-Z])/)[0]].some((x) => x.toLowerCase() === w));
   if (w.startsWith("@") && w.length > 1) { const h = [...start.offers.keys()].find((x) => x.toLowerCase().startsWith(w.slice(1))); return h && ["host", h]; }
   if (w.startsWith("#") && w.length > 1) { const p = shownProfiles().find((x) => x.name.toLowerCase().startsWith(w.slice(1))); return p && ["profile", p.name]; }
-  if (/^m:./.test(word)) return ["model", word.slice(2)];
-  if (modelsOf(o).includes(w)) return ["model", w];
-  if (on.efforts.includes(w)) return ["effort", w];
+  if (/^m:./.test(word)) return ["model", word.slice(2), all[0].id];
+  const offering = all.find((h) => offers(h, w));
+  if (offering) return ["model", w, offering.id];
+  if (all.some((h) => h.efforts.includes(w))) return ["effort", w];
   if (mode) return ["mode", mode];
   return null;
 }
@@ -6064,14 +6135,19 @@ function completions(last) {
     .map((p) => ({ word: `#${p.name}`, label: p.name, colour: p.colour, sub: "profile" }));
   return null;
 }
-// tokens set their values; one whose value is already set leaves it touched or not as it was
-const applyTokens = (tokens) => { for (const [k, v] of tokens) if (start[k] !== v || !start.touched.has(k)) setPick(k, v); };
+// The line's tokens set their values, a model first and the rest read anew under it, since they are held to what it takes;
+// one whose value is already set leaves it touched or not as it was.
+function applyLine() {
+  const [, model, harness] = parseLine().tokens.findLast(([k]) => k === "model") ?? [];
+  if (model && !(start.model === model && start.harness === harness && start.touched.has("model"))) { setPick("harness", harness); setPick("model", model); }
+  for (const [k, v] of parseLine().tokens) if (k !== "model" && (start[k] !== v || !start.touched.has(k))) setPick(k, v);
+}
 
 // The projects: latest first, and as fzf ranks them once something is typed, one whose path is what was typed first.
 // A typed path no project is comes first where the host's hub says it is a directory, since typed whole it means
 // itself, and last otherwise, so a fragment of one (~/rep/dot-f) finds the projects. The highlighted one is the pick.
 function findProjects(keep = null) { // `keep`, a path: the highlight stays on it
-  const { tokens, query, last } = parseLine();
+  const { query, last } = parseLine();
   start.completing = completions(last);
   if (!start.completing?.length) start.completing = null;
   const typed = query.trim(), terms = typed.toLowerCase().split(/\s+/).filter(Boolean);
@@ -6084,7 +6160,7 @@ function findProjects(keep = null) { // `keep`, a path: the highlight stays on i
   start.hl = kept >= 0 ? kept : Math.min(start.hl, Math.max(0, start.shown.length - 1));
   const hl = start.shown[start.hl];
   if (!start.taken && hl && start.project?.path !== hl.path) pickProject(hl);
-  applyTokens(tokens);
+  applyLine();
   drawStarter();
   if (asTyped && typed !== start.typedDir) askDir(typed);
 }
@@ -6102,7 +6178,7 @@ function takeProject(i = start.hl) {
   if (!p) return;
   start.hl = i;
   if (start.project?.path !== p.path) pickProject(p);
-  applyTokens(parseLine().tokens);
+  applyLine();
   $("start-line").value = [p.shown, ...$("start-line").value.split(/\s+/).filter((w) => w && token(w))].join(" ") + " ";
   start.taken = true;
   drawStarter();
@@ -6145,14 +6221,14 @@ function drawStarter() {
     }));
   } else {
     list.replaceChildren(...start.shown.slice(0, 60).map((p, i) => {
-      const d = defaultsFor(p), owner = takesProfile(offer(d.host), d.model) && ownerOf(p.path, d.host).profile;
+      const d = defaultsFor(p), owner = takesProfile(d.host, d.harness) && ownerOf(p.path, d.host).profile;
       // a project never started through a hub shows the settings it would start with, quieter
       const li = el("li", { className: `${i === start.hl ? "picked" : ""}${p.last ? "" : " fresh"}`, role: "option",
         title: p.last ? "" : p.typed ? "a directory, as typed: no start here yet" : "no start here through the hub yet: its host's last settings" },
-        pathOf(p), el("span", { className: "c", textContent: word(d.model) }), el("span", { className: "c", textContent: word(d.effort) }),
+        pathOf(p), el("span", { className: "c", textContent: word(d.model), title: d.model }), el("span", { className: "c", textContent: word(d.effort) }),
         el("span", { className: "c", textContent: word(d.mode) }), el("span", { className: "c", textContent: d.host }),
         el("span", { className: "c age", textContent: p.last ? ago(p.last.at).replace(" ago", "") : "" }),
-        owner ? inked(el("span", { className: "who", textContent: owner.name }), owner.colour) : el("span"));
+        owner ? inked(el("span", { className: "who", textContent: owner.name }), owner.colour) : el("span", { className: "who bare", textContent: d.harness }));
       li.setAttribute("aria-selected", String(i === start.hl));
       li.onmousedown = (e) => e.preventDefault();
       li.onclick = () => takeProject(i);
@@ -6168,15 +6244,16 @@ function drawStarter() {
 
 // ---- a row of direct picks: every option in sight, each picked by a click, its letter or its digit, never stepped to.
 // ↑ ↓ leave it for the row above or below, enter for the first prompt.
-const ROWS = ["profile", "host", "model", "effort", "mode"];
+const ROWS = ["harness", "profile", "host", "model", "effort", "mode"];
 const OTHER = "\u0000other";
 function options(k) {
-  const o = offer(), on = runsOn(o, start.model);
+  const on = harnessOf();
+  if (k === "harness") return (offer()?.harnesses ?? []).map((h) => ({ value: h.id, label: h.id, title: h.name }));
   if (k === "profile") return shownProfiles().map((p) => ({ value: p.name, label: p.name, colour: p.colour, title: p.dir }));
   if (k === "host") return [...start.offers.keys()].map((h) => ({ value: h, label: h, title: h === home ? "this hub" : "" }));
   const none = { value: "", label: "default", title: `${on?.name ?? "the base harness"}'s default` };
-  if (k === "model") return [none, ...modelsOf(o).map((m) => ({ value: m, label: m })), { value: OTHER, label: "other", title: "another model, named" }];
-  if (k === "effort") return [none, ...(on?.efforts ?? []).map((m) => ({ value: m, label: m }))];
+  if (k === "model") return [none, ...(on?.models ?? []).map((m) => ({ value: m.name, label: m.name })), { value: OTHER, label: "other", title: "another model, named" }];
+  if (k === "effort") return [none, ...(on ? effortsOf(on, start.model) : []).map((m) => ({ value: m, label: m }))];
   return (on?.modes ?? []).map((m) => ({ value: m, label: m }));
 }
 // each option's key: the first letter of its label no earlier option in the row took
@@ -6190,13 +6267,12 @@ function mnemonics(opts) {
 }
 function drawRow(row) {
   const k = row.dataset.k, opts = options(k), keys = mnemonics(opts);
-  const custom = k === "model" && start.model && !modelsOf(offer()).includes(start.model);
-  const other = row.querySelector(".other") ?? el("input", { className: "other", placeholder: "model name", spellcheck: false, hidden: true });
-  other.setAttribute("aria-label", "another model's name");
+  const custom = k === "model" && start.model && !offers(harnessOf(), start.model);
   if (k === "profile") row.hidden = !takesProfile();
   row._opts = opts;
   row._keys = keys;
-  row.replaceChildren(k === "profile" ? profilesLabel() : el("span", { className: "k", textContent: k }), ...opts.map((o, i) => {
+  for (const drawn of row.querySelectorAll(":scope > :not(.other)")) drawn.remove(); // the field stays in place, and so keeps the keyboard
+  row.prepend(k === "profile" ? profilesLabel() : el("span", { className: "k", textContent: k }), ...opts.map((o, i) => {
     const on = o.value === OTHER ? custom : start[k] === o.value, at = keys[i];
     const mine = k === "profile" && on && overridden();
     const key = at >= 0 ? o.label[at].toLowerCase() : null;
@@ -6210,17 +6286,16 @@ function drawRow(row) {
     b.onmousedown = (e) => e.preventDefault();
     b.onclick = () => choose(row, i);
     return b;
-  }), other);
+  }));
 }
 function choose(row, i) {
   const o = row._opts[i];
   if (!o) return;
   if (o.value === OTHER) {
-    const other = row.querySelector(".other");
-    other.hidden = false;
-    other.value = "";
-    return other.focus();
+    otherModel.hidden = false;
+    return otherModel.focus();
   }
+  if (row.dataset.k === "model") otherModel.value = ""; // the option picked is the model, not the name being typed
   setPick(row.dataset.k, o.value);
   drawStarter();
   if (document.activeElement !== row) row.focus();
@@ -6244,12 +6319,20 @@ for (const row of starter.querySelectorAll(".pick")) {
     if (e.key === "Enter") { e.preventDefault(); $("start-prompt").focus(); }
   });
 }
-// the model row's field for another model's name
+// The model row's field for another model's name: shown while it has the keyboard, and the name in it taken as it goes.
+const otherModel = starter.querySelector(".other");
+function takeOtherModel() {
+  const name = otherModel.value.trim();
+  otherModel.hidden = true;
+  otherModel.value = "";
+  if (!name) return;
+  setPick("model", name);
+  drawStarter();
+}
+otherModel.addEventListener("blur", () => { if (document.activeElement !== otherModel) takeOtherModel(); }); // still active: the window lost the keyboard
 function otherModelKey(row, e) {
-  const other = e.target, name = other.value.trim();
-  if (e.key === "Enter" && !e.ctrlKey) { e.preventDefault(); if (name) setPick("model", name); other.hidden = true; drawStarter(); row.focus(); }
-  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); other.hidden = true; row.focus(); }
-  else if (e.key === "Enter" && e.ctrlKey && name) setPick("model", name); // and on to the start
+  if (e.key === "Enter" && !e.ctrlKey) { e.preventDefault(); row.focus(); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); otherModel.value = ""; row.focus(); }
 }
 
 // ---- the keyboard in the line and the first prompt; ctrl+enter starts from anywhere in the form, esc folds it away
@@ -6263,7 +6346,7 @@ $("start-line").addEventListener("keydown", (e) => {
     start.hl = Math.max(0, Math.min(start.shown.length - 1, start.hl + step));
     if (start.shown[start.hl]) pickProject(start.shown[start.hl]);
     drawStarter();
-  } else if (step > 0 && start.taken) { e.preventDefault(); toRow(takesProfile() ? "profile" : "host", 0); }
+  } else if (step > 0 && start.taken) { e.preventDefault(); toRow(ROWS[0], 0); }
   else if (e.key === "Tab" && !e.shiftKey && start.completing) { e.preventDefault(); complete(start.completing[0]); }
   else if (e.key === "Enter" && !e.ctrlKey) {
     e.preventDefault();
@@ -6279,6 +6362,8 @@ starter.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.ctrlKey && !e.altKey) { e.preventDefault(); startSession(); }
 });
 starter.querySelector(".go").onclick = () => startSession();
+// a press takes no keyboard: the model's field going at it would move the button from under the pointer before the click
+for (const b of starter.querySelectorAll(".foot button")) b.onmousedown = (e) => e.preventDefault();
 // a phone has no file to paste or drop: its own picker gives one, which goes in as a dropped file does
 const picker = starter.querySelector(".foot [type=file]");
 starter.querySelector(".upload").onclick = () => picker.click();
@@ -6301,7 +6386,8 @@ async function openStarter(repo = null) {
   if (card.open) return (card.open = false);
   card.open = true;
   Object.assign(start, { project: null, taken: false, hl: 0, typedDir: null, touched: new Set() });
-  $("start-line").value = "";
+  $("start-line").value = otherModel.value = "";
+  otherModel.hidden = true;
   $("start-projects").replaceChildren(); // a start submitted before the offers are read again finds no project picked
   say("");
   const hosts = answering(), at = start.at = acted, asked = start.asked = new Map(hosts.map((h) =>
@@ -6311,11 +6397,13 @@ async function openStarter(repo = null) {
   const offered = async (host) => {
     const o = await asked.get(host);
     if (!o || start.asked !== asked || !card.open) return;
+    if (!o.harnesses) return say(`${host} runs an older hub: update it to start a session there`, true);
     const pick = start.shown[start.hl]?.path;
     start.offers = new Map(hosts.flatMap((h) => (h === host ? [[h, o]] : start.offers.has(h) ? [[h, start.offers.get(h)]] : [])));
     mergeProjects();
     if (start.offers.size > 1 && (start.at !== at || acted !== at)) return findProjects(pick);
     Object.assign(start, { project: null, taken: false, hl: 0, typedDir: null, touched: new Set() });
+    otherModel.value = "";
     pickProject(null);
     findProjects();
     $("start-line").focus();
@@ -6336,18 +6424,19 @@ async function openStarter(repo = null) {
 // will be until the session lands there, its arrival washed; one the hub refused or that failed stays, in the alarm
 // colour, saying why. Nothing takes you to it.
 async function startSession() {
+  if (document.activeElement === otherModel) otherModel.closest(".pick").focus(); // which takes the name in it
   const profile = profileNamed(start.profile);
   if (!start.project) return say("not started: no project picked", true);
-  if (!profile) return say(`not started: ${start.host} offers no profile to start under`, true);
-  const s = { ask: newAsk(), host: start.host, project: start.project.path, shown: start.project.shown, profile: start.profile,
-    model: start.model, effort: start.effort, mode: start.mode, prompt: $("start-prompt").value,
+  if (takesProfile() && !profile) return say(`not started: ${start.host} offers no profile to start under`, true);
+  const s = { ask: newAsk(), host: start.host, project: start.project.path, shown: start.project.shown, harness: start.harness,
+    profile: takesProfile() ? start.profile : "", model: start.model, effort: start.effort, mode: start.mode, prompt: $("start-prompt").value,
     phase: null, unit: null, error: null };
   starts.set(s.ask, s);
   $("starter").open = false;
   $("start-prompt").value = "";
   render();
-  const answer = await post(s.host, "/api/start", { project: s.project, account: profile.dir, model: s.model, effort: s.effort,
-    mode: s.mode, prompt: s.prompt, ask: s.ask });
+  const answer = await post(s.host, "/api/start", { project: s.project, harness: s.harness, account: s.profile && profile.dir, model: s.model,
+    effort: s.effort, mode: s.mode, prompt: s.prompt, ask: s.ask });
   s.unit = answer.unit ?? s.unit;
   if (!answer.ok) { // its row back where its session's row took its place, the session having registered before it failed
     s.error = answer.unit ? answer.error : answer.pane ? `started, unconfirmed: ${answer.error}` : `not started: ${answer.error}`;
@@ -6359,15 +6448,17 @@ async function startSession() {
   if (hiddenAccounts.has(account)) toggleAccount(account);
   if (s.error && s.prompt.trim()) keepPrompt(s);
   render();
+  mayReloadTab();
 }
 const starts = new Map(); // ask -> a start under way or failed, as startSession made it
 const arrivals = new Map(); // unit -> when its start's row gave way to it, until its row's wash ends
-// A failed start's first prompt, typed nowhere: into its session's box where it has one, else kept on its row, for
-// start again to put in the form.
+// A failed start's first prompt, typed nowhere: into its session's box where it has one, below what you typed there since,
+// else kept on its row, for start again to put in the form.
 function keepPrompt(s) {
   if (s.unit && read.units.some((u) => u.unit === s.unit)) {
-    localStorage.setItem(draftKey(s.unit), s.prompt);
-    if (boxes.has(s.unit)) boxes.get(s.unit).area.value = s.prompt;
+    const box = boxOf(s.unit);
+    box.area.value = [box.area.value.trimEnd(), s.prompt].filter(Boolean).join("\n\n");
+    keepDraft(box, 0);
     s.kept = "its first prompt is in the session's box";
   }
 }
@@ -6391,7 +6482,7 @@ async function startAgain(s) {
   $("start-line").value = s.shown;
   findProjects();
   if (start.shown[0]?.path === s.project) takeProject(0);
-  for (const k of ["profile", "model", "effort", "mode"]) if (start[k] !== s[k]) setPick(k, s[k]);
+  for (const k of ["harness", ...(s.profile ? ["profile"] : []), "model", "effort", "mode"]) if (start[k] !== s[k]) setPick(k, s[k]);
   if (!prompt) $("start-prompt").value = s.prompt;
   else if (prompt !== s.prompt.trim()) say("the form holds another first prompt: this start's stays on its row");
   drawStarter();
@@ -6415,7 +6506,7 @@ async function toggleProfiles() {
   const fold = $("start-profiles");
   if (!$("starter").open) await openStarter();
   else if (!fold.hidden) return foldProfiles();
-  if (!takesProfile()) return say(`no profile to pick: ${runsOn(offer(), start.model).name} runs on its own sign-in`);
+  if (!takesProfile()) return say(`no profile to pick: ${harnessOf().name} runs on its own sign-in`);
   const row = (p, hidden) => el("div", { className: `profile${hidden ? " gone" : ""}` },
     inked(el("span", { className: "who", textContent: p.name }), p.colour), el("span", { className: "dir", textContent: tilde(p.dir, start.host) }),
     el("span", { className: "paths", textContent: p.paths.map((x) => tilde(x, start.host)).join(", ") || (p.default ? "every path no other profile owns" : "none") }),
@@ -6659,8 +6750,12 @@ $("page").querySelector(".next").onclick = () => stepPage(1);
 function startPhone(arrived) {
   const kept = !asked && history.state?.screen ? history.state : null;
   screen = kept?.screen ?? (asked && current ? "session" : "rail");
-  paged = kept?.page ?? (arrived ? { unit: arrived.group, url: arrived.url, title: shortTitle(arrived) } : paged);
+  paged = kept?.page ?? (arrived ? null : paged);
   history.replaceState(step(), "");
+  if (arrived && !kept) { // a step of its own, as any page opened over a screen: ✕ goes back from it
+    paged = { unit: arrived.group, url: arrived.url, title: shortTitle(arrived) };
+    history.pushState(step(), "");
+  }
   drawPhone();
 }
 
@@ -6825,20 +6920,24 @@ function newCode(ev, host) {
   mayReloadTab();
 }
 // What it waits on ends with an event here: a key typed or a box left (the search or a reply emptied, or blurred), the
-// start form closed, the hub answering a change, or a frame's pageFree.
+// start form closed, a start landed or its row dismissed, the hub answering a change or taking an answer of the queue's, or
+// a frame's pageFree.
 function mayReloadTab() {
   if (codeDue && !reloadTabWouldLose()) location.reload();
 }
 for (const type of ["input", "focusout"]) document.addEventListener(type, () => setTimeout(mayReloadTab), true); // once the focus has moved
 $("starter").addEventListener("toggle", mayReloadTab);
-// A search held, a reply being typed (its draft is kept, the keys typed during a reload are not), the start form open,
-// a change the hub has not answered, or a frame that says it would lose something.
+// A search held, a reply being typed (its draft is kept, the keys typed during a reload are not), the start form open, words
+// only this tab holds (an answer typed in the queue, a first prompt in the form or on the row of a start under way or
+// failed), a change the hub has not answered, or a frame that says it would lose something.
 function reloadTabWouldLose() {
   const typing = document.activeElement?.matches(".reply textarea") && document.activeElement.value;
   const frames = [...document.querySelectorAll("iframe")].some((f) => {
     try { return f.contentWindow.reloadWouldLose?.(); } catch { return false; } // a page on another origin cannot be asked
   });
-  return !!(typing || $("search").value || $("starter").open || [...pending].some((p) => p.answered === null || p.unsent) || frames);
+  const words = queueItems().some((i) => Q.drafts.get(i.id)?.trim()) || $("start-prompt").value.trim()
+    || [...starts.values()].some((s) => !s.error || (s.prompt.trim() && !s.kept));
+  return !!(typing || words || $("search").value || $("starter").open || [...pending].some((p) => p.answered === null || p.unsent) || frames);
 }
 
 // A member of a unit the tab does not lay out, for the note an agent's open of it earns.

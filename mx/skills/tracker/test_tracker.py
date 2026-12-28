@@ -681,14 +681,14 @@ def test_a_ticket_filed_whole_from_the_command_line_reads_back_what_it_was_given
     ticket(tickets, "one-flow")
     brief = "The importer guesses each column's type.\n\n```\n## not a heading, in a block\n```\n"
     (repo / "criteria.md").write_text("- [ ] Each column's type is shown\n- [ ] A wrong guess can be changed\n")
-    said = run(repo, "new", "map-columns", "--priority", "3", "--size", "XL", "--status", "open", "--needs-user", "--blocked-by", "one-flow",
+    said = run(repo, "new", "map-columns", "--priority", "3", "--size", "XL", "--status", "open", "--needs-user", "--blocked-by", "one-flow", "--unchecked",
                "--title", "Map the CSV's columns", "--brief", "-", "--criteria", "criteria.md", given=brief)
     assert said == Run(0, f"{tickets / 'map-columns.md'}\n", said.err), said.said
     read = json.loads(run(repo, "data", "map-columns").out)["tickets"][0]
     assert (read["status"], read["priority"], read["size"]) == ("open", 3, "XL")
     assert read["needs-user"] is True and read["blocked-by"] == ["one-flow"]
     assert read["title"] == "Map the CSV's columns"
-    assert read["brief"] == " ".join(brief.split()), "the brief, as data joins its lines"
+    assert read["brief"] == " ".join([*brief.split(), tr.UNCHECKED]), "the brief, as data joins its lines"
     assert [(c["text"], c["met"]) for c in read["criteria"]] == [
         ("Each column's type is shown", False), ("A wrong guess can be changed", False)]
     filed = (tickets / "map-columns.md").read_text()
@@ -720,6 +720,16 @@ def test_every_status_transition_the_tracker_defines_is_accepted_and_every_other
                 rule = said.split(f"{slug} {before} → {after}: ")[1]
                 assert len(rule.split()) > 6, f"the rule that forbids it is named: {said}"
             assert lamp.get(slug, "status") == (after if allowed else before)
+
+
+def test_a_ticket_nobody_has_looked_at_is_on_the_frontier_and_refused_a_claim_until_its_line_is_out(lamp: Project) -> None:
+    lamp.ticket("one-flow", f"## Brief\n\nThe lamp has a name.\n\n{tr.UNCHECKED}\n", status="open")
+    assert "one-flow" in lamp.frontier()[0], "it is not held back"
+    said = lamp.set("one-flow", "status=claimed")
+    assert "nobody has looked yet" in said and "`tracker drop`" in said and lamp.get("one-flow", "status") == "open"
+    assert lamp.set("one-flow", "priority=2") == ""
+    lamp.ticket("one-flow", "## Brief\n\nThe lamp has a name.\n", status="open")
+    assert lamp.set("one-flow", "status=claimed") == ""
 
 
 def test_done_waits_for_the_merge_of_what_the_ticket_built(lamp: Project) -> None:

@@ -263,6 +263,14 @@ _Avoid_: writer, summarizer, reviewer
 The one that reads a design question before the user does, knowing the question and its artefacts and nothing of the session's own work, and names the answers missing from it.
 _Avoid_: reviewer (a diff's), judge
 
+**Thread**:
+Something the user raised in a context, a wish, a question or an idea, that is neither finished nor taken back. Its home is where it stands once that context is gone: a ticket, an ADR, a file.
+_Avoid_: idea (one kind of thread), loose end, topic
+
+**Thread reader**:
+The one that reads a context as its handoff is picked up, and files a ticket for each of the user's threads that has no home.
+_Avoid_: critic, narrator, sweeper
+
 **Session plan**:
 The steps a session keeps of its own work: where it stands, and what waits on what.
 _Avoid_: todo list, backlog, plan (bare, where a ticket's plan could be meant)
