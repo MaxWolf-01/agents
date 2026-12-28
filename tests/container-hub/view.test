@@ -698,8 +698,8 @@ def entering_a_unit(w: World) -> None:
 def the_homepage_fills_the_main_area(w: World) -> None:
     """hub-homepage-by-project P3: with no session selected the main area holds the homepage, whatever else is shown."""
     v = w.view
-    check("the tab opens on the homepage, over the main area, showing the orchestrator's project",
-          (None, True, [["alpha", "1"]], ["alpha", [ORCHESTRATOR]]), (w.current(), w.at_home(), w.projects(), w.picked()))
+    settles("the tab opens on the homepage, over the main area, showing the orchestrator's project",
+            (None, True, [["alpha", "1"]], ["alpha", [ORCHESTRATOR]]), lambda: (w.current(), w.at_home(), w.projects(), w.picked()))
     w.enter()
     settles("going into a unit puts its pages where the homepage was", False, w.at_home)
     v.keyboard.press("Control+Alt+a")
@@ -1593,7 +1593,7 @@ def scheme_card(w: World) -> None:
     worn = lambda page=v: page.evaluate(f"""[document, {SIDEBAR_PAGE}.contentDocument].map((d) => {{
         const {{ theme, day, night }} = d.documentElement.dataset; return `${{theme}} ${{theme === "day" ? day : night}}` }})""")
     sample = lambda scheme, half: f'.scheme-card [aria-label="{scheme}, by {half}"]'
-    check("the tab and its session page start on the system's half of the day", ["day house"] * 2, worn())
+    settles("the tab and its session page start on the system's half of the day", ["day house"] * 2, reading(worn))
     v.click("#scheme")
     card = v.locator(".scheme-card").bounding_box()
     check("the card at the rail's foot is whole in the window", (True, True, True),
