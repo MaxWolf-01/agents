@@ -1609,17 +1609,21 @@ def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules
            'echo "skills: $(cd "$HOME/.gemini/config/plugins/mx/skills" && ls */SKILL.md | paste -sd" ")"\n'
            'echo "host: $(sed -n 2p "$HOME/HOST.md")"\n'
            'echo "login: $(cat "$HOME/.gemini/antigravity-cli/login")"\n'
+           'echo "model_runs_log: ${MODEL_RUNS_LOG-unset}"\n'
            'cat "$HOME/.gemini/config/agents/dispatch-worker.md" "$HOME/.gemini/config/hooks.json"\n')
 
-    run_worker(runner, claude=agy, harness="agy", DISPATCH_PLUGIN_DIR=str(plugin))
+    run_worker(runner, claude=agy, harness="agy", DISPATCH_PLUGIN_DIR=str(plugin), MODEL_RUNS_LOG=None)
 
     said = seen.read_text()
-    lines = dict(line.split(": ", 1) for line in said.splitlines()[:7])
+    lines = dict(line.split(": ", 1) for line in said.splitlines()[:8])
     assert "--dangerously-skip-permissions" in lines["args"] and "--agent dispatch-worker" in lines["args"], lines
     assert lines["gemini"] == "antigravity-cli config", lines
     assert lines["config"] == "agents hooks.json plugins" and lines["plugins"] == "mx", lines
     assert lines["skills"] == "testing/SKILL.md", lines
     assert (lines["host"], lines["login"]) == ("isolated: true", "the account"), lines
+    assert lines["model_runs_log"] == "unset", lines
+    logged = [json.loads(line) for line in (home / "logs/agent/runs.jsonl").read_text().splitlines()]
+    assert any(line["site"] == "worker" and line["ticket"] == "warm-preset" for line in logged), logged
     rules = (SKILL.parent / "session-page" / "RULES.md").read_text()
     asking = re.split(r"\n#{1,2} ", rules[rules.index("## What the user decides"):])[0].strip()
     assert (SKILL / "worker-prompt.md").read_text().strip() in said and asking in said
