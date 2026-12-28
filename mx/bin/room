@@ -56,6 +56,7 @@ YOUNG = 120  # seconds in which a thing counts as what it said it needs, since n
 LINE = 1  # heavy runs that may wait here before no worker starts here any more
 WAITING_FOR_MEMORY = 10  # percent of the last 10 s in which some task waited for memory
 WORKER = 0.6  # GiB a worker holds while it runs nothing heavy
+ORDER_LASTS = 600  # seconds
 LAST = 5  # runs that say what the next one needs
 LOOK = 5  # seconds between two looks at the machine: nothing tells when memory comes free
 SAMPLE = 2  # seconds between two readings of what a run holds: the kernel's own peak counts file cache, which it takes back when it wants
@@ -146,7 +147,8 @@ class SetOrder:
 
     JSON: {"first": [worker], "held": {worker: what it is held until}}, each worker as its tmux session is named. A held
     worker's heavy runs wait, and it does not start; the runs of one that is first go before all others, and nothing else
-    starts while one of them finds no room.
+    starts while one of them finds no room. An order lasts ten minutes, so that a hold ends where nobody is left to end it:
+    `queue run`, which gives it, gives it again before then.
     """
 
     def run(self, _: Sequence[str]) -> int:
@@ -510,6 +512,8 @@ def orders() -> dict[str, Order]:
     found = {}
     for path in DIR.glob("*.order"):
         with contextlib.suppress(OSError, ValueError):
+            if time.time() - path.stat().st_mtime > ORDER_LASTS:
+                continue
             said = json.loads(path.read_text())
             found[path.owner()] = Order(tuple(said["first"]), said["held"])
     return found
@@ -650,5 +654,5 @@ def span(seconds: float) -> str:
     return f"{seconds:.0f} s" if seconds < 90 else f"{seconds / 60:.0f} min"
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover: as started
     main()

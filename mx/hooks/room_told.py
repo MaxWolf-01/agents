@@ -22,5 +22,5 @@ def main() -> None:
         event.answer(context=said)
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover: as started
     main()

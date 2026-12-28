@@ -21,12 +21,13 @@ queue = bin_module("queue", "queue_command")  # `queue` is the standard library'
 hosts = queue.hosts
 HERE = hosts.here()
 FAR = "max@laptop"
+NO_ORDER = {"first": [], "held": {}}
 
 
 def reads(target: str, *, room: str | None = None, runs: tuple[str, ...] = (), state: str = "up", account: str | None = "personal",
           offers: tuple[str, ...] = (), pressure: float = 1, **said: object):
     """A machine as `hosts` reads it; <room> is why it takes no worker now."""
-    listed = {"worker": room, "battery": False, "now": [], "next": [], "running": 6, "threads": 12, "most": 24.0, "free": 14.0, **said}
+    listed = {"worker": room, "battery": False, "now": [], "next": [], "running": 6, "threads": 12, "most": 24.0, "free": 14.0, "order": NO_ORDER, **said}
     return hosts.Reading(target, target.split("@")[1], account, True, state, None, None, list(offers), None, None, pressure, [], None, None,
                          list(runs), listed if state == "up" else None)
 
@@ -35,8 +36,8 @@ def item(name: str, *, needs: tuple[str, ...] = (), source: str = HERE, command:
     return queue.Item(f"dispatch-lamp-{name}", 1000, source, "/w/lamp", "", "personal", needs, command)
 
 
-def waiting(*items) -> object:
-    return queue.State(waiting=items)
+def waiting(*items, **moves) -> object:
+    return queue.State(waiting=items, **moves)
 
 
 PC, XMG = reads("agent@pc", pressure=9), reads("agent@xmg19")
@@ -66,6 +67,61 @@ def test_a_worker_no_machine_could_ever_take_is_told_from_one_that_waits() -> No
     never, waits = item("a", needs=("gpu",)), item("b", needs=("gpu",))
     assert queue.turns(waiting(never), [PC, XMG]).never == (never,)
     assert queue.turns(waiting(waits), [PC, reads("agent@xmg19", state="unreachable")]).never == ()
+
+
+# --- in what order, once it was moved
+
+A, B, C = (f"dispatch-lamp-{one}" for one in "abc")
+
+
+@pytest.mark.parametrize(("moves", "readings", "start", "why"), [
+    pytest.param({"first": (B,)}, [XMG], ("b", "agent@xmg19"), {"a": "after the one before it", "b": "it starts"}, id="one that goes first starts before those that came earlier"),
+    pytest.param({"first": (B,)}, [reads("agent@xmg19", room="it is full"), reads("agent-hl@xmg19", account="helferline")], None,
+                 {"b": "xmg19: it is full", "a": "xmg19: it is full"}, id="where nothing has room each says so"),
+    pytest.param({"first": (A,), "only": {A: "pc"}}, [reads("agent@pc", room="it is full"), XMG], ("b", "agent@xmg19"),
+                 {"a": "pc: it is full", "b": "it starts"}, id="one that goes first keeps only the machines it may go to"),
+    pytest.param({"held": {A: "dispatch-yapit-training"}}, [XMG], ("b", "agent@xmg19"), {"a": "held until yapit-training is over", "b": "it starts"},
+                 id="one that is held lets the next one past"),
+    pytest.param({"only": {A: "pc"}}, [PC, XMG], ("a", "agent@pc"), {"a": "it starts", "b": "after the one before it"}, id="one tied to a machine starts there, however busy it is"),
+    pytest.param({"only": {A: "barn"}}, [XMG], ("b", "agent@xmg19"), {"a": "it may go to barn alone, which does not offer what it needs", "b": "it starts"},
+                 id="one tied to a machine that cannot take it says so"),
+])
+def test_a_move_changes_who_starts_next_and_where(moves: dict, readings: list, start: tuple[str, str] | None, why: dict[str, str]) -> None:
+    now = queue.turns(waiting(item("a"), item("b"), **moves), readings)
+    assert (now.start and (now.start[0].name.rpartition("-")[2], now.start[1])) == start
+    assert {name.rpartition("-")[2]: said for name, said in now.why.items()} == why
+
+
+def test_a_machine_kept_for_the_one_that_goes_first_starts_nothing_else() -> None:
+    gpu = item("a", needs=("gpu",))
+    now = queue.turns(waiting(gpu, item("b"), first=(A,)), [reads("agent@xmg19", offers=("gpu",))], {"agent@xmg19": "it turned the last worker away"})
+    assert now.start is None and now.why[B] == "xmg19: it turned the last worker away"
+    kept = queue.turns(waiting(gpu, item("b"), first=(A,)), [reads("agent@xmg19", offers=("gpu",), room="it is full"), reads("max@xmg19")])
+    assert kept.start is None and kept.why[B] == "xmg19: it is full; xmg19: lamp-a goes first"
+
+
+RUNS_A = reads("agent@xmg19", runs=(A,))
+SILENT = reads("agent@xmg19", state="unreachable")
+
+
+@pytest.mark.parametrize(("before", "readings", "stands"), [
+    pytest.param({"held": {B: A}}, [RUNS_A], True, id="what it waits for runs"),
+    pytest.param({"held": {B: A}, "seen": {A: "agent@xmg19"}}, [XMG], False, id="what it waits for ran and does not any more"),
+    pytest.param({"held": {B: A}, "seen": {A: "agent@xmg19"}}, [SILENT], True, id="nobody can say"),
+    pytest.param({"held": {B: A}, "seen": {A: "agent@xmg19"}}, [XMG, reads("agent@pc", state="unreachable")], False, id="a machine it never ran on says nothing"),
+    pytest.param({"held": {B: C}}, [XMG], True, id="what it waits for waits itself"),
+    pytest.param({"held": {A: C}, "seen": {A: "agent@xmg19"}}, [XMG], False, id="the held one is over itself"),
+    pytest.param({"held": {B: 500.0}}, [XMG], True, id="its time has not come"),
+    pytest.param({"held": {B: 300.0}}, [XMG], False, id="its time has come"),
+    pytest.param({"first": (A,)}, [RUNS_A], True, id="one that goes first runs"),
+    pytest.param({"first": (A,), "seen": {A: "agent@xmg19"}}, [XMG], False, id="and once it is over does not"),
+    pytest.param({"only": {B: "pc"}}, [XMG], True, id="one tied to a machine waits"),
+    pytest.param({"only": {A: "pc"}}, [RUNS_A], False, id="and once it started is tied no more"),
+])
+def test_a_move_stands_until_what_it_names_is_over(before: dict, readings: list, stands: bool) -> None:
+    after = queue.settled(waiting(item("b"), item("c"), **before), readings, 400)
+    assert bool(after.first or after.held or after.only) == stands
+    assert queue.settled(after, readings, 400) == after, "a second look finds nothing to change"
 
 
 # --- what becomes of a start
@@ -98,6 +154,14 @@ def machines(monkeypatch: pytest.MonkeyPatch) -> Callable:
         monkeypatch.setattr(queue, "start", start)
         return starts
     return given
+
+
+@pytest.fixture
+def told(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict]]:
+    """What each machine is told of the order."""
+    told = []
+    monkeypatch.setattr(queue, "tell", lambda target, order: told.append((target, order)))
+    return told
 
 
 def test_a_worker_leaves_the_queue_as_it_starts_and_its_wait_says_where(home: Path, machines: Callable, capsys: pytest.CaptureFixture[str]) -> None:
@@ -169,6 +233,79 @@ def test_one_that_starts_is_not_dropped_and_a_name_that_fits_two_is_refused(home
     assert "hub may be dispatch-barn-hub or dispatch-lamp-hub" in capsys.readouterr().err
 
 
+def test_a_move_reaches_the_machines_and_is_taken_back_once_it_is_over(
+        home: Path, machines: Callable, told: list, capsys: pytest.CaptureFixture[str]) -> None:
+    training = reads("agent@pc", runs=("dispatch-yapit-training",))
+    put(item("a"), item("b"))
+    machines([training, XMG], 0)
+    assert queue.Hold(("a", "b"), until="training").run([]) == 0
+    assert capsys.readouterr().out == "hold   lamp-a until yapit-training is over\nhold   lamp-b until yapit-training is over\n"
+    held = {"first": [], "held": {A: "yapit-training is over", B: "yapit-training is over"}}
+    assert not queue.one_look() and sorted(told) == [("agent@pc", held), ("agent@xmg19", held)]
+
+    told.clear()
+    starts = machines([reads("agent@pc", order=held), XMG], 0)
+    assert queue.one_look() and starts == [("a", "agent@pc")]
+    assert told == [("agent@pc", NO_ORDER)] and queue.load().held == {}
+
+
+def test_a_worker_that_runs_can_go_first_and_be_let_go(home: Path, machines: Callable, told: list, capsys: pytest.CaptureFixture[str]) -> None:
+    machines([RUNS_A, reads("agent@pc", runs=(B,))])
+    assert queue.First(("b", "a")).run([]) == 0 and queue.load().first == (B, A) and (home / "queue/open").exists()
+    assert queue.Hold(("a",), until="b").run([]) == 0 and queue.load().first == (B,)
+    assert queue.First(("a",)).run([]) == 0 and (queue.load().first, queue.load().held) == ((A, B), {})
+    capsys.readouterr()
+    assert queue.Go(("a", "b")).run([]) == 0 and capsys.readouterr().out == "no move stands\n"
+    assert queue.load() == queue.State() and not (home / "queue/open").exists()
+
+
+def test_a_worker_that_started_first_goes_on_going_first(home: Path, machines: Callable, told: list) -> None:
+    put(item("a"))
+    machines([XMG], 0)
+    queue.First((A,)).run([])
+    assert queue.one_look() and queue.load().first == (A,)
+    machines([RUNS_A])
+    assert not queue.one_look() and queue.load().first == (A,)
+    machines([XMG])
+    assert not queue.one_look() and queue.load().first == ()
+
+
+@pytest.mark.parametrize(("move", "says"), [
+    (queue.First(("nosuch",)), "no worker nosuch waits or runs (have: lamp-a lamp-b)"),
+    (queue.Hold(("a",), until="nosuch"), "no worker nosuch waits or runs (have: lamp-a lamp-b)"),
+    (queue.Hold(("a",), until="a"), "lamp-a would wait for itself"),
+    (queue.Hold(("b",), until="a"), "lamp-b would wait for itself"),
+    (queue.Only(("b",), on="xmg19"), "no worker b waits (have: lamp-a)"),
+    (queue.Only(("a",), on="barn"), "no machine barn runs workers (have: xmg19)"),
+], ids=["nobody", "until nobody", "itself", "in a circle", "it runs already", "no such machine"])
+def test_a_move_that_cannot_hold_is_refused(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+                                            move: object, says: str) -> None:
+    put(item("a"))
+    machines([reads("agent@xmg19", runs=(B,))])
+    monkeypatch.setattr(hosts, "machines", lambda: [{"name": "xmg19", "workers": [{"user": "agent"}]}, {"name": "phone"}])
+    queue.Hold(("a",), until="b").run([])
+    before = queue.load()
+    with pytest.raises(SystemExit) as refused:
+        move.run([])
+    assert refused.value.code == 2 and says in capsys.readouterr().err and queue.load() == before
+
+
+def test_a_worker_is_tied_to_a_machine_until_it_is_let_go(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+    put(item("a"))
+    machines([PC, XMG])
+    monkeypatch.setattr(hosts, "machines", lambda: [{"name": "pc", "workers": [{"user": "agent"}]}])
+    assert queue.Only(("a",), on="pc").run([]) == 0 and queue.load().only == {A: "pc"}
+    assert queue.Go(("a",)).run([]) == 0 and queue.load().only == {}
+
+
+def test_a_hold_until_a_time_ends_the_next_time_the_clock_shows_it(home: Path, machines: Callable) -> None:
+    put(item("a"))
+    machines([XMG])
+    queue.Hold(("a",), until="07:30").run([])
+    end = queue.load().held[A]
+    assert 0 < end - time.time() <= 86400 and time.strftime("%H:%M", time.localtime(end)) == queue.load().until(A) == "07:30"
+
+
 def test_what_left_a_week_ago_is_forgotten() -> None:
     old, new = (queue.Ended(at, 0, "") for at in (0, queue.REMEMBERED + 5))
     assert set(queue.left(replace(waiting(), ended={"old": old}), "new", new).ended) == {"new"}
@@ -195,10 +332,146 @@ def test_the_view_shows_each_machine_and_what_each_worker_waits_for(monkeypatch:
     said = queue.as_data(state, readings, True)
     assert (said["runs"], said["starting"], [one["why"] for one in said["waiting"]]) == (
         True, "dispatch-lamp-a", ["starting on agent@pc", "xmg19: 2 heavy runs wait here already; laptop: unreachable"])
+    moved = replace(state, first=("dispatch-lamp-later",), only={A: "pc"})
+    assert queue.as_text(moved, readings, True, 1120).splitlines()[-6:] == [
+        "  1  lamp-later   2 min   xmg19: 2 heavy runs wait here already; laptop: unreachable", "  2  lamp-a       2 min   starting on agent@pc",
+        "", "moves", "  first  lamp-later", "  only   lamp-a on pc"]
     assert queue.as_text(queue.State(), [XMG], False, 0).endswith("\nnothing waits to start")
 
 
 # --- the command
+
+
+@pytest.fixture
+def listed(home: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Path]:
+    """Writes the machines list, with this machine keeping the queue unless told otherwise."""
+    monkeypatch.setattr(hosts, "MACHINES", home / "machines.json")
+    monkeypatch.delenv("QUEUE_HERE", raising=False)
+
+    def write(**keeper: str) -> Path:
+        machines = [{"name": os.uname().nodename, "ssh": "self", "queue": str(BIN / "queue"), **keeper}, {"name": "laptop", "ssh": "lap"}]
+        hosts.MACHINES.write_text(json.dumps(machines))
+        return home
+    return write
+
+
+def test_the_command_acts_on_the_queues_machine_and_goes_there_from_any_other(
+        listed: Callable, monkeypatch: pytest.MonkeyPatch, in_process: Callable, machines: Callable) -> None:
+    went = []
+    monkeypatch.setattr(queue.subprocess, "call", lambda command: went.append(command[-2:]) or 255)
+    machines([XMG])
+    assert in_process(queue.main).returncode == 4, "no list"
+    listed()
+    assert "nothing waits to start" in in_process(queue.main).stdout and json.loads(in_process(queue.main, "--json").stdout)["waiting"] == []
+    assert in_process(queue.main, "add", "dispatch-lamp-a").returncode == 2 and went == []
+
+    listed(name="pc", ssh="pc")
+    gone = in_process(queue.main, "add", "dispatch-lamp-a", "--agent", "/s", "--", "start", "a b")
+    assert (gone.returncode, gone.stderr) == (255, "queue: pc, which keeps the queue, does not answer\n")
+    at = f"{BIN / 'queue'}"
+    assert went == [["pc", f"env QUEUE_HERE=1 {at} add dispatch-lamp-a --agent /s --source {HERE} --at {os.getcwd()} --agent /s -- start 'a b'"]]
+    in_process(queue.main, "wait", "a")
+    assert went[1:] == [["pc", f"env QUEUE_HERE=1 {at} wait a"]]
+    monkeypatch.setattr(queue.subprocess, "call", lambda command: 5)
+    assert in_process(queue.main, "wait", "a").returncode == 5
+    monkeypatch.setenv("QUEUE_HERE", "1")
+    assert in_process(queue.main, "wait", "a").returncode == 3 and len(went) == 2, "one that came over ssh goes no further"
+
+
+def test_a_worker_is_started_from_where_it_was_asked_for(listed: Callable) -> None:
+    listed()
+    assert queue.words(item("a"), "agent@pc") == ["start", "agent@pc"]
+    assert queue.words(replace(item("a", source=FAR), agent="/run/s", command=("start", "{}", "a b")), "agent@pc")[-2:] == [
+        "lap", "cd /w/lamp && SSH_AUTH_SOCK=/run/s start agent@pc 'a b'"]
+    assert queue.words(item("a", source="max@barn"), "agent@pc")[-2] == "max@barn"
+
+
+def test_the_service_starts_what_waits_until_nothing_is_left(home: Path, monkeypatch: pytest.MonkeyPatch, machines: Callable) -> None:
+    monkeypatch.undo()
+    monkeypatch.setattr(queue, "DIR", home / "queue")
+    waits, looks = [], iter([[reads("agent@xmg19", room="it is full")], [XMG], [XMG]])
+    put(item("a"), item("b"))
+    starts = machines([XMG], 0, 0)
+    monkeypatch.setattr(queue, "look", lambda: next(looks))
+    monkeypatch.setattr(queue.Watch, "wait", lambda self, seconds: waits.append((seconds, queue.at_work())))
+    assert not queue.at_work() and not queue.at_work(within=0.1)
+    assert queue.Starter().run([]) == 0
+    assert (starts, waits, queue.at_work()) == ([("a", "agent@xmg19"), ("b", "agent@xmg19")], [(queue.LOOK, True)], False)
+
+
+def test_a_second_service_leaves_the_queue_to_the_first(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    put(item("a"))
+    monkeypatch.setattr(queue.time, "sleep", lambda seconds: None)
+    with open(home / "queue/run.lock", "a") as lock:
+        queue.fcntl.flock(lock, queue.fcntl.LOCK_EX)
+        assert queue.Starter().run([]) == 0
+    assert len(queue.load().waiting) == 1
+
+
+def test_a_wait_ends_at_the_change_it_waits_for_or_once_nobody_reads_it(home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    put(item("a"))
+    ends = iter([lambda: queue.leave(A, 0, "lamp-a started on agent@pc"), lambda: None])
+    seen = queue.Watch(queue.DIR)
+    put(item("a"), item("b"))
+    assert seen.wait(0) == "changed"
+    real = queue.Watch.wait
+    monkeypatch.setattr(queue.Watch, "wait", lambda self, seconds: (next(ends)(), real(self, 1))[1])
+    assert queue.Wait("a").run([]) == 0 and capsys.readouterr().out == "lamp-a started on agent@pc\n"
+    monkeypatch.setattr(queue.Watch, "wait", lambda self, seconds: "nobody reads")
+    assert queue.Wait("b").run([]) == 1
+
+
+def test_a_watch_whose_reader_is_gone_says_so(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    reader, writer = os.pipe()
+    kept = os.dup(1)
+    os.dup2(writer, 1)
+    try:
+        watch = queue.Watch(queue.DIR)
+        os.close(writer)
+        os.close(reader)
+        assert watch.wait(5) == "nobody reads"
+    finally:
+        os.dup2(kept, 1)
+        os.close(kept)
+
+
+def test_what_is_dropped_while_the_machines_are_asked_does_not_start(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+    put(item("a"), item("b"))
+    starts = machines([XMG], 0)
+    turns = queue.turns
+
+    def dropped_meanwhile(*args: object) -> object:
+        now = turns(*args)
+        if now.start and now.start[0].name == A:
+            queue.Drop("a").run([])
+        return now
+    monkeypatch.setattr(queue, "turns", dropped_meanwhile)
+    assert queue.one_look() and starts == [("b", "agent@xmg19")]
+
+
+def test_a_move_nobody_carries_out_says_so(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    put(item("a"))
+    machines([XMG])
+    monkeypatch.setattr(queue, "at_work", lambda within=0: False)
+    assert queue.First(("a",)).run([]) == 0 and "nothing carries this out" in capsys.readouterr().err
+    assert queue.Add("dispatch-lamp-b").run(["start"]) == 0 and "nothing starts it" in capsys.readouterr().err
+
+
+def test_the_machines_are_read_as_hosts_reads_them(listed: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+    listed(workers=[{"user": "agent", "account": "personal"}])
+    monkeypatch.setattr(hosts, "probe", lambda entry: hosts.Answer({}))
+    assert [(r.target, r.state) for r in queue.look()] == [(f"agent@{os.uname().nodename}", "unreachable")]
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_start_that_hangs_or_cannot_run_ends_and_says_so(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(queue, "START_LASTS", 0.3)
+    here = replace(item("a"), at=str(home))
+    code, said = queue.start(replace(here, command=("sh", "-c", "echo setting up; exec sleep 60")), "agent@pc")
+    assert code == 124 and said.startswith("setting up\nqueue: stopped after 0.3 s\n(")
+    code, said = queue.start(replace(here, command=("nosuch",)), "agent@pc")
+    assert code == 127 and "No such file or directory: 'nosuch'" in said
 
 
 SSH = """#!/usr/bin/env bash
@@ -206,8 +479,17 @@ while [[ $1 == -o ]]; do shift 2; done
 target=$1; shift
 echo "$target $*" >> "$SCRATCH/ssh.calls"
 [ "$target" = gone ] && exit 255
-[ "$*" = "bash -s" ] && { cat > /dev/null; [ "$target" = "$TAKES" ] && printf 'held=0\\nslots=2\\nmemtotal_kb=9000000\\nmemavail_kb=9000000\\npressure=1\\n'; exit 0; }
+[ "$*" = "bash -s" ] && { cat > /dev/null; [ "$target" = "$TAKES" ] && printf 'memtotal_kb=9000000\\nmemavail_kb=9000000\\npressure=1\\nroom=%s\\n' "$(room list --json)"; exit 0; }
 exec bash -c "$*"
+"""
+
+
+# `room` on that machine: an order is a line of `orders`, and the last one is the order it lists.
+ROOM = """#!/usr/bin/env bash
+orders=$SCRATCH/orders
+if [ "$1" = order ]; then { cat; echo; } >> "$orders"; exit; fi
+order=$(tail -n1 "$orders" 2>/dev/null)
+echo "{\\"worker\\": null, \\"battery\\": false, \\"now\\": [], \\"next\\": [], \\"order\\": ${order:-null}, \\"running\\": 1, \\"threads\\": 2, \\"most\\": 8, \\"free\\": 8}"
 """
 
 
@@ -224,6 +506,9 @@ def test_a_worker_asked_for_on_another_machine_starts_from_there_once_there_is_r
     env = {**{k: v for k, v in os.environ.items() if "TOKEN" not in k}, "PATH": f"{tmp_path}:{os.environ['PATH']}", "SCRATCH": str(tmp_path),
            "MACHINES_FILE": str(machines), "QUEUE_DIR": str(tmp_path / "queue"), "TAKES": f"agent@{keeper['name']}"}
     (tmp_path / "lamp").mkdir()
+    # What this machine has free is no matter of the check's.
+    (tmp_path / "room").write_text(ROOM)
+    (tmp_path / "room").chmod(0o755)
 
     def run(*args: str, **also: str) -> subprocess.CompletedProcess:
         return subprocess.run([BIN / "queue", *args], cwd=tmp_path / "lamp", env=env | also, capture_output=True, text=True, timeout=60)
@@ -235,9 +520,12 @@ def test_a_worker_asked_for_on_another_machine_starts_from_there_once_there_is_r
     assert (tmp_path / "ssh.calls").read_text().startswith("keeper env QUEUE_HERE=1 "), "it went there, and once"
     machines.write_text(json.dumps([keeper, laptop]))
     waits = subprocess.Popen([BIN / "queue", "wait", "hub", "--deadline", "50"], env=env, stdout=subprocess.PIPE, text=True)
+    assert "first  lamp-hub" in run("first", "hub").stdout
     ran = run("run")
     assert ran.returncode == 0, ran
     assert waits.communicate(timeout=30)[0].startswith("lamp-hub started on agent@") and waits.returncode == 0
+    orders = [json.loads(line) for line in (tmp_path / "orders").read_text().splitlines()]
+    assert orders == [{"first": ["dispatch-lamp-hub"], "held": {}}, NO_ORDER], "told as it waits, and told again once it is over"
     assert (tmp_path / "lamp/started").read_text() == f"agent@{keeper['name']} {tmp_path / 'lamp'}\n"
 
     machines.write_text(json.dumps([{**keeper, "name": "keeper", "ssh": "gone"}]))

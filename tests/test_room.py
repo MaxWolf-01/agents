@@ -188,7 +188,7 @@ def test_a_run_is_listed_while_its_process_holds_it_and_gone_once_none_does(kept
 
 
 def test_a_run_waits_for_its_turn_says_what_for_and_starts(kept: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
-    free = iter([3, 3, 20])
+    free = iter([3, 4, 4, 20])
     monkeypatch.setattr(room, "memory", lambda: (22, next(free)))
     waited = []
     monkeypatch.setattr(room.time, "sleep", waited.append)
@@ -197,9 +197,17 @@ def test_a_run_waits_for_its_turn_says_what_for_and_starts(kept: Path, monkeypat
         room.wait_for_room(mine, entry)
         assert [run.started is not None for run in room.entries()] == [True]
     said = capsys.readouterr().err.splitlines()
-    assert len(waited) == 2 and len(said) == 2, "one line as it begins to wait, one as it starts"
+    assert len(waited) == 3 and len(said) == 2, "one line as it begins to wait, one as it starts"
     assert said[0] == "room: make test waits for room: 0.2G is free for it, and it needs 4G. `room list` shows what runs heavy here and what comes next."
     assert said[1].startswith("room: make test starts, after ")
+
+
+def test_a_run_that_finds_room_at_once_says_nothing(kept: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    monkeypatch.setattr(room, "memory", lambda: (22, 20))
+    mine = room.asked_for(room.Run(), ["make", "test"], XMG19, "lamp")
+    with room.entered(mine) as entry:
+        room.wait_for_room(mine, entry)
+    assert capsys.readouterr().err == ""
 
 
 def test_the_list_says_what_runs_heavy_what_comes_next_and_why(kept: Path, monkeypatch: pytest.MonkeyPatch, in_process: Callable) -> None:
@@ -228,6 +236,10 @@ def test_a_worker_is_let_in_counts_as_young_and_a_held_one_is_not(kept: Path, in
     refused = in_process(room.main, "admit", "dispatch-lamp-b")
     assert refused.returncode == 3 and refused.stderr.endswith("held until the training is over\n")
     assert json.loads(in_process(room.main, "list", "--json").stdout)["order"] == {"first": [], "held": {"dispatch-lamp-b": "the training is over"}}
+    # Nobody gave it again.
+    given = next(room.DIR.glob("*.order"))
+    os.utime(given, (time.time() - room.ORDER_LASTS - 1,) * 2)
+    assert in_process(room.main, "admit", "dispatch-lamp-b").returncode == 0
 
 
 @pytest.mark.parametrize("command", [["list"], ["admit", "dispatch-lamp-a"], ["order"]])
@@ -371,6 +383,16 @@ def test_a_heavy_run_ends_with_the_worker_that_started_it(env: dict[str, str], t
     subprocess.run(["systemctl", "--user", "stop", unit], check=True)
     worker.wait(60)
     assert subprocess.run(["systemctl", "--user", "is-active", scope], capture_output=True, text=True).stdout.strip() == "inactive"
+
+
+@pytest.mark.parametrize(("said", "answer"), [("room: the kernel ended a process here\n", "room: the kernel ended a process here"), ("", None)])
+def test_the_hook_hands_its_agent_what_room_says_of_its_cgroup(
+        monkeypatch: pytest.MonkeyPatch, in_process: Callable, said: str, answer: str | None) -> None:
+    hook = bin_module("room_told.py", "room_told", BIN.parent / "hooks")
+    monkeypatch.setattr(hook.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 0, said))
+    event = {"hook_event_name": "PostToolBatch", "session_id": "s", "transcript_path": "/dev/null", "cwd": "/", "tool_calls": []}
+    out = in_process(hook.main, stdin=json.dumps(event)).stdout
+    assert (json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else None) == answer
 
 
 @pytest.mark.full_path

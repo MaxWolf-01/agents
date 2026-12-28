@@ -193,6 +193,11 @@ _Avoid_: slot, capacity
 The workers of every machine that have not started yet, in the order they start, kept on one machine.
 _Avoid_: merge queue (`mq`), backlog
 
+**Move**:
+A change to the order of the queue, by the hypervisor or a person: a worker first, held, on one machine only, or let go.
+A move ends by itself once what it names is over.
+_Avoid_: priority, override
+
 ### Drain
 
 **Drain**:
