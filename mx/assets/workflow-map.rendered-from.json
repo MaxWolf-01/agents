@@ -1,9 +1,11 @@
 {
   "renderer": "docs/figures/render.py",
   "sources": {
-    "docs/figures/render.py": "9446b96c60b0de64b36c88999d1a0101cdce8c44770cfd26adaba3f1d8ce36b9",
+    "docs/figures/render.py": "616c0115d0cbbad8ef867e4e03703c5b6f274fb718dd792e5cad99b66ce89810",
     "docs/figures/workflow-map.html": "bad43e987a0a62e8086c988b61a7aaea728a994026e9368f5f9bf037b94b2a13",
-    "mx/skills/show/house-style/tokens.css": "cd3047e4158d609785c60350e4db32b85138fa1f579b37508f493775e97c169c",
+    "mx/skills/show/house-style/tokens.css": "2d94c0b53408377b411565a8c0c476043180968bad4619bc5f78e75c44257d59",
+    "mx/skills/show/house-style/schemes/house-day.css": "366a17e05a0c9cda2c8d5fa0be9f1e9dcc45b7b869571dba8f2aaf73f4ce7f13",
+    "mx/skills/show/house-style/schemes/house-night.css": "f0e9fcd4998c713bb819d2c355274306f07787d0bc676891fe5f69169a7d14c0",
     "mx/skills/show/fonts/fonts.css": "e3b0348a813ac494fdac84a783133aff8a8de66d5e2373e03971d38746b9c244",
     "mx/skills/show/fonts/ibm-plex-mono-latin-400-normal.woff2": "08949f728dc52d528e69b1667d15c89a5686a4ee9a296ff90983985f99c380f7",
     "mx/skills/show/fonts/ibm-plex-mono-latin-500-normal.woff2": "01d285447409c8a588692162439a038b8cbd7871309ee20267b0d2d91c6e8e22",

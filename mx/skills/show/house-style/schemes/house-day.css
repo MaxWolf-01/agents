@@ -1,0 +1,26 @@
+/* House, by day: parchment under brown ink, moss for what can be acted on. */
+:where(:root), [data-day="house"] {
+  --day-ground: #f4e4cd;
+  --day-ground-2: #eddabe;
+  --day-over: #f4e4cd;
+  --day-edge: #cfbca3;
+
+  --day-faint: #675f59;
+  --day-muted: #5e5650;
+  --day-body: #37261d;
+  --day-strong: #22140b;
+
+  --day-accent: #426724;
+  --day-accent-2: #674806;
+  --day-add: #59653f;
+  --day-del: #77443e;
+
+  --day-red: #77443e;
+  --day-orange: #825642;
+  --day-yellow: #5c5034;
+  --day-green: #59653f;
+  --day-cyan: #466662;
+  --day-blue: #39506e;
+  --day-purple: #4b4268;
+  --day-magenta: #6f4258;
+}

@@ -24,7 +24,7 @@ Vocabulary: `.scratch/` → `agent/`, `/skill` → `/mx:skill`, `docs/adr/` → 
 
 ### Mapping (mx ← upstream)
 
-Same-named: grilling, code-review, codebase-design, diagnosing-bugs, improve-codebase-architecture, prototype, research, handoff, wait-what, to-questionnaire, wizard, writing-for-agents.
+Same-named: grilling, code-review, codebase-design, diagnosing-bugs, improve-codebase-architecture, prototype, research, handoff, wait-what, to-questionnaire, writing-for-agents.
 
 Dissolved:
 - implement → the worker contract in `mx/skills/dispatch/worker-prompt.md`, which every ticket worker starts with; upstream changes to implement's process map onto that prompt, its review hand-off onto code-review.
@@ -37,6 +37,7 @@ Dissolved:
 Renamed:
 - testing ← tdd (red-green is no longer the frame: upstream changes to tdd's loop map onto diagnosing-bugs' regression test, its test-quality material onto `code-review/TEST-SMELLS.md`)
 - domain-modelling ← domain-modeling
+- walkthrough ← wizard (the agent walks the user through in the chat; a script only where no agent is there, so upstream changes to the template map onto nothing)
 - tracker ← the one-file-per-ticket local tracker conventions (upstream folded these into setup-matt-pocock-skills)
 
 Everything else upstream is unadopted; flag interesting new skills, don't auto-adopt them.

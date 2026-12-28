@@ -257,7 +257,7 @@ def test_a_subscription_that_cannot_be_read_is_named_as_unread_with_why(laptop, 
 
 @pytest.mark.starts_process
 def test_no_clawd_and_one_that_never_answers_read_as_unread(laptop, monkeypatch) -> None:
-    assert pick_model.read_subscriptions() == ({}, "clawd is not on PATH here")
+    assert pick_model.read_subscriptions() == ({}, "no clawd on PATH here, which reads what a subscription has left")
     clawd(laptop, "read never < /dev/zero")
     monkeypatch.setattr(pick_model, "QUOTA_WITHIN", 0)
     assert "did not answer within" in pick_model.read_subscriptions()[1]
@@ -313,3 +313,4 @@ def test_a_review_goes_to_the_family_this_session_is_not(laptop) -> None:
     model = lambda **env: json.loads(pick(laptop, "review", "--runs", "gated", "--json", **env).stdout)["model"]
     assert model(CLAUDE_CODE_SESSION_ID="s") == NEON
     assert model(CLAUDE_CODE_SESSION_ID="", ANTIGRAVITY_CONVERSATION_ID="c") == OPUS
+    assert model(CLAUDE_CODE_SESSION_ID="", MX_PI_PID="1", TMUX_PANE="") == NEON, "pi runs either family, so the first listed"

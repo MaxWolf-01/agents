@@ -52,6 +52,7 @@ const DENIED = [
 	".gemini/antigravity-cli/antigravity-oauth-token",
 	".dotfiles/secrets/creds",
 	".local/share/hypervisor/pi",
+	".local/share/hypervisor/optchat",
 ];
 /** The hypervisor's store, where it lies unless `$HV_STORE` moves it. */
 const STORE = ".local/share/hypervisor";
@@ -69,6 +70,7 @@ const READABLE = [
 	".gemini/antigravity-cli/settings.json",
 	".dotfiles/secrets/readme.md",
 	".dotfiles/secrets/creds-old.md",
+	".local/share/hypervisor/talks/one.jsonl",
 ];
 /** Symlinks in the open part of home, from the link to its target. */
 const LINKS: Record<string, string> = {

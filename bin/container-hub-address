@@ -37,6 +37,9 @@ from typing import Annotated
 import tyro
 from tyro.extras import SubcommandApp
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mx/skills/show"))
+from house_css import house_tokens  # noqa: E402
+
 app = SubcommandApp()
 
 DOMAIN = "hub.mwolf.dev"
@@ -44,7 +47,6 @@ HERE = Path(__file__).resolve().parent
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 MACHINES = Path(os.environ.get("MACHINES_FILE") or CONFIG / "machines.json")
 PAGE = HERE / "container-hub-address.html"
-TOKENS = HERE.parent / "mx/skills/show/house-style/tokens.css"
 HUB = "https://{name}.tail710178.ts.net:8377/"
 """Where `tailscale serve` puts a host's hub (the dotfiles' nix/home/container-hub.nix, which holds the port)."""
 WRANGLER = ["with-secrets", "cloudflare-mwolf-dev-workers", "npx", "--yes", "wrangler@4.140.0"]
@@ -74,7 +76,7 @@ def build(out: Annotated[Path, tyro.conf.Positional]) -> None:
     """
     hubs = [{"name": h["name"], "url": HUB.format(name=h["name"])} for h in hosts()]
     # a "</" in the data would end the script element it sits in
-    page = PAGE.read_text().replace("__TOKENS__", TOKENS.read_text()).replace("__HUBS__", json.dumps(hubs).replace("</", "<\\/"))
+    page = PAGE.read_text().replace("__TOKENS__", house_tokens()).replace("__HUBS__", json.dumps(hubs).replace("</", "<\\/"))
     (out / "public").mkdir(parents=True, exist_ok=True)
     (out / "public" / "index.html").write_text(page)
     (out / "public" / "_headers").write_text(HEADERS)

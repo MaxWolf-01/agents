@@ -169,13 +169,12 @@ replaced() {
         "$( (on A list-sessions -F 'A #S'; on B list-sessions -F 'B #S') | grep -v viewer | paste -sd,)"
 }
 
-# A shell that never runs the line typed into it.
+# A pane that never gets to the job's runner: what its shell reads first, by the server's environment, does not return.
 failed_start() {
     servers failed none
     local before
-    printf '#!/bin/sh\nexec sleep 600\n' > "$pair/deaf"
-    chmod +x "$pair/deaf"
-    on A set-option -g default-shell "$pair/deaf"
+    echo 'exec sleep 600' > "$pair/deaf"
+    on A set-environment -g BASH_ENV "$pair/deaf"
     bystander B deaf
     before=$(sessions)
     from none A none "$job" run deaf -- true 2>/dev/null
