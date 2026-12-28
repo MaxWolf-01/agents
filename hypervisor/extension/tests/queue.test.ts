@@ -218,6 +218,21 @@ test("what comes after a ranking is gathered and ranked 50 minutes after it, or 
 	assert.deepEqual(hub.failures, []);
 });
 
+test("a ranking asked for and not yet begun stays due since the same moment, however often the hub is looked at", async (t) => {
+	let reads = 0;
+	const hub = await ranked(t, { get "/api/hub"() { reads++; return index([ASKS[0]]); } });
+	await hub.start();
+	await hub.pinged();
+	hub.time.pass(MINUTE);
+	for (const look of [1, 2]) {
+		const before = reads;
+		hub.tell("disk");
+		assert.ok(await until(() => reads > before), `look ${look}: it starts once the one before it is done`);
+	}
+	assert.equal(hub.state().next, NOW / 1000);
+	assert.deepEqual(await hub.took(), toJudge("1 of 1"));
+});
+
 test("a ranking max asks for counts as one: what comes after it waits its 50 minutes, across a new start of the hypervisor too", async (t) => {
 	const hub = await ranked(t, { "/api/hub": index([ASKS[0]]) });
 	const { time, store } = hub;

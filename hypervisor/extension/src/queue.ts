@@ -274,7 +274,8 @@ export function watchQueue(config: HubConfig, store: string, inbox: Inbox, faile
 			const key = (item: Item) => [item.id, item.version, item.judged?.at].join(" ");
 			if (begun) for (const item of unjudged) left.add(key(item));
 			begun = false;
-			due = unjudged.some((item) => !left.has(key(item))) ? Math.max(now, last + EVERY_MS) : Infinity;
+			// One that is due stays due since the same moment, or each look would write another one down, which the hub tells on as a change to look at.
+			due = unjudged.some((item) => !left.has(key(item))) ? Math.min(due, Math.max(now, last + EVERY_MS)) : Infinity;
 			if (due <= now && !asked) {
 				asked = true;
 				await inbox.post({ at: new Date(now).toISOString(), from: ASKS_RANKING, text: `${unjudged.length} of ${queue.items.length} to judge, ${by("ranking")}.`, ping: true });
