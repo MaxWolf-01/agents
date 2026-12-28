@@ -462,7 +462,11 @@ exit 1
         return result
 
     def enter(self) -> None:
-        """Into ORCHESTRATOR's unit by its key, its session page loaded in the sidebar."""
+        """Into ORCHESTRATOR's unit by its key, its session page loaded in the sidebar. The tab has heard of the page's last
+        write by then, since hearing of it later would load the page again, under whatever the check has begun in it."""
+        written = (self.agent / "sessions" / ORCHESTRATOR / "index.html").stat().st_mtime_ns
+        self.view.wait_for_function("([unit, written]) => wc.state.units.find((u) => u.unit === unit)?.session_page?.written === written",
+                                    arg=[ORCHESTRATOR, written])
         self.view.keyboard.press("Control+Alt+1")
         until(lambda: self.current() == ORCHESTRATOR, "ORCHESTRATOR's unit")
         self.frame_of(ORCHESTRATOR)
