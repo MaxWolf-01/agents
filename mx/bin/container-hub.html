@@ -1327,10 +1327,17 @@ async function ownIndex() {
   return true;
 }
 // A peer's index as its relay answers it: live, or as last read and marked unreachable.
+const peerHeard = new Map(); // host -> last relay timestamp (heard_at) when the peer answered
+function heardPeer(host, at) {
+  if (!host || typeof at !== "number" || at <= (peerHeard.get(host) ?? -Infinity)) return;
+  peerHeard.set(host, at);
+  for (const on of inLane.values()) if (on.host === host && on.waited && at > on.before) on.leave();
+}
 async function peerIndex(host) {
   const since = tellings;
   try {
     const r = await ask(host, `${base(host)}/api/hub`), got = await r.json();
+    if (r.ok) heardPeer(host, got.heard_at);
     peerReads.set(host, acceptIndex(peerReads.get(host), r.ok ? withTold(host, got, since) : { units: [], usage: [], unreachable: got.unreachable ?? { at: null, why: got.error } }));
     return true;
   } catch {
@@ -1833,6 +1840,7 @@ const visit = (key, at = now()) => unit(key)?.unreachable || unit(key)?.found ||
 function enter(U) {
   if (U === current) return;
   readingFound = null;
+  for (const s of starts.values()) if (s.frame) s.frame = false;
   if (!begun) { // before the tab could start in a peer's unit (begin)
     begun = true;
     if (asked) history.replaceState(null, "", "/");
@@ -2053,6 +2061,7 @@ function openAsTab(url) {
 function route(href, U, win = window, el = null) {
   if (!/^(https?|file):/.test(href)) return window.open(href, "_blank"); // a mailto: link, say
   if (refuses(href)) return openAsTab(href);
+  const from = current;
   const host = hostIn(href) ?? hostOf(U); // a peer's page is under its prefix; a file:// link is the unit's host's
   const target = toHost(host, href.startsWith(`${location.origin}/`) ? href.slice(location.origin.length) : href);
   // After what the tab sent before it, and before what it sends next, so a page minimized and its link clicked at once
@@ -2063,7 +2072,7 @@ function route(href, U, win = window, el = null) {
     .then((r) => r.json()).then((r) => (r.host ? { ...r, unit: keyIn(r.host, r.unit) } : hosted(host, r))).then((r) => {
       if (r.board) return openBoard(r.board, U);
       if (r.unit && r.unit !== U) {
-        const going = refresh([], hostOf(r.unit)).then(() => waitForUnit(r.unit, { frame: true }));
+        const going = refresh([], hostOf(r.unit)).then(() => waitForUnit(r.unit, { frame: true, from }));
         return hostOf(r.unit) === host ? going : undefined; // what goes to this host next waits on no other
       }
       if (r.copy) return copy(r.copy, win, el);
@@ -2735,9 +2744,20 @@ function loadIn(frame, view) {
     }
     frame.src = view.params.url;
     if (!host) return;
-    return new Promise((leave) => {
-      inLane.set(frame, { host, leave });
-      setTimeout(() => inLane.has(frame) && refresh([], host).then(() => heldOf(host).unreachable || heldOf(host).stale || leave()), PAGE_WAIT);
+    return new Promise((done) => {
+      const leave = () => {
+        if (!inLane.delete(frame)) return;
+        done();
+        if (loading.delete(frame)) loadShown();
+      };
+      const entry = { host, leave, waited: false, before: peerHeard.get(host) ?? 0 };
+      inLane.set(frame, entry);
+      setTimeout(() => {
+        if (!inLane.has(frame)) return;
+        if ((peerHeard.get(host) ?? 0) > entry.before) return leave();
+        entry.waited = true;
+        refresh([], host);
+      }, PAGE_WAIT);
     });
   });
 }
@@ -2747,7 +2767,7 @@ function loadShown() {
   const peer = ([, view]) => peerOf(view.params.group), coming = (host) => [...loading].some((x) => peer(x) === host);
   for (const [frame, view] of unloaded) if (!view.params.group || view.params.group === current) loadFrame(frame);
   const next = () => (phone() || coming(null) ? null : [...unloaded].sort((a, b) => !!peer(a) - !!peer(b))
-    .find((x) => (!peer(x) || (!coming(peer(x)) && !heldOf(peer(x)).stale)) && !unit(x[1].params.group)?.unreachable));
+    .find((x) => (!peer(x) || !coming(peer(x))) && !unit(x[1].params.group)?.unreachable));
   if (idling || !next()) return;
   idling = true;
   whenIdle(() => {
@@ -5231,6 +5251,7 @@ function showOffer(box, u) {
 
 async function handOff(box, { path, at, behind, unheard }, offer) {
   if (box.sending) return;
+  const from = current;
   box.sending = true;
   box.held = Infinity;
   box.how.classList.remove("refused");
@@ -5252,7 +5273,7 @@ async function handOff(box, { path, at, behind, unheard }, offer) {
     focusBox();
     if (!answer.ok) refuse(boxOf(answer.unit), `not handed off: ${answer.error}`);
   };
-  waitForUnit(answer.unit, { title: unit(box.unit)?.title ?? "", project: unit(box.unit)?.project ?? "", frame: true, onLand: finish });
+  waitForUnit(answer.unit, { title: unit(box.unit)?.title ?? "", project: unit(box.unit)?.project ?? "", frame: true, from, onLand: finish });
 }
 
 // A refused hand-off stays said until the next click, or until what the box offers changes from what it offered
@@ -5857,6 +5878,7 @@ async function goneTo(box, { open, went }) {
 // False where its host refused it and started nothing.
 async function resumeIn(box) {
   if (box.sending) return;
+  const from = current;
   box.sending = true;
   box.held = Infinity;
   box.how.classList.remove("refused");
@@ -5876,7 +5898,7 @@ async function resumeIn(box) {
   const listed = read.units.some((u) => u.unit === box.unit);
   const readAt = hostReadAt(hostOf(box.unit));
   if (typeof answer.at === "number" && (!listed || (typeof readAt === "number" && readAt < answer.at && unit(box.unit)?.state === "ended"))) {
-    waitForUnit(box.unit, { title: unit(box.unit)?.title ?? "", project: unit(box.unit)?.project ?? "", at: answer.at, frame: !listed });
+    waitForUnit(box.unit, { title: unit(box.unit)?.title ?? "", project: unit(box.unit)?.project ?? "", at: answer.at, frame: !listed, from });
   }
   const ran = answer.restored ?? {}, left = (answer.defaulted ?? []).map((k) => RAN_WITH[k]);
   const on = [ran.model && `on ${ran.model}`, ran.effort && `at ${ran.effort} effort`, ran.mode && `in ${ran.mode} mode`].filter(Boolean);
@@ -5924,6 +5946,7 @@ const forkTitle = (u) => `a new session on ${home}, under a new id, from the his
 async function forkIn(box, pulled = null) {
   const u = unit(box.unit);
   if (box.sending || !u?.copy) return;
+  const from = current;
   box.sending = true;
   box.held = Infinity;
   box.how.classList.remove("refused");
@@ -5941,7 +5964,7 @@ async function forkIn(box, pulled = null) {
   }
   if (!answer.ok) return tell(box, answer.pane ? `started, unconfirmed: ${answer.error}` : `not forked: ${answer.error}`, true);
   await refresh();
-  waitForUnit(answer.unit, { title: u.title, project: u.project ?? "", frame: true });
+  waitForUnit(answer.unit, { title: u.title, project: u.project ?? "", frame: true, from });
   note(`forked ${u.title} onto ${home} in tmux pane ${answer.pane}${answer.said ? `; ${answer.said}` : ""}`);
 }
 
@@ -6159,6 +6182,7 @@ function armed(holder, what) {
 async function moveIn(box, to) {
   const u = unit(box.unit);
   if (box.sending || !u) return;
+  const from = current;
   box.sending = true;
   box.held = Infinity;
   box.how.classList.remove("refused");
@@ -6170,12 +6194,13 @@ async function moveIn(box, to) {
   if (!answer.ok) return tell(box, `not moved: ${answer.error}`, true);
   await Promise.all([refresh([], u.host), refresh([], to)]);
   if (!answer.taken?.length) return tell(box, `released to ${to}, which takes it over at its resume: ${answer.pulled}`, true, 10000);
-  waitForUnit(keyIn(to, u.session), { title: u.title, project: u.project ?? "", frame: true });
+  waitForUnit(keyIn(to, u.session), { title: u.title, project: u.project ?? "", frame: true, from });
   note(`moved ${u.title} to ${to}; resume it there from its row`);
 }
 async function resumeOn(box, to) {
   const u = unit(box.unit);
   if (box.sending || !u) return;
+  const from = current;
   box.sending = true;
   box.held = Infinity;
   box.how.classList.remove("refused");
@@ -6188,7 +6213,7 @@ async function resumeOn(box, to) {
   if (answer.went) return goneTo(box, answer);
   if (!answer.ok) return tell(box, answer.pane ? `started on ${to}, unconfirmed: ${answer.error}` : `not resumed on ${to}: ${answer.error}`, true);
   await Promise.all([refresh([], u.host), refresh([], to)]);
-  waitForUnit(keyIn(to, u.session), { title: u.title, project: u.project ?? "", at: answer.at ?? null, frame: true });
+  waitForUnit(keyIn(to, u.session), { title: u.title, project: u.project ?? "", at: answer.at ?? null, frame: true, from });
   note(`resumed ${u.title} on ${to} in tmux pane ${answer.pane}${answer.said ? `; ${answer.said}` : ""}`);
 }
 // At the rail's foot, for a host about to shut down: every idle or ended session of one host moved to another in one
@@ -6655,31 +6680,29 @@ async function startSession() {
     s.phase = "reading";
   }
   await refresh([], s.host);
-  // started under an account hidden from the rail, the session would never show there: you just picked that account
-  const account = read.units.find((u) => u.unit === s.unit)?.account;
-  if (hiddenAccounts.has(account)) toggleAccount(account);
   if (s.error && s.prompt.trim()) keepPrompt(s);
   render();
   mayReloadTab();
 }
 const starts = new Map(); // ask -> a start under way or failed, as startSession or waitForUnit made it
 const arrivals = new Map(); // unit -> when its start's row gave way to it, until its row's wash ends
-// Show a newly started, resumed, forked, handed-off or linked unit as starting until a read holds it, then frame it.
-function waitForUnit(U, { title = "", project = "", at = null, frame = true, onLand = null } = {}) {
+// Show a newly started, resumed, forked, handed-off or linked unit as starting until a read holds it, then frame it if
+// the user is still where they asked from.
+function waitForUnit(U, { title = "", project = "", at = null, frame = true, from = current, onLand = null } = {}) {
   const host = hostOf(U), readAt = hostReadAt(host);
   const caughtUp = at == null || readAt === null || readAt >= at;
+  const shouldFrame = frame && current === from;
   if (unit(U) && caughtUp) {
-    if (frame) frameUnit(U);
-    onLand?.();
+    if (shouldFrame) { frameUnit(U); onLand?.(); }
     return true;
   }
   const existing = [...starts.values()].find((s) => !s.error && s.unit === U);
   if (existing) {
-    Object.assign(existing, { frame: existing.frame || frame, ...(onLand && { onLand }), ...(at != null && { at }) });
+    Object.assign(existing, { ...(shouldFrame && { frame: true, from }), ...(onLand && { onLand }), ...(at != null && { at }) });
   } else {
     const ask = newAsk();
     starts.set(ask, { ask, host, project, shown: projectNamed(project), title: title || `session ${keyOf(U).slice(0, 8)}`,
-      profile: "", model: "", effort: "", mode: "", prompt: "", phase: "reading", unit: U, at, frame, onLand, error: null });
+      profile: "", model: "", effort: "", mode: "", prompt: "", phase: "reading", unit: U, at, frame: shouldFrame, from, onLand, error: null });
   }
   render();
   return false;
@@ -6711,8 +6734,8 @@ function landStarts() {
     starts.delete(ask);
     arrivals.set(s.unit, performance.now());
     if (s.frame) {
-      const target = s.unit, onLand = s.onLand;
-      queueMicrotask(() => { if (unit(target)) { frameUnit(target); onLand?.(); } });
+      const target = s.unit, from = s.from, onLand = s.onLand;
+      queueMicrotask(() => { if (unit(target) && current === from) { frameUnit(target); onLand?.(); } });
     }
   }
   if (unhid) { derive(); queueMicrotask(() => apply()); }
@@ -7269,16 +7292,18 @@ function retryReading(host) {
   if (units.length) Promise.all(units.filter((U) => unit(U)).map((U) => detail(U))).then(() => { derive(); draw(); });
   if (readingFound?.host === host) { const s = readingFound; readingFound = null; goFound(s); }
 }
-function freshen(peer, readAt) {
+function freshen(peer, ev) {
   const host = peer ?? home;
   const index = peer ? peerReads.get(peer) : ownRead;
+  if (peer) heardPeer(peer, ev.heard_at ?? ev.read_at);
   if (index && !index.unreachable) {
+    const readAt = ev.read_at;
     const nextAt = typeof readAt === "number" && (typeof index.read_at !== "number" || readAt >= index.read_at) ? readAt : index.read_at;
-    const changed = { ...index, stale: null, ...(nextAt != null && { read_at: nextAt }) };
+    const changed = { ...index, stale: ev.stale ?? null, ...(nextAt != null && { read_at: nextAt }) };
     if (peer) peerReads.set(peer, changed);
     else ownRead = changed;
     for (const p of [...pending]) if (settledBy(p, peer, changed)) pending.delete(p);
-    for (const [U, d] of details) if (peerOf(U) === peer && d.stale) details.set(U, { ...d, stale: null });
+    for (const [U, d] of details) if (peerOf(U) === peer && d.stale) details.set(U, { ...d, stale: ev.stale ?? null });
     if (ownRead) { merge(); peer ? draw() : render(); }
   }
   retryReading(host);
@@ -7290,7 +7315,7 @@ function listenTo(host) {
     const ev = JSON.parse(e.data);
     if (ev.type === "code") return newCode(ev, host);
     if (ev.type === "numbers") return layOver(host, ev); // its rows keyed as the peer keys its units
-    if (ev.type === "fresh") return freshen(host, ev.read_at);
+    if (ev.type === "fresh") return freshen(host, ev);
     if (ev.type === "launch") return launchAt(ev);
     const shown = peerReads.get(host);
     if (ev.type === "unreachable" && shown && answers(shown) === answers({ unreachable: ev })) return; // as the tab shows it already
@@ -7313,7 +7338,7 @@ async function heard(ev, host = home) {
   if (ev.type === "page") return tellPages(ev); // nothing of the hub's index changed
   if (ev.type === "under-way") return ev.by === TAB ? undefined : underWay(ev.unit, ev.kind);
   if (ev.type === "numbers") return layOver(null, ev);
-  if (ev.type === "fresh") return freshen(host === home ? null : host, ev.read_at);
+  if (ev.type === "fresh") return freshen(host === home ? null : host, ev);
   if (ev.type === "launch") return launchAt(ev);
   if (ev.type === "visit") return layOver(ev.unit.includes("/") ? hostOf(ev.unit) : null, ev);
   const inLayout = !!ws?.view(vid(ev.unit, ev.id));

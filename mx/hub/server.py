@@ -842,12 +842,11 @@ class Hub:
                 said["queue"] = self.queue.review_marks(host)
             at = last["at"]
             if asked == "/api/hub":
-                said["read_at"] = at
+                said.setdefault("read_at", at)
+                said["heard_at"] = at
             behind = (not confirmed) or is_slow or (self.peers.clock.time() - at > self.peers.read_wait(host))
             if behind and "stale" not in said:
                 said["stale"] = {"at": at}
-            if "stale" in said:
-                self.peers.mark_stale_served(host)
             self.peers.ask_behind(host, asked, target, headers)
             return 200, said
         if body := self.units.with_copies(host, None, asked):
@@ -856,11 +855,9 @@ class Hub:
             said = {**self.owner.marked(host, body), "stale": {"at": at}}
             if asked == "/api/hub":
                 said["read_at"] = at
-            self.peers.mark_stale_served(host)
             self.peers.ask_behind(host, asked, target, headers)
             return 200, said
         if asked == "/api/hub":
-            self.peers.mark_stale_served(host)
             self.peers.ask_behind(host, asked, target, headers)
             out = {"units": [], "usage": [], "host": host, "read_at": None, "stale": {"at": None}}
             if self.kept.review:

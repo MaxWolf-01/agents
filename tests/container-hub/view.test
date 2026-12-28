@@ -6701,31 +6701,54 @@ def markdown_and_session_links_open_everywhere(w: World) -> None:
 
 @scenario
 def a_silent_peer_answers_within_100ms_and_says_from_when(w: World) -> None:
-    """the-hub-answers-at-once-on-a-busy-machine (AC1): with a peer that answers nothing, no read of it stays open in
-    the browser longer than 100 ms, and what is shown of it says from when it is."""
+    """the-hub-answers-at-once-on-a-busy-machine (AC1): a busy peer that answers (always stale) still preloads its pages
+    and a hung page gives up its lane; with a peer that answers nothing, no read stays open in the browser longer than
+    100 ms, and what is shown of it says from when it is."""
     with slow_line(w) as line:
+        # Point 1: a peer that answers, always stale, still has its pages loaded ahead, and one hung page gives up its lane.
+        busy = w.context.new_page()
+        busy.on("pageerror", lambda e: w.errors.append(str(e)))
+        held_page = []
+
+        def always_stale(route) -> None:
+            ans = route.fetch()
+            body = ans.json()
+            body["stale"] = {"at": body.get("read_at") or time.time() - 1}
+            route.fulfill(response=ans, json=body)
+
+        busy.route(re.compile(r"/h/laptop/api/hub$"), always_stale)
+        busy.route(re.compile(r"/h/laptop/f/.*far-0\.svg$"), lambda route: held_page.append(route))
+        try:
+            busy.goto(w.origin + "/", wait_until="commit")
+            busy.wait_for_function(f"window.wc && {ON_RAIL}('laptop') === {len(FAR)}", timeout=30000)
+            loaded_others = lambda: busy.evaluate("""(() => {
+                const imgs = [...document.querySelectorAll('#work .figure img')]
+                  .filter((i) => /far-[1-9]\\.svg$/.test(i.getAttribute('src') || '') && i.complete && i.naturalWidth > 0).length;
+                const frames = [...document.querySelectorAll('#work iframe')]
+                  .filter((f) => /far-[1-9]\\.html$/.test(f.getAttribute('src') || '') && f.contentDocument?.readyState === 'complete' && f.contentDocument.body.childElementCount > 0).length;
+                return imgs + frames;
+            })()""")
+            settles("an always-stale answering peer still loads its other pages ahead past one hung page",
+                    len(FAR) - 1, loaded_others, within=15)
+        finally:
+            for r in held_page:
+                with contextlib.suppress(PlaywrightError):
+                    r.abort()
+            busy.close()
+
         line.hold()
         page = w.context.new_page()
         page.on("pageerror", lambda e: w.errors.append(str(e)))
-        page.add_init_script("""if (window === top) {
-            const f = window.fetch;
-            window.peerReads = [];
-            window.fetch = (url, o) => {
-                const path = new URL(url, location.href).pathname;
-                if ((!o?.method || o.method === "GET") && /^\\/h\\/laptop\\/api\\/(hub|u\\/)/.test(path)) {
-                    const began = performance.now();
-                    return f(url, o).then((r) => { window.peerReads.push({ path, ms: performance.now() - began, status: r.status }); return r; });
-                }
-                return f(url, o);
-            };
-        }""")
         try:
             page.goto(w.origin + "/", wait_until="commit")
             page.wait_for_function(f"window.wc && {ON_RAIL}('laptop') === {len(FAR)}", timeout=30000)
-            reads = page.evaluate("window.peerReads")
-            check("every read of the silent peer finishes within 100 ms in the browser",
+            reads = page.evaluate("""performance.getEntriesByType("resource")
+                .filter((e) => /^\\/h\\/laptop\\/api\\/(hub|u\\/)/.test(new URL(e.name).pathname))
+                .map((e) => ({ path: new URL(e.name).pathname, ms: e.responseEnd - e.fetchStart }))""")
+            most = max((r["ms"] for r in reads), default=-1.0)
+            check(f"every read of the silent peer finishes within 100 ms in the browser ({len(reads)} reads, max {most:.1f} ms)",
                   (True, True),
-                  (len(reads) > 0, max(r["ms"] for r in reads) < 100.0))
+                  (len(reads) > 0, most < 100.0))
             settles("what is shown of the silent peer says from when it is", True,
                     lambda: page.evaluate("""(() => {
                         const stale = document.getElementById('stale-hosts').textContent;
@@ -6740,34 +6763,35 @@ def a_silent_peer_answers_within_100ms_and_says_from_when(w: World) -> None:
 def stale_reads_keep_writes_starts_and_reading_units(w: World) -> None:
     """the-hub-answers-at-once-on-a-busy-machine (Decisions #2, #5, #6; AC4): writes stay laid over stale indexes until
     read_at >= at so the next click never acts on an older state, age shows once past 5 s without fading rows, 503
-    reading retries on the next event, and a linked unit not yet read shows as starting until a read has it."""
+    reading retries on the next event, and a linked unit not yet read shows as starting until a read has it, framing
+    only if the user is still where they asked from."""
     w.second()
     quiet = session_id(0x33)
     fakes.page(w.home / ".claude/projects/-alpha" / f"{quiet}.jsonl", "".join(json.dumps(line, separators=(",", ":")) + "\n" for line in (
         {"type": "user", "sessionId": quiet, "cwd": str(w.code), "entrypoint": "cli", "message": {"content": "go"}},
         {"type": "ai-title", "aiTitle": "Deferred quiet session", "sessionId": quiet})))
-    third = session_id(0x34)
+    third, fourth = session_id(0x34), session_id(0x35)
     w.page(f"sessions/{third}/index.html", "<h1>third session</h1>")
-    w.page("show/map-columns/index.html", f'<h1>map columns</h1><a id="to-third" href="../../sessions/{third}/index.html">third</a>')
+    w.page(f"sessions/{fourth}/index.html", "<h1>fourth session</h1>")
     until(lambda: len(w.api("/api/hub")["units"]) == 2 and "stale" not in w.api("/api/hub"), "hub settled with both units")
 
     page = w.context.new_page()
     page.on("pageerror", lambda e: w.errors.append(str(e)))
     try:
         t_old = time.time() - 15
-        mode = {"hub": t_old, "quiet_503": False, "omit_third": False, "snap": w.api("/api/hub"), "reads": 0}
+        mode = {"hub": t_old, "quiet_503": False, "omit": set(), "snap": w.api("/api/hub"), "reads": 0}
 
         def hub_route(route) -> None:
             mode["reads"] += 1
-            if mode["hub"] is None and not mode["omit_third"]:
+            if mode["hub"] is None and not mode["omit"]:
                 return route.continue_()
             if mode["snap"] is not None:
                 body = json.loads(json.dumps(mode["snap"]))
             else:
                 ans = route.fetch()
                 body = ans.json()
-            if mode["omit_third"]:
-                body["units"] = [u for u in body["units"] if u["unit"] != third]
+            if mode["omit"]:
+                body["units"] = [u for u in body["units"] if u["unit"] not in mode["omit"]]
             if mode["hub"] is not None:
                 at = mode["hub"]
                 body["read_at"] = at
@@ -6841,18 +6865,38 @@ def stale_reads_keep_writes_starts_and_reading_units(w: World) -> None:
         page.keyboard.press("Control+Alt+f")
         page.keyboard.press("Escape")
 
-        # Decision #2: clicking a link to another session not yet in the stale index shows it as starting, then frames it.
+        # Decision #2: clicking a link to another session not yet in the stale index shows it as starting, then frames it
+        # if the user stayed where they asked from.
         page.locator(f'#units button[data-session="{ORCHESTRATOR}"] .name').click()
         until(lambda: page.evaluate(f"wc.current === '{ORCHESTRATOR}'"), "orchestrator framed")
-        frame = until(lambda: next((f for f in page.frames if f.url.endswith("/map-columns/index.html")), None), "map-columns frame")
-        mode["omit_third"] = True
-        frame.locator("#to-third").click()
+        sess = until(lambda: next((f for f in page.frames if f.url.endswith(f"/sessions/{ORCHESTRATOR}/index.html")), None), "orchestrator session frame")
+        sess.evaluate("html => document.body.insertAdjacentHTML('afterbegin', html)",
+                      f'<p id="handoffs"><a id="to-third" href="../{third}/index.html">third</a> <a id="to-fourth" href="../{fourth}/index.html">fourth</a></p>')
+        mode["omit"] = {third}
+        sess.click("#to-third")
         settles("linked session not yet read shows as starting on the rail", ["started, waiting for the hub to read it"],
                 lambda: page.locator("#units .unit.starting .phase").all_text_contents())
-        mode["omit_third"] = False
+        mode["omit"] = set()
         w.registered(ORCHESTRATOR, time.time())
         settles("once read, the starting row gives way and the tab frames the linked session", (0, third),
                 lambda: (page.locator("#units .unit.starting").count(), page.evaluate("wc.current")))
+
+        # Point 2: if the user moves to another unit before the read lands, landing must not pull them back out of it.
+        page.locator(f'#units button[data-session="{ORCHESTRATOR}"] .name').click()
+        until(lambda: page.evaluate(f"wc.current === '{ORCHESTRATOR}'"), "back on orchestrator")
+        mode["omit"] = {fourth}
+        sess.click("#to-fourth")
+        settles("second linked session shows as starting while omitted", ["started, waiting for the hub to read it"],
+                lambda: page.locator("#units .unit.starting .phase").all_text_contents())
+        page.locator(f'#units button[data-session="{SECOND}"] .name').click()
+        until(lambda: page.evaluate(f"wc.current === '{SECOND}'"), "user moved to second")
+        mode["omit"] = set()
+        w.registered(ORCHESTRATOR, time.time())
+        settles("once read after the user moved on, the starting row lands without pulling them from their unit",
+                (0, True, SECOND),
+                lambda: (page.locator("#units .unit.starting").count(),
+                         page.evaluate(f"wc.state.units.some(u => u.unit === '{fourth}')"),
+                         page.evaluate("wc.current")))
     finally:
         page.close()
 

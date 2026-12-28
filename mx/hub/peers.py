@@ -78,8 +78,6 @@ class Peers:
         """(host, path) targets confirmed live from the peer since startup or last failure."""
         self.relay_listeners: dict[str, list[tuple[queue.Queue, int]]] = {}
         """Per-peer (queue, wake_eventfd) pairs for open /h/<host>/events streams."""
-        self.stale_relay: dict[str, set[queue.Queue]] = {}
-        """Per-peer relay listeners connected when a stale cached answer went out."""
 
     def join_relay(self, host: str, q: queue.Queue, wake: int) -> None:
         with self.lock:
@@ -91,8 +89,6 @@ class Peers:
                 self.relay_listeners[host] = [(lq, lw) for lq, lw in self.relay_listeners[host] if lq is not q]
                 if not self.relay_listeners[host]:
                     del self.relay_listeners[host]
-            if host in self.stale_relay:
-                self.stale_relay[host].discard(q)
 
     def tell_relay(self, host: str, event: dict, only: set[queue.Queue] | None = None) -> None:
         with self.lock:
@@ -105,12 +101,6 @@ class Peers:
                 os.eventfd_write(wake, 1)
             except OSError:
                 pass
-
-    def mark_stale_served(self, host: str) -> None:
-        with self.lock:
-            qs = [q for q, _ in self.relay_listeners.get(host, ())]
-            if qs:
-                self.stale_relay.setdefault(host, set()).update(qs)
 
     def ask_behind(self, host: str, path: str, target: str, headers: dict[str, str], *, force_again: bool = False) -> bool:
         """Start or coalesce one background read of `(host, path)` for all tabs; never waits on the peer."""
@@ -142,7 +132,6 @@ class Peers:
                     with self.lock:
                         self.failed[host] = e, wait, time.monotonic()
                         self.confirmed = {k for k in self.confirmed if k[0] != host}
-                        self.stale_relay.pop(host, None)
                     is_slow = self.slow(host, e)
                     why = f"nothing within {wait:g} s" if isinstance(e, TimeoutError) else str(e) or type(e).__name__
                     self.tell_relay(host, {"type": "unreachable", "why": f"{silent(host, is_slow)}: {why}", "slow": is_slow})
@@ -151,15 +140,20 @@ class Peers:
                 with self.lock:
                     if status == 200:
                         self.confirmed.add((host, path))
-                    at = self.reads.get(host, {}).get(path, {}).get("at")
-                    stale_qs = self.stale_relay.pop(host, set()) if path == "/api/hub" else set()
+                    entry = self.reads.get(host, {}).get(path, {})
+                    at, body = entry.get("at"), entry.get("body")
                 if was_failed:
                     self.tell_relay(host, {"type": "reached"})
                 if changed:
                     units = [] if path == "/api/hub" else [urllib.parse.unquote(path.removeprefix("/api/u/"))]
                     self.tell_relay(host, {"type": "disk", "units": units})
-                elif stale_qs and not was_failed:
-                    self.tell_relay(host, {"type": "fresh", "read_at": at}, only=stale_qs)
+                elif path == "/api/hub" and status == 200 and not was_failed:
+                    peer_read_at = body.get("read_at", at) if isinstance(body, dict) else at
+                    peer_stale = body.get("stale") if isinstance(body, dict) else None
+                    ev = {"type": "fresh", "read_at": peer_read_at, "heard_at": at}
+                    if peer_stale:
+                        ev["stale"] = peer_stale
+                    self.tell_relay(host, ev)
             with self.lock:
                 if nxt := self.ask_again.pop((host, path), None):
                     cur_target, cur_headers = nxt
