@@ -470,6 +470,8 @@ def fetch(repo: Path, branch: str) -> str:
 
 
 def slots() -> dict | None:
+    if Path(os.environ.get("ROOM_DIR") or "/run/room", "lock").exists():  # its workers take no slots (`room --help`), so all would seem free
+        return None
     try:
         said = subprocess.run(["host-slots", "count"], capture_output=True, text=True, timeout=5, check=True).stdout.split()
         return {"held": int(said[0]), "slots": int(said[1])}
