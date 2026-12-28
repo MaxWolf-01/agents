@@ -88,28 +88,28 @@ HANDED = re.compile(r"(?:\\[nt]|\d: )session: ([0-9a-f]{8}-[0-9a-f-]{27})\\n")
 OTHERWISE = """- "near": the same area, tool or project, but another matter.
 - "no": unrelated.
 """
-PICK_SESSIONS = """A person opened a new session with a coding agent. Below are his first message and the agent's first answer, then earlier sessions of his.
-Name the earlier sessions, at most 3, that already worked on the very thing the message takes up: the same problem, task, question or artefact, so that he could have gone on there, or this session needs what was found or decided there. The same tool, project or area with another matter does not count, nor does a recurring chore done anew. Most messages open something new, and then the list is empty.
+PICK_SESSIONS = """A person opened a new session with a coding agent. Below are their first message and the agent's first answer, then earlier sessions of theirs.
+Name the earlier sessions, at most 3, that already worked on the very thing the message takes up: the same problem, task, question or artefact, so that they could have gone on there, or this session needs what was found or decided there. The same tool, project or area with another matter does not count, nor does a recurring chore done anew. Most messages open something new, and then the list is empty.
 Give each a probability from 0 to 100 that it is such a session.
 Answer with one JSON object and nothing else: {"picks": [{"n": 12, "p": 80}]}"""
-WRITE_SESSIONS = """A person opened a new session with a coding agent. Below are his first message and the agent's first answer, then earlier sessions of his that may already have worked on what the message takes up.
-He alone reads what you write, beside the new session, to decide whether to open an earlier one or hand it to the agent.
+WRITE_SESSIONS = """A person opened a new session with a coding agent. Below are their first message and the agent's first answer, then earlier sessions of theirs that may already have worked on what the message takes up.
+They alone read what you write, beside the new session, to decide whether to open an earlier one or hand it to the agent.
 Take each earlier session that holds something for this one: the same problem, task, question or artefact, or something found, built or decided there that this one needs. Leave out one that shares only a tool, project or area. Often none is left, and then the list is empty.
 Write for each:
 - "line": what that session came to on this matter, in one plain sentence of at most 15 words.
 - "why": two to four sentences: what happened there, how it ended, and what of it may matter here. Name what was decided, rejected or left open, and what the new session is about to do again. Say only what the text below holds.
 - "p": the probability from 0 to 100 that it matters here.
-Write plainly, for someone who has forgotten that session, and speak to him as "you". Put file names and commands in backticks.
+Write plainly, for someone who has forgotten that session, and speak to them as "you". Put file names and commands in backticks.
 Put the most relevant first. Answer with one JSON object and nothing else: {"sessions": [{"n": 2, "p": 80, "line": "...", "why": "..."}]}"""
-PICK_QUESTIONS = """A coding-agent session is about to put the question below to its user. Then come questions other sessions of his put to him.
+PICK_QUESTIONS = """A coding-agent session is about to put the question below to its user. Then come questions the user's other sessions put to them.
 Only a permission counts: a go for a step already made or fully described, such as a merge, a release, a deploy, a reboot, or sending, deleting or spending something. Where the question asks for none, the list is empty.
-Where it does, name the other sessions' questions, at most 3, that ask his go for the same step on the same thing, so that one answer would settle both. The same kind of step on another thing does not count. Most have none.
+Where it does, name the other sessions' questions, at most 3, that ask the user's go for the same step on the same thing, so that one answer would settle both. The same kind of step on another thing does not count. Most have none.
 Give each a probability from 0 to 100 that it is such a question.
 Answer with one JSON object and nothing else: {"picks": [{"n": 12, "p": 80}]}"""
-READ_QUESTIONS = f"""A coding-agent session is about to ask its user for a permission, in the question below. Then come questions other sessions of his put to him, each with what became of it.
+READ_QUESTIONS = f"""A coding-agent session is about to ask its user for a permission, in the question below. Then come questions the user's other sessions put to them, each with what became of it.
 Say for each what it is to this question:
-- "same": it asks his go for the same step on the same thing, and nothing said here is a reason to ask again: his answer to it settles, or would settle, this one.
-{OTHERWISE}A step to be taken anew after it was done once is "near", and so is one he answered "not now".
+- "same": it asks the user's go for the same step on the same thing, and nothing said here is a reason to ask again: the user's answer to it settles, or would settle, this one.
+{OTHERWISE}A step to be taken anew after it was done once is "near", and so is one the user answered "not now".
 Give with it the probability from 0 to 100 that it is "same".
 Answer with one JSON object and nothing else: {{"questions": {{"1": {{"is": "near", "p": 20}}}}}}"""
 
@@ -224,7 +224,7 @@ def list_earlier(directory: Path, transcript: Path, entries: list[dict], cwd: st
     """WRITER's note on each earlier session that matters to this one, the most relevant first, as `EARLIER` holds it."""
     message = "\n\n".join(text for _, text in said(entries) if not OWN.match(text))
     answer = "\n\n".join(FRONTMATTER.sub("", path.read_text(), count=1).strip() for path in own_records(directory))
-    top = f"# His message, typed in {place(cwd)}\n\n{message[:3000]}\n\n# The agent's first answer\n\n{answer[:6000]}"
+    top = f"# Their message, typed in {place(cwd)}\n\n{message[:3000]}\n\n# The agent's first answer\n\n{answer[:6000]}"
 
     def search(about: dict) -> list[EarlierNote]:
         names, came_from = registered_names(), {*(d.name for d in sessions_before(directory)), *HANDED.findall(transcript.read_text())}
@@ -486,7 +486,7 @@ def question_told(s: Earlier, q: Question, date: str) -> str:
 
 def became_of(s: Earlier, q: Question) -> str:
     """Whether the question waits or what the user answered; empty where neither holds: another question replaced it,
-    or it was settled without his answer."""
+    or it was settled without their answer."""
     try:
         session = read_whole(s.directory, s.transcript)
     except RecordError:

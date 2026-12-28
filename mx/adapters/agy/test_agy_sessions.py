@@ -345,6 +345,20 @@ def test_a_front_end_finds_every_session_but_a_subagents(home: Path) -> None:
     assert front_end.written(FIRST) == [transcript]
 
 
+def test_a_sessions_replies_are_its_own_and_its_subagents_by_the_name_of_the_model(home: Path) -> None:
+    transcript, beside, under = conversation(home, FIRST), conversation(home, SECOND, parent=FIRST), conversation(home, "third", parent=SECOND)
+    said = lambda step, **more: json.dumps({"step_index": step, "type": "PLANNER_RESPONSE", "created_at": "2026-12-18T09:53:31Z",
+                                            "model": "gemini-4-neon-low", **more}) + "\n"
+    transcript.write_text(said(2, input_tokens=15655, cache_read_tokens=0, output_tokens=359) + said(4, content="no tokens told"))
+    beside.write_text(said(1, model="gemini-4-carbon", input_tokens=10, cache_read_tokens=20, output_tokens=30))
+    under.write_text(said(3, input_tokens=1, output_tokens=2))
+    at = 1797587611  # 2026-12-18T09:53:31Z
+    own, theirs = [(f"{SECOND}/1", at, "gemini-4-carbon", 10, 20, 30)], [("third/3", at, "gemini-4-neon", 1, 0, 2)]
+    of = lambda path: [(r.id, round(r.at), r.model, r.input, r.cache_read, r.output) for r in front_end.of(path).replies(path)]
+    assert of(transcript) == [(f"{FIRST}/2", at, "gemini-4-neon", 15655, 0, 359), *own, *theirs]
+    assert of(beside) == [*own, *theirs]
+
+
 def test_a_front_end_is_told_when_a_session_was_last_prompted(home: Path) -> None:
     transcript = conversation(home, FIRST)
     prompted = lambda: front_end.of(transcript).reading(transcript).prompted
@@ -429,7 +443,7 @@ def test_a_session_is_started_with_its_first_prompt_and_resumed_on_what_is_picke
     picked = {"model": "gemini-4-neon", "effort": "", "mode": "plan"}
     assert agy.started("", place, picked, "mend 'it'") == "agy --model gemini-4-neon --mode plan --prompt-interactive 'mend '\"'\"'it'\"'\"''"
     assert agy.resumed(FIRST, place, picked) == f"agy --conversation {FIRST} --model gemini-4-neon --mode plan"
-    assert front_end.own_home("gemini-4-neon") == place
+    assert agy.home() == place
     place.mkdir(parents=True)
     assert front_end.restore_line(FIRST, place, "/srv", ".gone.json") == f"cd /srv && agy --conversation {FIRST}"
 

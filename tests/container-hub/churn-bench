@@ -549,6 +549,8 @@ def loaded(path: Path, scratch: Path):
     """The hub at `path`, made in this process from its own modules, on the staged world's state."""
     import fakes  # noqa: E402  (staged put it on the path)
 
+    if not (path.resolve().parent.parent / "hub").is_dir():
+        sys.exit(f"{path} is no hub in modules, which alone is made in this process; `run` and `tab` time any")
     for name in [name for name in sys.modules if name.partition(".")[0] == "hub"]:
         del sys.modules[name]
     sys.path.insert(0, str(path.resolve().parent.parent))

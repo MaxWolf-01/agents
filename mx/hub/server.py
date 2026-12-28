@@ -760,7 +760,7 @@ class Hub:
     notice named, a look the read path makes without noting it."""
 
     def __init__(self, settings: Settings, programs: Programs, own_code: RunningCode, clock=time):
-        self.settings, self.programs, self.own_code, self.clock = settings, programs, own_code, clock
+        self.programs, self.own_code, self.clock = programs, own_code, clock
         self.disk = Disk(programs.front_end.looks, clock)
         self.kept = Kept(self.disk, clock=clock, state=settings.state, review=settings.review)
         self.sources = Sources(self.disk, front_end=programs.front_end, clock=clock, agent_hours=settings.agent_hours,
@@ -786,7 +786,6 @@ class Hub:
         self.serving = Serving(self.kept, self.sources, self.pages, self.owner, self.reports, diffview=programs.diffview,
                                clock=clock, url=settings.url)
         self.tailnet = settings.tailnet
-        """Where `tailscale serve` puts the hub's port (--tailnet), as an origin; empty where it puts none."""
         self.keepalive = settings.keepalive
         """Seconds an event stream goes quiet before the hub sends it a keepalive."""
         self.followed = Followed(self)
@@ -1141,27 +1140,28 @@ ROUTES = (
           doc="""from the hub tab with its X-Hub-Token: start a sorting of the agents' hours by purpose, whose state
           "agent_hours" then shows. Answers {"ok"}; 409 {"error": why} where one is under way or this hub starts none, 502
           where it did not start."""),
-    Route("GET", "/api/move-targets", lambda h: (200, h.hub.starts.move_targets()),
+    Route("GET", "/api/move-targets", lambda h: (200, h.hub.moves.targets()),
           doc="""where this host offers a session a move: {"profiles", "slots"}, "profiles" as /api/start gives
           them and "slots" {"held", "slots"}, the tmux-job slots its workers hold of all it has, or null where
           it counts none."""),
     Route("GET", "/api/start", lambda h: (200, h.hub.starts.start_form()),
           doc="""what the form that starts a session offers: {"projects": [{"path", "agent", "at",
-          "last"?}], "profiles", "hidden", "name", "accounts", "models", "efforts", "modes", "others", "last", "home"}, a
+          "last"?}], "profiles", "hidden", "harnesses", "last", "home"}, a
           project's "at" when a session last ran in it, its "last" what its last start here picked
-          ({"account", "model", "effort", "mode", "at"}); "profiles" those a start is offered under
+          ({"harness", "account", "model", "effort", "mode", "at"}); "profiles" those a start is offered under
           (~/.config/container-hub/profiles.json), each {"name",
-          "dir", "paths", "colour", "default"}, and "hidden" those it is not; "name" to "modes"
-          the default base harness and what it takes, "accounts" whether a profile is picked for it,
-          and "others" the same of each other one, with "claims", the patterns of the models it
-          runs; "last" what the last
+          "dir", "paths", "colour", "default"}, and "hidden" those it is not; "harnesses"
+          the base harnesses, the default first, each {"id", "name", "accounts", "models",
+          "efforts", "modes"}: "accounts" whether a profile is picked for it, "models" those offered, each
+          {"name", "efforts"}, and "efforts" what its default model and any other may take; "last" what the last
           start on this host picked, "home" the home directory a project's path shows as ~."""),
     Route("GET", "/api/dir?path=", lambda h: (200, {"dir": typed_dir(h.query().get("path", [""])[0])}),
           doc="""{"dir"}: whether the path, ~ expanded, is a directory here, which puts it ahead of the
           projects the form finds by what was typed."""),
     Route("POST", "/api/start", lambda h: h.hub.starts.start(h.json()), token=True,
-          doc="""{"project", "account"?, "model"?, "effort"?, "mode"?, "prompt"?, "ask"?}, from the hub tab with
-          its X-Hub-Token: start a session on the base harness its model runs on; an empty choice is
+          doc="""{"project", "harness"?, "account"?, "model"?, "effort"?, "mode"?, "prompt"?, "ask"?}, from the
+          hub tab with its X-Hub-Token: start a session on the base harness whose id "harness" is, else
+          the one its model runs on; an empty choice is
           that one's own default, and "ask" names
           the request in /events' launch events, as it does for /api/resume, /api/move-profile and /api/fork. Answers
           {"unit", "view", "pane"}; 409 {"error": why, "pane"?, "unit"?} where it did not start, or

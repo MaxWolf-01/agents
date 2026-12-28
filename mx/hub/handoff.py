@@ -257,6 +257,12 @@ class Handoff:
             self.disk.looked_until(at + wait)
         return held
 
+    def forget(self, answers: set) -> None:
+        """What pane_held keeps for these answers (Behind.prune) goes with them."""
+        for key in answers:
+            if key[0] == "pane":
+                self.panes_held.pop(key[1], None)
+
     def in_its_pane(self, entry: dict) -> bool:
         try:
             return bool(self.panes.pane_in(entry)[0])

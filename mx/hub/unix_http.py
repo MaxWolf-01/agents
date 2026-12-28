@@ -6,8 +6,6 @@ from pathlib import Path
 
 
 class PeerConnection(http.client.HTTPConnection):
-    """HTTP to a peer's hub over the unix socket it is reached at."""
-
     def __init__(self, path: Path, timeout: float):
         super().__init__("hub", timeout=timeout)
         self.socket_path = path

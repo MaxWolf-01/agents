@@ -277,7 +277,7 @@ class Sources:
             return self.front_end.SessionState()
         return found
 
-    def statusline_inputs(self, memo: dict) -> list[dict]:
+    def statusline_inputs(self, memo: Memo) -> list[dict]:
         """What each session's statusline last showed, one `<session id>.json` each, whatever base harness the session runs
         on; `keep_status` in mx's `adapters/operation_status.py` has the shape. A render has its own file read again alone."""
         paths = memo.once("statuslines", lambda: sorted(self.disk.globbed(self.statuslines, "*.json")))

@@ -16,7 +16,7 @@ DATED = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 class Reports:
-    """The pages scheduled jobs rewrite, as their job run logs name them, and when the user last looked."""
+    """The reports of one host, and the user's looks at them."""
 
     def __init__(self, sources: Sources, *, clock):
         self.sources, self.clock = sources, clock

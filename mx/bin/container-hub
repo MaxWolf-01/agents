@@ -177,13 +177,13 @@ show-environment, show-options, new-window, new-session and wait-for to start a 
 last takes the window with it, as closing it in tmux would.
 
 The hub tab also starts a session, from a form: on a host, this one or a peer that answers (below), whose hub starts it;
-in a project, under an account, on a model, at an effort, in a permission mode, each but the project defaulting to what
+in a project, on a base harness, under an account, on a model, at an effort, in a permission mode, each but the project defaulting to what
 the last start on that host picked, and with a first prompt where one is given. The projects offered are the directories
 the newest transcripts of sessions a person started ran in, the latest first; any other directory may be typed in. The
 hub picks the session's id and opens a window in the tmux session `hub`, which it makes where there is none. Where no
 tmux server runs, it refuses: `tms` starts one with its saved sessions restored. The window gets the tmux server's
-environment, as one opened in tmux does, and its command is tmux's default shell, interactive, running the base harness the
-model runs on under that id and then itself again: the rc files apply as in a terminal, a shell's own prompt asks in the pane and swallows
+environment, as one opened in tmux does, and its command is tmux's default shell, interactive, running the base harness
+picked under that id and then itself again: the rc files apply as in a terminal, a shell's own prompt asks in the pane and swallows
 nothing, the window stays a terminal once the session ends, and a tmux save keeps the pane as the session's resume. The
 shell first loads the project's allowed .envrc through direnv's hook, as a terminal opened there would, however long its
 `use nix` takes, and a resume's box or a start's row says so meanwhile; the account stays the one the hub picked. A
@@ -354,14 +354,16 @@ would stand spread evenly over the window; and under them, while the quota spend
 is doing (`quota-spender --help`). The keys are behind the ? at the rail's foot (ctrl+alt+?), as a card over the tab.
 
 The homepage draws the agent hours by week that --agent-hours counts: a line per figure, what the hours went on by week
-and by role, what they were for by the last sample sorted (--sort-purposes), and the tickets that took the most work in
-the last 7 days, each a link to its file. The host that reads the most homes counts them, each hour anew. Ctrl+alt+y, or
-a click on "table", turns the charts into tables that copy as text with the tickets.
+and by role, or at a click the dollars their tokens cost, what they were for by the last sample sorted
+(--sort-purposes), and the tickets that took the most work in the last 7 days, each a link to its file. The host that
+reads the most homes counts them, each hour anew. Ctrl+alt+y, or a click on "table", turns the charts into tables that
+copy as text with the tickets.
 
 The start form offers the profiles ~/.config/container-hub/profiles.json declares: {"default": NAME, "profiles": {NAME:
-{"dir": its account directory, "paths": [the directories whose projects start under it], "colour": blue, violet, cyan,
-rose or olive, "hidden": whether the form leaves it out}, ...}}, `~` the home directory. Without that file, each account
-directory with sessions is a profile.
+{"dir": its account directory, "paths": [the directories whose projects start under it], "words": [what tells a text
+on the work of the employer whose profile it is, its name alone where left out: mx/skills/handoff/employers.py],
+"colour": blue, violet, cyan, rose or olive, "hidden": whether the form leaves it out}, ...}}, `~` the home directory.
+Without that file, each account directory with sessions is a profile.
 
 Examples:
 
@@ -468,9 +470,15 @@ class Args:
     null}, ...], "last_7_days": WEEK, "weeks": [WEEK, ...] oldest first, "activity": what the hours went on, {"roles":
     [{"key", "name"}, ...], "groups": [{"key", "name", "work": false for hours that stood still, "parts": [{"key",
     "name"}, ...]}, ...], "sleep_known_since": epoch, or null where the hours a host slept through are never known},
-    "tickets": [{"title", "slug", "repo", "path", "hours", "became"}, ...]}, a WEEK {"from": epoch, "to": epoch,
-    "activity": {role key: {part key: hours}}, and each figure's number under its key}, "agent_hours" among them. Without
-    "activity", it draws the figures and the tickets alone."""
+    "cost": what the tokens cost, {"note": what the dollars are, "kinds": [{"key", "name"}, ...] of what a token did,
+    "jobs": [{"role", "name", "hours", "unpriced": those with no price, "dollars" or null, "cost": {kind key:
+    dollars}}, ...] of the last 7 days, the dearest first, "prices": [{"model", "input", "cache_read", "write_5m",
+    "write_1h", "output", "source", "read_on", "long_over", "long_times"}, ...], "unknown": [model with no price,
+    ...]}, "tickets": [{"title", "slug", "repo", "path", "hours", "became"}, ...]}, a WEEK {"from": epoch, "to":
+    epoch, "activity": {role key: {part key: hours}}, "cost": {role key: {kind key: dollars}}, "unpriced": the hours
+    no price is known for, as "activity" has them, and each figure's number under its key}, "agent_hours" and, with
+    "cost", "dollars" among them. Without "activity", it draws the figures and the tickets alone, and without "cost"
+    no dollars."""
     sort_purposes: str = ""
     """The command, as a shell would split it, that starts a sorting of a sample of the agents' hours by what they were for
     and returns at once, which a press on the homepage runs; with none, the homepage has no button for it. Started again
@@ -661,9 +669,9 @@ class Code:
         return f"its mx does not load ({failure})"
 
     def mx_fails(self) -> str:
-        """Why a hub started now could not import mx's modules; empty where it would."""
+        """Why a hub started now could not import mx's modules, or not be made; empty where it would."""
         try:
-            loaded = subprocess.run(self.start_commands("--help")[0], capture_output=True, text=True, check=False)
+            loaded = subprocess.run(self.start_commands("--help")[0], env={**os.environ, TRIAL: "1"}, capture_output=True, text=True, check=False)
         except OSError as e:  # the script gone, as while a checkout writes it
             return str(e)
         return loaded.stderr.strip() if loaded.returncode != 0 else ""
@@ -673,6 +681,16 @@ class Code:
         packages, unless the script names others since; then its `#!`, which has uv install them."""
         own = [str(self.script), *args]
         return ([sys.executable, *own], own) if dependencies(self.script) == self.dependencies else (own,)
+
+
+TRIAL = "CONTAINER_HUB_TRIAL"
+"""In the environment of a `--help` that is to make a hub as well, as a start does (Code.mx_fails)."""
+
+
+def tried(programs: "Programs") -> None:
+    """Make a hub on a state of its own, which goes with it; what keeps one from being made is raised."""
+    with tempfile.TemporaryDirectory(prefix="container-hub-trial-") as state:
+        Hub(settings_of(Args(port=0, state=Path(state))), programs, own_code(programs))
 
 
 def own_code(programs: "Programs") -> Code:
@@ -819,4 +837,6 @@ if __name__ == "__main__":
         sys.exit(open_pages(tyro.cli(Open, args=sys.argv[2:], prog="container-hub open", description=Open.__doc__)))
     if not (loaded := load_programs()):
         sys.exit("container-hub: it reads every session through mx's adapters, which do not load")
+    if TRIAL in os.environ:
+        tried(loaded)
     main(tyro.cli(Args, description=__doc__.replace("\n\nExamples:\n", f"\n\n{routes_help()}\n\nExamples:\n", 1)), loaded)

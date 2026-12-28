@@ -3,8 +3,8 @@
 # requires-python = ">=3.11"
 # dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]  # the hub's own, whose module this loads
 # ///
-"""An Antigravity session on the hub: shown beside a Claude Code one, started and resumed on the base harness its model
-runs on, typed into and handed off in its pane, and refused what the hub does through Claude Code's transcripts. Run it
+"""An Antigravity session on the hub: shown beside a Claude Code one, started on the base harness picked and
+resumed, typed into and handed off in its pane, and refused what the hub does through Claude Code's transcripts. Run it
 directly; no framework.
 
 A stand-in for agy on the panes' PATH (fake-agy) draws agy's input box and dialog, writes what mx's hooks write while
@@ -147,16 +147,11 @@ screen = lambda pane: subprocess.run([w.tmux, "-S", w.tmux_socket, "capture-pane
 tmux = lambda *args: subprocess.run([w.tmux, "-S", w.tmux_socket, *args], check=True, stdout=subprocess.DEVNULL)
 tmux("-f", "/dev/null", "new-session", "-d", "-s", "first", "-x", "100", "-y", "20")
 try:
-    form = w.hub.starts.start_form()
-    [agy] = form["others"]
-    check("the start form offers Antigravity's models beside Claude Code's, run on no profile", ("Claude Code", "Antigravity", True, False),
-          (form["name"], agy["name"], all(m.startswith("gemini-") for m in agy["models"]), agy["accounts"]))
-    check("a start on one of them without a prompt is refused, since agy makes a session at its first", 400,
-          w.hub.starts.start({"project": str(lamp), "model": agy["models"][0]})[0])
-    code, answer = w.hub.starts.start({"project": str(lamp), "account": str(w.home / ".claude"), "model": agy["models"][0], "effort": "high",
-                                "mode": "plan", "prompt": "mend it; don't ask"})
-    check("a start on one of them runs agy on the prompt, and answers the id agy gave the session", (200, STARTED), (code, answer.get("unit")))
-    check("...in the project, on what was picked", f"{lamp}: --model {agy['models'][0]} --effort high --mode plan --prompt-interactive mend it; don't ask",
+    code, answer = w.hub.starts.start({"project": str(lamp), "harness": "agy", "account": str(w.home / ".claude"), "model": "claude-opus-5-5",
+                                "effort": "high", "mode": "plan", "prompt": "mend it; don't ask"})
+    check("a start of a Claude model with agy picked runs agy on the prompt, and answers the id agy gave the session", (200, STARTED),
+          (code, answer.get("unit")))
+    check("...in the project, on what was picked", f"{lamp}: --model claude-opus-5-5 --effort high --mode plan --prompt-interactive mend it; don't ask",
           ran.read_text().strip())
     check("...and the session has its unit, in the pane the hub made", ("busy", True), (shown(STARTED)[1], answer["pane"] in w.view(STARTED)["pane"]))
     ran.unlink()
