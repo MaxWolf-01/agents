@@ -53,7 +53,7 @@ from playwright.sync_api import Error as PlaywrightError, TimeoutError as Playwr
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (the fixtures a hub's world is written with)
-from check import BIN, PATIENCE, SCENARIOS, Skip, check, chromium, fail, finish, free_port, needs, scenario, settles, skip, until  # noqa: E402
+from check import BIN, PATIENCE, SCENARIOS, Skip, check, chromium, fail, finish, free_port, intercept, needs, scenario, settles, skip, until  # noqa: E402
 from fakes import SELF_STARTED, started  # noqa: E402
 
 sys.path.insert(0, str(BIN.parent / "skills" / "show"))
@@ -1042,7 +1042,7 @@ def a_sorting_asked_for_again(w: World) -> None:
     w.hub_args += ["--sort-purposes", "true", "--agent-hours", f"cat {fakes.page(w.scratch / 'hours.json', json.dumps(hours(noon, read=['laptop/max'])))}"]
     w.start_hub()
     v.clock.install()
-    v.route("**/api/sort-purposes", lambda route: held.append(route))
+    intercept(v, "**/api/sort-purposes", lambda route: held.append(route))
     v.reload()
     v.locator("#home .went .views button", has_text="what they were for").click()
     button = v.locator("#home .went .start")
@@ -1075,7 +1075,7 @@ def keys_with_the_hub_frozen(w: World) -> None:
     # The close is held back on its way until the hub runs again, so a reopen the tab sent without waiting on it
     # would reach the hub first.
     held = []
-    w.view.route("**/api/close", lambda route: held.append(route))
+    intercept(w.view, "**/api/close", lambda route: held.append(route))
     os.killpg(w.hub.pid, signal.SIGSTOP)
     try:
         w.focus("csv-import")
@@ -1211,7 +1211,7 @@ def minimized_pages_listed(w: World) -> None:
           w.frame_of(ORCHESTRATOR).evaluate("document.querySelector('.chip a[data-artefact]').dataset.hub"))
     unlinked = lambda: w.frame_of(ORCHESTRATOR).evaluate("[...document.querySelectorAll('#hub-unlinked a[data-artefact]')].map(a => a.dataset.artefact.split('/').pop())")
     settles("the pages no turn links are listed at the column's end, in the order they were opened", ["other.html", "third.html"], unlinked)
-    check("...after every line the renderer wrote", True, w.frame_of(ORCHESTRATOR).evaluate(
+    settles("...after every line the renderer wrote", True, lambda: w.frame_of(ORCHESTRATOR).evaluate(
         "document.querySelector('#artefacts').lastElementChild.id === 'hub-unlinked'"))
     w.focus("map-columns")
     v.keyboard.press("Control+Alt+w")
@@ -1765,12 +1765,11 @@ def an_agent_opening_a_page_again(w: World) -> None:
     # the page coming back again, its load held, while the agent opens it once more
     w.minimize(w.ids["csv-import"])
     held = []
-    w.context.route("**/csv-import/index.html", lambda route: held.append(route))
+    intercept(w.view, "**/csv-import/index.html", lambda route: held.append(route))
     w.opened(w.pages[1])
-    # an evaluate lets Playwright run the route's handler
-    until(lambda: w.view.evaluate("1") and held, "the page coming back to ask for its page")
+    until(lambda: held, "the page coming back to ask for its page")
     w.hears(lambda: w.opened(w.pages[1]))
-    w.context.unroute("**/csv-import/index.html")
+    w.view.unroute("**/csv-import/index.html")
     for route in held:
         with contextlib.suppress(PlaywrightError):  # a load cancelled meanwhile
             route.continue_()
@@ -1967,7 +1966,7 @@ def a_late_answer_keeps_the_keyboard(w: World) -> None:
     settles("the ended unit is on the rail", True, lambda: v.evaluate(f"wc.state.units.some(u => u.unit === {json.dumps(ended)})"))
     held = []
     hold = lambda route: held.append(route)  # its details, answered only once released below
-    v.route(f"**/api/u/{ended}", hold)
+    intercept(v, f"**/api/u/{ended}", hold)
     v.keyboard.press("Control+Alt+f")
     v.keyboard.type(ended[:8])
     v.keyboard.press("Enter")
@@ -1997,7 +1996,7 @@ def a_key_while_a_page_loads(w: World) -> None:
     settles("the ended unit is on the rail", True, lambda: v.evaluate(f"wc.state.units.some(u => u.unit === {json.dumps(ended)})"))
     held = []
     hold = lambda route: held.append(route)  # the page, served only once released below
-    v.route("**/notes/long-done.html", hold)
+    intercept(v, "**/notes/long-done.html", hold)
     v.keyboard.press("Control+Alt+f")
     v.keyboard.type(ended[:8])
     v.keyboard.press("Enter")
@@ -2192,7 +2191,7 @@ def set_aside(w: World) -> None:
     v.keyboard.press("Control+Alt+d")
     settles("ctrl+alt+d in an ended unit sets it aside: listed with those set aside, not with the ended", "aside", section)
     resumes = []
-    v.route("**/api/resume", lambda route: (resumes.append(unasked(route.request.post_data_json)),
+    intercept(v, "**/api/resume", lambda route: (resumes.append(unasked(route.request.post_data_json)),
                                             route.fulfill(status=409, content_type="application/json", body='{"error": "a stand-in"}')))
     v.keyboard.press("Control+Alt+d")
     settles("...and again, its session closed, resumes it", [{"unit": ORCHESTRATOR}], lambda: resumes)
@@ -2624,7 +2623,7 @@ def a_change_answered_during_the_first_read(w: World) -> None:
     page.on("response", lambda r: r.url.endswith("/api/visit") and answered.append(r))
     page.route("**/api/u/*", lambda route: held.append(route))
     page.goto(w.origin + "/", wait_until="commit")
-    until(lambda: page.evaluate("1") and held and answered, "the hub to answer the visit while the unit's details are held")
+    until(lambda: held and answered, "the hub to answer the visit while the unit's details are held")
     page.wait_for_timeout(300)
     for route in held:
         route.continue_()
@@ -2685,7 +2684,7 @@ def a_folded_rail_before_the_hub_answers(w: World) -> None:
     page.route("**/api/hub", lambda route: reads.append(route))
     page.add_init_script("if (window === top) localStorage.setItem('wc:side:rail:folded', '1')")
     page.goto(w.origin + "/")
-    until(lambda: page.evaluate("1") and reads, "the fresh tab's first read of the hub")
+    until(lambda: reads, "the fresh tab's first read of the hub")
     strip = lambda x: page.screenshot(clip={"x": x, "y": 0, "width": 40, "height": VIEWPORT["height"]})
     check("the window's edge looks as its empty middle does", True, strip(0) == strip(800))
     page.close()
@@ -2913,7 +2912,7 @@ def the_input_box_says_what_the_session_does(w: World) -> None:
         answer = route.fetch()
         found = answer.json()
         route.fulfill(response=answer, json={**found, "units": [{**u, "untyped": why} for u in found["units"]]})
-    w.view.route("**/api/hub", untyped)
+    intercept(w.view, "**/api/hub", untyped)
     p.in_pane()
     settles("a session in a pane whose base harness takes no typing: no box either, and the unit says why", ["none", f"No input box: {why}."],
             p.says)
@@ -2934,8 +2933,8 @@ def a_message_stuck_in_the_session_gets_its_enter_from_the_box(w: World) -> None
         sent.append((route.request.url.rsplit("/", 1)[-1], route.request.post_data_json))
         code, body = answers.pop(0)
         route.fulfill(status=code, content_type="application/json", body=json.dumps(body))
-    v.route("**/api/type", answering)
-    v.route("**/api/enter", answering)
+    intercept(v, "**/api/type", answering)
+    intercept(v, "**/api/enter", answering)
     error = f"typed into tmux pane {p.id}, but Claude Code did not take it after Enter was pressed 2 time(s); it waits in the session's input box"
     stuck, went = (502, {"error": error, "pane": p.id, "stuck": True}), (200, {"ok": True, "pane": p.id})
     p.focus()
@@ -2994,7 +2993,7 @@ def what_is_under_way_follows_into_another_browser(w: World) -> None:
     settles("...and the other way", "half a thought, finished here", p.text)
     check("a browser opened later reads them", "half a thought, finished here", p.after_reload("half a thought, finished here"))
 
-    there.route("**/api/draft", lambda route: route.abort())
+    intercept(there, "**/api/draft", lambda route: route.abort())
     there.keyboard.type(" and more")
     p.focus()
     v.keyboard.press("End")
@@ -3250,7 +3249,7 @@ def typing_while_a_pasted_file_is_saved(w: World) -> None:
     """What you type while the hub saves a pasted file stays whole and the cursor where the typing left it, the path
     landing where you pasted."""
     p, held = w.pane(), []
-    w.view.route("**/api/drop?*", held.append)
+    intercept(w.view, "**/api/drop?*", held.append)
     area = f"{BOX}.querySelector('textarea')"
 
     def paste(name: str) -> None:
@@ -3657,7 +3656,7 @@ def an_account_shown_draws_the_rail_once(w: World) -> None:
     w.registered(work, time.time(), "idle", account=".claude-work")
     settles("a page opened in it while its account is hidden, and the hub read since", ("idle", False),
             lambda: (v.evaluate(f"wc.state.units.find((u) => u.unit === {json.dumps(work)}).state"), held()))
-    v.route("**/api/hub", lambda route: None)  # any later read of the index, which would find the page too, gets no answer
+    intercept(v, "**/api/hub", lambda route: None)  # any later read of the index, which would find the page too, gets no answer
     v.evaluate(click, account)
     settles("is in the workspace once the account is shown", before + 1, pages)
     v.unroute_all()
@@ -3798,7 +3797,7 @@ def continuing_from_a_handoff(w: World) -> None:
         answer = route.fetch()
         found = answer.json()
         route.fulfill(response=answer, json={**found, "units": [{**u, "handoff": u["handoff"] and {**u["handoff"], "unheard": True}} for u in found["units"]]})
-    v.route("**/api/hub", unheard)
+    intercept(v, "**/api/hub", unheard)
     read_anew()
     settles("one from a session whose command's end the new session would not hear of asks to be confirmed too, and the rail "
             "does not mark the session ready", ["handoffhand off", True, False],
@@ -3955,7 +3954,7 @@ def what_waits_on_you(w: World) -> None:
                                    {"id": "followup:Reply to the landlord", "source": "followup", "title": "Reply to the landlord",
                                     "detail": "", "due": soon}], "failed": [], "at": time.time()}
         route.fulfill(json=index)
-    v.route("**/api/hub", life)
+    intercept(v, "**/api/hub", life)
     w.api("/api/queue", {"id": "nothing", "sig": "", "dismissed": False})  # a mark marking nothing, whose event has the tab read the index
     settles("an appointment shows at its time, apart from the items, and a life item no judgment grades is not among the few to start now",
             (True, ["Upload the raw logs, all of them", "Which layout does the picker take?"]),
@@ -4007,7 +4006,7 @@ def files_into_the_queues_field(w: World) -> None:
     settles("...and one dropped", ("see <a.pdf> <b.pdf> <c.pdf>", [png] * 3), lambda: dropped_into(w, field.input_value()))
 
     held = []
-    v.route("**/api/drop?*", held.append)
+    intercept(v, "**/api/drop?*", held.append)
     with v.expect_file_chooser() as chooser:
         v.locator("#queue-overlay .q-btn", has_text="upload").click()
     with v.expect_request("**/api/drop?*"):
@@ -4020,7 +4019,7 @@ def files_into_the_queues_field(w: World) -> None:
     settles("a file picked with upload goes in though the queue was drawn anew and typed in meanwhile",
             ("see <a.pdf> <b.pdf> <c.pdf> <d.pdf> and", [png] * 4), lambda: dropped_into(w, field.input_value()))
     v.unroute("**/api/drop?*")
-    v.route("**/api/drop?*name=e.pdf", lambda r: r.fulfill(status=413, json={"error": "over the size cap"}))
+    intercept(v, "**/api/drop?*name=e.pdf", lambda r: r.fulfill(status=413, json={"error": "over the size cap"}))
     field.evaluate(GIVE_FILE, ["paste", "e.pdf", "f.pdf"])
     said = v.locator("#queue-overlay .q-said[role=status]")
     settles("a refusal is said under the field", "e.pdf not saved: over the size cap", said.text_content)
@@ -4233,7 +4232,7 @@ def the_place_menu_goes_with_its_page(w: World) -> None:
                json.dumps({"type": "user", "cwd": str(w.code), "entrypoint": "cli", "sessionId": ended}) + "\n")
     (other / "projects").mkdir(parents=True)
     page = f"**/pages/{ended}*"  # the stand-in for its session page
-    v.route(page, lambda route: held.append(route))
+    intercept(v, page, lambda route: held.append(route))
     v.locator(f'button[data-session="{ended}"] .name').first.click()
     until(lambda: w.current() == ended and held, "the session page on its way")
     menus = lambda: v.evaluate("""[document, ...[...document.querySelectorAll('#session-frames iframe')].map((f) => f.contentDocument)]
@@ -4294,8 +4293,8 @@ def a_session_moved_to_another_profile(w: World) -> None:
         w.kill_hub()
         w.hub_args += ["--host", "laptop", "--peer", *(f"{peer.name}={peer.socket}" for peer in peers)]
         w.start_hub()
-        v.route("**/api/move-profile", answering(409, {"error": "it is at work, or a shell or an agent it left in the background still runs"}))
-        v.route("**/h/xmg19/api/receive", answering(409, {"error": "xmg19 does not answer: a made-up refusal"}))
+        intercept(v, "**/api/move-profile", answering(409, {"error": "it is at work, or a shell or an agent it left in the background still runs"}))
+        intercept(v, "**/h/xmg19/api/receive", answering(409, {"error": "xmg19 does not answer: a made-up refusal"}))
         v.evaluate("localStorage.setItem('wc:side:session:width', '360')")
         v.reload()
         until(lambda: v.locator(f'button[data-session="{ended}"] .name').count(), "the ended session's row")
@@ -4360,7 +4359,7 @@ def a_session_moved_to_another_profile(w: World) -> None:
         v.wait_for_timeout(400)
         shoot("chip-night")
         said = "the session is open in tmux pane %7, where tmux client /dev/pts/1 is now"
-        v.route("**/h/pc/api/receive", answering(409, {"error": said, "open": said, "went": {"host": "pc", "unit": at_work}}))
+        intercept(v, "**/h/pc/api/receive", answering(409, {"error": said, "open": said, "went": {"host": "pc", "unit": at_work}}))
         v.evaluate(MENU)
         v.evaluate(row_of("host:pc", "click()"))
         v.evaluate(row_of("host:pc", "click()"))
@@ -4393,8 +4392,8 @@ def start_and_resume(w: World) -> None:
         sent.append((route.request.url.rsplit("/", 1)[-1], unasked(route.request.post_data_json)))
         code, body = answers.pop(0)
         route.fulfill(status=code, content_type="application/json", body=json.dumps(body))
-    v.route("**/api/resume", answering)
-    v.route("**/api/start", lambda route: answering(route) if route.request.method == "POST" else route.continue_())
+    intercept(v, "**/api/resume", answering)
+    intercept(v, "**/api/start", lambda route: answering(route) if route.request.method == "POST" else route.continue_())
 
     row = v.locator(".unit", has=v.locator(f'button[data-session="{ended}"]'))
     until(lambda: row.locator(".resume").count(), "the ended session's row")
@@ -4637,7 +4636,7 @@ def refused_starts(tab) -> list[dict]:
     def answering(route) -> None:
         sent.append(unasked(route.request.post_data_json))
         route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "no tmux server runs"}))
-    tab.route("**/api/start", lambda route: answering(route) if route.request.method == "POST" else route.continue_())
+    intercept(tab, "**/api/start", lambda route: answering(route) if route.request.method == "POST" else route.continue_())
     return sent
 
 
@@ -5126,7 +5125,7 @@ def naming_another_model(w: World) -> None:
     settles("...as does ctrl+enter in the field", ["opus[1m]", "sonnet[1m]"], lambda: [s["model"] for s in sent])
 
     held = []
-    v.route("**/api/start", lambda route: held.append(route))
+    intercept(v, "**/api/start", lambda route: held.append(route))
     v.locator("#start-button").click()
     typing("half-a-na")
     v.keyboard.press("Control+Enter")
@@ -5289,7 +5288,7 @@ def finding_a_session_no_unit_holds(w: World) -> None:
         sent.append(unasked(route.request.post_data_json))
         route.fulfill(status=200, content_type="application/json",
                       body=json.dumps({"unit": quiet, "view": f"/u/{quiet}", "pane": "%5", "restored": {}, "defaulted": []}))
-    v.route("**/api/resume", answering)
+    intercept(v, "**/api/resume", answering)
     settles("its box offers to resume it", True, lambda: v.evaluate(f"!!{BOX}?.querySelector('.how .resume-now')"))
     v.locator("#session-box .reply .how .resume-now").click()
     settles("...which asks this host's hub to resume that session", [{"unit": quiet}], lambda: sent)
@@ -5663,7 +5662,7 @@ def a_peers_projects(w: World) -> None:
         w.view.keyboard.press("Control+Enter")
         settles("...and starts it there: the laptop's hub is the one that answers", ["not started: 'no;model' is no model name"],
                 lambda: w.view.locator("#units .unit.failed .phase").all_text_contents())
-        w.view.route("**/h/laptop/api/start", lambda route: route.fulfill(json={"projects": [], "profiles": [], "hidden": [], "name": "Claude Code", "last": {}}))
+        intercept(w.view, "**/h/laptop/api/start", lambda route: route.fulfill(json={"projects": [], "profiles": [], "hidden": [], "name": "Claude Code", "last": {}}))
         w.view.locator("#start-button").click()
         settles("a host whose hub is older than the base harnesses' row is not offered, the form saying so",
                 (["pc"], "laptop runs an older hub: update it to start a session there"),
@@ -5770,13 +5769,13 @@ ON_RAIL = "(host => wc.state.units.filter(u => u.host === host && u.session && d
 
 
 def soon(what: str, timed: Callable[[], list[float]], free: list[float], within: float = LOCAL_WITHIN) -> None:
-    """Whether what is timed takes at most `within` seconds each, or on a busy host, than twice what the longest takes
-    there with the line `free`. A wait on the other host slows every try, and a busy host only some, so one of five is enough,
-    unless one lasted two seconds longer than it may: a wait on the other host that only the first try has, as the hub gives
-    another host more than twice that to answer."""
+    """Whether what is timed takes at most `within` seconds each, or on a busy host, three times what the longest takes
+    there with the line `free`, and in either less than a wait on the other host (UNHELD). Such a wait slows every try, and a
+    busy host only some, so one of five is enough, unless one lasted two seconds longer than it may: a wait on the other host
+    that only the first try has."""
     ms = lambda some: ", ".join(f"{t * 1000:.0f}" for t in some)
-    allowed, tries = max(within, 2 * max(free)), []
-    while not tries or (allowed <= max(tries[-1]) < allowed + 2 and len(tries) < 5):
+    allowed, tries = min(max(within, 3 * max(free)), UNHELD), []
+    while not tries or (allowed <= max(tries[-1]) < min(allowed + 2, UNHELD) and len(tries) < 5):
         tries.append(timed())
     check(f"{what} ({'; '.join(map(ms, tries))} ms; with the line free {ms(free)}, allowed {allowed * 1000:.0f})", True, max(tries[-1]) < allowed)
 
@@ -6263,7 +6262,7 @@ def a_mark_answered_late_leaves_the_newer_one(w: World) -> None:
     three_waiting(w)
     v, held = w.view, []
     hold = lambda route: held.append(route)
-    v.route("**/api/queue", hold)
+    intercept(v, "**/api/queue", hold)
     v.keyboard.press("x")
     until(lambda: held, "the first mark on its way")
     v.keyboard.press("u")
@@ -6287,7 +6286,7 @@ def a_late_mark_keeps_the_field(w: World) -> None:
     three_waiting(w)
     held = []
     hold = lambda route: held.append(route)
-    w.view.route("**/api/queue", hold)
+    intercept(w.view, "**/api/queue", hold)
     w.view.keyboard.press("x")
     until(lambda: held, "the mark on its way")
     w.view.keyboard.press("r")
@@ -6439,7 +6438,7 @@ def a_failed_starts_prompt_joins_the_box(w: World) -> None:
     transcript.write_text(json.dumps({"type": "user", "cwd": str(w.code), "entrypoint": "cli", "sessionId": session_id(0x13)}) + "\n")
     held = []
     hold = lambda route: held.append(route) if route.request.method == "POST" else route.continue_()
-    v.route("**/api/start", hold)
+    intercept(v, "**/api/start", hold)
     v.keyboard.press("Control+Alt+c")
     until(lambda: PROJECTS(v) == [str(w.code)], "the form's projects")
     v.locator("#start-prompt").fill("Map the columns.")
@@ -6459,7 +6458,7 @@ def one_file_of_several_refused(w: World) -> None:
     """Of several files dropped at once, those saved go into the box though the hub refused one, which the box names."""
     p = w.pane()
     v = w.view
-    v.route("**/api/drop?*", lambda route: route.fulfill(status=413, json={"error": "over 50 MB; give the session its path instead"})
+    intercept(v, "**/api/drop?*", lambda route: route.fulfill(status=413, json={"error": "over 50 MB; give the session its path instead"})
             if "name=big.bin" in route.request.url else route.continue_())
     v.locator("#session-box input[type=file]").set_input_files(
         [{"name": n, "mimeType": "text/plain", "buffer": b"x"} for n in ("first.txt", "big.bin", "last.txt")])

@@ -206,6 +206,16 @@ def chromium(playwright, **launch):
     return browser
 
 
+def intercept(tab, url, handler, **how) -> None:
+    """Playwright's route() on a tab that is up, in force as this returns: a busy tab goes on sending past a route for a
+    while after route() has returned."""
+    tab.route(url, handler, **how)
+    probe, caught = "**/is-a-route-in-force", []
+    tab.route(probe, lambda route: (caught.append(route), route.fulfill()))
+    until(lambda: caught or tab.evaluate("fetch('/is-a-route-in-force').then(() => null, () => null)"), "the tab's requests to go through its routes")
+    tab.unroute(probe)
+
+
 # --- properties
 
 

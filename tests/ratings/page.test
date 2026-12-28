@@ -17,7 +17,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from check import BIN, Skip, check, chromium, finish, settles, skip  # noqa: E402
+from check import BIN, Skip, check, chromium, finish, intercept, settles, skip  # noqa: E402
 
 RATINGS = str(BIN / "ratings")
 FIVE = ["First title", "Second title", "Third title", "Fourth title", "Fifth title"]
@@ -61,7 +61,7 @@ def drive(page) -> None:
     settles("the other key judges it too", "Third title", shown)
     page.keyboard.press("c")
     page.keyboard.type("says it plainly")
-    page.route("**/note", lambda route: route.abort(), times=1)
+    intercept(page, "**/note", lambda route: route.abort(), times=1)
     page.locator(".cell", has_text="Good").click()
     settles("a comment that cannot be saved says so", True, lambda: "Comment not saved" in page.locator("#error").inner_text())
     check("and holds the judgment back", ("Third title", True), (shown(), page.locator("#notebox").is_visible()))
