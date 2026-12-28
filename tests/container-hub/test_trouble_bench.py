@@ -87,6 +87,20 @@ def test_misled_flags_lost_doubled_and_wrongly_failed_prompts() -> None:
     assert any("prompt-lost" in s and "never arrived" in s for s in issues)
 
 
+def test_prompt_attempt_retries_do_not_collide_in_misled() -> None:
+    base = "prompt 921264-1"
+    attempts = [tb.prompt_attempt(base, i) for i in (0, 1, 10)]
+    sent = {attempts[0]: "failed", attempts[1]: "failed", attempts[2]: "ok"}
+    assert tb.misled(sent, f"{attempts[2]}\n") == []
+    assert tb.misled(sent, f"{attempts[0]}\n{attempts[2]}\n") == [
+        f"{attempts[0]!r} was said to have failed and had arrived"
+    ]
+    for i, a in enumerate(attempts):
+        for j, b in enumerate(attempts):
+            if i != j:
+                assert a not in b
+
+
 def test_judged_and_verdicts_apply_away_slack_and_property_precedence() -> None:
     # A trouble taking the hub away gives acts +3 s (4 s total) while keeping silences at 3 s.
     away_row = tb.judged(

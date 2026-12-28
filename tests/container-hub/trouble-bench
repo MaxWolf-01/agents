@@ -165,6 +165,11 @@ def named(log: str, expected: str) -> list[str]:
     return [line for line in log.splitlines() if not ORDINARY.match(line) and not (expected and re.search(expected, line))]
 
 
+def prompt_attempt(words: str, attempt: int) -> str:
+    """One attempt's prompt text, delimited so no attempt is a substring of another."""
+    return f"{words}-{attempt}."
+
+
 def misled(sent: dict[str, str], pane: str) -> list[str]:
     """Where a prompt was lost, doubled or wrongly said to have failed. `sent` is what the tab said of each: ok, failed, or nothing."""
     found = []
@@ -954,7 +959,7 @@ class Work:
             tab.evaluate("([s, ms]) => bench.click(s, ms)", [bed.pane, 1000 * GIVE_UP])
         self.timed("jump", lambda ms: self.jump(tab, ms))
         self.timed("paste", lambda ms: self.pasted(tab, ms))
-        self.prompt(tab, f"prompt {id(self) % 10**6}-{n}.", away=away)
+        self.prompt(tab, f"prompt {id(self) % 10**6}-{n}", away=away)
         fresh = bed.context.new_page()
         try:
             self.timed("fresh", lambda ms: self.drawn(fresh, lambda: fresh.goto(bed.origin + "/", wait_until="commit", timeout=ms), ms))
@@ -988,7 +993,7 @@ class Work:
         """Sent once per attempt: a failed send must keep its draft and never arrive; where the hub itself is away, the user retries once it returns."""
         bed, start = self.bed, time.monotonic()
         for attempt in itertools.count():
-            text = words if attempt == 0 else f"{words}r{attempt}"
+            text = prompt_attempt(words, attempt)
             left = start + GIVE_UP - time.monotonic()
             if left <= 0:
                 break
