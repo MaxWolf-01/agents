@@ -320,3 +320,42 @@ export interface Counted {
   purposes?: Purposes | null;
   tickets: { title: string; slug: string; repo: string; path: string; hours: number; became: string }[];
 }
+
+/** What a start picked. A hub's last start is empty until it made one. */
+export interface Picked {
+  harness: string;
+  account: string;
+  model: string;
+  effort: string;
+  mode: string;
+  at?: number;
+}
+export interface Profile {
+  name: string;
+  dir: string;
+  /** The directories it owns: a project under one starts under this profile. */
+  paths: string[];
+  colour: string;
+  default?: boolean;
+}
+export interface Harness {
+  id: string;
+  name: string;
+  /** Whether it runs on accounts, and so under a profile. */
+  accounts: boolean;
+  models: { name: string; efforts: string[] }[];
+  efforts: string[];
+  modes: string[];
+}
+/** GET /api/start: what a host offers the form that starts a session. */
+export interface StartOffer {
+  projects: { path: string; agent: boolean; at: number; last?: Picked }[];
+  profiles: Profile[];
+  /** Those declared hidden, which no start is offered under. */
+  hidden: Profile[];
+  /** The base harnesses, the default first. */
+  harnesses: Harness[];
+  last: Partial<Picked>;
+  /** The home directory there. */
+  home: string;
+}

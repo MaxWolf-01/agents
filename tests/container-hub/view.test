@@ -3771,19 +3771,187 @@ def a_session_moved_to_another_profile(w: World) -> None:
                 peer.stop()
 
 
+# Claude Code's stand-in, which registers its session once its gate opens
+REGISTERS_AT_GATE = """#!{python}
+import json, os, sys, time
+session = sys.argv[sys.argv.index("--session-id") + 1]
+open({gate!r}).read()
+started = open(f"/proc/{{os.getpid()}}/stat").read().rsplit(")", 1)[1].split()[19]
+open(os.path.expanduser(f"~/.claude/sessions/{{os.getpid()}}.json"), "w").write(json.dumps({{"pid": os.getpid(), "procStart": started,
+    "sessionId": session, "status": "idle", "statusUpdatedAt": int(time.time() * 1000), "cwd": os.getcwd()}}))
+time.sleep(600)
+"""
+
+
+# whether the element `$` names is drawn in the alarm colour
+IN_ALARM = """(() => { const probe = Object.assign(document.createElement('span'), { style: 'color: var(--alarm)' });
+    document.body.append(probe);
+    const alarm = getComputedStyle(probe).color;
+    probe.remove();
+    const e = document.querySelector('$');
+    return e && getComputedStyle(e).color === alarm; })()"""
+PROJECTS = lambda tab: tab.evaluate("[...document.querySelectorAll('#start-projects li .path')].map(p => p.title)")
+# what the form would start: the project picked in its list, and the option lit in each row ("" where none is), a model
+# named under "other" by its name
+PICKS = """[document.querySelector('#start-projects li.picked .path')?.title ?? '', ...['profile', 'model', 'effort', 'mode'].map(k => {
+    const o = document.querySelector(`#starter .pick[data-k=${k}] .o.on`);
+    return !o ? '' : o.dataset.value === '\\u0000other' ? o.textContent.replace(/^other: /, '').replace(/\\d+$/, '') : o.dataset.value; })]"""
+FOCUSED = "document.activeElement.closest('#starter .pick')?.dataset.k ?? document.activeElement.id"
+
+
 @scenario
-def start_and_resume(w: World) -> None:
-    """hub-starts-and-resumes-sessions: the form that starts a session, and the resume on an ended session's row and in its
-    box, each saying in place what the hub answered. The hub's answers are made up here: what it does in tmux is
-    server.test's."""
+def the_start_form(w: World) -> None:
+    """In a browser for what one alone shows of the form that starts a session: which element has the keyboard, the field that
+    comes and goes with it, the files a clipboard, a drag or a picker holds, where things stand and in which colour, on a
+    phone too, and a real start's way over the hub's events, from its row to its session's. What the form finds, offers
+    and asks for is held by mx/hub/page/start.test.ts."""
+    v, now = w.view, w.t0
+    for i, d in enumerate((w.code, w.home / "repos/scratch/a-directory-named-at-length/for-the-width-of-a-phone")):  # the latest first
+        d.mkdir(parents=True, exist_ok=True)
+        transcript = fakes.page(w.home / f".claude/projects/-p{i}" / f"{session_id(0x40 + i)}.jsonl", json.dumps({"type": "user", "cwd": str(d), "entrypoint": "cli"}) + "\n")
+        os.utime(transcript, (now - 60 * i, now - 60 * i))
+    sent, answers, form = [], [], lambda: v.evaluate("document.getElementById('starter').open")
+    prompt, field, failed = v.locator("#start-prompt"), v.locator("#starter .pick .other"), v.locator("#units .unit.failed")
+    model, words = lambda: v.evaluate(PICKS)[2], lambda: prompt.input_value()
+
+    def answering(route) -> None:
+        if route.request.method != "POST" or not answers:
+            return route.continue_()
+        sent.append(unasked(route.request.post_data_json))
+        code, body = answers.pop(0)
+        route.fulfill(status=code, json=body)
+    v.route("**/api/start", answering)
+
+    v.locator("#start-button").click()
+    settles("the + on the rail's head opens the form, the keyboard in its line", (True, "start-line", 2), lambda: (form(), v.evaluate(FOCUSED), len(PROJECTS(v))))
+    v.keyboard.type("alph")
+    v.keyboard.press("Enter")
+    check("enter takes the project found: the list folds away and the keyboard goes to the first prompt", (False, "start-prompt"),
+          (v.locator("#start-projects").is_visible(), v.evaluate(FOCUSED)))
+    v.keyboard.press("ArrowUp")
+    v.keyboard.press("a")
+    v.keyboard.press("ArrowRight")
+    check("↑ from it goes to the last row, where a letter picks and → steps nowhere", ("mode", "acceptEdits"), (v.evaluate(FOCUSED), v.evaluate(PICKS)[4]))
+    v.keyboard.press("ArrowUp")
+    v.keyboard.press("ArrowUp")
+    v.keyboard.press("t")
+    v.keyboard.type("half-a-na")
+    v.locator("#starter .pick[data-k=profile] button.k").click()
+    v.keyboard.type("me")
+    check("other shows a field for a model's name, which the form drawn anew leaves as it was, the keyboard with it", (True, "half-a-name", ""),
+          (v.locator("#start-profiles").is_visible(), field.input_value(), model()))
+    v.keyboard.press("Escape")
+    check("esc drops the name", (False, "", "model"), (field.is_visible(), model(), v.evaluate(FOCUSED)))
+    v.keyboard.press("t")
+    v.keyboard.type("half-a-na")
+    v.locator("#starter .o[data-value=opus]").click()
+    check("a model clicked is picked over it", (False, "opus"), (field.is_visible(), model()))
+    v.keyboard.press("t")
+    v.keyboard.type("opus[1m]")
+    v.locator("#starter .o[data-value=low]").click()
+    check("a click elsewhere in the form lands, and keeps it", (False, "opus[1m]", "low"), (field.is_visible(), *v.evaluate(PICKS)[2:4]))
+
+    # --- where things stand
+    v.keyboard.press("Escape")
+    check("esc folds the profiles away before it closes the form", (False, True), (v.locator("#start-profiles").is_visible(), form()))
+    host_top = lambda: v.locator("#starter .pick[data-k=host]").bounding_box()["y"]
+    prompt.focus()
+    folded = host_top()
+    v.keyboard.press("Control+Alt+m")
+    settles("ctrl+alt+m unfolds them under their row, pushing the rows below down, the keyboard where it was", (True, True, "start-prompt"),
+            lambda: (v.locator("#start-profiles").is_visible(), host_top() > folded, v.evaluate(FOCUSED)))
+    v.keyboard.press("Control+Alt+m")
+    v.keyboard.down("Control")
+    v.keyboard.down("Alt")
+    check("holding ctrl+alt shows each option's number, the keys of the line, and the start's", True,
+          v.evaluate("[...document.querySelectorAll('#starter .pick:not([hidden]) .o .cap, #starter .hints, #starter .foot .cap')].every(e => e.checkVisibility())"))
+    v.keyboard.up("Alt")
+    v.keyboard.up("Control")
+    check("the start button wears the accent", True, v.evaluate("""(() => { const probe = document.createElement('i'); probe.style.color = 'var(--accent)'; document.body.append(probe);
+        const accent = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(document.querySelector('#starter .go')).backgroundColor === accent; })()"""))
+
+    # --- the first prompt takes files, saved for a session not started yet
+    prompt.fill("map the columns")
+    prompt.evaluate("""(area) => { const dt = new DataTransfer(); area.setSelectionRange(area.value.length, area.value.length);
+        dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'image.png', { type: 'image/png' }));
+        area.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); }""")
+    drops = re.escape(str(w.home / ".cache/container-hub/drops/start"))
+    settles("a file pasted goes in as the path the hub saved it under", True, lambda: bool(re.fullmatch(rf"map the columns {drops}/\S+-image\.png", words())))
+    prompt.evaluate("""(area) => { const dt = new DataTransfer(); area.setSelectionRange(0, 0); dt.items.add(new File(['notes'], 'notes.txt', { type: 'text/plain' }));
+        area.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })); }""")
+    settles("...and one dropped", True, lambda: bool(re.match(rf"{drops}/\S+-notes\.txt map", words())))
+    prompt.evaluate("(a) => a.setSelectionRange(a.value.length, a.value.length)")
+    with v.expect_file_chooser() as chooser:
+        v.locator("#starter .foot .upload").click()
+    chooser.value.set_files({"name": "from the phone.jpg", "mimeType": "image/jpeg", "buffer": b"\xff\xd8\xff"})
+    settles("...and one picked with upload", True, lambda: bool(re.search(rf"\.png {drops}/\S+-from-the-phone\.jpg$", words())))
+
+    # --- the submit, and a start refused
+    prompt.fill("map the columns")
+    v.locator("#starter .pick[data-k=model]").focus()
+    v.keyboard.press("t")
+    v.keyboard.type("sonnet[1m]")
+    answers.append((409, {"error": "no tmux server runs"}))
+    v.keyboard.press("Control+Enter")
+    settles("ctrl+enter in the field starts with the name typed; the form closes, and the refusal is on its row, in the alarm colour",
+            ([("sonnet[1m]", "map the columns")], False, True), lambda: ([(s["model"], s["prompt"]) for s in sent], form(), v.evaluate(IN_ALARM.replace("$", "#units .unit.failed .phase"))))
+    failed.locator("button", has_text="start again").click()
+    settles("start again opens the form as that start had it, the keyboard in its first prompt", ([str(w.code), "sonnet[1m]", "low"], "map the columns", "start-prompt", 0),
+            lambda: ([v.evaluate(PICKS)[i] for i in (0, 2, 3)], words(), v.evaluate(FOCUSED), failed.count()))
+    answers.append((409, {"unit": ORCHESTRATOR, "pane": "%4", "error": "its first prompt was not typed"}))
+    v.keyboard.press("Control+Enter")
+    settles("a session that started without its first prompt has it in its box, for every tab", "map the columns", lambda: w.api("/api/draft", {"unit": ORCHESTRATOR})["draft"])
+    failed.locator("button", has_text="dismiss").click()
+    settles("dismiss takes the start off the rail", 0, failed.count)
+
+    # --- a real start, its window's shell loading the project's environment until the test lets it go, then Claude Code's
+    # stand-in registering once it is let go too
+    fake_bin, loaded, gate, hook, conf = (w.scratch / n for n in ("fake-bin", "loaded", "gate", "direnv-hook.sh", "shell.tmux.conf"))
+    fake_bin.mkdir()
+    os.mkfifo(loaded)
+    os.mkfifo(gate)
+    fakes.page(fake_bin / "claude", REGISTERS_AT_GATE.format(python=sys.executable, gate=str(gate))).chmod(0o755)
+    hook.write_text(f"_direnv_hook() {{ read -r _ < {loaded}; }}\n")
+    # sh reads $ENV when interactive, as zsh reads the .zshrc that sets direnv's hook
+    conf.write_text(f"set -g default-shell /bin/sh\nset-environment -g ENV {hook}\n")
+    subprocess.run([w.tmux_shim, "-S", w.tmux_socket, "-f", conf, "new-session", "-d", "-s", "bystander", "-x", "100", "-y", "20"],
+                   env={**w.env, "PATH": f"{fake_bin}:{w.env['PATH']}"}, check=True)
+    before, starting = w.current(), v.locator("#units .unit.starting .phase")
+    v.keyboard.press("Control+Alt+c")
+    until(lambda: PROJECTS(v), "the form's projects")
+    v.locator("#start-line").press("Control+Enter")
+    settles("a start is on the rail at once, saying what its host is at", ["loading the project's environment"], starting.all_text_contents)
+    place = v.locator("#units .unit").evaluate_all("rows => rows.findIndex(r => r.classList.contains('starting'))")
+    loaded.write_text("done\n")
+    settles("...as each next step comes over the hub's events", ["waiting for the session to register"], starting.all_text_contents)
+    gate.write_text("go\n")
+    landed = "rows => rows.findIndex(r => r.classList.contains('landed'))"
+    settles("...until its session's row is in its place, washed as it arrives, and you are where you were", (place, 0, before),
+            lambda: (v.locator("#units .unit").evaluate_all(landed), starting.count(), w.current()), within=15)
+
+    ph = phone_tab(w)
+    ph.locator("#start-button").click()
+    until(lambda: len(PROJECTS(ph)) > 1, "the projects on the phone")
+    check("on a phone it fits the screen's width, every row of picks and each project's last name and profile too", (True, True, True),
+          (ph.evaluate("(c => c.scrollWidth <= c.clientWidth && c.getBoundingClientRect().right <= innerWidth)(document.querySelector('#starter .card'))"),
+           ph.evaluate("[...document.querySelectorAll('#starter .pick')].every(r => r.scrollWidth <= r.clientWidth)"),
+           ph.evaluate("[...document.querySelectorAll('#start-projects li')].every((li) => [...li.querySelectorAll('.name, .who')].every(e => e.getBoundingClientRect().right <= li.getBoundingClientRect().right))")))
+    ph.locator("#start-projects li").nth(1).tap()
+    settles("a project tapped folds the list and the keyboard away", (False, True), lambda: (ph.locator("#start-projects").is_visible(), ph.evaluate("document.activeElement === document.body")))
+    ph.locator("#start-line").tap()
+    settles("...and a tap on the line brings the list back", True, ph.locator("#start-projects").is_visible)
+
+
+@scenario
+def resuming_from_the_rail_and_the_box(w: World) -> None:
+    """The resume on an ended session's row and in its box, each saying in place what the hub answered. The hub's answers are
+    made up here: what it does in tmux is server.test's."""
     v = w.view
     ended = session_id(0x12)
     w.opened(w.page("show/old/index.html", "<h1>old</h1>"), ended)  # a unit whose session runs nowhere
     transcript = w.home / ".claude" / "projects" / "-alpha" / f"{ended}.jsonl"
     transcript.parent.mkdir(parents=True)
     transcript.write_text(json.dumps({"type": "user", "cwd": str(w.code), "entrypoint": "cli", "sessionId": ended}) + "\n")
-    (w.scratch / "state" / "last-start.json").write_text(json.dumps({"account": str((w.home / ".claude").resolve()), "model": "sonnet",
-                                                                      "effort": "low", "mode": ""}))
     sent, answers = [], []
 
     def answering(route) -> None:
@@ -3791,7 +3959,6 @@ def start_and_resume(w: World) -> None:
         code, body = answers.pop(0)
         route.fulfill(status=code, content_type="application/json", body=json.dumps(body))
     v.route("**/api/resume", answering)
-    v.route("**/api/start", lambda route: answering(route) if route.request.method == "POST" else route.continue_())
 
     row = v.locator(".unit", has=v.locator(f'button[data-session="{ended}"]'))
     until(lambda: row.locator(".resume").count(), "the ended session's row")
@@ -3816,725 +3983,6 @@ def start_and_resume(w: World) -> None:
             "resumed in tmux pane %3 on claude-opus-5-5, at high effort; its permission mode recorded nowhere in its transcript, "
             "so the base harness's default",
             lambda: v.evaluate(f"{BOX}.querySelector('.how').textContent"))
-
-    v.keyboard.press("Control+Alt+c")
-    settles("ctrl+alt+c opens the form that starts a session, its latest project picked, and each choice but the profile and the "
-            "prompt as the last start on this host picked it, the projects its transcripts ran in offered; with no profile "
-            "declared, the account ~/.claude is the profile",
-            (True, [str(w.code), "claude", "sonnet", "low", ""], [str(w.code)]),
-            lambda: (v.evaluate("document.getElementById('starter').open"), v.evaluate(PICKS), PROJECTS(v)))
-    v.locator("#start-line").type("haiku ")  # a pick of its own, which start again has to bring back
-    v.locator("#start-prompt").fill("map the columns")
-    answers.append((409, {"error": "no tmux server runs; start one (tms), so that its saved sessions come back first"}))
-    v.locator("#start-prompt").press("Control+Enter")
-    failed = v.locator("#units .unit.failed")
-    settles("a start the hub refuses stays on the rail as a failed start, in the alarm colour, saying why in short, its "
-            "advice in its tooltip, and start again taking its first prompt along; the form closed at its submit (P2)",
-            (False, ["not started: no tmux server runs"], True, True,
-             ["the start form as this start had it, its first prompt in it", "take this failed start off the rail"]),
-            lambda: (v.evaluate("document.getElementById('starter').open"), failed.locator(".phase").all_text_contents(),
-                     v.evaluate(IN_ALARM.replace("$", "#units .unit.failed .phase")),
-                     "start one (tms), so that its saved sessions come back first" in (TIP(failed.locator(".nav")) or ""),
-                     [TIP(b) for b in failed.locator(".acts button").all()]))
-    check("...having sent what the form held", ("start", {"project": str(w.code), "harness": "claude", "account": str((w.home / ".claude").resolve()),
-                                                        "model": "haiku", "effort": "low", "mode": "", "prompt": "map the columns"}), sent[-1])
-    if shots := os.environ.get("HUB_START_RAIL_SCREENSHOTS"):
-        rail = lambda: RAIL_CLIP(v)
-        v.screenshot(path=f"{shots}/failed.png", clip=rail())
-        v.emulate_media(color_scheme="dark")
-        failed.locator(".acts button", has_text="start again").hover()  # its hover, and its tooltip, shot with it
-        v.wait_for_timeout(600)
-        v.screenshot(path=f"{shots}/failed-night.png", clip={**rail(), "width": rail()["width"] + 200, "height": rail()["height"] + 40})
-        v.mouse.move(0, 0)
-        v.emulate_media(color_scheme="light")
-    v.keyboard.press("Control+Alt+c")
-    until(lambda: PROJECTS(v), "the form's projects")
-    v.locator("#start-prompt").fill("other words")
-    v.keyboard.press("Escape")
-    failed.locator(".acts button", has_text="start again").click()
-    settles("...whose \"start again\", with another first prompt in the form, leaves that prompt there and keeps its own on "
-            "its row", (True, "other words", 1, "the form holds another first prompt: this start's stays on its row"),
-            lambda: (v.evaluate("document.getElementById('starter').open"), v.evaluate("document.getElementById('start-prompt').value"),
-                     failed.count(), v.evaluate("document.querySelector('#starter .say').textContent")))
-    v.locator("#start-prompt").fill("")
-    v.keyboard.press("Escape")
-    failed.locator(".acts button", has_text="start again").click()
-    settles("...and with none there, opens the form as that start had it, its project taken and its first prompt to edit",
-            (True, [str(w.code), "claude", "haiku", "low", ""], "map the columns", "start-prompt", 0),
-            lambda: (v.evaluate("document.getElementById('starter').open"), v.evaluate(PICKS),
-                     v.evaluate("document.getElementById('start-prompt').value"), v.evaluate(FOCUSED), failed.count()))
-    answers.append((409, {"error": "a start, resume, fork or release is under way; try again once it is done"}))
-    v.locator("#start-prompt").press("Control+Enter")
-    until(lambda: failed.count(), "the second refusal")
-    failed.locator(".acts button", has_text="dismiss").click()
-    settles("...and \"dismiss\" takes a failed start off the rail", 0, failed.count)
-    before = w.current()
-    v.keyboard.press("Control+Alt+c")
-    until(lambda: PROJECTS(v), "the form's projects")
-    answers.append((200, {"unit": ORCHESTRATOR, "view": f"/u/{ORCHESTRATOR}", "pane": "%4"}))
-    v.locator("#start-line").press("Control+Enter")
-    settles("a start the hub carries out lands on its session's row, washed as it arrives, and leaves you where you were (P3)",
-            (False, 0, True, before),
-            lambda: (v.evaluate("document.getElementById('starter').open"), v.locator("#units .unit.starting").count(),
-                     v.locator(f'#units .unit.landed[data-unit="{ORCHESTRATOR}"]').count() == 1, w.current()))
-
-    v.keyboard.press("Control+Alt+c")
-    until(lambda: PROJECTS(v), "the form's projects")
-    v.locator("#start-prompt").fill("map the rows")
-    answers.append((409, {"unit": ORCHESTRATOR, "view": f"/u/{ORCHESTRATOR}", "pane": "%4", "error":
-                          "the session started blocked in its terminal (waiting), so its first prompt was not typed; answer it "
-                          "in its pane, then send the prompt from its box"}))
-    v.locator("#start-prompt").press("Control+Enter")
-    settles("a session that started but did not take its first prompt keeps its start's row, saying why, the prompt in "
-            "the session's box (P2)", (["the session started blocked in its terminal (waiting), so its first prompt was not "
-                                        "typed"], True, ["dismiss"], before),
-            lambda: (failed.locator(".phase").all_text_contents(),
-                     (TIP(failed.locator(".nav")) or "").endswith("its first prompt is in the session's box"),
-                     failed.locator(".acts button").all_text_contents(), w.current()))
-    failed.locator(".nav").click()
-    settles("...whose click goes to the session, the prompt in its box", (ORCHESTRATOR, "map the rows"),
-            lambda: (w.current(), v.evaluate(f"{BOX}.querySelector('textarea').value")))
-    failed.locator(".acts button", has_text="dismiss").click()
-
-    account = v.evaluate(f"wc.state.units.find((u) => u.unit === '{ORCHESTRATOR}').account")
-    v.evaluate(f"localStorage.setItem('hub:accounts:hidden', JSON.stringify([{json.dumps(account)}]))")
-    v.reload()
-    until(lambda: v.evaluate(f"window.wc?.state && !wc.state.units.some((u) => u.unit === '{ORCHESTRATOR}')"), "the account hidden")
-    v.keyboard.press("Control+Alt+c")
-    until(lambda: PROJECTS(v), "the form's projects")
-    answers.append((200, {"unit": ORCHESTRATOR, "view": f"/u/{ORCHESTRATOR}", "pane": "%5"}))
-    v.locator("#start-line").press("Control+Enter")
-    settles("a session started under an account hidden from the rail shows that account again, its row there",
-            (True, "[]"), lambda: (v.locator(f'#units .unit[data-unit="{ORCHESTRATOR}"]').count() == 1,
-                                   v.evaluate("localStorage.getItem('hub:accounts:hidden')")))
-
-
-@scenario
-def start_loading_environment(w: World) -> None:
-    """hub-started-sessions-load-the-projects-envrc: a real start, said in the form while the new window's shell loads the
-    project's environment, however long that takes, and then once Claude Code starts. The shell's stand-in for direnv's
-    hook loads until the test lets it go, and Claude Code's stand-in never registers."""
-    v = w.view
-    transcript = w.home / ".claude" / "projects" / "-alpha" / f"{session_id(0x13)}.jsonl"  # the form's latest project
-    transcript.parent.mkdir(parents=True)
-    transcript.write_text(json.dumps({"type": "user", "cwd": str(w.code), "entrypoint": "cli", "sessionId": session_id(0x13)}) + "\n")
-    fake_bin, loaded, hook, conf = w.scratch / "fake-bin", w.scratch / "loaded", w.scratch / "direnv-hook.sh", w.scratch / "shell.tmux.conf"
-    fake_bin.mkdir()
-    (fake_bin / "claude").write_text("#!/bin/sh\nexec sleep 600\n")
-    (fake_bin / "claude").chmod(0o755)
-    os.mkfifo(loaded)
-    hook.write_text(f"_direnv_hook() {{ read -r _ < {loaded}; }}\n")
-    # sh reads $ENV when interactive, as zsh reads the .zshrc that sets direnv's hook
-    conf.write_text(f"set -g default-shell /bin/sh\nset-environment -g ENV {hook}\n")
-    subprocess.run([w.tmux_shim, "-S", w.tmux_socket, "-f", conf, "new-session", "-d", "-s", "bystander", "-x", "100", "-y", "20"],
-                   env={**w.env, "PATH": f"{fake_bin}:{w.env['PATH']}"}, check=True)
-    v.keyboard.press("Control+Alt+c")
-    until(lambda: PROJECTS(v) == [str(w.code)], "the form's projects")
-    v.locator("#start-line").press("Control+Enter")
-    phase = lambda: v.locator("#units .unit.starting .phase").all_text_contents()
-    settles("a start whose new window's shell is loading the project's environment says so on its row in the rail",
-            ["loading the project's environment"], phase)
-    with open(loaded, "w") as f:
-        f.write("done\n")
-    settles("...and, once it has loaded, that it waits for Claude Code to register", ["waiting for the session to register"], phase)
-
-
-@scenario
-def start_hands_off(w: World) -> None:
-    """start-form-hands-off-and-the-rail-shows-the-start: two real starts submitted back to back, the form closing at
-    each submit and the tab yours meanwhile; each start a row on the rail at once, where its session will be, saying
-    what its host is at, and giving way there to its session's row, washed as it arrives, leaving you where you were.
-    Claude Code's stand-in registers its session once the test lets it go. With HUB_START_RAIL_SCREENSHOTS set, the rail
-    is shot into that directory, day and night."""
-    v, shots = w.view, os.environ.get("HUB_START_RAIL_SCREENSHOTS")
-    transcript = w.home / ".claude" / "projects" / "-alpha" / f"{session_id(0x13)}.jsonl"  # the form's latest project
-    transcript.parent.mkdir(parents=True)
-    transcript.write_text(json.dumps({"type": "user", "cwd": str(w.code), "entrypoint": "cli", "sessionId": session_id(0x13)}) + "\n")
-    fake_bin, gate, waiting = w.scratch / "fake-bin", w.scratch / "gate", w.scratch / "waiting"
-    fake_bin.mkdir()
-    waiting.mkdir()
-    os.mkfifo(gate)
-    held = os.open(gate, os.O_RDWR)  # a writer, so the stand-ins' opens return; closed, their reads end
-    (fake_bin / "claude").write_text(f"""#!{sys.executable}
-import json, os, sys, time
-session = sys.argv[sys.argv.index("--session-id") + 1]
-gate = open({str(gate)!r})
-open(os.path.join({str(waiting)!r}, session), "w").close()
-gate.read()
-entry = os.path.expanduser(f"~/.claude/sessions/{{os.getpid()}}.json")
-started = open(f"/proc/{{os.getpid()}}/stat").read().rsplit(")", 1)[1].split()[19]
-open(entry, "w").write(json.dumps({{"pid": os.getpid(), "procStart": started, "sessionId": session, "status": "idle",
-                                   "statusUpdatedAt": int(time.time() * 1000), "cwd": os.getcwd()}}))
-time.sleep(600)
-""")
-    (fake_bin / "claude").chmod(0o755)
-    conf = w.scratch / "shell.tmux.conf"
-    conf.write_text("set -g default-shell /bin/sh\n")  # not the host's shell, whose rc files would load what they load
-    subprocess.run([w.tmux_shim, "-S", w.tmux_socket, "-f", conf, "new-session", "-d", "-s", "bystander", "-x", "100", "-y", "20"],
-                   env={**w.env, "PATH": f"{fake_bin}:{w.env['PATH']}"}, check=True)
-    before, rows = w.current(), lambda: v.evaluate("[...document.querySelectorAll('#units .unit')].map(r => r.dataset.unit ?? 'start')")
-    phase = lambda: v.locator("#units .unit.starting .phase").all_text_contents()
-    for n in (1, 2):
-        v.keyboard.press("Control+Alt+c")
-        until(lambda: PROJECTS(v) == [str(w.code)], "the form's projects")
-        v.locator("#start-line").press("Control+Enter")
-        check(f"start {n}'s submit closes the form at once, its start yet to be answered (P1)", False,
-              v.evaluate("document.getElementById('starter').open"))
-    settles("two starts submitted back to back each show on the rail at once, the form free for the second while the "
-            "first starts, each saying what its host is at", ["waiting for the session to register"] * 2, phase, within=10)
-    until(lambda: len(list(waiting.iterdir())) == 2, "both stand-ins at their gate")
-    starting = rows()
-    if shots:
-        rail = lambda: RAIL_CLIP(v)
-        v.screenshot(path=f"{shots}/starting.png", clip=rail())
-        v.emulate_media(color_scheme="dark")
-        v.screenshot(path=f"{shots}/starting-night.png", clip=rail())
-        v.emulate_media(color_scheme="light", reduced_motion="reduce")  # the wash held whole while it is shot
-    os.close(held)
-    new = sorted(p.name for p in waiting.iterdir())
-    settles("...both land, each session's row where its start's was, washed as it arrives, and you are left where you "
-            "were (P3)", (new, before),
-            lambda: (sorted(v.evaluate("[...document.querySelectorAll('#units .unit.landed')].map(r => r.dataset.unit)")), w.current()),
-            within=15)
-    check("...in the places their starts held", [i for i, r in enumerate(starting) if r == "start"],
-          [i for i, r in enumerate(rows()) if r in new])
-    if shots:
-        v.screenshot(path=f"{shots}/arrived.png", clip=rail())
-        v.emulate_media(color_scheme="dark")
-        v.screenshot(path=f"{shots}/arrived-night.png", clip=rail())
-
-
-# a control's tooltip, which the hub tab moves from its title
-TIP = lambda locator: locator.evaluate("e => e.dataset.tip ?? e.title")
-# the rail's list of units, as a screenshot's clip
-RAIL_CLIP = lambda tab: (lambda units, rail: {"x": rail["x"], "y": units["y"] - 12, "width": rail["width"], "height": units["height"] + 24})(
-    tab.locator("#units").bounding_box(), tab.locator("#rail").bounding_box())
-# whether the element `$` names is drawn in the alarm colour
-IN_ALARM = """(() => { const probe = Object.assign(document.createElement('span'), { style: 'color: var(--alarm)' });
-    document.body.append(probe);
-    const alarm = getComputedStyle(probe).color;
-    probe.remove();
-    const e = document.querySelector('$');
-    return e && getComputedStyle(e).color === alarm; })()"""
-PROJECTS = lambda tab: tab.evaluate("[...document.querySelectorAll('#start-projects li .path')].map(p => p.title)")
-OPTIONS = """[...document.querySelectorAll('#starter .pick')].reduce((rows, r) => ({ ...rows,
-    [r.dataset.k]: [...r.querySelectorAll('.o')].map(o => [...o.childNodes].filter(n => !n.matches?.('.cap')).map(n => n.textContent).join('')) }), {})"""
-PICKED = "[...document.querySelectorAll('#starter .pick .o.on')].map(o => o.dataset.value)"
-# what the form would start: the project picked in its list, and the option lit in each row ("" where none is), a model
-# named under "other" by its name
-PICKS = """[document.querySelector('#start-projects li.picked .path')?.title ?? '', ...['profile', 'model', 'effort', 'mode'].map(k => {
-    const o = document.querySelector(`#starter .pick[data-k=${k}] .o.on`);
-    return !o ? '' : o.dataset.value === '\\u0000other' ? o.textContent.replace(/^other: /, '').replace(/\\d+$/, '') : o.dataset.value; })]"""
-FOCUSED = "document.activeElement.closest('#starter .pick')?.dataset.k ?? document.activeElement.id"
-
-
-def refused_starts(tab) -> list[dict]:
-    """What the tab asks to start from now on, as it asks it, each start refused."""
-    sent = []
-
-    def answering(route) -> None:
-        sent.append(unasked(route.request.post_data_json))
-        route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "no tmux server runs"}))
-    tab.route("**/api/start", lambda route: answering(route) if route.request.method == "POST" else route.continue_())
-    return sent
-
-
-# every element of the form: the row it sits in, its tag, its own words, its border and outline, then its classes and
-# tooltip
-SNAPSHOT = """[...document.querySelectorAll('#starter .card *')].map(e => { const c = getComputedStyle(e);
-    return [e.closest('.pick')?.dataset.k ?? '', e.tagName, [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(''),
-        c.borderTopWidth, c.borderTopStyle, c.outlineStyle, c.outlineWidth, c.display, e.className, e.title]; })"""
-
-
-@scenario
-def starting_on_another_base_harness(w: World) -> None:
-    """starter-picks-the-base-harness: a row of its own picks the base harness, and the profile, models, efforts and modes
-    are those it takes."""
-    v = w.view
-    sent = refused_starts(v)
-    alpha, beta = w.code, w.home / "repos" / "beta"
-    beta.mkdir(parents=True)
-    for i, project in enumerate((alpha, beta)):  # the latest first
-        transcript = fakes.page(w.home / ".claude" / "projects" / f"-p{i}" / f"{session_id(0x40 + i)}.jsonl",
-                                json.dumps({"type": "user", "cwd": str(project), "entrypoint": "cli"}) + "\n")
-        os.utime(transcript, (w.t0 - 3600 * i, w.t0 - 3600 * i))
-    claude_home = str((w.home / ".claude").resolve())
-    fakes.page(w.scratch / "state" / "project-starts.json", json.dumps({
-        str(beta): {"harness": "agy", "account": claude_home, "model": "claude-sonnet-5-5", "effort": "low", "mode": "accept-edits", "at": w.t0 - 3600}}))
-    row = lambda k: v.locator(f"#starter .pick[data-k={k}]")
-    pick = lambda k, value: row(k).locator(f'.o[data-value="{value}"]').click()
-    lit = lambda k: v.evaluate("k => document.querySelector(`#starter .pick[data-k=${k}] .o.on`)?.dataset.value ?? ''", k)
-    offered = lambda *ks: [v.evaluate(OPTIONS)[k] for k in ks]
-    to_high, line = ["default", "low", "medium", "high"], v.locator("#start-line")
-
-    def opened() -> None:
-        v.locator("#start-button").click()
-        until(lambda: v.evaluate(PICKS)[0] == str(alpha) and v.evaluate(FOCUSED) == "start-line", "the form")
-
-    # --- the row
-    opened()
-    check("each base harness is an option of a row of its own, Claude Code's picked where nothing was started before",
-          (["claude", "agy"], "claude"), (*offered("harness"), lit("harness")))
-    pick("model", "opus")
-    pick("effort", "max")
-    pick("mode", "dontAsk")
-    tops = lambda: [row(k).bounding_box()["y"] for k in ("harness", "host", "model")]
-    before = tops()
-    pick("harness", "agy")
-    check("another picked brings its own models, efforts and modes, and drops the picks it does not take",
-          ([["default", "gemini-4-neon", "gemini-4-carbon", "claude-opus-5-5", "claude-sonnet-5-5", "other"], [*to_high, "xhigh"],
-            ["accept-edits", "auto", "plan"]], ["", "", ""]),
-          (offered("model", "effort", "mode"), v.evaluate(PICKS)[2:]))
-    check("...with no profile to pick where it runs on no account, every other row where it was", (False, before), (row("profile").is_visible(), tops()))
-    if shots := os.environ.get("HUB_START_FORM_SCREENSHOTS"):
-        v.screenshot(path=f"{shots}/agy.png")
-    pick("effort", "xhigh")
-    pick("model", "claude-opus-5-5")
-    check("a model takes the efforts it is limited to, an effort past them dropped", (to_high, ""), (*offered("effort"), lit("effort")))
-    pick("model", "gemini-4-neon")
-    check("...and one that takes more offers it again", [[*to_high, "xhigh"]], offered("effort"))
-    pick("harness", "claude")
-    check("Claude Code picked again asks for a profile, and offers its own models alone", (True, ["default", "fable", "opus", "sonnet", "haiku", "other"]),
-          (row("profile").is_visible(), *offered("model")))
-
-    # --- the keyboard, and the profiles
-    row("host").press("ArrowUp")
-    check("↑ goes from the host to the profile", "profile", v.evaluate(FOCUSED))
-    v.keyboard.press("Control+Alt+m")
-    settles("the profiles unfolded under a base harness that runs on one", True, lambda: v.locator("#start-profiles").is_visible())
-    pick("harness", "agy")
-    settles("...are gone with one that runs on none", False, lambda: v.locator("#start-profiles").is_visible())
-    v.keyboard.press("Control+Alt+m")
-    check("...and ctrl+alt+m unfolds none", False, v.locator("#start-profiles").is_visible())
-    row("host").press("ArrowUp")
-    check("...the profile's row out of the keyboard's way", "harness", v.evaluate(FOCUSED))
-    v.keyboard.press("ArrowUp")
-    check("...and ↑ from the top row goes back into the line", "start-line", v.evaluate(FOCUSED))
-    v.keyboard.press("Enter")
-    line.focus()
-    v.keyboard.press("ArrowDown")
-    check("...where ↓, a project taken, goes to it", "harness", v.evaluate(FOCUSED))
-    v.keyboard.press("c")
-    check("a letter picks a base harness as it does any option", "claude", lit("harness"))
-
-    # --- the line
-    line.focus()
-    v.keyboard.type("claude-opus-5-5 ")
-    check("a model only one base harness offers, typed in the line, picks that one with it", ("agy", "claude-opus-5-5"), (lit("harness"), lit("model")))
-    v.keyboard.type("max dontAsk opus")
-    check("...as the next one typed does, an effort and a mode typed before it, which only that one takes, kept for it",
-          ("claude", [str(alpha), "claude", "opus", "max", "dontAsk"]), (lit("harness"), v.evaluate(PICKS)))
-    line.fill("claude-opus-5-5 ")
-    line.fill("accept opus")
-    check("...a mode's first word read as the mode of the base harness the line ends on", ("claude", "acceptEdits"), (lit("harness"), lit("mode")))
-    line.fill("m:claude-opus-5-5 ")
-    check("a name after m: stays on the base harness picked, whatever another offers", ("claude", True),
-          (lit("harness"), row("model").locator(".o.on").text_content().startswith("other: claude-opus-5-5")))
-    line.fill("claude-opus-5-5 ")
-    check("...and without it goes to the one that offers it", ("agy", "claude-opus-5-5"), (lit("harness"), lit("model")))
-    line.fill("m:opus[1m] ")
-    check("...Antigravity's too", ("agy", "opus[1m]"), (lit("harness"), v.evaluate(PICKS)[2]))
-
-    # --- what the start asks for
-    line.fill("")
-    pick("harness", "agy")
-    row("model").locator(".o", has_text="other").click()
-    v.keyboard.type("named-by-hand")
-    v.locator("#start-prompt").click()
-    check("a model named under other keeps the base harness picked", ("agy", "named-by-hand"), (lit("harness"), v.evaluate(PICKS)[2]))
-    pick("effort", "high")
-    pick("mode", "plan")
-    v.locator("#start-prompt").fill("mend the lamp")
-    v.locator("#start-prompt").press("Control+Enter")
-    asked = {"project": str(alpha), "harness": "agy", "account": "", "model": "named-by-hand", "effort": "high", "mode": "plan", "prompt": "mend the lamp"}
-    settles("...and the start asks for it there, under no account", [asked], lambda: sent)
-    until(lambda: v.locator("#units .unit.failed .acts button", has_text="start again").count(), "the refusal's row")
-    v.locator("#units .unit.failed .acts button", has_text="start again").click()
-    until(lambda: v.evaluate(FOCUSED) == "start-prompt", "the form again")
-    v.keyboard.press("Control+Enter")
-    settles("...as it does when it is started again", [asked] * 2, lambda: sent)
-
-    # --- a project last started on another base harness than the default
-    opened()
-    check("a project shows the base harness of its last start where that runs on no profile", ["claude", "agy"],
-          v.evaluate("[...document.querySelectorAll('#start-projects li .who')].map(e => e.textContent)"))
-    v.keyboard.type("beta")
-    until(lambda: v.evaluate(PICKS)[0] == str(beta), "the project found")
-    check("...and starts with what that start picked", ("agy", ["claude-sonnet-5-5", "low", "accept-edits"]), (lit("harness"), v.evaluate(PICKS)[2:]))
-    pick("harness", "claude")
-    check("...but for what another base harness picked does not take", ("claude", ["", "low", ""]), (lit("harness"), v.evaluate(PICKS)[2:]))
-    line.fill("alpha")
-    line.fill("beta")
-    check("...which stays picked, without that model, once the project is found again", ("claude", ["", "low", ""]), (lit("harness"), v.evaluate(PICKS)[2:]))
-    v.keyboard.press("Control+Alt+c")
-
-    # --- a host with no profile to offer
-    fakes.page(w.home / ".config/container-hub/profiles.json", "{")
-    opened()
-    pick("harness", "agy")
-    v.locator("#start-prompt").fill("mend the lamp")
-    v.keyboard.press("Control+Enter")
-    settles("a base harness that runs on no account is started with no profile on offer", (3, "agy"), lambda: (len(sent), sent[-1]["harness"]))
-
-
-@scenario
-def starting_from_the_keyboard(w: World) -> None:
-    """hub-start-form-ergonomics: the + on the rail's head opens the form, one typed line that finds the project and
-    takes tokens for the rest, the projects under it with what each would start with, every setting a row of direct
-    picks, and the first prompt. Ten projects, each the cwd of a transcript a minute older than the one before; alpha
-    holds an agent repo, and the hub started a session in it before. Three profiles are declared: personal the default
-    owning ~/repos, work owning ~/repos/work inside it, and old, retired, owning ~/repos/repos-old, under which a
-    session runs."""
-    v = w.view
-    names = ["dotfiles", "alpha", "jarvis", "lifelog", "yapit", "obsidian/knowledge-base", "scratch/plot-sweep", "work/helferline",
-             "repos-old/dot-files-2019", "notes", "workshop"]
-    dirs = [w.code if n == "alpha" else w.home / "repos" / n for n in names]
-    for i, d in enumerate(dirs):
-        d.mkdir(parents=True, exist_ok=True)
-        transcript = w.home / ".claude" / "projects" / f"-p{i}" / f"{session_id(0x40 + i)}.jsonl"
-        transcript.parent.mkdir(parents=True, exist_ok=True)
-        transcript.write_text(json.dumps({"type": "user", "cwd": str(d), "entrypoint": "cli", "sessionId": session_id(0x40 + i)}) + "\n")
-        os.utime(transcript, (w.t0 - 60 * i, w.t0 - 60 * i))
-    personal, work = (str((w.home / a).resolve()) for a in (".claude", ".claude-work"))
-    for account in (".claude-work", ".claude-old"):
-        (w.home / account / "projects").mkdir(parents=True)
-    fakes.page(w.home / ".config/container-hub/profiles.json", json.dumps({"default": "personal", "profiles": {
-        "personal": {"dir": "~/.claude", "paths": ["~/repos"], "colour": "blue", "hidden": False},
-        "work": {"dir": "~/.claude-work", "paths": ["~/repos/work"], "colour": "violet", "hidden": False},
-        "old": {"dir": "~/.claude-old", "paths": ["~/repos/repos-old"], "colour": "cyan", "hidden": True}}}))
-    (w.scratch / "state" / "last-start.json").write_text(json.dumps({"account": personal, "model": "opus", "effort": "high", "mode": "auto"}))
-    (w.scratch / "state" / "project-starts.json").write_text(json.dumps({str(w.code): {
-        "account": personal, "model": "fable", "effort": "xhigh", "mode": "plan", "at": w.t0 - 7200}}))
-    sent = refused_starts(v)
-    shots = os.environ.get("HUB_START_FORM_SCREENSHOTS")
-    picks = lambda tab=v: tab.evaluate(PICKS)
-    line = lambda: v.evaluate("document.getElementById('start-line').value")
-    old_session = session_id(0x60)
-    w.registered(old_session, w.t0 - 100, account=".claude-old")
-    w.opened(w.page("show/old/index.html", "<h1>old</h1>"), old_session)
-
-    v.locator("#start-button").click()
-    settles("the + on the rail's head opens the form, its projects the latest first, the latest picked, the keyboard in the line",
-            (True, [str(d) for d in dirs], str(dirs[0]), "start-line"),
-            lambda: (v.evaluate("document.getElementById('starter').open"), PROJECTS(v), picks()[0], v.evaluate(FOCUSED)))
-    host = v.evaluate(PICKED)[2]
-    columns = {li[0]: li[1:] for li in v.evaluate("""[...document.querySelectorAll('#start-projects li')].map(li =>
-        [li.querySelector('.path').textContent, ...[...li.children].slice(1).map(c => c.textContent), li.classList.contains('fresh')])""")}
-    check("each project shows, in columns, what it would start with: its own last start's settings where this hub started "
-          "it (P6), else the host's last start's, quieter; its host, how long ago that start was, and the profile owning "
-          "the longest prefix of its path (P1), a retired profile's path falling to the default",
-          {"~/repos/alpha": ["fable", "xhigh", "plan", host, "2h", "personal", False],
-           "~/repos/dotfiles": ["opus", "high", "auto", host, "", "personal", True],
-           "~/repos/work/helferline": ["opus", "high", "auto", host, "", "work", True],
-           "~/repos/repos-old/dot-files-2019": ["opus", "high", "auto", host, "", "personal", True],
-           "~/repos/workshop": ["opus", "high", "auto", host, "", "personal", True]},
-          {k: columns.get(k) for k in ("~/repos/alpha", "~/repos/dotfiles", "~/repos/work/helferline", "~/repos/repos-old/dot-files-2019",
-                                       "~/repos/workshop")})
-    check("...under one header line naming each column", ["model", "effort", "mode", "host", "profile"],
-          v.evaluate("[...document.querySelectorAll('#starter .cols span')].map(s => s.textContent).filter(Boolean)"))
-    check("every setting is a row with every option in sight, the retired profile never offered (P3, P5)",
-          {"harness": ["claude", "agy"], "profile": ["personal", "work"], "host": [host], "model": ["default", "fable", "opus", "sonnet", "haiku", "other"],
-           "effort": ["default", "low", "medium", "high", "xhigh", "max"],
-           "mode": ["manual", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions"]}, v.evaluate(OPTIONS))
-    check("...the latest project's picked: its profile, and the host's last start", ["claude", "personal", host, "opus", "high", "auto"], v.evaluate(PICKED))
-    settles("...and a session under the retired profile still on the rail (P3)", True,
-            lambda: old_session in w.rail_units())
-    if shots:
-        v.screenshot(path=f"{shots}/desk.png")
-        v.evaluate("document.documentElement.dataset.theme = 'night'")
-        v.wait_for_timeout(400)  # the colours' transitions
-        v.screenshot(path=f"{shots}/desk-night.png")
-        v.evaluate("delete document.documentElement.dataset.theme")
-
-    # --- finding the project
-    v.keyboard.type("~/rep/dot-f")
-    check("a path typed to find a project picks the project it finds, the path as typed offered after it",
-          ([str(dirs[8]), str(w.home / "rep/dot-f")], str(dirs[8])), (PROJECTS(v), picks()[0]))
-    v.keyboard.press("ControlOrMeta+a")
-    v.keyboard.type("/srv/new-project")
-    check("...and one that finds none is picked as typed", (["/srv/new-project"], "/srv/new-project"), (PROJECTS(v), picks()[0]))
-    v.keyboard.press("ControlOrMeta+a")
-    v.keyboard.type("~/repos")
-    settles("...and one that is a directory on the host goes ahead of the projects it also finds, typed whole as it is",
-            (str(w.home / "repos"), str(w.home / "repos"), True), lambda: (PROJECTS(v)[0], picks()[0], len(PROJECTS(v)) > 1))
-    v.keyboard.press("ControlOrMeta+a")
-    v.keyboard.type("dtfl")
-    check("typing finds projects as fzf does, its letters in order and apart, ranked as fzf 0.74 ranks them, under ~",
-          ([str(dirs[8]), str(dirs[0])], ["~/repos/repos-old/dot-files-2019", "~/repos/dotfiles"]),
-          (PROJECTS(v), v.evaluate("[...document.querySelectorAll('#start-projects li .path')].map(p => p.textContent)")))
-    v.keyboard.press("Control+j")
-    check("ctrl+j picks the next one found", str(dirs[0]), picks()[0])
-    v.keyboard.press("ArrowUp")
-    check("...and ↑ the one before", str(dirs[8]), picks()[0])
-
-    # --- the keyboard path: find, take, adjust, type, start
-    v.keyboard.press("ControlOrMeta+a")
-    v.keyboard.type("alph")
-    check("typing finds a project, the one found first picked with its own last start's settings (P6)",
-          [str(w.code), "personal", "fable", "xhigh", "plan"], picks())
-    v.keyboard.press("Enter")
-    check("enter takes it: the list folds away and the keyboard goes to the first prompt", (True, "start-prompt", []),
-          (v.evaluate("document.getElementById('start-projects').hidden"), v.evaluate(FOCUSED), sent))
-    v.keyboard.press("ArrowUp")
-    check("↑ at the prompt's start goes to the mode row", "mode", v.evaluate(FOCUSED))
-    v.keyboard.press("a")
-    v.keyboard.press("ArrowRight")
-    v.keyboard.press("ArrowRight")
-    check("a letter picks its option, and → steps to none (P5)", ["acceptEdits", "mode"], [picks()[4], v.evaluate(FOCUSED)])
-    v.keyboard.press("ArrowLeft")
-    check("...nor ←", "acceptEdits", picks()[4])
-    v.keyboard.press("ArrowUp")
-    v.keyboard.press("2")
-    v.keyboard.press("ArrowUp")
-    v.keyboard.press("t")
-    v.keyboard.type("opus[1m]")
-    v.keyboard.press("Enter")
-    check("...other, by its letter, takes a model's name typed in, enter keeping it", ("opus[1m]", "model"), (picks()[2], v.evaluate(FOCUSED)))
-    v.keyboard.press("s")
-    check("↑ goes to the row above, where a digit picks its option too", ([str(w.code), "personal", "sonnet", "low", "acceptEdits"], "model"),
-          (picks(), v.evaluate(FOCUSED)))
-    v.keyboard.press("Enter")
-    v.keyboard.type("map the columns")
-    v.keyboard.press("Control+Enter")
-    settles("enter goes to the first prompt, and ctrl+enter starts with what the form holds",
-            [{"project": str(w.code), "harness": "claude", "account": personal, "model": "sonnet", "effort": "low", "mode": "acceptEdits", "prompt": "map the columns"}],
-            lambda: sent)
-    settles("...a refusal said on its row in the rail, which keeps the first prompt, the form closed at the submit",
-            (False, ["not started: no tmux server runs"]),
-            lambda: (v.evaluate("document.getElementById('starter').open"), v.locator("#units .unit.failed .phase").all_text_contents()))
-    v.locator("#units .unit.failed .acts button", has_text="start again").click()
-    until(lambda: v.evaluate(FOCUSED) == "start-prompt", "the form again")
-
-    # --- the first prompt takes files, as the session box does, saved for a session not started yet
-    v.evaluate("""(() => {
-        const area = document.getElementById('start-prompt'), dt = new DataTransfer();
-        area.setSelectionRange(area.value.length, area.value.length);
-        dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'image.png', { type: 'image/png' }));
-        area.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
-    })()""")
-    drops = re.escape(str(w.home / ".cache/container-hub/drops/start"))
-    settles("a file pasted into the first prompt goes in as the path the hub saved it under", True,
-            lambda: bool(re.fullmatch(rf"map the columns {drops}/\S+-image\.png", v.evaluate("document.getElementById('start-prompt').value"))))
-    v.evaluate("""(() => {
-        const area = document.getElementById('start-prompt'), dt = new DataTransfer();
-        area.setSelectionRange(0, 0);
-        dt.items.add(new File(['notes'], 'notes.txt', { type: 'text/plain' }));
-        area.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
-    })()""")
-    settles("...and so does a file dropped there", True,
-            lambda: bool(re.fullmatch(rf"{drops}/\S+-notes\.txt map the columns {drops}/\S+-image\.png", v.evaluate("document.getElementById('start-prompt').value"))))
-    picked = w.scratch / "from the phone.jpg"
-    picked.write_bytes(b"\xff\xd8\xff")
-    v.evaluate("(a => a.setSelectionRange(a.value.length, a.value.length))(document.getElementById('start-prompt'))")
-    with v.expect_file_chooser() as chooser:
-        v.locator("#starter .foot .upload").click()
-    chooser.value.set_files(picked)
-    settles("...and so does a file picked with upload, at the composer's foot, as a phone attaches one", True,
-            lambda: bool(re.search(rf"\.png {drops}/\S+-from-the-phone\.jpg$", v.evaluate("document.getElementById('start-prompt').value"))))
-    check("...upload the first thing in that foot", "upload", v.evaluate("document.querySelector('#starter .foot').firstElementChild.textContent"))
-    v.locator("#start-prompt").fill("")
-
-    # --- tokens in the line, and a profile picked against the project's usual one
-    v.locator("#start-line").click()
-    v.keyboard.press("ControlOrMeta+a")
-    v.keyboard.type("helf haiku max plan ")
-    check("words naming a model, effort or mode set them as typed, the rest finding the project, whose profile is the one "
-          "owning the longest prefix of its path (P1)", [str(dirs[7]), "work", "haiku", "max", "plan"], picks())
-    before = v.evaluate(SNAPSHOT)
-    v.keyboard.type("#pers")
-    check("# offers the profiles it starts, the retired one never among them",
-          ["#personal"], v.evaluate("[...document.querySelectorAll('#start-projects .completion .word')].map(c => c.textContent)"))
-    v.keyboard.press("Tab")
-    after = v.evaluate(SNAPSHOT)
-    check("tab takes the completion: the profile picked over the project's usual one", ("helf haiku max plan #personal ", "personal"),
-          (line(), picks()[1]))
-    check("...marked by the picked colour alone, with a tooltip naming the usual one: nothing else on the form changes, "
-          "and no words, border or outline come with it (P2)",
-          (len(before), True, True, True),
-          (len(after), all(b[0] == "profile" and b[:8] == a[:8] for b, a in zip(before, after) if b != a),
-           v.evaluate("""(() => { const o = document.querySelector('#starter .pick[data-k=profile] .o.on'), probe = document.createElement('i');
-               probe.style.color = 'var(--accent)'; document.body.append(probe); const accent = getComputedStyle(probe).color; probe.remove();
-               return o.classList.contains('mine') && getComputedStyle(o).color === accent; })()"""),
-           v.evaluate("document.querySelector('#starter .pick[data-k=profile] .o.on').title.includes('usual here: work')")))
-    if shots:
-        v.screenshot(path=f"{shots}/override.png")
-    v.keyboard.press("Control+Enter")
-    settles("...and the start goes under the profile picked", {"project": str(dirs[7]), "harness": "claude", "account": personal, "model": "haiku",
-                                                             "effort": "max", "mode": "plan", "prompt": ""}, lambda: sent[-1] if len(sent) == 2 else None)
-    until(lambda: v.locator("#units .unit.failed .acts button", has_text="start again").count(), "the refusal's row")
-    v.locator("#units .unit.failed .acts button", has_text="start again").click()
-    until(lambda: v.evaluate(FOCUSED) == "start-prompt", "the form again")
-    v.locator("#start-line").click()
-    v.keyboard.press("ControlOrMeta+a")
-    v.keyboard.type("notes")
-    v.keyboard.press("ControlOrMeta+a")
-    v.keyboard.type("helf")
-    check("another project picked drops the override, and a setting picked by hand stays as picked",
-          [str(dirs[7]), "work", "haiku", "max", "plan"], picks())
-    v.keyboard.press("ControlOrMeta+a")
-    v.keyboard.type("~/repos/work/new-thing")
-    check("a path typed that is no project is offered as typed, under the profile owning it (P1)",
-          [str(w.home / "repos/work/new-thing"), "work"], picks()[:2])
-    v.keyboard.press("ControlOrMeta+a")
-    v.keyboard.type("@")
-    check("@ offers the hosts whose hub answers (P4): this one alone here", [f"@{host}"],
-          v.evaluate("[...document.querySelectorAll('#start-projects .completion .word')].map(c => c.textContent)"))
-    v.keyboard.press("ControlOrMeta+a")
-    v.keyboard.type("dotf")
-
-    # --- the profiles, and the form's keys
-    unfolded = lambda: v.evaluate("document.getElementById('start-profiles').checkVisibility()")
-    rows_at = """(() => { const top = (s) => document.querySelector(s).getBoundingClientRect();
-        return [top('#starter .pick[data-k=profile]').bottom <= top('#start-profiles').top, top('#start-profiles').bottom <= top('#starter .pick[data-k=host]').top]; })()"""
-    host_top = lambda: v.evaluate("document.querySelector('#starter .pick[data-k=host]').getBoundingClientRect().top")
-    folded_top = host_top()
-    v.keyboard.press("Control+Alt+m")
-    settles("ctrl+alt+m unfolds the profiles as declared, the retired one too, in place under the profile row, the keyboard "
-            "where it was", (True, [["personal", "~/.claude", "~/repos", "the default"], ["work", "~/.claude-work", "~/repos/work", "shown"],
-                                   ["old", "~/.claude-old", "~/repos/repos-old", "hidden"]], [True, True], "start-line"),
-            lambda: (unfolded(), v.evaluate("[...document.querySelectorAll('#start-profiles .profile')].map(p => [...p.children].map(c => c.textContent))"),
-                     v.evaluate(rows_at), v.evaluate(FOCUSED)))
-    check("...pushing the rows below it down", True, host_top() > folded_top)
-    if shots:
-        v.screenshot(path=f"{shots}/profiles.png")
-    v.keyboard.press("Control+Alt+m")
-    settles("...and ctrl+alt+m again folds them away", (False, folded_top), lambda: (unfolded(), host_top()))
-    label = v.locator("#starter .pick[data-k=profile] button.k")
-    check("the profile row's label is the button that unfolds them", ("profile", "false"), (label.evaluate("b => b.firstChild.textContent"), label.get_attribute("aria-expanded")))
-    label.click()
-    settles("...a click on it unfolds them", (True, "true"), lambda: (unfolded(), label.get_attribute("aria-expanded")))
-    label.click()
-    settles("...and another folds them away", False, unfolded)
-    label.click()
-    v.keyboard.press("Escape")
-    settles("esc folds them away before it closes the form", (False, True), lambda: (unfolded(), v.evaluate("document.getElementById('starter').open")))
-    v.keyboard.down("Control")
-    v.keyboard.down("Alt")
-    check("holding ctrl+alt shows every key the form takes, as the rest of the hub shows its own (P7): each option's "
-          "number, its letter underlined, the profile label's key and the start's, and the keys of the line and the rows",
-          (True, True, True, True),
-          (v.evaluate("[...document.querySelectorAll('#starter .pick .o')].every(o => o.querySelector('.cap').checkVisibility() "
-                      "&& (!o.querySelector('u') || getComputedStyle(o.querySelector('u')).textDecorationLine === 'underline'))"),
-           v.evaluate("[...document.querySelectorAll('#starter .pick button.k .cap, #starter .foot .cap')].map(c => c.checkVisibility() && c.textContent).join() === 'ctrl+alt+m,ctrl+enter'"),
-           v.evaluate("document.querySelector('#starter .hints').checkVisibility()"),
-           v.evaluate("['ctrl+alt+m', 'a letter, 1…9', 'ctrl+enter', 'tab, enter'].every(k => [...document.querySelectorAll('#keys kbd')].some(b => b.textContent === k))")))
-    v.keyboard.up("Alt")
-    v.keyboard.up("Control")
-    check("the start button wears the accent, as the primary action does", True,
-          v.evaluate("""(() => { const probe = document.createElement('i'); probe.style.color = 'var(--accent)'; document.body.append(probe);
-              const accent = getComputedStyle(probe).color; probe.remove();
-              return getComputedStyle(document.querySelector('#starter .go')).backgroundColor === accent; })()"""))
-    v.keyboard.press("Control+Alt+c")
-    settles("ctrl+alt+c still folds it away", False, lambda: v.evaluate("document.getElementById('starter').open"))
-
-    # --- at a phone's width
-    ph = phone_tab(w)
-    ph.set_viewport_size({"width": 400, "height": 852})
-    ph.locator("#start-button").click()
-    settles("on a phone 400 px wide, the + opens it too, and it fits the screen's width, every row of picks too", (True, True, True),
-            lambda: (ph.evaluate("document.getElementById('starter').open"),
-                     ph.evaluate("(c => c.scrollWidth <= c.clientWidth && c.getBoundingClientRect().right <= innerWidth)(document.querySelector('#starter .card'))"),
-                     ph.evaluate("[...document.querySelectorAll('#starter .pick')].every(r => r.scrollWidth <= r.clientWidth)")))
-    until(lambda: len(PROJECTS(ph)) > 1, "the projects on the phone")
-    check("...each project's last name and its profile in sight, however long the path before it", True,
-          ph.evaluate("""[...document.querySelectorAll('#start-projects li')].every((li) => [li.querySelector('.name'), li.querySelector('.who')]
-              .every(e => e.getBoundingClientRect().right <= li.getBoundingClientRect().right))"""))
-    want = PROJECTS(ph)[1]
-    ph.locator("#start-projects li").nth(1).tap()
-    check("a project tapped is taken: picked, the list folded away and the keyboard with it", (want, False, False),
-          (picks(ph)[0], ph.locator("#start-projects").is_visible(), ph.evaluate("document.activeElement.id === 'start-line'")))
-    ph.locator("#start-line").tap()
-    check("...and a tap on the line brings the list back", True, ph.locator("#start-projects").is_visible())
-    if shots:
-        ph.keyboard.press("Escape")
-        ph.locator("#start-button").click()
-        until(lambda: len(PROJECTS(ph)) > 1, "the projects on the phone, again")
-        ph.evaluate("document.activeElement.blur()")
-        ph.screenshot(path=f"{shots}/phone.png")
-    ph.context.close()
-
-
-@scenario
-def naming_another_model(w: World) -> None:
-    """starter-hides-other-model-field: the start form's field for a model's name shows only while you type in it, and
-    leaving it for elsewhere in the form keeps the name."""
-    v = w.view
-    fakes.page(w.home / ".claude/projects/-p" / f"{session_id(0x40)}.jsonl",
-               json.dumps({"type": "user", "cwd": str(w.code), "entrypoint": "cli"}) + "\n")
-    sent = refused_starts(v)
-    field = v.locator("#starter .pick[data-k=model] .other")
-    option = lambda k, value: v.locator(f"#starter .pick[data-k={k}] .o[data-value={value}]")
-    model = lambda: v.evaluate(PICKS)[2]
-    named = lambda: (field.is_visible(), model())
-
-    def opened() -> None:
-        v.locator("#start-button").click()
-        until(lambda: PROJECTS(v) and v.evaluate(FOCUSED) == "start-line", "the form with its projects")
-
-    def typing(name: str) -> None:
-        v.locator("#starter .pick[data-k=model] .o", has_text="other").click()
-        check("other shows the field, empty, with the keyboard in it", (True, "", True),
-              (field.is_visible(), field.input_value(), field.evaluate("f => f === document.activeElement")))
-        v.keyboard.type(name)
-
-    opened()
-    typing("half-a-na")
-    option("model", "opus").click()
-    check("a model clicked is picked over the name being typed, and the field goes", (False, "opus"), named())
-    typing("half-a-na")
-    v.keyboard.press("Shift+Tab")
-    check("shift+tab leaves the field for its row, keeping the name typed", (False, "half-a-na", "model"), (*named(), v.evaluate(FOCUSED)))
-    v.keyboard.press("s")
-    check("...where a model picked by its key replaces it", (False, "sonnet"), named())
-    typing("half-a-na")
-    v.locator("#start-line").click()
-    v.keyboard.type("haiku ")
-    check("...as does one named in the line", (False, "haiku"), named())
-    typing("half-a-na")
-    v.locator("#starter .pick[data-k=profile] button.k").click()
-    until(lambda: v.locator("#start-profiles").is_visible(), "the profiles unfolded")
-    v.locator("#starter .pick[data-k=profile] button.k").click()
-    v.keyboard.type("me")
-    check("the form drawn anew meanwhile leaves the name being typed as it was, the keyboard with it", (True, "half-a-name", "haiku"),
-          (field.is_visible(), field.input_value(), model()))
-    v.keyboard.press("Escape")
-    check("esc drops the name being typed", (False, "haiku"), named())
-    typing("")
-    v.locator("#start-prompt").click()
-    check("the field left empty goes, the model as it was", (False, "haiku"), named())
-    typing("opus[1m]")
-    v.locator("#start-prompt").click()
-    check("a click into the first prompt keeps the name typed, the keyboard in the prompt", (False, "opus[1m]", "start-prompt"),
-          (*named(), v.evaluate(FOCUSED)))
-    typing("sonnet[1m]")
-    option("effort", "low").click()
-    check("...and so does a pick in another row", (False, "sonnet[1m]", "low"), (*named(), v.evaluate(PICKS)[3]))
-
-    typing("half-a-na")
-    v.keyboard.press("Control+Alt+c")
-    settles("the form closed with a name half typed", False, lambda: v.evaluate("document.getElementById('starter').open"))
-    opened()
-    check("...opens again without the field or the name", (False, ""), named())
-    typing("opus[1m]")
-    v.locator("#starter .go").click()
-    settles("a click on start starts with the name typed", ["opus[1m]"], lambda: [s["model"] for s in sent])
-    opened()
-    typing("sonnet[1m]")
-    v.keyboard.press("Control+Enter")
-    settles("...as does ctrl+enter in the field", ["opus[1m]", "sonnet[1m]"], lambda: [s["model"] for s in sent])
-
-    held = []
-    v.route("**/api/start", lambda route: held.append(route))
-    v.locator("#start-button").click()
-    typing("half-a-na")
-    v.keyboard.press("Control+Enter")
-    check("a start refused before the hub has said what it offers leaves the keyboard in the model row",
-          ("not started: no project picked", "model"), (v.locator("#starter .say").text_content(), v.evaluate(FOCUSED)))
-    typing("half-a-na")
-    until(lambda: held, "the form asking what the hub offers")
-    held[0].continue_()
-    settles("...and the offer coming in, which sets the form anew, takes no name half typed", ("start-line", False, ""),
-            lambda: (v.evaluate(FOCUSED), *named()))
 
 
 @scenario
@@ -5585,32 +5033,6 @@ def links_in_a_drawing(w: World) -> None:
         settles(f"a click on the {link} link opens its page in the unit", True,
                 lambda: w.view.evaluate(f"ws.views().some((v) => v.params.url.endsWith('/{page}'))"))
         check("...the page it is in still there", True, any(f.url.endswith("/map-columns/index.html") for f in w.view.frames))
-
-
-@scenario
-def a_failed_starts_prompt_joins_the_box(w: World) -> None:
-    """A start that failed once its session had registered puts its first prompt into that session's box, below the words
-    typed there meanwhile, and its hub keeps both."""
-    p = w.pane()
-    v = w.view
-    transcript = w.home / ".claude" / "projects" / "-alpha" / f"{session_id(0x13)}.jsonl"  # the form's latest project
-    transcript.parent.mkdir(parents=True)
-    transcript.write_text(json.dumps({"type": "user", "cwd": str(w.code), "entrypoint": "cli", "sessionId": session_id(0x13)}) + "\n")
-    held = []
-    hold = lambda route: held.append(route) if route.request.method == "POST" else route.continue_()
-    v.route("**/api/start", hold)
-    v.keyboard.press("Control+Alt+c")
-    until(lambda: PROJECTS(v) == [str(w.code)], "the form's projects")
-    v.locator("#start-prompt").fill("Map the columns.")
-    v.locator("#start-prompt").press("Control+Enter")
-    until(lambda: held or v.evaluate("false"), "the start on its way")
-    p.focus()
-    v.keyboard.type("Mind the header row.")
-    held[0].fulfill(status=409, json={"error": "its first prompt was not typed", "unit": ANSWERING, "pane": p.id})
-    both = "Mind the header row.\n\nMap the columns."
-    settles("the box holds the words typed there, then the start's first prompt", both, p.text)
-    settles("...and so does the hub, for every other tab", both, lambda: w.api("/api/draft", {"unit": ANSWERING})["draft"])
-    v.unroute("**/api/start", hold)
 
 
 @scenario

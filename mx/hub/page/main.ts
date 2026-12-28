@@ -20,6 +20,8 @@ import { contextUse, label as labelled, limitsList, rings, weekUse } from "./lim
 import * as Finding from "./finding.ts";
 import { copyWords, forkedWords, forkTitle, mark, notAnswering, paneRefusal, releasedWords, resumeTitle, runs, silent, stateShown, unreadJobs, watchers } from "./sessions.ts";
 import { agentHours, dollarsExplained, givenBack, HOURS_UI, unheard } from "./hours.ts";
+import * as Start from "./start.ts";
+import { inkOf, pickRow, profileList, projectList } from "./startview.ts";
 import { mount } from "./mount.ts";
 import { ago as agoAt, clock, dayClock, shortTime, WEEK } from "./times.ts";
 import { merged, NOT_READ, shownOf, vid, visitedAt, withNumbers } from "./reading.ts";
@@ -3835,358 +3837,106 @@ async function moveHost(from, to) {
     + (refused.length ? `; refused: ${refused.join("; ")}` : ""));
 }
 
-// ---- the form that starts a session: one typed line finds the project and takes tokens for the rest; the projects
-// under it, each with what it would start with; every setting a row of direct picks; and the first prompt. What it
-// offers is each answering host's hub's to say (/api/start), read at each opening.
+// ---- the form that starts a session (start.ts), read from each answering host's hub at each opening
 
 const starter = $("starter").querySelector(".card");
-const start = { asked: new Map(), at: null, offers: new Map(), projects: [], shown: [], hl: 0, taken: false, completing: null, typedDir: null,
-  project: null, host: "", harness: "", profile: "", model: "", effort: "", mode: "", touched: new Set() };
-const offer = (host = start.host) => start.offers.get(host);
-const shownProfiles = (host = start.host) => offer(host)?.profiles ?? [];
-const profileNamed = (name, host = start.host) => shownProfiles(host).find((p) => p.name === name);
-const homeDirOf = (host) => offer(host)?.home ?? "";
-const tilde = (path, host) => (homeDirOf(host) && path.startsWith(`${homeDirOf(host)}/`) ? `~${path.slice(homeDirOf(host).length)}` : path);
-const untilde = (path, host) => (path === "~" ? homeDirOf(host) : path.startsWith("~/") ? homeDirOf(host) + path.slice(1) : path);
-
-// The profile a path starts under on a host: the shown one owning the longest prefix of it, else the default.
-function ownerOf(path, host = start.host) {
-  const full = untilde(path ?? "", host).replace(/(.)\/$/, "$1");
-  let best = null, prefix = "";
-  for (const p of shownProfiles(host)) for (const x of p.paths)
-    if ((full === x || full.startsWith(x === "/" ? x : `${x}/`)) && x.length > prefix.length) [best, prefix] = [p, x];
-  return { profile: best ?? shownProfiles(host).find((p) => p.default) ?? shownProfiles(host)[0], prefix };
-}
-// A base harness as a host's hub offers it; the default one, the first, where that hub offers no such.
-const harnessOf = (host = start.host, id = start.harness) => offer(host)?.harnesses.find((h) => h.id === id) ?? offer(host)?.harnesses[0];
-// Whether a profile is picked for a start: its base harness has accounts.
-const takesProfile = (host = start.host, id = start.harness) => harnessOf(host, id)?.accounts !== false;
-const offers = (harness, model) => !!harness?.models.some((m) => m.name === model);
-const effortsOf = (harness, model) => harness.models.find((m) => m.name === model)?.efforts ?? harness.efforts;
-const usual = () => (start.project ? ownerOf(start.project.path).profile?.name : null);
-const overridden = () => !!start.project && !!start.profile && start.profile !== usual();
-function why() {
-  if (!start.project) return "";
-  const { profile, prefix } = ownerOf(start.project.path);
-  if (!profile) return "";
-  const own = prefix ? `${tilde(prefix, start.host)} is ${profile.name}'s` : `no profile owns this path; ${profile.name} is the default`;
-  return overridden() ? `picked by you; usual here: ${profile.name} (${own})` : `usual here (${own})`;
-}
-
-// Every answering host's projects as one list, latest first: a path several hosts offer is one project, on the host
-// of its last start through a hub, else this one where it has it.
-function mergeProjects() {
-  const byPath = new Map();
-  for (const [host, o] of start.offers) for (const p of o.projects) {
-    const last = p.last && { ...p.last, host };
-    const had = byPath.get(p.path);
-    if (!had) { byPath.set(p.path, { path: p.path, shown: tilde(p.path, host), agent: p.agent, at: p.at, last, hosts: [host] }); continue; }
-    had.hosts.push(host);
-    had.agent ||= p.agent;
-    had.at = Math.max(had.at, p.at);
-    if (last && (!had.last || last.at > had.last.at)) had.last = last;
-  }
-  start.projects = [...byPath.values()].sort((a, b) => b.at - a.at);
-}
-// What a project starts with: its profile by its path, and its last start's host and settings, else that host's last.
-function defaultsFor(p) {
-  const hosts = [...start.offers.keys()];
-  const host = p?.last?.host ?? (p?.hosts?.includes(home) || !p?.hosts ? (hosts.includes(home) ? home : hosts[0]) : p.hosts[0]);
-  const last = p?.last ?? offer(host)?.last ?? {};
-  return { host, harness: harnessOf(host, last.harness ?? "")?.id ?? "", model: last.model ?? "", effort: last.effort ?? "", mode: last.mode ?? "", profile: ownerOf(p?.path ?? "", host).profile?.name ?? "" };
-}
-// A project brings its defaults: its profile always, so an override is this project's alone, the rest where untouched.
-function pickProject(p) {
-  start.project = p;
-  const d = defaultsFor(p);
-  for (const k of ["host", "harness", "model", "effort", "mode"]) if (!start.touched.has(k)) start[k] = d[k];
-  if (start.harness !== d.harness && !start.touched.has("model")) start.model = ""; // its last model ran on another base harness
-  start.profile = p ? ownerOf(p.path).profile?.name ?? "" : d.profile;
-  dropUntaken();
-}
-// Another host may lack the base harness picked, and another base harness or model may take neither the effort nor the
-// mode picked for the one before.
-function dropUntaken() {
-  const on = harnessOf();
-  if (!on) return;
-  if (on.id !== start.harness) Object.assign(start, { harness: on.id, model: "" });
-  if (!effortsOf(on, start.model).includes(start.effort)) start.effort = "";
-  if (!on.modes.includes(start.mode)) start.mode = "";
-}
-function setPick(k, v) {
-  if (k === "harness" && v !== start.harness && !offers(harnessOf(start.host, v), start.model)) start.model = "";
-  start[k] = v;
-  start.touched.add(k);
-  if (k === "model") start.touched.add("harness"); // a model is picked on the base harness it is picked under
-  if (k === "host") {
-    // another host has profiles of its own: the one picked where it has it, else the project's usual there
-    if (!profileNamed(start.profile) || !start.touched.has("profile")) start.profile = usual() ?? defaultsFor(null).profile;
-    start.typedDir = null;
-    findProjects();
-  }
-  dropUntaken();
-}
-
-// ---- the line: a word that names a value sets it, the rest finds the project
-// An effort or a mode only another base harness or model takes is a setting too, which dropUntaken drops, rather than a
-// part of the project's name. A model comes with the base harness it runs on: the one picked where that offers it, else one
-// that does; a name after m: is the picked one's to take, as one under other is.
-function token(word) {
-  const w = word.toLowerCase();
-  if (!offer()) return null;
-  const all = [harnessOf(), ...offer().harnesses];
-  const mode = all.flatMap((h) => h.modes).find((m) => [m, m.split(/-|(?=[A-Z])/)[0]].some((x) => x.toLowerCase() === w));
-  if (w.startsWith("@") && w.length > 1) { const h = [...start.offers.keys()].find((x) => x.toLowerCase().startsWith(w.slice(1))); return h && ["host", h]; }
-  if (w.startsWith("#") && w.length > 1) { const p = shownProfiles().find((x) => x.name.toLowerCase().startsWith(w.slice(1))); return p && ["profile", p.name]; }
-  if (/^m:./.test(word)) return ["model", word.slice(2), all[0].id];
-  const offering = all.find((h) => offers(h, w));
-  if (offering) return ["model", w, offering.id];
-  if (all.some((h) => h.efforts.includes(w))) return ["effort", w];
-  if (mode) return ["mode", mode];
-  return null;
-}
-function parseLine() {
-  const value = $("start-line").value, words = value.split(/\s+/).filter(Boolean), query = [];
-  for (const w of words) if (!token(w)) query.push(w);
-  return { tokens: words.map(token).filter(Boolean), query: query.join(" "), last: /\s$/.test(value) ? "" : words.at(-1) ?? "" };
-}
-// a word starting @ or # is offered what it completes to, though it already names a host or profile
-function completions(last) {
-  if (last.startsWith("@")) return [...start.offers.keys()].filter((h) => h.startsWith(last.slice(1)))
-    .map((h) => ({ word: `@${h}`, label: h, sub: h === home ? "host, this hub" : "host" }));
-  if (last.startsWith("#")) return shownProfiles().filter((p) => p.name.toLowerCase().startsWith(last.slice(1).toLowerCase()))
-    .map((p) => ({ word: `#${p.name}`, label: p.name, colour: p.colour, sub: "profile" }));
-  return null;
-}
-// The line's tokens set their values, a model first and the rest read anew under it, since they are held to what it takes;
-// one whose value is already set leaves it touched or not as it was.
-function applyLine() {
-  const [, model, harness] = parseLine().tokens.findLast(([k]) => k === "model") ?? [];
-  if (model && !(start.model === model && start.harness === harness && start.touched.has("model"))) { setPick("harness", harness); setPick("model", model); }
-  for (const [k, v] of parseLine().tokens) if (k !== "model" && (start[k] !== v || !start.touched.has(k))) setPick(k, v);
-}
-
-// The projects: latest first, and as fzf ranks them once something is typed, one whose path is what was typed first.
-// A typed path no project is comes first where the host's hub says it is a directory, since typed whole it means
-// itself, and last otherwise, so a fragment of one (~/rep/dot-f) finds the projects. The highlighted one is the pick.
-function findProjects(keep = null) { // `keep`, a path: the highlight stays on it
-  const { query, last } = parseLine();
-  start.completing = completions(last);
-  if (!start.completing?.length) start.completing = null;
-  const typed = query.trim(), terms = typed.toLowerCase().split(/\s+/).filter(Boolean);
-  const typedIs = (p) => [p.path, p.shown].includes(typed);
-  const ranked = terms.length ? Finding.fzfRank(start.projects, terms, (p) => p.shown, typedIs) : start.projects;
-  const asTyped = /^[/~]/.test(typed) && !ranked.some(typedIs);
-  const itself = { path: untilde(typed, start.host), shown: typed, typed: true, hosts: [start.host] };
-  start.shown = !asTyped ? ranked : typed === start.typedDir ? [itself, ...ranked] : [...ranked, itself];
-  const kept = start.shown.findIndex((p) => p.path === keep);
-  start.hl = kept >= 0 ? kept : Math.min(start.hl, Math.max(0, start.shown.length - 1));
-  const hl = start.shown[start.hl];
-  if (!start.taken && hl && start.project?.path !== hl.path) pickProject(hl);
-  applyLine();
-  drawStarter();
-  if (asTyped && typed !== start.typedDir) askDir(typed);
-}
-async function askDir(typed) {
-  const host = start.host;
-  const answer = await hubFetch(`${base(host)}/api/dir?path=${encodeURIComponent(typed)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-  if (!answer?.dir || parseLine().query.trim() !== typed || start.host !== host) return; // typed on since
-  start.typedDir = typed;
-  findProjects();
-}
-// A project taken: the line keeps its path and the tokens typed, the list folds away, and the keyboard goes to the
-// first prompt (a phone's keyboard folding with the list).
-function takeProject(i = start.hl) {
-  const p = start.shown[i];
-  if (!p) return;
-  start.hl = i;
-  if (start.project?.path !== p.path) pickProject(p);
-  applyLine();
-  $("start-line").value = [p.shown, ...$("start-line").value.split(/\s+/).filter((w) => w && token(w))].join(" ") + " ";
-  start.taken = true;
-  drawStarter();
-  if (TOUCH.matches) $("start-line").blur();
-  else $("start-prompt").focus();
-}
-function complete(c) {
-  $("start-line").value = $("start-line").value.replace(/\S*$/, `${c.word} `);
-  $("start-line").focus();
-  findProjects();
-}
-
-// ---- drawing it all from `start`
-const el = (tag, props = {}, ...kids) => {
-  const e = Object.assign(document.createElement(tag), props);
-  e.append(...kids.filter((k) => k !== null && k !== undefined && k !== false));
-  return e;
-};
-const word = (v) => v || "default";
-const colourOf = (name, host = start.host) => profileNamed(name, host)?.colour ?? "blue";
+let start = Start.empty("");
+const offering = { asked: new Map(), at: null, dir: null }; // each host's offer as it comes, `acted` at the opening, the path asked about
 const inked = (e, colour) => (e.style.setProperty("--ink", `var(--profile-${colour})`), e);
-function pathOf({ path, shown }) {
-  const cut = shown.lastIndexOf("/", shown.length - 2) + 1;
-  return el("span", { className: "path", title: path }, el("span", { className: "dir", textContent: shown.slice(0, cut) }),
-    el("span", { className: "name", textContent: shown.slice(cut) }));
+// The form as it is from here on, drawn, and the hub asked about a path typed that no project is.
+function toForm(form) {
+  start = form;
+  if ($("start-line").value !== form.line) $("start-line").value = form.line;
+  drawStarter();
+  const path = Start.unknownPath(form);
+  if (path !== offering.dir && (offering.dir = path)) askDir(path, form.host);
 }
+async function askDir(path, host) {
+  const answer = await hubFetch(`${base(host)}/api/dir?path=${encodeURIComponent(path)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (answer?.dir) toForm(Start.isDirectory(start, path, host));
+}
+const rowOf = (k) => starter.querySelector(`.pick[data-k="${k}"]`);
+const toPlace = (place) => (place === "line" ? $("start-line") : place === "prompt" ? $("start-prompt") : rowOf(place)).focus();
+const onStart = (what) => {
+  if (what.profiles) return toggleProfiles();
+  if (what.complete) { $("start-line").focus(); return toForm(Start.completed(start, what.complete)); }
+  if (what.pick) return choose(what.pick, what.value);
+  toForm(Start.took(start, what.take));
+  toPrompt();
+};
+// The keyboard goes to the first prompt once a project is settled on, a phone's folding with the list.
+const toPrompt = () => (TOUCH.matches ? $("start-line").blur() : $("start-prompt").focus());
 function drawStarter() {
-  const list = $("start-projects"), line = $("start-line");
+  const list = $("start-projects"), offered = Start.completions(start);
   list.hidden = start.taken;
-  starter.querySelector(".cols").hidden = start.taken || !!start.completing;
-  line.setAttribute("aria-expanded", String(!start.taken));
-  if (start.completing) {
-    list.replaceChildren(...start.completing.map((c, i) => {
-      const li = el("li", { className: `completion${i === 0 ? " picked" : ""}`, role: "option" }, el("span", { className: "word", textContent: c.word }),
-        c.colour ? inked(el("span", { className: "who", textContent: c.label }), c.colour) : el("span", { textContent: c.label }),
-        el("span", { className: "sub", textContent: c.sub }));
-      li.onmousedown = (e) => e.preventDefault(); // the keyboard stays in the line
-      li.onclick = () => complete(c);
-      return li;
-    }));
-  } else {
-    list.replaceChildren(...start.shown.slice(0, 60).map((p, i) => {
-      const d = defaultsFor(p), owner = takesProfile(d.host, d.harness) && ownerOf(p.path, d.host).profile;
-      // a project never started through a hub shows the settings it would start with, quieter
-      const li = el("li", { className: `${i === start.hl ? "picked" : ""}${p.last ? "" : " fresh"}`, role: "option",
-        title: p.last ? "" : p.typed ? "a directory, as typed: no start here yet" : "no start here through the hub yet: its host's last settings" },
-        pathOf(p), el("span", { className: "c", textContent: word(d.model), title: d.model }), el("span", { className: "c", textContent: word(d.effort) }),
-        el("span", { className: "c", textContent: word(d.mode) }), el("span", { className: "c", textContent: d.host }),
-        el("span", { className: "c age", textContent: p.last ? ago(p.last.at).replace(" ago", "") : "" }),
-        owner ? inked(el("span", { className: "who", textContent: owner.name }), owner.colour) : el("span", { className: "who bare", textContent: d.harness }));
-      li.setAttribute("aria-selected", String(i === start.hl));
-      li.onmousedown = (e) => e.preventDefault();
-      li.onclick = () => takeProject(i);
-      return li;
-    }));
-    if (!start.shown.length) list.append(el("li", { className: "none", textContent: "no project matches; a path starting with ~/ or / is taken as typed" }));
-    list.querySelector(".picked")?.scrollIntoView({ block: "nearest" });
-  }
-  for (const row of starter.querySelectorAll(".pick")) drawRow(row);
-  starter.querySelector(".comp").style.setProperty("--ink", takesProfile() ? `var(--profile-${colourOf(start.profile)})` : "var(--edge)");
-  if (!takesProfile()) $("start-profiles").hidden = true;
+  starter.querySelector(".cols").hidden = start.taken || !!offered;
+  $("start-line").setAttribute("aria-expanded", String(!start.taken));
+  list.replaceChildren(...projectList(start, Date.now() / 1000).map((li) => mount(li, onStart)));
+  if (!offered) list.querySelector(".picked")?.scrollIntoView({ block: "nearest" });
+  if (!Start.takesProfile(start)) $("start-profiles").hidden = true;
+  Start.ROWS.forEach(drawRow);
+  starter.querySelector(".comp").style.setProperty("--ink", inkOf(start));
 }
-
-// ---- a row of direct picks: every option in sight, each picked by a click, its letter or its digit, never stepped to.
-// ↑ ↓ leave it for the row above or below, enter for the first prompt.
-const ROWS = ["harness", "profile", "host", "model", "effort", "mode"];
-const OTHER = "\u0000other";
-function options(k) {
-  const on = harnessOf();
-  if (k === "harness") return (offer()?.harnesses ?? []).map((h) => ({ value: h.id, label: h.id, title: h.name }));
-  if (k === "profile") return shownProfiles().map((p) => ({ value: p.name, label: p.name, colour: p.colour, title: p.dir }));
-  if (k === "host") return [...start.offers.keys()].map((h) => ({ value: h, label: h, title: h === home ? "this hub" : "" }));
-  const none = { value: "", label: "default", title: `${on?.name ?? "the base harness"}'s default` };
-  if (k === "model") return [none, ...(on?.models ?? []).map((m) => ({ value: m.name, label: m.name })), { value: OTHER, label: "other", title: "another model, named" }];
-  if (k === "effort") return [none, ...(on ? effortsOf(on, start.model) : []).map((m) => ({ value: m, label: m }))];
-  return (on?.modes ?? []).map((m) => ({ value: m, label: m }));
-}
-// each option's key: the first letter of its label no earlier option in the row took
-function mnemonics(opts) {
-  const used = new Set();
-  return opts.map((o) => {
-    const at = [...o.label.toLowerCase()].findIndex((c) => /[a-z]/.test(c) && !used.has(c));
-    if (at >= 0) used.add(o.label[at].toLowerCase());
-    return at;
-  });
-}
-function drawRow(row) {
-  const k = row.dataset.k, opts = options(k), keys = mnemonics(opts);
-  const custom = k === "model" && start.model && !offers(harnessOf(), start.model);
-  if (k === "profile") row.hidden = !takesProfile();
-  row._opts = opts;
-  row._keys = keys;
+function drawRow(k) {
+  const row = rowOf(k);
+  if (k === "profile") row.hidden = !Start.takesProfile(start);
   for (const drawn of row.querySelectorAll(":scope > :not(.other)")) drawn.remove(); // the field stays in place, and so keeps the keyboard
-  row.prepend(k === "profile" ? profilesLabel() : el("span", { className: "k", textContent: k }), ...opts.map((o, i) => {
-    const on = o.value === OTHER ? custom : start[k] === o.value, at = keys[i];
-    const mine = k === "profile" && on && overridden();
-    const key = at >= 0 ? o.label[at].toLowerCase() : null;
-    const b = el("button", { type: "button", tabIndex: -1, className: `o${on ? " on" : ""}${mine ? " mine" : ""}`,
-      title: [k === "profile" && on ? why() : "", o.title, `key ${key ? `${key} or ` : ""}${i + 1}`].filter(Boolean).join("; ") },
-      ...(at < 0 ? [o.label] : [o.label.slice(0, at), el("u", { textContent: o.label[at] }), o.label.slice(at + 1)]),
-      o.value === OTHER && custom ? `: ${start.model}` : "", el("kbd", { className: "cap", textContent: String(i + 1) }));
-    if (o.colour) { inked(b, o.colour); b.dataset.ink = ""; }
-    b.setAttribute("aria-pressed", String(on));
-    b.dataset.value = o.value;
-    b.onmousedown = (e) => e.preventDefault();
-    b.onclick = () => choose(row, i);
-    return b;
-  }));
+  row.prepend(...pickRow(start, k, !$("start-profiles").hidden).map((part) => mount(part, onStart)));
 }
-function choose(row, i) {
-  const o = row._opts[i];
-  if (!o) return;
-  if (o.value === OTHER) {
+function choose(k, value) {
+  if (value === Start.OTHER) {
     otherModel.hidden = false;
     return otherModel.focus();
   }
-  if (row.dataset.k === "model") otherModel.value = ""; // the option picked is the model, not the name being typed
-  setPick(row.dataset.k, o.value);
-  drawStarter();
-  if (document.activeElement !== row) row.focus();
+  if (k === "model") otherModel.value = ""; // the option picked is the model, not the name being typed
+  toForm(Start.picked(start, k, value));
+  if (document.activeElement !== rowOf(k)) rowOf(k).focus();
 }
-function toRow(k, step) {
-  const rows = ROWS.filter((r) => r !== "profile" || takesProfile()), at = rows.indexOf(k) + step;
-  if (at < 0) return $("start-line").focus();
-  if (at >= rows.length) return $("start-prompt").focus();
-  starter.querySelector(`.pick[data-k="${rows[at]}"]`).focus();
-}
-for (const row of starter.querySelectorAll(".pick")) {
-  row.addEventListener("keydown", (e) => {
-    if (e.target.matches(".other")) return otherModelKey(row, e);
-    if (e.target !== row || e.ctrlKey || e.altKey || e.metaKey) return;
-    const l = e.key.toLowerCase();
-    const i = /^[1-9]$/.test(e.key) ? +e.key - 1 : row._keys.findIndex((at, j) => at >= 0 && row._opts[j].label[at].toLowerCase() === l);
-    if (i >= 0 && i < row._opts.length) { e.preventDefault(); return choose(row, i); }
-    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-    if (step) { e.preventDefault(); return toRow(row.dataset.k, step); }
-    if (e.key === "ArrowLeft" || e.key === "ArrowRight") e.preventDefault(); // a row is never stepped through
-    if (e.key === "Enter") { e.preventDefault(); $("start-prompt").focus(); }
-  });
-}
+// a press on what is drawn, or on a button at the foot, takes no keyboard: the model's field going at it would move the
+// button from under the pointer before the click
+starter.addEventListener("mousedown", (e) => { if (e.target.closest("#start-projects li, .pick button, .foot button")) e.preventDefault(); });
+for (const k of Start.ROWS) rowOf(k).addEventListener("keydown", (e) => {
+  if (e.target === otherModel) return otherModelKey(e);
+  if (e.target !== rowOf(k) || e.ctrlKey || e.altKey || e.metaKey) return;
+  const option = Start.optionAt(Start.options(start, k), e.key), step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (!option && !step && !["ArrowLeft", "ArrowRight", "Enter"].includes(e.key)) return; // a row is never stepped through
+  e.preventDefault();
+  if (option) choose(k, option.value);
+  else if (step) toPlace(Start.rowFrom(start, k, step));
+  else if (e.key === "Enter") toPlace("prompt");
+});
 // The model row's field for another model's name: shown while it has the keyboard, and the name in it taken as it goes.
 const otherModel = starter.querySelector(".other");
-function takeOtherModel() {
+otherModel.addEventListener("blur", () => {
+  if (document.activeElement === otherModel) return; // the window lost the keyboard
   const name = otherModel.value.trim();
   otherModel.hidden = true;
   otherModel.value = "";
-  if (!name) return;
-  setPick("model", name);
-  drawStarter();
-}
-otherModel.addEventListener("blur", () => { if (document.activeElement !== otherModel) takeOtherModel(); }); // still active: the window lost the keyboard
-function otherModelKey(row, e) {
-  if (e.key === "Enter" && !e.ctrlKey) { e.preventDefault(); row.focus(); }
-  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); otherModel.value = ""; row.focus(); }
+  if (name) toForm(Start.picked(start, "model", name));
+});
+function otherModelKey(e) {
+  if (e.key === "Enter" && !e.ctrlKey) { e.preventDefault(); rowOf("model").focus(); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); otherModel.value = ""; rowOf("model").focus(); }
 }
 
-// ---- the keyboard in the line and the first prompt; ctrl+enter starts from anywhere in the form, esc folds it away
-$("start-line").addEventListener("input", () => { start.taken = false; start.hl = 0; findProjects(); });
-$("start-line").addEventListener("click", () => { if (start.taken) { start.taken = false; drawStarter(); } });
+$("start-line").addEventListener("input", () => toForm(Start.typed(start, $("start-line").value)));
+$("start-line").addEventListener("click", () => { if (start.taken) toForm({ ...start, taken: false }); });
 $("start-line").addEventListener("keydown", (e) => {
   if (e.altKey || e.metaKey || e.isComposing) return; // ctrl+alt is the hub's
-  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key] ?? (e.ctrlKey && { j: 1, n: 1, k: -1, p: -1 }[e.key]);
-  if (step && !start.taken && !start.completing) {
-    e.preventDefault();
-    start.hl = Math.max(0, Math.min(start.shown.length - 1, start.hl + step));
-    if (start.shown[start.hl]) pickProject(start.shown[start.hl]);
-    drawStarter();
-  } else if (step > 0 && start.taken) { e.preventDefault(); toRow(ROWS[0], 0); }
-  else if (e.key === "Tab" && !e.shiftKey && start.completing) { e.preventDefault(); complete(start.completing[0]); }
-  else if (e.key === "Enter" && !e.ctrlKey) {
-    e.preventDefault();
-    if (start.completing) complete(start.completing[0]);
-    else if (!start.taken) takeProject();
-    else $("start-prompt").focus();
-  }
+  const does = Start.lineKey(start, e.key, e.ctrlKey, e.shiftKey);
+  if (!does) return;
+  e.preventDefault();
+  if (does.form !== start) toForm(does.form);
+  if (does.to === "prompt") toPrompt();
+  else if (does.to) toPlace(does.to);
 });
 $("start-prompt").addEventListener("keydown", (e) => {
-  if (e.key === "ArrowUp" && !e.ctrlKey && !e.altKey && $("start-prompt").selectionEnd === 0) { e.preventDefault(); toRow("mode", 0); }
+  if (e.key === "ArrowUp" && !e.ctrlKey && !e.altKey && $("start-prompt").selectionEnd === 0) { e.preventDefault(); toPlace("mode"); }
 });
 starter.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.ctrlKey && !e.altKey) { e.preventDefault(); startSession(); }
 });
 starter.querySelector(".go").onclick = () => startSession();
-// a press takes no keyboard: the model's field going at it would move the button from under the pointer before the click
-for (const b of starter.querySelectorAll(".foot button")) b.onmousedown = (e) => e.preventDefault();
 // a phone has no file to paste or drop: its own picker gives one, which goes in as a dropped file does
 const picker = starter.querySelector(".foot [type=file]");
 starter.querySelector(".upload").onclick = () => picker.click();
@@ -4201,71 +3951,53 @@ function say(text, refused = false) {
   said.classList.toggle("refused", refused);
 }
 
-// Opening it reads every answering host's offer; the line is empty and the latest project picked. Given a repo, as the
-// homepage's start does, the project is that repo's checkout where a host offers it, taken, else the repo's name typed
-// in, for the list to find.
+// Opening it reads every answering host's offer; `repo`, as the homepage's start gives it, is the one whose checkout is taken.
 async function openStarter(repo = null) {
   const card = $("starter");
   if (card.open) return (card.open = false);
   card.open = true;
-  Object.assign(start, { project: null, taken: false, hl: 0, typedDir: null, touched: new Set() });
-  $("start-line").value = otherModel.value = "";
+  otherModel.value = "";
   otherModel.hidden = true;
-  $("start-projects").replaceChildren(); // a start submitted before the offers are read again finds no project picked
+  start = Start.empty(home); // a start submitted before the offers are read again finds no project picked
+  $("start-line").value = "";
+  $("start-projects").replaceChildren();
   say("");
-  const hosts = answering(), at = start.at = acted, asked = start.asked = new Map(hosts.map((h) =>
+  const hosts = answering(), at = offering.at = acted, asked = offering.asked = new Map(hosts.map((h) =>
     [h, ask(h, `${base(h)}/api/start`).then((r) => (r.ok ? r.json() : null)).catch(() => null)]));
-  start.offers = new Map();
+  offering.dir = null;
   // This host's offer opens the form; a peer's joins it as it comes, bringing its defaults only where you did nothing yet.
   const offered = async (host) => {
     const o = await asked.get(host);
-    if (!o || start.asked !== asked || !card.open) return;
+    if (!o || offering.asked !== asked || !card.open) return;
     if (!o.harnesses) return say(`${host} runs an older hub: update it to start a session there`, true);
-    const pick = start.shown[start.hl]?.path;
-    start.offers = new Map(hosts.flatMap((h) => (h === host ? [[h, o]] : start.offers.has(h) ? [[h, start.offers.get(h)]] : [])));
-    mergeProjects();
-    if (start.offers.size > 1 && (start.at !== at || acted !== at)) return findProjects(pick);
-    Object.assign(start, { project: null, taken: false, hl: 0, typedDir: null, touched: new Set() });
-    otherModel.value = "";
-    pickProject(null);
-    findProjects();
-    $("start-line").focus();
-    if (!repo) return;
-    // the hub names a repo by its main checkout's directory, `.dotfiles` read as `dotfiles` (Tracker.repo)
-    const checkout = start.projects.find((p) => p.agent && p.path.split("/").pop().replace(/^\./, "") === repo);
-    $("start-line").value = checkout?.shown ?? repo;
-    findProjects();
-    if (checkout) takeProject(0);
+    const untouched = offering.at === at && acted === at, anew = untouched || !start.offers.size;
+    if (anew) otherModel.value = "";
+    toForm(Start.joined(start, host, o, hosts, untouched, repo));
+    if (!anew) return;
+    if (start.taken) toPrompt();
+    else $("start-line").focus();
   };
   const others = hosts.filter((h) => h !== home).map(offered);
   await offered(home);
   if (!start.offers.size) await Promise.all(others);
-  if (!start.offers.size && start.asked === asked) { start.shown = []; drawStarter(); say("no host's hub answers; nothing can start", true); }
+  if (!start.offers.size && offering.asked === asked) { drawStarter(); say("no host's hub answers; nothing can start", true); }
 }
 
 // A submit hands the start to the rail at once: the form closes, cleared, and the start shows as a row where its session
 // will be until the session lands there, its arrival washed; one the hub refused or that failed stays, in the alarm
 // colour, saying why. Nothing takes you to it.
 async function startSession() {
-  if (document.activeElement === otherModel) otherModel.closest(".pick").focus(); // which takes the name in it
-  const profile = profileNamed(start.profile);
-  if (!start.project) return say("not started: no project picked", true);
-  if (takesProfile() && !profile) return say(`not started: ${start.host} offers no profile to start under`, true);
-  const s = { ask: newAsk(), host: start.host, project: start.project.path, shown: start.project.shown, harness: start.harness,
-    profile: takesProfile() ? start.profile : "", model: start.model, effort: start.effort, mode: start.mode, prompt: $("start-prompt").value,
-    phase: null, unit: null, error: null };
-  starts.set(s.ask, s);
+  if (document.activeElement === otherModel) rowOf("model").focus(); // which takes the name in it
+  const held = Start.submitted(start, $("start-prompt").value, newAsk());
+  if (held.refused) return say(held.refused, true);
+  const id = held.start.ask, host = held.start.host;
+  starts.set(id, held.start);
   $("starter").open = false;
   $("start-prompt").value = "";
   render();
-  const answer = await post(s.host, "/api/start", { project: s.project, harness: s.harness, account: s.profile && profile.dir, model: s.model,
-    effort: s.effort, mode: s.mode, prompt: s.prompt, ask: s.ask });
-  s.unit = answer.unit ?? s.unit;
-  if (!answer.ok) { // its row back where its session's row took its place, the session having registered before it failed
-    s.error = answer.unit ? answer.error : answer.pane ? `started, unconfirmed: ${answer.error}` : `not started: ${answer.error}`;
-    starts.set(s.ask, s);
-  }
-  await refresh([], s.host);
+  const answer = await post(host, "/api/start", held.body), s = Start.answered(starts.get(id) ?? held.start, answer);
+  if (starts.has(id) || s.error) starts.set(id, s); // its row back where its session's row took its place, the session having registered before it failed
+  await refresh([], host);
   // started under an account hidden from the rail, the session would never show there: you just picked that account
   const account = read.units.find((u) => u.unit === s.unit)?.account;
   if (hiddenAccounts.has(account)) toggleAccount(account);
@@ -4273,16 +4005,16 @@ async function startSession() {
   render();
   mayReloadTab();
 }
-const starts = new Map(); // ask -> a start under way or failed, as startSession made it
+const starts = new Map(); // ask -> a start under way or failed
 const arrivals = new Map(); // unit -> when its start's row gave way to it, until its row's wash ends
-// A failed start's first prompt, typed nowhere: into its session's box where it has one, below what you typed there since,
-// else kept on its row, for start again to put in the form.
+// A failed start's first prompt, typed nowhere: into its session's box where it has one, else kept on its row, for start
+// again to put in the form.
 function keepPrompt(s) {
   if (s.unit && read.units.some((u) => u.unit === s.unit)) {
     const box = boxOf(s.unit);
-    box.area.value = [box.area.value.trimEnd(), s.prompt].filter(Boolean).join("\n\n");
+    box.area.value = Start.belowTyped(box.area.value, s.prompt);
     keepDraft(box, 0);
-    s.kept = "its first prompt is in the session's box";
+    starts.set(s.ask, { ...s, kept: "its first prompt is in the session's box" });
   }
 }
 // A start whose session the rail lists gives way to it; one that failed stays until dismissed.
@@ -4293,56 +4025,34 @@ function landStarts() {
     arrivals.set(s.unit, performance.now());
   }
 }
-// The form again, as a failed start had it. Its first prompt goes in where the form holds none; else the row stays,
-// keeping it.
+// The form again, as a failed start had it.
 async function startAgain(s) {
-  const prompt = $("start-prompt").value.trim();
-  if (!prompt || prompt === s.prompt.trim()) starts.delete(s.ask);
+  const { prompt, stays } = Start.promptAgain($("start-prompt").value, s);
+  if (!stays) starts.delete(s.ask);
   if (!$("starter").open) await openStarter();
-  await start.asked.get(s.host);
-  start.at = null; // its picks are this start's, whatever offer comes later
-  if (start.offers.has(s.host) && start.host !== s.host) setPick("host", s.host);
-  $("start-line").value = s.shown;
-  findProjects();
-  if (start.shown[0]?.path === s.project) takeProject(0);
-  for (const k of ["harness", ...(s.profile ? ["profile"] : []), "model", "effort", "mode"]) if (start[k] !== s[k]) setPick(k, s[k]);
-  if (!prompt) $("start-prompt").value = s.prompt;
-  else if (prompt !== s.prompt.trim()) say("the form holds another first prompt: this start's stays on its row");
-  drawStarter();
+  await offering.asked.get(s.host);
+  offering.at = null; // its picks are this start's, whatever offer comes later
+  toForm(Start.again(start, s));
+  if (start.taken) toPrompt();
+  $("start-prompt").value = prompt;
+  if (stays) say("the form holds another first prompt: this start's stays on its row");
   render();
 }
 
-// ---- the profiles: as profiles.json declares them on the form's host, hidden ones too, which the form never offers,
-// folded open under the profile row by its label or ctrl+alt+m, and away by either again or esc
-function profilesLabel() {
-  const open = !$("start-profiles").hidden;
-  const b = el("button", { type: "button", tabIndex: -1, className: "k", textContent: "profile",
-    title: `${open ? "fold away" : "the profiles"}: each one's directory, the paths it owns, hidden ones (ctrl+alt+m)` },
-    el("kbd", { className: "cap", textContent: "ctrl+alt+m" }));
-  b.setAttribute("aria-expanded", String(open));
-  b.setAttribute("aria-controls", "start-profiles");
-  b.onmousedown = (e) => e.preventDefault(); // the keyboard stays where it is
-  b.onclick = () => toggleProfiles();
-  return b;
-}
+// ---- the profiles, folded open under the profile row by its label or ctrl+alt+m, and away by either again or esc
 async function toggleProfiles() {
   const fold = $("start-profiles");
   if (!$("starter").open) await openStarter();
   else if (!fold.hidden) return foldProfiles();
-  if (!takesProfile()) return say(`no profile to pick: ${harnessOf().name} runs on its own sign-in`);
-  const row = (p, hidden) => el("div", { className: `profile${hidden ? " gone" : ""}` },
-    inked(el("span", { className: "who", textContent: p.name }), p.colour), el("span", { className: "dir", textContent: tilde(p.dir, start.host) }),
-    el("span", { className: "paths", textContent: p.paths.map((x) => tilde(x, start.host)).join(", ") || (p.default ? "every path no other profile owns" : "none") }),
-    el("span", { className: "state", textContent: hidden ? "hidden" : p.default ? "the default" : "shown" }));
-  const o = offer();
-  fold.querySelector(".list").replaceChildren(...(o?.profiles ?? []).map((p) => row(p, false)), ...(o?.hidden ?? []).map((p) => row(p, true)));
-  fold.querySelector(".where").textContent = o ? `On ${start.host}.` : "No host's hub answers.";
+  if (!Start.takesProfile(start)) return say(`no profile to pick: ${Start.harnessOf(start).name} runs on its own sign-in`);
+  fold.querySelector(".list").replaceChildren(...profileList(start).map((p) => mount(p)));
+  fold.querySelector(".where").textContent = start.offers.size ? `On ${start.host}.` : "No host's hub answers.";
   fold.hidden = false;
-  drawRow(starter.querySelector('.pick[data-k="profile"]'));
+  drawRow("profile");
 }
 function foldProfiles() {
   $("start-profiles").hidden = true;
-  drawRow(starter.querySelector('.pick[data-k="profile"]'));
+  drawRow("profile");
 }
 $("starter").addEventListener("toggle", () => { if (!$("starter").open) $("start-profiles").hidden = true; });
 
