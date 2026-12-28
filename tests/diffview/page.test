@@ -1823,9 +1823,10 @@ def quiet(w: World) -> None:
     its server nothing that fails: a failed request is a red line in the browser's console, which reads as a
     fault on a page that has none."""
     root, repo, pages, base, browser = w.root, w.repo, w.pages, w.served(), w.browser
-    shim = root / "slow-claude"   # stands in for `claude -p`, slow enough that the page opens before the summary lands
+    shim = root / "slow-claude"   # stands in for `claude -p`, and answers once the page has opened
     shim.mkdir()
-    (shim / "claude").write_text('#!/usr/bin/env bash\ncat >/dev/null\nsleep 3\n' + result_line("a summary worth the wait"))
+    os.mkfifo(opened := shim / "opened")
+    (shim / "claude").write_text(f'#!/usr/bin/env bash\ncat >/dev/null\nread -r _ < {shlex.quote(str(opened))}\n' + result_line("a summary worth the wait"))
     (shim / "claude").chmod(0o755)
     out = pages / "quiet.html"
     subprocess.run([str(DIFFVIEW), f"{repo}@base..HEAD", "-o", str(out)], check=True, capture_output=True,
@@ -1838,6 +1839,7 @@ def quiet(w: World) -> None:
     page.on("pageerror", lambda e: failed.append(f"page error: {e}"))
     page.goto(f"{base}/{out.name}")
     page.wait_for_selector(".summary.pending")
+    opened.write_text("\n")
     page.wait_for_selector(".summary:not(.pending)")
     page.wait_for_timeout(4_500)   # two polls of the state file, and whatever the landed summary asks next
     check("the summary lands into the page that waited for it, and nothing along the way failed",
