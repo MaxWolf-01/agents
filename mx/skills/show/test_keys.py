@@ -57,7 +57,10 @@ with sync_playwright() as pw:
         page.wait_for_selector(".key-layer:popover-open")
     shown = lambda: page.locator(".key-layer:popover-open").count()
 
-    page.keyboard.press("Control+e")
+    # In one step of the page's: over the protocol, the time between two keys can be longer than it takes the keys to show.
+    page.evaluate('''() => {
+      for (const [type, key] of [["keydown", "Control"], ["keydown", "e"], ["keyup", "e"], ["keyup", "Control"]])
+        dispatchEvent(new KeyboardEvent(type, { key, ctrlKey: key === "e" || type === "keydown", cancelable: true })) }''')
     seen["ctrl+e at once"] = did()
 
     hold()
