@@ -1743,7 +1743,7 @@ def an_agent_opening_a_page_again(w: World) -> None:
     w.frame_of("map-columns").evaluate("window.__mark = 1; window.asked = 0; window.reloadWouldLose = () => (asked++, true)")
     w.opened(w.pages[2])
     until(lambda: asked() >= 1, "the tab to ask the page whether a reload would lose anything")
-    w.view.wait_for_timeout(500)
+    w.view.wait_for_timeout(2500)  # it asks once more as it reads the hub for the same news
     first = asked()
     w.view.wait_for_timeout(2500)
     check("a page that would lose what is typed in it is not reloaded under it, nor asked again on a clock", (False, first),
@@ -2159,6 +2159,7 @@ def set_aside(w: World) -> None:
     check("...and leaves you in it", ORCHESTRATOR, w.current())
     v.keyboard.press("Control+Alt+d")
     settles("...and again, in one set aside, brings it back", [ORCHESTRATOR], w.rail)
+    w.written()  # the hub setting it aside only now would find it at work
     w.registered(ORCHESTRATOR, w.t0 - 100, status="busy")
     v.wait_for_function(f"wc.state.units.find(u => u.unit === {json.dumps(ORCHESTRATOR)}).state === 'busy'")
     w.stop_clock()
@@ -2286,6 +2287,7 @@ def the_rail_stays_put(w: World) -> None:
             [[SECOND, 1, 1], [ORCHESTRATOR, None, 2]],
             lambda: v.evaluate("wc.state.units.filter(u => u.number).map(u => [u.unit, u.place, u.number])"))
     check("...the first thing under the search, with no heading over it", SECOND, v.evaluate("document.getElementById('units').firstElementChild.dataset.unit"))
+    w.written()
     check("...as the hub has it", {"place": 1}, {k: v for k, v in (w.hub_view(SECOND)["pinned"] or {}).items() if k == "place"})
     row = v.locator("#units .unit", has=v.locator(f'button[data-session="{ORCHESTRATOR}"]'))
     row.hover()  # the pin shows under the pointer
@@ -4353,6 +4355,8 @@ def a_session_moved_to_another_profile(w: World) -> None:
         v.evaluate(row_of("host:xmg19", "click()"))
         settles("a host, confirmed so too, has that host take it over", ("receive", {"host": "laptop", "unit": ended}),
                 lambda: v.evaluate("0") or (sent[-1] if len(sent) > 1 else None))  # a call into the page runs the route's handler
+        settles("...the box saying what that host answered", "not moved: xmg19 does not answer: a made-up refusal",
+                lambda: v.evaluate(f"{BOX}.querySelector('.how').textContent"))
         w.settle()
         v.evaluate(MENU)
         v.keyboard.press("Escape")
