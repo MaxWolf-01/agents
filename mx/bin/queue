@@ -212,7 +212,7 @@ class First:
 @dataclass(frozen=True)
 class Hold:
     """Hold each NAME: one that waits does not start, and one that runs starts no further heavy run. A checkout is held with
-    every worker the queue was handed there and those it is handed later; `first` lets one of them past."""
+    every worker the queue was handed there and those it is handed later, but for the one it is held until; `first` lets another past."""
 
     names: Annotated[Positional[tuple[str, ...]], arg(metavar="NAME...")]
     """Workers that wait or run, each by its whole name or the end of it, or checkouts (`queue --json`: "checkouts"), each
@@ -225,7 +225,7 @@ class Hold:
             then = datetime.now().replace(hour=int(clock[1]), minute=int(clock[2]), second=0, microsecond=0)
             end = (then if then > datetime.now() else then + timedelta(days=1)).timestamp()
             return moved(self.names, lambda state, names: hold(state, names, end), checkouts=True)
-        if "/" in self.until:
+        if is_checkout(self.until):
             die("--until takes a worker or a time")
         return moved(self.names and (*self.names, self.until), lambda state, names: hold(state, names[:-1], names[-1]), checkouts=True)
 
@@ -247,13 +247,14 @@ class Only:
 
 @dataclass(frozen=True)
 class Go:
-    """Let each NAME go: it takes the place it came in, on any machine."""
+    """Let each NAME go: it takes the place it came in, on any machine. A worker whose checkout is held stays held with it."""
 
     names: Annotated[Positional[tuple[str, ...]], arg(metavar="NAME...")]
     """Workers that wait or run, or checkouts that are held, each as `queue hold` takes it."""
 
     def run(self, _: Sequence[str]) -> int:
-        return moved(self.names, let_go, checkouts=True)
+        return moved(self.names, lambda state, names: replace(
+            state, first=tuple(one for one in state.first if one not in names), held=but(state.held, *names), only=but(state.only, *names)), checkouts=True)
 
 
 @dataclass(frozen=True)
@@ -389,11 +390,14 @@ class State:
         return {**{name: how.checkout for name, how in self.ended.items() if how.checkout}, **{one.name: one.checkout for one in self.waiting}}
 
     def ends(self, name: str) -> list[str | float]:
-        """What the worker is held until, by itself and with its checkout, which one that goes first is let past; or the checkout."""
-        return [self.held[one] for one in (name, self.checkouts.get(name)) if one in self.held and name not in self.first]
+        """What <name>, a worker or a checkout, is held until: its own hold, then its checkout's, which leaves out the worker it
+        lasts until. Empty for a worker that goes first."""
+        if name in self.first:
+            return []
+        return [self.held[one] for one in (name, self.checkouts.get(name)) if one in self.held and (one == name or self.held[one] != name)]
 
     def until(self, name: str) -> str | None:
-        """The first of them, in words."""
+        """The first of its `ends`, in words."""
         if not (ends := self.ends(name)):
             return None
         end = ends[0]
@@ -457,14 +461,6 @@ def hold(state: State, names: Sequence[str], end: str | float) -> State:
                    first=tuple(one for one in state.first if one not in names and state.checkouts.get(one) not in names))
 
 
-def let_go(state: State, names: Sequence[str]) -> State:
-    after = replace(state, first=tuple(one for one in state.first if one not in names), held=but(state.held, *names), only=but(state.only, *names))
-    for one in names:
-        if one not in (*state.first, *state.held, *state.only) and after.ends(one):
-            die(f"{called(one)} is held with its checkout: `queue first {called(one)}` lets it past, `queue go {state.checkouts[one]}` all of them")
-    return after
-
-
 def refuse_a_circle(state: State) -> None:
     """Exits where a worker is held until something that waits for that worker itself."""
     for end in state.held.values():
@@ -477,9 +473,10 @@ def refuse_a_circle(state: State) -> None:
                 after += state.ends(one)
 
 
-def order_of(state: State, readings: Sequence[Reading]) -> dict:
-    """The moves as `room order` takes them, which knows workers alone."""
-    workers = sorted({one for one in state.held if not is_checkout(one)} | {one for of in by_checkout(state, readings).values() for one in of})
+def order_of(state: State) -> dict:
+    """The moves as `room order` takes them, which knows workers alone. One that is between two rounds is among them: its next
+    goes to its machine without passing here."""
+    workers = sorted({one for one in state.held if not is_checkout(one)} | {*state.checkouts})
     return {"first": list(state.first), "held": {name: until for name in workers if (until := state.until(name))}}
 
 
@@ -611,7 +608,7 @@ def leave(name: str, code: int, said: str, on: str = "") -> None:
 def send_order(readings: Sequence[Reading]) -> None:
     """Tells each machine whose heavy runs go first there and whose are held. One that is told of any is told again at
     each look, since a machine drops an order it no longer hears of (`room order --help`)."""
-    order = order_of(load(), readings)
+    order = order_of(load())
     told = [r.target for r in readings if r.room and (r.room["order"] != order or any(order.values()))]
     with ThreadPoolExecutor(max_workers=len(readings)) as pool:
         list(pool.map(lambda target: tell(target, order), told))

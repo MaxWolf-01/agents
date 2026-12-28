@@ -137,6 +137,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(queue, "DIR", tmp_path / "queue")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(queue, "at_work", lambda within=0: True)
+    monkeypatch.setattr(queue, "tell", lambda target, order: pytest.fail(f"told {target}, a machine there may be, and no `told` stands in"))
     return tmp_path
 
 
@@ -285,7 +286,6 @@ def test_a_worker_that_started_first_goes_on_going_first(home: Path, machines: C
     (queue.Hold(("a",), until="nosuch"), "no worker nosuch waits or runs (have: lamp-a lamp-b)"),
     (queue.Hold(("a",), until="a"), "lamp-a would wait for itself"),
     (queue.Hold(("b",), until="a"), "lamp-b would wait for itself"),
-    (queue.Hold(("w/lamp",), until="a"), "lamp-a would wait for itself"),
     (queue.Hold(("a",), until="w/lamp"), "--until takes a worker or a time"),
     (queue.Hold(("w/barn",), until="b"), f"no worker was asked for in w/barn (have: {LAMP})"),
     (queue.Hold(("max@barn:/w/lamp",), until="b"), "no worker was asked for in max@barn:/w/lamp"),
@@ -293,7 +293,7 @@ def test_a_worker_that_started_first_goes_on_going_first(home: Path, machines: C
     (queue.Hold((), until="b"), "a move takes the workers it is for"),
     (queue.Only(("b",), on="xmg19"), "no worker b waits (have: lamp-a)"),
     (queue.Only(("a",), on="barn"), "no machine barn runs workers (have: xmg19)"),
-], ids=["nobody", "until nobody", "itself", "in a circle", "until one of its own", "until a checkout", "no such checkout", "a checkout on no listed machine",
+], ids=["nobody", "until nobody", "itself", "in a circle", "until a checkout", "no such checkout", "a checkout on no listed machine",
         "a checkout does not go first", "for nobody", "it runs already", "no such machine"])
 def test_a_move_that_cannot_hold_is_refused(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
                                             move: object, says: str) -> None:
@@ -323,52 +323,56 @@ def test_a_hold_until_a_time_ends_the_next_time_the_clock_shows_it(home: Path, m
     assert 0 < end - time.time() <= 86400 and time.strftime("%H:%M", time.localtime(end)) == queue.load().until(A) == "07:30"
 
 
-def held_now(*readings) -> dict[str, str]:
-    return queue.order_of(queue.load(), readings)["held"]
+def held_now(told: list) -> dict[str, str]:
+    """What the machines hear of the holds at the next look."""
+    told.clear()
+    queue.one_look()
+    return told[-1][1]["held"] if told else {}
 
 
 def test_a_checkout_is_held_with_every_worker_it_asked_for_and_will(home: Path, machines: Callable, told: list, capsys: pytest.CaptureFixture[str]) -> None:
     put(item("a"), item("c", at="/w/other/lamp"))
-    starts = machines([XMG], 0, 0, 0)
-    queue.one_look()  # a starts
-    runs = [reads("agent@xmg19", runs=(A, "dispatch-lamp-by-hand"))]
-    machines(runs)
+    starts = machines([XMG], 0)
+    queue.one_look()
+    assert starts == [("a", "agent@xmg19")]
+    machines([reads("agent@xmg19", runs=(A, "dispatch-lamp-by-hand"), room="it is full")])
     capsys.readouterr()
     assert queue.Hold(("w/lamp",), until="c").run([]) == 0
     assert capsys.readouterr().out == f"hold   all of {LAMP} until lamp-c is over\n"
     assert queue.Add("dispatch-lamp-b", source=HERE, at="/w/lamp", agent="").run(["start", "{}"]) == 0
+    both = {A: "lamp-c is over", B: "lamp-c is over"}
+    assert held_now(told) == both, "the one that runs, and the one asked for since"
 
-    assert held_now(*runs) == {A: "lamp-c is over", B: "lamp-c is over"}, "the one that runs, and the one asked for since"
-    now = queue.turns(queue.load(), runs)
-    assert (now.start[0].name, now.why[B]) == (C, "held until lamp-c is over")
-    assert held_now(XMG) == {B: "lamp-c is over"}, "a machine hears nothing of those that are over"
-    assert held_now(*runs).keys() == {A, B}, "and of one that runs again, for another round, it does"
-
-    machines([reads("agent@xmg19", runs=(A, C))], 0)
-    queue.leave(C, 0, "it runs", "agent@xmg19")
-    queue.one_look()
-    assert queue.load().held == {LAMP: C} and starts == [("a", "agent@xmg19")]
-    starts = machines([RUNS_A], 0)
-    queue.one_look()
-    assert queue.load().held == {} and starts == [("b", "agent@xmg19")], "the hold is over with what it waited for"
+    starts = machines([XMG], 0)
+    assert held_now(told) == both, "the first between two rounds too: its next one asks the machine alone"
+    assert starts == [("c", "agent@xmg19")]
+    starts = machines([reads("agent@xmg19", runs=(C,))])
+    assert held_now(told) == both and starts == []
+    starts = machines([XMG], 0)
+    assert held_now(told) == {} and queue.load().held == {} and starts == [("b", "agent@xmg19")], "the hold is over with what it waited for"
 
 
-def test_one_worker_of_a_held_checkout_can_be_let_past(home: Path, machines: Callable, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_checkout_can_be_held_until_a_worker_of_its_own_is_over(home: Path, machines: Callable, told: list) -> None:
     put(item("a"), item("b"))
-    machines([XMG])
+    starts = machines([XMG], 0)
+    queue.Hold(("w/lamp",), until="b").run([])
+    assert held_now(told) == {A: "lamp-b is over"} and starts == [("b", "agent@xmg19")]
+
+
+def test_one_worker_of_a_held_checkout_can_be_let_past(home: Path, machines: Callable, told: list) -> None:
+    put(item("a"), item("b"))
+    machines([reads("agent@xmg19", room="it is full")])
     queue.First(("b",)).run([])
     queue.Hold(("/w/lamp",), until="07:30").run([])
-    assert queue.load().first == () and held_now().keys() == {A, B}, "a hold made later holds the one that went first"
+    assert queue.load().first == () and held_now(told).keys() == {A, B}, "a hold made later holds the one that went first"
     queue.First(("b",)).run([])
-    assert held_now().keys() == {A}
-    with pytest.raises(SystemExit):
-        queue.Go(("a",)).run([])
-    assert f"lamp-a is held with its checkout: `queue first lamp-a` lets it past, `queue go {LAMP}` all of them" in capsys.readouterr().err
-    assert queue.Go(("b",)).run([]) == 0 and held_now().keys() == {A, B}, "it goes first no more"
+    assert held_now(told).keys() == {A}
+    queue.Hold(("a",), until="b").run([])
+    assert queue.Go(("a", "b")).run([]) == 0 and held_now(told) == {A: "07:30", B: "07:30"}, "without a move of its own each is held with its checkout"
     assert queue.Go(("w/lamp/",)).run([]) == 0 and queue.load().held == {}
 
 
-def test_a_checkout_that_asked_for_nothing_yet_is_held_by_its_full_name(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_checkout_that_asked_for_nothing_yet_is_held_by_its_full_name(home: Path, machines: Callable, told: list, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     machines([XMG])
     monkeypatch.setattr(hosts, "machines", lambda: [{"name": "laptop"}])
     assert queue.Hold((f"{FAR}:/w/barn",), until="07:30").run([]) == 0
@@ -409,9 +413,10 @@ def test_a_move_ends_none_by_what_the_machines_said_before_a_start(home: Path, m
     assert queue.load().held == {B: A}
 
 
-def test_what_left_long_ago_is_forgotten() -> None:
-    old, new = (queue.Ended(at, 0, "") for at in (0, queue.REMEMBERED + 5))
-    assert set(queue.left(replace(waiting(), ended={"old": old}), "new", new).ended) == {"new"}
+def test_which_checkout_asked_for_a_worker_is_known_for_a_month() -> None:
+    ran = waiting(ended={A: queue.Ended(0, 0, "", "", LAMP)})
+    after = lambda days: queue.left(ran, B, queue.Ended(days * 86400, 0, "")).checkouts
+    assert (after(29), after(31)) == ({A: LAMP}, {})
 
 
 # --- what a reader sees

@@ -81,9 +81,9 @@ def test_a_start_its_base_harness_does_not_take_is_refused(w: InProcess, launche
     assert launched == []
 
 
-def test_a_host_names_its_free_slots_only_while_its_workers_take_them(w: InProcess, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(moves.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 0, "2 6\n"))
-    monkeypatch.setenv("ROOM_DIR", str(tmp_path))
+def test_a_host_names_its_free_slots_only_while_its_workers_take_them(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+    exits = {"host-slots": 0, moves.ROOM: 4}  # `room` where the machine keeps no list
+    monkeypatch.setattr(moves.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, exits[command[0]], "2 6\n"))
     assert w.hub.moves.targets()["slots"] == {"held": 2, "slots": 6}
-    (tmp_path / "lock").touch()
+    exits[moves.ROOM] = 0
     assert w.hub.moves.targets()["slots"] is None, "its workers ask for room instead, and none holds a slot"

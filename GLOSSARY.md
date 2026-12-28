@@ -195,8 +195,8 @@ _In code_: `queue`
 _Avoid_: backlog, the queue where the merge queue (`mq`) could be meant
 
 **Queue move**:
-A change to the order of the worker queue, by the hypervisor or a person: a worker first, held (or a checkout), on one machine only, or let go.
-A move ends by itself once what it names is over.
+A change to the order of the worker queue: a worker goes first, is held, tied to one machine or let go, or a whole checkout is held.
+A move ends once what it names or waits for is over.
 _Avoid_: priority, override
 
 ### Drain

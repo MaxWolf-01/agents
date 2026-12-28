@@ -41,5 +41,5 @@ max ruled the first, the second and the fourth on 2026-12-28.
 - Another machine cannot tell pc that room came free, so the queue asks each of them every 30 seconds while something waits.
 - A worker is started from the checkout it was asked for in, so a laptop has to be awake for its workers to start.
 - A worker started past the queue, with `--host`, is held only by its own name, since the queue does not know who asked for it.
-  Two orchestrators in one checkout are held together.
+- Two orchestrators in one checkout are held together.
 - What a run needs is a guess until it has run on that machine once.
