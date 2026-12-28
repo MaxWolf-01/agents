@@ -1037,13 +1037,14 @@ def test_record_hook_delivers_mail_on_prompt_and_turn_end_and_sweeps_for_pi_and_
     assert "Job lint ended with exit 1." in said_end.told and "[mx-mail:j-2]" in said_end.told
     assert [m["id"] for _, m in mailbox.list_messages([mailbox.mail_dir(session_id)])] == ["j-2"]
 
-    # pi hook sweeps cut-off jobs (waking other idle sessions, ignoring wake exceptions) without returning mail context.
+    # pi hook sweeps cut-off jobs (waking other idle sessions for a runner that died on this boot beside them,
+    # ignoring wake exceptions) without returning mail context.
     pi = here.start(Pi)
     pi.turn()
     other = jobs / "other-cut"
     other.mkdir(parents=True)
     (other / "meta").write_text(
-        f"pid={2**22 + 1}\nborn=old-boot 1\nid=j-other\nstarted={mailbox.iso(now - 10)}\ncwd={other}\n"
+        f"pid={2**22 + 1}\nborn={mailbox.boot_id()} 1\nid=j-other\nstarted={mailbox.iso(time.time() + 1)}\ncwd={other}\n"
         f"awake=0\ntty=0\nuntil_stopped=0\nonly_failure=0\nsession={session_id}\nagent=\nunknown=\norigin=\ncall=0\nas=\ncmd=true\n"
     )
     woken: list[str] = []
