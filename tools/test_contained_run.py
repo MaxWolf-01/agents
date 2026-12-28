@@ -18,9 +18,9 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 
 # Starts one process in a session of its own and one daemon that double-forked, each a `sleep` whose
-# duration carries TAG, says so on the fifo READY, and holds the run for HOLD seconds.
+# duration carries TAG, says so on the fifo READY, and holds the run until the fifo GO has a byte.
 ESCAPING = """
-import os, subprocess, time
+import os, subprocess
 import pytest
 
 @pytest.mark.full_path
@@ -33,7 +33,7 @@ def test_starts_what_escapes_the_run():
     os.wait()
     with open(os.environ["READY"], "w") as ready:
         ready.write("started")
-    time.sleep(float(os.environ["HOLD"]))
+    os.read(os.open(os.environ["GO"], os.O_RDONLY), 1)
 """
 
 WRITING = """
@@ -133,18 +133,21 @@ def test_what_a_run_started_ends_with_it(tmp_path: Path, awaited: Callable[..., 
     alone or to make's whole process group. What outlives it carries this process's leak-check mark, so is
     this process's to wait for."""
     (tmp_path / "test_escaping.py").write_text(ESCAPING)
-    tag, ready = str(random.randrange(10**9)), tmp_path / "ready"
+    tag, ready, go = str(random.randrange(10**9)), tmp_path / "ready", tmp_path / "go"
     os.mkfifo(ready)
-    # The write end held here makes the fifo read as empty, not as closed, until the stand-in writes.
-    said, held = os.open(ready, os.O_RDONLY | os.O_NONBLOCK), os.open(ready, os.O_WRONLY)
+    os.mkfifo(go)
+    # A fifo open for both here reads as empty, not as closed, until something writes.
+    said, held = os.open(ready, os.O_RDWR), os.open(go, os.O_RDWR)
     run = subprocess.Popen(full_path_run(tmp_path, tmp_path / "test_escaping.py"), cwd=ROOT, start_new_session=True,
-                           env={**os.environ, "TAG": tag, "READY": str(ready), "HOLD": "0" if ending == "exited" else "600"},
+                           env={**os.environ, "TAG": tag, "READY": str(ready), "GO": str(go)},
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         assert select.select([said], [], [], 120)[0], "the stand-in test never started its processes"
         assert len(tagged(tag)) == 2
 
-        if ending == "make killed":
+        if ending == "exited":
+            os.write(held, b"x")
+        elif ending == "make killed":
             os.killpg(run.pid, signal.SIGKILL)
         elif ending == "pytest killed":
             os.kill(pytest_of(tag), signal.SIGKILL)
