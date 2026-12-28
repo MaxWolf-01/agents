@@ -98,12 +98,14 @@ try:
     check("...and the profile it left all it held before", before_source, held(personal, ENDED))
     mtime = lambda account: (account / "projects/-work" / f"{ENDED}.jsonl").stat().st_mtime_ns
     check("...its transcript there the newest of the two, the one every resume continues", True, mtime(helferline) > mtime(personal))
-    status, unit = request("GET", f"/api/u/{ENDED}")
-    check("its unit, its members as they were, runs under the profile it moved to, its session page that profile's, and "
-          "its resume command names that profile",
-          (200, before, str(helferline), fakes.served(helferline / "session-pages" / ENDED / "index.html"), True),
-          (status, members(ENDED), unit.get("account"), unit.get("session_page", {}).get("url"),
-           f"CLAUDE_CONFIG_DIR={helferline}" in unit.get("resume", "")))
+    def moved() -> tuple:
+        status, unit = request("GET", f"/api/u/{ENDED}")
+        return (status, members(ENDED), unit.get("account"), unit.get("session_page", {}).get("url"),
+                f"CLAUDE_CONFIG_DIR={helferline}" in unit.get("resume", ""))
+    settles("its unit, its members as they were, runs under the profile it moved to, its session page that profile's, and "
+            "its resume command names that profile",
+            (200, before, str(helferline), fakes.served(helferline / "session-pages" / ENDED / "index.html"), True),
+            moved)
     status, answer = request("POST", "/api/move-profile", {"unit": ENDED, "to": str(helferline)}, {"X-Hub-Token": tab})
     check("a move to the profile a session runs under already is refused", (409, True),
           (status, "runs under" in answer.get("error", "") and "already" in answer.get("error", "")))
@@ -121,10 +123,10 @@ try:
 
     tab = fakes.token(PORT)
     status, answer = request("POST", "/api/move-profile", {"unit": ENDED, "to": str(personal)}, {"X-Hub-Token": tab})
-    unit = request("GET", f"/api/u/{ENDED}")[1]
-    check("a move back is the same move the other way, and leaves the profile it left as it was",
-          (409, str(personal), True, (said[ENDED], "{}\n", "# a turn\n")),
-          (status, answer.get("moved"), "CLAUDE_CONFIG_DIR" not in unit.get("resume", ""), held(helferline, ENDED)))
+    settles("a move back is the same move the other way, and leaves the profile it left as it was",
+            (409, str(personal), True, (said[ENDED], "{}\n", "# a turn\n")),
+            lambda: (status, answer.get("moved"), "CLAUDE_CONFIG_DIR" not in request("GET", f"/api/u/{ENDED}")[1].get("resume", ""),
+                     held(helferline, ENDED)))
 
     # --- sessions that are not moved
 

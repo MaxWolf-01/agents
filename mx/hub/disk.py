@@ -408,7 +408,10 @@ class Watch:
         self.told_apart: dict[object, threading.Event] = {}  # reader -> what it is told by (apart)
         self.looked_apart: dict[object, Callable[[], object]] = {}  # reader -> what looks at its files, from the start on
         self.wake = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)  # readable once a caller asks for a round without taking `reading`
+        self.ask_lock = threading.Lock()
         self.asked = threading.Event()
+        self.asked_readers: set = set()
+        self.wanted = False
 
     def __del__(self) -> None:
         if (wake := getattr(self, "wake", None)) is not None:
@@ -417,27 +420,40 @@ class Watch:
             except OSError:
                 pass
 
-    def ask(self) -> None:
-        """Wake the disk watch for a round without taking `Disk.reading`."""
-        self.asked.set()
+    def ask(self, *readers) -> None:
+        """Wake the disk watch for a round without taking `Disk.reading`, marking `readers` due where any are named."""
+        with self.ask_lock:
+            self.asked_readers.update(readers)
+            self.asked.set()
         try:
             os.eventfd_write(self.wake, 1)
         except OSError:
             pass
 
-    def take_ask(self) -> bool:
-        """Drain the wake descriptor and say whether a round was asked for."""
+    def take_ask(self) -> tuple[bool, set]:
+        """Drain the wake descriptor and return whether a round was asked for and any readers marked due."""
         try:
             os.eventfd_read(self.wake)
         except (BlockingIOError, OSError):
             pass
-        if not self.asked.is_set():
-            return False
-        self.asked.clear()
-        return True
+        with self.ask_lock:
+            asked = self.asked.is_set()
+            self.asked.clear()
+            readers, self.asked_readers = self.asked_readers, set()
+        return asked, readers
+
+    def is_due(self, reader) -> bool:
+        """Whether `reader` is known to be due for the next read, without taking `Disk.reading`."""
+        with self.ask_lock:
+            if reader in self.asked_readers:
+                return True
+        return self.on and (self.whole or reader in self.dirty)
 
     def has_pending(self) -> bool:
         """Whether disk notices, behind answers, or dirty readers wait for a read, without taking `Disk.reading`."""
+        with self.ask_lock:
+            if self.asked_readers:
+                return True
         if not self.on or (notices := self.notices) is None:
             return False
         if self.whole or self.dirty:
@@ -489,6 +505,7 @@ class Watch:
         """The readers to read again, as the notices since the last read say, with the users of what they share that is
         no longer what it was: None for every one."""
         if not self.on:
+            self.take_ask()
             return None
         self.drain()
         self.fresh.clear()
@@ -627,11 +644,15 @@ class Watch:
             except (OSError, AttributeError) as e:  # AttributeError: a Python built without it (uv's 3.14.3)
                 return self.off(f"pidfd: {e}")
 
-    def drain(self) -> None:
-        """Take the kernel's notices, the processes that exited, what went stale by the clock and the answers of child
-        processes that came in changed (Behind): who read what they name is read again, and every reader once a notice
-        was lost (IN_Q_OVERFLOW)."""
-        self.dirty |= {("behind", key) for key in self.disk.behind.take()}
+    def drain(self, at: float | None = None) -> None:
+        """Take the kernel's notices, the processes that exited, what went stale by the clock, the answers of child
+        processes that came in changed (Behind), and any readers marked due by writes: who read what they name is read
+        again, and every reader once a notice was lost (IN_Q_OVERFLOW)."""
+        asked, readers = self.take_ask()
+        if asked:
+            self.wanted = True
+            self.told = min(self.told, self.reads - 1)
+        self.dirty |= readers | {("behind", key) for key in self.disk.behind.take()}
         for wd, mask, name in self.notices.read() if self.on else ():
             self.whole |= bool(mask & IN_Q_OVERFLOW)
             if mask & IN_Q_OVERFLOW:
@@ -658,8 +679,8 @@ class Watch:
             self.dirty.add(reader)
             del self.until[reader]
         self.dirty = self.tell_apart(self.dirty)
-        if (self.dirty or self.whole) and self.since is None:
-            self.since = time.monotonic()
+        if (self.dirty or self.whole or self.wanted) and self.since is None:
+            self.since = time.monotonic() if at is None else at
 
     def matches(self, d: str, name: str, mask: int, pattern: str) -> bool:
         """A name that came or went is one a listing by `pattern` lists. A pattern `<names>/<next>` lists the
@@ -677,7 +698,7 @@ class Watch:
         """When the next round is to read the hub, by time.monotonic(): SETTLE after the first change the listeners
         were not told of, a read by the tab's own request included, and PACE after the round before at the soonest.
         None where nothing waits."""
-        if not (self.dirty or self.whole or self.reads > self.told):
+        if not (self.dirty or self.whole or self.wanted or self.reads > self.told):
             return None
         self.since = time.monotonic() if self.since is None else self.since
         return max(self.since + self.disk.SETTLE, self.last + self.disk.PACE)

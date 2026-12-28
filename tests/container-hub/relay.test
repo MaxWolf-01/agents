@@ -220,8 +220,8 @@ try:
     # --- acting on the host the session runs on
 
     status = request("POST", "/h/laptop/api/dismiss", {"unit": SESSION}, {"X-Hub-Token": tab})[0]
-    check("a mark goes to the laptop's hub, which keeps it", (200, True),
-          (status, request("GET", f"/api/u/{SESSION}", to=laptop.socket)[2]["dismissed"]))
+    settles("a mark goes to the laptop's hub, which keeps it", (200, True),
+            lambda: (status, request("GET", f"/api/u/{SESSION}", to=laptop.socket)[2]["dismissed"]))
     status = request("POST", "/h/laptop/api/unlist", {"unit": SESSION}, {"X-Hub-Token": tab})[0]
     settles("...and one taken off the list on pc is off it on the laptop's hub and on pc's", (200, [True, True]),
             lambda: (status, [next(u["unlisted"] for u in request("GET", path, to=to)[2]["units"] if u["unit"] == SESSION)

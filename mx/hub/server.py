@@ -35,7 +35,7 @@ from .handoff import Handoff
 from .starts import Starts
 from .moves import Moves
 from .queue import Queue
-from .units import Units, disk_event
+from .units import READING, Units, disk_event
 from .search import Search
 from .reports import Reports
 from .serving import (
@@ -324,6 +324,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def stand_in(self) -> None:
         view = self.hub.units.serve_unit(urllib.parse.unquote(self.rest))
+        if view is READING:
+            return self.send(503, b"reading unit", "text/plain")
         self.send_page(self.hub.serving.stand_in_page(view)) if view else self.send(404, b"no such unit", "text/plain")
 
     def diff(self) -> None:
@@ -863,92 +865,21 @@ class Hub:
                 out["queue"] = self.queue.review_marks(host)
             return 200, out
         self.peers.ask_behind(host, asked, target, headers)
-        return 503, {"error": f"reading {host}", "stale": {"at": None}}
+        return 503, {"error": f"reading {host}", "reading": True, "stale": {"at": None}}
 
     def unit_answer(self, key: str) -> tuple[int, dict]:
         view = self.units.serve_unit(key)
+        if view is READING:
+            return 503, {"error": f"reading {self.sources.host}", "reading": True, "stale": {"at": None}}
         return (200, view) if view else (404, {"error": "no such unit"})
-
-    def open_page(self, body: dict, origins: tuple[str, ...], from_page: bool) -> tuple[int, dict]:
-        code, answer = self.serving.open_page(body, origins, from_page=from_page)
-        if code == 200 and answer.get("unit") and answer.get("action") in ("added", "reopened", "listed", "kept"):
-            self.units.note_open(answer["unit"])
-        return code, answer
-
-    def set_aside(self, body: dict) -> tuple[int, dict]:
-        code, answer = self.panes.set_aside(body)
-        if code == 200 and answer.get("closed"):
-            self.units.note_closed(str(body["unit"]))
-        return code, answer
-
-    def close_panes(self, body: dict) -> tuple[int, dict]:
-        code, answer = self.panes.close_panes(body)
-        if code == 200 and answer.get("closed"):
-            self.units.note_closed(str(body["unit"]))
-        return code, answer
-
-    def type_into(self, body: dict) -> tuple[int, dict]:
-        code, answer = self.panes.type_into(body)
-        if code == 200:
-            self.units.note_typed(str(body["unit"]))
-        return code, answer
-
-    def hand_off(self, body: dict) -> tuple[int, dict]:
-        code, answer = self.handoff.hand_off(body)
-        if answer.get("unit"):
-            self.units.note_launched(answer["unit"], old_session=str(body.get("unit") or ""))
-        return code, answer
-
-    def start_session(self, body: dict) -> tuple[int, dict]:
-        code, answer = self.starts.start(body)
-        if answer.get("unit"):
-            self.units.note_launched(answer["unit"])
-        return code, answer
-
-    def resume_session(self, body: dict) -> tuple[int, dict]:
-        code, answer = self.moves.resume(body)
-        if answer.get("unit"):
-            self.units.note_launched(answer["unit"])
-        return code, answer
-
-    def move_profile(self, body: dict) -> tuple[int, dict]:
-        code, answer = self.moves.move_profile(body)
-        if answer.get("unit"):
-            self.units.note_launched(answer["unit"])
-        return code, answer
-
-    def fork_session(self, body: dict) -> tuple[int, dict]:
-        code, answer = self.moves.fork(body)
-        if answer.get("unit"):
-            self.units.note_launched(answer["unit"])
-        return code, answer
-
-    def release_sessions(self, body: dict) -> tuple[int, dict]:
-        code, answer = self.moves.release(body, self.units.units_as)
-        if code == 200 and answer.get("released"):
-            self.units.note_released(answer["released"], str(body.get("to") or ""))
-        return code, answer
-
-    def receive_sessions(self, body: dict) -> tuple[int, dict]:
-        code, answer = self.moves.receive(body)
-        if code == 200:
-            host = str(body.get("host") or "")
-            if host in self.peers.sockets:
-                self.peers.ask_behind(host, "/api/hub", "/api/hub", {}, force_again=True)
-                for r in answer.get("released", []):
-                    if u := r.get("unit"):
-                        self.peers.ask_behind(host, f"/api/u/{u}", "/api/u/" + urllib.parse.quote(u, safe="@.-_"), {}, force_again=True)
-            for key in answer.get("taken", []):
-                self.units.note_open(key)
-        return code, answer
 
     def watch_step(self, longest: float | None = None) -> bool:
         """One wait of the disk watch, at most `longest` seconds (PACE), and the round it makes due. True once the hub's
         code has changed on disk. Without the kernel's notices (Watch.on), a round every PACE, as `own_code` is asked."""
         longest = self.disk.PACE if longest is None else longest
         if not self.disk.watch.on:
-            self.disk.watch.asked.wait(longest)
-            asked = self.disk.watch.take_ask()
+            time.sleep(longest)
+            asked, _ = self.disk.watch.take_ask()
             if self.own_code.changed():
                 return True
             self.tell_code()
@@ -956,18 +887,16 @@ class Hub:
             return False
         with self.kept.lock:
             listening = bool(self.kept.listeners)
-        asked = self.disk.watch.asked.is_set()
-        due = (0.0 if asked else self.disk.watch.due()) if (listening or asked) else None
+        wanted = self.disk.watch.wanted or self.disk.watch.asked.is_set()
+        due = self.disk.watch.due() if (listening or wanted) else None
         if listening and due is None and time.monotonic() >= self.disk.watch.checked + self.BACKSTOP:
             self.disk.watch.whole = self.disk.watch.checking = True
+        woke_at = None
         if self.code_heard.is_set() or self.disk.watch.wait(longest if due is None else min(longest, max(0.0, due - time.monotonic()))):
-            if not self.disk.watch.asked.is_set():
-                time.sleep(self.disk.SETTLE)  # the writes that come with the one heard wait in the kernel's queue: one wake for them all
-        asked = self.disk.watch.take_ask()
+            woke_at = time.monotonic()
+            time.sleep(self.disk.SETTLE)  # the writes that come with the one heard wait in the kernel's queue: one wake for them all
         with self.disk.reading:
-            if asked:
-                self.disk.watch.told = min(self.disk.watch.told, self.disk.watch.reads - 1)
-            self.disk.watch.drain()
+            self.disk.watch.drain(at=woke_at)
             if code := self.code_heard.is_set():  # listened for again, in a directory made in place of the one it was in too
                 self.code_heard.clear()
                 self.disk.watch.read(OWN_CODE, self.look_at_code)
@@ -977,9 +906,10 @@ class Hub:
             self.tell_code()
         with self.kept.lock:
             listening = bool(self.kept.listeners)
-        if asked or (listening and (due := self.disk.watch.due()) is not None and time.monotonic() >= due):
+        wanted = self.disk.watch.wanted
+        if (listening or wanted) and (due := self.disk.watch.due()) is not None and time.monotonic() >= due:
             self.disk.watch.last = time.monotonic()
-            self.disk.watch.failing = self.watch_round(self.disk.watch.failing, force=asked)
+            self.disk.watch.failing = self.watch_round(self.disk.watch.failing, force=wanted)
         return False
 
     def look_at_code(self) -> None:
@@ -1014,6 +944,7 @@ class Hub:
             self.kept.seen_by[q] = digest
         with self.disk.reading:
             self.disk.watch.told = read
+            self.disk.watch.wanted = False
             if not (self.disk.watch.dirty or self.disk.watch.whole or self.disk.watch.reads > read):
                 self.disk.watch.since = None
         return frozenset()
@@ -1113,7 +1044,7 @@ ROUTES = (
           session started, "ask" what the request that asked for it named it."""),
     Route("GET", STAND_IN + "<key>", lambda h: h.stand_in(),
           doc="""a unit's stand-in for its session page, while it has none."""),
-    Route("POST", "/api/open", lambda h: h.hub.open_page(h.json(), h.origins(), from_page=h.headers.get("Origin") is not None),
+    Route("POST", "/api/open", lambda h: h.hub.serving.open_page(h.json(), h.origins(), from_page=h.headers.get("Origin") is not None),
           review=True,
           doc="""{"target", "session"?, "cwd"?, "unit"?, "title"?, "by"?, "lane"?, "aside"?}: a path,
           file:// URL or URL becomes a member of its unit, or comes forward again if it is one.
@@ -1144,7 +1075,7 @@ ROUTES = (
           review=True,
           doc="""{"unit"}: the user looked at a unit; what was new there is not. Tells every hub tab
           {"type": "visit", "unit", "visited"}, the time the unit was visited at."""),
-    Route("POST", "/api/dismiss", lambda h: h.hub.set_aside(h.json()), token=True,
+    Route("POST", "/api/dismiss", lambda h: h.hub.panes.set_aside(h.json()), token=True,
           doc="""{"unit", "force"?}, from the hub tab with its X-Hub-Token: set the unit aside, out of the
           numbers and unpinned until the user brings it back, pins it, resumes it or sends its session a
           prompt, and close its session as /api/close-panes does, answering as it does. One whose turn is
@@ -1167,7 +1098,7 @@ ROUTES = (
     Route("POST", "/api/unpin", lambda h: h.hub.kept.mark("unpin", h.json()),
           review=True,
           doc="""{"unit"}: the unit leaves its place."""),
-    Route("POST", "/api/type", lambda h: h.hub.type_into(h.json()), token=True, unforked=True,
+    Route("POST", "/api/type", lambda h: h.hub.panes.type_into(h.json()), token=True, unforked=True,
           doc="""{"unit", "text"}, from the hub tab with its X-Hub-Token: type the text into the unit's
           session and press Enter. 409 {"error": why} where nothing may be typed; 502 {"error",
           "pane", "stuck": true} where it was typed, but the session did not take it."""),
@@ -1175,7 +1106,7 @@ ROUTES = (
           doc="""{"unit"}, from the hub tab with its X-Hub-Token: press Enter in the unit's session, for a
           text /api/type left stuck there; only where the session is idle and its input box holds
           something. Answers as /api/type does."""),
-    Route("POST", "/api/hand-off", lambda h: h.hub.hand_off(h.json()), token=True, unforked=True,
+    Route("POST", "/api/hand-off", lambda h: h.hub.handoff.hand_off(h.json()), token=True, unforked=True,
           doc="""{"unit", "offer", "path"?, "at"?, "behind"?, "unheard"?}, from the hub tab with its X-Hub-Token: what the
           unit's box offered, as /api/u/<key> gave its "handoff", "offer" the one clicked: "update" is
           also taken where it offered to hand off. "hand-off" answers {"unit", "view", "pane", "handoff"},
@@ -1197,7 +1128,7 @@ ROUTES = (
     Route("POST", "/api/jump", lambda h: h.hub.panes.jump(h.json()), token=True,
           doc="""{"unit"}, from the hub tab with its X-Hub-Token: the tmux client last typed in to the
           session's next pane. Answers {"pane", "of", "client"}; 409 {"error": why} where it goes nowhere."""),
-    Route("POST", "/api/close-panes", lambda h: h.hub.close_panes(h.json()), token=True,
+    Route("POST", "/api/close-panes", lambda h: h.hub.panes.close_panes(h.json()), token=True,
           doc="""{"unit", "force"?}, from the hub tab with its X-Hub-Token: kill every pane holding the
           session. Answers {"closed": [panes], "left"?: [its jobs, which still run],
           "jobs_unread"?: why those could not be read, "left" as last read}; 409
@@ -1225,39 +1156,39 @@ ROUTES = (
     Route("GET", "/api/dir?path=", lambda h: (200, {"dir": typed_dir(h.query().get("path", [""])[0])}),
           doc="""{"dir"}: whether the path, ~ expanded, is a directory here, which puts it ahead of the
           projects the form finds by what was typed."""),
-    Route("POST", "/api/start", lambda h: h.hub.start_session(h.json()), token=True,
+    Route("POST", "/api/start", lambda h: h.hub.starts.start(h.json()), token=True,
           doc="""{"project", "account"?, "model"?, "effort"?, "mode"?, "prompt"?, "ask"?}, from the hub tab with
           its X-Hub-Token: start a session on the base harness its model runs on; an empty choice is
           that one's own default, and "ask" names
           the request in /events' launch events, as it does for /api/resume, /api/move-profile and /api/fork. Answers
           {"unit", "view", "pane"}; 409 {"error": why, "pane"?, "unit"?} where it did not start, or
           started but took no first prompt."""),
-    Route("POST", "/api/resume", lambda h: h.hub.resume_session(h.json()), token=True, unforked=True,
+    Route("POST", "/api/resume", lambda h: h.hub.moves.resume(h.json()), token=True, unforked=True,
           doc="""{"unit", "ask"?}, from the hub tab with its X-Hub-Token: resume the unit's ended session. Answers
           as /api/start does, with "restored" ({"model", "effort", "mode"}, those its transcript
           records), "defaulted" (the names of those it does not, left to its base harness), and, for a
           session another host released here, "taken" (that host) and "said" (the worktree made). Where a
           window has the session already, starts nothing, puts the tmux client last typed in on it, and
           answers {"open", "went"}: where that is, in words, and {"host", "unit"}, the context it is open in."""),
-    Route("POST", "/api/move-profile", lambda h: h.hub.move_profile(h.json()), token=True, unforked=True,
+    Route("POST", "/api/move-profile", lambda h: h.hub.moves.move_profile(h.json()), token=True, unforked=True,
           doc="""{"unit", "to", "ask"?}, from the hub tab with its X-Hub-Token: move the unit's idle or ended session to
           the profile whose directory is `to`, and resume it there. Answers as /api/resume does, with
           "moved" (that directory) once the session's transcript and page are copied there; 409
           {"error"} where it is refused, as a release refuses it."""),
-    Route("POST", "/api/fork", lambda h: h.hub.fork_session(h.json()), token=True,
+    Route("POST", "/api/fork", lambda h: h.hub.moves.fork(h.json()), token=True,
           doc="""{"host", "session", "pulled"?, "ask"?}, from the hub tab with its X-Hub-Token: fork a session of a
           peer that does not answer onto this host, from its copy. Answers as /api/resume does, the
           unit the fork's, with "forks" (the session forked), "directory" and "said" (the worktree
           made for it, if any). 409 {"error", "confirm": {"state", "at"}} where the copy is not of an
           ended session and "pulled" does not name its pull."""),
-    Route("POST", "/api/release", lambda h: h.hub.release_sessions(h.json()), token=True,
+    Route("POST", "/api/release", lambda h: h.hub.moves.release(h.json(), h.hub.units.units_as), token=True,
           doc="""{"to", "unit"?, "accounts"?}, with the hub tab's token, which a peer's hub asks for as a
           local tool does: release the unit's session to the host `to`, or every idle or ended one
           without a unit, refusing one with a job of its own still running, and one whose account is none of `accounts`, the account directories
           `to` has, where it names them. Answers {"released": [{"unit", "title", "at"}], "refused": [{"unit", "title",
           "error"}]}; 409 {"error"} where the one unit asked for is refused, with the "open" and "went" of
           /api/resume where a window has its session in a later context or on another host."""),
-    Route("POST", "/api/receive", lambda h: h.hub.receive_sessions(h.json()), token=True,
+    Route("POST", "/api/receive", lambda h: h.hub.moves.receive(h.json()), token=True,
           doc="""{"host", "unit"?}, from the hub tab with its X-Hub-Token: have the peer `host` release the
           unit's session, or every idle or ended one, to this host, pull its copy, and take each
           over. Answers as /api/release does, with "taken" (the sessions taken over) and "pulled"

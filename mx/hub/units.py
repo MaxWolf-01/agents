@@ -11,14 +11,13 @@ import sys
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 from .disk import Disk, Memo
-from .kept import Kept, LOOSE, write_whole
-from .sources import JOBS, RUNNING, Sources, Tracker, account_of, context_use, said_command, usage
+from .kept import Kept, LOOSE, UNITS, write_whole
+from .sources import JOBS, REGISTRY, RUNNING, Sources, Tracker, account_of, context_use, said_command, usage
 from .pages import (
     Page, Pages, STAND_IN, agent_of, may_be_diffview, member_id, page_records, session_member, session_title, stand_in,
     stand_in_url, title_of,
@@ -52,11 +51,14 @@ ROW = ("context", "visited", "needs_you", "agent_opened_at")
 """What a unit's row of the rail's index holds that a numbers event carries whole, for the tab to lay over the index
 it holds: what the statusline's numbers and a visit change, and nothing else of the index does."""
 
-REGISTRY, STATUSLINES, UNITS = ("registry",), ("statusline",), ("units",)
+STATUSLINES = ("statusline",)
 SPENDER, HOURS, PURPOSES, JUDGED, PLANS = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("plans",)
-"""The readers that are no unit, beside JOBS: the session registry, the statusline inputs and the names of the units'
-state files, which the units share, the quota spender's state, the agent hours, what they were for, the queue's
-judgments and the declared plans. Every other reader of a read of the hub is a unit, by its key."""
+"""The readers that are no unit, beside JOBS, REGISTRY and UNITS: the statusline inputs, the quota spender's state,
+the agent hours, what they were for, the queue's judgments and the declared plans. Every other reader of a read of the
+hub is a unit, by its key."""
+
+READING = object()
+"""Returned by serve_unit when a unit is not in the last snapshot and a read is under way."""
 
 
 class Units:
@@ -104,26 +106,20 @@ class Units:
         """Each unit as view_digest_of last digested it, unnumbered, with the digest of its row of the rail's index but for its
         numbers (ROW), and those: a round digests the units it read again alone."""
         self.snapshot_lock = threading.Lock()
-        """Held only while swapping or patching the in-memory snapshot; never held across disk scans or subprocesses."""
+        """Held only while swapping the in-memory snapshot; never held across disk scans or subprocesses."""
         self.reading_now = False
-        """True while read_hub() is running read_changed()."""
+        """True while read_hub() is running."""
         self.last_at = 0.0
-        """Clock time when `last` was read."""
+        """Clock time when `last`'s read began."""
         self.last_index: dict | None = None
         """Cached rail_index(last[0]), rebuilt only when the snapshot changes."""
         self.last_digest: dict | None = None
         """Cached view_digest_of(*last), so /events never waits on Disk.reading."""
         self.rows_snap: dict[str, dict] = {}
         """Snapshot of unit rows by key for lock-free HTTP reads."""
-        self.write_seq = 0
-        self.patches: list[tuple[int, set[str], Callable[[dict[str, dict], dict[str, str]], None]]] = []
-        """Local writes applied to the snapshot since the last read began, re-applied if an in-flight read finishes first."""
-        self.dirty_writes: set[str] = set()
-        """Unit keys written locally since the last read began, guaranteed to be re-read on the next round."""
         self.stale_listeners: set = set()
         """Event listeners connected when an HTTP read answered with `stale`, cleared on the next fresh round."""
         self.kept.saved = self.read_ahead
-        self.kept.marked = self.on_mark
         self.queue.life_changed = self.news.set
 
     def unit_pages(self, session_page: Path | None, members: list[dict]) -> list[dict]:
@@ -388,222 +384,17 @@ class Units:
         if key in self.stale:
             self.stale[key] = AHEAD
 
-    def publish(self, view: dict, details: dict[str, str], began_seq: int, read_at: float) -> None:
-        """Install a newly read snapshot, re-applying any local writes that landed after this read began."""
+    def publish(self, view: dict, details: dict[str, str], read_at: float) -> None:
+        """Install a newly read snapshot for lock-free HTTP reads."""
+        index = rail_index(view)
+        rows = {u["unit"]: u for u in view["units"]}
+        digest = self.view_digest_of(view, details)
         with self.snapshot_lock:
-            self.patches = [p for p in self.patches if p[0] > began_seq or (p[1] & self.stale.keys()) or (p[1] & self.unlisted.keys())]
-            reapply = list(self.patches)
-            if reapply:
-                units_by_key = {u["unit"]: dict(u) for u in view["units"]}
-                det = dict(details)
-                for _, _, fn in reapply:
-                    fn(units_by_key, det)
-                view = {**view, "units": rail_order(list(units_by_key.values()))}
-                details = det
             self.last = view, details
             self.last_at = read_at
-            self.last_index = rail_index(view)
-            self.rows_snap = {u["unit"]: u for u in view["units"]}
-            self.last_digest = self.view_digest_of(view, details)
-            more = bool(reapply)
-        if more:
-            self.disk.watch.ask()
-
-    def apply_patch(self, keys: set[str], fn: Callable[[dict[str, dict], dict[str, str]], None]) -> None:
-        """Apply a local write to the cached snapshot immediately so the tab sees its own write without waiting on a disk read."""
-        with self.snapshot_lock:
-            self.write_seq += 1
-            self.dirty_writes.update(keys)
-            if self.last is None:
-                ask = True
-            else:
-                self.patches.append((self.write_seq, set(keys), fn))
-                view, details = self.last
-                units_by_key = {u["unit"]: dict(u) for u in view["units"]}
-                det = dict(details)
-                fn(units_by_key, det)
-                ordered = rail_order(list(units_by_key.values()))
-                new_view = {**view, "units": ordered}
-                self.last = new_view, det
-                self.last_index = rail_index(new_view)
-                self.rows_snap = {u["unit"]: u for u in ordered}
-                self.last_digest = self.view_digest_of(new_view, det)
-                ask = True
-        if ask:
-            self.disk.watch.ask()
-
-    def synthetic_unit(self, key: str, data: dict | None, entry: dict | None) -> dict:
-        """A unit row synthesized in memory for a newly opened or launched unit before the background read scans disk."""
-        session = None if key == LOOSE else (data.get("session") if data else key)
-        members = [{**m, "lane": self.pages.member_lane(m)} for m in (data["members"] if data else [])]
-        session_member_row = next((m for m in members if m.get("kind") == "session"), None)
-        sp_entry = ({"url": session_member_row["url"], "id": session_member_row["id"]} if session_member_row
-                    else {"url": stand_in_url(key), "id": member_id(stand_in_url(key))})
-        pages = [{"url": m["url"], "id": m["id"], "artefact": m.get("path") or m["url"], "linked": False,
-                  "title": m["title"], "kind": m["kind"], "lane": m["lane"], "ticket": m.get("ticket"),
-                  **({"tab": m["tab"]} if m.get("tab") else {})}
-                 for m in sorted(members, key=lambda m: m.get("first", 0)) if m.get("kind") != "session"]
-        status = entry["status"] if entry else ("ended" if session else None)
-        state = "idle" if status in ("background", "starting") else status
-        account = entry["account"] if entry else None
-        title = (entry or {}).get("name") or (f"session {session[:8]}" if session else "loose pages")
-        row = {"unit": key, "session": session, "account": account, "title": title, "tree": None, "repo": "",
-               "state": state, **self.in_registry(session, entry, ""),
-               "last": 0, "number": None, "dismissed": bool(data and data.get("dismissed")),
-               "unlisted": bool(data and data.get("dismissed") and data.get("unlisted")),
-               "pinned": data.get("pinned") if data else None,
-               "started": (data.get("started") if data else None) or self.clock.time(),
-               "prompted": None, "first": min((m.get("first", 0) for m in members), default=0),
-               "visited": (data.get("visited") if data else 0) or 0,
-               "status_line": "", "needs_you": None, "asks": [], "refused": [], "runs": [], "resume": "",
-               "tickets": [], "pages": pages, "members": members, "board": None, "worked_on": [],
-               "session_page": sp_entry, "called": self.sources.called(session), "context": None,
-               "tty_job": None, "background": [], "jobs_unread": None, "handoff": None, "forked": None,
-               "released": None, "moves": bool(session and account) and self.sources.adapter_at(account).MOVES}
-        row["digest"] = detail_digest(row)
-        return row
-
-    def apply_members(self, row: dict, data: dict) -> None:
-        members = [{**m, "lane": self.pages.member_lane(m)} for m in data["members"]]
-        by_url = {m["url"]: m for m in members}
-        linked_pages = []
-        for p in row.get("pages", []):
-            if p.get("linked"):
-                m = by_url.get(p["url"])
-                updated = {**p, "title": m["title"] if m else p["title"], "lane": m["lane"] if m else p["lane"]}
-                if m and m.get("tab"):
-                    updated["tab"] = m["tab"]
-                else:
-                    updated.pop("tab", None)
-                linked_pages.append(updated)
-        linked = {p["url"] for p in linked_pages}
-        unlinked = [{"url": m["url"], "id": m["id"], "artefact": m.get("path") or m["url"], "linked": False,
-                     "title": m["title"], "kind": m["kind"], "lane": m["lane"], "ticket": m.get("ticket"),
-                     **({"tab": m["tab"]} if m.get("tab") else {})}
-                    for m in sorted(members, key=lambda m: m.get("first", 0)) if m["url"] not in linked and m.get("kind") != "session"]
-        row["members"] = members
-        row["pages"] = linked_pages + unlinked
-        row["first"] = min((m.get("first", 0) for m in members), default=0)
-        row["digest"] = detail_digest(row)
-
-    def on_mark(self, what: str, key: str, data: dict, cleared: list[str]) -> None:
-        saved = dict(data)
-        saved_members = [dict(m) for m in data.get("members", [])]
-        saved["members"] = saved_members
-
-        def patch(units_by_key: dict[str, dict], det: dict[str, str]) -> None:
-            for other in cleared:
-                if other in units_by_key:
-                    units_by_key[other]["pinned"] = None
-            if (row := units_by_key.get(key)) is None:
-                return
-            if what == "close":
-                self.apply_members(row, saved)
-                if det.get(key) is not None:
-                    det[key] = row["digest"]
-            elif what == "visit":
-                row["visited"] = saved["visited"]
-                if ny := row.get("needs_you"):
-                    row["needs_you"] = {**ny, "unseen": False} if (ny.get("questions") or ny.get("todos")) else None
-            elif what == "dismiss":
-                row["dismissed"], row["unlisted"], row["pinned"] = True, False, None
-            elif what == "recall":
-                row["dismissed"], row["unlisted"] = False, False
-            elif what == "unlist":
-                row["unlisted"] = bool(row.get("dismissed"))
-            elif what == "relist":
-                row["unlisted"] = False
-            elif what == "pin":
-                row["pinned"], row["dismissed"], row["unlisted"] = saved.get("pinned"), False, False
-            elif what == "unpin":
-                row["pinned"] = None
-
-        self.apply_patch({key, *cleared}, patch)
-
-    def note_open(self, key: str) -> None:
-        data = self.kept.load(key)
-        if data is None:
-            return
-
-        def patch(units_by_key: dict[str, dict], det: dict[str, str]) -> None:
-            if (row := units_by_key.get(key)) is not None:
-                self.apply_members(row, data)
-                if det.get(key) is not None:
-                    det[key] = row["digest"]
-            else:
-                row = self.synthetic_unit(key, data, None)
-                units_by_key[key], det[key] = row, row["digest"]
-
-        self.apply_patch({key}, patch)
-
-    def note_launched(self, session: str, old_session: str | None = None) -> None:
-        live = self.sources.registry()
-        entry = live.get(session)
-        old_entry = live.get(old_session) if old_session else None
-        data = self.kept.load(session)
-
-        def patch(units_by_key: dict[str, dict], det: dict[str, str]) -> None:
-            if (row := units_by_key.get(session)) is not None:
-                updated = self.as_registered(row, entry)
-                if data is not None and not data.get("dismissed"):
-                    updated["dismissed"], updated["unlisted"] = False, False
-                units_by_key[session] = updated
-            elif entry or data:
-                row = self.synthetic_unit(session, data, entry)
-                units_by_key[session], det[session] = row, row["digest"]
-            if old_session and (old_row := units_by_key.get(old_session)) is not None:
-                units_by_key[old_session] = self.as_registered(old_row, old_entry)
-
-        self.apply_patch({session, *([old_session] if old_session else [])}, patch)
-
-    def note_closed(self, key: str) -> None:
-        entry = self.sources.registry().get(key)
-
-        def patch(units_by_key: dict[str, dict], det: dict[str, str]) -> None:
-            if (row := units_by_key.get(key)) is not None:
-                units_by_key[key] = self.as_registered(row, entry)
-
-        self.apply_patch({key}, patch)
-
-    def note_typed(self, key: str) -> None:
-        now = self.clock.time()
-
-        def patch(units_by_key: dict[str, dict], det: dict[str, str]) -> None:
-            if (row := units_by_key.get(key)) is not None:
-                row["prompted"], row["dismissed"], row["unlisted"] = now, False, False
-
-        self.apply_patch({key}, patch)
-
-    def note_released(self, released: list[dict], to: str) -> None:
-        keys = {r["unit"] for r in released if r.get("unit")}
-        if not keys:
-            return
-        by_unit = {r["unit"]: r.get("at") for r in released if r.get("unit")}
-
-        def patch(units_by_key: dict[str, dict], det: dict[str, str]) -> None:
-            for key, at in by_unit.items():
-                if (row := units_by_key.get(key)) is not None:
-                    updated = self.as_registered(row, None)
-                    updated["released"] = {"to": to, "at": at}
-                    units_by_key[key] = updated
-
-        self.apply_patch(keys, patch)
-
-    def with_saved(self, row: dict, data: dict) -> dict:
-        """Overlay a unit's saved state file (members and marks) onto a cached row."""
-        row = dict(row)
-        self.apply_members(row, data)
-        prompted = row.get("prompted") or 0
-        dismissed = bool(data.get("dismissed")) and data["dismissed"] >= prompted
-        row["dismissed"] = dismissed
-        row["unlisted"] = dismissed and bool(data.get("unlisted"))
-        row["pinned"] = data.get("pinned")
-        visited = data.get("visited") or 0
-        if visited > (row.get("visited") or 0):
-            row["visited"] = visited
-            if ny := row.get("needs_you"):
-                row["needs_you"] = {**ny, "unseen": False} if (ny.get("questions") or ny.get("todos")) else None
-        return row
+            self.last_index = index
+            self.rows_snap = rows
+            self.last_digest = digest
 
     def mark_stale_served(self) -> None:
         with self.kept.lock:
@@ -613,30 +404,27 @@ class Units:
                 self.stale_listeners.update(qs)
 
     def serve_hub(self) -> tuple[dict, float, bool]:
-        """The rail's index for GET /api/hub, when it was read, and whether it is behind a read or pending notices:
+        """The rail's index for GET /api/hub, when its read began, and whether a newer one is due:
         never waits on Disk.reading once any read exists."""
         with self.snapshot_lock:
             index, read_at = self.last_index, self.last_at
-            dirty = bool(self.dirty_writes)
         if index is None:
             self.hub_read()
             with self.snapshot_lock:
                 return self.last_index, self.last_at, bool(self.stale)
-        behind = bool(self.stale) or self.reading_now or dirty or self.disk.watch.has_pending()
+        behind = bool(self.stale) or self.reading_now or self.disk.watch.has_pending()
         if behind:
             self.mark_stale_served()
             self.disk.watch.ask()
         return index, read_at, behind
 
-    def serve_unit(self, key: str) -> dict | None:
-        """One unit for GET /api/u/<key> or /stand-in/<key>: from the snapshot without waiting on Disk.reading when held."""
+    def serve_unit(self, key: str):
+        """One unit for GET /api/u/<key> or /stand-in/<key>: from the snapshot without waiting on Disk.reading when held,
+        or READING where the unit is not held and a read is under way."""
         with self.snapshot_lock:
             has_last, row, read_at = self.last is not None, self.rows_snap.get(key), self.last_at
-            dirty_key = key in self.dirty_writes
-        if not has_last:
-            return self.unit_read(key)
-        if row is not None:
-            behind = (key in self.stale) or self.reading_now or dirty_key
+        if has_last and row is not None:
+            behind = (key in self.stale) or self.reading_now or self.disk.watch.is_due(key)
             if behind or self.disk.watch.has_pending():
                 self.disk.watch.ask()
             if behind:
@@ -645,17 +433,19 @@ class Units:
             return row
         if self.disk.reading.acquire(blocking=False):
             try:
-                return self.unit_read(key)
+                return self.unit_read(key, sync=not has_last)
             finally:
                 self.disk.reading.release()
-        if self.kept.state_file(key).exists():
-            self.disk.watch.ask()
-        return None
+        self.mark_stale_served()
+        self.disk.watch.ask()
+        return READING
 
     def take_stale_listeners(self) -> set:
         """Return and clear listeners that were connected when a stale HTTP answer went out, once the snapshot is fresh."""
+        if self.stale or self.disk.watch.has_pending():
+            return set()
         with self.snapshot_lock:
-            if not self.stale_listeners or self.stale or self.dirty_writes:
+            if not self.stale_listeners:
                 return set()
             taken, self.stale_listeners = self.stale_listeners, set()
             return taken
@@ -727,29 +517,10 @@ class Units:
                     continue
                 if state[1] > at * 1e9:
                     marked.add(key)
-                    try:
-                        saved = self.kept.load(key)
-                    except OSError:
-                        saved = None
-                    if saved is not None:
-                        unit = self.with_saved(unit, saved)
-                        details = {**details, key: unit["digest"]}
                 if live.get(session) != before.get(session):
                     moved.add(key)
                     unit = self.as_registered(unit, live.get(session))
                 rows[key] = {**unit, "number": None}, details[key]
-            for name in self.kept.unit_names():
-                key = urllib.parse.unquote(name.removesuffix(".json"))
-                if key not in rows:
-                    try:
-                        saved = self.kept.load(key)
-                    except OSError:
-                        saved = None
-                    if saved is not None:
-                        marked.add(key)
-                        unit = self.synthetic_unit(key, saved, live.get(key))
-                        rows[key] = {**unit, "number": None}, unit["digest"]
-                        details = {**details, key: unit["digest"]}
             view = {**view, "units": rail_order([dict(row) for row, _ in rows.values()])}
             details = {key: details[key] for key in rows}
             digest = self.view_digest_of(view, details)
@@ -810,20 +581,14 @@ class Units:
         `unless_quiet`, the last read's where it heard nothing."""
         self.reading_now = True
         try:
-            with self.snapshot_lock:
-                began_seq = self.write_seq
-                written = set(self.dirty_writes)
-                self.dirty_writes.clear()
-            heard = self.disk.watch.heard()
-            if unless_quiet and heard == set() and not written:
-                return self.last
-            if heard is not None and written:
-                heard = heard | written
             began = self.clock.time()
+            heard = self.disk.watch.heard()
+            if unless_quiet and heard == set():
+                return self.last
             view, details = self.read_changed(heard)
-            self.publish(view, details, began_seq, began)
             if not self.stale:
                 self.last_from = began, self.common["live"]
+            self.publish(view, details, self.last_from[0] if self.stale else began)
             self.news.set()
             return self.last
         except BaseException:  # what it took is read again, with everything else
@@ -946,14 +711,14 @@ class Units:
         view, digest = self.kept_view(key, live, memo)
         return view and self.with_live(view, live, contexts, jobs, self.common["unread"], memo), digest
 
-    def unit_read(self, key: str) -> dict | None:
+    def unit_read(self, key: str, sync: bool = True) -> dict | None:
         """One unit as hub_view has it, but for its number, which only the rail's order gives it. One in stale is given as
         its row has it, unless it was heard to have changed. What rows has no row of, and every unit where the hub cannot
         hear the disk, is read from that unit's inputs alone."""
         if self.stale.get(key) == UNHEARD and (row := self.rows.get(key)):  # which a read under way may just have let go
             return row[0]
         with self.disk.reading:
-            if self.disk.watch.on:
+            if sync and self.disk.watch.on:
                 self.read_hub(unless_quiet=True)
                 if self.stale.get(key, UNHEARD) == UNHEARD and (row := self.rows.get(key)) and row[0]:
                     return row[0]
@@ -1182,10 +947,6 @@ class Units:
         row = rail_index({"units": [unit]})["units"][0]
         numbers = {k: row.pop(k) for k in ROW}
         return unit, hashlib.sha1(json.dumps(row, sort_keys=True).encode()).hexdigest(), numbers
-
-
-def detail_digest(view: dict) -> str:
-    return hashlib.sha1(json.dumps([view[k] for k in DETAIL], sort_keys=True).encode()).hexdigest()
 
 
 def rail_order(units: list[dict]) -> list[dict]:

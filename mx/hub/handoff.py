@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Callable
 
 from .disk import ASK_WAIT, Disk, Memo, NONE_YET
-from .kept import Kept, LOOSE, key_path, read_json, write_json
-from .sources import RUNNING, Sources, said_command
+from .kept import Kept, LOOSE, UNITS, key_path, read_json, write_json
+from .sources import REGISTRY, RUNNING, Sources, said_command
 from .pages import Pages
 from .owner import Owner
 from .panes import Panes
@@ -313,7 +313,8 @@ class Handoff:
         if offered != "hand-off":
             if failed := self.typed_step(entry, pane, REQUESTS[offered].format(path=state.get("path")), f"the {offered} request into {pane}", typed):
                 return 502, {"error": failed}
-            return 200, {"asked": offered, "pane": pane}
+            self.disk.watch.ask(key, REGISTRY)
+            return 200, {"asked": offered, "pane": pane, "at": self.clock.time()}
         if self.unheard(entry) and not shown["unheard"]:
             return 409, {"error": "a command the session left in the background still runs, and the new session would not hear of its end; "
                                   "hand off again to do it all the same"}
@@ -325,12 +326,13 @@ class Handoff:
             return 409, {"error": f"/clear typed into {pane}, but {why}; nothing more typed"}
         session = new["session"]
         self.pages.adopt(session, str(Path(state["path"]).parent.parent / "tickets"))
+        self.disk.watch.ask(key, session, REGISTRY, UNITS)
         pane, why = self.panes.pane_in(new)
         if not pane:
-            return 409, {"error": f"/clear typed, and session {session[:8]} started, but {why}; nothing more typed", "unit": session}
+            return 409, {"error": f"/clear typed, and session {session[:8]} started, but {why}; nothing more typed", "unit": session, "at": self.clock.time()}
         if failed := self.typed_step(new, pane, self.pickup_line(state["path"], jobs, self.panes.terminal(new).quoted), f"the pickup line into {pane}, for session {session}", typed):
-            return 502, {"error": failed, "unit": session}
-        return 200, {"unit": session, "view": "/u/" + key_path(session), "pane": pane, "handoff": state["path"]}
+            return 502, {"error": failed, "unit": session, "at": self.clock.time()}
+        return 200, {"unit": session, "view": "/u/" + key_path(session), "pane": pane, "handoff": state["path"], "at": self.clock.time()}
 
     def typed_step(self, entry: dict, pane: str, text: str, step: str, typed: list[str]) -> str:
         """paste(), adding `step` to `typed` where the text reached the pane, taken or not."""

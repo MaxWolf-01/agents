@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .disk import Memo
 from .kept import Kept, LOOSE, REVIEW_SAYS, key_path
-from .sources import RUNNING, Sources
+from .sources import REGISTRY, RUNNING, Sources
 from .owner import Owner
 
 
@@ -193,7 +193,9 @@ class Panes:
         except (OSError, subprocess.TimeoutExpired) as e:
             return 502, {"error": f"tmux: {e}"}
         left = [j["job"] for j in self.sources.session_jobs(self.sources.running_jobs(wait=True), live).get(str(body["unit"]), [])]
-        return 200, {"ok": True, "closed": closed, **({"left": left} if left else {}), **({"jobs_unread": why} if (why := self.sources.jobs_unread()) else {})}
+        self.kept.disk.watch.ask(str(body["unit"]), REGISTRY)
+        return 200, {"ok": True, "closed": closed, "at": self.clock.time(), **({"left": left} if left else {}),
+                     **({"jobs_unread": why} if (why := self.sources.jobs_unread()) else {})}
 
     def set_aside(self, body: dict) -> tuple[int, dict]:
         """Set the unit aside, then close its session as `close_panes` does, unless something of it still runs and `force`
@@ -205,9 +207,9 @@ class Panes:
         key = str(body["unit"])
         entry = self.sources.registry().get(key) if key != LOOSE else None
         if not entry:
-            return 200, {"ok": True, "closed": []}
+            return 200, {"ok": True, "closed": [], "at": answer["at"]}
         _, closed = self.close_panes({"unit": key, "force": bool(body.get("force"))})
-        return 200, {**closed, "ok": True, "closed": closed.get("closed", [])}
+        return 200, {**closed, "ok": True, "closed": closed.get("closed", []), "at": self.clock.time()}
 
     def still_runs(self, entry: dict, memo: Memo) -> list[str]:
         """What keeps a close from killing a session without its force, in words: its turn, under way or blocked in its
@@ -233,7 +235,8 @@ class Panes:
                 return 502, {"error": failed, "pane": pane, "stuck": self.stuck(failed)}
         except (OSError, subprocess.TimeoutExpired) as e:  # no tmux on PATH, or a server that does not answer
             return 502, {"error": f"tmux: {e}"}
-        return 200, {"ok": True, "pane": pane}
+        self.kept.disk.watch.ask(str(body["unit"]), REGISTRY)
+        return 200, {"ok": True, "pane": pane, "at": self.clock.time()}
 
     def enter_into(self, body: dict) -> tuple[int, dict]:
         """Press Enter in the unit's pane, for a message the hub typed there that the session did not take: only where the
@@ -254,7 +257,8 @@ class Panes:
                     return 502, {"error": failed, "pane": pane, "stuck": self.stuck(failed)}
         except (OSError, subprocess.TimeoutExpired) as e:
             return 502, {"error": f"tmux: {e}"}
-        return 200, {"ok": True, "pane": pane}
+        self.kept.disk.watch.ask(str(body["unit"]), REGISTRY)
+        return 200, {"ok": True, "pane": pane, "at": self.clock.time()}
 
     def drop(self, key: str | None, name: str, data: bytes) -> tuple[int, dict]:
         """A file pasted or dropped into a unit's box, or, with no unit, into the first prompt of a session to start, saved

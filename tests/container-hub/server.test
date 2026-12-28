@@ -630,7 +630,8 @@ while data := os.read(0, 4096):
         idle_in_pane()
         prompt(h0)  # the request, as the session receives it
         check("a click asks the session to write its handoff, and types nothing else",
-              ((200, {"asked": "write", "pane": pane}), True), (asked("write"), one_request(b"Write", b"commit")))
+              ((200, "write", pane), True),
+              ((lambda r: (r[0], r[1].get("asked"), r[1].get("pane")))(asked("write")), one_request(b"Write", b"commit")))
         check("...its log naming the request it typed, and where", [f"hand-off of {CONTINUER}, offered write: the write request into {pane}; done"], logged)
         typed_in.write_bytes(b"")
         commit_handoff(h0 + 10)
@@ -656,7 +657,8 @@ while data := os.read(0, 4096):
         check("...and a click that hands off from what was fresh when the box offered it is refused, nothing typed",
               (409, True, b""), (status_code, "changed since" in answer.get("error", ""), got()))
         check("a click asks the session to update its handoff, by its path, and types "
-              "nothing else", ((200, {"asked": "update", "pane": pane}), True), (asked("update"), one_request(b"Update", str(handoff.resolve()).encode())))
+              "nothing else", ((200, "update", pane), True),
+              ((lambda r: (r[0], r[1].get("asked"), r[1].get("pane")))(asked("update")), one_request(b"Update", str(handoff.resolve()).encode())))
         typed_in.write_bytes(b"")
         prompt(h0 + 31, "/mx:handoff Update it")
         behind = lambda: (offered() or {}).get("behind")
@@ -1277,9 +1279,23 @@ def pages_and_the_server() -> None:
     open_page = lambda target, session=None, **extra: request("POST", "/api/open", {"target": str(target), **({"session": session} if session else {}), **extra})[1]
     http_view = lambda key: request("GET", "/api/u/" + urllib.parse.quote(key, safe=""))
 
+    def fresh_hub() -> dict:
+        deadline = time.monotonic() + 10
+        while True:
+            _, body = request("GET", "/api/hub")
+            if "stale" not in body or time.monotonic() >= deadline:
+                return body
+            time.sleep(0.05)
+
     def members(key: str) -> list[dict]:
-        status_code, body = http_view(key)
-        return body.get("members", []) if status_code == 200 else []
+        deadline = time.monotonic() + 10
+        while True:
+            status_code, body = http_view(key)
+            if status_code == 200 and ("stale" not in body or time.monotonic() >= deadline):
+                return body.get("members", [])
+            if status_code not in (200, 503) or time.monotonic() >= deadline:
+                return []
+            time.sleep(0.05)
 
     every_member = lambda: [m for u in request("GET", "/api/hub")[1]["units"] for m in members(u["unit"])]
 
@@ -1739,6 +1755,7 @@ def pages_and_the_server() -> None:
     check("...until a turn's end files it too, which leaves it where it was", ("kept", tapped_beside["id"], 200),
           (*(request("POST", "/api/open", {**filing, "target": str(beside)})[1][k] for k in ("action", "id")), to_a_script()))
     events.close()
+    fresh_hub()
     events = urllib.request.urlopen(f"{ORIGIN}/events", timeout=10)
     events.readline()
     statusline(WORKER, clock.now + 1, context=(43, 86000), seven_day=(12, clock.now + 3 * 86400))
@@ -1749,10 +1766,11 @@ def pages_and_the_server() -> None:
     check("a listening hub tab hears of new numbers as numbers alone, which redraw the rail and leave the layout be",
           "numbers", heard)
     events.close()
-    details = lambda: {u["unit"]: {k: v for k, v in http_view(u["unit"])[1].items() if k not in u}
+    details = lambda: {u["unit"]: {k: v for k, v in http_view(u["unit"])[1].items() if k not in u and k != "stale"}
                        for u in request("GET", "/api/hub")[1]["units"]}
     doomed = page(alpha / "agent/show/csv-import/doomed.html")
     open_page(doomed, WORKER), open_page(doomed, STRANGER)
+    fresh_hub()
     events = urllib.request.urlopen(f"{ORIGIN}/events", timeout=10)
     events.readline()
     before = details()

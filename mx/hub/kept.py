@@ -18,6 +18,9 @@ from .disk import Disk
 LOOSE = "loose"
 """The unit of the pages no session opened."""
 
+UNITS = ("units",)
+"""The disk watch's reader of the names of the units' state files."""
+
 REVIEW_SAYS = "a hub started for review: it types into no session, reloads none, and keeps what you mark in a copy of its state, gone once it stops"
 
 PLACES = range(1, 6)
@@ -44,8 +47,6 @@ class Kept:
         self.seen_by: weakref.WeakKeyDictionary[queue.Queue, dict] = weakref.WeakKeyDictionary()
         self.saved = lambda key: None
         """Called with the key of each unit whose state is written."""
-        self.marked = lambda what, key, data, cleared: None
-        """Called with the mark written on a unit, the unit's key, its saved state, and any other keys unpinned."""
         self.opened: set[Path] = set()
         """Every page an agent opened or a local tool asked to have served: what /f/ serves outside an agent directory."""
         self.token = self.load_token()
@@ -117,9 +118,10 @@ class Kept:
             elif what == "unpin":
                 data.pop("pinned", None)
             self.save(data)
-            self.marked(what, key, data, cleared)
+            at = self.clock.time()
+        self.disk.watch.ask(key, *cleared)
         self.broadcast({"type": what, **body})
-        return 200, {"ok": True}
+        return 200, {"ok": True, "at": at}
 
     def unit_names(self) -> list[str]:
         """The names of the units' state files."""
