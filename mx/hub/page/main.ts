@@ -28,9 +28,16 @@ import { runsBlock } from "./runs.ts";
 import * as Insert from "./insert.ts";
 import * as Place from "./place.ts";
 import { homeShown, homeView } from "./home.ts";
+import * as Layout from "./layout.ts";
+import * as Pages from "./pages.ts";
+import * as Keys from "./keys.ts";
+import * as Links from "./links.ts";
+import * as Phone from "./phone.ts";
+import * as Events from "./events.ts";
+import { fitted as fittedIn, isStep, percent, scaledAbout, sizeOf, stepped } from "./zoom.ts";
 import { mount } from "./mount.ts";
 import { ago as agoAt } from "./times.ts";
-import { merged, NOT_READ, shownOf, vid, visitedAt, withNumbers } from "./reading.ts";
+import { lacks, merged, NOT_READ, shownOf, vid, visitedAt, withNumbers } from "./reading.ts";
 
 const RESTART = "__RESTART__"; // the hub writes in the command that brings it back
 const CODE = "__CODE__"; // the version of the code this tab runs, as the hub names it (newCode)
@@ -294,14 +301,7 @@ function detail(U) {
     mine.done = null;
   })();
 }
-// Whether the tab lacks a unit's details as its host's index has them: it holds none, or others than the index names (a
-// hub of another version names none, and `again` says which changed), or what was kept from before the host answered.
-// Those asked for since that index are as new as it, and a unit that left the tab meanwhile lacks none.
-function due(U, again = new Set()) {
-  const held = details.get(U), u = unit(U);
-  if (!u || asks.get(U)?.at > readers.get(peerOf(U)).indexed) return false;
-  return !held || held.digest !== u.digest || (!u.digest && again.has(U)) || !!(held.unreachable && !u.unreachable);
-}
+const due = (U, again = new Set()) => lacks(unit(U), details.get(U), { asked: asks.get(U)?.at, indexed: readers.get(peerOf(U)).indexed, named: again.has(U) });
 async function bring(U, again) {
   await asks.get(U)?.done;
   if (due(U, again)) await detail(U);
@@ -372,144 +372,27 @@ function setView(change) {
 
 const unit = (key) => state.units.find((u) => u.unit === key);
 const numbered = () => state.units.filter((u) => u.number);
-const shown = (m) => !m.closed;
-const needs = (u) => Rail.needs(u, current);
-// A page is named by its artefact; the unit already says which ticket it works on. A diff page's artefact is the
-// ticket's diff, so it is named "review" or "diff" first, which a narrow tab keeps.
-const shortTitle = (m) =>
-  m.kind === "session" ? `session · ${unit(m.group)?.title ?? m.group}`
-  : m.kind === "diff" ? `${diffLabel(m)} · ${m.ticket ?? m.title}`
-  : m.title;
-// What tells two orchestrators on one tree apart is the title; the tree and the repo say where it works.
-const where = (u) => [u.tree, u.repo].filter(Boolean).join(" · ") || "no ticket";
-
-// A ticket's diff pages: the review page an agent rendered reads "review", the render of the code ranges the ticket
-// records (/diff?…) reads "diff".
-const diffLabel = (a) => (toHost(hostIn(a.url), a.url).startsWith("/diff?") ? "diff" : "review");
+const titleOf = (m) => Pages.pageTitle(net(), state.units, m);
 
 // ---- the layout, rebuilt from the state
 
-// The units in the layout: every numbered one, and the one you are in, numbered or not. They stack in the order they
-// first appeared, so the rail reordering moves no page.
-const laidOut = () => state.units.filter((u) => u.number || u.unit === current).sort((a, b) => a.first - b.first);
-
-// A unit is two panes side by side, each a panel whose tabs are pages: its higher levels (concept and output) on the
-// left, its code on the right. Its session page is in the session sidebar, never here. The board floats over
-// everything when it is open.
-const PANES = ["left", "right"];
-const PANE_WEIGHT = { left: 1, right: 1.4 }; // a diffview lays out wide
-const paneOf = (m) => (m.lane === "code" ? "right" : "left");
-
-// The user's arrangement of a unit (panes resized, a page dragged beside another) is the unit's subtree of the
-// document, kept in localStorage at every change with the pane each page was in. A rebuild starts from it: a page
-// no longer shown leaves it, a page not in it goes to its pane's panel, and so does one an agent has put in a lane of
-// the other pane since, unless it sits in a panel of the user's own.
-const leaves = (n) => (n.kind === "panel" ? n.views : n.children.flatMap(leaves));
-// The unit most of a subtree's pages are of, its own ids breaking a tie: a page dragged in from another unit does
-// not take the subtree over.
-function groupOf(doc, n) {
-  const score = new Map();
-  for (const v of leaves(n)) {
-    const g = doc.views[v]?.params.group;
-    if (g) score.set(g, (score.get(g) ?? (n.id === `g:${g}` || n.id.startsWith(`p:${g}:`) ? 0.5 : 0)) + 1);
-  }
-  return [...score].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-}
-const nodeOf = (doc, U) => (doc.root?.id === "root" ? doc.root.children : [doc.root]).find((n) => n && groupOf(doc, n) === U) ?? null;
+const laidOut = () => Layout.laidOut(state.units, current);
+// The board floats over everything when it is open. The user's arrangement of a unit is kept in localStorage at every change.
 const stored = (U) => { try { return JSON.parse(localStorage.getItem(`hub:panes:${U}`)); } catch { return null; } };
-const arrangementIn = (doc, U) => {
-  const n = nodeOf(doc, U);
-  const own = n ? leaves(n).filter((v) => doc.views[v]?.params.group === U) : [];
-  const tree = n && prune(n, (v) => own.includes(v));
-  return tree && { tree, panes: Object.fromEntries(own.map((v) => [v, doc.views[v].params.pane])) };
-};
 function keep() {
   const doc = ws.getDocument();
   for (const u of laidOut()) {
-    const kept = arrangementIn(doc, u.unit);
+    const kept = Layout.arrangementIn(doc, u.unit);
     if (kept) localStorage.setItem(`hub:panes:${u.unit}`, JSON.stringify(kept));
   }
 }
-
-// What is left of a tree holding only the views stays(view, panel) keeps: a panel with none goes, and a split of
-// one child is that child.
-function prune(n, stays) {
-  if (n?.kind === "panel") {
-    const views = n.views.filter((v) => stays(v, n));
-    return views.length ? { ...n, views, selected: views.includes(n.selected) ? n.selected : views[0] } : null;
-  }
-  if (n?.kind !== "split") return null;
-  const kids = n.children.map((c) => prune(c, stays));
-  const children = kids.filter(Boolean);
-  return children.length > 1 ? { ...n, children, weights: n.weights.filter((_, i) => kids[i]) } : children[0] ?? null;
-}
-
-// A column's place among the panes: its pane panel's, else that of the leftmost page's pane in it.
-const paneRank = (n, paneAt) =>
-  n.kind === "panel" && PANES.includes(n.id.split(":").pop()) ? PANES.indexOf(n.id.split(":").pop())
-  : Math.min(...leaves(n).map((v) => PANES.indexOf(paneAt(v))));
-
-// A page goes into its pane's panel. A pane without one gets one, among the unit's columns in pane order, as wide
-// beside them as the pane is by default.
-function place(tree, U, m, paneAt) {
-  const pane = paneOf(m), id = `p:${U}:${pane}`;
-  const find = (n) => (n.kind === "panel" ? (n.id === id ? n : null) : n.children.map(find).find(Boolean));
-  const into = tree && find(tree);
-  if (into) {
-    into.views.push(m.id);
-    return tree;
-  }
-  const panel = { kind: "panel", id, views: [m.id], selected: m.id };
-  if (!tree) return panel;
-  const row = tree.kind === "split" && tree.axis === "x" && tree.id === `g:${U}` ? tree
-    : { kind: "split", id: `g:${U}`, axis: "x", children: [tree], weights: [PANE_WEIGHT[PANES[paneRank(tree, paneAt)]] ?? 1] };
-  const sum = (xs) => xs.reduce((a, b) => a + b, 0);
-  const scale = sum(row.weights) / sum(row.children.map((c) => PANE_WEIGHT[PANES[paneRank(c, paneAt)]] ?? 1));
-  const rank = PANES.indexOf(pane);
-  const at = row.children.findIndex((c) => paneRank(c, paneAt) > rank);
-  const i = at < 0 ? row.children.length : at;
-  row.children.splice(i, 0, panel);
-  row.weights.splice(i, 0, PANE_WEIGHT[pane] * scale);
-  return row;
-}
-
-function unitTree(U, ms, before) {
-  const panes = new Map(ms.map((m) => [m.id, paneOf(m)]));
-  const paneAt = (v) => panes.get(v);
-  const kept = arrangementIn(before, U) ?? stored(U);
-  const moved = (v, panel) => panel.id.startsWith(`p:${U}:`) && kept.panes?.[v] && kept.panes[v] !== panes.get(v);
-  let tree = kept && prune(kept.tree, (v, panel) => panes.has(v) && !moved(v, panel));
-  for (const m of ms) if (!tree || !leaves(tree).includes(m.id)) tree = place(tree, U, m, paneAt);
-  return tree;
-}
-
 function spec(before, select) {
-  const toSpec = (n, members) => n.kind === "split"
-    ? L.split(n.axis, n.children.map((c) => toSpec(c, members)), { id: n.id, weights: n.weights })
-    : L.panel({ id: n.id, selected: Math.max(0, n.views.indexOf(n.views.includes(select) ? select : n.selected)) },
-      ...n.views.map((v) => members.get(v)).map((m) => L.view(m.lane === "code" ? "diff" : "page", {
-        id: m.id, title: shortTitle(m), params: { url: m.url, group: m.group, ticket: m.ticket, kind: m.kind, pane: paneOf(m) },
-      })));
-  const rows = laidOut().map((u) => {
-    const ms = state.members.filter((m) => m.group === u.unit && m.kind !== "session" && shown(m) && !m.tab)
-      .sort((a, b) => a.first - b.first);
-    const tree = unitTree(u.unit, ms, before);
-    return tree && toSpec(tree, new Map(ms.map((m) => [m.id, m])));
-  }).filter(Boolean);
-  if (rows.length < 2) return rows[0] ?? null;
-  const w = before.root?.id === "root" && before.root.weights.length === rows.length ? before.root.weights : undefined;
-  return L.split("y", rows, { id: "root", weights: w });
+  const { tree, views } = Layout.layoutOf({ units: state.units, members: state.members, current, net: net(), before, stored, select });
+  const toSpec = (n) => (n.kind === "split" ? L.split(n.axis, n.children.map(toSpec), { id: n.id, weights: n.weights })
+    : L.panel({ id: n.id, selected: Math.max(0, n.views.indexOf(n.selected)) }, ...n.views.map((v) => { const { type, ...of } = views.get(v); return L.view(type, of); })));
+  return tree && toSpec(tree);
 }
-
-// The unit a node of the document is in, a range of a split's children (what trellis frames siblings as) too.
-function unitAt(id) {
-  if (!id || id === "root") return null;
-  if (id.startsWith("range:")) id = JSON.parse(id.slice(6))[0];
-  const doc = ws.getDocument();
-  const find = (n) => (!n ? null : n.id === id ? n : n.kind === "split" ? n.children.map(find).find(Boolean) : null);
-  const n = find(doc.root);
-  return n ? groupOf(doc, n) : null;
-}
+const unitAt = (id) => Layout.unitAt(ws.getDocument(), id);
 
 // Trellis hands the keyboard to a page a frame after focusing it, as going into a unit does (focusIn); a box on a
 // sidebar that took the keyboard since takes it back after that frame, unless it gave it away itself (goFromSearch, endSearch).
@@ -526,15 +409,14 @@ function takeKeyboard(box) {
 // ---- the camera: the unit you are in, framed whole
 
 let unitFramed = null; // what the camera framed for the unit last, to tell it from a framing of the user's
-const panelsIn = (n) => (n.kind === "panel" ? [n] : n.children.flatMap(panelsIn));
 // The panels the keys may send the keyboard to: one showing a page on another origin is left to a click, since the
 // hub's keys do not reach into it, and could not take the keyboard back out.
-const reachable = (n) => (n ? panelsIn(n).filter((p) => ws.view(p.selected)?.params.url.startsWith("/")) : []);
+const reachable = (U) => Layout.panelsOf(ws.getDocument(), U).filter((p) => ws.view(p.selected)?.params.url.startsWith("/")).map((p) => p.id);
 // The unit you are in has nothing open beside its session page, so the workspace would show another unit's pages.
 const starting = () => !begun && !!peerOf(current); // the tab waits for the peer whose unit it starts in (begin)
-const bare = () => !!unit(current) && !nodeOf(ws.getDocument(), current);
+const bare = () => !!unit(current) && !Layout.nodeOf(ws.getDocument(), current);
 function frameCurrent() {
-  const n = current && nodeOf(ws.getDocument(), current);
+  const n = current && Layout.nodeOf(ws.getDocument(), current);
   if (!n) return false;
   ws.navigation.frame([n.id]);
   unitFramed = ws.navigation.framed;
@@ -545,7 +427,7 @@ function frameCurrent() {
 // first, else, with none open, to its session page.
 function focusIn(U) {
   if (phone()) return; // the workspace is out of sight, and a session page focused would put nothing in sight
-  const panels = reachable(nodeOf(ws.getDocument(), U)).map((p) => p.id);
+  const panels = reachable(U);
   const was = ws.getSnapshot().focusedPanel;
   if (panels.length) ws.focus(panels.includes(was) ? was : panels[0]);
   else if (!SIDES.session.classList.contains("folded")) focusSession();
@@ -556,22 +438,11 @@ function focusIn(U) {
 function focusPane(step) {
   if (!unit(current)) return note("go into an orchestrator first (ctrl+alt+1…9)");
   restore(); // as tmux unzooms on a move to another pane
-  const panes = reachable(nodeOf(ws.getDocument(), current)).map((p) => ({ id: p.id, r: panelElement(p.id)?.getBoundingClientRect() }))
-    .filter((p) => p.r);
-  const mid = (r) => ({ x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 });
-  const from = sessionHasKeyboard() ? null : panes.find((p) => p.id === ws.getSnapshot().focusedPanel);
-  if (!from) {
-    // from the session page, or from no pane of the unit: right goes to the leftmost pane, left to the session page
-    if (step < 0) return focusSession();
-    const first = panes.sort((a, b) => mid(a.r).x - mid(b.r).x || mid(a.r).y - mid(b.r).y)[0];
-    return first ? ws.focus(first.id) : note(`nothing of ${unit(current).title} is open beside its session page`);
-  }
-  const at = mid(from.r);
-  const overlap = (r) => Math.max(0, Math.min(r.bottom, from.r.bottom) - Math.max(r.top, from.r.top));
-  const next = panes.filter((p) => p !== from && (mid(p.r).x - at.x) * step > 1)
-    .sort((a, b) => overlap(b.r) - overlap(a.r) || Math.abs(mid(a.r).x - at.x) - Math.abs(mid(b.r).x - at.x))[0];
-  if (next) ws.focus(next.id);
+  const panes = reachable(current).map((id) => ({ id, r: panelElement(id)?.getBoundingClientRect() })).filter((p) => p.r);
+  const next = Layout.paneBeside(panes, sessionHasKeyboard() ? null : ws.getSnapshot().focusedPanel, step);
+  if (next) ws.focus(next);
   else if (step < 0) focusSession();
+  else if (!panes.length) note(`nothing of ${unit(current).title} is open beside its session page`);
 }
 const panelElement = (id) => document.querySelector(`[data-trellis-part="panel"][data-panel="${CSS.escape(id)}"]`);
 
@@ -591,7 +462,7 @@ function apply({ select } = {}) {
   const before = ws.getDocument();
   // a unit alone in the layout framed whole reads as no framing at all; a unit with nothing open had no framing, and
   // gets one with its first pane
-  const onUnit = current && (ws.navigation.framed === unitFramed || !nodeOf(before, current));
+  const onUnit = current && (ws.navigation.framed === unitFramed || !Layout.nodeOf(before, current));
   const wasFramed = ws.navigation.framed;
   const float = before.floating.find((f) => f.panel.id === "board-panel");
   if (float) boardRect = float.rect;
@@ -622,7 +493,7 @@ function apply({ select } = {}) {
     labelTabs();
     for (const v of ws.views()) { // a new document drops the tabs' badges
       const z = figures.has(v.id) ? figures.get(v.id).scale() : zooms[v.params.url];
-      ws.view(v.id)?.setBadge(z ? `${Math.round(z * 100)}%` : null);
+      ws.view(v.id)?.setBadge(z ? percent(z) : null);
     }
     if (leftMaximized()) restore();
     else if (onUnit || (current && lost)) frameCurrent();
@@ -749,10 +620,7 @@ function armPin() {
   pinning = true;
   note(`pin ${unit(current)?.title ?? current} to: ctrl+alt+1…5; ctrl+alt+0 unpins`);
 }
-function pinKey(n) {
-  pinning = false;
-  doPin(Pins.pinKey(state.units, current, n, now()));
-}
+const pinKey = (n) => doPin(Pins.pinKey(state.units, current, n, now()));
 
 function toggleBoard() {
   handed = null;
@@ -820,7 +688,7 @@ function userOpen(a, U) {
 // that refuses to be framed opens as a browser tab instead: at once where a unit lists it so, else once the hub has
 // asked it, which the browser counts as part of the click for a few seconds only; past those, the tab says to click again.
 // A link tapped on the phone opens there alone: its page joins the unit minimized, and the desk's layout and focus stay.
-const refuses = (href) => state.units.some((u) => u.refusing.some((url) => new URL(url, location.href).href === href));
+const refuses = (href) => Links.refuses(state.units, href, location.href);
 // When this tab last opened a page that refuses framing as a browser tab, by its address as the browser spells it: the page is minimized no more
 // from then until an agent opens it again.
 const tabbedAt = new Map();
@@ -832,26 +700,27 @@ function openAsTab(url) {
 function route(href, U, win = window, el = null) {
   if (!/^(https?|file):/.test(href)) return window.open(href, "_blank"); // a mailto: link, say
   if (refuses(href)) return openAsTab(href);
-  const host = hostIn(href) ?? hostOf(U); // a peer's page is under its prefix; a file:// link is the unit's host's
-  const target = toHost(host, href.startsWith(`${location.origin}/`) ? href.slice(location.origin.length) : href);
+  const { host, target } = Links.targetOf(net(), href, U);
   // After what the tab sent before it, and before what it sends next, so a page minimized and its link clicked at once
   // stays open. What it sends next waits while the hub asks another origin whether it may be framed.
   inTurn(host, () => ask(host, `${base(host)}/api/open`, { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...(hostOf(U) === host && { unit: keyOf(U) }), target, by: "user", ...(phone() && { aside: true }) }) })
     // a link to the copy of another host's session page names that host's unit (`host`), as this tab keys it
     .then((r) => r.json()).then((r) => (r.host ? { ...r, unit: keyIn(r.host, r.unit) } : hosted(host, r))).then((r) => {
-      if (r.board) return openBoard(r.board, U);
-      if (r.unit && r.unit !== U) {
-        const going = refresh([], hostOf(r.unit)).then(() => frameUnit(r.unit));
-        return hostOf(r.unit) === host ? going : undefined; // what goes to this host next waits on no other
+      const does = Links.opened(r, U, phone());
+      if (!does) return;
+      if (does.board) return openBoard(does.board, U);
+      if (does.go) {
+        const going = refresh([], hostOf(does.go)).then(() => frameUnit(does.go));
+        return hostOf(does.go) === host ? going : undefined; // what goes to this host next waits on no other
       }
-      if (r.copy) return copy(r.copy, win, el);
-      if (r.error) return note(`not opened: ${r.error}`);
-      if (phone() && r.id) return refresh([r.unit], hostOf(r.unit)).then(() => {
-        const m = state.members.find((x) => x.group === r.unit && x.mid === r.id);
-        openOnPhone(r.unit, m?.url ?? under(host, target), m ? shortTitle(m) : target);
+      if (does.copy) return copy(does.copy, win, el);
+      if (does.note) return note(does.note);
+      if (does.over) return refresh([does.of], hostOf(does.of)).then(() => {
+        const m = state.members.find((x) => x.group === does.of && x.mid === does.over);
+        openOnPhone(does.of, m?.url ?? under(host, target), m ? titleOf(m) : target);
       });
-      if (r.tab && !openAsTab(href)) note(`${href} refuses to be framed, and the browser held back its tab; click it again`);
+      if (!openAsTab(href)) note(`${href} refuses to be framed, and the browser held back its tab; click it again`);
     }, () => note("the hub is down; the link is not opened"))
     .catch((e) => note(`the link's page could not be shown (${e})`))); // the chain never rejects, or nothing after it is sent
 }
@@ -889,8 +758,7 @@ function openBoard(url, U, focus = true) {
   showBoard(true, focus);
 }
 
-// A browser tab cannot open file:// from an http page; the hub of the host the file is on serves the same file.
-const tabUrl = (href, host) => (href.startsWith("file://") ? `${location.origin}${base(host)}/f${new URL(href).pathname}` : href);
+const tabUrl = (href, host) => Links.inTab(net(), href, host);
 
 // A page on its own, where the browser's zoom, save and print act on it rather than on the hub tab. An image its page holds
 // in itself opens from a copy, since a browser opens no tab at a data: address.
@@ -918,112 +786,37 @@ function toggleKeys() {
   }
   $("keys").open = !$("keys").open;
 }
-function framedKeys() {
-  let declared;
-  try {
-    const json = focusedPage()?.element.querySelector("iframe")?.contentDocument?.getElementById("page-keys")?.textContent;
-    declared = json && JSON.parse(json);
-  } catch { return []; } // JSON that does not parse
-  if (!declared) return [];
-  return [keyCell("h3", declared.title), ...declared.keys.flatMap((k) => [keyCell("kbd", k.keys), keyCell("span", k.does)])];
-}
-function keyCell(tag, text) { return Object.assign(document.createElement(tag), { textContent: text }); }
+const framedKeys = () => Keys.pageKeys(focusedPage()?.element.querySelector("iframe")?.contentDocument?.getElementById("page-keys")?.textContent).map((k) => mount(k));
+$("framed-keys").before(...Keys.keyCard().map((k) => mount(k)));
+const KEY_ACTS = {
+  armPin, enterSections, toggleViewPanel, startSearch, nextUnit: () => stepUnit(1), previousUnit: () => stepUnit(-1), nextNewUnit, toggleAside, toggleListed,
+  paneLeft: () => focusPane(-1), paneRight: () => focusPane(1), toggleSession, toggleQuestions, toNewestTurn, focusBox, jump: () => paneKey(jumpTo),
+  closePanes: () => paneKey(closePanes), toggleMaximize: () => toggleMaximize(), previousTab: () => cycleTab(-1), nextTab: () => cycleTab(1),
+  limits() { $("limits").focus(); showLimits(); },
+  scheme() { if (SIDES.rail.classList.contains("folded")) toggleRail(); $("scheme").click(); },
+  closeFocused, restoreLast, openFocusedInTab, turnHours, toggleQueue: () => toggleQueue(), openStarter: () => openStarter(), toggleProfiles, toggleBoard, toggleRail: () => toggleRail(),
+};
 
-// The keys card, a row each, and what onKey does for a key a row names in its acts: ctrl+alt and that key, with shift
-// held or not as the row's shift says, either where it says nothing. A row with keys of its own the card only lists. A
-// key held down acts once, but one that steps, whose row says it repeats.
-const KEYS = [
-  { keys: "ctrl+alt+1…9", words: "the orchestrator with that number on the rail: 1 to 5 the places pinned on top, the rest numbered on down the list" },
-  { acts: { p: armPin }, then: ", then 1…5", words: "pin the orchestrator you are in to that place on top of the rail, as the pin on its row does; then 0, unpin it" },
-  { acts: { e: enterSections }, words: "the keyboard to the rail's section headings, at the section you are in: ↑ ↓ (j k) to another, enter or space folds it to its heading and the count of its rows, and back, as a click on it does; esc, back where you were" },
-  { acts: { v: toggleViewPanel }, words: "the rail's view, the keyboard on it: its order, the sessions at work on top, grouped by host or project, hosts or projects left out. ← → (h l) to a control, enter or space or its letter toggles it, esc back where you were; again, it folds away" },
-  { acts: { f: startSearch }, words: 'find a session of any host, ended ones and those the rail does not list too, by its title as fzf would, or by a name it had, its code (k7m4) or an id, whole (hbrd finds "Hub redesign"; a space starts another term; a title holding the word typed comes first); ↑ ↓ pick, enter goes there and keeps the query, esc clears' },
-  { acts: { j: () => stepUnit(1), k: () => stepUnit(-1) }, repeats: true, words: "the next, previous orchestrator down the rail, past nine too" },
-  { acts: { enter: nextNewUnit }, words: "next orchestrator with something new" },
-  { acts: { d: toggleAside }, shift: false, words: "set the orchestrator you are in aside, at the rail's foot and out of the numbers, and close its session; one with something still running is left running unless you press again within a few seconds. It stays aside until you resume, pin or prompt it; again, back, its session resumed where it was closed" },
-  { acts: { d: toggleListed }, shift: true, words: "take the orchestrator you are in, set aside, off the rail's list, as the icon on its row does; its page and transcript stay, and the search still finds it. Again, back on the list" },
-  { acts: { h: () => focusPane(-1), l: () => focusPane(1) }, shift: false, repeats: true, words: "the keyboard to the pane left, right; left of the panes is the session page" },
-  { acts: { s: toggleSession }, words: "fold the session page's sidebar away, and back" },
-  { acts: { q: toggleQuestions }, words: "show or fold the questions waiting on you at the session page's top, as q does inside it, from the box too" },
-  { acts: { n: toNewestTurn }, words: "the session page's newest turn, as n does inside it, from the box too, the keyboard staying there" },
-  { acts: { r: focusBox }, words: "the input box under the session page, which types into the session's tmux pane; from inside it, its other height: as tall as it is empty, what it holds scrolling inside it, or half the sidebar" },
-  { keys: "enter, shift+enter", words: "in the box: send, a new line; a pasted or dropped file goes in as its path" },
-  { keys: "enter twice, ctrl+enter", words: "in the box, with answers staged on the session page: the first enter shows them with the box's words below, as they would go, the second sends both, esc goes back; ctrl+enter sends the box's words alone" },
-  { acts: { g: () => paneKey(jumpTo) }, words: 'the tmux client you typed in last to the session\'s pane, as "jump" over the box does; again, to its next pane where it runs in several. The terminal\'s window you raise yourself' },
-  { acts: { x: () => paneKey(closePanes) }, words: 'close every tmux pane the session runs in, shell and all, as "close" over the box and the ✕ on its row on the rail do; again to confirm. One at work, or with something running in the background, is told what still runs, and killed only by the second press' },
-  { acts: { z: () => toggleMaximize() }, words: "the focused panel over the whole window, the sidebars out of sight, and back, as a double-click on a panel's tabs does for that panel; with the keyboard in the session page or its box, the session page over the whole window. Moving the keyboard to another pane, ctrl+alt+a or s, or another orchestrator brings everything back" },
-  { acts: { u: () => cycleTab(-1), i: () => cycleTab(1) }, shift: false, repeats: true, words: "previous, next tab in the panel" },
-  { acts: { u: () => { $("limits").focus(); showLimits(); } }, shift: true, words: "every limit of every plan, as a click on the rings beside the hub's name shows them, tab then to an account's name, which hides its orchestrators; again, or esc, away" },
-  { acts: { i: () => { if (SIDES.rail.classList.contains("folded")) toggleRail(); $("scheme").click(); } }, shift: true, words: "the hub's colour scheme, picked on a card at the rail's foot: ← → to another, ↑ ↓ between night, day and the button under them, enter keeps it, esc away. Each kind of page keeps a pick of its own" },
-  { keys: "i, I", words: "with the keyboard in no page or field: the hub by day or by night, and the same card" },
-  { acts: { w: closeFocused }, shift: false, words: "minimize the page (–); the session page still lists it" },
-  { keys: "click its line", words: "in the session page's artefact column: the page back in its pane, or, for one that refuses to be framed (↗), a browser tab" },
-  { keys: "1…9", words: "in the session page: the focused turn's pages, back in their panes" },
-  { acts: { w: restoreLast }, shift: true, words: "the page minimized last, back in its pane, or as a browser tab for one that refuses to be framed" },
-  { keys: "ctrl+alt+ +/-", words: "zoom what holds the keyboard alone: the focused page; the session sidebar while the keyboard is in its page or box; the rail while it is in the rail. The − + at the rail's foot and at the session sidebar's top do the same" },
-  { keys: "ctrl+alt+#", words: "its zoom back to 100%, as a click on a sidebar's percentage does; a figure back to fit" },
-  { keys: "wheel, drag", words: "zoom, pan a figure" },
-  { keys: "double-click", words: "a figure at 100%, and back to fit" },
-  { keys: "click an image", words: "in a page, not linked elsewhere: it over the whole tab, zoomed and panned as a figure is; esc closes, p keeps it as a page, o opens it as a browser tab; ctrl+click straight to a browser tab" },
-  { acts: { o: openFocusedInTab }, words: "the focused page as a browser tab" },
-  { keys: "ctrl+alt+0", words: "home: the sessions by project, as the hub's name on the rail and its home entry go to" },
-  { acts: { y: turnHours }, words: "the agent hours by week as a table, on the homepage, the keyboard on its copy, so enter copies it as text; again, back to the charts" },
-  { keys: "ctrl+alt+space", acts: { " ": () => toggleQueue() }, words: "what waits on you over any view, and away again: the few to start now, or the plan on the urgent × important matrix (p swaps them); hold ctrl for its keys. The home's first entry opens the same in the home" },
-  { acts: { c: () => openStarter() }, words: "start a session, on the host the form names, in a new window of its tmux session hub, as the + beside the rail's search does; esc folds the form away" },
-  { keys: "type, ↑ ↓", words: "in the start form's line: find a project as fzf would, and the next, previous one found (ctrl+j / k too), which is the pick; a word naming a model, effort or mode sets it, a model with the base harness it runs on, @host a host, #profile a profile, m:name another model" },
-  { keys: "tab, enter", words: "in the start form's line: take the @ or # completion offered; enter takes the project and goes to the first prompt, ↓ then to the rows" },
-  { keys: "a letter, 1…9", words: "in a row of the start form: the option with that letter underlined, or that number; ↑ ↓ to the row above, below, enter to the first prompt, whose ↑ at its start goes back to the rows" },
-  { keys: "ctrl+enter", words: "in the start form: start" },
-  { acts: { m: toggleProfiles }, words: "the profiles the start form offers, hidden ones too, folded open under its profile row, as a click on that row's label does; again, or esc, folds them away" },
-  { acts: { b: toggleBoard }, words: "board, over everything" },
-  { acts: { a: () => toggleRail() }, words: "fold the rail" },
-  { keys: "ctrl+alt+?", words: "fold this list open and shut; a focused page that lists its own keys adds them at its foot" },
-  { keys: "click", words: "link as a panel; another session's session page, that session's unit; a page that refuses to be framed, as a tab; a directory or a file the hub does not serve, its path copied" },
-  { keys: "click inline code", words: "its text copied" },
-  { keys: "ctrl+click", words: "link as a tab" },
-];
-$("framed-keys").before(...KEYS.flatMap((k) => [
-  keyCell("kbd", k.keys ?? `ctrl+alt+${k.shift ? "shift+" : ""}${Object.keys(k.acts).join(" / ")}${k.then ?? ""}`),
-  keyCell("span", k.words),
-]));
-
-const MODIFIERS = ["Control", "Alt", "AltGraph", "Shift", "Meta"];
 let acted = 0; // keys pressed and clicks made in the tab, its pages' keys included (wire): what the tab does on its own waits on none
 addEventListener("pointerdown", () => acted++, true);
 function onKey(e) {
   acted++;
   document.body.classList.toggle("keys-held", e.ctrlKey && e.altKey);
-  // ctrl+alt+p is armed for the next ctrl+alt+digit alone: any other key lets it go
-  if (pinning && !MODIFIERS.includes(e.key) && !(e.ctrlKey && e.altKey && /^Digit\d$/.test(e.code))) pinning = false;
   // Enter held on a button of the hub's presses it once: its repeats would confirm what the first asked about
   if (e.repeat && e.key === "Enter" && e.target.closest?.(e.view === window ? "button" : ".hub-place button")) e.preventDefault();
-  if (!(e.ctrlKey && e.altKey)) return false;
-  // the keys that zoom act on an image looked at closer; any other puts it away first
-  const zooming = ["+", "-", "#"].includes(e.key) || ["Equal", "Minus", "NumpadAdd", "NumpadSubtract"].includes(e.code);
-  if (looking && !zooming && !MODIFIERS.includes(e.key)) unlook();
-  // Letters by the character typed, not the key's position: on QWERTZ the Z key sits where Y is on US keyboards.
-  const letter = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code.startsWith("Key") ? e.code.slice(3).toLowerCase() : null;
-  const name = letter ?? e.key.toLowerCase();
-  const row = KEYS.find((k) => k.acts?.[name] && (k.shift ?? e.shiftKey) === e.shiftKey);
-  const held = e.repeat && !row?.repeats; // a key held down repeats: that steps on, and is no second press to confirm by
-  if (/^Digit\d$/.test(e.code) && !e.shiftKey) {
-    const n = Number(e.code.slice(5));
-    const u = numbered().find((x) => x.number === n);
-    if (pinning) pinKey(n);
-    else if (n === 0) goHome();
-    else if (u) frameUnit(u.unit);
-    else note(n <= 5 ? `nothing is pinned to ${n}` : `nothing on ${n}`);
-  } else if (row) held || row.acts[name]();
-  // ? is shift+ß on a German layout, the key US layouts have - on, and ctrl+alt can act as AltGr there and type \
-  else if (e.key === "?" || (e.shiftKey && e.code === "Minus" && e.key !== "_")) toggleKeys();
-  // By the character, not the key's position: + and - have keys of their own on a German layout.
-  else if (e.key === "+" || e.code === "Equal" || e.code === "NumpadAdd") zoomFocused(+1);
-  else if (e.key === "-" || e.code === "Minus" || e.code === "NumpadSubtract") zoomFocused(-1);
-  else if (e.key === "#") zoomFocused(0);
-  // swallowed: trellis matches its ctrl+alt+z by the key's position, so ctrl+alt+y on a German keyboard would
-  // maximize too
-  else if (e.code === "KeyZ") {}
-  else return false;
+  const { does, unlooks, ...then } = Keys.pressed(e, pinning);
+  pinning = then.pinning;
+  if (unlooks) unlook();
+  if (!does) return false;
+  if ("act" in does) KEY_ACTS[does.act]();
+  else if ("zoom" in does) zoomFocused(does.zoom);
+  else if ("pin" in does) pinKey(does.pin);
+  else if (does.home) goHome();
+  else if (does.card) toggleKeys();
+  else if ("unit" in does) {
+    const to = Keys.numberedAs(state.units, does.unit);
+    to.go ? frameUnit(to.go) : note(to.note);
+  }
   e.preventDefault();
   e.stopPropagation();
   return true;
@@ -1044,7 +837,6 @@ const panelsOnScreen = () => {
     .map((el) => ({ id: el.dataset.panel, r: el.getBoundingClientRect() }))
     .filter(({ r }) => r.width > 40 && r.height > 40 && r.right > app.left + 4 && r.left < app.right - 4 && r.bottom > app.top + 4 && r.top < app.bottom - 4);
 };
-const dist = (r, p) => Math.hypot((r.left + r.right) / 2 - p.x, (r.top + r.bottom) / 2 - p.y);
 
 // Closing a page minimizes it: it stays a member, listed in its session page, and comes back from its line there,
 // by ctrl+alt+shift+w, or when an agent opens it again. The layout loses it at once, and focus goes to the panel of
@@ -1060,9 +852,8 @@ function close(id) {
   apply();
   // another unit's panel taking the keyboard would take the camera, and you with it, into that unit
   const U = view.params.group;
-  const p = r && { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
-  const near = p && panelsOnScreen().filter((x) => unitAt(x.id) === U).sort((a, b) => dist(a.r, p) - dist(b.r, p))[0];
-  if (near) ws.focus(near.id);
+  const near = r && Layout.nearestTo(r, panelsOnScreen().filter((x) => unitAt(x.id) === U));
+  if (near) ws.focus(near);
   else if (U === current) focusIn(U);
   note(`minimized ${view.title}`);
 }
@@ -1073,14 +864,10 @@ function closeFocused() {
   close(view.id);
 }
 
-// The page of the unit you are in that was minimized last. A page that refuses to be framed counts as minimized from
-// when an agent opened it until you open it, and comes back as a browser tab.
 function restoreLast() {
   const u = unit(current);
   if (!u) return note("go into an orchestrator first (ctrl+alt+1…9)");
-  const when = (m) => (m.tab ? m.at : m.closed_at ?? 0);
-  const last = state.members.filter((m) => m.group === u.unit && m.kind !== "session"
-    && (m.tab ? !(tabbedAt.get(new URL(m.url, location.href).href) > m.at) : !shown(m))).sort((a, b) => when(b) - when(a))[0];
+  const last = Pages.minimizedLast(state.members, u.unit, (url) => tabbedAt.get(new URL(url, location.href).href));
   if (!last) return note(`nothing minimized in ${u.title}`);
   userOpen(last, u.unit);
 }
@@ -1124,27 +911,20 @@ function labelTabs() {
 // while the keyboard is inside the workspace, and a click in a sidebar or a tab switch leaves it.
 function cycleTab(step) {
   if (bare() || atHome()) return;
-  const id = ws.getSnapshot().focusedPanel;
-  const find = (n) => !n ? null : n.id === id ? n : n.kind === "split" ? n.children.map(find).find(Boolean) : null;
-  const doc = ws.getDocument();
-  const panel = find(doc.root) ?? doc.floating.map((f) => f.panel).find((p) => p.id === id);
-  if (!panel || panel.views.length < 2) return;
-  const i = panel.views.indexOf(panel.selected);
-  ws.focus(panel.views[(i + step + panel.views.length) % panel.views.length]);
+  const to = Layout.tabBeside(ws.getDocument(), ws.getSnapshot().focusedPanel, step);
+  if (to) ws.focus(to);
 }
 
 // ---- zooming one page, apart from the others: CSS zoom inside the page, remembered per page. Every session page
 // takes the session sidebar's zoom instead (sideZooms).
 
 const zooms = JSON.parse(localStorage.getItem("wc:zoom") || "{}");
-const STEPS = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
-const stepped = (z, step) => (step === 0 ? 1 : STEPS[Math.max(0, Math.min(STEPS.length - 1, STEPS.indexOf(z) + step))]);
 
 // The phone takes none of it: a zoom set at the desk is the desk's.
 function applyZoom(view) {
   const z = phone() ? 1 : view.params.kind === "session" ? sideZooms.session : zooms[view.params.url] ?? 1;
   try { view.element.querySelector("iframe").contentDocument.documentElement.style.zoom = z === 1 ? "" : String(z); } catch {}
-  view.setBadge(z === 1 ? null : `${Math.round(z * 100)}%`);
+  view.setBadge(z === 1 ? null : percent(z));
 }
 
 function zoomFocused(step) {
@@ -1257,22 +1037,21 @@ function catchLinks(win, view) {
   // handled stays the page's.
   win.addEventListener("click", (e) => {
     if (e.defaultPrevented || e.altKey) return;
-    const a = linkAt(e.target);
+    const a = linkAt(e.target), U = G() ?? current;
     const img = lookable(e.target, a);
     if (img) {
       e.preventDefault();
-      if (e.ctrlKey || e.metaKey || e.shiftKey) openInTab(img.currentSrc, hostOf(G() ?? current));
-      else look(img.currentSrc, img.alt, G() ?? current, win);
+      if (e.ctrlKey || e.metaKey || e.shiftKey) openInTab(img.currentSrc, hostOf(U));
+      else look(img.currentSrc, img.alt, U, win);
       return;
     }
     if (!a) return copyCode(e, win);
-    if (a.hasAttribute("download") || a.protocol === "javascript:") return;
-    if (a.href.split("#")[0] === here()) return; // a jump within the page
+    const does = Links.onLink(location.href, { href: a.href, artefact: a.dataset?.artefact, download: a.hasAttribute("download") }, here(), e, phone() ? unit(U)?.pages : null);
+    if (!does) return;
     e.preventDefault();
-    const page = phone() && pageOf(G() ?? current, a);
-    if (e.ctrlKey || e.metaKey || e.shiftKey) window.open(tabUrl(a.href, hostOf(G() ?? current)), "_blank");
-    else if (page) openOnPhone(G() ?? current, page.url, pageTitle(G() ?? current, page));
-    else route(a.href, G() ?? current, win, e.target.closest(LINK));
+    if (does.tab) window.open(tabUrl(does.tab, hostOf(U)), "_blank");
+    else if (does.over) openOnPhone(U, does.over.url, pageTitle(U, does.over));
+    else route(does.route, U, win, e.target.closest(LINK));
   });
   doc.addEventListener("auxclick", (e) => {
     const a = linkAt(e.target);
@@ -1333,16 +1112,13 @@ const FIGURE = /\.(svg|png|jpe?g|gif|webp|avif)$/i;
 const isFigure = (url) => FIGURE.test(new URL(url, location.href).pathname);
 const figures = new Map(); // view id -> { step(n), scale() }: what the zoom keys and the tab's badge reach
 
-// An SVG drawn to fill its page (width="100%", as mermaid writes it) has no size of its own; its viewBox gives one.
 // One on another origin that does not share its source keeps the size it was drawn at.
 async function naturalSize(img, url) {
   const drawn = { w: img.naturalWidth, h: img.naturalHeight };
   if (!/\.svg$/i.test(new URL(url, location.href).pathname)) return drawn;
   let svg;
   try { svg = new DOMParser().parseFromString(await (await fetch(url)).text(), "image/svg+xml").documentElement; } catch { return drawn; }
-  const box = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
-  const px = (a) => (/^[\d.]+(px)?$/.test(svg.getAttribute(a) || "") ? parseFloat(svg.getAttribute(a)) : 0);
-  return box.length === 4 && box[2] > 0 ? { w: box[2], h: box[3] } : { w: px("width") || drawn.w, h: px("height") || drawn.h };
+  return sizeOf(drawn, { viewBox: svg.getAttribute("viewBox"), width: svg.getAttribute("width"), height: svg.getAttribute("height") });
 }
 
 function figure(element, view) {
@@ -1361,7 +1137,7 @@ function figure(element, view) {
   img.addEventListener("load", () => box.querySelector(".unreachable")?.remove());
   pane.append(box);
   element.append(pane);
-  figures.set(view.id, zoomable(box, img, view.params.url, (s) => view.setBadge(s ? `${Math.round(s * 100)}%` : null)));
+  figures.set(view.id, zoomable(box, img, view.params.url, (s) => view.setBadge(s ? percent(s) : null)));
   loadShown();
   const offGuard = view.guardClose(() => { close(view.id); return false; });
   return () => { offGuard(); figures.delete(view.id); unloaded.delete(img); loaded(img); pane.remove(); };
@@ -1371,25 +1147,20 @@ function figure(element, view) {
 // and back to fit. drawn(scale) hears every change: null while it is fitted.
 function zoomable(box, img, url, drawn) {
   // Sized rather than CSS-transformed, so an SVG is drawn again at every zoom and stays sharp.
-  let size = null, s = 1, x = 0, y = 0, fitted = true;
+  let size = null, at = { s: 1, x: 0, y: 0 }, fitted = true;
   const draw = () => {
-    Object.assign(img.style, { width: `${size.w * s}px`, height: `${size.h * s}px`, left: `${x}px`, top: `${y}px` });
-    drawn(fitted ? null : s);
+    Object.assign(img.style, { width: `${size.w * at.s}px`, height: `${size.h * at.s}px`, left: `${at.x}px`, top: `${at.y}px` });
+    drawn(fitted ? null : at.s);
   };
   const fit = () => {
     if (!size || !box.clientWidth) return;
-    s = Math.min(box.clientWidth / size.w, box.clientHeight / size.h);
-    x = (box.clientWidth - size.w * s) / 2;
-    y = (box.clientHeight - size.h * s) / 2;
+    at = fittedIn({ w: box.clientWidth, h: box.clientHeight }, size);
     fitted = true;
     draw();
   };
   const zoomTo = (next, cx = box.clientWidth / 2, cy = box.clientHeight / 2) => {
     if (!size) return;
-    next = Math.max(0.05, Math.min(40, next));
-    x = cx - ((cx - x) * next) / s;
-    y = cy - ((cy - y) * next) / s;
-    s = next;
+    at = scaledAbout(at, next, cx, cy);
     fitted = false;
     draw();
   };
@@ -1402,16 +1173,15 @@ function zoomable(box, img, url, drawn) {
     e.preventDefault();
     e.stopPropagation(); // the workspace would pan its camera
     const r = box.getBoundingClientRect();
-    zoomTo(s * Math.exp(-e.deltaY * (e.deltaMode === 1 ? 16 : 1) * 0.0015), e.clientX - r.left, e.clientY - r.top);
+    zoomTo(at.s * Math.exp(-e.deltaY * (e.deltaMode === 1 ? 16 : 1) * 0.0015), e.clientX - r.left, e.clientY - r.top);
   }, { passive: false });
   box.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
-    const start = { px: e.clientX, py: e.clientY, x, y };
+    const start = { px: e.clientX, py: e.clientY, ...at };
     box.setPointerCapture(e.pointerId);
     box.classList.add("dragging");
     box.onpointermove = (m) => {
-      x = start.x + m.clientX - start.px;
-      y = start.y + m.clientY - start.py;
+      at = { s: at.s, x: start.x + m.clientX - start.px, y: start.y + m.clientY - start.py };
       fitted = false;
       draw();
     };
@@ -1423,8 +1193,8 @@ function zoomable(box, img, url, drawn) {
     else fit();
   });
   return {
-    step: (n) => (n === 0 ? fit() : zoomTo(s * (n > 0 ? 1.25 : 0.8))),
-    scale: () => (fitted ? null : s),
+    step: (n) => (n === 0 ? fit() : zoomTo(at.s * (n > 0 ? 1.25 : 0.8))),
+    scale: () => (fitted ? null : at.s),
   };
 }
 
@@ -1434,12 +1204,10 @@ function zoomable(box, img, url, drawn) {
 let looking = null; // { el, zoom, from } while an image is looked at; from is the page's window, which gets the keyboard back
 const LOOK_KEYS = "esc or a click beside it closes · wheel zooms · drag pans · double-click 100% and back · p as a page · o as a browser tab";
 
-// The image a click in a page looks at closer: one not in a link, or in a link to itself, and no icon.
-function lookable(target, link) {
-  if (target?.tagName !== "IMG" || !target.currentSrc) return null;
-  if (link && link.href.split("#")[0] !== target.currentSrc.split("#")[0]) return null;
-  const r = target.getBoundingClientRect();
-  return r.width >= 48 && r.height >= 48 ? target : null;
+function lookable(img, link) {
+  if (img?.tagName !== "IMG") return null;
+  const { width, height } = img.getBoundingClientRect();
+  return Links.lookable({ src: img.currentSrc, width, height }, link && link.href) ? img : null;
 }
 
 function look(url, alt, U, from) {
@@ -1458,11 +1226,14 @@ function look(url, alt, U, from) {
   el.addEventListener("pointerup", (e) => { if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) unlook(); }, true);
   el.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
-    if (e.key === "Escape") unlook();
-    else if (e.key === "p" && url.startsWith("data:")) note("the image is part of its page, with no address to keep it by; o opens it as a browser tab");
-    else if (e.key === "p") { unlook(); route(new URL(url, location.href).href, U); }
-    else if (e.key === "o") { unlook(); openInTab(url, hostOf(U)); }
-    else return;
+    const does = Links.lookKey(e.key, url);
+    if (!does) return;
+    if (does.note) note(does.note);
+    else {
+      unlook();
+      if (does.keep) route(new URL(url, location.href).href, U);
+      if (does.tab) openInTab(url, hostOf(U));
+    }
     e.preventDefault();
   });
   el.focus();
@@ -1519,16 +1290,15 @@ function loadIn(frame, view) {
 // A peer's out of sight load only while it answers.
 function loadShown() {
   if (phone()) return;
-  const peer = ([, view]) => peerOf(view.params.group), coming = (host) => [...loading].some((x) => peer(x) === host);
   for (const [frame, view] of unloaded) if (!view.params.group || view.params.group === current) loadFrame(frame);
-  const next = () => (phone() || coming(null) ? null : [...unloaded].sort((a, b) => !!peer(a) - !!peer(b))
-    .find((x) => (!peer(x) || !coming(peer(x))) && !unit(x[1].params.group)?.unreachable));
+  const of = (frame) => { const { group } = (unloaded.get(frame) ?? loading.get(frame)).params; return { peer: peerOf(group), unreachable: !!unit(group)?.unreachable }; };
+  const next = () => (phone() ? null : Events.nextToLoad([...unloaded.keys()], [...loading.keys()], of));
   if (idling || !next()) return;
   idling = true;
   whenIdle(() => {
     idling = false;
-    const x = next();
-    if (x) { loadFrame(x[0]); loadShown(); }
+    const frame = next();
+    if (frame) { loadFrame(frame); loadShown(); }
   });
 }
 // A frame's load, or its leaving the tab before one.
@@ -2282,8 +2052,6 @@ const MARKS = `
   .hub-mark[data-hub="open"] { color: var(--accent, green); }
   a[data-artefact][data-hub="open"] { font-weight: 600; }
   a[data-artefact][data-hub="minimized"] { color: var(--muted, gray); }`;
-const GLYPH = { open: "●", minimized: "–", tab: "↗", "": "○" };
-const HOW = { open: "open", minimized: "minimized", tab: "refuses to be framed, so its line opens it as a browser tab", "": "not opened yet" };
 
 function markSessionPages() {
   for (const [U, view] of sessionPages) markSessionPage(view.element.querySelector("iframe")?.contentDocument, U);
@@ -2293,20 +2061,16 @@ function markSessionPage(doc, U) {
   const u = unit(U), column = doc?.getElementById("artefacts");
   if (!u?.pages || !column) return;
   if (!doc.getElementById("hub-marks")) doc.head.append(Object.assign(doc.createElement("style"), { id: "hub-marks", textContent: MARKS }));
-  const unlinked = u.pages.filter((p) => !p.linked);
-  const listed = JSON.stringify(unlinked.map((p) => [p.url, p.title]));
-  let section = doc.getElementById("hub-unlinked");
-  if ((section?.dataset.listed ?? "[]") !== listed) {
+  const listed = Pages.unlinked(net(), u.pages), section = doc.getElementById("hub-unlinked");
+  if (section?.dataset.listed !== listed?.props.dataset.listed) {
     section?.remove();
     // above the link to the session this one continued, which closes the timeline
-    if (unlinked.length) column.insertBefore(unlinkedSection(doc, unlinked, listed), column.querySelector(":scope > .tl-end.previous"));
+    if (listed) column.insertBefore(mount(listed), column.querySelector(":scope > .tl-end.previous"));
   }
-  const pages = new Map(u.pages.map((p) => [p.artefact, p]));
+  const marks = Pages.marksOf(u, state.members);
   for (const a of doc.querySelectorAll("a[data-artefact]")) {
-    const p = pages.get(a.dataset.artefact);
-    if (!p) continue;
-    const m = state.members.find((x) => x.group === U && x.mid === p.id);
-    const how = p.tab ? "tab" : !m ? "" : shown(m) ? "open" : "minimized";
+    const how = marks.get(a.dataset.artefact);
+    if (how === undefined) continue;
     if ((a.dataset.hub ?? "") !== how) how ? (a.dataset.hub = how) : delete a.dataset.hub;
     // a turn's chips and Links get no mark, since it would sit in the turn's summary, where a click opens the turn
     if (!column.contains(a)) continue;
@@ -2315,28 +2079,10 @@ function markSessionPage(doc, U) {
       mark = Object.assign(doc.createElement("span"), { className: "hub-mark" });
       a.before(mark);
     }
-    if (mark.textContent !== GLYPH[how]) mark.textContent = GLYPH[how];
+    if (mark.textContent !== Pages.GLYPH[how]) mark.textContent = Pages.GLYPH[how];
     mark.dataset.hub = how;
-    mark.title = HOW[how];
+    mark.title = Pages.HOW[how];
   }
-}
-
-// The unit's pages no turn links, as a group of the column like a turn's, under no turn's number.
-function unlinkedSection(doc, pages, listed) {
-  const section = Object.assign(doc.createElement("section"), { className: "group", id: "hub-unlinked" });
-  section.dataset.listed = listed;
-  section.innerHTML = `<span class="v-num turn-ref" title="pages of this unit no turn links">+</span>`
-    + `<div class="tl"><span class="hl">pages no turn links</span><ol></ol></div>`;
-  for (const p of pages) {
-    const a = Object.assign(doc.createElement("a"), { className: "artefact", href: new URL(p.url, location.href).href,
-      textContent: shortTitle(p),
-      title: toHost(hostIn(p.url), p.url).startsWith("/f/") ? decodeURIComponent(toHost(hostIn(p.url), p.url).slice(2)) : p.url });
-    a.dataset.artefact = p.artefact;
-    const li = doc.createElement("li");
-    li.append(Object.assign(doc.createElement("span"), { className: "n" }), a);
-    section.querySelector("ol").append(li);
-  }
-  return section;
 }
 
 // ---- the sidebars' widths you drag, and their folds you toggle, all remembered
@@ -2998,7 +2744,7 @@ function sessionTools(U, doc = sessionDoc(U)) {
     where.after(tools);
   }
   tools.style.zoom = String(1 / sideZooms.session);
-  tools.querySelector(".zoom .pct").textContent = `${Math.round(sideZooms.session * 100)}%`;
+  tools.querySelector(".zoom .pct").textContent = percent(sideZooms.session);
   const ctx = tools.querySelector(".ctx"), c = unit(U)?.context;
   drawState(tools.querySelector(".state"), unit(U));
   drawPlace(U, doc, where);
@@ -3593,7 +3339,7 @@ $("start-button").onclick = () => openStarter();
 // page and its box.
 const sideZooms = Object.fromEntries(Object.keys(SIDES).map((name) => {
   const z = Number(localStorage.getItem(`wc:side:${name}:zoom`));
-  return [name, STEPS.includes(z) ? z : 1];
+  return [name, isStep(z) ? z : 1];
 }));
 function zoomSide(name, step) {
   const z = stepped(sideZooms[name], step);
@@ -3605,7 +3351,7 @@ function zoomSide(name, step) {
 function drawSideZoom(name) {
   const z = sideZooms[name];
   SIDES[name].querySelector("aside").style.setProperty("--zoom", String(z));
-  SIDES[name].querySelector(".zoomer .pct").textContent = `${Math.round(z * 100)}%`;
+  SIDES[name].querySelector(".zoomer .pct").textContent = percent(z);
   if (name === "session") for (const [U, view] of sessionPages) { applyZoom(view); sessionTools(U); }
 }
 for (const zoomer of document.querySelectorAll(".zoomer")) {
@@ -3678,15 +3424,6 @@ addEventListener("popstate", (e) => {
   drawPhone();
 });
 
-// The unit's page a link in one of its pages goes to: by the path the session page's line names, else by its address.
-const samePage = (a, b) => new URL(a, location.href).href.split("#")[0] === new URL(b, location.href).href.split("#")[0];
-const pageOf = (U, a) => unit(U)?.pages?.find((p) => (a.dataset?.artefact && p.artefact === a.dataset.artefact) || samePage(p.url, a.href)) ?? null;
-// The pages a page over the screens steps through, those that can be framed, and where it is among them.
-function pagedAt() {
-  const pages = (unit(paged.unit)?.pages ?? []).filter((p) => !p.tab);
-  return { pages, at: pages.findIndex((p) => samePage(p.url, paged.url)) };
-}
-
 function drawPhone() {
   document.body.classList.toggle("phone", phone());
   document.body.classList.toggle("paging", phone() && !!paged);
@@ -3699,47 +3436,32 @@ function drawPhone() {
 }
 
 function drawTabs() {
-  const u = unit(current), none = !u && !numbered().length;
+  const u = unit(current), bar = Phone.barOf(state.units, u, current);
   for (const b of $("tabs").querySelectorAll("button")) {
     if (b.dataset.screen === screen) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
-    if (b.dataset.screen !== "rail") b.disabled = none;
+    if (b.dataset.screen !== "rail") b.disabled = bar.none;
   }
-  const waiting = numbered().filter((x) => x.state === "waiting" || x.tty_job || needs(x)).length;
-  $("tabs").querySelector(".badge").textContent = waiting || "";
+  $("tabs").querySelector(".badge").textContent = bar.waiting;
   const session = $("tabs").querySelector('[data-screen="session"]');
   session.querySelector(".mark").replaceWith(markNow(u));
-  session.querySelector(".label").textContent = u?.title ?? "session";
-  session.title = u ? `session · ${u.title}` : "the first session on the rail";
-  $("tabs").querySelector(".count").textContent = u?.pages?.length ?? "";
+  session.querySelector(".label").textContent = bar.label;
+  session.title = bar.title;
+  $("tabs").querySelector(".count").textContent = bar.pages;
 }
 
 // A page's title as its line on the session page says it, where the page is loaded and lists it; else the hub's.
 function pageTitle(U, p) {
   const a = sessionDoc(U)?.querySelector(`#artefacts a[data-artefact="${CSS.escape(p.artefact)}"]`);
-  return a?.textContent.trim() || shortTitle(p);
+  return a?.textContent.trim() || titleOf(p);
 }
-
-// What a row says of a page beside its title: why it opens otherwise, and where it is.
-const pagePlace = (p) => [p.tab && "opens as a browser tab", !p.linked && "no turn links it",
-  p.artefact.includes("/agent/") ? p.artefact.split("/agent/").pop() : p.artefact].filter(Boolean).join(" · ");
 
 function drawPages() {
   const u = unit(current), list = $("pages");
-  const titles = (u?.pages ?? []).map((p) => pageTitle(u.unit, p));
-  const drawn = JSON.stringify(u ? [u.unit, u.title, where(u), u.pages, titles] : null);
+  const rows = u ? Phone.pagesList(u, (u.pages ?? []).map((p) => pageTitle(u.unit, p))) : [], drawn = JSON.stringify(rows);
   if (list.dataset.drawn === drawn) return;
   list.dataset.drawn = drawn;
-  if (!u) return list.replaceChildren();
-  const el = builder(document), pages = u.pages ?? [];
-  list.replaceChildren(
-    el("div", { className: "head" }, el("div", { className: "v-h3", textContent: u.title }),
-      el("div", { className: "v-meta", textContent: `${pages.length} page${pages.length === 1 ? "" : "s"} · ${where(u)}` })),
-    pages.length ? el("ol", {}, ...pages.map((p, i) => {
-      const row = el("button", { type: "button" }, el("b", { textContent: titles[i] }), el("span", { className: "v-meta", textContent: pagePlace(p) }));
-      row.onclick = () => (p.tab ? openAsTab(p.url) : openOnPhone(u.unit, p.url, titles[i]));
-      return el("li", {}, row);
-    })) : el("p", { className: "v-meta none", textContent: "no page yet: the pages its turns link, and those its agents open, are listed here" }));
+  list.replaceChildren(...rows.map((row) => mount(row, ({ tab, over }) => (tab ? openAsTab(tab) : openOnPhone(over.unit, over.url, over.title)))));
 }
 
 function drawPaged() {
@@ -3755,18 +3477,16 @@ function drawPaged() {
     was ? was.replaceWith(iframe) : holder.append(iframe);
     wireKeys(iframe, view);
   }
-  const { pages, at } = pagedAt();
   holder.querySelector(".title b").textContent = paged.title;
   holder.querySelector(".title .v-meta").textContent = unit(paged.unit)?.title ?? "";
-  const steps = at >= 0 && pages.length > 1;
-  holder.querySelector(".at").textContent = steps ? `${at + 1}/${pages.length}` : "";
-  for (const b of holder.querySelectorAll(".back, .next")) b.hidden = !steps;
+  const at = Phone.placeAmong(location.href, unit(paged.unit)?.pages, paged.url);
+  holder.querySelector(".at").textContent = at;
+  for (const b of holder.querySelectorAll(".back, .next")) b.hidden = !at;
 }
 
 function stepPage(by) {
-  const { pages, at } = pagedAt();
-  if (at < 0) return;
-  const next = pages[(at + by + pages.length) % pages.length];
+  const next = Phone.pageBeside(location.href, unit(paged.unit)?.pages, paged.url, by);
+  if (!next) return;
   paged = { unit: paged.unit, url: next.url, title: pageTitle(paged.unit, next) };
   history.replaceState(step(), "");
   drawPhone();
@@ -3777,17 +3497,10 @@ $("page").querySelector(".shut").onclick = () => history.back();
 $("page").querySelector(".back").onclick = () => stepPage(-1);
 $("page").querySelector(".next").onclick = () => stepPage(1);
 
-// A reload stays where the tab was. A tab opened at a unit's address starts in its session page, with the page the
-// address names over it; any other starts at the rail.
 function startPhone(arrived) {
-  const kept = !asked && history.state?.screen ? history.state : null;
-  screen = kept?.screen ?? (asked && current ? "session" : "rail");
-  paged = kept?.page ?? (arrived ? null : paged);
-  history.replaceState(step(), "");
-  if (arrived && !kept) { // a step of its own, as any page opened over a screen: ✕ goes back from it
-    paged = { unit: arrived.group, url: arrived.url, title: shortTitle(arrived) };
-    history.pushState(step(), "");
-  }
+  const steps = Phone.startsAt(history.state, current, !!asked, arrived ? { unit: arrived.group, url: arrived.url, title: titleOf(arrived) } : null);
+  steps.forEach((to, i) => history[i ? "pushState" : "replaceState"](to, ""));
+  ({ screen, page: paged } = steps.at(-1));
   drawPhone();
 }
 
@@ -3959,17 +3672,12 @@ function mayReloadTab() {
 }
 for (const type of ["input", "focusout"]) document.addEventListener(type, () => setTimeout(mayReloadTab), true); // once the focus has moved
 $("starter").addEventListener("toggle", mayReloadTab);
-// A search held, a reply being typed (its draft is kept, the keys typed during a reload are not), the start form open, words
-// only this tab holds (an answer typed in the queue, a first prompt in the form or on the row of a start under way or
-// failed), a change the hub has not answered, or a frame that says it would lose something.
 function reloadTabWouldLose() {
-  const typing = document.activeElement?.matches(".reply textarea") && document.activeElement.value;
   const frames = [...document.querySelectorAll("iframe")].some((f) => {
     try { return f.contentWindow.reloadWouldLose?.(); } catch { return false; } // a page on another origin cannot be asked
   });
-  const words = queueItems().some((i) => Q.drafts.get(i.id)?.trim()) || $("start-prompt").value.trim()
-    || [...starts.values()].some((s) => !s.error || (s.prompt.trim() && !s.kept));
-  return !!(typing || words || $("search").value || $("starter").open || [...pending].some((p) => p.answered === null || p.unsent) || frames);
+  return Events.wouldLose({ search: $("search").value, reply: document.activeElement?.matches(".reply textarea") ? document.activeElement.value : "",
+    answers: queueItems().map((i) => Q.drafts.get(i.id)), form: { open: $("starter").open, prompt: $("start-prompt").value }, starts: [...starts.values()], changes: [...pending], frames });
 }
 
 // A member of a unit the tab does not lay out, for the note an agent's open of it earns.
@@ -4068,8 +3776,7 @@ function listenTo(host) {
       }
       return refresh([...details.keys()].filter((U) => hostOf(U) === host), host);
     }
-    heard({ ...ev, ...(ev.unit && { unit: keyIn(host, ev.unit) }), ...(ev.units && { units: ev.units.map((k) => keyIn(host, k)) }),
-      ...(ev.url && { url: under(host, ev.url) }) }, host);
+    heard(Events.toldBy(net(), host, ev), host);
   };
 }
 async function heard(ev, host = home) {
@@ -4080,29 +3787,25 @@ async function heard(ev, host = home) {
   if (ev.type === "launch") return launchAt(ev);
   if (ev.type === "visit") return layOver(ev.unit.includes("/") ? hostOf(ev.unit) : null, ev);
   const inLayout = !!ws?.view(vid(ev.unit, ev.id));
-  await refresh(ev.units ?? (["added", "reopened", "listed", "close"].includes(ev.type) ? [ev.unit] : []), host);
+  await refresh(Events.changedBy(ev), host);
   if (!ws) return; // the workspace starts on what is read by then
-  // a click answered already; a hidden account's agent puts nothing over the tab
-  const hidden = (U) => hiddenAccounts.has(read.units.find((u) => u.unit === U)?.account);
-  if (ev.type === "board") return ev.by === "user" || hidden(ev.unit) ? render() : openBoard(ev.url, ev.unit, false);
+  const hidden = hiddenAccounts.has(read.units.find((u) => u.unit === ev.unit)?.account);
+  if (ev.type === "board") return Events.boardOpens(ev, hidden) ? openBoard(ev.url, ev.unit, false) : render();
   if (ev.type !== "added" && ev.type !== "reopened") return apply();
   const m = state.members.find((x) => x.group === ev.unit && x.mid === ev.id) ?? await memberOf(ev.unit, ev.id);
   if (!m) return apply();
   if (m.kind === "session") return render(); // its sidebar's, never the layout's; drawSession reloads it once rewritten
-  const here = m.group === current;
-  apply({ select: here || ev.by === "user" ? m.id : undefined });
-  const v = ws.view(m.id);
-  // an agent opening a page again has something new on it, whichever unit it is in. A page coming back from minimized
-  // is in a new frame, which loads it anew.
-  if (v && inLayout && ev.by === "agent" && ev.type === "reopened") reloadWhenFree(v.element.querySelector("iframe"));
   const own = performance.now() - (ownOpens.get(m.id) ?? -Infinity) < 5000;
   ownOpens.delete(m.id);
-  if (ev.by === "user") {
-    if (!own && !phone()) ws.focus(m.id); // a link clicked in a page, which the hub opened
-  } else if (here && v) {
-    const panel = document.querySelector(`[data-trellis-part="panel"][data-panel="${CSS.escape(v.panelId)}"]`);
+  const does = Events.arrival(ev, m, { current, title: titleOf(m), of: unit(m.group)?.title ?? m.group, own, inLayout, phone: phone() });
+  apply({ select: does.front ? m.id : undefined });
+  const v = ws.view(m.id);
+  if (v && does.reload) reloadWhenFree(v.element.querySelector("iframe"));
+  if (does.focus) ws.focus(m.id);
+  if (v && does.marked) {
+    const panel = panelElement(v.panelId);
     panel?.classList.add("arrived");
     setTimeout(() => panel?.classList.remove("arrived"), 2500);
   }
-  note(`${ev.by === "agent" ? `${unit(m.group)?.title ?? m.group} opened` : "you opened"} ${shortTitle(m)}${m.tab ? ", which refuses to be framed and is listed on its session page" : ""}${ev.by === "agent" && !here ? " (new there)" : ""}`);
+  note(does.note);
 };

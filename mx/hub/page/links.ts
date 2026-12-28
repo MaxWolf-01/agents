@@ -1,0 +1,67 @@
+// What a link clicked in a page does.
+import type { Listed } from "./contract.ts";
+import { base, hostIn, hostOf, toHost, type Net } from "./hosts.ts";
+import type { Placed } from "./rail.ts";
+
+/** A page on another origin that refuses to be framed, as its unit lists it. */
+export const refuses = (units: readonly Pick<Placed, "refusing">[], href: string, origin: string): boolean =>
+  units.some((u) => u.refusing.some((url) => new URL(url, origin).href === href));
+
+/** The page a link in one of the unit's pages goes to: by the path the session page's line names, else by its address. */
+export const samePage = (origin: string, a: string, b: string): boolean => new URL(a, origin).href.split("#")[0] === new URL(b, origin).href.split("#")[0];
+export const pageOf = (origin: string, pages: readonly Listed[] | undefined, link: { href: string; artefact?: string | undefined }): Listed | null =>
+  pages?.find((p) => (!!link.artefact && p.artefact === link.artefact) || samePage(origin, p.url, link.href)) ?? null;
+
+type Keys = Pick<MouseEvent, "ctrlKey" | "metaKey" | "shiftKey">;
+export interface Link {
+  href: string;
+  artefact?: string | undefined;
+  download: boolean;
+}
+export type LinkDo = { tab: string } | { over: Listed } | { route: string } | null;
+/** A click on a link in the page at `here`: null leaves it to the browser. `pages` is the unit's, on a phone, where one opens over the screens. */
+export function onLink(origin: string, link: Link, here: string, keys: Keys, pages: readonly Listed[] | null = null): LinkDo {
+  if (link.download || link.href.startsWith("javascript:") || link.href.split("#")[0] === here) return null; // the last a jump within the page
+  if (keys.ctrlKey || keys.metaKey || keys.shiftKey) return { tab: link.href };
+  const over = pages && pageOf(origin, pages, link);
+  return over ? { over } : { route: link.href };
+}
+
+/** The hub a link in a page of unit U goes to, and its target as that hub spells it: a peer's page is under its prefix, a file:// link is on
+ * the unit's host. */
+export function targetOf(net: Net, href: string, U: string | null): { host: string; target: string } {
+  const host = hostIn(net, href) ?? hostOf(net, U);
+  return { host, target: toHost(net, host, href.startsWith(`${net.origin}/`) ? href.slice(net.origin.length) : href) };
+}
+
+/** What the hub made of a link (POST /api/open), its unit and addresses as this tab has them. */
+export interface Opened {
+  board?: string;
+  unit?: string;
+  id?: string;
+  copy?: string;
+  error?: string;
+  tab?: string | null;
+}
+export type OpenedDo = { board: string } | { go: string } | { copy: string } | { note: string } | { over: string; of: string } | { tab: true } | null;
+export const opened = (r: Opened, U: string | null, phone: boolean): OpenedDo => r.board ? { board: r.board } : r.unit && r.unit !== U ? { go: r.unit }
+  : r.copy ? { copy: r.copy } : r.error ? { note: `not opened: ${r.error}` } : phone && r.id && r.unit ? { over: r.id, of: r.unit } : r.tab ? { tab: true } : null;
+
+/** The image a click looks at closer: one not in a link, or in a link to itself, and no icon. */
+export const lookable = (img: { src: string; width: number; height: number }, link: string | null): boolean =>
+  !!img.src && (link === null || link.split("#")[0] === img.src.split("#")[0]) && img.width >= 48 && img.height >= 48;
+
+export type LookDo = { close: true } | { keep: true } | { tab: true } | { note: string } | null;
+export function lookKey(key: string, src: string): LookDo {
+  if (key === "Escape") return { close: true };
+  if (key === "o") return { tab: true };
+  if (key !== "p") return null;
+  return src.startsWith("data:") ? { note: "the image is part of its page, with no address to keep it by; o opens it as a browser tab" } : { keep: true };
+}
+
+/** The address a browser tab opens a link by: it cannot open file:// from an http page, and the hub of the host the file is on serves the same file. */
+export function inTab(net: Net, href: string, host: string): string {
+  if (!href.startsWith("file://")) return href;
+  const { pathname, search, hash } = new URL(href);
+  return `${net.origin}${base(net, host)}/f${pathname}${search}${hash}`;
+}

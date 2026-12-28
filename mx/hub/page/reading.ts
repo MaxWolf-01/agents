@@ -40,7 +40,7 @@ export function merged(net: Net, own: Index, others: [host: string, index: Index
   const usage = new Map<string, Usage>(own.usage.map((a) => [a.account, a]));
   for (const [host, index] of others) {
     units.push(...index.units.map((u) => ({ ...hosted(net, host, u), unreachable: index.unreachable ?? null })));
-    for (const a of index.usage) if (!((usage.get(a.account)?.at ?? -Infinity) >= (a.at ?? -Infinity))) usage.set(a.account, a);
+    for (const a of index.usage) if (!usage.has(a.account) || (a.at ?? -Infinity) > (usage.get(a.account)!.at ?? -Infinity)) usage.set(a.account, a);
   }
   const every: [string, Index][] = [[net.home, own], ...others];
   return {
@@ -76,3 +76,10 @@ export function shownOf(read: Whole, details: ReadonlyMap<string, Details & { ho
     .filter((u) => u.account === null || !hidden.has(u.account)).map((u) => ({ ...details.get(u.unit), ...u }));
   return { ...read, units, members: units.flatMap((u) => ((u as Partial<Details>).members ?? []).map((m) => ({ ...m, id: vid(u.unit, m.id), mid: m.id, group: u.unit }))) };
 }
+
+/** Whether the tab lacks a unit's details as its host's index has them: it holds none, or others than the index names (a hub of another
+ * version names none, and an event `named` the unit as changed), or what was kept from before the host answered. Those `asked` for since that
+ * index are as new as it, and a unit that left the tab meanwhile lacks none. */
+export const lacks = (u: Pick<Hosted, "digest" | "unreachable"> | undefined, held: { digest?: string | null; unreachable?: unknown } | undefined,
+  { asked = 0, indexed, named }: { asked?: number | undefined; indexed: number; named: boolean }): boolean =>
+  !!u && asked <= indexed && (!held || held.digest !== u.digest || (!u.digest && named) || !!(held.unreachable && !u.unreachable));

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { index, NET, row } from "./fixtures.ts";
-import { merged, NOT_READ, visitedAt, withNumbers, shownOf } from "./reading.ts";
+import { lacks, merged, NOT_READ, visitedAt, withNumbers, shownOf } from "./reading.ts";
 
 const both = (own: object, theirs: object) => merged(NET, index([], own), [["laptop", index([], theirs)]]);
 
@@ -15,6 +15,9 @@ test("one rail holds every host's units, a peer's marked where it does not answe
 test("an account two hosts count shows the usage read last, whichever host read it", () => {
   const at = (n: number) => ({ usage: [{ account: "x", at: n }] });
   expect([both(at(1), at(2)).usage[0]!.at, both(at(2), at(1)).usage[0]!.at, both(at(1), {}).usage[0]!.at]).toEqual([2, 2, 1]);
+});
+test("an account another host alone counts shows too, though its limits were never read", () => {
+  expect(both({ usage: [{ account: "x", at: 1 }] }, { usage: [{ account: "y" }] }).usage.map((a) => a.account)).toEqual(["x", "y"]);
 });
 
 test("of two quota spenders the newer shows, and of two counts of the hours the widest, then the newer", () => {
@@ -52,4 +55,12 @@ test("a session gone to from the search that no unit holds is shown while it is 
   const details = new Map([["quiet", { ...row("quiet", { state: "ended" }), host: "pc", members: [] }]]) as any, read = merged(NET, index([row("a")]), []);
   const units = (sought: string | null) => shownOf(read, details, { hidden: new Set(), sought }).units.map((u) => [u.unit, u.found]);
   expect([units("quiet"), units(null)]).toEqual([[["a", undefined], ["quiet", true]], [["a", undefined]]]);
+});
+
+test("a unit's details are read again when the index names others, when a hub that names none says they changed, and once its host answers", () => {
+  const seen = { indexed: 5, named: false };
+  expect([lacks({ digest: "x" }, undefined, seen), lacks({ digest: "x" }, { digest: "w" }, seen), lacks({ digest: "x" }, { digest: "x", unreachable: {} }, seen),
+    lacks({} as any, {}, { ...seen, named: true })]).toEqual([true, true, true, true]);
+  expect([lacks({ digest: "x" }, { digest: "x" }, { ...seen, named: true }), lacks({} as any, {}, seen), lacks({ digest: "x", unreachable: { at: 1, why: "" } }, { digest: "x", unreachable: {} }, seen),
+    lacks({ digest: "x" }, undefined, { ...seen, asked: 6 }), lacks(undefined, undefined, seen)]).toEqual([false, false, false, false, false]);
 });
