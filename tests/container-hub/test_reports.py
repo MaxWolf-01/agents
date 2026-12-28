@@ -59,10 +59,10 @@ class Jobs:
 
     def looked(self, job: str, after: float) -> tuple[int, dict]:
         self.at(after)
-        return self.w.hub.look({"job": job})
+        return self.w.hub.reports.look({"job": job})
 
     def report(self, job: str) -> dict | None:
-        return next((r for r in self.w.hub.reports() if r["job"] == job), None)
+        return next((r for r in self.w.hub.reports.reports() if r["job"] == job), None)
 
     def said(self, job: str, *keys: str) -> list:
         return [self.report(job)[key] for key in keys]
@@ -76,7 +76,7 @@ def jobs(w: InProcess) -> Jobs:
 def test_a_report_is_each_job_whose_run_log_names_a_page_that_is_there(jobs: Jobs) -> None:
     """In the order of its group, the directory it is in past one named for a date, then its title: the page's own, less
     the date a retro ends it with."""
-    assert [(r["group"], r["title"], r["job"]) for r in jobs.w.hub.reports()] == [
+    assert [(r["group"], r["title"], r["job"]) for r in jobs.w.hub.reports.reports()] == [
         ("dashboards", "backups", jobs.BACKUPS), ("dashboards", "yapit", jobs.YAPIT), ("retro", "Repo retro: repo", jobs.RETRO),
         ("update-review", "Update review 2026-12-05: Held for you", jobs.REVIEW)]
 
@@ -144,7 +144,7 @@ def test_a_reports_page_is_served_whole_and_a_run_log_opens_nothing_else(jobs: J
     jobs.ran("sneaky", 0, page=str(secret))
     assert jobs.report("sneaky") is None, "a page a run log names that is no HTML page is no report"
     in_no_log = page(jobs.w.home / "Documents/dashboards/keybinds.html")
-    assert [jobs.w.hub.serving(path) for path in (jobs.backups, secret, in_no_log)] == ["whole", None, None]
+    assert [jobs.w.hub.serving.serving(path) for path in (jobs.backups, secret, in_no_log)] == ["whole", None, None]
 
 
 def test_a_report_named_through_a_link_is_served_and_no_link_opens_another_file(w: InProcess, jobs: Jobs) -> None:
@@ -157,6 +157,6 @@ def test_a_report_named_through_a_link_is_served_and_no_link_opens_another_file(
     for odd in (str(loop), "/x\0.html"):  # a page no file can be at is no report, and the others stay
         jobs.ran("odd", 0, page=odd)
         assert jobs.report("odd") is None and jobs.report("disk")
-    served = {job: w.hub.serving((w.home / f"boards/{job}.html").resolve()) for job in ("disk", "key")}
+    served = {job: w.hub.serving.serving((w.home / f"boards/{job}.html").resolve()) for job in ("disk", "key")}
     assert served == {"disk": "whole", "key": None}
     assert jobs.said("disk", "title") == ["disk"] and jobs.report("key") is None
