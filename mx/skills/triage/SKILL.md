@@ -5,7 +5,7 @@ description: "Triage the proposed tickets: group the pile by shared cause, decid
 
 # Triage
 
-The pile is every proposed ticket: `tracker data | jq -r '.tickets[] | select(.status == "proposed") | .slug'`, each read with `tracker context`. Read too, where they exist: the project's retro report, `retro/report.md` in its agent repo, which may already group the pile by cause; and the user's TODO files, mostly gitignored, meaning each file at the root of a repo the tracker plans named `TODO` or `todos`, in any case and with or without an extension. A TODO file is context for the calls: it may add to a proposed ticket, and no call files one from it.
+The pile is every proposed ticket: `tracker data | jq -r '.tickets[] | select(.status == "proposed") | .slug'`, each read with `tracker context`. Read too, where they exist: the project's retro report, `retro/report.md` in its agent repo, which may already group the pile by cause; and the user's TODO files, mostly gitignored, meaning each file at the root of a repo the tracker plans named `TODO` or `todos`, in any case and with or without an extension. A TODO file is context for the calls: it may add to a proposed ticket or name the cause a group shares, and no call files a ticket from it.
 
 Group the pile by shared cause, then sort each group into one of two kinds of call. The test: would the user, seeing the result, find the product doing something different or built a different way than they chose?
 

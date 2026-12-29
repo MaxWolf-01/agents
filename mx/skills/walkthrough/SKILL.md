@@ -7,7 +7,7 @@ description: "Take the user through steps only they can perform, one at a time i
 
 The conversation is the guide. You run everything a tool reaches, the user does the one thing it can't, and what you find afterwards decides the next step.
 
-1. **Prepare.** Do everything that needs no hands first. List what is left in order, with the way back for each step and which one has none. Tell them the list in a few lines, and how long they are needed.
+1. **Prepare.** Do everything that needs no hands first. List what is left in order, with the way back for each step and which one has none. Tell them the list in a few lines, and how long they are needed. Done when no step ahead of the first ask could have been yours.
 2. **Ask for one thing.** Say where, what to do, and what they will see. Where you have not seen the page or the prompt yourself, say so. A question goes to them only once you have looked for the answer: "is this key one of yours?" comes with which machine it is on and what still uses it.
 3. **Check it yourself.** Read the file, the service or the log; "done" from the user is not the check, and neither is the absence of an error. Then go to 2 with what you found.
 

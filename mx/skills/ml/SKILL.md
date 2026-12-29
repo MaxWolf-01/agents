@@ -5,7 +5,7 @@ description: "Conventions for ML projects: experiment structure, tracking, tenso
 
 # ML projects
 
-**Every result worth keeping (a figure in a paper or blog post, a table, a run you'll want to rerun or show someone) is data, and two make targets with their flags frozen inside: one runs the experiment and writes the data, the other draws the figure or table from it.** Reproduction is a clone, `make install` and `make results-2a figure-2a`; redrawing is `make figure-2a` alone, on any host, in seconds:
+**Every result worth keeping (a figure in a paper or blog post, a table, a run you'll want to rerun or show someone) is data, and two make targets with their flags frozen inside: one runs the experiment and writes the data, the other draws the figure or table from it.** Reproduction is the hardware, a clone, `make install` and `make results-2a figure-2a`; redrawing is `make figure-2a` alone, on any host, in seconds:
 
 ```make
 results-2a:

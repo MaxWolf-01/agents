@@ -25,7 +25,7 @@ What each kind reads is in `retro --help`; the vocabulary is `GLOSSARY.md`'s, un
 
 ## The nightly check
 
-Two nightly timers in max's dotfiles run the retros on the laptop: `workflow-retro` the workflow retro, and `repo-retros` each project on its list, which `workflow-retro --help`, in mx's `services/`, describes.
+Two nightly timers in max's dotfiles run the retros on the laptop: `workflow-retro` runs the workflow retro, and `repo-retros` runs one for each project on its list. `workflow-retro --help`, in mx's `services/`, describes that list.
 `retro --help` says when a gated run is due, and `placed.py` how its stages run on a worker host.
 
 ## The parts
