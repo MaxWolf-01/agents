@@ -1,6 +1,9 @@
 """The landscape of the work: its last drawing, the drawing under way, and what the user looks at on it."""
 
+import contextlib
 import json
+import os
+import signal
 import subprocess
 import threading
 import urllib.parse
@@ -16,10 +19,17 @@ from .units import Units
 
 DRAWS = BIN.parent / "landscape" / "draw_landscape.py"
 """The command that draws it, in a process of its own: what it reckons would hold up every answer of the hub's."""
-ASKED = ("unit", "session", "title", "state", "dismissed", "board", "asks", "worked_on", "repo", "project", "status_line", "started", "last")
+ASKED = ("unit", "session", "title", "state", "dismissed", "board", "asks", "worked_on", "repo", "project", "account", "cwd", "status_line", "started", "last")
 """What the drawing asks of a unit, beside where its session page is."""
-VIEW = {"view": str, "show": list, "ask": str, "height": str, "colour": str, "size": str, "selected": str, "thread": str, "back": str, "still": str, "time": str}
-"""What the state of the view holds, as the page's address does, and how each is given."""
+MEASURES = ("height", "colour", "size")
+VIEW = {
+    "view": ("land", "hour"), "show": list, "ask": ("quiet", "waiting", "pressing", "spent", "alive"),
+    "height": ("priority", "urgency", "yours", "debt", "agents", "lately", "quiet", "age"),
+    "colour": ("urgency", "priority", "who", "quiet", "lately", "agents", "yours", "age"),
+    "size": ("yours", "agents", "lately", "priority", "quiet", "same"),
+    "selected": str, "thread": str, "back": ("1h", "12h", "1d", "3d", "1w", "2w", "ever"), "still": ("3", "7", "14", "30", "60"), "time": str,
+}
+"""What the state of the view holds, as the page's address does: the words each may be, or the type of one that is free."""
 
 
 class Landscape:
@@ -73,31 +83,40 @@ class Landscape:
 
     def run(self, asked: bytes) -> bytes:  # pragma: no cover: test_the_landscape_page has a drawing made and has one fail
         """The drawing, as the command prints it. Raises where it fails."""
+        command = ["nice", "-n", "10", str(DRAWS), "--last", str(self.drawn), "--names", str(self.names)]
+        run = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=git_env(), start_new_session=True)
         try:
-            return printed(subprocess.run(["nice", "-n", "10", str(DRAWS), "--last", str(self.drawn), "--names", str(self.names)], input=asked,
-                                          capture_output=True, check=False, timeout=self.LONGEST, env=git_env()))
+            said, wrong = run.communicate(asked, self.LONGEST)
         except subprocess.TimeoutExpired as e:
             raise RuntimeError(f"it took over {self.LONGEST:.0f} s") from e
+        finally:  # `uv run` leads the group, and the program it starts would outlive it
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(run.pid, signal.SIGKILL)
+        return printed(subprocess.CompletedProcess(command, run.returncode, said, wrong))
 
     def look(self, body: dict) -> tuple[int, dict]:
         """The view moved: by the user on the page `by` names, or, with no `by`, by whoever sets it on the open pages.
-        What `view` leaves out stays as it is, and null puts it back to what an address without it opens."""
-        moved = body["view"]
-        if wrong := [key for key, value in moved.items() if key not in VIEW or not isinstance(value, VIEW[key] | None)]:
-            return 400, {"error": f"the view holds no such {', '.join(wrong)}: it is {', '.join(f'{key} ({kind.__name__})' for key, kind in VIEW.items())}"}
+        What `view` leaves out stays as it is, but a question comes with its own measures, and null puts it back to what an address
+        without it opens."""
+        moved = dict(body["view"])
+        if wrong := [key for key, value in moved.items() if key not in VIEW or value is not None and not fits(value, VIEW[key])]:
+            return 400, {"error": f"the view holds no such {', '.join(wrong)}: it is {', '.join(f'{key} ({worded(kind)})' for key, kind in VIEW.items())}"}
         with self.lock:
-            self.view = {key: value for key, value in {**self.view, **moved}.items() if value is not None}
-        self.tell({"type": "landscape-view", "view": moved, "by": body.get("by")})
+            stays = {key: value for key, value in self.view.items() if not (moved.get("ask") and key in MEASURES)}
+            self.view = {key: value for key, value in {**stays, **moved}.items() if value is not None}
+        self.kept.broadcast({"type": "landscape-view", "view": moved, "by": body.get("by")}, pages=True)
         return 200, self.state()
 
     def tell_drawing(self) -> None:
-        self.tell({"type": "landscape", "drawing": self.drawing, "failed": self.failed})
+        self.kept.broadcast({"type": "landscape", "drawing": self.drawing, "failed": self.failed}, pages=True)
 
-    def tell(self, event: dict) -> None:
-        with self.kept.lock:
-            listening = self.kept.listeners + self.kept.page_listeners
-        for q in listening:
-            q.put(event)
+
+def fits(value: object, kind: type | tuple[str, ...]) -> bool:
+    return isinstance(value, kind) if isinstance(kind, type) else value in kind
+
+
+def worded(kind: type | tuple[str, ...]) -> str:
+    return kind.__name__ if isinstance(kind, type) else ", ".join(kind)
 
 
 def printed(run: subprocess.CompletedProcess[bytes]) -> bytes:

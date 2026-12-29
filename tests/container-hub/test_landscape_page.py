@@ -15,8 +15,8 @@ import pytest
 
 import browsing
 from check import free_port
-from fakes import Hub, InProcess, World, page, process_kept, started, with_trellis
-from hub.landscape import printed
+from fakes import Hub, InProcess, World, page, process_kept, request, started, with_trellis
+from hub.landscape import VIEW, printed
 from hub_checks import ORCHESTRATOR, TREE
 
 
@@ -28,7 +28,9 @@ class Drawings:
         self.of.run = self.run
         self.ends: queue.Queue = queue.Queue()
         self.heard: queue.Queue = queue.Queue()
+        self.heard_in_the_tab: queue.Queue = queue.Queue()
         w.hub.kept.page_listeners.append(self.heard)
+        w.hub.kept.listeners.append(self.heard_in_the_tab)
 
     def run(self, asked: bytes) -> bytes:
         self.asked.append(json.loads(asked))
@@ -38,7 +40,12 @@ class Drawings:
         return said
 
     def told(self) -> dict:
-        return self.heard.get(timeout=30)
+        """What a page of it hears next, as a hub tab does."""
+        event = self.heard.get(timeout=30)
+        while (tab := self.heard_in_the_tab.get(timeout=30))["type"] != event["type"]:
+            pass  # a hub tab hears of its units too
+        assert tab == event
+        return event
 
     def drawn(self, says: bytes | Exception) -> dict:
         """A drawing made from its start to its end; what the pages are told last."""
@@ -57,8 +64,14 @@ def drawings(w: InProcess) -> Drawings:
     return Drawings(w)
 
 
+def test_a_hub_nobody_opened_it_on_draws_nothing(drawings: Drawings) -> None:
+    drawings.w.registered(ORCHESTRATOR)
+    drawings.w.clock.tick(86400)
+    drawings.w.rail()
+    assert (drawings.of.state()["drawing"], drawings.asked) == (False, [])
+
+
 def test_a_drawing_is_made_as_the_page_opens_and_the_pages_hear_of_its_start_and_its_end(drawings: Drawings) -> None:
-    assert (drawings.of.state()["drawing"], drawings.asked) == (False, []), "a hub nobody opened it on draws nothing"
     assert drawings.of.open() == (200, {"drawing": True, "failed": "", "view": {}})
     assert drawings.told() == {"type": "landscape", "drawing": True, "failed": ""}
     drawings.of.open()  # a second page
@@ -120,7 +133,12 @@ def test_the_view_is_what_was_set_last_and_every_listener_hears_what_moved_and_b
         {"type": "landscape-view", "view": {"selected": None, "show": ["alpha:csv-import"]}, "by": None}]
 
 
-@pytest.mark.parametrize("view", [{"zoom": "2"}, {"show": "alpha:csv-import"}, {"selected": 3}])
+def test_a_question_set_after_measures_of_ones_own_comes_with_its_own(drawings: Drawings) -> None:
+    drawings.of.look({"view": {"height": "agents", "colour": "priority", "size": "same", "selected": "alpha:map-columns"}})
+    assert drawings.of.look({"view": {"ask": "waiting"}})[1]["view"] == {"ask": "waiting", "selected": "alpha:map-columns"}
+
+
+@pytest.mark.parametrize("view", [{"zoom": "2"}, {"show": "alpha:csv-import"}, {"height": "presing"}])
 def test_a_view_no_address_can_hold_is_refused_and_moves_nothing(drawings: Drawings, view: dict) -> None:
     code, said = drawings.of.look({"view": {"ask": "quiet", **view}})
     assert (code, next(iter(view)) in said["error"]) == (400, True)
@@ -148,60 +166,79 @@ with sync_playwright() as pw:
     browser = pw.chromium.launch()
     errors = []
 
-    def opened(address, of=browser, **how):
-        page = of.new_context(**{"viewport": {"width": 1300, "height": 850}, **how}).new_page()
-        page.on("pageerror", lambda e: errors.append(str(e)))
+    def opened(address, said=errors, **how):
+        page = browser.new_context(**{"viewport": {"width": 1300, "height": 850}, "reduced_motion": "reduce", **how}).new_page()
+        page.on("pageerror", lambda e: said.append(str(e)))
         page.goto(origin + address)
         return page
 
+    title = lambda page: page.locator("#side h2").inner_text()
     heads = lambda page, text: page.wait_for_function("(t) => document.querySelector('#side h2')?.textContent === t", arg=text)
     counts = lambda page, n: page.wait_for_function("(n) => tickets.length === n", arg=n)
     held = lambda page: dict(part.split("=") for part in page.evaluate("decodeURIComponent(location.search.slice(1))").split("&"))
+    asks = lambda page: page.locator("#picks .pill[aria-pressed=true]").inner_text()
+    camera = lambda page: page.evaluate("[cam.x, cam.y, cam.k]")
+
+    def press(page, *keys):
+        for key in keys:
+            page.keyboard.press(key)
 
     page = opened("/landscape")
+    press(page, "v")
+    seen["with nothing drawn yet an hour buys no NaN"] = "NaN" not in title(page)
+    press(page, "v")
     counts(page, 9)
     seen["the first drawing lands on the page that asked for it"] = page.locator("#when").inner_text().strip() != ""
+    seen["the view's words are the page's"] = page.evaluate("({ ask: Object.keys(ASK), ...MAY, back: Object.keys(BACK), still: Object.keys(STILL) })")
 
-    page.keyboard.press("f")
+    press(page, "f")
     page.keyboard.type("restore drill")
-    page.keyboard.press("Enter")
-    heads(page, "Restore drill")
-    page.keyboard.press("Escape")
-    page.keyboard.press("f")
-    page.keyboard.type("restore drill")
-    page.keyboard.press("Enter")
+    press(page, "Enter", "Enter")
     heads(page, "Restore drill")
     seen["what the user selects is in the address and heard over the hub"] = [held(page)["selected"], asked("/api/landscape")["view"]["selected"]]
+    page.click("#side button.thread")
+    seen["a thread opened out of a find empties the box"] = page.input_value("#find")
+    press(page, "f")
+    page.keyboard.type("restore drill")
+    seen["a find lets go of the thread"] = "thread" in held(page)
+    press(page, "Enter", "Enter")
+    heads(page, "Restore drill")
 
     page.click("[data-act=more]")
     page.click("[data-act=more]")
-    page.wait_for_timeout(600)  # the picture's own flight
-    near = page.evaluate("cam.k")
+    near = camera(page)
     (tickets / "offsite-copy.md").write_text((tickets / "restore-drill.md").read_text().replace("Restore drill", "Offsite copy"))
     drawn_anew()
     counts(page, 10)
-    seen["a new drawing is swapped in under the zoom and the selection"] = [page.evaluate("cam.k") == near, page.locator("#side h2").inner_text(), held(page)["selected"]]
+    seen["a new drawing is swapped in under the zoom and the selection"] = [camera(page) == near, title(page), held(page)["selected"]]
 
-    asked("/api/landscape/view", {"view": {"selected": "lamp:keymap-layers", "ask": "quiet"}})
+    asked("/api/landscape/view", {"view": {"selected": "lamp:keymap-layers", "ask": "pressing"}})
     heads(page, "Keymap layers")
-    seen["a view set over the hub shows on the open page"] = [held(page)["ask"], page.locator("#picks .pill[aria-pressed=true]").inner_text()]
+    seen["a view set over the hub shows on the open page"] = [held(page)["ask"], asks(page)]
+    seen["what a ticket is tied to"] = page.locator("#side .local [data-tie]").all_inner_texts()
+    press(page, "Escape", "v")
+    seen["an hour of the user's"] = [held(page)["view"], title(page), page.locator("#side .r[data-id]").all_inner_texts()]
+    press(page, "v", "5")
+    seen["a digit asks its question"] = [held(page)["view"], held(page)["ask"]]
 
     (state / "landscape-names.json").write_text("{not json")
     drawn_anew()
     page.wait_for_function("document.querySelector('#when').textContent.includes('failed')")
-    late = opened("/landscape?ask=quiet&selected=lamp:keymap-layers")
-    heads(late, "Keymap layers")
+    late = opened("/landscape?ask=spent&selected=lamp:vocoder-pitch")
+    heads(late, "Vocoder pitch")
     late.wait_for_function("document.querySelector('#when').textContent.includes('failed')")
     seen["a drawing that fails says so and the last one stays"] = [page.evaluate("tickets.length"), late.evaluate("tickets.length"), "JSONDecodeError" in late.locator("#when").get_attribute("data-tip")]
-    seen["an address opens what it holds"] = [late.locator("#picks .pill[aria-pressed=true]").inner_text(), late.locator("#side h2").inner_text()]
+    seen["an address opens what it holds"] = asks(late)
+    late = opened("/landscape?height=agents&colour=priority&size=same&show=lamp:restore-drill,lamp:mel-spectrogram")
+    heads(late, "2 things shown")
+    seen["measures and what is shown too"] = [late.locator("#legend select").evaluate_all("(all) => all.map((s) => s.value)"), late.locator("#side .r").count(), late.locator("#picks .pill[aria-pressed=true]").count()]
     (state / "landscape-names.json").unlink()
 
-    (state / "landscape.json").write_text('{"at": 1, "things": [{}]}')
+    (state / "landscape.json").write_text('{"at": 1, "things": [{"id": "lamp:restore-drill", "at": [0, 0], "thread": 0}]}')
     os.utime(state / "landscape.json", (time.time() - 100,) * 2)
-    old = opened("/landscape")
+    old = opened("/landscape", said=[])
     counts(old, 10)
-    seen["a last drawing the page cannot read is replaced"] = True
-    errors.clear()  # what the page said of that one
+    seen["a last drawing the page cannot read is replaced"] = asked("/api/landscape")["failed"]
 
     shades = {}
     for scheme in ("light", "dark"):
@@ -257,6 +294,9 @@ def test_the_landscape_page(tmp_path: Path) -> None:
         for slug in SLUGS:
             path = agent / "tickets" / f"{slug}.md"
             path.write_text(path.read_text().replace(f"# {slug}\n", f"# {slug.replace('-', ' ').capitalize()}\n"))
+        for slug, says in {"mel-spectrogram": "status: review\n", "chord-modifier": "status: open\nblocked-by: [keymap-layers]\n"}.items():
+            path = agent / "tickets" / f"{slug}.md"
+            path.write_text(path.read_text().replace("status: open\n", says))
         made.commit(agent, "title the tickets", "tickets")
         page(agent / "board.html")
     with_trellis(made.home)
@@ -266,6 +306,7 @@ def test_the_landscape_page(tmp_path: Path) -> None:
     running = subprocess.Popen(["sleep", "600"], env=hub.env)
     made.registered(ORCHESTRATOR, pid=running.pid, started=started(running.pid), name="Tending the lamp", at=time.time())
     try:
+        request(port, "POST", "/api/open", {"target": str(agent / "tickets/restore-drill.md"), "session": ORCHESTRATOR})  # which puts the session in the tracker
         seen = browsing.run(["probe", f"http://127.0.0.1:{port}", tmp_path / "desk/state", agent / "tickets", ORCHESTRATOR], code=PROBE, timeout=150, env=dict(os.environ))
     finally:
         running.kill()
@@ -273,13 +314,21 @@ def test_the_landscape_page(tmp_path: Path) -> None:
         hub.stop()
     assert seen.returncode == 0, seen.stderr[-3000:] + hub.log.read_text()[-2000:]
     assert json.loads(seen.stdout) == {
+        "with nothing drawn yet an hour buys no NaN": True,
         "the first drawing lands on the page that asked for it": True,
+        "the view's words are the page's": {key: [*VIEW[key]] for key in ("ask", "height", "colour", "size", "back", "still")},
         "what the user selects is in the address and heard over the hub": ["lamp:restore-drill"] * 2,
+        "a thread opened out of a find empties the box": "",
+        "a find lets go of the thread": False,
         "a new drawing is swapped in under the zoom and the selection": [True, "Restore drill", "lamp:restore-drill"],
-        "a view set over the hub shows on the open page": ["quiet", "Untouched"],
+        "a view set over the hub shows on the open page": ["pressing", "What is pressing?"],
+        "what a ticket is tied to": ["Chord modifier"],
+        "an hour of the user's": ["hour", "1 h buys 100% of what waits on you", ["Mel spectrogram\nP2, 20 min"]],
+        "a digit asks its question": ["land", "alive"],
         "a drawing that fails says so and the last one stays": [10, 10, True],
-        "an address opens what it holds": ["Untouched", "Keymap layers"],
-        "a last drawing the page cannot read is replaced": True,
+        "an address opens what it holds": "Where do agents work?",
+        "measures and what is shown too": [["agents", "priority", "same"], 2, 0],
+        "a last drawing the page cannot read is replaced": "",
         "light at 390 px runs off no side": 390,
         "dark at 390 px runs off no side": 390,
         "day and night differ": True,

@@ -33,7 +33,7 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 4px; padd
 #left { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; min-height: 0; min-width: 0; }
 main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(26rem, 34vw, 36rem); min-height: 0; }
 #view { position: relative; overflow: hidden; touch-action: none; min-height: 0; } #view canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; } #view.drag canvas { cursor: grabbing; } #view.on canvas { cursor: pointer; }
-#view.hour .zoom { bottom: 56px; } .zoom { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 2px; background: var(--ground); border: 1px solid var(--edge); border-radius: var(--radius); }
+#view.hour .zoom { bottom: 56px; } .zoom { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 2px; background: var(--over); border: 1px solid var(--edge); border-radius: var(--radius); }
 #legend { display: flex; flex-wrap: wrap; gap: 8px 26px; align-items: center; padding: 10px 20px; border-top: 1px solid var(--edge); font-size: 14px; line-height: 1.35; } .ch { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 #legend label { color: var(--muted); } #legend select { appearance: none; background: transparent; color: var(--strong); border: 0; border-bottom: 1px solid var(--edge); padding: 1px 2px; font: 14px/1.35 var(--font-body); cursor: pointer; } #legend select:hover { border-color: var(--accent); color: var(--accent); } #legend option { background: var(--ground); color: var(--body); }
 .spans { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px 26px; } .spans:empty { display: none; } .spans .pill { font-size: 13.5px; padding: 1px 10px; }
@@ -54,7 +54,7 @@ dl.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap:
 .local .side { display: grid; gap: 9px; } .local .up, .local .me { grid-column: me; } .local .left { grid-column: left; } .local .right { grid-column: right; } .local .down { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 30px; padding-left: 16px; }
 .g > span { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; } .g { position: relative; display: block; box-sizing: border-box; width: 100%; padding: 6px 9px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--ground); font-size: 13.5px; line-height: 1.28; overflow-wrap: anywhere; } button.g:hover, .g.at { border-color: var(--accent); color: var(--strong); } .g.at { box-shadow: inset 3px 0 0 var(--accent); } .g.this { border-color: var(--strong); color: var(--strong); font-weight: 600; } .g small { display: block; font: 400 11.5px/1.4 var(--font-mono); color: var(--muted); } .local .cap { font-size: 13px; color: var(--muted); line-height: 1.3; }
 .times { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 14px 0 0; }
-#tip { position: fixed; z-index: 20; max-width: 22em; padding: 6px 11px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--ground); font-size: 14px; line-height: 1.4; pointer-events: none; } #tip:empty { display: none; } #tip small { display: block; color: var(--muted); font-size: 13px; }
+#tip { position: fixed; z-index: 20; max-width: 22em; padding: 6px 11px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--over); font-size: 14px; line-height: 1.4; pointer-events: none; } #tip:empty { display: none; } #tip small { display: block; color: var(--muted); font-size: 13px; }
 .tools { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; } #picks { display: contents; } #finder { display: contents; }
 :root[data-theme=night] .sun, :root[data-theme=day] .moon { display: none; }
 @media (max-width: 900px) { body { overflow: auto; height: auto; } main { grid-template-columns: minmax(0, 1fr); grid-template-rows: 72vh auto; } aside { border-left: 0; border-top: 1px solid var(--edge); padding: 18px 18px 40px; overflow: visible; } .gap { width: 0; } }
@@ -103,6 +103,7 @@ const ICON = {
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   plus: '<path d="M5 12h14M12 5v14"/>',
   minus: '<path d="M5 12h14"/>',
+  more: '<path d="m6 9 6 6 6-6"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   fit: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
   pen: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
@@ -159,6 +160,15 @@ const MIN = { XS: 10, S: 20, M: 60, L: 240, XL: 600 },
   long = (m) => (m < 60 ? `${Math.round(m)} min` : m < 6000 ? `${+(m / 60).toFixed(m < 600 ? 1 : 0)} h` : `${Math.round(m / 60)} h`),
   since = (d) => (d < 1 ? "today" : n(Math.round(d), "day")),
   ago = (d) => (d < 1 ? "today" : `${since(d)} ago`);
+const YOURS = {
+  name: "your time",
+  of: (x) => (x.size ? MIN[x.size] : null),
+  at: (m) => Math.log(m / 10) / Math.log(60),
+  high: (m) => m,
+  say: long,
+  heap: (v) => `${long(v)} close together`,
+  ends: ["10 min", "10 h"],
+};
 const DIM = {
   priority: {
     name: "priority",
@@ -178,23 +188,11 @@ const DIM = {
     heap: (v) => `as much as ${n(Math.max(1, Math.round(v / 3)), "very urgent thing")} close together`,
     ends: ["can wait", "now"],
   },
-  yours: {
-    name: "your time",
-    of: (x) => (x.size ? MIN[x.size] : null),
-    at: (m) => Math.log(m / 10) / Math.log(60),
-    high: (m) => m,
-    say: long,
-    heap: (v) => `${long(v)} close together`,
-    ends: ["10 min", "10 h"],
-  },
+  yours: YOURS,
   debt: {
+    ...YOURS,
     name: "your time, where it waits on you",
     of: (x) => (x.size && x.yours ? MIN[x.size] : null),
-    at: (m) => Math.log(m / 10) / Math.log(60),
-    high: (m) => m,
-    say: long,
-    heap: (v) => `${long(v)} close together`,
-    ends: ["10 min", "10 h"],
   },
   agents: {
     name: "agents' time",
@@ -354,6 +352,8 @@ const held = () => ({
   back: spans().includes("back") ? S.back : null,
   still: spans().includes("still") ? String(S.still) : null,
 });
+// A view with what moved laid over it: a question comes with its own measures.
+const onto = (v, moved) => ({ ...v, ...(moved.ask && { height: null, colour: null, size: null }), ...moved });
 let cam = { x: 0, y: 0, k: 1 },
   k0 = 1,
   hot = null,
@@ -574,32 +574,86 @@ const kin = (x) =>
     : [];
 const litUp = () => new Set(S.show.map((id) => X.get(id)).map((x) => x.in ?? x.id)); // a question or a step lights its session
 const matched = (x) => label(x).toLowerCase().includes(S.find.toLowerCase()) || x.id.includes(S.find.toLowerCase());
-function place(near, lit) {
-  const z = cam.k / k0,
-    cells = new Map(),
-    C = 64,
-    put = [],
-    size = 13.5;
-  const over = (a, list) => list.some((b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h),
-    cellsOf = (a) => {
+// The labels of the map, on a canvas cut into cells: what lies in one, a dot or a label put there, is found by it.
+const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+function shelves() {
+  const labels = new Map(),
+    dots = new Map(),
+    cellsOf = (a, C = 64) => {
       const r = [];
       for (let i = Math.floor(a.x / C); i <= (a.x + a.w) / C; i++) for (let j = Math.floor(a.y / C); j <= (a.y + a.h) / C; j++) r.push(`${i},${j}`);
       return r;
-    };
-  const free = (a) => !cellsOf(a).some((c) => over(a, cells.get(c) ?? [])),
-    keep = (a) => cellsOf(a).forEach((c) => (cells.get(c) ?? cells.set(c, []).get(c)).push(a));
-  const dots = new Map();
+    },
+    among = (shelf, a) => new Set(cellsOf(a).flatMap((c) => (shelf.get(c) ?? []).filter((b) => overlaps(a, b)))),
+    put = (shelf, a) => cellsOf(a).forEach((c) => (shelf.get(c) ?? shelf.set(c, []).get(c)).push(a));
   for (const x of solid) {
     const p = land.p.get(x.id),
-      r = radius(x) + 1.5,
-      a = { x: p[0] * cam.k - r, y: p[1] * cam.k - r, w: 2 * r, h: 2 * r, of: x.thread };
-    for (const c of cellsOf(a)) (dots.get(c) ?? dots.set(c, []).get(c)).push(a);
+      r = radius(x) + 1.5;
+    put(dots, { x: p[0] * cam.k - r, y: p[1] * cam.k - r, w: 2 * r, h: 2 * r, of: x.thread });
   }
-  const covers = (a) => {
-    const seen = new Set();
-    for (const c of cellsOf(a)) for (const b of dots.get(c) ?? []) if (over(a, [b])) seen.add(b);
-    return seen;
-  };
+  return { free: (a) => !among(labels, a).size, keep: (a) => put(labels, a), covers: (a) => among(dots, a) };
+}
+// A thread's name goes where it covers least and its own hill is the nearest one; then each is tried again against where the others landed.
+function threadNames({ free, covers }) {
+  const z = cam.k / k0,
+    small = view.clientWidth < 620,
+    fs = small ? 13.5 : z < 1.6 ? 15.5 : z < 2.6 ? 17 : 15.5,
+    whole = fitted(land.box),
+    inside = (x, w) => z > 1.2 || (x >= 6 && x + w <= view.clientWidth - 6);
+  const gap = (a, t) => Math.hypot(Math.max(a.x - t.x * cam.k, 0, t.x * cam.k - a.x - a.w), Math.max(a.y - t.y * cam.k, 0, t.y * cam.k - a.y - a.h)),
+    face = (t) => `${t.bare ? 400 : 600} ${fs}px Newsreader`,
+    lh = fs * 1.14,
+    pad = small ? 3 : 5;
+  const tries = [...land.threads].sort((a, b) => b.xs.length - a.xs.length).map((t) => {
+    const xs = t.xs.map((x) => land.p.get(x.id)[0]),
+      ys = t.xs.map((x) => land.p.get(x.id)[1]),
+      [west, east, up, down] = [Math.min(...xs) - t.x, Math.max(...xs) - t.x, Math.min(...ys) - t.y, Math.max(...ys) - t.y].map((v) => v * cam.k),
+      font = face(t),
+      { rows, w } = wrap(t.name, font, small ? 118 : z < 1.6 ? 145 : 170, 3),
+      h = rows.length * lh;
+    const spots = [up - h - 8, up - h * 0.4, up * 0.5 - h / 2, -h / 2, down * 0.5 - h / 2, down - h * 0.6, down + 8]
+      .flatMap((y) => [-w / 2, -w * 0.85, -w * 0.15].map((x) => [x, y, "c"]))
+      .concat(
+        [-h / 2, up * 0.5 - h / 2, down * 0.5 - h / 2].flatMap((y) => [
+          [east + 12, y, "l"],
+          [west - 12 - w, y, "r"],
+        ]),
+      );
+    return {
+      t,
+      now: null,
+      of: spots
+        .filter(([x]) => inside(whole.x + t.x * whole.k + x, w))
+        .map(([x, y, al]) => {
+          const a = { x: t.x * cam.k + x - pad, y: t.y * cam.k + y - pad, w: w + 2 * pad, h: h + 2 * pad },
+            own = gap(a, t),
+            other = Math.min(1e9, ...land.threads.map((o) => (o === t ? 1e9 : gap(a, o))));
+          const dotsUnder = sum([...covers(a)], (d) => (d.of === t.id ? 0.5 : 1.3)),
+            strayed = own / 30,
+            readsAsAnother = other < own * 1.3 ? 6 + (own * 1.3 - other) / 8 : 0;
+          return {
+            a,
+            c: dotsUnder + strayed + readsAsAnother,
+            put: { thread: t.id, bare: t.bare, kind: "thread", rows, font, lh, w, al, x: a.x + pad, y: a.y + pad },
+          };
+        })
+        .filter((o) => free(o.a))
+        .sort((a, b) => a.c - b.c),
+    };
+  });
+  for (let pass = 0; pass < 4; pass++)
+    for (const o of tries) {
+      const rest = tries.filter((q) => q !== o && q.now).map((q) => q.now.a);
+      o.now = o.of.find((c) => !rest.some((b) => overlaps(c.a, b))) ?? null;
+    }
+  return tries.filter((o) => o.now).map((o) => o.now);
+}
+function place(near, lit) {
+  const z = cam.k / k0,
+    put = [],
+    size = 13.5,
+    shelf = shelves(),
+    { free, keep, covers } = shelf;
   const add = (text, font, lh, px, spots, max, extra) => {
     const t = wrap(text, font, extra.width, extra.lines),
       h = t.rows.length * lh;
@@ -643,60 +697,10 @@ function place(near, lit) {
     title(X.get(S.sel), { force: true, strong: true });
     for (const i of near) if (i !== S.sel && land.p.has(i)) title(X.get(i), { near: true, max: 1 });
   }
-  const named = [...land.threads].sort((a, b) => b.xs.length - a.xs.length),
-    small = view.clientWidth < 620,
-    fs = small ? 13.5 : z < 1.6 ? 15.5 : z < 2.6 ? 17 : 15.5,
-    whole = fitted(land.box),
-    inside = (x, w) => z > 1.2 || (x >= 6 && x + w <= view.clientWidth - 6);
-  // a thread's name goes where it covers least and its own hill is the nearest one; then each is tried again against where the others landed
-  const gap = (a, t) => Math.hypot(Math.max(a.x - t.x * cam.k, 0, t.x * cam.k - a.x - a.w), Math.max(a.y - t.y * cam.k, 0, t.y * cam.k - a.y - a.h)),
-    face = (t) => `${t.bare ? 400 : 600} ${fs}px Newsreader`,
-    lh = fs * 1.14,
-    pad = small ? 3 : 5;
-  const tries = named.map((t) => {
-    const xs = t.xs.map((x) => land.p.get(x.id)[0]),
-      ys = t.xs.map((x) => land.p.get(x.id)[1]),
-      [west, east, up, down] = [Math.min(...xs) - t.x, Math.max(...xs) - t.x, Math.min(...ys) - t.y, Math.max(...ys) - t.y].map((v) => v * cam.k),
-      font = face(t),
-      { rows, w } = wrap(t.name, font, small ? 118 : z < 1.6 ? 145 : 170, 3),
-      h = rows.length * lh;
-    const spots = [up - h - 8, up - h * 0.4, up * 0.5 - h / 2, -h / 2, down * 0.5 - h / 2, down - h * 0.6, down + 8]
-      .flatMap((y) => [-w / 2, -w * 0.85, -w * 0.15].map((x) => [x, y, "c"]))
-      .concat(
-        [-h / 2, up * 0.5 - h / 2, down * 0.5 - h / 2].flatMap((y) => [
-          [east + 12, y, "l"],
-          [west - 12 - w, y, "r"],
-        ]),
-      );
-    return {
-      t,
-      now: null,
-      of: spots
-        .filter(([x]) => inside(whole.x + t.x * whole.k + x, w))
-        .map(([x, y, al]) => {
-          const a = { x: t.x * cam.k + x - pad, y: t.y * cam.k + y - pad, w: w + 2 * pad, h: h + 2 * pad },
-            own = gap(a, t),
-            other = Math.min(1e9, ...land.threads.map((o) => (o === t ? 1e9 : gap(a, o))));
-          return {
-            a,
-            c: sum([...covers(a)], (d) => (d.of === t.id ? 0.5 : 1.3)) + own / 30 + (other < own * 1.3 ? 6 + (own * 1.3 - other) / 8 : 0),
-            put: { thread: t.id, bare: t.bare, kind: "thread", rows, font, lh, w, al, x: a.x + pad, y: a.y + pad },
-          };
-        })
-        .filter((o) => free(o.a))
-        .sort((a, b) => a.c - b.c),
-    };
-  });
-  for (let pass = 0; pass < 4; pass++)
-    for (const o of tries) {
-      const rest = tries.filter((q) => q !== o && q.now).map((q) => q.now.a);
-      o.now = o.of.find((c) => !over(c.a, rest)) ?? null;
-    }
-  for (const o of tries)
-    if (o.now) {
-      keep(o.now.a);
-      put.push(o.now.put);
-    }
+  for (const { a, put: name } of threadNames(shelf)) {
+    keep(a);
+    put.push(name);
+  }
   if (z > 1.5 && !near) {
     const rank = solid
         .filter(lit)
@@ -1131,13 +1135,14 @@ const STATE = {
   proposed: "an idea",
   idle: "open, quiet",
   busy: "at work",
+  waiting: "blocked at a prompt",
   asked: "asked in a session",
   wait: "a step that waits",
   next: "a next step",
   doing: "under way",
 };
 const back = () =>
-  act("back", `${icon("back")}${S.hist.length ? "Back" : S.view === "hour" ? "What the time buys" : "All threads"}`, { cls: "back" });
+  act("back", `${icon("back")}${S.hist.length ? "Back" : S.view === "hour" ? "What the time buys" : "All threads"}`, { cls: "back", tip: "Back to where you came from" });
 
 function local(x) {
   const pre = before(x.id).map((i) => X.get(i)),
@@ -1154,7 +1159,7 @@ function local(x) {
       return `<button class="g" data-act="sel" data-id="${esc(y.id)}" data-tie><span>${y.t}</span>${post.includes(y) && k ? `<small>and ${k} behind it</small>` : y.kind === "session" ? "<small>session</small>" : ""}</button>`;
     },
     some = S.all ? down : down.slice(0, 6);
-  return `<h3>What it is tied to</h3><div class="local" style="grid-template-columns:${pre.length ? "[left] minmax(0, 1fr) " : ""}[me] minmax(0, 1fr)${post.length ? " [right] minmax(0, 1fr)" : ""}"><svg></svg>${up.length ? `<div class="up side" data-w="up">${up.map(box).join("")}</div>` : ""}${pre.length ? `<div class="left side" data-w="left"><span class="cap">Has to come first</span>${pre.map(box).join("")}</div>` : ""}<div class="me"><div class="g this"><span>${x.t}</span></div></div>${post.length ? `<div class="right side" data-w="right"><span class="cap">It opens</span>${post.map(box).join("")}</div>` : ""}${down.length ? `<div class="down" data-w="down">${some.map(box).join("")}</div>` : ""}</div>${down.length > some.length ? `<p>${act("all", `show all ${down.length} parts`, { cls: "back" })}</p>` : ""}`;
+  return `<h3>What it is tied to</h3><div class="local" style="grid-template-columns:${pre.length ? "[left] minmax(0, 1fr) " : ""}[me] minmax(0, 1fr)${post.length ? " [right] minmax(0, 1fr)" : ""}"><svg></svg>${up.length ? `<div class="up side" data-w="up">${up.map(box).join("")}</div>` : ""}${pre.length ? `<div class="left side" data-w="left"><span class="cap">Has to come first</span>${pre.map(box).join("")}</div>` : ""}<div class="me"><div class="g this"><span>${x.t}</span></div></div>${post.length ? `<div class="right side" data-w="right"><span class="cap">It opens</span>${post.map(box).join("")}</div>` : ""}${down.length ? `<div class="down" data-w="down">${some.map(box).join("")}</div>` : ""}</div>${down.length > some.length ? `<p>${act("all", `${icon("more")}show all ${down.length} parts`, { cls: "back", tip: "Its other parts too" })}</p>` : ""}`;
 }
 function strings() {
   const L = side.querySelector(".local");
@@ -1194,7 +1199,7 @@ function thing(x) {
   const at = x.kind === "session" ? x.id : x.in,
     near = kin(x);
   return (
-    `${back()}<h2>${x.t}</h2><p class="q">${esc(x.of)}, ${STATE[x.state] ?? x.state}${x.yours && x.state !== "review" && x.state !== "asked" ? ", waits on you" : ""}</p><div class="go">${at ? `<a href="${page(at)}" target="_blank">${icon("open")}the session</a>` : ""}${x.links.map(([w, p]) => `<a href="${BASE}${esc(p)}" target="_blank">${icon("open")}${esc(w)}</a>`).join("")}</div>` +
+    `${back()}<h2>${x.t}</h2><p class="q">${esc(x.of)}, ${STATE[x.state] ?? x.state}${x.yours && x.state !== "review" && x.state !== "asked" ? ", waits on you" : ""}</p><div class="go">${at ? `<a href="${page(at)}" target="_blank" data-tip="Open it in the hub">${icon("open")}the session</a>` : ""}${x.links.map(([w, p]) => `<a href="${BASE}${esc(p)}" target="_blank" data-tip="Open it in the hub">${icon("open")}${esc(w)}</a>`).join("")}</div>` +
     (x.at
       ? facts([
           ["priority", fact("priority", x)],
@@ -1256,6 +1261,7 @@ function thread(t) {
   ])}${hour.by.some((b) => b.id === t.id) ? `<p style="margin-top:18px">${act("sitting", `${icon("clock")}An hour in it`, { v: t.id, tip: "What your time buys if you stay in this thread" })}</p>` : ""}<div class="rows" style="margin-top:22px">${xs.map((x) => row(x, fact(S.height, x))).join("")}</div>`;
 }
 function hourSide() {
+  if (!hour.all.length) return D.things.length ? "<h2>Nothing waits on you</h2>" : overview();
   const all = within(hour.all, S.time),
     pct = (ds) => `${Math.round((100 * sum(ds, (d) => d.w)) / hour.total)}%`,
     line = (d) => row(d.x, `${d.o.length ? `opens ${d.o.length}, ` : ""}P${d.x.p}, ${long(d.m)}`),
@@ -1268,14 +1274,14 @@ function hourSide() {
   const step = `<h3>One priority up counts</h3><div class="times" style="margin:0">${[2, 4, 8].map((v) => act("step", `${v} times`, { cls: "pill", v, pressed: S.step === v })).join("")}</div>`;
   if (S.one !== null) {
     const t = hour.by.find((t) => t.id === S.one);
-    return `${act("one", `${icon("back")}What the time buys`, { cls: "back" })}<h2>${esc(t.name)}</h2><p class="q">${one ? `${n(one.got.length, "ticket")} in ${long(sum(one.got, (d) => d.m))}, ${pct(one.got)} of all the worth. Across all threads the same time buys ${pct(all)}.` : `Nothing here fits ${long(S.time)}.`}</p><div class="rows">${t.ds.map(line).join("")}</div>${step}`;
+    return `${act("one", `${icon("back")}What the time buys`, { cls: "back", tip: "Back to all threads" })}<h2>${esc(t.name)}</h2><p class="q">${one ? `${n(one.got.length, "ticket")} in ${long(sum(one.got, (d) => d.m))}, ${pct(one.got)} of all the worth. Across all threads the same time buys ${pct(all)}.` : `Nothing here fits ${long(S.time)}.`}</p><div class="rows">${t.ds.map(line).join("")}</div>${step}`;
   }
   return `<h2>${long(S.time)} buys ${pct(all)} of what waits on you</h2><p class="q">${n(all.length, "ticket")} from ${n(new Set(all.map((d) => d.x.thread)).size, "thread")}, of ${hour.all.length} that wait. All of them take ${long(hour.minutes).replace(" ", "&nbsp;")}.</p><div class="rows">${all
     .slice(0, S.all ? 999 : 8)
     .map(line)
     .join(
       "",
-    )}</div>${all.length > 8 && !S.all ? act("all", `show all ${all.length}`, { cls: "back" }) : ""}<h3>Staying in one thread instead</h3><div class="rows">${stay
+    )}</div>${all.length > 8 && !S.all ? act("all", `${icon("more")}show all ${all.length}`, { cls: "back", tip: "The rest of what fits the time" }) : ""}<h3>Staying in one thread instead</h3><div class="rows">${stay
     .slice(0, 5)
     .map(
       (t) =>
@@ -1438,8 +1444,7 @@ const ACT = {
     }
   },
   ask: (v) => {
-    S.q = v;
-    Object.assign(S, { height: ASK[v].height, colour: ASK[v].colour, size: ASK[v].size, back: ASK[v].back ?? S.back });
+    lay({ ask: v });
     relief();
     all();
   },
@@ -1460,16 +1465,10 @@ const ACT = {
     const id = +v,
       t = land.threads.find((t) => t.id === id);
     if (!t) return;
-    if (S.view === "hour") {
-      S.view = "land";
-      S.one = null;
-      chrome();
-      legend();
-    }
     S.hist.push(leave());
-    S.sel = null;
-    S.thread = id;
-    S.find = "";
+    Object.assign(S, { view: "land", one: null, sel: null, thread: id, find: "" });
+    chrome();
+    legend();
     sidebar();
     side.scrollTop = 0;
     url();
@@ -1561,9 +1560,7 @@ addEventListener("click", (e) => {
 addEventListener("change", (e) => {
   const c = e.target.dataset?.ch;
   if (!c) return;
-  S[c] = e.target.value;
-  if (S.back === "ever" && [S.height, S.colour, S.size].includes("lately")) S.back = "2w";
-  S.q = sameAsk();
+  lay({ [c]: e.target.value });
   if (c === "height") relief();
   all();
   document.querySelector(`[data-ch="${c}"]`)?.focus();
@@ -1576,6 +1573,7 @@ $("find").addEventListener("input", (e) => {
     cam = home();
   }
   sidebar();
+  url();
   redraw();
 });
 $("finder").addEventListener("submit", (e) => {
@@ -1851,7 +1849,7 @@ async function draw() {
 }
 async function hear(ev) {
   if ((ev.base ?? BASE) !== BASE) return; // another host's hub, whose events the hub tab passes on too
-  if (ev.type === "landscape-view" && !ev.by) return D.at ? open(ev.view) : void (asked = { ...asked, ...ev.view });
+  if (ev.type === "landscape-view" && !ev.by) return D.at ? open(ev.view) : void (asked = onto(asked, ev.view));
   if (ev.type !== "landscape" && ev.type !== "again") return;
   try {
     live = ev.type === "again" ? await known() : ev; // the events sent while the stream was down are gone

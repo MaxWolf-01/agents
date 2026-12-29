@@ -73,22 +73,32 @@ def drawing(asked: dict, last: dict, names: dict[str, list[str]], now: float, ea
     them = employers.employers()
     trackers = [agent for agent in trackers_of(asked["units"]) if not employers.owns(them, agent)]
     theirs = {kinds.repo_of(agent) for agent in trackers_of(asked["units"])} - {kinds.repo_of(agent) for agent in trackers}
-    sessions = [u for u in kinds.sessions_of(asked["units"]) if u["repo"] not in theirs and not employers.named(them, [], [f"{u['title']} {u['project']}"])]
+    sessions = [u for u in kinds.sessions_of(asked["units"])
+                if u["repo"] not in theirs and not employers.ran_at(them, Path(u["account"] or ""), u["cwd"]) and not employers.named(them, [], [f"{u['title']} {u['project']}"])]
     read = list(each(read_tracker, trackers, [now] * len(trackers)))
     tickets = [t for found, _ in read for t in found]
     things, edges = kinds.landscape(tickets, sessions, asked["judged"], read_runs(), now)
-    was = {x["id"]: x for x in last.get("things", ()) if "at" in x}
+    was = was_drawn(last)
     words = placed(things, edges, was)
     members = defaultdict(set)
     for x in things:
         if "thread" in x:
             members[x["thread"]].add(x["id"])
     before = defaultdict(set)
-    for x in was.values():
-        before[last["threads"][x["thread"]]].add(x["id"])
+    for id, (_, thread) in was.items():
+        before[last["threads"][thread]].add(id)
     given = named(members, {name: [set(ids), before[name]] for name, ids in names.items()})
     return {"at": now, "things": things, "edges": edges, "threads": [given.get(k, ", ".join(said)) for k, said in enumerate(words)],
             "unnamed": [k for k in range(len(words)) if k not in given], "unread": {kinds.repo_of(agent): why for agent, (_, why) in zip(trackers, read) if why}}
+
+
+def was_drawn(last: dict) -> dict[str, Was]:
+    """Where each thing of the last drawing lay and in which of its threads; nothing where another version of this program drew it otherwise."""
+    try:
+        was = {x["id"]: Was([float(x["at"][0]), float(x["at"][1])], x["thread"]) for x in last["things"] if "at" in x}
+        return was if all(isinstance(last["threads"][thread], str) for _, thread in was.values()) else {}
+    except (KeyError, IndexError, TypeError, ValueError):
+        return {}
 
 
 def trackers_of(units: list[dict]) -> list[Path]:
@@ -116,7 +126,7 @@ def read_runs() -> dict[tuple[str, str], list[dict]]:
     return kinds.runs_of(log.read_text().splitlines()) if log.is_file() else {}
 
 
-def placed(things: list[dict], edges: list[dict], was: dict[str, dict]) -> list[list[str]]:
+def placed(things: list[dict], edges: list[dict], was: dict[str, Was]) -> list[list[str]]:
     """Give each ticket and session its place, "at", and its thread; answers each thread's own words. A question and a step stand for
     their session."""
     solid = [x for x in things if x["kind"] in ("ticket", "session")]
@@ -127,7 +137,7 @@ def placed(things: list[dict], edges: list[dict], was: dict[str, dict]) -> list[
     for x in things:
         says[x.get("in", x["id"])] += f" {x['t']} {x['d']} {x.pop('text', '')}"
     slugs = {x["id"].partition(":")[2] for x in solid}  # one in a text is a tie, and counted as one
-    found = place([kinds.plain(says[x["id"]]) for x in solid], ties, [Was(w.get("at"), w.get("thread")) for x in solid for w in [was.get(x["id"], {})]], slugs)
+    found = place([kinds.plain(says[x["id"]]) for x in solid], ties, [was.get(x["id"], Was()) for x in solid], slugs)
     for x, at, thread in zip(solid, found.at, found.thread):
         x.update(at=at, thread=thread)
     return found.words

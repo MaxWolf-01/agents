@@ -69,7 +69,7 @@ class World:
 
 def unit(key: str, **has: object) -> dict:
     return {"unit": key, "session": None, "title": f"Session {key}", "state": "idle", "dismissed": 0, "board": None, "page": "", "asks": [], "worked_on": [],
-            "repo": "lamp", "project": "lamp", "status_line": "", "started": NOW - 5000, "last": NOW - 100, **has}
+            "repo": "lamp", "project": "lamp", "account": "", "cwd": "", "status_line": "", "started": NOW - 5000, "last": NOW - 100, **has}
 
 
 def asks(handle: str, headline: str = "Which?") -> dict:
@@ -105,14 +105,24 @@ def far(a: dict, b: dict) -> float:
 
 
 def test_every_unfinished_ticket_and_open_session_is_on_it_and_nothing_else(world: World) -> None:
-    kept = {world.ticket("lamp", "still-to-do"), world.ticket("desk", "being-built", status="review"), world.ticket("desk", "an-idea-of-it", status="proposed"), world.session("s1")}
+    kept = {world.ticket("lamp", "still-to-do", priority=1, size="L"), world.ticket("desk", "being-built", status="review"),
+            world.ticket("desk", "an-idea-of-it", status="proposed"), world.session("s1", title="fix-the-db")}
     world.ticket("lamp", "long-since-done", status="done")
     world.session("ended", state="ended")
     world.session("aside", dismissed=NOW)
-    world.session("nameless", title="lamp-3f")
+    world.session("nameless", title="lamp-the-bulb-3f")
+    world.session("1a2b3c4d-5e6f", title="session 1a2b3c4d")
     drawn = world.drawn()
     assert set(things(drawn)) == kept
     assert not {e[end] for e in drawn["edges"] for end in "ab"} - kept
+    told = {id: (x["p"], x["size"], x["yours"], x["state"]) for id, x in things(drawn).items() if x["kind"] == "ticket"}
+    assert told["lamp:still-to-do"] == (1, "L", False, "open") and told["desk:being-built"] == (2, "S", True, "review")
+
+
+@pytest.mark.parametrize(("has", "yours"), [({}, False), ({"state": "waiting"}, True), ({"asks": [asks("Q1")]}, True)])
+def test_a_session_waits_on_the_user_where_it_asked_or_is_blocked_at_a_prompt(world: World, has: dict, yours: bool) -> None:
+    world.session("s1", **has)
+    assert things(world.drawn())["s1"]["yours"] is yours
 
 
 def test_what_is_an_employers_is_not_on_it(world: World) -> None:
@@ -121,6 +131,8 @@ def test_what_is_an_employers_is_not_on_it(world: World) -> None:
     world.ticket("theirs", "their-secret-thing")
     world.session("s1", repo="theirs", project="theirs")
     world.session("s2", title="Slides for Acme")
+    world.session("on-their-account", repo="", project="shop", account=str(world.home / ".acme"))
+    world.session("in-their-directory", repo="", project="shop", cwd=str(world.home / "theirs/shop"))
     kept = {world.ticket("lamp", "still-to-do"), world.session("s3")}
     assert set(things(world.drawn())) == kept
 
@@ -136,13 +148,13 @@ def test_tickets_are_tied_by_what_waits_what_is_part_and_what_a_text_names(world
 def test_a_question_holds_up_the_steps_and_tickets_that_wait_on_it_and_lends_them_its_urgency(world: World) -> None:
     held, free = world.ticket("lamp", "screw-in-the-bulb"), world.ticket("lamp", "paint-the-lamp-red")
     plan = "wait Buy a bulb | waits Q1\nwait Build screw-in-the-bulb | waits Q1\ndone Ask around | waits Q1\nnext Tidy up\n"
-    world.session("s1", plan, asks=[asks("Q1", "Warm or cold light?")], worked_on=["paint-the-lamp-red"])
+    world.session("s1", plan, asks=[asks("Q1", "Warm or cold light?"), asks("paint-the-lamp-red D1")], worked_on=["paint-the-lamp-red"])
     world.judged["s1/Q1"] = {"urgent": 3, "why": "the shop closes"}
-    drawn = world.drawn()
+    drawn, on_it = world.drawn(), "s1/paint-the-lamp-red D1"
     on = things(drawn)
-    assert (ties(drawn, "asks"), ties(drawn, "holds")) == ({("s1", "s1/Q1")}, {("s1", free)})
-    assert ties(drawn, "waits") == {("s1/Q1", "s1#0"), ("s1/Q1", held)}
-    assert set(on) == {held, free, "s1", "s1/Q1", "s1#0"}, "a step that waits on nothing asked is not on it"
+    assert (ties(drawn, "asks"), ties(drawn, "holds")) == ({("s1", "s1/Q1"), ("s1", on_it)}, {("s1", free)})
+    assert ties(drawn, "waits") == {("s1/Q1", "s1#0"), ("s1/Q1", held), (on_it, free)}, "a question on a ticket names it in its handle"
+    assert set(on) == {held, free, "s1", "s1/Q1", on_it, "s1#0"}, "a step that waits on nothing asked is not on it"
     assert (on["s1#0"]["t"], on["s1/Q1"]["why"]) == ("Buy a bulb", "the shop closes")
     assert (on[held]["u"], on[free]["u"], on["s1"]["u"]) == (3, None, 3)
 
@@ -198,6 +210,13 @@ def test_a_drawing_after_another_leaves_things_where_they_were(world: World) -> 
     assert min(apart, key=apart.__getitem__) == "voices", "a new thing lies among what it is about"
 
 
+@pytest.mark.parametrize("last", [{"at": 1, "things": [{"id": "lamp:one-of-them", "at": [0, 0], "thread": 0}]}, {"threads": ["Light"], "things": [{"id": "lamp:one-of-them", "at": "0,0", "thread": 0}]},
+                                  {"threads": ["Light"], "things": [{"id": "lamp:one-of-them", "at": [0, 0], "thread": 4}]}])
+def test_a_last_drawing_of_another_shape_counts_as_none(world: World, last: dict) -> None:
+    world.ticket("lamp", "one-of-them")
+    assert world.drawn(last) == world.drawn()
+
+
 def test_a_thread_has_the_name_given_to_its_members_and_keeps_it_as_they_change(world: World) -> None:
     subjects = by_subject(world)
     names = {"Speech": sorted(subjects["voices"]), "Of nothing here": ["lamp:gone-since-long"]}
@@ -226,7 +245,8 @@ def test_with_nothing_under_way_there_is_an_empty_drawing(world: World) -> None:
 
 def test_the_command_draws_what_it_is_handed_from_the_last_drawing_and_the_names(world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
     one = world.ticket("lamp", "screw-in-the-bulb")
-    (names := world.home / "names.json").write_text(json.dumps({"Light": [one]}))
+    (last := world.home / "last.json").write_text(json.dumps({"threads": ["Light"], "things": [{"id": one, "at": [900, 0], "thread": 0}]}))
+    (names := world.home / "names.json").write_text(json.dumps({"Light": ["lamp:done-since"]}))
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"units": world.units, "judged": {}})))
-    draw_landscape.main(Namespace(last=world.home / "none.json", names=names), map)
-    assert json.loads(capsys.readouterr().out)["threads"] == ["Light"]
+    draw_landscape.main(Namespace(last=last, names=names), map)
+    assert json.loads(capsys.readouterr().out)["threads"] == ["Light"], "the file names the thread, and the last drawing says who is in it now"

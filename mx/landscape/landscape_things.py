@@ -24,10 +24,6 @@ SWEEP = 10
 """A commit on this many tickets sweeps the tracker, and is no work on any one of them."""
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+){2,}")
 """A ticket's slug as other text names it: shorter ones are everyday words too often."""
-NAMELESS = re.compile(r"[\w-]+-[0-9a-f]{2}")
-"""The title of a session that nobody and nothing has named yet."""
-OPEN = ("idle", "busy", "background", "waiting")
-
 
 def repo_of(agent: Path) -> str:
     """As the hub names a tracker's repo."""
@@ -112,7 +108,12 @@ def there(url: str) -> bool:
 
 def sessions_of(units: list[dict]) -> list[dict]:
     """The units whose session is open and in the numbers, and has a name of its own."""
-    return [u for u in units if u["session"] and u["state"] in OPEN and not u["dismissed"] and u["title"] and not NAMELESS.fullmatch(u["title"])]
+    return [u for u in units if u["session"] and u["state"] != "ended" and not u["dismissed"] and not nameless(u)]
+
+
+def nameless(u: dict) -> bool:
+    """Nobody and nothing has named the session yet: its title is the hub's for it, or Claude Code's, its directory's name and two digits."""
+    return u["title"] == f"session {u['session'][:8]}" or bool(re.fullmatch(rf"{re.escape(u['project'])}(-[\w-]+)?-[0-9a-f]{{2}}", u["title"]))
 
 
 def answered(page: Path) -> list[float]:
@@ -152,7 +153,7 @@ def landscape(tickets: list[dict], sessions: list[dict], judged: dict[str, dict]
         grades = {h: judged.get(f"{u['unit']}/{h}", {}) for h in asks}
         at = {"of": u["project"], "in": u["unit"]}
         things.append({"id": u["unit"], "kind": "session", "of": u["project"], "t": board.inline_md(u["title"]), "d": board.inline_md(u["status_line"] or ""), "text": "",
-                       "state": u["state"], "yours": bool(asks), "u": max((g["urgent"] for g in grades.values() if g), default=None),
+                       "state": u["state"], "yours": bool(asks) or u["state"] == "waiting", "u": max((g["urgent"] for g in grades.values() if g), default=None),
                        "born": u["started"], "touched": u["last"] or u["started"], "acts": slots(now, answered(page) if page else ()), "links": []})
         for slug in u["worked_on"]:
             tie(u["unit"], "holds", named(slug, u["repo"]))

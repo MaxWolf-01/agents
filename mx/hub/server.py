@@ -699,10 +699,7 @@ class Followed:
                 except Exception as e:  # one page's record (another user's, malformed) stops the telling of none other
                     print(f"telling {page}: {e}", file=sys.stderr, flush=True)
                     continue
-                with self.hub.kept.lock:
-                    qs = self.hub.kept.listeners + self.hub.kept.page_listeners
-                for q in qs:
-                    q.put(event)
+                self.hub.kept.broadcast(event, pages=True)
 
     def heard(self, notices: list[tuple[int, int, str]]) -> list[tuple[Path, str]]:
         """The pages the notices name a change beside, each with what changed; a page deleted is followed no more."""
@@ -880,10 +877,7 @@ class Hub:
         if tuple(map(self.disk.stamp, self.page_code)) != now:
             return
         self.pages_told, event = now, self.code_versions()
-        with self.kept.lock:
-            qs = self.kept.listeners + self.kept.page_listeners
-        for q in qs:
-            q.put(event)
+        self.kept.broadcast(event, pages=True)
 
 
 def top_level(headers) -> bool:
