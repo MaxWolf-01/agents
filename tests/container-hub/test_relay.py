@@ -176,3 +176,57 @@ def test_a_never_answered_silent_peer_answers_at_once_and_marks_unreachable_once
         release.set()
         hub.peers.leave_relay("silent", q, wake)
         os.close(wake)
+
+
+def test_relay_kept_answer_serves_copies_review_marks_and_write_refreshes(
+    w: InProcess, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hub = w.hub
+    hub.peers.sockets["laptop"] = w.home / "laptop.sock"
+    hub.kept.review = True
+    asked: list[tuple[str, str, bool]] = []
+    monkeypatch.setattr(hub.peers, "ask_behind", lambda host, path, target, headers, force_again=False: asked.append((host, path, force_again)) or True)
+
+    # Never answered, no copy, in review mode: carries review queue marks.
+    code, empty = hub.relay_kept_answer("laptop", "/api/hub", "/api/hub", {})
+    assert code == 200 and "queue" in empty and empty["stale"] == {"at": None}
+
+    # With a local copy and no prior read: answers from copy marked stale with copy's timestamp.
+    copy_body = {"units": [{"unit": "c1", "session": "c1", "state": "ended"}], "usage": [], "host": "laptop"}
+    monkeypatch.setattr(hub.units, "with_copies", lambda host, body, path: copy_body if path == "/api/hub" else None)
+    monkeypatch.setattr(hub.owner, "copy_of", lambda host: type("Copy", (), {"at": 1234.0})())
+    code, copied = hub.relay_kept_answer("laptop", "/api/hub", "/api/hub", {})
+    assert code == 200 and copied["read_at"] == 1234.0 and copied["stale"] == {"at": 1234.0}
+
+    # With a failed peer and a copy: answers 200 marked unreachable with last/copy time.
+    hub.peers.failed["laptop"] = (TimeoutError("timed out"), 5.0, time.monotonic())
+    code, down = hub.relay_kept_answer("laptop", "/api/hub", "/api/hub", {})
+    assert code == 200 and "unreachable" in down and down["read_at"] is None
+
+    # clear_failed restores reachability once stream bytes arrive.
+    hub.peers.slow_peers.add("laptop")
+    assert hub.peers.clear_failed("laptop") is True
+    assert "laptop" not in hub.peers.failed and "laptop" not in hub.peers.slow_peers
+
+    # Cached read in review mode also attaches review queue marks.
+    hub.peers.reads["laptop"] = {"/api/hub": {"at": 1250.0, "body": copy_body}}
+    code, cached = hub.relay_kept_answer("laptop", "/api/hub", "/api/hub", {})
+    assert code == 200 and "queue" in cached and cached["heard_at"] == 1250.0
+
+    # ask_after_write + posted_units + drain_relay helpers.
+    asked.clear()
+    assert hub_peers.posted_units(b'{"unit": "u1"}') == ("u1",)
+    assert hub_peers.posted_units(b"not-json") == ()
+    assert hub_peers.posted_units(None) == ()
+    hub.peers.ask_after_write("laptop", hub_peers.posted_units(b'{"unit": "u1"}'), {"X": "1"})
+    assert asked == [("laptop", "/api/hub", True), ("laptop", "/api/u/u1", True)]
+
+    q: queue.Queue = queue.Queue()
+    wake = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
+    try:
+        q.put({"type": "fresh", "read_at": 1250.0})
+        os.eventfd_write(wake, 1)
+        framed = hub_peers.drain_relay(q, wake)
+        assert framed == b'data: {"type": "fresh", "read_at": 1250.0}\n\n'
+    finally:
+        os.close(wake)

@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import urllib.parse
+from collections.abc import Iterable
 from pathlib import Path
 
 from .unix_http import PeerConnection
@@ -90,17 +91,29 @@ class Peers:
                 if not self.relay_listeners[host]:
                     del self.relay_listeners[host]
 
-    def tell_relay(self, host: str, event: dict, only: set[queue.Queue] | None = None) -> None:
+    def tell_relay(self, host: str, event: dict) -> None:
         with self.lock:
             listeners = list(self.relay_listeners.get(host, ()))
         for q, wake in listeners:
-            if only is not None and q not in only:
-                continue
             q.put(event)
             try:
                 os.eventfd_write(wake, 1)
             except OSError:
                 pass
+
+    def clear_failed(self, host: str) -> bool:
+        """Mark `host` reachable again once bytes arrive on its event stream; returns whether it was marked failed."""
+        with self.lock:
+            was_failed = self.failed.pop(host, None) is not None
+            self.slow_peers.discard(host)
+        return was_failed
+
+    def ask_after_write(self, host: str, units: Iterable[str], headers: dict[str, str] | None = None) -> None:
+        """Queue fresh background reads for `host`'s index and any written `units`."""
+        hdrs = headers or {}
+        self.ask_behind(host, "/api/hub", "/api/hub", hdrs, force_again=True)
+        for unit in units:
+            self.ask_behind(host, f"/api/u/{unit}", "/api/u/" + urllib.parse.quote(unit, safe="@.-_"), hdrs, force_again=True)
 
     def ask_behind(self, host: str, path: str, target: str, headers: dict[str, str], *, force_again: bool = False) -> bool:
         """Start or coalesce one background read of `(host, path)` for all tabs; never waits on the peer."""
@@ -322,3 +335,26 @@ def kept_read(path: str) -> bool:
 def relayed_location(host: str, location: str) -> str:
     """A redirect the peer answers, to a path of its own, as the address it has under the relay."""
     return RELAY + host + location if location.startswith("/") and not location.startswith("//") else location
+
+
+def posted_units(body: bytes | None) -> tuple[str, ...]:
+    """The unit key named in a relayed JSON POST body, where any."""
+    if not body:
+        return ()
+    try:
+        sent = json.loads(body)
+    except ValueError:
+        return ()
+    return (unit,) if isinstance(sent, dict) and isinstance(unit := sent.get("unit"), str) and unit else ()
+
+
+def drain_relay(q: queue.Queue, wake: int) -> bytes:
+    """Drain `wake` and return all queued relay events formatted as SSE data frames."""
+    try:
+        os.eventfd_read(wake)
+    except (BlockingIOError, OSError):
+        pass
+    chunks: list[bytes] = []
+    while not q.empty():
+        chunks.append(f"data: {json.dumps(q.get_nowait())}\n\n".encode())
+    return b"".join(chunks)

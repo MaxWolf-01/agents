@@ -29,7 +29,7 @@ from .kept import Kept, REVIEW_SAYS
 from .sources import Sources
 from .pages import Pages, STAND_IN, expanded
 from .owner import Owner
-from .peers import LONG_WAIT, Peers, RELAY, SILENT_STREAM, SLOW_STREAM, kept_read, relayed_location, silent
+from .peers import LONG_WAIT, Peers, RELAY, SILENT_STREAM, SLOW_STREAM, drain_relay, kept_read, posted_units, relayed_location, silent
 from .panes import DROP_LIMIT, Panes
 from .handoff import Handoff
 from .starts import Starts
@@ -464,15 +464,7 @@ class Handler(BaseHTTPRequestHandler):
         if status == 304:  # the browser holds the body
             return self.not_modified(got)
         if method == "POST" and status == 200:
-            self.hub.peers.ask_behind(host, "/api/hub", "/api/hub", headers, force_again=True)
-            if body:
-                try:
-                    sent = json.loads(body)
-                except ValueError:
-                    sent = None
-                if isinstance(sent, dict) and isinstance(unit := sent.get("unit"), str) and unit:
-                    u_path = f"/api/u/{unit}"
-                    self.hub.peers.ask_behind(host, u_path, "/api/u/" + urllib.parse.quote(unit, safe="@.-_"), headers, force_again=True)
+            self.hub.peers.ask_after_write(host, posted_units(body), headers)
         extra = {k: v for k in ("Cache-Control",) if (v := got.get(k))}
         if location := got.get("Location"):
             extra["Location"] = relayed_location(host, location)
@@ -579,9 +571,7 @@ class Handler(BaseHTTPRequestHandler):
                 if peer in ready:
                     if not (got := peer.recv(65536)):
                         return
-                    with self.hub.peers.lock:
-                        was_failed = self.hub.peers.failed.pop(host, None) is not None
-                        self.hub.peers.slow_peers.discard(host)
+                    was_failed = self.hub.peers.clear_failed(host)
                     self.wfile.write((b'data: {"type": "reached"}\n\n' if (said_slow or was_failed) else b"") + got)
                     self.wfile.flush()
                     last, said_slow = time.monotonic(), False
@@ -594,12 +584,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(self.silent_event(host, True, "nothing on its event stream"))
                     self.wfile.flush()
                 if q is not None and wake is not None and between and not q.empty():
-                    try:
-                        os.eventfd_read(wake)
-                    except (BlockingIOError, OSError):
-                        pass
-                    while not q.empty():
-                        self.wfile.write(f"data: {json.dumps(q.get_nowait())}\n\n".encode())
+                    self.wfile.write(drain_relay(q, wake))
                     self.wfile.flush()
                     told = time.monotonic()
                 # the relay's own keepalive, for a peer whose hub sends one no page hears (an older hub's comment)

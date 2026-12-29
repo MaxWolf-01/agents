@@ -1,6 +1,7 @@
 """Reads on a busy host answer at once from the last read, carry when that read began, keep the watch's pace, and never answer 404 while a read runs."""
 
 import queue
+import subprocess
 import threading
 import time
 
@@ -213,3 +214,119 @@ def test_watch_step_keeps_pace_when_asked_while_the_disk_changes(two: InProcess)
         t.join(2)
         hub.disk.watch.off("the test is done")
     assert 2 <= rounds <= elapsed / hub.disk.PACE + 2, f"ran {rounds} rounds in {elapsed:.3f} s (PACE={hub.disk.PACE})"
+
+
+def test_first_hub_answer_runs_initial_read_and_write_marks_unit_due(w: InProcess) -> None:
+    w.opened(page(w.home / "notes/one.html"), ORCHESTRATOR)
+    w.registered(ORCHESTRATOR, cwd=w.home)
+    code, index = w.hub.hub_answer()
+    assert code == 200 and index["read_at"] == w.clock.now and "stale" not in index
+    w.clock.tick(3)
+    pin_code, pinned = w.hub.kept.mark("pin", {"unit": ORCHESTRATOR, "place": 1})
+    assert pin_code == 200 and pinned["at"] == w.clock.now
+    assert w.hub.disk.watch.is_due(ORCHESTRATOR) and w.hub.disk.watch.has_pending()
+    u_code, unit = w.hub.unit_answer(ORCHESTRATOR)
+    assert u_code == 200 and unit["stale"] == {"at": index["read_at"]}
+
+
+def test_read_anew_and_view_digest_use_snapshot_while_stale_and_wake_listeners_when_done(two: InProcess) -> None:
+    hub = two.hub
+    q: queue.Queue = queue.Queue()
+    hub.kept.join(q)
+    hub.units.stale[ORCHESTRATOR] = "unheard"
+    assert hub.units.view_digest() == hub.units.last_digest
+    hub.units.mark_stale_served()
+    hub.disk.watch.take_ask()
+    hub.units.read_anew()
+    assert not hub.units.stale and hub.disk.watch.asked.is_set()
+
+
+def test_watch_step_without_kernel_watch_and_fresh_beside_numbers_event(two: InProcess) -> None:
+    hub = two.hub
+    hub.disk.watch.off("testing polling fallback")
+    hub.disk.watch.ask()
+    assert not hub.watch_step(longest=0)
+    # A numbers event leaves a stale listener needing a fresh event beside it.
+    q: queue.Queue = queue.Queue()
+    hub.kept.seen_by[q] = hub.units.last_digest
+    hub.kept.join(q)
+    hub.units.mark_stale_served()
+    two.clock.tick(5)
+    hub.kept.mark("visit", {"unit": ORCHESTRATOR})
+    hub.watch_round(frozenset(), force=True)
+    types = [q.get_nowait()["type"] for _ in range(q.qsize())]
+    assert "numbers" in types and "fresh" in types
+
+
+def test_aside_open_returns_hub_time_and_marks_unit_due(two: InProcess) -> None:
+    hub = two.hub
+    aside = page(two.home / "notes/aside.html")
+    two.clock.tick(2)
+    code, listed = hub.serving.open_page({"target": str(aside), "session": ORCHESTRATOR, "aside": True}, ("http://127.0.0.1:8377",), False)
+    assert code == 200 and listed["action"] == "listed" and listed["at"] == two.clock.now
+    assert hub.disk.watch.is_due(ORCHESTRATOR)
+    hub.disk.watch.take_ask()
+    two.clock.tick(2)
+    code2, kept = hub.serving.open_page({"target": str(aside), "session": ORCHESTRATOR, "aside": True}, ("http://127.0.0.1:8377",), False)
+    assert code2 == 200 and kept["action"] == "kept" and kept["at"] == two.clock.now
+    assert hub.disk.watch.is_due(ORCHESTRATOR)
+    hub.disk.watch.take_ask()
+    code3, kept_page = hub.serving.open_page({"target": str(aside), "unit": ORCHESTRATOR, "aside": True}, ("http://127.0.0.1:8377",), True)
+    assert code3 == 200 and kept_page["action"] == "kept" and hub.disk.watch.is_due(ORCHESTRATOR)
+
+
+def test_writes_across_panes_handoff_starts_and_moves_return_at_and_mark_due(
+    two: InProcess, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hub = two.hub
+    ok = subprocess.CompletedProcess([], 0, stdout="%1 123\n", stderr="")
+    monkeypatch.setattr(hub.panes, "tmux", lambda *a, **k: ok)
+    monkeypatch.setattr(hub.panes, "panes_of", lambda u: (hub.sources.registry().get(u), ["%1"], ""))
+    monkeypatch.setattr(hub.panes, "pane_of", lambda u: (hub.sources.registry().get(u), "%1", ""))
+    monkeypatch.setattr(hub.panes, "pane_in", lambda e: ("%1", ""))
+    monkeypatch.setattr(hub.panes, "paste", lambda e, p, t: "")
+
+    two.clock.tick(1)
+    code, typed = hub.panes.type_into({"unit": ORCHESTRATOR, "text": "hello"})
+    assert code == 200 and typed["at"] == two.clock.now and hub.disk.watch.is_due(ORCHESTRATOR)
+    hub.disk.watch.take_ask()
+
+    two.clock.tick(1)
+    code, aside = hub.panes.set_aside({"unit": ORCHESTRATOR})
+    assert code == 200 and aside["closed"] == ["%1"] and aside["at"] == two.clock.now and hub.disk.watch.is_due(ORCHESTRATOR)
+    hub.disk.watch.take_ask()
+
+    # Handoff write request returns `at` and marks the unit due.
+    offer = {"offer": "write", "path": str(two.home / "handoff.md"), "at": 1, "behind": 0}
+    monkeypatch.setattr(hub.handoff, "handoff_state", lambda e, m: offer)
+    two.clock.tick(1)
+    code, asked = hub.handoff.hand_off({"unit": ORCHESTRATOR, **offer})
+    assert code == 200 and asked["asked"] == "write" and asked["at"] == two.clock.now and hub.disk.watch.is_due(ORCHESTRATOR)
+    hub.disk.watch.take_ask()
+
+    # Starts.start marks the new session due and returns `at`.
+    entry = hub.sources.registry()[WORKER]
+    monkeypatch.setattr(hub.starts, "environment_loaded", lambda ch, pid: "")
+    monkeypatch.setattr(hub.starts, "registered", lambda s, a, pid: (entry, ""))
+    two.clock.tick(1)
+    code, launched = hub.starts.start({"project": str(two.home), "prompt": ""})
+    assert code == 200 and launched["at"] == two.clock.now and hub.disk.watch.is_due(WORKER)
+    hub.disk.watch.take_ask()
+
+    # Moves.release returns `at` (and marks released units due when any release).
+    two.clock.tick(1)
+    code, rel = hub.moves.release({"to": "pc"}, lambda anew: [])
+    assert code == 200 and rel["at"] == two.clock.now and rel["released"] == []
+
+    # Moves.receive marks taken units due and queues peer refresh.
+    asked_peers: list[tuple] = []
+    hub.peers.sockets["pc"] = two.home / "pc.sock"
+    hub.peers.tokens["pc"] = "peer-token"
+    monkeypatch.setattr(hub.peers, "peer_request", lambda *a, **k: (200, {}, b'{"released": [{"unit": "' + WORKER.encode() + b'", "at": 1}], "refused": []}'))
+    monkeypatch.setattr(hub.peers, "ask_after_write", lambda host, units, headers=None: asked_peers.append((host, list(units))))
+    monkeypatch.setattr(hub.moves, "pull_releases", lambda host, rels, dl: "")
+    monkeypatch.setattr(hub.moves, "take_over", lambda u: "pc")
+    two.clock.tick(1)
+    code, taken = hub.moves.receive({"host": "pc", "unit": WORKER})
+    assert code == 200 and taken["at"] == two.clock.now and asked_peers == [("pc", [WORKER])]
+    assert hub.disk.watch.is_due(WORKER)

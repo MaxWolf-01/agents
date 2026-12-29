@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import sys
 import time
-import urllib.parse
 import uuid
 from pathlib import Path
 from typing import Callable
@@ -400,10 +399,7 @@ class Moves:
         finally:
             self.starts.starting.release()
         if host in self.peers.sockets:
-            self.peers.ask_behind(host, "/api/hub", "/api/hub", {}, force_again=True)
-            for r in released:
-                if u := r.get("unit"):
-                    self.peers.ask_behind(host, f"/api/u/{u}", "/api/u/" + urllib.parse.quote(u, safe="@.-_"), {}, force_again=True)
+            self.peers.ask_after_write(host, [u for r in released if (u := r.get("unit"))])
         if taken:
             self.kept.disk.watch.ask(*taken, UNITS)
         return 200, {**said, "taken": taken, "pulled": pulled, "at": self.clock.time()}

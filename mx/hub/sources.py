@@ -57,8 +57,9 @@ both running, in the session it starts. The others are `idle`, `starting`, befor
 something in its terminal, which `waiting_for` names."""
 
 JOBS = ("jobs",)
-REGISTRY = ("registry",)
 """The reader of the jobs that run."""
+REGISTRY = ("registry",)
+"""The reader of the session registry."""
 
 
 class Sources:
