@@ -607,8 +607,7 @@ def stays(context: str) -> None:
 
 
 def claim(id: str, to: str, moves: int) -> None:
-    if to != machine():
-        written(records() / "claims" / f"{id}:{to}.json", json.dumps({"session": id, "to": to, "moves": moves}))
+    written(records() / "claims" / f"{id}:{to}.json", json.dumps({"session": id, "to": to, "moves": moves}))
 
 
 def claims() -> list[Claim]:

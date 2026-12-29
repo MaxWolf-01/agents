@@ -46,7 +46,7 @@ misses = 105
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/moves.py"]
-misses = 209
+misses = 207
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/queue.py"]

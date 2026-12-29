@@ -230,6 +230,21 @@ def test_a_job_the_session_moves_away_from_and_unread_mail_follow_it(world: Worl
     assert not world.owed()
 
 
+def test_an_end_shown_just_before_a_move_is_not_told_where_the_session_went(world: World) -> None:
+    world.asks(LAP, PC, "build")
+    world.talks(LAP, PC)
+    world.cut(LAP, PC)
+    world[PC].ends_job("build")
+    with world[LAP].here():
+        crossing.shown(SESSION, PC, ["build"], STATUS)
+    world.gives(LAP, CI)
+    world.talks()  # and CI cannot take that in before it has the session
+    world.takes(CI, LAP)
+    world.talks()
+    assert world[CI].reads() == []
+    assert not world.owed()
+
+
 def test_a_move_broken_off_before_it_was_released_is_taken_back(world: World) -> None:
     job = world.asks(LAP, CI, "build")
     world.talks()
@@ -384,6 +399,24 @@ def test_what_was_told_long_ago_is_forgotten(world: World) -> None:
         assert not crossing.marks()
 
 
+def test_an_answer_settles_only_what_it_names(world: World) -> None:
+    ids = [world.asks(LAP, PC, job) for job in ("build", "lint")]
+    for job in ("build", "lint"):
+        world[PC].ends_job(job)
+    with world[PC].here():
+        mailbox.sweep_jobs()
+        crossing.Side(LAP, lambda *_: None).hear({"got": {"id": ids[1]}})
+        assert [message["id"] for _, message in crossing.owed()[LAP].mail] == [ids[0]]
+
+
+def test_a_late_answer_for_a_job_whose_session_is_back_drops_nothing(world: World) -> None:
+    world.asks(LAP, PC, "build")
+    with world[LAP].here():
+        [entry] = crossing.awaited()
+        crossing.Side(CI, lambda *_: None).hear({"expecting": {"id": entry["id"]}})
+        assert crossing.awaited() == [entry]
+
+
 # ---- lines of another mx, and of nobody ------------------------------------------
 
 
@@ -392,13 +425,38 @@ def test_what_was_told_long_ago_is_forgotten(world: World) -> None:
     {"here": {"session": "../../x", "ids": [], "moves": 1, "jobs": []}},
     {"here": {"session": SESSION, "ids": [], "moves": 1, "jobs": ["a/b"]}},
     {"moved": {"session": SESSION, "at": "-oProxyCommand=x@y", "moves": 9}},
-    {"put": {"session": SESSION, "message": msg("../../x"), "status": ""}},
+    {"put": {"session": SESSION, "message": msg("../../x")}},
 ])
 def test_a_line_that_is_none_changes_nothing(world: World, line: dict) -> None:
     with world[LAP].here():
         assert crossing.Side(PC, lambda *_: None).hear(line) == []
         assert is_here(SESSION) and gone_to(SESSION) is None and machine() == LAP
         assert not list(Path.home().rglob("x*.json"))
+
+
+def test_a_machine_told_that_it_has_a_session_itself_keeps_what_it_knows(world: World) -> None:
+    with world[LAP].here():
+        crossing.Side(PC, lambda *_: None).hear({"moved": {"session": SESSION, "at": LAP, "moves": 9}})
+        assert is_here(SESSION)
+
+
+def test_a_message_replaced_while_the_older_is_put_where_its_session_went_is_not_lost(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    older, newer = (msg(id, about="job:build", sender="job build", subject=id) for id in ("build:remind:1", "build:remind:2"))
+    newer["at"] = older["at"] + 1
+    deposit = mailbox.deposit
+    with world[LAP].here():
+        path = deposit(SESSION, older)
+        let_go_to(SESSION, PC)
+
+        def slowly(session: str, message: dict) -> Path:
+            mailbox.write_atomic(path, json.dumps(newer))  # by a process that had looked before the session was let go of
+            return deposit(session, message)
+
+        with monkeypatch.context() as meanwhile:
+            meanwhile.setattr(mailbox, "deposit", slowly)
+            mailbox.settle()
+        mailbox.settle()
+        assert [message["subject"] for _, message in crossing.owed()[PC].mail] == ["build:remind:2"]
 
 
 def test_damaged_files_owe_nothing(world: World) -> None:

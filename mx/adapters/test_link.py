@@ -8,7 +8,9 @@ import contextlib
 import io
 import json
 import os
+import runpy
 import signal
+import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -520,9 +522,10 @@ def test_nothing_starts_while_deliveries_are_stopped_and_a_link_is_a_process_of_
     assert ran == [(["keep", PC], True), (["s", "m"], True)]
 
 
-def test_what_it_does_is_said_and_what_it_does_not_know_refused(capsys: pytest.CaptureFixture) -> None:
+def test_what_it_does_is_said_and_what_it_does_not_know_refused(capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
     for args, code in ((["--help"], 0), (["dance"], 64), (["asks", PC, "--now"], 64)):
+        monkeypatch.setattr(sys, "argv", ["link.py", *args])
         with pytest.raises(SystemExit) as ended:
-            link.main(args)
+            runpy.run_path(link.__file__, run_name="__main__")
         assert ended.value.code == code
         assert "keep MACHINE" in (capsys.readouterr().out if code == 0 else capsys.readouterr().err)

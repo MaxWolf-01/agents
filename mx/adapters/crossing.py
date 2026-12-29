@@ -449,10 +449,10 @@ class Side:
         return [{"moved": {"session": session, "at": away.at, "moves": away.moves}} if away else {"again": {}}]
 
     def got(self, said: dict) -> None:
-        for end in owed().get(self.peer, Owed()).shown:
-            if end["id"] == said["id"]:
-                (shown_root() / end["id"]).unlink(missing_ok=True)
-        for path, msg in owed().get(self.peer, Owed()).mail:
+        mine = owed().get(self.peer, Owed())
+        if said["id"] in {end["id"] for end in mine.shown}:
+            (shown_root() / said["id"]).unlink(missing_ok=True)
+        for path, msg in mine.mail:
             if msg["id"] == said["id"]:
                 if not mailbox.is_reminder(msg["id"]) and (run := mailbox.run_of(mailbox.jobs_root(), msg)):
                     mailbox.write_mailed(run, path.parent.name, msg["id"], time.time(), holder=self.peer)
