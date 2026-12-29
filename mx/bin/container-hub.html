@@ -17,6 +17,7 @@
     --size-body: 15px;
     --alarm: var(--red);
     --slow: var(--yellow); /* a peer that answers too slowly */
+    --unseen-end: var(--orange); /* a session that ended unexpectedly since the user last looked */
     --tty-job: var(--purple); /* a job waiting on what you type into it, and nothing else */
   }
 
@@ -140,6 +141,7 @@
   aside h2.section .fold { display: inline-flex; align-items: baseline; gap: 6px; color: var(--muted); transition: color 150ms; }
   aside h2.section .fold:hover { color: var(--strong); }
   aside h2.section .count { color: var(--body); }
+  aside h2.section .unseen { align-self: center; width: 8px; height: 8px; border-radius: 50%; background: var(--unseen-end); }
   aside .status { margin: 2px 0 10px; }
   aside .status.lost { color: var(--accent-2); white-space: pre-wrap; }
   aside .status code { user-select: all; }
@@ -209,8 +211,11 @@
   .unit .ic.tty { color: var(--tty-job); }
   .unit .ic.blocked { color: var(--alarm); }
   .unit .ic.runs { color: var(--accent-2); }
+  .unit .died.unseen { color: var(--unseen-end); }
   #jobs-unread { padding: 4px 9px; font: 11px/1.45 var(--font-mono); color: var(--alarm); overflow-wrap: anywhere; white-space: pre-line; }
-  #jobs-unread:empty { display: none; }
+  #kills-missed { padding: 4px 9px; font: 11px/1.45 var(--font-mono); color: var(--accent-2); overflow-wrap: anywhere; }
+  #kills-missed code { font: inherit; user-select: all; }
+  #jobs-unread:empty, #kills-missed:empty { display: none; }
   #hypervisor-off { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 6px 9px; border: 1px solid var(--accent-2);
     border-radius: var(--radius); font: 12px/1.45 var(--font-mono); color: var(--accent-2); cursor: pointer; }
   #hypervisor-off[hidden] { display: none; }
@@ -1022,6 +1027,7 @@
     id="start-button" data-cap="c" title="start a session (ctrl+alt+c)" aria-label="start a session" aria-controls="starter"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button></div>
   <div id="view" hidden></div>
   <div id="jobs-unread" role="status"></div>
+  <div id="kills-missed" role="status"></div>
   <button id="hypervisor-off" hidden></button>
   <div id="units"></div>
   <div id="aside-units"></div>
@@ -1406,7 +1412,8 @@ function merged(own, others) {
   // what ranks it runs on one host too, which is asked only while it answers
   const ranking = every.flatMap(([host, index]) => (index.ranking && !index.unreachable ? [{ ...index.ranking, host }] : []))[0] ?? null;
   const judgedFailed = every.map(([, index]) => index.judged?.failed).filter(Boolean);
-  return { ...own, units, usage, spender, agent_hours, accounts, queue, life, judged, judgedFailed, ranking,
+  const killsMissed = every.filter(([, index]) => index.kills_missed && !index.unreachable).map(([host]) => host);
+  return { ...own, units, usage, spender, agent_hours, accounts, queue, life, judged, judgedFailed, ranking, killsMissed,
     hosts: [{ host: home, unreachable: null }, ...others.map(([host, index]) => ({ host, unreachable: index.unreachable ?? null }))] };
 }
 
@@ -2868,7 +2875,7 @@ function render() {
     b.querySelector(".icons").append(...facts);
     if (u.session) b.dataset.session = u.session;
     else b.dataset.loose = "";
-    b.onclick = () => frameUnit(u.unit);
+    b.onclick = () => (u.killed && resumable(u) ? paneKey(resumeIn, u.unit) : frameUnit(u.unit));
     box.append(b);
     const tools = Object.assign(document.createElement("span"), { className: "tools" });
     if (pinnable) {
@@ -2891,7 +2898,7 @@ function render() {
       resume.onclick = () => paneKey(resumeIn, u.unit);
       if (u.killed) {
         const acts = span("aside-acts", "");
-        acts.append(resume, iconButton("unlist", "set it aside, off the killed ones (ctrl+alt+d in it): its page and transcript stay", () => setAside(u.unit, true)));
+        acts.append(resume, iconButton("unlist", "set it aside, off this list (ctrl+alt+d in it): its page and transcript stay", () => setAside(u.unit, true)));
         box.append(acts);
       } else box.append(resume);
     }
@@ -2909,6 +2916,7 @@ function render() {
     const unread = new Map(read.units.filter(unreadJobs).map((u) => [u.host ?? home, u.jobs_unread]));
     const said = [...unread].map(([host, why]) => `the jobs on ${host} could not be read: ${why}`).join("\n");
     if ($("jobs-unread").textContent !== said) $("jobs-unread").textContent = said;
+    drawMissed();
     landStarts();
     const hits = found();
     if (hits) listFound(hits, unitRow);
@@ -2979,19 +2987,20 @@ function copyable(el, text, value, title) {
 }
 
 // The rail's list: the units pinned on top, in their places, then the rest as the view orders and groups them; under
-// them the hosts that do not answer, the loose pages, the killed, the one killed last first, the ended, and last the units set aside, the latest used first.
+// them the hosts that do not answer, the loose pages, those that ended unexpectedly, the last first, the ended, and last the units set aside, the latest used first.
 // A click on a section's heading, or Enter on it, folds it to its heading and the count of its rows, and unfolds it
 // again; this browser profile keeps which are folded.
 const folded = new Set((() => { try { return JSON.parse(localStorage.getItem("hub:folded")) ?? []; } catch { return []; } })());
-function section(id, label, rows, count = rows.length) {
+function section(id, label, rows, count = rows.length, unseen = 0) {
   const shut = folded.has(id) && count > 0;
   const h = Object.assign(document.createElement("h2"), { className: "section" });
   h.dataset.section = id;
   const b = Object.assign(document.createElement("button"), { type: "button", className: "fold",
     title: shut ? `${count} folded away: a click shows them` : "a click folds this away to its heading" });
   b.setAttribute("aria-expanded", String(!shut));
-  b.append(span("label", label), ...(shut ? [span("count", String(count))] : []));
+  b.append(span("label", label), ...(shut ? [span("count", String(count))] : []), ...(unseen ? [span("unseen", "", `${unseen} since you last looked`)] : []));
   b.onclick = () => {
+    if (unseen) sawKilled();
     if (!folded.delete(id)) folded.add(id);
     localStorage.setItem("hub:folded", JSON.stringify([...folded]));
     render();
@@ -3015,13 +3024,13 @@ function listUnits(unitRow) {
     }));
   const down = silentHosts().map((h) => [`down:${h.host}`, notAnswering(h.host, h.unreachable),
     (u) => u.host === h.host && u.session && u.state !== "ended", true]);
-  const lists = [...down, ["loose", "no session", (u) => !u.session], ["killed", "killed", (u) => u.killed],
+  const lists = [...down, ["loose", "no session", (u) => !u.session], ["killed", "closed unexpectedly", (u) => u.killed],
     ["ended", "ended", (u) => u.state === "ended" && !u.dismissed && !u.killed],
     ["aside", "set aside", (u) => u.dismissed && !u.killed && (!u.unreachable || u.state === "ended")]];
   $("aside-units").replaceChildren(...lists.flatMap(([id, name, holds, always]) => {
     const units = state.units.filter((u) => !u.number && holds(u) && (!u.unlisted || u.killed || leaving.has(u.unit)));
     if (id === "killed") units.sort((a, b) => b.killed.at - a.killed.at);
-    return units.length || always ? section(id, name, id === "ended" ? endedRows(units, unitRow) : units.map(unitRow), units.length) : [];
+    return units.length || always ? section(id, name, id === "ended" ? endedRows(units, unitRow) : units.map(unitRow), units.length, id === "killed" ? units.filter(unseenEnd).length : 0) : [];
   }));
   $("host-moves").replaceChildren(...hostMoves(heading));
   $("rail").style.setProperty("--host-ch", Math.max(0, ...(read.hosts ?? []).map((h) => h.host.length)));
@@ -3101,7 +3110,26 @@ function asideActs(u) {
   if (u.unlisted) acts.lastChild.append("put back");
   return acts;
 }
-const killedWords = (u) => `killed ${dayClock(u.killed.at * 1000)}${u.killed.cause ? ` (${u.killed.cause})` : ""}`;
+const killedWords = (u) => `closed unexpectedly at ${dayClock(u.killed.at * 1000)}${u.killed.cause ? `: ${u.killed.cause}` : ""}`;
+const unseenEnd = (u) => !!u.killed && !u.killed.seen;
+// The user has looked at those that ended unexpectedly: each host is told until when, so that one that ends meanwhile stays new.
+function sawKilled() {
+  const news = state.units.filter((u) => unseenEnd(u) && !u.unreachable);
+  for (const host of new Set(news.map((u) => hostOf(u.unit)))) {
+    const there = news.filter((u) => hostOf(u.unit) === host), at = Math.max(...there.map((u) => u.killed.at));
+    local((s) => { for (const u of s.units) if (u.killed && hostOf(u.unit) === host && u.killed.at <= at) u.killed = { ...u.killed, seen: true }; },
+      "saw-killed", { unit: there[0].unit, at });
+  }
+  if (news.length) render();
+}
+// Each host that has a unit for what records them and does not run it.
+function drawMissed() {
+  const hosts = read.killsMissed ?? [], line = $("kills-missed"), said = hosts.join("\n");
+  if ((line.dataset.said ?? "") === said) return;
+  line.dataset.said = said;
+  line.replaceChildren(...(hosts.length ? [`sessions that close unexpectedly go unrecorded on ${hosts.join(", ")}: `,
+    Object.assign(document.createElement("code"), { textContent: "systemctl --user start killed-sessions" })] : []));
+}
 function rowIcons(u) {
   const item = (name, text, title, cls) => {
     const el = span(`ic ${cls}`, "", title);
@@ -3112,7 +3140,7 @@ function rowIcons(u) {
   const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
   const out = [], facts = [], n = u.needs_you ?? {}, opened = fresh(u).length, waits = u.state === "idle" ? runs(u) : [];
   if (u.state === "waiting") out.push(item("alarm", "blocked", `blocked in its terminal${u.waiting_for ? `: ${u.waiting_for}` : ""}`, "blocked"));
-  if (u.killed) out.push(item("alarm", dayClock(u.killed.at * 1000), killedWords(u), "blocked"));
+  if (u.killed) out.push(span(`died${unseenEnd(u) ? " unseen" : ""}`, dayClock(u.killed.at * 1000), killedWords(u)));
   if (u.tty_job) out.push(item("terminal", u.tty_job.job, waitsWords(u), "tty"));
   if (n.questions) out.push(item("question", String(n.questions), plural(n.questions, "open question"), "needs"));
   if (n.todos) out.push(item("todo", String(n.todos), plural(n.todos, "to-do"), "needs"));
@@ -3160,7 +3188,7 @@ function peekAt(U) {
   clearTimeout(peekTimer);
   if (U === peeked) return;
   if (!U) { peekTimer = setTimeout(() => { peeked = null; drawPeek(); }, 150); return; }
-  peekTimer = setTimeout(() => { peeked = U; drawPeek(); }, peeked ? 0 : 500);
+  peekTimer = setTimeout(() => { peeked = U; drawPeek(); if (unit(U)?.killed) sawKilled(); }, peeked ? 0 : 500);
 }
 addEventListener("pointerdown", () => { pinning = false; }, true);
 
@@ -5290,7 +5318,7 @@ function boxState(u) {
   if (u.released) return { state: "none", say: releasedWords(u), released: true };
   if (u.unreachable && u.copy) return { state: "none", say: `${notAnswering(u.host, u.unreachable)}. ${copyWords(u)}`, fork: true };
   if (u.unreachable) return { state: "none", say: `${notAnswering(u.host, u.unreachable)}, so nothing reaches the session until it does.` };
-  if (u.killed) return { state: "none", say: `the session was ${killedWords(u)}.`, resume: true };
+  if (u.killed) return { state: "none", say: `the session ${killedWords(u)}.`, resume: true };
   if (u.state === "ended") return { state: "none", say: "the session has ended, so there is nothing to type into.", resume: true };
   if (u.untyped) return { state: "none", say: `No input box: ${u.untyped}.` };
   if (!u.pane) return { state: "none", say: "No input box. The session runs in no tmux pane, so the hub has nowhere to type; answer it in its terminal." };

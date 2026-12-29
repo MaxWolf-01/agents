@@ -244,7 +244,17 @@ class Sources:
     def death(self, session: str, memo: Memo) -> dict | None:
         """What a killed session's unit shows of its end: a reader of its own, so that a death has that session's unit read again alone."""
         record = memo.once(("killed", session), lambda: self.killed_sessions(memo).get(session))
-        return record and {"at": record["at"], "cause": record["cause"]}
+        return record and {"at": record["at"], "cause": record["cause"], "seen": record.get("seen", False)}
+
+    def recorder(self) -> dict:
+        """The service that writes the killed sessions down: "missed", whether they go unrecorded though this host has a unit for
+        it, and "pid", its process while it runs."""
+        pid = self.front_end.killed.watched_by()
+        return {"missed": pid is None and self.front_end.killed.installed(), "pid": pid}
+
+    def saw_killed(self, body: dict) -> tuple[int, dict]:
+        self.front_end.killed.see_killed(float(body["at"]))
+        return 200, {"ok": True}
 
     def transcript(self, session: str, memo: Memo) -> Path | None:
         """A session's transcript, where there still is one."""

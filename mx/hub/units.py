@@ -51,9 +51,9 @@ ROW = ("context", "visited", "needs_you", "agent_opened_at")
 """What a unit's row of the rail's index holds that a numbers event carries whole, for the tab to lay over the index
 it holds: what the statusline's numbers and a visit change, and nothing else of the index does."""
 
-REGISTRY, KILLED, STATUSLINES, UNITS = ("registry",), ("killed",), ("statusline",), ("units",)
+REGISTRY, KILLED, RECORDER, STATUSLINES, UNITS = ("registry",), ("killed",), ("recorder",), ("statusline",), ("units",)
 SPENDER, HOURS, PURPOSES, JUDGED, RANKING, PLANS = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("ranking",), ("plans",)
-"""The readers that are no unit, beside JOBS: the session registry, the killed sessions, the statusline inputs and the names of the units'
+"""The readers that are no unit, beside JOBS: the session registry, the killed sessions and what records them, the statusline inputs and the names of the units'
 state files, which the units share, the quota spender's state, the agent hours, what they were for, the queue's
 judgments, how the ranking that writes them stands and the declared plans. Every other reader of a read of the hub is a unit, by its key."""
 
@@ -530,6 +530,9 @@ class Units:
             killed = self.disk.watch.read(KILLED, lambda: self.sources.killed_sessions(memo))
             if self.adopt({session: record["cwd"] for session, record in killed.items() if not self.kept.state_file(session).exists()}):
                 self.common.pop("names", None)
+        if heard is None or RECORDER in heard or "recorder" not in self.common:
+            self.common["recorder"] = recorder = self.disk.watch.read(RECORDER, self.sources.recorder)
+            self.disk.watch.processes(RECORDER, {recorder["pid"]} - {None})
         if heard is None or STATUSLINES in heard or "inputs" not in self.common:
             inputs = self.disk.watch.read(STATUSLINES, lambda: self.sources.statusline_inputs(memo))
             contexts, before = context_use(inputs), self.common.get("contexts", {})
@@ -618,7 +621,7 @@ class Units:
         limits = [{**row, **self.common["plans"].get(row["account"], {})} for row in usage(self.common["inputs"])]
         return {"units": rail_order(units), "usage": limits, "spender": self.common["spender"],
                 "agent_hours": (hours := self.common["agent_hours"]) and hours | {"purposes": self.common["purposes"]},
-                "judged": self.common["judged"], "ranking": self.common["ranking"]}, details
+                "judged": self.common["judged"], "ranking": self.common["ranking"], "kills_missed": self.common["recorder"]["missed"]}, details
 
     def unit_row(self, key: str, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, list[dict]], memo: Memo) -> tuple[dict | None, str | None]:
         """A unit as rows holds it."""
@@ -853,7 +856,7 @@ class Units:
         self.row_digests = held = {u["unit"]: self.row_digest(u) for u in view["units"]}
         numbers = {"usage": view["usage"], "spender": view.get("spender"), "agent_hours": view.get("agent_hours"),
                    "accounts": self.sources.account_names(view), "rows": {key: rows for key, (_, _, rows) in held.items()}}
-        index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("judged"), view.get("ranking")]
+        index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("judged"), view.get("ranking"), view.get("kills_missed")]
         return {"index": hashlib.sha1(json.dumps(index, sort_keys=True).encode()).hexdigest(), "numbers": numbers, "units": details}
 
     def row_digest(self, unit: dict) -> tuple[dict, str, dict]:

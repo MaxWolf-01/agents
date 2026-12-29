@@ -28,9 +28,11 @@ place. Under them the other units whose sessions run, in the order the hub first
 joins at the foot. Only a session blocked in its terminal (red) or with a `--tty` job waiting on you (purple) rises,
 to the top of that list, and goes back to its place once it no longer waits. They are numbered on from the highest
 place pinned. A unit whose session's process has exited leaves the numbers for the ended list, and gets one again
-when the session is resumed; a pinned one keeps its place, ended or not, until it is unpinned. One whose session was
-killed, as `mx/services/killed-sessions` found where it runs, is listed above the ended, the one killed last first, with when it died and
-of what, until it is resumed or set aside; the icon on its row sets it aside.
+when the session is resumed; a pinned one keeps its place, ended or not, until it is unpinned. One whose session
+ended unexpectedly, as `mx/services/killed-sessions` found where it runs, is listed above the ended, the last first, with when it
+ended and of what. A click on its row resumes it, the icon on it sets it aside, and either takes it off that list. An orange dot on the
+heading, folded or not, says that some there are new, until you rest on one of them or click the heading. A line on the
+rail names each host that has a unit for that service and does not run it.
 Ctrl+alt+d sets the unit you are in aside, and pressed in a unit set aside, brings it back, as the arrow on its row
 does, resuming its session where that was closed: one set aside is out of the numbers and unpinned, under every other
 row, the latest used first, running or ended, until you bring it back, resume it, pin it or send it a prompt. Setting it

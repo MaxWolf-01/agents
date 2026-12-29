@@ -2276,8 +2276,8 @@ def set_aside(w: World) -> None:
 
 @scenario
 def killed_sessions(w: World) -> None:
-    """The killed sessions stand above the ended, the one killed last first, each with when and of what, and are resumed or let
-    go of from there."""
+    """The sessions that ended unexpectedly stand above the ended, the last first, each with when and of what, and are resumed or let
+    go of from there. A dot says that some are new until the user has looked."""
     v, early, late = w.view, session_id(0x31), session_id(0x32)
     kept = w.home / ".local/state/mx/killed"
     kept.mkdir(parents=True)
@@ -2293,8 +2293,18 @@ def killed_sessions(w: World) -> None:
                                                           "name": name, "at": at, "cause": cause}))
     listed = lambda: v.evaluate("""(() => { const under = {}; let at = null; for (const e of document.querySelectorAll('#aside-units > *')) {
         if (e.tagName === 'H2') at = e.dataset.section; else (under[at] ??= []).push(e.querySelector('.nav').dataset.session); } return under; })()""")
-    settles("the killed sessions are listed apart, the one killed last first, one the hub never saw run among them",
+    settles("the sessions that ended unexpectedly are listed apart, the last first, one the hub never saw run among them",
             {"killed": [late, ORCHESTRATOR, early]}, listed)
+    heading = v.locator('#rail h2[data-section="killed"]')
+    dot, seen = heading.locator(".unseen"), lambda: [json.loads((kept / f"{s}.json").read_text()).get("seen", False) for s in (late, ORCHESTRATOR, early)]
+    check("...under words that say so, with a dot while they are new", ("closed unexpectedly", 1, "3 since you last looked"),
+          (heading.locator(".label").inner_text(), dot.count(), dot.evaluate("(e) => e.title || e.dataset.tip")))
+    v.evaluate("""() => { localStorage.setItem('hub:folded', '["killed"]'); }""")
+    v.reload()
+    settles("the dot shows while the section is folded", (1, "3", {}), lambda: (dot.count(), "".join(heading.locator(".count").all_inner_texts()), listed()))
+    check("...where nothing has been looked at", [False] * 3, seen())
+    heading.locator(".fold").click()
+    settles("unfolding it is a look, which clears the dot", (0, [True] * 3), lambda: (dot.count(), seen()))
     row = lambda session: v.locator(f'#aside-units .unit[data-unit="{session}"]')
     clock = lambda at: datetime.fromtimestamp(at).strftime("%H:%M")
     check("...each with when it was killed and of what", (True, "the kernel ran out of memory"),
@@ -2303,28 +2313,32 @@ def killed_sessions(w: World) -> None:
     resumes = []
     v.route("**/api/resume", lambda route: (resumes.append(unasked(route.request.post_data_json)),
                                             route.fulfill(status=409, content_type="application/json", body='{"error": "a stand-in"}')))
-    row(late).locator(".resume").click()
-    settles("a killed session is resumed from its row", [{"unit": late}], lambda: resumes)
+    row(late).locator(".nav").click()
+    settles("a click on its row resumes it", [{"unit": late}], lambda: resumes)
     settles("...which goes into its unit", late, w.current)
     row(early).locator(".unlist").click()
     settles("the icon beside it sets one aside, off the killed ones for good", ({"killed": [late, ORCHESTRATOR]}, False),
             lambda: ({k: s for k, s in listed().items() if k == "killed"}, (kept / f"{early}.json").exists()))
     v.keyboard.press("Control+Alt+d")
     settles("...as ctrl+alt+d in it does", [ORCHESTRATOR], lambda: listed()["killed"])
-    record = json.loads((kept / f"{ORCHESTRATOR}.json").read_text())
+    record = {k: v for k, v in json.loads((kept / f"{ORCHESTRATOR}.json").read_text()).items() if k != "seen"}
     again = lambda at: (kept / f"{ORCHESTRATOR}.json").write_text(json.dumps(record | {"at": at}))
     row(ORCHESTRATOR).locator(".nav").click()
-    settles("(in its unit)", ORCHESTRATOR, w.current)
+    settles("(in its unit, where the click asks for its resume)", (ORCHESTRATOR, 2), lambda: (w.current(), len(resumes)))
     v.wait_for_function(f"{HOLDS_KEYBOARD} && !!document.activeElement.contentDocument?.documentElement?.dataset.theme", timeout=30000)
     v.keyboard.press("Control+Alt+d")
     settles("(set aside, it stays a unit, its page rendered)", ({"aside": [ORCHESTRATOR]}, False), lambda: (listed(), (kept / f"{ORCHESTRATOR}.json").exists()))
     again(w.t0 - 30)
-    settles("one set aside before it was killed is among the killed", {"killed": [ORCHESTRATOR]}, listed)
+    settles("one set aside before it was killed is among the killed, and new", ({"killed": [ORCHESTRATOR]}, 1), lambda: (listed(), dot.count()))
     v.keyboard.press("Control+Alt+d")
-    settles("...and ctrl+alt+d in it lets go of it, resuming nothing", ({"aside": [ORCHESTRATOR]}, False, 1),
+    settles("...and ctrl+alt+d in it lets go of it, resuming nothing", ({"aside": [ORCHESTRATOR]}, False, 2),
             lambda: (listed(), (kept / f"{ORCHESTRATOR}.json").exists(), len(resumes)))
     again(w.t0 - 20)
-    settles("(killed once more)", {"killed": [ORCHESTRATOR]}, listed)
+    settles("(killed once more)", ({"killed": [ORCHESTRATOR]}, 1), lambda: (listed(), dot.count()))
+    v.mouse.move(900, 400)
+    v.wait_for_function("() => !document.getElementById('peek').classList.contains('on')")
+    row(ORCHESTRATOR).locator(".nav").hover()
+    settles("the pointer at rest on a row is a look too", 0, dot.count)
     w.registered(ORCHESTRATOR, w.t0)
     settles("one that runs again leaves them", None, lambda: listed().get("killed"))
 

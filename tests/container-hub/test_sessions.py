@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import fakes
 from check import bin_module
 from fakes import InProcess, page, recorded, served
 from hub_checks import NOVICE, ORCHESTRATOR, SPIKER, TREE, WORKER, line, titled, transcript_of, values, written
@@ -49,7 +50,7 @@ def test_a_killed_session_shows_when_it_died_and_of_what_until_it_is_resumed(w: 
     assert w.view(ORCHESTRATOR) is None, "it opened no page"
     w.killed(ORCHESTRATOR, at=w.clock.now - 60, cause="the kernel ran out of memory", cwd=alpha)
     unit = w.view(ORCHESTRATOR)
-    assert values(unit, "state", "number", "killed") == ("ended", None, {"at": w.clock.now - 60, "cause": "the kernel ran out of memory"})
+    assert values(unit, "state", "number", "killed") == ("ended", None, {"at": w.clock.now - 60, "cause": "the kernel ran out of memory", "seen": False})
     assert unit["members"][0]["tracker"] == str(alpha / "agent/tickets"), "under the tracker of the repo it worked in"
     w.killed(ORCHESTRATOR, cause="SIGKILL")
     assert w.view(ORCHESTRATOR)["killed"]["cause"] == "SIGKILL"
@@ -66,6 +67,27 @@ def test_a_killed_session_set_aside_is_let_go_of(w: InProcess) -> None:
     assert w.view(ORCHESTRATOR) is None
     assert values(w.view(NOVICE), "killed", "dismissed") == (None, True)
     assert list((w.home / ".local/state/mx/killed").iterdir()) == []
+
+
+def test_the_killed_sessions_the_user_has_looked_at_are_seen_and_one_killed_since_is_not(w: InProcess) -> None:
+    w.killed(NOVICE, at=w.clock.now - 60)
+    w.killed(ORCHESTRATOR, at=w.clock.now)
+    seen = lambda: {session: w.view(session)["killed"]["seen"] for session in (NOVICE, ORCHESTRATOR)}
+    assert seen() == {NOVICE: False, ORCHESTRATOR: False}
+    assert w.hub.sources.saw_killed({"unit": NOVICE, "at": w.clock.now - 60}) == (200, {"ok": True})
+    assert seen() == {NOVICE: True, ORCHESTRATOR: False}
+
+
+def test_a_host_that_has_a_unit_for_what_records_the_killed_and_does_not_run_it_says_so(w: InProcess) -> None:
+    missed = lambda: w.hub.units.hub_view()["kills_missed"]
+    keeps = w.home / ".local/state/mx/watched-sessions.json"
+    assert missed() is False, "no unit is installed"
+    page(w.home / ".config/systemd/user/killed-sessions.service", "[Service]\n")
+    assert missed() is True
+    page(keeps, json.dumps({"pid": os.getpid(), "started": fakes.started()}))
+    assert missed() is False
+    page(keeps, json.dumps({"pid": fakes.NO_PROCESS, "started": "1"}))
+    assert missed() is True
 
 
 def test_a_killed_session_of_a_base_harness_the_hub_does_not_show_is_no_unit(w: InProcess) -> None:
