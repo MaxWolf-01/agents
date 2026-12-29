@@ -437,6 +437,41 @@ def test_pc_hears_what_the_laptop_started_meanwhile_and_a_hold_of_its_checkout_r
         assert queue.order_of(queue.load())["held"].keys() == {"dispatch-lamp-x"}
 
 
+def test_a_laptop_at_another_start_or_unsure_of_this_one_holds_up_nobody_else(fleet: Fleet) -> None:
+    fleet.full = set(TARGETS)
+    fleet.add(LAPTOP, "x")
+    fleet.now += 1
+    fleet.add(PC, "a")
+    fleet.full = set()
+    with fleet.as_(LAPTOP), queue.starting_here():
+        fleet.looks(LAPTOP)
+        fleet.looks(PC)
+    assert [name for name, *_ in fleet.runs] == ["dispatch-lamp-a"]
+    fleet.fates, fleet.stays_down = ["the line is lost before"], True
+    for full in ({"agent@pc"}, set()):  # the second time pc would have it start elsewhere
+        fleet.full = full
+        fleet.looks(PC)
+        assert fleet.why(PC)["x"] == "starting on agent@xmg19" and fleet.why(LAPTOP)["x"] == "it may have started on agent@xmg19, which does not answer"
+    fleet.cut()
+    fleet.looks(PC)
+    assert fleet.made.total() == 2 and fleet.waits(PC) == []
+
+
+def test_one_dropped_on_pc_just_before_its_turn_is_not_ordered(fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> None:
+    fleet.add(LAPTOP, "x")
+    turns = queue.turns
+
+    def dropped_meanwhile(state: object, *args: object) -> object:
+        now = turns(state, *args)
+        if now.start:
+            with contextlib.redirect_stdout(io.StringIO()):
+                queue.Drop("x").run([])
+        return now
+    monkeypatch.setattr(queue, "turns", dropped_meanwhile)
+    fleet.looks(PC)
+    assert fleet.made.total() == 0 and fleet.waits(PC) == []
+
+
 # --- what the keeper does not take
 
 
@@ -459,10 +494,32 @@ def test_one_dropped_on_pc_leaves_the_laptop_once_it_hears_of_it(fleet: Fleet) -
     assert fleet.add(LAPTOP, "x")[0] == 0 and fleet.waits(PC) == ["x"], "one that left may come back"
 
 
+def test_a_refusal_changes_nothing_for_a_worker_that_left_meanwhile(fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> None:
+    fleet.full = set(TARGETS)
+    fleet.add(LAPTOP, "x")
+
+    def refuses(to: str, words: list[str], given: str) -> tuple[int, str]:
+        queue.leave("dispatch-lamp-x", queue.Ended(fleet.now, 0, "lamp-x started on agent@pc", "agent@pc"))
+        return 0, json.dumps({"order": [], "refused": {"dispatch-lamp-x": "it waits already"}, "reached": True})
+    monkeypatch.setattr(queue, "over_ssh", refuses)
+    with fleet.as_(LAPTOP):
+        queue.say_to(MACHINES[0])
+        assert queue.load().ended["dispatch-lamp-x"].said == "lamp-x started on agent@pc"
+
+
+def an_item(name: str, source: str, asked: float):
+    return queue.Item(f"dispatch-lamp-{name}", asked, source, "/w", "", "personal", (), ("start",))
+
+
 def test_what_was_said_before_something_newer_changes_nothing() -> None:
-    a = queue.Item("dispatch-lamp-x", 1000, LAPTOP, "/w", "", "personal", (), ("start",))
-    now, _ = queue.taken_in(queue.State(), LAPTOP, 1200, [], {a.name: queue.Ended(1100, 0, "lamp-x started", "agent@pc", asked=1000)})
-    assert queue.taken_in(now, LAPTOP, 1050, [a], {}) == (now, {})
+    x = an_item("x", LAPTOP, 1000)
+    now, _ = queue.taken_in(queue.State(), LAPTOP, 1200, [], {x.name: queue.Ended(1100, 0, "lamp-x started", "agent@pc", asked=1000)})
+    assert queue.taken_in(now, LAPTOP, 1050, [x], {}) == (now, {})
+
+
+def test_the_end_of_a_laptops_worker_leaves_one_of_its_name_from_elsewhere_waiting() -> None:
+    before = queue.State(waiting=(an_item("x", PC, 1000),))
+    assert queue.taken_in(before, LAPTOP, 1200, [], {"dispatch-lamp-x": queue.Ended(1100, 0, "lamp-x started", asked=900)}) == (before, {})
 
 
 # --- what a reader sees
@@ -501,3 +558,7 @@ def test_the_view_away_from_pc_is_pcs_while_it_answers(fleet: Fleet, monkeypatch
     text, _, data = said.getvalue().partition("{")
     assert text == f"pc's list\n\npc, which keeps the order, last answered at {time.strftime('%H:%M', time.localtime(fleet.now))}\n"
     assert json.loads("{" + data) == {"waiting": ["pc's"], "keeper": {"name": "pc", "answered": fleet.now, "alone": False}}
+    monkeypatch.setattr(queue, "over_ssh", lambda *_: (queue.NO_SSH, ""))
+    with fleet.as_(LAPTOP), contextlib.redirect_stdout(said := io.StringIO()):
+        queue.View().run([])
+    assert "\nnothing waits to start\n" in said.getvalue(), "gone in between, this machine's own"

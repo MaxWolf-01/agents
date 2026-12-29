@@ -466,7 +466,7 @@ class Outcome:
 
     ended: Ended | None = None  # it has left the queue, now or before
     not_there: str = ""  # why its target is out of it until the next look
-    unsure: str = ""  # why it is not known yet whether it started
+    unsure: str = ""  # where it may have started, which is not known yet
     busy: str = ""  # why the machine it was asked for on starts nothing now
 
 
@@ -739,12 +739,13 @@ def ordered(item: Item, target: str) -> Outcome:
     log(f"{item.name} is to start on {target}, from {item.source}")
     code, out = over_ssh(address(item.source), [*item.by, "start", item.name, "--asked", repr(item.asked), "--on", target], within=START_LASTS + 60)
     came = outcome_from(json.loads(out)) if code == 0 else Outcome(busy="it does not answer")
-    log(f"{item.name}: {came.unsure or came.busy or came.not_there or 'it left'}")
+    log(f"{item.name}: {came.unsure and f'it may have started on {came.unsure}' or came.busy or came.not_there or 'it left'}")
     if came.ended:
         leave(item.name, came.ended)
-    elif not came.unsure:
-        with changing() as change:
-            change.to(replace(change.state, starting=but(change.state.starting, item.name)))
+        return came
+    with changing() as change:
+        unsure = {item.name: Start(came.unsure, time.time())} if came.unsure and item in change.state.waiting else {}
+        change.to(replace(change.state, starting={**but(change.state.starting, item.name), **unsure}))
     return came
 
 
@@ -762,7 +763,7 @@ def made(name: str, asked: float, target: str) -> Outcome:
                 how = state.ended.get(name)
                 return Outcome(how if how and how.asked == asked else Ended(time.time(), None, f"{called(name)} waits no more on {hosts.here()}", asked=asked))
             if begun := state.starting.get(name):
-                return Outcome(unsure=f"it may have started on {begun.on}")
+                return Outcome(unsure=begun.on)
             begun = Start(target, time.time())
             change.to(replace(state, starting={**state.starting, name: begun}))
         log(f"{name} starts on {target}")
@@ -774,7 +775,7 @@ def made(name: str, asked: float, target: str) -> Outcome:
             return Outcome(leave(name, Ended(time.time(), code, f"{called(name)} did not start on {target}, exit {code}:\n{said}", asked=asked)))
         log(f"{name}, exit {code} on {target}: {'it waits as before' if came == 'not' else 'nobody says yet whether it started'}")
         if came != "not":
-            return Outcome(unsure=f"it may have started on {target}")
+            return Outcome(unsure=target)
         waits_again(name)
         return Outcome(not_there="it turned the last worker away" if code == FULL else "the line to it was lost")
 
