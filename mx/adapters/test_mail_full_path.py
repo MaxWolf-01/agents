@@ -27,6 +27,7 @@ import pytest
 
 import base_harness
 import mailbox
+from mailbox_checks import notes_open
 
 ROOT = Path(__file__).resolve().parents[2]
 PI = ROOT / "hypervisor/extension/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
@@ -765,6 +766,7 @@ def test_restarted_sessions_with_reboot_cut_off_jobs_begin_no_turn_until_next_pr
             f"agent={json.dumps({'base': k.name, 'pid': dead_pid, 'started': '1', 'session': ctx, 'pane': ''})}\n"
             "unknown=\norigin=\ncall=0\nas=\ncmd=sleep 300\n"
         )
+        notes_open(jobs, f"reboot-{k.name}", f"jid-reb-{k.name}")
 
     # Bring all sessions back at once (as after a restart).
     before_restart = len(Model.heard)
