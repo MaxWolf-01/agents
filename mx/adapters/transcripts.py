@@ -32,9 +32,25 @@ def parsed(lines: list[str]) -> list[dict]:
 def loaded(lines: Iterable[str | bytes]) -> Iterator[dict]:
     for line in lines:
         try:
-            yield json.loads(line)
+            entry = json.loads(line)
         except ValueError:
             continue
+        yield whole(entry) if ("\\ud" if isinstance(line, str) else b"\\ud") in line else entry
+
+
+HALVES = re.compile("[\ud800-\udfff]")
+
+
+def whole(value: object) -> object:
+    """What JSON gave, each half of a character in its strings made U+FFFD. JavaScript keeps an emoji as two halves, so a
+    text it cut between them ends on one, which JSON writes as an escape and Python cannot write to a file."""
+    if isinstance(value, str):
+        return HALVES.sub("\ufffd", value)
+    if isinstance(value, list):
+        return [whole(one) for one in value]
+    if isinstance(value, dict):
+        return {whole(key): whole(one) for key, one in value.items()}
+    return value
 
 
 def user_entry(at: str, content: object) -> dict:
