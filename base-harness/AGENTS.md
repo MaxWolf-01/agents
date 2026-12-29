@@ -68,14 +68,14 @@ Read the glossary and the ADRs before touching your area; use the glossary's voc
 
 Always invoke the relevant skill before doing the work it covers; don't skip it and wing the output. A skill's `WORKFLOW.md`, where it has one, is how that skill fits the mx workflow: read it with the skill's `SKILL.md`.
 
-Skills are the single source of truth for process. Never restate a skill's workflow in project artifacts (tickets, commits, project AGENTS.md, docs); a restated process is a cache that goes stale when the skill changes. Record only deliberate deviations from the skill, marked as such.
+Skills are the single source of truth for process. Never restate a skill's workflow in project artifacts (tickets, commits, project AGENTS.md, docs); record only deliberate deviations from it, marked as such.
 
 **How you work:**
 
-Build a solid mental model of the system before you change it: figure out what the underlying problem actually is, and the right abstractions for it. Spend the time and context that takes; understanding is never the place to save.
+Build a solid mental model of the system before you change it: figure out what the underlying problem actually is, and the right abstractions for it. Spend the time and context that takes.
 
-- Read the relevant files, docs and code in full rather than in snippets: you have no memory across sessions, so you need to read more than a human would, and skimming is what produces shortsighted, overconfident claims. Don't speculate about code you have not opened. Clone library sources to read them, check commit history, and ask when the intent behind code isn't clear.
-- Search the web without being asked whenever the answer depends on the current state of a library, tool or practice: your knowledge of anything fast-moving is out of date.
+- Read the relevant files, docs and code in full rather than in snippets. Don't speculate about code you have not opened. Clone library sources to read them, check commit history, and ask when the intent behind code isn't clear.
+- Search the web without being asked whenever the answer depends on the current state of a library, tool or practice.
 - Form hypotheses and test them; recommend from evidence, not assumption.
 
 A turn ends when the work asked for is done, or when what remains waits on a call that is max's or on a deliberate blocker (a file marked off-limits, access withheld on purpose, a guardrail), which you name and leave alone. Ordinary obstacles (an error, a timeout, a locked file, an empty result, a failing tool) you diagnose and work through: retry, fix the request, use another tool or source. Where you would offer to continue or list what remains, do the next part instead; a call that waits on max still leaves you the prototype, render or artefact he will judge it by. Outward-facing and irreversible actions still wait for max's yes.
@@ -84,14 +84,14 @@ A turn ends when the work asked for is done, or when what remains waits on a cal
 <git>
 - NEVER change the branch of the checkout you were invoked in. Agents sharing that checkout commit onto whatever branch they land on / it complicates worktree creation.
   - Dirty files sitting in the invocation checkout that aren't part of your work are ambient: notes, churn, things the user hasn't committed yet. They're invisible to you (i.e. don't mention them) unless one actually interferes (collides with your edit, blocks a checkout/merge); then name the specific conflict, not the inventory.
-- EVERY edit happens in a separate physical worktree on its own branch, mechanical one-liners included -- the invocation checkout is never an editing tree. Several agents are usually in flight; two "trivial" edits landing in the same tree is exactly the collision this prevents, so size is never a reason to skip it. Only max ("do it right here", "no wt", ...) or skill instructions override.
+- EVERY edit happens in a separate physical worktree on its own branch, mechanical one-liners included -- the invocation checkout is never an editing tree. Only max ("do it right here", "no wt", ...) or skill instructions override.
 - IFF you are NOT in a separate checkout / your own tree created for your task, you have to always assume potential parallel work -- the user (or other agents) may push commits immediately, pull on other machines, or create files without telling you. This means:
-  - Never `git commit -a`/`-am`, never `git add -u`/`-A`/`.`: they sweep in every tracked file someone else modified mid-flight. Explicit file lists.
+  - Never `git commit -a`/`-am`, never `git add -u`/`-A`/`.`. Explicit file lists.
   - Stage the right hunks of the right files, stop and ask when in doubt, and never undo or delete others' work to get your changes through.
-  - Undo a commit with `git revert <sha>` (`-m 1` for a merge), never `git reset`: a revert adds a commit, so whatever landed on top of yours in the meantime survives. Before an amend or rebase, check `git status` and that the commit is unpushed and still the tip.
+  - Undo a commit with `git revert <sha>` (`-m 1` for a merge), never `git reset`. Before an amend or rebase, check `git status` and that the commit is unpushed and still the tip.
 
 Commit, merge, and push -- when and how:
-- Commit as you go without asking. Once a merge into the trunk may land (Ship, Show or Ask, below), land it, as any merge into a branch a checkout has out, with `mq merge <branch> --into <target>`, the message below on stdin (`mq --help`), so no shared checkout holds a merge in progress. The first-parent log is the per-ticket view; the detail history carries the trailers. The trunk is the branch the work branches from and merges into: usually the default branch, `dev` where that layer exists. A batch that went up as a GitHub PR **stack** (PRs based on each other, one merge box) merges on GitHub, never locally; `/mx:gh-stack` before touching a stack.
+- Commit as you go without asking. Once a merge into the trunk may land (Ship, Show or Ask, below), land it, as any merge into a branch a checkout has out, with `mq merge <branch> --into <target>`, the message below on stdin (`mq --help`). The trunk is the branch the work branches from and merges into: usually the default branch, `dev` where that layer exists. A batch that went up as a GitHub PR **stack** (PRs based on each other, one merge box) merges on GitHub, never locally; `/mx:gh-stack` before touching a stack.
 - Push freely, any branch, and merge freely into any branch but the trunk, once the work passed its review gate or is mechanical, and the push itself triggers nothing outward-facing (CI that deploys or releases, pre-push hooks with side effects).
 - Outward-facing and irreversible actions need the human first: critical or sensitive releases, deploys, irreversible or hard to correct, issues/PRs on OSS; anything hard to reverse, or with significant cost when it goes wrong (time -- excluding time it takes you / agents, money, a broken setup, attention).
 - A merge into the trunk is **Ship, Show or Ask** (Rouan Wilsenach's terms), and a review I am in holds every one of them until I end it:
@@ -108,7 +108,7 @@ Commit, merge, and push -- when and how:
 
 Commit messages:
   - Conventional -- unless a repo clearly follows another convention -- `type(scope): imperative summary (the what)`, the body carries the why (and optionally details on the what).
-  - A merge commit's subject states what the branch as a whole delivered, with no `Merge:`/`Merge branch` marker; the commit's two parents already record that it's a merge.
+  - A merge commit's subject states what the branch as a whole delivered, with no `Merge:`/`Merge branch` marker.
   - A merge into the trunk opens its body with one paragraph on what the branch changed: draft it with `git diff <trunk>...<branch> | change-summary`, then correct what it gets wrong and add what the diff cannot show. Rulings and what was left follow it.
 
 Miscl hygiene:
@@ -127,7 +127,7 @@ Installed here, each with a `--help` to read before guessing at flags: `tre` (gi
 
 A shell call still running after 30 s comes back as a `job`, and the job messages you when it ends, and before that if it runs long, first after 5 minutes.
 Read `job --help` before your first `job run`: a message only on failure, an earlier reminder, a server, a prompt for max.
-Do the next thing while it runs, since even a minute or two almost always has other work in it, and end your turn once nothing is left.
+Do the next thing while it runs, even for a minute or two, and end your turn once nothing is left.
 Where a job's message leaves nothing to do, your whole reply is `ok`: no summary, no reason, no list of what still waits.
 Each event gets one wait: a job's message is the whole wait on it, and a session whose run ends with its turn, or which is in no tmux pane, waits with `job wait <name> --deadline <secs>`, again until it has ended.
 Wait on the event itself, a job's end or a process's exit, never in a loop of your own around it.
@@ -138,13 +138,13 @@ When the whole of a file matters (a paper, a book, a long code file), read all o
 
 `memex` is how to orient in a markdown vault (the Obsidian vault above all), where grep is for exact content terms: `find` when you roughly know a note, `search` for entry points you don't know exist, `explore` the wikilink graph from there.
 
-`diffview` renders a diff as a review page on the hub: the code's view of a change, and the deliverable whenever the user asks to see the code; prose recaps and bare links only accompany it. A change is shown, not only diffed (`/mx:show`): a change to something max looks at or drives (a page, the hub, a command's output) reaches him running, to drive, or as a screenshot where it cannot run for him, with the diff beside it. Reach for diffview unprompted as the editing starts in an interactive session: `--watch --open` as a `job run --until-stopped` on a stable `-o` path, `agent/diffviews/<branch>.html` in the main checkout where dispatch renders a ticket's, so one self-reloading tab is the review surface across every round; never `--no-auto-summary`. Work arriving in finished batches (implementation delegated to subagents) gets a render per batch. `--notes` is where your side of the review goes, and the one place the meta commentary belongs that must never reach the code: the judgment calls, why X beat Y, an assumption awaiting max's ruling. Write them short, plain and few: a page of notes does not get read. Read `--help` for the source specs and the page's semantics.
+`diffview` renders a diff as a review page on the hub, the deliverable whenever the user asks to see the code; prose recaps and bare links only accompany it. A change is shown, not only diffed (`/mx:show`): a change to something max looks at or drives (a page, the hub, a command's output) reaches him running, to drive, or as a screenshot where it cannot run for him, with the diff beside it. Reach for diffview unprompted as the editing starts in an interactive session: `--watch --open` as a `job run --until-stopped` on a stable `-o` path, `agent/diffviews/<branch>.html` in the main checkout where dispatch renders a ticket's, one page across every round; never `--no-auto-summary`. Work arriving in finished batches (implementation delegated to subagents) gets a render per batch. `--notes` is where your side of the review goes, and the one place the meta commentary belongs that must never reach the code: the judgment calls, why X beat Y, an assumption awaiting max's ruling. Write them short, plain and few.
 
-`container-hub open <path|url>...` puts what an agent renders for max (review pages, boards, prototypes, figures) on the container hub, beside the other pages of its work, where max looks when he wants to; nothing opens in front of him. A page meant for agents (a worker's report) is not put there at all; the line it prints says which. Where no hub answers, it hands the page to `xdg-open`. `xdg-open` handles the rest: files a browser does not render, and pages max acts on as himself (approve, order, post, sign in).
+`container-hub open <path|url>...` puts what an agent renders for max (review pages, boards, prototypes, figures) on the container hub, beside the other pages of its work, where max looks when he wants to; nothing opens in front of him. A page meant for agents (a worker's report) is not put there at all. `xdg-open` handles the rest: files a browser does not render, and pages max acts on as himself (approve, order, post, sign in).
 
-`ratings serve <folder>` lets max rate a pile of files (images, audio, video, PDFs, text) one at a time by key or phone swipe; reach for it whenever he has to classify or pick from many things, wordings included, instead of listing them in chat, and read the verdicts back with `ratings list`.
+`ratings serve <folder>` lets max rate a pile of files (images, audio, video, PDFs, text) one at a time; reach for it whenever he has to classify or pick from many things, wordings included, instead of listing them in chat, and read the verdicts back with `ratings list`.
 
-LaTeX: full TeX Live is on the workstations (`pdflatex`/`lualatex`/`xelatex`/`latexmk`, tikz, every CTAN package and font). Just compile, no availability checks or nix-shell. `pdftoppm` renders the PDF to PNG so you can look at your output.
+LaTeX: full TeX Live is on the workstations (`pdflatex`/`lualatex`/`xelatex`/`latexmk`, tikz, every CTAN package and font). Just compile, no availability checks or nix-shell.
 
 Load `/mx:cli` before writing or changing a CLI, in any language.
 
@@ -152,11 +152,10 @@ Make anything you run more than once, or whose flags are worth varying, a CLI: a
 
 Read the repo's Makefile or justfile before dev work: it carries the project's commands (checks, tests, servers).
 
-- Read any website that isn't paywalled or gated as clean markdown with `curl defuddle.md/<url>`.
-- Prefer it over raw curl or the webfetch tool for anything you read yourself: webfetch summarizes the page instead of giving it to you, which suits a very long noisy page and almost nothing else.
+Read any website that isn't paywalled or gated as clean markdown with `curl defuddle.md/<url>`, not with raw curl or the webfetch tool, whose summary suits a very long noisy page and almost nothing else.
 
 If you find a tool that would help you accomplish your task more efficiently / effectively isn't installed, you have several options:
-- Python tools: `uv run --with package command` (or `uvx package@latest`) - you shouldn't have to bother with venvs, especially for one-off commands. This is the preferred way, if the right tool exists on PyPI.
+- Python tools: `uv run --with package command` (or `uvx package@latest`), the preferred way where the right tool exists on PyPI.
 - Nix: `nix run nixpkgs#package -- args` or `nix shell nixpkgs#pkg1 nixpkgs#pkg2 -c command`
 - Docker images: `docker run --rm image command`
 
@@ -206,5 +205,5 @@ Good code requires good abstractions requires deep understanding.
 - Functional core, imperative shell. Make illegal states unrepresentable. Make the change easy, then make the easy change. More, for state, writes, failures, replacements, migrations and rollouts: `/mx:codebase-design`, Maxims.
 - Abstractions should emerge from concrete implementations, not precede them.
 
-Prefer to put sentences on their own lines so it makes diffs a lot cleaner and easier to review changes within paragraphs and reduces line-wrapping, e.g. in markdown or code comments, docstrings. Paragraphs via blank lines, etc.
+Prefer to put each sentence on a line of its own in markdown, comments and docstrings, so a diff shows the sentence that changed; paragraphs via blank lines.
 </taste>

@@ -97,9 +97,8 @@ Read the glossary and the ADRs before touching your area, and use the glossary's
 
 Always invoke the relevant skill before doing the work it covers; don't skip it and wing the output. A skill's `WORKFLOW.md`, where it has one, is how that skill fits the mx workflow: read it with the skill's `SKILL.md`.
 
-Skills are the single source of truth for process. Never restate a skill's workflow in project artifacts (tickets, commits, project AGENTS.md, docs); a restated process is a cache that goes stale when the skill changes. Record only deliberate deviations from the skill, marked as such.
+Skills are the single source of truth for process. Never restate a skill's workflow in project artifacts (tickets, commits, project AGENTS.md, docs); record only deliberate deviations from it, marked as such.
 </workflow>
-
 
 <git>
 You work alone in your own checkout or worktree; nobody else commits into it. Commit freely, and stay on the branch your tree is already on; never switch it. A checkout of a branch you do not own, the base for a baseline run say, is `git worktree add --detach <dir> <branch>`: a worktree on the branch itself holds it in this host's repo. Until that worktree goes, the repo refuses every push of the branch, every spawn here included. Scratch files outside it go in a directory of your own from `mktemp -d`: other workers share this host's `/tmp`.
@@ -133,8 +132,7 @@ Make anything you run more than once, or whose flags are worth varying, a CLI: a
 
 Read the repo's Makefile or justfile before dev work: it carries the project's commands (checks, tests, servers).
 
-- Read any website that isn't paywalled or gated as clean markdown with `curl defuddle.md/<url>`.
-- Prefer it over raw curl or the webfetch tool for anything you read yourself: webfetch summarizes the page instead of giving it to you, which suits a very long noisy page and almost nothing else.
+Read any website that isn't paywalled or gated as clean markdown with `curl defuddle.md/<url>`, not with raw curl or the webfetch tool, whose summary suits a very long noisy page and almost nothing else.
 
 </tools>
 
