@@ -76,7 +76,7 @@ class Kept:
     def broadcast(self, event: dict, pages: bool = False) -> None:
         """Every hub tab is told, and with `pages` every page that listens for itself."""
         with self.lock:
-            qs = ([] if pages else self.listeners) + (self.page_listeners if pages else [])
+            qs = self.listeners + (self.page_listeners if pages else [])
         for q in qs:
             q.put(event)
 

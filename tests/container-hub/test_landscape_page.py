@@ -146,7 +146,7 @@ def test_a_view_no_address_can_hold_is_refused_and_moves_nothing(drawings: Drawi
 
 
 PROBE = r"""
-import json, os, sys, time, urllib.request
+import json, os, shutil, sys, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -163,12 +163,12 @@ def drawn_anew():
     asked("/api/landscape/draw", {})
 
 with sync_playwright() as pw:
-    browser = pw.chromium.launch()
+    browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM") or shutil.which("chromium"))
     errors = []
 
-    def opened(address, said=errors, **how):
+    def opened(address, **how):
         page = browser.new_context(**{"viewport": {"width": 1300, "height": 850}, "reduced_motion": "reduce", **how}).new_page()
-        page.on("pageerror", lambda e: said.append(str(e)))
+        page.on("pageerror", lambda e: errors.append(e.stack or str(e)))
         page.goto(origin + address)
         return page
 
@@ -236,7 +236,7 @@ with sync_playwright() as pw:
 
     (state / "landscape.json").write_text('{"at": 1, "things": [{"id": "lamp:restore-drill", "at": [0, 0], "thread": 0}]}')
     os.utime(state / "landscape.json", (time.time() - 100,) * 2)
-    old = opened("/landscape", said=[])
+    old = opened("/landscape")
     counts(old, 10)
     seen["a last drawing the page cannot read is replaced"] = asked("/api/landscape")["failed"]
 
@@ -322,7 +322,7 @@ def test_the_landscape_page(tmp_path: Path) -> None:
         "a find lets go of the thread": False,
         "a new drawing is swapped in under the zoom and the selection": [True, "Restore drill", "lamp:restore-drill"],
         "a view set over the hub shows on the open page": ["pressing", "What is pressing?"],
-        "what a ticket is tied to": ["Chord modifier"],
+        "what a ticket is tied to": ["Tending the lamp\nsession", "Chord modifier"],
         "an hour of the user's": ["hour", "1 h buys 100% of what waits on you", ["Mel spectrogram\nP2, 20 min"]],
         "a digit asks its question": ["land", "alive"],
         "a drawing that fails says so and the last one stays": [10, 10, True],

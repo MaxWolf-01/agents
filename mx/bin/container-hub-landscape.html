@@ -115,12 +115,12 @@ const label = (x) => (x.label ??= plain(x.t));
 
 // ---- the graph
 function read(data) {
+  const [from, to] = ["a", "b"].map((end) => group(data.edges, (e) => e[end])); // throws on a drawing of another version, and the last one stays
   D = data;
   X = new Map(D.things.map((x) => [x.id, x]));
   solid = D.things.filter((x) => x.at);
   tickets = solid.filter((x) => x.kind === "ticket");
-  out = group(D.edges, (e) => e.a);
-  into = group(D.edges, (e) => e.b);
+  [out, into] = [from, to];
 }
 read({ at: 0, things: [], edges: [], threads: [], unnamed: [], unread: {} }); // until the first drawing is read
 const ends = (id, dir, kind) =>
