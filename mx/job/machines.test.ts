@@ -1,0 +1,248 @@
+import { expect, test } from "bun:test";
+import { type Answer, type Asked, type Asking, main, type What, type World } from "./machines.ts";
+
+const [HERE, PC, XMG] = ["max@zephylux", "agent@pc", "agent@xmg19"] as const;
+const AT_FIVE = new Date(2026, 11, 29, 17, 5).getTime();
+
+type Held = { probe: string; log?: string; status?: string; tty?: string };
+/** What a machine does with one question: the job held there answers, or an `Answer` of the test's own. */
+type Machine = { jobs: Record<string, Held>; answers?: (what: What, args: string[], how: Asked) => Partial<Answer> | Promise<Partial<Answer>> | undefined };
+const NO_LINE: Partial<Answer> = { code: null, reached: false, err: "ssh: connect to host pc port 22: No route to host" };
+const DROPPED = (run: string): Partial<Answer> => ({ code: null, reached: true, out: Buffer.from(`${run}\n`) });
+
+const BUILD: Held = { probe: "build running  since 2026-12-29T17:00:00+01:00  log: half way" };
+const ENDED: Held = { probe: "build done  exit=3 ended=2026-12-29T17:04:00+01:00 secs=9", status: "exit=3 ended=2026-12-29T17:04:00+01:00 secs=9", log: "abc" };
+
+/** Machines to ask, on a clock that only a sleep moves. */
+class Stage implements World {
+  me = HERE;
+  clock = AT_FIVE;
+  said = "";
+  complaints = "";
+  asked: [string, What, ...string[]][] = [];
+  ranHere: string[][] = [];
+  mine: Record<string, Held> = {};
+  kept: Buffer | undefined;
+  facts = new Map<string, { names: string[]; at: number }>();
+  stop: () => Promise<unknown> = async () => {};
+  machines: Record<string, Machine>;
+  constructor(machines: Record<string, Machine>) {
+    this.machines = machines;
+  }
+
+  now = () => this.clock;
+  sleep = async (ms: number) => void (this.clock += ms);
+  others = () => Object.keys(this.machines);
+  session = () => "the-session";
+  known = (m: string) => this.facts.get(m);
+  learn = (m: string, names: string[]) => void this.facts.set(m, { names, at: this.clock });
+  interrupted = (first: () => Promise<unknown>) => void (this.stop = first);
+  keep = (name: string, output: Buffer) => ((this.kept = output), `/outputs/${name}`);
+  out = (text: string | Buffer) => void (this.said += text);
+  err = (line: string) => void (this.complaints += `${line}\n`);
+  here = (args: string[]) => (this.ranHere.push(args), 0);
+  heard = ([, name]: string[]) => answer(this.mine[name!] ? { out: Buffer.from(`${this.mine[name!]!.probe}\n`) } : { code: 64 });
+
+  async ask(m: string, what: What, args: string[], how: Asked = {}): Promise<Answer> {
+    this.asked.push([m, what, ...args]);
+    const { jobs, answers } = this.machines[m]!;
+    const own = await answers?.(what, args, how);
+    if (own) return answer(own);
+    const text = (out: string) => answer({ out: Buffer.from(out) });
+    if (what === "job" && args[0] === "probe") return text(Object.values(jobs).map((job) => `${job.probe}\n`).join(""));
+    const held = jobs[args[what === "job" ? 1 : 0]!];
+    if (what === "read" && held) return text(`${held.status ?? ""}\n${held.tty ?? 0}\n${held.log ?? ""}`);
+    if (what === "job" && args[0] === "rm") return delete jobs[args[1]!], text("");
+    throw new Error(`nothing answers ${what} ${args}`);
+  }
+}
+const answer = (part: Partial<Answer>): Answer => ({ code: 0, reached: true, out: Buffer.alloc(0), err: "", ...part });
+
+/** `job <words>`, as mx/bin/job hands it on. */
+function job(stage: Stage, command: string, asked = "", ...rest: string[]): Promise<number> {
+  const at = asked.indexOf("@");
+  const on = rest.indexOf("--on");
+  const machine = on >= 0 ? rest.splice(on, 2)[1]! : at < 0 ? "" : asked.slice(at + 1);
+  const asking: Asking = { command, machine, asked, args: asked ? [at < 0 ? asked : asked.slice(0, at), ...rest] : rest };
+  return main(stage, asking);
+}
+
+test("a name one machine holds is answered by it, and the machine is named", async () => {
+  const stage = new Stage({ [PC]: { jobs: { build: BUILD } }, [XMG]: { jobs: {} } });
+  expect(await job(stage, "probe", "build")).toBe(0);
+  expect(stage.said).toBe("build running on agent@pc  since 2026-12-29T17:00:00+01:00  log: half way\n");
+});
+
+test("a name two machines hold is answered with both, each as a name every command takes", async () => {
+  const stage = new Stage({ [PC]: { jobs: { build: BUILD } }, [XMG]: { jobs: { build: ENDED } } });
+  for (const command of ["log", "wait", "stop", "probe", "rm"]) {
+    stage.complaints = "";
+    expect(await job(stage, command, "build")).toBe(64);
+    expect(stage.complaints).toContain("build@agent@pc     running  since");
+    expect(stage.complaints).toContain("build@agent@xmg19  done  exit=3");
+  }
+  expect(await job(stage, "probe", "build@xmg19")).toBe(0);
+  expect(stage.said).toBe("build done on agent@xmg19  exit=3 ended=2026-12-29T17:04:00+01:00 secs=9\n");
+});
+
+test("a job of this machine that another was known to hold is answered with both, and no machine is waited for", async () => {
+  const stage = new Stage({ [PC]: { jobs: {}, answers: () => new Promise(() => {}) } });
+  stage.mine = { build: BUILD };
+  stage.facts.set(PC, { names: ["build"], at: AT_FIVE });
+  expect(await job(stage, "log", "build")).toBe(64);
+  expect(stage.complaints).toContain("build@max@zephylux  running");
+  expect(stage.complaints).toContain("build@agent@pc      as agent@pc last answered, on 2026-12-29 at 17:05");
+  expect(stage.asked).toEqual([]);
+});
+
+test("a machine that does not answer is out of reach, with when it last answered, and never without the job", async () => {
+  const stage = new Stage({ [PC]: { jobs: {}, answers: () => NO_LINE }, [XMG]: { jobs: {} } });
+  expect(await job(stage, "log", "build")).toBe(69);
+  expect(stage.complaints).toBe(
+    "job: no job 'build' on max@zephylux, agent@xmg19, and whether another machine holds a job 'build' is unknown:\n" +
+      "  agent@pc is out of reach (ssh: connect to host pc port 22: No route to host), and has never answered from here\n");
+
+  stage.facts.set(PC, { names: ["build"], at: AT_FIVE });
+  stage.complaints = "";
+  expect(await job(stage, "log", "build")).toBe(69);
+  expect(stage.complaints).toBe("job: build is a job of agent@pc's, and agent@pc is out of reach (ssh: connect to host pc port 22: No route to host), and last answered on 2026-12-29 at 17:05\n");
+});
+
+test("a machine out of reach that held the name as it last answered counts as holding it", async () => {
+  const stage = new Stage({ [PC]: { jobs: { build: BUILD } }, [XMG]: { jobs: {}, answers: () => NO_LINE } });
+  stage.facts.set(XMG, { names: ["build"], at: AT_FIVE });
+  expect(await job(stage, "stop", "build")).toBe(64);
+  expect(stage.complaints).toContain("build@agent@xmg19  as agent@xmg19 last answered, on 2026-12-29 at 17:05");
+});
+
+test("a machine whose own job cannot answer, as while its home is locked, is not taken to hold none", async () => {
+  const stage = new Stage({ [PC]: { jobs: {}, answers: () => ({ code: 1, err: "its home is not there" }) } });
+  expect(await job(stage, "log", "build")).toBe(69);
+  expect(stage.complaints).toContain("agent@pc cannot say which jobs it holds (its home is not there)");
+});
+
+test("once every machine has answered, a name none holds is no job", async () => {
+  const stage = new Stage({ [PC]: { jobs: {} } });
+  expect(await job(stage, "stop", "build")).toBe(64);
+  expect(stage.complaints).toBe("job: no job 'build' on max@zephylux, agent@pc\n");
+});
+
+test("a silent machine holds up a job of a third for a second at most", async () => {
+  const stage = new Stage({ [PC]: { jobs: { build: BUILD } }, [XMG]: { jobs: {}, answers: () => new Promise(() => {}) } });
+  expect(await job(stage, "probe", "build")).toBe(0);
+  expect(stage.clock - AT_FIVE).toBe(1000);
+});
+
+test("a wait outlives lost lines, goes on for the same run, and ends as the job does", async () => {
+  const lines = [DROPPED("pid=7 born=b 1 "), NO_LINE, NO_LINE, { code: 1, out: Buffer.from("pid=7 born=b 1 \ndone build  exit=3 ended=x secs=9\n-- log tail\nbye\n") }];
+  const stage = new Stage({ [PC]: { jobs: {}, answers: () => lines.shift() } });
+  expect(await job(stage, "wait", "build@pc", "--stall", "60")).toBe(1);
+  expect(stage.said).toBe("done build on agent@pc  exit=3 ended=x secs=9\n-- log tail\nbye\n");
+  expect(stage.asked.map(([, , , run]) => run)).toEqual(["", "pid=7 born=b 1 ", "pid=7 born=b 1 ", "pid=7 born=b 1 "]);
+  expect(stage.asked.at(-1)!.slice(-2)).toEqual(["--stall", "60"]);
+  expect(stage.complaints.split("\n").slice(0, -1)).toEqual([expect.stringMatching(/^job: agent@pc is out of reach.*the wait for build goes on/), "job: agent@pc answers again"]);
+});
+
+test("a wait's deadline counts from its start, across lost lines and while the machine is away", async () => {
+  const stage = new Stage({ [PC]: { jobs: {}, answers: () => NO_LINE } });
+  expect(await job(stage, "wait", "build@pc", "--deadline", "20")).toBe(5);
+  expect(stage.clock - AT_FIVE).toBe(20_000);
+  expect(stage.said).toBe("deadline on agent@pc  not finished 20s into this wait, as far as is known: agent@pc is out of reach\n");
+  const left = stage.asked.map((words) => Number(words.at(-1)));
+  expect(left[0]).toBe(20);
+  expect(left.at(-1)!).toBeLessThan(6);
+});
+
+test("a wait for a job whose machine is away waits for the machine", async () => {
+  let away = 2;
+  const stage = new Stage({ [PC]: { jobs: {}, answers: (what) => (what === "job" || away-- > 0 ? NO_LINE : { out: Buffer.from("r\ndone build  exit=0 ended=x secs=1\n") }) } });
+  stage.facts.set(PC, { names: ["build"], at: AT_FIVE });
+  expect(await job(stage, "wait", "build")).toBe(0);
+});
+
+test("a stop whose line is lost midway says that its outcome is unknown", async () => {
+  const stage = new Stage({ [PC]: { jobs: {}, answers: () => ({ code: null, err: "Timeout, server pc not responding." }) } });
+  expect(await job(stage, "stop", "build@pc")).toBe(69);
+  expect(stage.complaints).toContain("whether that stopped build is unknown");
+});
+
+test("the listing has every machine's jobs by their start, and says which machine is missing", async () => {
+  const listed = (name: string, started: string) => ({ out: Buffer.from(JSON.stringify([{ job: name, started }])) });
+  const stage = new Stage({ [PC]: { jobs: {}, answers: () => listed("early", "2026-12-29T16:00:00+01:00") }, [XMG]: { jobs: {}, answers: () => NO_LINE } });
+  stage.heard = () => answer(listed("late", "2026-12-29T15:30:00+00:00"));
+  expect(await main(stage, { command: "running", machine: "", asked: "", args: ["--json"] })).toBe(0);
+  expect(JSON.parse(stage.said).map((j: { job: string; machine: string }) => `${j.job} ${j.machine}`)).toEqual([`early ${PC}`, `late ${HERE}`]);
+  expect(stage.complaints).toStartWith("job: agent@xmg19 is out of reach");
+});
+
+test("a run on another machine names it, and promises no message", async () => {
+  const stage = new Stage({ [PC]: { jobs: {}, answers: () => ({ out: Buffer.from("started build  pid=7  (tmux attach -t job-build)\n") }) } });
+  expect(await job(stage, "run", "build", "--on", "pc", "--", "make")).toBe(0);
+  expect(stage.asked).toEqual([[PC, "run", "the-session", "run", "build", "--", "make"]]);
+  expect(stage.said).toStartWith("started build on agent@pc  pid=7  (ssh -t agent@pc tmux attach -t job-build)\nno message will say when it ends");
+  expect(stage.known(PC)!.names).toEqual(["build"]);
+});
+
+test("--on takes one machine there is, this one among them", async () => {
+  const stage = new Stage({ [PC]: { jobs: {} }, "agent-hl@pc": { jobs: {} } });
+  expect(await job(stage, "run", "build", "--on", "pc", "--", "make")).toBe(64);
+  expect(stage.complaints).toBe("job: pc is more than one machine: agent@pc, agent-hl@pc\n");
+  expect(await job(stage, "run", "build", "--on", "moon", "--", "make")).toBe(64);
+  expect(await job(stage, "run", "build", "--on", "zephylux", "--", "make")).toBe(0);
+  expect(stage.ranHere).toEqual([["run", "build@max@zephylux", "--", "make"]]);
+});
+
+/** A machine whose `call`ed job is `held`, its wait ending with `code`. */
+const calling = (held: Held, code: number): Machine => ({
+  jobs: { build: held },
+  answers: (what) => (what === "run" ? { out: Buffer.from("started build  pid=7  (tmux)\n") } : what === "wait" ? { code, out: Buffer.from("r\n") } : undefined),
+});
+
+test("a call on another machine gives the command's own output and exit, and forgets the job", async () => {
+  const stage = new Stage({ [PC]: calling(ENDED, 1) });
+  expect(await job(stage, "call", "build", "--on", "pc", "--", "make")).toBe(3);
+  expect(stage.said).toBe("abc");
+  expect(stage.machines[PC]!.jobs).toEqual({});
+});
+
+test("a call's output past 10000 characters is a file here", async () => {
+  const stage = new Stage({ [PC]: calling({ ...ENDED, log: "é".repeat(10_001) }, 1) });
+  expect(await job(stage, "call", "build", "--on", "pc", "--", "make")).toBe(3);
+  expect(stage.said).toBe("exit 3, 1 line and 10001 characters of output, the whole of it in /outputs/build\n");
+  expect(stage.kept!.toString()).toBe("é".repeat(10_001));
+});
+
+test("a call still running past its window is left running, as is one that asks in its pane", async () => {
+  const stage = new Stage({ [PC]: calling({ probe: "", log: "a" }, 5) });
+  expect(await job(stage, "call", "build", "--on", "pc", "--within", "2", "--", "make")).toBe(0);
+  expect(stage.said).toStartWith("a\njob build on agent@pc is still running after 2s: `job wait build` waits for its end");
+  stage.machines[PC] = calling({ probe: "", tty: "1" }, 5);
+  stage.said = "";
+  await job(stage, "call", "build", "--on", "pc", "--", "sudo make");
+  expect(stage.said).toStartWith("job build on agent@pc waits for input in its pane, which `ssh -t agent@pc tmux attach -t job-build` reaches");
+});
+
+test("an interrupted call stops its command and leaves the job, as one of this machine does", async () => {
+  const stage = new Stage({ [PC]: { ...calling(ENDED, 1), answers: (what, args) => {
+    if (what === "wait") return stage.stop().then(() => ({ code: 1, out: Buffer.from("r\n") }));
+    return args[0] === "stop" ? {} : { out: Buffer.from("started build  pid=7  (tmux)\n") };
+  } } });
+  expect(await job(stage, "call", "build", "--on", "pc", "--", "make")).toBe(130);
+  expect(stage.asked.map(([, what, ...args]) => [what, args[0]])).toEqual([["run", "the-session"], ["wait", "build"], ["job", "stop"]]);
+});
+
+test("a call whose output was lost on the way keeps the job", async () => {
+  const held = calling(ENDED, 1);
+  const stage = new Stage({ [PC]: { ...held, answers: (what, args, how) => (what === "read" ? NO_LINE : held.answers!(what, args, how)) } });
+  expect(await job(stage, "call", "build", "--on", "pc", "--", "make")).toBe(69);
+  expect(stage.complaints).toContain("`job log build@agent@pc` shows its output once it is back");
+  expect(stage.machines[PC]!.jobs).toHaveProperty("build");
+});
+
+test("only machines that have answered from here are asked anew behind a command", async () => {
+  const stage = new Stage({ [PC]: { jobs: { build: BUILD } }, [XMG]: { jobs: {} } });
+  stage.facts.set(PC, { names: ["old"], at: 0 });
+  expect(await main(stage, { command: "again", machine: "", asked: "", args: [] })).toBe(0);
+  expect(stage.asked).toEqual([[PC, "job", "probe"]]);
+  expect(stage.known(PC)).toEqual({ names: ["build"], at: AT_FIVE });
+});

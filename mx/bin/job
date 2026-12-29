@@ -7,11 +7,11 @@
 # where the bugs live. `pgrep -f <pattern>` matches the waiting shell's own
 # command line and loops forever. `job wait` is that predicate, written once.
 #
-# Usage: job run  <name> [--cwd DIR] [--awake] [--tty] [--until-stopped] [--only-failure] [--as TEXT] -- <command> [args...]
-#        job call <name> [--within SECS | --no-window] [--as TEXT] -- <command> [args...]
+# Usage: job run  <name> [--on MACHINE] [--cwd DIR] [--awake] [--tty] [--until-stopped] [--only-failure] [--as TEXT] -- <command> [args...]
+#        job call <name> [--on MACHINE [--cwd DIR]] [--within SECS | --no-window] [--as TEXT] -- <command> [args...]
 #        job wait <name> [wait-flags]
 #        job wait --status FILE --log FILE [--pid PID] [wait-flags]
-#        job probe
+#        job probe [name]
 #        job running [--session ID] [--json]
 #        job log  <name> [--prev] [lines|all]
 #        job stop <name>
@@ -68,6 +68,9 @@
 #          Left out, every end is told.
 #          --as TEXT stands for the command in the job's messages (below) and in
 #          `job log`, on one line, uncut and with nothing in it redacted.
+#          --on MACHINE starts it on another machine (Machines, below), in the
+#          home there or in --cwd, with that machine's environment and not the
+#          caller's. No message tells its end: `job wait` does.
 #   call   starts <command> as `run` does and waits up to --within SECS
 #          (default 30) for it to end. A command that ends in time reads as
 #          if it had run in place: `call` prints its whole log, unredacted,
@@ -92,6 +95,9 @@
 #          characters, and the file under .outputs/ holding all of it.
 #          --as TEXT is the command as the job's messages (below) name it, for
 #          a command line that is mostly a wrapper's.
+#          --on MACHINE is `run`'s. The job there is forgotten once its output
+#          is here, so a connection lost on the way leaves it to ask for. One
+#          that asks for the terminal there does not end the window early.
 #   wait   blocks until the job ends, or until one of the flags below says to
 #          stop waiting. Nothing here ever touches the job: a wait that ends
 #          is a wait that ended, and killing is `job stop` or `job rm`. It
@@ -100,7 +106,8 @@
 #          log tail so the answer arrives with the wake-up.
 #          The second form waits on files directly, for callers that keep
 #          their own state (dispatch-ctl); <name> resolves to exactly that.
-#   probe  one line per job: running, done (with its exit code), or gone
+#   probe  one line per job, or for the one named: running, done (with its exit
+#          code), or gone
 #   running
 #          the jobs that still run, oldest first, one line each: its name, its
 #          start and its command (the --as text where it has one). A call is
@@ -108,10 +115,10 @@
 #          those of one session: the ones it started, and the ones of an agent
 #          spawned for it ($MX_ORIGIN_SESSION). --json prints an array, the
 #          empty one where none runs:
-#            [{"job": str, "pid": int, "started": ISO 8601 str, "tty": bool,
+#            [{"job": str, "machine": str, "pid": int, "started": ISO 8601 str, "tty": bool,
 #              "until_stopped": bool, "session": str|null, "agent": object|null,
 #              "origin": object|null, "as": str|null, "command": str}]
-#          each key but "job" and "command" as meta (below) has it, null for
+#          each key but "job", "machine" and "command" as meta (below) has it, null for
 #          empty. "command", and a call's "as", have their secret-shaped tokens
 #          redacted
 #   log    the job's command, status line and last [lines] (default 20) of
@@ -128,6 +135,21 @@
 #          waits, for whom, since when and why (`--json` or `--plain`), hold or
 #          resume deliveries (`stop` / `start`) without losing any end, or send
 #          a finished or cut-off job's end once more (`again <name>`)
+#
+# Machines. A job is asked for by its name, whichever machine it runs on: `log`,
+# `wait`, `stop`, `probe`, `running` and `rm` find it on this one or on one that
+# `hosts targets` lists, and every answer names the machine. MACHINE is one of
+# those, `user@host`, or its host alone where one user of it is listed. Where
+# more than one holds a name, the answer lists each as <name>@<machine>, which
+# stands for the name in every command but `mail`. A job of this machine is
+# answered without waiting for the others: which names they hold is known from
+# when they last answered, and they are asked again behind the answer.
+# A machine that does not answer is said to be out of reach, on stderr, with when
+# it last answered, and a command that needed it exits 69. A `wait` for its job
+# goes on instead, over lost connections, until the job ends or --deadline is
+# over. `probe` and `running` list the jobs of all that answer.
+# With JOB_STATE_DIR set, the jobs are those in it and no machine is asked or
+# named; so it is without `bun` or mx's `job/` beside this file's directory.
 #
 # The exit code says how the wait ended, so the wake-up carries the answer.
 #
@@ -251,7 +273,9 @@
 #            2 s. Its presence is what makes a finished job knowable without
 #            asking the process table anything
 # and beside them, in .outputs/, the output of each call past 10000 characters,
-# kept a week after it was written: a call that writes one removes the older.
+# kept a week after it was written: a call that writes one removes the older; and
+# in .machines/, a file for each other machine, written as it answers: the names
+# of the jobs it holds
 set -uo pipefail
 # The environment run and call hand their command: the one this script was started in, which the kernel keeps as it was.
 [[ ${1-} != @(run|call) ]] || mapfile -d '' -t caller_env < "/proc/$$/environ"
@@ -259,6 +283,11 @@ set -uo pipefail
 self=${BASH_SOURCE[0]}
 [[ $self == /* ]] || self=$PWD/$self
 state_root=${JOB_STATE_DIR:-$HOME/.local/state/jobs}
+read -r host < /proc/sys/kernel/hostname
+me='\u' me=${me@P}@$host
+# Where the jobs are those of this machine, and not of a directory of the caller's, each answer names it.
+on=
+[ -n "${JOB_STATE_DIR-}" ] || on=" on $me"
 
 die() { echo "job: $1" >&2; exit 64; }
 # The server a new session starts on. What is done to a session once it is there goes through own_tmux.
@@ -1206,6 +1235,8 @@ cmd_wait() {
     if [ $# -ge 1 ] && [ "${1:0:2}" != "--" ]; then
         paths "$1"; shift
         [ -d "$dir" ] || die "no job '$name' under $state_root"
+    else
+        on=
     fi
     while [ $# -gt 0 ]; do
         case $1 in
@@ -1242,7 +1273,7 @@ cmd_wait() {
                   exit 5 ;;
         gone)     verdict "gone" "runner $detail died without a status line" "$log"
                   exit 4 ;;
-        removed)  echo "gone  the job was removed or replaced before this wait saw its end"
+        removed)  echo "gone$on  the job was removed or replaced before this wait saw its end"
                   exit 4 ;;
     esac
 }
@@ -1250,7 +1281,7 @@ cmd_wait() {
 # The wake-up carries the answer: whoever armed the wait should not need a
 # second command to learn what happened.
 verdict() { # <state> <detail> <log>
-    echo "$1  $2"
+    echo "$1$on  $2"
     if [ -s "$3" ]; then
         echo "-- log tail"
         tail -n 10 "$3" | redact
@@ -1444,32 +1475,115 @@ while (1) {
 PERL
 }
 
+# --- the machines
+
+# find_machine: for the command line in `args`. Returns where this machine is to answer it, with the machine's name taken off, and
+# else becomes the program that asks the others. A job of this machine is answered without waiting for any of them: what
+# they hold is known from when they last answered, and they are asked anew behind the answer.
+find_machine() {
+    local command=${args[0]} machine= i known
+    asked=${args[1]-}
+    if [[ $asked == [!-]*@* ]]; then
+        machine=${asked#*@} args[1]=${asked%%@*}
+        [ -n "$machine" ] || die "'$asked' names no machine after its @"
+    fi
+    if [[ $command == @(run|call) ]]; then
+        for (( i = 2; i < ${#args[@]}; i++ )); do
+            case ${args[i]} in
+                --) break ;;
+                --cwd|--as|--within) (( ++i )) ;;
+                --on) [ -n "${args[i+1]-}" ] && [ "${args[i+1]}" != -- ] || die "--on needs a machine"
+                      [ -z "$machine" ] || [ "$machine" = "${args[i+1]}" ] || die "'$asked' and --on ${args[i+1]} name two machines"
+                      machine=${args[i+1]} args=("${args[@]:0:i}" "${args[@]:i+2}")
+                      break ;;
+            esac
+        done
+    fi
+    [ "$machine" != "$me" ] || return 0
+    if [ -n "$machine" ]; then
+        paths "${args[1]}"
+        [ -n "$on" ] || die "with JOB_STATE_DIR set, only this machine's jobs in $state_root are asked for, and none of $machine's"
+        can_ask || die "asking $machine takes \`bun\` on PATH and mx's job/machines.ts beside bin/"
+        ask_machines
+    fi
+    [ -n "$on" ] && [[ $asked == [!-]* ]] || return 0
+    if [ "$command" != run ] && [ "$command" != call ]; then
+        paths "$asked"
+        if [ ! -d "$dir" ]; then
+            ! can_ask || ask_machines
+            return 0
+        fi
+        for known in "$state_root/.machines/"*; do
+            [[ ! -f $known || $'\n'$(< "$known")$'\n' != *$'\n'"$name"$'\n'* ]] || ! can_ask || ask_machines
+        done
+    fi
+    # Every shell call of an agent is a `call`, and takes a name nobody else has.
+    [ "$command" != call ] || return 0
+    # Only machines that have answered from here before.
+    for known in "$state_root/.machines/"*; do
+        [ ! -f "$known" ] || ! can_ask ||
+            ( cd / && exec setsid flock -n "$state_root/.machines/.asking" bun "$asks" "$job_file" "$me" / again >/dev/null 2>&1 </dev/null & )
+        break
+    done
+}
+
+# Whether the others can be asked: not by this file alone, copied to a host without mx.
+can_ask() {
+    job_file=$(readlink -f "$self")
+    asks=${job_file%/*/*}/job/machines.ts
+    [ -f "$asks" ] && type -P bun >/dev/null
+}
+
+# Asks the machines what `args` says, of the machine in `machine` where one is named. Not from the caller's directory,
+# whose .env and bunfig.toml bun would load.
+ask_machines() {
+    local from=$PWD
+    cd "${asks%/*}" && exec bun "$asks" "$job_file" "$me" "$from" "${args[0]}" "${machine-}" "$asked" "${args[@]:1}"
+}
+
 # --- the rest
 
 cmd_probe() {
+    if [ -n "${1-}" ]; then
+        paths "$1"
+        [ -d "$dir" ] || die "no job '$name'"
+        probe_job "$dir"
+        wait
+        return
+    fi
+    probe_jobs
+    [ -z "$on" ] || ! can_ask || ask_machines
+}
+
+probe_jobs() {
     [ -d "$state_root" ] || { echo "no jobs under $state_root"; return; }
     shopt -s nullglob
-    local found=0 d lives state ended
+    local found=0 d
     for d in "$state_root"/*/; do
         found=1
-        d=${d%/}
-        paths "${d##*/}"
-        lives= ended=
-        # Asked before the status line is looked for: a runner that has ended wrote it before.
-        ! runner_lives "$meta" || lives=1
-        if [ -f "$status" ]; then state=done
-        elif [ -n "$lives" ]; then state=running
-        else state=gone; fi
-        case $state in
-            done)    IFS= read -r ended < "$status"
-                     echo "$name done  $ended"
-                     [ -e "$dir/told" ] || [ -e "$dir/untold" ] || { [ -z "$lives" ] && [ ! -e "$dir/mailed" ]; } || { shown "$name" & } ;;
-            running) echo "$name running  since $(metaval started "$meta")  log: $({ tail -1 "$log" 2>/dev/null || echo -; } | redact)" ;;
-            gone)    echo "$name gone  (runner died without a status line)" ;;
-        esac
+        probe_job "$d"
     done
     wait
     [ "$found" = 1 ] || echo "no jobs under $state_root"
+}
+
+probe_job() {
+    local d=$1 lives state ended
+    d=${d%/}
+    paths "${d##*/}"
+    lives= ended=
+    # Asked before the status line is looked for: a runner that has ended wrote it before.
+    ! runner_lives "$meta" || lives=1
+    if [ -f "$status" ]; then state=done
+    elif [ -n "$lives" ]; then state=running
+    else state=gone; fi
+    case $state in
+        done)    IFS= read -r ended < "$status"
+                 echo "$name done$on  $ended"
+                 [ -e "$dir/told" ] || [ -e "$dir/untold" ] || { [ -z "$lives" ] && [ ! -e "$dir/mailed" ]; } || { shown "$name" & } ;;
+        running) echo "$name running$on  since $(metaval started "$meta")  log: $({ tail -1 "$log" 2>/dev/null || echo -; } | redact)" ;;
+        gone)    echo "$name gone$on  (runner died without a status line)" ;;
+    esac
 }
 
 cmd_running() {
@@ -1481,6 +1595,7 @@ cmd_running() {
             *)         die "running: unexpected argument '$1'" ;;
         esac
     done
+    [ "$json" = 0 ] || [ -z "$on" ] || ! can_ask || ask_machines
     # A caller with a PATH of its own, as a service has, is not told that nothing runs.
     type -P sed perl >/dev/null || die "running: sed and perl have to be on PATH"
     shopt -s nullglob
@@ -1497,7 +1612,7 @@ cmd_running() {
             my ($y, $mo, $d, $h, $mi, $s, $sign, $oh, $om) = $_[0] =~ /^(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)(?:([-+])(\d\d):(\d\d))?/ or return 0;
             timegm($s, $mi, $h, $d, $mo - 1, $y) - ($sign ? "${sign}1" * ($oh * 3600 + $om * 60) : 0);
         }
-        my ($json, $of, $root, @names) = @ARGV;
+        my ($json, $of, $root, $on, @names) = @ARGV;
         my @jobs;
         for my $name (@names) {
             open my $in, "<", "$root/$name/meta" or next;   # removed since it was listed
@@ -1510,13 +1625,14 @@ cmd_running() {
             chomp $command;
             my %given = map { $_ => length($m{$_} // "") ? $m{$_} : undef } qw(session as);
             $given{as} = redact($given{as}) if $m{call} && defined $given{as};
-            push @jobs, {%given, job => $name, pid => 0 + $m{pid}, started => $m{started}, command => redact($command),
+            push @jobs, {%given, ($on =~ /^ on (.*)/ ? (machine => $1) : ()), job => $name, pid => 0 + $m{pid}, started => $m{started}, command => redact($command),
                          (map { $_ => $m{$_} ? JSON::PP::true : JSON::PP::false } qw(tty until_stopped)), agent => $agent, origin => $origin};
         }
         @jobs = sort { epoch($a->{started}) <=> epoch($b->{started}) } @jobs;
         if ($json) { print JSON::PP->new->canonical->latin1->encode(\@jobs), "\n"; exit }
-        for (@jobs) { (my $what = $_->{as} // $_->{command}) =~ tr/\n/ /; print "$_->{job}  since $_->{started}  $what\n" }
-    ' "$json" "$of" "$state_root" "${names[@]}"
+        for (@jobs) { (my $what = $_->{as} // $_->{command}) =~ tr/\n/ /; print "$_->{job}$on  since $_->{started}  $what\n" }
+    ' "$json" "$of" "$state_root" "$on" "${names[@]}"
+    [ -z "$on" ] || ! can_ask || ask_machines
 }
 
 cmd_log() {
@@ -1534,14 +1650,14 @@ cmd_log() {
     done
     label=$(metaval as "$meta")
     [ "$(metaval call "$meta")" != 1 ] || label=$(redact <<<"$label")
-    echo "$name $(job_state "$status" "$meta")  ${label:-$(metaval cmd "$meta" | redact)}"
+    echo "$name $(job_state "$status" "$meta")$on  ${label:-$(metaval cmd "$meta" | redact)}"
     [ -f "$status" ] && cat "$status"
     local ended=$?
     if [ -f "$log" ]; then
         total=$(awk 'END { print NR }' "$log")
         [ "$lines" = all ] && lines=$total
         if [ "$total" -gt "$lines" ]; then
-            echo "-- log, last $lines of $total lines; all of it: job log $name all$prev, or the file $log"
+            echo "-- log, last $lines of $total lines; all of it: job log $asked all$prev, or the file $log"
         else
             echo "-- log, all $total lines"
         fi
@@ -1578,7 +1694,7 @@ cmd_stop() {
     ends_in 30
     until_event job "$dir" ends "$ends"
     case $event in
-        done)         echo "stopped $name  $detail"; shown "$name"; return ;;
+        done)         echo "stopped $name$on  $detail"; shown "$name"; return ;;
         gone|removed) die "$name's runner ended without writing a status line" ;;
     esac
     die "$name wrote no status line 30s after TERM; \`tmux attach -t $session\` shows what it is doing"
@@ -1604,6 +1720,7 @@ forget() {
     rm -rf "$dir" 2>/dev/null || rm -rf "$dir"
 }
 
+case ${1:-} in run|call|wait|probe|running|log|stop|rm) args=("$@"); find_machine; set -- "${args[@]}" ;; esac
 case ${1:-} in
     run)    shift; cmd_run "$@" ;;
     call)   shift; cmd_call "$@" ;;
