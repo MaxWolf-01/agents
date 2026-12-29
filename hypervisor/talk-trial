@@ -1,0 +1,279 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["playwright==1.62.0", "numpy"]  # the release that drives the Firefox build --firefox finds
+# ///
+"""Hold a scripted talk with `hv talk`, with a synthetic voice for max and a game's noise under it, and measure it.
+
+The talk is whole: `hv talk` in a store of its own, its page in a headless browser that plays no sound, and the voice's
+real, paid service. A stand-in for the hub holds the script's queue and keeps what is typed into its sessions. What max
+says is made once by OpenAI's speech, kept under --kept, and said when the script's turn comes: once the voice has been
+quiet, or in the middle of its sentence.
+
+Into --out go talk.wav (left: what the microphone hears, right: the voice), talk.jsonl (hv talk's own log) and result.json:
+
+    {"voice": str, "script": str, "seconds": number, "usd": number, "typed": [{"at": s, "unit": str, "text": str}],
+     "turns": [{"say": str, "aside"?: true, "at": s, "to": s, "answer": s | null, "cut": s | null}], "heard": [str], "said": [str]}
+
+"answer" is the silence between max's last sound and the voice's next, "cut" how long the voice talked on over him; both are
+measured on the sound the page plays.
+
+A script is JSON: {"items": [the hub's asks, with "unit", "project", "session"], "sessions": {unit: {what the hub has of it: "title", "called", "status_line", ...}}, "pages": {path: html} for their file:// links, "later": {"after": n, "items": [...]},
+"turns": [{"say": str, "how": how it is said, "aside": true where it is not to the voice, "after": seconds of quiet,
+"into": in place of that, seconds after the voice starts, "wait": s}]}.
+
+examples:
+  with-secrets openai-jarvis-voice hypervisor/talk-trial --script s.json --noise game.wav --out /tmp/t
+  with-secrets gemini with-secrets openai-jarvis-voice hypervisor/talk-trial --voice gemini --script s.json --out /tmp/t
+"""
+
+import argparse
+import base64
+import hashlib
+import http.server
+import json
+import os
+import re
+import shutil
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+import wave
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+RATE = 24000
+SPEAKING = "Speak casually and a little quickly, as a young man talking while he plays a driving game. He is Austrian: English with a clearly audible German accent."
+
+PAGE = """
+(() => {
+  const RATE = %d;
+  const context = new AudioContext({ sampleRate: RATE });
+  const mic = context.createMediaStreamDestination();
+  const pcm = (b64) => { const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)); const ints = new Int16Array(bytes.buffer);
+    const buffer = context.createBuffer(1, ints.length, RATE); buffer.getChannelData(0).set(Float32Array.from(ints, (x) => x / 32768)); return buffer; };
+  const recorder = context.audioWorklet.addModule(URL.createObjectURL(new Blob([`registerProcessor("rec", class extends AudioWorkletProcessor {
+    constructor() { super(); this.a = []; this.b = []; }
+    process([his, voice]) { const n = 128; this.a.push(...(his[0] ?? new Float32Array(n))); this.b.push(...(voice[0] ?? new Float32Array(n)));
+      if (this.a.length >= 1280) { const both = new Int16Array(this.a.length * 2); let loud = 0; for (let i = 0; i < this.a.length; i++) { both[2 * i] = Math.max(-1, Math.min(1, this.a[i])) * 32767; both[2 * i + 1] = Math.max(-1, Math.min(1, this.b[i])) * 32767; loud += this.b[i] ** 2; }
+        this.port.postMessage({ both, loud: Math.sqrt(loud / this.a.length), at: currentTime }); this.a = []; this.b = []; } return true; } })`], { type: "text/javascript" })));
+  const trial = window.trial = { chunks: [], loudAt: 0, began: 0, spoke: [] };
+  recorder.then(() => {
+    const node = trial.node = new AudioWorkletNode(context, "rec", { numberOfInputs: 2, numberOfOutputs: 1 });
+    node.connect(context.destination);
+    context.createMediaStreamSource(mic.stream).connect(node, 0, 0);
+    node.port.onmessage = ({ data }) => { trial.chunks.push(data.both); trial.now = data.at;
+      if (data.loud > 0.004) { if (data.at - trial.loudAt > 0.7) trial.began = data.at; trial.loudAt = data.at; } };
+    let tapped = null, source;
+    setInterval(() => { const stream = document.getElementById("voice")?.srcObject ?? null; if (stream === tapped) return; tapped = stream; source?.disconnect(); source = stream && context.createMediaStreamSource(stream); source?.connect(node, 0, 1); }, 30);
+  });
+  trial.noise = (b64, gain) => { const source = new AudioBufferSourceNode(context, { buffer: pcm(b64), loop: true }); const level = new GainNode(context, { gain }); source.connect(level).connect(mic); source.start(); };
+  trial.speak = (b64) => { const buffer = pcm(b64); const source = new AudioBufferSourceNode(context, { buffer }); source.connect(mic); source.start(); const at = context.currentTime; trial.spoke.push([at, at + buffer.duration]); return new Promise((done) => (source.onended = done)); };
+  trial.take = () => { const bytes = trial.chunks.splice(0, 200); return bytes.map((c) => { let s = ""; const b = new Uint8Array(c.buffer); for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s); }); };
+  navigator.mediaDevices.getUserMedia = async () => mic.stream.clone();
+  context.resume();
+})();
+""" % RATE
+
+
+def spoken(text: str, kept: Path, how: str = SPEAKING) -> bytes:
+    """What max says as mono PCM16LE, cut to its sound, made once."""
+    path = kept / f"{hashlib.sha256((how + text).encode()).hexdigest()[:24]}.pcm"
+    if not path.exists():
+        body = {"model": "gpt-4o-mini-tts", "voice": "ash", "instructions": how, "input": text, "response_format": "pcm"}
+        request = urllib.request.Request("https://api.openai.com/v1/audio/speech", json.dumps(body).encode(), {"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}", "Content-Type": "application/json"})
+        import numpy as np
+
+        sound = np.frombuffer(urllib.request.urlopen(request, timeout=60).read()[: 1 << 26], dtype="<i2")
+        loud = np.flatnonzero(np.abs(sound) > 500)
+        kept.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(sound[loud[0] : loud[-1]].tobytes())
+    return path.read_bytes()
+
+
+class Hub(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    """A stand-in for the container hub: the script's queue, and what is typed into its sessions."""
+
+    daemon_threads = True
+
+    def __init__(self, path: Path, items: list[dict], sessions: dict[str, dict], pages: dict[str, str]):
+        self.sessions = sessions
+        self.pages, self.items, self.typed, self.streams, self.began = pages, items, [], [], time.time()
+        super().__init__(str(path), Answers)
+
+    def index(self) -> dict:
+        units = {unit: {"unit": unit, "session": unit, "project": "agents", "state": "idle", "last": self.began - 600, "asks": [], **more} for unit, more in self.sessions.items()}
+        for item in self.items:
+            ask = {"kind": "question", "written": self.began, "detail": "", "recap": "", "options": [], "links": [], **{k: v for k, v in item.items() if k not in ("unit", "project", "session", "refuses")}}
+            unit = units.setdefault(item["unit"], {"unit": item["unit"], "session": item["unit"], "state": "idle", "last": self.began - 600, "asks": []})
+            unit.update(project=item["project"], title=item["session"], asks=[*unit["asks"], ask])
+        return {"units": list(units.values()), "queue": {}, "peers": [], "life": {"items": []}}
+
+    def add(self, items: list[dict]) -> None:
+        self.items = self.items + items
+        for stream in self.streams:
+            stream.write(b'data: {"type": "disk"}\n\n')
+            stream.flush()
+
+
+class Answers(http.server.BaseHTTPRequestHandler):
+    def address_string(self):
+        return "hub"
+
+    def log_message(self, *_):
+        pass
+
+    def say(self, body: dict | str | None, status: int = 200):
+        data = (body if isinstance(body, str) else json.dumps(body)).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path.startswith("/f/"):
+            return self.say(self.server.pages.get(self.path[2:]), 200 if self.path[2:] in self.server.pages else 404)
+        if self.path == "/events":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'data: {"type": "code"}\n\n')
+            self.wfile.flush()
+            self.server.streams.append(self.wfile)
+            threading.Event().wait()
+        self.say({"/api/hub": self.server.index(), "/api/token": {"token": "t"}, "/.health": {"url": "about:blank#"}}.get(self.path, {}))
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        refuses = next((item.get("refuses") for item in self.server.items if item["unit"] == body["unit"]), None)
+        self.server.typed.append({"at": time.time(), **body, **({"refused": refuses} if refuses else {})})
+        self.say({"error": refuses} if refuses else {"ok": True}, 409 if refuses else 200)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--script", type=Path, required=True, help="the talk, as JSON (above)")
+    parser.add_argument("--out", type=Path, required=True, help="the directory the recording and the result go into")
+    parser.add_argument("--hub", type=Path, help="a hub that runs, in the stand-in's place; this user's own only for a script in which max says nothing")
+    parser.add_argument("--voice", default="gpt-live", help="hv talk's --voice (default gpt-live)")
+    parser.add_argument("--firefox", action="store_true", help="the page in Firefox, in Chromium's place")
+    parser.add_argument("--noise", type=Path, help="a WAV, mono, 24 kHz, 16 bit, looped under him")
+    parser.add_argument("--gain", type=float, default=1, help="how loud the noise is, against the file (default 1)")
+    parser.add_argument("--kept", type=Path, default=Path.home() / ".cache/hv-talk-trial", help="where his speech is kept")
+    parser.add_argument("--longest", type=float, default=240, help="seconds after which the talk is ended (default 240)")
+    args = parser.parse_args()
+    from playwright.sync_api import sync_playwright
+
+    script = json.loads(args.script.read_text())
+    if args.hub and script["turns"] and args.hub.resolve() == (Path.home() / ".local/state/container-hub/hub.sock").resolve():
+        parser.error("--hub is this user's own, and what the script has max say would be typed into its sessions")
+    lines = [spoken(turn["say"], args.kept, turn.get("how", SPEAKING)) for turn in script["turns"]]
+    args.out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as scratch, sync_playwright() as play:
+        store = Path(scratch) / "store"
+        hub = Hub(Path(scratch) / "hub.sock", script["items"], script.get("sessions", {}), script.get("pages", {}))
+        threading.Thread(target=hub.serve_forever, daemon=True).start()
+        talk = subprocess.Popen(["node", HERE / "extension/src/hv-talk.ts", "--port", "0", "--no-open", "--hub", args.hub or Path(scratch) / "hub.sock", *(["--voice", args.voice] if args.voice != "gpt-live" else [])], env={**os.environ, "HV_STORE": str(store), "PI_CODING_AGENT_DIR": os.environ.get("PI_CODING_AGENT_DIR", str(Path.home() / ".local/share/hypervisor/optchat-pi")), "HV": ""}, stdout=subprocess.PIPE, stderr=sys.stderr, text=True)
+        try:
+            address = re.search(r"http://\S+/", talk.stdout.readline() or sys.exit("hv talk did not start"))[0]
+            opened = play.firefox.launch(executable_path=max((Path.home() / ".cache/ms-playwright").glob("firefox-*/firefox/firefox")), firefox_user_prefs={"media.volume_scale": "0", "media.autoplay.default": 0}) if args.firefox else play.chromium.launch(executable_path=browser(), args=[f"--mx-run={os.environ.get('MX_RUN', os.getcwd())}", "--mute-audio", "--autoplay-policy=no-user-gesture-required"])
+            page = opened.new_page()
+            page.on("pageerror", lambda error: print(f"page: {error}", file=sys.stderr))
+            page.on("console", lambda message: message.type == "error" and print(f"page: {message.text}", file=sys.stderr))
+            page.add_init_script(PAGE)
+            page.goto(address)
+            try:
+                page.wait_for_function("window.trial?.now && document.body.dataset.on !== undefined", timeout=8_000)
+            except Exception:
+                sys.exit(f"the talk did not start: {page.inner_text('#trouble')} (sound {page.evaluate('window.trial?.now')})")
+            if args.noise:
+                with wave.open(str(args.noise)) as noise:
+                    assert (noise.getframerate(), noise.getnchannels(), noise.getsampwidth()) == (RATE, 1, 2), "--noise is mono, 24 kHz, 16 bit"
+                    page.evaluate("([b64, gain]) => trial.noise(b64, gain)", [base64.b64encode(noise.readframes(noise.getnframes())).decode(), args.gain])
+            offset = time.time() - page.evaluate("trial.now")
+            until = time.time() + args.longest
+            over = "(document.body.dataset.on === undefined || document.getElementById('trouble').textContent !== '')"
+            for n, (turn, line) in enumerate(zip(script["turns"], lines, strict=True)):
+                if turn.get("into") is not None:
+                    ready = f"trial.began > (trial.spoke.at(-1)?.[1] ?? 0) && trial.now > trial.began + {turn['into']}"
+                else:
+                    ready = f"trial.loudAt > (trial.spoke.at(-1)?.[1] ?? 0) && trial.now > trial.loudAt + {turn.get('after', 1.6)}"
+                try:
+                    page.wait_for_function(f"({ready}) || ({over})", timeout=min(turn.get("wait", 20), max(until - time.time(), 1)) * 1000)
+                except Exception:
+                    print(f"turn {n + 1}: the voice did not speak; it is said all the same", file=sys.stderr)
+                if page.evaluate(over):
+                    break
+                print(f"{time.time() - offset:6.1f} max: {turn['say']}", file=sys.stderr)
+                page.evaluate("(b64) => trial.speak(b64)", base64.b64encode(line).decode())
+                if script.get("later", {}).get("after") == n + 1:
+                    hub.add(script["later"]["items"])
+            try:
+                page.wait_for_function(over, timeout=min(script.get("ends", 20), max(until - time.time(), 1)) * 1000)
+            except Exception:
+                page.click("#end")
+                page.wait_for_function(over, timeout=20_000)
+            spoke = page.evaluate("trial.spoke")
+            sound = b""
+            while chunks := page.evaluate("trial.take()"):
+                sound += b"".join(base64.b64decode(chunk) for chunk in chunks)
+            opened.close()
+        finally:
+            talk.terminate()
+            talk.wait(20)
+            hub.shutdown()
+            log = next(iter((store / "talks").glob("*.jsonl")), None)
+            text = log.read_text() if log else ""
+            (args.out / "talk.jsonl").write_text(text)
+        with wave.open(str(args.out / "talk.wav"), "wb") as out:
+            out.setparams((2, 2, RATE, 0, "NONE", ""))
+            out.writeframes(sound)
+    events = [json.loads(line) for line in text.splitlines()]
+    view = next((event["over"] for event in events if "over" in event), {})
+    result = {"voice": args.voice, "script": args.script.stem, "seconds": round(len(sound) / 4 / RATE, 1), "usd": view.get("usd"), "typed": [{**one, "at": round(one["at"] - offset, 2)} for one in hub.typed], "turns": measured(sound, spoke, script["turns"]), "heard": texts(events, "heard"), "said": texts(events, "said")}
+    (args.out / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 0
+
+
+def texts(events: list[dict], who: str) -> list[str]:
+    """What was heard, or said, as its transcript has it; a new string wherever the other one spoke."""
+    lines, last = [], None
+    for event in (event["event"] for event in events if event.get("event", {}).get("type") in ("heard", "said")):
+        if event["type"] == who:
+            lines = [*lines, event["text"]] if last != who else [*lines[:-1], lines[-1] + event["text"]]
+        last = event["type"]
+    return [line.strip() for line in lines]
+
+
+def measured(sound: bytes, spoke: list, turns: list[dict]) -> list[dict]:
+    """For each thing he said, the silence until the voice, and how long it talked on where he spoke into it."""
+    import numpy as np
+
+    step = RATE // 50
+    voice = np.frombuffer(sound, dtype="<i2")[1::2].astype(float)
+    loud = np.sqrt((voice[: len(voice) // step * step].reshape(-1, step) ** 2).mean(axis=1)) > 130
+    out = []
+    for n, (at, to) in enumerate(spoke):
+        end = int(spoke[n + 1][0] * 50) if n + 1 < len(spoke) else len(loud)
+        after = np.flatnonzero(loud[int(to * 50) : end])
+        cut = None
+        if loud[max(0, int(at * 50) - 10) : int(at * 50) + 1].any():
+            # It has stopped at the first half second without a sound.
+            quiet = next((i for i in range(int(at * 50), len(loud) - 25) if not loud[i : i + 25].any()), len(loud))
+            cut = round(quiet / 50 - at, 2)
+            after = np.flatnonzero(loud[max(int(to * 50), quiet) : end]) + max(0, quiet - int(to * 50))
+        out.append({"say": turns[n]["say"], **({"aside": True} if turns[n].get("aside") else {}), "at": round(at, 2), "to": round(to, 2), "answer": round(after[0] / 50, 2) if len(after) else None, "cut": cut})
+    return out
+
+
+def browser() -> str | None:
+    """The machine's own browser, else playwright's."""
+    return next(filter(None, map(shutil.which, ("chromium", "chromium-browser", "google-chrome", "chrome"))), None)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -112,7 +112,8 @@ def extract_conversation(session_path: Path) -> list[tuple[str, str]]:
     messages = []
     ask_user_tool_ids: set[str] = set()
 
-    for line in session_path.read_text().splitlines():
+    # at \n only: splitlines() would also break inside a string holding U+2028, U+2029 or U+0085, which JSON leaves as they are
+    for line in session_path.read_text().split("\n"):
         if not line.strip():
             continue
 

@@ -301,6 +301,7 @@ def outside(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Outside:
     monkeypatch.setattr(qs, "DIR", tmp_path)
     monkeypatch.setattr(qs, "ACCOUNTS", tmp_path / "accounts.toml")
     monkeypatch.setenv("HOME", str(tmp_path))  # where the settings' `runs_log` is by default
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.setattr(qs.subprocess, "run", world.run)
     monkeypatch.setattr(qs.urllib.request, "urlopen", world.urlopen)
     monkeypatch.delenv("QUOTA_SPENDER_TELL", raising=False)
@@ -321,6 +322,14 @@ def test_an_account_behind_the_line_is_told_of_once(outside):
     assert [said.partition(" of ")[0] for said in outside.told] == [f"Usage drain {D}: 44 points"]
     alpha.step(TEN_OUT + 60, None, S, TELL)
     assert (len(outside.told), outside.asked) == (1, ["alpha"])
+
+
+def test_a_poll_keeps_its_reading_in_the_log_of_each_plans_use(outside, tmp_path):
+    outside.weeks["alpha"] |= {"anthropic-ratelimit-unified-5h-utilization": "0.2", "anthropic-ratelimit-unified-5h-reset": str(int(AT - 8 * HOUR))}
+    qs.Account("alpha").step(TEN_OUT, None, S, TELL)
+    kept = map(json.loads, (tmp_path / "mx/plan-use.jsonl").read_text().splitlines())
+    assert [(k["plan"], k["window"], k["used"], k["resets_at"]) for k in kept] == [
+        ("claude/alpha", "week", 50.0, AT), ("claude/alpha", "5h", 20.0, AT - 8 * HOUR)]
 
 
 @pytest.mark.parametrize("why", ["No route to host", "timed out"])
@@ -435,7 +444,6 @@ def controller(outside, monkeypatch):
     made = qs.Controller(qs.Settings(accounts=("alpha", "beta")))
     yield made
     made.selector.close()
-    qs.os.close(made.notify.fd)
 
 
 def modes() -> tuple:
@@ -503,7 +511,6 @@ def test_a_controller_told_to_stop_says_every_drain_is_off(outside, tmp_path, mo
     try:
         in_process(qs.main, "run", "--settings", str(tmp_path / "settings.toml"))
     finally:
-        signal.set_wakeup_fd(-1)
         for sig, handler in handlers.items():
             signal.signal(sig, handler)
     assert len(outside.told) == 1
@@ -543,7 +550,6 @@ def test_a_wait_on_names_sleeps_through_any_other(tmp_path, monkeypatch):
     monkeypatch.setattr(qs.Inotify, "drain", drained)
     (tmp_path / "log.jsonl").touch()
     notify.wait({"pause"})
-    qs.os.close(notify.fd)
     assert seen == [{"log.jsonl"}, {"pause"}]
 
 

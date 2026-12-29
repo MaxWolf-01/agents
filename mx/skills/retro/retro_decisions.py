@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 
+import prompting
 import report_page
 import retro_collect
 import qualified
@@ -28,15 +29,20 @@ CAPS = ((1, 1), (3, 7))  # (runs, days): a gated run is held once this many star
 RUN_NAME = "%Y-%m-%dT%H%M%SZ"  # a run's directory and its name in the log: the end of its period, in UTC
 STARTED = re.compile(r"\S+ (\S+) started: ")  # a log line saying a run started, its run's name captured
 STAGE_TIMEOUT = 4 * 3600  # seconds; a stage reading a heavy week runs about an hour
-BATCH_CHARS = 300_000  # digest text one read-fresh subagent reads
+BATCH_CHARS = 300_000  # digest text one read-fresh reader reads
 FIRST_WEEKS = 8  # how far back a repo retro's first run reads, given no --since; --first-weeks overrides it
 REPORT_PATH = f"{qualified.RETRO}/report.md"  # in the agent repo, which synthesis writes
 MODEL_RUNS = HERE.parent / "model-runs" / "model-runs"
-TAKE_UPS = "take-ups.json"  # in the run directory: the tickets synthesis asks the run to file for max's take-ups
+TAKE_UPS = "take-ups.json"  # in the run directory: the tickets synthesis asks the run to file for the user's take-ups
 PROBE = HERE / "probe.py"
+REPLAY = HERE / "replay.py"
+READ_MESSAGES = HERE / "read_messages.py"
 GIVE_UP = 3600  # seconds without a free host, or without an answer from one, on a clock that stands still while this host sleeps
 SEND_AT_MOST = 100  # MB: a quarter of an hour on a phone hotspot at 100 KB/s
 CONNECTED = 60  # seconds past which a try had reached the host: one that cannot ends at ssh's connect timeout
+# How a stage starts its readers and waits on them. `spawn` holds a reader to what the environment says; `job wait`
+# reads any file these options name.
+READERS = (("command", "spawn *"), ("command", "job wait *"), ("refuse", "job wait *--log*"), ("refuse", "job wait *--status*"))
 # `status` is left out: it refreshes the index, a write into the repo. `diff` is left out: given a
 # path outside the work tree it diffs files from disk, `--no-index` or not, so it reads any file;
 # `log -p` and `show` read the same history from the repo's objects alone.
@@ -55,10 +61,12 @@ class Stage:
     fresh: bool = False
     """Confined to the run directory, which holds no earlier report while it runs."""
     model: str = MODEL
-    """The model the stage and its subagents run on; a run's --model overrides it for every stage."""
+    """The model the stage and its readers run on; a run's --model overrides it for every stage."""
     effort: str = EFFORT
     runs: tuple[Path, ...] = ()
     """Scripts the stage may run, each given the run directory and nothing else."""
+    script: Path | None = None
+    """What the stage is in place of a model run with a prompt: a script given the run directory, which asks models itself, of its own choice."""
     check: Callable[[Read], list[str]] | None = None
     """What is wrong with what the stage wrote in the run directory, beyond a file left out; a stage
     whose output fails it is run again on --resume."""
@@ -75,15 +83,20 @@ READ_FRESH = Stage("read-fresh", ("notes/{batch}.md", "notes/git.md"), fresh=Tru
 LENS_PASS = Stage("lens-pass", tuple(f"lens-pass/{lens}.md" for lens in
                                      ("architecture", "bloat", "tests", "footguns", "escaped-defects")), runs=(PROBE,))
 FOLLOW_UP = Stage("follow-up", ("follow-up.md",))
-SYNTHESIZE = Stage("synthesize", ("report.md", "changes.md", TAKE_UPS), check=lambda read: take_up_problems(read))
+READING = Stage("read-messages", (prompting.CHARTS, prompting.FOR_SYNTHESIS), script=READ_MESSAGES, check=prompting.misquoted)
+PROMPTING = Stage("prompting", (prompting.PATTERNS,), runs=(REPLAY,), check=lambda read: prompting.problems(read, prompting.PATTERNS))
+SYNTHESIZE = Stage("synthesize", ("report.md", "changes.md", TAKE_UPS),
+                   check=lambda read: take_up_problems(read) + prompting.problems(read, "report.md"))
 WORKFLOW = Kind("workflow retro", (
     READ_FRESH,
     FOLLOW_UP,
     Stage("go-deep", ("deep/leading-words.md", "deep/permissions.md")),
     LENS_PASS,
+    READING,
+    PROMPTING,
     SYNTHESIZE,
 ))
-REPO = Kind("repo retro", (READ_FRESH, FOLLOW_UP, LENS_PASS, SYNTHESIZE))
+REPO = Kind("repo retro", (READ_FRESH, FOLLOW_UP, LENS_PASS, READING, PROMPTING, SYNTHESIZE))
 
 
 # ── whether and over what it runs ────────────────────────────────────────────
@@ -243,7 +256,7 @@ def pack(prefix: str, digests: list[str], size: Callable[[str], int]) -> list[di
 
 def earlier_reports(current: str, comments: str, runs: Mapping[datetime, str]) -> dict[str, str]:
     """`previous/`, by file name: the report as it stands now, where there is one, verdicts since the
-    last run included, with max's open `comments` on its page, and the reports of earlier `runs`,
+    last run included, with the user's open `comments` on its page, and the reports of earlier `runs`,
     each named for the end of its period."""
     return {**({"current.md": current, "comments.md": comments} if current else {}),
             **{f"{dirname(until)}.md": report for until, report in runs.items()}}
@@ -278,8 +291,15 @@ def went_wrong(stage: Stage, status: int, read: Read) -> str:
     return ""
 
 
-def launch(stage: Stage, run: Path, within: Reach) -> list[str]:
-    """The command line of a stage's model run. It starts from none of the host's settings and reads the run
+def why_started(stage: Stage, ran: bool, read: Read) -> str:
+    """Why a stage's model run is started, as `model-runs run --because` takes it; `ran`, whether it ran before."""
+    if not ran:
+        return "first"
+    return "cut-off" if missing(stage, read) else "checks"
+
+
+def held(stage: Stage, run: Path, within: Reach) -> list[str]:
+    """What a stage and each of its readers may do, as `model-runs run`'s flags. It reads the run
     directory and, after read-fresh, what is `within` its reach; it writes in the run directory alone, and runs git
     without the options that write a file or read one outside the repo. Every other call is refused, since nobody is there to approve it."""
     needs = [("reads", run), ("writes", run)]
@@ -291,23 +311,47 @@ def launch(stage: Stage, run: Path, within: Reach) -> list[str]:
         needs += [("command", f"git -C {d} {sub}{rest}") for d in within.git for sub in GIT_READS for rest in ("", " *")]
     if stage.runs:
         needs += [("command", f"{script} {run}") for script in stage.runs] + [("command-timeout", STAGE_TIMEOUT)]
-    return ["bash", str(MODEL_RUNS), "run", "--site", f"retro-{stage.name}", "--timeout", str(STAGE_TIMEOUT),
-            "--model", stage.model, "--effort", stage.effort, "--subagents", stage.model, "--inherit", "nothing",
-            *(f"--{need}={value}" for need, value in needs)]
+    return [f"--{need}={value}" for need, value in needs]
+
+
+def launch(stage: Stage, run: Path, held: list[str], place: Path, because: str) -> list[str]:
+    """The command line of a stage's model run, which starts from none of the host's settings and does what it is
+    `held` to, and starts its readers in `place`, waits on them and reads their reports.
+    A stage that is a script is that script, whose models have no tools."""
+    if stage.script:
+        return [str(stage.script), str(run)]
+    return ["bash", str(MODEL_RUNS), "run", "--site", f"retro-{stage.name}", "--kind", "understand", "--because", because,
+            "--timeout", str(STAGE_TIMEOUT), "--model", stage.model, "--effort", stage.effort, "--inherit", "nothing", *held,
+            f"--reads={place / 'readers'}", *(f"--{need}={value}" for need, value in READERS)]
+
+
+def environment(held: list[str], place: Path, path: str) -> dict[str, str]:
+    """What a stage's environment adds to the run's, whose PATH is `path`. Its readers are `held` as it is, and their
+    runs, their jobs and the tmux server they run on are in `place`, where neither it nor a reader may write but in the
+    reader's own run: a job runs a file from there, and holds the whole environment in another as it starts."""
+    return dict(GIT_OPTIONAL_LOCKS="0", PATH=f"{HERE.parents[1] / 'bin'}:{path}", SPAWN_NEEDS=json.dumps(held),
+                SPAWN_STATE_DIR=str(place / "readers"), JOB_STATE_DIR=str(place / "jobs"), JOB_TMUX_SOCKET=str(place / "tmux"),
+                MX_SPAWNED="1")  # its waits block in place, where the user's shell moves a long call to `job`
 
 
 def prompt_values(kind: Kind, terms: Terms, run: Path, agent: Path, repos: list[Path]) -> dict[str, str]:
     """What the stages' prompts name, by the name each stands under in them."""
     return dict(run=str(run), repo=str(terms.repo), skills=str(HERE.parent), since=stamp(terms.since), until=stamp(terms.until),
-                probe=f"{PROBE} {run}",
+                probe=f"{PROBE} {run}", replay=f"{REPLAY} {run}",
                 kind=kind.name, agent=str(agent), repos="\n".join(f"- {r}" for r in repos),
                 code="\n".join(f"- {r}" for r in code_of(kind, repos)),
-                sessions="every interactive session of max's, from every profile on this host" if kind is WORKFLOW
-                         else "max's interactive sessions that worked in its repos, listed below",
+                sessions="every interactive session of the user's, from every profile on this host" if kind is WORKFLOW
+                         else "the user's interactive sessions that worked in its repos, listed below",
                 sample=f"about {retro_collect.SAMPLE_SIZE} older sessions that started "
                        f"{retro_collect.SAMPLE_WINDOW[0].days // 7} to {retro_collect.SAMPLE_WINDOW[1].days // 7} "
                        f"weeks before the period's end",
-                focus=f'max named a focus for this run: "{terms.focus}".' if terms.focus else "max named no focus for this run.")
+                focus=f'The user named a focus for this run: "{terms.focus}".' if terms.focus else "The user named no focus for this run.")
+
+
+def stage_prompt(stage: Stage, template: str, readers: str, values: Mapping[str, str]) -> str:
+    """A stage's prompt, from its template and the one on readers that every stage's holds."""
+    values = {**values, "stage": stage.name, "model": stage.model, "effort": stage.effort}
+    return render(template, values | {"readers": render(readers, values)})
 
 
 def render(template: str, values: dict[str, str]) -> str:
@@ -328,9 +372,9 @@ def picked_up(left: Path | None, host: str, resume: Path | None, since: datetime
 
 
 def isolated_host(account: str, targets: str, status: int, listing: str) -> str:
-    """The host for a worker on `account` that keeps it from max's own files: the first such one of `listing`, what
+    """The host for a worker on `account` that keeps it from the user's own files: the first such one of `listing`, what
     `hosts place` printed, best first, as it exited `status`; empty where none is free now. Exits where none ever will be."""
-    # `hosts place` offers max's own user on this host for any account, so its answer never refuses one no worker has.
+    # `hosts place` offers the user's own login on this host for any account, so its answer never refuses one no worker has.
     if account not in {target["account"] for target in json.loads(targets)}:
         raise SystemExit(f"no worker host is on the account {account or 'an empty --place names'}")
     if status not in (0, 3):
@@ -427,8 +471,8 @@ def uncommittable(agent: Path, base: str | None, underway: str | None, head: str
         return f"{agent} is in the middle of {underway}"
     if head != base:
         return f"{agent}/{REPORT_PATH} was committed to while the run ran"
-    if changed := status.strip():
-        return f"{', '.join(line[3:] for line in changed.splitlines())} has changes of its own in {agent}"
+    if changed := [line[3:] for line in status.splitlines()]:
+        return f"{', '.join(changed)} has changes of its own in {agent}"
     return ""
 
 
@@ -444,12 +488,12 @@ def uncommitted(e: Exception) -> str:
     return f"its page failed ({failure(e)})"
 
 
-# ── max's take-ups ───────────────────────────────────────────────────────────
+# ── the user's take-ups ──────────────────────────────────────────────────────
 
 
 @dataclass(frozen=True)
 class TakeUp:
-    """A ticket synthesis files for a comment of max's that took an entry up, as `take-ups.json` holds it."""
+    """A ticket synthesis files for a comment of the user's that took an entry up, as `take-ups.json` holds it."""
     entry: str
     comment: str
     slug: str
@@ -466,7 +510,7 @@ def take_ups(text: str) -> list[TakeUp]:
 
 def take_up_problems(read: Read) -> list[str]:
     """Where synthesis's take-ups and its report disagree: each take-up answers an open comment of
-    max's and names an entry whose State is taken up as its ticket; no entry is left to take up; and
+    the user's and names an entry whose State is taken up as its ticket; no entry is left to take up; and
     the run's changes name every open comment, as a ruling or as context."""
     try:
         asked = take_ups(read(TAKE_UPS) or "")
@@ -478,7 +522,7 @@ def take_up_problems(read: Read) -> list[str]:
     left = {e.id: m[1] for e in (report_page.load(current)[4] if current else [])
             if (m := re.search(r"\bto take up, (C\d+)", e.state))}
     states = {e.id: e.state for e in report_page.load(read("report.md") or "")[4] if e.id}
-    problems = [f"{t.slug} answers {t.comment}, which is no open comment of max's" for t in asked
+    problems = [f"{t.slug} answers {t.comment}, which is no open comment of the user's" for t in asked
                 if t.comment not in open_ids and left.get(t.entry) != t.comment]
     problems += [f"{t.entry}'s State does not say `taken up as {t.slug}`" for t in asked
                  if f"taken up as {t.slug}" not in states.get(t.entry, "")]
@@ -498,18 +542,18 @@ class Filing:
 
 
 def filing(t: TakeUp, comments: list[dict], ticket: str, until: datetime) -> Filing | str:
-    """The ticket a take-up files, its brief opening on the entry, the report and max's comment; or
+    """The ticket a take-up files, its brief opening on the entry, the report and the user's comment; or
     why it cannot be filed, "" where `ticket`, the text of the one its slug names, was filed for the
     same entry and comment and stays as it is. `comments` are those the report's page holds."""
     if not (comment := next((c for c in reversed(comments) if c["id"] == t.comment), None)):
         return f"{t.slug} takes up {t.comment}, which the page's comments do not hold"
-    took = f"which max took up in his comment {t.comment} on its page"
+    took = f"which the user took up in their comment {t.comment} on its page"
     if re.search(rf"^From the retro's {t.entry}, .*, {took}", ticket, flags=re.M):
         return ""  # filed by an earlier run that failed to commit, or an earlier attempt at this one
     quoted = "\n".join(f"> {line}".rstrip() for line in comment["text"].splitlines())
     opening = f"From the retro's {t.entry}, `{REPORT_PATH}` of {until.date()}, {took}, {comment['at'][:10]}:\n\n{quoted}"
     return Filing([t.slug, "--status", "open", "--priority", str(t.priority), "--size", t.size, "--title", t.title,
-                   "--message", f"file {t.slug}: max took up the retro's {t.entry} in {t.comment}"],
+                   "--message", f"file {t.slug}: the user took up the retro's {t.entry} in {t.comment}"],
                   f"{opening}\n\n{t.brief.strip()}\n", "".join(f"- [ ] {c}\n" for c in t.criteria))
 
 
@@ -519,7 +563,7 @@ def filed(asked: Sequence[TakeUp]) -> str:
 
 def delegation(asked: Sequence[TakeUp], kind: Kind, repo: Path, agent: Path) -> str:
     """What the hypervisor is told of the tickets a run filed."""
-    return (f"The {kind.name} of {repo} filed tickets in {agent / 'tickets'}, each open since max's comment on the "
+    return (f"The {kind.name} of {repo} filed tickets in {agent / 'tickets'}, each open since the user's comment on the "
             f"report's page took its entry up: {filed(asked)}. Delegate each to an orchestrator of {repo}, which dispatches it.")
 
 

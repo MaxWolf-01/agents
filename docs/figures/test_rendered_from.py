@@ -43,6 +43,8 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     tokens = tmp_path / "mx" / "skills" / "show" / "house-style" / "tokens.css"
     tokens.parent.mkdir(parents=True)
     tokens.write_text(":root { --ground: light-dark(#fff, #000); }\n")
+    (tokens.parent / "schemes").mkdir()
+    (tokens.parent / "schemes" / "house-day.css").write_text(":root { --day-ground: #fff; }\n")
     fonts = tmp_path / "mx" / "skills" / "show" / "fonts"
     fonts.mkdir()
     (fonts / "fonts.css").write_text("/* the faces */\n")
@@ -72,7 +74,7 @@ def test_an_edit_to_one_figure_rewrites_that_figure_alone(checkout: Path) -> Non
     assert run() == []
 
 
-@pytest.mark.parametrize("source", ["house-style/tokens.css", "fonts/fonts.css"])
+@pytest.mark.parametrize("source", ["house-style/tokens.css", "house-style/schemes/house-day.css", "fonts/fonts.css"])
 def test_an_edit_to_the_house_tokens_or_fonts_rewrites_every_figure(checkout: Path, source: str) -> None:
     (checkout / "mx/skills/show" / source).write_text(":root { --ground: light-dark(#eee, #111); }\n")
 

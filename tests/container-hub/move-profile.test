@@ -21,7 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fakes  # noqa: E402  (a HOME's environment, and what Claude Code leaves on disk)
-from check import check, finish, free_port  # noqa: E402
+from check import check, finish, free_port, settles  # noqa: E402
 
 ENDED = "aaaaaaaa-0000-4000-8000-000000000001"  # ended under ~/.claude, its account's quota spent
 WORKING = "bbbbbbbb-0000-4000-8000-000000000002"  # at work under ~/.claude
@@ -112,9 +112,12 @@ try:
 
     hub.stop()
     hub.start()
-    status, unit = request("GET", f"/api/u/{ENDED}")
-    check("a hub started anew finds the session under the profile it moved to, whose transcript is the newest",
-          (str(helferline), True), (unit.get("account"), f"CLAUDE_CONFIG_DIR={helferline}" in unit.get("resume", "")))
+
+    def found() -> tuple:
+        unit = request("GET", f"/api/u/{ENDED}")[1]
+        return unit.get("account"), f"CLAUDE_CONFIG_DIR={helferline}" in unit.get("resume", "")
+    # not from its first answer: the hub before it had not kept its read since the move
+    settles("a hub started anew finds the session under the profile it moved to, whose transcript is the newest", (str(helferline), True), found)
 
     tab = fakes.token(PORT)
     status, answer = request("POST", "/api/move-profile", {"unit": ENDED, "to": str(personal)}, {"X-Hub-Token": tab})

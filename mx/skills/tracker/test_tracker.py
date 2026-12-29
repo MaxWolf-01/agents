@@ -23,6 +23,7 @@ the one-ticket model by hand: real ticket files, the shapes their writers actual
 import io
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -33,6 +34,7 @@ from collections.abc import Callable, Iterator
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from hypothesis import HealthCheck, example, given, settings, strategies as st
@@ -73,12 +75,12 @@ class Run:
         return self.out + self.err
 
 
-def run(at: Path, *argv: str, given: str = "") -> Run:
+def run(at: Path, *argv: str, given: str | bytes = "") -> Run:
     """The command line, run in `at`: the tracker is found from the working directory, as it is for
     an agent typing this in the repo."""
     out, err, before, stdin = io.StringIO(), io.StringIO(), Path.cwd(), sys.stdin
     os.chdir(at)
-    sys.stdin = io.StringIO(given)
+    sys.stdin = io.TextIOWrapper(io.BytesIO(given if isinstance(given, bytes) else given.encode()))
     try:
         with redirect_stdout(out), redirect_stderr(err):
             code = tr.cli(argv)
@@ -231,6 +233,15 @@ def test_a_ruling_that_is_no_bullet_of_its_own_is_refused_rather_than_read_as_th
     assert "a ruling is `- Ruled <date>: the answer`, under its question" in read
 
 
+@pytest.mark.parametrize("answer", ["The first.\n\nBut only on Linux.", "Both:\n- the first\n- the second", "The first.\n\n## Notes\n\nAs said."])
+def test_an_answer_of_several_lines_is_read_back_whole(lamp: Project, answer: str) -> None:
+    lamp.ticket("one-flow", "## Questions\n\n- [D1] **Which way?** Its detail.\n- [D2] **And then?** Its detail.\n\n## Notes\n\nKept.")
+    assert lamp.rule("one-flow", "D1", answer) == ""
+    after = lamp.tracker.ticket("one-flow")
+    assert [(one.tag, one.answer) for one in after.questions] == [("D1", " ".join(answer.split())), ("D2", "")]
+    assert [one.heading for one in after.sections] == ["Brief", "Questions", "Notes"]
+
+
 def test_a_ruling_bulleted_under_its_question_answers_it(lamp: Project) -> None:
     """The shape every ticket in the tracker writes, and what `tracker rule` writes: the refusal
     above holds only for the ones that are no bullet."""
@@ -315,6 +326,44 @@ def test_a_refused_field_is_named_on_its_line_past_a_list_written_as_one_item_pe
     path = lamp.ticket("one-flow")
     lamp.texts[path] = "---\nstatus: open\nrepos:\n  - skilltree\npriority: 1\nsize: M\nparent: map-columns\n---\n\n# One flow\n\n## Brief\n\nWhat one-flow is, cold.\n"
     assert f"{path}:7: `parent: map-columns` names no ticket" in lamp.check(path)
+
+
+def test_a_write_replaces_a_list_written_as_one_item_per_line_whole(lamp: Project) -> None:
+    lamp.ticket("map-columns")
+    lamp.ticket("parse-rows")
+    path = lamp.ticket("one-flow")
+    lamp.texts[path] = lamp.texts[path].replace("priority: 1\n", "blocked-by:\n  - map-columns\n  - parse-rows\n# as triaged\npriority: 1\n")
+    (unblocked,) = tr.dropped(lamp.tracker.ticket("map-columns"), lamp.tracker)
+    assert unblocked.refusals == [] and unblocked.blocked_by == ["parse-rows"]
+    assert lamp.set("one-flow", "blocked-by=") == "" and lamp.tracker.ticket("one-flow").blocked_by == []
+    assert "# as triaged\npriority: 1\n" in lamp.text("one-flow")
+
+
+def test_a_date_no_calendar_has_is_refused_at_the_ticket_that_writes_it(lamp: Project) -> None:
+    path = lamp.ticket("one-flow", unseen="2026-13-45")
+    assert f"{path}:1: frontmatter is not YAML, month must be in 1..12" in lamp.check(path)
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_byte_that_is_no_utf_8_is_refused_at_its_line_and_survives_a_write(tickets: Path, repo: Path) -> None:
+    path = ticket(tickets, "one-flow")
+    path.write_bytes(path.read_bytes() + b"A caf\xe9.\n")
+    git(repo, "add", "-A")
+    refusal = f"{path}:{len(path.read_bytes().splitlines())}: this line holds a byte that is no UTF-8"
+    for reader in (["check"], ["check", str(path)], ["data"], ["data", str(path)]):
+        said = run(repo, *reader)
+        assert said.code == 1 and refusal in said.said, said.said
+    assert run(repo, "set", "one-flow", "priority=2").code == 0
+    assert path.read_bytes().endswith(b"A caf\xe9.\n") and b"priority: 2" in path.read_bytes()
+
+
+def test_a_field_written_twice_is_set_once(lamp: Project) -> None:
+    """YAML reads the last of the two, which a merge of two branches that each added the field leaves."""
+    path = lamp.ticket("one-flow", unseen="true")
+    lamp.texts[path] = lamp.texts[path].replace("unseen: true\n", "unseen: true\npriority: 3\n")
+    assert lamp.set("one-flow", "priority=2") == "" and lamp.tracker.ticket("one-flow").meta["priority"] == 2
+    assert lamp.text("one-flow").count("priority:") == 1
 
 
 def test_a_parent_that_closes_a_cycle_is_refused(lamp: Project) -> None:
@@ -445,6 +494,16 @@ def test_the_check_reads_the_staged_text_and_not_the_worktrees(tickets: Path, re
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
+def test_the_check_answers_for_a_staged_ticket_whose_name_is_not_ascii(tickets: Path, repo: Path) -> None:
+    """Every reader refuses the whole tracker for such a file, so the commit that brings it is refused."""
+    ticket(tickets, "größe")
+    git(repo, "add", "-A")
+    said = run(repo, "check")
+    assert said.code == 1 and "`größe.md` is no slug" in said.out, said.said
+
+
+@pytest.mark.starts_process
 def test_the_commit_hook_blocks_a_commit_that_stages_a_ticket_no_reader_can_read(tickets: Path, repo: Path) -> None:
     assert run(repo, "hook").code == 0
     hook = repo / ".git" / "hooks" / "pre-commit"
@@ -572,6 +631,13 @@ Addressed: C1, C4
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_ticket_on_stdin_that_is_no_utf_8_is_refused_by_its_line(repo: Path) -> None:
+    said = run(repo, "data", "-", "--called", "tickets/bad.md", given=b"---\nstatus: open\n---\n\xe9\n")
+    assert said.code != 0 and "tickets/bad.md:4: this line holds a byte that is no UTF-8" in said.err
+
+
+@pytest.mark.starts_process
 def test_a_ticket_on_stdin_is_read_the_same_way_as_one_on_disk(tickets: Path, repo: Path) -> None:
     """How a review page reads a build's assumptions: the ticket's own branch has them, the
     checkout does not. A path names a file, and the file names a tracker: the ancestry is read from
@@ -615,14 +681,14 @@ def test_a_ticket_filed_whole_from_the_command_line_reads_back_what_it_was_given
     ticket(tickets, "one-flow")
     brief = "The importer guesses each column's type.\n\n```\n## not a heading, in a block\n```\n"
     (repo / "criteria.md").write_text("- [ ] Each column's type is shown\n- [ ] A wrong guess can be changed\n")
-    said = run(repo, "new", "map-columns", "--priority", "3", "--size", "XL", "--status", "open", "--needs-user", "--blocked-by", "one-flow",
+    said = run(repo, "new", "map-columns", "--priority", "3", "--size", "XL", "--status", "open", "--needs-user", "--blocked-by", "one-flow", "--unchecked",
                "--title", "Map the CSV's columns", "--brief", "-", "--criteria", "criteria.md", given=brief)
     assert said == Run(0, f"{tickets / 'map-columns.md'}\n", said.err), said.said
     read = json.loads(run(repo, "data", "map-columns").out)["tickets"][0]
     assert (read["status"], read["priority"], read["size"]) == ("open", 3, "XL")
     assert read["needs-user"] is True and read["blocked-by"] == ["one-flow"]
     assert read["title"] == "Map the CSV's columns"
-    assert read["brief"] == " ".join(brief.split()), "the brief, as data joins its lines"
+    assert read["brief"] == " ".join([*brief.split(), tr.UNCHECKED]), "the brief, as data joins its lines"
     assert [(c["text"], c["met"]) for c in read["criteria"]] == [
         ("Each column's type is shown", False), ("A wrong guess can be changed", False)]
     filed = (tickets / "map-columns.md").read_text()
@@ -654,6 +720,16 @@ def test_every_status_transition_the_tracker_defines_is_accepted_and_every_other
                 rule = said.split(f"{slug} {before} → {after}: ")[1]
                 assert len(rule.split()) > 6, f"the rule that forbids it is named: {said}"
             assert lamp.get(slug, "status") == (after if allowed else before)
+
+
+def test_a_ticket_nobody_has_looked_at_is_on_the_frontier_and_refused_a_claim_until_its_line_is_out(lamp: Project) -> None:
+    lamp.ticket("one-flow", f"## Brief\n\nThe lamp has a name.\n\n{tr.UNCHECKED}\n", status="open")
+    assert "one-flow" in lamp.frontier()[0], "it is not held back"
+    said = lamp.set("one-flow", "status=claimed")
+    assert "nobody has looked yet" in said and "`tracker drop`" in said and lamp.get("one-flow", "status") == "open"
+    assert lamp.set("one-flow", "priority=2") == ""
+    lamp.ticket("one-flow", "## Brief\n\nThe lamp has a name.\n", status="open")
+    assert lamp.set("one-flow", "status=claimed") == ""
 
 
 def test_done_waits_for_the_merge_of_what_the_ticket_built(lamp: Project) -> None:
@@ -1561,6 +1637,19 @@ def test_a_done_child_stays_under_a_parent_that_closes_out(lamp: Project) -> Non
                                   "saved-views": "csv-import is being built on its branch csv-import, and its close-out reads every child"})
 
 
+def test_an_edge_reads_a_ticket_the_other_machine_filed_and_retired_before_a_sync_merged_it_in(lamp: Project) -> None:
+    """Neither side of that merge holds the file, so the side this checkout was on tells nothing of it."""
+    lamp.committed()
+    lamp.agent.tips["refs/heads/laptop"] = lamp.agent.tips["refs/heads/main"]
+    path = lamp.ticket("map-columns", status="done")
+    commit(lamp.agent, "file map-columns", {"tickets/map-columns.md": lamp.texts.pop(path)}, "laptop")
+    commit(lamp.agent, "retire map-columns", {"tickets/map-columns.md": None}, "laptop")
+    lamp.ticket("one-flow")
+    lamp.committed("this machine's own")
+    merged(lamp.agent, "laptop")
+    assert lamp.check(lamp.ticket("export-rows", **{"blocked-by": "[map-columns]"})) == ""
+
+
 def test_an_edge_reads_a_retired_ticket_only_where_it_was_done_and_only_as_a_blocker(lamp: Project) -> None:
     """A ticket deleted by hand while still open is no retired one, and a parent or a citation never
     names a retired ticket, since retire takes a ticket's tree and every citing tree with it."""
@@ -1594,6 +1683,69 @@ def test_a_finished_tree_never_committed_leaves_with_no_commit(tickets: Path, re
     said = run(repo, "retire")
     assert said.code == 0 and "csv-import stays: the user has not looked at csv-import" in said.out, said.said
     assert said.out.endswith("no finished tree to retire\n") and (tickets / "csv-import.md").exists()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_retire_removes_a_tracked_file_of_any_name_by_git(tickets: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Git keeps a tracked file, so it goes in the commit and none is taken for an untracked one, which
+    is moved to ~/logs, or deleted where a tracked source of its name redraws it."""
+    monkeypatch.setenv("HOME", str(repo / "home"))
+    ticket(tickets, "one-flow", status="done")
+    show = repo / "agent" / "show" / "one-flow"
+    show.mkdir(parents=True)
+    for name in ("größe.svg", "größe.mmd", "two words.txt"):
+        (show / name).write_text(name)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the tickets")
+    said = run(repo, "retire")
+    assert said.code == 0 and not show.exists() and not (repo / "home").exists(), said.said
+    assert git(repo, "status", "--porcelain") == "", "every removal is in the commit"
+    assert git(repo, "show", "HEAD~1:agent/show/one-flow/größe.svg") == "größe.svg"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_retire_during_a_merge_takes_nothing_out(tickets: Path, repo: Path) -> None:
+    ticket(tickets, "one-flow", status="done")
+
+    def commit(said: str) -> None:
+        (repo / "notes.txt").write_text(said)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", said)
+    commit("the tickets")
+    git(repo, "switch", "-q", "-c", "other")
+    commit("theirs")
+    git(repo, "switch", "-q", "-")
+    commit("ours")
+    subprocess.run(["git", "merge", "-q", "other"], cwd=repo, capture_output=True)
+    said = run(repo, "retire")
+    assert said.code == 1 and "a merge is underway" in said.err, said.said
+    assert git(repo, "status", "--porcelain").split() == ["UU", "notes.txt"]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_two_answers_recorded_at_once_are_both_kept(tickets: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second command starts while the first stands between its read and its write, and is given the
+    time to finish there, which it uses only where nothing keeps it out."""
+    path = ticket(tickets, "one-flow", "## Questions\n\n- [D1] **Which way?** Its detail.\n- [D2] **And then?** Its detail.\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the tickets")
+    second, save = [], tr.save
+
+    def meanwhile(*given: object) -> None:
+        second.append(subprocess.Popen([sys.executable, tr.__file__, "rule", "one-flow", "D2", "The second."], cwd=repo, stderr=subprocess.PIPE, text=True))
+        for line in second[0].stderr:
+            if "waiting for another tracker command" in line or "git commit" in line:
+                break
+        save(*given)
+    monkeypatch.setattr(tr, "save", meanwhile)
+    said = run(repo, "rule", "one-flow", "D1", "The first.")
+    second[0].communicate(timeout=60)
+    assert (said.code, second[0].returncode) == (0, 0), said.said
+    assert [one.answer for one in tr.read(path, path.read_text()).questions] == ["The first.", "The second."]
+    assert git(repo, "status", "--porcelain") == ""
 
 
 def test_a_new_ticket_cannot_take_a_retired_ones_slug(lamp: Project) -> None:
@@ -2795,22 +2947,210 @@ def test_a_push_that_loses_the_race_every_round_gives_up_for_now() -> None:
 @pytest.mark.starts_process
 def test_a_remote_that_answers_nothing_is_given_up_on_and_the_commit_waits(
         machines: tuple[Machine, Machine, Path], monkeypatch: pytest.MonkeyPatch, awaited: Callable[..., None]) -> None:
-    """A captive portal answers nothing rather than refusing (`in_step.NETWORK_SECONDS`): the push is
-    given up on once that long has passed, and the commit waits. The ssh that never answers sleeps
-    well past the second this check allows it; git is killed at the second and the sleep left behind
-    holds nothing the sync waits on."""
-    laptop, _, origin = machines
+    """A captive portal answers nothing rather than refusing (`in_step.NETWORK_SECONDS`): the push,
+    or the fetch where nothing waits, is given up on once that long has passed, with the ssh under
+    git and what that ssh started, git itself having ended before it or not."""
+    laptop, pc, origin = machines
     before = upstream(origin, "agent")
     monkeypatch.setattr(in_step, "NETWORK_SECONDS", 1)
-    git(laptop.agent, "remote", "set-url", "--push", "origin", "ssh://portal.invalid/agent.git")
-    git(laptop.agent, "config", "core.sshCommand", "sleep 5; :")
+    for machine in (laptop, pc):
+        git(machine.agent, "remote", "set-url", "origin", "ssh://portal.invalid/agent.git")
     ticket(laptop.tickets, "on-the-train")
     git(laptop.agent, "add", "-A")
     git(laptop.agent, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "file on-the-train")
-    said = run(laptop.code, "sync")
-    assert said.code == 0 and "did not answer (no answer in 1s)" in said.err, said.said
+    for machine, ssh, waits in ((laptop, "sleep 600; :", True), (pc, "sleep 600; :", False), (pc, "sleep 600 >/dev/null & exit 1; :", False)):
+        git(machine.agent, "config", "core.sshCommand", ssh)
+        said = run(machine.code, "sync")
+        assert said.code == 0 and "did not answer (no answer in 1s)" in said.err, said.said
+        assert ("1 commit(s) of main wait here" in said.err) == waits, said.said
+        awaited("sleep 600", within=10)
     assert upstream(origin, "agent") == before
-    awaited("portal.invalid", kill=True)
+
+
+@dataclass(frozen=True)
+class SlowLine:
+    """The laptop's agent repo behind an ssh that reaches origin at once and holds what git sends until
+    the gate opens, keeping a copy of what each connection carried."""
+
+    agent: Path
+    gate: Path
+    carried: Path
+
+    def committed(self, name: str, size: int) -> None:
+        (self.agent / name).write_bytes(random.Random(0).randbytes(size))
+        git(self.agent, "add", "-A")
+        git(self.agent, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", name)
+
+    def sizes(self) -> list[int]:
+        return sorted(path.stat().st_size for path in self.carried.iterdir())
+
+    def opens(self) -> None:
+        with open(self.gate, "w"):  # returns once a held connection reads it
+            self.gate.unlink()
+
+
+@pytest.fixture
+def slow(machines: tuple[Machine, Machine, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SlowLine:
+    laptop, _, origin = machines
+    monkeypatch.setattr(in_step, "NETWORK_SECONDS", 1)
+    line, ssh = SlowLine(laptop.agent, tmp_path / "gate", tmp_path / "carried"), tmp_path / "ssh"
+    os.mkfifo(line.gate)
+    line.carried.mkdir()
+    ssh.write_text(f'#!/bin/sh\nfor last; do :; done\nout=$(mktemp {line.carried}/XXXXXX)\n{{ [ -p {line.gate} ] && cat {line.gate}; tee "$out"; }} | sh -c "$last"\n')
+    ssh.chmod(0o755)
+    git(line.agent, "push", "-q", "origin", "main:scratch")
+    git(line.agent, "branch", "-q", "--track", "scratch", "origin/scratch")
+    git(line.agent, "remote", "set-url", "origin", f"ssh://slow.invalid{origin}/agent.git")
+    git(line.agent, "config", "core.sshCommand", str(ssh))
+    git(line.agent, "config", "ssh.variant", "simple")
+    return line
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_push_still_sending_goes_on_alone_and_takes_what_is_committed_meanwhile(
+        machines: tuple[Machine, Machine, Path], slow: SlowLine, awaited: Callable[..., None]) -> None:
+    laptop, _, origin = machines
+    slow.committed("large", 1_000_000)
+    for name in ("second", "third"):
+        said = run(laptop.code, "sync")
+        assert said.code == 0 and "still being sent" in said.err, said.said
+        assert len(slow.sizes()) == 1, "one push at a time"
+        slow.committed(name, 100)
+    slow.opens()
+    awaited("in_step.py")
+    assert upstream(origin, "agent") == tip(laptop.agent, "main")
+    small, large = slow.sizes()
+    assert small < 10_000 and large > 1_000_000
+    assert run(laptop.code, "sync") == Run(0, "", "")
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_branch_checked_out_while_another_is_being_sent_is_pushed_beside_it(
+        machines: tuple[Machine, Machine, Path], slow: SlowLine, awaited: Callable[..., None]) -> None:
+    laptop, _, origin = machines
+    slow.committed("large", 1_000_000)
+    run(laptop.code, "sync")
+    git(laptop.agent, "checkout", "-q", "scratch")
+    slow.committed("small", 100)
+    run(laptop.code, "sync")
+    slow.opens()
+    awaited("in_step.py")
+    for branch in ("main", "scratch"):
+        assert git(origin / "agent.git", "rev-parse", branch).strip() == tip(laptop.agent, branch)
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_push_whose_sync_was_stopped_goes_on(machines: tuple[Machine, Machine, Path], slow: SlowLine, awaited: Callable[..., None]) -> None:
+    """Ctrl-C ends the sync, whose end of the pusher's output closes before the pusher answers."""
+    laptop, _, origin = machines
+    slow.committed("large", 1_000_000)
+    pusher = subprocess.Popen([sys.executable, in_step.__file__, str(laptop.agent), "main", "origin", "refs/heads/main", "0.5"], stdout=subprocess.PIPE)
+    pusher.stdout.close()
+    with pytest.raises(subprocess.TimeoutExpired):  # past the moment it answers
+        pusher.wait(2)
+    slow.opens()
+    assert pusher.wait(60) == 0
+    awaited()
+    assert upstream(origin, "agent") == tip(laptop.agent, "main")
+
+
+def test_a_sync_whose_push_goes_on_says_so_and_how_the_one_before_it_failed() -> None:
+    for before in ("", "remote: too large"):
+        done = in_step.in_step(HeldUpstream({"mine"}, set(), set(), {"push": [in_step.Sending(before)]}))
+        assert done.outcome == "sending" and done.outcome not in in_step.FAILS
+        assert "still being sent to origin" in done.said and (before in done.said) and ("failed" in done.said) == bool(before)
+
+
+@dataclass
+class Line:
+    """What a push says and when, on a clock of its own: (second, text) in order, then silence until `ends`."""
+
+    says: list[tuple[float, bytes]]
+    ends: float
+    now: float = 0
+    went_on: list[float] = field(default_factory=list)
+
+    def read(self, seconds: float) -> bytes | None:
+        at, text = self.says[0] if self.says else (self.ends, b"")
+        if at > self.now + seconds:
+            self.now += seconds
+            return None
+        self.now = max(self.now, at)
+        return self.says.pop(0)[1] if self.says else text
+
+    def attended(self) -> str:
+        return in_step.attended(self.read, lambda: self.now, 30, lambda: self.went_on.append(self.now))[1]
+
+
+WRITES = b"Writing objects:  1% (1/100)\r"
+
+
+@pytest.mark.parametrize("says, ends, given_up, at, went_on", [
+    ([(1, WRITES)], 5, "", 5, []),
+    ([], 9999, "no answer in 30s", 30, []),
+    ([(second, b"waiting for the portal") for second in range(1, 99)], 9999, "no answer in 30s", 30, []),
+    ([(second, WRITES) for second in range(1, 3000, 100)], 3100, "", 3100, [30]),
+    ([(1, WRITES), (100, WRITES)], 9999, "nothing moved in 300s", 400, [30]),
+])
+def test_a_push_goes_on_past_its_30_seconds_only_while_it_sends(says: list, ends: float, given_up: str, at: float, went_on: list) -> None:
+    line = Line(says, ends)
+    assert (line.attended(), line.now, line.went_on) == (given_up, at, went_on)
+
+
+@dataclass
+class HeldPush:
+    """A checkout as its pusher asks it: each push answers the next of `pushes`, going on first where
+    that says so, and `ahead` the next count of what waits."""
+
+    top: Path
+    pushes: list[tuple[bool, int, str]]
+    counts: list[int] = field(default_factory=list)
+    branch: str = "ticket/lamp"
+
+    def send(self, seconds: float, goes_on: Callable[[], None]) -> subprocess.CompletedProcess:
+        slow, code, stderr = self.pushes.pop(0)
+        if slow:
+            goes_on()
+        return subprocess.CompletedProcess(["push"], code, "", stderr)
+
+    def ahead(self) -> int:
+        with in_step.pushing(self.top, self.branch) as held:
+            assert held, "a commit that found the lock held after this count would wait for nobody"
+        return self.counts.pop(0)
+
+
+def test_a_pusher_that_goes_on_pushes_until_nothing_waits_and_leaves_its_failure_to_the_next(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(in_step, "common_dir", lambda top: top)
+
+    def told(*pushes: tuple[bool, int, str], counts: tuple[int, ...] = ()) -> list:
+        up, answers = HeldPush(tmp_path, list(pushes), list(counts)), []
+        in_step.pusher(up, 30, answers.append)
+        assert not up.pushes and not up.counts
+        return answers
+
+    (quick,) = told((False, 0, ""))
+    assert quick.returncode == 0
+    assert told((True, 0, ""), (True, 0, ""), (False, 0, ""), counts=(2, 1, 0)) == [in_step.Sending()]
+    assert told((True, 1, "remote: too large")) == [in_step.Sending()]
+    assert told((True, 0, ""), counts=(0,)) == [in_step.Sending("remote: too large")]
+    assert told((True, 0, ""), counts=(0,)) == [in_step.Sending()], "a failure is said once"
+    with in_step.pushing(tmp_path, HeldPush.branch):
+        assert told() == [in_step.Sending()], "another pusher is at it"
+
+
+def test_a_sync_waits_for_no_pusher_that_goes_on_and_says_why_one_died(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stand-in's output has closed, and it has nothing else to wait on."""
+    def pushed(output: str) -> object:
+        monkeypatch.setattr(in_step.subprocess, "Popen", lambda *_, **__: SimpleNamespace(stdout=io.StringIO(output)))
+        return in_step.Checkout(Path("/lamp/agent"), "main", "origin", "refs/heads/main").push()
+
+    assert pushed('{"before": "late"}') == in_step.Sending("late")
+    for left, why in (("", "it was killed"), ("Traceback:\nOSError: no space\n", "OSError: no space")):
+        with pytest.raises(in_step.Failed, match=why):
+            pushed(left)
 
 
 @pytest.mark.starts_process
@@ -2888,6 +3228,17 @@ def test_an_open_question_holds_done_and_the_agent_branchs_merge_with_it(lamp: P
         assert not reached(lamp.agent, "ticket/one-flow", "main")
     assert lamp.rule("one-flow", "D1", "2700K") == ""
     assert lamp.land("one-flow").after.status == "done"
+
+
+def test_a_landing_keeps_what_changed_on_the_ticket_while_its_agent_branch_merged(lamp: Project) -> None:
+    """The sync after that merge brings in what the other machine pushed, this ticket's own file among it."""
+    path = lamp.ticket("pick-a-format", status="review")
+    lamp.code.tips["refs/heads/ticket/pick-a-format"] = lamp.code.tips["refs/heads/main"]
+    lamp.report("pick-a-format", "## Comments\n\nTOML it is.\n")
+    moved = lambda: lamp.texts.update({path: lamp.texts[path].replace("priority: 1", "priority: 4")})  # noqa: E731
+    made = lamp.land("pick-a-format", merge=True, meanwhile=moved)
+    assert (made.merging, made.after.status, made.after.meta["priority"]) == (True, "done", 4)
+    assert "TOML it is." in lamp.text("pick-a-format")
 
 
 def test_a_round_with_no_code_merges_its_agent_branch_only_when_told(lamp: Project) -> None:

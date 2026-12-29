@@ -2,14 +2,16 @@
 stream-json events `model-runs` reads."""
 
 import json
+import os
 import re
 import shlex
+import shutil
+import sys
 from pathlib import Path
 
-from base_harness import Ask, Launch, Reading, Refused, isolated
+from base_harness import NOT_ANSWERED, Ask, Launch, Reading, Refused, isolated
 
 HOLDS = ("--dangerously-skip-permissions",)
-SESSION_VARIABLES = ("ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_SOURCE_METADATA")
 HERE = Path(__file__).resolve().parent
 FLAGS = {"model": "--model", "effort": "--effort", "agent": "--agent", "resume": "--conversation"}
 # The needs another need's flags, the agent file or the gate carry, or that agy has no setting for and runs the same without.
@@ -41,8 +43,27 @@ def launch(ask: Ask) -> Launch:
             flags += ["--settings", json.dumps(gated_directory(ask))]
         flags += ["--agent", "run", "--disable-slash-commands"]
         env, cwd = {"HOME": str(ask.scratch / "home")}, ask.scratch / "work"
+    else:
+        env = {"PATH": plain_bash_path(ask.scratch), "MODEL_RUNS_LOG": None}
     return Launch(["agy", *flags, "--input-format", "stream-json", "--output-format", "stream-json"], env, cwd,
                   lambda prompt: json.dumps({"event": "user", "message": {"content": prompt}}) + "\n")
+
+
+def plain_bash_path(scratch: Path) -> str:
+    """agy 1.6.2 ignores SIGHUP itself and hands that disposition to the `bash` its shell tool starts; a wrapper first on
+    PATH removes itself from PATH and execs the real `bash` with SIGHUP back at its default."""
+    path = os.environ.get("PATH", "")
+    bash = shutil.which("bash", path=path) or "bash"
+    bin_dir = scratch / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    wrapper = bin_dir / "bash"
+    wrapper.write_text(
+        f"#!/bin/sh\n"
+        f"PATH=${{PATH#{shlex.quote(f'{bin_dir}:')}}}\n"
+        f'exec env --default-signal=HUP {shlex.quote(bash)} "$@"\n'
+    )
+    wrapper.chmod(0o755)
+    return f"{bin_dir}:{path}"
 
 
 def own_directory(ask: Ask, prompt: str = "", tools: str = "") -> None:
@@ -81,7 +102,7 @@ Give one command per call, with no pipe, chain, redirection or `cd`. Each runs i
                   "read_file, write_file, edit_file, run_command")
     rules = ask.scratch / "rules.json"
     rules.write_text(json.dumps({"writes": str(writes), "cwd": str(Path.cwd()), "home": str(Path.home()), "commands": commands}))
-    gate = shlex.join(["timeout", "20", "python3", str(HERE / "agy_gate.py"), str(rules)])
+    gate = shlex.join(["timeout", "20", sys.executable, str(HERE / "agy_gate.py"), str(rules)])
     failed = shlex.quote(json.dumps({"decision": "deny", "reason": "the gate failed"}))
     config = ask.scratch / "home" / ".gemini" / "config"
     config.mkdir()
@@ -107,8 +128,10 @@ def read_run(stdout: str) -> Reading:
     end = ending(result, denied)
     says = [*(f"agy refused an action for want of approval: {call}" for call in denied),
             *(f"a deny rule or hook blocked a call: {call}" for call in blocked)]
-    if result is not None and end != "success":
-        says.append(f"agy gave no whole answer ({end})" + (f": {result['error']}" if result.get("error") else ""))
+    error = (result or {}).get("error") or ""
+    refused = error if error.startswith(NOT_ANSWERED) else ""  # agy says no more of a hook that ended the run
+    if result is not None and end != "success" and not refused:
+        says.append(f"agy gave no whole answer ({end})" + (f": {error}" if error else ""))
     session = init.get("conversation_id") or None
     said = [{"type": "system", "subtype": "init", "session_id": session},
             *({"type": "assistant", "message": {"id": f"{c.get('conversation_id')}/{c.get('step_index')}",
@@ -118,7 +141,7 @@ def read_run(stdout: str) -> Reading:
                      "num_turns": len(calls), "result": result.get("response"), "error": result.get("error"), "usage": tokens(calls)})
     text = [line for line in lines if isinstance(line, str)] if result is None else []
     named = {name: found for name, found in (("denied", denied), ("blocked", blocked)) if found}
-    return Reading(1 if end != "success" else 4 if denied else 0, tuple(says), named | {"tokens": {"cache_write": None}},
+    return Reading(1 if end != "success" else 4 if denied else 0, refused, tuple(says), named | {"tokens": {"cache_write": None}},
                    "".join(f"{line}\n" for line in [*text, *(json.dumps(e, separators=(",", ":")) for e in said)]))
 
 

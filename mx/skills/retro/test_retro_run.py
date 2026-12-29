@@ -20,7 +20,8 @@ import re
 import signal
 import subprocess
 import sys
-from collections.abc import Callable
+import tempfile
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from pathlib import Path
 
@@ -43,7 +44,7 @@ def reported(agent: Path, state: str = "live", runs: int = 1) -> None:
     for back in reversed(range(runs)):
         until = FIRST - back * WEEK
         tip = (held.commit(f"retro: a run\n\nRetro-since: {retro_run.stamp(until - WEEK)}\nRetro-until: {retro_run.stamp(until)}", *tip,
-                           files={**files, "retro/report.md": f"# Workflow retro: agents\n\nRun {until.date()}\n", "retro/report.html": "a page"},
+                           files={**files, "retro/report.md": f"# Workflow retro: agents\n\nRun {until.date()}\n", "retro/report.html": "a page", "retro/prompting.json": "{}"},
                            at=at(until)),)
     held.tips["refs/heads/main"] = held.commit("verdict", *tip, files={
         "retro/report.md": f"# Workflow retro: agents\n\nRun {FIRST.date()}\n\n" + SLOW_SUITE.format(state=state, history="; answered C2 2026-10-12: kept")},
@@ -84,9 +85,11 @@ def alive(pid: int) -> bool:
 
 
 @pytest.mark.starts_process
-def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stays_staged(tmp_path: Path, stub: Path, repo: Path) -> None:
+def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stays_staged(
+        tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A first run from a session's ticket worktree, whose agent/ is a worktree of the agent repo: the
     report lands in the agent repo's main checkout."""
+    monkeypatch.delenv("MX_SPAWNED", raising=False)
     agent, worktree, branch = repo / "agent", tmp_path / "agents-ticket", "ticket/x"
     git(repo, "worktree", "add", "-q", "-b", branch, str(worktree))
     git(agent, "worktree", "add", "-q", "-b", branch, str(worktree / "agent"))
@@ -98,8 +101,8 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
 
     run = retro_run.run_retro(worktree, tmp_path / "data", [tmp_path / ".claude"], SINCE, until=FIRST)
 
-    assert ran(stub) == ["read fresh", "follow up", "go deep", "lens pass", "synthesize"]
-    assert git(agent, "show", "--name-only", "--format=", "HEAD").split() == ["retro/report.html", "retro/report.md"]
+    assert ran(stub) == ["read fresh", "follow up", "go deep", "lens pass", "how the user prompts", "synthesize"]
+    assert git(agent, "show", "--name-only", "--format=", "HEAD").split() == ["retro/prompting.json", "retro/report.html", "retro/report.md"]
     assert git(agent, "diff", "--cached", "--name-only").split() == ["tickets/a.md"], \
         "the session's staged ticket is neither committed nor unstaged"
     assert git(agent, "show", "HEAD:retro/report.md") == (run / "report.md").read_text()
@@ -109,18 +112,24 @@ def test_the_commit_holds_the_reports_files_alone_and_another_staged_change_stay
     assert git(agent, "rev-parse", branch) == ticket_branch, "the report went to the main checkout, not the ticket's branch"
 
     assert [b["digests"] for b in json.loads((run / "batches.json").read_text())] == [[f"sessions/{read.sid}.md"]]
+    assert [b["digests"] for b in json.loads((run / "prompting/batches.json").read_text())] == [[f"prompting/{read.sid}.md"]]
+    assert "USER: why is the suite so slow" in (run / f"prompting/{read.sid}.md").read_text()
+    assert [(line["key"], line["n"], line["example"]["text"]) for line in json.loads(git(agent, "show", "HEAD:retro/prompting.json"))["does"] if line["n"]] == [
+        ("asks", 1, "why is the suite so slow")]
     assert json.loads((run / "run.json").read_text())["code"] == {"agents-ticket": str(worktree)}, "not that of the repo `retro/repos` lists"
     assert re.findall(r"^- ([\d.]+) \w{10} \(.*\): (.*)$", (run / "versions.md").read_text(), re.M) == [("1.0.0", "mx v1.0.0")]
     assert (run / "permissions/claude/auto-mode.json").is_file()
     fresh = (stub / "read fresh.argv").read_text().splitlines()
-    assert "--restricted" in fresh and "--add-dir" not in fresh and "Bash" not in fresh[fresh.index("--tools") + 1]
+    assert "--restricted" in fresh and Path(fresh[fresh.index("--add-dir") + 1]).name == "readers"
+    assert fresh[fresh.index("--add-dir") + 2].startswith("--"), "beside its readers' reports, its run directory alone"
+    assert "Bash(spawn *)" in fresh
     args, denied, allowed = rules(stub, "lens pass")
     assert args[args.index("--permission-mode") + 1] == "manual" and args[args.index("--permission-prompts") + 1] == "none"
     assert f"Bash({retro_run.HERE / 'probe.py'} {run})" in allowed and f"Bash(git -C {agent} * --output*)" in denied
     assert [a for a in allowed if a.startswith("Edit(")] == [f"Edit(/{run}/**)"]
     env = (stub / "lens pass.env").read_text().splitlines()
-    assert {f"CLAUDE_CODE_SUBAGENT_MODEL={WORKFLOW.stages[3].model}", "BASH_DEFAULT_TIMEOUT_MS=14400000",
-            "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0", "GIT_OPTIONAL_LOCKS=0"} <= set(env)
+    assert {"BASH_DEFAULT_TIMEOUT_MS=14400000", "GIT_OPTIONAL_LOCKS=0", "MX_SPAWNED=1"} <= set(env)
+    assert "Agent" not in args[args.index("--tools") + 1].split(",") and not any("SUBAGENT_MODEL" in line for line in env)
 
 
 @pytest.mark.starts_process
@@ -142,12 +151,12 @@ def test_a_comment_that_takes_an_entry_up_is_filed_as_an_open_ticket_the_entry_n
     assert filed.startswith("---\nstatus: open\n") and "## Acceptance criteria\n\n- [ ] The suite runs in under two minutes\n" in filed
     assert "2026-10-14:\n\n> definitely fix this please\n\nThe suite takes nine minutes." in filed
     assert git(agent, "log", "-2", "--format=%s").splitlines() == [
-        "retro: the workflow retro of 2026-10-12 to 2026-10-19", "file parallel-suite: max took up the retro's F1 in C1"]
+        "retro: the workflow retro of 2026-10-12 to 2026-10-19", "file parallel-suite: the user took up the retro's F1 in C1"]
     told = (stub / "hv.argv").read_text().splitlines()
     assert told[:2] == ["tell", "--ping"] and "parallel-suite (F1, C1)" in told[2] and f"workflow retro of {repo} filed tickets in {agent / 'tickets'}," in told[2]
     assert last_logged(tmp_path) == "told the hypervisor of parallel-suite (F1, C1)"
     assert git(agent, "show", "--name-only", "--format=", "HEAD").split() == [
-        "retro/report.html", "retro/report.html.state.json", "retro/report.md"]
+        "retro/prompting.json", "retro/report.html", "retro/report.html.state.json", "retro/report.md"]
     assert "definitely fix this please" in git(agent, "show", "HEAD:retro/report.html"), "the page bakes the comments in"
 
     assert "previous" not in (stub / "read fresh.seen").read_text()
@@ -172,10 +181,11 @@ def test_a_repo_retro_reads_every_repo_its_tracker_plans_and_keeps_one_report(tm
 
     run = retro_run.run_retro(code, tmp_path / "data", [projects.parent], until=FIRST, after_merges=1, first_weeks=1)
 
-    assert ran(stub) == ["read fresh", "follow up", "lens pass", "synthesize"]
+    assert ran(stub) == ["read fresh", "follow up", "lens pass", "how the user prompts", "synthesize"]
     log = (tmp_path / "data/dotfiles/runs.log").read_text()
     assert "started: repo retro of " in log and "; due: 1 merges into its trunks since 2026-10-05T02:00:00Z\n" in log
     assert {p.stem for p in (run / "sessions").glob("*.md")} == {t.sid for t in counted}
+    assert {Path(p).stem for b in json.loads((run / "prompting/batches.json").read_text()) for p in b["digests"]} == {t.sid for t in counted}
     assert not (run / "permissions").exists(), "the permission data is the workflow retro's"
     assert sorted(p.name for p in (run / "git").glob("*.md")) == ["dotfiles.md", "quartz.md"]
     assert "backup: retry once" in (run / "git/dotfiles.md").read_text() and "THEME-TOGGLE-REPORT" in (run / "git/dotfiles.md").read_text()
@@ -215,7 +225,9 @@ def test_a_resumed_run_keeps_its_period_and_runs_only_the_stages_that_left_out_a
     assert last_logged(tmp_path) == f"stages done; the report is {run / 'report.md'}"
     assert git(repo / "agent", "rev-parse", "HEAD") == head, "a run of its stages alone commits nothing"
     assert resume() == run
-    assert ran(stub) == ["follow up", "go deep", "lens pass", "synthesize"], "the stage that wrote what it owes ran once"
+    assert ran(stub) == ["follow up", "go deep", "lens pass", "how the user prompts", "synthesize"], "the stage that wrote what it owes ran once"
+    logged = [json.loads(line)["because"] for line in (tmp_path / "runs.jsonl").read_text().splitlines()]
+    assert logged == ["first", "first", "cut-off", "first", "first", "first", "first"], "the stages it had not come to run for the first time"
     message = git(repo / "agent", "log", "-1", "--format=%B")
     assert f"Retro-since: {retro_run.stamp(SINCE)}\nRetro-until: {retro_run.stamp(FIRST)}" in message
     args = (stub / "synthesize.argv").read_text().splitlines()
@@ -224,16 +236,24 @@ def test_a_resumed_run_keeps_its_period_and_runs_only_the_stages_that_left_out_a
         resume()
 
 
+@pytest.fixture
+def short_tmp(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """A TMPDIR for what a killed run leaves there, on a path short enough for a tmux socket."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
+        monkeypatch.setenv("TMPDIR", scratch)
+        yield
+
+
 @pytest.mark.starts_process
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc, and the parent-death signal is Linux's")
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGKILL], ids=["stopped", "killed"])
 def test_a_run_stopped_or_killed_ends_the_stage_it_is_in(
         tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, sig: signal.Signals,
-        awaited: Callable[..., None]) -> None:
+        awaited: Callable[..., None], short_tmp: None) -> None:
     """Started with no --homes, it has read the sessions of the profiles under the home by then."""
     monkeypatch.setenv("STUB_HANG", "1")
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
-    read = Transcript(tmp_path / ".claude/projects", str(repo), SINCE + timedelta(days=1)).says("why is the suite so slow")
+    read = Transcript(tmp_path / ".claude/projects", "/home/u/elsewhere", SINCE + timedelta(days=1)).says("why is the suite so slow")
     pids = stub / "read fresh.pids"
     run = subprocess.Popen([sys.executable, retro_run.__file__, str(repo), "--since", SINCE.isoformat(),
                             "--data", str(tmp_path / "data")],
@@ -259,6 +279,63 @@ def test_a_run_stopped_or_killed_ends_the_stage_it_is_in(
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc, and the parent-death signal is Linux's")
+@pytest.mark.parametrize("how", ["left", signal.SIGTERM, signal.SIGKILL], ids=["left by its stage", "stopped", "killed"])
+def test_a_reader_ends_with_its_stage_however_that_ends(
+        tmp_path: Path, stub: Path, repo: Path, monkeypatch: pytest.MonkeyPatch, how: str | signal.Signals,
+        awaited: Callable[..., None], short_tmp: None) -> None:
+    """A real `spawn`, `job` and tmux, and the stub `claude` for the stage and for its reader."""
+    (stub / "bin/tmux").unlink()
+    monkeypatch.setenv("STUB_READER", "left" if how == "left" else "waited on")
+    monkeypatch.setenv("STUB_FAILS_AT", "follow up")
+    pids = stub / "reader.pids"
+    run = subprocess.Popen([sys.executable, retro_run.__file__, str(repo), "--since", SINCE.isoformat(),
+                            "--data", str(tmp_path / "data"), "--homes", str(tmp_path / ".claude")],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        assert eventually(pids.exists), "the reader started its model run"
+        if how != "left":
+            run.send_signal(how)
+        run.wait(60)
+        reader = [int(p) for p in pids.read_text().split()]
+        if how != signal.SIGKILL:
+            assert not any(map(alive, reader)), "the reader ended before the run went on"
+            assert [json.loads(line)["exit"] for line in (tmp_path / "runs.jsonl").read_text().splitlines()
+                    if json.loads(line)["site"] == "spawn"] == ["stopped"], "with its line in the model run log"
+        assert eventually(lambda: not any(map(alive, reader))), "the reader ended with the run"
+        for left in ("tmux -D", "job __exec", "session-message"):
+            awaited(left, within=10)
+    finally:
+        run.kill()
+        awaited(kill=True)
+
+
+def test_the_readers_still_running_are_stopped_and_the_ended_ones_left(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("ended", "running"):
+        (tmp_path / "jobs" / name).mkdir(parents=True)
+        (tmp_path / "jobs" / name / "meta").touch()
+    (tmp_path / "jobs/ended/status").write_text("exit=0\n")
+    asked: list[tuple[list[str], dict[str, str]]] = []
+    monkeypatch.setattr(retro_run.subprocess, "run", lambda command, env, **_: asked.append((command, env)))
+    stages = {"JOB_STATE_DIR": str(tmp_path / "jobs")}
+    retro_run.end_readers(tmp_path, stages)
+    assert asked == [(["job", "stop", "running"], stages)], "in the stage's own jobs, not the user's of that name"
+
+
+def test_the_run_directory_keeps_each_readers_run_and_output_and_none_of_its_jobs_other_files(tmp_path: Path) -> None:
+    """A stage that ran again in a resumed run adds to what its first run left."""
+    place, into = tmp_path / "place", tmp_path / "run/readers/lens-pass"
+    for file, text in {"readers/tests/1/report.md": "found\n", "jobs/tests/log": "report: x\n", "jobs/tests/env": "TOKEN=x"}.items():
+        (place / file).parent.mkdir(parents=True, exist_ok=True)
+        (place / file).write_text(text)
+    (into / "before/1").mkdir(parents=True)
+    retro_run.keep(place, into)
+    assert sorted(str(p.relative_to(into)) for p in into.rglob("*")) == [
+        "before", "before/1", "tests", "tests/1", "tests/1/report.md", "tests/log"]
+
+
+@pytest.mark.starts_process
 def test_a_stage_that_outlives_its_grace_after_term_is_killed() -> None:
     """A stopped run ends its stage before it exits, also a stage that ignores TERM."""
     process = subprocess.Popen(["bash", "-c", "trap '' TERM; echo ready; exec sleep 60"], stdout=subprocess.PIPE, text=True)
@@ -276,7 +353,7 @@ def land(tmp_path: Path, repo: Path, report: str = "", asked: str = "[]", base: 
     """Land a run whose period ended a week after FIRST and whose stages are done; its run directory."""
     run = tmp_path / "data/agents/runs" / dirname(FIRST + WEEK)
     run.mkdir(parents=True, exist_ok=True)
-    for name, text in {"report.md": f"# Workflow retro: agents\n\nRun 2026-10-19\n\n{report}", "changes.md": "- F1 new\n", "take-ups.json": asked}.items():
+    for name, text in {"report.md": f"# Workflow retro: agents\n\nRun 2026-10-19\n\n{report}", "changes.md": "- F1 new\n", "take-ups.json": asked, "prompting.json": '{"weeks": []}'}.items():
         (run / name).write_text(text)
     agent = repo / "agent"
     terms = Terms(repo, FIRST, FIRST + WEEK, "", [], retro_run.blob(agent, "retro/report.md") if base == "at HEAD" else base)
@@ -337,15 +414,15 @@ def test_a_take_up_the_tracker_refuses_leaves_the_report_uncommitted_and_its_res
     with pytest.raises(SystemExit):
         land(tmp_path, repo, asked=asked)
     assert last_logged(tmp_path).startswith("not committed: filing a, which C1 took up, was refused: ")
-    assert git(agent, "log", "--format=%s", f"{head}..HEAD") == "file parallel-suite: max took up the retro's F1 in C1\n"
+    assert git(agent, "log", "--format=%s", f"{head}..HEAD") == "file parallel-suite: the user took up the retro's F1 in C1\n"
     git(agent, "rm", "-q", "tickets/a.md")
     git(agent, "commit", "-qm", "a goes")
 
     land(tmp_path, repo, asked=asked)
 
     filings = git(agent, "log", "--format=%s", f"{head}..HEAD").splitlines()
-    assert [f for f in filings if f.startswith("file ")] == ["file a: max took up the retro's F1 in C1",
-                                                             "file parallel-suite: max took up the retro's F1 in C1"]
+    assert [f for f in filings if f.startswith("file ")] == ["file a: the user took up the retro's F1 in C1",
+                                                             "file parallel-suite: the user took up the retro's F1 in C1"]
 
 
 @pytest.mark.starts_process
@@ -361,7 +438,7 @@ def test_a_commit_that_fails_leaves_the_agent_repo_as_it_was_and_max_s_comments_
         land(tmp_path, repo)
     assert failed.value.code == 1 and last_logged(tmp_path).startswith("not committed: git commit failed")
     assert git(agent, "rev-parse", "HEAD") == head
-    assert not (agent / "retro/report.md").exists() and not (agent / "retro/report.html").exists()
+    assert not any((agent / "retro" / name).exists() for name in ("report.md", "report.html", "prompting.json"))
     assert git(agent, "diff", "--cached", "--name-only").split() == ["tickets/a.md"], "the comments are not left staged"
     assert (agent / "retro/report.html.state.json").read_text() == '{"comments": []}'
 
@@ -488,17 +565,23 @@ def test_a_run_that_fails_before_its_stages_says_why_as_its_last_line(tmp_path: 
 
 
 @pytest.mark.starts_process
-def test_a_run_that_fails_on_an_error_nobody_foresaw_says_what_it_was_as_its_last_line(tmp_path: Path, stub: Path, repo: Path) -> None:
+@pytest.mark.parametrize("broken, says", [("collect", "collect: NotADirectoryError: "),
+                                          ("tmux", "read-fresh: RuntimeError: tmux exited 1 before a reader could run on it")])
+def test_a_run_that_fails_on_an_error_nobody_foresaw_says_what_it_was_as_its_last_line(
+        tmp_path: Path, stub: Path, repo: Path, broken: str, says: str) -> None:
     """And it leaves its caller's signal handlers as it found them: a run in-process once left TERM
     ignored, and every process started after it unstoppable."""
-    (tmp_path / "data/agents").mkdir(parents=True)
-    (tmp_path / "data/agents/runs").write_text("a file where the runs' directory goes")
+    if broken == "tmux":
+        (stub / "bin/tmux").write_text("#!/usr/bin/env bash\nexit 1\n")
+    else:
+        (tmp_path / "data/agents").mkdir(parents=True)
+        (tmp_path / "data/agents/runs").write_text("a file where the runs' directory goes")
     found = {s: signal.getsignal(s) for s in retro_run.STOP}
 
-    with pytest.raises(OSError):
+    with pytest.raises((OSError, RuntimeError)):
         retro_run.run_retro(repo, tmp_path / "data", [], SINCE, until=FIRST)
 
-    assert last_logged(tmp_path).startswith("failed: collect: NotADirectoryError: ")
+    assert last_logged(tmp_path).startswith(f"failed: {says}") and ran(stub) == []
     assert {s: signal.getsignal(s) for s in retro_run.STOP} == found
 
 

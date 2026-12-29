@@ -7,6 +7,7 @@ import { run } from "./run.ts";
 import { formatLocalFromISO } from "./time.ts";
 
 const PICK_MODEL = fileURLToPath(new URL("../../../mx/bin/pick-model", import.meta.url));
+const HOSTS = fileURLToPath(new URL("../../../mx/bin/hosts", import.meta.url));
 const DATA = readFileSync(new URL("../../../mx/skills/pick-model/kinds.toml", import.meta.url), "utf8");
 
 /** The kinds of work, with what each says. */
@@ -16,6 +17,9 @@ export const MODELS = [...new Set([...DATA.matchAll(/ model = "([^"]+)"/g)].map(
 
 /** The families of models the kinds choose between. */
 export const FAMILIES = [...new Set([...DATA.matchAll(/^(\w+) = \{ model/gm)].map(([, family]) => family))];
+
+/** What a delegated task is for, as mx's `model-runs run --kind` logs it. */
+export const PURPOSES = { understand: "find out how things are", make: "produce or change something", check: "judge something already made", "pass-on": "hand work or its record on" };
 
 /** The efforts work may be given. */
 export const EFFORTS = ["low", "medium", "high", "xhigh"];
@@ -77,6 +81,11 @@ export async function place(home: string, { kind, account, model, effort, wrote 
 /** What each subscription has left, a line each, or why it could not be read. */
 export async function left(home: string): Promise<string> {
 	return (await run(PICK_MODEL, ["--plain"], { env: { ...process.env, HOME: home } })).trimEnd();
+}
+
+/** Every worker user of max's machines: what each is for, whether it answers, and what it carries now, as `hosts view` says it. */
+export async function machines(home: string, signal?: AbortSignal): Promise<string> {
+	return (await run(HOSTS, ["view"], { env: { ...process.env, HOME: home }, signal })).trimEnd();
 }
 
 function parsed(said: string): Pick {

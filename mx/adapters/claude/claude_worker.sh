@@ -5,8 +5,8 @@
 # The permission mode of a worker whose spawn names none.
 harness_mode() { if [ -n "$isolated" ]; then echo bypassPermissions; else echo auto; fi; }
 
-# Prints why this host cannot run the worker, and fails; harness_mx fails where there is no claude.
-harness_ready() { :; }
+# Prints why this host cannot run the worker, and fails.
+harness_ready() { command -v claude > /dev/null || { echo "no claude on PATH"; return 1; }; }
 
 # What the runner's environment needs of this base harness's own, as assignments: the profile.
 harness_env() { echo "CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; }

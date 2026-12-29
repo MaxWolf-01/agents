@@ -12,7 +12,7 @@ Review of the diff between `HEAD` and a fixed point, by two reviewers:
 
 ### 1. Pin the fixed point
 
-The fixed point is whatever the user named, passed to `review`; where they named none, `review` takes "since the last review" itself (`review --help`).
+The fixed point is whatever the user named, passed to `review`; where they named none, `review` takes the end of the last review the run log holds behind `HEAD`, and where it refuses for want of one, name the commit the work started from.
 
 ### 2. Identify the spec source
 
@@ -34,7 +34,7 @@ The script gathers the standards sources by what the diff touches, and the promp
 
 `review`, on `PATH` and `review.py` beside this file, runs them. `review --help` is the manual: run it before your first review.
 
-It takes minutes and narrates one line per reviewer, so run it where you can watch it (`/mx:tmux`). Your judgment is how hard the reviewers work, scaled to the work:
+It takes minutes and narrates one line per reviewer, so run it as a `job`. Your judgment is how hard the reviewers work, scaled to the work:
 
 - **No `--effort`** for a change that needed judgment: read runs at the effort `pick-model` answers for a review, and tests at medium.
 - **`--effort low`** for a simpler one: a few files, one idea, no contract another piece of work depends on.
@@ -48,7 +48,7 @@ The caller, the session or worker that owns the branch, aggregates once the scri
 
 Read the reports, each pass of read's on its own, since one ranked list would let three clean passes bury the one that failed, and give every finding one of three dispositions:
 
-- **Fixed**: a follow-up commit carrying `Workflow-stage: review`, never an amend, so the commit's diff is the review's measurable effect. A bug is fixed once a run shows it: its failing test, which stays as its regression test, or the lightest run that can (a command and its output, a skill's step done as written). A fix corrects or removes.
+- **Fixed**: a follow-up commit, never an amend, so the commit's diff is the review's measurable effect. A bug is fixed once a run shows it: its failing test, which stays as its regression test, or the lightest run that can (a command and its output, a skill's step done as written). A fix corrects or removes.
 - **Filed**: worth acting on and not this commit's, so it becomes a ticket (`/mx:tracker`): `open`, to be dispatched at once, where it is too large for this commit, or a bug no run shows, with the steps that would; `proposed`, naming the call it waits on, where whether it is wanted at all is the user's: a fix that would add a guard, an abstraction or a test for behaviour the spec does not name, or a module boundary.
 - **Declined**: the finding's premise is wrong, or the fix costs more than the finding is worth, and the entry says which. It goes, anchored, in the `Assumptions` block of the caller's closing comment (in the form and with the ids the worker contract gives an assumption, [`worker-prompt.md`](../dispatch/worker-prompt.md)), so the ticket's review page projects it onto its line, and the landing shows it to the user when it is theirs to rule on (`/mx:dispatch`).
 

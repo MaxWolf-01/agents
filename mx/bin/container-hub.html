@@ -1,4 +1,5 @@
 <!doctype html>
+<html data-kind="hub">
 <!-- The hub tab, served by container-hub at / and /u/<unit>: every unit's pages as trellis panels, a unit
      per orchestrator session, switched between on the rail, kept in step with the hub; with no unit selected, the
      homepage. -->
@@ -6,20 +7,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>hub</title>
 <meta name="hub-token" content="__TOKEN__">
-<script>
-  // the scheme the rail's switch pinned, before first paint; with none, the system's
-  if (localStorage.getItem("hub:theme")) document.documentElement.dataset.theme = localStorage.getItem("hub:theme");
-</script>
 <link rel="stylesheet" href="/static/fonts/fonts.css">
 <link rel="stylesheet" href="/static/tokens.css">
+<script src="/static/schemes.js"></script>
 <link rel="stylesheet" href="__TRELLIS__/style.css">
 <style>
   /* the hub's own colours beside the house palette */
   :root {
     --size-body: 15px;
-    --alarm: light-dark(#a8432a, #e07a5f);
-    --slow: light-dark(#948055, #bda773); /* a peer that answers too slowly: Flexoki's yellow 700 and 400, half their chroma */
-    --tty-job: light-dark(#7b3f9e, #b98ad8); /* a job waiting on what you type into it, and nothing else */
+    --alarm: var(--red);
+    --slow: var(--yellow); /* a peer that answers too slowly */
+    --tty-job: var(--purple); /* a job waiting on what you type into it, and nothing else */
   }
 
   /* thin, quiet scrollbars, as diffview has them; the same rule goes into every page in the hub tab */
@@ -53,7 +51,7 @@
     --trellis-accent-contrast: var(--ground);
     --trellis-stage: var(--ground-2);
     --trellis-slot: var(--wash);
-    --trellis-menu: var(--ground);
+    --trellis-menu: var(--over);
     --trellis-menu-hover: var(--wash);
     --trellis-font: var(--font-mono);
     --trellis-font-size: 12px;
@@ -107,7 +105,7 @@
   #keys-button:hover { color: var(--accent); border-color: var(--accent); }
   #scheme { display: inline-flex; padding: 2px; border-radius: 3px; color: var(--muted); transition: color 150ms; }
   #scheme:hover { color: var(--accent); }
-  #scheme[data-scheme="night"] .sun, #scheme[data-scheme="day"] .moon { display: none; }
+  [data-theme="night"] .sun, [data-theme="day"] .moon { display: none; }
   /* the session sidebar's zoom sits in its session page's bar (sessionTools); this row stands in only for a page with none */
   #session > .head { flex: none; display: flex; justify-content: flex-end; padding: 1px 8px; background: var(--ground-2);
     border-bottom: 1px solid var(--edge); }
@@ -166,6 +164,8 @@
   .mark[data-state="idle"] { border: 1.5px solid var(--muted); }
   .mark[data-state="idle"][data-needs] { border: none; background: var(--accent); }
   .mark[data-state="idle"][data-runs] { border: none; background: var(--accent-2); }
+  /* idle, its jobs not read: whether it waits on one is not known */
+  .mark[data-state="idle"][data-jobs-unread] { border: 1.5px dashed var(--accent-2); }
   /* ready to hand off: two rings, this session and the one that takes over, the second overlapping it on its right; its
      offsets count from inside the mark's border, so it sits level with the mark */
   .mark[data-state="idle"][data-handoff] { --ink: var(--muted); position: relative; overflow: visible; width: 6.5px; height: 6.5px; margin-top: 6.75px; }
@@ -211,6 +211,9 @@
   .unit .ic.tty { color: var(--tty-job); }
   .unit .ic.blocked { color: var(--alarm); }
   .unit .ic.runs { color: var(--accent-2); }
+  #jobs-unread { padding: 4px 9px; font: 11px/1.45 var(--font-mono); color: var(--alarm); overflow-wrap: anywhere; white-space: pre-line; }
+  #jobs-unread:empty { display: none; }
+  .unit .called { color: var(--body); }
   .unit .sid { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   /* the session's name: a click copies it, the row staying where it is */
   .unit [data-copy], #peek [data-copy] { cursor: pointer; border-radius: 3px; transition: color 150ms; }
@@ -230,12 +233,12 @@
   body.keys-held .unit .tools { display: none; }
   /* a row's detail, beside the rail */
   #peek { position: fixed; z-index: 40; width: 340px; box-sizing: border-box; padding: 10px 12px 11px; display: none; flex-direction: column;
-    gap: 4px; background: var(--ground); border: 1px solid var(--edge); border-radius: var(--radius); font-size: 13px; line-height: 1.45;
+    gap: 4px; background: var(--over); border: 1px solid var(--edge); border-radius: var(--radius); font-size: 13px; line-height: 1.45;
     opacity: 0; transition: opacity 200ms; }
   #peek.on { display: flex; opacity: 1; }
   /* a rail control's tooltip, below it */
   #tip { position: fixed; z-index: 60; max-width: 300px; box-sizing: border-box; padding: 5px 9px; pointer-events: none;
-    background: var(--ground); border: 1px solid var(--edge); border-radius: var(--radius); color: var(--body);
+    background: var(--over); border: 1px solid var(--edge); border-radius: var(--radius); color: var(--body);
     font: 12.5px/1.45 var(--font-body); white-space: pre-line; opacity: 0; visibility: hidden; transition: opacity 200ms; }
   #tip.on { opacity: 1; visibility: visible; }
   #peek .title { color: var(--strong); font-weight: 600; font-size: 14px; }
@@ -272,7 +275,7 @@
   body.keys-held #rail .find .field[data-cap]::after { left: 6px; right: auto; }
   /* the filter's detail: every host and project as the same toggle, over the rail under the filter */
   #view-filter { position: fixed; z-index: 45; display: flex; flex-wrap: wrap; gap: 2px; max-width: 240px; padding: 5px; box-sizing: border-box;
-    background: var(--ground); border: 1px solid var(--edge); border-radius: var(--radius); font: 11px/1.4 var(--font-mono); }
+    background: var(--over); border: 1px solid var(--edge); border-radius: var(--radius); font: 11px/1.4 var(--font-mono); }
   #view-filter .toggle { border: 0; background: none; font: inherit; padding: 0 6px; color: var(--body); }
   #view-filter .toggle.on { background: var(--wash); color: var(--accent); text-decoration: line-through; }
 
@@ -300,7 +303,7 @@
      window: a meter filled to the use in one of three tones, a tick on it at the share of the window gone by, the
      percentage, the time to the reset. A running session's context use is a meter at the end of its entry's ids. */
   .usage { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; align-items: baseline;
-    position: absolute; top: calc(100% + 2px); left: -6px; right: -6px; z-index: 6; padding: 8px 10px 10px; background: var(--ground);
+    position: absolute; top: calc(100% + 2px); left: -6px; right: -6px; z-index: 6; padding: 8px 10px 10px; background: var(--over);
     border: 1px solid var(--edge); border-radius: var(--radius); font: 10.5px/1.5 var(--font-mono); color: var(--muted); }
   .usage[hidden] { display: none; }
   .usage .says { grid-column: 1 / -1; text-align: right; color: var(--need); margin-top: -2px; }
@@ -370,19 +373,25 @@
   #keys[open], #starter[open] { display: grid; place-items: center; background: color-mix(in srgb, var(--strong) 40%, transparent); }
   #keys > summary, #starter > summary { display: none; }
   #keys .card { box-sizing: border-box; width: min(44rem, calc(100vw - 48px)); max-height: calc(100vh - 64px); overflow: auto;
-    padding: 20px 24px 22px; background: var(--ground); border: 1px solid var(--edge); border-radius: var(--radius); }
+    padding: 20px 24px 22px; background: var(--over); border: 1px solid var(--edge); border-radius: var(--radius); }
   #keys .card h2 { margin: 0 0 12px; font: 600 16px/1.3 var(--font-body); color: var(--strong); }
+  #keys .dollars { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--edge); font: 13px/1.5 var(--font-body); color: var(--body); }
+  #keys .dollars > summary { cursor: pointer; font-weight: 600; color: var(--strong); }
+  #keys .dollars p { margin: 0.8em 0 0; }
+  #keys .dollars table { margin-top: 0.8em; border-collapse: collapse; font: 11.5px/1.6 var(--font-mono); }
+  #keys .dollars :is(th, td) { padding: 0.15em 0 0.15em 1.4em; text-align: right; font-weight: 400; }
+  #keys .dollars :is(th, td):first-child { padding-left: 0; text-align: left; }
+  #keys .dollars th { color: var(--muted); }
   :root {
-    /* a profile's colour: the hub's two account colours, then Flexoki hues at half chroma; never --accent-2, the caution colour */
-    --profile-blue: var(--series-2); --profile-violet: var(--series-4);
-    --profile-cyan: light-dark(#3d6f6a, #6ea39d); --profile-rose: light-dark(#87496a, #c391ab); --profile-olive: light-dark(#5f6a2a, #a7ad6e);
+    /* a profile's colour, never --accent-2, the caution colour */
+    --profile-blue: var(--blue); --profile-violet: var(--purple); --profile-cyan: var(--cyan); --profile-rose: var(--magenta); --profile-olive: var(--green);
   }
   .who { font: 500 11.5px/1.3 var(--font-mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* the form: the line, the projects under it in columns under one quiet head, then the rows and the first prompt */
   #starter[open] { place-items: start center; }
   #starter .card { --cols: minmax(0, 1fr) 52px 52px 84px 64px 28px 76px; box-sizing: border-box; width: min(50rem, calc(100vw - 24px));
     margin-top: 5vh; max-height: calc(100vh - 10vh); display: flex; flex-direction: column; overflow: hidden; color: var(--body);
-    background: var(--ground); border: 1px solid var(--edge); border-radius: 10px; box-shadow: 0 12px 40px color-mix(in srgb, var(--strong) 18%, transparent); }
+    background: var(--over); border: 1px solid var(--edge); border-radius: 10px; box-shadow: 0 12px 40px color-mix(in srgb, var(--strong) 18%, transparent); }
   #starter .top { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--edge); flex: none; }
   #starter .top svg.i { width: 16px; height: 16px; color: var(--muted); flex: none; }
   #start-line { flex: 1; min-width: 0; border: 0; background: none; outline: none; font: 15px/1.5 var(--font-mono); color: var(--strong); }
@@ -403,6 +412,7 @@
   #start-projects li.fresh .c { color: var(--muted); opacity: 0.75; }
   #start-projects .age { color: var(--muted); text-align: right; }
   #start-projects li > .who { text-align: right; }
+  #start-projects li > .who.bare { color: var(--muted); }
   #start-projects li.completion { grid-template-columns: 12ch auto 1fr; }
   #start-projects .word { font: 600 12px var(--font-mono); color: var(--accent); }
   #start-projects .sub { font: 11px/1.3 var(--font-mono); color: var(--muted); white-space: nowrap; }
@@ -411,7 +421,7 @@
   #starter .rows { display: flex; flex-direction: column; gap: 3px; }
   /* a row of direct picks: its name, then every option, each with its letter underlined and its digit as a key */
   #starter .pick { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 2px 4px; margin: 0 -4px; border-radius: var(--radius); outline: none; }
-  #starter .pick[hidden] { visibility: hidden; } /* its place kept, so the model just clicked stays under the pointer */
+  #starter .pick[hidden] { visibility: hidden; } /* its place kept, so the rows below it stay where they are */
   #starter .pick:focus { background: var(--wash-ink); box-shadow: inset 2px 0 0 var(--accent); }
   #starter .pick .k { position: relative; width: 7ch; margin-right: 12px; flex: none; padding: 0; border: 0; background: none; text-align: left;
     font: 11px var(--font-mono); color: var(--muted); }
@@ -622,11 +632,71 @@
   #home .agent-hours .line { fill: none; stroke: var(--body); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
   #home .agent-hours .point { fill: var(--body); }
   #home .agent-hours .now { fill: var(--accent); stroke: var(--ground); stroke-width: 2; }
-  #home .agent-hours .beside { display: flex; flex-wrap: wrap; gap: 1.6em 3em; align-items: start; margin-top: 2em; }
-  #home .agent-hours .split { flex: 0 1 19em; }
-  #home .agent-hours .beside .scroll { flex: 1 1 30em; min-width: 0; margin-top: 0; }
-  #home .agent-hours .rest { fill: var(--rest); }
-  #home .agent-hours .legend { margin-top: 0.7em; }
+  #home .agent-hours .scroll:has(.worked) { margin-top: 2em; }
+  /* what the hours went on: a bar a week and a bar a role, the hours that stood still drawn beside the work */
+  #home .went { container-type: inline-size; margin-top: 2em; padding: 1.3em 1.4em; border: 1px solid var(--edge); border-radius: 5px; }
+  #home .went .heads { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.3em 3em; }
+  #home .went .views { display: flex; flex-wrap: wrap; gap: 0.3em 1.6em; }
+  #home .went .views button { font: 400 0.72em/1.6 var(--font-mono); color: var(--muted); border-bottom: 1px solid transparent; transition: color 150ms; }
+  #home .went .views button:hover { color: var(--accent); }
+  #home .went .views button[aria-pressed=true] { color: var(--strong); border-color: var(--accent); }
+  #home .went .purpose { display: grid; grid-template-columns: 10em 1fr; gap: 0.5em 1em; align-items: center; margin-top: 1.6em; }
+  #home .went .purpose .legend { grid-column: 2; margin: 0; }
+  #home .went .purpose .legend b { font-weight: 400; color: var(--strong); }
+  #home .went .foot { margin-top: 1.6em; }
+  #home .went .start:disabled { opacity: 0.45; cursor: default; }
+  #home .went .choices { display: flex; flex-wrap: wrap; gap: 0.5em; margin-top: 0.7em; }
+  #home .went .choices button { padding: 0.15em 0.9em; border: 1px solid var(--edge); border-radius: 999px; font: 0.72em/1.6 var(--font-mono); color: var(--muted); transition: color 150ms, border-color 150ms; }
+  #home .went .choices button:hover { border-color: var(--accent); color: var(--accent); }
+  #home .went .choices button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--ground); }
+  #home .went .legend { margin-top: 1em; }
+  #home .went .columns { position: relative; display: flex; height: 190px; margin: 1.8em 0 0 2.4em; }
+  #home .went .columns.dollars { margin-left: 3.2em; }
+  #home .went .tick { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid color-mix(in srgb, var(--edge) 60%, transparent); }
+  #home .went .tick:first-child { border-color: var(--muted); }
+  #home .went .tick span { position: absolute; right: 100%; top: 0; transform: translate(-0.7em, -50%); }
+  #home .went .column { position: relative; flex: 1; display: flex; justify-content: center; align-items: flex-end; gap: 3px; border-radius: 5px; }
+  #home .went .column:hover { background: var(--wash-ink); }
+  #home .went .stack { position: relative; display: flex; flex-direction: column-reverse; width: 1.5em; height: 100%; }
+  #home .went .stack.still { width: 0.5em; margin-right: -0.7em; }
+  #home .went .stack i { flex: none; box-sizing: border-box; min-height: 3px; border-top: 2px solid var(--ground); border-radius: 2px; }
+  #home .went .stack b { font: 400 0.72em/1.4 var(--font-mono); color: var(--muted); align-self: center; padding-bottom: 0.2em; white-space: nowrap; }
+  #home .went .column > .q { position: absolute; top: 100%; margin-top: 0.4em; white-space: nowrap; }
+  #home .went .reading { position: absolute; z-index: 3; bottom: calc(100% + 0.4em); left: 50%; display: none; padding: 0.5em 0.8em; border: 1px solid var(--edge); border-radius: 5px; background: var(--over); font-size: 0.85em; line-height: 1.5; white-space: nowrap; pointer-events: none; }
+  #home .went .column .reading { bottom: auto; top: 0; left: calc(50% + 1.6em); }
+  #home .went .column:nth-last-child(-n + 3) .reading { left: auto; right: calc(50% + 1.6em); }
+  #home .went :is(:hover, :focus-visible) > .reading { display: block; }
+  #home .went .reading span { display: flex; align-items: center; gap: 0.5em; }
+  #home .went .reading span b { min-width: 2.8em; text-align: right; font: 400 0.9em/1.5 var(--font-mono); color: var(--strong); }
+  #home .went .swatch { flex: none; width: 0.7em; height: 0.7em; border-radius: 2px; }
+  #home .went .roles { margin-top: 3em; }
+  #home .went .role { display: grid; grid-template-columns: 10em 3.4em 1fr; gap: 1em; align-items: center; width: 100%; padding: 0.35em 0.25em; border-radius: 5px; text-align: left; color: var(--body); }
+  #home .went .role.rated { grid-template-columns: 10em 3.4em 1fr 6.6em; }
+  #home .went .role:hover { background: var(--wash-ink); color: var(--accent); }
+  #home .went .role > .q { text-align: right; white-space: nowrap; }
+  #home .went .bar { display: flex; gap: 2px; height: 18px; }
+  #home .went .bar > span { position: relative; border-radius: 3px; min-width: 1px; }
+  #home .went .bar > .still { margin-left: 8px; }
+  #home .went .parts:not([hidden]) { display: grid; grid-template-columns: max-content max-content max-content; gap: 0.2em 1.3em; padding: 0.4em 0 0.9em 15.6em; font-size: 0.92em; }
+  #home .went .parts .q { text-align: right; }
+  #home .went .jobs { padding: 0.4em 0.25em 0.9em; font-size: 0.92em; }
+  #home .went .job { display: grid; grid-template-columns: minmax(0, 1.6fr) 3.4em 1fr 2fr 4.2em; gap: 0.7em; align-items: center; padding: 0.15em 0; }
+  #home .went .job > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #home .went .job .q { text-align: right; white-space: nowrap; }
+  #home .went .job i { display: block; height: 12px; min-width: 1px; border-radius: 2px; }
+  #home .went .job .cost { display: flex; gap: 1px; }
+  #home .went .job .took i { margin-left: auto; }
+  #home .went .job .lacks { grid-column: 4 / -1; text-align: left; }
+  #home .went .more { margin-top: 0.4em; }
+  #home .went .parts > span:nth-child(3n + 1) { display: inline-flex; align-items: center; gap: 0.5em; }
+  @container (max-width: 34em) {
+    #home .went .role { grid-template-columns: 7.5em 3.4em 1fr; gap: 0.6em; }
+    #home .went .role.rated { grid-template-columns: 7.5em 3.4em 1fr 6em; }
+    #home .went .parts:not([hidden]) { padding-left: 0.3em; }
+    #home .went .purpose { grid-template-columns: 1fr; }
+    #home .went .purpose .legend { grid-column: 1; }
+    #home .went .column:nth-last-child(even) > .q { display: none; }
+  }
   #home .agent-hours .worked { width: 100%; }
   #home .agent-hours .worked :is(th, td):is(:first-child, :last-child) { text-align: left; white-space: normal; }
   #home .agent-hours .worked td { vertical-align: baseline; }
@@ -718,7 +788,7 @@
   body.phone .aside-acts button { padding: 8px; }
   body.phone .aside-acts svg.i { width: 18px; height: 18px; }
   body.phone #rail .unit .cap:not(:empty) { visibility: visible; }
-  body.phone :is(#search, .reply textarea, #start-line, #start-prompt, #starter .other) { font-size: 16px; }
+  body.phone :is(#search, .reply textarea, #start-line, #start-prompt, #starter .other, .q-answer .q-field) { font-size: 16px; }
   body.phone #starter .pick .o { padding: 4px 10px; font-size: 13px; }
   body.phone #starter .pick .k { width: 100%; }
   /* a project in two lines: its path and its profile, then its settings in their columns */
@@ -887,7 +957,7 @@
     .q-hand h3 { margin: 4px 0 0; font: 600 17px/1.35 var(--font-body); color: var(--strong); }
 
     /* over any view: the same in a box */
-    .qc { position: relative; width: min(46em, 94vw); max-height: 90vh; overflow: auto; background: var(--ground); border: 1px solid var(--edge);
+    .qc { position: relative; width: min(46em, 94vw); max-height: 90vh; overflow: auto; background: var(--over); border: 1px solid var(--edge);
       border-radius: var(--radius); outline: none; color: var(--body); font-family: var(--font-body); padding: 22px 30px 26px; box-sizing: border-box; }
     .qc[data-view="plan"] { width: min(76em, 94vw); }
     .qc .q-top { padding-right: 2.2em; }
@@ -914,13 +984,14 @@
     id="search" type="search" placeholder="find a session" autocomplete="off" spellcheck="false"></label><button id="view-button" data-cap="v" aria-label="the rail's view" title="the rail's view: its order, the sessions at work on top, grouping and filters (ctrl+alt+v)" aria-controls="view"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></svg></button></div><button
     id="start-button" data-cap="c" title="start a session (ctrl+alt+c)" aria-label="start a session" aria-controls="starter"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button></div>
   <div id="view" hidden></div>
+  <div id="jobs-unread" role="status"></div>
   <div id="units"></div>
   <div id="aside-units"></div>
   <div id="host-moves"></div>
   <button class="nav" id="home-entry"><span class="name">home</span><span class="key">ctrl+alt+0</span></button>
   <button class="nav" id="board"><span class="name">board</span><span class="key">ctrl+alt+b</span></button>
   <div class="v-meta log" id="log"></div>
-  <div class="foot"><button id="scheme">
+  <div class="foot"><button id="scheme" title="colour scheme (ctrl+alt+shift+i); i, day or night, where no page or field has the keyboard" aria-label="colour scheme">
       <svg class="sun" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
       <svg class="moon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>
     </button><button id="keys-button" title="the keys (ctrl+alt+?)" aria-controls="keys">?</button><span class="zoomer" data-side="rail"></span></div>
@@ -938,6 +1009,7 @@
     <div class="keys">
       <div id="framed-keys"></div>
     </div>
+    <div id="keys-more"></div>
   </div></details>
 <details id="starter"><summary>start a session</summary><div class="card" role="dialog" aria-label="start a session">
     <div class="top"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><input id="start-line"
@@ -946,11 +1018,13 @@
     <div class="cols" aria-hidden="true"><span></span><span>model</span><span>effort</span><span>mode</span><span>host</span><span></span><span>profile</span></div>
     <ol id="start-projects" role="listbox"></ol>
     <div class="body">
-      <div class="rows"><div class="pick" data-k="profile" tabindex="0" role="radiogroup" aria-label="profile"></div><div id="start-profiles" hidden>
+      <div class="rows"><div class="pick" data-k="harness" tabindex="0" role="radiogroup" aria-label="base harness"></div><div
+        class="pick" data-k="profile" tabindex="0" role="radiogroup" aria-label="profile"></div><div id="start-profiles" hidden>
         <p class="v-meta"><span class="where"></span> A project starts under the shown profile owning the longest prefix of its path, else the
           default. They are declared in <code>~/.config/container-hub/profiles.json</code> (<code>container-hub --help</code>).</p>
         <div class="list"></div></div><div class="pick" data-k="host" tabindex="0"
-        role="radiogroup" aria-label="host"></div><div class="pick" data-k="model" tabindex="0" role="radiogroup" aria-label="model"></div><div class="pick"
+        role="radiogroup" aria-label="host"></div><div class="pick" data-k="model" tabindex="0" role="radiogroup" aria-label="model"><input
+        class="other" placeholder="model name" spellcheck="false" aria-label="another model's name" hidden></div><div class="pick"
         data-k="effort" tabindex="0" role="radiogroup" aria-label="effort"></div><div class="pick" data-k="mode" tabindex="0" role="radiogroup"
         aria-label="permission mode"></div></div>
       <div class="comp"><textarea id="start-prompt" spellcheck="true" rows="3" placeholder="first prompt (optional): paste or drop files here"></textarea>
@@ -1276,7 +1350,7 @@ function merged(own, others) {
   const spender = [own, ...others.map(([, index]) => index)].map((i) => i.spender).filter(Boolean)
     .reduce((a, b) => (!a || b.at > a.at ? b : a), null);
   const accounts = Object.assign({}, ...others.map(([, index]) => index.accounts), own.accounts);
-  // each host counts the homes it holds, all of them max's own: the widest count holds the others
+  // each host counts the homes it holds, all of them the user's own: the widest count holds the others
   const agent_hours = [[home, own], ...others].flatMap(([host, index]) => (index.agent_hours ? [{ ...index.agent_hours, host }] : []))
     .reduce((a, b) => (!a || b.read.length > a.read.length || (b.read.length === a.read.length && b.at > a.at) ? b : a), null);
   // what each host keeps of the queue: the marks by the item's host and its id there, the life items with their host
@@ -1436,9 +1510,11 @@ const needs = (u) => {
 // A session's `job run --tty` job that waits on what you type into it, in words: where its status line goes, on the rail.
 const waitsWords = (u) => `job ${u.tty_job.job} waits for you: ${u.tty_job.command}`;
 const saidLine = (u) => (u.tty_job ? waitsWords(u) : u.status_line);
-// An idle session's background commands, runs and watchers apart (container-hub's docstring defines both).
+// A session's running jobs, runs and watchers apart (container-hub's docstring defines both).
 const runs = (u) => (u?.background ?? []).filter((r) => !r.watcher);
 const watchers = (u) => (u?.background ?? []).filter((r) => r.watcher);
+// Why a session's jobs could not be read, in words, which leaves those above as last read; null where they were.
+const unreadJobs = (u) => u?.jobs_unread && !u.unreachable ? `its jobs could not be read, so it may wait on one that does not show: ${u.jobs_unread}` : null;
 // A page is named by its artefact; the unit already says which ticket it works on. A diff page's artefact is the
 // ticket's diff, so it is named "review" or "diff" first, which a narrow tab keeps.
 const shortTitle = (m) =>
@@ -1941,6 +2017,7 @@ function openAsTab(url) {
 function route(href, U, win = window, el = null) {
   if (!/^(https?|file):/.test(href)) return window.open(href, "_blank"); // a mailto: link, say
   if (refuses(href)) return openAsTab(href);
+  const from = current; // a link takes nobody away who has gone elsewhere since the click
   const host = hostIn(href) ?? hostOf(U); // a peer's page is under its prefix; a file:// link is the unit's host's
   const target = toHost(host, href.startsWith(`${location.origin}/`) ? href.slice(location.origin.length) : href);
   // After what the tab sent before it, and before what it sends next, so a page minimized and its link clicked at once
@@ -1951,8 +2028,11 @@ function route(href, U, win = window, el = null) {
     .then((r) => r.json()).then((r) => (r.host ? { ...r, unit: keyIn(r.host, r.unit) } : hosted(host, r))).then((r) => {
       if (r.board) return openBoard(r.board, U);
       if (r.unit && r.unit !== U) {
-        const going = refresh([], hostOf(r.unit)).then(() => frameUnit(r.unit));
-        return hostOf(r.unit) === host ? going : undefined; // what goes to this host next waits on no other
+        const go = () => { if (current === from) frameUnit(r.unit); };
+        if (unit(r.unit)) return go();
+        note(`session ${keyOf(r.unit).slice(0, 8)} opens once the hub has read it`);
+        refresh([], hostOf(r.unit)).then(go); // seconds on a busy host, which what the tab sends next does not wait for
+        return;
       }
       if (r.copy) return copy(r.copy, win, el);
       if (r.error) return note(`not opened: ${r.error}`);
@@ -1976,7 +2056,7 @@ function copy(text, win = window, el = null, what = text) {
 // tip sits in the document's body, whose zoom (the hub's per-page zoom) would scale the place it is put at.
 const COPIED_STYLE = `
   .hub-copied-tip { position: fixed; z-index: 2147483647; transform: translate(-50%, -100%); padding: 2px 8px; border-radius: 4px;
-    background: var(--strong, #222); color: var(--ground, #fff); font: 500 11px/1.45 "IBM Plex Mono", ui-monospace, monospace;
+    background: var(--strong, CanvasText); color: var(--ground, Canvas); font: 500 11px/1.45 "IBM Plex Mono", ui-monospace, monospace;
     white-space: nowrap; pointer-events: none; animation: hub-copied-tip 1.1s ease-out forwards; }
   @keyframes hub-copied-tip { 0% { opacity: 0; margin-top: 0; } 15%, 70% { opacity: 1; margin-top: -6px; } 100% { opacity: 0; margin-top: -10px; } }
   @keyframes hub-copied-still { 0%, 70% { opacity: 1; margin-top: -6px; } 100% { opacity: 0; margin-top: -6px; } }
@@ -1999,10 +2079,17 @@ function openBoard(url, U, focus = true) {
 }
 
 // A browser tab cannot open file:// from an http page; the hub of the host the file is on serves the same file.
-const tabUrl = (href, host) => (href.startsWith("file://") ? `${location.origin}${base(host)}/f${new URL(href).pathname}` : href);
+const tabUrl = (href, host) => {
+  if (!href.startsWith("file://")) return href;
+  const u = new URL(href);
+  return `${location.origin}${base(host)}/f${u.pathname}${u.search}${u.hash}`;
+};
 
-// A page on its own, where the browser's zoom, save and print act on it rather than on the hub tab.
-const openInTab = (url, host) => window.open(tabUrl(new URL(url, location.href).href, host), "_blank");
+// A page on its own, where the browser's zoom, save and print act on it rather than on the hub tab. An image its page holds
+// in itself opens from a copy, since a browser opens no tab at a data: address.
+const openInTab = (url, host) => (url.startsWith("data:")
+  ? fetch(url).then((r) => r.blob()).then((b) => window.open(URL.createObjectURL(b), "_blank"))
+  : window.open(tabUrl(new URL(url, location.href).href, host), "_blank"));
 function openFocusedInTab() {
   const view = focusedPage();
   if (!view) return note("focus a page first (click it, or ctrl+alt+h/l)");
@@ -2017,7 +2104,11 @@ const focusedPage = () => (sessionHasKeyboard() ? sessionPages.get(current) ?? n
 // The keys list, with a section of the focused page's own keys where the page declares them: a
 // <script type="application/json" id="page-keys"> of {title, keys: [{keys, does}]}, the data its own ? list renders from.
 function toggleKeys() {
-  if (!$("keys").open) $("framed-keys").replaceChildren(...framedKeys());
+  if (!$("keys").open) {
+    $("framed-keys").replaceChildren(...framedKeys());
+    const cost = read.agent_hours?.cost;
+    $("keys-more").replaceChildren(...(cost ? [dollarsExplained(builder(document), cost)] : []));
+  }
   $("keys").open = !$("keys").open;
 }
 function framedKeys() {
@@ -2032,18 +2123,19 @@ function framedKeys() {
 function keyCell(tag, text) { return Object.assign(document.createElement(tag), { textContent: text }); }
 
 // The keys card, a row each, and what onKey does for a key a row names in its acts: ctrl+alt and that key, with shift
-// held or not as the row's shift says, either where it says nothing. A row with keys of its own the card only lists.
+// held or not as the row's shift says, either where it says nothing. A row with keys of its own the card only lists. A
+// key held down acts once, but one that steps, whose row says it repeats.
 const KEYS = [
   { keys: "ctrl+alt+1…9", words: "the orchestrator with that number on the rail: 1 to 5 the places pinned on top, the rest numbered on down the list" },
   { acts: { p: armPin }, then: ", then 1…5", words: "pin the orchestrator you are in to that place on top of the rail, as the pin on its row does; then 0, unpin it" },
   { acts: { e: enterSections }, words: "the keyboard to the rail's section headings, at the section you are in: ↑ ↓ (j k) to another, enter or space folds it to its heading and the count of its rows, and back, as a click on it does; esc, back where you were" },
   { acts: { v: toggleViewPanel }, words: "the rail's view, the keyboard on it: its order, the sessions at work on top, grouped by host or project, hosts or projects left out. ← → (h l) to a control, enter or space or its letter toggles it, esc back where you were; again, it folds away" },
-  { acts: { f: startSearch }, words: 'find a session of any host, ended ones and those the rail does not list too, by its title as fzf would, or by its short id or session id, whole (hbrd finds "Hub redesign"; a space starts another term; a title holding the word typed comes first); ↑ ↓ pick, enter goes there and keeps the query, esc clears' },
-  { acts: { j: () => stepUnit(1), k: () => stepUnit(-1) }, words: "the next, previous orchestrator down the rail, past nine too" },
+  { acts: { f: startSearch }, words: 'find a session of any host, ended ones and those the rail does not list too, by its title as fzf would, or by a name it had, its code (k7m4) or an id, whole (hbrd finds "Hub redesign"; a space starts another term; a title holding the word typed comes first); ↑ ↓ pick, enter goes there and keeps the query, esc clears' },
+  { acts: { j: () => stepUnit(1), k: () => stepUnit(-1) }, repeats: true, words: "the next, previous orchestrator down the rail, past nine too" },
   { acts: { enter: nextNewUnit }, words: "next orchestrator with something new" },
   { acts: { d: toggleAside }, shift: false, words: "set the orchestrator you are in aside, at the rail's foot and out of the numbers, and close its session; one with something still running is left running unless you press again within a few seconds. It stays aside until you resume, pin or prompt it; again, back, its session resumed where it was closed" },
   { acts: { d: toggleListed }, shift: true, words: "take the orchestrator you are in, set aside, off the rail's list, as the icon on its row does; its page and transcript stay, and the search still finds it. Again, back on the list" },
-  { acts: { h: () => focusPane(-1), l: () => focusPane(1) }, shift: false, words: "the keyboard to the pane left, right; left of the panes is the session page" },
+  { acts: { h: () => focusPane(-1), l: () => focusPane(1) }, shift: false, repeats: true, words: "the keyboard to the pane left, right; left of the panes is the session page" },
   { acts: { s: toggleSession }, words: "fold the session page's sidebar away, and back" },
   { acts: { q: toggleQuestions }, words: "show or fold the questions waiting on you at the session page's top, as q does inside it, from the box too" },
   { acts: { n: toNewestTurn }, words: "the session page's newest turn, as n does inside it, from the box too, the keyboard staying there" },
@@ -2053,8 +2145,10 @@ const KEYS = [
   { acts: { g: () => paneKey(jumpTo) }, words: 'the tmux client you typed in last to the session\'s pane, as "jump" over the box does; again, to its next pane where it runs in several. The terminal\'s window you raise yourself' },
   { acts: { x: () => paneKey(closePanes) }, words: 'close every tmux pane the session runs in, shell and all, as "close" over the box and the ✕ on its row on the rail do; again to confirm. One at work, or with something running in the background, is told what still runs, and killed only by the second press' },
   { acts: { z: () => toggleMaximize() }, words: "the focused panel over the whole window, the sidebars out of sight, and back, as a double-click on a panel's tabs does for that panel; with the keyboard in the session page or its box, the session page over the whole window. Moving the keyboard to another pane, ctrl+alt+a or s, or another orchestrator brings everything back" },
-  { acts: { u: () => cycleTab(-1), i: () => cycleTab(1) }, shift: false, words: "previous, next tab in the panel" },
+  { acts: { u: () => cycleTab(-1), i: () => cycleTab(1) }, shift: false, repeats: true, words: "previous, next tab in the panel" },
   { acts: { u: () => { $("limits").focus(); showLimits(); } }, shift: true, words: "every limit of every plan, as a click on the rings beside the hub's name shows them, tab then to an account's name, which hides its orchestrators; again, or esc, away" },
+  { acts: { i: () => { if (SIDES.rail.classList.contains("folded")) toggleRail(); $("scheme").click(); } }, shift: true, words: "the hub's colour scheme, picked on a card at the rail's foot: ← → to another, ↑ ↓ between night, day and the button under them, enter keeps it, esc away. Each kind of page keeps a pick of its own" },
+  { keys: "i, I", words: "with the keyboard in no page or field: the hub by day or by night, and the same card" },
   { acts: { w: closeFocused }, shift: false, words: "minimize the page (–); the session page still lists it" },
   { keys: "click its line", words: "in the session page's artefact column: the page back in its pane, or, for one that refuses to be framed (↗), a browser tab" },
   { keys: "1…9", words: "in the session page: the focused turn's pages, back in their panes" },
@@ -2069,7 +2163,7 @@ const KEYS = [
   { acts: { y: turnHours }, words: "the agent hours by week as a table, on the homepage, the keyboard on its copy, so enter copies it as text; again, back to the charts" },
   { keys: "ctrl+alt+space", acts: { " ": () => toggleQueue() }, words: "what waits on you over any view, and away again: the few to start now, or the plan on the urgent × important matrix (p swaps them); hold ctrl for its keys. The home's first entry opens the same in the home" },
   { acts: { c: () => openStarter() }, words: "start a session, on the host the form names, in a new window of its tmux session hub, as the + beside the rail's search does; esc folds the form away" },
-  { keys: "type, ↑ ↓", words: "in the start form's line: find a project as fzf would, and the next, previous one found (ctrl+j / k too), which is the pick; a word naming a model, effort or mode sets it, @host a host, #profile a profile, m:name another model" },
+  { keys: "type, ↑ ↓", words: "in the start form's line: find a project as fzf would, and the next, previous one found (ctrl+j / k too), which is the pick; a word naming a model, effort or mode sets it, a model with the base harness it runs on, @host a host, #profile a profile, m:name another model" },
   { keys: "tab, enter", words: "in the start form's line: take the @ or # completion offered; enter takes the project and goes to the first prompt, ↓ then to the rows" },
   { keys: "a letter, 1…9", words: "in a row of the start form: the option with that letter underlined, or that number; ↑ ↓ to the row above, below, enter to the first prompt, whose ↑ at its start goes back to the rows" },
   { keys: "ctrl+enter", words: "in the start form: start" },
@@ -2094,6 +2188,8 @@ function onKey(e) {
   document.body.classList.toggle("keys-held", e.ctrlKey && e.altKey);
   // ctrl+alt+p is armed for the next ctrl+alt+digit alone: any other key lets it go
   if (pinning && !MODIFIERS.includes(e.key) && !(e.ctrlKey && e.altKey && /^Digit\d$/.test(e.code))) pinning = false;
+  // Enter held on a button of the hub's presses it once: its repeats would confirm what the first asked about
+  if (e.repeat && e.key === "Enter" && e.target.closest?.(e.view === window ? "button" : ".hub-place button")) e.preventDefault();
   if (!(e.ctrlKey && e.altKey)) return false;
   // the keys that zoom act on an image looked at closer; any other puts it away first
   const zooming = ["+", "-", "#"].includes(e.key) || ["Equal", "Minus", "NumpadAdd", "NumpadSubtract"].includes(e.code);
@@ -2102,6 +2198,7 @@ function onKey(e) {
   const letter = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code.startsWith("Key") ? e.code.slice(3).toLowerCase() : null;
   const name = letter ?? e.key.toLowerCase();
   const row = KEYS.find((k) => k.acts?.[name] && (k.shift ?? e.shiftKey) === e.shiftKey);
+  const held = e.repeat && !row?.repeats; // a key held down repeats: that steps on, and is no second press to confirm by
   if (/^Digit\d$/.test(e.code) && !e.shiftKey) {
     const n = Number(e.code.slice(5));
     const u = numbered().find((x) => x.number === n);
@@ -2109,7 +2206,7 @@ function onKey(e) {
     else if (n === 0) goHome();
     else if (u) frameUnit(u.unit);
     else note(n <= 5 ? `nothing is pinned to ${n}` : `nothing on ${n}`);
-  } else if (row) row.acts[name]();
+  } else if (row) held || row.acts[name]();
   // ? is shift+ß on a German layout, the key US layouts have - on, and ctrl+alt can act as AltGr there and type \
   else if (e.key === "?" || (e.shiftKey && e.code === "Minus" && e.key !== "_")) toggleKeys();
   // By the character, not the key's position: + and - have keys of their own on a German layout.
@@ -2317,6 +2414,7 @@ function wireKeys(iframe, view) {
     }));
   }, true);
   doc.addEventListener("keyup", keysHeld, true);
+  doc.addEventListener("pointerup", released, true); // a press on the rail let go over the page
 }
 
 // Every page the hub serves calls this from its first script (container-hub puts the call there), since the page
@@ -2330,6 +2428,17 @@ window.wcCatch = (win) => {
   if (framed.has(win.frameElement)) wireKeys(win.frameElement, framed.get(win.frameElement));
 };
 
+// The link an event in a page is on: one of a drawing's, whose href is an object and may be an xlink:href, as an HTML link to the
+// same place.
+const LINK = "a[*|href]";
+function linkAt(target) {
+  const a = target.closest?.(LINK);
+  if (!a || typeof a.href === "string") return a;
+  const link = Object.assign(a.ownerDocument.createElement("a"), { href: a.href.baseVal });
+  if (a.hasAttribute("download")) link.setAttribute("download", "");
+  return link;
+}
+
 const caught = new WeakSet(); // the documents whose links are the hub's, each once
 function catchLinks(win, view) {
   const doc = win.document;
@@ -2341,7 +2450,7 @@ function catchLinks(win, view) {
   // handled stays the page's.
   win.addEventListener("click", (e) => {
     if (e.defaultPrevented || e.altKey) return;
-    const a = e.target.closest?.("a[href]");
+    const a = linkAt(e.target);
     const img = lookable(e.target, a);
     if (img) {
       e.preventDefault();
@@ -2356,10 +2465,10 @@ function catchLinks(win, view) {
     const page = phone() && pageOf(G() ?? current, a);
     if (e.ctrlKey || e.metaKey || e.shiftKey) window.open(tabUrl(a.href, hostOf(G() ?? current)), "_blank");
     else if (page) openOnPhone(G() ?? current, page.url, pageTitle(G() ?? current, page));
-    else route(a.href, G() ?? current, win, a);
+    else route(a.href, G() ?? current, win, e.target.closest(LINK));
   });
   doc.addEventListener("auxclick", (e) => {
-    const a = e.target.closest?.("a[href]");
+    const a = linkAt(e.target);
     if (e.button !== 1 || !a) return;
     e.preventDefault();
     window.open(tabUrl(a.href, hostOf(G() ?? current)), "_blank");
@@ -2375,7 +2484,7 @@ function catchLinks(win, view) {
   else markCopies(doc);
   // an image a click looks at closer says so under the pointer
   doc.addEventListener("pointerover", (e) => {
-    const img = lookable(e.target, e.target.closest?.("a[href]"));
+    const img = lookable(e.target, linkAt(e.target));
     if (img) img.style.cursor = "zoom-in";
   });
 }
@@ -2543,6 +2652,7 @@ function look(url, alt, U, from) {
   el.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     if (e.key === "Escape") unlook();
+    else if (e.key === "p" && url.startsWith("data:")) note("the image is part of its page, with no address to keep it by; o opens it as a browser tab");
     else if (e.key === "p") { unlook(); route(new URL(url, location.href).href, U); }
     else if (e.key === "o") { unlook(); openInTab(url, hostOf(U)); }
     else return;
@@ -2659,6 +2769,18 @@ const types = {
 
 // ---- the rail: every unit
 
+// A press on the rail holds the rail's redraw until the click it makes has landed, which a row drawn anew under the pointer
+// would never hear.
+let pressing = false, railDue = false;
+$("rail").addEventListener("pointerdown", (e) => { pressing = e.button === 0; }, true);
+addEventListener("click", () => { pressing = false; }, true);
+const released = () => pressing && setTimeout(() => { // after the click
+  pressing = false;
+  if (railDue) render();
+});
+for (const type of ["pointerup", "pointercancel", "blur"]) addEventListener(type, released);
+addEventListener("pointermove", (e) => (e.buttons & 1) || released(), true); // let go where no event of it came here
+
 function render() {
   drawConn();
   if (!ws) return;
@@ -2713,12 +2835,18 @@ function render() {
     }
     return box;
   };
-  drawUsage();
-  landStarts();
-  const hits = found();
-  if (hits) listFound(hits, unitRow);
-  else listUnits(unitRow);
-  drawView();
+  railDue = pressing;
+  if (!pressing) {
+    drawUsage();
+    const unread = new Map(read.units.filter(unreadJobs).map((u) => [u.host ?? home, u.jobs_unread]));
+    const said = [...unread].map(([host, why]) => `the jobs on ${host} could not be read: ${why}`).join("\n");
+    if ($("jobs-unread").textContent !== said) $("jobs-unread").textContent = said;
+    landStarts();
+    const hits = found();
+    if (hits) listFound(hits, unitRow);
+    else listUnits(unitRow);
+    drawView();
+  }
   drawPeek();
   $("home-entry").classList.toggle("current", !current);
   // the board's entry sits on the rail alone, and says whose tickets it marks, or why the unit you are in has none
@@ -2746,7 +2874,7 @@ function render() {
 // A unit's state as a mark: a ring idle, turning while it works, filled where it needs you or waits on a run, red while
 // it is blocked in its terminal, two rings where it is ready to hand off. Nothing for an ended session.
 function drawMark(mark, u) {
-  for (const k of ["state", "needs", "runs", "handoff", "ttyJob", "unreachable"]) delete mark.dataset[k];
+  for (const k of ["state", "needs", "runs", "handoff", "ttyJob", "unreachable", "jobsUnread"]) delete mark.dataset[k];
   mark.title = "";
   if (!u?.state || u.state === "ended") return;
   mark.dataset.state = u.state;
@@ -2755,13 +2883,17 @@ function drawMark(mark, u) {
   if (why) mark.dataset.needs = "";
   const waiting = u.state === "idle" && waits.length;
   if (!why && waiting) mark.dataset.runs = "";
+  const unread = unreadJobs(u);
+  if (!why && !waiting && unread) mark.dataset.jobsUnread = "";
   mark.title = why ? `needs you: ${why.join(", ")}` : waiting ? `waiting on ${waits.map((r) => r.what).join("; ")}`
     : u.state === "idle" ? "idle, nothing on its page waits on you"
     : [STATE_WORDS[u.state] ?? u.state, u.waiting_for].filter(Boolean).join(": ");
   const ready = u.state === "idle" && u.handoff?.offer === "hand-off" && !u.handoff.behind && !u.handoff.unheard;
-  if (ready) { mark.dataset.handoff = ""; mark.title += "; ready to hand off"; }
+  if (ready && !("jobsUnread" in mark.dataset)) mark.dataset.handoff = "";
+  if (ready) mark.title += "; ready to hand off";
+  if (unread) mark.title += `; ${unread}`;
   if (u.tty_job) { // the purple dot alone, whatever else the state's own marks would draw; their words stay in the title
-    for (const k of ["needs", "runs", "handoff"]) delete mark.dataset[k];
+    for (const k of ["needs", "runs", "handoff", "jobsUnread"]) delete mark.dataset[k];
     mark.dataset.ttyJob = "";
     mark.title = `${waitsWords(u)}; ${mark.title}`;
   }
@@ -2839,7 +2971,7 @@ function startRow(s) {
   b.innerHTML = `<span class="mark"></span><span class="name"></span><span class="badges"></span><kbd class="cap"></kbd><span class="icons"></span>`;
   b.querySelector(".mark").dataset.state = s.error ? "failed" : "starting";
   b.querySelector(".name").textContent = s.prompt.trim().split("\n")[0] || `new session in ${s.shown}`;
-  const where = [s.shown, s.host !== home && `on ${s.host}`, takesProfile(offer(s.host), s.model) && s.profile, s.model, s.effort, s.mode].filter(Boolean).join(" · ");
+  const where = [s.shown, s.host !== home && `on ${s.host}`, s.harness, s.profile, s.model, s.effort, s.mode].filter(Boolean).join(" · ");
   // a reason's first clause, before its advice; the whole, and where its first prompt went, in the row's tooltip
   b.querySelector(".icons").append(span("phase", s.error ? s.error.split("; ")[0] : START_PHASES[s.phase ?? "asked"]));
   b.title = [s.error ? `failed start: ${s.error}` : "starting", where, s.prompt.trim() && `first prompt: ${s.prompt.trim()}`,
@@ -2850,7 +2982,7 @@ function startRow(s) {
   const acts = Object.assign(document.createElement("div"), { className: "acts" });
   const act = (className, words, title, run) => Object.assign(actButton(className, words, title), { onclick: run });
   if (!unit(s.unit)) acts.append(act("again", "start again", `the start form as this start had it${s.prompt.trim() ? ", its first prompt in it" : ""}`, () => startAgain(s)));
-  acts.append(act("close", "dismiss", "take this failed start off the rail", () => { starts.delete(s.ask); render(); }));
+  acts.append(act("close", "dismiss", "take this failed start off the rail", () => { starts.delete(s.ask); render(); mayReloadTab(); }));
   box.append(acts);
   return box;
 }
@@ -2912,7 +3044,9 @@ function rowIcons(u) {
   if (n.questions) out.push(item("question", String(n.questions), plural(n.questions, "open question"), "needs"));
   if (n.todos) out.push(item("todo", String(n.todos), plural(n.todos, "to-do"), "needs"));
   if (opened) out.push(item("page", String(opened), `${plural(opened, "page")} an agent opened since you were last here`, "new"));
-  if (waits.length) out.push(item("hourglass", String(waits.length), `waiting on ${waits.map((r) => r.what).join("; ")}`, "runs"));
+  const unread = u.state === "idle" && unreadJobs(u);
+  if (waits.length || unread) out.push(item("hourglass", `${waits.length || ""}${unread ? "?" : ""}`,
+    [waits.length && `waiting on ${waits.map((r) => r.what).join("; ")}`, unread].filter(Boolean).join("; "), "runs"));
   if (u.state === "idle" && u.handoff?.offer === "hand-off" && !u.handoff.behind && !u.handoff.unheard) out.push(item("handoff", "", "ready to hand off", "handoff"));
   // ago and ctx hold their column on a row that has neither, so the columns after them line up
   const when = span("ago", u.last ? ago(u.last) : "", u.last ? `last turn ended ${dayClock(u.last * 1000)}` : undefined);
@@ -2920,7 +3054,8 @@ function rowIcons(u) {
   facts.push(when, u.context ? contextUse(u.context) : span("ctx", ""));
   if ((read.hosts ?? []).length > 1) facts.push(item("server", u.host, `runs on ${u.host}`, "host"));
   const id8 = u.session?.slice(0, 8), name = u.short || id8;
-  if (name) facts.push(copyable(span("sid", ""), name, name === id8 ? u.session : name,
+  if (u.called) facts.push(copyable(span("called", ""), u.called, u.called, "what the session is called, the same through every handoff, move and rename: a click copies it"));
+  if (name && !(u.called && name === id8)) facts.push(copyable(span("sid", ""), name, name === id8 ? u.session : name,
     name === id8 ? `session ${u.session}: a click copies it` : "the session's name: a click copies it"));
   if (u.unreachable && u.copy) facts.push(span("copy", `copy, ${u.copy.state} ${dayClock(u.copy.at * 1000)}`, copyWords(u)));
   if (u.forked) facts.push(span("forked", `forked on ${u.forked.on}`, forkedWords(u)));
@@ -3344,6 +3479,7 @@ const Q = {
   sent: new Map(), // item id → {at, text} once the hub typed it into the session's pane
   failed: new Map(), // item id → why the hub refused
   drafts: new Map(), // item id → what is typed in its field
+  fields: new Map(), // item id → its field, drawn again as the same element, since a file being saved goes into it
   marking: new Map(), // item id → the mark sent and not yet answered, laid over the hub's
 };
 const KINDS = { question: "question", todo: "to do", life: "" };
@@ -3410,6 +3546,7 @@ const gradeTip = (i) => (i.placed ? `placed here by you; 0 puts it where ${i.jud
 // ---- acting on an item: the same in the next view and the plan, in the home and over any view
 
 const QUEUE_ICONS = {
+  attach: '<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>',
   send: '<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>',
   enter: '<path d="m10 17 5-5-5-5"/><path d="M15 12H3"/><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/>',
   pane: '<path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>',
@@ -3440,15 +3577,15 @@ const qbutton = (icon, label, title, onclick, { cls = "", key = null } = {}) =>
 
 // A mark, laid over the hub's at once and sent to the item's host, which answers with every mark it keeps.
 async function markItem(i, change) {
-  const was = read.queue?.[i.id]?.sig === i.sig ? read.queue[i.id] : {};
-  const mark = { ...was, ...change, sig: i.sig };
+  const kept = Q.marking.get(i.id) ?? read.queue?.[i.id];
+  const mark = { ...(kept?.sig === i.sig ? kept : {}), ...change, sig: i.sig };
   Q.marking.set(i.id, mark);
   drawQueue(true);
-  const a = await post(i.host, "/api/queue", { id: i.local, sig: i.sig, ...change });
+  const a = await inTurn(i.host, () => post(i.host, "/api/queue", { id: i.local, sig: i.sig, ...change }));
   if (a.ok) read.queue = { ...Object.fromEntries(Object.entries(read.queue ?? {}).filter(([id]) => !id.startsWith(`${i.host}\u0000`))),
     ...Object.fromEntries(Object.entries(a.queue).map(([id, m]) => [`${i.host}\u0000${id}`, m])) };
   else note(`the hub kept no mark: ${a.error}`);
-  Q.marking.delete(i.id);
+  if (Q.marking.get(i.id) === mark) Q.marking.delete(i.id); // else you marked it again meanwhile
   drawQueue(true);
 }
 function dismiss(i) {
@@ -3481,9 +3618,13 @@ async function sendTo(i, text) {
   if (!text) return false;
   Q.failed.delete(i.id);
   const a = await post(i.host, "/api/type", { unit: i.unit, text });
-  if (a.ok) { Q.sent.set(i.id, { at: now(), text }); Q.drafts.delete(i.id); }
+  if (a.ok) {
+    Q.sent.set(i.id, { at: now(), text });
+    if (Q.drafts.get(i.id)?.trim() === text) Q.drafts.delete(i.id); // else you typed on meanwhile
+  }
   else Q.failed.set(i.id, a.error);
   drawQueue(true);
+  mayReloadTab();
   return a.ok;
 }
 // The line the session page's own batch sends for an answer: the handle, then the letter or the words.
@@ -3507,17 +3648,36 @@ function judgedLines(i) {
   return [i.judgment.why && qel("p", { className: "q-why" }, i.judgment.why),
     i.judgment.step && qel("p", { className: "q-step", title: "the first small step into it" }, qel("span", { html: qIcon("step") }), i.judgment.step)];
 }
-function answerer(i, { after = () => {} } = {}) {
-  const sent = Q.sent.get(i.id), failed = Q.failed.get(i.id), can = typeable(i);
+// An item's field, its picker, which a phone attaches a file with, and the line that says how a file's saving goes.
+function fieldOf(i) {
+  if (Q.fields.has(i.id)) return Q.fields.get(i.id);
   const field = qel("textarea", { className: "q-field", rows: 2, spellcheck: "true",
     placeholder: i.kind === "question" ? (i.options?.length ? "a letter picks an option, or your own words" : "your answer") : "how it went" });
-  field.value = Q.drafts.get(i.id) ?? "";
   field.addEventListener("input", () => Q.drafts.set(i.id, field.value));
-  const go = async () => { if (await sendTo(i, field.value)) after(); };
-  field.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); go(); }
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); field.closest("[data-keys]")?.focus(); }
+  const said = qel("p", { className: "q-said", role: "status", hidden: true });
+  const attach = (files) => saveInto(field, i.host, keyOf(i.unit), files, (text, refused = false) => {
+    said.textContent = text;
+    said.hidden = false;
+    said.classList.toggle("bad", refused);
   });
+  takesFiles(field, attach);
+  const picker = qel("input", { type: "file", multiple: true, hidden: true, onchange: () => {
+    if (picker.files.length) attach([...picker.files]);
+    picker.value = ""; // the same file picked again is a change too
+  } });
+  const held = { field, picker, said };
+  Q.fields.set(i.id, held);
+  return held;
+}
+function answerer(i, { after = () => {} } = {}) {
+  const sent = Q.sent.get(i.id), failed = Q.failed.get(i.id), can = typeable(i);
+  const { field, picker, said } = fieldOf(i), draft = Q.drafts.get(i.id) ?? "";
+  if (field.value !== draft) field.value = draft;
+  const go = async () => { if (await sendTo(i, field.value)) { said.hidden = true; after(i); } };
+  field.onkeydown = (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) go(); }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); field.closest("[data-keys]")?.focus(); }
+  };
   const pick = (o) => { field.value = `${answerOf(i, o.letter)} `; Q.drafts.set(i.id, field.value); field.focus(); };
   return qel("div", { className: "q-answer" },
     i.detail && qel("p", { className: "q-detail", html: i.detail }),
@@ -3527,16 +3687,17 @@ function answerer(i, { after = () => {} } = {}) {
     i.options?.length ? qel("div", { className: "q-options" }, i.options.map((o) => qel("button", { className: "q-opt",
       title: `puts "${answerOf(i, o.letter)}" in the field, for your words after it; ctrl+enter sends it` , onclick: () => pick(o) },
       qel("b", {}, o.letter), qel("span", { html: o.text })))) : null,
-    can && field,
+    can && [field, picker, said],
     !can && i.kind !== "life" && qel("p", { className: "q-said" }, "The session is at work: its pane takes words once its turn ends."),
     sent && qel("p", { className: "q-said" }, `sent ${now() - sent.at < MIN ? "just now" : `${agoQ(sent.at)} ago`}: ${sent.text}`),
     failed && qel("p", { className: "q-said bad" }, `not sent: ${failed}`),
     qel("div", { className: "q-acts" },
       can && qbutton("send", "send", "types what the field holds into the session's pane, and presses Enter", go, { cls: "solid", key: "ctrl+enter" }),
-      i.kind === "todo" && can && qbutton("done", "done", `tells the session it is done: types "${i.handle}: done"`, async () => { if (await sendTo(i, `${i.handle}: done`)) after(); }, { key: "o" }),
+      can && qbutton("attach", "upload", "a file from this device, which goes into the field as the path the hub saved it under", () => picker.click()),
+      i.kind === "todo" && can && qbutton("done", "done", `tells the session it is done: types "${i.handle}: done"`, async () => { if (await sendTo(i, `${i.handle}: done`)) after(i); }, { key: "o" }),
       i.kind !== "life" && qbutton("enter", "switch in", "into the session: its page, and its box to type in", () => switchIn(i), { key: "enter" }),
       i.kind !== "life" && qbutton("pane", "pane", "moves your terminal to the session's tmux pane", () => toPane(i), { cls: "ghost", key: "g" }),
-      qbutton("x", "let go", `off the list until it changes${i.kind === "life" ? "" : "; the session is not told"}`, () => { dismiss(i); after(); }, { cls: "ghost", key: "x" })));
+      qbutton("x", "let go", `off the list until it changes${i.kind === "life" ? "" : "; the session is not told"}`, () => { after(i); dismiss(i); }, { cls: "ghost", key: "x" })));
 }
 
 // The keys of a list: j k move, Enter switches in, a letter picks an option, r goes to the field, o tells a to-do's
@@ -3544,6 +3705,7 @@ function answerer(i, { after = () => {} } = {}) {
 // place it in a quadrant and 0 back where its judgment has it, p swaps the next view and the plan.
 function listKeys(e, list, { field, after = () => {} } = {}) {
   if (e.ctrlKey || e.altKey || e.metaKey || e.target.matches("textarea, input")) return;
+  if (e.key === "Enter" && e.target.closest("button, a, summary")) return; // the press of what the keyboard is on
   const i = list.find((x) => x.id === Q.sel), at = list.indexOf(i);
   const move = (step) => { Q.sel = list[Math.max(0, Math.min(list.length - 1, at + step))]?.id; drawQueue(true); };
   const place = (q) => i && markItem(i, { place: q === null ? null : QUADRANTS[q].slice(0, 2) });
@@ -3552,15 +3714,15 @@ function listKeys(e, list, { field, after = () => {} } = {}) {
     Enter: () => i && switchIn(i),
     g: () => i && i.kind !== "life" && toPane(i),
     v: () => i && openLink(i),
-    x: () => { if (!i) return; Q.sel = (list[at + 1] ?? list[at - 1])?.id; dismiss(i); after(); },
+    x: () => { if (!i) return; after(i); dismiss(i); },
     u: () => undoDismiss(),
     r: () => field()?.focus(),
-    o: () => i?.kind === "todo" && typeable(i) && sendTo(i, `${i.handle}: done`).then((ok) => ok && after()),
+    o: () => i?.kind === "todo" && typeable(i) && sendTo(i, `${i.handle}: done`).then((ok) => ok && after(i)),
     p: () => queueView(Q.view === "plan" ? "next" : "plan"),
     1: () => place(0), 2: () => place(1), 3: () => place(2), 4: () => place(3), 0: () => place(null),
   }[e.key];
   const opt = !act && i?.options?.find((o) => o.letter === e.key);
-  if (act) act();
+  if (act) { if (!e.repeat || ["j", "k", "ArrowDown", "ArrowUp"].includes(e.key)) act(); } // held down, x would let go of one after another
   else if (opt) { const f = field(); if (f) { f.value = `${answerOf(i, opt.letter)} `; Q.drafts.set(i.id, f.value); f.focus(); } }
   else return;
   e.preventDefault();
@@ -3632,9 +3794,11 @@ function queueEntry(h, picked) {
   h("div", { className: "sep" })];
 }
 
-// Once an item is answered or let go, the one after it is in hand, the keyboard on the list.
-const advance = (list, root) => () => {
-  const at = list().findIndex((x) => x.id === Q.sel);
+// Once `i` is answered, or as it is let go, the one after it is in hand, the keyboard on the list; unless you went on to
+// another before the answer came.
+const advance = (list, root) => (i) => {
+  if (Q.sel !== i.id || (Q.drafts.get(i.id) && document.activeElement?.matches(".q-field"))) return; // or typed on in its field
+  const at = list().findIndex((x) => x.id === i.id);
   Q.sel = (list()[at + 1] ?? list()[at - 1])?.id;
   drawQueue(true);
   root()?.focus();
@@ -3760,7 +3924,7 @@ function drawOverlay(all) {
 // under a field being typed in but what the user did there.
 let queueDrawn = "";
 function drawQueue(force = false) {
-  const focus = document.activeElement;
+  const focus = document.activeElement, at = [focus?.selectionStart, focus?.selectionEnd];
   if (!force && focus?.matches?.("textarea") && (overlay.contains(focus) || queueRoot.contains(focus))) return;
   const all = force ? (queued = queueItems()) : queued, atHomeQueue = atHome() && homeProject === QUEUE && queueRoot.isConnected;
   const sig = JSON.stringify([all.map((i) => [i.id, i.sig, i.dismissed, i.place, i.judgment, i.u?.state]), appointments().map((a) => a.id),
@@ -3771,7 +3935,11 @@ function drawQueue(force = false) {
   const inside = Q.open && overlay.contains(focus) ? () => overlay.querySelector(".qc") : queueRoot.contains(focus) ? () => queueRoot : null;
   if (atHomeQueue) rootList = drawQueueView(queueRoot, all, () => queueRoot, { after: rootAfter });
   drawOverlay(all);
-  if (inside && !focus.isConnected) inside()?.focus();
+  if (inside && document.activeElement !== focus) {
+    // a field typed in while the hub's answer about an item came goes on: the next letters are the list's keys else
+    if (focus.isConnected && focus.matches(".q-field")) focus.focus(), focus.setSelectionRange(...at);
+    else inside()?.focus();
+  }
   document.querySelectorAll(":is(.q-drow, .q-card).current").forEach((r) => r.scrollIntoView({ block: "nearest" }));
 }
 
@@ -3834,8 +4002,8 @@ function numbers(h) {
 }
 
 // ---- the agent hours by week, as the hub's --agent-hours counts them (`container-hub --help`): the figures it marks for it a line each, a point a
-// week, or every figure as a table; and the tickets that took the most of them. What the figures are, and the kinds the
-// hours split into, is its to say.
+// week, or every figure as a table; what the hours went on, by week and by role; and the tickets that took the most of
+// them. What the figures, the roles and the parts are is its to say.
 
 let hoursTable = false;
 const oneDecimal = (n) => n?.toFixed(1) ?? "–";
@@ -3848,19 +4016,22 @@ function agentHours(h) {
     ...[["last 7 days", found.last_7_days], ...found.weeks.toReversed().map((w) => [dayOf(w.from), w])]
       .map(([name, w]) => [name, ...found.figures.map((f) => oneDecimal(w[f.key]))])];
   const tickets = [["ticket", "repo", "hours", ""], ...found.tickets.map((t) => [t.title, t.repo, oneDecimal(t.hours), t.became])];
-  const text = [rows, tickets].map((t) => t.map((r) => r.join("\t")).join("\n")).join("\n\n");
+  const went = wentTables(found);
+  const text = [rows, ...went, tickets].map((t) => t.map((r) => r.join("\t")).join("\n")).join("\n\n");
   const cells = (tag, row) => h("tr", {}, ...row.map((textContent, i) => h(tag, { textContent, title: (tag === "th" && found.figures[i - 1]?.says) || "" })));
+  const plainRow = (tag, row) => h("tr", {}, ...row.map((textContent) => h(tag, { textContent })));
   const counted = new Date(found.at * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   return [h("section", { className: "agent-hours" },
     h("div", { className: "foot" }, h("h3", { textContent: "agent hours by week" }),
       h("button", { className: "q link turn", dataset: { cap: "y" }, textContent: hoursTable ? "charts" : "table", onclick: turnHours,
         title: hoursTable ? "the figures over time (ctrl+alt+y)" : "every figure of every week, to copy as text (ctrl+alt+y)" }),
-      ...(hoursTable ? [h("button", { className: "q link copy", textContent: "copy", title: "both tables as tab-separated text",
+      ...(hoursTable ? [h("button", { className: "q link copy", textContent: "copy", title: "every table here as tab-separated text",
         onclick: (e) => copy(text, window, e.currentTarget, "the agent hours by week") })] : [])),
     ...(hoursTable ? [h("div", { className: "scroll" }, h("table", { className: "weeks" }, h("thead", {}, cells("th", rows[0])), h("tbody", {}, ...rows.slice(1).map((r) => cells("td", r))))),
+      ...went.map(([head, ...body]) => h("div", { className: "scroll" }, h("table", { className: "went-table" }, h("thead", {}, plainRow("th", head)), h("tbody", {}, ...body.map((r) => plainRow("td", r)))))),
       mostWorked(h, found)]
       : [h("div", { className: "lines" }, ...found.figures.filter((f) => f.chart).map((f) => weekLine(h, found, f))),
-        h("div", { className: "beside" }, weekSplit(h, found), mostWorked(h, found))]),
+        wentOn(h, found), mostWorked(h, found)]),
     h("p", { className: "q", textContent: `${found.note} Counted ${counted} from ${found.read.join(", ")}.` }))];
 }
 
@@ -3903,34 +4074,240 @@ function weekLine(h, found, f, W = 260, H = 64) {
     h("div", { className: "said" }, h("b", { textContent: oneDecimal(found.last_7_days[f.key]) }), h("span", { className: "q", textContent: "last 7 days" })), plot);
 }
 
-// The agent hours of each week as one bar, split by kind from the baseline up in the legend's order, the last kind the
-// rest; the legend has each kind's last 7 days.
-function weekSplit(h, found, W = 260, H = 84) {
-  const { label, says, of } = found.split, weeks = found.weeks, bw = W / weeks.length;
-  const kinds = of.map((key) => found.figures.find((f) => f.key === key));
-  const top = Math.max(...weeks.map((w) => of.reduce((sum, key) => sum + w[key], 0))) || 1;
-  const fill = (k) => (k === kinds.length - 1 ? "var(--rest)" : `var(--series-${k % 5 + 1})`);
-  const plot = h("div");
-  plot.innerHTML = `<svg viewBox="0 0 ${W} ${H + 18}" role="img"><line class="base" x1="0" x2="${W}" y1="${H}" y2="${H}"/>`
-    + weeks.map((w, i) => {
-      let y = H;
-      const bar = of.map((key, k) => {
-        const tall = w[key] / top * (H - 14);
-        y -= tall;
-        return tall > 0 ? `<rect x="${i * bw + 4}" y="${y}" width="${bw - 8}" height="${Math.max(0.5, tall - 1)}" fill="${fill(k)}"/>` : "";
-      }).join("");
-      const sum = of.reduce((a, key) => a + w[key], 0);
-      return bar + (sum ? `<text x="${(i + 0.5) * bw}" y="${y - 4}" text-anchor="middle">${Math.round(sum)}</text>` : "")
-        + `<rect class="week" x="${i * bw}" y="0" width="${bw}" height="${H}"><title></title></rect>`;
-    }).join("")
-    + `<text x="0" y="${H + 14}">${dayOf(weeks[0].from)}</text><text x="${W}" y="${H + 14}" text-anchor="end">this week</text></svg>`;
-  plot.firstChild.setAttribute("aria-label", `${label}, by week`);
-  plot.querySelectorAll(".week title").forEach((t, i) => {
-    t.textContent = [`week from ${dayOf(weeks[i].from)}`, ...kinds.map((f) => `${f.label}: ${oneDecimal(weeks[i][f.key])}`)].join("\n");
+// What the agent hours went on, or the dollars their tokens cost: a bar a week, of every role or of one, and a bar a role
+// over the last 7 days that opens into its parts, or its jobs. Hours that stood still are no work: they are in no bar's number, and stand beside it.
+let hoursOf = "all"; // the role the weeks are of
+const openRoles = new Set();
+let measure = "hours"; // or "dollars", where the hub's --agent-hours says them
+const allJobsOf = new Set(); // the roles whose every job is listed
+const JOBS_FIRST = 8;
+const GROUP_INKS = { tests: "--accent", model: "--series-2", programs: "--series-1", waiting: "--series-4", still: "--edge" };
+const inkOf = (g) => `var(${GROUP_INKS[g.key] ?? "--rest"})`;
+const inGroup = (g, parts) => g.parts.reduce((sum, p) => sum + (parts[p.key] ?? 0), 0);
+const hoursOver = (groups, parts) => groups.reduce((sum, g) => sum + inGroup(g, parts), 0);
+/** A week's hours by part, of the roles named, or whatever else it holds by role. */
+const partsOf = (week, roles, of = "activity") => roles.reduce((all, r) => {
+  for (const [part, amount] of Object.entries(week[of][r.key] ?? {})) all[part] = (all[part] ?? 0) + amount;
+  return all;
+}, {});
+/** What the bars are split into, by `key`, `name`, `ink` and whether it is work, how much of each a week has for the
+ * roles named, and an amount as each place writes it. */
+const MEASURES = {
+  hours: ({ activity: { groups } }) => ({
+    bands: groups.map((g) => ({ ...g, ink: inkOf(g) })), besideRole: (n) => `${oneDecimal(n)} h`, inReading: oneDecimal,
+    aboveBar: (n) => (n < 9.95 ? oneDecimal(n) : Math.round(n)), atTick: String,
+    of: (week, roles) => { const parts = partsOf(week, roles); return Object.fromEntries(groups.map((g) => [g.key, inGroup(g, parts)])); } }),
+  dollars: ({ cost: { kinds } }) => ({
+    bands: kinds.map((k) => ({ ...k, work: true, ink: KIND_INKS[k.key] ?? "var(--rest)" })), besideRole: usd, inReading: usd, aboveBar: usd, atTick: usd,
+    of: (week, roles) => partsOf(week, roles, "cost") }),
+};
+const overall = (bands, amounts) => bands.reduce((sum, b) => sum + (amounts[b.key] ?? 0), 0);
+const usd = (n) => `$${n > 0 && n < 9.995 ? n.toFixed(2) : Math.round(n).toLocaleString("en-US")}`;
+const KIND_INKS = { output: "var(--series-3)", first: "color-mix(in srgb, var(--series-3) 62%, var(--ground))", again: "color-mix(in srgb, var(--series-3) 32%, var(--ground))",
+  untold: "repeating-linear-gradient(135deg, color-mix(in srgb, var(--series-3) 55%, var(--ground)) 0 2px, transparent 2px 5px)" };
+/** The hours at work of a week that no price is told for. */
+const unpricedHours = (found, week, roles) => hoursOver(found.activity.groups.filter((g) => g.work), partsOf(week, roles, "unpriced"));
+/** What an agent hour at work of a role cost in the last 7 days, null where no hour of it has a price. */
+function hourly(found, role) {
+  const week = found.last_7_days, hours = hoursOver(found.activity.groups.filter((g) => g.work), week.activity[role.key] ?? {}) - unpricedHours(found, week, [role]);
+  return hours > 0.005 ? overall(found.cost.kinds, week.cost[role.key] ?? {}) / hours : null;
+}
+
+let wentView = "did"; // or "for", what the hours were for
+
+function wentOn(h, found) {
+  if (!found.activity) return ""; // a host on an older agent-hours counted
+  const view = (key, name) => h("button", { textContent: name, ariaPressed: String(wentView === key), dataset: { view: key }, onclick: () => {
+    wentView = key;
+    render();
+    $("home").querySelector(`.went [data-view="${key}"]`).focus({ preventScroll: true });
+  } });
+  const did = `what the agent hours ${found.cost && measure === "dollars" ? "cost" : "went on"}`;
+  const heading = found.purposes ? h("div", { className: "views" }, view("did", did), view("for", "what they were for")) : h("h3", { textContent: did });
+  const sorted = found.purposes && wentView === "for";
+  const measured = (key, title) => h("button", { textContent: key, title, ariaPressed: String(measure === key), dataset: { measure: key }, onclick: () => {
+    measure = key;
+    render();
+    $("home").querySelector(`.went [data-measure="${key}"]`).focus({ preventScroll: true });
+  } });
+  return h("div", { className: "went" }, h("div", { className: "heads" }, heading, ...(found.cost && !sorted ? [h("div", { className: "views" },
+    measured("hours", ""), measured("dollars", "what the tokens cost (ctrl+alt+? says how they are counted)"))] : [])),
+  ...(sorted ? wentFor(h, found) : wentDid(h, found)));
+}
+
+// What a random sample of the last week's runs was for, as a model sorted their steps, and the button that has it sort
+// another, whose price stands beside it. From the press until the hub hears the sorting run, the tab holds the button.
+let sortAsked = 0; // when a sorting was asked for, in ms, and the hub had not yet said it runs
+const SORT_HEARD_MS = 20_000; // backstop: a sorting that never said it runs gives the button back
+
+function wentFor(h, found) {
+  const { result, failed, running, can_sort } = found.purposes;
+  if (running || (failed?.at ?? 0) * 1000 > sortAsked || (result?.at ?? 0) * 1000 > sortAsked) sortAsked = 0;
+  const when = (at) => DAY_CLOCK.format(at * 1000), names = Object.fromEntries(found.activity.roles.map((r) => [r.key, r.name]));
+  const inks = (result?.purposes ?? []).map((p, i) => (p.key === "unclear" ? "var(--rest)" : `var(--series-${i + 1})`));
+  const rows = Object.entries(result?.hours ?? {}).map(([role, hours]) => {
+    const whole = Object.values(hours).reduce((a, b) => a + b, 0) || 1;
+    const shown = result.purposes.map((p, i) => ({ ...p, ink: inks[i], share: (hours[p.key] ?? 0) / whole })).filter((p) => p.share >= 0.005);
+    return h("div", { className: "purpose", dataset: { role } }, h("span", { textContent: names[role] ?? role }),
+      h("span", { className: "bar" }, ...shown.map((p) => h("span", { style: `width:${p.share * 100}%;background:${p.ink}` }))),
+      h("span", { className: "legend q" }, ...shown.map((p) => h("span", { title: p.says }, h("i", { className: "swatch", style: `background:${p.ink}` }), `${p.name} `, h("b", { textContent: `${Math.round(p.share * 100)}%` })))));
   });
-  return h("figure", { className: "split" }, h("h3", { textContent: label, title: says }), plot,
-    h("div", { className: "legend q", title: "hours in the last 7 days" }, ...kinds.map((f, k) => h("span", { title: f.says }, h("i", { style: `background:${fill(k)}` }),
-      `${f.label} ${oneDecimal(found.last_7_days[f.key])}`))));
+  const busy = running || sortAsked;
+  return [...rows,
+    h("p", { className: "q sum", textContent: result
+      ? `Shares of the hours at work in ${result.runs.worker + result.runs.session} runs drawn at random from the 7 days before ${when(result.at)}: ${result.runs.worker} of workers, ${result.runs.session} sessions with you. Sonnet read their steps. In a comparison it gave 92% of the time the purpose a stronger model did.`
+      : "No sample has been sorted yet." }),
+    ...(failed ? [h("p", { className: "q failed", textContent: `The sorting of ${when(failed.at)} failed: ${failed.why}.${result ? " What stands here is the one before it." : ""}` })] : []),
+    ...(can_sort ? [h("div", { className: "foot" }, h("button", { className: "start", disabled: !!busy, textContent: busy ? "sorting" : "sort a fresh sample", onclick: () => sortPurposes(found.host),
+      title: "Sonnet reads the steps of about 30 of the last week's finished runs and sessions, which takes a few minutes. It also runs by itself once a week." }),
+    h("span", { className: "q price", textContent: running ? `at work since ${when(running.at)}` : busy ? "starting" : result ? `costs about $${result.cost.toFixed(2)}, as the last one did, and never over $2` : "costs under $2" }))] : [])];
+}
+
+async function sortPurposes(host) {
+  if (sortAsked) return;
+  const asked = sortAsked = Date.now();
+  render();
+  setTimeout(() => { if (sortAsked === asked) { sortAsked = 0; render(); } }, SORT_HEARD_MS);
+  const said = await post(host, "/api/sort-purposes", {});
+  if (said.ok) return;
+  if (sortAsked === asked) sortAsked = 0;
+  note(said.error);
+  render();
+}
+
+function wentDid(h, found) {
+  const { roles, sleep_known_since: known } = found.activity, inDollars = measure === "dollars" && !!found.cost;
+  const { bands, of, besideRole, inReading, aboveBar, atTick } = MEASURES[inDollars ? "dollars" : "hours"](found);
+  const work = bands.filter((b) => b.work), still = bands.filter((b) => !b.work), lately = found.last_7_days, all = of(lately, roles);
+  const swatch = (b) => h("i", { className: "swatch", style: `background:${b.ink}` });
+  const reading = (title, rows) => h("span", { className: "reading" }, h("span", { className: "q", textContent: title }),
+    ...rows.map(([b, amount, says]) => h("span", {}, b ? swatch(b) : "", h("b", { textContent: amount }), says)));
+  const worked = roles.filter((r) => lately.activity[r.key] || found.weeks.some((w) => w.activity[r.key]));
+  const choice = (key, name) => h("button", { textContent: name, ariaPressed: String(hoursOf === key), dataset: { role: key }, onclick: () => {
+    hoursOf = key;
+    render();
+    $("home").querySelector(`.went [data-role="${key}"]`).focus({ preventScroll: true });
+  } });
+
+  const picked = roles.filter((r) => hoursOf === "all" || r.key === hoursOf);
+  const weeks = found.weeks.map((w) => ({ from: w.from, amounts: of(w, picked), unpriced: inDollars ? unpricedHours(found, w, picked) : 0 }));
+  const most = Math.max(...weeks.map(({ amounts }) => Math.max(overall(work, amounts), overall(still, amounts)))) || 1;
+  const step = [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000].find((n) => most / n <= 4) ?? 5000, top = Math.ceil(most / step) * step;
+  const stack = (bands, amounts, className) => h("span", { className }, ...bands.filter((b) => amounts[b.key]).map((b) =>
+    h("i", { style: `height:${amounts[b.key] / top * 100}%;background:${b.ink}` })));
+  const column = ({ from, amounts, unpriced }) => {
+    const bar = stack(work, amounts, "stack"), sum = overall(work, amounts);
+    if (sum) bar.append(h("b", { textContent: aboveBar(sum) }));
+    else if (unpriced) bar.append(h("b", { textContent: "no prices" }));
+    return h("div", { className: "column", tabIndex: 0 }, bar, stack(still, amounts, "stack still"), h("span", { className: "q", textContent: dayOf(from) }),
+      reading(`week from ${dayOf(from)}`, [...bands.filter((b) => amounts[b.key]).map((b) => [b, inReading(amounts[b.key]), b.name]),
+        ...(unpriced >= 0.05 ? [[null, `${oneDecimal(unpriced)} h`, "with no price"]] : [])]));
+  };
+
+  const widest = Math.max(...worked.map((r) => overall(bands, of(lately, [r])))) || 1;
+  const role = (r) => {
+    const amounts = of(lately, [r]), whole = overall(bands, amounts), share = (n) => `${Math.round(n / whole * 100)}%`, rate = found.cost && hourly(found, r);
+    const detail = inDollars ? jobsOf(h, found, r, bands) : partsIn(h, found, r, swatch);
+    detail.hidden = !openRoles.has(r.key);
+    return [h("button", { className: `role${found.cost ? " rated" : ""}`, ariaExpanded: String(openRoles.has(r.key)), onclick: (e) => {
+      detail.hidden = !detail.hidden;
+      openRoles[detail.hidden ? "delete" : "add"](r.key);
+      e.currentTarget.ariaExpanded = String(!detail.hidden);
+    } }, h("span", { textContent: r.name }), h("span", { className: "q", textContent: inDollars && !whole ? "–" : besideRole(overall(work, amounts)) }),
+    h("span", { className: "bar" }, ...bands.filter((b) => amounts[b.key] / widest >= 0.002).map((b) =>
+      h("span", { className: b.work ? "" : "still", style: `width:${amounts[b.key] / widest * 100}%;background:${b.ink}` },
+        reading(r.name, [[b, inReading(amounts[b.key]), `${b.name}, ${share(amounts[b.key])}`]])))),
+    ...(found.cost ? [h("span", { className: "q", textContent: rate === null ? "no price" : `${usd(rate)} an hour` })] : [])), detail];
+  };
+
+  return [h("div", { className: "choices" }, choice("all", "All"), ...worked.map((r) => choice(r.key, r.name))),
+    h("div", { className: "legend q" }, ...bands.filter((b) => all[b.key] || weeks.some((w) => w.amounts[b.key])).map((b) => h("span", {}, swatch(b), b.name))),
+    h("div", { className: `columns${inDollars ? " dollars" : ""}` }, ...Array.from({ length: Math.round(top / step) + 1 }, (_, i) =>
+      h("div", { className: "tick", style: `bottom:${i * step / top * 100}%` }, h("span", { className: "q", textContent: atTick(i * step) }))), ...weeks.map(column)),
+    h("div", { className: "roles" }, h("h3", { textContent: "last 7 days, by who the agent was" }), ...worked.filter((r) => lately.activity[r.key]).flatMap(role)),
+    h("p", { className: "q sum", textContent: inDollars ? dollarsSummed(found) : hoursSummed(found, known) })];
+}
+
+/** What a role's hours of the last 7 days went on, part by part. */
+function partsIn(h, found, r, swatch) {
+  const { groups } = found.activity, parts = found.last_7_days.activity[r.key], whole = hoursOver(groups, parts);
+  return h("div", { className: "parts" }, ...groups.flatMap((g) => g.parts.filter((p) => parts[p.key] / whole >= 0.005).flatMap((p) => [
+    h("span", {}, swatch({ ink: inkOf(g) }), p.name), h("span", { className: "q", textContent: `${oneDecimal(parts[p.key])} h` }),
+    h("span", { className: "q", textContent: `${Math.round(parts[p.key] / whole * 100)}%` })])));
+}
+
+/** A role's jobs of the last 7 days, the dearest first: the hours of each to the left, its dollars to the right. */
+function jobsOf(h, found, r, kinds) {
+  const jobs = found.cost.jobs.filter((j) => j.role === r.key), shown = allJobsOf.has(r.key) ? jobs : jobs.slice(0, JOBS_FIRST), rest = jobs.slice(JOBS_FIRST);
+  const longest = Math.max(0, ...jobs.map((j) => j.hours)) || 1, dearest = Math.max(0, ...jobs.map((j) => j.dollars)) || 1;
+  const bar = (className, ...parts) => h("span", { className }, ...parts.map(([part, ink]) => h("i", { style: `width:${part * 100}%;background:${ink}` })));
+  return h("div", { className: "jobs" }, ...shown.map((j) => h("div", { className: "job" }, h("span", { textContent: j.name, title: j.name }),
+    h("span", { className: "q", textContent: `${oneDecimal(j.hours)} h` }), bar("took", [j.hours / longest, "var(--rest)"]),
+    bar("cost", ...kinds.filter((k) => j.cost[k.key] / dearest >= 0.002).map((k) => [j.cost[k.key] / dearest, k.ink])),
+    h("span", { className: "q", textContent: j.dollars === null ? "no price" : usd(j.dollars) }),
+    ...(j.dollars !== null && j.unpriced >= 0.05 ? [h("span", { className: "q lacks", textContent: `${oneDecimal(j.unpriced)} h of it with no price` })] : []))),
+  ...(rest.length ? [h("button", { className: "q link more", dataset: { more: r.key }, onclick: () => {
+    allJobsOf[allJobsOf.has(r.key) ? "delete" : "add"](r.key);
+    render();
+    $("home").querySelector(`.went [data-more="${r.key}"]`).focus({ preventScroll: true });
+  }, textContent: allJobsOf.has(r.key) ? `the ${JOBS_FIRST} dearest` : `${rest.length} more, ${rest.some((j) => j.dollars !== null) ? usd(rest.reduce((sum, j) => sum + j.dollars, 0)) : "no price"}` })] : []));
+}
+
+function hoursSummed(found, known) {
+  const { groups, roles } = found.activity, lately = found.last_7_days, all = partsOf(lately, roles), still = groups.filter((g) => !g.work);
+  const stood = still.flatMap((g) => g.parts).filter((p) => all[p.key]).map((p) => `${oneDecimal(all[p.key])} ${p.name[0].toLowerCase()}${p.name.slice(1)}`);
+  return `The last 7 days' ${oneDecimal(lately.agent_hours)} agent hours are ${oneDecimal(hoursOver(groups.filter((g) => g.work), all))} at work and ${oneDecimal(hoursOver(still, all))} standing still${stood.length ? ` (${stood.join(", ")})` : ""}.`
+    + (known === null || known > found.weeks[0].from ? ` When ${found.host} slept is known ${known === null ? "for no week" : `from ${dayOf(known)} on`}; hours it slept through before count as the call that was open.` : "");
+}
+
+/** The last 7 days' dollars, and the hours no price is told for, of every time they are 1% or more of. */
+function dollarsSummed(found) {
+  const { roles } = found.activity, lately = found.last_7_days;
+  const lacks = [["the last 7 days", lately], ...found.weeks.toReversed().map((w) => [`the week from ${dayOf(w.from)}`, w])]
+    .map(([when, w]) => [when, unpricedHours(found, w, roles), w.agent_hours]).filter(([, hours, all]) => hours >= 0.05 && hours / all >= 0.01);
+  return (lately.dollars === null ? "No price is known for the last 7 days' agents." : `The last 7 days' agents cost ${usd(overall(found.cost.kinds, partsOf(lately, roles, "cost")))}.`)
+    + (lacks.length ? ` Hours with no price known, left out here: ${lacks.map(([when, hours]) => `${oneDecimal(hours)} in ${when}`).join(", ")}.` : "");
+}
+
+/** The same as tables: the groups by week, the last 7 days on top, the last 7 days' parts by role, the dollars alike with
+ * the dearest jobs, and the sample's hours by purpose. */
+function wentTables(found) {
+  if (!found.activity) return [];
+  const { groups, roles } = found.activity, parts = groups.flatMap((g) => g.parts), lately = found.last_7_days;
+  const row = (name, week) => { const of = partsOf(week, roles); return [name, ...groups.map((g) => oneDecimal(inGroup(g, of))), oneDecimal(week.agent_hours)]; };
+  const of = (r) => lately.activity[r.key] ?? {};
+  return [[["agent hours, week from", ...groups.map((g) => g.name), "all"], row("last 7 days", lately), ...found.weeks.toReversed().map((w) => row(dayOf(w.from), w))],
+    [["agent hours, last 7 days", ...roles.map((r) => r.name)], ...parts.map((p) => [p.name, ...roles.map((r) => oneDecimal(of(r)[p.key] ?? 0))]),
+      ["all", ...roles.map((r) => oneDecimal(hoursOver(groups, of(r))))]], ...dollarTables(found), ...purposesTable(found)];
+}
+const JOBS_IN_TABLE = 20;
+function dollarTables(found) {
+  if (!found.cost) return [];
+  const { roles } = found.activity, { kinds, jobs } = found.cost, lately = found.last_7_days, cents = (n) => n?.toFixed(2) ?? "–";
+  const row = (name, week) => { const of = partsOf(week, roles, "cost"); return [name, ...kinds.map((k) => cents(of[k.key] ?? 0)), cents(week.dollars), oneDecimal(unpricedHours(found, week, roles))]; };
+  const of = (r) => lately.cost[r.key] ?? {}, name = (key) => roles.find((r) => r.key === key).name;
+  return [[["dollars, week from", ...kinds.map((k) => k.name), "all", "hours with no price"], row("last 7 days", lately), ...found.weeks.toReversed().map((w) => row(dayOf(w.from), w))],
+    [["dollars, last 7 days", ...roles.map((r) => r.name)], ...kinds.map((k) => [k.name, ...roles.map((r) => cents(of(r)[k.key] ?? 0))]),
+      ["all", ...roles.map((r) => cents(overall(kinds, of(r))))], ["an agent hour", ...roles.map((r) => cents(hourly(found, r)))]],
+    [[`the ${JOBS_IN_TABLE} dearest jobs, last 7 days`, "role", "hours", "dollars", "hours with no price"], ...jobs.slice(0, JOBS_IN_TABLE).map((j) => [j.name, name(j.role), oneDecimal(j.hours), cents(j.dollars), oneDecimal(j.unpriced)])]];
+}
+
+/** What the dollars are and the prices they are counted at, for the card behind `?`. */
+function dollarsExplained(h, cost) {
+  const rows = cost.prices.map((p) => [p.model, ...[p.input, p.cache_read, p.write_5m, p.write_1h, p.output].map((n) => (n ? `$${n.toFixed(n % 1 ? Math.max(2, String(n).split(".")[1].length) : 0)}` : "–"))]);
+  const sources = [...new Map(cost.prices.map((p) => [`${p.source} ${p.read_on}`, [p.source, p.read_on]])).values()];
+  return h("details", { className: "dollars" }, h("summary", { textContent: "the dollars beside the agent hours" }), h("p", { textContent: cost.note }),
+    h("table", {}, h("thead", {}, h("tr", {}, ...["per million tokens", "read first", "read again", "read first, kept\u00a05\u00a0min", "read first, kept\u00a01\u00a0h", "put out"].map((textContent) => h("th", { textContent })))),
+      h("tbody", {}, ...rows.map((r) => h("tr", {}, ...r.map((textContent) => h("td", { textContent })))))),
+    ...cost.prices.filter((p) => p.long_over).map((p) => h("p", { textContent: `${p.model} costs ${p.long_times} times as much for a prompt of over ${p.long_over.toLocaleString("en-US")} tokens.` })),
+    ...(cost.unknown.length ? [h("p", { textContent: `No price is known here for ${cost.unknown.join(", ")}.` })] : []),
+    h("p", {}, "Read from ", ...sources.flatMap(([url, day], i) => [i ? " and " : "", h("a", { href: url, target: "_blank", rel: "noreferrer", textContent: new URL(url).host }), ` on ${dayOf(Date.parse(`${day}T00:00`) / 1000)}`]), "."));
+}
+function purposesTable(found) {
+  const sorted = found.purposes?.result;
+  if (!sorted) return [];
+  const roles = Object.keys(sorted.hours), name = (role) => found.activity.roles.find((r) => r.key === role)?.name ?? role;
+  return [[[`hours of a sample, ${dayOf(sorted.at)}`, ...roles.map(name)], ...sorted.purposes.map((p) => [p.name, ...roles.map((r) => oneDecimal(sorted.hours[r][p.key] ?? 0))])]];
 }
 
 // The tickets that took the most of the workers' hours in the last 7 days, each a link to its file on the host that
@@ -4128,7 +4505,7 @@ const ago = (at) => {
 };
 setInterval(() => { for (const el of document.querySelectorAll(".unit .ago[data-at], #home .ago[data-at]")) el.textContent = ago(+el.dataset.at); }, 30000);
 
-// ---- finding a session by its title, its short id or its session id, as fzf finds a line
+// ---- finding a session by its title, a name it had, what it is called or an id, as fzf finds a line
 
 // The search finds every unit, and every session a person started on any host that no unit holds, from each host's
 // index of them (/api/sessions), read when the search starts and again while a host has transcripts left to read. A
@@ -4143,9 +4520,9 @@ function readIndexes() {
       const r = await ask(host, `${base(host)}/api/sessions`);
       if (!r.ok) return;
       const got = await r.json();
-      indexes.set(host, { unread: got.unread, sessions: got.sessions.map(([session, title, account, last]) => ({
+      indexes.set(host, { unread: got.unread, records: got.records ?? {}, sessions: got.sessions.map(([session, title, account, last]) => ({
         unit: keyIn(host, session), host, session, title: title || `session ${session.slice(0, 8)}`, short: session.slice(0, 8),
-        account: got.accounts[account], last, state: "ended", number: null, unreachable: got.unreachable ?? null, indexed: true })) });
+        account: got.accounts[account], last, state: "ended", number: null, called: got.records?.[session]?.called, unreachable: got.unreachable ?? null, indexed: true })) });
       if (found()) render();
     } catch {} // the hub is down: what was read stays
   })).then(() => {
@@ -4175,10 +4552,10 @@ async function goFound(s) {
 }
 const goTo = (u) => (u.indexed ? goFound(u) : frameUnit(u.unit));
 
-// A unit or a session is found by its title, short id and session id: every term of the query (a space splits them)
-// is in one of them whole, or in the title as fzf finds it, its characters in that order, gaps allowed; case aside. An
+// A unit or a session is found by its title, a name it had, what it is called and every id it has: every term of the query
+// (a space splits them) is in one of them whole, or in the title as fzf finds it, its characters in that order, gaps allowed; case aside. An
 // id matches only whole: a short term's letters scattered over a hex session id would match nearly every session.
-// A session id or short id the whole query starts comes first, as a lookup by id; then those holding more of the terms
+// The code or the id the whole query is comes first, then one it starts, as a lookup by id; then those holding more of the terms
 // whole, so a title with the word typed comes before one that only scatters its letters; then the rail's order, the
 // sessions no unit holds after the units, the latest first; fzf's rank breaks a tie. The pick is a unit or a session,
 // not a place in the list, so a rail that reorders under it leaves it where it was.
@@ -4188,11 +4565,13 @@ function found() {
   const terms = $("search").value.toLowerCase().split(/\s+/).filter(Boolean);
   if (!terms.length) return null;
   const query = terms.join(" ");
-  const ids = (u) => [u.session, u.short].filter(Boolean).map((id) => id.toLowerCase());
-  const byId = (u) => ids(u).some((id) => id.startsWith(query));
-  const whole = (u, t) => (u.title ?? "").toLowerCase().includes(t) || ids(u).some((id) => id.includes(t));
+  const record = (u) => indexes.get(u.host)?.records[u.session];
+  const ids = (u) => [u.session, u.short, u.called, ...(record(u)?.ids ?? [])].filter(Boolean).map((id) => id.toLowerCase());
+  const names = (u) => [u.title, ...(record(u)?.names ?? [])].filter(Boolean);
+  const byId = (u) => (ids(u).includes(query) ? 2 : ids(u).some((id) => id.startsWith(query)) ? 1 : 0);
+  const whole = (u, t) => names(u).some((name) => name.toLowerCase().includes(t)) || ids(u).some((id) => id.includes(t));
   const wholes = (u) => terms.filter((t) => whole(u, t)).length;
-  const hits = fzfRank([...state.units, ...indexed()], terms, (u) => [u.title, u.short, u.session].filter(Boolean).join(" "), byId)
+  const hits = fzfRank([...state.units, ...indexed()], terms, (u) => [...names(u), ...ids(u)].join(" "), byId)
     .filter((u) => terms.every((t) => whole(u, t) || fzfScore(u.title ?? "", t) !== null));
   const group = (u) => (u.indexed ? 3 : u.state === "ended" ? 2 : u.number ? 0 : 1);
   return hits.map((u, at) => ({ u, at })).sort((a, b) => byId(b.u) - byId(a.u) || wholes(b.u) - wholes(a.u) || group(a.u) - group(b.u)
@@ -4469,7 +4848,10 @@ function stepBox(step = localStorage.getItem(BOX_STEP) === "half" ? "empty" : "h
   localStorage.setItem(BOX_HEIGHT, String(px));
   localStorage.setItem(BOX_STEP, step);
 }
-addEventListener("resize", () => { if (localStorage.getItem(BOX_STEP) === "half") stepBox("half"); });
+// half the sidebar as it is now, once it is in sight: a unit gone to or the sidebar unfolded gives it its size too
+new ResizeObserver(() => {
+  if (localStorage.getItem(BOX_STEP) === "half" && SIDES.session.clientWidth && boxes.get(current)?.area.checkVisibility()) stepBox("half");
+}).observe(SIDES.session);
 $("box-grip").ondblclick = () => stepBox("fit");
 $("box-grip").onpointerdown = (e) => {
   const grip = e.currentTarget, area = $("session-box").querySelector("textarea");
@@ -4742,14 +5124,12 @@ const OFFERS = {
   write: { button: "write handoff", says: "no handoff yet", title: "asks the session to write its handoff and commit it" },
 };
 const offerOf = (u) => u?.unreachable ? null : u?.handoff;
-const offerShows = (u) => (h => h ? `${h.offer} ${h.path ?? ""} ${h.at ?? ""} ${!!h.behind} ${!!h.unheard} ${(h.runs ?? []).map(r => r.id)}` : "")(offerOf(u));
-// The runs the session left going, which a hand-off carries to the new session: "carries 1 shell, 1 job", each named
-// in its tip.
-function carried(runs) {
-  if (!runs?.length) return [];
-  const counts = Object.entries(Object.groupBy(runs, r => r.kind)).map(([kind, of]) => `${of.length} ${kind}${of.length > 1 ? "s" : ""}`);
-  return [Object.assign(document.createElement("span"), { className: "carries", textContent: `carries ${counts.join(", ")}`,
-    title: `a hand-off carries these to the new session, which the pickup line names:\n${runs.map(r => `${r.kind} ${r.command ?? r.what} (${r.id})`).join("\n")}` })];
+const offerShows = (u) => (h => h ? `${h.offer} ${h.path ?? ""} ${h.at ?? ""} ${!!h.behind} ${!!h.unheard} ${(h.jobs ?? []).map(j => j.job)}` : "")(offerOf(u));
+// The session's jobs a hand-off carries to the new session: "carries 2 jobs", each named in its tip.
+function carried(jobs) {
+  if (!jobs?.length) return [];
+  return [Object.assign(document.createElement("span"), { className: "carries", textContent: `carries ${jobs.length} job${jobs.length > 1 ? "s" : ""}`,
+    title: `a hand-off carries these to the new session, which the pickup line names:\n${jobs.map(j => `${j.command} (${j.job})`).join("\n")}` })];
 }
 function showOffer(box, u) {
   const h = offerOf(u);
@@ -4763,12 +5143,12 @@ function showOffer(box, u) {
     go.onclick = () => handOff(box, h, offer);
     return go;
   };
-  const runs = carried(h.runs);
-  if (!h.path) return box.offer.replaceChildren(...runs, Object.assign(button(h.offer), { title: `${OFFERS[h.offer].says}: ${OFFERS[h.offer].title}` }));
+  const jobs = carried(h.jobs);
+  if (!h.path) return box.offer.replaceChildren(...jobs, Object.assign(button(h.offer), { title: `${OFFERS[h.offer].says}: ${OFFERS[h.offer].title}` }));
   const said = h.behind ? "written before your last message" : h.offer === "update" ? "edited since its commit" : "committed";
   const link = Object.assign(document.createElement("a"), { href: h.url, textContent: "handoff", title: `${h.path}\n${said}` });
   link.onclick = (e) => { e.preventDefault(); route(new URL(h.url, location.href).href, box.unit); };
-  if (!h.behind && !h.unheard) return box.offer.replaceChildren(link, ...runs, button(h.offer));
+  if (!h.behind && !h.unheard) return box.offer.replaceChildren(link, ...jobs, button(h.offer));
   const go = button("hand-off");
   if (h.unheard) go.title = `a command it left running still runs, and the new session will not hear of its end\n${go.title}`;
   go.classList.add("behind");
@@ -4778,7 +5158,7 @@ function showOffer(box, u) {
     go.textContent = "hand off anyway? again to confirm";
     setTimeout(() => { go.textContent = OFFERS["hand-off"].button; }, CONFIRM_MS);
   };
-  box.offer.replaceChildren(link, ...runs, go, ...(h.behind ? [button("update")] : []));
+  box.offer.replaceChildren(link, ...jobs, go, ...(h.behind ? [button("update")] : []));
 }
 
 async function handOff(box, { path, at, behind, unheard }, offer) {
@@ -4871,7 +5251,7 @@ function boxOf(U) {
     if (e.key === "Escape" && !e.ctrlKey && reviewing(U)) return e.preventDefault(), closeReview(box);
     if (e.key !== "Enter" || !(enterSends() || e.ctrlKey)) return;
     e.preventDefault();
-    sendBox(box, e.ctrlKey);
+    if (!e.repeat) sendBox(box, e.ctrlKey); // held down, it would send the review it opened before you read it
   });
   takesFiles(area, (files) => attach(box, files));
   showBox(box, unit(U));
@@ -4976,7 +5356,11 @@ window.hubWaiting = {
     showBox(boxOf(U), unit(U));
     return post(hostOf(U), "/api/staged", { unit: U, staged: doc, by: TAB });
   }),
+  // the same of another session's page, one that took an item over from this one or that this one took it over from; `by` no tab, so that one showing it hears
+  stagedOf: ofUnit((U, win, session) => post(hostOf(U), "/api/staged", { unit: session })),
+  stageOn: ofUnit((U, win, session, doc) => post(hostOf(U), "/api/staged", { unit: session, staged: doc, by: null })),
   words: ofUnit((U) => boxOf(U).area.value),
+  drop: ofUnit((U, win, file) => saveFile(hostOf(U), keyOf(U), file)), // answers {ok, path}, or {ok: false, error}
   send: ofUnit(async (U, win) => {
     if (!(Date.now() - (gestured.get(win.document) ?? 0) < GESTURE_MS)) return { ok: false, error: "a send wants your own key or click on the page" };
     return sendBatch(U);
@@ -5042,11 +5426,11 @@ const BLOCK_STYLE = `
 const SENT_STYLE = `
   #hub-sent .mark { border: 1.5px solid var(--muted, gray); }
   #hub-sent[data-state="working"] .mark { border-color: var(--accent-2, gray); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-2, gray) 30%, transparent); }
-  #hub-sent[data-state="blocked"] .mark { border: 0; background: var(--alarm, #c55); }
-  #hub-sent[data-state="blocked"] .state { color: var(--alarm, #c55); }
+  #hub-sent[data-state="blocked"] .mark { border: 0; background: var(--red, var(--accent-2)); }
+  #hub-sent[data-state="blocked"] .state { color: var(--red, var(--accent-2)); }
   #hub-sent .head .who { color: var(--accent, green); }
-  #hub-sent[data-state="refused"] .mark { border-color: var(--alarm, #c55); }
-  #hub-sent[data-state="refused"] .state, #hub-sent .refused { color: var(--alarm, #c55); }
+  #hub-sent[data-state="refused"] .mark { border-color: var(--red, var(--accent-2)); }
+  #hub-sent[data-state="refused"] .state, #hub-sent .refused { color: var(--red, var(--accent-2)); }
   #hub-sent .refused { margin: 0.2rem 0 0; }
   #hub-sent .said-text { margin-top: 0.45rem; }
   #hub-sent .said-text.clamped { max-height: 12em; overflow: hidden; mask-image: linear-gradient(#000 60%, transparent); }
@@ -5145,8 +5529,9 @@ const RUNS_STYLE = `
   #hub-runs ul { margin: 0.45rem 0 0; padding: 0; list-style: none; }
   #hub-runs li { margin: 0 0 0.5rem; }
   #hub-runs li .age { display: block; margin-top: 0.1rem; }
-  #hub-runs code { display: block; margin-top: 0.05rem; padding: 0; background: none; font-size: 0.78rem; color: var(--muted, gray); overflow-wrap: anywhere; }
-  #hub-runs .watching { margin-top: 0.2rem; }`;
+  #hub-runs code { display: block; margin-top: 0.05rem; padding: 0; background: none; font-size: 0.8rem; color: var(--muted, gray); overflow-wrap: anywhere; }
+  #hub-runs .watching { margin-top: 0.2rem; }
+  #hub-runs .unread { color: var(--red, var(--accent-2)); }`;
 
 // When a command started, the day too where that was before today, and how long it has run.
 const started = (at) => {
@@ -5157,28 +5542,31 @@ const started = (at) => {
 
 function showRuns(U, doc = sessionDoc(U)) {
   if (!ready(doc)) return;
-  const u = unit(U), waits = runs(u), quiet = watchers(u);
-  const drawn = JSON.stringify([waits, quiet, Math.floor(Date.now() / 60000)]);
+  const u = unit(U), waits = runs(u), quiet = watchers(u), unread = unreadJobs(u);
+  const drawn = JSON.stringify([waits, quiet, unread, u?.state, Math.floor(Date.now() / 60000)]);
   const was = doc.getElementById("hub-runs");
   if (was?.dataset.drawn === drawn) return;
   was?.remove();
-  if (!["idle", "busy"].includes(u?.state) || !waits.length) return;
+  if (!["idle", "busy"].includes(u?.state) || !(waits.length || unread)) return;
   addStyle(doc, "hub-block-style", BLOCK_STYLE);
   addStyle(doc, "hub-runs-style", RUNS_STYLE);
   const el = builder(doc);
   const n = waits.length, oldest = Math.min(...waits.map((r) => r.at || Infinity));
-  const what = n === 1 ? waits[0].what : `${n} background runs`;
+  const what = n === 1 ? waits[0].what : `${n} jobs`;
   const age = Number.isFinite(oldest) ? ` · ${shortTime(Math.max(0, Date.now() / 1000 - oldest))}` : "";
-  const section = el("details", { id: "hub-runs", ariaLabel: "what the session left running in the background", open: !!was?.open },
+  const doing = !n ? "" : u.state === "idle" ? " · waiting on " : " · also running ";
+  const section = el("details", { id: "hub-runs", ariaLabel: "the session's jobs that still run", open: !!was?.open },
     el("summary", { title: waits.map((r) => r.what).join("\n") }, el("span", { className: "mark" }),
       el("span", { className: "v-meta head" },
         el("span", { className: "who", textContent: u.state === "idle" ? "idle" : "working" }),
-        el("span", { textContent: u.state === "idle" ? " · waiting on " : " · also running " }),
-        el("span", { className: "what", textContent: what }), el("span", { textContent: age }))),
+        el("span", { textContent: doing }),
+        el("span", { className: "what", textContent: n ? what : "" }), el("span", { textContent: age }),
+        ...(unread ? [el("span", { className: "unread", textContent: " · its jobs could not be read" })] : []))),
     el("div", { className: "body" },
-      el("ul", {}, ...waits.map((r) => el("li", {}, r.what,
+      ...(unread ? [el("p", { className: "v-meta unread", textContent: `it may wait on one that does not show: ${u.jobs_unread}` })] : []),
+      ...(n ? [el("ul", {}, ...waits.map((r) => el("li", {}, r.what,
         el("span", { className: "v-meta age", textContent: r.at ? started(r.at) : "" }),
-        el("code", { textContent: r.command })))),
+        el("code", { textContent: r.command }))))] : []),
       ...(quiet.length ? [el("p", { className: "v-meta watching", title: quiet.map((r) => r.command).join("\n"),
         textContent: `also running until stopped: ${quiet.map((r) => r.at ? `${r.what} · ${shortTime(Date.now() / 1000 - r.at)}` : r.what).join("; ")}` })] : [])));
   section.dataset.drawn = drawn;
@@ -5190,22 +5578,26 @@ function showRuns(U, doc = sessionDoc(U)) {
 // runs on, its context use, and the sidebar's zoom. They keep their size at any zoom, so a click on + never moves the next one's target. A page with no
 // bar (a page of an older mx) leaves them in the row over the sidebar.
 const TOOLS_STYLE = `
-  .hub-tools { display: inline-flex; align-items: center; gap: 16px; margin-right: 8px; font: 400 11px/1 "IBM Plex Mono", ui-monospace, monospace;
+  .hub-tools { display: inline-flex; align-items: center; gap: 16px; min-width: 0; margin-right: 8px; font: 400 12.5px/1 "IBM Plex Mono", ui-monospace, monospace;
     color: var(--muted, gray); white-space: nowrap; }
   .hub-tools .ctx { display: inline-flex; align-items: center; gap: 6px; }
   .hub-tools .meter { position: relative; display: inline-block; width: 40px; height: 4px; border-radius: 2px; background: var(--edge, #8884); overflow: hidden; }
   .hub-tools .meter .fill { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--accent, green); }
   .hub-tools [data-tone="ahead"] .meter .fill { background: var(--accent-2, olive); }
-  .hub-tools [data-tone="over"] .meter .fill { background: var(--alarm, light-dark(#a8432a, #e07a5f)); }
+  .hub-tools [data-tone="over"] .meter .fill { background: var(--red, var(--accent-2)); }
   .hub-tools .ctx .pct { color: var(--body, inherit); }
+  /* the bar keeps to its page: the meter gives way first, whose number stays, then the model */
+  .hub-tools > * { flex: none; }
+  .hub-tools > .ran { flex: 0 1 auto; min-width: 0; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 740px) { .hub-tools .meter { display: none; } }
   .hub-tools .ran:empty, .hub-tools .state[hidden] { display: none; }
   .hub-tools .state { color: var(--body, inherit); }
   .hub-tools .state::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%;
     vertical-align: 0; border: 1.5px solid var(--muted, gray); box-sizing: border-box; }
   .hub-tools .state[data-needs]::before { border: 0; background: var(--accent, green); }
   .hub-tools .state[data-state="working"]::before { border-color: var(--accent-2, gray); }
-  .hub-tools .state[data-state="tty-job"]::before { border: 0; background: var(--tty-job, light-dark(#7b3f9e, #b98ad8)); }
-  .hub-tools .state[data-state="blocked"]::before { border: 0; background: var(--alarm, light-dark(#a8432a, #e07a5f)); }
+  .hub-tools .state[data-state="tty-job"]::before { border: 0; background: var(--purple, var(--accent-2)); }
+  .hub-tools .state[data-state="blocked"]::before { border: 0; background: var(--red, var(--accent-2)); }
   .hub-tools .zoom { display: inline-flex; align-items: center; }
   .hub-tools .zoom button { padding: 3px 5px; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; cursor: pointer; }
   .hub-tools .zoom button:hover { color: var(--accent, green); background: color-mix(in srgb, currentColor 8%, transparent); }
@@ -5259,15 +5651,20 @@ const drawTools = () => {
 // A file pasted or dropped into a textarea goes in as the path the hub saved it under; text stays the browser's own to
 // insert.
 function takesFiles(area, take) {
-  const files = (data) => [...(data?.files ?? [])];
+  // a phone's clipboard may hold its image among the items alone
+  const files = (data) => (data?.files.length ? [...data.files] : [...(data?.items ?? [])].filter((x) => x.kind === "file").map((x) => x.getAsFile()).filter(Boolean));
   area.addEventListener("paste", (e) => { if (files(e.clipboardData).length) { e.preventDefault(); take(files(e.clipboardData)); } });
   area.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); });
   area.addEventListener("drop", (e) => { if (files(e.dataTransfer).length) { e.preventDefault(); take(files(e.dataTransfer)); } });
 }
 
+// `file` saved by the hub of `host`, for the unit keyed `key` (none: a session about to start).
+const saveFile = (host, key, file) =>
+  post(host, `/api/drop?${key ? `unit=${encodeURIComponent(key)}&` : ""}name=${encodeURIComponent(file.name)}`, file, "application/octet-stream");
+
 const attach = (box, files) => saveInto(box.area, hostOf(box.unit), keyOf(box.unit), files, (text, refused) => tell(box, text, refused));
 
-// `files` saved by the hub of `host`, for the unit keyed `key` (none: a session about to start), their paths put into
+// `files` saved as saveFile saves one, their paths put into
 // `area` in place of what was selected as they came; `say` reports how it goes. Typing goes on meanwhile: the place moves
 // with the text around it, and the cursor stays where the typing has it.
 let pastes = 0, putting = 0; // counted, so of two at one place the later's path goes after the earlier's, whichever is saved first
@@ -5289,17 +5686,15 @@ async function saveInto(area, host, key, files, say) {
   };
   area.addEventListener("input", edited);
   say(`saving ${files.map((f) => f.name || "a pasted file").join(", ")}`);
-  const paths = [];
+  const paths = [], refused = [];
   for (const f of files) {
-    const answer = await post(host, `/api/drop?${key ? `unit=${encodeURIComponent(key)}&` : ""}name=${encodeURIComponent(f.name)}`, f, "application/octet-stream");
-    if (!answer.ok) {
-      area.removeEventListener("input", edited);
-      return say(`${f.name || "the pasted file"} not saved: ${answer.error}`, true);
-    }
-    paths.push(answer.path);
+    const answer = await saveFile(host, key, f);
+    if (answer.ok) paths.push(answer.path);
+    else refused.push(`${f.name || "the pasted file"} not saved: ${answer.error}`);
   }
   edited(); // a draft read from the hub, or a message sent, changes the text with no event
   area.removeEventListener("input", edited);
+  if (!paths.length) return say(refused.join("; "), true);
   // a path set apart from the words around it, which the session reads as one
   const before = from > 0 && !/\s/.test(was[from - 1]) ? " " : "";
   const after = to < was.length && !/\s/.test(was[to]) ? " " : "";
@@ -5315,7 +5710,8 @@ async function saveInto(area, host, key, files, say) {
   }
   putting = 0;
   area.setSelectionRange(...cursor);
-  say(`saved: ${paths.join(" ")}`);
+  if (refused.length) say(refused.join("; "), true);
+  else say(`saved: ${paths.join(" ")}`);
 }
 
 // Going to a session's tmux pane and closing it there; the hub does each, and refuses, saying why, where it cannot.
@@ -5358,7 +5754,8 @@ function arm(box, runs) {
 const stillRun = (runs) => `${runs.join(", ")} still ${runs.length > 1 ? "run" : "runs"}`;
 // What a close that killed the session's panes could not end: the `job`s it started, each in a tmux session of its own.
 const leftWords = (a) => (!a.left?.length ? "" : a.left.length > 1 ? `; jobs ${a.left.join(", ")} still run, each in its own tmux session`
-  : `; job ${a.left[0]} still runs in its own tmux session`);
+  : `; job ${a.left[0]} still runs in its own tmux session`)
+  + (a.jobs_unread ? `; its jobs could not be read, so ${a.left?.length ? "others" : "some"} may still run: ${a.jobs_unread}` : "");
 async function closePanes(box) {
   const u = unit(box.unit);
   const why = paneRefusal(u);
@@ -5378,6 +5775,14 @@ const RAN_WITH = { model: "model", effort: "effort", mode: "permission mode" };
 function resumeTitle(u) {
   return `resume it in a new tmux window, under its own id, on the model, effort and permission mode it last ran with: ${u.resume}`;
 }
+// A session that a window has already is not opened again: its host went to that window, and the tab shows its unit there.
+async function goneTo(box, { open, went }) {
+  const at = keyIn(went.host, went.unit);
+  await Promise.all([refresh([box.unit], hostOf(box.unit)), went.host !== hostOf(box.unit) && refresh([], went.host)]);
+  if (at === box.unit || !unit(at)) return tell(box, open, false, 8000);
+  frameUnit(at);
+  note(open);
+}
 // False where its host refused it and started nothing.
 async function resumeIn(box) {
   if (box.sending) return;
@@ -5390,6 +5795,7 @@ async function resumeIn(box) {
   box.sending = false;
   box.launch = null;
   box.held = 0;
+  if (answer.went) return goneTo(box, answer);
   // started in a window, it may still register there: a second click would be refused while it runs
   if (!answer.ok) {
     tell(box, answer.pane ? `started, unconfirmed: ${answer.error}` : `not resumed: ${answer.error}`, true);
@@ -5513,24 +5919,24 @@ const placeStyle = (doc) => `:root { ${["--series-2", "--series-4", "--accent-2"
   .hub-sep { margin: 0 8px; opacity: .6; }
   .hub-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ink, var(--muted, gray)); flex: none; }
   .hub-place { position: fixed; z-index: 50; box-sizing: border-box; min-width: 300px; max-width: calc(100vw - 12px); padding: 6px;
-    border: 1px solid var(--edge, #8884); border-radius: 8px; background: var(--ground, Canvas);
-    box-shadow: 0 8px 28px color-mix(in srgb, var(--strong, black) 16%, transparent); font: 12px/1.4 "IBM Plex Mono", ui-monospace, monospace; color: var(--body, inherit); }
-  .hub-place .head { padding: 6px 8px 3px; font-size: 10.5px; color: var(--muted, gray); }
+    border: 1px solid var(--edge, #8884); border-radius: 8px; background: var(--over, Canvas);
+    box-shadow: 0 8px 28px color-mix(in srgb, var(--strong, black) 16%, transparent); font: 13px/1.4 "IBM Plex Mono", ui-monospace, monospace; color: var(--body, inherit); }
+  .hub-place .head { padding: 6px 8px 3px; font-size: 12.5px; color: var(--muted, gray); }
   .hub-place .row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; padding: 5px 8px;
     border: 0; border-radius: 5px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
   .hub-place .row > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hub-place .row:hover, .hub-place .row:focus-visible { background: color-mix(in srgb, var(--accent, green) 10%, transparent); outline: none; }
   .hub-place .row[aria-current] { cursor: default; color: var(--muted, gray); }
   .hub-place .row[aria-current]:hover { background: none; }
-  .hub-place .row .right { display: inline-flex; align-items: center; gap: 8px; color: var(--muted, gray); font-size: 11px; white-space: nowrap; }
-  .hub-place .row.armed, .hub-place .row.armed .right { color: var(--alarm, light-dark(#a8432a, #e07a5f)); font-weight: 600; }
+  .hub-place .row .right { display: inline-flex; align-items: center; gap: 8px; color: var(--muted, gray); font-size: 12.5px; white-space: nowrap; }
+  .hub-place .row.armed, .hub-place .row.armed .right { color: var(--red, var(--accent-2)); font-weight: 600; }
   .hub-place .win { display: inline-flex; align-items: center; gap: 6px; }
   .hub-place .meter { position: relative; display: inline-block; width: 40px; height: 4px; border-radius: 2px; background: var(--edge, #8884); overflow: hidden; }
   .hub-place .meter .fill { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--accent, green); }
   .hub-place .meter .tick { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--muted, gray); }
   .hub-place [data-tone="ahead"] .meter .fill { background: var(--accent-2, olive); }
-  .hub-place [data-tone="over"] .meter .fill { background: var(--alarm, light-dark(#a8432a, #e07a5f)); }
-  .hub-place [data-tone="over"] .pct { color: var(--alarm, light-dark(#a8432a, #e07a5f)); }
+  .hub-place [data-tone="over"] .meter .fill { background: var(--red, var(--accent-2)); }
+  .hub-place [data-tone="over"] .pct { color: var(--red, var(--accent-2)); }
   .hub-place .hr { height: 1px; margin: 5px 4px; background: var(--edge, #8884); }`;
 // The label as the hub draws it on the page of `U`, in `where`: a chip where its session may move, else the page's own
 // words.
@@ -5563,7 +5969,14 @@ function drawPlace(U, doc, where) {
   }
   const chip = label.querySelector(".hub-chip");
   chip.setAttribute("aria-expanded", String(open));
-  if (open) drawMenu(U, doc, chip);
+  if (open) {
+    const menu = moveMenu.doc === doc ? null : moveMenu.doc.getElementById("hub-place"); // opened before this page was there: it goes along
+    const at = menu && moveMenu.doc.activeElement?.closest("#hub-place, #session-account") && moveMenu.doc.activeElement;
+    menu?.remove();
+    moveMenu.doc = doc;
+    drawMenu(U, doc, chip);
+    if (at) (doc.querySelector(`#hub-place [data-what="${CSS.escape(at.dataset.what ?? "")}"]`) ?? chip).focus();
+  }
 }
 const dotOf = (el, colour) => { const d = el("span", { className: "hub-dot" }); return colour ? inked(d, colour) : d; };
 // A profile of `host` by its directory, as its hub names and colours it; named by its directory where it declares none.
@@ -5651,6 +6064,7 @@ async function moveProfile(box, p) {
   box.sending = false;
   box.launch = null;
   box.held = 0;
+  if (answer.went) return goneTo(box, answer);
   if (!answer.moved) return tell(box, `not moved: ${answer.error}`, true);
   await refresh([box.unit], hostOf(box.unit));
   if (!answer.ok) return tell(box, `moved to profile ${p.name}, but ${answer.pane ? "started unconfirmed" : "not resumed"}: ${answer.error}`, true, 10000);
@@ -5675,6 +6089,7 @@ async function moveIn(box, to) {
   const answer = await post(to, "/api/receive", { host: u.host, unit: box.unit });
   box.sending = false;
   box.held = 0;
+  if (answer.went) return goneTo(box, answer);
   if (!answer.ok) return tell(box, `not moved: ${answer.error}`, true);
   await Promise.all([refresh([], u.host), refresh([], to)]);
   if (!answer.taken?.length) return tell(box, `released to ${to}, which takes it over at its resume: ${answer.pulled}`, true, 10000);
@@ -5693,6 +6108,7 @@ async function resumeOn(box, to) {
   box.sending = false;
   box.launch = null;
   box.held = 0;
+  if (answer.went) return goneTo(box, answer);
   if (!answer.ok) return tell(box, answer.pane ? `started on ${to}, unconfirmed: ${answer.error}` : `not resumed on ${to}: ${answer.error}`, true);
   await Promise.all([refresh([], u.host), refresh([], to)]);
   frameUnit(keyIn(to, u.session));
@@ -5735,7 +6151,7 @@ async function moveHost(from, to) {
 
 const starter = $("starter").querySelector(".card");
 const start = { asked: new Map(), at: null, offers: new Map(), projects: [], shown: [], hl: 0, taken: false, completing: null, typedDir: null,
-  project: null, host: "", profile: "", model: "", effort: "", mode: "", touched: new Set() };
+  project: null, host: "", harness: "", profile: "", model: "", effort: "", mode: "", touched: new Set() };
 const offer = (host = start.host) => start.offers.get(host);
 const shownProfiles = (host = start.host) => offer(host)?.profiles ?? [];
 const profileNamed = (name, host = start.host) => shownProfiles(host).find((p) => p.name === name);
@@ -5751,8 +6167,12 @@ function ownerOf(path, host = start.host) {
     if ((full === x || full.startsWith(x === "/" ? x : `${x}/`)) && x.length > prefix.length) [best, prefix] = [p, x];
   return { profile: best ?? shownProfiles(host).find((p) => p.default) ?? shownProfiles(host)[0], prefix };
 }
-// Whether a profile is picked for a model: its base harness has accounts.
-const takesProfile = (o = offer(), model = start.model) => runsOn(o, model)?.accounts !== false;
+// A base harness as a host's hub offers it; the default one, the first, where that hub offers no such.
+const harnessOf = (host = start.host, id = start.harness) => offer(host)?.harnesses.find((h) => h.id === id) ?? offer(host)?.harnesses[0];
+// Whether a profile is picked for a start: its base harness has accounts.
+const takesProfile = (host = start.host, id = start.harness) => harnessOf(host, id)?.accounts !== false;
+const offers = (harness, model) => !!harness?.models.some((m) => m.name === model);
+const effortsOf = (harness, model) => harness.models.find((m) => m.name === model)?.efforts ?? harness.efforts;
 const usual = () => (start.project ? ownerOf(start.project.path).profile?.name : null);
 const overridden = () => !!start.project && !!start.profile && start.profile !== usual();
 function why() {
@@ -5783,25 +6203,31 @@ function defaultsFor(p) {
   const hosts = [...start.offers.keys()];
   const host = p?.last?.host ?? (p?.hosts?.includes(home) || !p?.hosts ? (hosts.includes(home) ? home : hosts[0]) : p.hosts[0]);
   const last = p?.last ?? offer(host)?.last ?? {};
-  return { host, model: last.model ?? "", effort: last.effort ?? "", mode: last.mode ?? "", profile: ownerOf(p?.path ?? "", host).profile?.name ?? "" };
+  return { host, harness: harnessOf(host, last.harness ?? "")?.id ?? "", model: last.model ?? "", effort: last.effort ?? "", mode: last.mode ?? "", profile: ownerOf(p?.path ?? "", host).profile?.name ?? "" };
 }
 // A project brings its defaults: its profile always, so an override is this project's alone, the rest where untouched.
 function pickProject(p) {
   start.project = p;
   const d = defaultsFor(p);
-  for (const k of ["host", "model", "effort", "mode"]) if (!start.touched.has(k)) start[k] = d[k];
+  for (const k of ["host", "harness", "model", "effort", "mode"]) if (!start.touched.has(k)) start[k] = d[k];
+  if (start.harness !== d.harness && !start.touched.has("model")) start.model = ""; // its last model ran on another base harness
   start.profile = p ? ownerOf(p.path).profile?.name ?? "" : d.profile;
   dropUntaken();
 }
-// Another base harness may take neither the effort nor the mode picked for the one before.
+// Another host may lack the base harness picked, and another base harness or model may take neither the effort nor the
+// mode picked for the one before.
 function dropUntaken() {
-  const on = runsOn(offer(), start.model);
-  if (on && !on.efforts.includes(start.effort)) start.effort = "";
-  if (on && !on.modes.includes(start.mode)) start.mode = "";
+  const on = harnessOf();
+  if (!on) return;
+  if (on.id !== start.harness) Object.assign(start, { harness: on.id, model: "" });
+  if (!effortsOf(on, start.model).includes(start.effort)) start.effort = "";
+  if (!on.modes.includes(start.mode)) start.mode = "";
 }
 function setPick(k, v) {
+  if (k === "harness" && v !== start.harness && !offers(harnessOf(start.host, v), start.model)) start.model = "";
   start[k] = v;
   start.touched.add(k);
+  if (k === "model") start.touched.add("harness"); // a model is picked on the base harness it is picked under
   if (k === "host") {
     // another host has profiles of its own: the one picked where it has it, else the project's usual there
     if (!profileNamed(start.profile) || !start.touched.has("profile")) start.profile = usual() ?? defaultsFor(null).profile;
@@ -5812,18 +6238,20 @@ function setPick(k, v) {
 }
 
 // ---- the line: a word that names a value sets it, the rest finds the project
-// The base harness a model runs on, as a host's offer describes it: the first other whose claims match it, else the default.
-const runsOn = (o, model) => o?.others?.find((x) => x.claims.some((c) => new RegExp(`^${c.split("*").map((t) => t.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(model))) ?? o;
-const modelsOf = (o) => [...(o?.models ?? []), ...(o?.others ?? []).flatMap((x) => x.models)];
+// An effort or a mode only another base harness or model takes is a setting too, which dropUntaken drops, rather than a
+// part of the project's name. A model comes with the base harness it runs on: the one picked where that offers it, else one
+// that does; a name after m: is the picked one's to take, as one under other is.
 function token(word) {
-  const w = word.toLowerCase(), o = offer();
-  if (!o) return null;
-  const on = runsOn(o, start.model), mode = on.modes.find((m) => [m, m.split(/-|(?=[A-Z])/)[0]].some((x) => x.toLowerCase() === w));
+  const w = word.toLowerCase();
+  if (!offer()) return null;
+  const all = [harnessOf(), ...offer().harnesses];
+  const mode = all.flatMap((h) => h.modes).find((m) => [m, m.split(/-|(?=[A-Z])/)[0]].some((x) => x.toLowerCase() === w));
   if (w.startsWith("@") && w.length > 1) { const h = [...start.offers.keys()].find((x) => x.toLowerCase().startsWith(w.slice(1))); return h && ["host", h]; }
   if (w.startsWith("#") && w.length > 1) { const p = shownProfiles().find((x) => x.name.toLowerCase().startsWith(w.slice(1))); return p && ["profile", p.name]; }
-  if (/^m:./.test(word)) return ["model", word.slice(2)];
-  if (modelsOf(o).includes(w)) return ["model", w];
-  if (on.efforts.includes(w)) return ["effort", w];
+  if (/^m:./.test(word)) return ["model", word.slice(2), all[0].id];
+  const offering = all.find((h) => offers(h, w));
+  if (offering) return ["model", w, offering.id];
+  if (all.some((h) => h.efforts.includes(w))) return ["effort", w];
   if (mode) return ["mode", mode];
   return null;
 }
@@ -5840,14 +6268,19 @@ function completions(last) {
     .map((p) => ({ word: `#${p.name}`, label: p.name, colour: p.colour, sub: "profile" }));
   return null;
 }
-// tokens set their values; one whose value is already set leaves it touched or not as it was
-const applyTokens = (tokens) => { for (const [k, v] of tokens) if (start[k] !== v || !start.touched.has(k)) setPick(k, v); };
+// The line's tokens set their values, a model first and the rest read anew under it, since they are held to what it takes;
+// one whose value is already set leaves it touched or not as it was.
+function applyLine() {
+  const [, model, harness] = parseLine().tokens.findLast(([k]) => k === "model") ?? [];
+  if (model && !(start.model === model && start.harness === harness && start.touched.has("model"))) { setPick("harness", harness); setPick("model", model); }
+  for (const [k, v] of parseLine().tokens) if (k !== "model" && (start[k] !== v || !start.touched.has(k))) setPick(k, v);
+}
 
 // The projects: latest first, and as fzf ranks them once something is typed, one whose path is what was typed first.
 // A typed path no project is comes first where the host's hub says it is a directory, since typed whole it means
 // itself, and last otherwise, so a fragment of one (~/rep/dot-f) finds the projects. The highlighted one is the pick.
 function findProjects(keep = null) { // `keep`, a path: the highlight stays on it
-  const { tokens, query, last } = parseLine();
+  const { query, last } = parseLine();
   start.completing = completions(last);
   if (!start.completing?.length) start.completing = null;
   const typed = query.trim(), terms = typed.toLowerCase().split(/\s+/).filter(Boolean);
@@ -5860,7 +6293,7 @@ function findProjects(keep = null) { // `keep`, a path: the highlight stays on i
   start.hl = kept >= 0 ? kept : Math.min(start.hl, Math.max(0, start.shown.length - 1));
   const hl = start.shown[start.hl];
   if (!start.taken && hl && start.project?.path !== hl.path) pickProject(hl);
-  applyTokens(tokens);
+  applyLine();
   drawStarter();
   if (asTyped && typed !== start.typedDir) askDir(typed);
 }
@@ -5878,7 +6311,7 @@ function takeProject(i = start.hl) {
   if (!p) return;
   start.hl = i;
   if (start.project?.path !== p.path) pickProject(p);
-  applyTokens(parseLine().tokens);
+  applyLine();
   $("start-line").value = [p.shown, ...$("start-line").value.split(/\s+/).filter((w) => w && token(w))].join(" ") + " ";
   start.taken = true;
   drawStarter();
@@ -5921,14 +6354,14 @@ function drawStarter() {
     }));
   } else {
     list.replaceChildren(...start.shown.slice(0, 60).map((p, i) => {
-      const d = defaultsFor(p), owner = takesProfile(offer(d.host), d.model) && ownerOf(p.path, d.host).profile;
+      const d = defaultsFor(p), owner = takesProfile(d.host, d.harness) && ownerOf(p.path, d.host).profile;
       // a project never started through a hub shows the settings it would start with, quieter
       const li = el("li", { className: `${i === start.hl ? "picked" : ""}${p.last ? "" : " fresh"}`, role: "option",
         title: p.last ? "" : p.typed ? "a directory, as typed: no start here yet" : "no start here through the hub yet: its host's last settings" },
-        pathOf(p), el("span", { className: "c", textContent: word(d.model) }), el("span", { className: "c", textContent: word(d.effort) }),
+        pathOf(p), el("span", { className: "c", textContent: word(d.model), title: d.model }), el("span", { className: "c", textContent: word(d.effort) }),
         el("span", { className: "c", textContent: word(d.mode) }), el("span", { className: "c", textContent: d.host }),
         el("span", { className: "c age", textContent: p.last ? ago(p.last.at).replace(" ago", "") : "" }),
-        owner ? inked(el("span", { className: "who", textContent: owner.name }), owner.colour) : el("span"));
+        owner ? inked(el("span", { className: "who", textContent: owner.name }), owner.colour) : el("span", { className: "who bare", textContent: d.harness }));
       li.setAttribute("aria-selected", String(i === start.hl));
       li.onmousedown = (e) => e.preventDefault();
       li.onclick = () => takeProject(i);
@@ -5944,15 +6377,16 @@ function drawStarter() {
 
 // ---- a row of direct picks: every option in sight, each picked by a click, its letter or its digit, never stepped to.
 // ↑ ↓ leave it for the row above or below, enter for the first prompt.
-const ROWS = ["profile", "host", "model", "effort", "mode"];
+const ROWS = ["harness", "profile", "host", "model", "effort", "mode"];
 const OTHER = "\u0000other";
 function options(k) {
-  const o = offer(), on = runsOn(o, start.model);
+  const on = harnessOf();
+  if (k === "harness") return (offer()?.harnesses ?? []).map((h) => ({ value: h.id, label: h.id, title: h.name }));
   if (k === "profile") return shownProfiles().map((p) => ({ value: p.name, label: p.name, colour: p.colour, title: p.dir }));
   if (k === "host") return [...start.offers.keys()].map((h) => ({ value: h, label: h, title: h === home ? "this hub" : "" }));
   const none = { value: "", label: "default", title: `${on?.name ?? "the base harness"}'s default` };
-  if (k === "model") return [none, ...modelsOf(o).map((m) => ({ value: m, label: m })), { value: OTHER, label: "other", title: "another model, named" }];
-  if (k === "effort") return [none, ...(on?.efforts ?? []).map((m) => ({ value: m, label: m }))];
+  if (k === "model") return [none, ...(on?.models ?? []).map((m) => ({ value: m.name, label: m.name })), { value: OTHER, label: "other", title: "another model, named" }];
+  if (k === "effort") return [none, ...(on ? effortsOf(on, start.model) : []).map((m) => ({ value: m, label: m }))];
   return (on?.modes ?? []).map((m) => ({ value: m, label: m }));
 }
 // each option's key: the first letter of its label no earlier option in the row took
@@ -5966,13 +6400,12 @@ function mnemonics(opts) {
 }
 function drawRow(row) {
   const k = row.dataset.k, opts = options(k), keys = mnemonics(opts);
-  const custom = k === "model" && start.model && !modelsOf(offer()).includes(start.model);
-  const other = row.querySelector(".other") ?? el("input", { className: "other", placeholder: "model name", spellcheck: false, hidden: true });
-  other.setAttribute("aria-label", "another model's name");
+  const custom = k === "model" && start.model && !offers(harnessOf(), start.model);
   if (k === "profile") row.hidden = !takesProfile();
   row._opts = opts;
   row._keys = keys;
-  row.replaceChildren(k === "profile" ? profilesLabel() : el("span", { className: "k", textContent: k }), ...opts.map((o, i) => {
+  for (const drawn of row.querySelectorAll(":scope > :not(.other)")) drawn.remove(); // the field stays in place, and so keeps the keyboard
+  row.prepend(k === "profile" ? profilesLabel() : el("span", { className: "k", textContent: k }), ...opts.map((o, i) => {
     const on = o.value === OTHER ? custom : start[k] === o.value, at = keys[i];
     const mine = k === "profile" && on && overridden();
     const key = at >= 0 ? o.label[at].toLowerCase() : null;
@@ -5986,17 +6419,16 @@ function drawRow(row) {
     b.onmousedown = (e) => e.preventDefault();
     b.onclick = () => choose(row, i);
     return b;
-  }), other);
+  }));
 }
 function choose(row, i) {
   const o = row._opts[i];
   if (!o) return;
   if (o.value === OTHER) {
-    const other = row.querySelector(".other");
-    other.hidden = false;
-    other.value = "";
-    return other.focus();
+    otherModel.hidden = false;
+    return otherModel.focus();
   }
+  if (row.dataset.k === "model") otherModel.value = ""; // the option picked is the model, not the name being typed
   setPick(row.dataset.k, o.value);
   drawStarter();
   if (document.activeElement !== row) row.focus();
@@ -6020,12 +6452,20 @@ for (const row of starter.querySelectorAll(".pick")) {
     if (e.key === "Enter") { e.preventDefault(); $("start-prompt").focus(); }
   });
 }
-// the model row's field for another model's name
+// The model row's field for another model's name: shown while it has the keyboard, and the name in it taken as it goes.
+const otherModel = starter.querySelector(".other");
+function takeOtherModel() {
+  const name = otherModel.value.trim();
+  otherModel.hidden = true;
+  otherModel.value = "";
+  if (!name) return;
+  setPick("model", name);
+  drawStarter();
+}
+otherModel.addEventListener("blur", () => { if (document.activeElement !== otherModel) takeOtherModel(); }); // still active: the window lost the keyboard
 function otherModelKey(row, e) {
-  const other = e.target, name = other.value.trim();
-  if (e.key === "Enter" && !e.ctrlKey) { e.preventDefault(); if (name) setPick("model", name); other.hidden = true; drawStarter(); row.focus(); }
-  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); other.hidden = true; row.focus(); }
-  else if (e.key === "Enter" && e.ctrlKey && name) setPick("model", name); // and on to the start
+  if (e.key === "Enter" && !e.ctrlKey) { e.preventDefault(); row.focus(); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); otherModel.value = ""; row.focus(); }
 }
 
 // ---- the keyboard in the line and the first prompt; ctrl+enter starts from anywhere in the form, esc folds it away
@@ -6039,7 +6479,7 @@ $("start-line").addEventListener("keydown", (e) => {
     start.hl = Math.max(0, Math.min(start.shown.length - 1, start.hl + step));
     if (start.shown[start.hl]) pickProject(start.shown[start.hl]);
     drawStarter();
-  } else if (step > 0 && start.taken) { e.preventDefault(); toRow(takesProfile() ? "profile" : "host", 0); }
+  } else if (step > 0 && start.taken) { e.preventDefault(); toRow(ROWS[0], 0); }
   else if (e.key === "Tab" && !e.shiftKey && start.completing) { e.preventDefault(); complete(start.completing[0]); }
   else if (e.key === "Enter" && !e.ctrlKey) {
     e.preventDefault();
@@ -6055,6 +6495,8 @@ starter.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.ctrlKey && !e.altKey) { e.preventDefault(); startSession(); }
 });
 starter.querySelector(".go").onclick = () => startSession();
+// a press takes no keyboard: the model's field going at it would move the button from under the pointer before the click
+for (const b of starter.querySelectorAll(".foot button")) b.onmousedown = (e) => e.preventDefault();
 // a phone has no file to paste or drop: its own picker gives one, which goes in as a dropped file does
 const picker = starter.querySelector(".foot [type=file]");
 starter.querySelector(".upload").onclick = () => picker.click();
@@ -6077,7 +6519,8 @@ async function openStarter(repo = null) {
   if (card.open) return (card.open = false);
   card.open = true;
   Object.assign(start, { project: null, taken: false, hl: 0, typedDir: null, touched: new Set() });
-  $("start-line").value = "";
+  $("start-line").value = otherModel.value = "";
+  otherModel.hidden = true;
   $("start-projects").replaceChildren(); // a start submitted before the offers are read again finds no project picked
   say("");
   const hosts = answering(), at = start.at = acted, asked = start.asked = new Map(hosts.map((h) =>
@@ -6087,11 +6530,13 @@ async function openStarter(repo = null) {
   const offered = async (host) => {
     const o = await asked.get(host);
     if (!o || start.asked !== asked || !card.open) return;
+    if (!o.harnesses) return say(`${host} runs an older hub: update it to start a session there`, true);
     const pick = start.shown[start.hl]?.path;
     start.offers = new Map(hosts.flatMap((h) => (h === host ? [[h, o]] : start.offers.has(h) ? [[h, start.offers.get(h)]] : [])));
     mergeProjects();
     if (start.offers.size > 1 && (start.at !== at || acted !== at)) return findProjects(pick);
     Object.assign(start, { project: null, taken: false, hl: 0, typedDir: null, touched: new Set() });
+    otherModel.value = "";
     pickProject(null);
     findProjects();
     $("start-line").focus();
@@ -6112,18 +6557,19 @@ async function openStarter(repo = null) {
 // will be until the session lands there, its arrival washed; one the hub refused or that failed stays, in the alarm
 // colour, saying why. Nothing takes you to it.
 async function startSession() {
+  if (document.activeElement === otherModel) otherModel.closest(".pick").focus(); // which takes the name in it
   const profile = profileNamed(start.profile);
   if (!start.project) return say("not started: no project picked", true);
-  if (!profile) return say(`not started: ${start.host} offers no profile to start under`, true);
-  const s = { ask: newAsk(), host: start.host, project: start.project.path, shown: start.project.shown, profile: start.profile,
-    model: start.model, effort: start.effort, mode: start.mode, prompt: $("start-prompt").value,
+  if (takesProfile() && !profile) return say(`not started: ${start.host} offers no profile to start under`, true);
+  const s = { ask: newAsk(), host: start.host, project: start.project.path, shown: start.project.shown, harness: start.harness,
+    profile: takesProfile() ? start.profile : "", model: start.model, effort: start.effort, mode: start.mode, prompt: $("start-prompt").value,
     phase: null, unit: null, error: null };
   starts.set(s.ask, s);
   $("starter").open = false;
   $("start-prompt").value = "";
   render();
-  const answer = await post(s.host, "/api/start", { project: s.project, account: profile.dir, model: s.model, effort: s.effort,
-    mode: s.mode, prompt: s.prompt, ask: s.ask });
+  const answer = await post(s.host, "/api/start", { project: s.project, harness: s.harness, account: s.profile && profile.dir, model: s.model,
+    effort: s.effort, mode: s.mode, prompt: s.prompt, ask: s.ask });
   s.unit = answer.unit ?? s.unit;
   if (!answer.ok) { // its row back where its session's row took its place, the session having registered before it failed
     s.error = answer.unit ? answer.error : answer.pane ? `started, unconfirmed: ${answer.error}` : `not started: ${answer.error}`;
@@ -6135,15 +6581,17 @@ async function startSession() {
   if (hiddenAccounts.has(account)) toggleAccount(account);
   if (s.error && s.prompt.trim()) keepPrompt(s);
   render();
+  mayReloadTab();
 }
 const starts = new Map(); // ask -> a start under way or failed, as startSession made it
 const arrivals = new Map(); // unit -> when its start's row gave way to it, until its row's wash ends
-// A failed start's first prompt, typed nowhere: into its session's box where it has one, else kept on its row, for
-// start again to put in the form.
+// A failed start's first prompt, typed nowhere: into its session's box where it has one, below what you typed there since,
+// else kept on its row, for start again to put in the form.
 function keepPrompt(s) {
   if (s.unit && read.units.some((u) => u.unit === s.unit)) {
-    localStorage.setItem(draftKey(s.unit), s.prompt);
-    if (boxes.has(s.unit)) boxes.get(s.unit).area.value = s.prompt;
+    const box = boxOf(s.unit);
+    box.area.value = [box.area.value.trimEnd(), s.prompt].filter(Boolean).join("\n\n");
+    keepDraft(box, 0);
     s.kept = "its first prompt is in the session's box";
   }
 }
@@ -6167,7 +6615,7 @@ async function startAgain(s) {
   $("start-line").value = s.shown;
   findProjects();
   if (start.shown[0]?.path === s.project) takeProject(0);
-  for (const k of ["profile", "model", "effort", "mode"]) if (start[k] !== s[k]) setPick(k, s[k]);
+  for (const k of ["harness", ...(s.profile ? ["profile"] : []), "model", "effort", "mode"]) if (start[k] !== s[k]) setPick(k, s[k]);
   if (!prompt) $("start-prompt").value = s.prompt;
   else if (prompt !== s.prompt.trim()) say("the form holds another first prompt: this start's stays on its row");
   drawStarter();
@@ -6191,7 +6639,7 @@ async function toggleProfiles() {
   const fold = $("start-profiles");
   if (!$("starter").open) await openStarter();
   else if (!fold.hidden) return foldProfiles();
-  if (!takesProfile()) return say(`no profile to pick: ${runsOn(offer(), start.model).name} runs on its own sign-in`);
+  if (!takesProfile()) return say(`no profile to pick: ${harnessOf().name} runs on its own sign-in`);
   const row = (p, hidden) => el("div", { className: `profile${hidden ? " gone" : ""}` },
     inked(el("span", { className: "who", textContent: p.name }), p.colour), el("span", { className: "dir", textContent: tilde(p.dir, start.host) }),
     el("span", { className: "paths", textContent: p.paths.map((x) => tilde(x, start.host)).join(", ") || (p.default ? "every path no other profile owns" : "none") }),
@@ -6270,38 +6718,22 @@ for (const zoomer of document.querySelectorAll(".zoomer")) {
   drawSideZoom(name);
 }
 
-// ---- the scheme, day or night: the system's, or the one the switch on the rail pinned. A pick the system gives
-// anyway is no pin, so the tab follows the system again from it.
-const systemNight = matchMedia("(prefers-color-scheme: dark)");
-const systemScheme = () => (systemNight.matches ? "night" : "day");
-const scheme = () => document.documentElement.dataset.theme || systemScheme();
-// A house page pins its scheme from prefers-color-scheme once, before first paint; its data-theme brings it along
-// at a switch. A page on another origin follows through its media query alone.
+// ---- the scheme: schemes.js here and in each page of the house, which follows the tab by day and by night until it has a
+// pick of its own. A page rendered before mx had schemes.js pins day or night at its load, so the tab brings it along.
 function themePage(doc) {
-  if (doc?.documentElement) doc.documentElement.dataset.theme = scheme();
+  if (doc?.documentElement && !doc.defaultView?.flipScheme) doc.documentElement.dataset.theme = document.documentElement.dataset.theme;
 }
-function drawScheme() {
-  const s = scheme(), other = s === "night" ? "day" : "night";
-  $("scheme").title = `switch to ${other}; this browser profile keeps the choice`;
-  $("scheme").dataset.scheme = s;
-  $("scheme").setAttribute("aria-label", `switch to ${other}`);
+addEventListener("schemechange", () => {
   for (const iframe of document.querySelectorAll("iframe")) {
     try { themePage(iframe.contentDocument); } catch {}
   }
-}
-$("scheme").onclick = () => {
-  const pick = scheme() === "night" ? "day" : "night";
-  if (pick === systemScheme()) {
-    delete document.documentElement.dataset.theme;
-    localStorage.removeItem("hub:theme");
-  } else {
-    document.documentElement.dataset.theme = pick;
-    localStorage.setItem("hub:theme", pick);
-  }
-  drawScheme();
-};
-systemNight.addEventListener("change", drawScheme);
-drawScheme();
+});
+// i and I while no page, field or list that takes them has the keyboard
+addEventListener("keydown", (e) => {
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.("input, textarea, select, [contenteditable], [role=radiogroup]")) return;
+  if (e.key === "i") flipScheme();
+  else if (e.key === "I") $("scheme").click();
+});
 
 // ---- at phone width: one screen at a time, the rail, the unit's session page with its box, or the unit's pages, picked
 // in the bar at the bottom; a page opens over all three. The workspace stays laid out out of sight, as the hub's state
@@ -6451,8 +6883,12 @@ $("page").querySelector(".next").onclick = () => stepPage(1);
 function startPhone(arrived) {
   const kept = !asked && history.state?.screen ? history.state : null;
   screen = kept?.screen ?? (asked && current ? "session" : "rail");
-  paged = kept?.page ?? (arrived ? { unit: arrived.group, url: arrived.url, title: shortTitle(arrived) } : paged);
+  paged = kept?.page ?? (arrived ? null : paged);
   history.replaceState(step(), "");
+  if (arrived && !kept) { // a step of its own, as any page opened over a screen: ✕ goes back from it
+    paged = { unit: arrived.group, url: arrived.url, title: shortTitle(arrived) };
+    history.pushState(step(), "");
+  }
   drawPhone();
 }
 
@@ -6521,6 +6957,11 @@ $("app").addEventListener("dblclick", (e) => {
   e.stopPropagation();
   toggleMaximize(bar.dataset.panel);
 }, true);
+// Trellis leaves the keyboard on a tab clicked, where no key reaches the page the click put in front.
+$("app").addEventListener("click", (e) => {
+  const tab = e.target.closest?.("[data-trellis-part=tab]");
+  if (tab && !e.target.closest("button:not([data-trellis-part=tab])")) ws.focus(tab.dataset.view);
+});
 window.ws = ws;
 window.wc = { get state() { return state; }, get current() { return current; }, get sending() { return sending; } };
 ws.subscribe(() => rebuilding || render());
@@ -6537,6 +6978,9 @@ ws.on("navigate", (framed) => {
   if (U) enter(U);
   render();
 });
+// The page that has the keyboard has it again after a reload of the tab.
+const HAD_KEYBOARD = "hub:had-keyboard";
+addEventListener("pagehide", () => sessionStorage.setItem(HAD_KEYBOARD, ws.getSnapshot().focusedView ?? ""));
 // Where the tab starts, once the hub has answered a read: a tab reloaded while the hub restarts reads nothing at first,
 // and starts on the first read that answers (refresh), in the unit it was in. In a peer's, it starts once the peer has
 // answered for that unit, or in the unit you go to before that; the rail is there meanwhile.
@@ -6567,7 +7011,9 @@ function begin() {
   if (asked) current = null;
   if (start && waited) { enter(start); frameCurrent(); }
   else if (start) frameUnit(start);
-  if (arrived && !phone() && !waited) ws.focus(arrived.id);
+  const had = sessionStorage.getItem(HAD_KEYBOARD);
+  const front = arrived?.id ?? (!asked && start && ws.view(had)?.params.group === start ? had : null);
+  if (front && !phone() && !waited) ws.focus(front);
   if (phone()) waited ? drawPhone() : startPhone(arrived);
 }
 if (answered) begin();
@@ -6607,20 +7053,24 @@ function newCode(ev, host) {
   mayReloadTab();
 }
 // What it waits on ends with an event here: a key typed or a box left (the search or a reply emptied, or blurred), the
-// start form closed, the hub answering a change, or a frame's pageFree.
+// start form closed, a start landed or its row dismissed, the hub answering a change or taking an answer of the queue's, or
+// a frame's pageFree.
 function mayReloadTab() {
   if (codeDue && !reloadTabWouldLose()) location.reload();
 }
 for (const type of ["input", "focusout"]) document.addEventListener(type, () => setTimeout(mayReloadTab), true); // once the focus has moved
 $("starter").addEventListener("toggle", mayReloadTab);
-// A search held, a reply being typed (its draft is kept, the keys typed during a reload are not), the start form open,
-// a change the hub has not answered, or a frame that says it would lose something.
+// A search held, a reply being typed (its draft is kept, the keys typed during a reload are not), the start form open, words
+// only this tab holds (an answer typed in the queue, a first prompt in the form or on the row of a start under way or
+// failed), a change the hub has not answered, or a frame that says it would lose something.
 function reloadTabWouldLose() {
   const typing = document.activeElement?.matches(".reply textarea") && document.activeElement.value;
   const frames = [...document.querySelectorAll("iframe")].some((f) => {
     try { return f.contentWindow.reloadWouldLose?.(); } catch { return false; } // a page on another origin cannot be asked
   });
-  return !!(typing || $("search").value || $("starter").open || [...pending].some((p) => p.answered === null || p.unsent) || frames);
+  const words = queueItems().some((i) => Q.drafts.get(i.id)?.trim()) || $("start-prompt").value.trim()
+    || [...starts.values()].some((s) => !s.error || (s.prompt.trim() && !s.kept));
+  return !!(typing || words || $("search").value || $("starter").open || [...pending].some((p) => p.answered === null || p.unsent) || frames);
 }
 
 // A member of a unit the tab does not lay out, for the note an agent's open of it earns.
