@@ -19,6 +19,8 @@ max ruled the first, the fifth and the seventh on 2026-12-28, and that work star
 - A machine that pc has not answered for three minutes, or that pc could not reach for as long, goes through its own workers in the order they came, on the machines it reaches.
   Of pc's 43 clean reboots since March 2026, 22 took up to 148 seconds, and the next shortest 392.
 - A start whose line was lost is asked about on its target, and until that answers it is not made again.
+  Each start has a number, which its target takes once, and a target that says it did not start refuses that number from then on, however late it arrives.
+  The numbers of one machine only rise, so its target remembers the highest and, one by one, only those that machine may still ask about.
 - The hypervisor can hold one orchestrator, by the checkout it works in: every worker asked for there, those asked for later included.
   So the queue remembers which checkout asked for each worker, for a month after the start, which outlasts the worker's rounds.
 - A machine decides by itself, by a fixed rule and with no model, whether something starts on it now. Neither the queue nor the hypervisor overrules it.
@@ -47,6 +49,7 @@ max ruled the first, the fifth and the seventh on 2026-12-28, and that work star
 ## 5 Costs
 
 - While pc is away, a move holds nothing back: three minutes after the laptop lost pc, a worker of its own that was held starts, and one that was to go first waits its turn.
+- An item handed to the queue by an mx from before the numbers starts without one, so a start of it that arrives after its target said no still runs beside its replacement.
 - While pc is away, each machine knows only its own workers. Two machines can then be asked for the same ticket, and each starts it.
 - A worker whose start was cut off waits until the machine it was to start on answers, though another has room, or until it is dropped on the machine it was asked for on.
 - Another machine cannot tell pc that room came free, so the queue asks each of them every 30 seconds while something waits.
@@ -57,4 +60,6 @@ max ruled the first, the fifth and the seventh on 2026-12-28, and that work star
 
 ## Changes
 
+- 2026-12-29: a target that says a start was not made refuses it from then on.
+  A model of every order of events (`agent/research/48-how-durable-agent-systems-keep-their-state.md`) found the second start that a late one makes.
 - 2026-12-29: each machine keeps and starts its own workers, where pc's queue held them all, so that work starts without pc.

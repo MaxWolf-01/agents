@@ -141,7 +141,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(hosts, "MACHINES", tmp_path / "none")
     monkeypatch.setattr(queue, "tell", lambda target, order: pytest.fail(f"told {target}, a machine there may be, and no `told` stands in"))
     monkeypatch.setattr(queue, "over_ssh", lambda to, words, *_, **__: pytest.fail(f"ran {words} on {to}, a machine there may be"))
-    monkeypatch.setattr(queue, "traces", lambda target, name: pytest.fail(f"asked {target}, a machine there may be"))
+    monkeypatch.setattr(queue, "ask", lambda target, start: pytest.fail(f"asked {target}, a machine there may be"))
     return tmp_path
 
 
@@ -156,8 +156,9 @@ def machines(monkeypatch: pytest.MonkeyPatch) -> Callable:
     def given(readings: list, *codes: int) -> list[tuple[str, str]]:
         starts, left = [], iter(codes)
 
-        def start(one, target: str, lock: int) -> tuple[int, str]:
-            assert queue.load().starting[one.name].on == target, "written down before it starts"
+        def start(one, target: str, number: str, lock: int) -> tuple[int, str]:
+            begun = queue.load().starting[one.name]
+            assert (begun.on, begun.number) == (target, int(number.split()[1])), "written down before it starts"
             starts.append((one.name.rpartition("-")[2], target))
             return next(left), "no such setup\n"
         monkeypatch.setattr(queue, "look", lambda: readings)
@@ -178,7 +179,7 @@ def test_a_worker_leaves_the_queue_as_it_starts_and_its_wait_says_where(
         home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     put(item("a"), item("b"))
     starts = machines([XMG], 0, 7)
-    monkeypatch.setattr(queue, "traces", lambda target, name: {"looked": ["1"]})
+    monkeypatch.setattr(queue, "ask", lambda target, start: "not")
     assert [queue.one_look() == queue.load() for _ in range(3)] == [False, False, True], "after a start the next look follows at once"
     assert starts == [("a", "agent@xmg19"), ("b", "agent@xmg19")] and queue.load().waiting == ()
     assert queue.Wait("a").run([]) == 0 and "lamp-a started on agent@xmg19, after " in capsys.readouterr().out
@@ -213,19 +214,39 @@ def test_a_worker_no_machine_could_take_leaves_with_what_it_lacked(home: Path, m
 
 
 @pytest.mark.parametrize(("said", "starts_now", "left_waiting"), [
-    pytest.param({"looked": ["1"], "began": ["95", "9000"]}, ["b"], [], id="its run began since: it started"),
-    pytest.param({"looked": ["1"], "began": ["9000"]}, ["a"], [B], id="only a run of an earlier round is there: it did not, and starts"),
-    pytest.param({"looked": ["1"], "spawns": ["lamp-main a"]}, ["b"], [A], id="its spawn is still at it: the next one goes past"),
-    pytest.param({"looked": ["1"], "spawns": ["lamp-main b", "barn-main a"]}, ["a"], [B], id="others' spawns say nothing of it"),
-    pytest.param({}, ["b"], [A], id="its machine does not answer: the next one goes past"),
+    pytest.param("started", ["b"], [], id="it started"),
+    pytest.param("not", ["a"], [B], id="it did not, and starts"),
+    pytest.param("starting", ["b"], [A], id="its spawn is still at it: the next one goes past"),
+    pytest.param(None, ["b"], [A], id="its machine does not answer: the next one goes past"),
 ])
-def test_a_start_that_was_cut_off_is_made_once(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch, said: dict, starts_now: list[str], left_waiting: list[str]) -> None:
+def test_a_start_that_was_cut_off_is_made_once(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch, said: str | None, starts_now: list[str], left_waiting: list[str]) -> None:
     with queue.changing() as change:
-        change.to(waiting(item("a"), item("b"), starting={A: queue.Start("agent@xmg19", time.time() - 100)}))
-    starts = machines([PC], 0)
-    monkeypatch.setattr(queue, "traces", lambda target, name: said if (target, name) == ("agent@xmg19", A) else pytest.fail(name))
+        change.to(waiting(item("a"), item("b"), starting={A: queue.Start("agent@xmg19", time.time() - 100, 7)}, number=9))
+    starts, asked = machines([PC], 0), []
+    monkeypatch.setattr(queue, "ask", lambda *start: asked.append(start) or said)
     queue.one_look()
     assert [name for name, _ in starts] == starts_now and [one.name for one in queue.load().waiting] == left_waiting
+    assert asked[0][0] == "agent@xmg19" and asked[0][1][:4] == [HERE, "7", "7", A] and 102 <= int(asked[0][1][4]) < 160
+
+
+def test_each_start_has_a_higher_number_and_says_which_are_settled(home: Path, machines: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+    given = []
+    ahead = int(time.time()) + 1000  # as the clock said before it was set back
+    put(item("a"), item("b"), item("c"))
+    machines([PC])
+    monkeypatch.setattr(queue, "start", lambda one, target, number, lock: given.append(number.split()) or (queue.NO_SSH if one.name == A else 0, ""))
+    monkeypatch.setattr(queue, "ask", lambda *_: None)
+    before = int(time.time())
+    queue.one_look()
+    first = int(given[0][1])
+    assert before <= first <= time.time() and given[0] == [HERE, str(first), str(first)]
+    with queue.changing() as change:
+        change.to(replace(change.state, number=ahead))
+    queue.one_look()
+    assert given[1] == [HERE, str(ahead + 1), str(first)], "a's is not known yet"
+    assert queue.Drop("a").run([]) == 0
+    queue.one_look()
+    assert given[2] == [HERE, str(ahead + 2), str(ahead + 2)]
 
 
 # --- the commands
@@ -404,7 +425,7 @@ def test_the_order_is_given_again_while_a_start_takes_long(home: Path, machines:
         if len(told) == 3:
             twice.set()
 
-    def slow(one, target: str, lock: int) -> tuple[int, str]:
+    def slow(one, target: str, number: str, lock: int) -> tuple[int, str]:
         assert queue.Hold(("c",), until="07:30").run([]) == 0
         assert queue.First(("a",)).run([]) == 0
         assert twice.wait(20)
@@ -544,8 +565,8 @@ def test_a_worker_is_started_with_the_ssh_agent_it_was_asked_for_with_while_that
     a = item("a", command=("start", "{}", "a b", "chmod +x {} +"))
     (home / "agent").touch()
     asked = ["start", "agent@pc", "a b", "chmod +x {} +"]
-    assert queue.words(replace(a, agent=str(home / "agent")), "agent@pc") == ["env", f"SSH_AUTH_SOCK={home}/agent", *asked]
-    assert queue.words(replace(a, agent=str(home / "gone")), "agent@pc") == asked, "the service's own agent stands in for one that is gone"
+    assert queue.words(replace(a, agent=str(home / "agent")), "agent@pc", "me 7 5") == ["env", "QUEUE_START=me 7 5", f"SSH_AUTH_SOCK={home}/agent", *asked]
+    assert queue.words(replace(a, agent=str(home / "gone")), "agent@pc", "me 7 5") == ["env", "QUEUE_START=me 7 5", *asked], "the service's own agent stands in for one that is gone"
 
 
 def test_the_list_says_how_this_user_reaches_a_machine(listed: Callable) -> None:
@@ -640,9 +661,9 @@ def test_the_machines_are_read_as_hosts_reads_them(listed: Callable, monkeypatch
 def test_a_start_that_hangs_or_cannot_run_ends_and_says_so(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(queue, "START_LASTS", 0.3)
     here, lock = replace(item("a"), at=str(home)), os.open(home / "other", os.O_CREAT)
-    code, said = queue.start(replace(here, command=("sh", "-c", "echo setting up; sleep 60 & wait")), "agent@pc", lock)
+    code, said = queue.start(replace(here, command=("sh", "-c", "echo setting up; sleep 60 & wait")), "agent@pc", "me 1 1", lock)
     assert code == 124 and said.startswith("setting up\nqueue: stopped after 0.3 s\n(")
-    code, said = queue.start(replace(here, at=str(home / "gone")), "agent@pc", lock)
+    code, said = queue.start(replace(here, at=str(home / "gone")), "agent@pc", "me 1 1", lock)
     assert code == 127 and f"No such file or directory: '{home / 'gone'}'" in said
 
 
@@ -652,7 +673,7 @@ def test_a_start_whose_queue_was_ended_is_still_under_way(home: Path) -> None:
     """What it left running holds the lock, so nobody starts the worker beside it."""
     a = replace(item("a"), at=str(home), command=("sh", "-c", "sleep 60 & echo $! > left"))
     with queue.starting_here() as lock:
-        assert queue.start(a, "agent@pc", lock)[0] == 0
+        assert queue.start(a, "agent@pc", "me 1 1", lock)[0] == 0
     left = int((home / "left").read_text())
     try:
         with queue.starting_here() as lock:
@@ -666,11 +687,21 @@ def test_a_start_whose_queue_was_ended_is_still_under_way(home: Path) -> None:
         assert lock is not None
 
 
-@pytest.mark.full_path
-@pytest.mark.starts_process
-def test_a_start_leaves_its_trace_where_the_queue_looks_for_it(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def ask(home: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., str | None]:
+    """What became of a start on this machine, in a home of its own."""
     monkeypatch.undo()
     monkeypatch.setenv("HOME", str(home))
+
+    def asked(number: int, settled: int = 0, name: str = A, age: int = 60) -> str | None:
+        return queue.ask(HERE, [HERE, str(number), str(settled), name, str(age)])
+    return asked
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_start_leaves_its_trace_where_the_queue_looks_for_it(home: Path, ask: Callable) -> None:
+    """One that took no number, as an mx from before there were any makes it."""
     scratch = home / ".local/state/dispatch/lamp-main"
     scratch.mkdir(parents=True)
     then = int(time.time()) - 50
@@ -679,13 +710,48 @@ def test_a_start_leaves_its_trace_where_the_queue_looks_for_it(home: Path, monke
     (scratch / "dispatch-ctl").write_text("read -r _\n")
     spawn = subprocess.Popen(["bash", str(scratch / "dispatch-ctl"), "spawn", "b", "opus"], stdin=subprocess.PIPE)
     try:
-        said = queue.traces(HERE, A)
-        assert said["looked"] == ["1"] and len(said["began"]) == 1 and 50 <= int(said["began"][0]) < 110 and "lamp-main b" in said["spawns"]
-        assert queue.became(A, queue.Start(HERE, time.time() - 60)) == "started" and queue.became(A, queue.Start(HERE, time.time())) == "not"
-        assert queue.became(B, queue.Start(HERE, time.time())) is None
+        assert ask(1, age=110) == "started" and ask(2, age=10) == "not", "a run of an earlier round says nothing"
+        assert ask(3, name=B) == "starting" and ask(4, name="dispatch-barn-b") == "not"
     finally:
         spawn.communicate(b"\n")
-    assert queue.became(B, queue.Start(HERE, time.time())) == "not"
+    assert ask(3, name=B) == "not"
+
+
+NUMBERS = BIN.parent / "skills/dispatch/start-numbers"
+
+
+def numbered(*args: object) -> int:
+    return subprocess.run([NUMBERS, *map(str, args)], capture_output=True, check=False).returncode
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_two_that_come_at_once_with_one_number_are_one_start(home: Path, ask: Callable) -> None:
+    for number in range(1, 6):
+        came = [subprocess.Popen([NUMBERS, "take", HERE, str(number), "0", str(os.getpid())], stderr=subprocess.DEVNULL) for _ in range(6)]
+        assert sorted(one.wait() for one in came) == [0, 1, 1, 1, 1, 1]
+    assert ask(5) == "starting" and numbered("begin", HERE, 5) == 0 and ask(5) == "started"
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_start_a_boot_ended_is_given_up_though_its_pid_is_in_use_again(home: Path, ask: Callable) -> None:
+    assert numbered("take", HERE, 7, 0, os.getpid()) == 0 and ask(7) == "starting"
+    kept = home / ".local/state/mx/starts" / HERE
+    kept.write_text(kept.read_text().replace(Path("/proc/sys/kernel/random/boot_id").read_text().strip(), "the-boot-before"))
+    assert ask(7) == "not" and numbered("begin", HERE, 7) == 1 and numbered("take", HERE, 7, 0, os.getpid()) == 1
+    assert numbered("take", HERE, 8, 0, os.getpid()) == 0, "a later start of the same worker"
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_target_says_nothing_while_it_cannot_keep_its_word(home: Path, ask: Callable) -> None:
+    kept = home / ".local/state/mx/starts"
+    assert ask(1) == "not"
+    kept.chmod(0o500)
+    assert ask(2) is None and numbered("take", HERE, 3, 0, os.getpid()) == 1
+    kept.chmod(0o700)
+    assert numbered("take", HERE, 3, 0, os.getpid()) == 0
 
 
 # Runs a command as another machine: with that name, and the queue it keeps there. One that is `gone` does not answer, and a

@@ -468,6 +468,7 @@ class Start:
 
     on: str
     at: float
+    number: int = 0  # what its target knows it by; 0 for one this machine did not make, or made while starts had none
 
 
 @dataclass(frozen=True)
@@ -510,6 +511,7 @@ class State:
     only: Mapping[str, str] = field(default_factory=dict)  # each to one machine
     seen: Mapping[str, str] = field(default_factory=dict)  # where each worker a move names last ran, as a user@host
     writes: int = 0  # how often it was written, which orders what happened here where a clock may be set back
+    number: int = 0  # that of the last start made here
     deaf: tuple[str, ...] = ()  # on the keeper: the machines it could not reach at its last look, of those whose workers wait
     line: Line = Line()
 
@@ -525,6 +527,11 @@ class State:
         if self.line == Line():
             return {}
         return {name: how for name, how in self.ended.items() if how.write > self.line.heard}
+
+    @property
+    def settled(self) -> int:
+        """The number below which it is known of every start made here what became of it, or it was given up."""
+        return min((one.number for one in self.starting.values() if one.number), default=self.number + 1)
 
     @property
     def order(self) -> list[Item]:
@@ -786,11 +793,13 @@ def made(name: str, asked: float, target: str) -> Outcome:
                 return Outcome("left", ended=how if how and how.asked == asked else gone)
             if begun := state.starting.get(name):
                 return Outcome("unsure", begun.on)
-            begun = Start(target, time.time())
-            change.to(replace(state, starting={**state.starting, name: begun}))
-        log(f"{name} starts on {target}")
-        code, said = start(item, target, lock)
-        came = "started" if code == 0 else "not" if code == FULL else became(name, begun)
+            # By the clock too, so that a machine that lost its state gives no number twice.
+            begun = Start(target, time.time(), max(state.number + 1, int(time.time())))
+            change.to(now := replace(state, starting={**state.starting, name: begun}, number=begun.number))
+        on_the_disk()
+        log(f"{name} starts on {target}, as number {begun.number}")
+        code, said = start(item, target, f"{hosts.here()} {begun.number} {now.settled}", lock)
+        came = "started" if code == 0 else "not" if code == FULL else became(name, begun, now.settled)
         if came == "started":
             return Outcome("left", ended=started(item, target))
         if came == "not" and code not in (FULL, NO_SSH):
@@ -807,7 +816,7 @@ def settle_starts() -> None:
     state = load()
     for item in state.waiting:
         if item.source == hosts.here() and (begun := state.starting.get(item.name)):
-            came = became(item.name, begun)
+            came = became(item.name, begun, state.settled)
             if came == "started":
                 started(item, begun.on)
             elif came == "not":
@@ -838,36 +847,19 @@ def starting_here() -> Iterator[int | None]:
         yield lock.fileno()
 
 
-# What says of a start that it was made, on its target: the log a run's runner begins with, by the seconds it is old, and a
-# spawn that is still at it.
-TRACES = r"""
-[ -d "$HOME" ] || exit 1
-now=$(date +%s)
-for log in "$HOME"/.local/state/dispatch/*/"$1"-*.log; do
-  at=${log##*-} at=${at%.log}
-  [[ $at =~ ^[0-9]+$ && ${log##*/} == "$1-$at.log" ]] && echo "began=$((now - at))"
-done
-pgrep -a -u "$(id -un)" -f '/dispatch-ctl (spawn|resume) ' | sed -nE 's#.*/([^/ ]+)/dispatch-ctl (spawn|resume) ([^ ]+).*#spawns=\1 \3#p'
-echo "looked=1"
-"""
+def became(name: str, begun: Start, settled: int) -> str | None:
+    """What became of a start: `started`, `not`, or None where its target does not say or is still at it. After a `not` its target
+    refuses it, however late it arrives (`start-numbers`)."""
+    # By its age, as the two clocks need not agree; whole seconds on the target.
+    said = ask(begun.on, [hosts.here(), str(begun.number), str(settled), name, str(int(time.time() - begun.at) + 2)])
+    return None if said == "starting" else said
 
 
-def became(name: str, begun: Start) -> str | None:
-    """What became of a start: `started`, `not`, or None where its target does not say or is still at it."""
-    said = traces(begun.on, name)
-    if not said.get("looked"):
-        return None
-    # Both ages by the clock of the machine that gives them, so the two need not agree; whole seconds on the target.
-    if any(int(age) <= time.time() - begun.at + 2 for age in said.get("began", [])):
-        return "started"
-    # A scratch directory is named <repo>-<branch>, a worker dispatch-<repo>-<slug>.
-    spawns = (one.split(" ") for one in said.get("spawns", []))
-    return None if any(name.endswith(f"-{slug}") and place.startswith(f"{called(name).removesuffix(f'-{slug}')}-") for place, slug in spawns) else "not"
-
-
-def traces(target: str, name: str) -> dict[str, list[str]]:  # pragma: no cover: starts ssh; test_a_start_leaves_* holds it
-    done = subprocess.run([*hosts.reach(target), "bash", "-s", "--", name], input=TRACES, capture_output=True, text=True, check=False)
-    return hosts.parse(done.stdout)
+def ask(target: str, start: Sequence[str]) -> str | None:  # pragma: no cover: starts ssh; test_a_start_leaves_* holds it
+    """What `start-numbers ask` says on <target>, by this machine's copy of it."""
+    script = Path(__file__).resolve().parents[1] / "skills/dispatch/start-numbers"
+    done = subprocess.run([*hosts.reach(target), "bash", "-s", "--", "ask", *start], input=script.read_text(), capture_output=True, text=True, check=False)
+    return next(iter(hosts.parse(done.stdout).get("answer", [])), None)
 
 
 @contextlib.contextmanager
@@ -980,20 +972,20 @@ def address(source: str) -> str:
     return listed if user == getpass.getuser() else source
 
 
-def words(item: Item, target: str) -> list[str]:
-    """Its command for <target>. An ssh agent forwarded to where it was asked for went with its connection; what runs this has
-    the machine's own."""
+def words(item: Item, target: str, number: str) -> list[str]:
+    """Its command for <target>, which is told the start's number (`start-numbers`). An ssh agent forwarded to where it was
+    asked for went with its connection; what runs this has the machine's own."""
     command = [target if word == "{}" else word for word in item.command]
-    return ["env", f"SSH_AUTH_SOCK={item.agent}", *command] if os.path.exists(item.agent) else command
+    return ["env", f"QUEUE_START={number}", *([f"SSH_AUTH_SOCK={item.agent}"] if os.path.exists(item.agent) else []), *command]
 
 
-def start(item: Item, target: str, lock: int) -> tuple[int, str]:  # pragma: no cover: runs the command; test_a_start_* holds it
+def start(item: Item, target: str, number: str, lock: int) -> tuple[int, str]:  # pragma: no cover: runs the command; test_a_start_* holds it
     """Runs its command for <target>, which holds <lock> with it: the exit, and the last it said, all of which goes to its log."""
     kept = DIR / "starts" / f"{item.name}.log"
     kept.parent.mkdir(parents=True, exist_ok=True)
     with open(kept, "w") as out:
         try:
-            running = subprocess.Popen(words(item, target), cwd=item.at, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+            running = subprocess.Popen(words(item, target, number), cwd=item.at, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                        start_new_session=True, pass_fds=(lock,))
             code = running.wait(START_LASTS)
         except subprocess.TimeoutExpired:
@@ -1060,6 +1052,16 @@ def write(path: Path, text: str) -> None:
     aside = path.with_name(f".{path.name}.new")
     aside.write_text(text)
     aside.replace(path)
+
+
+def on_the_disk() -> None:
+    """The state as it stands outlasts a power cut from here on: a start nobody remembers would be made again."""
+    for path in (DIR / "state.json", DIR):
+        at = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(at)
+        finally:
+            os.close(at)
 
 
 def log(line: str) -> None:

@@ -312,6 +312,15 @@ def test_a_runner_that_is_no_file_stops_the_spawn_before_the_host_is_touched() -
 # ---- staging a host ------------------------------------------------------------------
 
 
+def test_a_spawn_takes_the_number_the_queue_gave_it_along_and_a_resume_none() -> None:
+    env = {"QUEUE_START": "max@laptop 7 5"}
+    world = spawning(env=env)
+    assert world.play("ctl", "--host", FAR, "spawn", SLUG, "opus") == 0
+    assert started(world) == [f"{FAR}$ env DISPATCH_HARNESS=claude 'QUEUE_START=max@laptop 7 5' bash {SCRATCH}/dispatch-ctl spawn {SLUG} opus"]
+    world = resuming(env=env)
+    assert world.play("ctl", "resume", SLUG, "opus") == 0 and "QUEUE_START" not in started(world)[0]
+
+
 def test_a_first_spawn_stages_its_host_and_starts_the_worker_on_the_tickets_context() -> None:
     world = spawning()
     world.recorded(("lamp-ui", "dim-preset", ME))

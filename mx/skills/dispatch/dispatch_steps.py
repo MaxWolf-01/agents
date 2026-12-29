@@ -34,6 +34,7 @@ LOCKED, UNSTAGED = 3, 4  # `host_gap`'s exits
 SLOT_WAIT = 60  # seconds between two rounds of asking machines that were all full
 QUEUED = "DISPATCH_QUEUED"  # set for a spawn that `queue run` makes, to the branch it was handed to the queue from
 SESSION = "DISPATCH_SESSION"  # set beside it, to the session that asked
+START = "QUEUE_START"  # the number `queue` gives each start (`start-numbers`)
 NOT_WAITING, NO_QUEUE = 3, 4  # `queue wait`'s exit for a worker the queue knows nothing of, and `queue`'s where no machine keeps one
 
 
@@ -441,6 +442,8 @@ def carried(here: Here, host: str, sub: str, name: str, listed_prompt: str, args
     if sub == "resume":
         # The one no model names, which a run recorded without its base harness ran on.
         env.append(f"DISPATCH_DEFAULT_HARNESS={(yield from harness_of(here, ''))}")
+    elif number := here.caller.env.get(START):
+        env.append(f"{START}={number}")
     rounds = here.prompts / "round"
     if sub == "spawn":
         yield Write(rounds / f"listed-{name}", listed_prompt)

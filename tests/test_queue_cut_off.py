@@ -9,10 +9,13 @@ import contextlib
 import io
 import json
 import os
+import random
+import subprocess
 import sys
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -40,6 +43,56 @@ def machine(user_at: str) -> str:
     return user_at.partition("@")[2]
 
 
+class Numbers:
+    """What `start-numbers` says on one machine, as the simulation has it; test_a_target_keeps_* holds the two to each other."""
+
+    def __init__(self) -> None:
+        self.highest: Counter[str] = Counter()
+        self.taken: dict[str, dict[int, str]] = {}  # by who asks: each start not settled yet, `begun` or what makes it
+
+    def settle(self, by: str, settled: int) -> dict[int, str]:
+        self.taken[by] = {one: how for one, how in self.taken.get(by, {}).items() if one >= settled}
+        self.highest[by] = max(self.highest[by], settled - 1)
+        return self.taken[by]
+
+    def take(self, by: str, number: int, settled: int, maker: str) -> bool:
+        if number <= self.highest[by]:
+            return False
+        self.settle(by, settled)[number] = maker
+        self.highest[by] = number
+        return True
+
+    def begin(self, by: str, number: int) -> bool:
+        if self.taken.get(by, {}).get(number, "begun") == "begun":
+            return False
+        self.taken[by][number] = "begun"
+        return True
+
+    def ask(self, by: str, number: int, settled: int, alive: Callable[[str], bool]) -> str:
+        taken = self.settle(by, settled)
+        if maker := taken.get(number):
+            if maker == "begun" or alive(maker):
+                return "started" if maker == "begun" else "starting"
+            del taken[number]
+        self.highest[by] = max(self.highest[by], number)
+        return "not"
+
+
+@dataclass(frozen=True)
+class Call:
+    """A start on its way to its target."""
+
+    ask: tuple[str, float]
+    target: str
+    by: str
+    number: int
+    settled: int
+
+    @property
+    def maker(self) -> str:
+        return f"{self.by} {self.number}"
+
+
 class Fleet:
     """The machines as they are, whatever each knows of the others."""
 
@@ -48,8 +101,11 @@ class Fleet:
         self.down: set[frozenset[str]] = set()  # the lines that are, each by its two machines
         self.full: set[str] = set()
         self.runs: list[tuple[str, str, float]] = []  # each worker that runs: its name, where, since when
-        self.began: list[tuple[str, str, float]] = []  # every one that ever did
-        self.spawning: list[tuple[tuple[str, float], str]] = []  # a start whose line was lost and that is still at it there
+        self.numbers = {target: Numbers() for target in TARGETS}
+        self.spawning: list[Call] = []  # the starts whose line was lost and that are still at it there
+        self.typed: list[Call] = []  # those that ended with the line of their runner typed, which its pane has yet to read
+        self.late_starts: list[Call] = []  # those that have not arrived, or arrive again
+        self.unheard: list[bool] = []  # whether the next answers to what became of a start are lost on the way back
         self.made: Counter[tuple[str, float]] = Counter()  # how often each worker asked for has started
         self.by_itself: list[str] = []  # those the laptop started without being told to
         self.failed: set[tuple[str, float]] = set()
@@ -68,7 +124,7 @@ class Fleet:
         patch.setattr(queue, "at_work", lambda within=0: True)
         patch.setattr(queue, "tell", lambda target, order: None)
         patch.setattr(queue, "order_kept", contextlib.nullcontext)
-        for name in ("look", "start", "traces", "over_ssh"):
+        for name in ("look", "start", "ask", "over_ssh"):
             patch.setattr(queue, name, getattr(self, name))
 
     @contextlib.contextmanager
@@ -95,16 +151,27 @@ class Fleet:
                                  [name for name, on, _ in self.runs if on == target] if up else [], room if up else None)
         return [reading(*one) for one in TARGETS.items()]
 
-    def begins(self, ask: tuple[str, float], target: str) -> None:
-        self.made[ask] += 1
-        self.runs.append((ask[0], target, self.now))
-        self.began.append((ask[0], target, self.now))
+    def arrives(self, call: Call, goes: str) -> None:
+        """A start gets to its target, and there it begins, is still at it, or ends before it began."""
+        if not self.numbers[call.target].take(call.by, call.number, call.settled, call.maker):
+            return
+        if goes == "is still at it":
+            self.spawning.append(call)
+        elif goes == "begins":
+            self.begins(call)
 
-    def start(self, item, target: str, lock: int) -> tuple[int, str]:
+    def begins(self, call: Call) -> None:
+        if self.numbers[call.target].begin(call.by, call.number):
+            self.made[call.ask] += 1
+            self.runs.append((call.ask[0], call.target, self.now))
+
+    def start(self, item, target: str, number: str, lock: int) -> tuple[int, str]:
         assert item.source == self.me, "a worker starts from where it was asked for"
         if self.me == LAPTOP and not self.told_to:
             self.by_itself.append(item.name)
-        ask, fate = (item.name, item.asked), self.fates.pop(0) if self.fates else "runs"
+        by, number, settled = number.split()
+        call = Call((item.name, item.asked), target, by, int(number), int(settled))
+        fate = self.fates.pop(0) if self.fates else "runs"
         self.now += 5
         if self.meanwhile:
             told_to, self.told_to = self.told_to, False
@@ -112,23 +179,28 @@ class Fleet:
             self.told_to = told_to
         if not self.reaches(target):
             return queue.NO_SSH, "no line"
-        if fate in ("runs", "the line is lost after", "the starter is gone after"):
-            self.begins(ask, target)
-        if fate == "the line is lost, and it is still at it":
-            self.spawning.append((ask, target))
+        if fate in ("runs", "it runs, and arrives again", "the line is lost after", "the starter is gone after"):
+            self.arrives(call, "begins")
+        elif fate == "the line is lost, and it is still at it":
+            self.arrives(call, "is still at it")
+        elif fate in ("it is full", "it fails"):
+            self.arrives(call, "ends")
+        if "arrives" in fate:
+            self.late_starts.append(call)
         if self.stays_down and "line is lost" in fate and machine(self.me) != machine(target):
             self.down.add(frozenset((machine(self.me), machine(target))))
         if fate.startswith("the starter is gone"):
             raise Crash
         if fate == "it fails":
-            self.failed.add(ask)
-        return {"runs": 0, "it is full": queue.FULL, "it fails": 7}.get(fate, queue.NO_SSH), "said"
+            self.failed.add(call.ask)
+        return {"runs": 0, "it runs, and arrives again": 0, "it is full": queue.FULL, "it fails": 7}.get(fate, queue.NO_SSH), "said"
 
-    def traces(self, target: str, name: str) -> dict[str, list[str]]:
+    def ask(self, target: str, start: list[str]) -> str | None:
         if not self.reaches(target):
-            return {}
-        return {"looked": ["1"], "began": [str(int(self.now - at)) for one, on, at in self.began if (one, on) == (name, target)],
-                "spawns": [f"lamp-main {ask[0].removeprefix('dispatch-lamp-')}" for ask, on in self.spawning if on == target]}
+            return None
+        by, number, settled, *_ = start
+        said = self.numbers[target].ask(by, int(number), int(settled), lambda maker: maker in [one.maker for one in self.spawning])
+        return None if self.unheard and self.unheard.pop(0) else said
 
     def over_ssh(self, to: str, words: list[str], given: str = "", within: float = 60) -> tuple[int, str]:
         there, loss = LAPTOP if "laptop" in to else PC, self.losses.pop(0) if self.losses else ""
@@ -192,7 +264,7 @@ def fleet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fleet:
 
 LOSS = st.sampled_from(["", "", "", "", "before", "after", "late"])
 # Weighted to the starts that got there though the starter cannot know: those are the ones that could be made twice.
-FATE = st.sampled_from(["the line is lost after", "the line is lost after", "the line is lost after", "the starter is gone after", "the line is lost, and it is still at it", "the line is lost, and it is still at it",
+FATE = st.sampled_from(["the line is lost, and it arrives late", "the line is lost, and it arrives late", "it runs, and arrives again", "the line is lost after", "the line is lost after", "the line is lost after", "the starter is gone after", "the line is lost, and it is still at it", "the line is lost, and it is still at it",
                         "runs", "runs", "it is full", "it fails", "the line is lost before", "the starter is gone before"])
 
 
@@ -206,7 +278,7 @@ class LinesComeAndGo(RuleBasedStateMachine):
         self.fleet = Fleet(Path(self.scratch.name), self.patch)
         self.asked: set[tuple[str, float]] = set()
         self.dropped: set[tuple[str, float]] = set()
-        self.refused: set[tuple[str, float]] = set()  # those that left because one of their name waits or runs
+        self.refused: set[tuple[str, float]] = set()  # those pc did not take beside one of their name
 
     @rule(on=st.sampled_from([PC, LAPTOP]), which=st.integers(0, 2), loss=LOSS)
     def a_worker_is_asked_for(self, on: str, which: int, loss: str) -> None:
@@ -217,8 +289,9 @@ class LinesComeAndGo(RuleBasedStateMachine):
         self.asked |= self.fleet.asks(on) - before
 
     @rule(on=st.lists(st.sampled_from([PC, LAPTOP]), min_size=1, max_size=4), losses=st.tuples(LOSS, LOSS), fates=st.tuples(FATE, FATE, FATE), stays_down=st.booleans(),
-          meanwhile=st.sampled_from([[], [PC], [LAPTOP]]))
-    def the_services_look(self, on: list[str], losses: tuple[str, ...], fates: tuple[str, ...], stays_down: bool, meanwhile: list[str]) -> None:
+          meanwhile=st.sampled_from([[], [PC], [LAPTOP]]), unheard=st.lists(st.booleans(), max_size=2))
+    def the_services_look(self, on: list[str], losses: tuple[str, ...], fates: tuple[str, ...], stays_down: bool, meanwhile: list[str], unheard: list[bool]) -> None:
+        self.fleet.unheard = unheard
         self.fleet.losses, self.fleet.fates, self.fleet.stays_down, self.fleet.meanwhile = list(losses), list(fates), stays_down, [*meanwhile]
         for one in on:
             self.fleet.now += 1
@@ -241,6 +314,22 @@ class LinesComeAndGo(RuleBasedStateMachine):
         self.fleet.now += 1
         self.fleet.losses, self.fleet.fates = [], []
         self.fleet.runs_there(*self.fleet.late.pop(0))
+
+    @precondition(lambda self: self.fleet.late_starts)
+    @rule(which=st.integers(0, 9), goes=st.sampled_from(["begins", "begins", "is still at it", "ends"]), again=st.booleans())
+    def a_late_start_arrives(self, which: int, goes: str, again: bool) -> None:
+        """At any time, whatever was asked and answered since, and as often as it likes."""
+        self.fleet.now += 1
+        call = self.fleet.late_starts.pop(which % len(self.fleet.late_starts))
+        self.fleet.late_starts += [call] * again
+        self.fleet.arrives(call, goes)
+
+    @rule(which=st.sampled_from(sorted(TARGETS)))
+    def a_target_boots(self, which: str) -> None:
+        """What it keeps on its disk is all that is left there."""
+        self.fleet.runs = [one for one in self.fleet.runs if one[1] != which]
+        for under_way in (self.fleet.spawning, self.fleet.typed):
+            under_way[:] = [one for one in under_way if one.target != which]
 
     @rule(fate=FATE, stays_down=st.booleans())
     def the_laptop_is_cut_off_for_long(self, fate: str, stays_down: bool) -> None:
@@ -269,12 +358,18 @@ class LinesComeAndGo(RuleBasedStateMachine):
         self.fleet.runs.pop(which % len(self.fleet.runs))
 
     @precondition(lambda self: self.fleet.spawning)
-    @rule(runs=st.booleans())
-    def a_start_still_at_it_gets_there_or_not(self, runs: bool) -> None:
+    @rule(goes=st.sampled_from(["begins", "ends", "ends, its line typed"]))
+    def a_start_still_at_it_gets_there_or_not(self, goes: str) -> None:
         self.fleet.now += 60
-        ask, target = self.fleet.spawning.pop(0)
-        if runs:
-            self.fleet.begins(ask, target)
+        call = self.fleet.spawning.pop(0)
+        if goes == "begins":
+            self.fleet.begins(call)
+        self.fleet.typed += [call] * ("typed" in goes)
+
+    @precondition(lambda self: self.fleet.typed)
+    @rule()
+    def a_pane_reads_the_line_typed_into_it(self) -> None:
+        self.fleet.begins(self.fleet.typed.pop(0))
 
     @rule(move=st.sampled_from([lambda name: queue.First((name,)), lambda name: queue.Hold((name,), until="07:30"), lambda name: queue.Only((name,), on="pc"),
                                 lambda name: queue.Go((name,)), lambda name: queue.Drop(name)]), name=st.sampled_from("abcxy"))
@@ -300,7 +395,8 @@ class LinesComeAndGo(RuleBasedStateMachine):
             self.a_call_given_up_on_gets_there()
         fleet.down, fleet.losses, fleet.fates, fleet.locked = set(), [], [], False
         while fleet.spawning:
-            fleet.begins(*fleet.spawning.pop(0))
+            fleet.begins(fleet.spawning.pop(0))
+        fleet.unheard = []
         fleet.now += 10
         fleet.full = set(TARGETS)
         for on in (LAPTOP, PC, LAPTOP):
@@ -321,9 +417,11 @@ class LinesComeAndGo(RuleBasedStateMachine):
             with self.fleet.as_(on):
                 ended += queue.load().ended.items()
         self.refused |= {(name, how.asked) for name, how in ended if "waits already" in how.said}
-        # A start cut off on a machine where another of its name began then, one given up among them, is taken for made.
-        self.refused |= {(name, how.asked) for name, how in ended if how.code == 0 and not self.fleet.made[name, how.asked]
-                         and any(other == name for other, _ in self.fleet.made)}
+
+    @invariant()
+    def a_target_keeps_no_more_than_may_be_asked_about(self) -> None:
+        most = max(len(names) for names in ON.values()) + 1  # those that wait there, and the last one made
+        assert all(len(taken) <= most for numbers in self.fleet.numbers.values() for taken in numbers.taken.values())
 
     def teardown(self) -> None:
         """At the end every line is back, there is room, and each worker still wanted starts."""
@@ -334,6 +432,10 @@ class LinesComeAndGo(RuleBasedStateMachine):
             for _ in range(2 * len(self.asked) + 2):
                 self.fleet.looks(LAPTOP)
                 self.fleet.looks(PC)
+            for call in self.fleet.late_starts:
+                self.fleet.arrives(call, "begins")
+            for call in self.fleet.typed:
+                self.fleet.begins(call)
             self.none_has_started_twice()
             for ask in self.asked:
                 assert self.fleet.made[ask] or ask in self.dropped | self.fleet.failed | self.refused, f"{ask} never started"
@@ -687,3 +789,27 @@ def test_pc_says_that_it_cannot_reach_a_machine_no_list_names(fleet: Fleet, monk
     fleet.looks(PC)
     with fleet.as_(PC):
         assert queue.load().deaf == () and fleet.runs[0][0] == "dispatch-lamp-x"
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_target_keeps_the_numbers_as_the_simulation_has_it(tmp_path: Path) -> None:
+    """The property is about `Numbers`, and what runs is `start-numbers`: both say the same through any order of calls."""
+    script, env = Path(queue.__file__).resolve().parents[1] / "skills/dispatch/start-numbers", {**os.environ, "HOME": str(tmp_path)}
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    pids, seen, draw = {"alive": os.getpid(), "gone": gone.pid}, Counter(), random.Random(6)
+    numbers, last = Numbers(), Counter()
+    for _ in range(250):
+        by, what, maker = draw.choice((PC, LAPTOP)), draw.choice(("take", "take", "begin", "ask")), draw.choice(tuple(pids))
+        number = last[by] = max(last[by], last[by] + draw.randint(-3, 2), 1)
+        number, settled = max(1, number - draw.randint(0, 3)), max(0, number - draw.randint(0, 6))
+        settled = min(settled, number)
+        expected = {"take": lambda: numbers.take(by, number, settled, maker), "begin": lambda: numbers.begin(by, number),
+                    "ask": lambda: numbers.ask(by, number, settled, lambda one: one == "alive")}[what]()
+        rest = {"take": [settled, pids[maker]], "begin": [], "ask": [settled, "dispatch-lamp-none", 1]}[what]
+        done = subprocess.run([script, what, by, str(number), *map(str, rest)], env=env, capture_output=True, text=True, check=False)
+        said = done.stdout.strip().removeprefix("answer=") if what == "ask" else done.returncode == 0
+        assert said == expected, (what, by, number, settled, done.stderr)
+        seen[what, expected] += 1
+    assert len(seen) == 7, "each answer came up"

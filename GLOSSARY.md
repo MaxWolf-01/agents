@@ -207,6 +207,10 @@ The one machine that holds the order of the worker queue, where queue moves are 
 _In code_: `keeper`
 _Avoid_: server, master, the queue's machine
 
+**Start number**:
+What the target knows one start of a queued worker by: it takes each once, and refuses one it was asked about and had not begun.
+_In code_: `start-numbers`
+
 **Queue move**:
 A change to the order of the worker queue: a worker goes first, is held, tied to one machine or let go, or a whole checkout is held.
 A move ends once what it names or waits for is over.
