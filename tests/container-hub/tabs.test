@@ -36,7 +36,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import fakes  # noqa: E402
+import nix_browsers  # noqa: E402
 from check import BIN, PATIENCE, check, fail, finish, free_port, named, needs, run_scenario, scenario, settles, until  # noqa: E402
 
 TABS = 10
@@ -45,12 +47,6 @@ READY = """(sid) => {
   const f = document.querySelector('#session-frames > .current iframe');
   return window.wc && wc.current === sid && f?.contentDocument?.readyState !== 'loading' && f.contentDocument.URL !== 'about:blank' && f.contentDocument.body?.childElementCount > 0;
 }"""
-
-
-def nix(*args: str) -> str:
-    """What nix prints, from what this host already holds; only where that fails, with the network."""
-    held = subprocess.run(["nix", "--offline", *args, "--max-jobs", "0"], capture_output=True, text=True)
-    return (held if held.returncode == 0 else subprocess.run(["nix", *args], stdout=subprocess.PIPE, text=True, check=True)).stdout.strip()
 
 
 def established(port: int) -> int:
@@ -411,12 +407,8 @@ def main() -> None:
     names = named(sys.argv[1:], __doc__)
     if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ:  # the browsers nix builds, and the Playwright that drives them
         needs("nix", "unshare")
-        browsers, version = nix("build", "--no-link", "--print-out-paths", "nixpkgs#playwright-driver.browsers"), \
-            nix("eval", "--raw", "nixpkgs#playwright-driver.version")
-        python = ["uv", "run", "--quiet", "--no-project", "--with", f"playwright=={version}", "python"]
-        if subprocess.run([*python, "-c", ""], env={**os.environ, "UV_OFFLINE": "1"}, capture_output=True).returncode:
-            subprocess.run([*python, "-c", ""], env={**os.environ, "UV_OFFLINE": "0"}, check=True)
-        os.execvpe("uv", [*python, __file__, *names], {**os.environ, "PLAYWRIGHT_BROWSERS_PATH": browsers})
+        python, env = nix_browsers.playwright()
+        os.execvpe("uv", [*python, __file__, *names], env)
     from playwright.sync_api import sync_playwright
 
     scratch = Path(tempfile.mkdtemp(prefix="hub-tabs."))

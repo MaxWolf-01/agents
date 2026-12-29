@@ -9,10 +9,10 @@ AGY_HOOKS := mx/hooks.json
 # skipped (mx/hooks/plugin_updates.py).
 CHANGELOG := mx/CHANGELOG.md
 
-.PHONY: install packages check test test-affected test-full-path coverage version release-patch release-minor release-major release-commit
+.PHONY: install browsers packages check test test-affected test-full-path coverage version release-patch release-minor release-major release-commit
 
-# Puts .githooks/pre-commit, which hints where a commit breaks one sentence per line, among this clone's hooks; another pre-commit there stays and is named.
-install:
+# Fetches the browsers the checks drive, and puts .githooks/pre-commit, which hints where a commit breaks one sentence per line, among this clone's hooks; another pre-commit there stays and is named.
+install: browsers
 	@hooks=$$(git rev-parse --path-format=absolute --git-path hooks) && mkdir -p "$$hooks" && \
 	if [ ! -e "$$hooks/pre-commit" ] || cmp -s .githooks/pre-commit "$$hooks/pre-commit"; then \
 	  install -m 755 .githooks/pre-commit "$$hooks/pre-commit"; \
@@ -33,6 +33,11 @@ export npm_config_prefer_offline = true
 
 packages:
 	@[ -n "$$UV_OFFLINE" ] || tools/cache_packages.py "$(UV_RUN) true" "$(UV_COVERAGE) true" "$(RUFF) --version"
+
+# The browsers of the checks that drive nix's, fetched before the clock of a check runs. A host with no nix, or no line to fetch
+# them over, goes without: those checks skip there, or fail and say so.
+browsers:
+	@! command -v nix >/dev/null || tools/nix_browsers.py || echo "make browsers: not fetched" >&2
 
 check: packages node_modules $(EXTENSION)/node_modules
 	@jq -e . $(PLUGIN) >/dev/null
@@ -205,7 +210,7 @@ test-full-path: DIST = load --maxschedchunk 1
 # longer than some of what they drive waits for its own files, such as a prompt for its session's record.
 test-full-path: export TMPDIR = /tmp
 test-full-path: FREE_JOBS = $(if $(filter file,$(origin JOBS)),$(IDLE_JOBS))
-test-full-path: packages $(EXTENSION)/node_modules node_modules
+test-full-path: packages browsers $(EXTENSION)/node_modules node_modules
 	@: >$(TEST_LOG); py=$$(printf '%s\n' $(TESTS) | grep -v '\.ts$$'); ts=$$(printf '%s\n' $(TESTS) | grep '^$(EXTENSION)/.*\.ts$$'); \
 	bun=$$(printf '%s\n' $(TESTS) | grep '^mx/.*\.ts$$'); \
 	s=0; beside=; trap 'kill $$beside 2>/dev/null; exit 130' INT TERM; \
