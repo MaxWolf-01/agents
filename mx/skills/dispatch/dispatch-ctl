@@ -35,7 +35,7 @@
 # cleanup <slug> [--force]
 #                 kills its session and the worker's `job`s, removes the ticket's
 #                 worktrees and bare-repo branches, forgets the run. Exit 1:
-#                 git could not delete the worktree; or, nothing touched, it
+#                 git could not delete the worktree; or, untouched, it
 #                 holds a repo no spawn cut or a change; --force deletes them.
 # init, bare, resume-options
 #                 `dispatch`'s own.
