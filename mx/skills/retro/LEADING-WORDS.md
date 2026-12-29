@@ -1,6 +1,6 @@
 # The workflow retro's leading words and questions
 
-The workflow is the mx plugin: its skills, scripts, hooks and checks, run in every repo the user works in. Each word below names friction that recurs, on the user's side (their time, attention or nerves) or the agents' (slower, costlier, less successful), or both; the questions after them are the user's. A word or a question is a lead, never a quota.
+The workflow is the mx plugin: its skills, scripts, hooks and checks, run in every repo the user works in. Each word below names friction that recurs, on the user's side or the agents'; the questions after them are the user's. A word or a question is a lead, never a quota.
 
 ## Words
 
