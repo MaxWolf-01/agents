@@ -42,11 +42,10 @@ def slots(now: float, at: Iterable[float]) -> list[int]:
 # --- the tickets
 
 
-def tickets_of(agent: Path, log: str, now: float) -> list[dict]:
+def tickets_of(agent: Path, read: board.tracker.Tracker, log: str, now: float) -> list[dict]:
     """Every unfinished ticket of the tracker in `agent`; `log` is its history, as HISTORY has git print it."""
-    repo, tickets = repo_of(agent), agent / "tickets"
+    repo = repo_of(agent)
     born, worked = history(log)
-    read = board.tracker.tracker_of(tickets, start=board.project(tickets))
     out = []
     for t in board.tickets_of(read, board.Beside({}, set(), {}), agent, opened=False):
         if t.status == "done":
@@ -64,7 +63,7 @@ def tickets_of(agent: Path, log: str, now: float) -> list[dict]:
     return out
 
 
-HISTORY = ("log", "--reverse", "--format=\x1e%ct", "--name-only", "--", "tickets")
+HISTORY = ("-c", "log.showSignature=false", "log", "--reverse", "--format=\x1e%ct", "--name-only", "--", "tickets")
 """What git is asked of an agent repo for when its tickets were worked on."""
 
 

@@ -39,6 +39,7 @@ import tyro
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), *(str(HERE.parent / "skills" / skill) for skill in ("tracker", "session-page", "handoff"))]
+import board  # noqa: E402
 import employers  # noqa: E402
 import landscape_things as kinds  # noqa: E402
 from landscape_places import Was, place  # noqa: E402
@@ -57,10 +58,8 @@ class Args:
     """The names of the threads; a file that is not there holds none."""
 
 
-def main(args: Args) -> None:
-    asked = json.load(sys.stdin)
-    with ProcessPoolExecutor(4) as pool:
-        print(json.dumps(drawing(asked, held(args.last), held(args.names), time.time(), pool.map), ensure_ascii=False))
+def main(args: Args, each: Callable) -> None:
+    print(json.dumps(drawing(json.load(sys.stdin), held(args.last), held(args.names), time.time(), each), ensure_ascii=False))
 
 
 def held(path: Path) -> dict:
@@ -68,7 +67,7 @@ def held(path: Path) -> dict:
 
 
 def drawing(asked: dict, last: dict, names: dict[str, list[str]], now: float, each: Callable = map) -> dict:
-    """The drawing of what the hub `asked` for; `each` maps the reading of a tracker over the trackers."""
+    """The drawing of what the hub `asked` for; `each` is what maps read_tracker over the trackers."""
     them = employers.employers()
     trackers = [agent for agent in trackers_of(asked["units"]) if not employers.owns(them, agent)]
     theirs = {kinds.repo_of(agent) for agent in trackers_of(asked["units"])} - {kinds.repo_of(agent) for agent in trackers}
@@ -95,8 +94,14 @@ def trackers_of(units: list[dict]) -> list[Path]:
 
 
 def read_tracker(agent: Path, now: float) -> list[dict]:
+    return kinds.tickets_of(agent, *asked_of_git(agent), now)
+
+
+def asked_of_git(agent: Path) -> tuple[board.tracker.Tracker, str]:  # pragma: no cover: test_the_landscape_page draws a tracker git holds
+    """The tracker with the repos beside it, and its log as HISTORY asks for it."""
+    tickets = agent / "tickets"
     log = subprocess.run(["git", "-C", agent, *kinds.HISTORY], capture_output=True, text=True, check=False).stdout
-    return kinds.tickets_of(agent, log, now)
+    return board.tracker.tracker_of(tickets, start=board.project(tickets)), log
 
 
 def read_runs() -> dict[tuple[str, str], list[dict]]:
@@ -132,5 +137,6 @@ def named(members: dict[int, set[str]], names: dict[str, list[set[str]]]) -> dic
     return given
 
 
-if __name__ == "__main__":  # pragma: no cover: the full-path check of a drawing runs the command
-    main(tyro.cli(Args, description=__doc__))
+if __name__ == "__main__":  # pragma: no cover: test_the_landscape_page runs the command
+    with ProcessPoolExecutor(4) as pool:
+        main(tyro.cli(Args, description=__doc__), pool.map)
