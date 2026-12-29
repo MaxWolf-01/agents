@@ -40,6 +40,7 @@ import pytest
 from hypothesis import HealthCheck, example, given, settings, strategies as st
 
 import dispatch
+import forked
 import in_step
 import ticket_files
 import tracker as tr
@@ -77,7 +78,7 @@ class Run:
         return self.out + self.err
 
 
-def run(at: Path, *argv: str, given: str | bytes = "", by: Callable[[list[str]], int] = tr.cli) -> Run:
+def run(at: Path, *argv: str, given: str | bytes = "") -> Run:
     """The command line, run in `at`: the tracker is found from the working directory, as it is for
     an agent typing this in the repo."""
     out, err, before, stdin = io.StringIO(), io.StringIO(), Path.cwd(), sys.stdin
@@ -85,7 +86,7 @@ def run(at: Path, *argv: str, given: str | bytes = "", by: Callable[[list[str]],
     sys.stdin = io.TextIOWrapper(io.BytesIO(given if isinstance(given, bytes) else given.encode()))
     try:
         with redirect_stdout(out), redirect_stderr(err):
-            code = by([*argv])
+            code = tr.cli(argv)
     finally:
         os.chdir(before)
         sys.stdin = stdin
@@ -654,7 +655,7 @@ def test_a_ticket_on_stdin_is_read_the_same_way_as_one_on_disk(tickets: Path, re
         assert (said["assumptions"], said["ancestors"]) == (given["assumptions"], ["lamp-ui"]), read
     whole = run(repo, "data")
     assert [one["slug"] for one in json.loads(whole.out)["tickets"]] == ["lamp-ui", "one-flow"]
-    assert run(repo, "data", by=tracker_data.main) == whole, "the hub's way to the same answer, with nothing changed since"
+    assert forked.run([tracker_data.__file__, "data"], cwd=repo, check=True).stdout == whole.out, "the hub's way to the same answer, with nothing changed since"
     missing = run(repo, "data", str(tickets / "nowhere.md"))
     assert missing.code == 1 and "nowhere.md" in missing.err and missing.out == "", missing.said
 
