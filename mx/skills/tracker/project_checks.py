@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import tracker as tr
+from ticket_files import indexed
 from history import InMemory, commit_of, merge_base
 
 ROOT = Path("/lamp")  # no check opens it
@@ -83,7 +84,7 @@ class Project:
 
     @property
     def tracker(self) -> tr.Tracker:
-        return replace(tr.indexed(self.tickets, self.texts), code=self.code, agent=self.agent,
+        return replace(indexed(self.tickets, self.texts), code=self.code, agent=self.agent,
                        repos_toml=self.repos_toml, repo_at=self.listed.get)
 
     def lists(self, name: str, path: str, integration: str = "") -> InMemory:

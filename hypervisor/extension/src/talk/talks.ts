@@ -80,13 +80,13 @@ function read(line: string): { at: string; event: Event }[] {
 		return [];
 	}
 }
-/** What took an answer of his by the end of `events`. What he said is done is off his list, and he may have put it back there since. */
+/** What took an answer of his by the end of `events`. What he said is done, or put off, is off his list, and comes up once it is back there. */
 function answeredIn(events: Event[]): Record<string, string> {
 	const versions = new Map<string, string>();
 	const answered = new Map<string, string>();
 	for (const event of events) {
 		if (event.type === "waiting") for (const { id, version } of event.items) versions.set(id, version);
-		if (event.type !== "sent" || event.answer.done) continue;
+		if (event.type !== "sent" || event.answer.done || event.answer.later) continue;
 		const { item, takesBack } = event.answer;
 		const version = versions.get(item);
 		if (takesBack) answered.delete(item);

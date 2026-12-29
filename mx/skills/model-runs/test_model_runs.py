@@ -541,6 +541,32 @@ def test_a_run_held_to_commands_has_the_tools_it_asked_for_and_no_other(tmp_path
     assert held["--permission-mode"] == {"manual"}, "a mode the settings it inherits name would let more through"
 
 
+def test_a_run_held_to_a_directory_reached_through_a_link_allows_and_hides_both_its_paths(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    held = listed(tmp_path, "--writes", str(link / "report"), "--hides", str(link / "secret"))
+    assert {f"Edit(/{link / 'report'}/**)", f"Edit(/{real / 'report'}/**)"} <= held["--allowedTools"]
+    assert held["--disallowedTools"] == {f"Read(/{link / 'secret'}/**)", f"Read(/{real / 'secret'}/**)"}
+    plain = launched(tmp_path, *ON_CLAUDE, "--writes", str(real / "report")).argv
+    assert [word for word in plain if word.startswith("Edit(")] == [f"Edit(/{real / 'report'}/**)"]
+
+
+def test_a_run_held_to_reading_alone_is_allowed_nothing_else(tmp_path: Path) -> None:
+    """claude takes the word after `--allowedTools` as its value even where that is a flag, and every word up to the next flag."""
+    held = launched(tmp_path, *ON_CLAUDE, "--reads", ".").argv
+    assert "--allowedTools" not in held, "with nothing to allow, it would swallow --tools and allow Write and Edit"
+    assert held[held.index("--tools") + 1] == "Read,Grep,Glob,Write,Edit"
+
+
+def test_a_prompt_that_opens_with_a_dash_is_no_option(tmp_path: Path) -> None:
+    prompt = "- rebase onto the branch\n- rerun the check"
+    argv = launched(tmp_path, *ON_CLAUDE, "--resume", "s-1").argv
+    asked = launch(Ask((("model", "opus"), ("inherit", "nothing"), ("resume", "s-1"), ("prompt", prompt)), "x", tmp_path)).argv
+    assert asked == [*argv, "--", prompt]
+
+
 @pytest.mark.starts_process
 def test_a_bare_run_hands_claude_the_flags_that_load_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
@@ -564,6 +590,15 @@ def test_a_bare_run_runs_from_its_sites_own_empty_directory_every_time(tmp_path:
     assert launched(tmp_path, *ON_CLAUDE).cwd is None, "a run that is not bare stays where it was started"
     with pytest.raises(Refused, match="site"):
         launched(tmp_path, *bare, site="../elsewhere")
+
+
+def test_only_an_unwaited_run_outlasts_an_outage_even_where_it_starts_inside_another(tmp_path: Path) -> None:
+    outer, waited = launched(tmp_path, *ON_CLAUDE, "--unwaited").env, launched(tmp_path, *ON_CLAUDE).env
+    assert outer["CLAUDE_CODE_RETRY_WATCHDOG"] == "1"
+    assert 17 * 3600 < int(outer["CLAUDE_CODE_MAX_RETRIES"]) * 36 < 23 * 3600, "the hours --help names, at the mean delay measured"
+    assert 5 * 3600_000 < int(outer["CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS"]) < 24 * 3600_000, "a session limit's reset, and no week"
+    inside = {name: value for name, value in (outer | waited).items() if value is not None}
+    assert not [name for name in inside if "RETR" in name], "a call somebody waits on takes nothing from the run it is started in"
 
 
 @pytest.mark.starts_process
@@ -718,6 +753,70 @@ def test_a_real_run_that_inherits_the_project_sends_its_instructions_and_none_of
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_real_claude_run_writes_into_a_directory_reached_through_a_link(tmp_path: Path) -> None:
+    """Drives the claude on PATH against a local endpoint that asks it to write under a linked --writes directory,
+    first by the linked path and then by its real path, so its real permission gate judges both without calling an API."""
+    if shutil.which("claude") is None:
+        pytest.skip("no claude on PATH")
+    real = tmp_path / "real" / "report"
+    real.mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path / "real")
+    targets = [link / "report" / "by-link.md", real / "by-real.md"]
+    turns = iter(targets)
+
+    class AsksToWrite(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers.get("content-length") or 0))
+            if not self.path.startswith("/v1/messages"):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+                return
+            if target := next(turns, None):
+                events = [
+                    {"type": "message_start", "message": {"id": "m1", "type": "message", "role": "assistant", "content": [], "model": "claude-haiku-4-5-20251001", "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}}},
+                    {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": f"toolu_{target.stem}", "name": "Write", "input": {}}},
+                    {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": json.dumps({"file_path": str(target), "content": f"{target.stem}\n"})}},
+                    {"type": "content_block_stop", "index": 0},
+                    {"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": None}, "usage": {"output_tokens": 10}},
+                    {"type": "message_stop"},
+                ]
+            else:
+                events = [
+                    {"type": "message_start", "message": {"id": "m2", "type": "message", "role": "assistant", "content": [], "model": "claude-haiku-4-5-20251001", "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}}},
+                    {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+                    {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "done"}},
+                    {"type": "content_block_stop", "index": 0},
+                    {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 5}},
+                    {"type": "message_stop"},
+                ]
+            body = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    home = tmp_path / "home"
+    home.mkdir()
+    with ThreadingHTTPServer(("127.0.0.1", 0), AsksToWrite) as endpoint:
+        threading.Thread(target=endpoint.serve_forever, daemon=True).start()
+        done = model_runs(tmp_path, "run", "--site", "write-link-check", "--model", "haiku", "--inherit", "nothing", "--unsaved",
+                          "--timeout", "60", "--writes", str(link / "report"), stdin="Write the reports.", limit=90,
+                          env={"CLAUDECODE": "", "CLAUDE_CODE_OAUTH_TOKEN": "", "HOME": str(home), "CLAUDE_CONFIG_DIR": str(home / ".claude"),
+                               "ANTHROPIC_API_KEY": "none", "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{endpoint.server_port}"})
+        endpoint.shutdown()
+    assert done.returncode == 0, done.stderr + done.stdout
+    assert (real / "by-link.md").read_text() == "by-link\n"
+    assert (real / "by-real.md").read_text() == "by-real\n"
+
+
+@pytest.mark.starts_process
 def test_needs_names_the_commands_the_script_runs_and_nothing_it_does_not(tmp_path: Path) -> None:
     """What a host or a test's PATH has to hold: every external command the script runs is in the
     list, and everything in the list is on this machine."""
@@ -746,6 +845,16 @@ def test_pull_appends_the_lines_a_host_has_that_this_log_lacks_and_no_line_twice
     assert [line["id"] for line in lines(tmp_path)] == ["a", "b"]
     call = (tmp_path / "ssh.calls").read_text()
     assert "agent@far" in call and "MODEL_RUNS_LOG" in call and "logs/agent/runs.jsonl" in call, "the same path is read on the host"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_line_cut_off_at_the_logs_end_takes_no_later_run_with_it(tmp_path: Path) -> None:
+    fake_claude(tmp_path, stream(INIT, RESULT))
+    (tmp_path / "runs.jsonl").write_text(stream({"id": "a"}) + '{"id": "cut o')
+    assert model_runs(tmp_path, "run", "--site", "one", *ON_CLAUDE).returncode == 0
+    whole, cut_off, run = (tmp_path / "runs.jsonl").read_text().splitlines()
+    assert cut_off == '{"id": "cut o' and json.loads(run)["site"] == "one"
 
 
 def test_a_line_the_log_holds_is_not_pulled_again_even_past_one_that_cannot_be_read() -> None:
@@ -1034,7 +1143,7 @@ def test_an_agy_run_that_nothing_would_hold_is_refused(tmp_path: Path, monkeypat
 def test_an_agy_run_skips_its_permissions_on_an_isolated_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / "HOST.md").write_text("---\nisolated: true\n---\n")
-    run = launched(tmp_path / "scratch", "--model", "gemini-4-neon", "--permissions", "skip", "--resume", "c-1", "--inherit", "project")
+    run = launched(tmp_path / "scratch", "--model", "gemini-4-neon", "--permissions", "skip", "--resume", "c-1", "--inherit", "project", "--unwaited")
     assert "--dangerously-skip-permissions" in run.argv and run.argv[run.argv.index("--conversation") + 1] == "c-1"
     assert run.cwd is None and "HOME" not in run.env
 

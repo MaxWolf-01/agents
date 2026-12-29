@@ -195,6 +195,7 @@ def test_a_stage_writes_in_its_run_directory_alone_and_runs_no_command_but_gits_
         assert refused(command, stage, within), command
     line = decide.launch(stage, RUN, decide.held(stage, RUN, within), PLACE, "first")
     assert line[line.index("--inherit") + 1] == "nothing"
+    assert "--unwaited" in line, "it waits out an outage, as the readers it waits on do"
 
 
 @pytest.mark.parametrize(("kind", "stage"), STAGES)

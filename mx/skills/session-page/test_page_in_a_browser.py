@@ -36,7 +36,7 @@ from urllib.parse import quote
 import pytest
 
 import browsing
-from session_checks import SESSION, with_write
+from session_checks import SESSION, appended, with_write
 from live_hook import LIVE, PREFIX
 from session_page import PAGE, QUESTIONS, chat_path, chat_record, read_session, render_session, write_page
 
@@ -512,6 +512,29 @@ with sync_playwright() as pw:
         page.click("#open-questions .t-row[data-handle=Q1] .qt")
         out["plain"] = page.evaluate('''(() => { const r = document.querySelector(".d-card").getBoundingClientRect()
           return {left: r.left, right: r.right, shown: document.querySelector(".card:not([hidden])").id} })()''')
+    elif scenario == "early":
+        # a click on a pill while the hub has not answered yet, one once it has, and what the hub then holds
+        import http.server, threading
+        handler = lambda *a, **k: http.server.SimpleHTTPRequestHandler(*a, directory=args["root"], **k)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            context, page = open_page(1280, 900, fresh(server.server_address[1], args["tab"]))
+            page.wait_for_function("!!(document.querySelector('iframe')?.contentWindow?.waitingBatch && window.release)", timeout=60000)  # a function would be called
+            inner = next(f for f in page.frames if f.url.endswith("/" + Path(page_url).name))
+            pick = lambda: inner.evaluate("document.querySelector('.t-row:not(.past) .pill[data-pick=a]').click()")
+            pick()
+            out["early"] = {"saved": page.evaluate("saved"), "said": inner.evaluate("document.getElementById('toast').textContent")}
+            inner.evaluate("note(items()[0])")
+            out["early"]["noting"] = inner.evaluate("noting")
+            page.evaluate("release()")
+            page.wait_for_function("window.restaged", timeout=60000)
+            pick()
+            inner.evaluate("saving")
+            out["later"] = {"saved": page.evaluate("saved"), "said": inner.evaluate("document.getElementById('toast').textContent")}
+            context.close()
+        finally:
+            server.shutdown()
     elif scenario == "files_alone":
         context, page = open_page(1280, 900)
         page.focus("#open-questions")
@@ -634,6 +657,9 @@ with sync_playwright() as pw:
                 toast("A1 was sent without /drops/g.png")
                 out["after_send"] = inner.evaluate("window.waitingBatch()")
                 out["dropped"] = page.evaluate("window.dropped.map((d) => [d.name, d.size])")
+            if args.get("brought"):
+                out["elsewhere"], out["saved"] = page.evaluate("[window.elsewhere, window.saved]")
+                out["batch"] = inner.evaluate("window.waitingBatch()")
             if args.get("went_on"):
                 out["elsewhere"], out["saved"] = page.evaluate("[window.elsewhere, window.saved.at(-1)]")
                 out["followed"] = inner.evaluate('''(tag) => { let to = null
@@ -652,7 +678,7 @@ with sync_playwright() as pw:
                 # and with no hub, where the browser keeps what is staged
                 page.goto(page.url.rsplit("/", 1)[0] + "/" + Path(page_url).name)
                 [own, other] = page.evaluate('''([doc]) => { const key = (s) => "session-page:staged:" + s
-                  const keys = [document.getElementById("session-id").dataset.copy, document.querySelector(".t-on").dataset.to].map(key)
+                  const keys = [document.getElementById("session-id").dataset.session, document.querySelector(".t-on").dataset.to].map(key)
                   localStorage.setItem(keys[0], JSON.stringify(doc)); return keys }''', [args["later"][0][1]])
                 page.reload()
                 page.wait_for_function("(key) => localStorage.getItem(key)", arg=other, timeout=60000)
@@ -951,6 +977,7 @@ with sync_playwright() as pw:
                   said: [...log.querySelectorAll(".said")].filter(seen).map((el) => el.textContent),
                   cur: [...log.querySelectorAll(".cur > button")].filter(seen).map((b) => b.querySelector(".name, .subject").textContent),
                   details: [...log.querySelectorAll(".detail")].filter(seen).length,
+                  took: [...log.querySelectorAll(".step .took")].map((el) => el.textContent),
                   over: [...log.querySelectorAll(".levels, .log-steps :not(pre *)")].filter((el) => seen(el) && el.getBoundingClientRect().right > innerWidth + 1).map((el) => el.outerHTML.slice(0, 200))} })()'''
         page.keyboard.press("l")
         page.wait_for_function("document.querySelector('#log .stretch')", timeout=60000)
@@ -1324,13 +1351,14 @@ def waiting(tmp_path: Path, record: str) -> Path:
     return directory / PAGE
 
 
-def hub_tab(page: Path, kept: dict) -> str:
+def hub_tab(page: Path, kept: dict | None, elsewhere: dict | None = None) -> str:
     """A hub tab as the page meets one, written beside `page`: `hubWaiting` holding `kept`, the staging the hub
     kept for the page earlier, keeping each change, and a send that leaves out the to-do's line, as one restaged while the send was
-    under way would be, and hands the page back the lines it sent, the box's own words after them."""
+    under way would be, and hands the page back the lines it sent, the box's own words after them.
+    `elsewhere` is the staging the hub kept for other sessions' pages, by session."""
     tab = page.parent / "tab.html"
     tab.write_text("""<!doctype html><meta charset="utf-8"><script>
-window.wcCatch = () => {}; window.saved = []; window.dropped = []; window.freed = 0; window.pageFree = () => { window.freed++ }; window.sent = null; window.words = "and go"; window.kept = KEPT; window.elsewhere = {};
+window.wcCatch = () => {}; window.saved = []; window.dropped = []; window.freed = 0; window.pageFree = () => { window.freed++ }; window.sent = null; window.words = "and go"; window.kept = KEPT; window.elsewhere = ELSEWHERE;
 window.hubWaiting = {
   holds: () => true,
   restaged: () => { window.restaged = true },
@@ -1348,7 +1376,7 @@ window.hubWaiting = {
   },
 };
 </script><iframe src="PAGE" style="width: 100%; height: 860px"></iframe>
-""".replace("KEPT", json.dumps(kept)).replace("PAGE", page.name))
+""".replace("KEPT", json.dumps(kept)).replace("ELSEWHERE", json.dumps(elsewhere or {})).replace("PAGE", page.name))
     return tab.name
 
 
@@ -2094,6 +2122,21 @@ def test_an_idle_page_moves_nothing_until_a_turn_is_under_way(rendered: tuple[Pa
 
 
 @pytest.mark.starts_process
+def test_the_log_never_says_sixty_seconds(rendered: tuple[Path, Path], transcript: Path, tmp_path: Path) -> None:
+    page, _ = rendered
+    calls = []
+    for name, ended in (("nearly one", "50:59.700"), ("nearly two", "51:59.700")):
+        calls += [
+            {"type": "assistant", "timestamp": "2026-09-23T01:50:00.000Z",
+             "message": {"content": [{"type": "tool_use", "id": name, "name": "Bash", "input": {"command": name}}]}},
+            {"type": "user", "timestamp": f"2026-09-23T01:{ended}Z",
+             "message": {"content": [{"type": "tool_result", "tool_use_id": name, "content": "ok"}]}}]
+    write_page(read_session(page.parent, appended(transcript, tmp_path / "long.jsonl", *calls)), datetime.now())
+    took = probe(page, "log_keys", width=1400, walk=[["everything", "O O"]])["everything"]["took"]
+    assert {"1m 0s", "2m 0s"} <= {*took}, took
+
+
+@pytest.mark.starts_process
 @pytest.mark.parametrize("width", (1400, 700, 530))
 def test_the_log_shows_three_levels_and_takes_the_keys_to_walk_and_open_its_lines(
     rendered: tuple[Path, Path], transcript: Path, tmp_path: Path, width: int
@@ -2208,6 +2251,32 @@ def test_what_was_staged_on_an_item_that_went_on_to_another_page_is_staged_there
 
 
 @pytest.mark.starts_process
+@pytest.mark.parametrize("kept", [None, {"staged": {"Q1": {"pick": "a"}}, "sent": {}}], ids=["nothing-staged-here", "a-newer-answer-here"])
+def test_what_was_staged_before_the_handoff_is_staged_on_the_page_that_took_the_item_over(tmp_path: Path, kept: dict | None) -> None:
+    """The hub closes a session's page as the session ends, so the page it hands over to is the only one open. Q1 was
+    answered two sessions before, and the page in between, never opened, passed nothing on."""
+    page = waiting(tmp_path, WAITING)
+    directory, between, first = page.parent, page.parent.with_name("b" * 8), page.parent.with_name("c" * 8)
+    (directory / "turns" / "01.md").rename(directory / "turns" / "00.md")
+    (between / "turns").mkdir(parents=True)
+    (between / "turns" / "00.md").write_text("---\ndate: 2026-09-23\n---\n\n# Carried over\n\n## Questions\n\n- [Q1] **Which?**\n  - (a) one\n  - (b) two\n")
+    first.mkdir()
+    (directory / "previous").write_text(f"{between.name}\n")
+    (between / "previous").write_text(f"{first.name}\n")
+    page.write_text(render_session(directory, tmp_path / "transcript.jsonl"))
+    answer, other = {"pick": "b", "note": "and soon"}, {"act": "dismissed"}  # the first session's A1 is no to-do of the one between
+    elsewhere = {between.name: {"staged": {"A1": {"act": "done"}, "Q9": {"note": "settled there"}}, "sent": {}, "said": {}},
+                 first.name: {"staged": {"Q1": answer, "A1": other}, "sent": {}, "said": {}}}
+    seen = probe(page, "framed", root=str(directory), tab=hub_tab(page, kept, elsewhere), brought=True)
+    q1 = answer if kept is None else {"pick": "a"}
+    assert seen["loaded"]["staged"] == ["Q1", "A1"] and seen["loaded"]["badge"] == "2", seen["loaded"]
+    assert seen["saved"][-1]["staged"] == {"Q1": q1, "A1": {"act": "done"}}
+    assert seen["batch"] == ("Q1: b, and soon" if kept is None else "Q1: a") + "\nA1: done"
+    left = {name: doc["staged"] for name, doc in seen["elsewhere"].items()}
+    assert left == {between.name: {"Q9": {"note": "settled there"}}, first.name: {"A1": other}}, "an older answer to Q1 left there would come back once the newer is cleared"
+
+
+@pytest.mark.starts_process
 @pytest.mark.parametrize("width", [1400, 700, 530])
 def test_the_list_of_earlier_sessions_opens_walks_copies_and_closes_by_key_and_says_so_to_the_hub(waiting_page: Path, tmp_path: Path, width: int) -> None:
     """what-a-new-session-is-told-of-earlier-ones: `e` or a click opens it, j and k walk it, Enter opens a session's page,
@@ -2305,6 +2374,26 @@ def test_w_sends_wait_what_for_a_question_and_a_to_do(waiting_page: Path) -> Non
     assert seen["typed"] == "Q1: wait what, the options read the same\nA1: wait what\n\nand go"
     assert seen["sent"] == "Q1: wait what, the options read the same\n\nand go on", seen["sent"]
     assert seen["past"][0]["listed"] == [], "an item the user wants said again was answered nowhere"
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("answers", [True, False], ids=["the hub answers late", "the hub does not answer"])
+def test_a_click_never_replaces_the_staging_the_page_has_not_read(waiting_page: Path, answers: bool) -> None:
+    """A save hands the hub the whole staging, and the hub reloads the page as each turn ends, under a reader who may be
+    answering. So a click before the hub has said what it keeps stages nothing, and says so; and where the hub could not say,
+    nothing is saved over it."""
+    kept = {"staged": {"A1": {"act": "done", "note": "typed an hour ago"}}, "sent": {}}
+    tab = waiting_page.parent / hub_tab(waiting_page, kept)
+    load = "load: async () => ({ ok: true, staged: window.kept }),"
+    assert load in tab.read_text()
+    said = "{ ok: true, staged: window.kept }" if answers else '{ ok: false, error: "it is restarting" }'
+    tab.write_text(tab.read_text().replace(load, f"load: () => new Promise((done) => (window.release = () => done({said}))),"))
+    seen = probe(waiting_page, "early", root=str(waiting_page.parent), tab=tab.name)
+    assert seen["early"] == {"saved": [], "said": "what you staged is still being read", "noting": None}
+    if answers:
+        assert seen["later"]["saved"][-1]["staged"] == kept["staged"] | {"Q1": {"pick": "a"}}
+    else:
+        assert seen["later"]["saved"] == [] and seen["later"]["said"].startswith("not kept: "), seen
 
 
 @pytest.mark.starts_process

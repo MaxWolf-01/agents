@@ -1,6 +1,7 @@
 // `hv talk`: max talks with the hypervisor by voice, about what waits on him.
 
 import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -16,6 +17,7 @@ import { mind } from "./talk/mind.ts";
 import { serve } from "./talk/server.ts";
 import type { Sound } from "./talk/voice.ts";
 import { VOICES } from "./talk/voices.ts";
+import { hearWords, type Words } from "./talk/word.ts";
 
 /** How many of the last talks the page shows. */
 const SHOWN = 10;
@@ -27,8 +29,8 @@ speaks first: the most important thing in your hub's queue, whose own page comes
 ask about it, or say "next", "not now", "show me" or "that's all". What you answer is typed into the session that
 asked, in your own words, and you hear which one that was: "that was not for them" takes it back. What cannot be undone,
 such as a release, is said back to you first and waits for your yes, and so does what may not be meant for the session it
-sounds like. "I'll do that later" puts a thing off until tomorrow, or until the time you say, and "that's done, I called
-them" takes it off as done, in the hub's list as well.
+sounds like. "Not before the first of March" puts a thing off: the hypervisor's window works out until when, and you hear
+the time once the hub's list has it so. "That's done, I called them" takes it off that list as done.
 Ask what is on its radar, which sessions are blocked, or for a session's code, by which you can also name one. Questions
 are looked up in the hypervisor's memory, the page, the files and the diffs, whether or not its window runs. An idea, an
 order or thinking aloud goes to that window in your words, and it starts for it.
@@ -83,9 +85,10 @@ if (import.meta.main) {
 	const pageOf = (href: string, peer?: string) => (href.startsWith("file://") ? `${hubUrl}${peer === undefined ? "" : `/h/${encodeURIComponent(peer)}`}/f${new URL(href).pathname}` : href);
 
 	const talks = path.join(store, "talks");
+	const words: Words = new EventEmitter();
 	const begin = (sound: Sound, screen: Screen) => {
 		const past = memoryOf(talks, Date.now());
-		return startTalk({ hub, store, tell, mind: thinks, voice, prompt, pageOf, decide: (state) => decide(state, { key }), log: logTo(past.file), past }, sound, screen);
+		return startTalk({ hub, store, tell, words, mind: thinks, voice, prompt, pageOf, decide: (state) => decide(state, { key }), log: logTo(past.file), past }, sound, screen);
 	};
 	const served = await serve({
 		port: Number(values.port),
@@ -94,6 +97,7 @@ if (import.meta.main) {
 		past: () => ({ dir: talks, talks: pastTalks(talks, SHOWN) }),
 		begin,
 	}).catch((error) => fail(error.code === "EADDRINUSE" ? `port ${values.port} is taken, by another hv talk where one runs: http://127.0.0.1:${values.port}/` : error.message));
+	const hearing = await hearWords(store, words);
 	const url = `${served.url}${values.try ? "?try" : ""}`;
 	console.log(`The talk is at ${url}; ctrl+c ends it.`);
 	if (!values["no-open"]) spawn("xdg-open", [url], { stdio: "ignore", detached: true }).on("error", () => console.error("open it in a browser")).unref();
@@ -101,6 +105,7 @@ if (import.meta.main) {
 		process.once(signal, async () => {
 			await served.close();
 			thinks.close();
+			hearing.close();
 			process.exit(0);
 		});
 }

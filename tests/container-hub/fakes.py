@@ -132,6 +132,17 @@ def moved(home: Path, **extra: str) -> dict[str, str]:
     return {**env, "HOME": str(home), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "PATH": f"{BIN}:{env['PATH']}", **extra}
 
 
+@cache
+def outside_tmux() -> int:
+    """The pid of a process no pane started, wherever this test runs."""
+    held.append(subprocess.Popen(["cat"], stdin=subprocess.PIPE, env={"PATH": os.environ["PATH"]}))
+    return held[-1].pid
+
+
+held = []
+"""Processes that end with the test, which holds their stdin."""
+
+
 def scrubbed(home: Path, **extra: str) -> dict[str, str]:
     """`moved`, for what starts the scripts under it, each by uv."""
     return {**moved(home), **{k: v for k, v in uv_dirs().items() if v}, **extra}
@@ -210,7 +221,7 @@ def newer_mx(home: Path) -> Path:
     """An mx installed under `home`, newer than any release, each of whose files a hub might take for its own fails or
     says otherwise."""
     newer = home / ".claude/plugins/cache/market/mx/99.0.0"
-    for script in ("skills/tracker/tracker.py", "bin/tracker"):
+    for script in ("skills/tracker/tracker.py", "skills/tracker/tracker_data.py", "bin/tracker"):
         page(newer / script, "#!/bin/sh\nexit 1\n").chmod(0o755)
     for module in ("session-page/session_page.py", "handoff/checkpoint.py"):
         page(newer / "skills" / module, "raise RuntimeError('the installed mx')\n")
@@ -749,7 +760,7 @@ def diffview_page(root: Path, *paths: str) -> str:
 
 def tracker_data(agent: Path) -> dict:
     """What `tracker data` prints in an agent directory's repo, by the tracker's own rules."""
-    import tracker as tr  # on the path of the Python tests alone
+    import ticket_files as tr  # on the path of the Python tests alone
 
     root = (agent / "tickets").resolve()
     if not root.is_dir():

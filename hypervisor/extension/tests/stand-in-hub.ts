@@ -45,7 +45,7 @@ export async function standInHub(t: TestContext, answers: Record<string, object>
 		server.close();
 		rmSync(dir, { recursive: true, force: true });
 	});
-	const [waiting, judge, act] = queueTools({ socket }, store, clock);
+	const [waiting, judge, act, tellTalk] = queueTools({ socket }, store, clock);
 	const call = (tool: typeof waiting, params: object) => tool.execute("call", params as never, undefined, undefined, undefined as never).then(resultText);
 	return {
 		config: { socket },
@@ -59,6 +59,7 @@ export async function standInHub(t: TestContext, answers: Record<string, object>
 		hangUp: (address = "/events") => at(address).forEach((stream) => stream.end()),
 		waiting: (params = {}) => call(waiting, params),
 		act: (params: object) => call(act, params),
+		tellTalk: (params: object) => call(tellTalk, params),
 		judge: (...judgments: object[]) => call(judge, { judgments }),
 		file: () => JSON.parse(readFileSync(path.join(store, "judgments.json"), "utf8")) as Record<string, Record<string, unknown>>,
 	};

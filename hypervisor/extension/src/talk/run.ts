@@ -9,6 +9,7 @@ import type { Mind } from "./mind.ts";
 import type { Sound, Voice, VoiceLine } from "./voice.ts";
 import { type Memory, recollect } from "./talks.ts";
 import { toTell } from "./waiting.ts";
+import type { Word, Words } from "./word.ts";
 
 /** What the page is told, beside the sound. */
 export interface Screen {
@@ -40,6 +41,8 @@ export interface TalkConfig {
 	store: string;
 	/** Gives the hypervisor's window what is for it: what he says to it, a word on his life, or an answer that did not arrive. What `waits` it reads when it next looks. */
 	tell(text: string, waits?: boolean): Promise<void>;
+	/** What the hypervisor's window says in the talk. */
+	words?: Words;
 	past?: Memory;
 	mind: Mind;
 	voice: Voice;
@@ -126,7 +129,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 
 	let logged = "";
 	/** The hub sends the whole queue at every change on its hosts, and the ages in it always differ. */
-	const isNews = (waiting: Waiting[], away: string[] = []) => logged !== (logged = [...waiting.map(({ id, version }) => `${id} ${version}`), "off", ...away].join());
+	const isNews = (waiting: Waiting[], away: Record<string, string> = {}) => logged !== (logged = [...waiting.map(({ id, version }) => `${id} ${version}`), "off", ...Object.entries(away).flat()].join());
 	const dispatch = (event: Event) => {
 		if (event.type === "waiting" ? isNews(event.items, event.away) : event.type !== "tick") log({ event });
 		let effects: Effect[];
@@ -205,7 +208,11 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 			case "deliver": {
 				const { answer } = effect;
 				const id = answer.item;
-				const send = () => (answer.done ? act(config.hub, answer.takesBack ? { id, act: "take-back" } : { id, act: "done", word: answer.words }) : deliver(config.hub, config.tell, items.get(id), answer));
+				const send = async () => {
+					if (answer.takesBack && (answer.done || (answer.later && state.away[id]))) return void (await act(config.hub, { id, act: "take-back" }));
+					if (answer.done) return void (await act(config.hub, { id, act: "done", word: answer.words }));
+					return deliver(config.hub, config.tell, items.get(id), answer);
+				};
 				return inTurn(id, () =>
 					send().then(
 						() => {
@@ -222,15 +229,13 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 					),
 				);
 			}
-			case "act": {
-				const { asked } = effect;
-				return inTurn(asked.id, () =>
-					act(config.hub, asked).then(
-						(mark) => dispatch({ type: "acted", asked, until: mark?.until }),
-						(error: Error) => dispatch({ type: "unacted", asked, why: error.message, late: (error.cause as { past_deadline?: number } | undefined)?.past_deadline !== undefined }),
+			case "skip":
+				return inTurn(effect.item, () =>
+					act(config.hub, { id: effect.item, act: "skip" }).then(
+						() => {},
+						(error: Error) => log({ refused: effect.item, why: error.message }),
 					),
 				);
-			}
 			case "ask": {
 				const about = itemOf(state, effect.item);
 				const said = state.lines.slice(-HISTORY).map(({ who, text }) => ({ who, text }));
@@ -325,6 +330,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 	const end = async (farewell: boolean) => {
 		clearTimeout(timer);
 		following.abort();
+		config.words?.off("word", onWord);
 		// The last word may need a line of its own: an answer that did not arrive after he hung up.
 		if (farewell) await Promise.race([opening, new Promise((late) => setTimeout(late, FAREWELL_MS))]);
 		running = false;
@@ -336,7 +342,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 		screen.hangup();
 		while (underWay.size) await Promise.all(underWay.values());
 		for (const { answer, why } of state.unsent) {
-			await config.tell(`max ${answer.takesBack ? "took back what he had answered to" : "answered"} "${nameOf(answer.item)}" (${answer.item}) aloud, and ${answer.takesBack ? "that " : "it "}did not reach its session: ${why}. His words: "${answer.words}"`).catch(() => {});
+			await config.tell(`max ${answer.takesBack ? "took back what he had answered to" : answer.later ? "put off" : "answered"} "${nameOf(answer.item)}" (${answer.item}) aloud, and ${answer.takesBack ? "that " : "it "}did not reach ${answer.later ? "you" : "its session"}: ${why}. His words: "${answer.words}"`).catch(() => {});
 		}
 		const last = view();
 		log({ over: last });
@@ -346,6 +352,8 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 		ended.resolve(last);
 	};
 
+	const onWord = ({ item, text }: Word) => dispatch({ type: "word", item, text });
+	config.words?.on("word", onWord);
 	followQueue(
 		config.hub,
 		config.store,
@@ -356,7 +364,7 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 			const order = waits.map(({ id }) => id);
 			sessions = overview(queue.sessions, order);
 			config.mind.see(queue.sessions, order, past?.recollection ?? "");
-			dispatch({ type: "waiting", items: waits, away: queue.away.map(({ id }) => id) });
+			dispatch({ type: "waiting", items: waits, away: Object.fromEntries(queue.away.map(({ id, away }) => [id, away!])) });
 		},
 		(error) => {
 			trouble = `What waits on you could not be read: ${(error as Error).message}`;

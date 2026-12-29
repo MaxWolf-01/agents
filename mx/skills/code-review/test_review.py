@@ -29,7 +29,9 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -289,6 +291,8 @@ def test_a_reviewer_is_launched_with_none_of_the_callers_setup_and_writes_only_b
     assert [value for flag, value in zip(launched, launched[1:]) if flag == "--writes"] == [str(one.dir)]
     assert (value(launched, "--model"), value(launched, "--effort")) == (one.runs[name].model, one.runs[name].effort)
     assert "--short-cache" in launched, "a reviewer writes its cache at the 5-minute rate"
+    assert "--unwaited" not in launched, "somebody waits for it"
+    assert "--unwaited" in review.launch(a_review(unattended=True), name)[1], "it waits out an outage as its caller does"
     assert [value(launched, flag) for flag in ("--site", "--ticket", "--axis", "--range")] == ["review", "lamp-presets", name, one.range]
     assert value(review.launch(a_review(built="lamp-shade"), name)[1], "--ticket") == "lamp-shade"
     assert (value(launched, "--kind"), value(launched, "--because")) == ("check", "first")
@@ -746,7 +750,8 @@ def test_a_checkout_git_no_longer_knows_blocks_no_review(repo):
 
 @pytest.mark.starts_process
 def test_a_reviewer_starts_from_none_of_the_callers_setup_at_the_tables_effort(repo):
-    assert run(repo, "--reviewers", "read", "--model", "opus").returncode == 0
+    retries = {"MX_SPAWNED": "1", "FAKE_RUNS": "echo $CLAUDE_CODE_RETRY_WATCHDOG"}
+    assert run(repo, "--reviewers", "read", "--model", "opus", **retries).returncode == 0
     argv = launched(repo)
     assert value(argv, "--setting-sources") == ""
     assert {"--strict-mcp-config", "--disable-slash-commands"} <= set(argv)
@@ -756,6 +761,7 @@ def test_a_reviewer_starts_from_none_of_the_callers_setup_at_the_tables_effort(r
     assert set(value(argv, "--tools").split(",")) == {"Read", "Grep", "Glob", "Bash", "Edit", "Write"}
     assert (value(argv, "--model"), value(argv, "--effort")) == ("opus", "high")
     assert Path(f"{argv_file(repo)}.cache").read_text() == "1\n", "a reviewer writes its cache at the 5-minute rate"
+    assert Path(f"{argv_file(repo)}.ran").read_text() == "1\n", "asked for by an unattended session, it waits out an outage"
 
 
 # ticket-file-contract#P4: what --spec reads
@@ -917,6 +923,81 @@ def test_a_review_on_a_gemini_model_says_that_read_judges_the_tests(repo):
     assert done.stdout.split() == [str(review_dir(repo) / "read.md")]
     assert (logged(repo)["read"]["model"], logged(repo)["read"]["effort"]) == ("gemini-4-neon", "low")
     assert "TEST-SMELLS.md" in (review_dir(repo) / "prompts" / "read.md").read_text()
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_claude_review_from_a_linked_home_writes_both_reports_and_exits_0(repo):
+    """Drives the claude on PATH from a home whose `.local` is a link, as `agy_worker.sh` builds it, against a local
+    endpoint that asks each reviewer to write the report path its prompt names."""
+    if shutil.which("claude") is None:
+        pytest.skip("no claude on PATH")
+    real_home = repo.parent / "real-home"
+    (real_home / ".local" / "state").mkdir(parents=True)
+    agy_home = repo.parent / "agy-home"
+    agy_home.mkdir()
+    (agy_home / ".local").symlink_to(real_home / ".local")
+
+    class WritesPromptReport(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
+            if not self.path.startswith("/v1/messages"):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+                return
+            messages = body.get("messages", [])
+            has_result = any(isinstance(b, dict) and b.get("type") == "tool_result"
+                             for m in messages if isinstance(m.get("content"), list) for b in m["content"])
+            first = messages[0]["content"] if messages else ""
+            prompt_text = first if isinstance(first, str) else " ".join(b.get("text", "") for b in first if isinstance(b, dict))
+            match = re.search(r"Your report is `([^`]+)`", prompt_text)
+            if not has_result and match:
+                report_path = match.group(1)
+                events = [
+                    {"type": "message_start", "message": {"id": "m1", "type": "message", "role": "assistant", "content": [], "model": "claude-haiku-4-5-20251001", "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}}},
+                    {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "toolu_report", "name": "Write", "input": {}}},
+                    {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": json.dumps({"file_path": report_path, "content": "# Report\n"})}},
+                    {"type": "content_block_stop", "index": 0},
+                    {"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": None}, "usage": {"output_tokens": 10}},
+                    {"type": "message_stop"},
+                ]
+            else:
+                events = [
+                    {"type": "message_start", "message": {"id": "m2", "type": "message", "role": "assistant", "content": [], "model": "claude-haiku-4-5-20251001", "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}}},
+                    {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+                    {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Done."}},
+                    {"type": "content_block_stop", "index": 0},
+                    {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 5}},
+                    {"type": "message_stop"},
+                ]
+            data = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.send_header("content-length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    env = {**os.environ, "HOME": str(agy_home), "CLAUDE_CONFIG_DIR": str(real_home / ".claude"),
+           "CLAUDECODE": "", "CLAUDE_CODE_OAUTH_TOKEN": "", "MODEL_RUNS_LOG": str(repo.parent / "runs.jsonl"),
+           "ANTHROPIC_API_KEY": "none"}
+    env.pop("XDG_STATE_HOME", None)
+    with ThreadingHTTPServer(("127.0.0.1", 0), WritesPromptReport) as endpoint:
+        threading.Thread(target=endpoint.serve_forever, daemon=True).start()
+        env["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{endpoint.server_port}"
+        done = subprocess.run([str(REVIEW), "main~1", "--reviewers", "read,tests", "--model", "haiku", "--effort", "low"],
+                              cwd=repo, env=env, capture_output=True, text=True, timeout=90)
+        endpoint.shutdown()
+
+    span = f"{short(repo, 'main~1')}..{short(repo, 'HEAD')}"
+    expected = agy_home / ".local" / "state" / "mx" / "reviews" / str(repo).replace("/", "-") / span
+    assert done.returncode == 0, done.stderr + done.stdout
+    assert done.stdout.split() == [str(expected / "read.md"), str(expected / "tests.md")]
+    assert (expected / "read.md").read_text() == "# Report\n"
+    assert (expected / "tests.md").read_text() == "# Report\n"
 
 
 if __name__ == "__main__":
