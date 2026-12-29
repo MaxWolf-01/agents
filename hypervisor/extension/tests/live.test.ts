@@ -102,6 +102,10 @@ test("what starts to wait in max's hub reaches the hypervisor as a report, whose
 		await ends("error");
 		assert.equal(ranking().running, false);
 		assert.ok(await until(() => ranking().next === ranking().last + 3000));
+		await inbox(hub.store).post({ at: "", from: "what waits on max", text: "now", ping: true });
+		assert.ok(await until(() => ranking().running, 10_000));
+		await ends("aborted");
+		assert.ok(await until(() => ranking().next === ranking().last + 3000), "one Escape broke off");
 		// One max asks for, whose turn pi tried again after an error, is not made up for.
 		await inbox(hub.store).post({ at: "", from: "what waits on max", text: "now", ping: true });
 		assert.ok(await until(() => ranking().running, 10_000));
@@ -301,7 +305,7 @@ test("hv starts pi in tmux with this extension, on the profile, its turns cached
 
 		// A window that tmux-resurrect brought back after a reboot holds a shell: the same TUI starts in it.
 		const respawned = ["respawn-window", "-k", "-t", "=hypervisor:=hv", ...started.slice(started.indexOf("-c"))];
-		for (const [args, message] of [[["tell", "--ping", "needs max"], []], [[], []], [["explore", "3", "papers"], ["/explore 3 papers"]]]) {
+		for (const [args, message] of [[["tell", "--ping", "needs max"], []], [["rank"], []], [[], []], [["explore", "3", "papers"], ["/explore 3 papers"]]]) {
 			windowOf(SHELL);
 			assert.equal(spawnSync(hv, args, { env, cwd: at, encoding: "utf8" }).status, 0);
 			assert.deepEqual(starts(), [[...respawned, ...message]]);

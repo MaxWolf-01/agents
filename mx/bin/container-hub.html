@@ -216,7 +216,7 @@
   #hypervisor-off { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 6px 9px; border: 1px solid var(--accent-2);
     border-radius: var(--radius); font: 12px/1.45 var(--font-mono); color: var(--accent-2); cursor: pointer; }
   #hypervisor-off[hidden] { display: none; }
-  #hypervisor-off b { margin-left: auto; font-weight: 600; }
+  #hypervisor-off b { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; font-weight: 600; }
   #hypervisor-off:hover { background: var(--wash); }
   #hypervisor-off:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   #hypervisor-off:disabled { cursor: default; color: var(--muted); border-color: var(--edge); background: none; }
@@ -897,7 +897,7 @@
     .q-pill .n { opacity: 0.75; }
     .q-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 1em; margin-bottom: 14px; }
     .q-does { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
-    .q-where { display: flex; flex-wrap: wrap; gap: 6px; margin-right: 8px; }
+    .q-where { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 8px; }
     .q-ring { transform: rotate(-90deg); stroke-width: 2.5; stroke-linecap: butt; }
     .q-ring circle { stroke: var(--edge); }
     .q-ring .full { stroke: var(--accent); }
@@ -3572,7 +3572,10 @@ const textOf = (markup) => Object.assign(document.createElement("div"), { innerH
 // The appointments of the next two days still ahead, at their time, apart from what is ranked.
 const appointments = () => (read.life?.items ?? []).filter((l) => l.at && l.at > now() - 15 * MIN).sort((a, b) => a.at - b.at);
 
-const queueShown = (all) => all.filter((i) => !i.away && (!Q.project || i.project === Q.project)).sort(byPlace);
+// The project the list is held to, while anything of it waits.
+const heldTo = (all) => (all.some((i) => !i.away && i.project === Q.project) ? Q.project : "");
+const queueShown = (all) => { const p = heldTo(all); return all.filter((i) => !i.away && (!p || i.project === p)).sort(byPlace); };
+const unrankedIn = (list) => list.filter((i) => !i.judgment).length;
 const nextOf = (list) => list.filter((i) => quadrantOf(i.place) < 3).sort((a, b) => a.skipped - b.skipped).slice(0, NEXT_FEW);
 
 // ---- words
@@ -3585,7 +3588,7 @@ const dayTime = (t) => { const d = new Date(t * 1000); return `${d.toDateString(
 // A time an item is put off to: its day only where that is another, its date from a week on.
 const atQ = (t) => { const d = new Date(t * 1000), today = d.toDateString() === new Date().toDateString();
   return `${today ? "" : `${d.toLocaleDateString([], { weekday: "short", ...(t - now() > 6 * 86400 && { day: "numeric", month: "short" }) })} `}${clock(d)}`; };
-const gradeTip = (i) => (i.placed ? `placed here by you; 0 puts it where ${i.judgment ? "its judgment has it" : "it was, unjudged"}`
+const gradeTip = (i) => (i.placed ? `placed here by you; 0 puts it where ${i.judgment ? "its judgment has it" : "it was, not ranked yet"}`
   : i.judgment ? `urgent ${i.judgment.urgent} of 3, important ${i.judgment.important} of 3${i.judgment.why ? `: ${i.judgment.why}` : ""}`
   : "not ranked yet: 1 to 4 places it");
 
@@ -3602,6 +3605,7 @@ const QUEUE_ICONS = {
   open: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   plan: '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
   next: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  start: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
   step: '<path d="m9 18 6-6-6-6"/>',
   back: '<path d="m15 18-6-6 6-6"/>',
   skip: '<path d="M5 4v16l10-8z"/><path d="M19 5v14"/>',
@@ -3891,32 +3895,36 @@ addEventListener("blur", keysOff);
 
 // The ranking of what waits, which places every item: a ring that fills from one to the time the next may run, when that is,
 // and a press that has it run now, which starts what ranks where it is off.
-function rankButton(all) {
+function rankButton() {
   const r = read.ranking;
   if (!r) return null;
-  const { state = "", full, label = "rank", when, tip } = rankingShown(r, all.filter((i) => !i.judgment && !i.away).length);
+  const { state = "", full, label = "rank", when, tip } = rankingShown(r);
   const ring = `<svg class="i q-ring" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/>${full ? `<circle class="full" cx="8" cy="8" r="6.5" pathLength="100" stroke-dasharray="${full * 100} 100"/>` : ""}</svg>`;
   return qel("button", { className: "q-btn q-rank", dataset: { state }, title: tip, html: `${ring}<span>${label}</span>`, onclick: rankNow },
     when && qel("span", { className: "q-due" }, when), qk("n"));
 }
-function rankingShown(r, fresh) {
+function rankingShown(r) {
   if (r.running) return { state: "running", full: 1, label: "ranking", tip: "What waits on you is being ranked." };
   if (asking(r)) return { state: "running", full: 0, label: "asked", tip: r.on ? "The hypervisor is asked to rank." : "The hypervisor starts, and ranks." };
   const last = r.last ? ` The last ranking was ${agoQ(r.last)} ago.` : "";
   if (!r.on) return { state: "off", full: 0, when: "hypervisor off", tip: `The hypervisor is off, so nothing is ranked. A press starts it, and it ranks.${last}` };
   const full = r.last ? Math.min(1, (now() - r.last) / r.every) : 1;
-  if (!r.next) return { full, when: "nothing new", tip: `Ranks what waits again, though nothing came since.${last}` };
+  if (!r.next) return { full, tip: `Ranks what waits again. No ranking is due, since nothing came that wants one.${last}` };
   const [when, then] = r.next > now() ? [untilQ(r.next), `at ${clock(new Date(r.next * 1000))}`] : ["now", "within moments"];
-  return { full, when, tip: `Ranks what waits now, ${fresh} not ranked yet, rather than ${then}.${last}` };
+  return { full, when, tip: `Ranks what waits now, rather than ${then}.${last}` };
 }
 // What ranks being off shows on the rail, whatever is open, and a press there starts it.
 function drawOff() {
   const r = read.ranking, b = $("hypervisor-off");
+  if (r && Q.asked) { // what a press started and has ended since will not rank
+    if (r.on) Q.asked.on = true;
+    else if (Q.asked.on) Q.asked = null;
+  }
   b.hidden = !r || r.on;
   if (b.hidden || b.dataset.starts === String(asking(r))) return;
   b.dataset.starts = b.disabled = asking(r);
   b.title = b.disabled ? "" : "nothing is ranked while it is off; a press starts it in its tmux window, and it ranks";
-  b.innerHTML = b.disabled ? "<span>hypervisor starts</span>" : "<span>hypervisor off</span><b>start</b>";
+  b.innerHTML = b.disabled ? "<span>hypervisor starts</span>" : `<span>hypervisor off</span><b>${qIcon("start")}start</b>`;
 }
 $("hypervisor-off").onclick = () => rankNow();
 // A ranking asked for shows so until it begins, or for a minute where none does.
@@ -3926,7 +3934,7 @@ async function rankNow() {
   const r = read.ranking;
   if (!r) return;
   if (r.running || asking(r)) return note("a ranking is under way");
-  const press = Q.asked = { at: now(), last: r.last };
+  const press = Q.asked = { at: now(), last: r.last, on: r.on };
   drawQueue(true);
   const a = await post(r.host, "/api/rank", {});
   if (a.ok) return;
@@ -3936,17 +3944,17 @@ async function rankNow() {
 }
 
 // The line over the list, in either view: what it is and how much waits, then every control of the list as a whole.
-function overList(all, title, says, swap, filter) {
+function overList(all, title, says, swap) {
   return qel("div", { className: "q-top" }, qel("div", {}, qel("h2", {}, title), qel("p", { className: "q" }, says)),
-    qel("div", { className: "q-does" }, filter, rankButton(all), swap));
+    qel("div", { className: "q-does" }, rankButton(), whereFilter(all), swap));
 }
 function whereFilter(all) {
-  const live = all.filter((i) => !i.away), projects = [...new Set(live.map((i) => i.project))].sort();
+  const live = all.filter((i) => !i.away), held = heldTo(all), projects = [...new Set(live.map((i) => i.project))].sort();
   if (projects.length < 2) return null;
   const pill = (on, label, title, set, count) => qel("button", { className: `q-pill${on ? " on" : ""}`, title, onclick: () => { set(); drawQueue(true); } },
     label, qel("span", { className: "n" }, ` ${count}`));
-  return qel("div", { className: "q-where" }, projects.map((p) => pill(Q.project === p, p, Q.project === p ? "every project and source again" : `only what ${p} holds`,
-    () => { Q.project = Q.project === p ? "" : p; }, live.filter((i) => i.project === p).length)));
+  return qel("div", { className: "q-where" }, projects.map((p) => pill(held === p, p, held === p ? "every project and source again" : `only what ${p} holds`,
+    () => { Q.project = held === p ? "" : p; }, live.filter((i) => i.project === p).length)));
 }
 
 const awayWords = (i) => (i.act === "later" ? `until ${atQ(i.until)}`
@@ -3988,9 +3996,9 @@ let queued = []; // the items as the last render built them, which the home's en
 const queueHolds = () => queued.length > 0 || appointments().length > 0;
 function queueEntry(h, picked) {
   if (!queueHolds()) return [];
-  const list = queueShown(queued), next = nextOf(list), judged = list.filter((i) => i.place).length;
+  const list = queueShown(queued), next = nextOf(list), ranked = list.length - unrankedIn(list);
   return [h("button", { className: `queue-entry${picked ? " current" : ""}`,
-    title: `${list.length} wait on you, ${judged} of them judged: the few to start now first, the rest one key away. ctrl+alt+space opens it over any view`,
+    title: `${list.length} wait on you, ${ranked} of them ranked: the few to start now first, the rest one key away. ctrl+alt+space opens it over any view`,
     onclick: () => { homeProject = QUEUE; localStorage.setItem("hub:home:project", QUEUE); render(); } },
   h("span", { textContent: "waiting on you" }),
   h("span", { className: next.length ? "q new" : "q", textContent: next.length ? `${next.length} now · ${list.length}` : String(list.length || "") })),
@@ -4014,7 +4022,7 @@ queueRoot.addEventListener("keydown", (e) => listKeys(e, rootList, { field: () =
 // The next view: the few judged worth starting now, each with why and its first step, the one in hand open; the rest
 // are the plan's, one key away.
 function nextView(all, focusRoot, { after } = {}) {
-  const list = queueShown(all), next = nextOf(list), rest = list.length - next.length, unjudged = list.filter((i) => !i.place).length;
+  const list = queueShown(all), next = nextOf(list), rest = list.length - next.length, unranked = unrankedIn(list);
   if (!next.some((i) => i.id === Q.sel)) Q.sel = next[0]?.id ?? null;
   const card = (i) => {
     const on = i.id === Q.sel;
@@ -4024,12 +4032,12 @@ function nextView(all, focusRoot, { after } = {}) {
       markOf(i), qel("span", { className: "q-crow-text" }, itemHead(i, "h3")), on && qk("j k")),
       on && answerer(i, { after }));
   };
-  return [overList(all, "waiting on you", next.length ? `${next.length} to start now${rest ? `, ${rest} more in the plan` : ""}${unjudged ? `, ${unjudged} not ranked yet` : ""}`
-    : `${list.length} wait, ${unjudged} of them not ranked yet`,
+  return [overList(all, "waiting on you", next.length ? `${next.length} to start now${rest ? `, ${rest} more in the plan` : ""}${unranked ? `, ${unranked} not ranked yet` : ""}`
+    : `${list.length} wait, ${unranked} of them not ranked yet`,
   qbutton("plan", "plan", "every item on the urgent × important matrix, where you place an item or let it go", () => queueView("plan"), { key: "p" })),
   appointmentStrip(), ...failedLines(),
   next.length ? qel("div", { className: "q-cards" }, next.map(card))
-    : qel("p", { className: "q-empty" }, list.length ? "Nothing judged is worth starting now. The plan holds the rest: place an item there to bring it here." : "Nothing waits on you."),
+    : qel("p", { className: "q-empty" }, list.length ? "Nothing ranked is worth starting now. The plan holds the rest: place an item there to bring it here." : "Nothing waits on you."),
   awayLine(all)];
 }
 
@@ -4056,16 +4064,16 @@ function planView(all, focusRoot, { after } = {}) {
         qk(String(q + 1)), qel("span", { className: "qd-sum" }, here.length ? String(here.length) : "")),
       here.map(row));
   };
-  const unjudged = list.filter((x) => !x.place);
-  return [overList(all, "plan", `${list.length} wait on you${unjudged.length ? `, ${unjudged.length} not ranked yet` : ""}`,
-    qbutton("next", "next", "the few to start now, each with why and its first step", () => queueView("next"), { key: "p" }), whereFilter(all)),
+  const unplaced = list.filter((x) => !x.place), unranked = unrankedIn(list);
+  return [overList(all, "plan", `${list.length} wait on you${unranked ? `, ${unranked} not ranked yet` : ""}`,
+    qbutton("next", "next", "the few to start now, each with why and its first step", () => queueView("next"), { key: "p" })),
   ...failedLines(),
   qel("div", { className: "qd-body" },
     qel("div", {},
       qel("div", { className: "qd-grid" }, QUADRANTS.map(quad)),
-      unjudged.length ? qel("section", { className: "qd-unjudged", ...drop(null) },
+      unplaced.length ? qel("section", { className: "qd-unjudged", ...drop(null) },
         qel("h3", { className: "q", title: "what came since the last ranking: 1 to 4 places the highlighted one" }, qel("span", { className: "qd-name" }, "not ranked yet"),
-          qel("span", { className: "qd-sum" }, String(unjudged.length))), unjudged.map(row)) : null),
+          qel("span", { className: "qd-sum" }, String(unplaced.length))), unplaced.map(row)) : null),
     qel("div", { className: "q-hand" }, i ? [itemHead(i, "h3"), answerer(i, { after })] : qel("p", { className: "q-empty" }, list.length ? "" : "Nothing waits on you."),
       awayLine(all)))];
 }

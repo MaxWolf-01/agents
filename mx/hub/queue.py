@@ -38,7 +38,7 @@ columns)."""
 
 
 class Queue:
-    """The judgments of what waits on the user, and the life items."""
+    """The judgments of what waits on the user, the ranking that writes them, and the life items."""
 
     def __init__(self, disk: Disk, kept: Kept, *, clock, judgments: Path | None, rank: str, lifelog: tuple[str, ...]):
         self.disk, self.kept, self.clock = disk, kept, clock

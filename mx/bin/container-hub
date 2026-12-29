@@ -462,7 +462,7 @@ class Args:
     to 3, why the item sits there, and the first small step to start it with. An item's id is <unit key>/<handle> for
     a session's question or to-do, and life/<id> for a life item as /api/hub lists it. It judges the items of every
     host a hub tab shows, so give it on one host. The hub reads it again as it changes; an item it does not judge the
-    tab shows as unjudged."""
+    tab shows as not ranked yet."""
     rank: str = ""
     """The command, as a shell would split it, that has what waits on the user ranked now, starting what ranks where it is
     off, and returns at once; a press in the hub tab's queue runs it, and with none the tab has no button for it. How the

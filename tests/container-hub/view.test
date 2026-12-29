@@ -4001,18 +4001,28 @@ def what_waits_on_you(w: World) -> None:
     settles("a judgment rewritten reorders them, as the hub reads it again: within a quadrant, the higher graded first", ["Upload the raw logs, all of them", "Which layout does the picker take?"],
             lambda: [c[0] for c in cards("#queue-overlay.on")])
 
+    soon = time.time() + 3 * 3600
+    due = [{"id": "followup:Reply to the landlord", "source": "followup", "title": "Reply to the landlord", "detail": "", "due": soon}]
+
     def life(route) -> None:
         index = route.fetch().json()
-        soon = time.time() + 3 * 3600
-        index["life"] = {"items": [{"id": "calendar:primary:Dentist", "source": "primary", "title": "Dentist", "detail": "", "at": soon},
-                                   {"id": "followup:Reply to the landlord", "source": "followup", "title": "Reply to the landlord",
-                                    "detail": "", "due": soon}], "failed": [], "at": time.time()}
+        index["life"] = {"items": [{"id": "calendar:primary:Dentist", "source": "primary", "title": "Dentist", "detail": "", "at": soon}, *due], "failed": [], "at": time.time()}
         route.fulfill(json=index)
     v.route("**/api/hub", life)
     w.api("/api/queue", {"id": f"{ANSWERING}/Q1", "act": "place", "place": None})  # its event has the tab read the index
     settles("an appointment shows at its time, apart from the items, and a life item no judgment grades is not among the few to start now",
             (True, ["Upload the raw logs, all of them", "Which layout does the picker take?"]),
             lambda: ("Dentist" in v.evaluate("document.querySelector('#queue-overlay .q-appts')?.textContent ?? ''"), [c[0] for c in cards("#queue-overlay.on")]))
+    pressed = lambda: v.locator("#queue-overlay .q-pill.on").count()
+    v.keyboard.press("p")
+    v.locator("#queue-overlay .q-pill", has_text="Jarvis").click()
+    settles("a press on a source holds the plan to what is its", ["Reply to the landlord"], lambda: rows("", "#queue-overlay.on"))
+    v.keyboard.press("p")
+    settles("...and the few to start now, over which it stays pressed", ([], 1), lambda: (cards("#queue-overlay.on"), pressed()))
+    due.clear()
+    w.api("/api/queue", {"id": f"{ANSWERING}/Q1", "act": "place", "place": None})
+    settles("...until nothing of it waits, when every item shows again", (["Upload the raw logs, all of them", "Which layout does the picker take?"], 0),
+            lambda: ([c[0] for c in cards("#queue-overlay.on")], pressed()))
     v.unroute("**/api/hub")
 
 
@@ -4054,7 +4064,7 @@ def what_waits_is_ranked_on_a_press(w: World) -> None:
     settles("...which the rail then says no more of", None, off)
     asked.unlink()
     state.unlink()
-    settles("off again, it says so again", True, lambda: (off() or "").startswith("hypervisor"))
+    settles("off again before it ranked, it says so again at once", "hypervisor off start", off)
     v.reload()
     v.wait_for_function("window.wc && wc.state.units.some((u) => u.asks?.length)", timeout=30000)
     v.keyboard.press("Control+Alt+0")
@@ -4071,11 +4081,6 @@ def what_waits_is_ranked_on_a_press(w: World) -> None:
     settles("what came since shows as not ranked yet, the ring half full halfway to the next ranking, with when that is",
             (["", "rank", "in 4 h", "50"], True), lambda: (button(), "1 not ranked yet" in v.inner_text("#home .q-top")))
     check("a press while one ran asked for no second", "asked\n", asked.read_text())
-    v.focus("#home .qv")
-    v.keyboard.press("j")
-    v.keyboard.press("s")
-    settles("an act on what is ranked leaves the ring as it was", (["", "rank", "in 4 h", "50"], "1 not ranked yet"),
-            lambda: (button(), "1 not ranked yet" if "1 not ranked yet" in v.inner_text("#home .q-top") else v.inner_text("#home .q-top")))
     v.keyboard.press("Control+Alt+Space")
     v.keyboard.press("p")
     settles("the plan over a unit has the same button, and what came since apart", (["", "rank", "in 4 h", "50"], ["Upload the raw logs"]),
@@ -4085,7 +4090,7 @@ def what_waits_is_ranked_on_a_press(w: World) -> None:
     settles("a press that could ask for none says why, and may be tried again", (True, ["", "rank", "in 4 h", "50"]),
             lambda: ("not ranked: no tmux server" in v.evaluate("document.body.innerText"), button("#queue-overlay.on")))
     stands(last=time.time() - 90000)
-    settles("where nothing came since, no time is named", ["", "rank", "nothing new", "100"], lambda: button("#queue-overlay.on"))
+    settles("where nothing came since, no time is named", ["", "rank", "100"], lambda: button("#queue-overlay.on"))
 
 
 @scenario

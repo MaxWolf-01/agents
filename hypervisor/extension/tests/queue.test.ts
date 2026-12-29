@@ -217,6 +217,7 @@ test("what comes after a ranking is gathered and ranked 50 minutes after it, or 
 	hub.answers["/h/pc/api/hub"] = index([], [far]);
 	hub.tell("life", "/h/pc/events");
 	time.pass(39 * MINUTE);
+	await hub.looked();
 	assert.deepEqual(await hub.took(), []);
 	time.pass(MINUTE);
 	assert.ok(await hub.pinged());
