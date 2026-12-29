@@ -5980,11 +5980,13 @@ function drawPlace(U, doc, where) {
   const drawn = `${p.name} ${p.colour} ${host}`;
   if (label.dataset.drawn !== drawn) {
     label.dataset.drawn = drawn;
+    const held = label.contains(doc.activeElement);
     const chip = el("button", { type: "button", className: "hub-chip", title: `${u.account} on ${host}: move the session to another profile or host` },
       el("span", {}, dotOf(el, p.colour), p.name), el("span", {}, placeIcon(doc, "server", 12), host), placeIcon(doc, "chevron", 12));
     chip.setAttribute("aria-haspopup", "menu");
     chip.onclick = () => (moveMenu.U === U ? closePlace(true) : openPlace(U, doc));
     label.replaceChildren(chip);
+    if (held) chip.focus(); // drawn anew, it keeps the keyboard
   }
   const chip = label.querySelector(".hub-chip");
   chip.setAttribute("aria-expanded", String(open));
