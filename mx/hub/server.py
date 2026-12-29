@@ -1231,7 +1231,7 @@ ROUTES = (
           asking for its summary again: of its diffview watcher, or, with none running and no summary yet, of
           the hub itself; 409 where neither can"""),
     Route("GET", "/events/pages", lambda h: h.stream(pages=True),
-          doc="""an event stream of the "page" events alone, for a diffview page in no hub tab:
+          doc="""an event stream of the "page" and landscape events alone, for a diffview page or a landscape in no hub tab:
           {"type": "page", "url", "saved": true} once the page's state file is written, and
           {"type": "page", "url", "watch"} with its watch record as GET answers it, once its watcher
           writes the record or exits; and the "code" events of /events"""),
