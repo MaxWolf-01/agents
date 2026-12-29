@@ -119,8 +119,8 @@ def placed(session: LiveSession) -> LiveSession:
     try:
         cwd = cwd or (proc(session.pid) / "cwd").readlink()
         if pane is None:
-            variables = (proc(session.pid) / "environ").read_bytes().split(b"\0")
-            pane = next((v.removeprefix(b"TMUX_PANE=").decode() for v in variables if v.startswith(b"TMUX_PANE=")), "")
+            variables = dict(v.partition(b"=")[::2] for v in (proc(session.pid) / "environ").read_bytes().split(b"\0"))
+            pane = variables.get(b"TMUX_PANE", b"").decode() if variables.get(b"TMUX") else ""
     except OSError:  # it has ended, or is another user's
         pass
     return replace(session, cwd=cwd, pane=pane or "")
