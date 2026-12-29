@@ -157,6 +157,8 @@ class Fleet:
             return
         if goes == "is still at it":
             self.spawning.append(call)
+        elif goes == "ends, its line typed":
+            self.typed.append(call)
         elif goes == "begins":
             self.begins(call)
 
@@ -183,6 +185,8 @@ class Fleet:
             self.arrives(call, "begins")
         elif fate == "the line is lost, and it is still at it":
             self.arrives(call, "is still at it")
+        elif fate == "the starter is gone, its line typed":
+            self.arrives(call, "ends, its line typed")
         elif fate in ("it is full", "it fails"):
             self.arrives(call, "ends")
         if "arrives" in fate:
@@ -264,7 +268,7 @@ def fleet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fleet:
 
 LOSS = st.sampled_from(["", "", "", "", "before", "after", "late"])
 # Weighted to the starts that got there though the starter cannot know: those are the ones that could be made twice.
-FATE = st.sampled_from(["the line is lost, and it arrives late", "the line is lost, and it arrives late", "it runs, and arrives again", "the line is lost after", "the line is lost after", "the line is lost after", "the starter is gone after", "the line is lost, and it is still at it", "the line is lost, and it is still at it",
+FATE = st.sampled_from(["the starter is gone, its line typed", "the line is lost, and it arrives late", "the line is lost, and it arrives late", "it runs, and arrives again", "the line is lost after", "the line is lost after", "the line is lost after", "the starter is gone after", "the line is lost, and it is still at it", "the line is lost, and it is still at it",
                         "runs", "runs", "it is full", "it fails", "the line is lost before", "the starter is gone before"])
 
 
