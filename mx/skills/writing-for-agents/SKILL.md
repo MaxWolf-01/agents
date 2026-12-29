@@ -58,7 +58,7 @@ Leave its answer to the agent, the case at hand and the sources a pointer leads 
 
 Splitting one document into two spends one of the two loads, so the cut has to earn it:
 
-- **By sequence**: where the steps still ahead tempt the agent to rush the current one. Merging sequences does the reverse.
+- **By sequence**: where the steps still ahead tempt the agent to rush the current one. Merging sequences invites that rush.
 - **By invocation**: skill-specific; see [`SKILL-MECHANICS.md`](SKILL-MECHANICS.md).
 
 ## Leading words

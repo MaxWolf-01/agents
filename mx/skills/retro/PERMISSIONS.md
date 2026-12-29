@@ -17,6 +17,6 @@ The user's sessions hold one permission policy, `base-harness/PERMISSIONS.md` in
 ## The remedy
 
 - **The policy is a framework, never a list of cases.** A remedy that names one tool, host or command goes elsewhere: into the repo it is about, as a rule in its instructions or a script that answers "is this safe now".
-- **A line of the policy changes** where agents read it wrongly in several sessions. Propose the words that go and the words that come, and keep the text no longer.
+- **A line of the policy changes** where agents read it wrongly in several sessions. Propose the words that go and the words that come, and let the policy grow no longer by it.
 - **What no check on the machine shows** (whose a tool is, whom a host serves) is a pointer in the policy's index, to where it is written.
 - **The policy is public** (MaxWolf-01/agents): it names no work host, database or internal path.

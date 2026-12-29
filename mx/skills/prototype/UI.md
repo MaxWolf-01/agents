@@ -41,7 +41,7 @@ One switcher component on the route reads `?variant=` and renders that variant w
 
 A small fixed-position bar at the bottom-centre of the screen.
 
-A left and a right arrow that cycle through the variants, wrapping around, and between them the current variant's key, with its name where it exports one, e.g. `B: Sidebar layout`.
+It has a left and a right arrow that cycle through the variants, wrapping around, and between them the current variant's key, with its name where it exports one, e.g. `B: Sidebar layout`.
 
 Behaviour:
 

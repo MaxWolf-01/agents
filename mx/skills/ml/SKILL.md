@@ -29,7 +29,7 @@ When an exploratory run graduates into a keeper, freeze its invocation as the pa
 
 ## Tracking
 
-- wandb, as a nested `WandbConfig` dataclass; enable/disable via `mode="online" if cfg.wandb.enabled else "disabled"` at `wandb.init`, never by `if wandb_enabled:` checks.
+- wandb, as a nested `WandbConfig` dataclass; enable/disable via `mode="online" if cfg.wandb.enabled else "disabled"` at `wandb.init`, never by `if wandb_enabled:` checks. The whole `Config` goes in as its `config=`, the record of an exploratory run's flags.
 - Every run logs to wandb through the experiment scripts; where the infrastructure is in the way, improve it rather than bypass it. Only a true smoke test goes untracked, and a check is one only if it could run in CI or as a pre-commit hook; anything past that (real cycles, behavior you'll look at) is a run.
 - `checkpoints/`, `logs/`, `wandb/` gitignored.
 

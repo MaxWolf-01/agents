@@ -59,7 +59,7 @@ Generate **3–5 ranked hypotheses** before testing any of them.
 
 Each hypothesis must be **falsifiable**: "If <X> is the cause, then <changing Y> will make the bug disappear / <changing Z> will make it worse." Discard or sharpen one whose prediction you cannot state.
 
-**Show the ranked list to the user before testing**, whose domain knowledge may re-rank it. If the user is AFK, proceed on your ranking rather than wait.
+**Before testing, show the ranked list to the user**, whose domain knowledge may re-rank it. If the user is AFK, proceed on your ranking rather than wait.
 
 ## Phase 4: Instrument
 

@@ -127,7 +127,7 @@ Installed here, each with a `--help` to read before guessing at flags: `tre` (gi
 
 A shell call still running after 30 s comes back as a `job`, and the job messages you when it ends, and before that if it runs long, first after 5 minutes.
 Read `job --help` before your first `job run`: a message only on failure, an earlier reminder, a server, a prompt for max.
-Do the next thing while it runs, even for a minute or two, and end your turn once nothing is left.
+Do the next thing while it runs, even where that is only a minute or two, and end your turn once nothing is left.
 Where a job's message leaves nothing to do, your whole reply is `ok`: no summary, no reason, no list of what still waits.
 Each event gets one wait: a job's message is the whole wait on it, and a session whose run ends with its turn, or which is in no tmux pane, waits with `job wait <name> --deadline <secs>`, again until it has ended.
 Wait on the event itself, a job's end or a process's exit, never in a loop of your own around it.
@@ -144,7 +144,7 @@ When the whole of a file matters (a paper, a book, a long code file), read all o
 
 `ratings serve <folder>` lets max rate a pile of files (images, audio, video, PDFs, text) one at a time; reach for it whenever he has to classify or pick from many things, wordings included, instead of listing them in chat, and read the verdicts back with `ratings list`.
 
-LaTeX: full TeX Live is on the workstations (`pdflatex`/`lualatex`/`xelatex`/`latexmk`, tikz, every CTAN package and font). Just compile, no availability checks or nix-shell.
+LaTeX: full TeX Live is on the workstations (`pdflatex`/`lualatex`/`xelatex`/`latexmk`, tikz, every CTAN package and font). Just compile, no availability checks or nix-shell, and look at the output: `pdftoppm -png` renders the PDF.
 
 Load `/mx:cli` before writing or changing a CLI, in any language.
 
@@ -152,7 +152,7 @@ Make anything you run more than once, or whose flags are worth varying, a CLI: a
 
 Read the repo's Makefile or justfile before dev work: it carries the project's commands (checks, tests, servers).
 
-Read any website that isn't paywalled or gated as clean markdown with `curl defuddle.md/<url>`, not with raw curl or the webfetch tool, whose summary suits a very long noisy page and almost nothing else.
+Read any website that isn't paywalled or gated as clean markdown with `curl defuddle.md/<url>`, rather than with raw curl or the webfetch tool, whose summary suits a very long noisy page and almost nothing else.
 
 If you find a tool that would help you accomplish your task more efficiently / effectively isn't installed, you have several options:
 - Python tools: `uv run --with package command` (or `uvx package@latest`), the preferred way where the right tool exists on PyPI.

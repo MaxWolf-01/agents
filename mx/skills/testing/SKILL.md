@@ -20,7 +20,7 @@ Test names carry the domain's words, as the project's `GLOSSARY.md` has them.
 **The fast suite** is `make test`, run on every change; the three jobs live in it.
 It touches nothing outside the checkout and its own scratch directory: no browser, desktop, network or sleeps.
 Its tests are calls: a call holds what the code decides, from what a command prints for what it read to what is refused and in which words. A new one starts no process.
-A test in it that starts one of those is a **Full Path in the Fast Suite**.
+A test in it that reaches a browser, the desktop or the network is a **Full Path in the Fast Suite**.
 
 **Full-path checks** drive the real thing end to end: a browser on the page, tmux, the real desktop, the paid API, the VPN.
 They have a target of their own (`make test-full-path`) and run deliberately, on a host that has what they drive: before a release, and on a change that reaches their path, by touching what their test files exercise.

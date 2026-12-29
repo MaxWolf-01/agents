@@ -53,5 +53,5 @@ Add the changes the existing changelog does not yet hold, to the "Unreleased" se
 
 ## Notes
 
-- Preserve the existing changelog's style and formatting
+- Preserve the existing changelog's style, formatting and ordering
 - When in doubt about whether a change is significant, err on the side of including it

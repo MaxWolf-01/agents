@@ -132,7 +132,7 @@ Make anything you run more than once, or whose flags are worth varying, a CLI: a
 
 Read the repo's Makefile or justfile before dev work: it carries the project's commands (checks, tests, servers).
 
-Read any website that isn't paywalled or gated as clean markdown with `curl defuddle.md/<url>`, not with raw curl or the webfetch tool, whose summary suits a very long noisy page and almost nothing else.
+Read any website that isn't paywalled or gated as clean markdown with `curl defuddle.md/<url>`, rather than with raw curl or the webfetch tool, whose summary suits a very long noisy page and almost nothing else.
 
 </tools>
 

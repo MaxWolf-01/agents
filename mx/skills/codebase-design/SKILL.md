@@ -15,7 +15,7 @@ Use these terms exactly, in place of the substitutes each entry's _Avoid_ names.
 
 **Interface**: everything a caller must know to use the module correctly: the type signature, but also invariants, ordering constraints, error modes, required configuration, and performance characteristics. _Avoid_: API, signature (too narrow; they refer only to the type-level surface).
 
-**Implementation**: the code inside a module. The same thing is an **adapter** when the seam is the topic: a Postgres repo is a small adapter with a large implementation, an in-memory fake the reverse.
+**Implementation**: the code inside a module. Distinct from **Adapter**, the word when the seam is the topic: a Postgres repo is a small adapter with a large implementation, an in-memory fake the reverse.
 
 **Depth**: leverage at the interface: the amount of behaviour a caller (or test) can exercise per unit of interface they have to learn. A module is **shallow** when its interface is nearly as complex as its implementation. _Avoid_: Ousterhout's ratio of implementation lines to interface lines, which rewards padding the implementation.
 

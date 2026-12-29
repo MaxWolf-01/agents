@@ -33,9 +33,9 @@ When the user states how something works, check whether the code agrees, and sur
 
 ### Update GLOSSARY.md inline
 
-When a term is resolved, update `GLOSSARY.md` right there, in the format of [GLOSSARY-FORMAT.md](./GLOSSARY-FORMAT.md). It is written when `glossary-lint` passes on the file.
+When a term is resolved, update `GLOSSARY.md` right there, in the format of [GLOSSARY-FORMAT.md](./GLOSSARY-FORMAT.md). An entry is written when `glossary-lint` passes on the file.
 
-Right after a decision settles, the freshly agreed mechanism feels like the definition, so test the entry against the format's **Definitions survive redesign**.
+`GLOSSARY.md` holds nothing but entries: right after a decision settles, the freshly agreed mechanism feels like the definition, so test the entry against the format's **Definitions survive redesign**.
 
 ### Offer ADRs sparingly
 

@@ -39,4 +39,5 @@ On a fresh project, build all of it; on an existing repo, build what the user as
 
 - Python → [PYTHON.md](PYTHON.md)
 - Node/TypeScript → [NODE.md](NODE.md)
+- ML → [PYTHON.md](PYTHON.md) and `/mx:ml`
 - Any other stack: apply the core.
