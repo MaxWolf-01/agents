@@ -322,10 +322,6 @@ class Handler(BaseHTTPRequestHandler):
     def house_tokens(self) -> None:
         self.send(200, self.hub.programs.house_css.house_tokens().encode(), "text/css; charset=utf-8")
 
-    def landscape(self) -> None:
-        raw = self.hub.landscape_page.read_bytes()
-        self.send_page(raw.replace(b"__CODE__", version_of(raw).encode()))
-
     def drawing(self) -> None:
         try:
             self.send(200, self.hub.landscape.drawn.read_bytes(), "application/json")
@@ -863,6 +859,12 @@ class Hub:
         """The version of the code a hub tab runs: its page, the shared worker holding its streams, and the trellis it loads."""
         return version_of(tab + self.streams.read_bytes() + TRELLIS_VERSION.encode())
 
+    def landscape_version(self) -> str | None:
+        try:
+            return version_of(self.landscape_page.read_bytes())
+        except OSError:
+            return None
+
     def code_versions(self) -> dict:
         """The event each stream opens with: the version of the code a hub tab, a diffview page and the landscape would be served now,
         which a page that runs other code reloads on, once that loses nothing typed. None for a page the hub cannot serve."""
@@ -870,11 +872,7 @@ class Hub:
             tab = self.tab_version(self.tab.read_bytes())
         except OSError:
             tab = None
-        try:
-            landscape = version_of(self.landscape_page.read_bytes())
-        except OSError:
-            landscape = None
-        return {"type": "code", "hub": tab, "landscape": landscape, "diffview": self.programs.diffview.template_version() if self.programs.diffview else None}
+        return {"type": "code", "hub": tab, "landscape": self.landscape_version(), "diffview": self.programs.diffview.template_version() if self.programs.diffview else None}
 
     def tell_code(self) -> None:
         """Every event stream hears the versions anew once the pages' code changed on disk and held still for a moment, so a
@@ -1113,7 +1111,7 @@ ROUTES = (
     Route("POST", "/api/look", lambda h: h.hub.reports.look(h.json()),
           doc="""{"job"}: the user looked at that job's report, a line in ~/logs/looks.jsonl. Answers
           as GET /api/reports does."""),
-    Route("GET", "/landscape", lambda h: h.landscape(),
+    Route("GET", "/landscape", lambda h: h.send_page(h.hub.landscape_page.read_bytes().replace(b"__CODE__", h.hub.landscape_version().encode())),
           doc="""the unfinished tickets of this host's trackers and its open sessions as a landscape, drawn as the page is
           opened, with the last drawing there meanwhile. Its address holds the view, which a link opens it at: ?view=land
           or hour (what an hour of the user's buys, "time" minutes long), "show" what is lit up, one id or several

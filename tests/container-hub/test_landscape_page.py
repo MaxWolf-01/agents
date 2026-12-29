@@ -130,6 +130,16 @@ def test_the_drawing_is_asked_with_the_units_their_session_pages_and_the_judgmen
     assert drawings.asked[1]["judged"][f"{ORCHESTRATOR}/Q1"]["urgent"] == 3
 
 
+def test_the_streams_name_the_pages_version_which_changes_with_the_page_and_is_none_without_it(w: InProcess) -> None:
+    w.hub.landscape_page = page(w.scratch / "landscape.html", "one")
+    one = w.hub.code_versions()["landscape"]
+    assert one == w.hub.code_versions()["landscape"]
+    page(w.hub.landscape_page, "two")
+    assert w.hub.code_versions()["landscape"] not in (one, None)
+    w.hub.landscape_page.unlink()
+    assert w.hub.code_versions()["landscape"] is None
+
+
 def test_the_view_is_what_was_set_last_and_every_listener_hears_what_moved_and_by_whom(drawings: Drawings) -> None:
     drawings.of.look({"view": {"ask": "quiet", "selected": "alpha:map-columns"}, "by": "a page"})
     code, said = drawings.of.look({"view": {"selected": None, "show": ["alpha:csv-import"]}})
