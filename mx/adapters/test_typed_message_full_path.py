@@ -25,6 +25,6 @@ def test_the_shell_tmux_starts_for_a_send_ends_with_it_however_soon_that_is(tmp_
                 wake.listen(pane)
                 assert wake.piped
                 time.sleep(i % 20 * 0.0002)  # the shell takes a few ms to open the pipe, and some sends end amid that
-        awaited("exec cat", within=20)
+        awaited("exec cat")
     finally:
         tmux("kill-server")

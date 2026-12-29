@@ -1056,7 +1056,7 @@ def the_dollars_beside_the_agent_hours(w: World) -> None:
     bars = lambda: went(".stack b")
     role = lambda: w.homepage("[...h.querySelectorAll('.went .role')].map(r => [...r.children].filter(c => c.className !== 'bar').map(c => c.textContent))")
     settles("the panel opens in hours, with what an hour of each role cost beside its bar, the hours no price is known for left out",
-            (["2.0", "1.4"], [["Workers", "1.2 h", "$10 an hour"], ["Sessions with you", "1.0 h", "$22 an hour"], ["Reviews", "0.4 h", "no price"]]), lambda: (bars(), role()), within=30)
+            (["2.0", "1.4"], [["Workers", "1.2 h", "$10 an hour"], ["Sessions with you", "1.0 h", "$22 an hour"], ["Reviews", "0.4 h", "no price"]]), lambda: (bars(), role()))
     v.locator("#home .went .choices button", has_text="Workers").click()
     v.locator("#home .went .role", has_text="Workers").click()
     v.locator("#home .went [data-measure=dollars]").click()
@@ -1108,7 +1108,7 @@ def the_dollars_beside_the_agent_hours(w: World) -> None:
     v.locator("#home .went [data-measure=dollars]").click()
     v.locator("#home .went .role", has_text="Workers").click()
     settles("what nothing prices is told so and never as $0, in the jobs not listed and over the last 7 days",
-            (["2 more, no price"], True), lambda: (went(".more"), "No price is known for the last 7 days' agents." in went(".sum")[0]), within=30)
+            (["2 more, no price"], True), lambda: (went(".more"), "No price is known for the last 7 days' agents." in went(".sum")[0]))
 
 
 @scenario
@@ -4323,7 +4323,7 @@ def links_between_session_pages(w: World) -> None:
     busy = False
     for route in held:
         route.continue_()
-    w.view.wait_for_function(f"wc.state.units.some(u => u.unit === {json.dumps(third)})", timeout=30000)
+    w.view.wait_for_function(f"wc.state.units.some(u => u.unit === {json.dumps(third)})")
     w.hears(lambda: None)  # a read after the one the link waited on, drawn
     check("...where the read, once it comes, leaves the user", ORCHESTRATOR, w.current())
     asked = []
@@ -6751,7 +6751,7 @@ def markdown_and_session_links_open_everywhere(w: World) -> None:
             tab = w.context.new_page()
             try:
                 tab.goto(served(pages["md"]))
-                with tab.expect_navigation(timeout=10000):
+                with tab.expect_navigation():
                     tab.click(selector)
                 tab.wait_for_load_state()
                 check(f"{host} standalone {kind} link opens the file", (served(target, tail), heading),
@@ -6762,11 +6762,11 @@ def markdown_and_session_links_open_everywhere(w: World) -> None:
     def opened_frame(want: str):
         w.view.wait_for_function(
             f"[...document.querySelectorAll('iframe')].some(f => f.contentDocument?.readyState === 'complete'"
-            f" && (f.contentWindow.location.pathname + f.contentWindow.location.search).endsWith({json.dumps(want)}))", timeout=30000)
+            f" && (f.contentWindow.location.pathname + f.contentWindow.location.search).endsWith({json.dumps(want)}))")
         frame = until(lambda: next((f for f in w.view.frames if f.url.endswith(want)), None) or w.view.evaluate("false"),
-                      f"a frame showing {want}", within=10)
+                      f"a frame showing {want}")
         # Wait for Trellis's focus handover to finish before the next focus_view switches tabs.
-        w.view.wait_for_function(HOLDS_KEYBOARD, timeout=10000)
+        w.view.wait_for_function(HOLDS_KEYBOARD)
         return frame
 
     def check_in_hub(host: str, prefix: str, pages: dict[str, Path], md_id: str) -> None:
@@ -6781,7 +6781,7 @@ def markdown_and_session_links_open_everywhere(w: World) -> None:
             md_frame.click(selector)
             check(f"{host} in hub tab {kind} link opens the file", heading, opened_frame(suffix(target, query)).locator("h1").inner_text())
         w.focus_view(md_id)
-        with w.context.expect_page(timeout=10000) as tab:
+        with w.context.expect_page() as tab:
             md_frame.click('a:text-is("abs")', modifiers=["Control"])
         tab.value.wait_for_load_state()
         check(f"{host} ctrl-click on markdown absolute link keeps its query and fragment",
