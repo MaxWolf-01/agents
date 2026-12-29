@@ -118,6 +118,8 @@ kbd { padding: 0.125rem 0.375rem; border: 1px solid var(--edge); border-radius: 
 .mini-list li { box-sizing: border-box; height: 2.125rem; padding: 0.25rem 0; }
 .mini-list.held { min-height: 6.375rem; }
 .frame700 { width: min(700px, 100%); box-sizing: border-box; resize: horizontal; overflow: auto; padding: 1rem; border: 1px solid var(--edge); border-radius: var(--radius); }
+.scrolls { height: 9rem; overflow: auto; padding: 1rem; border: 1px solid var(--edge); border-radius: var(--radius); }
+.browsers { scrollbar-width: auto; scrollbar-color: gray lightgray; }
 .wide-bad { width: 60rem; display: grid; gap: 0.75rem; }
 .wide-bad .trow { display: grid; grid-template-columns: 6rem 18rem 15rem 8rem 10rem; gap: 0 1rem; }
 .nofocus :focus-visible { outline: none; }
@@ -427,6 +429,22 @@ kbd { padding: 0.125rem 0.375rem; border: 1px solid var(--edge); border-radius: 
         <span class="v-meta label follows">follows the rule</span>
         <p class="v-small muted do">The same table at 700px, its rows wrapping to fit.</p>
         <div class="frame700"><div class="fit sheets"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="rule" id="r12">
+    <p class="rule-text"><b>Scrollbars are the house's</b>, and come with <code>tokens.css</code>: a page sets no <code>scrollbar-width</code> or <code>scrollbar-color</code> of its own, which would bring the browser's track and arrows back, but for <code>scrollbar-width: none</code>.</p>
+    <div class="pair">
+      <div class="side">
+        <span class="v-meta label against">against the rule</span>
+        <p class="v-small muted do">Scroll the list: its page sets scrollbars of its own.</p>
+        <div class="scrolls browsers"><div class="fit sheets"></div></div>
+      </div>
+      <div class="side">
+        <span class="v-meta label follows">follows the rule</span>
+        <p class="v-small muted do">The same list, its page saying nothing of scrollbars.</p>
+        <div class="scrolls"><div class="fit sheets"></div></div>
       </div>
     </div>
   </section>
