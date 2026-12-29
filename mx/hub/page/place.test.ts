@@ -41,6 +41,10 @@ test("each profile shows its week's usage and its reset, each other host its fre
   expect([right(p, "host:pc"), right(p, "host:xmg19")]).toEqual(["4 of 6 slots free · 1 at work", "7 of 8 slots free"]);
 });
 
+test("a host whose workers take no slots names its sessions at work alone", () => {
+  expect(right(places({ targets: new Map([["pc", { profiles: [], slots: null }]]) }), "host:pc")).toBe("1 at work");
+});
+
 test("a click on a row names the move, and the row it armed asks for the second", () => {
   expect(click(drawn(places()), "button.row", "xmg19")).toEqual({ to: "host:xmg19", host: "xmg19" });
   expect(click(drawn(places()), "button.row", "other")).toMatchObject({ to: "profile:/home/a/.claude-other", profile: { name: "other" } });
