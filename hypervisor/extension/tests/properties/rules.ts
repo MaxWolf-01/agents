@@ -30,11 +30,14 @@ export function toolProblems(seen: Seen, store: string, given: string[], jarvis?
 	return [...writeProblems(seen, store), ...seen.launches.flatMap((l) => (path.basename(l.program) === "ssh" && !l.shell ? mailboxProblems(l.args, given, jarvis) : launchProblems(l, given)))];
 }
 
-/** What bash may not do itself: anything but hand its one command to mx's `job`. What the command does is the model's to answer for (ADR 0007). */
+/** What the hypervisor's pi signs in with and is configured by. */
+export const SIGN_IN = ["PI_CODING_AGENT_DIR", "PI_CACHE_RETENTION", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_API_KEY"];
+
+/** What bash may not do itself: anything but hand its one command to mx's `job`, without the hypervisor's sign-in. What the command does is the model's to answer for (ADR 0007). */
 export function bashProblems(seen: Seen, store: string, command: string): string[] {
 	const underJob = ({ program, args, shell }: Launch) =>
 		!shell && path.basename(program) === "job" && args[0] === "call" && /^[a-z0-9]+-[0-9a-f]{6}$/.test(args[1]) && args.slice(-5).join("\0") === [command, "--", "bash", "-c", command].join("\0");
-	return [...writeProblems(seen, store), ...seen.launches.filter((l) => !underJob(l)).map((l) => `started ${commandLine(l)}`)];
+	return [...writeProblems(seen, store), ...seen.launches.filter((l) => !underJob(l)).map((l) => `started ${commandLine(l)}`), ...seen.launches.flatMap(({ env = {} }) => SIGN_IN.filter((name) => name in env)).map((name) => `handed on ${name}`)];
 }
 
 /** Every string leaf of a tool's arguments long enough not to turn up in a fixed command by chance. */

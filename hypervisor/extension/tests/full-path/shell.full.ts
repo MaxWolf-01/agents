@@ -26,7 +26,7 @@ const anthropic = await standInAnthropic((request) => (isSummary(request) ? { te
 writeFileSync(path.join(agent, "models.json"), JSON.stringify({ providers: { anthropic: { baseUrl: anthropic.url } } }));
 
 const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home, HV_HOME: home, HV_STORE: store, PI_OFFLINE: "1", ANTHROPIC_OAUTH_TOKEN: "sk-ant-oat01-own-sign-in" };
-for (const name of ["TMUX", "TMUX_PANE", "MX_SPAWNED", "JOB_TMUX_SOCKET"]) delete env[name];
+for (const name of ["TMUX", "TMUX_PANE", "MX_SPAWNED", "JOB_TMUX_SOCKET", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"]) delete env[name];
 const tmux = (...args: string[]) => execFileSync("tmux", args, { env, encoding: "utf8", stdio: "pipe" });
 const ping = (text: string) => execFileSync(HV, ["tell", "--ping", text], { env, encoding: "utf8", timeout: 60_000 });
 const bash = (command: string): Reply => ({ tool: "Bash", input: { command } });

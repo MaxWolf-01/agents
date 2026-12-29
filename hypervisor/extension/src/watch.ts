@@ -1,12 +1,7 @@
-import type { Inbox } from "./inbox.ts";
-
-/**
- * Takes the inbox's pings once at the start and every `ms` after, handing them to `deliver`, which starts a turn; a
- * take that fails goes to `failed`. Reads nothing but the inbox.
- */
-export function watch(inbox: Pick<Inbox, "takePings">, ms: number, deliver: (pings: string[]) => boolean | void, failed: (error: unknown) => void) {
-	const look = () => inbox.takePings(deliver).catch(failed);
-	const timer = setInterval(() => void look(), ms);
+/** Looks once at the start and every `ms` after; a look that fails goes to `failed`. */
+export function watch(look: () => Promise<void>, ms: number, failed: (error: unknown) => void) {
+	const looked = () => look().catch(failed);
+	const timer = setInterval(() => void looked(), ms);
 	timer.unref();
-	return { look, stop: () => clearInterval(timer), started: look() };
+	return { look: looked, stop: () => clearInterval(timer), started: looked() };
 }

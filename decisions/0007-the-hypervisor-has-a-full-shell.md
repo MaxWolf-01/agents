@@ -8,7 +8,7 @@ The hypervisor runs commands itself, with pi's bash tool as every other pi sessi
 ## 1 Problem
 
 ADR 0004 gave the hypervisor no tool that writes a file or runs a command, so that a text that tricks it could do nothing by itself.
-Each small thing it needed then took a session of its own, or a narrow tool with fixed programs: asking `lifelog` how max slept took a delegated session, and a first tool to replace that one guessed at the command's arguments.
+Each small thing it needed then took a session of its own, or a narrow tool with fixed programs: asking `lifelog` how max slept took a delegated session, and a first tool to replace that one guessed at the command's arguments (the ticket the-hypervisor-reads-the-lifelog-itself, never merged).
 
 max ruled on 2026-12-29:
 

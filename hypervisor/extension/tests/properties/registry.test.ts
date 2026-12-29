@@ -10,7 +10,7 @@ import { after, test } from "node:test";
 import fc from "fast-check";
 import { watchEffects } from "./effects.ts";
 import { HOSTILE, paramsFor } from "./params.ts";
-import { bashProblems, harnessProblems, strings, toolProblems } from "./rules.ts";
+import { bashProblems, harnessProblems, SIGN_IN, strings, toolProblems } from "./rules.ts";
 import { execute, load, standIn, within } from "./stand-in.ts";
 
 const store = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-store-")));
@@ -24,6 +24,7 @@ writeFileSync(jarvis.key, "");
 const hub = { socket: path.join(home, "hub.sock") };
 const hubServer = http.createServer((_, response) => response.end('{"units": []}'));
 await new Promise<void>((resolve) => hubServer.listen(hub.socket, resolve));
+for (const name of SIGN_IN) process.env[name] = path.join(home, "own");
 const effects = watchEffects(store);
 after(() => {
 	hubServer.close();

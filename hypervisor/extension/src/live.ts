@@ -25,7 +25,7 @@ import { drainTool, hostsTool, inboxTool, jarvisTool, queueTools, sessionTools }
 import { took, turns } from "./turns.ts";
 import { watch } from "./watch.ts";
 
-/** How often the watch takes the inbox's pings. */
+/** How often the watch takes what mx sent and the inbox's pings. */
 const WATCH_MS = 3000;
 
 /** Under `config.home`'s `.local/share/hypervisor-inputs/`: max's messages. Under `config.store`: `spawned.jsonl`, the windows start_session opened; `inbox/`, the messages that wait, and `inbox/read/` those read or delivered; `watch.jsonl`, a line for each take of the pings, or of what mx sent, that failed; `explore.jsonl`, what explore runs found; `alive`, `last-turn` and `downtime-notice.txt`, what each turn's opening is told from (`turns.ts`), and `time.jsonl`, a line for each write of theirs that failed; `judgments.json`, the place of each thing that waits on max (`queue.ts`), and `queue.jsonl`, a line for each failure to follow the hub. `config.clock` tells the time. `optchat/profiles/<config.profile>/`, by default `hv`'s, is the hypervisor's memory, its usage log among it, and lies where pi-optchat kept it. `config.jarvis` is where tell_jarvis reaches Jarvis's mailbox, by default where the environment says, and `config.hub` where the container hub listens, by default its socket in `config.home`. */
@@ -86,14 +86,16 @@ export function live(config: SessionConfig & { profile?: string; jarvis?: Jarvis
 			time.started();
 			pi.setActiveTools(tools.map((tool) => tool.name));
 			watching ??= watch(
-				{ takePings: (deliver) => arrive().catch(failed).then(() => messages.takePings(deliver)) },
-				WATCH_MS,
-				(pings) => {
-					// With no memory open nothing takes the report, and the inbox keeps the pings for the next take.
-					const taken = memory.report([time.opening(), ...pings].join("\n"));
-					if (taken) time.shown();
-					return taken;
+				async () => {
+					await arrive().catch(failed);
+					await messages.takePings((pings) => {
+						// With no memory open nothing takes the report, and the inbox keeps the pings for the next take.
+						const taken = memory.report([time.opening(), ...pings].join("\n"));
+						if (taken) time.shown();
+						return taken;
+					});
 				},
+				WATCH_MS,
 				failed,
 			);
 			unfollow ??= watchQueue(hub, config.store, messages, (error) => void append(config.store, "queue.jsonl", { at: new Date().toISOString(), error: String(error) }).catch(() => {}), { clock });
