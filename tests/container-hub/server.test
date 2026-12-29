@@ -192,9 +192,7 @@ def answering_a_session() -> None:
     tmux("-f", "/dev/null", "new-session", "-d", "-s", "answering", "-x", "100", "-y", "20", shlex.join(["exec", sys.executable, str(recorder), str(received)]))
     try:
         pane, pane_pid = tmux("display-message", "-p", "-t", "answering:", "#{pane_id} #{pane_pid}").split()
-        deadline = time.monotonic() + PATIENCE
-        while not received.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
+        until(received.exists, "the recorder to start")
         started = Path(f"/proc/{pane_pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
         in_pane = lambda status="idle", **extra: registered(ANSWERER, status, pid=int(pane_pid), started=started, **extra)
         in_pane(tmux=f"answering:@0.{pane}")
@@ -270,9 +268,7 @@ def answering_a_session() -> None:
              f"sleep 600 & exec {shlex.join([sys.executable, str(recorder), str(nest_got)])}")
         outer_pid = tmux("display-message", "-p", "-t", "nesting:", "#{pane_pid}")
         nest_pane = tmux("display-message", "-p", "-t", "nesting:", "#{pane_id}")
-        deadline = time.monotonic() + PATIENCE
-        while not nest_got.exists() and time.monotonic() < deadline:  # the recorder runs, so the shell started the sleep
-            time.sleep(0.05)
+        until(nest_got.exists, "the recorder to start")  # so the shell started the sleep
         inner_pid = subprocess.run(["pgrep", "-P", outer_pid, "-x", "sleep"], capture_output=True, text=True).stdout.split()[0]
         proc_start = lambda pid: Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
         registered(NESTING, pid=int(outer_pid), started=proc_start(outer_pid), tmux=f"nesting:@1.{nest_pane}")
@@ -296,9 +292,7 @@ def answering_a_session() -> None:
             tmux("new-session", "-d", "-s", session[:8], "-x", "100", "-y", "20",
                  shlex.join(["exec", sys.executable, str(recorder), str(got), draft]))
             box_pane, box_pid = tmux("display-message", "-p", "-t", f"{session[:8]}:", "#{pane_id} #{pane_pid}").split()
-            deadline = time.monotonic() + PATIENCE
-            while not (got.exists() and "❯" in tmux("capture-pane", "-p", "-t", box_pane)) and time.monotonic() < deadline:
-                time.sleep(0.05)
+            until(lambda: got.exists() and "❯" in tmux("capture-pane", "-p", "-t", box_pane), "the prompt box")
             registered(session, pid=int(box_pid), started=Path(f"/proc/{box_pid}/stat").read_text().rsplit(")", 1)[1].split()[19],
                        tmux=f"{session[:8]}:@0.{box_pane}")
             entry = hub.sources.registry()[session]
@@ -336,9 +330,7 @@ def going_to_a_pane_and_closing_it() -> None:
         tmux("new-session", "-d", "-s", "elsewhere", "-x", "100", "-y", "20", "sleep 600")
         rows = [r.split() for r in tmux("list-panes", "-s", "-t", "working", "-F", "#{window_id} #{pane_id} #{pane_pid}").splitlines()]
         (shell_window, shell_pane, shell_pid), (own_window, own_pane, own_pid), (_, bystander, _) = rows
-        deadline = time.monotonic() + PATIENCE
-        while not (child := subprocess.run(["pgrep", "-P", shell_pid], capture_output=True, text=True).stdout.split()) and time.monotonic() < deadline:
-            time.sleep(0.05)
+        child = until(lambda: subprocess.run(["pgrep", "-P", shell_pid], capture_output=True, text=True).stdout.split(), "the shell to start its child")
         under_shell = int(child[0])
 
         def doubled(first: str = "idle", second: str = "idle", **extra) -> None:
@@ -371,9 +363,7 @@ def going_to_a_pane_and_closing_it() -> None:
             known = set(tmux("list-clients", "-F", "#{client_name}").split())
             clients.append(subprocess.Popen(["timeout", "300", "script", "-qfc", shlex.join([str(TMUX), "-S", str(TMUX_SOCKET), "attach", "-t", "elsewhere"]), "/dev/null"],
                                             env={**ENV, "TERM": "xterm"}, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
-            deadline = time.monotonic() + PATIENCE
-            while not (new := set(tmux("list-clients", "-F", "#{client_name}").split()) - known) and time.monotonic() < deadline:
-                time.sleep(0.05)
+            new = until(lambda: set(tmux("list-clients", "-F", "#{client_name}").split()) - known, "a new tmux client")
             return new.pop()
 
         earlier = attach()
@@ -567,9 +557,7 @@ while data := os.read(0, 4096):
     tmux("-f", "/dev/null", "new-session", "-d", "-s", "handing", "-x", "100", "-y", "20", shlex.join(["exec", sys.executable, str(fake)]))
     try:
         pane, pane_pid = tmux("display-message", "-p", "-t", "handing:", "#{pane_id} #{pane_pid}").split()
-        deadline = time.monotonic() + PATIENCE
-        while not typed_in.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
+        until(typed_in.exists, "the recorder to start")
         started = Path(f"/proc/{pane_pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
         where = f"handing:@0.{pane}"
         idle_in_pane = lambda status="idle", cwd=kappa, **extra: registered(CONTINUER, status, pid=int(pane_pid), started=started,
@@ -600,9 +588,7 @@ while data := os.read(0, 4096):
 
         def one_request(*words: bytes) -> bool:
             """What reached the pane is one line, typed as a paste and sent, asking for the handoff skill with these words in it."""
-            deadline = time.monotonic() + PATIENCE
-            while not typed_in.read_bytes().endswith(b"\r") and time.monotonic() < deadline:
-                time.sleep(0.05)
+            until(lambda: typed_in.read_bytes().endswith(b"\r"), "the Enter typed")
             typed = typed_in.read_bytes()
             return (typed.startswith(b"\x1b[200~/mx:handoff ") and typed.endswith(b"\x1b[201~\r") and typed.count(b"\r") == 1
                     and all(w in typed for w in words))
@@ -1371,9 +1357,7 @@ exec {shutil.which("curl")} "$@"
     tmux("-f", "/dev/null", "new-session", "-d", "-s", "guarded", "-x", "100", "-y", "20", shlex.join(["exec", sys.executable, str(recorder), str(received)]))
     try:
         pane, pane_pid = tmux("display-message", "-p", "-t", "guarded:", "#{pane_id} #{pane_pid}").split()
-        deadline = time.monotonic() + PATIENCE
-        while not received.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
+        until(received.exists, "the recorder to start")
         # on the newest mx, or its registry's change would have the hub type /reload-plugins in beside what is checked
         page(HOME / ".claude/plugins/data/mx-MaxWolf-01/sessions" / ANSWERER, f"{hub.sources.adapter_at(HOME / '.claude').plugin_installed(HOME / '.claude')}\n")
         registered(ANSWERER, pid=int(pane_pid), started=start_of(pane_pid), tmux=f"guarded:@0.{pane}")

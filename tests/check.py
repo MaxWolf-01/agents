@@ -38,7 +38,7 @@ def check(what: str, expected, actual) -> None:
 
 PATIENCE = 120
 """Seconds a wait lasts for what never comes, and no measure of how fast it should come: beside other test runs, what takes a
-second alone has taken twenty. The hub's own look at everything (container-hub, BACKSTOP) comes later than this, so it cannot
+second alone has taken twenty. The hub's own look at everything (mx/hub/server.py, BACKSTOP) comes later than this, so it cannot
 stand in for an event that was missed; a tab opening a silent stream anew (container-hub-streams.js, 45 s) comes sooner."""
 
 

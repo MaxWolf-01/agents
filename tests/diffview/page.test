@@ -1329,11 +1329,7 @@ def rewrite(w: World) -> None:
         page.keyboard.type("typed on the watched page")
         page.keyboard.press("Control+Enter")
         shown = lambda: "typed on the watched page" in other.locator(".cbox .ctext").all_inner_texts()
-        for _ in range(600):
-            if shown():
-                break
-            other.wait_for_timeout(200)
-        check("a watched page follows the file between rebuilds", True, shown())
+        check("a watched page follows the file between rebuilds", True, eventually(shown))
         check("and nothing it asked the watcher for failed, the waits for a state file and a new summary included", [], failed_requests)
         other.close()
         asked: list[str] = []
@@ -1391,10 +1387,7 @@ def retry(w: World) -> None:
     sidecar = Path(f"{out}.summary.json")
     subprocess.run([str(DIFFVIEW), f"{repo}@base..", "-o", str(out)], env={**HUB_ENV, "PATH": f"{shim}:{os.environ['PATH']}"},
                    check=True, capture_output=True)
-    for _ in range(600):
-        if sidecar.exists():
-            break
-        time.sleep(0.2)
+    eventually(sidecar.exists)
     failed = json.loads(sidecar.read_text())
     check("a failed summary records the PATH it ran with", True, str(shim) in failed["retry"]["env"]["PATH"].split(":"))
     page = browser.new_page()

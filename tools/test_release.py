@@ -99,6 +99,7 @@ def test_a_release_check_stopped_midway_prints_what_its_stages_had_said(tmp_path
     said, _ = check.communicate(timeout=120)
     assert check.returncode != 0
     assert "==== .test.log.pytest.1\ntest_slow is under way\n" in said
+    assert "ERROR test_flaky - 1 is not 2" in said.partition("==== what failed\n")[2]
 
 
 def releasing(tmp_path: Path, files: dict[str, str]) -> tuple[Path, dict[str, str]]:
