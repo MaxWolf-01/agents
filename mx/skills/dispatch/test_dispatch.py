@@ -53,6 +53,7 @@ from hypothesis import strategies as st
 import dispatch
 import dispatch_steps
 import forked
+import real_gemini
 import tracker
 
 # This machine as dispatch names it, `id -un`@`uname -n`, as it names every other host.
@@ -1650,14 +1651,8 @@ def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules
 def test_a_real_agy_workers_shell_has_default_sighup_and_no_model_runs_log(tmp_path: Path, runner: Path) -> None:
     """In a real Antigravity worker, SIGHUP is not ignored and MODEL_RUNS_LOG is unset, while the
     worker's own run is still logged."""
-    if shutil.which("agy") is None:
-        pytest.skip("no agy on PATH")
-    env = dict(os.environ)
-    if "KEYRING_BUS" in env:
-        env["DBUS_SESSION_BUS_ADDRESS"] = env["KEYRING_BUS"]
-    status = subprocess.run(["agy", "login", "--status"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
-    if status.returncode:
-        pytest.skip(f"agy finds no sign-in (KEYRING_BUS: {env.get('KEYRING_BUS', 'none')}), `agy login --status` exited {status.returncode}: {status.stderr.strip()}")
+    signed_in = real_gemini.signed_in()
+    env = dict(signed_in)
     home = tmp_path / "home"
     (home / ".gemini").mkdir(parents=True)
     (home / "HOST.md").write_text("---\nisolated: true\n---\n")
@@ -1687,7 +1682,7 @@ def test_a_real_agy_workers_shell_has_default_sighup_and_no_model_runs_log(tmp_p
         ["bash", str(runner / "run-worker.sh"), str(message), "warm-preset", "gemini-4-neon", "run-1"],
         cwd=work, capture_output=True, text=True, timeout=180, env=env,
     )
-    assert done.returncode == 0, done.stderr
+    real_gemini.answered(done.returncode == 0, done.stderr + done.stdout, signed_in)
     lines = seen.read_text().splitlines()
     sigign = next(line.split()[-1] for line in lines if line.startswith("SigIgn:"))
     assert int(sigign, 16) & 1 == 0, lines

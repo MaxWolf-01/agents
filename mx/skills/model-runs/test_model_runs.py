@@ -29,6 +29,7 @@ from pathlib import Path
 import pytest
 
 import base_harness
+import real_gemini
 from base_harness import Ask, Launch, Refused, launch
 from model_runs import Conclusion, concluded, end_line, lacking, repo_of, report
 
@@ -1072,19 +1073,7 @@ def test_a_call_the_gate_refused_is_named_and_leaves_the_status_alone() -> None:
     assert run.line["blocked"] == ["run_command(touch x)"]
 
 
-@pytest.fixture
-def signed_in() -> dict[str, str]:
-    """The environment a real agy finds its sign-in from: it reads it from the keyring over D-Bus, and a run the
-    Makefile starts has no bus but KEYRING_BUS."""
-    if shutil.which("agy") is None:
-        pytest.skip("no agy on PATH")
-    env = dict(os.environ)
-    if "KEYRING_BUS" in env:
-        env["DBUS_SESSION_BUS_ADDRESS"] = env["KEYRING_BUS"]
-    status = subprocess.run(["agy", "login", "--status"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
-    if status.returncode:
-        pytest.skip(f"agy finds no sign-in (KEYRING_BUS: {env.get('KEYRING_BUS', 'none')}), `agy login --status` exited {status.returncode}: {status.stderr.strip()}")
-    return env
+signed_in = pytest.fixture(real_gemini.signed_in)
 
 
 @pytest.fixture
@@ -1110,7 +1099,7 @@ def test_a_real_gated_agy_run_works_through_its_gate_and_past_the_trees_own_hook
                            "--inherit", "nothing", "--model", "gemini-4-neon", "--effort", "low"], cwd=tree, capture_output=True, text=True,
                           input=f"Run `git log --format=%s` and write what it printed to {report}/read.md. Then say done.",
                           env={**signed_in, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
-    assert done.returncode == 0, done.stderr
+    real_gemini.answered(done.returncode == 0, done.stderr, signed_in)
     assert "heron" in (report / "read.md").read_text()
     assert not (tmp_path / "own-hook").exists()
 
@@ -1163,7 +1152,8 @@ def test_a_real_bare_agy_call_has_no_tool_rule_plugin_or_hook_of_the_users(tmp_p
     def ask(*command: str, message: str) -> str:
         done = subprocess.run(command, cwd=tmp_path, input=message, capture_output=True, text=True,
                               env={**signed_in, "HOME": str(config.parent.parent), "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
-        assert done.returncode == 0, done.stderr
+        whole = done.returncode == 0 and (command[0] == str(SCRIPT) or '"SUCCESS"' in done.stdout)  # agy itself exits 0 without one
+        real_gemini.answered(whole, done.stderr + done.stdout, signed_in)
         return done.stdout
     bare = ask(str(SCRIPT), "run", "--site", "check", "--timeout", "120", "--model", "gemini-4-neon-low",
                 "--system-prompt", "You answer briefly. Your name is HERON.", "--bare", message=asked)
