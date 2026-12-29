@@ -1,3 +1,8 @@
+## 1.2.15
+
+- Each machine starts the workers asked for on it, also while pc is away
+  Every machine keeps the workers asked for on it and makes their starts itself; pc keeps only the order across all of them. After three minutes without an answer from pc a machine goes through its own in the order they came, and once pc answers, what has not started stands in its one list again. A start has a number that its target takes once, and a target that said a start was not made refuses it from then on, however late it arrives, also after a reboot or a power cut.
+
 ## 1.2.14
 
 - A machine that hangs no longer holds up the hub's own pages, and its place menu keeps the keyboard
