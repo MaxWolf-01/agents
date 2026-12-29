@@ -27,6 +27,8 @@ from .starts import BUSY, CHOICES, Starts
 
 FETCH_WAIT = 30  # seconds a fork waits on origin, which a train's network or a captive portal can hold forever
 
+ROOM = Path(__file__).resolve().parents[1] / "bin/room"
+
 CLOSE_WAIT = 10.0
 """Seconds a release waits, after closing a session's panes, for its process to exit."""
 PULL_TRIES = 3
@@ -483,6 +485,8 @@ def fetch(repo: Path, branch: str) -> str:
 
 def slots() -> dict | None:
     try:
+        if subprocess.run([ROOM, "list"], capture_output=True, timeout=5, check=False).returncode == 0:
+            return None  # its workers ask that list for room and take no slots, so all would seem free
         said = subprocess.run(["host-slots", "count"], capture_output=True, text=True, timeout=5, check=True).stdout.split()
         return {"held": int(said[0]), "slots": int(said[1])}
     except (OSError, subprocess.SubprocessError, ValueError, IndexError):  # no host-slots here, or one that says nothing
