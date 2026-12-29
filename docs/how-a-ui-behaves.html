@@ -431,6 +431,22 @@ kbd { padding: 0.125rem 0.375rem; border: 1px solid var(--edge); border-radius: 
     </div>
   </section>
 
+  <section class="rule" id="r12">
+    <p class="rule-text"><b>Scrollbars are the house's</b>, and come with <code>tokens.css</code>: a page sets no <code>scrollbar-width</code> or <code>scrollbar-color</code> of its own, which would bring the browser's track and arrows back, but for <code>scrollbar-width: none</code>.</p>
+    <div class="pair">
+      <div class="side">
+        <span class="v-meta label against">against the rule</span>
+        <p class="v-small muted do">Scroll the list and look at its right edge.</p>
+        <ul class="scrollbox" style="scrollbar-width: auto; scrollbar-color: var(--muted) var(--ground-2)" tabindex="0" aria-label="glaciers"><li>Mer de Glace</li><li>Aletsch</li><li>Pasterze</li><li>Vatnajökull</li><li>Jostedalsbreen</li><li>Hintertux</li><li>Morteratsch</li><li>Gorner</li></ul>
+      </div>
+      <div class="side">
+        <span class="v-meta label follows">follows the rule</span>
+        <p class="v-small muted do">The same list, with nothing set on it.</p>
+        <ul class="scrollbox" tabindex="0" aria-label="glaciers"><li>Mer de Glace</li><li>Aletsch</li><li>Pasterze</li><li>Vatnajökull</li><li>Jostedalsbreen</li><li>Hintertux</li><li>Morteratsch</li><li>Gorner</li></ul>
+      </div>
+    </div>
+  </section>
+
 </main>
 
 <template id="about">
