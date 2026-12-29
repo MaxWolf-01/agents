@@ -16,6 +16,7 @@ cache=$(dirname "$(realpath "$given/archive-v0")")
 runs=$cache-runs
 mkdir -p "$runs" || exit 1
 
+# Held until this run holds its own directory, which another one starting would take for a killed run's.
 exec {starting}<"$runs"
 flock "$starting"
 for left in "$runs"/*/; do

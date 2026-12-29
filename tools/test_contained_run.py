@@ -205,7 +205,8 @@ def test_the_keyring_bus_of_a_full_path_run_reaches_the_keyring_and_not_systemd(
 @pytest.mark.starts_process
 def test_the_environments_uv_builds_for_scripts_go_with_the_run_and_the_users_cache_gains_none(tmp_path: Path) -> None:
     (tmp_path / "test_starting.py").write_text(STARTING.format(tmp=tmp_path))
-    cache = Path(subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip())
+    given = Path(subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip())
+    cache = (given / "archive-v0").resolve().parent  # the user's own, where an outer run gave this one
 
     done = subprocess.run(full_path_run(tmp_path, tmp_path / "test_starting.py"), cwd=ROOT, capture_output=True, text=True, timeout=300)
 
@@ -213,6 +214,18 @@ def test_the_environments_uv_builds_for_scripts_go_with_the_run_and_the_users_ca
     built = [Path((tmp_path / f"{name}.prefix").read_text().strip()) for name in ("contained", "beside-systemd")]
     assert not [environment for environment in built if environment.exists() or cache in environment.parents]
     assert not [*cache.glob("environments-v2/contained-*"), *cache.glob("environments-v2/beside-systemd-*")]
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_run_finds_the_environments_uv_keeps_by_their_packages_and_none_of_a_script(tmp_path: Path) -> None:
+    """Those are what `uv run --with` starts on, pytest among them."""
+    kept = tmp_path / "cache/environments-v2"
+    for name in ("de5ea6902876c18f", "dispatch-f3df0d7d80025ef8"):
+        (kept / name).mkdir(parents=True)
+    found = subprocess.run([ROOT / "tools/own_environments", "sh", "-c", 'ls "$UV_CACHE_DIR/environments-v2"'], capture_output=True, text=True,
+                           check=True, env={**os.environ, "UV_CACHE_DIR": str(tmp_path / "cache")})
+    assert found.stdout.split() == ["de5ea6902876c18f"]
 
 
 @pytest.mark.full_path
