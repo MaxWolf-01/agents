@@ -361,7 +361,7 @@ def in_scope(run: Heavy, caller: Path, command: Sequence[str]) -> list[str]:
     """The command in a scope of its own, with the run's limit. It ends with the scope it was asked from, a worker's or a tmux
     pane's, so what a worker started ends with the worker."""
     bound = [f"--property={how}={caller.name}" for how in ("BindsTo", "After")] if caller.suffix == ".scope" and "/user@" in str(caller) else []
-    return ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={UNIT}{run.id}", "--slice=room.slice",
+    return ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", f"--unit={UNIT}{run.id}", "--slice=room.slice",
             f"--property=MemoryMax={round(run.limit * GIB)}", "--property=MemorySwapMax=0", "--property=OOMPolicy=continue", *bound, "--", *command]
 
 
