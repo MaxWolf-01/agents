@@ -218,6 +218,11 @@ def known_here(repo: Path, objects: Iterable[str]) -> set[str]:
     return {line.split()[0] for line in found.splitlines() if not line.endswith(" missing")}
 
 
+def has_dev_shell(repo: Path, commit: str) -> bool:
+    """Whether the commit's flake.nix names a dev shell. Read off its text, since evaluating a flake fetches its inputs."""
+    return "devShell" in ran(f"read {repo}", ["git", "-C", str(repo), "show", f"{commit}:flake.nix"], check=False, quiet=True)
+
+
 def shallow(repo: Path) -> bool:
     return git(repo, "rev-parse", "--is-shallow-repository").strip() == "true"
 
@@ -349,10 +354,11 @@ def copy(step: str, *args: str) -> str:
     return ran(step, ["rsync", "--archive", "--compress", f"--rsh={' '.join(SSH)}", *args])
 
 
-def ran(step: str, command: Sequence[str], check: bool = True, given: str = "", env: dict[str, str] | None = None) -> str:
+def ran(step: str, command: Sequence[str], check: bool = True, given: str = "", env: dict[str, str] | None = None, quiet: bool = False) -> str:
     done = subprocess.run(command, input=given, capture_output=True, text=True, env=env)
     if check and done.returncode:
         said = "; ".join(line for line in done.stderr.splitlines() if line.strip())  # so the log's last line holds the step and the reason
         sys.exit(f"could not {step}: {said or f'exited {done.returncode}'}")
-    sys.stderr.write(done.stderr)
+    if not quiet:
+        sys.stderr.write(done.stderr)
     return done.stdout

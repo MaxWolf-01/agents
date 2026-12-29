@@ -30,6 +30,7 @@ class Machines:
         self.listed = True
         self.here = "x86_64 nix mem=8G"
         self.dirty = ""
+        self.in_shell = False
         self.ends: list[str | None | BaseException] = []
         """How each `wait` ends, "0" once these are used up."""
         self.reports: list[str] = []
@@ -95,6 +96,7 @@ def machines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Machin
     for name in ("git", "make", "start", "wait", "on", "copy", "remove"):
         monkeypatch.setattr(on_host, name, getattr(stand_in, name))
     monkeypatch.setattr(on_host, "home_of", lambda top: top)
+    monkeypatch.setattr(on_host, "has_dev_shell", lambda top, commit: stand_in.in_shell)
     monkeypatch.setattr(on_host, "lacking", lambda host, tree, sent: [1_500_000])
     monkeypatch.setattr(on_host, "send", lambda *_: None)
     monkeypatch.setattr(on_host, "write", lambda *_: None)

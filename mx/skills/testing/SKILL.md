@@ -24,7 +24,7 @@ The suite runs on every change, and the three jobs live in it. A test in it that
 **Full-path checks** drive the real thing end to end: a browser on the page, tmux, the real desktop, the paid API, the VPN. They stay out of `make test`, behind a target of their own (`make test-full-path`), and run deliberately on a host that has what they drive: before a release, and on a change that reaches their path. A change reaches the full-path checks in the test files that exercise what it touched.
 That a command's parts are joined, so that it runs by its path, hands the decision what it read and does what the decision says, is one full-path check per command.
 
-A test whose machine may lack something says what by a mark, `@pytest.mark.needs("gpu")`, in the words `hosts place` takes. A skip inside the test keeps it from ever reaching a machine that has it.
+The tools a check starts come from the dev shell of the repo's `flake.nix`, which `run-checks` runs it in. A test that needs what no flake brings (a GPU, kvm, a login) says so by a mark, `@pytest.mark.needs("gpu")`, in the words `hosts place` takes. A skip inside the test keeps it from ever reaching a machine that has it.
 `run-checks <command>` runs a command on a commit on a machine that offers what `--needs` names.
 Where that machine lacks what a marked test needs, it sends the test to one that has it, and it fails naming any test no machine takes (`run-checks --help`). That is how a check this host cannot run gets run.
 

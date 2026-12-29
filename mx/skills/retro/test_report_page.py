@@ -679,7 +679,6 @@ def test_a_comment_is_saved_however_much_the_file_holds(agent: Path) -> None:
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-@pytest.mark.needs("uv", "chromium")
 def test_the_page_in_a_browser_opens_entries_shows_their_timeline_and_artefacts_and_reaches_everything_by_key(
         agent: Path) -> None:
     """Acceptance criteria 2 and 4: j opens the first entry, its area beside its id, its timeline in its

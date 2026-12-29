@@ -196,11 +196,10 @@ def test_the_check_defaults_to_the_makefiles_check_target_then_its_test_target(r
 
 @pytest.mark.parametrize(("files", "setup"), [
     ({"Makefile": "install:\n\tuv sync\ncheck:\n"}, "make install"),
-    ({"Makefile": "install:\n\tnpm ci\n", "flake.nix": "{}"}, "nix develop -c make install"),
-    ({"Makefile": "check:\n", "flake.nix": "{}"}, ""),
+    ({"Makefile": "check:\n"}, ""),
     ({"justfile": "install:\n"}, ""),
 ])
-def test_the_setup_defaults_to_the_makefiles_install_target_in_the_dev_shell_of_a_flake(tmp_path: Path, files: dict[str, str], setup: str) -> None:
+def test_the_setup_defaults_to_the_makefiles_install_target(tmp_path: Path, files: dict[str, str], setup: str) -> None:
     for name, text in files.items():
         (tmp_path / name).write_text(text)
     assert mq.default_setup(tmp_path) == setup
@@ -773,29 +772,10 @@ def test_a_check_is_judged_by_its_exit(status: int, held_to: int, says: str) -> 
     assert mq.said_by(status, held_to) == says
 
 
-@pytest.mark.parametrize(("says", "named", "merge", "commit"), [
-    (None, (), "--here", "--here"), (["uv", "jq"], (), "--or-here --needs uv --needs jq", "--needs uv --needs jq"), ([], (), "--or-here", ""),
-    (["uv"], ("mem=16G",), "--or-here --needs uv", "--needs uv --needs mem=16G"), (None, ("mem=16G",), "--here", "--needs mem=16G")])
-def test_a_check_leaves_this_machine_only_where_something_says_what_it_needs(says: list[str] | None, named: tuple[str, ...], merge: str, commit: str) -> None:
-    assert mq.machine_for(mq.Merge("feature", "master"), says) == merge.split()
-    assert mq.machine_for(mq.Commit("master", "make release-commit", needs=named), says) == commit.split()
-
-
-@pytest.mark.parametrize(("makefile", "says"), [
-    ("check:\n\ttrue\n", None), ("CHECK_NEEDS = uv mem=4G  # the suite's\ncheck:\n", ["uv", "mem=4G"]), ("CHECK_NEEDS :=\ncheck:\n", []),
-    ("CHECK_NEEDS=sops\n", ["sops"]), ("# CHECK_NEEDS = gpu\ncheck:\n\techo CHECK_NEEDS = gpu\n", None), (None, None)])
-def test_a_repo_says_what_its_check_needs_in_its_makefile(tmp_path: Path, makefile: str | None, says: list[str] | None) -> None:
-    if makefile is not None:
-        (tmp_path / "Makefile").write_text(makefile)
-    assert mq.check_needs(tmp_path) == says
-
-
-@pytest.mark.parametrize(("setup", "asks"), [("nix develop -c make install", ["--needs", "nix"]), ("make install", [])])
-def test_a_check_set_up_by_nix_goes_to_a_machine_that_has_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setup: str, asks: list[str]) -> None:
-    asked: list[list[str]] = []
-    monkeypatch.setattr(mq, "failure", lambda command, *_, **__: asked.append(shlex.split(command)) or "")
-    assert mq.failed_check("c0ffee", tmp_path, tmp_path / "log", setup, "make check", 60, []) == ""
-    assert asked[0][1:-10] == asks
+@pytest.mark.parametrize(("in_shell", "merge", "commit"), [(True, "--or-here", "--needs mem=16G"), (False, "--here", "--here --needs mem=16G")])
+def test_a_check_leaves_this_machine_only_where_the_repos_dev_shell_brings_its_tools(in_shell: bool, merge: str, commit: str) -> None:
+    assert mq.machine_for(mq.Merge("feature", "master"), in_shell) == merge.split()
+    assert mq.machine_for(mq.Commit("master", "make release-commit", needs=("mem=16G",)), in_shell) == commit.split()
 
 
 @pytest.mark.parametrize(("line", "says"), [

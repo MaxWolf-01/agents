@@ -155,7 +155,6 @@ print(json.dumps(seen))
 
 @pytest.mark.starts_process
 @pytest.mark.parametrize("browser", ["chromium", "firefox"])
-@pytest.mark.needs("nix")
 def test_the_keys_shown_the_keys_that_act_and_the_keys_listed_are_the_pages_one_list(browser, playwright, tmp_path):
     command, env = playwright
     page = tmp_path / "page.html"

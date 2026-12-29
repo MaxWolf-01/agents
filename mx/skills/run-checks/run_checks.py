@@ -9,7 +9,7 @@
 
 The options end at the command's first word, or at `--`. `hosts place` picks the machine, this one among them, and says what a need may be; while each that offers it is full or down, it is asked again for an hour, or not at all once a run of the call has failed. With `--or-here` this machine is not kept waiting for another: where none is free or answers, the command runs on this one, if it offers what is needed, however many of its slots are held. With `--here` it runs on this one without looking for another. Without a machines list (`hosts --help`) this machine is the only one.
 
-The command runs in a fresh clone of the commit there, with every branch and tag of this repo and none of its uncommitted or ignored files, in that user's login environment, and in this one's where the machine is this one. What it prints is printed here as it comes. It has a TMPDIR of its own, and what it left running is ended with it. A run placed for `gpu` goes through that machine's `gpu-run`; one placed for `mem=<N>G` may use that much memory and no more.
+The command runs in a fresh clone of the commit there, with every branch and tag of this repo and none of its uncommitted or ignored files, in that user's login environment, and in this one's where the machine is this one. Where the commit has a `flake.nix` with a dev shell, the command runs in that (`nix develop`), and any machine with nix will do: nothing the flake brings has to be named as a need. What it prints is printed here as it comes. It has a TMPDIR of its own, and what it left running is ended with it. A run placed for `gpu` goes through that machine's `gpu-run`; one placed for `mem=<N>G` may use that much memory and no more.
 
 A line that drops, or this machine asleep, costs nothing: the run goes on there, and this goes on waiting. So it does after SIGHUP, SIGKILL or a power cut here: the same call on the same commit waits for the same run. SIGINT and SIGTERM end the run. Once a machine has not answered for an hour, this exits 125, and the same call later goes on. Nothing stays on the machine but a copy of the repo's commits, which the next run is sent from.
 
@@ -52,6 +52,7 @@ from check_runs import NO_RESULT, Next, Run, Needing, counted, held_to, named, n
 HOSTS = str(HERE.parents[1] / "bin" / "hosts")
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "run-checks"
 LOG_DAYS = 30
+DEV_SHELL = ("nix", "--extra-experimental-features", "nix-command flakes", "develop", "--command")
 SLOT_WAIT = 60  # seconds between two looks for a free machine, which has no way to say it became one
 UNPLACED, WAITS = 1, 3  # `hosts place`'s exits where no machine ever could, and where one may later
 NO_LIST = 2  # `hosts`' exit without a machines list
@@ -121,7 +122,8 @@ def main() -> int:
     changed = on_host.git(top, "status", "--porcelain").splitlines() if options.commit == "HEAD" else []
     if changed:
         say(f"{len(changed)} uncommitted changes here are not in {commit[:12]}, which this runs on")
-    asked = Asked(on_host.home_of(top), commit, tuple(command), options.needs, options.bring, options.or_here, options.here,
+    in_shell = on_host.has_dev_shell(top, commit)
+    asked = Asked(on_host.home_of(top), commit, (*(DEV_SHELL if in_shell else ()), *command), (*options.needs, *(("nix",) if in_shell else ())), options.bring, options.or_here, options.here,
                   options.account or os.environ.get("DISPATCH_ACCOUNT") or base_harness.session_account() or "personal", options.eta)
     for ending in (signal.SIGINT, signal.SIGTERM):
         signal.signal(ending, stop)

@@ -23,6 +23,10 @@ cd "$HOME"
 case $* in *"tail -c"*) setsid bash -c "$*" & echo $! >> "$FAKES/follows"; wait $!; exit ;; esac
 bash -c "$*"
 """
+ROOT = Path(__file__).resolve().parents[3]
+SHELL = """{ inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+  outputs = { nixpkgs, ... }: { devShells = nixpkgs.lib.mapAttrs (_: pkgs: { default = pkgs.mkShellNoCC { packages = [ pkgs.hello ]; }; }) nixpkgs.legacyPackages; }; }
+"""
 TESTS = """import os, pytest
 
 @pytest.mark.needs("gpu")
@@ -50,7 +54,8 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         for name, has, withholds, placement in (("plain", [], ["gpu"], None), ("gpus", ["gpu"], [], "last"))]))
     for name, value in dict(PATH=f"{tmp_path / 'bin'}:{os.environ['PATH']}", FAKES=fakes, MACHINES_FILE=tmp_path / "machines.json",
                             XDG_STATE_HOME=tmp_path / "state", UV_CACHE_DIR=said("uv", "cache", "dir"), UV_PYTHON_INSTALL_DIR=said("uv", "python", "dir"),
-                            GIT_CONFIG_GLOBAL="/dev/null", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t").items():
+                            NIX_CACHE_HOME=os.environ.get("NIX_CACHE_HOME") or Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "nix",
+                            ROOM_DIR="/dev/null", DISPATCH_ACCOUNT="personal", GIT_CONFIG_GLOBAL="/dev/null", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t").items():
         monkeypatch.setenv(name, str(value))
     for name in ("CHECK_OFFERS", "CHECK_ONLY", "CHECK_REPORT", "PYTEST_ADDOPTS"):
         monkeypatch.delenv(name, raising=False)
@@ -179,16 +184,19 @@ def test_a_command_that_waits_for_no_machine_runs_here_whatever_slots_are_held(r
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-@pytest.mark.parametrize(("says", "checked_on"), [("", "home"), ("CHECK_NEEDS =\n", "machines/plain"), ("CHECK_NEEDS = the-signer\n", "machines/gpus")])
-def test_a_landings_check_leaves_this_machine_only_for_one_that_has_what_the_repo_says_it_needs(
-        repo: Path, monkeypatch: pytest.MonkeyPatch, says: str, checked_on: str) -> None:
-    """2026-12-26, the dotfiles: a merge's check went to a machine without the `sops` it calls, which nobody had said it needs."""
+@pytest.mark.parametrize(("shell", "checked_on"), [(False, "home"), (True, "machines/plain")])
+def test_a_landings_check_leaves_this_machine_only_with_the_dev_shell_that_brings_its_tools(
+        repo: Path, monkeypatch: pytest.MonkeyPatch, shell: bool, checked_on: str) -> None:
+    """2026-12-26, the dotfiles: a merge's check went to a machine without the `sops` it calls, which nobody had said it needs.
+    `hello` is in the shell, and on no machine's PATH."""
     here = repo.parent / "home"
     here.mkdir()
     monkeypatch.setenv("HOME", str(here))
-    executable(repo.parent / "machines/gpus/bin/the-signer", "#!/bin/sh\n")
+    if shell:
+        commit(repo, "flake.lock", (ROOT / "flake.lock").read_text())
+        commit(repo, "flake.nix", SHELL)
     said("git", "checkout", "-q", "-b", "feature", cwd=repo)
-    commit(repo, "Makefile", f"{says}check:\n\t@echo \"$$HOME\" > '{repo.parent}/checked-on'\n")
+    commit(repo, "Makefile", f"check:\n\t@{'hello &&' if shell else '! command -v hello &&'} echo \"$$HOME\" > '{repo.parent}/checked-on'\n")
     said("git", "checkout", "-q", "main", cwd=repo)
     landed = subprocess.run([str(COMMAND.with_name("mq")), "merge", "feature", "--into", "main"], cwd=repo, input="it lands\n", capture_output=True, text=True, timeout=90)
     assert landed.returncode == 0, landed.stderr
