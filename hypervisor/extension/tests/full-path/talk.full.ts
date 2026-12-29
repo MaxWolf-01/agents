@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { after, test } from "node:test";
@@ -177,7 +177,9 @@ test("the-hypervisor-is-talked-to-by-voice#P4, #P6: hv talk opens the microphone
 	for (const key of Object.values(KEYS)) assert.ok(![...talks, Buffer.concat(out).toString()].join("\n").includes(key), `${key} is in the talk's log or its output`);
 });
 
-test("the first talk on a new Firefox is heard: none begins while the page is kept silent, and one begins with a click, or once he allows the sound", async (t) => {
+const onPath = (program: string) => process.env.PATH!.split(path.delimiter).some((dir) => existsSync(path.join(dir, program)));
+
+test("the first talk on a new Firefox is heard: none begins while the page is kept silent, and one begins with a click, or once he allows the sound", { skip: onPath("firefox") ? false : "no firefox on PATH" }, async (t) => {
 	const begun = new EventEmitter();
 	const [talks, overs]: [number[], number[]] = [[], []];
 	const tone = Buffer.from(Int16Array.from({ length: 60 * 24_000 }, (_, i) => 8000 * Math.sin((i / 24_000) * 2 * Math.PI * 300)).buffer);
