@@ -14,6 +14,10 @@ _Avoid_: laptop agent
 max's life assistant and strategic agent: it holds the context of his life and keeps its own view of what matters to him over the long run.
 _Avoid_: life agent, assistant
 
+**Ranking**:
+A turn in which the hypervisor places what waits on max by how urgent and how important each thing is.
+_Avoid_: judging (it places one thing), sorting, triage
+
 **Talk**:
 A conversation by voice between max and the hypervisor about what waits on him and all his sessions, held while his hands and eyes are elsewhere.
 _Avoid_: call (a design decision), voice session
@@ -198,9 +202,18 @@ Whether a machine can take one more heavy run or worker now, by its own word.
 _Avoid_: slot, capacity
 
 **Worker queue**:
-The workers of every machine that have not started yet, in the order they start, kept on one machine.
+The workers of every machine that have not started yet, in the order they start.
 _In code_: `queue`
 _Avoid_: backlog, the queue where the merge queue (`mq`) could be meant
+
+**Queue keeper**:
+The one machine that holds the order of the worker queue, where queue moves are made.
+_In code_: `keeper`
+_Avoid_: server, master, the queue's machine
+
+**Start number**:
+What the target knows one start of a queued worker by: it takes each once, and refuses one it was asked about and had not begun.
+_In code_: `start-numbers`
 
 **Queue move**:
 A change to the order of the worker queue: a worker goes first, is held, tied to one machine or let go, or a whole checkout is held.

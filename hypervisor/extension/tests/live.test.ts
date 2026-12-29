@@ -9,7 +9,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { lock } from "memtree";
-import { inbox } from "../src/inbox.ts";
+import { by, inbox } from "../src/inbox.ts";
 import { live } from "../src/live.ts";
 import { STOPPED } from "../src/pace.ts";
 import type { HubConfig } from "../src/queue.ts";
@@ -107,13 +107,36 @@ test("what mx sends the hypervisor's pi, as the end of a job its bash left runni
 	}
 });
 
-test("what starts to wait in max's hub reaches the hypervisor as a report", async (t) => {
+test("what starts to wait in max's hub reaches the hypervisor as a report, whose turn is a ranking until it ends, made up for where it broke off", async (t) => {
 	const hub = await standInHub(t, { "/api/hub": { units: [], life: { items: [{ id: "tax", source: "life", title: "File the tax", due: 1_798_300_000 }] } } });
 	await hub.start();
-	const { reports, stop } = await loaded({ store: hub.store, hub: hub.config });
+	const { reports, handlers, context, stop } = await loaded({ store: hub.store, hub: hub.config });
+	const ranking = () => JSON.parse(readFileSync(path.join(hub.store, "ranking.json"), "utf8"));
 	try {
 		assert.ok(await until(() => reports.length > 0));
 		assert.match(reports[0], /\[what waits on max\].* 1 of 1 to judge, by your skill ranking\./);
+		assert.equal(ranking().running, true);
+		const end = (stopReason: string) => ({ type: "agent_end", messages: [{ role: "assistant", content: [], stopReason }] });
+		const ends = async (...reasons: string[]) => {
+			for (const event of [...reasons.map(end), { type: "agent_settled" }]) for (const handler of handlers.get(event.type) ?? []) await handler(event, context);
+		};
+		await ends("error");
+		assert.equal(ranking().running, false);
+		assert.ok(await until(() => ranking().next === ranking().last + 3000));
+		await inbox(hub.store).post({ at: "", from: "what waits on max", text: "now", ping: true });
+		assert.ok(await until(() => ranking().running, 10_000));
+		await ends("aborted");
+		assert.ok(await until(() => ranking().next === ranking().last + 3000), "one Escape broke off");
+		// One max asks for, whose turn pi tried again after an error, is not made up for.
+		await inbox(hub.store).post({ at: "", from: "what waits on max", text: "now", ping: true });
+		assert.ok(await until(() => ranking().running, 10_000));
+		await ends("error", "stop");
+		const before = hub.reads("/api/hub");
+		for (const n of [1, 2]) {
+			hub.tell("disk");
+			assert.ok(await until(() => hub.reads("/api/hub") >= before + n));
+		}
+		assert.deepEqual([ranking().running, ranking().next], [false, null]);
 	} finally {
 		await stop();
 	}
@@ -273,6 +296,19 @@ test("hv starts pi in tmux with this extension, on the profile, its turns cached
 		rmSync(calls);
 		assert.equal(spawnSync(hv, ["tell", "done"], { env, cwd: at, encoding: "utf8" }).status, 0);
 		assert.equal(existsSync(calls), false, "no tmux call");
+		// hv rank leaves a ping and starts it likewise, but in no tmux server of its own making.
+		const ranked = spawnSync(hv, ["rank"], { env, cwd: at, encoding: "utf8" });
+		assert.equal(ranked.status, 0, ranked.stderr);
+		assert.deepEqual(tmuxCalls().find((args) => args[0] === "new-session"), started);
+		assert.deepEqual(tmuxCalls().filter((args) => ["select-window", "attach", "switch-client"].includes(args[0])), []);
+		assert.equal((await waitingPings(hvStore)).at(-1), `[what waits on max] max wants it ranked now, ${by("ranking")}.`);
+		rmSync(calls);
+		writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\nprintf '%s\\n' "$@" '--' >> "${calls}"\nexit 1\n`, { mode: 0o755 });
+		const asleep = spawnSync(hv, ["rank"], { env, cwd: at, encoding: "utf8" });
+		assert.deepEqual([asleep.status, tmuxCalls().some((args) => /^new-/.test(args[0]))], [1, false]);
+		assert.match(asleep.stderr, /no tmux server/);
+		assert.equal((await waitingPings(hvStore)).length, 2, "a refused one leaves no ping");
+
 		/** A tmux whose window hv holds these panes, each by what it was started with. */
 		const windowOf = (...panes: string[]) => {
 			rmSync(calls, { force: true });
@@ -282,7 +318,7 @@ test("hv starts pi in tmux with this extension, on the profile, its turns cached
 		const starts = () => tmuxCalls().filter((args) => /^(new|respawn)-/.test(args[0]));
 		const PI = "node /somewhere/pi-coding-agent/dist/bundle/cli.js", SHELL = "cat pane_contents; exec zsh";
 		for (const panes of [[PI], [SHELL, PI]])
-			for (const args of [["tell", "--ping", "needs max"], []]) {
+			for (const args of [["tell", "--ping", "needs max"], ["rank"], []]) {
 				windowOf(...panes);
 				assert.equal(spawnSync(hv, args, { env, cwd: at, encoding: "utf8" }).status, 0);
 				assert.deepEqual(starts(), [], `hv ${args[0] ?? ""} beside ${panes}`);
@@ -290,7 +326,7 @@ test("hv starts pi in tmux with this extension, on the profile, its turns cached
 
 		// A window that tmux-resurrect brought back after a reboot holds a shell: the same TUI starts in it.
 		const respawned = ["respawn-window", "-k", "-t", "=hypervisor:=hv", ...started.slice(started.indexOf("-c"))];
-		for (const [args, message] of [[["tell", "--ping", "needs max"], []], [[], []], [["explore", "3", "papers"], ["/explore 3 papers"]]]) {
+		for (const [args, message] of [[["tell", "--ping", "needs max"], []], [["rank"], []], [[], []], [["explore", "3", "papers"], ["/explore 3 papers"]]]) {
 			windowOf(SHELL);
 			assert.equal(spawnSync(hv, args, { env, cwd: at, encoding: "utf8" }).status, 0);
 			assert.deepEqual(starts(), [[...respawned, ...message]]);
