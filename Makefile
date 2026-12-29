@@ -37,7 +37,7 @@ packages:
 # The browsers of the checks that drive nix's, fetched before the clock of a check runs. A host with no nix, or no line to fetch
 # them over, goes without: those checks skip there, or fail and say so.
 browsers:
-	@! command -v nix >/dev/null || tools/nix_browsers.py || echo "make browsers: not fetched" >&2
+	@[ -n "$$UV_OFFLINE" ] || ! command -v nix >/dev/null || tools/nix_browsers.py || echo "make browsers: not fetched" >&2
 
 check: packages node_modules $(EXTENSION)/node_modules
 	@jq -e . $(PLUGIN) >/dev/null
