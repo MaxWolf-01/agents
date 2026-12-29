@@ -91,7 +91,8 @@ from board_page import (  # the page: what it shows as values, their markup and 
 import briefing  # the board briefing: the session that writes it, and the cache it lives in, beside this script
 import github  # the state of the pull requests and issues the tickets name, beside this script
 import qualified  # what a qualified tag the page shows names, which the page links
-import tracker  # the one parser of a ticket file, and the rules it refuses one by, beside this script
+import ticket_files  # the one parser of a ticket file, and the rules it refuses one by, beside this script
+import tracker  # what holds a ticket back, beside this script
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "session-page"))
 from session_page import PAGE as SESSION_PAGE, SESSIONS, agent_repo_at, pages_directory  # noqa: E402  where a session's page lives
@@ -176,7 +177,7 @@ def started(args: Args, tickets_root: Path, repo: Path, out: Path) -> "Watch":
     drawn = tracker_snapshot(tickets_root, repo)  # before the render, so what moves during it is a change
     try:
         render(tickets_root, repo, out)
-    except tracker.Refused as refused:
+    except ticket_files.Refused as refused:
         sys.exit(f"board: the tracker holds a ticket no reader can read:\n{refused}")
     address = None
     if args.open:
@@ -189,15 +190,15 @@ def started(args: Args, tickets_root: Path, repo: Path, out: Path) -> "Watch":
 def project(tickets_root: Path) -> Path:
     """The code repo's root: the directory the agent repo sits in, which is the project the tracker
     plans and the repo its commit log and its briefing session read."""
-    return tracker.project_root(tickets_root)
+    return ticket_files.project_root(tickets_root)
 
 
 def find_tracker(start: Path) -> Path:
     """Where this project's ticket files are, as the one command that writes them answers it: the
     `agent/tickets` of the agent repo the project holds, in that repo's main checkout."""
     try:
-        return tracker.tracker_root(start)
-    except tracker.Refused as refused:
+        return ticket_files.tracker_root(start)
+    except ticket_files.Refused as refused:
         sys.exit(f"board: {refused}")
 
 
@@ -263,7 +264,7 @@ def read(root: Path, repo: Path, out: Path) -> Reading:
     # once per render: the sessions that committed on a ticket, and the transcripts written, while the board watches
     session_log.cache_clear()
     recorded_here.cache_clear()
-    with tracker.held_still():
+    with ticket_files.held_still():
         tickets = load_tickets(root, repo, out.parent)
     log = git_log(code)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -292,7 +293,7 @@ def tracker_statuses(root: Path, repo: Path) -> tuple[tuple[str, str], ...]:
     between the two would otherwise sit inside the snapshot and outside the baseline. It costs one
     load of the tracker per watcher start. The links are no part of a status, so this writes them
     from the tracker's own directory (briefing_state does the same)."""
-    with tracker.held_still():
+    with ticket_files.held_still():
         return statuses(load_tickets(root, repo, root.parent))
 
 
@@ -858,7 +859,7 @@ class Beside:
 def load_tickets(root: Path, repo: Path, here: Path) -> list[Ticket]:
     """Every ticket the board shows, as the tracker and what stands beside it are now. `here` is the
     directory the page is written in, which every link on it is relative to."""
-    read = tracker.tracker_of(root, start=project(root))  # what merged is read in the code repo it plans, wherever the board runs from
+    read = ticket_files.tracker_of(root, start=project(root))  # what merged is read in the code repo it plans, wherever the board runs from
     return tickets_of(read, Beside(
         {slug: ticket_sessions(one.path, repo) for slug, one in read.tickets.items()},
         {slug for slug in read.tickets if review_file(root, slug).is_file()},
@@ -866,14 +867,14 @@ def load_tickets(root: Path, repo: Path, here: Path) -> list[Ticket]:
     ), here)
 
 
-def tickets_of(read: "tracker.Tracker", beside: Beside, here: Path, opened: bool = True) -> list[Ticket]:
+def tickets_of(read: "ticket_files.Tracker", beside: Beside, here: Path, opened: bool = True) -> list[Ticket]:
     """Every ticket the board shows, read through the one parser of a ticket file; refused where a
     file is one no reader can read, with its own file and line. Without `opened`, for a reader of the
     rows alone, a ticket holds none of what it reads as opened, which is most of the time this takes.
 
     One directory holds them all: ticket files are written and committed in the tracker's own
     checkout, claims and review flips included, so nothing of a build in flight is anywhere else."""
-    tracker.refuse([refusal for one in read.tickets.values() for refusal in tracker.refusals_of(one, read)])
+    ticket_files.refuse([refusal for one in read.tickets.values() for refusal in ticket_files.refusals_of(one, read)])
     under = folded(read)
     tickets = [shown(one, read, beside, here, under.get(one.slug), opened) for one in read.tickets.values()]
     ids = [slug_id(one.slug) for one in tickets]
@@ -881,7 +882,7 @@ def tickets_of(read: "tracker.Tracker", beside: Beside, here: Path, opened: bool
     return sorted(tickets, key=lambda one: one.slug)
 
 
-def folded(read: "tracker.Tracker") -> dict[str, str]:
+def folded(read: "ticket_files.Tracker") -> dict[str, str]:
     """The rows that fold under their parent ticket's row, each to that parent's slug. Every child
     of a parent at its close-out does, since the user rules on the parent whole with them. Under a
     parent still being built, each child in review that is merged into the parent's branch does,
@@ -893,7 +894,7 @@ def folded(read: "tracker.Tracker") -> dict[str, str]:
     }
 
 
-def tree_of(slug: str, tickets: dict[str, "tracker.Ticket"]) -> str:
+def tree_of(slug: str, tickets: dict[str, "ticket_files.Ticket"]) -> str:
     """The slug of the top-level ticket this one's ancestry runs to, when that ticket has a
     descendant; "" for a ticket with no parent ticket and no child tickets."""
     root, seen = slug, {slug}
@@ -906,7 +907,7 @@ def tree_of(slug: str, tickets: dict[str, "tracker.Ticket"]) -> str:
 
 
 def shown(
-    read: "tracker.Ticket", whole: "tracker.Tracker", beside: Beside, here: Path,
+    read: "ticket_files.Ticket", whole: "ticket_files.Tracker", beside: Beside, here: Path,
     under: str | None, opened: bool,
 ) -> Ticket:
     """One ticket as the board shows it: what its file says, plus the status derived from what it
@@ -945,7 +946,7 @@ def shown(
     )
 
 
-def ref_status(ref: str, tickets: dict[str, "tracker.Ticket"]) -> str:
+def ref_status(ref: str, tickets: dict[str, "ticket_files.Ticket"]) -> str:
     """The status of a ticket another one waits on. A reference the board cannot see counts as
     done: the tracker refuses a dangling one where it is written, so what is left here is a ticket
     retired since the edge onto it was written."""
@@ -1064,7 +1065,7 @@ def needs_me(status: str, needs_user: bool, priority: int, open_question: bool) 
     return bool(needs_user) and priority in (1, 2) and status == "open"
 
 
-Question = tracker.Question  # one `[Dn]` item under a ticket's `## Questions`, read by the one parser
+Question = ticket_files.Question  # one `[Dn]` item under a ticket's `## Questions`, read by the one parser
 
 
 @dataclass(frozen=True)
@@ -1199,7 +1200,7 @@ def repo_name(path: Path) -> str | None:
 @functools.cache
 def toplevel(directory: Path) -> Path | None:
     """The top of the checkout `directory` is in, or None where it is in none."""
-    done = tracker.tried(directory, "rev-parse", "--show-toplevel")  # the tracker's question, which a render asks once
+    done = ticket_files.tried(directory, "rev-parse", "--show-toplevel")  # the tracker's question, which a render asks once
     return Path(done.stdout.strip()).resolve() if done.returncode == 0 else None
 
 
@@ -1233,7 +1234,7 @@ STALE = "This board is stale since {since}: every pass of its watcher fails, on 
 
 
 def ticket_blocks(
-    read: "tracker.Ticket", asked: Sequence[Question], path: Path, status: str, beside: Beside,
+    read: "ticket_files.Ticket", asked: Sequence[Question], path: Path, status: str, beside: Beside,
     here: Path,
 ) -> tuple[Block, ...]:
     """A ticket opened on the board, as blocks: its questions with the detail the row has no room
@@ -1260,7 +1261,7 @@ def ticket_blocks(
     return tuple(filter(None, front + blocks)) + ((Block("comments", render_body(comments)),) if comments.strip() else ())
 
 
-def shown_sections(read: "tracker.Ticket", asked: Sequence[Question]) -> list[tuple[str | None, str]]:
+def shown_sections(read: "ticket_files.Ticket", asked: Sequence[Question]) -> list[tuple[str | None, str]]:
     """What an opened ticket reads as, out of the sections the one parser found: whatever stands
     above the first heading, under no heading of its own, since a proposed ticket's line of
     provenance is written there; then each section's own words.

@@ -62,7 +62,8 @@ import session_page  # noqa: E402  what counts as the user's own message, as the
 from base_harness import Session, permissions, read_transcript, recorded_sessions, title as kept_title  # noqa: E402
 from transcripts import flat  # noqa: E402
 import prompting  # noqa: E402
-import tracker  # noqa: E402  a ticket file and the repo list, as the tracker reads them
+import ticket_files  # noqa: E402  a ticket file and the repo list, as the tracker reads them
+from agent_repo import TICKETS  # noqa: E402
 from history import Repo, first_parents  # noqa: E402
 
 SAMPLE_SIZE = 20
@@ -78,7 +79,7 @@ NAMED_PATH = re.compile(r"(?<![\w.~/$-])~?/[^\s\"'`;|&<>(){}\[\],]*")
 PATH_FIELD = re.compile(r"(paths?|files?|cwd|dir|directory)$", re.I)
 PASTED = re.compile(r"(<pasted_content\b[^>]*>)(.*?)(</pasted_content>)", re.S)
 TODO_FILE = re.compile(r"todos?(\.\w+)?", re.I)  # a file name of the user's TODO files at a repo's root
-IN_FLIGHT = tuple(s for s in tracker.STATUSES if s not in ("proposed", "done"))  # ruled on, not done yet
+IN_FLIGHT = tuple(s for s in ticket_files.STATUSES if s not in ("proposed", "done"))  # ruled on, not done yet
 
 
 # ── what runs ────────────────────────────────────────────────────────────────
@@ -220,14 +221,14 @@ def repo_names(repos: list[Path]) -> list[str]:
 def merges(repos: list[Path], since: datetime, trunks: dict[Path, str]) -> int:
     """How many merges the repos' trunks took since `since`. A repo's trunk is the branch `trunks`
     names for it, else the one its origin/HEAD names, else main or master."""
-    return sum(merges_into_trunk(tracker.git_at(repo), trunks.get(repo.resolve()) or tracker.git_at(repo).origin_head(), since) for repo in repos)
+    return sum(merges_into_trunk(ticket_files.git_at(repo), trunks.get(repo.resolve()) or ticket_files.git_at(repo).origin_head(), since) for repo in repos)
 
 
 def merges_into_trunk(repo: Repo, trunk: str | None, since: datetime) -> int:
     """The merge commits on the trunk's first-parent line committed since `since`, its local branch's
     and origin's, so a commit of a branch the merge brought in counts for none. The trunk is main or
     master where `trunk` names none; exits naming a repo that has no such branch."""
-    refs = next(filter(None, (tracker.integration_refs(repo, b) for b in ([trunk] if trunk else ["main", "master"]))), None)
+    refs = next(filter(None, (ticket_files.integration_refs(repo, b) for b in ([trunk] if trunk else ["main", "master"]))), None)
     if not refs:
         sys.exit(f"{repo.top} has no trunk to count merges on: name its `integration` in the repo list, "
                  f"or let origin/HEAD name it (`git remote set-head origin --auto`)")
@@ -288,7 +289,7 @@ def ticket_lists(agent: Path, sha: str, texts: Mapping[str, str]) -> dict[str, s
     """What a run directory holds of the agent repo's tickets, given their texts at `sha` by slug:
     those proposed, by slug in `proposed.md` and each in `proposed/<slug>.md`, and those in flight, in
     `in-flight.md` and `in-flight/<slug>.md`."""
-    tickets = [tracker.read(Path(f"{slug}.md"), text) for slug, text in texts.items()]
+    tickets = [ticket_files.read(Path(f"{slug}.md"), text) for slug, text in texts.items()]
     out = {}
     for name, title, statuses in (("proposed", "Proposed tickets", ("proposed",)), ("in-flight", "Tickets in flight", IN_FLIGHT)):
         listed = [t for t in tickets if t.status in statuses]
@@ -312,12 +313,12 @@ class Plan(NamedTuple):
 
 def planned(agent: Path) -> Plan:
     """The agent repo's repo list, as its retro reads it; exits when the list cannot be read."""
-    root = agent / tracker.TICKETS.name
+    root = agent / TICKETS.name
     try:
-        tables = tracker.repo_list(root).values()
-    except tracker.Refused as refused:
+        tables = ticket_files.repo_list(root).values()
+    except ticket_files.Refused as refused:
         sys.exit(str(refused))
-    listed = {tracker.listed_path(root, table): table for table in tables}
+    listed = {ticket_files.listed_path(root, table): table for table in tables}
     return plan(listed, {path for path in listed if (path / "agent" / ".git").exists()})
 
 

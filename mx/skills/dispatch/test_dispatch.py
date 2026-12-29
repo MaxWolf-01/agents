@@ -53,6 +53,7 @@ from hypothesis import strategies as st
 import dispatch
 import dispatch_steps
 import forked
+import ticket_files
 import tracker
 
 # This machine as dispatch names it, `id -un`@`uname -n`, as it names every other host.
@@ -2600,7 +2601,7 @@ def test_an_accept_merges_the_ticket_branch_after_its_check_goes_green(toy: Path
     assert git(toy, "log", "-1", "--format=%s", "main").strip() == "Warm preset", "the ticket's H1"
     assert status_of(toy, "warm-preset") == "done"
     assert not git(toy, "branch", "--list", "ticket/warm-preset")
-    assert tracker.merged_tip(tracker.git_at(toy), "warm-preset", ("main",)) == tip, "found by its merge, the branch gone"
+    assert tracker.merged_tip(ticket_files.git_at(toy), "warm-preset", ("main",)) == tip, "found by its merge, the branch gone"
 
 
 @pytest.mark.starts_process
