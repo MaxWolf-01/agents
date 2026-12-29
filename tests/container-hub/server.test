@@ -260,7 +260,7 @@ def answering_a_session() -> None:
         check("...and takes a text there, an Enter it loses pressed once more", (200, b"\x1b[200~this loses one Enter\x1b[201~\r\r"),
               (typed("this loses one Enter")[0], arrives(b"\x1b[200~this loses one Enter\x1b[201~\r\r")))
         received.write_bytes(b"")
-        registered(ANSWERER, pid=w.outside_tmux, started=None)
+        registered(ANSWERER, pid=fakes.outside_tmux(), started=None)
         check("a session outside tmux has no pane in its unit", None, view(ANSWERER)["pane"])
         status_code, answer = typed("hello")
         check("...and is sent nothing, the hub saying why", (409, True, b""), (status_code, "no tmux pane" in answer.get("error", ""), arrives(b"")))
@@ -413,7 +413,7 @@ def going_to_a_pane_and_closing_it() -> None:
         registered(STRAY, pid=gone_process.pid, started=None, tmux=f"working:{shell_window}.{shell_pane}")
         refused("a close of a session that has ended kills nothing, saying why", "/api/close-panes", "has ended", STRAY)
         refused("...nor does a jump to it go anywhere", "/api/jump", "has ended", STRAY)
-        registered(STRAY, pid=w.outside_tmux, started=None)
+        registered(STRAY, pid=fakes.outside_tmux(), started=None)
         refused("a session in no tmux pane is closed nowhere, saying why", "/api/close-panes", "no tmux pane", STRAY)
         refused("...nor jumped to", "/api/jump", "no tmux pane", STRAY)
         registered(STRAY, tmux=f"working:{shell_window}.{bystander}")  # a pane, but this test's process is in none of them

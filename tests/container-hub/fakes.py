@@ -28,7 +28,7 @@ import weakref
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from functools import cache, cached_property
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -130,6 +130,17 @@ def moved(home: Path, **extra: str) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("CLAUDE", "ANTIGRAVITY", "MX_", "GIT_", "XDG_", "CONTAINER_HUB", "TMUX", "JOB_", "DISPATCH_"))}
     return {**env, "HOME": str(home), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "PATH": f"{BIN}:{env['PATH']}", **extra}
+
+
+@cache
+def outside_tmux() -> int:
+    """The pid of a process no pane started, wherever this test runs."""
+    held.append(subprocess.Popen(["cat"], stdin=subprocess.PIPE, env={"PATH": os.environ["PATH"]}))
+    return held[-1].pid
+
+
+held = []
+"""Processes that end with the test, which holds their stdin."""
 
 
 def scrubbed(home: Path, **extra: str) -> dict[str, str]:
@@ -556,12 +567,6 @@ exit 1
         path = self.home / ".claude" / "sessions" / f"{file or session[:8]}.json"  # named by the pid there; any name reads alike
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(entry))
-
-    @cached_property
-    def outside_tmux(self) -> int:
-        """The pid of a process no pane started, wherever this test runs. It ends with the test, which holds its stdin."""
-        self.stray = subprocess.Popen(["cat"], stdin=subprocess.PIPE, env=self.env)
-        return self.stray.pid
 
     def ended(self, session: str, **extra) -> None:
         """The session's registry file names a process that has exited."""
