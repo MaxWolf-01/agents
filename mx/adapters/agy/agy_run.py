@@ -14,8 +14,8 @@ from base_harness import NOT_ANSWERED, Ask, Launch, Reading, Refused, isolated
 HOLDS = ("--dangerously-skip-permissions",)
 HERE = Path(__file__).resolve().parent
 FLAGS = {"model": "--model", "effort": "--effort", "agent": "--agent", "resume": "--conversation"}
-# The needs another need's flags, the agent file or the gate carry, or that change what a run costs and nothing else.
-CARRIED = ("bare", "system-prompt", "inherit", "writes", "command", "apart", "short-cache")
+# The needs another need's flags, the agent file or the gate carry, or that agy has no setting for and runs the same without.
+CARRIED = ("bare", "system-prompt", "inherit", "writes", "command", "apart", "short-cache", "unwaited")
 # agy's default permission mode runs a command outside its sandbox without asking, so each run is held in one of these
 # ways, with what it may then inherit. Its rules and settings are the user's in every project.
 HELD = {"bare": ("",), "writes": ("nothing",), "permissions": ("project", "user")}

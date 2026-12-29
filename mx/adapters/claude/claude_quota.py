@@ -77,11 +77,15 @@ def tier(oauth: dict) -> str:
 
 
 def ask(what: str, oauth: dict) -> dict:
-    import urllib.request  # here, since the live hook never needs it
+    import http.client  # here, since the live hook never needs them
+    import urllib.request
     request = urllib.request.Request(f"{API}/api/oauth/{what}", headers={
         "Authorization": f"Bearer {oauth.get('accessToken')}", "anthropic-beta": "oauth-2025-04-20"})
-    with urllib.request.urlopen(request, timeout=30) as reply:
-        return json.load(reply)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as reply:
+            return json.load(reply)
+    except http.client.HTTPException as why:  # a connection lost halfway through the reply, which is no OSError
+        raise OSError(f"{what}: {why!r}") from why
 
 
 def filled(usage: dict) -> dict[str, dict]:

@@ -4,7 +4,6 @@ import json
 import os
 import socket
 import time
-from pathlib import Path
 
 from base_harness import LiveSession, Tmux, Unreachable, began, own_tmux
 from claude_hook import session_id

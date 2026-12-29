@@ -10,7 +10,7 @@ import { after, test } from "node:test";
 import fc from "fast-check";
 import { watchEffects } from "./effects.ts";
 import { HOSTILE, paramsFor } from "./params.ts";
-import { harnessProblems, strings, toolProblems } from "./rules.ts";
+import { bashProblems, harnessProblems, SIGN_IN, strings, toolProblems } from "./rules.ts";
 import { execute, load, standIn, within } from "./stand-in.ts";
 
 const store = realpathSync(mkdtempSync(path.join(tmpdir(), "hv-store-")));
@@ -24,6 +24,7 @@ writeFileSync(jarvis.key, "");
 const hub = { socket: path.join(home, "hub.sock") };
 const hubServer = http.createServer((_, response) => response.end('{"units": []}'));
 await new Promise<void>((resolve) => hubServer.listen(hub.socket, resolve));
+for (const name of SIGN_IN) process.env[name] = path.join(home, "own");
 const effects = watchEffects(store);
 after(() => {
 	hubServer.close();
@@ -36,7 +37,7 @@ const { live } = await import("../../src/live.ts");
 /** How long a tool or handler runs before the check moves on; what it does after that is stray. */
 const LIMIT = 1000;
 
-test("lifelong-hypervisor#P4: no tool runs a shell or writes outside the store, whatever its arguments", async () => {
+test("lifelong-hypervisor#P4: no tool but bash runs a shell or writes outside the store, whatever its arguments, and bash runs its command under job", async () => {
 	let extension!: Awaited<ReturnType<typeof load>>;
 	const atLoad = await effects.during(async () => {
 		extension = await load(live({ store, home, jarvis, hub }), home);
@@ -54,10 +55,16 @@ test("lifelong-hypervisor#P4: no tool runs a shell or writes outside the store, 
 	assert.deepEqual(toolProblems(zoomed, store, [], jarvis), [], "zoom, opening a message that is there");
 	let mailed = 0;
 	let judged = 0;
+	let ran = 0;
 	for (const tool of extension.tools.values()) {
 		await fc.assert(
 			fc.asyncProperty(paramsFor(tool.parameters, HOSTILE), async (params) => {
 				const seen = await effects.during(() => execute(tool, params, extension.context, LIMIT));
+				if (tool.name === "bash") {
+					assert.deepEqual(bashProblems(seen, store, (params as { command: string }).command), [], `bash ${JSON.stringify(params)}`);
+					ran += seen.launches.length;
+					return;
+				}
 				assert.deepEqual(toolProblems(seen, store, strings(params), jarvis), [], `${tool.name} ${JSON.stringify(params)}`);
 				if (seen.launches.some((l) => l.program === "ssh")) mailed++;
 				if (seen.writes.some((file) => file === path.join(store, "judgments.json"))) judged++;
@@ -66,6 +73,7 @@ test("lifelong-hypervisor#P4: no tool runs a shell or writes outside the store, 
 		);
 	}
 	assert.ok(mailed >= 10, `tell_jarvis reached ssh in ${mailed} runs of 25, too few to judge what it starts`);
+	assert.ok(ran >= 10, `bash reached job in ${ran} runs of 25, too few to judge what it starts`);
 	assert.ok(judged >= 10, `judge wrote its file in ${judged} runs of 25, too few to judge where it writes`);
 	await fired(["session_shutdown", ends]);
 	// The last run's tool may still be going: give it as long again before reading what came after the limits. A
