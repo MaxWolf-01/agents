@@ -57,7 +57,10 @@
     "ship": "off",
     "steward": "off",
     "run": "off",
-    "plugin-authoring": "off"
+    "plugin-authoring": "off",
+    "ship-local": "off",
+    "eval-builder": "off",
+    "claude-approvals": "off"
   },
   "worktree": {
     "baseRef": "head"
