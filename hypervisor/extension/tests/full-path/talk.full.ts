@@ -15,6 +15,7 @@ import { changesTool } from "../../src/talk/mind.ts";
 import { startTalk, type View } from "../../src/talk/run.ts";
 import { serve } from "../../src/talk/server.ts";
 import type { Hears } from "../../src/talk/voice.ts";
+import { say } from "../../src/talk/word.ts";
 import { resultText, until } from "../helpers.ts";
 import { standInAnthropic } from "../stand-in-anthropic.ts";
 import { standInHub } from "../stand-in-hub.ts";
@@ -163,6 +164,7 @@ test("the-hypervisor-is-talked-to-by-voice#P4, #P6: hv talk opens the microphone
 	for (const type of ["mousePressed", "mouseReleased"]) await call("Input.dispatchMouseEvent", { type, x: 200, y: 200, button: "left", clickCount: 1 }, sessionId);
 	assert.equal(await shows("state", /voice/), true);
 	assert.equal(await shows("trouble", /The voice did not start/), true);
+	await say(store, { item: "life/landlord", text: "It is due on Thursday." });
 	const track = `microphone.getAudioTracks()[0].readyState + ", " + document.title`;
 	assert.equal(await on(track), "live, ● Talk");
 	await on(`document.getElementById("end").click()`);
@@ -174,6 +176,7 @@ test("the-hypervisor-is-talked-to-by-voice#P4, #P6: hv talk opens the microphone
 	await ended;
 	const talks = readdirSync(path.join(store, "talks")).map((name) => readFileSync(path.join(store, "talks", name), "utf8"));
 	assert.ok(talks.join("").includes('"trouble"'), "the talk was logged");
+	assert.ok(talks.join("").includes("It is due on Thursday."), "and heard the hypervisor's window");
 	for (const key of Object.values(KEYS)) assert.ok(![...talks, Buffer.concat(out).toString()].join("\n").includes(key), `${key} is in the talk's log or its output`);
 });
 

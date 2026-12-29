@@ -20,7 +20,7 @@
 * { box-sizing: border-box; }
 /* overscroll-behavior-x: Chromium translates the page on two-finger horizontal swipe
    (rubber-band + back/forward gesture), incl. when a diffbody's inner scroll chains to the root. */
-html { scrollbar-color: var(--edge) var(--ground); overscroll-behavior-x: none; }
+html { overscroll-behavior-x: none; }
 button, input, textarea, select { font: inherit; color: inherit; }
 input[type=checkbox], input[type=range] { accent-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
@@ -199,7 +199,6 @@ body.hide-notes tr.arow, body.hide-notes .abox { display: none; }
 .imgmeta .imgzoom { color: var(--faint); }
 .imgmeta .pills { display: flex; gap: 4px; margin-left: auto; }
 .imgscroll:has(> .imgview.stacked) { overflow: auto; }
-.imgscroll, .imgframe { scrollbar-width: thin; }
 .imgview { position: relative; }
 .imgview.zoomed { user-select: none; }
 .imgcanvas { position: relative; }
@@ -1337,9 +1336,9 @@ function layoutImages(block, f) {
   placeGhost(block, f);
 }
 let SCROLLBAR = null;
-function scrollbarThickness() {   // a thin scrollbar's, which the platform decides; overlay scrollbars have none
+function scrollbarThickness() {   // the house's, or the platform's where it takes none; overlay scrollbars have none
   if (SCROLLBAR == null) {
-    const probe = h("div", { style: "position:absolute;visibility:hidden;overflow:scroll;scrollbar-width:thin;width:60px;height:60px" });
+    const probe = h("div", { style: "position:absolute;visibility:hidden;overflow:scroll;width:60px;height:60px" });
     document.body.append(probe);
     SCROLLBAR = probe.offsetHeight - probe.clientHeight;
     probe.remove();

@@ -26,7 +26,7 @@ from .owner import Owner, copy_mark, copy_page
 from .panes import Panes, in_panes
 from .handoff import Handoff
 from .starts import Starts
-from .queue import Queue
+from .queue import Queue, signed
 
 
 NOTHING_SAID = {"questions": 0, "todos": 0, "recorded": 0, "status_line": "", "asks": []}
@@ -40,7 +40,7 @@ UNHEARD, AHEAD, ASKED = "unheard", "ahead", "asked"
 
 KEEP_EVERY = 60.0
 """Seconds from one write of the last read to --state to the next, at least."""
-READ_VERSION = 1
+READ_VERSION = 2
 """The shape of the last read as --state keeps it; one kept in another is let go. A field of a unit's row that comes,
 goes or changes its meaning makes another."""
 
@@ -233,7 +233,7 @@ class Units:
                 "waiting_for": (entry or {}).get("waiting_for"), "pane": (entry or {}).get("tmux") or None,
                 "untyped": self.panes.untyped(entry) if entry else None,
                 "panes": list({p["pane"]: p["tmux"] for p in in_panes(entry)}.values()) if entry else [],
-                "project": repo or (Path(cwd).name.lstrip(".") if cwd else "")}
+                "cwd": cwd or "", "project": repo or (Path(cwd).name.lstrip(".") if cwd else "")}
 
     def found_view(self, session: str, live: dict[str, dict], memo: Memo) -> dict | None:
         """The unit a session of this host's would be where it has none: one the search found, ended, whose unit went or
@@ -327,9 +327,9 @@ class Units:
                               "href": self.page_reader.href(self.page_reader.ticket_path(ticket.split()[0]), session.root, session.directory)})
             named = getattr(item, "named", None)
             detail = getattr(item, "detail", "") or (named.detail if named and not hasattr(item, "detail") else "")
-            return {"handle": item.handle, "kind": kind,
-                    "written": turn.written.timestamp() if turn.written else 0,
-                    "headline": self.page_reader.inline(item.headline), "detail": self.page_reader.inline(detail),
+            written, headline = turn.written.timestamp() if turn.written else 0, self.page_reader.inline(item.headline)
+            return {"handle": item.handle, "kind": kind, "written": written, "headline": headline,
+                    "sig": signed(headline, [o.letter for o in getattr(item, "options", ())], written), "detail": self.page_reader.inline(detail),
                     "recap": self.page_reader.block(item.recap) if getattr(item, "recap", "") else "",
                     "unblocks": self.page_reader.inline(getattr(item, "unblocks", "")),
                     "options": [{"letter": o.letter, "text": self.page_reader.inline(o.text)} for o in getattr(item, "options", ())],

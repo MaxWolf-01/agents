@@ -48,6 +48,13 @@ from session_page import AGENT_REPO, CARRIED, EARLIER, LOG, PAGE, PREVIOUS, SESS
 from stop_hook import decide
 
 
+@pytest.mark.starts_process
+def test_the_hooks_load_with_no_tyro_which_their_headers_do_not_name() -> None:
+    loads = 'import sys; sys.modules["tyro"] = None; import stop_hook, write_hook, answer_hook, live_hook, session_page, earlier'
+    done = subprocess.run([sys.executable, "-c", loads], cwd=Path(stop_hook.__file__).parent, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+
+
 @pytest.fixture
 def sockets() -> Iterator[Path]:
     """A directory of its own whose path is short enough for a unix socket in it, which a test's
