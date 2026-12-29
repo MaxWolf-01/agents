@@ -165,9 +165,13 @@ def test_a_message_goes_once_the_registry_says_a_dialog_is_closed_where_another_
     assert not pane.fifo, "the pipe is another's"
 
 
-@pytest.mark.parametrize("stalls, sent", [("display-message", SENT), ("capture-pane", SENT), ("paste-buffer", NOT_TAKEN), ("send-keys", NOT_TAKEN)])
-def test_a_tmux_that_stalls_once_loses_no_message(pane: Pane, stalls: str, sent: int) -> None:
-    """On a loaded machine: before anything is typed the wait goes on, and after it nothing is typed again."""
+@pytest.mark.parametrize("stalls, code, sent, box", [
+    ("display-message", SENT, ["Job build ended."], ""), ("capture-pane", SENT, ["Job build ended."], ""), ("load-buffer", SENT, ["Job build ended."], ""),
+    ("paste-buffer", NOT_TAKEN, [], ""), ("send-keys", NOT_TAKEN, [], "Job build ended.")])
+def test_a_message_outlasts_a_tmux_that_stalls_before_its_paste_and_is_never_pasted_twice(
+    pane: Pane, stalls: str, code: int, sent: list[str], box: str
+) -> None:
+    """tmux gives no answer in time on a loaded machine."""
     stalled = []
 
     def tmux(command: str, *args: str, given: str | None = None) -> subprocess.CompletedProcess:
@@ -176,7 +180,7 @@ def test_a_tmux_that_stalls_once_loses_no_message(pane: Pane, stalls: str, sent:
             raise subprocess.TimeoutExpired(["tmux", command], 10)
         return pane(command, *args, given=given)
 
-    assert send(tmux, deadline=30)[0] == sent
+    assert (send(tmux, deadline=30)[0], pane.sent, pane.box) == (code, sent, box)
 
 
 def held(pane: Pane, hold: float, deadline: float = 30) -> tuple[int, str]:

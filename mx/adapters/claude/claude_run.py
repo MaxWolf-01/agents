@@ -25,7 +25,8 @@ FLAGS = {
 # The needs that say together what the run may do, written once, where the first of them was asked for.
 HOLDS_TO = ("reads", "hides", "writes", "command", "refuse", "web")
 RULES = {"command": "Bash({})", "refuse": "Bash({})", "writes": "Edit(/{}/**)", "hides": "Read(/{}/**)"}
-# The needs another need's flags or the environment carry.
+# The needs that become no flag of their own here: another need's flags, the environment or the end of the command line
+# carry them.
 CARRIED = ("prompt", "plugin", "command-timeout", "no-subagents", "no-hooks", "short-cache", "apart")
 # `--tools ""` and `--setting-sources ""` name what to load, and `--safe-mode` turns every customisation off, so a
 # tool or customisation a later Claude Code adds stays out too.

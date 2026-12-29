@@ -255,11 +255,9 @@ def finish(log: str, stdout: str, stderr: str, status: str, ended: str, started:
         end_line(log)
         with open(log, "a+", errors="replace") as lines:
             lines.seek(0)
-            log_before = list(lines)
-            run = concluded(known, int(status), ended, *outputs, log_before)
+            run = concluded(known, int(status), ended, *outputs, lines)
             if run.line is not None:
-                cut_off = log_before and not log_before[-1].endswith("\n")  # by a full disk or a crash; it takes no other line with it
-                lines.write(("\n" if cut_off else "") + compact(run.line) + "\n")
+                lines.write(compact(run.line) + "\n")
     except OSError as why:  # the caller gets its answer all the same
         run = concluded(known, int(status), ended, *outputs, ())
         says.append(f"no line written for this run of {known['site']}: {why}")

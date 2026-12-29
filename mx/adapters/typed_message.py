@@ -56,7 +56,7 @@ def typed(text: str, find: Callable[[], Place], terminal: Terminal, deadline: fl
                     signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
             except subprocess.TimeoutExpired:  # tmux was too slow to answer, on a loaded machine: it is asked again
                 if time.monotonic() >= by:
-                    return DEADLINE, f"tmux gave no answer for {deadline:.0f}s"
+                    return DEADLINE, f"tmux gave no answer as the {deadline:.0f}s ran out"
                 continue
             if not wake.wait():
                 return (DEADLINE, f"the input box in tmux pane {at.pane} held something for {deadline:.0f}s") if at.pane else (
@@ -64,10 +64,13 @@ def typed(text: str, find: Callable[[], Place], terminal: Terminal, deadline: fl
 
 
 def pasted(terminal: Terminal, pane: str, text: str) -> str:
-    """Type the message and send it, as `Terminal.paste`; once only, since a tmux that gave no answer may have typed it."""
+    """Type the message and send it, as `Terminal.paste`. A tmux that gives no answer once it was told to paste may have
+    typed it, so it is not typed again."""
     try:
         return terminal.paste(pane, text)
     except subprocess.TimeoutExpired:
+        if not terminal.inserted:
+            raise
         return NotTaken(f"tmux gave no answer as the message was typed into pane {pane}; it may wait in the session's input box")
 
 
