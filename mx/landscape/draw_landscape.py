@@ -39,6 +39,8 @@ import tyro
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), *(str(HERE.parent / "skills" / skill) for skill in ("tracker", "session-page", "handoff"))]
+# OpenBLAS reads it as numpy loads, and its thread per core takes five times the CPU here to end no sooner.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 import board  # noqa: E402
 import employers  # noqa: E402
 import landscape_things as kinds  # noqa: E402
