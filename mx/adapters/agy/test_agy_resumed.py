@@ -45,7 +45,7 @@ class Model(BaseHTTPRequestHandler):
         last = [part for turn in since for part in turn["parts"]]  # a hook's words come as a turn after the prompt's
         if asked.get("tools"):  # agy asks for a conversation's title without any
             self.heard.append(json.dumps(asked.get("contents")))
-        if "take your time" in json.dumps(last) and "anything else?" not in json.dumps(last):  # one cut short stays unanswered
+        if "take your time" in json.dumps(last) and "anything else?" not in json.dumps(last):  # a prompt cut short has no reply after it, so the next one's call holds both
             self.at_work.set()
             self.connection.recv(1)  # until agy hangs up
             return
@@ -77,7 +77,9 @@ class Sessions:
         self.terminal = base_harness.terminal(base_harness.state())
 
     def tmux(self, *args: str) -> str:
-        return subprocess.run(["tmux", *args], capture_output=True, text=True, check=True).stdout.strip()
+        run = subprocess.run(["tmux", *args], capture_output=True, text=True)
+        assert run.returncode == 0, f"tmux {args[0]}: {run.stderr}"
+        return run.stdout.strip()
 
     def start(self, *args: str) -> None:
         self.pane = self.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-x", "160", "-y", "40", "-c", str(self.cwd),
@@ -117,7 +119,9 @@ def sessions(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[
                         "TMUX_TMPDIR": sockets,  # tmp_path is too long for a socket's path
                         "JOB_STATE_DIR": str(own_home / "jobs"), "PATH": f"{ROOT / 'mx/bin'}:{os.environ['PATH']}"}.items():
         monkeypatch.setenv(name, value)
-    yield Sessions(work)
+    held = Sessions(work)
+    held.tmux("new-session", "-d", "cat")  # or the server ends with the last pane, as another agy is started on it
+    yield held
     panes = subprocess.run(["tmux", "list-panes", "-a", "-F", "#{pane_pid}"], capture_output=True, text=True).stdout.split()
     subprocess.run(["tmux", "kill-server"], capture_output=True)
     for pid in map(int, panes):  # agy can outlive the hangup of its terminal
@@ -133,6 +137,7 @@ def sessions(own_home: Path, monkeypatch: pytest.MonkeyPatch, awaited: Callable[
 
 def ends_then_closes(sessions: Sessions, job: Path) -> None:
     (sessions.cwd / "go").write_text("\n")
+    sessions.until((job / "status").exists, "end of the job")
     sessions.close()
 
 
@@ -203,5 +208,6 @@ def test_a_session_closed_around_its_jobs_end_hears_of_it_with_its_next_prompt(s
     sessions.until(lambda: sessions.terminal.holds_nothing(sessions.pane), "input box")
     runner = (mailbox.parse_meta(job / "meta") or {})["pid"]
     sessions.until(lambda: not Path("/proc", runner).exists(), "end of the job's runner, which alone could wake the session")
+    sessions.until(lambda: sessions.terminal.idle_in(sessions.pane), "session at rest")
     hears_once(sessions)
     assert "anything else?" in Model.heard[before], "a turn began before the prompt"
