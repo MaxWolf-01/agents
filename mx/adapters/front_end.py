@@ -32,9 +32,9 @@ def at(home: Path) -> Shows:
     return claimed("show", lambda adapter: adapter.is_home(home))
 
 
-def running(model: str) -> Shows:
-    """The adapter a session on `model` is started with."""
-    return SHOWN.get(for_model(model), default())
+def running(model: str, harness: str = "") -> Shows:
+    """The adapter a session on `model` is started with: that of `harness`, one of SHOWN, where it is given."""
+    return SHOWN[harness] if harness else SHOWN.get(for_model(model), default())
 
 
 def homes() -> list[Path]:
@@ -48,11 +48,6 @@ def homes() -> list[Path]:
 def live_sessions() -> list[base_harness.LiveSession]:
     """Every running session on this host, of the base harnesses a front end shows."""
     return [base_harness.placed(s) for s in base_harness.live_sessions() if base_harness.harness_of(s) in SHOWN]
-
-
-def own_home(model: str = "") -> Path:
-    """The home a session on `model` gets where none is picked for it."""
-    return base_harness.running(model).home()
 
 
 def home_variables() -> list[str]:

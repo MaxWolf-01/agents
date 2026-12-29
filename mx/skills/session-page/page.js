@@ -762,6 +762,7 @@ const place = () => {
     card: open && current() ? current().dataset.card : null,
     pastOpen: !!pastList && pastList.open,
     rests: rests.filter((d) => d.open).map((d) => d.id),
+    folds: rests.map((d) => d.id),
     folded: !!waiting && waiting.classList.contains("folded"),
     timelineFolded: !!column && column.classList.contains("folded"),
     earlier: !!earlier && !earlier.hidden && entryAt,
@@ -782,7 +783,8 @@ const restore = (s) => {
   mark()
   if (waiting) { pending = s.card; fold(!!s.folded) }
   if (pastList) pastList.open = !!s.pastOpen
-  rests.forEach((d) => { d.open = (s.rests || []).includes(d.id) })
+  // a fold the save did not know stays as rendered
+  rests.forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) })
   if (foldTimelineButton) foldTimeline(!!s.timelineFolded)
   const anchor = s.anchor && document.getElementById(s.anchor)
   const go = () => { pane.scrollTop = follows || s.top || !anchor ? 0 : offsetIn(anchor) + s.into; reach() }
@@ -989,20 +991,10 @@ if (earlier) {
   if (saved && Number.isInteger(saved.earlier)) showEarlier(true, true)
 }
 
-// ---- the links to files, on a page served over http
+// ---- copying
 
-// The browser refuses a file:// link on a page it got over the network. The hub serves the file at /f/<path>, under the
-// /h/<host> a relayed page came by. The hub tab, which `wcCatch` tells, follows file:// links itself.
-const inHubTab = (() => { try { return !!top.wcCatch } catch { return false } })()
-const written = new Map()  // each link pointed at the hub, with the file:// URL the renderer wrote
-if (location.protocol !== "file:" && !inHubTab) {
-  const relay = location.pathname.match(/^\/h\/[^/]+(?=\/)/)?.[0] ?? ""
-  for (const a of document.querySelectorAll('a[href^="file:"]')) {
-    const url = new URL(a.href)
-    written.set(a, url)
-    a.href = `${relay}/f${url.pathname}${url.search}${url.hash}`
-  }
-}
+// Each link's file:// URL as rendered, kept before the hub rewrites it to /f/ for http, so c still copies its path.
+const written = new Map([...document.querySelectorAll('a[href^="file:" i]')].map((a) => [a, a.href]))
 
 // c copies the link or code under the pointer, or the link Tab focused: a path written as code as the turn
 // shows it, `:line` and all, since a click opens the file and the browser's own copy gives its URL;
@@ -1013,7 +1005,7 @@ const LINK = "a.path, a[href]:not([href^='#'])"
 const copyable = (el) => el && el.closest ? el.closest(LINK) || el.closest("pre, code") : null
 const copyText = (el) => {
   if (!el.matches("a") || el.matches(".path")) return el.textContent.replace(/\n$/, "")
-  const url = written.get(el) ?? new URL(el.href)
+  const url = new URL(written.get(el) ?? el.href)
   return url.protocol === "file:" ? decodeURIComponent(url.pathname) : el.href
 }
 const copyableAt = () => copyable([...document.querySelectorAll(":hover")].at(-1)) || copyable(document.activeElement)

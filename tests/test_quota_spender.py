@@ -444,7 +444,6 @@ def controller(outside, monkeypatch):
     made = qs.Controller(qs.Settings(accounts=("alpha", "beta")))
     yield made
     made.selector.close()
-    qs.os.close(made.notify.fd)
 
 
 def modes() -> tuple:
@@ -512,7 +511,6 @@ def test_a_controller_told_to_stop_says_every_drain_is_off(outside, tmp_path, mo
     try:
         in_process(qs.main, "run", "--settings", str(tmp_path / "settings.toml"))
     finally:
-        signal.set_wakeup_fd(-1)
         for sig, handler in handlers.items():
             signal.signal(sig, handler)
     assert len(outside.told) == 1
@@ -552,7 +550,6 @@ def test_a_wait_on_names_sleeps_through_any_other(tmp_path, monkeypatch):
     monkeypatch.setattr(qs.Inotify, "drain", drained)
     (tmp_path / "log.jsonl").touch()
     notify.wait({"pause"})
-    qs.os.close(notify.fd)
     assert seen == [{"log.jsonl"}, {"pause"}]
 
 

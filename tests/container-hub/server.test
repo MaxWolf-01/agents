@@ -9,7 +9,7 @@ server does. Run it directly, whole or by a scenario's name; no framework. What 
 
 One world (fakes.World) holds it all: a scratch HOME with the repos alpha and gamma, each holding an agent repo whose
 tickets were committed by sessions (a `Session:` trailer), and a few pages already open in their sessions' units. The
-hub's module is loaded in this process on it, and the tmux it types into is a real server on a socket of the world's
+hub is made in this process on it, and the tmux it types into is a real server on a socket of the world's
 own.
 
 What only the server does is checked last, over HTTP, against one hub on a free port, never 8377, in the same HOME
@@ -46,9 +46,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import fakes  # noqa: E402  (the hub's module in this process, its clock, and the world it reads)
-from check import BIN, check, finish, free_port, named, needs, run_scenario, scenario, settles, skipped  # noqa: E402
+import fakes  # noqa: E402  (a hub in this process, its clock, and the world it reads)
+from check import BIN, bin_module, check, finish, free_port, named, needs, run_scenario, scenario, settles, skipped  # noqa: E402
 from fakes import GZIP, READER, page, served, ticket  # noqa: E402
+from hub.owner import USER  # noqa: E402
+from hub.serving import TRELLIS_VERSION  # noqa: E402
+from hub.starts import BUSY  # noqa: E402
+from hub.units import KEEP_EVERY  # noqa: E402
 
 needs("tmux")
 ORCHESTRATOR = "aaaaaaaa-0000-4000-8000-000000000001"
@@ -77,7 +81,7 @@ SCRATCH, HOME, TEMP, ENV, PORT, clock, hub = w.scratch, w.home, w.temp, w.env, w
 TMUX, TMUX_SOCKET, TMUX_CALLS, TMUX_REFUSED = w.tmux, w.tmux_socket, w.tmux_calls, w.tmux_refused
 git, repo, registered, statusline, opened, clicked, view, number, member_of, rail = (
     w.git, w.repo, w.registered, w.statusline, w.opened, w.clicked, w.view, w.number, w.member_of, w.rail)
-hub.CLEAR_WAIT = 2
+hub.handoff.clear_wait = 2
 HUB_FLAGS = ["--tmux-socket", str(TMUX_SOCKET), "--clear-wait", "2"]
 ORIGIN = f"http://127.0.0.1:{PORT}"
 TEMP_PAGE = TEMP / f"container-hub-test-{PORT}.html"  # directly in the temp dir
@@ -196,7 +200,7 @@ def answering_a_session() -> None:
         in_pane(tmux=f"answering:@0.{pane}")
         check("a unit names the tmux pane its session runs in, as the registry does", (f"answering:@0.{pane}", "idle"),
               (view(ANSWERER)["pane"], view(ANSWERER)["state"]))
-        typed = lambda text: hub.type_into({"unit": ANSWERER, "text": text})
+        typed = lambda text: hub.panes.type_into({"unit": ANSWERER, "text": text})
         status_code, answer = typed("go on, but\nleave the tests")
         # a paste of the text, then Enter: what a terminal sends for the same text pasted in and Enter pressed
         check("the box's text arrives in the session's pane as a paste, then Enter", (200, pane, b"\x1b[200~go on, but\rleave the tests\x1b[201~\r"),
@@ -216,7 +220,7 @@ def answering_a_session() -> None:
               (502, True, True, b"\x1b[200~this loses two Enters\x1b[201~\r\r"),
               (status_code, answer.get("stuck"), "pressed 2 time(s)" in answer.get("error", ""),
                arrives(b"\x1b[200~this loses two Enters\x1b[201~\r\r")))
-        entered = lambda: hub.enter_into({"unit": ANSWERER})
+        entered = lambda: hub.panes.enter_into({"unit": ANSWERER})
         in_pane("shell", tmux=f"answering:@0.{pane}")  # idle but for what it left running in the background
         check("...an Enter asked for after it is pressed, and sends it", (200, b"\x1b[200~this loses two Enters\x1b[201~\r\r\r"),
               (entered()[0], arrives(b"\x1b[200~this loses two Enters\x1b[201~\r\r\r")))
@@ -273,11 +277,11 @@ def answering_a_session() -> None:
         proc_start = lambda pid: Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
         registered(NESTING, pid=int(outer_pid), started=proc_start(outer_pid), tmux=f"nesting:@1.{nest_pane}")
         registered(NESTED, pid=int(inner_pid), started=proc_start(inner_pid), tmux=f"nesting:@1.{nest_pane}")
-        status_code, answer = hub.type_into({"unit": NESTED, "text": "meant for the nested session"})
+        status_code, answer = hub.panes.type_into({"unit": NESTED, "text": "meant for the nested session"})
         nested_got = nest_got.read_bytes()
         check("a session nested under another session's tool call is sent nothing in the pane it names, the outer "
               "session's", (409, True, b""), (status_code, "no longer holds" in answer.get("error", ""), nested_got))
-        check("...and the outer session still is", 200, hub.type_into({"unit": NESTING, "text": "for the outer one"})[0])
+        check("...and the outer session still is", 200, hub.panes.type_into({"unit": NESTING, "text": "for the outer one"})[0])
         settles("...its text arriving there", b"\x1b[200~for the outer one\x1b[201~\r", nest_got.read_bytes)
         for gone in (NESTED, NESTING):
             (HOME / ".claude/sessions" / f"{gone[:8]}.json").unlink()
@@ -286,7 +290,7 @@ def answering_a_session() -> None:
         page(HOME / ".claude" / "plugins" / "installed_plugins.json", json.dumps({"plugins": {"mx@MaxWolf-01": [{"version": "1.0.55"}]}}))
         reloads = {}
         record = page(HOME / ".claude/plugins/data/mx-MaxWolf-01/sessions" / ORCHESTRATOR, "1.0.50\n")
-        hub.RELOADED[ORCHESTRATOR] = "1.0.40"
+        hub.handoff.reloaded[ORCHESTRATOR] = "1.0.40"
         for session, draft in ((ORCHESTRATOR, ""), (WORKER, "half a thought")):
             got = SCRATCH / f"received-{session[:8]}"
             tmux("new-session", "-d", "-s", session[:8], "-x", "100", "-y", "20",
@@ -297,8 +301,8 @@ def answering_a_session() -> None:
                 time.sleep(0.05)
             registered(session, pid=int(box_pid), started=Path(f"/proc/{box_pid}/stat").read_text().rsplit(")", 1)[1].split()[19],
                        tmux=f"{session[:8]}:@0.{box_pane}")
-            entry = hub.registry()[session]
-            reloads[session] = (hub.reload_due(session, entry), hub.reload_into(session, entry, "1.0.55"), got)
+            entry = hub.sources.registry()[session]
+            reloads[session] = (hub.handoff.reload_due(session, entry), hub.handoff.reload_into(session, entry, "1.0.55"), got)
         time.sleep(0.5)
         check("a session due a newer mx, its input box empty, has /reload-plugins typed in, and the hub says so",
               ("1.0.55", True, b"\x1b[200~/reload-plugins\x1b[201~\r"),
@@ -309,7 +313,7 @@ def answering_a_session() -> None:
         record.unlink()
         check("...one with a draft in its box has nothing typed, and is reloaded once its registry next changes",
               ("1.0.55", "", b"", {ORCHESTRATOR: "1.0.55"}),
-              (reloads[WORKER][0], reloads[WORKER][1], reloads[WORKER][2].read_bytes(), hub.RELOADED))
+              (reloads[WORKER][0], reloads[WORKER][1], reloads[WORKER][2].read_bytes(), hub.handoff.reloaded))
         registered(ORCHESTRATOR)
         registered(WORKER)
     finally:
@@ -348,7 +352,7 @@ def going_to_a_pane_and_closing_it() -> None:
         panes = lambda: sorted(tmux("list-panes", "-a", "-F", "#{session_name} #{window_id} #{pane_id}").splitlines())
         on_client = lambda name: next(
             (r.split()[1:] for r in tmux("list-clients", "-F", "#{client_name} #{session_name} #{pane_id}").splitlines() if r.split()[0] == name), None)
-        routes = {"/api/jump": hub.jump, "/api/close-panes": hub.close_panes}
+        routes = {"/api/jump": hub.panes.jump, "/api/close-panes": hub.panes.close_panes}
         pane_route = lambda route, unit=DOUBLED: routes[route]({"unit": unit})
 
         def refused(what: str, route: str, words: str, unit: str = DOUBLED) -> None:
@@ -390,8 +394,8 @@ def going_to_a_pane_and_closing_it() -> None:
         page(HOME / ".claude/projects/-alpha" / f"{STRANGER}.jsonl", json.dumps({"type": "user", "sessionId": STRANGER, "cwd": str(alpha), "entrypoint": "cli"}) + "\n")
         for harness, later, pid, pane in (("claude", DOUBLED, under_shell, shell_pane), ("agy", "later-in-agy", int(own_pid), own_pane), ("pi", "later-in-pi", under_shell, shell_pane)):
             fakes.recorded(HOME, "k7m4xffffffffff2", STRANGER, later, harness=harness, pid=pid, pane=pane)
-            status_code, answer = hub.resume({"unit": STRANGER})
-            went = (200, {"host": hub.HOST, "unit": later})
+            status_code, answer = hub.moves.resume({"unit": STRANGER})
+            went = (200, {"host": hub.sources.host, "unit": later})
             check(f"a resume of a session that went on in another context puts the client on its window, {harness} running there, and starts nothing",
                   (["working", pane], all_panes, went, True), (on_client(latest), panes(), (status_code, answer.get("went")), f"tmux pane {pane}" in answer["open"]))
 
@@ -415,7 +419,7 @@ def going_to_a_pane_and_closing_it() -> None:
 
         # --- hub-set-aside-closes-the-session: set aside closes as the ✕ does, and never a session at work
         doubled("idle", "shell")
-        status_code, answer = hub.set_aside({"unit": DOUBLED})
+        status_code, answer = hub.panes.set_aside({"unit": DOUBLED})
         check("a session whose base harness runs something in the background for it is set aside but closed not, the "
               "answer saying so", (200, [], ["a shell or an agent it left in the background"]),
               (status_code, answer.get("closed"), answer.get("runs")))
@@ -425,11 +429,11 @@ def going_to_a_pane_and_closing_it() -> None:
                 (("idle", "shell", {}), ["a shell or an agent it left in the background"])):
             doubled(first, second, **extra)
             TMUX_CALLS.write_text("")
-            status_code, answer = hub.set_aside({"unit": DOUBLED})
+            status_code, answer = hub.panes.set_aside({"unit": DOUBLED})
             check(f"a session at work, or one that left something running ({first}, {second}), is set aside but closed not, "
                   "the answer naming what still runs", (200, [], runs_now, True, None, set()),
                   (status_code, answer.get("closed"), answer.get("runs"), view(DOUBLED)["dismissed"], number(DOUBLED), acted()))
-        hub.mark("recall", {"unit": DOUBLED})
+        hub.kept.mark("recall", {"unit": DOUBLED})
 
         doubled()
         runner = subprocess.Popen(["sleep", "600"])  # a job's runner, in a tmux session of the job's own
@@ -457,22 +461,22 @@ def going_to_a_pane_and_closing_it() -> None:
         in_held = lambda status, **extra: registered(RELEASED, status, pid=int(held_pid), started=start_of(held_pid), tmux=f"working:@9.{held}", **extra)
         record = written.with_name(f"{RELEASED}.release.json")
         in_held("waiting", waiting_for="permission prompt")
-        status_code, answer = hub.release({"to": "laptop", "unit": RELEASED})
+        status_code, answer = hub.moves.release({"to": "laptop", "unit": RELEASED}, hub.units.units_as)
         check("a release refuses a session blocked in its terminal, saying why, and closes nothing",
               (409, True, True, False), (status_code, "blocked in its terminal" in answer.get("error", ""), held in "".join(panes()), record.exists()))
         in_held("idle")
-        status_code, answer = hub.release({"to": "laptop", "unit": RELEASED})
+        status_code, answer = hub.moves.release({"to": "laptop", "unit": RELEASED}, hub.units.units_as)
         check("a release of an idle session closes its pane, waits for its process to exit, then writes the release beside "
               "its transcript, naming the host it goes to",
               (200, [RELEASED], False, None, "laptop"),
-              (status_code, [r["unit"] for r in answer.get("released", [])], held in "".join(panes()), hub.registry().get(RELEASED),
+              (status_code, [r["unit"] for r in answer.get("released", [])], held in "".join(panes()), hub.sources.registry().get(RELEASED),
                json.loads(record.read_text())["to"] if record.exists() else None))
 
         tmux("new-window", "-d", "-t", "working:", "sleep 600")
         shelf, shelf_pid = tmux("display-message", "-p", "-t", "working:{end}", "#{pane_id} #{pane_pid}").split()
         registered(SHELVED, "idle", pid=int(shelf_pid), started=start_of(shelf_pid), tmux=f"working:@9.{shelf}")
         opened(page(HOME / "notes" / "shelved.html"), SHELVED)
-        status_code, answer = hub.set_aside({"unit": SHELVED})
+        status_code, answer = hub.panes.set_aside({"unit": SHELVED})
         check("an idle session set aside is closed: its pane killed, out of the numbers, with those set aside",
               (200, [shelf], None, False, True), (status_code, answer.get("closed"), answer.get("runs"), shelf in "".join(panes()), view(SHELVED)["dismissed"]))
 
@@ -486,27 +490,27 @@ def going_to_a_pane_and_closing_it() -> None:
             return pane
 
         busy = at_work()
-        status_code, answer = hub.close_panes({"unit": SHELVED})
+        status_code, answer = hub.panes.close_panes({"unit": SHELVED})
         check("a close of a session at work without its force refuses, naming what still runs", (409, ["its turn"], True),
               (status_code, answer.get("runs"), busy in "".join(panes())))
-        status_code, answer = hub.set_aside({"unit": SHELVED})
+        status_code, answer = hub.panes.set_aside({"unit": SHELVED})
         check("...as set aside leaves it running", (200, ["its turn"], True), (status_code, answer.get("runs"), busy in "".join(panes())))
-        status_code, answer = hub.set_aside({"unit": SHELVED, "force": True})
+        status_code, answer = hub.panes.set_aside({"unit": SHELVED, "force": True})
         check("set aside with its force closes a session at work all the same, naming the job it started that still runs, "
               "and the unit stays set aside", (200, [busy], ["shelved-watch"], False, True),
               (status_code, answer.get("closed"), answer.get("left"), busy in "".join(panes()), view(SHELVED)["dismissed"]))
-        hub.mark("recall", {"unit": SHELVED})
-        hub.running_jobs(wait=True)
+        hub.kept.mark("recall", {"unit": SHELVED})
+        hub.sources.running_jobs(wait=True)
         busy = at_work()
         w.job("shelved-watch", SHELVED, tty=False, command="diffview a..b --watch --open", until_stopped=True)  # which `job running` is asked about again
-        here, asked = hub.HERE, fakes.Job(SCRATCH / "failing/job")
-        hub.HERE = asked.calls.parent
+        here, asked = hub.sources.bin, fakes.Job(SCRATCH / "failing/job")
+        hub.sources.bin = asked.calls.parent
         asked.refuses("job: broken")
-        status_code, answer = hub.close_panes({"unit": SHELVED, "force": True})
+        status_code, answer = hub.panes.close_panes({"unit": SHELVED, "force": True})
         check("...as a close with its force does, the unit not set aside, and with `job running` failing: the answer says "
               "why the jobs could not be read, and names those last read", (200, [busy], False, False, "job: broken", ["shelved-watch"]),
               (status_code, answer.get("closed"), busy in "".join(panes()), view(SHELVED)["dismissed"], answer.get("jobs_unread"), answer.get("left")))
-        hub.HERE = here
+        hub.sources.bin = here
     finally:
         stop_tmux()
         for c in clients:
@@ -581,7 +585,7 @@ while data := os.read(0, 4096):
             """A click on what the box offers, as the box showed it: by default, as it shows it now."""
             box = box or shown() or {}
             with contextlib.redirect_stderr(io.StringIO()) as log:
-                answer = hub.hand_off({"unit": CONTINUER, "offer": offer, **{k: box.get(k) for k in ("path", "at", "behind")}})
+                answer = hub.handoff.hand_off({"unit": CONTINUER, "offer": offer, **{k: box.get(k) for k in ("path", "at", "behind")}})
             sys.stderr.write(log.getvalue())
             logged[:] = [line for line in log.getvalue().splitlines() if line.startswith("hand-off ")]
             return answer
@@ -705,7 +709,7 @@ while data := os.read(0, 4096):
         idle_in_pane("shell")
         (said.parent / f"{CARRIED}.jsonl").write_text(json.dumps({"type": "user", "sessionId": CARRIED}) + "\n")
         status_code, answer = asked("hand-off")
-        carried_line = hub.pickup_line(str(handoff.resolve())).encode() + (
+        carried_line = hub.handoff.pickup_line(str(handoff.resolve())).encode() + (
             b" The session before you left these jobs running, and a message from each tells you its end: `kappa-bench` "
             b"(`python bench.py '/tmp/bench.png'`).")
         check("...and then types the line that picks up the handoff, naming each of those jobs; pasted as text, though a "
@@ -746,7 +750,7 @@ while data := os.read(0, 4096):
         idle_in_pane()
         then.write_text(json.dumps({"sessionId": CONTINUED, "status": "idle"}))
         status_code, answer = asked("hand-off")
-        first = hub.pickup_line(str(handoff.resolve())).encode()
+        first = hub.handoff.pickup_line(str(handoff.resolve())).encode()
         check("the line that picks a handoff up runs the hub's own mx", True, f"`{fakes.MX}/skills/handoff/pickup.py ".encode() in first)
         check("a click types /clear, then, once the registry names the new "
               "session, the line that picks up its handoff by its path, and nothing else", (200, CONTINUED, f"/u/{CONTINUED}", pasted(b"/clear", first)),
@@ -755,7 +759,7 @@ while data := os.read(0, 4096):
               [f"hand-off of {CONTINUER}, offered hand-off: /clear into {pane}, then the pickup line into {pane}, for session {CONTINUED}; done"], logged)
         new = view(CONTINUED)
         typed_in.write_bytes(b"")
-        answered = hub.type_into({"unit": CONTINUED, "text": "and then"})[0]
+        answered = hub.panes.type_into({"unit": CONTINUED, "text": "and then"})[0]
         check("the new session is a unit at once, idle, its session page a stand-in, "
               "and its box types into the pane", (True, f"/pages/{CONTINUED}", "idle", 200, pasted(b"and then")),
               (new is not None, (new or {}).get("session_page", {}).get("url"), (new or {}).get("state"), answered, got(pasted(b"and then"))))
@@ -826,8 +830,8 @@ while data := os.read(0, 4096):
     with open(alpha / ".git/info/exclude", "a") as f:
         f.write(".envrc\n")
     (HOME / ".claude/projects").mkdir(parents=True, exist_ok=True)  # an account a session has run under
-    hub.START_WAIT = 5
-    hub.ENV_WAIT = 60  # a start that never hears its environment load fails within the file's time, rather than hang it
+    hub.starts.start_wait = 5
+    hub.starts.ENV_WAIT = 60  # a start that never hears its environment load fails within the file's time, rather than hang it
     NEVER_REGISTERS = 1.5  # the wait where the stand-in never registers, which each such resume sits out whole
     runs = lambda: [json.loads(line) for line in launched.read_text().splitlines()] if launched.exists() else []
 
@@ -843,7 +847,7 @@ while data := os.read(0, 4096):
         u = view(answer.get("unit") or "") or {}
         return answer.get("unit"), runs()[-1] if runs() else None, u.get("state"), u.get("number") is not None
 
-    status_code, answer = hub.start({"project": str(alpha)})
+    status_code, answer = hub.starts.start({"project": str(alpha)})
     no_server = lambda: subprocess.run([TMUX, "-S", TMUX_SOCKET, "list-sessions"], env=ENV, capture_output=True).returncode != 0
     check("with no tmux server running, nothing is started, saying why, and no server with it",
           (409, True, True), (status_code, "no tmux server runs" in answer.get("error", ""), no_server()))
@@ -852,7 +856,7 @@ while data := os.read(0, 4096):
                    env={**ENV, "PATH": f"{fake_bin}:{ENV['PATH']}"}, check=True)
     try:
         windows = lambda: tmux("list-windows", "-t", "=hub", "-F", "#{window_name}").splitlines()
-        status_code, answer = hub.start({"project": str(alpha), "account": str(HOME / ".claude"), "model": "opus", "effort": "high",
+        status_code, answer = hub.starts.start({"project": str(alpha), "account": str(HOME / ".claude"), "model": "opus", "effort": "high",
                                          "mode": "auto", "prompt": "map the columns\nthen import"})
         session = answer.get("unit") or ""
         check("a session started from the hub tab runs Claude Code under an id the hub picked, with what the form picked, in "
@@ -871,31 +875,31 @@ while data := os.read(0, 4096):
         check("...takes its first prompt once it is idle, typed as the box types it, a paste with its lines as Enters", b"\x1b[200~map the columns\rthen import\x1b[201~\r",
               reached(b"\x1b[200~map the columns\rthen import\x1b[201~\r"))
         check("...and the form defaults to what it picked, the project and the prompt aside",
-              {"account": str(HOME / ".claude"), "model": "opus", "effort": "high", "mode": "auto"}, hub.start_form()["last"])
+              {"harness": "claude", "account": str(HOME / ".claude"), "model": "opus", "effort": "high", "mode": "auto"}, hub.starts.start_form()["last"])
         (HOME / ".claude-other" / "projects").mkdir(parents=True, exist_ok=True)
         typed_after.unlink(missing_ok=True)
-        status_code, answer = hub.start({"project": str(gamma), "account": str(HOME / ".claude-other")})
+        status_code, answer = hub.starts.start({"project": str(gamma), "account": str(HOME / ".claude-other")})
         check("a session started under another account with Claude Code's defaults runs under that config dir alone, in "
               "another window there, and nothing is typed into it",
               (200, (answer.get("unit"), {"args": ["--session-id", answer.get("unit")], "account": str(HOME / ".claude-other"),
                                           "cwd": str(gamma)}, "idle", True), ["alpha", "gamma"], b""),
               (status_code, started_as(answer), windows(), reached(b"")))
         check("...as the form then offers it, the accounts with their projects", (str(HOME / ".claude-other"), "", True),
-              (hub.start_form()["last"]["account"], hub.start_form()["last"]["model"],
-               str(HOME / ".claude-other") in [p["dir"] for p in hub.start_form()["profiles"]]))
-        remembered = {p["path"]: {k: v for k, v in p.get("last", {}).items() if k != "at"} for p in hub.start_form()["projects"]}
+              (hub.starts.start_form()["last"]["account"], hub.starts.start_form()["last"]["model"],
+               str(HOME / ".claude-other") in [p["dir"] for p in hub.starts.start_form()["profiles"]]))
+        remembered = {p["path"]: {k: v for k, v in p.get("last", {}).items() if k != "at"} for p in hub.starts.start_form()["projects"]}
         check("...each project offered with what its own last start here picked, gamma's though no session there wrote a "
-              "transcript yet", ({"account": str(HOME / ".claude"), "model": "opus", "effort": "high", "mode": "auto"},
-                                 {"account": str(HOME / ".claude-other"), "model": "", "effort": "", "mode": ""}),
+              "transcript yet", ({"harness": "claude", "account": str(HOME / ".claude"), "model": "opus", "effort": "high", "mode": "auto"},
+                                 {"harness": "claude", "account": str(HOME / ".claude-other"), "model": "", "effort": "", "mode": ""}),
               (remembered.get(str(alpha)), remembered.get(str(gamma))))
         slow = HOME / "repos" / "slow"
         slow.mkdir()
-        (slow / ".envrc").write_text(f"sleep {hub.START_WAIT + 2}; export FROM_ENVRC=slow\n")  # a `use nix` building what it pulls
+        (slow / ".envrc").write_text(f"sleep {hub.starts.start_wait + 2}; export FROM_ENVRC=slow\n")  # a `use nix` building what it pulls
         typed_after.unlink(missing_ok=True)
         told = queue.Queue()
-        hub.listeners.append(told)
-        status_code, answer = hub.start({"project": str(slow), "prompt": "go on"})
-        hub.listeners.remove(told)
+        hub.kept.listeners.append(told)
+        status_code, answer = hub.starts.start({"project": str(slow), "prompt": "go on"})
+        hub.kept.listeners.remove(told)
         phases = [ev["phase"] for ev in [told.get() for _ in range(told.qsize())] if ev.get("type") == "launch"]
         check("a session whose project's environment loads for longer than the start waits for it to register still "
               "registers, with that environment, and gets its first prompt; meanwhile the hub tells the box the "
@@ -911,7 +915,7 @@ while data := os.read(0, 4096):
         os.mkfifo(hook_reads)
         (held / ".envrc").write_text(f"read -r _ < {hook_reads}\n")  # nobody writes it
         told = queue.Queue()
-        hub.listeners.append(told)
+        hub.kept.listeners.append(told)
 
         def told_of(ask: str) -> dict | None:
             """The hub's first launch event for the request named `ask`, within a few seconds."""
@@ -925,66 +929,66 @@ while data := os.read(0, 4096):
                     return ev
             return None
         first: dict = {}
-        held_start = threading.Thread(target=lambda: first.update(zip(("code", "answer"), hub.start({"project": str(held), "ask": "held"}))))
+        held_start = threading.Thread(target=lambda: first.update(zip(("code", "answer"), hub.starts.start({"project": str(held), "ask": "held"}))))
         held_start.start()
         loading = told_of("held") or {}
-        loading_pane = hub.LAUNCHED.get(loading.get("unit"), (None,))[0]
-        status_code, answer = hub.start({"project": str(gamma), "account": str(HOME / ".claude-other")})
+        loading_pane = hub.starts.launched.get(loading.get("unit"), (None,))[0]
+        status_code, answer = hub.starts.start({"project": str(gamma), "account": str(HOME / ".claude-other")})
         check("a second start on the host goes ahead while the first one's window still loads the project's environment",
               ("environment", True, 200, "idle"), (loading.get("phase"), held_start.is_alive(), status_code, started_as(answer)[2]))
         check("...the loading session held meanwhile, as one whose Claude Code has not registered is",
-              (True, loading_pane), (loading_pane is not None, hub.still_starting(loading.get("unit"))))
+              (True, loading_pane), (loading_pane is not None, hub.starts.still_starting(loading.get("unit"))))
         closed_at = time.monotonic()
         tmux("kill-window", "-t", loading_pane or "")
         held_start.join(timeout=10)
-        hub.listeners.remove(told)
+        hub.kept.listeners.remove(told)
         check("a window closed while its shell loads the project's environment ends that start at once, saying so",
               (409, True, True, None), (first.get("code"), "exited before it had loaded the project's environment" in first.get("answer", {}).get("error", ""),
-                                        time.monotonic() - closed_at < 3, hub.still_starting(loading.get("unit"))))
+                                        time.monotonic() - closed_at < 3, hub.starts.still_starting(loading.get("unit"))))
         # a start whose Claude Code takes its time to register, the hub going on with others meanwhile
         late, gate = HOME / "repos" / "late", SCRATCH / "registers-on"
         late.mkdir()
         os.mkfifo(gate)
         (late / ".envrc").write_text(f"export REGISTERS_ON={gate}\n")
         told = queue.Queue()
-        hub.listeners.append(told)
+        hub.kept.listeners.append(told)
         first = {}
-        late_start = threading.Thread(target=lambda: first.update(zip(("code", "answer"), hub.start({"project": str(late), "ask": "late"}))))
+        late_start = threading.Thread(target=lambda: first.update(zip(("code", "answer"), hub.starts.start({"project": str(late), "ask": "late"}))))
         late_start.start()
         told_of("late")
         registering = told_of("late") or {}
-        status_code, answer = hub.start({"project": str(gamma), "account": str(HOME / ".claude-other")})
+        status_code, answer = hub.starts.start({"project": str(gamma), "account": str(HOME / ".claude-other")})
         check("a second start on the host goes ahead while the first one's Claude Code is still to register",
               ("session", True, 200, "idle"), (registering.get("phase"), late_start.is_alive(), status_code, started_as(answer)[2]))
         with open(gate, "w"):
             pass
-        late_start.join(timeout=hub.START_WAIT + 5)
-        hub.listeners.remove(told)
+        late_start.join(timeout=hub.starts.start_wait + 5)
+        hub.kept.listeners.remove(told)
         check("...and the first registers too", (200, "idle"), (first.get("code"), (view(first.get("answer", {}).get("unit") or "") or {}).get("state")))
 
         # a start behind one that holds the hub for a moment
-        hub.starting.acquire()
+        hub.starts.starting.acquire()
         queued = {}
-        behind = threading.Thread(target=lambda: queued.update(zip(("code", "answer"), hub.start({"project": str(gamma)}))))
+        behind = threading.Thread(target=lambda: queued.update(zip(("code", "answer"), hub.starts.start({"project": str(gamma)}))))
         behind.start()
         behind.join(timeout=0.5)
         held_meanwhile = behind.is_alive()
-        hub.starting.release()
-        behind.join(timeout=hub.START_WAIT + 5)
+        hub.starts.starting.release()
+        behind.join(timeout=hub.starts.start_wait + 5)
         check("a start submitted while another holds the hub waits for it, then goes ahead", (True, 200), (held_meanwhile, queued.get("code")))
-        hub.starting.acquire()
-        queue_wait, hub.START_QUEUE = hub.START_QUEUE, 0.2
+        hub.starts.starting.acquire()
+        queue_wait, hub.starts.START_QUEUE = hub.starts.START_QUEUE, 0.2
         try:
-            check("...and one that waits out START_QUEUE is refused, saying a start is under way", (409, {"error": hub.BUSY}),
-                  hub.start({"project": str(gamma)}))
+            check("...and one that waits out START_QUEUE is refused, saying a start is under way", (409, {"error": BUSY}),
+                  hub.starts.start({"project": str(gamma)}))
         finally:
-            hub.START_QUEUE = queue_wait
-            hub.starting.release()
+            hub.starts.START_QUEUE = queue_wait
+            hub.starts.starting.release()
         profile = lambda name, dir, colour, paths=(), default=False: {"name": name, "dir": str(HOME / dir), "paths": [str(HOME / x) for x in paths],
                                                                       "colour": colour, "default": default}
         check("with no profile declared, each account with projects is a profile named by its directory, ~/.claude the default",
               ([profile("claude", ".claude", "blue", default=True), profile("other", ".claude-other", "violet")], []),
-              (hub.start_form()["profiles"], hub.start_form()["hidden"]))
+              (hub.starts.start_form()["profiles"], hub.starts.start_form()["hidden"]))
         (HOME / ".claude-old" / "projects").mkdir(parents=True, exist_ok=True)
         (HOME / ".claude-zeta").mkdir()  # logged in, no session run under it yet
         declared = SCRATCH / "profiles.json"
@@ -994,21 +998,21 @@ while data := os.read(0, 4096):
             "acme": {"dir": "~/.claude-other", "paths": ["~/work/acme/", "~/work/acme/billing"], "colour": "violet", "hidden": False},
             "old-co": {"dir": "~/.claude-old", "paths": ["~/work/old-co"], "colour": "cyan", "hidden": True},
             "ghost": {"dir": "~/.claude-ghost", "paths": ["~/ghost"], "colour": "rose", "hidden": False}}}))
-        hub.PROFILES = declared
+        hub.sources.profiles_file = declared
         check("declared profiles are offered as declared, the default first and the rest by name, `~` the home directory, "
               "one whose account has run no session yet too; a hidden one apart from them, and one whose directory this "
               "host lacks in neither",
               ([profile("personal", ".claude", "blue", default=True), profile("acme", ".claude-other", "violet", ["work/acme", "work/acme/billing"]),
                 profile("zeta", ".claude-zeta", "rose", ["work/zeta"])],
                [{k: v for k, v in profile("old-co", ".claude-old", "cyan", ["work/old-co"]).items() if k != "default"}]),
-              (hub.start_form()["profiles"], hub.start_form()["hidden"]))
+              (hub.starts.start_form()["profiles"], hub.starts.start_form()["hidden"]))
         declared.write_text("{not json")
         check("...and a declaration that does not parse offers none, rather than accounts it did not declare", ([], []),
-              (hub.start_form()["profiles"], hub.start_form()["hidden"]))
-        hub.PROFILES = SCRATCH / "none.json"
+              (hub.starts.start_form()["profiles"], hub.starts.start_form()["hidden"]))
+        hub.sources.profiles_file = SCRATCH / "none.json"
         started = len(runs())
-        refusals = [hub.start({"project": str(HOME / "nowhere")}), hub.start({"project": str(alpha), "account": str(HOME / ".ssh")}),
-                    hub.start({"project": str(alpha), "effort": "huge"}), hub.start({"project": str(alpha), "model": "opus; rm -rf ~"})]
+        refusals = [hub.starts.start({"project": str(HOME / "nowhere")}), hub.starts.start({"project": str(alpha), "account": str(HOME / ".ssh")}),
+                    hub.starts.start({"project": str(alpha), "effort": "huge"}), hub.starts.start({"project": str(alpha), "model": "opus; rm -rf ~"})]
         check("a start in no directory, under no account of the host's, or with an effort or model Claude Code does not take, "
               "starts nothing", ([400] * 4, started), ([c for c, _ in refusals], len(runs())))
 
@@ -1020,8 +1024,8 @@ while data := os.read(0, 4096):
             {"type": "user", "permissionMode": "acceptEdits"},
             {"type": "assistant", "effort": "high", "message": {"model": "claude-opus-5-5"}}))
         check("an ended session's unit is among the ended", "ended", view(STRANGER)["state"])
-        hub.set_aside({"unit": STRANGER})
-        status_code, answer = hub.resume({"unit": STRANGER})
+        hub.panes.set_aside({"unit": STRANGER})
+        status_code, answer = hub.moves.resume({"unit": STRANGER})
         check("an ended session resumes from its unit under its own id, in a new window, in the directory, under the "
               "account and on the model, effort and permission mode its transcript records, and runs again, numbered on the "
               "rail, one set aside too",
@@ -1030,38 +1034,38 @@ while data := os.read(0, 4096):
                {"model": "claude-opus-5-5", "effort": "high", "mode": "acceptEdits"}, []),
               (status_code, started_as(answer), answer.get("restored"), answer.get("defaulted")))
         before = len(runs())
-        status_code, answer = hub.resume({"unit": STRANGER})
+        status_code, answer = hub.moves.resume({"unit": STRANGER})
         check("resuming a session that still runs starts nothing and names the unit and the pane that has it",
-              (200, {"host": hub.HOST, "unit": STRANGER}, True, before), (status_code, answer.get("went"), "open in tmux pane %" in answer.get("open", ""), len(runs())))
-        check("...and so is a session there is no transcript of", (409, True), (lambda r: (r[0], "no transcript" in r[1]["error"]))(hub.resume({"unit": UNKNOWN})))
+              (200, {"host": hub.sources.host, "unit": STRANGER}, True, before), (status_code, answer.get("went"), "open in tmux pane %" in answer.get("open", ""), len(runs())))
+        check("...and so is a session there is no transcript of", (409, True), (lambda r: (r[0], "no transcript" in r[1]["error"]))(hub.moves.resume({"unit": UNKNOWN})))
         ran(LOST, HOME / "removed-worktree")
-        check("...and one whose directory is gone", (409, True), (lambda r: (r[0], "is gone" in r[1]["error"]))(hub.resume({"unit": LOST})))
-        hub.START_WAIT = NEVER_REGISTERS
+        check("...and one whose directory is gone", (409, True), (lambda r: (r[0], "is gone" in r[1]["error"]))(hub.moves.resume({"unit": LOST})))
+        hub.starts.start_wait = NEVER_REGISTERS
         registers.write_text(json.dumps(None))
         ran(LOST, gamma)
-        status_code, answer = hub.resume({"unit": LOST})
+        status_code, answer = hub.moves.resume({"unit": LOST})
         check("a resume whose session does not register in time says so, naming its pane", (409, True),
               (status_code, "had not registered" in answer.get("error", "") and answer.get("pane", "") in answer.get("error", "")))
         before = len(runs())
-        status_code, answer = hub.resume({"unit": LOST})
+        status_code, answer = hub.moves.resume({"unit": LOST})
         check("...and a resume of it again is refused while that pane is there, nothing started", (409, True, before),
               (status_code, "has not registered it" in answer.get("error", ""), len(runs())))
-        hub.START_WAIT = 5
+        hub.starts.start_wait = 5
         registered(LOST, file="lost")  # it registers there in the end, and a read of the hub sees it running
         view(LOST)
         (HOME / ".claude/sessions/lost.json").unlink()  # then it ends, its shell left in the pane
         registers.write_text(json.dumps({}))
-        status_code, answer = hub.resume({"unit": LOST})
+        status_code, answer = hub.moves.resume({"unit": LOST})
         check("...until the hub has seen the session run, after which it resumes once it has ended", (200, LOST), (status_code, answer.get("unit")))
         check("...on Claude Code's defaults where its transcript records no model, effort or permission mode, the answer "
               "saying so", (["--resume", LOST], {}, ["model", "effort", "mode"]), (runs()[-1]["args"], answer.get("restored"), answer.get("defaulted")))
 
         # --- move-a-session-to-another-profile: an idle session's pane closed, and the session resumed under the other
         ran(SPENT, alpha, ".claude", ({"type": "assistant", "effort": "high", "message": {"model": "claude-opus-5-5"}},))
-        status_code, answer = hub.resume({"unit": SPENT})
+        status_code, answer = hub.moves.resume({"unit": SPENT})
         held_in = answer.get("pane")
         fakes.job(HOME, "spent-server", SPENT, tty=False, until_stopped=True)
-        status_code, answer = hub.move_profile({"unit": SPENT, "to": str(HOME / ".claude-other")})
+        status_code, answer = hub.moves.move_profile({"unit": SPENT, "to": str(HOME / ".claude-other")})
         fakes.job(HOME, "spent-server", SPENT, ended=True)
         check("an idle session moved to another profile, a job of its own running, has its pane closed, and is resumed in a new window under that "
               "profile, on how it last ran", (200, str(HOME / ".claude-other"), False,
@@ -1070,14 +1074,14 @@ while data := os.read(0, 4096):
               (status_code, answer.get("moved"), held_in in tmux("list-panes", "-a", "-F", "#{pane_id}").split(), started_as(answer)))
 
         # a session of pc, which does not answer, forked here from pc's copy of it, as the hub on "laptop"
-        was = hub.HOST, hub.COPIES
-        hub.HOST, hub.PEERS["pc"], hub.COPIES = "laptop", SCRATCH / "pc-does-not-answer.sock", SCRATCH / "copies"
-        copied = hub.COPIES / "pc" / hub.USER
+        was = hub.sources.host, hub.owner.copies
+        hub.sources.host, hub.peers.sockets["pc"], hub.owner.copies = "laptop", SCRATCH / "pc-does-not-answer.sock", SCRATCH / "copies"
+        copied = hub.owner.copies / "pc" / USER
         page(copied / ".claude/projects/-alpha" / f"{FORKED}.jsonl", "".join(json.dumps(line) + "\n" for line in (
             {"type": "user", "sessionId": FORKED, "cwd": str(alpha), "entrypoint": "cli"},
             {"type": "assistant", "sessionId": FORKED, "effort": "high", "message": {"model": "claude-opus-5-5"}})))
-        page(hub.COPIES / "pc" / f"{hub.USER}.pulled.json", json.dumps({"at": clock.now - 300, "home": "/home/max"}))
-        status_code, answer = hub.fork({"host": "pc", "session": FORKED})
+        page(hub.owner.copies / "pc" / f"{USER}.pulled.json", json.dumps({"at": clock.now - 300, "home": "/home/max"}))
+        status_code, answer = hub.moves.fork({"host": "pc", "session": FORKED})
         fork = answer.get("unit") or ""
         record = json.loads((HOME / ".claude/session-pages" / fork / "forked-from.json").read_text()) if fork else {}
         check("a session of a host that does not answer forks here from its copy: Claude Code resumes the copied "
@@ -1090,24 +1094,24 @@ while data := os.read(0, 4096):
               "the copy's transcript", ("pc", FORKED, (copied / ".claude/projects/-alpha" / f"{FORKED}.jsonl").stat().st_size, "laptop"),
               (record.get("host"), record.get("session"), record.get("point"), record.get("on")))
         check("...and its stand-in page opening with the session it forks", True,
-              f'href="{(copied / ".claude/session-pages" / FORKED / "index.html").as_uri()}"' in hub.stand_in_page(view(fork)).decode())
-        (hub.HOST, hub.COPIES), _ = was, hub.PEERS.pop("pc")
+              f'href="{(copied / ".claude/session-pages" / FORKED / "index.html").as_uri()}"' in hub.serving.stand_in_page(view(fork)).decode())
+        (hub.sources.host, hub.owner.copies), _ = was, hub.peers.sockets.pop("pc")
         registers.write_text(json.dumps("exit"))  # the second resume starts again only once the first saw the stand-in exit
         ran(UNKNOWN, gamma)
-        first = hub.resume({"unit": UNKNOWN})
+        first = hub.moves.resume({"unit": UNKNOWN})
         before = len(runs())
-        status_code, answer = hub.resume({"unit": UNKNOWN})
+        status_code, answer = hub.moves.resume({"unit": UNKNOWN})
         check("a resume whose Claude Code exited before it registered, its shell left in the pane, is not refused again",
               (409, True, 409, before + 1), (first[0], "had not registered" in first[1].get("error", ""), status_code, len(runs())))
         registers.write_text(json.dumps({"status": "waiting", "waitingFor": "dialog open"}))
         typed_after.unlink(missing_ok=True)
-        status_code, answer = hub.start({"project": str(alpha), "prompt": "go"})
+        status_code, answer = hub.starts.start({"project": str(alpha), "prompt": "go"})
         check("a session that starts blocked in its terminal is a unit, but takes no first prompt, the box saying why",
               (409, "waiting", True, b""), (status_code, (view(answer.get("unit") or "") or {}).get("state"),
                                             "dialog open" in answer.get("error", ""), reached(b"")))
         registers.write_text(json.dumps({"starting": 1.0}))
         typed_after.unlink(missing_ok=True)
-        status_code, answer = hub.start({"project": str(alpha), "prompt": "go"})
+        status_code, answer = hub.starts.start({"project": str(alpha), "prompt": "go"})
         check("a session registered with no status yet, still starting, takes its first prompt only once it is idle",
               (200, b"\x1b[200~go\x1b[201~\r"), (status_code, reached(b"\x1b[200~go\x1b[201~\r")))
         registers.unlink()
@@ -1242,7 +1246,7 @@ def pages_and_the_server() -> None:
     model.chmod(0o755)
 
     def start() -> subprocess.Popen:
-        started = subprocess.Popen([BIN / "container-hub", "--port", str(PORT), "--tailnet", LAPTOP, "--state", str(hub.STATE), *HUB_FLAGS],
+        started = subprocess.Popen([BIN / "container-hub", "--port", str(PORT), "--tailnet", LAPTOP, "--state", str(hub.kept.state), *HUB_FLAGS],
                                    env={**ENV, "PATH": f"{model.parent}:{ENV['PATH']}"}, stdout=subprocess.DEVNULL,
                                    stderr=(SCRATCH / "hub.log").open("a"), start_new_session=True)
         deadline = time.monotonic() + 60
@@ -1347,7 +1351,7 @@ def pages_and_the_server() -> None:
         while not received.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
         # on the newest mx, or its registry's change would have the hub type /reload-plugins in beside what is checked
-        page(HOME / ".claude/plugins/data/mx-MaxWolf-01/sessions" / ANSWERER, f"{hub.adapter_at(HOME / '.claude').plugin_installed(HOME / '.claude')}\n")
+        page(HOME / ".claude/plugins/data/mx-MaxWolf-01/sessions" / ANSWERER, f"{hub.sources.adapter_at(HOME / '.claude').plugin_installed(HOME / '.claude')}\n")
         registered(ANSWERER, pid=int(pane_pid), started=start_of(pane_pid), tmux=f"guarded:@0.{pane}")
         TMUX_CALLS.write_text("")
         acting = [("/api/type", {"unit": ANSWERER, "text": "rm -rf ~"}), ("/api/enter", {"unit": ANSWERER}), ("/api/jump", {"unit": ANSWERER}),
@@ -1380,7 +1384,7 @@ def pages_and_the_server() -> None:
           (staged({"unit": ANSWERER}, "")[0], staged({"unit": ANSWERER, "staged": kept}, "guessed")[0]))
     check("what the tab stages on a session's items is kept in --state as a file of the session's, and read back as written",
           ((200, {"ok": True}), True, (200, {"staged": kept})),
-          (staged({"unit": ANSWERER, "staged": kept}), (hub.STATE / "staged" / f"{ANSWERER}.json").is_file(), staged({"unit": ANSWERER})))
+          (staged({"unit": ANSWERER, "staged": kept}), (hub.kept.state / "staged" / f"{ANSWERER}.json").is_file(), staged({"unit": ANSWERER})))
     check("...and once dropped, none is kept", ((200, {"ok": True}), (200, {"staged": None})),
           (staged({"unit": ANSWERER, "staged": None}), staged({"unit": ANSWERER})))
     check("...and something other than an object is refused", 400, staged({"unit": ANSWERER, "staged": "Q13: a"})[0])
@@ -1400,7 +1404,7 @@ def pages_and_the_server() -> None:
     check("...every tab is told which unit's words changed and by whom, the stream any served page reads carrying none of them",
           {"type": "under-way", "kind": "draft", "unit": ANSWERER, "by": "tab-1"}, json.loads(line[5:]))
     check("...and an empty box keeps nothing", ((200, {"ok": True}), (200, {"draft": None}), False),
-          (draft({"unit": ANSWERER, "draft": ""}), draft({"unit": ANSWERER}), (hub.STATE / "draft" / f"{ANSWERER}.json").exists()))
+          (draft({"unit": ANSWERER, "draft": ""}), draft({"unit": ANSWERER}), (hub.kept.state / "draft" / f"{ANSWERER}.json").exists()))
     check("...and words that are no string are refused", 400, draft({"unit": ANSWERER, "draft": {"text": words}})[0])
 
     # --- what /f/ serves: the agent directories, the files git tracks around them, and what was opened or shared
@@ -1448,7 +1452,7 @@ def pages_and_the_server() -> None:
     # a ticket's recorded code range, rendered on first open
     status_code, body = request("GET", recorded["url"])
     check("a ticket's recorded code range is served from its render", (200, True), (status_code, b"notes.txt" in body))
-    render = next((hub.STATE / "diffs").glob("map-columns-*.html"))
+    render = next((hub.kept.state / "diffs").glob("map-columns-*.html"))
     check("...and the hub is asked for the summary it has none of", 204, request("POST", served(render) + ".summary.json", {}, {"Origin": ORIGIN})[0])
     settles("...which it runs a model for, and says how that went", "no summaries here",
             lambda: (json.loads(sidecar.read_text())["error"] if (sidecar := Path(f"{render}.summary.json")).exists() else "")[-17:])
@@ -1519,7 +1523,7 @@ def pages_and_the_server() -> None:
           [True] * 3, [calls_first(request("GET", url)[1]) for url in (shared["url"] + "nested/review.html", shared["url"], "/pages/loose")])
 
     # trellis, served from a cache that is checked on every use
-    trellis_cache = HOME / ".cache/container-hub" / ("trellis-" + re.search(r'TRELLIS_VERSION = "(.+)"', (BIN / "container-hub").read_text())[1])
+    trellis_cache = HOME / ".cache/container-hub" / f"trellis-{TRELLIS_VERSION}"
     trellis_cache.mkdir(parents=True, exist_ok=True)
     (trellis_cache / "style.css").write_text("body { background: url(https://attacker.example/x) }")
     trellis_path = "/static/trellis/" + trellis_cache.name.removeprefix("trellis-")
@@ -1858,7 +1862,7 @@ def pages_and_the_server() -> None:
         def log_message(self, *_):
             pass
 
-    other = hub.ThreadingUnixServer(str(SCRATCH / "other.sock"), NotAHub)
+    other = bin_module("container-hub").ThreadingUnixServer(str(SCRATCH / "other.sock"), NotAHub)
     threading.Thread(target=other.serve_forever, daemon=True).start()
     check("a service on the hub's socket that answers 200 but is no hub: xdg-open gets the page", [str(fresh)],
           browse(str(fresh), hub_socket=SCRATCH / "other.sock"))
@@ -1923,10 +1927,10 @@ def pages_and_the_server() -> None:
 
     # --- a restart, and a damaged state file
 
-    (hub.STATE / "units/damaged.json").write_text("{not json")
+    (hub.kept.state / "units/damaged.json").write_text("{not json")
     UNREADABLE = os.geteuid() != 0  # mode 0 stops no read by root
     if UNREADABLE:
-        unreadable = hub.STATE / "units/unreadable.json"
+        unreadable = hub.kept.state / "units/unreadable.json"
         unreadable.write_text('{"key": "unreadable", "members": []}\n')
         unreadable.chmod(0)  # read, it raises; nothing can tell what it holds
     kept = lambda: {key: sorted((m["id"], m["closed"]) for m in members(key)) for key in (WORKER, ORCHESTRATOR, STRANGER)}
@@ -1937,7 +1941,7 @@ def pages_and_the_server() -> None:
     check("a damaged state file does not keep the hub from starting", (None, 200), (hub_proc.poll(), request("GET", "/api/hub")[0]))
     check("...and the units beside it are still there", 200, http_view(WORKER)[0])
     check("...and it is moved aside, not left for the next save to overwrite", (False, 1),
-          ((hub.STATE / "units/damaged.json").exists(), len(list((hub.STATE / "units").glob("damaged.json.unreadable-*")))))
+          ((hub.kept.state / "units/damaged.json").exists(), len(list((hub.kept.state / "units").glob("damaged.json.unreadable-*")))))
     check("a page an agent opened outside every agent directory is served after a restart", 200, request("GET", served(note))[0])
     check("...and so is a file a turn's end filed", 200, request("GET", served(linked))[0])
     if UNREADABLE:
@@ -1948,7 +1952,7 @@ def pages_and_the_server() -> None:
         check("...which is as it was", '{"key": "unreadable", "members": []}\n', unreadable.read_text())
     check("what was shared before the restart is served after it", (200, 200),
           (request("GET", shared["url"] + "nested/review.html")[0], request("GET", shared_page["url"])[0]))
-    served_list = hub.STATE / "served.json"
+    served_list = hub.kept.state / "served.json"
     if UNREADABLE:
         listed = served_list.read_text()
         served_list.chmod(0)
@@ -2159,10 +2163,10 @@ esac
         serving, bound = server_of(new_hub), new_socket.stat().st_ino
         events = urllib.request.urlopen(f"{new_origin}/events", timeout=30)
         connected(events)
-        script = (new_bin / "container-hub").read_text().replace('{"saves": diffview is not None, "url": URL}',
-                                                                 '{"saves": diffview is not None, "new": True}')
-        (new_bin / "container-hub").write_text(script)
-        check("the hub's script changing on disk ends an open hub tab's event stream, long before a keepalive would "
+        module = new_bin.parent / "hub/server.py"
+        code = module.read_text().replace('"url": h.hub.serving.url}', '"new": True}')
+        module.write_text(code)
+        check("the hub's code changing on disk ends an open hub tab's event stream, long before a keepalive would "
               "find it gone", True, ends(events, 30))
         reconnect = urllib.request.urlopen(f"{new_origin}/events", timeout=30)
         check("...which connects again at once, and is answered by the new code", (True, (200, {"saves": True, "new": True})),
@@ -2216,11 +2220,11 @@ esac
         connected(events)
         check("...and a stream opened since opens naming it", last, opened_with(events))
         events.close()
-        (new_bin / "container-hub").write_text(script + "\ndef half_written(\n")
-        settles("(a script that does not compile is refused)", True, lambda: "staying on the code" in (SCRATCH / "new-hub.log").read_text())
-        check("a script that does not compile leaves the hub on the code it runs", (None, (200, {"saves": True, "new": True})),
+        module.write_text(code + "\ndef half_written(\n")
+        settles("(code that does not compile is refused)", True, lambda: "staying on the code" in (SCRATCH / "new-hub.log").read_text())
+        check("code that does not compile leaves the hub on the code it runs", (None, (200, {"saves": True, "new": True})),
               (new_hub.poll(), request("GET", "/.health", origin=new_origin)))
-        (new_bin / "container-hub").write_text(script)
+        module.write_text(code)
         (new_bin / "diffview").unlink()
         settles("diffview changing on disk has the hub run again without it", (200, {"saves": False, "new": True}),
                 lambda: request("GET", "/.health", origin=new_origin))
@@ -2286,7 +2290,7 @@ esac
 
 @scenario
 def a_restart() -> None:
-    # --- the-hub-restarts-without-a-hang: a hub from a bin/ of its own, whose script the test edits
+    # --- the-hub-restarts-without-a-hang: a hub from a bin/ of its own, whose code the test edits
     theta = repo("theta", [("restart", None, RESTARTED)])
     handoff = theta / "agent/handoffs/2026-12-25-restart.md"
     handoff.parent.mkdir()
@@ -2306,6 +2310,7 @@ def a_restart() -> None:
     silent.listen(16)
     unread_page = page(HOME / "notes" / "unread.html", "<!doctype html>" + "x" * 30_000_000)
     script = fakes.own_bin(SCRATCH / "again", "container-hub", "container-hub.html", "container-hub-streams.js", "diffview", "diffview.html") / "container-hub"
+    module = script.parents[1] / "hub/server.py"
     git_held = SCRATCH / "git-held"  # a lock git waits for, and the tracker, which asks git
     git_held.touch()
     gated = page(SCRATCH / "gated/git", f"#!/usr/bin/env bash\nflock -s {shlex.quote(str(git_held))} true\nexec {shutil.which('git')} \"$@\"\n")
@@ -2324,12 +2329,11 @@ def a_restart() -> None:
     restarts = lambda: log.read_text().count("running again")
 
     def edited(n: int) -> Callable[[], bool]:
-        """The script's code become edit n, in one step; and whether the hub has said since that it heard."""
+        """The hub's code become edit n, in one step; and whether the hub has said since that it heard."""
         said = restarts()
-        whole = script.with_name("container-hub.new")
-        whole.write_text((BIN / "container-hub").read_text().replace('"url": URL}', f'"url": URL, "edit": {n}}}'))
-        whole.chmod(0o755)
-        whole.replace(script)
+        whole = module.with_name("server.new")
+        whole.write_text((fakes.MX / "hub/server.py").read_text().replace('"url": h.hub.serving.url}', f'"url": h.hub.serving.url, "edit": {n}}}'))
+        whole.replace(module)
         return lambda: restarts() > said
 
     edited(0)
@@ -2389,13 +2393,13 @@ def a_restart() -> None:
                 told.append(next((event["type"] for line in tab if line.startswith(b"data:") and (event := json.loads(line[5:]))["type"] == "disk"), None))
             check("...the hub serving on, on the code it runs, while the hand-off is under way, a tab told what changes on disk",
                   (["disk"] * 3, 1, False), (told, answers(), click.done() and click.result()))
-            script.write_text(script.read_text() + "\ndef half_written(\n")
+            module.write_text(module.read_text() + "\ndef half_written(\n")
             settles("code that changes again meanwhile, to what does not compile, is refused", True, lambda: "staying on the code" in log.read_text())
             in_pane(AFTER)
             (HOME / ".claude/sessions" / f"{RESTARTED[:8]}.json").unlink()  # one process has one entry
             status, _, answer = click.result(timeout=60)
         check("...which is answered once it has typed its pickup line whole", (200, AFTER, True),
-              (status, answer.get("unit"), typed_in.read_bytes() == pasted(b"/clear", hub.pickup_line(str(handoff.resolve())).encode())))
+              (status, answer.get("unit"), typed_in.read_bytes() == pasted(b"/clear", hub.handoff.pickup_line(str(handoff.resolve())).encode())))
         check("...the hub serving on, on the code it runs", 1, answers())
         edited(2)
         settles("...and only code that compiles answers next", 2, answers)
@@ -2420,7 +2424,7 @@ def a_restart() -> None:
         states = lambda units: {u["unit"]: (u["tree"], u["state"]) for u in units if u["unit"] in (RESTARTED, AFTER)}
         left = {RESTARTED: ("restart", "ended"), AFTER: ("restart", "idle")}
         settles("the hub keeps what it reads", left, lambda: kept.exists() and states(json.loads(gzip.decompress(kept.read_bytes()))["read"][0]["units"]),
-                within=hub.KEEP_EVERY + 30)
+                within=KEEP_EVERY + 30)
         os.killpg(again.pid, signal.SIGKILL)
         again.wait()
         for entry in (HOME / ".claude/sessions").glob("*.json"):

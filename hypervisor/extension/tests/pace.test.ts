@@ -3,7 +3,7 @@
 // record how they were called and answer once the test releases them.
 
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -56,7 +56,12 @@ function setUp() {
 	return { store, work, wait, delegate };
 }
 
-const release = (program: string, code: number, said: string) => writeFileSync(path.join(dir, `${program}.release`), `${code}\n${said}`);
+/** Renamed into place, since a stand-in may look between a file's creation and its content. */
+const release = (program: string, code: number, said: string) => {
+	const file = path.join(dir, `${program}.release`);
+	writeFileSync(`${file}.tmp`, `${code}\n${said}`);
+	renameSync(`${file}.tmp`, file);
+};
 /** Claude Code ends its run with `said` as the answer. */
 const answers = (said: string) => release("claude", 0, `${JSON.stringify({ type: "result", subtype: "success", result: said })}\n`);
 const calls = (program: string) => readFileSync(path.join(dir, `${program}.calls`), "utf8").trim().split("\n").map((line) => JSON.parse(line) as string[]);

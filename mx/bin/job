@@ -44,13 +44,17 @@
 #          command that reads from the pane's terminal or changes its settings
 #          (sudo or ssh opening /dev/tty for a prompt) is stopped by the
 #          kernel as it asks, and from then on it is treated as a --tty job:
-#          it is given the terminal, asks in the pane, and waits for max.
+#          it is given the terminal, asks in the pane, and waits for the user.
 #          --tty gives the command the pane's terminal, for a prompt a human
 #          answers after `tmux attach`; the log is then a copy of the pane.
+#          Each step that needs what the answer unlocks goes into the one
+#          command, since an unlock does not reach the next job. An agent
+#          reads the pane with `job log`, which redacts what looks like a
+#          secret, where tmux's own capture does not.
 #          Where an agent started the job, the pane first says which session
 #          asks, by its id, and so it does once a command is given the terminal.
 #          While a --tty job runs, a desktop notification says it waits for
-#          max, naming it and its command, with a button that switches his
+#          the user, naming it and its command, with a button that switches their
 #          tmux client to its session (`notify`, where it is on PATH and a
 #          notification service answers).
 #          --until-stopped says the command never ends by itself, as a server
@@ -178,9 +182,10 @@
 # with why. Which agent started the job is asked of `session-message` beside the
 # command, and an answer counts however long it takes, up to $JOB_MESSAGE_WAIT.
 # Where `session-message` is missing or fails, whether an agent started the job
-# is unknown: no message is sent, and `job log` says so. `run` and a call that
-# leaves its job running say in their last line which messages will come, where
-# that is known by then.
+# is unknown: no message is sent, and `job log` says so. So it is on a host
+# without mx, where this file works alone, copied onto the PATH: wait there with
+# `job wait`. `run` and a call that leaves its job running say in their last line
+# which messages will come, where that is known by then.
 #
 # Sessions start on the caller's tmux server. JOB_TMUX_SOCKET names another by
 # its socket, for a caller whose own tmux commands are kept off it, as a
@@ -221,7 +226,7 @@
 #            --as, on one line, a call's line ends as `;`, else empty), and
 #            cmd last. A call's session, agent, unknown and as are empty
 #            until it leaves its job running.
-#            A job waits on max while its meta says tty=1, it has no
+#            A job waits on the user while its meta says tty=1, it has no
 #            status file, and its runner lives
 #   kept     the messages that did not reach the agent, each under the line saying when and why
 #   untold   why no message told the agent the job's end, where none had to
@@ -573,7 +578,8 @@ start() {
 
 # --- the agent that started the job
 
-ANSWER_WAIT=5  # seconds a caller, or max's prompt, is held for which agent it is; the answer counts however late it is
+# Seconds a caller, or the user's prompt, is held for which agent it is; the answer counts however late it is.
+ANSWER_WAIT=5
 
 # learn_agent [<command>...]: asks which session this is run in, and writes to the meta of the run of $runner its id and
 # the address of its messages, both empty outside one, and why that could not be told, else empty. Then `answered` holds.
@@ -724,7 +730,7 @@ cmd_exec() {
     trap : INT TERM
     remind >/dev/null 2>&1 &
     reminder=$!
-    [ "$tty" = 1 ] && waits_on_max "$@"
+    [ "$tty" = 1 ] && waits_on_user "$@"
     # nosleep holds a systemd inhibitor for the command's lifetime and is a
     # no-op where there is nothing to inhibit, so it costs nothing to always
     # ask for it and saves the run that would have been suspended mid-flight.
@@ -774,7 +780,7 @@ cmd_exec() {
         command=$!
         # Ignored only now, as the command would inherit it. A trap would interrupt `wait` while the same TERM ends the
         # command, and bash can then lose the exit it was reaping and wait for good.
-        # What the runner starts meanwhile inherits it too, so `waits_on_max` gives its children TERM's default back.
+        # What the runner starts meanwhile inherits it too, so `waits_on_user` gives its children TERM's default back.
         trap '' TERM
         exec {out}>&-
         trap 'hand_on INT' INT
@@ -956,9 +962,9 @@ job_groups() { # <pid>
 }
 
 # Waits for $command to end, its exit in rc. `wait` returns early, while the command lives, with 128 and either the
-# signal that stopped it or one the runner traps. A stop for the terminal marks the job as waiting on max and puts the
-# command in the foreground, where it asks again in the pane. Any other stop is someone's to continue: `wait` would
-# return at once for as long as it lasts.
+# signal that stopped it or one the runner traps. A stop for the terminal marks the job as waiting on the user and puts
+# the command in the foreground, where it asks again in the pane. Any other stop is someone's to continue: `wait`
+# would return at once for as long as it lasts.
 await_command() {
     local in_front=
     wait "$command"
@@ -967,7 +973,7 @@ await_command() {
         # By number: naming the signal takes a substitution, and that the terminal (terminal_to).
         case $(( rc - 128 )) in
             21|22)  # SIGTTIN, SIGTTOU
-                waits_on_max "$@"
+                waits_on_user "$@"
                 # Not by `fg`: bash leaves the rest of the script when a command it has in front dies of Ctrl-C.
                 in_front=1
                 terminal_to "$command"
@@ -1000,13 +1006,13 @@ terminal_to() {
     wait "$!"
 }
 
-# The job waits on max: its meta says tty=1, and a desktop notification says so. The notification goes with the
+# The job waits on the user: its meta says tty=1, and a desktop notification says so. The notification goes with the
 # runner too, should it die before the withdraw: notify watches the process that raised it. The withdraw follows any
 # raise, as one that failed late may still have shown it.
-waits_on_max() {
+waits_on_user() {
     [ "$notifies" = 1 ] && return
-    # To the pane alone, which is where max answers. A command stopped for the terminal can have its prompt out already.
-    # A call has not said yet whose it is; what is learned here is there for it.
+    # To the pane alone, which is where the user answers. A command stopped for the terminal can have its prompt out
+    # already. A call has not said yet whose it is; what is learned here is there for it.
     [ "$call" = 0 ] || { trap - TERM; learn_as_caller; } >/dev/null 2>&1 &
     local ends asking
     ends_in "$ANSWER_WAIT"
@@ -1016,7 +1022,7 @@ waits_on_max() {
         [ "$(own_tmux display-message -p -t "$pane_id" '#{cursor_x}')" = 0 ] || echo
         printf 'Asked by session %s\n' "$asking"
     fi
-    # The notification goes first and the mark last: a call returns on the mark, and by then max has been told.
+    # The notification goes first and the mark last: a call returns on the mark, and by then the user has been told.
     if command -v notify >/dev/null; then
         notifies=1
         as_caller env --default-signal=TERM TMUX="$socket,$server_pid,${session_id#?}" notify raise "job-$name" --tmux "$session" "job $name waits for you" "$(printf '%s' "$*" | redact)" 2>/dev/null

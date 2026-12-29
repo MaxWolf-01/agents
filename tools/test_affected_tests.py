@@ -29,4 +29,4 @@ def test_a_change_to_one_script_test_reaches_it_alone(monkeypatch, capsys, test:
 
 
 def test_a_skills_prose_reaches_none(monkeypatch, capsys) -> None:
-    assert reached(monkeypatch, capsys, "mx/skills/tmux/SKILL.md") == []
+    assert reached(monkeypatch, capsys, "mx/skills/wizard/SKILL.md") == []
