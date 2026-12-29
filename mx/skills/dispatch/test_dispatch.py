@@ -1244,7 +1244,7 @@ def test_a_worker_that_stops_early_is_resumed_until_it_reports(tmp_path: Path, r
     session = status.split("session=")[1].split()[0]
     first, resumed = (tmp_path / "said1").read_text(), (tmp_path / "said2").read_text()
     assert "report was committed" not in first, first
-    assert f"--resume {session} Your session ended before this round's report was committed" in resumed, resumed
+    assert f"--resume {session} " in resumed and " -- Your session ended before this round's report was committed" in resumed, resumed
     assert "attempt 1 exited 0 with no report, an early stop; resuming" in (runner / "run-1.log").read_text()
     assert [(line["kind"], line["because"]) for line in logged_runs(tmp_path)] == [("check", "findings"), ("check", "cut-off")]
 
@@ -1460,13 +1460,16 @@ def test_a_worker_runs_under_its_run_id_whatever_run_spawned_it(tmp_path: Path, 
 @pytest.mark.parametrize("harness", ["claude", "agy"])
 def test_a_worker_is_marked_as_spawned(tmp_path: Path, runner: Path, harness: str) -> None:
     """MX_SPAWNED keeps a worker's long shell calls blocking (dotfiles' bin/claude-shell), since nothing wakes a `-p`
-    session once its turn ends."""
+    session once its turn ends.
+    On Claude Code it waits out an outage too."""
     seen = tmp_path / "spawned"
 
-    run_worker(runner, claude=f'#!/bin/sh\n[ "$1" = --version ] && exit 0\necho "$MX_SPAWNED" >> {seen}\n',
-               harness=harness, MX_SPAWNED=None)
+    run_worker(runner, claude=f'#!/bin/sh\n[ "$1" = --version ] && exit 0\necho "$MX_SPAWNED,$CLAUDE_CODE_RETRY_WATCHDOG" >> {seen}\n',
+               harness=harness, MX_SPAWNED=None, CLAUDE_CODE_RETRY_WATCHDOG=None)
 
-    assert seen.read_text().splitlines() == ["1"]
+    spawned, retries = seen.read_text().strip().split(",")
+    assert spawned == "1"
+    assert harness != "claude" or retries == "1", "it waits out an outage"
 
 
 @pytest.mark.starts_process

@@ -12,10 +12,12 @@ agent/tickets/loose-work-retired.md, whose artefacts of work done without a tick
 and are committed as it ends, read off git's own record of the commit and of `git status`.
 """
 
+import errno
 import io
 import itertools
 import json
 import os
+import resource
 import select
 import shutil
 import socket
@@ -408,6 +410,101 @@ def test_a_session_that_ends_without_the_network_waits_on_neither_it_nor_the_com
     let_commit()
     awaited("end_hook.py commit")
     assert committed(agent) == [f"sessions/{worked_example.name}/{path}" for path in RECORDS]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_clone_under_show_keeps_no_record_from_history(agent: Path, worked_example: Path) -> None:
+    """git adds no path that holds a `.git`, and refuses every other path named beside it."""
+    clone = worked_example / "show" / "demo"
+    clone.mkdir(parents=True)
+    git(clone, "init", "-q")
+    (clone / "index.html").write_text("a demo\n")
+    said = end_hook.commit_records(worked_example)
+    assert said.startswith("committed "), said
+    assert committed(agent) == [f"sessions/{worked_example.name}/{path}" for path in sorted([*RECORDS, "show/demo/index.html"])]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_an_artefact_whose_name_is_no_utf_8_is_committed_with_the_rest(agent: Path, worked_example: Path) -> None:
+    (worked_example / "show").mkdir()
+    (worked_example / "show" / os.fsdecode(b"caf\xe9.html")).write_text("latin 1\n")
+    for _ in range(2):  # the second time git names the file back
+        said = end_hook.commit_records(worked_example)
+        assert said.startswith(("committed ", "nothing changed")), said
+    assert "show/caf\\351.html" in git(agent, "show", "--name-only", "--format=", "HEAD")
+    assert in_status(agent) == []
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.parametrize("before, after", [("demo", "demo/index.html"), ("demo/index.html", "demo")])
+def test_an_artefact_that_became_a_directory_or_was_one_is_committed_as_it_is(
+    agent: Path, worked_example: Path, before: str, after: str,
+) -> None:
+    show, kept = worked_example / "show", agent / "sessions" / worked_example.name / "show"
+
+    def make(path: str) -> None:
+        shutil.rmtree(show, ignore_errors=True)
+        (show / path).parent.mkdir(parents=True)
+        (show / path).write_text(f"{path}\n")
+        said = end_hook.commit_records(worked_example)
+        assert said.startswith("committed "), said
+
+    make(before)
+    make(after)
+    assert [path.relative_to(kept).as_posix() for path in kept.rglob("*") if path.is_file()] == [after]
+    assert git(agent, "ls-files", f"sessions/{worked_example.name}/show").split() == [f"sessions/{worked_example.name}/show/{after}"]
+    refusing(agent)
+    (worked_example / "show" / after).unlink()
+    if "/" in after:
+        (show / "demo").rmdir()
+    (show / before).parent.mkdir(exist_ok=True)
+    (show / before).write_text("refused\n")
+    assert "failed" in end_hook.commit_records(worked_example)
+    assert (kept / after).read_text() == f"{after}\n" and in_status(agent) == [], "a refused commit puts the copy back"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_more_artefacts_than_a_command_line_takes_are_committed(agent: Path, worked_example: Path, request: pytest.FixtureRequest) -> None:
+    """Linux takes a quarter of the stack's limit, which is lowered here so that few files pass it."""
+    stack = resource.getrlimit(resource.RLIMIT_STACK)
+    request.addfinalizer(lambda: resource.setrlimit(resource.RLIMIT_STACK, stack))
+    resource.setrlimit(resource.RLIMIT_STACK, (1 << 19, stack[1]))
+    deep = worked_example / "show" / ("a" * 240) / ("b" * 240) / ("c" * 240)
+    deep.mkdir(parents=True)
+    many = os.sysconf("SC_ARG_MAX") // len(str(deep.relative_to(worked_example))) + 1
+    for number in range(many):
+        (deep / f"{number}.svg").touch()
+    said = end_hook.commit_records(worked_example)
+    assert said.startswith("committed "), said[:300]
+    assert len(committed(agent)) == len(RECORDS) + many
+    assert end_hook.commit_records(worked_example).startswith("nothing changed")
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_copy_cut_short_leaves_nothing_in_the_checkout(agent: Path, worked_example: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A disk that fills as the second end of a session copies: one record changed, one new, and the copy of the last stops."""
+    assert end_hook.commit_records(worked_example).startswith("committed ")
+    (worked_example / RECORDS[0]).write_text("changed\n")
+    (worked_example / "show").mkdir()
+    for name in ("a.html", "b.html"):
+        (worked_example / "show" / name).write_text("new\n")
+    whole = shutil.copy2
+
+    def fills_up(src: Path, to: Path) -> None:
+        whole(src, to)
+        if src.name == "b.html":
+            to.write_text("n")
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copy2", fills_up)
+    with pytest.raises(OSError):
+        end_hook.commit_records(worked_example)
+    assert in_status(agent) == []
 
 
 if __name__ == "__main__":

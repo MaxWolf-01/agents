@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, watch, writeFileSync } fro
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { began, clear, type Holder, readsInbox, take } from "./inbox.ts";
+import { began, clear, handsOver, type Holder, readsInbox, take } from "./inbox.ts";
 
 const HERE = { pid: String(process.pid), began: began(process.pid)! };
 const ENDED = { pid: String(2 ** 22 + 1), began: "7" }; // past the highest pid Linux gives
@@ -40,6 +40,24 @@ test("a message is for the process it was sent to, whatever session that holds b
   left("1", "a", HERE);
   expect(take(inbox, holder("a", ENDED))).toEqual({ messages: [], later: true });
   expect(taken(holder("b", HERE))).toEqual(["1"]);
+});
+
+test("an extension that keeps its messages itself has each once, from every process its session had, and one it could not keep again", async () => {
+  const kept: string[] = [];
+  let full = true;
+  const look = handsOver("a", async ({ id }) => {
+    if (id === "2" && full) throw new Error("no room");
+    kept.push(id);
+  });
+  left("1", "a", ENDED);
+  left("2", "a", HERE);
+  left("3", "b", ENDED);
+  await expect(look()).rejects.toThrow("no room");
+  full = false;
+  await Promise.all([look(), look()]);
+  await look();
+  expect(kept).toEqual(["1", "2"]);
+  expect(readdirSync(inbox)).toEqual([`b@${ENDED.pid}@${ENDED.began}@3.json`]);
 });
 
 test("a message to a process that ended is for whoever resumes the session, oldest first, and for no other session", () => {

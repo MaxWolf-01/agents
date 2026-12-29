@@ -115,6 +115,7 @@ def test_a_spawn_prints_its_report_path_and_the_subagent_runs_as_job_name_and_wr
     origin = json.loads(env["MX_ORIGIN_SESSION"])
     began = Path("/proc/self/stat").read_text().rpartition(")")[2].split()[19]
     assert (env["MX_SPAWNED"], origin["session"], origin["pid"], origin["started"]) == ("1", CALLER, os.getpid(), began)
+    assert env["CLAUDE_CODE_RETRY_WATCHDOG"] == "1", "it waits out an outage"
     assert not {**CALLERS_SHELL, **AGYS_SHELL}.keys() & env.keys(), "the subagent is a session of its own"
     line = json.loads((stub / "runs.jsonl").read_text())
     assert (line["site"], line["kind"], line["because"]) == ("spawn", "make", "first"), "the run is logged by model-runs"

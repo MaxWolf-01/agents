@@ -221,5 +221,11 @@ def test_the_hook_as_claude_code_runs_it_starts_the_file_on_a_prompt(directory: 
     assert begun(directory) == ("fix the log", [])
 
 
+def test_a_result_cut_through_an_emoji_shows(directory: Path, run: Callable[..., None]) -> None:
+    run("UserPromptSubmit", prompt="go")
+    run("PostToolBatch", tool_calls=[{"tool_name": "Bash", "tool_input": BASH, "tool_use_id": "a", "tool_response": "3 passed \ud83d"}])
+    assert lines(directory) == [("ran", "Run the suite", "3 passed \ufffd", False, True)]
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

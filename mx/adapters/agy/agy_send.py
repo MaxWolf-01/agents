@@ -130,6 +130,7 @@ class Resumed(Terminal):
         try:
             if self.entry:
                 self.entry.unlink()
+                self.entry = None  # it is this one's now, at a second try too
         except FileNotFoundError:
             return ""
         return super().paste(pane, text)

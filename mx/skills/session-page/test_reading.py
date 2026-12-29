@@ -969,5 +969,29 @@ def test_a_previous_rewritten_in_place_within_its_filesystems_clock_tick_is_read
     monkeypatch.setattr(os, "stat", lambda path, *a, **k: kept if os.fspath(path) == os.fspath(moved) else stat(path, *a, **k))
     assert handoffs_of(chain, said) == moved_on(before)
 
+def test_a_disk_that_fills_as_a_record_is_stamped_leaves_the_record(worked_example: Path, unrecorded: Path, full_disk: Callable[[], None]) -> None:
+    record = worked_example / "turns" / "05.md"
+    record.write_text(RECORD_05)
+    session = read_session(worked_example, unrecorded)
+    stood = record.read_text()
+    full_disk()
+    with pytest.raises(OSError):
+        stamp_written(session)
+    assert record.read_text() == stood and [p.name for p in record.parent.glob("*.part")] == []
+
+
+
+@pytest.mark.parametrize("code", [
+    "```sh\n# build\n```", "~~~\n# build\n~~~", "- run\n\n  ```sh\n# build\n  ```", "````markdown\n```sh\n# build\n## Links\n````",
+    "```make``` builds it", "~~~\n```\n~~~", "- ```sh\n  # build\n  ```", "1. ~~~\n   # build\n   ~~~", "> ```\n> # build\n> ```",
+])
+def test_code_of_any_fence_is_no_heading_and_hides_none(code: str, tmp_path: Path) -> None:
+    """The renderer reads CommonMark, whose fences are of either mark, of any length, and indented in a list."""
+    record = tmp_path / "01.md"
+    record.write_text(f"---\ndate: 2026-09-23\n---\n\n# Round 1\n\n## Details\n\n{code}\n\n## Links\n\n- [the page](a.html): it\n")
+    turn = read_turn(record)
+    assert turn.details == code and len(turn.links) == 1
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

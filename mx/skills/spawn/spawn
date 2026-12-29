@@ -134,7 +134,7 @@ def main(args: Args) -> int:
     (run / "message").write_text(f"{args.task}\n\nYour report goes to {report}.\n")
     (run / "prompt.md").write_text((HERE / "prompt.md").read_text() + ("" if held is not None else shared_prompt()))
     needs = [*which, "--model", args.model, "--effort", args.effort, *limits(held, run, isolated()),
-             "--no-subagents", "--apart", "--append-system-prompt-file", str(run / "prompt.md"),
+             "--no-subagents", "--apart", "--unwaited", "--append-system-prompt-file", str(run / "prompt.md"),
              *(["--agent", args.agent] if args.agent else []), *(["--short-cache"] if args.short_cache else [])]
     origin = os.environ.get("MX_ORIGIN_SESSION") or address()
     (run / "run").write_text(launch(run, needs, origin, args.kind, args.because))

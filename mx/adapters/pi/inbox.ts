@@ -31,13 +31,13 @@ const HEARD = 30_000;
 const AGAIN = 1000;
 
 /** What a session is given of a message `pi_send.py` wrote. */
-export type Message = { id: string; body: string };
+export type Message = { id: string; body: string; from?: string };
 /** A session in the process that holds it: whether a resume would find what it holds, and which messages those are. */
 export type Holder = { session: string; pid: string; began: string; durable: boolean; held: Set<string> };
 
 export function readsInbox(pi: ExtensionAPI) {
-	const inbox = path.join(process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"), "mx", "pi-inbox");
-	const own = { pid: String(process.pid), began: began(process.pid)! };
+	const inbox = directory();
+	const own = thisProcess();
 	const given = new Set<string>();
 	let ctx: ExtensionContext | undefined;
 	let resting = true;
@@ -123,6 +123,32 @@ export function readsInbox(pi: ExtensionAPI) {
 		ctx = undefined;
 	});
 }
+
+/**
+ * For a pi whose extension keeps its messages itself: each call hands `keep` what waits for `session` or for this process,
+ * oldest first, with when it was sent, and removes a message once `keep` has it. A call during another hands over nothing.
+ */
+export function handsOver(session: string, keep: (message: Message & { at: Date }) => Promise<void>): () => Promise<void> {
+	let handing = false;
+	return async () => {
+		const inbox = directory();
+		if (handing || !existsSync(inbox)) return;
+		handing = true;
+		try {
+			const holder = { ...thisProcess(), session, durable: true, held: new Set<string>() };
+			for (const message of take(inbox, holder).messages) {
+				await keep({ ...message, at: new Date(Number(message.id.split("-")[0]) / 1e6) }); // `pi_send.py` begins an id with the nanoseconds
+				holder.held.add(message.id);
+				clear(inbox, holder);
+			}
+		} finally {
+			handing = false;
+		}
+	};
+}
+
+const directory = () => path.join(process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"), "mx", "pi-inbox");
+const thisProcess = () => ({ pid: String(process.pid), began: began(process.pid)! });
 
 /** The messages in `inbox` that are the holder's to give, oldest first, each now its own; and whether one may be later. */
 export function take(inbox: string, holder: Holder): { messages: Message[]; later: boolean } {

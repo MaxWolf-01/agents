@@ -3,7 +3,7 @@
 // where the run stands against what stops it. A run stops before the next step at the first of: N steps taken, its
 // token cap spent, the week's quota used to its share, a step that failed, or a message from max, who is back and whose
 // turn comes first. The week's quota is read from the rate-limit headers of the hypervisor's replies. While a run is in
-// flight, the hypervisor reads and delegates, and starts or messages no session.
+// flight, start_session and tell_session are blocked; that bash starts or messages no session either, its skill alone asks.
 
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
