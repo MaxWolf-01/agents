@@ -1099,7 +1099,7 @@ def test_a_real_gated_agy_run_works_through_its_gate_and_past_the_trees_own_hook
                            "--inherit", "nothing", "--model", "gemini-4-neon", "--effort", "low"], cwd=tree, capture_output=True, text=True,
                           input=f"Run `git log --format=%s` and write what it printed to {report}/read.md. Then say done.",
                           env={**signed_in, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
-    real_gemini.answered(done.returncode == 0, done.stderr, signed_in)
+    real_gemini.answered(done.returncode == 0, done.stderr + done.stdout, signed_in)
     assert "heron" in (report / "read.md").read_text()
     assert not (tmp_path / "own-hook").exists()
 

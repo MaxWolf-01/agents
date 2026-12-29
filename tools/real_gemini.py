@@ -1,10 +1,13 @@
-"""What the checks that call the real Gemini share: agy with this machine's own sign-in, and what a call without an answer
-means. Such a check skips where agy itself says the plan's limit is used up, and fails for anything else that kept the
-answer away, agy broken among it."""
+"""What the checks that call the real Gemini share: agy with this machine's own sign-in, and what a call without an answer means.
+
+Such a check skips where agy refused the call for a used-up limit and says of its plan that one is.
+It fails for anything else that kept the answer away, a broken agy among it."""
 
 import os
+import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from typing import NoReturn
 
 import pytest
@@ -14,6 +17,9 @@ import agy_quota
 
 SPENT = 99
 """Percent of a limit from which on a refused call is the limit's doing: agy refuses a call that would need more than is left."""
+
+REFUSED = "quota|RESOURCE_EXHAUSTED"
+"""In each of the ways agy 1.6.2 can word a refusal for a limit, such as "You've reached your weekly quota limit"."""
 
 
 def signed_in() -> dict[str, str]:
@@ -31,16 +37,15 @@ def signed_in() -> dict[str, str]:
 
 
 def answered(whole: bool, said: str, env: dict[str, str]) -> None:
-    """Ends the check where a call gave no whole answer: `said` is what it said instead, `env` what signed_in gave."""
+    """Ends the check where a call gave no whole answer: `said` is all it said instead, `env` what signed_in gave."""
     if not whole:
-        usage = subprocess.run(["agy", "usage", "--json"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
-        unanswered(said, usage.stdout)
+        unanswered(said, lambda: agy_quota.reported(env))
 
 
-def unanswered(said: str, usage: str) -> NoReturn:
-    """Skips where `usage`, what `agy usage --json` printed, says a limit of the Gemini models is used up, and fails where
-    it says there is some left, or nothing readable."""
-    gemini, = (plan for plan in agy_quota.plans_said(lambda: usage) if plan.account == agy_quota.plan_of(""))
-    if spent := [limit.window for limit in gemini.limits if limit.used >= SPENT]:
-        pytest.skip(f"Gemini's plan is used up ({', '.join(spent)}): {said}")
+def unanswered(said: str, usage: Callable[[], str]) -> NoReturn:
+    """`usage` gives what `agy usage --json` prints."""
+    if re.search(REFUSED, said, re.I):
+        gemini, = (plan for plan in agy_quota.plans_said(usage) if plan.account == agy_quota.plan_of(""))
+        if spent := [limit.window for limit in gemini.limits if limit.used >= SPENT]:
+            pytest.skip(f"Gemini's plan is used up ({', '.join(spent)}): {said}")
     pytest.fail(said)

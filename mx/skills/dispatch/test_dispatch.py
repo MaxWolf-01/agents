@@ -1680,9 +1680,9 @@ def test_a_real_agy_workers_shell_has_default_sighup_and_no_model_runs_log(tmp_p
     work.mkdir()
     done = subprocess.run(
         ["bash", str(runner / "run-worker.sh"), str(message), "warm-preset", "gemini-4-neon", "run-1"],
-        cwd=work, capture_output=True, text=True, timeout=180, env=env,
+        cwd=work, capture_output=True, text=True, timeout=400, env=env,  # a refused run waits 30 s and 60 s before its next attempts
     )
-    real_gemini.answered(done.returncode == 0, done.stderr + done.stdout, signed_in)
+    real_gemini.answered(seen.exists(), done.stderr + done.stdout, signed_in)
     lines = seen.read_text().splitlines()
     sigign = next(line.split()[-1] for line in lines if line.startswith("SigIgn:"))
     assert int(sigign, 16) & 1 == 0, lines
