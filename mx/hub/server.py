@@ -322,6 +322,10 @@ class Handler(BaseHTTPRequestHandler):
     def house_tokens(self) -> None:
         self.send(200, self.hub.programs.house_css.house_tokens().encode(), "text/css; charset=utf-8")
 
+    def landscape(self) -> None:
+        raw = self.hub.landscape_page.read_bytes()
+        self.send_page(raw.replace(b"__CODE__", version_of(raw).encode()))
+
     def drawing(self) -> None:
         try:
             self.send(200, self.hub.landscape.drawn.read_bytes(), "application/json")
@@ -770,7 +774,7 @@ class Hub:
         self.tab = self.sources.bin / "container-hub.html"
         self.streams = self.sources.bin / "container-hub-streams.js"
         self.landscape_page = self.sources.bin / "container-hub-landscape.html"
-        self.page_code = (self.tab, self.streams, self.sources.bin / "diffview.html", TOKENS, FONTS / "fonts.css",
+        self.page_code = (self.tab, self.streams, self.landscape_page, self.sources.bin / "diffview.html", TOKENS, FONTS / "fonts.css",
                           *sorted(programs.house_css.SCHEMES.glob("*.css")), *programs.house_css.SCRIPTS.values())
         """The pages' code, which the hub reads at each request: a change to it is told to every event stream (tell_code)."""
         self.answering: set["Handler"] = set()
@@ -857,16 +861,20 @@ class Hub:
 
     def tab_version(self, tab: bytes) -> str:
         """The version of the code a hub tab runs: its page, the shared worker holding its streams, and the trellis it loads."""
-        return hashlib.sha256(tab + self.streams.read_bytes() + TRELLIS_VERSION.encode()).hexdigest()[:16]
+        return version_of(tab + self.streams.read_bytes() + TRELLIS_VERSION.encode())
 
     def code_versions(self) -> dict:
-        """The event each stream opens with: the version of the code a hub tab and a diffview page would be served now,
+        """The event each stream opens with: the version of the code a hub tab, a diffview page and the landscape would be served now,
         which a page that runs other code reloads on, once that loses nothing typed. None for a page the hub cannot serve."""
         try:
             tab = self.tab_version(self.tab.read_bytes())
         except OSError:
             tab = None
-        return {"type": "code", "hub": tab, "diffview": self.programs.diffview.template_version() if self.programs.diffview else None}
+        try:
+            landscape = version_of(self.landscape_page.read_bytes())
+        except OSError:
+            landscape = None
+        return {"type": "code", "hub": tab, "landscape": landscape, "diffview": self.programs.diffview.template_version() if self.programs.diffview else None}
 
     def tell_code(self) -> None:
         """Every event stream hears the versions anew once the pages' code changed on disk and held still for a moment, so a
@@ -878,6 +886,10 @@ class Hub:
             return
         self.pages_told, event = now, self.code_versions()
         self.kept.broadcast(event, pages=True)
+
+
+def version_of(code: bytes) -> str:
+    return hashlib.sha256(code).hexdigest()[:16]
 
 
 def top_level(headers) -> bool:
@@ -935,7 +947,7 @@ ROUTES = (
           is {"type": "disk", "units"}, naming the units whose details (as /api/hub leaves them
           out) changed, or, where only the numbers did, {"type": "numbers", "usage", "spender", "agent_hours", "accounts",
           "rows"}: the usage, the spender, the agent hours and the names of the accounts in sight as /api/hub gives them, and of each unit, by its key, what its row there holds of ROW. Each
-          stream opens with {"type": "code", "hub", "diffview"}, the versions of the code each
+          stream opens with {"type": "code", "hub", "diffview", "landscape"}, the versions of the code each
           page would be served now, and hears it again once that code changes on disk. A start, resume, move or
           fork under way is {"type": "launch", "phase", "unit", "ask"}: "phase" "environment" while the new
           window's shell loads the project's environment, then "session" once the base harness starts; "unit" the
@@ -1101,14 +1113,13 @@ ROUTES = (
     Route("POST", "/api/look", lambda h: h.hub.reports.look(h.json()),
           doc="""{"job"}: the user looked at that job's report, a line in ~/logs/looks.jsonl. Answers
           as GET /api/reports does."""),
-    Route("GET", "/landscape", lambda h: h.send_page(h.hub.landscape_page.read_bytes()),
+    Route("GET", "/landscape", lambda h: h.landscape(),
           doc="""the unfinished tickets of this host's trackers and its open sessions as a landscape, drawn as the page is
           opened, with the last drawing there meanwhile. Its address holds the view, which a link opens it at: ?view=land
           or hour (what an hour of the user's buys, "time" minutes long), "show" what is lit up, one id or several
-          with commas between, "selected" one id, "thread" a thread by its name, "ask" a question by its key (quiet,
-          waiting, pressing, spent, alive), or "height", "colour" and "size" each a measure (priority, urgency, yours,
-          debt, agents, lately, quiet, age; who, a colour; same, a size), and "back" (1h to 2w, ever) and "still" (days)
-          what a measure looks back over. An id is <repo>:<slug> for a ticket, a unit's key for a session,
+          with commas between, "selected" one id, "thread" a thread by its name, "ask" a question by its key, or "height", "colour" and "size" each a
+          measure, and "back" and "still" (days) what a measure looks back over. POST /api/landscape/view names the
+          words of each when it refuses one. An id is <repo>:<slug> for a ticket, a unit's key for a session,
           <unit>/<handle> for a question or to-do."""),
     Route("GET", "/api/landscape", lambda h: (200, h.hub.landscape.state()),
           doc="""{"drawing": whether one is under way, "failed": why the latest failed, else "", "view": what the user looks

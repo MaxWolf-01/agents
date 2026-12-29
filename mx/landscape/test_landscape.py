@@ -170,11 +170,23 @@ def test_a_question_links_the_files_it_names_that_are_there(world: World) -> Non
 def test_a_ticket_tells_when_it_was_worked_on_and_what_its_runs_took(world: World) -> None:
     one = world.ticket("lamp", "screw-in-the-bulb", days=(9, 2))
     world.logs[world.tracker("lamp")] += f"\x1e{NOW - 86400:.0f}\n\n" + "".join(f"tickets/{n}.md\n" for n in ["screw-in-the-bulb", *range(20)])  # a sweep
-    ran = {"repo": "lamp", "ticket": "screw-in-the-bulb", "at": "2027-01-15T07:00:00+00:00", "duration_s": 5400, "cost_usd": 2.5}  # an hour before NOW
-    (world.home / "runs.jsonl").write_text("".join(json.dumps(run) + "\n" for run in (ran, {**ran, "ticket": ""}, {**ran, "ticket": None}, {**ran, "ticket": "another-one-entirely"})))
+    ran = {"repo": "lamp", "ticket": "screw-in-the-bulb", "at": "2027-01-15T05:30:00Z", "duration_s": 5400, "cost_usd": 2.5}  # its start; it ended an hour before NOW
+    (world.home / "runs.jsonl").write_text("".join(json.dumps(run) + "\n" for run in (ran, {**ran, "ticket": ""}, {**ran, "ticket": None}, {**ran, "ticket": "another-one-entirely"})) + json.dumps(ran)[:40] + "\n")  # and one a kill cut off
     x = things(world.drawn())[one]
     assert (x["born"], x["touched"], x["hours"], x["usd"], x["ran"]) == (NOW - 9 * 86400, NOW - 3600, 1.5, 2.5, [[6, 1.5]])
     assert x["acts"] == [*range(6, 16), 2 * 144, 9 * 144], "ten-minute stretches: the run's, and the two commits' that swept nothing"
+
+
+def test_a_ticket_holds_its_open_questions_and_links_what_was_made_of_it(world: World) -> None:
+    one = world.ticket("lamp", "screw-in-the-bulb", "A bulb.\n\n## Questions\n\n- [D1] **Warm or cold?** Either fits.", status="review")
+    agent = world.tracker("lamp")
+    made = [agent / "show/screw-in-the-bulb/index.html", agent / "diffviews/screw-in-the-bulb.html"]
+    for path in made:
+        path.parent.mkdir(parents=True)
+        path.write_text("")
+    x = things(world.drawn())[one]
+    assert x["q"] == ["Warm or cold?"]
+    assert x["links"] == [["what it made", f"/f{made[0]}"], ["the code", f"/f{made[1]}"], ["the ticket", f"/f{agent}/tickets/screw-in-the-bulb.md"]]
 
 
 def test_a_session_tells_when_it_answered(world: World) -> None:
@@ -197,6 +209,14 @@ def test_what_is_about_the_same_lies_together_and_no_two_lie_on_one_another(worl
     nearest = {id: min((far(on[id], on[other]), other) for other in on if other != id) for id in on}
     assert min(d for d, _ in nearest.values()) > 10
     assert all(any({id, other} <= ids for ids in subjects.values()) for id, (_, other) in nearest.items())
+
+
+def test_a_thing_tied_to_others_lies_by_them_whatever_its_words(world: World) -> None:
+    subjects = by_subject(world)
+    alone = world.ticket("lamp", "zebra-quagga-okapi", "zebra quagga okapi", blocked_by=f"[{', '.join(sorted(id.partition(':')[2] for id in subjects['typing'])[:4])}]")
+    on = things(world.drawn())
+    mean = {name: sum(far(on[alone], on[id]) for id in ids) / len(ids) for name, ids in subjects.items()}
+    assert min(mean, key=mean.__getitem__) == "typing"
 
 
 def test_a_drawing_after_another_leaves_things_where_they_were(world: World) -> None:

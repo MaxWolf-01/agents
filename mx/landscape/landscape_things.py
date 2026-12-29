@@ -5,7 +5,6 @@ A ticket is `<repo>:<slug>`, a session its unit's key, a question or to-do `<ses
 `<session>#<n>`.
 """
 
-import json
 import re
 import urllib.parse
 from collections import defaultdict
@@ -15,6 +14,7 @@ from pathlib import Path
 
 import board
 import session_plan
+from model_runs import BLANK, objects, own_costs
 
 SLOT = 600
 """Seconds of one stretch in which a thing was worked on or not."""
@@ -79,13 +79,11 @@ def history(log: str) -> tuple[dict[str, float], defaultdict[str, list[float]]]:
 def runs_of(log: Iterable[str]) -> defaultdict[tuple[str, str], list[dict]]:
     """The model runs of each ticket, by its repo and slug, as model-runs logs them: when each ended, its hours and its dollars."""
     found = defaultdict(list)
-    for line in log:
-        if '"ticket":""' in line or '"ticket": ""' in line:  # most of them, passed over unparsed
-            continue
-        run = json.loads(line)
-        if run.get("ticket"):
+    for run in own_costs([BLANK | line for line in objects(log)]):
+        if run["ticket"] and run["at"]:
+            took = run["duration_s"] or 0
             found[run["repo"].lstrip("."), run["ticket"]].append(
-                {"end": datetime.fromisoformat(run["at"]).timestamp(), "hours": (run["duration_s"] or 0) / 3600, "usd": run["cost_usd"] or 0})
+                {"end": datetime.fromisoformat(run["at"]).timestamp() + took, "hours": took / 3600, "usd": run["cost_usd"] or 0})
     return found
 
 

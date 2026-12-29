@@ -48,7 +48,7 @@ aside h3 { margin: 28px 0 8px; font: 400 12.5px/1.6 var(--font-mono); color: var
 .r:hover, .r.at { background: var(--wash-ink); color: var(--strong); } .r.at { box-shadow: inset 3px 0 0 var(--accent); } .r svg { width: 12px; height: 12px; overflow: visible; align-self: center; } .r small { display: block; font-size: 13.5px; color: var(--muted); } .r .v { justify-self: end; font: 400 12px/1.5 var(--font-mono); color: var(--muted); white-space: nowrap; }
 .over { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; } .over small { width: 84px; font: 400 13.5px/1.3 var(--font-body); color: var(--muted); } .bare { color: var(--muted); } .bar { height: 7px; border-radius: 2px; background: var(--accent); opacity: .75; min-width: 2px; }
 dl.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; margin: 18px 0 0; } dl.facts dt { font-size: 13.5px; color: var(--muted); line-height: 1.3; } dl.facts dd { margin: 1px 0 0; color: var(--strong); line-height: 1.35; }
-.about { display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden; } .about.all { display: block; }
+.about { display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden; }
 /* the local graph: left comes first, right opens, above it is part of, below are its parts */
 .local { position: relative; display: grid; gap: 20px 30px; align-items: center; margin: 22px 0 6px; } .local > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .local .side { display: grid; gap: 9px; } .local .up, .local .me { grid-column: me; } .local .left { grid-column: left; } .local .right { grid-column: right; } .local .down { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 30px; padding-left: 16px; }
@@ -85,6 +85,7 @@ dl.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap:
 <script>
 const $ = (id) => document.getElementById(id),
   DAY = 86400;
+const CODE = "__CODE__"; // the version of this page, as the hub names it
 const BASE = location.pathname.slice(0, -"/landscape".length); // under a relay's prefix where the hub is another host's
 let D, X, solid, tickets, out, into;
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -100,7 +101,6 @@ const n = (k, one, many = one + "s") => `${k} ${k === 1 ? one : many}`,
 const ICON = {
   open: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   back: '<path d="m15 18-6-6 6-6"/>',
-  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   plus: '<path d="M5 12h14M12 5v14"/>',
   minus: '<path d="M5 12h14"/>',
   more: '<path d="m6 9 6 6 6-6"/>',
@@ -115,12 +115,12 @@ const label = (x) => (x.label ??= plain(x.t));
 
 // ---- the graph
 function read(data) {
-  const [from, to] = ["a", "b"].map((end) => group(data.edges, (e) => e[end])); // throws on a drawing of another version, and the last one stays
   D = data;
   X = new Map(D.things.map((x) => [x.id, x]));
   solid = D.things.filter((x) => x.at);
   tickets = solid.filter((x) => x.kind === "ticket");
-  [out, into] = [from, to];
+  out = group(D.edges, (e) => e.a);
+  into = group(D.edges, (e) => e.b);
 }
 read({ at: 0, things: [], edges: [], threads: [], unnamed: [], unread: {} }); // until the first drawing is read
 const ends = (id, dir, kind) =>
@@ -352,8 +352,8 @@ const held = () => ({
   back: spans().includes("back") ? S.back : null,
   still: spans().includes("still") ? String(S.still) : null,
 });
-// A view with what moved laid over it: a question comes with its own measures.
-const onto = (v, moved) => ({ ...v, ...(moved.ask && { height: null, colour: null, size: null }), ...moved });
+// A view with what moved laid over it: a question comes with its own measures and span.
+const onto = (v, moved) => ({ ...v, ...(moved.ask && { height: null, colour: null, size: null, back: null }), ...moved });
 let cam = { x: 0, y: 0, k: 1 },
   k0 = 1,
   hot = null,
@@ -951,7 +951,7 @@ function paintHour() {
   }
   // the dots and as many of their names as find room
   const boxes = [],
-    hit = (a) => boxes.some((b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h);
+    hit = (a) => boxes.some((b) => overlaps(a, b));
   const thr = one === null ? null : hour.by.find((t) => t.id === one),
     lay = (ds, faint) => {
       for (const d of ds) {
@@ -1396,6 +1396,11 @@ const goTo = () => {
   else if (S.show.length) showThread({ xs: [...litUp()].map((id) => X.get(id)) });
   else fly(home());
 };
+const slide = (px) => {
+  const w = span[1] - span[0],
+    lo = clamp(span[0] + (px / view.clientWidth) * w, 0, Math.max(0, hour.minutes * 1.03 - w));
+  span = [lo, lo + w];
+};
 const wideHour = () => {
   span = [0, Math.min(hour.minutes * 1.03, Math.max(S.time * 5, 600))];
 };
@@ -1701,9 +1706,7 @@ canvas.addEventListener(
     const [x, y] = spot(e);
     tip.textContent = "";
     if (S.view === "hour" && Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-      const w = span[1] - span[0],
-        lo = clamp(span[0] + (e.deltaX * w) / view.clientWidth, 0, Math.max(0, hour.minutes * 1.03 - w));
-      span = [lo, lo + w];
+      slide(e.deltaX);
       return redraw();
     }
     zoomAt(Math.exp(-e.deltaY * 0.0016), x, y);
@@ -1745,11 +1748,8 @@ const q = (s) => document.querySelector(s),
   nth = (i) => side.querySelectorAll(".r, button.g")[i],
   pan = (dx, dy) => {
     flying++;
-    if (S.view === "hour") {
-      const w = span[1] - span[0],
-        lo = clamp(span[0] - (dx / view.clientWidth) * w, 0, Math.max(0, hour.minutes * 1.03 - w));
-      span = [lo, lo + w];
-    } else cam = { ...cam, x: cam.x + dx, y: cam.y + dy };
+    if (S.view === "hour") slide(-dx);
+    else cam = { ...cam, x: cam.x + dx, y: cam.y + dy };
     redraw();
   };
 const ARROWS = { ArrowLeft: [90, 0], ArrowRight: [-90, 0], ArrowUp: [0, 90], ArrowDown: [0, -90] };
@@ -1845,10 +1845,11 @@ function open(view) {
 async function draw() {
   const r = await fetch(`${BASE}/api/landscape/drawing`);
   const data = r.ok && (await r.json());
-  if (data && data.at !== D.at) take(data);
+  if (data?.edges && data.at !== D.at) take(data); // one another version drew has none, and the last one stays until the new one lands
 }
 async function hear(ev) {
   if ((ev.base ?? BASE) !== BASE) return; // another host's hub, whose events the hub tab passes on too
+  if (ev.type === "code") return void (ev.landscape && ev.landscape !== CODE && location.reload()); // the address holds the view
   if (ev.type === "landscape-view" && !ev.by) return D.at ? open(ev.view) : void (asked = onto(asked, ev.view));
   if (ev.type !== "landscape" && ev.type !== "again") return;
   try {

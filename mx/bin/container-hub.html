@@ -7065,7 +7065,7 @@ window.pageFree = (w) => {
 // that serves it. A tab that runs other code reloads once that loses nothing, and its frames with it; another host's
 // hub serves none of its code.
 function newCode(ev, host) {
-  tellPages({ type: "code", diffview: ev.diffview, base: base(host) });
+  tellPages({ ...ev, base: base(host) });
   if (host || !ev.hub || ev.hub === CODE) return;
   codeDue = true;
   mayReloadTab();

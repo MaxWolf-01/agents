@@ -4,9 +4,11 @@ The drawing itself is mx/landscape/test_landscape.py's, but for the full-path ch
 The oracle is the ticket the-work-as-a-graph and what `container-hub --help` says of /landscape and /api/landscape.
 """
 
+import contextlib
 import json
 import os
 import queue
+import select
 import subprocess
 import time
 from pathlib import Path
@@ -16,6 +18,7 @@ import pytest
 import browsing
 from check import free_port
 from fakes import Hub, InProcess, World, page, process_kept, request, started, with_trellis
+from hub import landscape
 from hub.landscape import VIEW, printed
 from hub_checks import ORCHESTRATOR, TREE
 
@@ -64,11 +67,14 @@ def drawings(w: InProcess) -> Drawings:
     return Drawings(w)
 
 
-def test_a_hub_nobody_opened_it_on_draws_nothing(drawings: Drawings) -> None:
+@pytest.mark.parametrize("opened", [0, 1])
+def test_with_its_page_closed_nothing_is_drawn(drawings: Drawings, opened: int) -> None:
     drawings.w.registered(ORCHESTRATOR)
+    for _ in range(opened):
+        drawings.drawn(b"one")
     drawings.w.clock.tick(86400)
     drawings.w.rail()
-    assert (drawings.of.state()["drawing"], drawings.asked) == (False, [])
+    assert (drawings.of.state()["drawing"], len(drawings.asked)) == (False, opened)
 
 
 def test_a_drawing_is_made_as_the_page_opens_and_the_pages_hear_of_its_start_and_its_end(drawings: Drawings) -> None:
@@ -133,8 +139,8 @@ def test_the_view_is_what_was_set_last_and_every_listener_hears_what_moved_and_b
         {"type": "landscape-view", "view": {"selected": None, "show": ["alpha:csv-import"]}, "by": None}]
 
 
-def test_a_question_set_after_measures_of_ones_own_comes_with_its_own(drawings: Drawings) -> None:
-    drawings.of.look({"view": {"height": "agents", "colour": "priority", "size": "same", "selected": "alpha:map-columns"}})
+def test_a_question_set_after_measures_and_a_span_of_ones_own_comes_with_its_own(drawings: Drawings) -> None:
+    drawings.of.look({"view": {"height": "agents", "colour": "priority", "size": "same", "back": "1h", "selected": "alpha:map-columns"}})
     assert drawings.of.look({"view": {"ask": "waiting"}})[1]["view"] == {"ask": "waiting", "selected": "alpha:map-columns"}
 
 
@@ -145,8 +151,21 @@ def test_a_view_no_address_can_hold_is_refused_and_moves_nothing(drawings: Drawi
     assert (drawings.of.view, drawings.heard.empty()) == ({}, True)
 
 
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_drawing_that_takes_too_long_is_ended_with_all_it_started(w: InProcess, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    hangs = page(tmp_path / "hangs", f"#!/bin/sh\nsleep 600 &\necho $! > {tmp_path}/pid\nwait\n")
+    hangs.chmod(0o755)
+    monkeypatch.setattr(landscape, "DRAWS", hangs)
+    w.hub.landscape.LONGEST = 2.0
+    with pytest.raises(RuntimeError, match="it took over 2 s"):
+        w.hub.landscape.run(b"{}")
+    with contextlib.suppress(ProcessLookupError):  # which says it is gone
+        assert select.select([os.pidfd_open(int((tmp_path / "pid").read_text()))], [], [], 30)[0], "what it started runs on"
+
+
 PROBE = r"""
-import json, os, shutil, sys, time, urllib.request
+import json, os, shutil, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -175,7 +194,7 @@ with sync_playwright() as pw:
     title = lambda page: page.locator("#side h2").inner_text()
     heads = lambda page, text: page.wait_for_function("(t) => document.querySelector('#side h2')?.textContent === t", arg=text)
     counts = lambda page, n: page.wait_for_function("(n) => tickets.length === n", arg=n)
-    held = lambda page: dict(part.split("=") for part in page.evaluate("decodeURIComponent(location.search.slice(1))").split("&"))
+    held = lambda page: page.evaluate("Object.fromEntries(new URLSearchParams(location.search))")
     asks = lambda page: page.locator("#picks .pill[aria-pressed=true]").inner_text()
     camera = lambda page: page.evaluate("[cam.x, cam.y, cam.k]")
 
@@ -189,6 +208,7 @@ with sync_playwright() as pw:
     press(page, "v")
     counts(page, 9)
     seen["the first drawing lands on the page that asked for it"] = page.locator("#when").inner_text().strip() != ""
+    seen["a ticket is as old as its first commit"] = page.evaluate("since(days(X.get('lamp:restore-drill').born))")
     seen["the view's words are the page's"] = page.evaluate("({ ask: Object.keys(ASK), ...MAY, back: Object.keys(BACK), still: Object.keys(STILL) })")
 
     press(page, "f")
@@ -218,6 +238,19 @@ with sync_playwright() as pw:
     seen["what a ticket is tied to"] = page.locator("#side .local [data-tie]").all_inner_texts()
     press(page, "Escape", "v")
     seen["an hour of the user's"] = [held(page)["view"], title(page), page.locator("#side .r[data-id]").all_inner_texts()]
+    longer = opened("/landscape?view=hour&time=90")
+    heads(longer, "1.5 h buys 100% of what waits on you")
+    seen["the best use of a minute comes first"] = longer.locator("#side .r[data-id]").all_inner_texts()
+    thread = longer.evaluate("D.threads[X.get('lamp:phoneme-table').thread]")
+    seen["an address opens the rest of what it holds"] = []
+    for view in ({"view": "hour", "time": "90", "thread": thread}, {"view": "land", "height": "quiet", "colour": "priority", "size": "agents", "back": "3d", "still": "14"}):
+        one = opened("/landscape?" + urllib.parse.urlencode(view))
+        one.wait_for_function("tickets.length > 0 && addressed")
+        seen["an address opens the rest of what it holds"].append(view.items() <= held(one).items())
+    with one.expect_navigation():
+        one.evaluate("void hear({ type: 'code', landscape: 'newer' })")
+    one.wait_for_function("tickets.length > 0 && addressed")
+    seen["a page that runs older code reloads where it was"] = held(one)["height"]
     press(page, "v", "5")
     seen["a digit asks its question"] = [held(page)["view"], held(page)["ask"]]
 
@@ -252,15 +285,18 @@ with sync_playwright() as pw:
     tab.wait_for_selector(f".unit[data-unit='{session}'], #landscape")
     tab.wait_for_function("document.getElementById('status').textContent === 'hub: connected'")
     tab.keyboard.press("Control+Alt+Shift+L")
-    def landscape():
+    def landscape(n):
         tab.wait_for_function("[...document.querySelectorAll('iframe')].some((f) => f.contentWindow?.location.pathname === '/landscape' && f.contentDocument.querySelector('#when'))")
         frame = next(f for f in tab.frames if "/landscape" in f.url)
-        frame.wait_for_function("tickets.length === 10")
+        frame.wait_for_function("(n) => tickets.length === n", arg=n)
         return frame
-    frame = landscape()
+    frame = landscape(10)
     asked("/api/landscape/view", {"view": {"selected": "lamp:restore-drill"}})
     heads(frame, "Restore drill")
     seen["the hub tab passes a view set over the hub on"] = held(frame)["selected"]
+    (tickets / "third-copy.md").write_text((tickets / "restore-drill.md").read_text().replace("Restore drill", "Third copy"))
+    drawn_anew()
+    landscape(11)  # a new drawing reaches it through the hub tab
     frame.click("#list")
     tab.wait_for_selector("#queue-overlay.on")
     tab.keyboard.press("Escape")
@@ -270,12 +306,15 @@ with sync_playwright() as pw:
     tab.wait_for_function("(s) => localStorage.getItem('hub:current') === s", arg=session)
     seen["a session opens in the hub tab"] = [len(tab.context.pages), tab.evaluate("localStorage.getItem('hub:over')")]
     tab.click("#landscape")
-    frame = landscape()
+    frame = landscape(11)
     asked("/api/landscape/view", {"view": {"selected": "lamp:restore-drill"}})
     heads(frame, "Restore drill")
     frame.click("#side .go a")
     tab.wait_for_function("[...document.querySelectorAll('iframe')].some((f) => f.contentWindow?.location.pathname.endsWith('/tickets/restore-drill.md'))")
     seen["a ticket opens in the hub tab"] = [len(tab.context.pages), tab.evaluate("localStorage.getItem('hub:over')")]
+    tab = opened("/", viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+    tab.tap("#landscape")
+    landscape(11)  # from a phone's hub tab
     seen["errors"] = errors
 print(json.dumps(seen))
 """
@@ -294,9 +333,11 @@ def test_the_landscape_page(tmp_path: Path) -> None:
         for slug in SLUGS:
             path = agent / "tickets" / f"{slug}.md"
             path.write_text(path.read_text().replace(f"# {slug}\n", f"# {slug.replace('-', ' ').capitalize()}\n"))
-        for slug, says in {"mel-spectrogram": "status: review\n", "chord-modifier": "status: open\nblocked-by: [keymap-layers]\n"}.items():
+        for slug, says in {"mel-spectrogram": "status: review\npriority: 2\nsize: S\n", "phoneme-table": "status: review\npriority: 3\nsize: M\n",
+                           "prune-snapshots": "status: review\npriority: 4\nsize: XS\n", "vocoder-pitch": "status: open\nblocked-by: [phoneme-table]\npriority: 1\nsize: S\n",
+                           "chord-modifier": "status: open\nblocked-by: [keymap-layers]\npriority: 2\nsize: S\n"}.items():
             path = agent / "tickets" / f"{slug}.md"
-            path.write_text(path.read_text().replace("status: open\n", says))
+            path.write_text(path.read_text().replace("status: open\npriority: 2\nsize: S\n", says))
         made.commit(agent, "title the tickets", "tickets")
         page(agent / "board.html")
     with_trellis(made.home)
@@ -316,6 +357,7 @@ def test_the_landscape_page(tmp_path: Path) -> None:
     assert json.loads(seen.stdout) == {
         "with nothing drawn yet an hour buys no NaN": True,
         "the first drawing lands on the page that asked for it": True,
+        "a ticket is as old as its first commit": "1 day",
         "the view's words are the page's": {key: [*VIEW[key]] for key in ("ask", "height", "colour", "size", "back", "still")},
         "what the user selects is in the address and heard over the hub": ["lamp:restore-drill"] * 2,
         "a thread opened out of a find empties the box": "",
@@ -323,7 +365,11 @@ def test_the_landscape_page(tmp_path: Path) -> None:
         "a new drawing is swapped in under the zoom and the selection": [True, "Restore drill", "lamp:restore-drill"],
         "a view set over the hub shows on the open page": ["pressing", "What is pressing?"],
         "what a ticket is tied to": ["Tending the lamp\nsession", "Chord modifier"],
-        "an hour of the user's": ["hour", "1 h buys 100% of what waits on you", ["Mel spectrogram\nP2, 20 min"]],
+        # worth 8 for 20 min, 4 + 16 for 60 and 2 for 10, so the second does not fit the hour and the third does
+        "an hour of the user's": ["hour", "1 h buys 33% of what waits on you", ["Mel spectrogram\nP2, 20 min", "Prune snapshots\nP4, 10 min"]],
+        "the best use of a minute comes first": ["Mel spectrogram\nP2, 20 min", "Phoneme table\nopens 1, P3, 1 h", "Prune snapshots\nP4, 10 min"],
+        "an address opens the rest of what it holds": [True, True],
+        "a page that runs older code reloads where it was": "quiet",
         "a digit asks its question": ["land", "alive"],
         "a drawing that fails says so and the last one stays": [10, 10, True],
         "an address opens what it holds": "Where do agents work?",

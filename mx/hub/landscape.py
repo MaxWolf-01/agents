@@ -21,7 +21,8 @@ DRAWS = BIN.parent / "landscape" / "draw_landscape.py"
 """The command that draws it, in a process of its own: what it reckons would hold up every answer of the hub's."""
 ASKED = ("unit", "session", "title", "state", "dismissed", "board", "asks", "worked_on", "repo", "project", "account", "cwd", "status_line", "started", "last")
 """What the drawing asks of a unit, beside where its session page is."""
-MEASURES = ("height", "colour", "size")
+BROUGHT = ("height", "colour", "size", "back")
+"""What a question brings with it."""
 VIEW = {
     "view": ("land", "hour"), "show": list, "ask": ("quiet", "waiting", "pressing", "spent", "alive"),
     "height": ("priority", "urgency", "yours", "debt", "agents", "lately", "quiet", "age"),
@@ -96,13 +97,13 @@ class Landscape:
 
     def look(self, body: dict) -> tuple[int, dict]:
         """The view moved: by the user on the page `by` names, or, with no `by`, by whoever sets it on the open pages.
-        What `view` leaves out stays as it is, but a question comes with its own measures, and null puts it back to what an address
+        What `view` leaves out stays as it is, but a question comes with its own measures and span, and null puts it back to what an address
         without it opens."""
         moved = dict(body["view"])
         if wrong := [key for key, value in moved.items() if key not in VIEW or value is not None and not fits(value, VIEW[key])]:
             return 400, {"error": f"the view holds no such {', '.join(wrong)}: it is {', '.join(f'{key} ({worded(kind)})' for key, kind in VIEW.items())}"}
         with self.lock:
-            stays = {key: value for key, value in self.view.items() if not (moved.get("ask") and key in MEASURES)}
+            stays = {key: value for key, value in self.view.items() if not (moved.get("ask") and key in BROUGHT)}
             self.view = {key: value for key, value in {**stays, **moved}.items() if value is not None}
         self.kept.broadcast({"type": "landscape-view", "view": moved, "by": body.get("by")}, pages=True)
         return 200, self.state()

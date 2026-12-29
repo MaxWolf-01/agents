@@ -33,12 +33,13 @@ from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from multiprocessing import get_context
 from pathlib import Path
 
 import tyro
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), *(str(HERE.parent / "skills" / skill) for skill in ("tracker", "session-page", "handoff"))]
+sys.path[:0] = [str(HERE), *(str(HERE.parent / "skills" / skill) for skill in ("tracker", "session-page", "handoff")), str(HERE.parent / "adapters")]
 # OpenBLAS reads it as numpy loads, and its thread per core takes five times the CPU here to end no sooner.
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 import board  # noqa: E402
@@ -123,7 +124,7 @@ def asked_of_git(agent: Path) -> tuple[board.tracker.Tracker, str]:  # pragma: n
 
 def read_runs() -> dict[tuple[str, str], list[dict]]:
     log = Path(os.environ.get("MODEL_RUNS_LOG") or Path.home() / "logs/agent/runs.jsonl")
-    return kinds.runs_of(log.read_text().splitlines()) if log.is_file() else {}
+    return kinds.runs_of(log.read_text(errors="replace").splitlines()) if log.is_file() else {}
 
 
 def placed(things: list[dict], edges: list[dict], was: dict[str, Was]) -> list[list[str]]:
@@ -155,5 +156,5 @@ def named(members: dict[int, set[str]], names: dict[str, list[set[str]]]) -> dic
 
 
 if __name__ == "__main__":  # pragma: no cover: test_the_landscape_page runs the command
-    with ProcessPoolExecutor(4) as pool:
+    with ProcessPoolExecutor(4, get_context("fork")) as pool:
         main(tyro.cli(Args, description=__doc__), pool.map)
