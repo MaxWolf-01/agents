@@ -274,7 +274,7 @@ def test_a_command_about_a_run_goes_to_the_host_its_ticket_is_on_and_answers_as_
 def test_a_command_about_a_run_nothing_records_asks_for_its_host() -> None:
     world = World()
     assert world.play("ctl", "stop", SLUG) == 1
-    assert world.said == [f"no run of {SLUG} recorded here; --host names the host to run this on"]
+    assert world.said == [f"no run of {SLUG} recorded here; `queue` shows what has not started yet, and --host names the host to run this on"]
 
 
 def test_a_spawn_naming_this_machine_local_is_refused_with_its_name() -> None:
@@ -310,6 +310,15 @@ def test_a_runner_that_is_no_file_stops_the_spawn_before_the_host_is_touched() -
 
 
 # ---- staging a host ------------------------------------------------------------------
+
+
+def test_a_spawn_takes_the_number_the_queue_gave_it_along_and_a_resume_none() -> None:
+    env = {"QUEUE_START": "max@laptop 7 5"}
+    world = spawning(env=env)
+    assert world.play("ctl", "--host", FAR, "spawn", SLUG, "opus") == 0
+    assert started(world) == [f"{FAR}$ env DISPATCH_HARNESS=claude 'QUEUE_START=max@laptop 7 5' bash {SCRATCH}/dispatch-ctl spawn {SLUG} opus"]
+    world = resuming(env=env)
+    assert world.play("ctl", "resume", SLUG, "opus") == 0 and "QUEUE_START" not in started(world)[0]
 
 
 def test_a_first_spawn_stages_its_host_and_starts_the_worker_on_the_tickets_context() -> None:
@@ -530,7 +539,7 @@ def test_a_placed_spawn_every_machine_turned_away_asks_again_and_leaves_no_run_r
     world.answers["dispatch-ctl spawn"] = lambda: (recorded.append(world.runs), Done(next(codes)))[1]
     assert world.play("ctl", "spawn", SLUG, "opus") == 0
     assert world.waits == [("slot", 60)] * 2
-    assert f"no slot free on any machine {SLUG} may go to; looking again in 60s" in world.said
+    assert f"no room on any machine {SLUG} may go to; looking again in 60s" in world.said
     assert recorded == [[("main", SLUG, FAR)], [("main", SLUG, ME)], [("main", SLUG, ME)]], "none left behind by the one before"
 
 
@@ -541,9 +550,95 @@ def test_a_spawn_on_the_machine_it_named_waits_there_and_keeps_its_record() -> N
     recorded = []
     world.waited = lambda: recorded.append(set(world.runs))
     assert world.play("ctl", "--host", FAR, "spawn", SLUG, "opus") == 1
-    assert world.waits == [("slot", 60)] and world.said == [f"no slot free on the machine of {FAR}; looking again in 60s"]
+    assert world.waits == [("slot", 60)] and world.said == [f"no room on the machine of {FAR}; looking again in 60s"]
     assert recorded == [{("main", SLUG, FAR)}] and set(world.runs) == recorded[0], "a failed spawn still says where to look"
     assert ROUND / f"ticket-{SLUG}.md" not in world.files, "no round started on that context"
+
+
+# ---- the queue ---------------------------------------------------------------------------------
+
+
+def test_a_spawn_without_a_host_is_handed_to_the_queue_with_what_starts_it_later() -> None:
+    world = spawning(env={"PATH": "/bin", "DISPATCH_EFFORT": "low", "SECRET": "x"}, session="s1", runner="/w/runner")
+    world.files[Path("/w/runner")] = ""
+    world.answers["^queue add"] = 0
+    assert world.play("ctl", "--account", "work", "--needs", "gpu", "--setup-cmd", "make it", "spawn", SLUG, "opus", "--kind", "make") == 0
+    assert world.given[-1].command == (
+        "queue", "add", f"dispatch-lamp-{SLUG}", "--account", "work", "--needs", "gpu", "--",
+        "env", "PATH=/bin", "DISPATCH_EFFORT=low", "DISPATCH_RUNNER=/w/runner", "DISPATCH_SESSION=s1", "DISPATCH_QUEUED=main",
+        "/mx/skills/dispatch/dispatch.py", "ctl", "--host", "{}", "--setup-cmd", "make it", "spawn", SLUG, "opus", "--kind", "make")
+    assert (started(world), world.runs, world.waits) == ([], [], [])
+
+
+def test_a_spawn_the_queue_does_not_take_starts_nothing_and_says_so() -> None:
+    world = spawning()
+    world.answers["^queue add"] = 1
+    assert (world.play("ctl", "--needs", "gpu", "spawn", SLUG, "opus"), world.said, started(world)) == (1, [f"`queue add` failed, so {SLUG} is not started"], [])
+
+
+def test_a_spawn_with_no_message_stays_out_of_the_queue() -> None:
+    world = World(answers={"^queue add": 0})
+    assert (world.play("ctl", "spawn", SLUG, "opus"), world.said) == (1, [f"no message for {SLUG} here; write one: dispatch prompt {SLUG} < <file>"])
+
+
+def test_a_spawn_the_queue_makes_leaves_the_waiting_to_the_queue() -> None:
+    world = spawning(env={"DISPATCH_QUEUED": "main"})
+    world.answers["dispatch-ctl spawn"] = 3
+    assert world.play("ctl", "--host", FAR, "spawn", SLUG, "opus") == 3
+    assert (world.waits, world.runs) == ([], []), "no run recorded where nothing started"
+    world.answers["dispatch-ctl spawn"] = 0
+    assert world.play("ctl", "--host", FAR, "spawn", SLUG, "opus") == 0
+    assert world.runs == [("main", SLUG, FAR)]
+
+
+def test_a_spawn_the_queue_makes_is_refused_where_the_checkout_has_another_branch_out() -> None:
+    world = spawning(env={"DISPATCH_QUEUED": "lamp-ui"})
+    assert world.play("ctl", "--host", FAR, "spawn", SLUG, "opus") == 1
+    assert world.said == [f"{LAMP} has main out, and {SLUG} was handed to the queue from lamp-ui; spawn it again from there"]
+
+
+def test_a_wait_begins_in_the_queue_and_its_deadline_covers_both() -> None:
+    world = World()
+
+    def starts() -> Done:
+        world.recorded(("main", SLUG, FAR))
+        world.now = "2026-10-06T08:10:00+00:00"
+        return Done(0)
+    world.answers["^queue wait"] = starts
+    assert world.play("wait", SLUG, "--stall", "60", "--deadline", "900") == 0
+    assert [line.partition("dispatch-ctl ")[2] or line for line in world.ran if " wait " in line] == [
+        f"queue wait dispatch-lamp-{SLUG} --deadline 900", f"wait {SLUG} --stall 60 --deadline 300"]
+
+
+@pytest.mark.parametrize("code, says", [
+    (1, []), (5, []), (3, [f"no run of {SLUG} recorded here; spawn it: dispatch ctl spawn {SLUG} <model>"])])
+def test_a_wait_for_a_worker_that_did_not_start_ends_as_the_queue_says(code: int, says: list[str]) -> None:
+    world = World(answers={"^queue wait": code})
+    assert (world.play("wait", SLUG), world.said) == (code if code != 3 else 1, says)
+
+
+@pytest.mark.parametrize("code, ends", [(0, 0), (3, 0), (255, 0), (1, 1)], ids=["it started", "it left the queue before", "the queue is away", "its start failed"])
+def test_a_wait_for_a_recorded_run_begins_in_the_queue_where_its_start_is_under_way(code: int, ends: int) -> None:
+    world = on_far(answers={"^queue wait": code})
+    world.recorded(("main", SLUG, FAR))
+    assert world.play("wait", SLUG) == ends
+    assert [line.partition("dispatch-ctl ")[2] or line for line in world.ran if " wait " in line] == [
+        f"queue wait dispatch-lamp-{SLUG} --now", *([f"wait {SLUG}"] if ends == 0 else [])]
+
+
+def test_a_wait_without_the_queues_command_goes_to_the_run() -> None:
+    world = on_far(installed=False)
+    world.recorded(("main", SLUG, FAR))
+    assert world.play("wait", SLUG) == 0 and not [line for line in world.ran if line.startswith("queue ")]
+
+
+def test_a_probe_names_the_workers_of_this_checkout_that_wait() -> None:
+    def waits(name: str, at: Path = LAMP, source: str = ME) -> dict:
+        return {"name": name, "source": source, "at": str(at), "why": "xmg19: it is full"}
+    world = World(answers={"^queue --json": json.dumps({"waiting": [waits("dispatch-lamp-a"), waits("dispatch-lamp-b", at=LAMP / "docs"),
+                                                                   waits("dispatch-lamp-c", at=Path("/w/lamp-2")), waits("dispatch-lamp-d", source=FAR)]})})
+    assert world.play("ctl", "probe") == 0
+    assert world.printed == ["queue  dispatch-lamp-a waits  (xmg19: it is full)", "queue  dispatch-lamp-b waits  (xmg19: it is full)"]
 
 
 # ---- resume ----------------------------------------------------------------------------------
@@ -624,6 +719,22 @@ def test_a_wait_tries_a_host_it_lost_for_two_minutes_and_ends_as_the_run_did() -
     world.answers["dispatch-ctl wait"] = lambda: Done(next(codes))
     assert world.play("wait", SLUG, "--stall", "900") == 2, "the run stalled"
     assert world.ran[-1].endswith(f"dispatch-ctl wait {SLUG} --stall 900") and len(world.waits) == 1
+
+
+def test_a_wait_over_connections_that_each_held_is_one_wait_with_one_deadline() -> None:
+    """Ten connections of an hour, as a laptop that sleeps now and then drops them."""
+    world, codes = on_far(), iter([255] * 10 + [5])
+
+    def held() -> Done:
+        world.passes(3600)
+        return Done(next(codes))
+
+    world.answers["dispatch-ctl wait"] = held
+    assert world.play("wait", SLUG, "--deadline", "40000", "--stall", "900") == 5
+    assert not [line for line in world.said if "unreachable" in line]
+    asked = [line.split("dispatch-ctl wait ")[1] for line in world.ran if "dispatch-ctl wait" in line]
+    assert asked[:2] == [f"{SLUG} --deadline 40000 --stall 900", f"{SLUG} --deadline {40000 - 3615} --stall 900"]
+    assert asked[-1] == f"{SLUG} --deadline {40000 - 36150} --stall 900"
 
 
 def pushed(world: World) -> list[tuple[str, str, str]]:

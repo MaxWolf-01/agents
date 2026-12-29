@@ -20,8 +20,16 @@ export function fromEnvironment(): SessionConfig {
 
 /** A session as mx's adapters list it, and the tmux window its pane is in. */
 export interface Session {
+	/** The id mx gave it, which outlives its contexts, and the code, the start of it, that it is called by; null where mx keeps no record of it. */
+	session: string | null;
+	code: string | null;
+	/** What its work has been called, the newest first. */
+	names: string[];
+	/** Its code and every id that names it: its own, those it was given up from and its contexts'. */
+	ids: string[];
 	/** The base harness that runs it, by its adapter's name. */
 	harness: string;
+	/** Its context's id, by its base harness. */
 	id: string;
 	/** Empty where it has none. */
 	name: string;
@@ -113,7 +121,7 @@ export async function look(config: SessionConfig, { session }: { session?: strin
 	if (session === undefined) {
 		const [live, subscriptions] = await Promise.all([sessions(config.home, { background: true }), left(config.home)]);
 		const spawned = new Set((await spawnedWindows(config.store)).map((s) => s.pid));
-		const listed = live.map((s) => `${s.name || s.id} · ${standing(config.home, s)} · ${s.window ?? (s.background ? "background" : "no tmux")}${s.pid !== null && spawned.has(s.pid) ? " · spawned by you" : ""}`);
+		const listed = live.map((s) => `${called(s)} · ${standing(config.home, s)} · ${s.window ?? (s.background ? "background" : "no tmux")}${s.pid !== null && spawned.has(s.pid) ? " · spawned by you" : ""}`);
 		return [...listed, "", "Left on each subscription:", subscriptions].join("\n");
 	}
 	const target = find(await sessions(config.home), session);
@@ -168,20 +176,33 @@ export function spawnedWindows(store: string): Promise<Spawned[]> {
 }
 
 /**
- * The one session `wanted` names: its tmux window as `session:window`, the window alone, its name, its id, or its
- * pid. A name that fits none, or several, is refused with the candidates.
+ * The one session `wanted` names: its tmux window as `session:window`, the window alone, its name, its code, an id or its
+ * pid; else a name its work has now, one it had, or the start of an id. Upper and lower case are one. What fits none, or
+ * several, is refused with the candidates.
  */
 export function find(live: Session[], wanted: string): Session {
-	const names = (s: Session) => [s.window, s.window?.slice(s.window.indexOf(":") + 1), s.name, s.id, String(s.pid)];
-	const matches = wanted ? live.filter((s) => names(s).includes(wanted)) : [];
+	const folded = wanted.toLowerCase();
+	const is = (names: (string | undefined)[]) => names.some((name) => name?.toLowerCase() === folded);
+	const ways: ((s: Session) => boolean)[] = [
+		(s) => is([s.window, s.window?.slice(s.window.indexOf(":") + 1), s.name, s.id, String(s.pid), ...s.ids]),
+		(s) => is(s.names.slice(0, 1)),
+		(s) => is(s.names),
+		(s) => s.ids.some((id) => id.toLowerCase().startsWith(folded)),
+	];
+	const matches = (wanted ? ways.map((fits) => live.filter(fits)) : []).find((found) => found.length) ?? [];
 	if (matches.length === 1) return matches[0];
 	const listed = (matches.length ? matches : live).map(label).join(", ") || "none";
 	throw new Error(matches.length ? `"${wanted}" names several sessions: ${listed}` : `no live session is called "${wanted}"; live: ${listed}`);
 }
 
-/** A session as the tools name it: its window and its name, or its id where it has none. */
+/** A session as the tools name it: its window and what it is `called`. */
 export function label(s: Session): string {
-	return s.window ? `${s.window} (${s.name || s.id})` : s.name || s.id;
+	return s.window ? `${s.window} (${called(s)})` : called(s);
+}
+
+/** Its code, where it has one, and its name; the id of its context where it has neither. */
+function called(s: Session): string {
+	return [s.code, s.name].filter(Boolean).join(" ") || s.id;
 }
 
 /** `text` as a tmux name: runs of anything but letters, digits, `_` and `-` become one `-`, with none at its ends. */

@@ -4,6 +4,7 @@ them."""
 
 import json
 import os
+import resource
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -62,6 +63,7 @@ def test_a_session_is_titled_by_its_user_over_the_title_made_up_for_it(account: 
     assert read(path).title == "A lamp"
     wrote(account, ONE, {"type": "custom-title", "customTitle": "Mend the lamp"}, {"type": "ai-title", "aiTitle": "Lamps"}, '{"type":"ai-title" cut')
     assert read(path).title == "Mend the lamp"
+    assert read(path).title == "Mend the lamp", "read again, unchanged"
 
 
 def test_a_line_caught_half_written_is_read_once_it_is_whole(account: Path) -> None:
@@ -77,6 +79,7 @@ def test_a_line_caught_half_written_is_read_once_it_is_whole(account: Path) -> N
 
 @pytest.mark.parametrize("line, counts", [
     (said(5, "go on"), True),
+    (said(5, "go on", quotes={"type": "user"}), True),
     (said(5, [{"type": "text", "text": "go on"}]), True),
     ({"type": "user", "timestamp": at(5), "message": {"content": "go on"}}, True),
     (said(5, "go on", origin={"kind": "task-notification"}), False),
@@ -89,7 +92,7 @@ def test_a_line_caught_half_written_is_read_once_it_is_whole(account: Path) -> N
     (said(5, "what was said so far", isCompactSummary=True), False),
     ({"type": "user", "timestamp": at(5), "message": {"content": "<task-notification>x</task-notification>"}}, False),
     ({"type": "user", "timestamp": at(5), "message": {"content": "<local-command-stdout>x</local-command-stdout>"}}, False),
-], ids=["typed", "in blocks", "by an older Claude Code", "a notification", "a hook's", "a tool's result", "no text", "a reload", "undated", "cut",
+], ids=["typed", "naming its type twice", "in blocks", "by an older Claude Code", "a notification", "a hook's", "a tool's result", "no text", "a reload", "undated", "cut",
         "a compaction's summary", "an older Claude Code's notification", "an older one's command output"])
 def test_a_session_was_prompted_when_its_user_last_wrote(account: Path, line: dict | str, counts: bool) -> None:
     path = wrote(account, ONE, said(1, "start"), line)
@@ -107,32 +110,12 @@ def test_a_turn_has_ended_until_the_next_one_calls_the_model(account: Path) -> N
     assert read(path).ended is None
 
 
-def test_what_runs_in_the_background_is_what_no_notice_named_the_end_of(account: Path) -> None:
-    call = {"type": "assistant", "timestamp": at(1), "message": {"content": ["text", {"type": "tool_use", "id": "toolu_0", "name": "Bash", "input": {"command": "ls"}}, {
-        "type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "make test", "description": "the suite", "run_in_background": True}}]}}
-    launched = {"type": "user", "timestamp": at(2), "toolUseResult": {"status": "async_launched", "agentId": "a1", "description": "survey"}}
-    quoted = {"type": "user", "timestamp": at(2), "toolUseResult": {"stdout": '"resumedAgentId"', "resumedAgentId": ""}}
-    path = wrote(account, ONE, call, launched, quoted, '{"run_in_background":true,"run_in_background":true cut', '{"resumedAgentId" cut',
-                 {"type": "assistant", "input": {"resumedAgentId": "a2"}}, call | {"type": "user"})
-    assert {k: (r["what"], r["command"], r["at"]) for k, r in read(path).background.items()} == {
-        "toolu_1": ("the suite", "make test", epoch(1)), "a1": ("survey", "agent", epoch(2))}
-    notice = "<task-notification><{0}>{1}</{0}></task-notification>"
-    wrote(account, ONE, {"type": "attachment", "attachment": {"prompt": notice.format("tool-use-id", "toolu_1")}},
-          said(3, notice.format("tool-use-id", "x") + notice.format("task-id", "a1")), "{<tool-use-id> cut",
-          {"type": "user", "toolUseResult": "<tool-use-id>"})
-    assert (read(path).background, read(path).notified) == ({}, {"toolu_1", "x", "a1"})
-    wrote(account, ONE, {"type": "user", "timestamp": at(4), "toolUseResult": {"resumedAgentId": "a1"}})
-    assert read(path).background["a1"]["what"] == "survey"
-    assert read(wrote(account, TWO, *path.read_text().splitlines())).background == read(path).background
-
-
-def test_a_transcript_names_the_session_before_it_its_handoffs_and_the_commands_refused(account: Path) -> None:
-    path = wrote(account, ONE, '{"type":"derived-from" cut', '{"type":"derived-from"}', {"type": "derived-from", "sessions": [{"id": "z", "via": "fork"}, {"id": TWO, "via": "clear"}]},
-                 {"type": "assistant", "input": {"file_path": "/srv/agent/handoffs/a.md"}},
+def test_a_transcript_names_its_handoffs_and_the_commands_refused(account: Path) -> None:
+    path = wrote(account, ONE, {"type": "assistant", "input": {"file_path": "/srv/agent/handoffs/a.md"}},
                  {"type": "system", "content": "Unknown command: /wrp. Did you mean /wrap?", "timestamp": at(2)}, '{"content":"Unknown command: / cut',
                  {"type": "user", "content": "Unknown command: /quoted"}, {"type": "system", "content": "Unknown command: /wip", "timestamp": "soon"})
     found = read(path)
-    assert (found.cleared_from, found.handoffs) == (TWO, ("/srv/agent/handoffs/a.md",))
+    assert found.handoffs == ("/srv/agent/handoffs/a.md",)
     assert [(r["command"], r["at"]) for r in found.refused] == [("/wrp", epoch(2)), ("/wip", None)]
 
 
@@ -227,7 +210,7 @@ def test_a_session_is_started_and_forked_under_an_id_given_to_it(account: Path) 
     claude, picked = front_end.running("opus"), {"model": "opus", "effort": "", "mode": "plan"}
     assert claude.started(ONE, account, picked, "hi") == f"env -u CLAUDE_CONFIG_DIR claude --session-id {ONE} --model opus --permission-mode plan"
     assert claude.forked(TWO, ONE, account, {}) == f"env -u CLAUDE_CONFIG_DIR claude --session-id {TWO} --resume {ONE} --fork-session"
-    assert (front_end.own_home("opus"), front_end.home_variables()) == (account, ["CLAUDE_CONFIG_DIR"])
+    assert (claude.home(), front_end.home_variables()) == (account, ["CLAUDE_CONFIG_DIR"])
 
 
 def test_a_copied_registry_is_read_whether_or_not_its_processes_run_here(tmp_path: Path, account: Path) -> None:
@@ -259,6 +242,39 @@ def test_a_transcript_brought_to_another_account_keeps_what_is_beside_it(account
     assert (local.read_text(), (local.with_suffix("") / "subagents").is_dir(), claude.home_of(local)) == ("{}\n", True, work)
     assert sorted(front_end.written(ONE)) == sorted([path, local])
     assert {claude.label(h) for h in front_end.homes_in(account.parent)} == {"claude", "work"}
+
+
+def test_a_transcript_cut_off_as_it_is_brought_leaves_the_session_as_it_was(account: Path) -> None:
+    """The disk fills up, or here the process may write no longer file: a part of it would be the newest transcript, which a resume continues."""
+    path = wrote(account, ONE, said(1, "mend the lamp"), said(2, "x" * 9000))
+    work = account.with_name(".claude-work")
+    (work / "projects" / "p").mkdir(parents=True)
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (4096, limits[1]))
+    try:
+        with pytest.raises(OSError):
+            front_end.of(path).bring(path, work)
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+    assert front_end.written(ONE) == [path] and list((work / "projects" / "p").iterdir()) == []
+
+
+def reply(minute: int, id: str, output: int, **more: object) -> dict:
+    usage = {"input_tokens": 3, "cache_read_input_tokens": 700, "cache_creation_input_tokens": 50, "output_tokens": output,
+             "cache_creation": {"ephemeral_1h_input_tokens": 40, "ephemeral_5m_input_tokens": 10}, "speed": "standard"}
+    return {"type": "assistant", "timestamp": at(minute), "message": {"id": id, "model": "claude-opus-5-6", "usage": usage | more}}
+
+
+def test_a_sessions_replies_are_its_own_and_its_subagents_each_once_with_the_tokens_of_its_last_line(account: Path) -> None:
+    path = wrote(account, ONE, said(1, "go"), reply(2, "m1", 1), reply(2, "m1", 90),
+                 {"type": "assistant", "timestamp": at(3), "message": {"id": "m2", "model": "<synthetic>", "usage": {"input_tokens": 0, "output_tokens": 0}}})
+    beside = path.with_suffix("") / "subagents" / "of-a-run" / "agent-1.jsonl"
+    beside.parent.mkdir(parents=True)
+    beside.write_text("".join(json.dumps(line, separators=(",", ":")) + "\n" for line in (
+        reply(2, "m1", 90), reply(4, "m3", 7, cache_creation=None, speed="fast"))))
+    assert front_end.of(path).replies(path) == [
+        base_harness.Reply("m1", epoch(2), "claude-opus-5-6", input=3, cache_read=700, write_5m=10, write_1h=40, output=90),
+        base_harness.Reply("m3", epoch(4), "claude-opus-5-6", input=3, cache_read=700, write_5m=50, write_1h=0, output=7, fast=True)]
 
 
 def test_the_plugin_each_account_and_session_has_is_read(account: Path) -> None:

@@ -38,13 +38,16 @@ RETRY = 30  # seconds at most between two tries to reach a host that does not an
 FULL, GONE = "full", "gone"  # how a run ended that had no slot, and one whose tree is not there
 SSH = ("ssh", "-oBatchMode=yes", "-oConnectTimeout=10", "-oServerAliveInterval=15", "-oServerAliveCountMax=3")
 
+# What tells one run from another at the end of a tree's name; the name before it may end in a digit of its own, as `web-2` beside `web`.
+DATED = "[0-9]" * 4 + "-[0-9][0-9]-[0-9][0-9]T" + "[0-9]" * 6 + "Z"
+
 MAKE = f"""mkdir -p ~/.cache && cd ~/.cache || exit
 [ ! -d retro-kept ] || [ -e ~/{KEPT} ] || mv retro-kept ~/{KEPT}  # its name until mx 1.3
 mkdir -p -m 700 ~/{RUNS} ~/{KEPT} && cd ~/{RUNS} || exit
 find . -mindepth 1 -maxdepth 1 -mtime +{IDLE_DAYS} | while read -r idle; do
     (exec 8>> "$idle/lock"; flock -n 8 && rm -rf -- "$idle")
 done
-[ -z "$2" ] || rm -rf -- "$2"-[0-9]*
+[ -z "$2" ] || rm -rf -- "$2"-{DATED}
 mkdir "$1\""""
 # A line for each copy of a repo there: its path in the home, then its refs' objects and a sample of its commits, dense
 # among the newest, so that a copy whose tips are unknown here still shows how far back the two agree.
@@ -233,7 +236,7 @@ def git(repo: Path, *args: str, given: str = "") -> str:
 
 
 def make(host: str, tree: str, replacing: str = "") -> None:
-    """Make a run's tree; with `replacing`, in place of every tree of that name and a number."""
+    """Make a run's tree; with `replacing`, in place of every tree of that name and a date."""
     on(host, "make the tree", MAKE, tree, replacing)
 
 

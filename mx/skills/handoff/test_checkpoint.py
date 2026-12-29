@@ -265,7 +265,8 @@ def test_after_clear_the_fresh_session_of_the_same_process_is_handed_the_pickup_
     said = hook("started", fresh, "4242")
     assert (said["hookEventName"], context(said)) == ("SessionStart", pickup_line(mine.resolve())), "the pickup is the skill's own line"
     assert hook("started", fresh, "4242") == {}, "the record is consumed by the pickup"
-    assert [(l["hook"], l["decision"]) for l in logged(tmp_path)] == [("ended", "recorded"), ("started", "quiet"), ("started", "said"), ("started", "quiet")]
+    assert context(hook("after", fresh, "old-1")) == pickup_line(mine.resolve()), "where the session it was cleared from is named, as pi does"
+    assert [(l["hook"], l["decision"]) for l in logged(tmp_path)] == [("ended", "recorded"), ("started", "quiet"), ("started", "said"), ("started", "quiet"), ("after", "said")]
 
 
 @pytest.mark.starts_process
@@ -276,10 +277,10 @@ def test_the_plugin_registers_the_three_hooks_and_hands_the_pair_one_pid(tmp_pat
     commands = {event: [(group.get("matcher"), h["command"]) for group in hooks["hooks"].get(event, []) for h in group["hooks"]]
                 for event in ("PostToolBatch", "UserPromptSubmit", "SessionEnd", "SessionStart")}
     tail = "/skills/handoff/checkpoint.py"
-    assert [c for _, c in commands["PostToolBatch"] if tail in c] == ['"${CLAUDE_PLUGIN_ROOT}"' + tail + " checkpoint"]
-    assert [c for _, c in commands["UserPromptSubmit"] if tail in c] == ['"${CLAUDE_PLUGIN_ROOT}"' + tail + " checkpoint"]
-    assert [(m, c) for m, c in commands["SessionEnd"] if tail in c] == [("clear", '"${CLAUDE_PLUGIN_ROOT}"' + tail + " ended $PPID")]
-    assert [(m, c) for m, c in commands["SessionStart"] if tail in c] == [("clear", '"${CLAUDE_PLUGIN_ROOT}"' + tail + " started $PPID")]
+    registered = {event: [(matcher, command.partition(tail)[2]) for matcher, command in said if tail in command]
+                  for event, said in commands.items()}
+    assert registered == {"PostToolBatch": [(None, " checkpoint")], "UserPromptSubmit": [(None, " checkpoint")],
+                          "SessionEnd": [("clear", " ended $PPID")], "SessionStart": [("clear", " started $PPID")]}
 
     mine = handoff(repo, "2026-09-26-effort.md", "old-1")
     ended = next(c for _, c in commands["SessionEnd"] if tail in c)

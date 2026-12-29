@@ -1,13 +1,16 @@
 import { randomBytes } from "node:crypto";
 import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { act, type Act } from "./acts.ts";
 import { drainStatus, writePlan } from "./drain.ts";
 import type { Inbox } from "./inbox.ts";
 import { type JarvisConfig, tellJarvis } from "./jarvis.ts";
+import { say } from "./talk/word.ts";
+import { formatLocal } from "./time.ts";
 import { type HubConfig, judge, open, shownItem, waiting } from "./queue.ts";
 import { DELEGATE_MINUTES, delegation, look, type SessionConfig, spawn, tell } from "./sessions.ts";
 import type { Background } from "./pace.ts";
-import { EFFORTS, FAMILIES, KINDS, MODELS, PURPOSES } from "./place.ts";
+import { EFFORTS, FAMILIES, KINDS, machines, MODELS, PURPOSES } from "./place.ts";
 import { WORK_RESULT } from "./transcript.ts";
 
 /** A tool's answer: the text it printed, or `(nothing)`. */
@@ -45,6 +48,18 @@ export function jarvisTool(config: JarvisConfig): ToolDefinition {
 	}) as ToolDefinition;
 }
 
+/** The hosts tool: max's machines as they stand now, for the user whose home is `home`. */
+export function hostsTool(home: string): ToolDefinition {
+	return defineTool({
+		name: "hosts",
+		label: "Hosts",
+		description:
+			"max's machines, asked now: each account that work can run on there, what the machine is for, whether it can be reached, how busy it is, its free memory and disk, and the workers on it. It only looks.",
+		parameters: Type.Object({}),
+		execute: async (_id, _params, signal) => answer(await machines(home, signal)),
+	}) as ToolDefinition;
+}
+
 /** The plan_drain tool: what the drain does, and the plan it works by. */
 export function drainTool(home: string): ToolDefinition {
 	return defineTool({
@@ -77,7 +92,7 @@ export function drainTool(home: string): ToolDefinition {
 	}) as ToolDefinition;
 }
 
-/** The tools for what waits on max: `waiting` lists it as the hub `config` names has it, and `judge` ranks it, in `store`'s judgments. `clock` tells the time. */
+/** The tools for what waits on max: `waiting` lists it as the hub `config` names has it, `judge` ranks it, in `store`'s judgments, `act` does what max says is to become of it, and `tell_talk` says in his talk why it was not done. `clock` tells the time. */
 export function queueTools(config: HubConfig, store: string, clock = Date.now): ToolDefinition[] {
 	/** The version of each item as waiting last showed it, which is what a judgment judges. */
 	const read = new Map<string, string>();
@@ -87,16 +102,17 @@ export function queueTools(config: HubConfig, store: string, clock = Date.now): 
 			name: "waiting",
 			label: "Waiting on max",
 			description:
-				"What waits on max, in his hub's queue: the open questions and to-dos of his sessions and the things of his life with a deadline. Without an id, list everything, what is to judge first, each with its id, what an answer unblocks as the session that asks says it, and your judgment of it. With an id, that item whole, with what it rests on.",
+				"What waits on max, in his hub's queue: the open questions and to-dos of his sessions and the things of his life with a deadline. Without an id, list everything, what is to judge first, each with its id, what an answer unblocks as the session that asks says it, and your judgment of it, then in a line each what he put off, is done with or let go. With an id, that item whole, with what it rests on.",
 			parameters: Type.Object({ id: Type.Optional(Type.String({ description: "An item's id, as the list gives it." })) }),
 			execute: async (_id, { id }) => {
-				const { items, silent } = await waiting(config, store);
+				const { items, away, silent } = await waiting(config, store);
 				const missing = silent.length ? [`No answer from ${silent.join(", ")}: what waits there is missing here.`] : [];
 				const now = clock();
-				const chosen = id === undefined ? [...items.filter((item) => open(item, now)), ...items.filter((item) => !open(item, now))] : items.filter((item) => item.id === id);
+				const chosen = id === undefined ? [...items.filter((item) => open(item, now)), ...items.filter((item) => !open(item, now))] : [...items, ...away].filter((item) => item.id === id);
 				for (const item of chosen) read.set(item.id, item.version);
 				const none = id === undefined ? "Nothing waits on max." : `Nothing with the id ${id} waits on max; waiting lists what does.`;
-				return answer([...(chosen.length ? chosen.map((item) => shownItem(item, now, id !== undefined)) : [none]), ...missing].join("\n\n"));
+				const off = id === undefined ? away.map((item) => `${item.id}, off his list, ${item.away}: ${item.title}`) : [];
+				return answer([...(chosen.length ? chosen.map((item) => shownItem(item, now, id !== undefined)) : [none]), ...(off.length ? [off.join("\n")] : []), ...missing].join("\n\n"));
 			},
 		}),
 		defineTool({
@@ -131,6 +147,36 @@ export function queueTools(config: HubConfig, store: string, clock = Date.now): 
 				);
 			},
 		}),
+		defineTool({
+			name: "act",
+			label: "Act on what waits",
+			description:
+				"Do on max's list what he said is to become of a thing that waits on him, as a press of his there would. skip: to the foot of the list for this sitting. later: off the list until a time. done: off the list, and the session that asked is told, with his word on it. let-go: off the list until it changes, its session not told. take-back: undoes the last of these on it, and a session told it is done is told it is not. Refused where a time is past the deadline or the session cannot be told, with why.",
+			parameters: Type.Object({
+				id: Type.String({ description: "The item's id, as waiting gives it." }),
+				act: Type.Unsafe<Act["act"]>({ type: "string", enum: ["skip", "later", "done", "let-go", "take-back"] }),
+				until: Type.Optional(Type.String({ description: 'For later: "an hour", "tonight", "tomorrow", "three days", "a week", or an ISO 8601 time.' })),
+				past_deadline: Type.Optional(Type.Boolean({ description: "For later: true once max, told that the time is past the deadline, wants it all the same." })),
+				word: Type.Optional(Type.String({ description: "For done: what he said of it, in his words." })),
+			}),
+			execute: async (_id, asked) => {
+				const mark = await act(config, asked);
+				return answer(mark?.until && mark.act === "later" ? `Off his list until ${formatLocal(new Date(mark.until * 1000))}.` : asked.act === "take-back" ? "On his list again." : `Taken: ${asked.act}.`);
+			},
+		}),
+		defineTool({
+			name: "tell_talk",
+			label: "Tell the talk",
+			description: "Say something to max in the talk by voice that runs now, on a thing he put off there and you did not: why, and what you need of him. What you do put off he hears from the talk by itself. Fails where no talk runs.",
+			parameters: Type.Object({
+				id: Type.String({ description: "The item's id." }),
+				text: Type.String({ minLength: 1, description: "One or two sentences to be said to him aloud." }),
+			}),
+			execute: async (_id, { id, text }) => {
+				await say(store, { item: id, text });
+				return answer("The talk has it, and says it to him.");
+			},
+		}),
 	] as ToolDefinition[];
 }
 
@@ -139,7 +185,7 @@ export function queueTools(config: HubConfig, store: string, clock = Date.now): 
  * also run in the background on `running`, its answer arriving as a ping.
  */
 export function sessionTools(config: SessionConfig, running: Background): ToolDefinition[] {
-	const session = Type.String({ description: "A session as look lists it: its tmux window (repo:window, or the window alone), its name, or its pid." });
+	const session = Type.String({ description: "A session as look lists it: its tmux window (repo:window, or the window alone), its code (k7m4), its name, or its pid." });
 	const dir = (what: string) => Type.String({ description: `${what}, absolute, under ~/, or relative to max's home.` });
 	/** What decides where the work goes, the same for a session and a delegated task. */
 	const work = {
@@ -182,7 +228,7 @@ export function sessionTools(config: SessionConfig, running: Background): ToolDe
 			name: "delegate",
 			label: "Delegate",
 			description:
-				`Have a one-shot session do a task and answer: reading a ticket, a board or a session page, or any side effect. It starts only where something holds what it does. Returns where it went and why, then its answer, within ${DELEGATE_MINUTES} minutes.`,
+				`Have a one-shot session do a task and answer: reading a ticket, a board or a session page, or any change to code, tickets or docs. It starts only where something holds what it does. Returns where it went and why, then its answer, within ${DELEGATE_MINUTES} minutes.`,
 			parameters: Type.Object({
 				task: Type.String({ description: "What to do or find out, and what to answer with." }),
 				dir: Type.Optional(dir("Where it runs, max's home if not given")),

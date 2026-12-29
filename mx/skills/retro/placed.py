@@ -2,7 +2,7 @@
 (`run-checks/on_host.py`), and `retro_run.py --stages-only` runs there with that tree's copy of this host's home bound over
 the home's own path, so every path a prompt, a digest or a report names is the one it has here.
 
-The tree holds the run directory, a clone of each repo the stages read, so nothing ignored or untracked, max's comments
+The tree holds the run directory, a clone of each repo the stages read, so nothing ignored or untracked, the user's comments
 on the report's page, the seed, and this mx.
 It is removed once the run directory is back, with the profile the stages kept their transcripts in.
 

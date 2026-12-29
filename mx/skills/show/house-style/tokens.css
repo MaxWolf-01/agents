@@ -1,39 +1,58 @@
-/* The house tokens: parchment over brown ink by day, charcoal and sand by
-   night, one moss accent for anything you can act on. Copy this file into the
-   project, with ../fonts beside it, whose fonts.css a page links first, and
-   change what the project needs: the serif, the size and leading that fit it,
-   the measure. The colours and the roles stay. For a page that stands alone,
-   `house-css` puts both inside it.
+/* The house tokens. The colours come from the schemes, a file each in schemes/; what each colour is for, and what
+   a scheme sets, is in SKILL.md under Colour. For a project that serves its own files, copy this one, schemes/ and
+   ../fonts, link fonts.css first, and change what the project needs: the serif, the size and leading that fit it,
+   the measure. For a page that stands alone, `house-css` puts all of it inside the page.
 
-   Every colour is a light-dark() pair. Without data-theme on the root the
-   page follows the system; data-theme="day" or "night" pins it.
+   Without data-theme on the root the page follows the system; data-theme="day" or "night" pins it.
    The rules sit in the base and components layers, so a project's own CSS,
    and Tailwind's utilities, win over them without fighting specificity. */
+
+@import "schemes/house-day.css";
+@import "schemes/house-night.css";
+@import "schemes/slate.css";
+@import "schemes/soot.css";
 
 :root {
   color-scheme: light dark;
 
-  --ground: light-dark(#f4e4cd, #14110e);
-  --ground-2: light-dark(#eddabe, #1b1713);
-  --edge: light-dark(#cfbca3, #463f37);
-  --muted: light-dark(#5e5650, #b0a89e);
-  --body: light-dark(#37261d, #ede3d2);
-  --strong: light-dark(#22140b, #faf2dc);
-  --accent: light-dark(#426724, #75a252);
-  --accent-2: light-dark(#674806, #cdb78a);
-  --wash: light-dark(rgb(66 103 36 / 0.16), rgb(117 162 82 / 0.22));
-  --wash-ink: color-mix(in srgb, var(--muted) 6%, transparent);
-  --mark: light-dark(rgb(168 139 81 / 0.35), rgb(205 183 138 / 0.35));
+  --ground: light-dark(var(--day-ground), var(--night-ground));
+  --ground-2: light-dark(var(--day-ground-2), var(--night-ground-2));
+  --over: light-dark(var(--day-over), var(--night-over));
+  --edge: light-dark(var(--day-edge), var(--night-edge));
 
-  /* Flexoki's orange, blue, yellow, purple and green at half their chroma, so
-     five series sit quietly on either ground; each clears 3:1 on ground and
-     ground-2. The night yellow is darkened to the others' lightness, which it
-     outshone. Yellow and green, the closest pair, never sit side by side. */
-  --series-1: light-dark(#9c6850, #b88467); /* rust */
-  --series-2: light-dark(#446083, #6583a0); /* dusty blue */
-  --series-3: light-dark(#806f4b, #9e8856); /* mustard */
-  --series-4: light-dark(#594e7b, #8a85aa); /* slate */
-  --series-5: light-dark(#6d7b4e, #8b956a); /* sage */
+  --faint: light-dark(var(--day-faint), var(--night-faint));
+  --muted: light-dark(var(--day-muted), var(--night-muted));
+  --body: light-dark(var(--day-body), var(--night-body));
+  --strong: light-dark(var(--day-strong), var(--night-strong));
+
+  --accent: light-dark(var(--day-accent), var(--night-accent));
+  --accent-2: light-dark(var(--day-accent-2), var(--night-accent-2));
+  --add: light-dark(var(--day-add), var(--night-add));
+  --del: light-dark(var(--day-del), var(--night-del));
+
+  --red: light-dark(var(--day-red), var(--night-red));
+  --orange: light-dark(var(--day-orange), var(--night-orange));
+  --yellow: light-dark(var(--day-yellow), var(--night-yellow));
+  --green: light-dark(var(--day-green), var(--night-green));
+  --cyan: light-dark(var(--day-cyan), var(--night-cyan));
+  --blue: light-dark(var(--day-blue), var(--night-blue));
+  --purple: light-dark(var(--day-purple), var(--night-purple));
+  --magenta: light-dark(var(--day-magenta), var(--night-magenta));
+
+  /* Derived: no scheme sets these. */
+  --wash: light-dark(color-mix(in srgb, var(--accent) 16%, transparent), color-mix(in srgb, var(--accent) 22%, transparent));
+  --wash-ink: color-mix(in srgb, var(--muted) 6%, transparent);
+  --mark: light-dark(color-mix(in srgb, var(--accent-2) 20%, transparent), color-mix(in srgb, var(--accent-2) 35%, transparent));
+  --add-wash: color-mix(in srgb, var(--add) 14%, transparent);
+  --add-mark: color-mix(in srgb, var(--add) 34%, transparent);
+  --del-wash: color-mix(in srgb, var(--del) 14%, transparent);
+  --del-mark: color-mix(in srgb, var(--del) 34%, transparent);
+  /* Neighbours differ in hue and in lightness; yellow and green, the closest pair, never sit side by side. */
+  --series-1: var(--orange);
+  --series-2: var(--blue);
+  --series-3: var(--yellow);
+  --series-4: var(--purple);
+  --series-5: var(--green);
 
   --font-body: "Newsreader", Georgia, serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
@@ -255,4 +274,18 @@
     padding-left: 1.2em;
     color: var(--muted);
   }
+}
+
+/* Scrollbars: a thin rounded bar and nothing behind it, darker while the pointer is over what it scrolls. An element with a
+   scrollbar-width or scrollbar-color of its own gets the browser's instead, track and arrows included; `none` hides it. */
+:root { --bar: color-mix(in srgb, var(--muted) 38%, transparent); --bar-held: color-mix(in srgb, var(--muted) 75%, transparent); }
+@supports selector(::-webkit-scrollbar) {
+  ::-webkit-scrollbar { width: 11px; height: 11px; background: none; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: none; }
+  ::-webkit-scrollbar-button { display: none; }
+  ::-webkit-scrollbar-thumb { min-height: 2.5rem; min-width: 2.5rem; border: 3px solid transparent; border-radius: 99px; background: var(--bar) content-box; }
+  ::-webkit-scrollbar-thumb:is(:hover, :active) { border-width: 2px; background-color: var(--bar-held); }
+}
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--bar) transparent; }
 }

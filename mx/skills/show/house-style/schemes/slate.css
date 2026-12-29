@@ -1,0 +1,27 @@
+/* Slate, by night: blue-black under steel ink, ice blue for what can be acted on.
+   For a page where little happens at once, such as a session page or charts; a diff wants House or Soot. */
+[data-night="slate"] {
+  --night-ground: #0b0f14;
+  --night-ground-2: #161b21;
+  --night-over: #0b0f14;
+  --night-edge: #262d34;
+
+  --night-faint: #84827e;
+  --night-muted: #98a6b4;
+  --night-body: #d5dee7;
+  --night-strong: #f3f8fc;
+
+  --night-accent: #7fb2d9;
+  --night-accent-2: #dcb880;
+  --night-add: #7bb57d;
+  --night-del: #d27b75;
+
+  --night-red: #bf807a;
+  --night-orange: #be8669;
+  --night-yellow: #bfa86e;
+  --night-green: #929e64;
+  --night-cyan: #5baba1;
+  --night-blue: #648eb9;
+  --night-purple: #9289bf;
+  --night-magenta: #b97f9a;
+}

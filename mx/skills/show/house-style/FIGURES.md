@@ -1,6 +1,7 @@
 # Figures
 
-The house worn by a figure whose coordinates are placed by hand: its tokens and type roles as `SKILL.md` gives them, plus what a figure adds, below. How such a figure is built, its mechanics, its compositions and its renders, is show's [`SVG-FIGURES.md`](../SVG-FIGURES.md). Replace the skin as a set: the pieces are balanced against each other.
+The house worn by a figure whose coordinates are placed by hand; how such a figure is built is show's [`SVG-FIGURES.md`](../SVG-FIGURES.md).
+Replace the skin as a set: the pieces are balanced against each other.
 
 ## Tokens
 
@@ -17,13 +18,13 @@ The house worn by a figure whose coordinates are placed by hand: its tokens and 
 | zone fill, a phase banner's ramp | `wash-ink` |
 | a security boundary, a caution | `accent-2` |
 
-The scheme, its `?theme=` reading and the toggle are the house's, copied from `demo.html`; on a figure's own page the toggle sits at the right of the title. A standalone `.svg` has no script, so it gets both renders and no toggle.
+The scheme button and its script are the house's, copied from `demo.html`; on a figure's own page the button sits at the right of the title. A standalone `.svg` has no script, so it gets both renders and no button.
 
 **The accent goes on the thing the reader should look at first.**
 
-Node treatments: focal is `wash` on `accent`; a service or step is `ground-2` on `body`; a store is `ground-2` on `muted`; an external system is unfilled on `muted`; an optional or async node is unfilled on `edge` dashed `4,3`; a security boundary is unfilled on `accent-2` dashed `4,4`. Four weights come from the stroke colour and from whether the box is filled at all; every stroke is a hairline. A zone is a `wash-ink` fill under a hairline, its label sitting in a `ground` mask on its top edge.
+Node treatments: focal is `wash` on `accent`; a service or step is `ground-2` on `body`; a store is `ground-2` on `muted`; an external system is unfilled on `muted`; an optional or async node is unfilled on `edge` dashed `4,3`; a security boundary is unfilled on `accent-2` dashed `4,4`. A zone is a `wash-ink` fill under a hairline, its label sitting in a `ground` mask on its top edge.
 
-Strokes 0.8 / 1 / 1.2. Radius 4 on tags, 6 on nodes, 8 on containers. Never a `box-shadow`; borders do that job. Every coordinate, size and gap is a multiple of 4.
+Strokes 0.8 / 1 / 1.2. Radius 4 on tags, 6 on nodes, 8 on containers. Never a `box-shadow`. Every coordinate, size and gap is a multiple of 4.
 
 ## Type
 

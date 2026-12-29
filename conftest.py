@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+import base_harness
 import browsing
 
 pytest_plugins = ["check_needs", "pytester"]
@@ -220,8 +221,16 @@ MARK = "MX_LEAK_CHECK"
 TOKEN = f"{os.getpid()}.{time.time_ns()}"
 
 
+OF_THE_CALLER = {name for adapter in base_harness.ADAPTERS.values() for name in getattr(adapter, "SESSION_VARIABLES", ())} | {
+    "MX_SPAWNED", "MX_ORIGIN_SESSION", "MX_ABOVE", "SPAWN_NEEDS", *(name for name in os.environ if name.startswith("DISPATCH_"))}
+"""What says whose session a process is in, and which worker. The suite is often run by an agent, and a job that a test
+starts would take that agent for its own and wait to tell it of its end."""
+
+
 def pytest_configure() -> None:
     os.environ[MARK] = TOKEN
+    for name in OF_THE_CALLER:
+        os.environ.pop(name, None)
 
 
 def ours() -> dict[int, str]:

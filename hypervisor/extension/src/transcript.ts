@@ -6,6 +6,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { getCurrentSystemMessage, type ImageContent, type Message, type TextContent, type UserMessage } from "@earendil-works/pi-ai";
 import { CAP, cachePayload, cap } from "memtree";
 import { type KINDS, STATUS } from "./prompt.ts";
+import { by } from "./inbox.ts";
 
 export type Kind = keyof typeof KINDS;
 type Content = string | (TextContent | ImageContent)[];
@@ -60,6 +61,26 @@ export function exchange(run: readonly Message[], ref: (image: ImageContent) => 
 	return whole.reduce((sum, m) => sum + Buffer.byteLength(textOf(m.content as Content)), 0) <= PREVIOUS ? whole : [];
 }
 
+const NAMED = new RegExp(by("([a-z-]+)"), "g");
+
+/**
+ * `run` with the text of each of `skills` that its messages name, under the first message that names it. A request alone
+ * carries them: in memory, every ping would leave the same text to summarize.
+ */
+export function carrying(run: readonly Message[], skills: ReadonlyMap<string, string>): Message[] {
+	const left = new Map(skills);
+	return run.map((message) => {
+		if (message.role !== "user") return message;
+		const texts = [...textOf(message.content).matchAll(NAMED)].flatMap(([, name]) => {
+			const text = left.get(name);
+			return left.delete(name) ? [{ type: "text" as const, text: `\n\n<skill name="${name}">\n${text}\n</skill>` }] : [];
+		});
+		return texts.length ? { ...message, content: [...blocks(message.content), ...texts] } : message;
+	});
+}
+
+const blocks = (content: Content): (TextContent | ImageContent)[] => (typeof content === "string" ? [{ type: "text", text: content }] : content);
+
 /**
  * The messages of a request: the system prompt, the view in front of the first message's words, the previous exchange, the run
  * so far, and last, where the request takes new input, the status line, which so never moves what is cached before it.
@@ -68,7 +89,7 @@ export function context(canonical: readonly AgentMessage[], { view, previous, ru
 	const system = getCurrentSystemMessage(canonical as readonly Message[]);
 	const [first, ...rest] = [...previous, ...run];
 	if (first?.role !== "user") throw new Error("The turn has no message to answer.");
-	const [opening, ...others]: (TextContent | ImageContent)[] = typeof first.content === "string" ? [{ type: "text", text: first.content }] : first.content;
+	const [opening, ...others]: (TextContent | ImageContent)[] = blocks(first.content);
 	const words = opening?.type === "text" ? [{ ...opening, text: `\n\n${opening.text}` }, ...others] : [...(opening ? [opening] : []), ...others];
 	const viewed: UserMessage = { ...first, content: [...view.map((text) => ({ type: "text" as const, text })), ...words] };
 	const newInput = run.at(-1)?.role !== "toolResult";

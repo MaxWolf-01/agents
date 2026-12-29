@@ -10,6 +10,9 @@
 
 set -uo pipefail
 
+# `hosts` reads the machine it runs on without ssh, and the names below are those of real ones.
+[ "$(uname -n)" = nowhere ] || exec bwrap --dev-bind / / --unshare-uts --hostname nowhere "$0" "$@"
+
 bin="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../mx/bin" && pwd)"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -28,8 +31,17 @@ case \$target in
     *@attic) HOME=$scratch/missing exec "\$@" ;;
     agent-hl@shed) PROCESSES=$scratch/agent-hl HELD_OF='2 6' HOME=$scratch/home exec "\$@" ;;
     *@shed) HELD_OF='2 6' HOME=$scratch/home exec "\$@" ;;
+    *@lap)
+        SLOW_LINE_JSON="\${LAP_SLOW_JSON:-}" HELD_OF="\${LAP_HELD_OF:-}" \
+            HOME=$scratch/home exec "\$@" ;;
     *) HOME=$scratch/home exec "\$@" ;;
 esac
+EOF
+cat >"$scratch/bin/slow-line" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = status ] && [ "$2" = --json ] || exit 2
+[ -n "${SLOW_LINE_JSON:-}" ] || exit 3
+printf '%s\n' "$SLOW_LINE_JSON"
 EOF
 # The test runner's threads, slots and GPU are stand-ins too: the machine has 12 threads, shed holds 2 of its 6 slots
 # and lap counts none, and each has a GPU, which shed's records withhold.
@@ -59,7 +71,7 @@ EOF
 printf '#!/bin/sh\n[ "$1" = count ] && echo "${HELD_OF:?}"\n' >"$scratch/bin/host-slots"
 printf '#!/bin/sh\necho 12\n' >"$scratch/bin/nproc"
 printf '#!/bin/sh\necho "NVIDIA GeForce GTX 1650, 0, 460, 4096"\n' >"$scratch/bin/nvidia-smi"
-chmod +x "$scratch/bin/ssh" "$scratch/bin/pgrep" "$scratch/bin/nproc" "$scratch/bin/nvidia-smi" "$scratch/bin/host-slots"
+chmod +x "$scratch/bin/ssh" "$scratch/bin/slow-line" "$scratch/bin/pgrep" "$scratch/bin/nproc" "$scratch/bin/nvidia-smi" "$scratch/bin/host-slots"
 # The machines, the laptop's GPU withheld, which overheats under load.
 export MACHINES_FILE="$scratch/machines.json"
 cat >"$MACHINES_FILE" <<'JSON'
@@ -155,6 +167,25 @@ check "a GPU no host on the account offers now, with one locked, is waited for" 
 [[ $("$bin/hosts" offers nproc no-such-command | paste -sd' ' -) == *"nproc $arch mem="*G ]] &&
     passed "offers names what this machine has, without ssh" || fail "offers names what this machine has, without ssh" "$("$bin/hosts" offers nproc)"
 
+# --- a host that answers oddly takes none of the others with it
+
+mkdir "$scratch/odd"
+cat >"$scratch/odd/ssh" <<'EOF'
+#!/usr/bin/env bash
+while [[ $1 == -o ]]; do shift 2; done
+target=$1; shift
+cat >/dev/null
+[[ "$*" == "bash -s"* ]] || { echo "# $target"; exit 0; }
+printf 'arch=x86_64\nmemtotal_kb=32000000\nmemavail_kb=30000000\npressure=0.10\nheld=0\nslots=4\n'
+[ "$target" != agent@shed ] || printf 'gpu=NVIDIA GB10|3|[N/A]|[N/A]\nworker=dispatch-x|/home/agent/caf\xe9\n'
+EOF
+chmod +x "$scratch/odd/ssh"
+out=$(PATH="$scratch/odd:$PATH" "$bin/hosts" 2>&1)
+check "a GPU that names no memory of its own, and a directory whose name is no UTF-8, are shown" \
+    "4 1 1" "$(grep -c 'slots held on' <<<"$out") $(grep -c 'GB10 3%, - free' <<<"$out") $(grep -c 'dispatch-x (caf' <<<"$out")"
+check "a loop over the targets reads each one's record" "$("$bin/hosts" targets | sed 's/^/# /')" \
+    "$("$bin/hosts" targets | while read -r target; do PATH="$scratch/odd:$PATH" "$bin/hosts" "$target"; done)"
+
 # --- help, drawn wide enough that no phrase checked wraps
 
 export COLUMNS=200
@@ -178,5 +209,39 @@ out=$("$bin/hosts" shed 2>/dev/null)
 [[ $out == *"# Worker host: agent@shed"* && $out == *"# Worker host: agent-hl@shed"* ]] &&
     passed "a machine named alone prints the record of each worker user on it" ||
     fail "a machine named alone prints the record of each worker user on it" "$out"
+
+jq -n --arg me "$(id -un)" '[{name: "nowhere", ssh: "nowhere", workers: [{user: $me, account: "personal"}]}]' >"$scratch/own.json"
+echo "# This machine" >"$scratch/home/HOST.md"
+check "the record of the machine it runs on is read without ssh" "# This machine" "$(HOME=$scratch/home MACHINES_FILE=$scratch/own.json "$bin/hosts" nowhere 2>&1)"
+rm "$scratch/home/HOST.md"
+
+# --- slow line
+
+out=$(LAP_SLOW_JSON='{"on":true,"phase":"holding","cap_kbit":720,"line_kbit":800}' "$bin/hosts")
+[[ $(section max@lap) == *"  slow line: cap 720 kbit/s of 800"* && $(section agent@shed) != *"slow line"* ]] &&
+    passed "hosts shows a slow line on the capped host alone, leaving machines without slow-line unchanged" ||
+    fail "hosts shows a slow line on the capped host alone, leaving machines without slow-line unchanged" "$out"
+
+json=$(LAP_SLOW_JSON='{"on":true,"phase":"holding","cap_kbit":720,"line_kbit":800}' "$bin/hosts" --json)
+check "hosts --json reports slow_line on a capped host and null on one without slow-line" \
+    'null|{"cap_kbit":720,"line_kbit":800}' \
+    "$(jq -c '.[0].slow_line' <<<"$json")|$(jq -c '.[2].slow_line' <<<"$json")"
+
+slow_machines="$scratch/slow-machines.json"
+cat >"$slow_machines" <<'JSON'
+[
+  {"name": "lap", "workers": [{"user": "agent", "account": "personal", "isolated": true}]},
+  {"name": "shed", "workers": [{"user": "agent", "account": "personal", "isolated": true}]}
+]
+JSON
+if [[ -n $free ]] && awk -v free="$free" 'BEGIN {exit !(free < 2.05)}'; then
+    skipped "slow-line placement through the probe" "the placer read ${free}G free for workers here"
+else
+    placed=$(MACHINES_FILE="$slow_machines" LAP_HELD_OF='0 6' \
+        LAP_SLOW_JSON='{"on":true,"phase":"holding","cap_kbit":720,"line_kbit":800}' \
+        "$bin/hosts" place personal 2>/dev/null)
+    check "hosts place puts a slow-line host after another host that can take the spawn" \
+        "$(printf 'agent@shed\tisolated\nagent@lap\tisolated')" "$placed"
+fi
 
 finish

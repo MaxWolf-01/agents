@@ -9,7 +9,8 @@ import path from "node:path";
 import { after, test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { lock } from "memtree";
-import { inbox } from "../src/inbox.ts";
+import { began } from "../../../mx/adapters/pi/inbox.ts";
+import { by, inbox } from "../src/inbox.ts";
 import { live } from "../src/live.ts";
 import { STOPPED } from "../src/pace.ts";
 import type { HubConfig } from "../src/queue.ts";
@@ -49,12 +50,12 @@ async function loaded({ store = newStore(), clock, hub, held = false }: { store?
 	return { ...extension, reports, stop };
 }
 
-test("lifelong-hypervisor#P4: the live set is memory's zoom and date, the session tools, the inbox, plan_drain, tell_jarvis, waiting and judge, wait and the explorer's read tools", async () => {
+test("lifelong-hypervisor#P4: the live set is memory's zoom and date, the session tools, hosts, the inbox, plan_drain, tell_jarvis, waiting, judge, act and tell_talk, wait, bash and the explorer's read tools", async () => {
 	const { active, stop } = await loaded();
 	await stop();
 	const SESSIONS = ["start_session", "tell_session", "look", "delegate"];
 	const READ = ["read", "ls", "find", "grep", "memex"];
-	assert.deepEqual([...active].sort(), ["zoom", "date", ...SESSIONS, "inbox", "plan_drain", "tell_jarvis", "waiting", "judge", "wait", ...READ].sort());
+	assert.deepEqual([...active].sort(), ["zoom", "date", ...SESSIONS, "hosts", "inbox", "plan_drain", "tell_jarvis", "waiting", "judge", "act", "tell_talk", "wait", "bash", ...READ].sort());
 });
 
 test("a ping stays in the inbox while the hypervisor's memory is not open", async () => {
@@ -86,13 +87,54 @@ test("a ping starts a turn as a report and leaves the inbox for read/", async ()
 	}
 });
 
-test("what starts to wait in max's hub reaches the hypervisor as a report", async (t) => {
-	const hub = await standInHub(t, { "/api/hub": { units: [], life: { items: [{ id: "tax", source: "life", title: "File the tax", due: 1_798_300_000 }] } } });
-	await hub.start();
-	const { reports, stop } = await loaded({ store: hub.store, hub: hub.config });
+test("what mx sends the hypervisor's pi, as the end of a job its bash left running, starts a turn once and is kept as other pings are", async () => {
+	const store = newStore();
+	const sent = path.join(process.env.HOME!, ".local/state/mx/pi-inbox");
+	mkdirSync(sent, { recursive: true });
+	const id = `${Date.parse("2026-11-16T22:05:00Z")}000000-ab12`;
+	writeFileSync(path.join(sent, `some-session@${process.pid}@${began(process.pid)}@${id}.json`), JSON.stringify({ id, from: "job build", body: "Job build ended with exit 0 after 41 s." }));
+	const { reports, stop } = await loaded({ store });
 	try {
 		assert.ok(await until(() => reports.length > 0));
-		assert.match(reports[0], /\[what waits on max\].* 1 of 1 to judge\./);
+		assert.match(reports[0], /^\[job build\] \(sent Mon, 16 Nov 2026, 23:05 CET\) Job build ended with exit 0 after 41 s\.$/m);
+		assert.deepEqual(readdirSync(sent), []);
+		assert.ok(await until(() => readdirSync(path.join(store, "inbox", "read")).length === 1));
+		assert.equal(reports.length, 1);
+	} finally {
+		await stop();
+	}
+});
+
+test("what starts to wait in max's hub reaches the hypervisor as a report, whose turn is a ranking until it ends, made up for where it broke off", async (t) => {
+	const hub = await standInHub(t, { "/api/hub": { units: [], life: { items: [{ id: "tax", source: "life", title: "File the tax", due: 1_798_300_000 }] } } });
+	await hub.start();
+	const { reports, handlers, context, stop } = await loaded({ store: hub.store, hub: hub.config });
+	const ranking = () => JSON.parse(readFileSync(path.join(hub.store, "ranking.json"), "utf8"));
+	try {
+		assert.ok(await until(() => reports.length > 0));
+		assert.match(reports[0], /\[what waits on max\].* 1 of 1 to judge, by your skill ranking\./);
+		assert.equal(ranking().running, true);
+		const end = (stopReason: string) => ({ type: "agent_end", messages: [{ role: "assistant", content: [], stopReason }] });
+		const ends = async (...reasons: string[]) => {
+			for (const event of [...reasons.map(end), { type: "agent_settled" }]) for (const handler of handlers.get(event.type) ?? []) await handler(event, context);
+		};
+		await ends("error");
+		assert.equal(ranking().running, false);
+		assert.ok(await until(() => ranking().next === ranking().last + 3000));
+		await inbox(hub.store).post({ at: "", from: "what waits on max", text: "now", ping: true });
+		assert.ok(await until(() => ranking().running, 10_000));
+		await ends("aborted");
+		assert.ok(await until(() => ranking().next === ranking().last + 3000), "one Escape broke off");
+		// One max asks for, whose turn pi tried again after an error, is not made up for.
+		await inbox(hub.store).post({ at: "", from: "what waits on max", text: "now", ping: true });
+		assert.ok(await until(() => ranking().running, 10_000));
+		await ends("error", "stop");
+		const before = hub.reads("/api/hub");
+		for (const n of [1, 2]) {
+			hub.tell("disk");
+			assert.ok(await until(() => hub.reads("/api/hub") >= before + n));
+		}
+		assert.deepEqual([ranking().running, ranking().next], [false, null]);
 	} finally {
 		await stop();
 	}
@@ -228,7 +270,7 @@ test("hv starts pi in tmux with this extension, on the profile, its turns cached
 		assert.ok(after("-e").includes("PI_CACHE_RETENTION=long"));
 		assert.ok(after("-e").includes("HV_PROFILE=hv"));
 		assert.deepEqual(after("--model"), ["anthropic/claude-opus-5-6"]);
-		assert.deepEqual(after("--thinking"), ["medium"]);
+		assert.deepEqual(after("--thinking"), ["high"]);
 		for (const off of ["--no-extensions", "--no-builtin-tools", "--no-skills", "--no-context-files"]) assert.ok(started.includes(off), off);
 
 		// hv explore, with no TUI running, starts the same TUI, the run as its first message.
@@ -252,9 +294,42 @@ test("hv starts pi in tmux with this extension, on the profile, its turns cached
 		rmSync(calls);
 		assert.equal(spawnSync(hv, ["tell", "done"], { env, cwd: at, encoding: "utf8" }).status, 0);
 		assert.equal(existsSync(calls), false, "no tmux call");
-		writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\nprintf '%s\\n' "$@" '--' >> "${calls}"\nexit 0\n`, { mode: 0o755 });
-		assert.equal(spawnSync(hv, ["tell", "--ping", "needs max"], { env, cwd: at, encoding: "utf8" }).status, 0);
-		assert.deepEqual(tmuxCalls(), [["has-session", "-t", "=hypervisor:=hv"]]);
+		// hv rank leaves a ping and starts it likewise, but in no tmux server of its own making.
+		const ranked = spawnSync(hv, ["rank"], { env, cwd: at, encoding: "utf8" });
+		assert.equal(ranked.status, 0, ranked.stderr);
+		assert.deepEqual(tmuxCalls().find((args) => args[0] === "new-session"), started);
+		assert.deepEqual(tmuxCalls().filter((args) => ["select-window", "attach", "switch-client"].includes(args[0])), []);
+		assert.equal((await waitingPings(hvStore)).at(-1), `[what waits on max] max wants it ranked now, ${by("ranking")}.`);
+		rmSync(calls);
+		writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\nprintf '%s\\n' "$@" '--' >> "${calls}"\nexit 1\n`, { mode: 0o755 });
+		const asleep = spawnSync(hv, ["rank"], { env, cwd: at, encoding: "utf8" });
+		assert.deepEqual([asleep.status, tmuxCalls().some((args) => /^new-/.test(args[0]))], [1, false]);
+		assert.match(asleep.stderr, /no tmux server/);
+		assert.equal((await waitingPings(hvStore)).length, 2, "a refused one leaves no ping");
+
+		/** A tmux whose window hv holds these panes, each by what it was started with. */
+		const windowOf = (...panes: string[]) => {
+			rmSync(calls, { force: true });
+			const listed = panes.map((startedWith, n) => `%${n} 99999999 ${startedWith}`).join("\n");
+			writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\nprintf '%s\\n' "$@" '--' >> "${calls}"\n[ "$1" = list-panes ] && echo '${listed}'\nexit 0\n`, { mode: 0o755 });
+		};
+		const starts = () => tmuxCalls().filter((args) => /^(new|respawn)-/.test(args[0]));
+		const PI = "node /somewhere/pi-coding-agent/dist/bundle/cli.js", SHELL = "cat pane_contents; exec zsh";
+		for (const panes of [[PI], [SHELL, PI]])
+			for (const args of [["tell", "--ping", "needs max"], ["rank"], []]) {
+				windowOf(...panes);
+				assert.equal(spawnSync(hv, args, { env, cwd: at, encoding: "utf8" }).status, 0);
+				assert.deepEqual(starts(), [], `hv ${args[0] ?? ""} beside ${panes}`);
+			}
+
+		// A window that tmux-resurrect brought back after a reboot holds a shell: the same TUI starts in it.
+		const respawned = ["respawn-window", "-k", "-t", "=hypervisor:=hv", ...started.slice(started.indexOf("-c"))];
+		for (const [args, message] of [[["tell", "--ping", "needs max"], []], [["rank"], []], [[], []], [["explore", "3", "papers"], ["/explore 3 papers"]]]) {
+			windowOf(SHELL);
+			assert.equal(spawnSync(hv, args, { env, cwd: at, encoding: "utf8" }).status, 0);
+			assert.deepEqual(starts(), [[...respawned, ...message]]);
+			assert.equal(tmuxCalls().some((call) => call[0] === "send-keys"), false);
+		}
 
 		writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\nprintf '%s\\n' "$@" '--' >> "${calls}"\n[ "$1" = has-session ] && exit 1\nexit 0\n`, { mode: 0o755 });
 		// A command hv does not have, as a timer of a newer hv would run on this one starts nothing.
@@ -285,7 +360,7 @@ test("hv writes max's personal account's setup-token as pi's anthropic entry, ke
 			{ mode: 0o755 },
 		);
 		writeFileSync(key, "");
-		// The other account's file beside it, which hv must never read.
+		// The other account's file beside it, which hv reads only once it is told to run on it.
 		writeFileSync(path.join(creds, "claude-helferline.env"), "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-helferline\nCLAUDE__VALID_UNTIL=2027-10-01\n");
 		const piLogin = '{"openrouter":{"type":"api_key","key":"sk-or-keep"},"anthropic":{"type":"oauth","access":"pi-login","refresh":"r","expires":1}}\n';
 		const start = (personal: string | null, { ageKey = key } = {}) => {
@@ -315,6 +390,19 @@ test("hv writes max's personal account's setup-token as pi's anthropic entry, ke
 			assert.equal(none.written, piLogin, `${what} leaves pi on what auth.json held`);
 		}
 
+		// hv account: which of the accounts with a sign-in the next start writes, personal unless set.
+		const account = (...name: string[]) => spawnSync(path.resolve(import.meta.dirname, "../../hv"), ["account", ...name], { env: { PATH: `${bin}:${process.env.PATH}`, HOME: at, HV_STORE: path.join(at, "store"), SOPS_AGE_KEY_FILE: key }, encoding: "utf8" });
+		assert.equal(account().stdout, "personal\n");
+		assert.match(account("nobody").stderr, /^hv: nobody has no sign-in/);
+		assert.equal(account().stdout, "personal\n");
+		writeFileSync(path.join(creds, "claude-unminted.env"), "CLAUDE_CODE_OAUTH_TOKEN=\nCLAUDE__VALID_UNTIL=2027-10-01\n");
+		assert.match(account("unminted").stderr, /^hv: unminted has no sign-in/);
+		assert.equal(account().stdout, "personal\n");
+		assert.equal(account("helferline").status, 0);
+		assert.equal(account().stdout, "helferline\n");
+		assert.equal(JSON.parse(start("sk-ant-oat01-personal").written).anthropic.access, "sk-ant-oat01-helferline");
+		assert.equal(account("personal").status, 0);
+
 		const locked = start("sk-ant-oat01-personal", { ageKey: path.join(at, "no-such-key") });
 		assert.equal(locked.ran.status, 1);
 		assert.match(locked.ran.stderr, /^hv: could not read CLAUDE_CODE_OAUTH_TOKEN and CLAUDE__VALID_UNTIL from .*claude-personal\.env/m);
@@ -334,7 +422,7 @@ test("hv copies the profile as pi-optchat left it, once, before the first start 
 		writeFileSync(path.join(profile, day), "as pi-optchat left it");
 		const hv = (running: boolean) => {
 			// The copy is there by the time the window opens.
-			writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\n[ "$1" = has-session ] && exit ${running ? 0 : 1}\n[ "$1" = new-session ] && ls "${copy}" > "${calls}"\nexit 0\n`, { mode: 0o755 });
+			writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\n[ "$1" = has-session ] && exit ${running ? 0 : 1}\n[ "$1" = list-panes ] && ${running ? "echo %1 99999999 pi-coding-agent" : "exit 1"}\n[ "$1" = new-session ] && ls "${copy}" > "${calls}"\nexit 0\n`, { mode: 0o755 });
 			const ran = spawnSync(path.resolve(import.meta.dirname, "../../hv"), [], { env: { PATH: `${bin}:${process.env.PATH}`, HOME: at, HV_STORE: path.join(at, "store") }, encoding: "utf8" });
 			assert.equal(ran.status, 0, ran.stderr);
 		};

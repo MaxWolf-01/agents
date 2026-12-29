@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script --quiet
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]
+# dependencies = ["pyyaml", "markdown-it-py[linkify]"]
 # ///
 """The look for what another session already holds: the earlier sessions on a new session's subject, which its page
 lists for the user, and the other sessions' questions that ask for a permission this session is about to ask for,
@@ -60,8 +60,8 @@ from live_hook import locked  # noqa: E402
 from narrator import cards_of  # noqa: E402
 from session_dir import left_alone, pages_directory  # noqa: E402
 from session_page import (  # noqa: E402
-    CARRIED, EARLIER, FRONTMATTER, NOTES, PAGE, EarlierNote, Question, RecordError, Session, local_commands, located, message_text, numbered, own_records,
-    predecessor, read_session, read_transcript, read_turn, registered_names, said, title_of, write_page,
+    CARRIED, EARLIER, FRONTMATTER, NOTES, PAGE, EarlierNote, Question, RecordError, Session, local_commands, message_text, numbered, own_records,
+    read_session, read_transcript, read_turn, registered_names, said, sessions_before, title_of, went_on_from, write_page,
 )
 from session_plan import read_plan  # noqa: E402
 from stop_hook import hub_unit  # noqa: E402
@@ -88,28 +88,28 @@ HANDED = re.compile(r"(?:\\[nt]|\d: )session: ([0-9a-f]{8}-[0-9a-f-]{27})\\n")
 OTHERWISE = """- "near": the same area, tool or project, but another matter.
 - "no": unrelated.
 """
-PICK_SESSIONS = """A person opened a new session with a coding agent. Below are his first message and the agent's first answer, then earlier sessions of his.
-Name the earlier sessions, at most 3, that already worked on the very thing the message takes up: the same problem, task, question or artefact, so that he could have gone on there, or this session needs what was found or decided there. The same tool, project or area with another matter does not count, nor does a recurring chore done anew. Most messages open something new, and then the list is empty.
+PICK_SESSIONS = """A person opened a new session with a coding agent. Below are their first message and the agent's first answer, then earlier sessions of theirs.
+Name the earlier sessions, at most 3, that already worked on the very thing the message takes up: the same problem, task, question or artefact, so that they could have gone on there, or this session needs what was found or decided there. The same tool, project or area with another matter does not count, nor does a recurring chore done anew. Most messages open something new, and then the list is empty.
 Give each a probability from 0 to 100 that it is such a session.
 Answer with one JSON object and nothing else: {"picks": [{"n": 12, "p": 80}]}"""
-WRITE_SESSIONS = """A person opened a new session with a coding agent. Below are his first message and the agent's first answer, then earlier sessions of his that may already have worked on what the message takes up.
-He alone reads what you write, beside the new session, to decide whether to open an earlier one or hand it to the agent.
+WRITE_SESSIONS = """A person opened a new session with a coding agent. Below are their first message and the agent's first answer, then earlier sessions of theirs that may already have worked on what the message takes up.
+They alone read what you write, beside the new session, to decide whether to open an earlier one or hand it to the agent.
 Take each earlier session that holds something for this one: the same problem, task, question or artefact, or something found, built or decided there that this one needs. Leave out one that shares only a tool, project or area. Often none is left, and then the list is empty.
 Write for each:
 - "line": what that session came to on this matter, in one plain sentence of at most 15 words.
 - "why": two to four sentences: what happened there, how it ended, and what of it may matter here. Name what was decided, rejected or left open, and what the new session is about to do again. Say only what the text below holds.
 - "p": the probability from 0 to 100 that it matters here.
-Write plainly, for someone who has forgotten that session, and speak to him as "you". Put file names and commands in backticks.
+Write plainly, for someone who has forgotten that session, and speak to them as "you". Put file names and commands in backticks.
 Put the most relevant first. Answer with one JSON object and nothing else: {"sessions": [{"n": 2, "p": 80, "line": "...", "why": "..."}]}"""
-PICK_QUESTIONS = """A coding-agent session is about to put the question below to its user. Then come questions other sessions of his put to him.
+PICK_QUESTIONS = """A coding-agent session is about to put the question below to its user. Then come questions the user's other sessions put to them.
 Only a permission counts: a go for a step already made or fully described, such as a merge, a release, a deploy, a reboot, or sending, deleting or spending something. Where the question asks for none, the list is empty.
-Where it does, name the other sessions' questions, at most 3, that ask his go for the same step on the same thing, so that one answer would settle both. The same kind of step on another thing does not count. Most have none.
+Where it does, name the other sessions' questions, at most 3, that ask the user's go for the same step on the same thing, so that one answer would settle both. The same kind of step on another thing does not count. Most have none.
 Give each a probability from 0 to 100 that it is such a question.
 Answer with one JSON object and nothing else: {"picks": [{"n": 12, "p": 80}]}"""
-READ_QUESTIONS = f"""A coding-agent session is about to ask its user for a permission, in the question below. Then come questions other sessions of his put to him, each with what became of it.
+READ_QUESTIONS = f"""A coding-agent session is about to ask its user for a permission, in the question below. Then come questions the user's other sessions put to them, each with what became of it.
 Say for each what it is to this question:
-- "same": it asks his go for the same step on the same thing, and nothing said here is a reason to ask again: his answer to it settles, or would settle, this one.
-{OTHERWISE}A step to be taken anew after it was done once is "near", and so is one he answered "not now".
+- "same": it asks the user's go for the same step on the same thing, and nothing said here is a reason to ask again: the user's answer to it settles, or would settle, this one.
+{OTHERWISE}A step to be taken anew after it was done once is "near", and so is one the user answered "not now".
 Give with it the probability from 0 to 100 that it is "same".
 Answer with one JSON object and nothing else: {{"questions": {{"1": {{"is": "near", "p": 20}}}}}}"""
 
@@ -224,10 +224,10 @@ def list_earlier(directory: Path, transcript: Path, entries: list[dict], cwd: st
     """WRITER's note on each earlier session that matters to this one, the most relevant first, as `EARLIER` holds it."""
     message = "\n\n".join(text for _, text in said(entries) if not OWN.match(text))
     answer = "\n\n".join(FRONTMATTER.sub("", path.read_text(), count=1).strip() for path in own_records(directory))
-    top = f"# His message, typed in {place(cwd)}\n\n{message[:3000]}\n\n# The agent's first answer\n\n{answer[:6000]}"
+    top = f"# Their message, typed in {place(cwd)}\n\n{message[:3000]}\n\n# The agent's first answer\n\n{answer[:6000]}"
 
     def search(about: dict) -> list[EarlierNote]:
-        names, came_from = registered_names(), {*line_before(directory), *HANDED.findall(transcript.read_text())}
+        names, came_from = registered_names(), {*(d.name for d in sessions_before(directory)), *HANDED.findall(transcript.read_text())}
         sessions = {s.id: s for s in recent_sessions(directory.name) if s.id not in came_from and not s.named_in(message, names)}
         read, about["cost"] = picked(PICK_SESSIONS, top, "Earlier sessions, the latest first: last active, directory, title, newest headline",
                             [s.thing for s in sessions.values()])
@@ -240,15 +240,6 @@ def list_earlier(directory: Path, transcript: Path, entries: list[dict], cwd: st
         return [sessions[one].note(x["line"], x["why"]) for one, x in notes]
 
     return logged("first-messages.jsonl", directory.name, search)
-
-
-def line_before(directory: Path) -> set[str]:
-    """The sessions this one continues, over handoffs, one after another."""
-    before: set[str] = set()
-    while (named := predecessor(directory)) and named not in before:
-        before.add(named)
-        directory = located(directory, named) or directory
-    return before
 
 
 # ---- the sessions ----------------------------------------------------------------
@@ -281,7 +272,7 @@ class Earlier:
         """The one its base harness keeps."""
         with self.transcript.open("rb") as f:
             f.seek(max(0, self.transcript.stat().st_size - TAIL))
-            tail = f.read().decode(errors="replace").splitlines()
+            tail = f.read().decode(errors="replace").split("\n")
         return kept_title(self.transcript, parsed(tail))
 
     def named_in(self, message: str, names: dict[str, str]) -> bool:
@@ -459,9 +450,9 @@ def asked_elsewhere(directory: Path) -> list[Asked]:
     """The questions other sessions put to the user within WINDOW, the latest session's first. Those of the sessions
     this one continues are its own to ask again, and one a later context took over is that context's, whose page has
     the answer."""
-    own = line_before(directory)
+    own = {d.name for d in sessions_before(directory)}
     asked = [(s, record, tag, thing) for s in recent_sessions(directory.name) for record, tag, thing in questions_of(s)]
-    taken_over = {(predecessor(s.directory), tag) for s, record, tag, _ in asked if record.name == CARRIED}
+    taken_over = {(before.name, tag) for s, record, tag, _ in asked if record.name == CARRIED and (before := went_on_from(s.directory))}
     return [thing for s, _, tag, thing in asked if s.id not in own and (s.id, tag) not in taken_over]
 
 
@@ -495,7 +486,7 @@ def question_told(s: Earlier, q: Question, date: str) -> str:
 
 def became_of(s: Earlier, q: Question) -> str:
     """Whether the question waits or what the user answered; empty where neither holds: another question replaced it,
-    or it was settled without his answer."""
+    or it was settled without their answer."""
     try:
         session = read_whole(s.directory, s.transcript)
     except RecordError:

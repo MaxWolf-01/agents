@@ -4,11 +4,11 @@ import type { Launch, Seen } from "./effects.ts";
 import { under } from "./effects.ts";
 
 /**
- * The programs a tool may start: tmux, claude, agy and mx's `pick-model`, `sessions` and `model-runs` for sessions, memex for the explorer, job for wait, drain for its status and its plan, and ssh as
+ * The programs a tool may start: tmux, claude, agy and mx's `pick-model`, `sessions` and `model-runs` for sessions, memex for the explorer, job for wait, hosts for how the machines stand, drain for its status and its plan, and ssh as
  * Jarvis's mailbox alone. Stricter than P4, which bans only a shell: a tool that needs another program is a call its
  * slice escalates.
  */
-const PROGRAMS = new Set(["tmux", "claude", "agy", "pick-model", "sessions", "model-runs", "memex", "job", "drain"]);
+const PROGRAMS = new Set(["tmux", "claude", "agy", "pick-model", "sessions", "model-runs", "memex", "job", "hosts", "drain"]);
 /** Shells, and the programs that run another program named in their arguments. */
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "nu", "pwsh", "env", "xargs", "nohup", "setsid", "timeout", "nice", "stdbuf", "sudo"]);
 
@@ -28,6 +28,16 @@ export function harnessProblems(seen: Seen, store: string): string[] {
  */
 export function toolProblems(seen: Seen, store: string, given: string[], jarvis?: JarvisConfig): string[] {
 	return [...writeProblems(seen, store), ...seen.launches.flatMap((l) => (path.basename(l.program) === "ssh" && !l.shell ? mailboxProblems(l.args, given, jarvis) : launchProblems(l, given)))];
+}
+
+/** What the hypervisor's pi signs in with and is configured by. */
+export const SIGN_IN = ["PI_CODING_AGENT_DIR", "PI_CACHE_RETENTION", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_API_KEY"];
+
+/** What bash may not do itself: anything but hand its one command to mx's `job`, without the hypervisor's sign-in. What the command does is the model's to answer for (ADR 0007). */
+export function bashProblems(seen: Seen, store: string, command: string): string[] {
+	const underJob = ({ program, args, shell }: Launch) =>
+		!shell && path.basename(program) === "job" && args[0] === "call" && /^[a-z0-9]+-[0-9a-f]{6}$/.test(args[1]) && args.slice(-5).join("\0") === [command, "--", "bash", "-c", command].join("\0");
+	return [...writeProblems(seen, store), ...seen.launches.filter((l) => !underJob(l)).map((l) => `started ${commandLine(l)}`), ...seen.launches.flatMap(({ env = {} }) => SIGN_IN.filter((name) => name in env)).map((name) => `handed on ${name}`)];
 }
 
 /** Every string leaf of a tool's arguments long enough not to turn up in a fixed command by chance. */
@@ -59,6 +69,7 @@ function launchProblems(launch: Launch, given: string[]): string[] {
 	if (program === "sessions") return sessionsProblems(launch.args);
 	if (program === "model-runs") return MODEL_RUN.test(launch.args.join(" ")) ? [] : [`${commandLine(launch)}: not a run a tool may start`];
 	if (program === "job") return jobProblems(launch.args);
+	if (program === "hosts") return launch.args.join(" ") === "view" ? [] : [`${commandLine(launch)}: a tool may only look at the machines`];
 	if (program === "drain") return drainProblems(launch.args);
 	return [];
 }
@@ -186,7 +197,7 @@ const CLAUDE_COMMANDS = new Set(["agents", "--version", "-v", "--help", "-h"]);
 // Flags that change what a session may do beside the permission mode.
 const UNGUARDED = /^--(dangerously-skip-permissions|allow-dangerously-skip-permissions|allowedTools|allowed-tools|settings|permission-prompt-tool)(=|$)/;
 
-/** A session runs in the permission mode mx's adapter gives it, held by the policy in its instructions (ADR 0004), and nothing else changes what it may do. */
+/** A session runs in the permission mode mx's adapter gives it, held by the policy in its instructions (ADR 0007), and nothing else changes what it may do. */
 function claudeProblems(args: string[]): string[] {
 	if (CLAUDE_COMMANDS.has(args[0])) return [];
 	const problems = args.filter((arg) => UNGUARDED.test(arg)).map((arg) => `claude ${arg}: changes what the session may do`);

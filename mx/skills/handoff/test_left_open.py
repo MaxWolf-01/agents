@@ -10,7 +10,9 @@ What `job` and `dispatch` answer are stand-ins in the shapes they print.
 The oracle is the first two criteria of the ticket a-pickup-brings-what-was-left-open, each expected value written out by hand.
 """
 
+import html
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -227,6 +229,26 @@ def column(directory: Path) -> str:
     return page[page.index('<section class="tasks"'):page.index('id="column-title"')]
 
 
+def test_what_was_left_open_stays_on_its_page_while_a_program_with_no_pages_has_the_session_and_goes_to_the_next_page(
+    session: Session, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    before = session(OLD, ASKED)
+    monkeypatch.setenv("XDG_STATE_HOME", str(home.parent / "state"))
+    of_pi = home.parent / "state/mx/pi/session-pages" / NEW
+    of_pi.mkdir(parents=True)
+    (of_pi / "previous").write_text(f"{OLD}\n")
+    with monkeypatch.context() as patch:
+        patch.delenv("CLAUDE_CODE_SESSION_ID")
+        for name, value in {"PI_SESSION_ID": NEW, "PI_CODING_AGENT": "true", "MX_PI_PID": str(os.getpid())}.items():
+            patch.setenv(name, value)
+        printed, record = pickup.brings(f"---\nsession: {OLD}\n---\n\n# Next\n", no_runs)
+    assert "- Q3 **Which bank first?**" in printed and record is None
+    assert waiting(before) == ["Q3", "Q4", "A1", "A2"]
+    later = session(NEXT, previous=NEW)
+    assert put_on_page(left_open(NEW, no_runs)) is not None
+    assert (waiting(later), waiting(before)) == (["Q3", "Q4", "A1", "A2"], [])
+    assert re.findall(r'data-from="([^"]+)"', column(later)) == [OLD], "what was staged there is fetched past the program with no pages"
+
+
 def test_what_was_taken_over_waits_on_the_new_page_alone_and_the_page_before_says_where_it_went(session: Session) -> None:
     before = session(OLD, ASKED, plan=PLAN)
     assert "Went on" not in column(before)
@@ -255,6 +277,18 @@ def test_the_page_before_follows_a_question_to_the_page_that_holds_it_now(sessio
     (first / "previous").write_text(f"{NEXT}\n")
     (first / "turns" / "00.md").write_text("---\ndate: 2026-12-22\n---\n\n# Carried over\n\n## Questions\n\n- [Q9] **And then?**\n  - (a) this\n  - (b) that\n")
     assert waiting(first) == ["Q9"], "a session resumed on the handoff of a later one is no loop"
+
+
+def test_a_page_names_each_page_before_it_that_held_what_it_took_over(session: Session) -> None:
+    session(OLD, ASKED)
+    second = session(NEW, previous=OLD)
+    put_on_page(left_open(OLD, no_runs))
+    (second / "turns" / "01.md").write_text(ASKED_LATER)
+    third = session(NEXT, previous=NEW)
+    put_on_page(left_open(NEW, no_runs))
+    named = {before: json.loads(html.unescape(handles)) for before, handles in re.findall(r'data-from="([^"]+)" data-handles="([^"]+)"', column(third))}
+    assert {before: sorted(handles) for before, handles in named.items()} == {
+        NEW: ["A1", "A2", "Q3", "Q4", "Q5"], OLD: ["A1", "A2", "Q3", "Q4"]}, "Q5 was first asked in the second"
 
 
 def test_a_second_session_on_the_same_handoff_gets_what_no_page_holds_yet(session: Session) -> None:

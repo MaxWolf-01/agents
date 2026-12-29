@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import tracker as tr
+from ticket_files import indexed
 from history import InMemory, commit_of, merge_base
 
 ROOT = Path("/lamp")  # no check opens it
@@ -83,7 +84,7 @@ class Project:
 
     @property
     def tracker(self) -> tr.Tracker:
-        return replace(tr.indexed(self.tickets, self.texts), code=self.code, agent=self.agent,
+        return replace(indexed(self.tickets, self.texts), code=self.code, agent=self.agent,
                        repos_toml=self.repos_toml, repo_at=self.listed.get)
 
     def lists(self, name: str, path: str, integration: str = "") -> InMemory:
@@ -166,10 +167,19 @@ class Project:
             return after
         return self.write(bring) or why[0]
 
-    def land(self, slug: str, merge: bool = False, accepting: bool = False, dry_run: bool = False) -> tr.Landing:
-        """The landing, written; it raises its refusal."""
+    def merging_own(self, meanwhile: Callable[[], object]) -> Callable[[str], tr.Tracker]:
+        """Lands a round's agent branch, `meanwhile` run before the tracker is read again."""
+        def merge_own(own: str) -> tr.Tracker:
+            merge_agent(self.agent, own)
+            meanwhile()
+            return self.tracker
+        return merge_own
+
+    def land(self, slug: str, merge: bool = False, accepting: bool = False, dry_run: bool = False,
+             meanwhile: Callable[[], object] = lambda: None) -> tr.Landing:
+        """The landing, written, `meanwhile` run while its agent branch merges; it raises its refusal."""
         tracker = self.tracker
-        made = tr.landing(tracker.ticket(slug), tracker, self.told.append, merge, accepting, None if dry_run else merge_agent)
+        made = tr.landing(tracker.ticket(slug), tracker, self.told.append, merge, accepting, None if dry_run else self.merging_own(meanwhile))
         if not dry_run:
             self.texts[made.after.path] = made.after.text
         return made
@@ -178,11 +188,7 @@ class Project:
         """The accept of a parent ticket, written, `meanwhile` run while its own agent branch merges; it
         raises its refusal."""
         tracker = self.tracker
-        def merge_own(own: str) -> tr.Tracker:
-            merge_agent(self.agent, own)
-            meanwhile()
-            return self.tracker
-        taken = tr.ruled_whole(tracker.ticket(slug), tracker, merge_own, self.told.append)
+        taken = tr.ruled_whole(tracker.ticket(slug), tracker, self.merging_own(meanwhile), self.told.append)
         self.texts |= {one.path: one.text for one in taken}
         return taken
 

@@ -8,7 +8,7 @@ import re
 import time
 from collections.abc import Callable
 
-from base_harness import STYLE, NotTaken, Tmux, Typist, began, holds, own_tmux
+from base_harness import STYLE, NotTaken, Tmux, Typist, began, holds, own_tmux, pane_started_in
 from claude import homes
 from claude_sessions import pane_of, registry_entries
 
@@ -41,7 +41,7 @@ class Terminal(Typist):
             why = "" if pane else f"no tmux pane holds the session's process {pid}"
             return pane, next((p for p in running if int(p["pid"]) == pid), {}), why
         for p in (p for p in running if str(p["sessionId"]) == session):
-            if (named := pane_of(p)) and holds(named, int(p["pid"]), self.tmux):
+            if (named := pane_named(p)) and holds(named, int(p["pid"]), self.tmux):
                 return named, p, ""
         ended = f"process {pid} has ended, and " if pid else ""
         return "", {}, f"{ended}no tmux pane holds session {session or '(none recorded)'}"
@@ -64,7 +64,7 @@ class Terminal(Typist):
         it. Enter goes once more where the line is still there and the session still idle, right before, so it cannot
         land on a permission prompt, which only a running turn opens; a second that is lost too is said, not reported
         as sent. A pane showing no input box (an unknown layout, a program other than Claude Code) is typed into
-        unchecked."""
+        unchecked, as is one too low for the box with the text in it; one whose box stays as it was gets no Enter."""
         with self.typing:
             return self.pasted(pane, text)
 
@@ -81,7 +81,11 @@ class Terminal(Typist):
                 return failed
             if images:
                 self.settle(pane, shown)
-        shows = self.box_until(pane, lambda box: box not in (None, before, ["❯"]))  # a box drawn only once its prompt starts too
+        shown = lambda box: box not in (None, before, ["❯"])  # a box drawn only once its prompt starts too
+        if not (shows := self.box_until(pane, shown)) and before is not None:
+            if not self.box_until(pane, lambda box: box not in (before, ["❯"]), late=True):
+                return NotTaken(f"typed into tmux pane {pane}, but its input box does not show it")
+            shows = shown(prompt_box(self.screen(pane)))
         return self.entered(pane, self.held(pane) if shows else None, 2)
 
     def entered(self, pane: str, typed: str | None, presses: int) -> str:
@@ -92,10 +96,12 @@ class Terminal(Typist):
         for pressed in range(1, presses + 1):
             if failed := self.press_enter(pane):
                 return failed
-            if typed is None or self.box_until(pane, taken) or taken(prompt_box(self.screen(pane))):
+            if typed is None or self.box_until(pane, taken):
                 return ""
             if not self.idle_in(pane):
                 break
+        if self.box_until(pane, taken, late=True):
+            return ""
         return NotTaken(f"typed into tmux pane {pane}, but Claude Code did not take it after Enter was pressed {pressed} "
                         "time(s); it waits in the session's input box")
 
@@ -121,11 +127,11 @@ class Terminal(Typist):
 
     def idle_in(self, pane: str) -> bool:
         """A session the registry places in the pane is idle: no turn of its runs, so no permission prompt is open."""
-        return any(pane_of(p) == pane and p.get("status") in ("idle", "shell") for p in processes())
+        return any(p.get("status") in ("idle", "shell") and pane_named(p) == pane for p in processes())
 
-    def box_until(self, pane: str, done: Callable[[list[str] | None], bool]) -> bool:
+    def box_until(self, pane: str, done: Callable[[list[str] | None], bool], late: bool = False) -> bool:
         """Whether `done` came to hold in time for the pane's input box, None where it shows none."""
-        return self.until(lambda: done(prompt_box(self.screen(pane))))
+        return self.until(lambda: done(prompt_box(self.screen(pane))), late)
 
     def settle(self, pane: str, shown: str) -> None:
         """Wait until the pane shows something other than `shown`, without PASTING, and has stayed the same for SETTLED
@@ -159,6 +165,11 @@ def processes() -> list[dict]:
     """Every running process's entry in Claude Code's registry."""
     return [entry for home in dict.fromkeys(homes()) for entry in registry_entries(home)
             if runs(int(entry["pid"]), str(entry.get("procStart") or "") or None)]
+
+
+def pane_named(entry: dict) -> str:
+    """The pane the entry names, else the one its process's environment does."""
+    return pane_of(entry) or pane_started_in(int(entry["pid"]))
 
 
 def runs(pid: int, started: str | None) -> bool:

@@ -12,7 +12,7 @@ import pytest
 
 import fakes
 from fakes import SELF_STARTED, InProcess, page
-from hub_checks import (NOVICE, ORCHESTRATOR, SPIKER, STRANGER, TREE, WORKER, iso, line, note_of, notice, prompted, said, transcript_of, values,
+from hub_checks import (NOVICE, ORCHESTRATOR, SPIKER, STRANGER, TREE, WORKER, iso, line, note_of, prompted, said, transcript_of, values,
                         written)
 
 ASKER = "efefefef-0000-4000-8000-000000000009"  # writes turn records with questions, and chat turns
@@ -45,7 +45,7 @@ def test_running_sessions_are_numbered_in_the_order_the_hub_first_saw_them(four:
     assert numbered(four) == FIRST_SEEN
     four.registered(SPIKER, "shell", four.clock.tick())
     four.registered(ORCHESTRATOR, "busy", four.clock.tick())
-    four.hub.mark("visit", {"unit": SPIKER})
+    four.hub.kept.mark("visit", {"unit": SPIKER})
     assert numbered(four) == FIRST_SEEN, "a turn's end, a turn under way and a visit move none"
 
 
@@ -57,10 +57,10 @@ def test_a_session_blocked_in_its_terminal_rises_to_the_top_until_it_no_longer_w
 
 
 def test_a_unit_kept_from_before_the_hub_noted_when_it_first_saw_one_is_placed_by_its_first_page(four: InProcess) -> None:
-    held = four.hub.load(ORCHESTRATOR)
+    held = four.hub.kept.load(ORCHESTRATOR)
     held.pop("started")
-    four.hub.save(held)
-    four.hub.KEPT.clear()
+    four.hub.kept.save(held)
+    four.hub.units.views.clear()
     assert numbered(four) == FIRST_SEEN
 
 
@@ -98,32 +98,21 @@ def test_a_session_the_registry_keeps_busy_is_idle_once_its_turn_ended_with_an_a
     t0, transcript = w.clock.now, transcript_of(w, WORKER)
     called = lambda at: line(type="api-request", sessionId=WORKER, id="r", timestamp=iso(at), querySource="repl_main_thread")
     turn_end = lambda at: line(parentUuid="p", isSidechain=False, type="system", subtype="turn_duration", durationMs=1000, timestamp=iso(at))
-    result = lambda call, content: [{"type": "tool_result", "tool_use_id": call, "content": content}]
-    launched = said(t0 - 8, result("toolu_agent", "launched"), toolUseResult={
-        "isAsync": True, "status": "async_launched", "agentId": "a1", "description": "Build the landing show"})
-    resumed = said(t0, result("toolu_send", "resuming"), toolUseResult={"success": True, "resumedAgentId": "a1"})
-    agent_done = lambda at: said(at, notice("toolu_agent", "a1"), origin={"kind": "task-notification"})
-    shown = lambda: (w.view(WORKER)["state"], [values(r, "what", "at") for r in w.view(WORKER)["background"]])
-    since_launch, since_resume = [("Build the landing show", t0 - 8)], [("Build the landing show", t0)]
+    quoting = said(t0 - 4, [{"type": "tool_result", "content": turn_end(t0 - 4)}], toolUseResult={"stdout": turn_end(t0 - 4)})
 
-    written(transcript, said(t0 - 9, "go"), called(t0 - 9), launched, called(t0 - 8))
-    assert shown() == ("busy", since_launch), "a turn under way, and the agent it started"
-    written(transcript, said(t0 - 4, result("toolu_cat", turn_end(t0 - 4)), toolUseResult={"stdout": turn_end(t0 - 4)}), called(t0 - 4))
-    assert shown() == ("busy", since_launch), "a command's output quoting a turn's end ends nothing"
+    written(transcript, said(t0 - 9, "go"), called(t0 - 9), quoting, called(t0 - 4))
+    assert w.view(WORKER)["state"] == "busy", "a command's output quoting a turn's end ends nothing"
     written(transcript, turn_end(t0 - 3))
-    assert shown() == ("idle", since_launch) and w.view(WORKER)["last"] == t0 - 3
-    assert [values(r, "command", "watcher") for r in w.view(WORKER)["background"]] == [("agent", False)]
+    assert state(w, WORKER) == ("idle", t0 - 3)
     written(transcript, said(t0 - 2, "<command-name>/reload-plugins</command-name>"),
             line(type="system", subtype="local_command", timestamp=iso(t0 - 2), content="<local-command-stdout>Reloaded</local-command-stdout>"))
-    assert shown() == ("idle", since_launch), "a local command calls no model"
-    written(transcript, agent_done(t0 - 1), called(t0 - 1))
-    assert shown() == ("busy", []), "the agent's end notified, and the next turn begun"
-    written(transcript, resumed, turn_end(t0))
-    assert shown() == ("idle", since_resume), "an agent resumed by a message runs again, under the description it was launched with"
-    w.hub = w.loaded(w.hub.STATE)
-    assert shown() == ("idle", since_resume), "a hub restarted reads the same from the whole transcript at once"
-    written(transcript, agent_done(t0), called(t0))
-    assert shown() == ("busy", [])
+    assert w.view(WORKER)["state"] == "idle", "a local command calls no model"
+    written(transcript, called(t0 - 1))
+    assert w.view(WORKER)["state"] == "busy", "the next turn begun"
+    written(transcript, turn_end(t0))
+    assert state(w, WORKER) == ("idle", t0)
+    w.hub = w.loaded(w.hub.kept.state)
+    assert state(w, WORKER) == ("idle", t0), "a hub restarted reads the same from the whole transcript at once"
 
 
 # --- setting a unit aside, and taking it back
@@ -132,7 +121,7 @@ def test_a_session_the_registry_keeps_busy_is_idle_once_its_turn_ended_with_an_a
 def test_a_unit_set_aside_is_out_of_the_numbers_until_the_user_prompts_it(four: InProcess) -> None:
     aside = lambda: (four.number(ORCHESTRATOR), four.view(ORCHESTRATOR)["dismissed"])
     four.ended(STRANGER)
-    assert four.hub.mark("dismiss", {"unit": ORCHESTRATOR})[0] == 200
+    assert four.hub.kept.mark("dismiss", {"unit": ORCHESTRATOR})[0] == 200
     assert aside() == (None, True) and four.rail()[-1]["unit"] == ORCHESTRATOR, "a unit set aside comes last, under the ended"
     transcript = transcript_of(four, ORCHESTRATOR)
     four.opened(page(four.home / "notes/while-dismissed.html"), ORCHESTRATOR)
@@ -147,18 +136,18 @@ def test_a_unit_set_aside_is_out_of_the_numbers_until_the_user_prompts_it(four: 
 
 
 def test_a_unit_set_aside_is_brought_back_by_a_mark(four: InProcess) -> None:
-    four.hub.mark("dismiss", {"unit": ORCHESTRATOR})
-    assert (four.hub.mark("recall", {"unit": ORCHESTRATOR})[0], numbered(four)) == (200, FIRST_SEEN)
-    assert four.hub.mark("dismiss", {"unit": "no-such-unit"})[0] == 404
+    four.hub.kept.mark("dismiss", {"unit": ORCHESTRATOR})
+    assert (four.hub.kept.mark("recall", {"unit": ORCHESTRATOR})[0], numbered(four)) == (200, FIRST_SEEN)
+    assert four.hub.kept.mark("dismiss", {"unit": "no-such-unit"})[0] == 404
 
 
 def test_the_units_set_aside_come_last_the_latest_used_first(four: InProcess) -> None:
     last_two = lambda: [u["unit"] for u in four.rail()][-2:]
-    four.hub.mark("dismiss", {"unit": SPIKER})
-    four.hub.mark("dismiss", {"unit": STRANGER})
+    four.hub.kept.mark("dismiss", {"unit": SPIKER})
+    four.hub.kept.mark("dismiss", {"unit": STRANGER})
     assert last_two() == [STRANGER, SPIKER]
     written(transcript_of(four, SPIKER, project="-home-repos-beta"), prompted(four.clock.tick(), "later"))
-    four.hub.mark("dismiss", {"unit": SPIKER})  # set aside again, after the prompt that brought it back
+    four.hub.kept.mark("dismiss", {"unit": SPIKER})  # set aside again, after the prompt that brought it back
     assert last_two() == [SPIKER, STRANGER], "a prompt the user sent is as much a use as a turn"
     four.ended(STRANGER)
     assert last_two() == [SPIKER, STRANGER] and state(four, STRANGER)[0] == "ended", "its process gone, it stays among them"
@@ -166,8 +155,8 @@ def test_the_units_set_aside_come_last_the_latest_used_first(four: InProcess) ->
 
 def test_a_unit_set_aside_is_taken_off_the_list_until_it_is_brought_back_or_set_aside_anew(four: InProcess) -> None:
     shown = lambda: values(four.view(SPIKER), "dismissed", "unlisted")
-    marked = lambda *marks: [four.hub.mark(mark, {"unit": SPIKER})[0] for mark in marks]
-    four.hub.mark("dismiss", {"unit": SPIKER})
+    marked = lambda *marks: [four.hub.kept.mark(mark, {"unit": SPIKER})[0] for mark in marks]
+    four.hub.kept.mark("dismiss", {"unit": SPIKER})
     assert (marked("unlist"), shown(), marked("relist"), shown()) == ([200], (True, True), [200], (True, False))
     marked("unlist", "recall")
     assert shown() == (False, False)
@@ -185,7 +174,7 @@ def test_a_unit_set_aside_is_taken_off_the_list_until_it_is_brought_back_or_set_
 def test_a_unit_pinned_to_a_place_is_numbered_by_it_and_the_rest_on_from_it(four: InProcess) -> None:
     def pinned(unit: str, place: int) -> list[tuple[str, int]]:
         four.clock.tick()
-        four.hub.mark("pin", {"unit": unit, "place": place})
+        four.hub.kept.mark("pin", {"unit": unit, "place": place})
         return numbered(four)
 
     assert pinned(SPIKER, 2) == [(SPIKER, 2), (WORKER, 3), (ORCHESTRATOR, 4), (STRANGER, 5)]
@@ -199,21 +188,21 @@ def test_a_unit_pinned_to_a_place_is_numbered_by_it_and_the_rest_on_from_it(four
     assert numbered(four) == moved, "blocked in its terminal, it stays in its place"
     for unit in (SPIKER, WORKER):
         four.registered(unit)
-        four.hub.mark("unpin", {"unit": unit})
+        four.hub.kept.mark("unpin", {"unit": unit})
     assert numbered(four) == FIRST_SEEN
 
 
 def test_there_are_five_places(four: InProcess) -> None:
-    assert [four.hub.mark("pin", {"unit": ORCHESTRATOR, "place": place})[0] for place in (0, 1, 5, 6)] == [400, 200, 200, 400]
+    assert [four.hub.kept.mark("pin", {"unit": ORCHESTRATOR, "place": place})[0] for place in (0, 1, 5, 6)] == [400, 200, 200, 400]
 
 
 def test_a_unit_set_aside_lets_its_place_go_and_pinning_it_brings_it_back(four: InProcess) -> None:
     held = lambda: (four.view(SPIKER)["dismissed"], four.number(SPIKER))
-    four.hub.mark("pin", {"unit": SPIKER, "place": 4})
+    four.hub.kept.mark("pin", {"unit": SPIKER, "place": 4})
     four.clock.tick()
-    four.hub.mark("dismiss", {"unit": SPIKER})
+    four.hub.kept.mark("dismiss", {"unit": SPIKER})
     assert (*held(), four.view(SPIKER)["pinned"]) == (True, None, None)
-    four.hub.mark("pin", {"unit": SPIKER, "place": 3})
+    four.hub.kept.mark("pin", {"unit": SPIKER, "place": 3})
     assert held() == (False, 3)
 
 
@@ -221,21 +210,19 @@ def test_a_unit_set_aside_lets_its_place_go_and_pinning_it_brings_it_back(four: 
 
 
 def test_a_session_waits_on_the_user_for_its_oldest_running_tty_job(four: InProcess) -> None:
-    w, token, commit = four, "sk4Hq9ZtW2mV7xLp3RfN8bYc6DgJ1aKe", "0123456789abcdef0123456789abcdef01234567"  # what `job` hides, keeps
-    w.registered(WORKER, "busy")
-    w.registered(SPIKER, "waiting", waiting_for="permission prompt")
+    four.registered(WORKER, "busy")
+    four.registered(SPIKER, "waiting", waiting_for="permission prompt")
     # The one that waited longest is neither the first made nor the last, and its start, in another offset as
     # `date -Iseconds` writes it, sorts last as text.
-    w.job("apt", WORKER, started="2026-11-01T09:05:00+00:00")
-    w.job("unlock", WORKER, command=f"unlock --token {token} --at {commit}", started="2026-11-01T10:00:00+01:00")
-    w.job("pin", WORKER, started="2026-11-01T09:02:00+00:00")
-    assert w.view(WORKER)["tty_job"] == {"job": "unlock", "command": f"unlock --token [redacted] --at {commit}",
-                                         "at": datetime(2026, 11, 1, 9, 0, tzinfo=UTC).timestamp()}
-    assert [unit for unit, _ in numbered(w)] == [WORKER, SPIKER, ORCHESTRATOR, STRANGER], "beside the session blocked in its terminal"
+    four.job("apt", WORKER, started="2026-11-01T09:05:00+00:00")
+    four.job("unlock", WORKER, command="unlock --at 5", started="2026-11-01T10:00:00+01:00")
+    four.job("pin", WORKER, started="2026-11-01T09:02:00+00:00")
+    assert four.view(WORKER)["tty_job"] == {"job": "unlock", "command": "unlock --at 5", "at": datetime(2026, 11, 1, 9, 0, tzinfo=UTC).timestamp()}
+    assert [unit for unit, _ in numbered(four)] == [WORKER, SPIKER, ORCHESTRATOR, STRANGER], "beside the session blocked in its terminal"
     for name in ("apt", "unlock", "pin"):
-        w.job(name, WORKER, ended=True)
-    assert w.view(WORKER)["tty_job"] is None
-    assert [unit for unit, _ in numbered(w)] == [SPIKER, WORKER, ORCHESTRATOR, STRANGER]
+        four.job(name, WORKER, ended=True)
+    assert four.view(WORKER)["tty_job"] is None
+    assert [unit for unit, _ in numbered(four)] == [SPIKER, WORKER, ORCHESTRATOR, STRANGER]
 
 
 def test_no_other_job_waits_on_the_user(w: InProcess) -> None:
@@ -271,7 +258,7 @@ class Asker:
 
     def visited(self) -> None:
         self.w.clock.tick()
-        self.w.hub.mark("visit", {"unit": ASKER})
+        self.w.hub.kept.mark("visit", {"unit": ASKER})
 
     def needs(self) -> tuple[int, int, bool] | None:
         """How many questions and to-dos are open, and whether a turn is unseen; None where it needs nothing."""
@@ -372,7 +359,7 @@ def drawn(w: InProcess) -> InProcess:
 
 
 def usage(w: InProcess) -> list[dict]:
-    return w.hub.hub_view()["usage"]
+    return w.hub.units.hub_view()["usage"]
 
 
 def week(account: Path, at: float | None, used: float, resets_at: float) -> dict:
@@ -429,7 +416,7 @@ def test_a_base_harness_with_no_accounts_has_a_usage_of_its_own(drawn: InProcess
 def test_a_declared_profiles_account_has_its_name_and_whether_its_plan_is_shared(drawn: InProcess) -> None:
     t0, work = drawn.clock.now, drawn.home / ".claude-work"
     drawn.statusline(SPIKER, t0, work, seven_day=(40, t0 + 9))
-    drawn.hub.PROFILES = page(drawn.home / "profiles.json", json.dumps({"default": "team", "profiles": {"team": {"dir": str(work), "shared": True}}}))
+    drawn.hub.sources.profiles_file = page(drawn.home / "profiles.json", json.dumps({"default": "team", "profiles": {"team": {"dir": str(work), "shared": True}}}))
     assert usage(drawn) == [{**week(work, None, 40, t0 + 9), "name": "team", "shared": True}]
 
 

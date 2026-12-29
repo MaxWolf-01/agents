@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pytest", "hypothesis", "tyro", "pyyaml", "markdown", "markdown-it-py[linkify]"]
+# dependencies = ["pytest", "hypothesis", "tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
 """Checks for the tracker command. Run: pytest test_tracker.py
 
@@ -40,8 +40,11 @@ import pytest
 from hypothesis import HealthCheck, example, given, settings, strategies as st
 
 import dispatch
+import forked
 import in_step
+import ticket_files
 import tracker as tr
+import tracker_data
 from history import InMemory, reached
 from project_checks import TODAY, Project, built, commit, merged, refused, ticket_text
 
@@ -75,12 +78,12 @@ class Run:
         return self.out + self.err
 
 
-def run(at: Path, *argv: str, given: str = "") -> Run:
+def run(at: Path, *argv: str, given: str | bytes = "") -> Run:
     """The command line, run in `at`: the tracker is found from the working directory, as it is for
     an agent typing this in the repo."""
     out, err, before, stdin = io.StringIO(), io.StringIO(), Path.cwd(), sys.stdin
     os.chdir(at)
-    sys.stdin = io.StringIO(given)
+    sys.stdin = io.TextIOWrapper(io.BytesIO(given if isinstance(given, bytes) else given.encode()))
     try:
         with redirect_stdout(out), redirect_stderr(err):
             code = tr.cli(argv)
@@ -233,6 +236,15 @@ def test_a_ruling_that_is_no_bullet_of_its_own_is_refused_rather_than_read_as_th
     assert "a ruling is `- Ruled <date>: the answer`, under its question" in read
 
 
+@pytest.mark.parametrize("answer", ["The first.\n\nBut only on Linux.", "Both:\n- the first\n- the second", "The first.\n\n## Notes\n\nAs said."])
+def test_an_answer_of_several_lines_is_read_back_whole(lamp: Project, answer: str) -> None:
+    lamp.ticket("one-flow", "## Questions\n\n- [D1] **Which way?** Its detail.\n- [D2] **And then?** Its detail.\n\n## Notes\n\nKept.")
+    assert lamp.rule("one-flow", "D1", answer) == ""
+    after = lamp.tracker.ticket("one-flow")
+    assert [(one.tag, one.answer) for one in after.questions] == [("D1", " ".join(answer.split())), ("D2", "")]
+    assert [one.heading for one in after.sections] == ["Brief", "Questions", "Notes"]
+
+
 def test_a_ruling_bulleted_under_its_question_answers_it(lamp: Project) -> None:
     """The shape every ticket in the tracker writes, and what `tracker rule` writes: the refusal
     above holds only for the ones that are no bullet."""
@@ -317,6 +329,44 @@ def test_a_refused_field_is_named_on_its_line_past_a_list_written_as_one_item_pe
     path = lamp.ticket("one-flow")
     lamp.texts[path] = "---\nstatus: open\nrepos:\n  - skilltree\npriority: 1\nsize: M\nparent: map-columns\n---\n\n# One flow\n\n## Brief\n\nWhat one-flow is, cold.\n"
     assert f"{path}:7: `parent: map-columns` names no ticket" in lamp.check(path)
+
+
+def test_a_write_replaces_a_list_written_as_one_item_per_line_whole(lamp: Project) -> None:
+    lamp.ticket("map-columns")
+    lamp.ticket("parse-rows")
+    path = lamp.ticket("one-flow")
+    lamp.texts[path] = lamp.texts[path].replace("priority: 1\n", "blocked-by:\n  - map-columns\n  - parse-rows\n# as triaged\npriority: 1\n")
+    (unblocked,) = tr.dropped(lamp.tracker.ticket("map-columns"), lamp.tracker)
+    assert unblocked.refusals == [] and unblocked.blocked_by == ["parse-rows"]
+    assert lamp.set("one-flow", "blocked-by=") == "" and lamp.tracker.ticket("one-flow").blocked_by == []
+    assert "# as triaged\npriority: 1\n" in lamp.text("one-flow")
+
+
+def test_a_date_no_calendar_has_is_refused_at_the_ticket_that_writes_it(lamp: Project) -> None:
+    path = lamp.ticket("one-flow", unseen="2026-13-45")
+    assert f"{path}:1: frontmatter is not YAML, month must be in 1..12" in lamp.check(path)
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_byte_that_is_no_utf_8_is_refused_at_its_line_and_survives_a_write(tickets: Path, repo: Path) -> None:
+    path = ticket(tickets, "one-flow")
+    path.write_bytes(path.read_bytes() + b"A caf\xe9.\n")
+    git(repo, "add", "-A")
+    refusal = f"{path}:{len(path.read_bytes().splitlines())}: this line holds a byte that is no UTF-8"
+    for reader in (["check"], ["check", str(path)], ["data"], ["data", str(path)]):
+        said = run(repo, *reader)
+        assert said.code == 1 and refusal in said.said, said.said
+    assert run(repo, "set", "one-flow", "priority=2").code == 0
+    assert path.read_bytes().endswith(b"A caf\xe9.\n") and b"priority: 2" in path.read_bytes()
+
+
+def test_a_field_written_twice_is_set_once(lamp: Project) -> None:
+    """YAML reads the last of the two, which a merge of two branches that each added the field leaves."""
+    path = lamp.ticket("one-flow", unseen="true")
+    lamp.texts[path] = lamp.texts[path].replace("unseen: true\n", "unseen: true\npriority: 3\n")
+    assert lamp.set("one-flow", "priority=2") == "" and lamp.tracker.ticket("one-flow").meta["priority"] == 2
+    assert lamp.text("one-flow").count("priority:") == 1
 
 
 def test_a_parent_that_closes_a_cycle_is_refused(lamp: Project) -> None:
@@ -447,6 +497,16 @@ def test_the_check_reads_the_staged_text_and_not_the_worktrees(tickets: Path, re
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
+def test_the_check_answers_for_a_staged_ticket_whose_name_is_not_ascii(tickets: Path, repo: Path) -> None:
+    """Every reader refuses the whole tracker for such a file, so the commit that brings it is refused."""
+    ticket(tickets, "größe")
+    git(repo, "add", "-A")
+    said = run(repo, "check")
+    assert said.code == 1 and "`größe.md` is no slug" in said.out, said.said
+
+
+@pytest.mark.starts_process
 def test_the_commit_hook_blocks_a_commit_that_stages_a_ticket_no_reader_can_read(tickets: Path, repo: Path) -> None:
     assert run(repo, "hook").code == 0
     hook = repo / ".git" / "hooks" / "pre-commit"
@@ -574,6 +634,13 @@ Addressed: C1, C4
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_ticket_on_stdin_that_is_no_utf_8_is_refused_by_its_line(repo: Path) -> None:
+    said = run(repo, "data", "-", "--called", "tickets/bad.md", given=b"---\nstatus: open\n---\n\xe9\n")
+    assert said.code != 0 and "tickets/bad.md:4: this line holds a byte that is no UTF-8" in said.err
+
+
+@pytest.mark.starts_process
 def test_a_ticket_on_stdin_is_read_the_same_way_as_one_on_disk(tickets: Path, repo: Path) -> None:
     """How a review page reads a build's assumptions: the ticket's own branch has them, the
     checkout does not. A path names a file, and the file names a tracker: the ancestry is read from
@@ -586,7 +653,9 @@ def test_a_ticket_on_stdin_is_read_the_same_way_as_one_on_disk(tickets: Path, re
     for read in (("data", "one-flow"), ("data", str(path))):
         said = json.loads(run(repo, *read).out)["tickets"][0]
         assert (said["assumptions"], said["ancestors"]) == (given["assumptions"], ["lamp-ui"]), read
-    assert [one["slug"] for one in json.loads(run(repo, "data").out)["tickets"]] == ["lamp-ui", "one-flow"]
+    whole = run(repo, "data")
+    assert [one["slug"] for one in json.loads(whole.out)["tickets"]] == ["lamp-ui", "one-flow"]
+    assert forked.run([tracker_data.__file__, "data"], cwd=repo, check=True).stdout == whole.out, "the hub's way to the same answer, with nothing changed since"
     missing = run(repo, "data", str(tickets / "nowhere.md"))
     assert missing.code == 1 and "nowhere.md" in missing.err and missing.out == "", missing.said
 
@@ -617,14 +686,14 @@ def test_a_ticket_filed_whole_from_the_command_line_reads_back_what_it_was_given
     ticket(tickets, "one-flow")
     brief = "The importer guesses each column's type.\n\n```\n## not a heading, in a block\n```\n"
     (repo / "criteria.md").write_text("- [ ] Each column's type is shown\n- [ ] A wrong guess can be changed\n")
-    said = run(repo, "new", "map-columns", "--priority", "3", "--size", "XL", "--status", "open", "--needs-user", "--blocked-by", "one-flow",
+    said = run(repo, "new", "map-columns", "--priority", "3", "--size", "XL", "--status", "open", "--needs-user", "--blocked-by", "one-flow", "--unchecked",
                "--title", "Map the CSV's columns", "--brief", "-", "--criteria", "criteria.md", given=brief)
     assert said == Run(0, f"{tickets / 'map-columns.md'}\n", said.err), said.said
     read = json.loads(run(repo, "data", "map-columns").out)["tickets"][0]
     assert (read["status"], read["priority"], read["size"]) == ("open", 3, "XL")
     assert read["needs-user"] is True and read["blocked-by"] == ["one-flow"]
     assert read["title"] == "Map the CSV's columns"
-    assert read["brief"] == " ".join(brief.split()), "the brief, as data joins its lines"
+    assert read["brief"] == " ".join([*brief.split(), tr.UNCHECKED]), "the brief, as data joins its lines"
     assert [(c["text"], c["met"]) for c in read["criteria"]] == [
         ("Each column's type is shown", False), ("A wrong guess can be changed", False)]
     filed = (tickets / "map-columns.md").read_text()
@@ -656,6 +725,16 @@ def test_every_status_transition_the_tracker_defines_is_accepted_and_every_other
                 rule = said.split(f"{slug} {before} → {after}: ")[1]
                 assert len(rule.split()) > 6, f"the rule that forbids it is named: {said}"
             assert lamp.get(slug, "status") == (after if allowed else before)
+
+
+def test_a_ticket_nobody_has_looked_at_is_on_the_frontier_and_refused_a_claim_until_its_line_is_out(lamp: Project) -> None:
+    lamp.ticket("one-flow", f"## Brief\n\nThe lamp has a name.\n\n{tr.UNCHECKED}\n", status="open")
+    assert "one-flow" in lamp.frontier()[0], "it is not held back"
+    said = lamp.set("one-flow", "status=claimed")
+    assert "nobody has looked yet" in said and "`tracker drop`" in said and lamp.get("one-flow", "status") == "open"
+    assert lamp.set("one-flow", "priority=2") == ""
+    lamp.ticket("one-flow", "## Brief\n\nThe lamp has a name.\n", status="open")
+    assert lamp.set("one-flow", "status=claimed") == ""
 
 
 def test_done_waits_for_the_merge_of_what_the_ticket_built(lamp: Project) -> None:
@@ -1102,7 +1181,7 @@ SECOND_PARSER = re.compile(
 )
 PLUGIN = Path(tr.__file__).parents[2]
 # The parser and what checks it; everything else under mx/ goes through the command.
-OWNS_THE_PARSER = ("skills/tracker/tracker.py", "skills/tracker/test_tracker.py")
+OWNS_THE_PARSER = ("skills/tracker/ticket_files.py", "skills/tracker/test_tracker.py")
 
 
 @pytest.mark.starts_process
@@ -1563,6 +1642,19 @@ def test_a_done_child_stays_under_a_parent_that_closes_out(lamp: Project) -> Non
                                   "saved-views": "csv-import is being built on its branch csv-import, and its close-out reads every child"})
 
 
+def test_an_edge_reads_a_ticket_the_other_machine_filed_and_retired_before_a_sync_merged_it_in(lamp: Project) -> None:
+    """Neither side of that merge holds the file, so the side this checkout was on tells nothing of it."""
+    lamp.committed()
+    lamp.agent.tips["refs/heads/laptop"] = lamp.agent.tips["refs/heads/main"]
+    path = lamp.ticket("map-columns", status="done")
+    commit(lamp.agent, "file map-columns", {"tickets/map-columns.md": lamp.texts.pop(path)}, "laptop")
+    commit(lamp.agent, "retire map-columns", {"tickets/map-columns.md": None}, "laptop")
+    lamp.ticket("one-flow")
+    lamp.committed("this machine's own")
+    merged(lamp.agent, "laptop")
+    assert lamp.check(lamp.ticket("export-rows", **{"blocked-by": "[map-columns]"})) == ""
+
+
 def test_an_edge_reads_a_retired_ticket_only_where_it_was_done_and_only_as_a_blocker(lamp: Project) -> None:
     """A ticket deleted by hand while still open is no retired one, and a parent or a citation never
     names a retired ticket, since retire takes a ticket's tree and every citing tree with it."""
@@ -1596,6 +1688,69 @@ def test_a_finished_tree_never_committed_leaves_with_no_commit(tickets: Path, re
     said = run(repo, "retire")
     assert said.code == 0 and "csv-import stays: the user has not looked at csv-import" in said.out, said.said
     assert said.out.endswith("no finished tree to retire\n") and (tickets / "csv-import.md").exists()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_retire_removes_a_tracked_file_of_any_name_by_git(tickets: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Git keeps a tracked file, so it goes in the commit and none is taken for an untracked one, which
+    is moved to ~/logs, or deleted where a tracked source of its name redraws it."""
+    monkeypatch.setenv("HOME", str(repo / "home"))
+    ticket(tickets, "one-flow", status="done")
+    show = repo / "agent" / "show" / "one-flow"
+    show.mkdir(parents=True)
+    for name in ("größe.svg", "größe.mmd", "two words.txt"):
+        (show / name).write_text(name)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the tickets")
+    said = run(repo, "retire")
+    assert said.code == 0 and not show.exists() and not (repo / "home").exists(), said.said
+    assert git(repo, "status", "--porcelain") == "", "every removal is in the commit"
+    assert git(repo, "show", "HEAD~1:agent/show/one-flow/größe.svg") == "größe.svg"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_retire_during_a_merge_takes_nothing_out(tickets: Path, repo: Path) -> None:
+    ticket(tickets, "one-flow", status="done")
+
+    def commit(said: str) -> None:
+        (repo / "notes.txt").write_text(said)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", said)
+    commit("the tickets")
+    git(repo, "switch", "-q", "-c", "other")
+    commit("theirs")
+    git(repo, "switch", "-q", "-")
+    commit("ours")
+    subprocess.run(["git", "merge", "-q", "other"], cwd=repo, capture_output=True)
+    said = run(repo, "retire")
+    assert said.code == 1 and "a merge is underway" in said.err, said.said
+    assert git(repo, "status", "--porcelain").split() == ["UU", "notes.txt"]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_two_answers_recorded_at_once_are_both_kept(tickets: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second command starts while the first stands between its read and its write, and is given the
+    time to finish there, which it uses only where nothing keeps it out."""
+    path = ticket(tickets, "one-flow", "## Questions\n\n- [D1] **Which way?** Its detail.\n- [D2] **And then?** Its detail.\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the tickets")
+    second, save = [], tr.save
+
+    def meanwhile(*given: object) -> None:
+        second.append(subprocess.Popen([sys.executable, tr.__file__, "rule", "one-flow", "D2", "The second."], cwd=repo, stderr=subprocess.PIPE, text=True))
+        for line in second[0].stderr:
+            if "waiting for another tracker command" in line or "git commit" in line:
+                break
+        save(*given)
+    monkeypatch.setattr(tr, "save", meanwhile)
+    said = run(repo, "rule", "one-flow", "D1", "The first.")
+    second[0].communicate(timeout=60)
+    assert (said.code, second[0].returncode) == (0, 0), said.said
+    assert [one.answer for one in tr.read(path, path.read_text()).questions] == ["The first.", "The second."]
+    assert git(repo, "status", "--porcelain") == ""
 
 
 def test_a_new_ticket_cannot_take_a_retired_ones_slug(lamp: Project) -> None:
@@ -2070,7 +2225,7 @@ def test_the_repo_list_is_printed_one_repo_a_line_with_its_path_trunk_and_check(
 
 
 def test_a_listed_repo_at_a_home_relative_path_is_found_there() -> None:
-    assert tr.listed_path(Path("/lamp/agent/tickets"), {"path": "~/jarvis"}) == (Path.home() / "jarvis").resolve()
+    assert ticket_files.listed_path(Path("/lamp/agent/tickets"), {"path": "~/jarvis"}) == (Path.home() / "jarvis").resolve()
 
 
 @pytest.mark.parametrize("written, reason", [
@@ -3078,6 +3233,17 @@ def test_an_open_question_holds_done_and_the_agent_branchs_merge_with_it(lamp: P
         assert not reached(lamp.agent, "ticket/one-flow", "main")
     assert lamp.rule("one-flow", "D1", "2700K") == ""
     assert lamp.land("one-flow").after.status == "done"
+
+
+def test_a_landing_keeps_what_changed_on_the_ticket_while_its_agent_branch_merged(lamp: Project) -> None:
+    """The sync after that merge brings in what the other machine pushed, this ticket's own file among it."""
+    path = lamp.ticket("pick-a-format", status="review")
+    lamp.code.tips["refs/heads/ticket/pick-a-format"] = lamp.code.tips["refs/heads/main"]
+    lamp.report("pick-a-format", "## Comments\n\nTOML it is.\n")
+    moved = lambda: lamp.texts.update({path: lamp.texts[path].replace("priority: 1", "priority: 4")})  # noqa: E731
+    made = lamp.land("pick-a-format", merge=True, meanwhile=moved)
+    assert (made.merging, made.after.status, made.after.meta["priority"]) == (True, "done", 4)
+    assert "TOML it is." in lamp.text("pick-a-format")
 
 
 def test_a_round_with_no_code_merges_its_agent_branch_only_when_told(lamp: Project) -> None:

@@ -1,6 +1,6 @@
 """A test run the Makefile starts is contained: every process it started is gone once it has ended, however
 it ended and whatever session the process moved to, no file it writes grows past FILE_LIMIT,
-it has no user bus but one that reaches the keyring alone, and it is handed no path to what it cannot reach."""
+it has no user bus but one that reaches the keyring alone, it leaves no script environment in uv's cache, and it is handed no path to what it cannot reach."""
 
 import json
 import os
@@ -76,6 +76,25 @@ import pytest
 @pytest.mark.full_path
 def test_says_what_it_was_handed():
     json.dump(dict(os.environ), open("{seen}", "w"))
+"""
+
+STARTING = """
+import subprocess
+from pathlib import Path
+import pytest
+
+def start(name):
+    script = Path("{tmp}", name)
+    script.write_text("#!/usr/bin/env -S uv run --script --quiet\\n# /// script\\n# dependencies = []\\n# ///\\nimport sys\\nprint(sys.prefix)\\n")
+    script.chmod(0o755)
+    script.with_suffix(".prefix").write_text(subprocess.run([script], capture_output=True, text=True, check=True).stdout)
+
+@pytest.mark.full_path
+def test_contained(): start("contained")
+
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+def test_beside_systemd(): start("beside-systemd")
 """
 
 
@@ -180,6 +199,52 @@ def test_the_keyring_bus_of_a_full_path_run_reaches_the_keyring_and_not_systemd(
             daemon.terminate()
     assert done.returncode == 0, (tmp_path / "test.log").read_text()
     assert [path.name for path in called.iterdir()] == ["org.freedesktop.secrets"]
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_the_environments_uv_builds_for_scripts_go_with_the_run_and_the_users_cache_gains_none(tmp_path: Path) -> None:
+    (tmp_path / "test_starting.py").write_text(STARTING.format(tmp=tmp_path))
+    given = Path(subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip())
+    cache = (given / "archive-v0").resolve().parent  # the user's own, where an outer run gave this one
+
+    done = subprocess.run(full_path_run(tmp_path, tmp_path / "test_starting.py"), cwd=ROOT, capture_output=True, text=True, timeout=300)
+
+    assert done.returncode == 0, done.stdout
+    built = [Path((tmp_path / f"{name}.prefix").read_text().strip()) for name in ("contained", "beside-systemd")]
+    assert not [environment for environment in built if environment.exists() or cache in environment.parents]
+    assert not [*cache.glob("environments-v2/contained-*"), *cache.glob("environments-v2/beside-systemd-*")]
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_run_finds_the_environments_uv_keeps_by_their_packages_and_none_of_a_script(tmp_path: Path) -> None:
+    """Those are what `uv run --with` starts on, pytest among them."""
+    kept = tmp_path / "cache/environments-v2"
+    for name in ("de5ea6902876c18f", "dispatch-f3df0d7d80025ef8"):
+        (kept / name).mkdir(parents=True)
+    found = subprocess.run([ROOT / "tools/own_environments", "sh", "-c", 'ls "$UV_CACHE_DIR/environments-v2"'], capture_output=True, text=True,
+                           check=True, env={**os.environ, "UV_CACHE_DIR": str(tmp_path / "cache")})
+    assert found.stdout.split() == ["de5ea6902876c18f"]
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_what_a_killed_run_left_of_its_environments_goes_as_the_next_starts_and_a_live_runs_stay(tmp_path: Path) -> None:
+    (tmp_path / "cache").mkdir()
+    env = {**os.environ, "UV_CACHE_DIR": str(tmp_path / "cache")}
+    says_where = [ROOT / "tools/own_environments", "sh", "-c", 'echo "$UV_CACHE_DIR"; read -r line']
+    live, killed = (subprocess.Popen(says_where, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for _ in range(2))
+    with live, killed:
+        of_live, of_killed = (Path(run.stdout.readline().strip()) for run in (live, killed))
+        killed.kill()
+        killed.wait()
+        assert of_killed.exists()
+
+        subprocess.run([ROOT / "tools/own_environments", "true"], env=env, check=True)
+
+        assert (of_live.exists(), of_killed.exists()) == (True, False)
+    assert not of_live.exists()
 
 
 # What names a check of every kind to `make test-full-path`, whose pytest stage starts none of them here.
