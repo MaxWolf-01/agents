@@ -11,7 +11,7 @@ import { EventEmitter, once } from "node:events";
 import { test, type TestContext } from "node:test";
 import vm from "node:vm";
 import { WebSocket } from "ws";
-import { type Answer, type Decision, due, type Effect, type Event, HYPERVISOR, start, type State, step } from "../src/talk/core.ts";
+import { type Answer, type Decision, due, type Effect, type Event, HYPERVISOR, RESTS_MS, start, type State, step } from "../src/talk/core.ts";
 import { asked, decide } from "../src/talk/decide.ts";
 import { names } from "../src/talk/names.ts";
 import { startTalk, type View } from "../src/talk/run.ts";
@@ -269,7 +269,7 @@ const marked = (mark: object) => ({ ...INDEX, queue: { [`${APP}/Q1`]: mark } });
 const MARCH = Date.parse("2027-03-01T08:00:00Z") / 1000;
 
 test("what he puts off goes to the hypervisor's window in his words, and the talk goes on; he hears why it was not put off, and until when once his list has it", async (t) => {
-	const { hub, given, told, waits, pass, has, hears, talk } = await talking(t, {}, [{ holds: "aside", wants: "putoff" }, { holds: "answer", done: true }]);
+	const { hub, given, told, waits, pass, has, hears, talk } = await talking(t, {}, [{ holds: "aside", wants: "putoff" }, { holds: "aside", wants: "putoff", item: `${APP}/Q1` }, { holds: "answer", done: true }]);
 	await pass("the first item", has("Does a third failure tell the user?"));
 	hears().heard("Not before the first of March.");
 	await pass("the next item", has(/Bring this up now.*Merge the triage form/s));
@@ -278,6 +278,10 @@ test("what he puts off goes to the hypervisor's window in his words, and the tal
 	assert.ok(!given.some((text) => /off his list|first of March/.test(text) && !text.startsWith("read")), "nobody claims that it is done");
 	await hub.tellTalk({ id: `${APP}/Q1`, text: "It is due on Thursday." });
 	await pass("why not", has(/did NOT put "Does a third failure tell the user\?" off as he wanted, for this: It is due on Thursday\./));
+	hears().heard("All the same.");
+	await pass("the reading, told of the refusal with the form in hand", has(/^read.*Merge the triage form\? \(the one in hand\).*He put \\"Does a third failure tell the user\?\\" off, and was told why that was not done.*All the same/s));
+	await pass("his word on it", () => told.length === 2);
+	assert.match(told[1]!, new RegExp(`puts this off.*\\(${APP}/Q1\\)\\. All the same\\.`, "s"));
 	hub.answers["/api/hub"] = marked({ act: "later", until: MARCH });
 	hub.tell("queue");
 	await pass("until when", has(/"Does a third failure tell the user\?" is off his list now, put off until Mon, 1 Mar 2027, 09:00/));
@@ -336,6 +340,17 @@ test("a new talk remembers the last: what he answered then is not brought up unt
 		await talk.over;
 		assert.match(told.at(-1)!, /talk by voice.*max: Yes, with a notice\./s);
 		assert.deepEqual(waits, told, "and starts no turn there");
+	});
+	await t.test("he puts one off", async (t) => {
+		const dir = mkdtempSync(path.join(tmpdir(), "talks-"));
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+		const { pass, has, hears, talk } = await talking(t, {}, [{ holds: "aside", wants: "putoff" }], { dir });
+		await pass("the first item", has("Does a third failure tell the user?"));
+		hears().heard("Tomorrow.");
+		await pass("word that the hypervisor has it", has(/are with you in your window now/));
+		talk.stop();
+		await talk.over;
+		assert.deepEqual(memoryOf(dir, Date.now()).answered, {}, "which is no answer: it comes up as long as it is on his list");
 	});
 	await t.test("the next talk", async (t) => {
 		const { given, pass, talk } = await talking(t, hub("Does a third failure tell the user?"), [], { dir });
@@ -566,14 +581,38 @@ test("an item he puts off while his answer to it waits for his yes stays away, a
 	}
 });
 
-test("the time he says a breath later goes along with what he puts off, and an answer to it goes to its session beside", () => {
+test("the time he says a breath later goes along with what he puts off, and where he answers it too, all he said goes to its session as well", () => {
 	const [off] = run(heard([], { line: "open" }), [says("Not now."), 0], [putoff(), 1000]);
 	const [, joined] = run(off, [says("On the first of March."), 2000], [putoff(), 3000], [{ type: "tick" }, 9000]);
 	assert.deepEqual(putoffs(joined), [["a", "Not now. On the first of March.", "off"]]);
 	const [, after] = run(off, [says("But blue is right."), 2000], [reads("answer"), 3000], [{ type: "tick" }, 9000]);
-	assert.deepEqual(putoffs(after), [["a", "Not now.", "off"], ["a", "But blue is right.", "answer"]]);
-	const [, both] = run(heard([], { line: "open" }), [says("Blue, and the rest next week."), 0], [putoff("answer"), 1000], [{ type: "tick" }, 9000]);
-	assert.deepEqual(putoffs(both), [["a", "Blue, and the rest next week.", "off"], ["a", "Blue, and the rest next week.", "answer"]]);
+	const goesToBoth = (words: string) => [["a", words, "off"], ["a", words, "answer"]];
+	assert.deepEqual(putoffs(after), goesToBoth("Not now. But blue is right."));
+	const [both, none] = run(heard([], { line: "open" }), [says("Blue, and the rest next week."), 0], [putoff("answer"), 1000]);
+	assert.deepEqual(putoffs(none), []);
+	assert.deepEqual(putoffs(run(both, [{ type: "tick" }, 9000])[1]), goesToBoth("Blue, and the rest next week."));
+	const [, corrected] = run(both, [says("Thursday, I mean."), 2000], [putoff(), 3000], [{ type: "tick" }, 9000]);
+	assert.deepEqual(putoffs(corrected), goesToBoth("Blue, and the rest next week. Thursday, I mean."));
+	const [, undone] = run(both, [says("No, forget that."), 2000], [reads("aside", { wants: "undo" }), 3000], [{ type: "tick" }, 9000]);
+	assert.deepEqual(putoffs(undone), [], "nothing of it goes out where he takes it back before");
+});
+
+test("the voice does not answer for the hypervisor when he puts a thing off, and he hears once that a thing is done which he had put off", () => {
+	const [, handed] = run(heard([], { line: "open" }), [says("Next week."), 0], [{ type: "handed", ask: "ask1" }, 100], [putoff(), 1000]);
+	assert.match(JSON.stringify(handed), /being passed on.*until when/);
+	const [off, out] = run(heard([], { line: "open" }), [says("Next week."), 0], [putoff(), 1000], [{ type: "tick" }, 9000]);
+	const [held] = run(off, [{ type: "sent", answer: delivered(out)[0]! }, 10_000], [says("The form, that's done already."), 20_000], [reads("answer", { item: "a", done: true }), 21_000]);
+	const [sending, more] = run(held, [{ type: "tick" }, 29_000]);
+	const [, told] = run(sending, [{ type: "sent", answer: delivered(more)[0]! }, 30_000], [{ type: "waiting", items: off.items.slice(1), away: { a: "done: That's done already." } }, 30_100], [{ type: "tick" }, 40_000]);
+	assert.match(JSON.stringify(told), /is marked done/);
+	assert.doesNotMatch(JSON.stringify(told), /is off his list now/);
+});
+
+test("what he puts off to the time it has already is told as that once the hypervisor had its time", () => {
+	const away = { a: "put off until Monday" };
+	const [off, out] = run(heard([], { line: "open", away }), [says("Monday."), 0], [putoff(), 1000], [{ type: "tick" }, 9000]);
+	const [, told] = run(off, [{ type: "sent", answer: delivered(out)[0]! }, 10_000], [{ type: "tick" }, 10_000 + RESTS_MS]);
+	assert.match(JSON.stringify(told), /is off his list as it was before, put off until Monday/);
 });
 
 test("while he wants to be left alone he hears nothing of what he put off, and all of it after", () => {
@@ -690,7 +729,7 @@ test("the-hypervisor-is-talked-to-by-voice#P2: what the reading model answers ho
 	assert.match(gone.questions.find(({ name }) => name === "said_back")!.instructions, /meant for "Merge the form\?"/, "also of an item that left the queue since he answered it");
 });
 
-test("he is left alone for as many minutes as he says, whatever the number, for twenty where he says none, and is asked again where it could not be read", async (t) => {
+test("he is left alone for as many minutes as he says, whatever the number, and for twenty where he says none", async (t) => {
 	const alone = async (said: string, minutes: number | null, status = 200) => {
 		const wants = { name: "wants", choice: "later", probabilities: [{ value: "later", probability: 1 }] };
 		t.mock.method(globalThis, "fetch", async (url: string, { body }: { body: string }) => {
@@ -703,9 +742,8 @@ test("he is left alone for as many minutes as he says, whatever the number, for 
 		return quiet.quietUntil / 60_000;
 	};
 	assert.equal(await alone("Give me seven minutes.", 7), 7);
-	assert.equal(await alone("Not for an hour and a half.", 90), 90);
 	assert.equal(await alone("Not now.", null), 20);
-	await assert.rejects(alone("Give me seven minutes.", 7, 500), /500/);
+	assert.equal(await alone("Give me seven minutes.", 7, 500), 20, "and what else he said is not lost where the number could not be read");
 });
 
 /** The page's microphone, off the audio thread: each second given it is a level in dB, and it answers with what it let out. */

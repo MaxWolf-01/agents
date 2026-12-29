@@ -49,7 +49,9 @@ export async function decide(state: State, { key }: { key: string }): Promise<De
 	const { input, questions, items } = asked(state);
 	const { answers } = (await openai("decisions", key, { model: MODEL, input, questions })) as { answers: Read[] };
 	const decision = read(answers, items, state);
-	return decision.wants === "later" ? { ...decision, ...(await minutesOf(state, key)) } : decision;
+	if (decision.wants !== "later") return decision;
+	// Where the number is not to be had, he is left alone as if he had said none, and what else he said still goes its way.
+	return { ...decision, ...(await minutesOf(state, key).catch((error) => (console.error(`for how long he wants to be left alone: ${error}`), {}))) };
 }
 
 /** For how many minutes he wants to be left alone, by his last words; none where he does not say. */
@@ -87,6 +89,7 @@ export function asked(state: State) {
 	const lines = state.lines.slice(-LINES);
 	const his = lines.filter((line) => line.who === "max" && line.n > state.taken && !state.asides.includes(line.n));
 	const unsent = (state.holding ?? state.pending)?.answer;
+	const off = state.holding && (state.holding.rests || state.holding.answer.later) ? state.holding.answer : undefined;
 	const context = [
 		"max is playing a driving game while a voice assistant tells him what waits on him and takes his answers, each of which goes to the agent session that asked. He also speaks to the assistant about his work at large, and thinks aloud. The transcript numbers the lines; a transcription wrote them, so some words are misheard.",
 		"The items:",
@@ -94,8 +97,8 @@ export function asked(state: State) {
 		items.length > told.length && `More of them, by name alone:\n${items.slice(told.length).map((item, i) => `${told.length + i + 1}. ${item.title}`).join("\n")}`,
 		hand && `The one in hand, whole:\n${hand.material}`,
 		state.pending && `His answer "${state.pending.answer.words}" is held back until he says yes to it. The assistant was told after line ${state.pending.after} ${toAsk(state)}.`,
-		unsent?.later && `He just put "${itemOf(state, unsent.item)?.title}" off, in "${unsent.words}", which has not gone out yet. Words that say until when belong to it, and put it off.`,
-		hand && state.resting[hand.id]?.refused && `He put "${hand.title}" off, and was told why that was not done. A word to that, such as another time or that he wants it all the same, is for the assistant, and puts the item off.`,
+		off && `He just put "${itemOf(state, off.item)?.title}" off, in "${off.words}", which has not gone out yet. Words that say until when belong to it, and put it off.`,
+		...left(state).filter(({ id }) => state.resting[id]?.refused).map(({ title }) => `He put "${title}" off, and was told why that was not done. A word to that, such as another time or that he wants it all the same, is about that item, is for the assistant, and puts it off.`),
 	];
 	const transcript = lines.map((line) => `${line.n} ${line.who === "max" ? `max${line.n > state.taken ? "" : " (passed on already)"}` : "assistant"}: ${line.text.trim()}`);
 	const latest = his.at(-1);

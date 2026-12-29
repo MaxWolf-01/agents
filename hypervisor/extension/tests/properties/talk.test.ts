@@ -108,7 +108,12 @@ function talk(moves: Move[]) {
 		give(takes ? { type: "sent", answer } : { type: "refused", answer, why: "its session is gone" });
 		list();
 	};
-	const list = () => give({ type: "waiting", items: listed.filter(({ id }) => !(id in away)), away });
+	/** When each item was neither on his list nor off it: answered elsewhere. */
+	const gone: { item: string; at: number }[] = [];
+	const list = () => {
+		gone.push(...ITEMS.filter((item) => !listed.includes(item) && !(item.id in away)).map(({ id }) => ({ item: id, at: did.length })));
+		give({ type: "waiting", items: listed.filter(({ id }) => !(id in away)), away });
+	};
 	list();
 	give({ type: "tick" });
 	give({ type: "opened" });
@@ -140,12 +145,13 @@ function talk(moves: Move[]) {
 				const rests = read.wants === "putoff" && fresh && !(waits && read.word === "yes") ? (item?.id ?? (waits === HYPERVISOR.id ? undefined : waits)) : undefined;
 				const about = (read.holds !== "answer" && rests) || (read.holds !== "hypervisor" && item?.id) || HYPERVISOR.id;
 				const before = did.length;
+				const awaits = state.pending !== undefined;
 				// What he adds to an answer that is held makes one answer with it, and with all he said between.
 				const held = Math.min(...[state.holding, state.pending].map((one) => (one?.answer.item === about ? one.from : Infinity)));
 				give({ type: "decided", heard: reading, decision: { ...read, ...(from === undefined ? {} : { from }) } });
 				if (fresh && (read.holds === "answer" || read.holds === "hypervisor" || rests)) {
 					last.lasting ||= (read.holds === "answer" || (read.holds === "hypervisor" && !rests)) && (read.lasting ?? false);
-					readings.push({ word: last.word, along: his.filter((line) => line.n >= held || (line.n > state.taken && line.n >= Math.min(from ?? Infinity, unread))).flatMap((line) => wordsOf(line.text)), item: about, at: before, lasting: read.lasting ?? false, unsure: read.unsure ?? false, done: read.done ?? false, ...(rests ? { rests } : {}) });
+					readings.push({ word: last.word, along: his.filter((line) => line.n >= held || (line.n > state.taken && line.n >= Math.min(from ?? Infinity, unread))).flatMap((line) => wordsOf(line.text)), item: about, at: before, lasting: read.lasting ?? false, unsure: read.unsure ?? false, done: read.done ?? false, ...(rests && read.item && !awaits && !(read.holds === "answer" && read.done) ? { rests } : {}) });
 					// Read again, the same words may turn out to be about another item.
 					answered.set(last.word, { item: about, word: last.word, at: did.length });
 				}
@@ -172,8 +178,9 @@ function talk(moves: Move[]) {
 				if (state.line === "opening") give({ type: "opened" });
 				break;
 			case "the line breaks":
+				if (state.line === "closed") break;
 				if (state.pending) broken.push(state.pending.answer);
-				if (state.line !== "closed") give({ type: "closed" });
+				give({ type: "closed" });
 				reading = undefined;
 				break;
 			case "it stirs":
@@ -208,7 +215,7 @@ function talk(moves: Move[]) {
 			pass(RESTS_MS);
 		}
 	};
-	return { state, now: () => state, quiet, heard, did, rested, words, refusals, arrivals, broken, readings, answered: [...answered.values()] };
+	return { state, quiet, gone, heard, did, rested, words, refusals, arrivals, broken, readings, answered: [...answered.values()] };
 }
 
 /** He answers what a revert does not undo, and says something to what the voice says back: rarely met by chance. */
@@ -399,7 +406,7 @@ test("the-acts-on-what-waits-on-him: of what he puts off he hears that it is off
 	const seen = { off: 0, not: 0, none: 0 };
 	fc.assert(
 		fc.property(moves, (moves) => {
-			const { did, rested, words, readings, quiet, state, now } = talk(moves);
+			const { did, rested, words, readings, quiet, gone, state } = talk(moves);
 			if (!state.over && !state.ending) quiet();
 			for (const [i, { effect, now: at, away }] of did.entries()) {
 				for (const [, id, how] of spokenBy(effect).matchAll(/"the (\w+) question" is off his list now, (.*?):/g)) {
@@ -411,7 +418,7 @@ test("the-acts-on-what-waits-on-him: of what he puts off he hears that it is off
 					assert.ok(words.some(({ item, text, at }) => item === id && text === why && at <= i), "the hypervisor said no such thing");
 					seen.not++;
 				}
-				for (const [, id] of spokenBy(effect).matchAll(/Nothing has come of his putting "the (\w+) question" off/g)) {
+				for (const [, id] of spokenBy(effect).matchAll(/"the (\w+) question" (?:off, and it is|is off his list as it was before)/g)) {
 					assert.ok(rested.some(({ item, since }) => item === id && since + RESTS_MS <= at), "the wait was cut short");
 					seen.none++;
 				}
@@ -419,12 +426,12 @@ test("the-acts-on-what-waits-on-him: of what he puts off he hears that it is off
 			for (const { word, rests, at } of readings) {
 				// Read again, it may have been something else; and he may have taken it back.
 				if (!rests || readings.some((one) => one.at > at && (one.word === word || one.along.includes(word))) || did.slice(at).some(({ event }) => event.type === "decided" && event.decision.wants === "undo")) continue;
-				const has = (answer?: Answer) => answer?.later === true && answer.item === rests && wordsOf(answer.words).includes(word);
-				assert.ok(did.some(({ effect }) => effect.type === "deliver" && has(effect.answer)) || has(state.holding?.answer), `the hypervisor never had "${word}", which put ${rests} off`);
+				const has = (answer?: Answer) => answer?.item === rests && wordsOf(answer.words).includes(word);
+				assert.ok(did.some(({ effect }) => effect.type === "deliver" && effect.answer.later && has(effect.answer)) || (state.holding && (state.holding.rests || state.holding.answer.later) && has(state.holding.answer)), `the hypervisor never had "${word}", which put ${rests} off`);
 			}
 			if (state.over || state.ending) return;
 			// One that was answered elsewhere meanwhile needs no word.
-			for (const { item, at } of rested) if (item in now().away || now().items.some(({ id }) => id === item)) assert.ok(did.slice(at).some(({ effect }) => new RegExp(`"the ${item} question" (is off his list now|is on his list|off as he wanted|off, and it is)`).test(spokenBy(effect))), `he never heard what became of ${item}`);
+			for (const { item, at } of rested) if (!gone.some((one) => one.item === item && one.at >= at)) assert.ok(did.slice(at).some(({ effect }) => new RegExp(`"the ${item} question" (is off his list|is on his list|off as he wanted|off, and it is|is marked done)`).test(spokenBy(effect))), `he never heard what became of ${item}`);
 		}),
 		{ numRuns: 1500 },
 	);

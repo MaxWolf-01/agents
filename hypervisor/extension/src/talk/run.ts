@@ -229,15 +229,13 @@ export function startTalk(config: TalkConfig, sound: Sound, screen: Screen): Tal
 					),
 				);
 			}
-			case "act": {
-				const { asked } = effect;
-				return inTurn(asked.id, () =>
-					act(config.hub, asked).then(
+			case "skip":
+				return inTurn(effect.item, () =>
+					act(config.hub, { id: effect.item, act: "skip" }).then(
 						() => {},
-						(error: Error) => log({ refused: asked.id, why: error.message }),
+						(error: Error) => log({ refused: effect.item, why: error.message }),
 					),
 				);
-			}
 			case "ask": {
 				const about = itemOf(state, effect.item);
 				const said = state.lines.slice(-HISTORY).map(({ who, text }) => ({ who, text }));
