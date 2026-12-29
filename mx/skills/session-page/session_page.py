@@ -503,8 +503,27 @@ def taken_over(took: list[Path], asked: frozenset[Path] = frozenset()) -> dict[s
     for there in took:
         if there not in asked:  # two sessions may each have picked up the other's handoff
             onward = taken_over(took_over(goes_on_in(there)), asked | {there})
-            held |= {handle: onward.get(handle, there) for handle in CARRIED_ITEM.findall((there / "turns" / CARRIED).read_text()) if handle not in held}
+            held |= {handle: onward.get(handle, there) for handle in carried_items(there) if handle not in held}
     return held
+
+
+def carried_items(directory: Path) -> list[str]:
+    """The handles of what the page in `directory` took over at its pickup."""
+    record = directory / "turns" / CARRIED
+    return CARRIED_ITEM.findall(record.read_text()) if record.is_file() else []
+
+
+def came_from(directory: Path) -> dict[str, list[str]]:
+    """The sessions before `directory`'s whose pages held what it took over, by id, the last one first, each with the
+    handles its page held."""
+    found, held = {}, carried_items(directory)
+    for before in sessions_before(directory):
+        if not held:
+            break
+        found[before.name] = held
+        earlier = set(carried_items(before))
+        held = [h for h in held if h in earlier]
+    return found
 
 
 def plan_left(directory: Path, plan: tuple[PlanStep, ...], took: list[Path]) -> tuple[tuple[PlanStep, ...], tuple[Path, int] | None]:
@@ -1916,7 +1935,7 @@ def assemble(v: View, now: datetime) -> str:
 <body>
 {GLYPHS}
 <header class="bar">
-  <span class="v-meta where"><span title="the repo the session runs in">{esc(session.repo.name)}</span><span class="sep">/</span><button class="id" id="session-id" data-copy="{esc(session.called or session.id)}" title="{esc(copies)}">{esc(session.called or session.id[:8])}</button>{name}{account}</span>{newest_control(v.rows)}
+  <span class="v-meta where"><span title="the repo the session runs in">{esc(session.repo.name)}</span><span class="sep">/</span><button class="id" id="session-id" data-session="{esc(session.directory.name)}" data-copy="{esc(session.called or session.id)}" title="{esc(copies)}">{esc(session.called or session.id[:8])}</button>{name}{account}</span>{newest_control(v.rows)}
   <button class="icon view-toggle" id="view-toggle" aria-controls="{QUESTIONS}" aria-label="the turns"><span class="to-turns">{ICONS["turns"]}</span><span class="to-tasks">{ICONS["tasks"]}</span></button>
   <button class="icon" id="keys" aria-label="keyboard shortcuts" aria-keyshortcuts="?"><kbd>?</kbd></button>
   <button class="icon" id="scheme" aria-label="colour scheme" aria-keyshortcuts="I">
@@ -2325,7 +2344,7 @@ def tasks_column(v: View) -> str:
         visit(step, None, -1)
     landed = sorted((s for s in walk(v.session.plan) if s.state == "done" and s.landed), key=lambda s: s.landed, reverse=True)
     count = len(v.waiting) + len(v.todos)
-    body = (went_on(v.session) + "".join(sections["needs"]) + next_steps(sections["next"], sections["doing"])
+    body = (went_on(v.session) + brought(v.session) + "".join(sections["needs"]) + next_steps(sections["next"], sections["doing"])
             + (landed_steps(landed) if landed else "")
             + threads_list(v.session.threads)
             + answered_list(v.session))
@@ -2373,6 +2392,12 @@ def went_on(session: Session) -> str:
         lines += (f'<p class="t-on" data-to="{esc(there.name)}">Went on in <a href="{page}">'
                   f'{inline(title_of(there), paths=False) or "the session that picked up the handoff"}</a>: {", ".join(names)}</p>') if names else ""
     return lines
+
+
+def brought(session: Session) -> str:
+    """The earlier sessions whose pages held an item before this one took it over, for page.js, which stages here what was staged there."""
+    return "".join(f'<p class="t-from" data-from="{esc(name)}" data-handles="{esc(json.dumps(handles))}" hidden></p>'
+                   for name, handles in came_from(session.directory).items())
 
 
 def card_dialog(v: View) -> str:
