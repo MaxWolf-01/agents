@@ -1,3 +1,29 @@
+## 1.2.14
+
+- A machine that hangs no longer holds up the hub's own pages, and its place menu keeps the keyboard
+  The hub tab opens its event streams at the port's other name (localhost for 127.0.0.1), which has six connections of its own, and what it asks of a peer by itself goes one request at a time and is given up within seconds. A click on this host's page took 5 to 15 s while a peer hung, and takes 0.07 s now. The chip that opens the place menu keeps the keyboard when it is drawn anew, so esc closes the menu.
+- What waits on the user is ranked every 50 minutes at most, and at once by a button
+  Changes of the queue are gathered: the first after a ranking waits until 50 minutes after that one began, and nothing runs where nothing changed. A button in the hub, with the key `n`, ranks at once and shows how long until the next ranking; what came since the last one is marked as not ranked yet. Where the hypervisor is off, the rail says so and a press starts it. The hub reads how the ranking stands from `ranking.json` beside the judgments, which the hypervisor writes. The button needs the hub's new `--rank`.
+- The skills show, dispatch and tracker, shorter
+  An agent that dispatches a ticket without children reads 37% less, one that files or rules on a ticket 27% less, a worker 12% less and one that builds a page 8% less. Each rule is said once, what a command's --help says stays there, and what only a ticket with children needs moves to dispatch's TREE.md. Three things fd4a640b had left red in `make check` are repaired: the README's figures are rendered again, how-a-ui-behaves.html shows the scrollbar rule, and what mq's scratch leaves behind is tested in the fast suite.
+- A command reaches its shell as written
+  `systemd-run --scope` puts in words of its own environment for a `${x}` or `$$` in the command it is given. Since 9e992413 every Bash call of every agent on the laptop goes that way, so a shell's own variables came out empty: `rm -rf "${dir}/build"` ran as `rm -rf "/build"`. `job` under JOB_SLICE, `room run`, a worker's runner and the retro's sandbox now pass `--expand-environment=no`; a check of `job` and one of `room` fail without it.
+- What waits on the user is skipped, put off, done or taken back, by a press, a key or a word
+  Each act is one call of the hub's (`POST /api/queue`, `container-hub act`), kept in one record on the machine where the item waits; a peer's item is acted on there. What is put off is gone from every list until its time or until it changes, and a time past its deadline is said before it is taken. "Done" is typed with its word into the session that asked, and the act is refused where that fails.
+- The README's images are drawn from the house tokens as they are
+  The four README figures are rendered again, since the thin scrollbars changed the tokens they link and `make check` refused every tree for it.
+- The hub draws the open work as a map, and the evening's fixes
+  The hub gains a landscape page, a map of all unfinished tickets and open sessions with related work placed close together; it shows what has gone quiet or waits on max, and which tickets are worth most for an hour of his time. Fixes in the background tools: starting one job name twice at once runs a single job, cleanup reports worktrees it could not delete, an unresponsive host counts as unreachable after 30 seconds, ticket boards show raw HTML as text, and dependencies move up. Every page of the house style has thin scrollbars with nothing behind them, and the show skill carries that rule.
+- The tracker reads only the tickets that changed
+- Test runs leave no script environments
+- Unattended runs wait out an outage
+- The check of half a character expects U+FFFD
+  The reader of transcripts makes half a character U+FFFD since 09fe4a1f; one check of the handoff's thread reader still expected a question mark.
+- The adapters hold a read-only run to reading, and lose no message to a slow tmux
+  11 bugs of the code between mx and each base harness, each with its check. A run held to `--reads` alone could write and edit files, the cold reader among them; one tmux answer slower than 10 s lost a job's message to its agent; one dropped connection ended the reading of every plan's quota; a prompt that opens with a dash failed a worker's resume; and a process whose name is no UTF-8 broke the lookup of the session above it.
+- The session page and its hooks lose nothing an agent or the user wrote
+  17 bugs, each with its check. A click on a page still loading no longer replaces the answers staged before it; a session's records reach the agent repo's history whatever its `show/` holds; half an emoji, a line separator of Unicode's or a cut-off log line ends no page; a full disk leaves each file whole or as it was; code in any fence hides no section; and the hook against `pkill -f` lets its own advice through and catches `--full`.
+
 ## 1.2.13
 
 - A hung lock never outlasts its limit
