@@ -202,15 +202,18 @@ init() {
     echo "initialised $here  base=$base  git=$git_dir  agent=$agent_dir@$agent_base  worktrees=$worktrees"
 }
 
-# Each step leaves what an earlier spawn, dead before its setup was through, did of it.
+# Goes on from what an earlier spawn, dead before its setup was through, did of it.
 checkout() {
-    cut_at "$git_dir" "$worktree" || worktree_on "$git_dir" "$worktree" "$base" || exit 1
-    cut_at "$agent_dir" "$agent_worktree" || worktree_on "$agent_dir" "$agent_worktree" "$agent_base" || exit 1
+    local found=
+    [ ! -d "$worktree" ] || found=1
+    cut_whole "$git_dir" "$worktree" || worktree_on "$git_dir" "$worktree" "$base" || exit 1
+    cut_whole "$agent_dir" "$agent_worktree" || worktree_on "$agent_dir" "$agent_worktree" "$agent_base" || exit 1
     # Before the setup, which may build what a nested repo holds.
-    cut_listed || { remove_worktrees; die "could not cut $branch in a listed repo of $slug"; }
+    # A tree that stood before this spawn stays where a step fails: somebody may have made it by hand.
+    cut_listed || { [ -n "$found" ] || remove_worktrees; die "could not cut $branch in a listed repo of $slug"; }
     if ! set_up; then
         # Unwound, so the next spawn cuts the tree from the base as it is then, a fix of the setup in it.
-        remove_worktrees
+        [ -n "$found" ] || remove_worktrees
         die "$slug is not spawned: the lines above say what its setup lacks"
     fi
     deletable > "$set_up_record"
@@ -238,13 +241,27 @@ drop_branch() { # <git dir>
 cut_listed() {
     [ -f "$repos_record" ] || return 0
     while IFS=$'\t' read -r -u 3 _ dir from at; do
-        cut_at "$dir" "$at" || worktree_on "$dir" "$at" "$from" || return 1
+        cut_whole "$dir" "$at" || worktree_on "$dir" "$at" "$from" || return 1
     done 3< "$repos_record"
 }
 
 # Whether <worktree> is a worktree of <git dir>; a directory there may be a submodule's or hold
 # files the code repo tracks. git records a worktree by its real path.
 cut_at() { git -C "$1" worktree list --porcelain 2> /dev/null | grep -qxF "worktree $(realpath -m "$2")"; } # <git dir> <worktree>
+
+# Whether <worktree> is one of <git dir>, every file in it. git knows a worktree before its files are written, so one that a
+# spawn died over in the middle of that lacks some, and is locked: they are written then. One with a change of another kind
+# stays as it is.
+cut_whole() { # <git dir> <worktree>
+    cut_at "$1" "$2" || return 1
+    [ ! -f "$set_up_record" ] || return 0
+    local changes
+    changes=$(git -C "$2" status --porcelain -uno)
+    [ -n "$changes" ] && ! grep -qv '^\(D \| D\) ' <<< "$changes" || return 0
+    git -C "$1" worktree unlock "$2" 2> /dev/null
+    rm -f "$(git -C "$2" rev-parse --path-format=absolute --git-path index.lock)"
+    run git -C "$2" reset -q --hard
+}
 
 # The bare repo a listed repo has on this host, when the orchestrator names none.
 bare_of() { echo "$(dirname "$git_dir")/$repo-$1.git"; } # <name>
@@ -382,11 +399,8 @@ spawn() {
 
     # A shell the runner is typed into, so the session outlives the worker and keeps its scrollback.
     if ! find_session; then
-        # tmux reads a format in the directory, and a `;` at its end as the end of the command; where it finds no such
-        # directory it starts the pane in the home, without a word.
-        local at=${worktree//\#/##}
-        [[ $at != *';' ]] || at=${at%;}'\;'
-        run tmux new-session -d -s "$name" -c "$at" -P -F "#{pane_id} $session_place" > "$session_record" && find_session ||
+        # tmux reads a format in the directory; where it finds no such directory it starts the pane in the home, without a word.
+        run tmux new-session -d -s "$name" -c "${worktree//\#/##}" -P -F "#{pane_id} $session_place" > "$session_record" && find_session ||
             die "could not start the tmux session $name"
     fi
     # The pane has the tmux server's environment, not ours, so what the worker needs goes on the line.
@@ -435,7 +449,7 @@ take_slot() {
 hand_slot() {
     local pid
     [ -n "$slotted" ] || return 0
-    pid=$(runner_pid "$run_id" "$runner" | head -1)
+    pid=$(runner_pid "$run_id" "$runner")
     [ -n "$pid" ] && host-slots hand $$ "$pid" "$run_id" ||
         echo "dispatch-ctl: the slot did not pass to $run_id's runner, so its run goes uncounted" >&2
 }
@@ -609,7 +623,7 @@ move each out of the worktree, or commit it and \`dispatch fetch $slug\`, then c
     # A subshell, so a host with no `job` still loses its worktrees.
     ( remove_jobs )
     remove_worktrees
-    [ ! -e "$worktree" ] || die "$worktree could not be deleted whole, as the lines above say; once what holds it is out of the way, \`dispatch ctl cleanup $slug --force\` deletes it"
+    [ ${#undeleted[@]} = 0 ] || die "${undeleted[*]} could not be deleted whole, as the lines above say; once what holds it is out of the way, \`dispatch ctl cleanup $slug --force\` deletes it"
     echo "cleaned $name"
 }
 
@@ -668,16 +682,20 @@ remove_jobs() {
 # Removes a listed repo's worktree where this host cut it, and its branch (`drop_branch`); with no
 # worktree the branch was never in this run, and stays.
 drop_listed() { # <git dir> <worktree>
-    cut_at "$1" "$2" || return 0
+    # Beside the worktree nothing but this puts one there, so what git no longer knows is what it could not delete before.
+    cut_at "$1" "$2" || [[ $2 != "$worktree"/* && -d $2 ]] || return 0
     remove_tree "$1" "$2"
     drop_branch "$1"
 }
 
-# Removes a worktree of <git dir>. What a build leaves in directories nobody may write to, as Go's module cache is, git cannot
-# delete.
+# Removes a worktree of <git dir>, and keeps in `undeleted` one that stays. What a build leaves in directories nobody may
+# write to, as Go's module cache is, git cannot delete. git forgets a worktree whose files it could not all delete, and then
+# takes it for none; one it still knows it refused, as it does a locked one.
+undeleted=()
 remove_tree() { # <git dir> <worktree>
     find "$2" -type d ! -perm -u=rwx -exec chmod u+rwx {} + 2> /dev/null
-    run git -C "$1" worktree remove --force "$2"
+    run git -C "$1" worktree remove --force "$2" || cut_at "$1" "$2" || run rm -rf "$2"
+    [ ! -e "$2" ] || undeleted+=("$2")
 }
 
 # Removes the ticket's worktrees and branches (`drop_branch`), nested ones first; the bare repos
@@ -686,7 +704,7 @@ remove_tree() { # <git dir> <worktree>
 remove_worktrees() {
     if [ -f "$repos_record" ]; then
         while IFS=$'\t' read -r -u 3 _ dir _ at; do drop_listed "$dir" "$at"; done 3< "$repos_record"
-        run rm "$repos_record"
+        [ ${#undeleted[@]} != 0 ] || run rm "$repos_record"  # else the next cleanup knows of them by it
     fi
     rm -f "$set_up_record"
     [ -d "$agent_worktree" ] && remove_tree "$agent_dir" "$agent_worktree"

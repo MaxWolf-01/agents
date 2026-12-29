@@ -37,9 +37,9 @@ second() { if [ -n "${DISPATCH_CLOCK:-}" ]; then echo "$(<"$DISPATCH_CLOCK")"; e
 pane_of() { awk -v n="$1" 'BEGIN { s = "n" } $1 == n { s = "y" } END { print s }' <<<"$sessions"; }
 
 # Every scratch dir, one a line. A base branch with a slash in its name puts its own further down; what a run or a spawn
-# leaves in one holds none.
+# leaves in one, beside its config, holds none.
 scratch_dirs() {
-    find -H "$root" -mindepth 2 \( -name '*.plugin' -o -name '*.home' -o -name 'install-*' -o -name 'mx-agy' \) -prune \
+    find -H "$root" -mindepth 2 \( -name '*.plugin' -o -name '*.home' -o -name 'install-*' -o -name 'mx-agy' \) -execdir test -e config \; -prune \
         -o -name config -type f -printf '%h\n' 2>/dev/null | sort
 }
 

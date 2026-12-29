@@ -116,7 +116,7 @@
 #          its log, or `all` of it; --prev reads the previous run's instead.
 #          Here and wherever else job prints the log's last lines, one that was
 #          redrawn in place, as a progress bar is, reads as it last stood, and
-#          one past 1000 characters is cut there; `all` leaves both whole
+#          one past 1000 bytes is cut there; `all` leaves both whole
 #   stop   TERM the job, which still gets to write its status line. TERM, like
 #          Ctrl-C in the job's pane, reaches the command itself, and the
 #          status line holds whatever exit the command made of it. Refused,
@@ -245,7 +245,8 @@
 #            asking the process table anything
 # and beside them, in .outputs/, the output of each call past 10000 characters,
 # kept a week after it was written: a call that writes one removes the older;
-# and in .starting/ an empty file per name, locked while a job of it starts.
+# and in .starting/ 64 empty files at most, one of them locked while a job starts:
+# the same one for each start of a name.
 set -uo pipefail
 # The environment run and call hand their command: the one this script was started in, which the kernel keeps as it was.
 [[ ${1-} != @(run|call) ]] || mapfile -d '' -t caller_env < "/proc/$$/environ"
@@ -316,10 +317,10 @@ set_meta() {
 redaction='s{(?<![A-Za-z0-9+/=_])(?=[A-Za-z0-9+/=_]*\d)(?=[A-Za-z0-9+/=_]*[A-Za-z])[A-Za-z0-9+/=_]{32,}}{$& =~ /^[0-9a-f]{40}$/ ? $& : "[redacted]"}ge'
 redact() { perl -pe "$redaction" "$@"; }
 # last_lines <count> <log>: the log's last lines as job prints them, each as a terminal would show it: of one that a
-# progress bar redrew in place, what stands last, and of a longer one than anybody reads, its first 1000 characters.
+# progress bar redrew in place, what stands last, and of a longer one than anybody reads, its first 1000 bytes.
 last_lines() {
-    tail -n "$1" "$2" | redact | perl -pe 'my $end = s/\r*\n\z// ? "\n" : ""; s/\r+\z//; s/^.*\r//s;
-        if (length > 1000) { my $all = length; $_ = substr $_, 0, 1000; s/[\xC0-\xFF][\x80-\xBF]*\z//; $_ .= "… ($all bytes)" } $_ .= $end'
+    tail -n "$1" "$2" | redact | of=${name-} perl -pe 'my $end = s/\r*\n\z// ? "\n" : ""; s/\r+\z//; s/^.*\r//s;
+        if (length > 1000) { my $all = length; $_ = substr $_, 0, 1000; s/[\xC0-\xFF][\x80-\xBF]*\z//; $_ .= "… ($all bytes" . ($ENV{of} && "; whole: job log $ENV{of} all") . ")" } $_ .= $end'
 }
 exit_of() { sed -n 's/.*exit=\([0-9]*\).*/\1/p' "$@"; }
 
@@ -552,14 +553,16 @@ shown() (
 # its runner has written meta.
 start() {
     [ -d "$cwd" ] || die "no such directory: $cwd"
+    ( CDPATH='' cd -- "$cwd" ) 2>/dev/null || die "cannot enter $cwd"
     case $cwd in /*) ;; *) cwd=$PWD/$cwd ;; esac
     type -P tmux >/dev/null || die "tmux is not installed"
     type -P perl >/dev/null || die "perl is not installed"
     # One start of a name at a time, until its runner has written meta: a second would find a session and no meta yet,
     # take that for a run that never started, and replace it, with both callers told that theirs had started.
     mkdir -p "$state_root/.starting" || die "cannot create $state_root/.starting"
-    local starting
-    exec {starting}>> "$state_root/.starting/$name"
+    local starting at letter slot=0
+    for (( at = 0; at < ${#name}; at++ )); do printf -v letter %d "'${name:at:1}"; slot=$(( (slot * 31 + letter) % 64 )); done
+    exec {starting}>> "$state_root/.starting/$slot"
     flock "$starting"
     [ -e "$dir" ] && retire
 

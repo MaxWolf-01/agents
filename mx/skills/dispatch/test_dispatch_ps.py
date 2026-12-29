@@ -172,7 +172,12 @@ def test_a_worker_of_a_branch_with_a_slash_in_its_name_has_a_row(tmp_path: Path,
     d = scratch(tmp_path, "lamp", "feature/presets")
     finished(d, spawned(d, "warm"))
     finished(scratch(tmp_path, ".lamp", "main"), spawned(tmp_path / ".lamp-main", "light"))
-    assert sorted(row[:3] for row in rows(tmp_path, tmux)) == [[".lamp/main", "light", "exited"], ["lamp/feature/presets", "warm", "exited"]]
+    named_as_a_leftover = scratch(tmp_path, "lamp", "fix/install-linux")
+    finished(named_as_a_leftover, spawned(named_as_a_leftover, "cold"))
+    (d / "install-1").mkdir()
+    (d / "install-1" / "config").write_text("a plugin's\n")
+    assert sorted(row[:3] for row in rows(tmp_path, tmux)) == [
+        [".lamp/main", "light", "exited"], ["lamp/feature/presets", "warm", "exited"], ["lamp/fix/install-linux", "cold", "exited"]]
 
 
 @pytest.mark.starts_process
@@ -239,8 +244,7 @@ def test_a_stop_reaches_a_runner_that_has_forked_a_subshell(tmp_path: Path, tmux
         "trap 'echo exit=stopped session=ccc > \"${0%/*}/$4.status\"; exit' TERM\n( touch \"$0.forked\"; sleep 50; : ) &\nwait\n")
     worker = Runner(["bash", str(d / "run-worker.sh"), "prompt", "light", "opus", run], process_group=0)
     try:
-        while not (d / "run-worker.sh.forked").exists():
-            time.sleep(0.05)
+        assert until((d / "run-worker.sh.forked").exists), "the runner forked no subshell"
         assert "stopped dispatch-agents-light  exit=stopped" in ctl(d, tmux, "stop", "light")
     finally:
         worker.kill()

@@ -310,7 +310,6 @@ def discard(tree: Path, scratch: Path) -> None:
     shutil.rmtree(scratch, ignore_errors=True)
     if scratch.exists():
         say(f"{scratch} could not be deleted whole; what is left of it is yours to delete")
-    git("worktree", "prune")
 
 
 def tracked(tree: Path, scratch: Path) -> str:

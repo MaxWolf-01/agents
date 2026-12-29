@@ -117,6 +117,8 @@ def main(args: Args) -> int:
     before = latest(runs)
     if args.continue_ and not (before and (before / "session").is_file()):
         return refuse(f"no run of {args.name} to continue under {runs}")
+    if not shutil.which("job"):
+        return refuse("no `job` on PATH, which mx has in its bin/")
 
     run = runs / str(int(before.name) + 1 if before else 1)
     run.mkdir(parents=True)
@@ -140,13 +142,9 @@ def main(args: Args) -> int:
     (run / "run").write_text(launch(run, needs, origin, args.kind, args.because))
     (run / "run").chmod(0o755)
 
-    try:
-        started = subprocess.run(["job", "run", args.name, "--cwd", str(args.cwd.resolve()),
-                                  "--as", f"subagent {args.name}, its report at {report}", "--", str(run / "run")],
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    except FileNotFoundError:
-        shutil.rmtree(run)  # else --continue takes its session, which never began, for NAME's latest
-        return refuse("no `job` on PATH, which mx has in its bin/")
+    started = subprocess.run(["job", "run", args.name, "--cwd", str(args.cwd.resolve()),
+                              "--as", f"subagent {args.name}, its report at {report}", "--", str(run / "run")],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if started.returncode != 0:
         shutil.rmtree(run)
         return refuse(started.stderr.strip() or f"job run {args.name} exited {started.returncode}")

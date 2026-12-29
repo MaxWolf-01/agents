@@ -4528,10 +4528,6 @@ def test_a_workers_attempt_carries_a_cpu_weight_and_no_cap(tmp_path: Path, runne
     assert (weight, quota) == (expected, "max")
 
 
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
-
-
 @pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_spawn_that_ended_before_its_setup_was_through_starts_no_worker_in_that_tree_at_the_next(
@@ -4554,6 +4550,25 @@ def test_a_spawn_that_ended_before_its_setup_was_through_starts_no_worker_in_tha
     again = dispatched(toy, staged, env, "ctl", "--host", HERE, "--setup-cmd", "touch set-up", "spawn", "warm-preset", "sonnet")
     assert again.returncode == 0, again.stderr
     assert (tree / "set-up").exists()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_spawn_that_died_as_git_wrote_the_files_is_gone_on_from_and_a_tree_made_by_hand_keeps_its_work(toy: Path, staged: Path) -> None:
+    env, tree = environment(toy), toy.parent / "lamp-warm-preset"
+    forked.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", check=True, env=env)
+    git(toy, "worktree", "add", "--no-checkout", "--lock", str(tree), "-b", "ticket/warm-preset")
+    Path(git(tree, "rev-parse", "--path-format=absolute", "--git-path", "index.lock")).touch()
+    said = dispatched(toy, staged, env, "ctl", "--host", HERE, "--setup-cmd", "true", "spawn", "warm-preset", "sonnet")
+    assert said.returncode == 0, said.stderr
+    waited(toy)
+    assert git(tree, "status", "--porcelain", "-uno") == ""
+
+    assert dispatched(toy, staged, env, "ctl", "cleanup", "warm-preset", "--force").returncode == 0
+    git(toy, "worktree", "add", str(tree), "ticket/warm-preset")
+    (tree / "by-hand").write_text("an hour of work\n")
+    failed = dispatched(toy, staged, env, "ctl", "--host", HERE, "--setup-cmd", "false", "spawn", "warm-preset", "sonnet")
+    assert failed.returncode == 1 and (tree / "by-hand").exists(), failed.stderr
 
 
 @pytest.mark.starts_process
@@ -4586,8 +4601,8 @@ def test_a_model_named_with_brackets_reaches_the_runner_as_named(toy: Path, stag
 @pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_cleanup_deletes_what_a_build_left_read_only_and_fails_where_the_worktree_stays(toy: Path, staged: Path) -> None:
-    """A Go module cache is read-only directories. A locked worktree git keeps, and a cleanup that said it was gone
-    would have the next spawn start its worker in what is left of it."""
+    """A Go module cache is read-only directories. A cleanup that said a worktree was gone would have the next spawn start
+    its worker in what is left of it."""
     tree = toy.parent / "lamp-warm-preset"
     env = environment(toy)
     forked.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", check=True, env=env)
@@ -4595,10 +4610,19 @@ def test_a_cleanup_deletes_what_a_build_left_read_only_and_fails_where_the_workt
     spawned = dispatched(toy, staged, env, "ctl", "--host", HERE, "--setup-cmd", leaves, "spawn", "warm-preset", "sonnet")
     assert spawned.returncode == 0, spawned.stderr
     waited(toy)
-    git(toy, "worktree", "lock", str(tree))
-    kept = dispatched(toy, staged, env, "ctl", "cleanup", "warm-preset")
+    # A file of another user's, as a container leaves one: rm fails over it, and git too, which forgets the worktree then.
+    held, real = toy.parent / "held", shutil.which("git")
+    held.touch()
+    (toy.parent / "bin" / "rm").write_text(f'#!/bin/sh\ncase "$*" in *"{tree}"*) [ ! -e "{held}" ] || exit 1 ;; esac\nexec {shutil.which("rm")} "$@"\n')
+    (toy.parent / "bin" / "git").write_text(
+        f'#!/bin/sh\ncase "$*" in *"worktree remove --force {tree}")\n'
+        f'    [ ! -e "{held}" ] || {{ mv "{tree}" "{tree}.aside"; "{real}" "$@"; "{real}" -C "{toy}" worktree prune; mv "{tree}.aside" "{tree}"; exit 1; }} ;;\n'
+        f'esac\nexec "{real}" "$@"\n')
+    for stand_in in ("rm", "git"):
+        (toy.parent / "bin" / stand_in).chmod(0o755)
+    kept = dispatched(toy, staged, env, "ctl", "cleanup", "warm-preset", "--force")
     assert kept.returncode == 1 and f"{tree} could not be deleted whole" in kept.stderr, kept.stderr
-    git(toy, "worktree", "unlock", str(tree))
+    held.unlink()
     cleaned = dispatched(toy, staged, env, "ctl", "cleanup", "warm-preset", "--force")
     assert cleaned.returncode == 0 and not tree.exists(), cleaned.stderr
 
@@ -4607,10 +4631,19 @@ def test_a_cleanup_deletes_what_a_build_left_read_only_and_fails_where_the_workt
 @pytest.mark.full_path
 def test_a_spawn_that_gave_up_on_its_pane_starts_no_worker_later(toy: Path, staged: Path) -> None:
     """The line is typed by then, and a shell that takes longer than the spawn waits reads it once it is up."""
-    slow = toy.parent / "slow-shell"
-    slow.write_text("#!/usr/bin/env bash\nsleep 20\nexec bash \"$@\"\n")
+    slow, starts, read, typed = (toy.parent / name for name in ("slow-shell", "starts", "read", "typed"))
+    os.mkfifo(starts)
+    os.mkfifo(read)
+    slow.write_text(f"#!/usr/bin/env bash\ntrap : INT\nuntil read -r _ < '{starts}'; do :; done\n"
+                    f"read -r -t 1 line && echo \"$line\" > '{typed}'\necho > '{read}'\n")
     slow.chmod(0o755)
+    starting, done = (os.open(at, os.O_RDWR) for at in (starts, read))
     said = spawn(toy, staged, "warm-preset", "Work it.\n", env=environment(toy, SHELL=str(slow)))
     assert said.returncode == 1 and "after 15s" in said.stderr, said.stderr
-    time.sleep(12)
-    assert not list(toy.parent.rglob("dispatch-lamp-warm-preset-*.log"))
+    os.write(starting, b"\n")
+    assert select.select([done], [], [], 60)[0], "the shell never came up"
+    assert not typed.exists(), "the line still waited for the shell"
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

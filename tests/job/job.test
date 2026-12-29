@@ -666,7 +666,7 @@ check "a call prints binary output past the limit as a file's name" yes \
 "$job" wait jt-bar --watch 'step 2 of 9' >/dev/null
 check "probe shows a bar as it stands" "log: step 2 of 9" "$("$job" probe | grep -o 'log: .*')"
 check "log and a wait's tail do, and cut a line nobody reads whole" "step 3000 of 3000 warm 1000 step 2 of 9" \
-    "$("$job" log jt-bar 4 | sed '1d; /^-- /d' | sed 's/^\(long .*\)… (15000 bytes)$/\1/; s/^long .*/echo "&" | tr -d "\\n" | wc -c/e' | xargs)"
+    "$("$job" log jt-bar 4 | sed '1d; /^-- /d' | sed 's/^\(long .*\)… (15000 bytes; whole: job log jt-bar all)$/\1/; s/^long .*/echo "&" | tr -d "\\n" | wc -c/e' | xargs)"
 check "log all leaves it whole" yes "$([ "$("$job" log jt-bar all | wc -c)" -gt 60000 ] && echo yes || echo no)"
 "$job" rm jt-bar >/dev/null
 
