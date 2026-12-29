@@ -383,7 +383,7 @@ function clock(at: number): string {
 
 // ---- what runs there ---------------------------------------------------------------------------------------------
 
-const MARK = "job answers\n";
+const MARK = "job answers\n"; // on stdout and on stderr, after whatever the login wrote there
 // A shell that ssh starts for one command may lack the user's own PATH. Where a home is still locked after a boot, the login lands outside it.
 const FIRST = `PATH="$PATH:$HOME/.local/bin:$HOME/.nix-profile/bin:/etc/profiles/per-user/$(id -un)/bin:/run/current-system/sw/bin"
 [ -d "$HOME" ] || { echo "its home is not there, as while it is locked" >&2; exit 1; }
@@ -391,7 +391,8 @@ PATH="$PATH:$(ls -dv "$HOME"/.claude/plugins/cache/*/mx/*/bin 2>/dev/null | tail
 job=$(type -P job) || { echo "it has no job command" >&2; exit 1; }
 PATH="$PATH:$(dirname "$(readlink -f "$job")")"  # where mx's session-message is, which it asks
 jobs=$HOME/.local/state/jobs
-printf '${MARK.trim()}\\n'
+echo '${MARK.trim()}' >&2
+echo '${MARK.trim()}'
 `;
 const THERE = {
   /** A command about the jobs there, asked for by its command line. */
@@ -427,8 +428,14 @@ export type What = keyof typeof THERE;
 
 // ---- the real one ------------------------------------------------------------------------------------------------
 
-const SSH = ["-T", "-oBatchMode=yes", "-oConnectTimeout=5", "-oServerAliveInterval=5", "-oServerAliveCountMax=3", "-oStrictHostKeyChecking=accept-new"];
+const SSH = ["-T", "-a", "-oBatchMode=yes", "-oConnectTimeout=5", "-oServerAliveInterval=5", "-oServerAliveCountMax=3", "-oStrictHostKeyChecking=accept-new"];
 const SSH_LOST = 255; // ssh's own exit, which `job` never has
+
+/** What follows the mark; nothing where it never came. */
+function marked(said: Buffer): Buffer {
+  const mark = said.indexOf(MARK);
+  return mark < 0 ? Buffer.alloc(0) : said.subarray(mark + MARK.length);
+}
 
 const WEEK = 7 * 24 * 60 * 60 * 1000; // for which `job` keeps a call's output
 
@@ -472,10 +479,9 @@ class Real implements World {
       const end = (code: number | null) => {
         clearTimeout(timer);
         this.children.delete(child);
-        const whole = Buffer.concat(out);
-        const mark = whole.indexOf(MARK);
-        const reached = mark >= 0;
-        resolve({ code: reached && code !== SSH_LOST ? code : null, reached, out: reached ? whole.subarray(mark + MARK.length) : Buffer.alloc(0), err: Buffer.concat(err).toString() });
+        const [whole, complaints] = [Buffer.concat(out), Buffer.concat(err)];
+        const reached = whole.includes(MARK);
+        resolve({ code: reached && code !== SSH_LOST ? code : null, reached, out: marked(whole), err: (reached ? marked(complaints) : complaints).toString() });
       };
       // Not once it has closed, which a proxy that ssh started can put off.
       const timer = within === undefined ? undefined : setTimeout(() => {

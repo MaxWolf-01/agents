@@ -25,7 +25,7 @@ for (const of of [home, away]) {
 }
 for (const made of ["bin", "lines"]) mkdirSync(path.join(dir, made));
 writeFileSync(path.join(dir, "machines.json"), JSON.stringify([{ name: "pc", workers: [{ user: "agent" }] }, { name: hostname(), workers: [{ user: userInfo().username }] }]));
-// Like ssh, it holds the only ends of the pipes to there, so killing it is a lost line. While `down` is there, no line comes about or fails.
+// Like ssh, it holds the only ends of the pipes to there, so killing it is a lost line; and a login there greets on stderr. While `down` is there, no line comes about or fails.
 writeFileSync(path.join(dir, "bin/ssh"), `#!${process.execPath}
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
@@ -35,6 +35,7 @@ if (existsSync(${JSON.stringify(`${dir}/down`)})) writeFileSync(line, command), 
 else {
   const there = spawn("sh", ["-c", command], { cwd: ${JSON.stringify(away)}, env: ${JSON.stringify(env(away))}, detached: true });
   writeFileSync(line, "leads " + there.pid + "\\n" + command);
+  process.stderr.write("Disk nearly full: 12 GB free\\n");
   process.stdin.pipe(there.stdin);
   there.stdin.on("error", () => {});
   there.stdout.on("data", (part) => process.stdout.write(part, () => appendFileSync(line, part)));
@@ -133,7 +134,7 @@ test("a wait goes on after a lost line, ends with the job, and one that is kille
   const { code, out, err } = await waits.ended;
   expect(code).toBe(1);
   expect(out).toStartWith(`done lost on ${THERE}  exit=3`);
-  expect(err).toContain(`${THERE} is out of reach`);
+  expect(err).toStartWith(`job: ${THERE} is out of reach, and last answered on `);
 
   await job("run", "left", "--on", "pc", "--", "sleep", "100");
   const left = start(["wait", "left"]);
