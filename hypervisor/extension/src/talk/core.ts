@@ -559,7 +559,7 @@ function breath(state: State): number {
 	return state.lines.find((line) => line.who === "max" && line.n > Math.max(before, state.taken))?.n ?? last;
 }
 
-/** Where what he says from line `from` on is for `item`, and what he said to another has not left, or what puts this one off, or an answer to it that he did not say yes to and now puts off (`later`): that goes out with the lines before, or he is told that it did not. */
+/** Lets go of what has not left where what he says from line `from` on is no part of it: that is for another item than `item`, or puts it off (`later`) where the other answers it, or the other way round. It goes out with the lines before, or he is told that it did not. An answer to `item` that waits for no yes is no longer meant once he puts `item` off, and stays part of that. */
 function besides(state: State, item: Waiting, from: number, later: boolean): [State, Effect[]] {
 	const { holding, pending } = state;
 	const other = itemOf(state, holding?.answer.item ?? pending?.answer.item);
