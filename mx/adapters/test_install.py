@@ -120,10 +120,12 @@ def test_a_fresh_home_gets_agys_instructions_and_status_line(home: Path) -> None
     assert leads_to(home / script.removeprefix("~/")) == Path("agy/statusline.sh")
 
 
-def test_a_fresh_home_gets_pis_instructions(home: Path) -> None:
+def test_a_fresh_home_gets_pis_instructions_and_its_extensions(home: Path) -> None:
     assert Pi().run() == {}
     assert leads_to(home / ".pi/agent/AGENTS.md") == Path("base-harness/AGENTS.md")
     assert leads_to(home / ".pi/agent/APPEND_SYSTEM.md") == Path("base-harness/PERMISSIONS.md")
+    assert leads_to(home / ".pi/agent/extensions/mx-job.ts") == Path("mx/adapters/pi/job.ts")
+    assert leads_to(home / ".pi/agent/extensions/mx-session.ts") == Path("mx/adapters/pi/session.ts")
 
 
 def test_what_is_in_place_is_not_written_again(home: Path) -> None:
@@ -154,6 +156,14 @@ def test_a_profile_imports_what_it_imported_before_and_files_of_its_own(home: Pa
     Claude(profile="work").place()
     assert imports(home, ".claude-work") == [CORE]
     assert not (home / ".claude-work/mcp.json").exists()
+
+
+def test_a_profile_imports_a_file_whose_name_holds_a_space(home: Path) -> None:
+    """Claude Code ends an import at a space with no backslash before it."""
+    (home / "a second.md").touch()
+    for _ in range(2):
+        Claude(also=(home / "a second.md",)).place()
+    assert imports(home) == [CORE, r"@~/a\ second.md"]
 
 
 def hooked(home: Path) -> dict:
@@ -212,6 +222,7 @@ def test_pi_lists_each_file_given_for_its_extension(home: Path) -> None:
 def test_each_skill_of_a_directory_is_linked_into_the_profile(home: Path) -> None:
     (home / "skills/mine").mkdir(parents=True)
     (home / "skills/README.md").touch()
+    (home / "skills/.git").mkdir()  # linked, it would make the profile's own skills directory that repo
     Claude(skills=(Path("~/skills"),)).place()
     linked = home / ".claude/skills"
     assert [p.name for p in linked.iterdir()] == ["mine"]

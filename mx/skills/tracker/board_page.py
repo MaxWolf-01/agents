@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Literal
 from markdown_it import MarkdownIt
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "show"))
-from house_css import house_css  # noqa: E402
+from house_css import SCRIPTS, house_css  # noqa: E402
 
 if TYPE_CHECKING:
     from board import Ticket
@@ -482,10 +482,10 @@ VIEW_JS = r"""
 # of a row's fixed columns (board.columns).
 STYLE = house_css() + r"""
   /* The type roles in tokens.css are for a page of prose; a board sets its own below, on a smaller
-     body. --muted goes darker than the house value, which is a day-scheme readability fix: the
-     board's small text is read on parchment at 100% zoom. */
+     body. --muted goes darker than the scheme's by day, a readability fix: the board's small
+     text is read on parchment at 100% zoom. */
   :root {
-    --muted: light-dark(#4c443c, #b0a89e);
+    --muted: light-dark(color-mix(in srgb, var(--day-body) 45%, var(--day-muted)), var(--night-muted));
     --size-body: 15.5px;
     --leading-body: 1.5;
     --topbar-h: 52px;  /* measured once the bar is laid out, since it wraps on a narrow window */
@@ -496,19 +496,8 @@ STYLE = house_css() + r"""
   /* the row's fixed columns, each as wide as the widest mark that lands in it (board.columns) */
 ${columns}
 
-  /* The callout hues of mwolf.dev: what a row asks wears one each, the priority ramps on the
-     first, a question's tag takes the same rose as the answer it waits for, and the user's time
-     has the last to itself. The teal is picked again from the
-     prototype's, away from the moss accent, which it read as by day. Each day value clears 4.6:1
-     against its own 12% tint, since that is the background the tag's text sits on. */
-  :root {
-    --c-pink: light-dark(#7d4172, #d9a2d0);
-    --c-gold: light-dark(#725614, #d9b36f);
-    --c-rose: light-dark(#963f37, #fabeb4);
-    --c-purple: light-dark(#6546b3, #b8a4ff);
-    --c-time: light-dark(#255a63, #86bcc4);
-  }
-
+  /* What a row asks wears a hue each: magenta, which the priority ramps on, yellow, purple, and red, which a question's
+     tag takes from the answer it waits for. Cyan is the user's time and nothing else. */
   * { box-sizing: border-box; }
   html { scrollbar-color: var(--edge) var(--ground); }
   p { margin: 0; }
@@ -517,7 +506,7 @@ ${columns}
 
   /* ---- the top bar: the project, the tree pills, the filter, the graph mode, the scheme ---- */
   .top { position: sticky; top: 0; z-index: 10; display: flex; gap: 1rem; align-items: center; min-height: 52px;
-    padding: .4rem 1.25rem; background: var(--ground); border-bottom: 1px solid var(--edge); }
+    padding: .4rem 1.25rem; background: var(--over); border-bottom: 1px solid var(--edge); }
   .top .name { font-weight: 600; color: var(--strong); white-space: nowrap; }
   .top .name span { color: var(--muted); font-weight: 400; }
   .treenav { display: flex; gap: .4rem; overflow-x: auto; flex: 1; min-width: 0; scrollbar-width: none; }
@@ -550,7 +539,7 @@ ${columns}
     align-items: start; max-width: 110rem; margin: 0 auto; }
   /* one column: the graph above the rows, where a glance still reaches it, rather than past every group */
   .side { order: -1; position: sticky; top: var(--topbar-h); max-height: 40vh; overflow: auto; z-index: 5;
-    background: var(--ground); border: 1px solid var(--edge); border-radius: var(--radius); padding: .7rem .9rem; }
+    background: var(--over); border: 1px solid var(--edge); border-radius: var(--radius); padding: .7rem .9rem; }
   .side.folded .gbody { display: none; }
   @media (min-width: 1400px) {
     main { grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem); gap: 2.5rem; }
@@ -608,7 +597,7 @@ ${columns}
     background: color-mix(in srgb, var(--strong) 40%, transparent); }
   #gfull.open { display: block; }
   #gfull .card { height: 100%; display: flex; flex-direction: column; overflow: hidden;
-    background: var(--ground); border: 1px solid var(--edge); border-radius: var(--radius); }
+    background: var(--over); border: 1px solid var(--edge); border-radius: var(--radius); }
   .gfhead { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap;
     padding: .45rem .8rem; border-bottom: 1px solid var(--edge); }
   /* safe centring: a graph that fits sits in the middle of the box, one that does not starts at
@@ -667,7 +656,7 @@ ${columns}
   .qs { display: grid; gap: .15rem; justify-items: start; padding: .2rem 0 .1rem; min-width: 0; }
   .ticket[open] > summary .qs { display: none; }
   .q { display: flex; gap: .5rem; align-items: baseline; max-width: 100%; min-width: 0; }
-  .qtag, .asked .tag { flex: none; font-family: var(--font-mono); font-size: .74rem; color: var(--c-rose); }
+  .qtag, .asked .tag { flex: none; font-family: var(--font-mono); font-size: .74rem; color: var(--red); }
   .qhead { color: var(--body); font-size: .88rem; min-width: 0; }
   .copier { flex: none; font-family: var(--font-mono); font-size: .72rem; color: var(--muted);
     border: 1px solid var(--edge); border-radius: 4px; padding: 0 .35rem; cursor: copy; overflow: visible; }
@@ -678,20 +667,20 @@ ${columns}
   .asks { grid-area: asks; --c: var(--muted); color: var(--c); justify-self: start; max-width: 100%;
     background: color-mix(in srgb, var(--c) 12%, transparent);
     border: 1px solid color-mix(in srgb, var(--c) 38%, transparent); border-radius: 4px; padding: 0 .4rem; }
-  .a-review { --c: var(--c-gold); }
-  .a-answer { --c: var(--c-rose); }
-  .a-session { --c: var(--c-purple); }
+  .a-review { --c: var(--yellow); }
+  .a-answer { --c: var(--red); }
+  .a-session { --c: var(--purple); }
   .a-build { background: none; border-color: transparent; padding-left: 0; }
   .a-whole { --c: var(--muted); }
   .kin { color: var(--muted); }
   /* the rows folded under a parent ticket's row, set in by the rule the opened body carries: a
      row's fixed columns leave the name no width to give up to a deeper indent on a narrow window */
   .kids { margin-left: .5rem; border-left: 1px solid var(--edge); }
-  .time { grid-area: time; color: var(--c-time); justify-self: end; font-variant-numeric: tabular-nums; }
+  .time { grid-area: time; color: var(--cyan); justify-self: end; font-variant-numeric: tabular-nums; }
   /* the priority is a ramp, not a set of categories: one hue, strongest at p1 */
-  .pri { grid-area: pri; color: var(--c-pink); justify-self: start; padding: 0 .45rem; border-radius: 999px;
-    background: color-mix(in srgb, var(--c-pink) 16%, transparent); }
-  .pri.p3 { background: color-mix(in srgb, var(--c-pink) 8%, transparent); }
+  .pri { grid-area: pri; color: var(--magenta); justify-self: start; padding: 0 .45rem; border-radius: 999px;
+    background: color-mix(in srgb, var(--magenta) 12%, transparent); }
+  .pri.p3 { background: color-mix(in srgb, var(--magenta) 8%, transparent); }
   .pri.p4, .pri.p5 { color: var(--muted); background: none; padding-left: 0; }
   /* the blockers' column is as fixed as the rest, so a long reference wraps within
      it rather than widening it and pulling the time and the priority out of line */
@@ -706,8 +695,8 @@ ${columns}
      underlined. A reference GitHub was not asked about keeps the muted link it has always been. */
   .gh { color: var(--muted); }
   .gh.pr-open, .gh.issue-open { color: var(--accent); }
-  .gh.pr-changes { color: var(--c-rose); }
-  .gh.pr-merged { color: var(--c-purple); }
+  .gh.pr-changes { color: var(--red); }
+  .gh.pr-merged { color: var(--purple); }
   .gh.pr-draft { text-decoration: underline dotted; text-underline-offset: 3px; }
   .gh.pr-closed, .gh.issue-closed { text-decoration: line-through; }
 
@@ -783,7 +772,7 @@ ${columns}
      one mark that sits on it, the button that copies every question in the group. */
   .ticket > summary { position: relative; }
   [data-tip]:hover::after { content: attr(data-tip); position: absolute; z-index: 60; top: calc(100% - .2rem); left: .5rem;
-    width: max-content; max-width: min(28rem, 100%); white-space: pre-line; background: var(--ground); color: var(--body);
+    width: max-content; max-width: min(28rem, 100%); white-space: pre-line; background: var(--over); color: var(--body);
     border: 1px solid var(--edge); border-radius: var(--radius); padding: .5rem .7rem;
     font: .8rem/1.5 var(--font-mono); text-decoration: none; pointer-events: none;
     box-shadow: 0 2px 10px color-mix(in srgb, var(--strong) 14%, transparent);
@@ -795,7 +784,7 @@ ${columns}
   .footmeta { color: var(--muted); font-size: .78rem; margin-top: .8rem; }
 
   #toast { position: fixed; bottom: 1.2rem; left: 50%; transform: translateX(-50%); z-index: 50; max-width: 90vw;
-    background: var(--ground); border: 1px solid var(--edge); border-radius: var(--radius); padding: .3rem .9rem;
+    background: var(--over); border: 1px solid var(--edge); border-radius: var(--radius); padding: .3rem .9rem;
     font: .8rem var(--font-mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     opacity: 0; transition: opacity 200ms; pointer-events: none; }
   #toast.on { opacity: 1; }
@@ -803,7 +792,7 @@ ${columns}
   #help { position: fixed; inset: 0; z-index: 100; display: none; align-items: center; justify-content: center;
     background: color-mix(in srgb, var(--strong) 40%, transparent); }
   #help.open { display: flex; }
-  #help .card { background: var(--ground); border: 1px solid var(--edge); border-radius: var(--radius); padding: 1.2rem 1.5rem; }
+  #help .card { background: var(--over); border: 1px solid var(--edge); border-radius: var(--radius); padding: 1.2rem 1.5rem; }
   #help table { border-collapse: collapse; font-size: .9rem; }
   #help td { padding: .2rem 1rem .2rem 0; }
   kbd { font-size: .78rem; border: 1px solid var(--edge); border-radius: 4px; padding: 0 .4rem; color: var(--body); }
@@ -811,23 +800,15 @@ ${columns}
 
 
 PAGE = Template(r"""<!doctype html>
-<html lang="en">
+<html lang="en" data-kind="board">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>board — ${project}</title>
-<script>
-  // The scheme before first paint: ?theme= pins it, for a screenshot or a layout check; else the
-  // switch's last answer, else the system's.
-  (() => {
-    const asked = new URLSearchParams(location.search).get("theme");
-    const kept = localStorage.getItem("board-theme");
-    const night = asked ? asked === "night" : kept ? kept === "night" : matchMedia("(prefers-color-scheme: dark)").matches;
-    document.documentElement.dataset.theme = night ? "night" : "day";
-  })();
-</script>
 <style>
 """ + STYLE + r"""</style>
+<script>
+""" + SCRIPTS["schemes"].read_text().replace("$", "$$") + r"""</script>
 </head>
 <body data-stamp="${stamp}" data-stamp-src="${stamp_src}">
 <div class="top">
@@ -836,7 +817,7 @@ PAGE = Template(r"""<!doctype html>
   <input class="search" id="search" type="search" placeholder="filter  /" autocomplete="off">
   <span class="seg" id="modes"><button class="btn" data-gmode="tree" title="the graph of the row's top-level ticket (a)">tree</button><button class="btn" data-gmode="all" title="the whole tracker's graph (a)">all</button></span>
   <button class="btn" id="helpbtn" title="keys (?)">?</button>
-  <button class="btn scheme" id="scheme" title="the other colour scheme">
+  <button class="btn scheme" id="scheme" title="colour scheme (I); i, day or night">
     <svg class="sun" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
     <svg class="moon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>
   </button>
@@ -879,7 +860,8 @@ ${groups}
 <tr><td><kbd>b</kbd></td><td>fold / unfold the graph</td></tr>
 <tr><td><kbd>f</kbd></td><td>the graph at full size over the board; a click on a node goes to its row</td></tr>
 <tr><td><kbd>w</kbd></td><td>the graph at full size in a window of its own, beside the board</td></tr>
-<tr><td><kbd>t</kbd></td><td>the other colour scheme</td></tr>
+<tr><td><kbd>i</kbd></td><td>day or night</td></tr>
+<tr><td><kbd>I</kbd></td><td>pick a colour scheme</td></tr>
 <tr><td><kbd>1</kbd>…<kbd>9</kbd> <kbd>0</kbd></td><td>hide / show the nth tree; all on</td></tr>
 <tr><td><kbd>/</kbd></td><td>filter rows; <kbd>Esc</kbd> clears</td></tr>
 <tr><td><kbd>?</kbd></td><td>this help</td></tr>
@@ -1077,6 +1059,11 @@ ${viewjs}
   let gwin = null;  // the window of its own, while one is open
   let fullKey = null;
 
+  function worn() {
+    const { theme, day, night } = document.documentElement.dataset;
+    return { theme, day, night };
+  }
+
   // The whole of what a full size view shows, drawing included, so the window of its own is sent a
   // picture rather than a source it has no engine to draw.
   function shownView() {
@@ -1086,7 +1073,7 @@ ${viewjs}
     const name = document.getElementById("gname").textContent;
     return {
       key: [name, mode, src, !!svg, note].join("|"), name, mode,
-      theme: document.documentElement.dataset.theme, note, cur: curNode(), svg,
+      worn: worn(), note, cur: curNode(), svg,
     };
   }
 
@@ -1139,7 +1126,7 @@ ${viewjs}
     const head = "<style>" + [...document.querySelectorAll("style")].map((s) => s.textContent).join("\n") + "</style>";
     try {
       win.document.write(
-        '<!doctype html><html data-theme="' + document.documentElement.dataset.theme + '">' +
+        '<!doctype html><html data-theme="' + worn().theme + '" data-day="' + worn().day + '" data-night="' + worn().night + '">' +
         '<head><meta charset="utf-8"><title>' + document.querySelector(".top .name span").textContent +
         " dependencies</title>" + head + '</head><body class="gwin">' + ${graphwin} +
         "<script>" + WINDOW_JS + "<\/script></body></html>"
@@ -1161,7 +1148,7 @@ ${viewjs}
     addEventListener("message", (e) => {
       heard = Date.now();
       if (e.data?.graph !== "view") return;
-      document.documentElement.dataset.theme = e.data.view.theme;
+      Object.assign(document.documentElement.dataset, e.data.view.worn);
       last = paintView(document.body, e.data.view, last);
     });
     // the board answers this, so silence past a few rounds of it is a board that has gone away
@@ -1252,17 +1239,10 @@ ${viewjs}
   document.getElementById("helpbtn").addEventListener("click", () => help.classList.toggle("open"));
   help.addEventListener("click", () => help.classList.remove("open"));
 
-  // The scheme the switch lands on is kept, and outlives a re-render; ?theme= overrides it.
-  function switchScheme() {
-    const root = document.documentElement;
-    root.dataset.theme = root.dataset.theme === "night" ? "day" : "night";
-    localStorage.setItem("board-theme", root.dataset.theme);
-    paintFull();  // the window of its own follows the board's scheme
-  }
-  document.getElementById("scheme").addEventListener("click", switchScheme);
+  addEventListener("schemechange", paintFull);  // the window of its own follows the board's scheme
 
-  // The keys are diffview's where the two pages have the same move (j/k, J/K, gg/G, x/o/Enter,
-  // X/O, z, b, /, ?), so one set of habits drives both.
+  // j/k, J/K, G, o/Enter, z, b, / and ? make the move they make in diffview, so one set of
+  // habits drives both.
   let gPending = false, gTimer = null;
   document.addEventListener("keydown", (e) => {
     if (inField(e)) {
@@ -1302,7 +1282,8 @@ ${viewjs}
       case "b": side.classList.toggle("folded"); break;
       case "f": openFull(!full.classList.contains("open")); break;
       case "w": openWindow(); break;
-      case "t": switchScheme(); break;
+      case "i": flipScheme(); break;
+      case "I": document.getElementById("scheme").click(); break;
       case "0": off.clear(); applyFilters(); break;
       default:
         if (/^[1-9]$$/.test(e.key)) {  // the doubled dollar is the page template's escape

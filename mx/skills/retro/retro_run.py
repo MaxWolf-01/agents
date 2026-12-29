@@ -20,7 +20,7 @@ which its own tracker's retro reads, and the sessions of every profile that work
 (`retro_collect.Worked`); it runs read-fresh, follow-up, the lens pass, read-messages, prompting and synthesize. A run's
 stages log in as the profile the environment names, as every session started here does; with --place, as the worker user's own
 account, on a worker host (`placed.py`). Both kinds also read
-max's TODO files at the root of each repo whose git they read, as `retro_collect.py`'s docstring says.
+the user's TODO files at the root of each repo whose git they read, as `retro_collect.py`'s docstring says.
 
 A run's period starts where the last run committed to the report ended, or at --since; a
 repo retro's first run, given no --since, takes the eight weeks before it (--first-weeks). Everything a run writes
@@ -29,23 +29,25 @@ repo: what collect gathered, each stage's prompt, notes and output, and the new 
 of a run is a line of `<data>/<repo>/runs.log`.
 
 The stages run one after another, each a model run that may write only in the run directory, but for read-messages:
-a script, `read_messages.py`, which has models without tools sort max's messages of the last month.
+a script, `read_messages.py`, which has models without tools sort the user's messages of the last month.
 The lens pass runs a repo's tests against probes it writes there, through `probe.py`, which sandboxes them.
-Prompting puts messages of max's to a model again, worded another way, through `replay.py`.
+Prompting puts messages of the user's to a model again, worded another way, through `replay.py`.
 The first, read-fresh, may read nothing outside it either, and runs before the earlier reports are
 copied into it, under `previous/`. A repo retro's stages read sessions as the digests in the run
 directory alone: they may not read the session pages in its agent repos, and run no git command
-there.
+there. A stage hands its reading to readers, each a model run it starts with `spawn` and waits on
+with `job wait`, held to what the stage itself may do. They end with their stage, and `readers/<stage>/` then holds
+the run and the output of each.
 
 The commit's body is the why of each change synthesis made, its `changes.md`. The commit holds the report, its page, `report.html` beside it, which `report_page.py` builds from it,
-what its part on how max prompts draws, `prompting.json`, his quoted messages among it,
-and the comments max saved on the page, `report.html.state.json`, alone, and leaves whatever else is
+what its part on how the user prompts draws, `prompting.json`, their quoted messages among it,
+and the comments the user saved on the page, `report.html.state.json`, alone, and leaves whatever else is
 staged in the agent repo staged. It is not made, and the report stays in the run directory, when the
 agent repo is in the middle of a git operation, when the report or its page has
 changes of its own there, or when the report was committed to while the run ran. Nothing is pushed.
 
 Just before it, the run files a ticket, `open`, with `tracker new` in the agent repo, for each entry
-a comment of max's took up, as synthesis's `take-ups.json` lists them; a ticket the tracker refuses
+a comment of the user's took up, as synthesis's `take-ups.json` lists them; a ticket the tracker refuses
 leaves the report uncommitted, and a ticket already filed for the same entry and comment, by an
 attempt that did not commit, stays as it is. Once committed, the run pings the hypervisor with `hv
 tell --ping`, its `hv` the agents repo's `hypervisor/hv` beside this mx, or the one on PATH where
@@ -55,7 +57,7 @@ log's last line says why.
 A run that ends without its commit, there, in collect or at a stage that failed, left out a file
 it owes or wrote one that fails its check, exits 1, and its last line in the log says why. A run stopped by TERM, INT or HUP ends the
 stage it is in, and whatever that stage started, before it exits, but for stages on another host, which go on there; one stopped during the commit lets the
-commit finish. On Linux, a run killed outright takes a stage it runs here down with it.
+commit finish. On Linux, a run killed outright takes a stage it runs here down with it, its readers included.
 
 A new run given --after-merges N first checks whether it is due: when the trunks of the repos whose
 code its lens pass reads took N merges since the period's start, or {backstop} days have passed
@@ -90,7 +92,10 @@ import shutil
 import signal
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+import tempfile
+import time
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -109,14 +114,15 @@ from in_step import underway_in  # noqa: E402
 from retro_collect import git, parse_time, stamp  # noqa: E402
 from retro_decisions import (  # noqa: E402
     BACKSTOP, CAPS, FIRST_WEEKS, REPO, REPORT_PATH, SEND_AT_MOST, TAKE_UPS, WORKFLOW, Kind, Reach, Read, Stage, Terms,
-    batches, code_of, commit_message, delegation, dirname, earlier_reports, failure, filing, gate, kept_repos, launch, pack, period_start, picked_up, prompt_values,
-    reach, render, resumed, stages_command, stages_to_run, start_line, started, take_ups, told_line, uncommittable, uncommitted, went_wrong)
+    batches, code_of, commit_message, delegation, dirname, earlier_reports, environment, failure, filing, gate, held, kept_repos, launch, pack, period_start,
+    picked_up, prompt_values, reach, resumed, stage_prompt, stages_command, stages_to_run, start_line, started, take_ups, told_line, uncommittable, uncommitted,
+    went_wrong, why_started)
 
 SKIPPED = 3  # the exit status of an --after-merges run that was not due, or was held
 UNTOLD = 4  # the exit status of a run that committed and filed take-ups the hypervisor could not be told of
 PAGE_PATH = f"{qualified.RETRO}/report.html"
 CHARTS_PATH = f"{qualified.RETRO}/{prompting.CHARTS}"
-COMMENTS_PATH = f"{qualified.RETRO}/report.html.state.json"  # the container hub writes it as max comments on the page
+COMMENTS_PATH = f"{qualified.RETRO}/report.html.state.json"  # the container hub writes it as the user comments on the page
 TRACKER = HERE.parent / "tracker" / "tracker.py"
 # The hypervisor's command, which a run tells of the tickets it filed: the agents repo's own, beside the mx this
 # file is in, since the nightly units' PATH lacks the `~/bin` that links to it; `hv` on PATH for an installed plugin copy.
@@ -366,25 +372,70 @@ def read_list(path: Path) -> list[str]:
 
 
 def run_stage(stage: Stage, run: Path, values: dict[str, str], within: Reach) -> str:
-    """One stage, a model run from its prompt filled in with `values`, or a script; what went wrong, or nothing."""
+    """One stage, a model run from its prompt filled in with `values`, or a script; what went wrong, or nothing. Its readers end with it."""
     prompt = ""
     if not stage.script:
-        prompt = render((HERE / "stages" / f"{stage.name}.md").read_text(), values)
+        prompt = stage_prompt(stage, *((HERE / "stages" / f"{name}.md").read_text() for name in (stage.name, "readers")), values)
         (run / "prompts").mkdir(exist_ok=True)
         (run / "prompts" / f"{stage.name}.md").write_text(prompt)
-    with (run / f"{stage.name}.log").open("w") as out:
+    limits = held(stage, run, within)
+    log = run / f"{stage.name}.log"  # there already where the stage ran before
+    because = why_started(stage, log.exists(), reads(run))
+    with log.open("w") as out, readers_place() as place:
+        env = {**os.environ, **environment(limits, place, os.environ["PATH"])}
         # A session of its own, so a signal meant for the run (a closed terminal's HUP, a Ctrl-C) reaches
         # the stage only through `end`, which `model-runs` turns into the model run's end.
-        process = subprocess.Popen(launch(stage, run, within), cwd=run, stdin=subprocess.PIPE, stdout=out,
+        process = subprocess.Popen(launch(stage, run, limits, place, because), cwd=run, stdin=subprocess.PIPE, stdout=out,
                                    stderr=subprocess.STDOUT, text=True, start_new_session=True,
-                                   preexec_fn=dies_with(os.getpid()),
-                                   env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+                                   preexec_fn=dies_with(os.getpid()), env=env)
         try:
             process.communicate(prompt)
         except Stopped:
             end(process)
             raise
+        finally:
+            end_readers(place, env)
+            keep(place, run / "readers" / stage.name)
     return went_wrong(stage, process.returncode, reads(run))
+
+
+@contextmanager
+def readers_place() -> Iterator[Path]:
+    """A directory for one stage's readers, which holds their runs, their jobs and the socket of a tmux server for those. The
+    server is the run's own child, so it and every job on it end with the run, one killed outright included, and the jobs see
+    the run's own file system where that is not the host's (a server already running on the host would start them in its own)."""
+    # Of a short path, since a socket's is at most 107 bytes. A job's last writes can come as it is removed.
+    with tempfile.TemporaryDirectory(prefix="retro-", ignore_cleanup_errors=True) as scratch:
+        place = Path(scratch)
+        (place / "readers").mkdir()
+        socket, settings = place / "tmux", place / "tmux.conf"
+        # `job` types a line of bash into a new pane, and a zsh without its files asks a question there first.
+        settings.write_text(f"set -g default-shell {shutil.which('bash')}\n")
+        server = subprocess.Popen(["tmux", "-D", "-S", str(socket), "-f", str(settings)], stdin=subprocess.DEVNULL,
+                                  start_new_session=True, preexec_fn=dies_with(os.getpid()))
+        try:
+            while not socket.exists():  # tmux tells nobody when it listens
+                if server.poll() is not None:
+                    raise RuntimeError(f"tmux exited {server.returncode} before a reader could run on it")
+                time.sleep(0.01)
+            yield place
+        finally:
+            end(server)
+
+
+def end_readers(place: Path, env: dict[str, str]) -> None:
+    """Stop the readers still running, each of which writes its line in the model run log as it ends."""
+    for meta in sorted(place.glob("jobs/*/meta")):
+        if not meta.with_name("status").exists():
+            subprocess.run(["job", "stop", meta.parent.name], env=env, capture_output=True)
+
+
+def keep(place: Path, into: Path) -> None:
+    """The runs of a stage's readers and what each printed, for the run directory."""
+    shutil.copytree(place / "readers", into, dirs_exist_ok=True)
+    for log in place.glob("jobs/*/log"):
+        (into / log.parent.name).mkdir(exist_ok=True)
+        shutil.copy(log, into / log.parent.name / "log")
 
 
 class Stopped(Exception):
@@ -418,7 +469,7 @@ def dies_with(parent: int) -> Callable[[], None]:
 
 
 def end(process: subprocess.Popen, grace: float = 60) -> None:
-    """TERM a stage's process and wait for it, KILL once `grace` seconds have passed."""
+    """TERM a process of the run's and wait for it, KILL once `grace` seconds have passed."""
     process.terminate()
     try:
         process.wait(grace)
@@ -456,7 +507,7 @@ def write_previous(run: Path, agent: Path, runs: list[tuple[str, datetime]], see
 
 
 def saved_comments(agent: Path) -> dict | None:
-    """What the container hub saved of max's comments on the page, None where he made none."""
+    """What the container hub saved of the user's comments on the page, None where they made none."""
     saved = agent / COMMENTS_PATH
     return json.loads(saved.read_text()) if saved.is_file() else None
 
@@ -493,7 +544,7 @@ def commit_report(agent: Path, run: Path, terms: Terms, kind: Kind) -> str:
     return ""
 
 
-# ── max's take-ups ───────────────────────────────────────────────────────────
+# ── the user's take-ups ──────────────────────────────────────────────────────
 
 
 def file_take_ups(agent: Path, run: Path, until: datetime) -> str:
@@ -567,7 +618,7 @@ class Args:
     repo: tyro.conf.Positional[Path]
     """The project the retro is for, whose agent repo at `agent/` holds its tracker and the report: the agents repo, which holds the mx plugin, for the workflow retro; any other for a repo retro, which reads every repo its `agent/repos.toml` lists beside it but one with `retro = false` or an agent repo of its own."""
     focus: str = ""
-    """What max names for this run to look at: a pattern ("the tests are overbuilt"), which becomes one of a workflow retro's deep-dives, or a module or pain point, which directs the lens pass."""
+    """What the user names for this run to look at: a pattern ("the tests are overbuilt"), which becomes one of a workflow retro's deep-dives, or a module or pain point, which directs the lens pass."""
     since: str = ""
     """The period's start, an ISO date or time, UTC where it names no offset; by default the end of the last run committed to the report, and for a repo retro's first run `--first-weeks` before its end. A run after a gap reads the whole gap, since the last report."""
     first_weeks: int = FIRST_WEEKS
@@ -579,13 +630,13 @@ class Args:
     homes: list[Path] = field(default_factory=recording_homes)
     """The directories a base harness keeps a profile's sessions under, whose sessions the workflow retro reads every one of and a repo retro those worked in its repos; by default every one on this host that holds a session. Without --place the stages log in as the profile the environment names, whichever these are, so a retro of another profile's sessions is started with that profile in its environment too, as `workflow-retro` starts one."""
     unprompted: list[Path] = field(default_factory=lambda: [Path(p) for p in os.environ.get("RETRO_UNPROMPTED", "").split(":") if p])
-    """Directories whose sessions the part on how max prompts leaves out, since that part commits his messages: a project, a directory of projects, or one of --homes. By default those RETRO_UNPROMPTED names, `:` between them. The rest of the retro reads these sessions as any other."""
+    """Directories whose sessions the part on how the user prompts leaves out, since that part commits their messages: a project, a directory of projects, or one of --homes. By default those RETRO_UNPROMPTED names, `:` between them. The rest of the retro reads these sessions as any other."""
     after_merges: int = 0
     """Skip the run, exiting 3, unless it is due and not held, as above; due once its trunks took this many merges since the period's start. 0 runs it regardless."""
     resume: Path | None = None
     """An earlier run's directory: the run keeps its period, focus and seed, and picks up at the first stage that left out a file it owes."""
     model: str = ""
-    """The model every stage of this run runs on, in place of each stage's own (`Stage.model`, in the stage table of `retro_decisions.py`); a try on a cheaper model is `--model claude-sonnet-5-5`. The models that sort max's messages, which `read_messages.py` names, stay."""
+    """The model every stage of this run runs on, in place of each stage's own (`Stage.model`, in the stage table of `retro_decisions.py`); a try on a cheaper model is `--model claude-sonnet-5-5`. The models that sort the user's messages, which `read_messages.py` names, stay."""
     place: str | None = None
     """Run the stages on a worker host that `hosts place` names for this account, with collect and the commit here. The host holds the digests, and a clone of each repo the stages read, for as long as they run, and keeps a copy of each repo for the next run (`placed.py`). This host may sleep or shut down meanwhile: the next run given --place brings back the stages an earlier one left there and commits their report, and starts none of its own."""
     send_at_most: int = SEND_AT_MOST

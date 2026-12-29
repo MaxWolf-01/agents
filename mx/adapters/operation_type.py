@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Protocol
 
 from base_harness import holding
-from operation_hook import above
+from operation_hook import parents
 from operation_send import NOT_TAKEN
 from operation_sessions import live_sessions
 
@@ -22,7 +22,8 @@ ADAPTER_DEFINES = ("terminal",)
 Tmux = Callable[..., subprocess.CompletedProcess]
 LOCK = Path("/tmp") / f"mx-type-{os.getuid()}.lock"  # one path, whatever the caller's environment and its version of mx
 STYLE = re.compile(r"\x1b\[[0-9;]*m")  # in a screen tmux captured with `-e`
-TAKEN_WAIT = 2.0  # seconds a session has to show what was typed into it, and that it took it once Enter is pressed
+TAKEN_WAIT = 2.0  # seconds after which an idle session that shows no sign of an Enter is taken to have lost it
+LATE_WAIT = 30.0  # seconds a session, on a machine without a free moment, has to show what was typed into it or that it took it
 
 
 class NotTaken(str):
@@ -68,6 +69,7 @@ class Typist:
 
     def __init__(self, tmux: Tmux = own_tmux) -> None:
         self.tmux = tmux
+        self.inserted = False  # whether tmux was told to paste a text, which may then be in the input box
 
     def screen(self, pane: str) -> str:
         return self.tmux("capture-pane", "-p", "-t", pane).stdout
@@ -85,6 +87,7 @@ class Typist:
         import secrets  # here, since the live hook never needs it
         buffer = f"mx-typing-{secrets.token_hex(4)}"
         for args, given in [(("load-buffer", "-b", buffer, "-"), text), (("paste-buffer", "-p", "-d", "-b", buffer, "-t", pane), None)]:
+            self.inserted |= args[0] == "paste-buffer"
             if (run := self.tmux(*args, given=given)).returncode != 0:
                 self.tmux("delete-buffer", "-b", buffer)
                 return f"tmux {args[0]} into {pane}: {run.stderr.strip()}"
@@ -94,10 +97,10 @@ class Typist:
         run = self.tmux("send-keys", "-t", pane, "Enter")
         return "" if run.returncode == 0 else NotTaken(f"tmux send-keys into {pane}: {run.stderr.strip()}")
 
-    def until(self, done: Callable[[], bool]) -> bool:
-        """Whether `done` came to hold within TAKEN_WAIT seconds. Asked every 50 ms: the wait is short, and a pipe that
-        would tell of each change of the pane may be another's."""
-        deadline = time.monotonic() + TAKEN_WAIT
+    def until(self, done: Callable[[], bool], late: bool = False) -> bool:
+        """Whether `done` came to hold within TAKEN_WAIT seconds, or LATE_WAIT where a `late` answer counts too.
+        Asked every 50 ms: a pipe that would tell of each change of the pane may be another's."""
+        deadline = time.monotonic() + (LATE_WAIT if late else TAKEN_WAIT)
         while not done():
             if time.monotonic() > deadline:
                 return False
@@ -109,6 +112,7 @@ class Terminal(Protocol):
     """What types into the tmux panes of a base harness's sessions. Each `str` it answers is why it failed, empty where
     it did not."""
 
+    tmux: Tmux
     typing: AbstractContextManager  # held while one thing is typed; taken around a look at the screen and what is typed on its word
 
     def paste(self, pane: str, text: str) -> str:
@@ -150,5 +154,5 @@ def holds(pane: str, pid: int, tmux: Tmux) -> bool:
     shown = tmux("display-message", "-p", "-t", pane, "#{pane_pid}")
     if shown.returncode != 0 or not shown.stdout.strip().isdigit():
         return False
-    line, own = [pid, *(over for over, _ in above(pid))], int(shown.stdout)
+    line, own = [pid, *parents(pid)], int(shown.stdout)
     return own in line and not {s.pid for s in live_sessions()} & set(line[1:line.index(own) + 1])

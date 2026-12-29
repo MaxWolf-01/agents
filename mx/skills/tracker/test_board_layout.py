@@ -402,7 +402,7 @@ def test_the_preview_opens_the_graph_at_full_size_over_the_board_and_in_a_window
 
     win = seen["window"]
     assert win["title"].endswith("dependencies"), win["title"]
-    assert win["scheme"] == "night" and win["ground"] == seen["ground"], (
+    assert win["scheme"] == "slate" and win["ground"] == seen["ground"], (
         f"the window is not in the board's scheme: {win['scheme']}, {win['ground']}"
     )
     assert win["font"] == seen["font"], f"the window letters its head in {win['font']}, the board in {seen['font']}"

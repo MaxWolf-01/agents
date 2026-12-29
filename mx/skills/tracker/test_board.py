@@ -451,6 +451,14 @@ def test_the_lone_tickets_pill_comes_last_and_carries_a_graph_of_its_own(lamp: P
     assert "T_second" not in pills[-1].graph, f"another tree's rows are drawn in it: {pills[-1].graph}"
 
 
+def test_a_graph_reaches_the_page_whole_whatever_a_title_holds(lamp: Project) -> None:
+    """The page's script reads a graph as the element's text, so a tag in a title is text there and opens nothing."""
+    lamp.texts[at("second")] = ticket_text("second", "open", parent=TREE, name="Keep <script> & <details> out of the notes")
+    (graph, _) = [p.graph for p in view_of(lamp).pills]
+    (drawn,) = re.findall(rf'<pre class="mermaid" data-key="g:{TREE}">(.*?)</pre>', page_of(lamp), re.DOTALL)
+    assert "<script>" in graph and "<" not in drawn and html.unescape(drawn) == graph
+
+
 def test_a_trees_pill_marks_when_any_of_its_tickets_waits_on_the_user(held: Project) -> None:
     """The mark reads the needs-me group, so a ticket stopped on a question lights it as much as a
     build in review does; the counts beside it already say how many tickets the tree has."""
@@ -2452,6 +2460,29 @@ def test_a_status_that_goes_back_to_what_the_session_was_told_leaves_nothing_to_
     assert session.changed_at == at, "a pass that moved no status started the quiet window again"
     session.saw(told, claimed, at + timedelta(minutes=4))
     assert session.changed_at is None, "the tracker is back where the session left it, and it was told anyway"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_ticket_that_changes_while_the_board_starts_reaches_the_page(
+    repo: Path, tracker: Path, tmp_path: Path, path_with: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Between the page drawn at the start and the watcher's first pass the diff server is asked for its address."""
+    out = tmp_path / "board.html"
+    monkeypatch.setattr(board, "served", lambda *_: ticket(tracker / "new-chore.md", "open"))
+    path_with("browser")
+    monkeypatch.setenv("DIFFVIEW_BROWSER", "browser")
+    watching = board.started(board.Args(), tracker, repo, out)
+    assert "new chore" not in out.read_text()
+    look(watching.seen, watching.session, tracker, repo, out)
+    assert "new chore" in out.read_text()
+
+
+def test_a_session_told_nothing_yet_is_told_of_every_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What a watcher restarted on new code hands on where none of its passes had succeeded."""
+    monkeypatch.setattr(board, "git_log", lambda code: "0123abc the last commit")
+    said = changed_note((), ("head", "head", ("/lamp/agent/tickets/one.md", 1, 2, 3)), Path("/lamp"))
+    assert said == "new: agent/tickets/one.md\nthe repo has moved on: 0123abc the last commit is its last commit"
 
 
 def status_moved(

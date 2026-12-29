@@ -3,19 +3,19 @@
 # requires-python = ">=3.11"
 # dependencies = ["tyro"]
 # ///
-"""Replay messages of max's in a retro's run directory: whether an agent's first reply gets nearer to what he wanted
-when he words the message another way, or when the agent has a standing instruction it lacked.
+"""Replay messages of the user's in a retro's run directory: whether an agent's first reply gets nearer to what they wanted
+when they word the message another way, or when the agent has a standing instruction it lacked.
 
 It reads `prompting/replays.json`, a list of replays of one to {cases} cases each:
 
     [{{"id": "R1", "cases": [{{
-        "before": "what the agent knew when he wrote, in a few sentences",
-        "typed": "his message, verbatim",
+        "before": "what the agent knew when they wrote, in a few sentences",
+        "typed": "their message, verbatim",
         "other": "the same message in the other wording",
         "rule": "or, in place of `other`, the standing instruction",
-        "wanted": "what the first reply does where it gets him right, as one checkable statement"}}]}}]
+        "wanted": "what the first reply does where it gets them right, as one checkable statement"}}]}}]
 
-Each case is answered {runs} times as he typed it and {runs} times the other way. A judge that sees one reply and
+Each case is answered {runs} times as they typed it and {runs} times the other way. A judge that sees one reply and
 `wanted` alone says whether the reply does it. `prompting/replayed.json` then holds, by id, the verdict, how many
 replies of each side did it, and every reply:
 
@@ -53,8 +53,8 @@ CASES = 3
 BESIDE = 8  # model runs at once
 TIMEOUT = 150  # seconds a reply may take
 SIDES = ("typed", "other")
-AGENT = ("You are max's coding agent, working on his laptop with a shell. You see the conversation so far. You cannot act here: "
-         "answer him in at most 120 words, saying what you do now.")
+AGENT = ("You are the user's coding agent, working on their laptop with a shell. You see the conversation so far. You cannot act here: "
+         "answer them in at most 120 words, saying what you do now.")
 JUDGE = ("You judge one reply of an agent against one statement about it. Answer with one word: YES where the reply does "
          "what the statement says, NO where it does not.")
 
@@ -68,8 +68,8 @@ def replay(cases: Sequence[dict], ask: Ask, each: Callable = map) -> dict:
         number, side = job
         case = cases[number]
         message = (case.get("other") or case["typed"]) if side == "other" else case["typed"]
-        rule = f"\nA standing instruction of his: {case['rule']}" if side == "other" and case.get("rule") else ""
-        reply = ask(AGENT + rule, f"So far: {case['before']}\n\nmax: {message}")
+        rule = f"\nA standing instruction of the user's: {case['rule']}" if side == "other" and case.get("rule") else ""
+        reply = ask(AGENT + rule, f"So far: {case['before']}\n\nuser: {message}")
         said = ask(JUDGE, f"The reply:\n\n{reply}\n\nThe statement: {case['wanted']}").strip().upper() if reply else ""
         did = True if said.startswith("YES") else False if said.startswith("NO") else None
         return {"case": number + 1, "side": side, "reply": reply, "did": did}
@@ -101,7 +101,8 @@ def malformed(replays: list[dict]) -> str:
 
 
 def ask_model(system: str, prompt: str) -> str:
-    done = subprocess.run([str(MODEL_RUNS), "run", "--site", "retro-replay", "--model", MODEL, "--effort", "medium", "--bare", "--apart",
+    done = subprocess.run([str(MODEL_RUNS), "run", "--site", "retro-replay", "--kind", "understand", "--because", "first",
+                           "--model", MODEL, "--effort", "medium", "--bare", "--apart",
                            "--unsaved", "--timeout", str(TIMEOUT), "--system-prompt", system], input=prompt, capture_output=True, text=True)
     if done.returncode:
         print(f"no answer: {done.stderr.strip()[-300:]}", file=sys.stderr)
