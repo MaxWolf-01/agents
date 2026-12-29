@@ -8,7 +8,7 @@ import re
 import time
 from collections.abc import Callable
 
-from base_harness import STYLE, NotTaken, Tmux, Typist, began, holds, own_tmux
+from base_harness import STYLE, NotTaken, Tmux, Typist, began, holds, own_tmux, pane_started_in
 from claude import homes
 from claude_sessions import pane_of, registry_entries
 
@@ -41,7 +41,7 @@ class Terminal(Typist):
             why = "" if pane else f"no tmux pane holds the session's process {pid}"
             return pane, next((p for p in running if int(p["pid"]) == pid), {}), why
         for p in (p for p in running if str(p["sessionId"]) == session):
-            if (named := pane_of(p)) and holds(named, int(p["pid"]), self.tmux):
+            if (named := pane_named(p)) and holds(named, int(p["pid"]), self.tmux):
                 return named, p, ""
         ended = f"process {pid} has ended, and " if pid else ""
         return "", {}, f"{ended}no tmux pane holds session {session or '(none recorded)'}"
@@ -127,7 +127,7 @@ class Terminal(Typist):
 
     def idle_in(self, pane: str) -> bool:
         """A session the registry places in the pane is idle: no turn of its runs, so no permission prompt is open."""
-        return any(pane_of(p) == pane and p.get("status") in ("idle", "shell") for p in processes())
+        return any(p.get("status") in ("idle", "shell") and pane_named(p) == pane for p in processes())
 
     def box_until(self, pane: str, done: Callable[[list[str] | None], bool], late: bool = False) -> bool:
         """Whether `done` came to hold in time for the pane's input box, None where it shows none."""
@@ -165,6 +165,11 @@ def processes() -> list[dict]:
     """Every running process's entry in Claude Code's registry."""
     return [entry for home in dict.fromkeys(homes()) for entry in registry_entries(home)
             if runs(int(entry["pid"]), str(entry.get("procStart") or "") or None)]
+
+
+def pane_named(entry: dict) -> str:
+    """The pane the entry names, else the one its process's environment does."""
+    return pane_of(entry) or pane_started_in(int(entry["pid"]))
 
 
 def runs(pid: int, started: str | None) -> bool:

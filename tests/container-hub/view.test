@@ -638,7 +638,7 @@ class Pane:
         self.w.registered(ANSWERING, self.w.t0 - 301, status, pid=self.pid, started=self.started, tmux=self.target, **extra)
 
     def in_no_pane(self) -> None:
-        self.w.registered(ANSWERING, self.w.t0 - 301, pid=self.pid, started=self.started)
+        self.w.registered(ANSWERING, self.w.t0 - 301, pid=fakes.outside_tmux(), started=None)
 
     def says(self):
         return self.w.view.evaluate(f"(b => b && [b.dataset.state, b.querySelector('.how').textContent])({BOX})")
@@ -4360,6 +4360,7 @@ def a_session_moved_to_another_profile(w: World) -> None:
     for peer, counted in zip(peers, ("2 6", "1 8")):  # the slots each host's workers hold of all it has, as host-slots says
         fakes.page(w.scratch / peer.name / "bin/host-slots", f"#!/bin/sh\necho {counted}\n").chmod(0o755)
         peer.env["PATH"] = f"{w.scratch / peer.name / 'bin'}:{peer.env['PATH']}"
+        peer.env["ROOM_DIR"] = "/nowhere"
     at_work = session_id(0x43)  # a session at work on pc
     sent = []
 

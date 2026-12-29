@@ -194,7 +194,7 @@ export function sessionTools(config: SessionConfig, running: Background): ToolDe
 			name: "delegate",
 			label: "Delegate",
 			description:
-				`Have a one-shot session do a task and answer: reading a ticket, a board or a session page, or any side effect. It starts only where something holds what it does. Returns where it went and why, then its answer, within ${DELEGATE_MINUTES} minutes.`,
+				`Have a one-shot session do a task and answer: reading a ticket, a board or a session page, or any change to code, tickets or docs. It starts only where something holds what it does. Returns where it went and why, then its answer, within ${DELEGATE_MINUTES} minutes.`,
 			parameters: Type.Object({
 				task: Type.String({ description: "What to do or find out, and what to answer with." }),
 				dir: Type.Optional(dir("Where it runs, max's home if not given")),
