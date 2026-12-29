@@ -6013,9 +6013,11 @@ def going_home_from_a_peer_that_stopped(w: World) -> None:
         in_far()
         page.close()
         page, _ = opened_afresh(w)
-        line.let_go()
+        asked = len(line.asked)
+        line.hold(lambda path: path == "/api/move-targets")  # asked for the session's place chip
         settles("a tab opened there starts in it, once the laptop answers", far, lambda: w.current(page), within=20)
         w.frame_at("/far-1.html", page)
+        until(lambda: "/api/move-targets" in line.asked[asked:] or page.evaluate("false"), "the laptop to be asked where its session may move")
         line.hold()
         for session in FAR[2:]:
             page.locator(f'#units button[data-session="{session}"] .name').click()

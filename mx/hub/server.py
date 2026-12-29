@@ -28,7 +28,7 @@ from .kept import Kept, REVIEW_SAYS
 from .sources import Sources
 from .pages import Pages, STAND_IN, expanded
 from .owner import Owner
-from .peers import LONG_WAIT, Peers, RELAY, SILENT_STREAM, SLOW_STREAM, kept_read, relayed_location, silent
+from .peers import Peers, RELAY, SILENT_STREAM, SLOW_STREAM, kept_read, relayed_location, silent
 from .panes import DROP_LIMIT, Panes
 from .handoff import Handoff
 from .starts import Starts
@@ -453,7 +453,7 @@ class Handler(BaseHTTPRequestHandler):
         tokened = bool(carried and carried.token)
         if method == "GET" and asked.startswith("/api/u/") and (failed := self.hub.peers.failed.get(host)) and asked in self.hub.peers.last_reads(host):
             return self.unreachable(host, asked, method, *failed)
-        wait = self.hub.peers.read_wait(host) if kept_read(asked) or asked == "/api/sessions" or (method, asked) == ("GET", "/api/start") else LONG_WAIT
+        wait = self.hub.peers.wait_for(host, method, asked)
         try:
             for again in (False, True):
                 if tokened:

@@ -1196,6 +1196,8 @@ function alone(kind, host, act) {
   return turn;
 }
 const ask = (host, url, how) => alone(how ? "change" : "read", host, () => fetch(url, how));
+// What a host's hub answers to a read; null where it does not.
+const readFrom = (host, path) => ask(host, base(host) + path).then((r) => (r.ok ? r.json() : null)).catch(() => null);
 // One after another to each host: a hub takes each request on a thread of its own, so a close and the reopen right after
 // it sent at once could land the other way round, and the hub would keep the page closed.
 const turns = new Map(); // host -> the last request in turn there
@@ -2515,7 +2517,7 @@ function markCopies(doc) {
   const links = [...doc.querySelectorAll("a[href]")]
     .filter((a) => a.protocol === "file:" || (a.origin === location.origin && toHost(host, a.pathname).startsWith("/f/")));
   if (!links.length) return;
-  fetch(`${base(host)}/api/copies`, { method: "POST", headers: { "Content-Type": "application/json" },
+  ask(host, `${base(host)}/api/copies`, { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ targets: [...new Set(links.map((a) => toHost(host, a.href)))] }) })
     .then((r) => r.json()).then(({ copies = [] }) => {
       const copied = new Set(copies);
@@ -2544,12 +2546,13 @@ const isFigure = (url) => FIGURE.test(new URL(url, location.href).pathname);
 const figures = new Map(); // view id -> { step(n), scale() }: what the zoom keys and the tab's badge reach
 
 // An SVG drawn to fill its page (width="100%", as mermaid writes it) has no size of its own; its viewBox gives one.
-// One on another origin that does not share its source keeps the size it was drawn at.
+// One on another origin that does not share its source keeps the size it was drawn at. Its source is what the browser
+// has just drawn, so no host is asked for it again.
 async function naturalSize(img, url) {
   const drawn = { w: img.naturalWidth, h: img.naturalHeight };
   if (!/\.svg$/i.test(new URL(url, location.href).pathname)) return drawn;
   let svg;
-  try { svg = new DOMParser().parseFromString(await (await fetch(url)).text(), "image/svg+xml").documentElement; } catch { return drawn; }
+  try { svg = new DOMParser().parseFromString(await (await fetch(url, { cache: "force-cache" })).text(), "image/svg+xml").documentElement; } catch { return drawn; }
   const box = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
   const px = (a) => (/^[\d.]+(px)?$/.test(svg.getAttribute(a) || "") ? parseFloat(svg.getAttribute(a)) : 0);
   return box.length === 4 && box[2] > 0 ? { w: box[2], h: box[3] } : { w: px("width") || drawn.w, h: px("height") || drawn.h };
@@ -4559,7 +4562,7 @@ async function goFound(s) {
   if (unit(s.unit)) return frameUnit(s.unit);
   let r;
   try {
-    r = await fetch(`${base(s.host)}/api/u/${encodeURIComponent(s.session)}`);
+    r = await ask(s.host, `${base(s.host)}/api/u/${encodeURIComponent(s.session)}`);
   } catch {
     return note(`the hub did not answer for session ${s.short}`);
   }
@@ -4985,7 +4988,7 @@ function keepDraft(box, wait = DRAFT_SAVE_MS) {
   clearTimeout(box.saveAfter);
   box.saveAfter = setTimeout(() => saveDraft(box), wait);
 }
-const postDraft = (box, body) => alone("change", hostOf(box.unit), () => post(hostOf(box.unit), "/api/draft", body));
+const postDraft = (box, body) => postAlone(hostOf(box.unit), "/api/draft", body);
 // One write at a time, so the hub ends on the newest words; a box that changed meanwhile saves again.
 async function saveDraft(box) {
   if (box.saving) return void (box.saveAgain = true);
@@ -5285,6 +5288,8 @@ const post = (host, path, body, type = "application/json") =>
     body: type === "application/json" ? JSON.stringify(outgoing(body)) : body })
     .then(async (r) => hosted(host, { ok: r.ok, ...(await r.json().catch(() => ({ error: `the hub answered ${r.status}` }))) }),
       () => ({ ok: false, error: "the hub is down; nothing was sent" }));
+// One the tab makes by itself, in its turn among the host's changes.
+const postAlone = (host, path, body) => alone("change", host, () => post(host, path, body));
 
 // The box's own send. With answers staged on the session page, the first opens the page's review, which shows them with
 // the box's words below, and the next sends what it shows; `alone` sends the words and leaves the answers staged. A slash
@@ -5370,14 +5375,14 @@ const ofUnit = (act) => (win, ...rest) => {
 window.hubWaiting = {
   holds: (win) => unitOfPage(win) !== undefined,
   restaged: ofUnit((U) => showBox(boxOf(U), unit(U))), // the page has read what it staged: the box counts it
-  load: ofUnit((U) => post(hostOf(U), "/api/staged", { unit: U })),
+  load: ofUnit((U) => postAlone(hostOf(U), "/api/staged", { unit: U })),
   save: ofUnit((U, win, doc) => {
     showBox(boxOf(U), unit(U));
-    return post(hostOf(U), "/api/staged", { unit: U, staged: doc, by: TAB });
+    return postAlone(hostOf(U), "/api/staged", { unit: U, staged: doc, by: TAB });
   }),
   // the same of another session's page, one that took an item over from this one or that this one took it over from; `by` no tab, so that one showing it hears
-  stagedOf: ofUnit((U, win, session) => post(hostOf(U), "/api/staged", { unit: session })),
-  stageOn: ofUnit((U, win, session, doc) => post(hostOf(U), "/api/staged", { unit: session, staged: doc, by: null })),
+  stagedOf: ofUnit((U, win, session) => postAlone(hostOf(U), "/api/staged", { unit: session })),
+  stageOn: ofUnit((U, win, session, doc) => postAlone(hostOf(U), "/api/staged", { unit: session, staged: doc, by: null })),
   words: ofUnit((U) => boxOf(U).area.value),
   drop: ofUnit((U, win, file) => saveFile(hostOf(U), keyOf(U), file)), // answers {ok, path}, or {ok: false, error}
   send: ofUnit(async (U, win) => {
@@ -5905,8 +5910,7 @@ function moveTargets(u) {
 // it, a second moves the session there; esc closes. A session that may not move keeps its label as the page wrote it.
 const targets = new Map(); // each answering host's {profiles, slots}, as its hub last said
 function readTargets(host) {
-  return hubFetch(`${base(host)}/api/move-targets`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
-    .then((o) => { if (o) { targets.set(host, o); drawTools(); } });
+  return readFrom(host, "/api/move-targets").then((o) => { if (o) { targets.set(host, o); drawTools(); } });
 }
 const moveMenu = { U: null, doc: null, moving: null }; // the menu open, in which unit's page; `moving` the row armed
 document.addEventListener("pointerdown", (e) => { if (moveMenu.U && !e.target.closest?.("#hub-place, #session-account")) closePlace(); }, true);
@@ -6320,7 +6324,7 @@ function findProjects(keep = null) { // `keep`, a path: the highlight stays on i
 }
 async function askDir(typed) {
   const host = start.host;
-  const answer = await hubFetch(`${base(host)}/api/dir?path=${encodeURIComponent(typed)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const answer = await readFrom(host, `/api/dir?path=${encodeURIComponent(typed)}`);
   if (!answer?.dir || parseLine().query.trim() !== typed || start.host !== host) return; // typed on since
   start.typedDir = typed;
   findProjects();
@@ -6545,7 +6549,7 @@ async function openStarter(repo = null) {
   $("start-projects").replaceChildren(); // a start submitted before the offers are read again finds no project picked
   say("");
   const hosts = answering(), at = start.at = acted, asked = start.asked = new Map(hosts.map((h) =>
-    [h, ask(h, `${base(h)}/api/start`).then((r) => (r.ok ? r.json() : null)).catch(() => null)]));
+    [h, readFrom(h, "/api/start")]));
   start.offers = new Map();
   // This host's offer opens the form; a peer's joins it as it comes, bringing its defaults only where you did nothing yet.
   const offered = async (host) => {
@@ -7102,7 +7106,7 @@ function reloadTabWouldLose() {
 // A member of a unit the tab does not lay out, for the note an agent's open of it earns.
 async function memberOf(U, mid) {
   try {
-    const m = hosted(hostOf(U), await (await fetch(`${base(hostOf(U))}/api/u/${encodeURIComponent(keyOf(U))}`)).json()).members?.find((x) => x.id === mid);
+    const m = hosted(hostOf(U), await (await ask(hostOf(U), `${base(hostOf(U))}/api/u/${encodeURIComponent(keyOf(U))}`)).json()).members?.find((x) => x.id === mid);
     return m && { ...m, id: vid(U, m.id), mid: m.id, group: U };
   } catch {
     return null;
