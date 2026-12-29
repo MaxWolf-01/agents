@@ -10,6 +10,9 @@
 
 set -uo pipefail
 
+# `hosts` reads the machine it runs on without ssh, and the names below are those of real ones.
+[ "$(uname -n)" = nowhere ] || exec bwrap --dev-bind / / --unshare-uts --hostname nowhere "$0" "$@"
+
 bin="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../mx/bin" && pwd)"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT

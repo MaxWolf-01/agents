@@ -141,7 +141,7 @@ class Add:
         if not command:
             die("add takes the command that starts it after `--`, `{}` being the user@host")
         item = Item(self.name, time.time(), hosts.here(), os.getcwd(), os.environ.get("SSH_AUTH_SOCK", ""), self.account, self.needs, tuple(command),
-                    str(Path(__file__).resolve()))
+                    ("env", f"PATH={os.environ['PATH']}", str(Path(__file__).resolve())))
         with changing() as change:
             if self.name in [one.name for one in change.state.waiting]:
                 print(f"queue: {self.name} waits already", file=sys.stderr)
@@ -432,7 +432,7 @@ class Item:
     account: str
     needs: tuple[str, ...]
     command: tuple[str, ...]
-    by: str = ""  # the path of `queue` there
+    by: tuple[str, ...] = ()  # what runs `queue` there, where an ssh command may find less than whoever asked
 
     @property
     def checkout(self) -> str:
@@ -734,7 +734,7 @@ def ordered(item: Item, target: str) -> Outcome:
             return Outcome()
         change.to(replace(change.state, starting={**change.state.starting, item.name: Start(target, time.time())}))
     log(f"{item.name} is to start on {target}, from {item.source}")
-    code, out = over_ssh(address(item.source), [item.by, "start", item.name, "--asked", repr(item.asked), "--on", target], within=START_LASTS + 60)
+    code, out = over_ssh(address(item.source), [*item.by, "start", item.name, "--asked", repr(item.asked), "--on", target], within=START_LASTS + 60)
     came = outcome_from(json.loads(out)) if code == 0 else Outcome(busy="it does not answer")
     log(f"{item.name}: {came.unsure or came.busy or came.not_there or 'it left'}")
     if came.ended:
@@ -1021,7 +1021,7 @@ def load() -> State:
 
 
 def item_from(said: Mapping) -> Item:
-    return Item(**{**said, "needs": tuple(said["needs"]), "command": tuple(said["command"])})
+    return Item(**{**said, **{words: tuple(said[words]) for words in ("needs", "command", "by")}})
 
 
 def outcome_from(said: Mapping) -> Outcome:

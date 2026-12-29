@@ -20,7 +20,7 @@ The machines are listed in ~/.config/machines.json (MACHINES_FILE points elsewhe
      "unlock": [{"run": [a command's words], "secret": the sops file it reads on stdin, "ageKey": true to read the
                  age key there instead}],
      "backups": [the restic backups it runs, by unit name],
-     "queue": the path of `queue` there, on the one machine that keeps the queue of workers; it is reached at `ssh`}
+     "queue": the path of `queue` there, on the one machine that keeps the order of the workers that wait; it is reached at `ssh`}
 
 `name` and a worker's `user` are required; a field left out is empty.
 

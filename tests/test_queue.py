@@ -36,7 +36,7 @@ def reads(target: str, *, room: str | None = None, runs: tuple[str, ...] = (), s
 
 
 def item(name: str, *, needs: tuple[str, ...] = (), source: str = HERE, at: str = "/w/lamp", command: tuple[str, ...] = ("start", "{}"), asked: float = 1000):
-    return queue.Item(f"dispatch-lamp-{name}", asked, source, at, "", "personal", needs, command, "/mx/bin/queue")
+    return queue.Item(f"dispatch-lamp-{name}", asked, source, at, "", "personal", needs, command, ("/mx/bin/queue",))
 
 
 def waiting(*items, **moves) -> object:

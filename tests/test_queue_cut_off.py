@@ -124,7 +124,7 @@ class Fleet:
 
     def over_ssh(self, to: str, words: list[str], given: str = "", within: float = 60) -> tuple[int, str]:
         there, loss = LAPTOP if "laptop" in to else PC, self.losses.pop(0) if self.losses else ""
-        said = words[words.index("/mx/bin/queue") + 1:] if "/mx/bin/queue" in words else words[1:]
+        said = words[next(at for at, word in enumerate(words) if word.endswith("mx/bin/queue")) + 1:]
         self.calls.append(said[0])
         if not self.reaches(there) or loss == "before":
             return queue.NO_SSH, ""
