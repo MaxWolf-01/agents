@@ -246,6 +246,7 @@ def test_what_was_left_open_stays_on_its_page_while_a_program_with_no_pages_has_
     later = session(NEXT, previous=NEW)
     assert put_on_page(left_open(NEW, no_runs)) is not None
     assert (waiting(later), waiting(before)) == (["Q3", "Q4", "A1", "A2"], [])
+    assert re.findall(r'data-from="([^"]+)"', column(later)) == [OLD], "what was staged there is fetched past the program with no pages"
 
 
 def test_what_was_taken_over_waits_on_the_new_page_alone_and_the_page_before_says_where_it_went(session: Session) -> None:

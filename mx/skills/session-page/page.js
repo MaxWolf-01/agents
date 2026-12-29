@@ -322,21 +322,27 @@ const passOn = async () => {
 }
 // What was staged on an earlier session's page on an item this one took over (the renderer's `brought`) is staged here:
 // the hub closes that page as its session ends, before it could pass anything on. What is staged or sent here already
-// is the newer. It leaves that page only once it is kept here.
+// is the newer, and the older leaves that page all the same, or it would come back once the newer is cleared here.
+// It leaves only once what it brought is kept here.
 const fetchBrought = async () => {
   for (const from of waiting.querySelectorAll(".t-from")) {
-    const session = from.dataset.from
-    const open = (h) => handles.has(h) && !state.sent[h] && !goes(h)
-    const wanted = JSON.parse(from.dataset.handles)
-    if (!wanted.some(open)) continue
-    let doc
-    try { doc = await stagedOf(session) } catch { continue }  // that session's unit is gone; a hub that is down failed this page's own read
-    const came = wanted.filter((h) => open(h) && doc.staged[h])
-    if (!came.length) continue
-    for (const h of came) { state.staged[h] = doc.staged[h]; delete doc.staged[h] }
-    restage()
-    if (!(await persist())) continue
-    try { await stageOn(session, doc) } catch (e) { say(`${came.join(", ")} still staged on the page before too: ${e.message}`) }
+    const session = from.dataset.from, wanted = JSON.parse(from.dataset.handles).filter((h) => handles.has(h))
+    if (!wanted.length) continue
+    try {
+      const doc = await stagedOf(session), there = wanted.filter((h) => doc.staged[h])
+      if (!there.length) continue
+      const came = there.filter((h) => !state.sent[h] && !goes(h))
+      for (const h of came) state.staged[h] = doc.staged[h]
+      for (const h of there) delete doc.staged[h]
+      if (came.length) {
+        restage()
+        if (!(await persist())) continue
+      }
+      await stageOn(session, doc)
+    } catch (e) {
+      // a session whose unit the hub let go of has nothing left to bring
+      if (!e.message.startsWith("no unit")) say(`what was staged on the page before may not all be here: ${e.message}`)
+    }
   }
 }
 const read = !waiting ? Promise.resolve()

@@ -520,6 +520,8 @@ def came_from(directory: Path) -> dict[str, list[str]]:
     for before in sessions_before(directory):
         if not held:
             break
+        if not draws_pages(before):  # it took nothing over: what it was handed stayed on the page before it
+            continue
         found[before.name] = held
         earlier = set(carried_items(before))
         held = [h for h in held if h in earlier]

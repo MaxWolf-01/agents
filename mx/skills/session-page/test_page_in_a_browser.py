@@ -1329,8 +1329,9 @@ def waiting(tmp_path: Path, record: str) -> Path:
 
 def hub_tab(page: Path, kept: dict | None, elsewhere: dict | None = None) -> str:
     """A hub tab as the page meets one, written beside `page`: `hubWaiting` holding `kept`, the staging the hub
-    kept for the page earlier, and `elsewhere` what it kept for other sessions' pages, keeping each change, and a send that leaves out the to-do's line, as one restaged while the send was
-    under way would be, and hands the page back the lines it sent, the box's own words after them."""
+    kept for the page earlier, keeping each change, and a send that leaves out the to-do's line, as one restaged while the send was
+    under way would be, and hands the page back the lines it sent, the box's own words after them.
+    `elsewhere` is the staging the hub kept for other sessions' pages, by session."""
     tab = page.parent / "tab.html"
     tab.write_text("""<!doctype html><meta charset="utf-8"><script>
 window.wcCatch = () => {}; window.saved = []; window.dropped = []; window.freed = 0; window.pageFree = () => { window.freed++ }; window.sent = null; window.words = "and go"; window.kept = KEPT; window.elsewhere = ELSEWHERE;
@@ -2224,16 +2225,16 @@ def test_what_was_staged_before_the_handoff_is_staged_on_the_page_that_took_the_
     (directory / "previous").write_text(f"{between.name}\n")
     (between / "previous").write_text(f"{first.name}\n")
     page.write_text(render_session(directory, tmp_path / "transcript.jsonl"))
-    answer, stale = {"pick": "b", "note": "and soon"}, {"act": "dismissed"}
+    answer, other = {"pick": "b", "note": "and soon"}, {"act": "dismissed"}  # the first session's A1 is no to-do of the one between
     elsewhere = {between.name: {"staged": {"A1": {"act": "done"}, "Q9": {"note": "settled there"}}, "sent": {}, "said": {}},
-                 first.name: {"staged": {"Q1": answer, "A1": stale}, "sent": {}, "said": {}}}
+                 first.name: {"staged": {"Q1": answer, "A1": other}, "sent": {}, "said": {}}}
     seen = probe(page, "framed", root=str(directory), tab=hub_tab(page, kept, elsewhere), brought=True)
     q1 = answer if kept is None else {"pick": "a"}
     assert seen["loaded"]["staged"] == ["Q1", "A1"] and seen["loaded"]["badge"] == "2", seen["loaded"]
     assert seen["saved"][-1]["staged"] == {"Q1": q1, "A1": {"act": "done"}}
     assert seen["batch"] == ("Q1: b, and soon" if kept is None else "Q1: a") + "\nA1: done"
     left = {name: doc["staged"] for name, doc in seen["elsewhere"].items()}
-    assert left == {between.name: {"Q9": {"note": "settled there"}}, first.name: {"A1": stale} if kept is None else {"Q1": answer, "A1": stale}}
+    assert left == {between.name: {"Q9": {"note": "settled there"}}, first.name: {"A1": other}}, "an older answer to Q1 left there would come back once the newer is cleared"
 
 
 @pytest.mark.starts_process
