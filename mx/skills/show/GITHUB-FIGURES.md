@@ -1,10 +1,10 @@
 # A figure on GitHub
 
-A figure embedded in a markdown file GitHub renders (a README, a doc page, an issue) wears the GitHub skin in [`house-style/FIGURES.md`](house-style/FIGURES.md): the house's ink on a transparent ground. The mechanics are the ones in [`SVG-FIGURES.md`](SVG-FIGURES.md); this file holds what differs.
+A figure embedded in a markdown file GitHub renders (a README, a doc page, an issue) wears the On GitHub skin in [`house-style/FIGURES.md`](house-style/FIGURES.md) and follows the mechanics in [`SVG-FIGURES.md`](SVG-FIGURES.md), but for this.
 
 ## A label sits beside its connector
 
-A transparent page has no colour to mask with, so the mechanics' opaque backing rect does not apply: every label goes beside its line or in clear space, and a connector is routed around a node, never under one.
+A transparent page has no colour for the mechanics' opaque backing rect, so every label goes beside its line or in clear space, and a connector is routed around a node, never under one.
 
 ## Two renders, one source
 
@@ -24,4 +24,4 @@ Render the bare figure once per scheme at the size of its `viewBox`, device scal
 </picture>
 ```
 
-The alt text states what the figure states, since text in a PNG is neither searched nor read aloud. Look at both renders over `?gh` before presenting.
+The alt text states what the figure states. Look at both renders over `?gh` before presenting.

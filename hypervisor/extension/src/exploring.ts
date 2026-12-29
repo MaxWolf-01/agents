@@ -9,7 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { append } from "./journal.ts";
 import { type Week, weekFromHeaders } from "./quota.ts";
-import { by } from "./skills.ts";
+import { by } from "./inbox.ts";
 import { textOf } from "./transcript.ts";
 import { costSince } from "./usage.ts";
 

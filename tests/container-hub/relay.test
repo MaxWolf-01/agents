@@ -49,7 +49,7 @@ def token() -> str:
     return fakes.token(PORT)
 
 
-def events(path: str) -> list[dict]:
+def events(path: str, headers: dict | None = None) -> list[dict]:
     """The events a stream on pc's port sends from now on, as they arrive, asked for as a browser asks; the first item
     is the stream's headers."""
     heard = []
@@ -57,7 +57,7 @@ def events(path: str) -> list[dict]:
     def listen() -> None:
         try:
             conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=60)
-            conn.request("GET", path, headers=GZIP)
+            conn.request("GET", path, headers={**GZIP, **(headers or {})})
             stream = conn.getresponse()
             heard.append(stream.headers)
             for line in stream:
@@ -164,6 +164,10 @@ try:
     request("POST", "/api/open", {"target": str(shown), "session": SESSION}, to=laptop.socket)  # an agent there
     settles("...while the stream carries the laptop's own events, from the one it opens with, each as it happens", ["code", "added"],
             lambda: [e["type"] for e in heard[2:]], within=2)
+    names = [f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}", "http://attacker.example", f"http://attacker.example:{PORT}"]
+    asked = [events(path, {"Origin": origin}) for path in ("/events", "/h/laptop/events") for origin in names]
+    settles("a page at either name of the port may read the streams, and no other site's", [*names[:2], None, None] * 2,
+            lambda: [heard[0]["Access-Control-Allow-Origin"] for heard in asked if heard])
     status, _, body = request("GET", "/h/laptop" + fakes.served(shown))
     check("a page in the laptop's HOME is served under the same prefix", (200, True), (status, b"written on the laptop" in body))
     kinds = {"a page": fakes.served(long_page), "the laptop's index": "/api/hub"}
@@ -275,11 +279,13 @@ try:
     Busy.delay = 0.0
     request("GET", "/h/busy/api/hub")
     Busy.delay = 8.0
-    with ThreadPoolExecutor(2) as reads:
-        told = dict(zip(("busy", "silent"), reads.map(lambda host: (request("GET", f"/h/{host}/api/hub")[2].get("unreachable") or {}).get("why"),
-                                                      ("busy", "silent"))))
+    with ThreadPoolExecutor(3) as reads:
+        why = lambda asked: (request("GET", f"/h/{asked}")[2].get("unreachable") or {}).get("why")
+        moves = reads.submit(why, "silent/api/move-targets")
+        told = dict(zip(("busy", "silent"), reads.map(why, ("busy/api/hub", "silent/api/hub"))))
     check("...until it answers in time again, while one never heard of is waited on as long as ever",
           {"busy": "busy answers too slowly: nothing within 5 s", "silent": "silent does not answer: nothing within 5 s"}, told)
+    check("...any read of its API alike", "silent does not answer: nothing within 5 s", moves.result())
 
     # --- a client gone before its answer, as a relay that stopped waiting is, costs the hub no traceback
 
