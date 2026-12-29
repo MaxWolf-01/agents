@@ -186,9 +186,9 @@ test-affected: packages
 # TESTS on the command line names the test files to run instead, and the report is then held to nothing, since a part of
 # the suite runs a part of the code.
 coverage: packages
-	@rm -f .coverage .coverage.*; only=$$(mktemp -d) && trap 'rm -r "$$only"' EXIT && \
+	@only=$$(mktemp -d) && trap 'rm -r "$$only"' EXIT && \
 	ln -s "$$($(UV_COVERAGE) python -c 'import coverage, os; print(os.path.dirname(coverage.__file__))')" "$$only/coverage" && \
-	COVERAGE_FILE=$(CURDIR)/.coverage PYTHONPATH=$(CURDIR)/tools/coverage:$$only $(CONTAINED) $(UV_COVERAGE) pytest -p no:cacheprovider -n $(JOBS) --dist worksteal \
+	COVERAGE_FILE=$$only/data PYTHONPATH=$(CURDIR)/tools/coverage:$$only $(CONTAINED) $(UV_COVERAGE) pytest -p no:cacheprovider -n $(JOBS) --dist worksteal \
 	  -q -m 'not full_path' --hypothesis-seed=0 --cov --cov-report=term --cov-report=json:$$only/coverage.json $(or $(NAMED),mx/ tests/ && tools/may_miss.py measured $$only/coverage.json)
 
 # Of the .ts files in TESTS, node runs the extension's and bun the ones under mx/; the rest go to pytest.
