@@ -46,7 +46,7 @@ export function background(inbox: Inbox): Background {
 }
 
 /** A job's name as `job` takes one, and not one it would read as a flag. */
-const JOB_NAME = /^[A-Za-z0-9._][A-Za-z0-9._-]*$/;
+const JOB_NAME = /^[A-Za-z0-9._][A-Za-z0-9._-]*(@[A-Za-z0-9._][A-Za-z0-9._@-]*)?$/;
 /** The longest timer: a week. Node fires a timer longer than about 24 days at once, and a schedule is systemd's. */
 const TIMER_MINUTES = 7 * 24 * 60;
 

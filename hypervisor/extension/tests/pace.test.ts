@@ -84,6 +84,14 @@ test("a deadline that passes first reaches the inbox as job says it, whatever it
 	assert.deepEqual(await pinged(store), ["[wait api-build] deadline  not finished 60s into this wait"]);
 });
 
+test("a job two machines hold is waited for by its whole name", async () => {
+	const { store, wait } = setUp();
+	await wait({ job: "api-build@agent@pc", minutes: 1 });
+	release("job", 0, "done api-build on agent@pc  exit=0");
+	await pinged(store);
+	assert.deepEqual(calls("job"), [["wait", "api-build@agent@pc", "--deadline", "60"]]);
+});
+
 test("the model's arguments reach job as its arguments, and never a shell", async () => {
 	const { store, wait } = setUp();
 	const pattern = "$(touch pwned); `touch pwned` | rm -rf ~";
