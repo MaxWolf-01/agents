@@ -684,6 +684,8 @@ class InProcess(World):
 
     def __init__(self, scratch: Path):
         self.answers, self.workers = Git(), set()
+        self.linked: list[list[str]] = []
+        """The machines each start of the links was for."""
         self.renders: list[list[str]] = []
         """What each run of diffview was asked, its options left out."""
         super().__init__(scratch=scratch)
@@ -695,6 +697,8 @@ class InProcess(World):
         hub = super().loaded(state, **settings)
         hub.sources.git, hub.sources.tracker_data, hub.serving.run_diffview, hub.sources.dispatched = self.answers, tracker_data, self.diffview, self.workers.__contains__
         hub.sources.listed_jobs = lambda: listed_jobs(hub.sources.job_state)
+        front_end = hub.moves.front_end
+        front_end.start_links = lambda: self.linked.append(sorted(front_end.crossing.owed()))
         return hub
 
     def init(self, repo: Path) -> None:

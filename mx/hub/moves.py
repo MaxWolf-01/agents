@@ -18,7 +18,7 @@ from .disk import Memo
 from .kept import Kept, LOOSE, write_json
 from .sources import RUNNING, Sources, account_of, git_env
 from .pages import PAGES, Pages, expanded
-from .owner import FORK_RECORD, Owner, RELEASE, copy_mark, id_refusal, utc
+from .owner import FORK_RECORD, Owner, RELEASE, USER, copy_mark, id_refusal, utc
 from .peers import Peers
 from .panes import Panes
 from .starts import BUSY, CHOICES, Starts
@@ -75,6 +75,7 @@ class Moves:
             return gone
         if why := self.owner.owner_refusal(session):
             return 409, {"error": why}
+        self.front_end.base_harness.stays(session)
         written = self.front_end.newest(self.sources.own_transcripts(session))
         adapter = self.front_end.of(written)
         cwd, _ = adapter.started_in(written)
@@ -209,9 +210,9 @@ class Moves:
 
     def release(self, body: dict, units_as: Callable[[bool], list[dict]]) -> tuple[int, dict]:
         """Release sessions of this host's to another host (`to`): the unit's (`unit`), or, without one, every session of
-        `units_as` that is idle or ended. An idle one's panes are closed and its process waited out first; one at work,
-        blocked in its terminal, or with a job still running (`jobs_refusal`) is refused, and so is one whose process runs
-        where the hub cannot close it. Answers {"released": [{"unit", "title", "at"}], "refused": [{"unit", "title", "error"}]};
+        `units_as` that is idle or ended. An idle one's panes are closed and its process waited out first; one at work
+        or blocked in its terminal is refused, and so is one whose process runs where the hub cannot close it. Its jobs run
+        on here, and its unread mail and their ends follow it (decisions/0006). Answers {"released": [{"unit", "title", "at"}], "refused": [{"unit", "title", "error"}]};
         for one unit, 409 {"error"} where it is refused."""
         to = str(body["to"])
         if not re.fullmatch(r"[A-Za-z0-9.-]+", to) or to == self.sources.host:
@@ -285,21 +286,28 @@ class Moves:
         if entry := live.get(session):
             if why := self.closed(session, entry):
                 return why, 0.0
+        mx = self.front_end.base_harness
+        if record := mx.by_context(session):  # before the release, so that no two hosts have its mailbox wherever this breaks off
+            mx.let_go_to(record["id"], f"{USER}@{to}")
         at = self.clock.time()
         record = {"to": to, "at": at, "from": self.sources.host, "unit": self.kept.load(session)}
         for path in written:
             write_json(path.with_name(session + RELEASE), record)
+        self.front_end.start_links()
         return "", at
 
     def jobs_refusal(self, session: str, live: dict[str, dict]) -> str | None:
-        """Why a session may not leave this host while a job of its own runs, naming each; None where none does."""
+        """Why a session mx keeps no record of may not leave this host while a job of its own runs, naming each: by the
+        record alone does a job's end follow. None where none runs."""
+        if self.front_end.base_harness.by_context(session):
+            return None
         own = self.sources.session_jobs(self.sources.running_jobs(wait=True), live).get(session, [])
         if unread := self.sources.jobs_unread():
             return f"whether a job of its own still runs could not be read: {unread}"
         if not own:
             return None
         named = ", ".join(f"{j['job']} (runs until it is stopped)" if j["until_stopped"] else j["job"] for j in own)
-        return f"{'jobs' if len(own) > 1 else 'a job'} of its own still {'run' if len(own) > 1 else 'runs'} on this host: {named}"
+        return f"{'jobs' if len(own) > 1 else 'a job'} of its own still {'run' if len(own) > 1 else 'runs'} on this host, and mx has no record of the session by which its end would follow: {named}"
 
     def closed(self, session: str, entry: dict) -> str:
         """Close an idle session's every pane and wait for its processes to exit: "" once none runs, else why not."""
@@ -451,6 +459,7 @@ class Moves:
         self.sources.transcripts[session] = local
         try:
             self.front_end.base_harness.arrived(session, found["copy"].root / self.front_end.base_harness.IN_A_HOME)
+            self.front_end.start_links()
         except OSError as e:  # the session goes on as a new one of mx's
             print(f"the record of {session}: {e}", file=sys.stderr, flush=True)
         host = found["copy"].root.parent.name

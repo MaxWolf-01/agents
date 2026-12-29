@@ -7,14 +7,17 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 import urllib.parse
 from pathlib import Path
 
 import pytest
 
 from fakes import NO_COMMIT, SELF_STARTED, InProcess, diffview_page, page, served, ticket, ticket_text
+from fakes import recorded as recorded_as
 from hub_checks import NOVICE, ORCHESTRATOR, SPIKER, STRANGER, TREE, WORKER, epoch, line, said, titled, transcript_of, values, written
 from hub.disk import RETRY_FIRST
+from hub.owner import USER
 
 RETIRER = "ffffffff-0000-4000-8000-000000000006"
 LATECOMER = "cdcdcdcd-0000-4000-8000-000000000008"  # renders its session page late
@@ -434,23 +437,43 @@ def releasable(w: InProcess, session: str) -> Path:
     return path.with_name(f"{session}.release.json")
 
 
-def test_a_session_moves_to_another_host_only_once_its_jobs_have_ended(waiting: InProcess) -> None:
+def test_a_session_moves_to_another_host_with_its_jobs_still_running_and_their_ends_follow(waiting: InProcess) -> None:
+    hub, release, mx = waiting.hub, releasable(waiting, NOVICE), waiting.hub.moves.front_end.base_harness
+    recorded_as(waiting.home, "k7m4xffffffffff2", NOVICE)
+    waiting.ended(NOVICE)
+    status, answer = hub.moves.release({"to": "laptop", "unit": NOVICE}, hub.units.units_as)
+    assert (status, [r["unit"] for r in answer["released"]], json.loads(release.read_text())["to"]) == (200, [NOVICE], "laptop")
+    assert mx.gone_to("k7m4xffffffffff2").at == f"{USER}@laptop"
+    assert not hub.moves.release({"to": "laptop"}, hub.units.units_as)[1]["released"]
+    assert waiting.linked
+
+
+def test_a_move_broken_off_before_its_release_was_written_leaves_the_session_here_once_it_is_resumed(
+        waiting: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+    hub, release, mx = waiting.hub, releasable(waiting, NOVICE), waiting.hub.moves.front_end.base_harness
+    recorded_as(waiting.home, "k7m4xffffffffff2", NOVICE)
+    waiting.ended(NOVICE)
+    with monkeypatch.context() as broken, pytest.raises(OSError):
+        broken.setattr(sys.modules[type(hub.moves).__module__], "write_json", lambda *_: (_ for _ in ()).throw(OSError("No space left on device")))
+        hub.moves.release({"to": "laptop", "unit": NOVICE}, hub.units.units_as)
+    assert (mx.is_here("k7m4xffffffffff2"), release.exists()) == (False, False)
+    hub.moves.resumed(NOVICE)
+    assert mx.is_here("k7m4xffffffffff2")
+
+
+def test_a_session_mx_has_no_record_of_moves_only_once_its_jobs_have_ended(waiting: InProcess) -> None:
     hub, release = waiting.hub, releasable(waiting, NOVICE)
     status, answer = hub.moves.release({"to": "laptop", "unit": NOVICE}, hub.units.units_as)
-    assert (status, answer["error"], release.exists()) == (409, "jobs of its own still run on this host: backend-wait, make-1a2b3c, "
-                                                           "review-watch (runs until it is stopped), docs-survey", False)
+    assert (status, answer["error"], release.exists()) == (409, "jobs of its own still run on this host, and mx has no record of the session by which "
+        "its end would follow: backend-wait, make-1a2b3c, review-watch (runs until it is stopped), docs-survey", False)
     waiting.ended(NOVICE)
-    for name in ("backend-wait", "make-1a2b3c", "docs-survey"):
+    for name in ("backend-wait", "make-1a2b3c", "review-watch", "docs-survey"):
         waiting.job(name, NOVICE, tty=False, ended=True)
-    status, answer = hub.moves.release({"to": "laptop", "unit": NOVICE}, hub.units.units_as)
-    assert (status, answer["error"], release.exists()) == (
-        409, "a job of its own still runs on this host: review-watch (runs until it is stopped)", False), "one that ended too"
-    waiting.job("review-watch", NOVICE, tty=False, ended=True)
     status, answer = hub.moves.release({"to": "laptop", "unit": NOVICE}, hub.units.units_as)
     assert (status, [r["unit"] for r in answer["released"]], json.loads(release.read_text())["to"]) == (200, [NOVICE], "laptop")
 
 
-def test_a_session_whose_jobs_cannot_be_read_moves_nowhere(waiting: InProcess) -> None:
+def test_a_session_mx_has_no_record_of_whose_jobs_cannot_be_read_moves_nowhere(waiting: InProcess) -> None:
     def refused() -> list[dict]:
         raise ChildProcessError("job: broken")
 
