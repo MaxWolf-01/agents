@@ -105,6 +105,7 @@ sys.path[:0] = [str(SKILL.parent / "tracker"), str(ADAPTERS)]
 import base_harness  # noqa: E402
 import dispatch_steps as steps  # noqa: E402  what each command does, for this file to perform
 import landing  # noqa: E402
+import ticket_files  # noqa: E402  the repos a ticket lands in, as the tracker reads them
 import tracker  # noqa: E402  the only reader and writer of ticket files; it runs here, never on a host
 from dispatch_table import backoff, fit, fleet_change, following, size, table, unanswered  # noqa: E402
 
@@ -332,12 +333,12 @@ def _(step: steps.Now, shell: Shell) -> str:
 
 @act.register
 def _(step: steps.HistoryOf, shell: Shell) -> tracker.Repo:
-    return tracker.git_at(step.top)
+    return ticket_files.git_at(step.top)
 
 
 @act.register
 def _(step: steps.PullRequests, shell: Shell) -> landing.Landed:
-    histories = {name: tracker.git_at(Path(top)) for name, top in step.tops.items()}
+    histories = {name: ticket_files.git_at(Path(top)) for name, top in step.tops.items()}
     return landing.on_github(step.slug, step.tickets, step.repos, step.unmerged, histories, landing.Gh(step.tops), landing.say)
 
 

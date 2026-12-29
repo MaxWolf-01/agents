@@ -50,6 +50,7 @@ Examples:
 import fcntl
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -291,10 +292,24 @@ def land(target: str, what: str, candidate: Candidate, check: str, setup: str, d
                     break
                 say(f"{target} moved off {tip} during the check, so the request goes round again on its new tip")
         finally:
-            git("worktree", "remove", "--force", str(tree))
-            shutil.rmtree(scratch)
+            discard(tree, scratch)
         left = [{"checkout": checkout, "at": tip, "why": why} for checkout, why in moved.left.items()]
         return Outcome("landed", target, commit=new, followed=moved.followed, left=left)
+
+
+def discard(tree: Path, scratch: Path) -> None:
+    """Deletes the scratch worktree and what lies beside it. By then the outcome stands, so what cannot be deleted is said
+    and raises nothing: a caller reads any other end of mq as a target that is unchanged."""
+    if git("worktree", "remove", "--force", str(tree)).returncode:
+        # A check can leave directories nobody may write to, as Go's module cache is, and nothing in one can be deleted.
+        for at, inside, _ in os.walk(tree):
+            for path in (os.path.join(at, name) for name in inside):
+                if not os.path.islink(path):
+                    with suppress(OSError):
+                        os.chmod(path, 0o700)
+    shutil.rmtree(scratch, ignore_errors=True)
+    if scratch.exists():
+        say(f"{scratch} could not be deleted whole; what is left of it is yours to delete")
 
 
 def tracked(tree: Path, scratch: Path) -> str:
@@ -420,8 +435,10 @@ def default_setup(tree: Path) -> str:
 
 
 def make_targets(tree: Path) -> set[str]:
+    """Every target a rule of the Makefile names, one that names several included; `check := x` sets a variable."""
     makefile = tree / "Makefile"
-    return {line.split(":")[0] for line in makefile.read_text().splitlines()} if makefile.exists() else set()
+    rules = re.findall(r"^([^\s:=#][^:=#\n]*)::?(?!:?=)", makefile.read_text(errors="replace"), re.M) if makefile.exists() else []
+    return {target for targets in rules for target in targets.split()}
 
 
 def inside(common: str) -> str:

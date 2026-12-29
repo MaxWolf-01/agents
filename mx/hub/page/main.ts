@@ -104,7 +104,7 @@ let current = asked ?? localStorage.getItem("hub:current") ?? null;
 // The accounts hidden from the rail, by their directories: this browser profile's alone. An account the hub comes to know
 // later shows until it is hidden.
 const hiddenAccounts = new Set<string>(JSON.parse(localStorage.getItem("hub:accounts:hidden") || "[]"));
-let boardOpen = localStorage.getItem("hub:board") === "1";
+let over = (localStorage.getItem("hub:over") ?? "") as Pages.Over;
 let endedUnfolded = false;
 // The board opens over the whole workspace, as a maximized window does; a drag moves it until it closes.
 const BOARD_WHOLE = { x: 0, y: 0, w: 1, h: 1 };
@@ -451,7 +451,7 @@ const panelElement = (id) => document.querySelector(`[data-trellis-part="panel"]
 // The board over the tab: one handed to the hub, else the tree's of the unit you are in, and on the homepage the
 // first a unit has. A unit in no tracker has none. Its view's id is its address, so another tree's board loads anew.
 const boardOf = () => handed?.url ?? (current ? unit(current)?.board : state.units.find((u) => u.board)?.board) ?? null;
-const boardId = (url) => `board~${url}`;
+const floats = () => Pages.floats(over, boardOf());
 // The unit whose tickets the board marks: the one you are in, else the one it was handed from, where it is that
 // unit's tree's board.
 const boardUnit = () => [current, handed?.unit].map(unit).find((u) => u?.board && u.board === boardOf()) ?? null;
@@ -469,9 +469,9 @@ function apply({ select }: { select?: string } = {}) {
   const float = before.floating.find((f) => f.panel.id === "board-panel");
   if (float) boardRect = float.rect;
   const s = spec(before, select);
-  const board = boardOf();
-  const floating = boardOpen && board
-    ? [{ panel: L.panel({ id: "board-panel" }, L.view("board", { id: boardId(board), title: "board", params: { url: board, kind: "board" } })),
+  const top = floats();
+  const floating = top
+    ? [{ panel: L.panel({ id: "board-panel" }, L.view(over, { id: top.id, title: over, params: { url: top.url, kind: over } })),
          rect: boardRect, layer: "overlay" }]
     : [];
   const doc = s ? createDocument(s, { floating }) : { schema: 1, root: null, floating, hidden: [], views: {} };
@@ -550,7 +550,7 @@ function enter(U) {
   if (lacks || (U && filling)) // read, they may still wait to be drawn (fill)
     (lacks && peerOf(U) ? refresh([], hostOf(U)) : bring(U)).then(() => { derive(); apply(); if (current === U && acted === at) focusIn(U); });
   // an unnumbered unit leaves the layout with you, and an open board is the new unit's tree's
-  if ((left && !unit(left)?.number) || (boardOpen && boardOf() !== board)) apply();
+  if ((left && !unit(left)?.number) || (over === "board" && boardOf() !== board)) apply();
   render();
 }
 
@@ -626,18 +626,20 @@ const pinKey = (n) => doPin(Pins.pinKey(state.units, current, n, now()));
 
 function toggleBoard() {
   handed = null;
-  if (!boardOpen && !boardOf()) return note(current ? `${unit(current)?.title ?? current} is in no tracker, so it has no board` : "no orchestrator here has a board");
-  showBoard(!boardOpen);
+  if (over !== "board" && !boardOf()) return note(current ? `${unit(current)?.title ?? current} is in no tracker, so it has no board` : "no orchestrator here has a board");
+  showOver(over === "board" ? "" : "board");
 }
+const toggleLandscape = () => (phone() ? openOnPhone(current, Pages.LANDSCAPE, "landscape") : showOver(over === "landscape" ? "" : "landscape"));
 
 // focus is false for a board an agent handed in, which never takes the keyboard from what you are typing
-function showBoard(open, focus = true) {
-  if (open && !boardOpen) boardRect = BOARD_WHOLE;
-  boardOpen = open;
-  localStorage.setItem("hub:board", boardOpen ? "1" : "0");
+function showOver(what: Pages.Over, focus = true) {
+  if (what && !over) boardRect = BOARD_WHOLE;
+  over = what;
+  localStorage.setItem("hub:over", over);
   boardScrolled = null;
   apply();
-  if (focus && boardOpen && boardOf()) ws.focus(boardId(boardOf()));
+  const top = floats();
+  if (focus && top) ws.focus(top.id);
 }
 
 // The unit's tickets marked on the board, and the first of them that shows scrolled into view: once each time the
@@ -647,7 +649,7 @@ const BOARD_MARKS = ".ticket[data-hub-unit] > summary { box-shadow: inset 3px 0 
 let boardScrolled = null;
 function markBoard() {
   const url = boardOf();
-  const doc = url && ws.view(boardId(url))?.element.querySelector("iframe")?.contentDocument;
+  const doc = url && ws.view(Pages.boardId(url))?.element.querySelector("iframe")?.contentDocument;
   if (!doc || doc.readyState !== "complete" || new URL(doc.URL).pathname !== new URL(url, location.href).pathname) return;
   if (!doc.getElementById("hub-board-marks")) doc.head.append(Object.assign(doc.createElement("style"), { id: "hub-board-marks", textContent: BOARD_MARKS }));
   const u = boardUnit(), slugs = new Set(u?.worked_on ?? []);
@@ -702,6 +704,10 @@ function openAsTab(url) {
 function route(href, U, win = window, el = null) {
   if (!/^(https?|file):/.test(href)) return window.open(href, "_blank"); // a mailto: link, say
   if (refuses(href)) return openAsTab(href);
+  const within = Links.within(net(), href, U);
+  if (within && "waiting" in within) return openQueue();
+  if (over === "landscape" && framed.get(win.frameElement)?.params.kind === over) showOver(""); // which would cover what opens
+  if (within) return frameUnit(within.go);
   const { host, target } = Links.targetOf(net(), href, U);
   const from = current;
   // After what the tab sent before it, and before what it sends next, so a page minimized and its link clicked at once
@@ -762,7 +768,7 @@ function copiedAt(el) {
 function openBoard(url, U, focus = true) {
   if (phone()) return focus ? openOnPhone(U, url, "board") : render(); // an agent's board puts nothing over the phone
   handed = { url, unit: U };
-  showBoard(true, focus);
+  showOver("board", focus);
 }
 
 const tabUrl = (href, host) => Links.inTab(net(), href, host);
@@ -803,7 +809,7 @@ const KEY_ACTS: Record<Keys.Act, () => unknown> = {
   closePanes: () => paneKey(closePanes), toggleMaximize: () => toggleMaximize(), previousTab: () => cycleTab(-1), nextTab: () => cycleTab(1),
   limits() { $("limits").focus(); showLimits(); },
   scheme() { if (SIDES.rail.classList.contains("folded")) toggleRail(); $("scheme").click(); },
-  closeFocused, restoreLast, openFocusedInTab, turnHours, toggleQueue: () => toggleQueue(), openStarter: () => openStarter(), toggleProfiles, toggleBoard, toggleRail: () => toggleRail(),
+  closeFocused, restoreLast, openFocusedInTab, turnHours, toggleQueue: () => toggleQueue(), openStarter: () => openStarter(), toggleProfiles, toggleBoard, toggleLandscape, toggleRail: () => toggleRail(),
 };
 
 let acted = 0; // keys pressed and clicks made in the tab, its pages' keys included (wire): what the tab does on its own waits on none
@@ -853,7 +859,7 @@ const panelsOnScreen = () => {
 function close(id) {
   const view = ws.view(id);
   if (!view) return;
-  if (view.params.kind === "board") return toggleBoard();
+  if (view.params.kind === over) return showOver("");
   const el = document.querySelector(`[data-trellis-part="panel"][data-panel="${CSS.escape(view.panelId)}"]`);
   const r = el?.getBoundingClientRect();
   const member = state.members.find((x) => x.id === id);
@@ -908,11 +914,12 @@ function restore(reframe = true) {
 // The camera left the maximized panel: Esc, a double-click, the panel gone from the layout.
 const leftMaximized = () => maximized?.kind === "panel" && ws.navigation.framed !== maximized.framed;
 
-// The board's tab carries its key.
+// The tab of what floats carries its key.
 function labelTabs() {
   for (const { view, icon } of ws.surfaces()) {
     icon.innerHTML = "";
-    if (view.params.kind === "board") icon.append(Object.assign(document.createElement("span"), { className: "tabkey", textContent: "b" }));
+    const key = Pages.floatKey(view.params.kind);
+    if (key) icon.append(Object.assign(document.createElement("span"), { className: "tabkey", textContent: key }));
   }
 }
 
@@ -950,7 +957,15 @@ function zoomFocused(step) {
   applyZoom(view);
 }
 
-const QUIET_SCROLLBARS = "* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, currentColor 25%, transparent) transparent; }";
+// The house's scrollbars (house-style/tokens.css), for a page that has none of the house's CSS or an earlier one's.
+const QUIET_SCROLLBARS = `@supports selector(::-webkit-scrollbar) {
+  * { scrollbar-color: auto !important; }
+  ::-webkit-scrollbar { width: 11px; height: 11px; background: none; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: none; }
+  ::-webkit-scrollbar-button { display: none; }
+  ::-webkit-scrollbar-thumb { min-height: 2.5rem; min-width: 2.5rem; border: 3px solid transparent; border-radius: 99px; background: color-mix(in srgb, currentColor 28%, transparent) content-box; }
+  ::-webkit-scrollbar-thumb:is(:hover, :active) { border-width: 2px; background-color: color-mix(in srgb, currentColor 55%, transparent); }
+}`;
 
 // Pages the hub serves share this origin, so the view reaches into them: a plain click on a link opens it
 // as a panel of the page's unit, a ctrl-, shift- or middle-click as a browser tab, and the hub's
@@ -1344,13 +1359,13 @@ const types = {
   },
   // A diffview reflows badly when narrow, so it lays out wide and scales down instead.
   diff: { title: (v) => v.title, minSize: { width: 1180, height: 640 }, menu: tabMenu, mount: (el, view) => frame(el, view) },
-  // The board is the whole tree's: one, floating over every unit, toggled rather than closed.
-  board: {
-    title: "board",
+  // One of them floats over every unit, toggled rather than closed.
+  ...Object.fromEntries(["board", "landscape"].map((title) => [title, {
+    title,
     minSize: { width: 900, height: 560 },
     menu: tabMenu,
-    mount: (el, view) => frame(el, view, { onClose: () => { toggleBoard(); return false; } }),
-  },
+    mount: (el, view) => frame(el, view, { onClose: () => { showOver(""); return false; } }),
+  }])),
 };
 
 // ---- the rail: every unit
@@ -1385,7 +1400,8 @@ function render() {
   $("home-entry").classList.toggle("current", !current);
   // the board's entry sits on the rail alone, and says whose tickets it marks, or why the unit you are in has none
   const board = boardOf(), marking = boardUnit();
-  $("board").classList.toggle("current", boardOpen && !!board);
+  $("board").classList.toggle("current", over === "board" && !!board);
+  $("landscape").classList.toggle("current", over === "landscape");
   $("board").hidden = !board && !unit(current);
   $("board").querySelector(".key").textContent = Pages.boardSays(!!board, marking);
   markBoard();
@@ -1394,7 +1410,7 @@ function render() {
   for (const U of sessionPages.keys()) { showSent(U, undefined, false); showRuns(U); sessionTools(U); }
   drawTools();
   for (const [U, box] of boxes) showBox(box, unit(U));
-  document.body.classList.toggle("bare", (bare() || starting()) && !(boardOpen && boardOf())); // the board floats over all as it is
+  document.body.classList.toggle("bare", (bare() || starting()) && !floats()); // what floats is over all as it is
   queued = queueItems();
   drawHome();
   drawQueue();
@@ -1607,10 +1623,10 @@ $("rail").addEventListener("keydown", (e) => {
 let homeProject = localStorage.getItem("hub:home:project"); // what was picked last in this browser (home.ts)
 let homeWhole = false; // the picked project's every session and ticket unfolded, until another is picked
 let numbersOpen = false; // the fold of numbers, closed at every load
-const atHome = () => !current && !(boardOpen && boardOf());
+const atHome = () => !current && !floats();
 
 function goHome() {
-  if (boardOpen) showBoard(false);
+  if (over) showOver("");
   enter(null);
   if ($("work").contains(document.activeElement)) document.activeElement.blur(); // a page out of sight takes no keys
 }
@@ -3341,6 +3357,7 @@ document.addEventListener("keydown", (e) => {
   else if (!$("usage").hidden) { showLimits(false); $("limits").focus(); }
 });
 $("board").onclick = () => (phone() && boardOf() ? openOnPhone(current, boardOf(), "board") : toggleBoard());
+$("landscape").onclick = toggleLandscape;
 $("start-button").onclick = () => openStarter();
 
 // ---- each sidebar's zoom, one for everything it shows: the rail whole, and in the session sidebar every unit's session
@@ -3627,6 +3644,10 @@ function begin() {
   else if (at) frameUnit(at);
   if (front && ws.view(front)) ws.focus(front);
   if (phone()) tab.moved ? drawPhone() : startPhone(arrived);
+  if (`${location.pathname}${location.hash}` === Links.WAITING) {
+    history.replaceState(history.state, "", "/"); // a reload stays where you are then
+    openQueue();
+  }
 }
 if (answered) begin();
 
@@ -3659,7 +3680,7 @@ window.pageFree = (w) => {
 // that serves it. A tab that runs other code reloads once that loses nothing, and its frames with it; another host's
 // hub serves none of its code.
 function newCode(ev, host?) {
-  tellPages({ type: "code", diffview: ev.diffview, base: base(host) });
+  tellPages({ ...ev, base: base(host) });
   if (host || !ev.hub || ev.hub === CODE) return;
   codeDue = true;
   mayReloadTab();
@@ -3781,7 +3802,7 @@ function listenTo(host) {
 }
 async function heard(ev, host = home) {
   if (ev.type === "code") return newCode(ev);
-  if (ev.type === "page") return tellPages(ev); // nothing of the hub's index changed
+  if (Events.forPages(ev)) return tellPages({ ...ev, base: base(host) });
   if (ev.type === "under-way") return ev.by === TAB ? undefined : underWay(ev.unit, ev.kind);
   if (ev.type === "numbers") return layOver(null, ev);
   if (ev.type === "launch") return launchAt(ev);

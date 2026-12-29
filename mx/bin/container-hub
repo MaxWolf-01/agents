@@ -129,6 +129,10 @@ in a page, it opens over the hub tab, as ctrl+alt+b does there, and a unit never
 its tree's. It marks the tickets that are not done among those the session claimed or committed on (its `Session:`
 trailers), and scrolls the first of them into view.
 
+The landscape (/landscape, below) opens over the hub tab as the board does, one of the two at a time, by
+ctrl+alt+shift+l or its entry on the rail. A link in it that opens a page or a unit closes it. The list of what waits
+on you has an address, /#waiting, which the landscape's list icon links.
+
 The hub tab's home, shown while no unit is, lists the sessions by project and, as its last entry, the reports: every
 page a scheduled job rewrites and names in its job run log line (`run-log --page`), grouped by the directory it is in.
 Each shows what its headline says (`run-log --headline`), beside what it said when you last looked, its recent changes

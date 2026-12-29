@@ -72,7 +72,7 @@ class Sources:
         """An agent directory's root of its tracker, which does not move."""
         self.bin = BIN
         """Where the commands the hub runs are, `job` and `diffview`."""
-        self.tracker = SKILLS / "tracker" / "tracker.py"
+        self.tracker = SKILLS / "tracker" / "tracker_data.py"
         self.home = Path.home().resolve()
         self.job_state = Path(os.environ.get("JOB_STATE_DIR") or self.home / ".local" / "state" / "jobs")
         self.statuslines = self.front_end.base_harness.statuses()

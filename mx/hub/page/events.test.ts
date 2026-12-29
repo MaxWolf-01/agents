@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { boardOpens, arrival, changedBy, nextToLoad, toldBy, wouldLose, type Holds } from "./events.ts";
+import { boardOpens, arrival, changedBy, forPages, nextToLoad, toldBy, wouldLose, type Holds } from "./events.ts";
 import { NET } from "./fixtures.ts";
 
 const page = (group = "a", tab: string | null = null) => ({ group, tab });
@@ -47,4 +47,8 @@ test("frames out of sight load one at a time, this hub's before any peer's, and 
 
 test("a board an agent hands the hub opens over the tab, but a hidden account's, and one you opened is there already", () => {
   expect([boardOpens({ type: "board", by: "agent" }, false), boardOpens({ type: "board", by: "agent" }, true), boardOpens({ type: "board", by: "user" }, false)]).toEqual([true, false, false]);
+});
+
+test("what the hub tells of a page or the landscape is for the frames alone, a board or a page added for the tab", () => {
+  expect(["page", "landscape", "landscape-view", "board", "added"].map((type) => forPages({ type }))).toEqual([true, true, true, false, false]);
 });

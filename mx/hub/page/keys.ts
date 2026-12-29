@@ -16,7 +16,7 @@ interface Row {
 export type Act = "armPin" | "enterSections" | "toggleViewPanel" | "startSearch" | "nextUnit" | "previousUnit" | "nextNewUnit" | "toggleAside" | 
   "toggleListed" | "paneLeft" | "paneRight" | "toggleSession" | "toggleQuestions" | "toNewestTurn" | "focusBox" | "jump" | "closePanes" | 
   "toggleMaximize" | "previousTab" | "nextTab" | "limits" | "scheme" | "closeFocused" | "restoreLast" | "openFocusedInTab" | "turnHours" | 
-  "toggleQueue" | "openStarter" | "toggleProfiles" | "toggleBoard" | "toggleRail";
+  "toggleQueue" | "openStarter" | "toggleProfiles" | "toggleBoard" | "toggleLandscape" | "toggleRail";
 const ROWS: readonly Row[] = [
   { keys: "ctrl+alt+1…9", words: "the orchestrator with that number on the rail: 1 to 5 the places pinned on top, the rest numbered on down the list" },
   { acts: { p: "armPin" }, then: ", then 1…5", words: "pin the orchestrator you are in to that place on top of the rail, as the pin on its row does; then 0, unpin it" },
@@ -61,6 +61,7 @@ const ROWS: readonly Row[] = [
   { keys: "ctrl+enter", words: "in the start form: start" },
   { acts: { m: "toggleProfiles" }, words: "the profiles the start form offers, hidden ones too, folded open under its profile row, as a click on that row's label does; again, or esc, folds them away" },
   { acts: { b: "toggleBoard" }, words: "board, over everything" },
+  { acts: { l: "toggleLandscape" }, shift: true, words: "the landscape of the unfinished work, over everything" },
   { acts: { a: "toggleRail" }, words: "fold the rail" },
   { keys: "ctrl+alt+?", words: "fold this list open and shut; a focused page that lists its own keys adds them at its foot" },
   { keys: "click", words: "link as a panel; another session's session page, that session's unit; a page that refuses to be framed, as a tab; a directory or a file the hub does not serve, its path copied" },

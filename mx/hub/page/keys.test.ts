@@ -17,9 +17,9 @@ test("a letter counts by the character typed, on a German keyboard too, and by i
     .toEqual([{ act: "toggleMaximize" }, { act: "turnHours" }, { act: "toggleMaximize" }, { act: "closeFocused" }]);
 });
 
-test("shift makes another key of w, d, i and u, and of h, l none", () => {
-  expect([does("w", "KeyW"), does("W", "KeyW", SHIFT), does("D", "KeyD", SHIFT), does("I", "KeyI", SHIFT), does("U", "KeyU", SHIFT), does("H", "KeyH", SHIFT), does("Z", "KeyZ", SHIFT)])
-    .toEqual([{ act: "closeFocused" }, { act: "restoreLast" }, { act: "toggleListed" }, { act: "scheme" }, { act: "limits" }, null, { act: "toggleMaximize" }]);
+test("shift makes another key of w, d, i, l and u, and of h none", () => {
+  expect([does("w", "KeyW"), does("W", "KeyW", SHIFT), does("D", "KeyD", SHIFT), does("I", "KeyI", SHIFT), does("U", "KeyU", SHIFT), does("H", "KeyH", SHIFT), does("L", "KeyL", SHIFT), does("Z", "KeyZ", SHIFT)])
+    .toEqual([{ act: "closeFocused" }, { act: "restoreLast" }, { act: "toggleListed" }, { act: "scheme" }, { act: "limits" }, null, { act: "toggleLandscape" }, { act: "toggleMaximize" }]);
 });
 
 test("a key held down steps on where it steps, and else acts once", () => {

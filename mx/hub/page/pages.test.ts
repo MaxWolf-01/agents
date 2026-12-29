@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Listed } from "./contract.ts";
 import { all, NET, texts, unit } from "./fixtures.ts";
-import { bareSays, boardSays, marksOf, minimizedLast, pageTitle, unlinked, type Page } from "./pages.ts";
+import { bareSays, boardSays, floatKey, floats, marksOf, minimizedLast, pageTitle, unlinked, type Page } from "./pages.ts";
 
 const page = (id: string, over: Partial<Page> = {}): Page => ({ id: `a~${id}`, mid: id, group: "a", url: `/f/${id}.html`, path: null, tracker: null, ticket: null, kind: "show", title: id,
   first: 0, at: 0, by: "agent", closed: false, lane: "concept", ...over });
@@ -44,4 +44,10 @@ test("beside a session page with no page open the tab says how one opens, or whi
 test("the board's entry says whose tickets the board marks, or that the unit you are in has none", () => {
   expect(boardSays(true, unit("a", { title: "Import", worked_on: ["csv"] }))).toBe("ctrl+alt+b · marks Import's tickets");
   expect([boardSays(true, unit("a")), boardSays(true, null), boardSays(false, null)]).toEqual(["ctrl+alt+b", "ctrl+alt+b", "none here, in no tracker"]);
+});
+
+test("one thing floats over the units, the landscape or a tree's board, which needs a tracker", () => {
+  expect([floats("landscape", null), floats("board", "/b.html"), floats("board", null), floats("", "/b.html")])
+    .toEqual([{ id: "/landscape", url: "/landscape" }, { id: "board~/b.html", url: "/b.html" }, null, null]);
+  expect([floatKey("board"), floatKey("landscape"), floatKey("page"), floatKey(undefined)]).toEqual(["b", "⇧l", null, null]);
 });
