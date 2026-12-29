@@ -976,6 +976,7 @@ class Loop:
         dues = [self.read_meter(now), self.count_left(jobs, now)]
         dues += [self.start(jobs, budget) for budget in BUDGETS]
         dues.append(self.tell(jobs, now))
+        now = time.time()  # past the questions asked above, which one asked at a time to come is not among
         for key, probe in list(self.probes.items()):
             if not now - self.WITHIN < probe.asked <= now:
                 os.killpg(probe.child.pid, signal.SIGKILL)
