@@ -321,7 +321,7 @@ def launch(stage: Stage, run: Path, held: list[str], place: Path, because: str) 
     if stage.script:
         return [str(stage.script), str(run)]
     return ["bash", str(MODEL_RUNS), "run", "--site", f"retro-{stage.name}", "--kind", "understand", "--because", because,
-            "--timeout", str(STAGE_TIMEOUT), "--model", stage.model, "--effort", stage.effort, "--inherit", "nothing", *held,
+            "--timeout", str(STAGE_TIMEOUT), "--unwaited", "--model", stage.model, "--effort", stage.effort, "--inherit", "nothing", *held,
             f"--reads={place / 'readers'}", *(f"--{need}={value}" for need, value in READERS)]
 
 
