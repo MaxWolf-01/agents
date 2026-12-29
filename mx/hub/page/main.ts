@@ -2196,7 +2196,7 @@ function drawSession() {
   const u = unit(current);
   // the keyboard in a session page or box going out of sight would leave the tab with no focus at all, as a page
   // leaving the layout would (apply)
-  const own = [sessionPages.get(current)?.element, boxes.get(current)?.root];
+  const own = [sessionPages.get(current)?.element, boxes.get(current)?.root, u && SIDES.session.querySelector(".head")];
   if (SIDES.session.contains(document.activeElement) && !own.some((e) => e?.contains(document.activeElement))) document.activeElement.blur();
   SIDES.session.classList.toggle("empty", !u);
   for (const [U, view] of sessionPages) {

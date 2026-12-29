@@ -2219,7 +2219,8 @@ def a_session_closed_handed_on_and_resumed(w: World) -> None:
     settles("...its link opening it in the unit", True, lambda: v.evaluate(f"ws.views().some((v) => v.params.url.endsWith({json.dumps(handoff.name)}) && v.params.group === {json.dumps(ANSWERING)})"))
     p.received.write_bytes(b"")
     offer.locator("button").click()
-    until(lambda: b"/clear" in p.arrived(), "the /clear in the pane")
+    # typing takes one lock for the whole machine (operation_type.LOCK), which another run's typing can hold for LATE_WAIT, 30 s
+    until(lambda: b"/clear" in p.arrived(), "the /clear in the pane", within=60)
     handed = session_id(0x20)  # as Claude Code does at a /clear, a session of a new name in the registry file of the same process
     w.registered(handed, w.t0 - 301, "idle", pid=p.pid, started=p.started, tmux=p.target, cwd=str(w.code))
     (w.home / ".claude/sessions" / f"{ANSWERING[:8]}.json").unlink()
@@ -2269,6 +2270,8 @@ def a_session_closed_handed_on_and_resumed(w: World) -> None:
     w.opened(w.page("show/left/index.html", "<h1>left</h1>"), ended)
     fakes.page(w.home / f".claude/projects/-alpha/{ended}.jsonl", json.dumps({"type": "user", "cwd": str(w.code), "entrypoint": "cli", "sessionId": ended}) + "\n")
     page, held, asked = f"**/pages/{ended}*", [], []
+    places, unread = [], True  # what each host offers a session moving to it, held until the menu is open
+    v.route("**/api/move-targets", lambda route: places.append(route) if unread else route.continue_())
     v.evaluate("localStorage.setItem('wc:side:session:width', '360')")
     v.reload()
     v.route(page, held.append)
@@ -2277,6 +2280,12 @@ def a_session_closed_handed_on_and_resumed(w: World) -> None:
     menus = lambda: v.evaluate("""[document, ...[...document.querySelectorAll('#session-frames iframe')].map((f) => f.contentDocument)].map((d) => d?.querySelectorAll('#hub-place').length ?? 0)""")
     v.locator("#session-account .hub-chip").click()
     settles("the menu opens in the row over the sidebar", 1, lambda: menus()[0])
+    w.hears(lambda: None)
+    check("...the keyboard still on its chip once the tab is drawn anew, before the hub has said where to", True, v.evaluate("document.activeElement.classList.contains('hub-chip')"))
+    unread = False
+    for route in places:
+        route.continue_()
+    until(lambda: v.evaluate(row_of(f"profile:{other}", "isConnected")), "the profiles to move to")
     for route in held:
         route.continue_()
     v.unroute(page)
