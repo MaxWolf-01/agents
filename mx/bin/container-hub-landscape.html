@@ -449,7 +449,6 @@ function relief() {
   // each level's outline, its pieces joined into rings so that it can be filled
   land.rings = [0.17, 0.27, 0.37, 0.47, 0.57, 0.67, 0.77, 0.87, 0.95].map((v) => {
     const next = new Map(),
-      put = (a, b) => next.set(a, b),
       cut = (a, b) => (v - a) / (b - a),
       at = {};
     for (let j = 0; j < h; j++)
@@ -489,7 +488,7 @@ function relief() {
           12: [[O, V]],
           13: [[O, Z]],
           14: [[Z, V]],
-        })[m].forEach(([p, q]) => put(p, q));
+        })[m].forEach(([p, q]) => next.set(p, q));
       }
     const path = new Path2D();
     while (next.size) {
@@ -825,7 +824,7 @@ function dot(x, px, py, r) {
   g.stroke();
 }
 
-// ---- an hour of yours: what waits on max, the best trade first; each ticket is one stretch of the curve, as wide as its time and as high as its worth
+// ---- an hour of yours: what waits on the user, the best trade first; each ticket is one stretch of the curve, as wide as its time and as high as its worth
 const P = { l: 58, r: 26, t: 34, b: 44 },
   worthOf = (p) => S.step ** (5 - p);
 const trades = () =>
@@ -973,7 +972,7 @@ function paintHour() {
   lay(c, thr);
   if (thr) lay(thr.ds);
   g.globalAlpha = 1;
-  // the time he has
+  // the time chosen
   const tx = hx(S.time);
   if (tx >= P.l && tx <= W - P.r) {
     g.strokeStyle = ink.strong;
@@ -1557,9 +1556,7 @@ const ACT = {
 };
 addEventListener("click", (e) => {
   const a = e.target.closest("[data-act]");
-  if (a) {
-    ACT[a.dataset.act](a.dataset.v, a.dataset.id);
-  }
+  if (a) ACT[a.dataset.act](a.dataset.v, a.dataset.id);
 });
 addEventListener("change", (e) => {
   const c = e.target.dataset?.ch;
@@ -1663,7 +1660,7 @@ const setTime = (x) => {
   const m = clamp(unhx(x), 10, hour.minutes);
   S.time = m < 120 ? Math.round(m / 10) * 10 : Math.round(m / 30) * 30;
   S.all = false;
-  if (S.sel) S.sel = null;
+  S.sel = null;
   chrome();
   sidebar();
   redraw();

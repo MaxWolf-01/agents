@@ -171,7 +171,7 @@ with sync_playwright() as pw:
     page.keyboard.type("restore drill")
     page.keyboard.press("Enter")
     heads(page, "Restore drill")
-    seen["what max selects is in the address and heard over the hub"] = [held(page)["selected"], asked("/api/landscape")["view"]["selected"]]
+    seen["what the user selects is in the address and heard over the hub"] = [held(page)["selected"], asked("/api/landscape")["view"]["selected"]]
 
     page.click("[data-act=more]")
     page.click("[data-act=more]")
@@ -274,7 +274,7 @@ def test_the_landscape_page(tmp_path: Path) -> None:
     assert seen.returncode == 0, seen.stderr[-3000:] + hub.log.read_text()[-2000:]
     assert json.loads(seen.stdout) == {
         "the first drawing lands on the page that asked for it": True,
-        "what max selects is in the address and heard over the hub": ["lamp:restore-drill"] * 2,
+        "what the user selects is in the address and heard over the hub": ["lamp:restore-drill"] * 2,
         "a new drawing is swapped in under the zoom and the selection": [True, "Restore drill", "lamp:restore-drill"],
         "a view set over the hub shows on the open page": ["quiet", "Untouched"],
         "a drawing that fails says so and the last one stays": [10, 10, True],
