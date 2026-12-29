@@ -190,9 +190,13 @@ Whether a machine can take one more heavy run or worker now, by its own word.
 _Avoid_: slot, capacity
 
 **Worker queue**:
-The workers of every machine that have not started yet, in the order they start, kept on one machine.
+The workers of every machine that have not started yet, in the order they start.
 _In code_: `queue`
 _Avoid_: backlog, the queue where the merge queue (`mq`) could be meant
+
+**Keeper**:
+The one machine that holds the order of the worker queue, where queue moves are made.
+_Avoid_: server, master, the queue's machine
 
 **Queue move**:
 A change to the order of the worker queue: a worker goes first, is held, tied to one machine or let go, or a whole checkout is held.

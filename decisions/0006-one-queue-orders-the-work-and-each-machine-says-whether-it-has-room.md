@@ -11,9 +11,14 @@ Each orchestrator also asked the machines again and again by itself, so nobody c
 
 ## 2 Decision
 
-max ruled the first, the second and the fourth on 2026-12-28.
+max ruled the first, the fifth and the seventh on 2026-12-28, and that work starts without pc on 2026-12-29.
 
-- One queue, on pc, holds the workers of every machine that have not started, and the hypervisor changes their order there.
+- One queue, on pc, holds the order of the workers of every machine that have not started, and the hypervisor changes it there.
+- Each machine keeps the workers asked for on it, and it alone starts them: pc says which starts now and where, and the machine does it unless it has already.
+  So a worker starts once whatever is lost on the way, and nothing is handed over when pc goes or comes back.
+- A machine that pc has not answered for three minutes, or that pc could not reach for as long, goes through its own workers in the order they came, on the machines it reaches.
+  Of pc's 43 clean reboots since March 2026, 22 took up to 148 seconds, and the next shortest 392.
+- A start whose line was lost is asked about on its target, and until that answers it is not made again.
 - The hypervisor can hold one orchestrator, by the checkout it works in: every worker asked for there, those asked for later included.
   So the queue remembers which checkout asked for each worker, for a month after the start, which outlasts the worker's rounds.
 - A machine decides by itself, by a fixed rule and with no model, whether something starts on it now. Neither the queue nor the hypervisor overrules it.
@@ -24,12 +29,16 @@ max ruled the first, the second and the fourth on 2026-12-28.
 
 ## 3 Non-goals
 
+- Keeping the hypervisor's moves on a machine that is cut off from pc.
 - Stopping work that runs, so that something more urgent can start.
 - Moving a heavy run that waits on one machine to another that is idle: it belongs to a worker, whose files are there.
 
 ## 4 Alternatives
 
 - **A queue on each machine, with the hypervisor moving work between them:** nothing depends on pc, and work can wait on one machine while another has nothing to do.
+- **The whole queue on pc, with the machines sending their asks there** (built first, on 2026-12-28): one place to look, and while pc is away nothing that waits starts.
+- **A second queue on the laptop, opened while it is cut off:** what waited on pc has to be moved over and back, and a line lost in the middle of that leaves a worker in both queues or in neither.
+- **A queue the machines agree on among themselves, such as Raft:** it takes a majority, which a laptop alone never is.
 - **Asking without enforcing, as `gpu-run` does:** simpler, and one forgotten build can fill a machine.
 - **Slurm or Nomad:** both bring a queue and reservations, and want a server, an agent on each machine, and scores for an order that max gives in plain words.
 - **Holding a whole project:** simpler to name, and it also holds the other orchestrators that work in that project.
@@ -37,9 +46,15 @@ max ruled the first, the second and the fourth on 2026-12-28.
 
 ## 5 Costs
 
-- While pc is away, nothing that waits starts. A worker is then started on a machine by name.
+- While pc is away, a move holds nothing back: three minutes after the laptop lost pc, a worker of its own that was held starts, and one that was to go first waits its turn.
+- While pc is away, each machine knows only its own workers. Two machines can then be asked for the same ticket, and each starts it.
+- A worker whose start was cut off waits until the machine it was to start on answers, though another has room.
 - Another machine cannot tell pc that room came free, so the queue asks each of them every 30 seconds while something waits.
 - A worker is started from the checkout it was asked for in, so a laptop has to be awake for its workers to start.
 - A worker started past the queue, with `--host`, is held only by its own name, since the queue does not know who asked for it.
 - Two orchestrators in one checkout are held together.
 - What a run needs is a guess until it has run on that machine once.
+
+## Changes
+
+- 2026-12-29: each machine keeps and starts its own workers, where pc's queue held them all, so that work starts without pc.

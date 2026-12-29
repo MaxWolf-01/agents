@@ -11,7 +11,7 @@ machines is kept on one, the keeper, whose entry in the machines list names it (
 A worker starts on the first machine that offers what it needs and says it has room, in the order `hosts place` gives; one
 that finds none lets those behind it past.
 
-Once the keeper has not answered for three minutes, a machine goes through its own workers in the order they came, on the
+Once the keeper has not answered for three minutes, or could not reach it for as long, a machine goes through its own workers in the order they came, on the
 machines it reaches itself. As soon as the keeper answers again, what has not started stands in its order as before.
 
 Without a move they start in the order they were asked for. `first`, `hold`, `only` and `go` change that, for a worker that waits
@@ -330,15 +330,16 @@ class Order:
 @dataclass(frozen=True)
 class Told:
     """What every other machine runs on the keeper: it takes in, from stdin, what waits there and what has left since. Prints
-    the order, and the workers it does not take, each with why."""
+    the order, the workers it does not take, each with why, and whether it reaches the machine that says so, to have them start."""
 
     def run(self, _: Sequence[str]) -> int:
         said = json.load(sys.stdin)
         with changing() as change:
+            deaf = said["source"] in change.state.deaf
             state, refused = taken_in(change.state, said["source"], said["at"], [item_from(one) for one in said["waiting"]],
                                       {name: Ended(**how) for name, how in said["ended"].items()})
             change.to(state)
-        print(json.dumps({"order": [one.name for one in state.order], "refused": refused}))
+        print(json.dumps({"order": [one.name for one in state.order], "refused": refused, "reached": not deaf}))
         return 0
 
 
@@ -474,8 +475,8 @@ class Line:
     """How a machine stands with the keeper; empty on the keeper itself."""
 
     answered: float | None = None  # when it last took in what waits here
-    away: float | None = None  # since when it has not answered
-    tried: float = 0  # when it last did not
+    away: float | None = None  # since when it has not answered, or cannot reach this machine, as with its ssh key still locked after a boot
+    tried: float = 0  # when that was last so
 
     def alone(self, at: float) -> bool:
         return self.away is not None and at - self.away >= ALONE
@@ -497,6 +498,7 @@ class State:
     only: Mapping[str, str] = field(default_factory=dict)  # each to one machine
     seen: Mapping[str, str] = field(default_factory=dict)  # where each worker a move names last ran, as a user@host
     told: Mapping[str, float] = field(default_factory=dict)  # on the keeper: when each machine said what of it stands here
+    deaf: tuple[str, ...] = ()  # on the keeper: the machines it could not reach at its last look, of those whose workers wait
     line: Line = Line()
 
     @property
@@ -702,7 +704,8 @@ def one_look() -> State:
         # An order the keeper gave another machine says nothing here any more: that machine knows what became of it.
         own = {one.name for one in change.state.waiting if one.source == hosts.here()}
         begun = {name: start for name, start in change.state.starting.items() if name in own}
-        change.to(settled(replace(change.state, starting=begun), readings, time.time()))
+        deaf = {r.target for r in readings if r.state == "unreachable"} & {one.source for one in change.state.waiting} - {hosts.here()}
+        change.to(settled(replace(change.state, starting=begun, deaf=tuple(sorted(deaf))), readings, time.time()))
     if not keeper:
         send_order(readings)
     not_now, later = {}, {}
@@ -885,7 +888,8 @@ def say_to(keeper: Mapping) -> list[str] | None:
             change.to(replace(change.state, line=change.state.line.lost(time.time())))
             return None
         answer = json.loads(out)
-        now = replace(change.state, line=Line(answered=max(at, change.state.line.answered or 0)))
+        line = Line() if answer["reached"] else change.state.line.lost(time.time())
+        now = replace(change.state, line=replace(line, answered=max(at, change.state.line.answered or 0)))
         for name, why in answer["refused"].items():
             if own[name] in now.waiting and name not in now.starting:
                 now = left(now, name, Ended(time.time(), 1, why, asked=own[name].asked))
@@ -1016,7 +1020,7 @@ def load() -> State:
         said = json.loads((DIR / "state.json").read_text())
     except FileNotFoundError:
         return State()
-    return State(**{**said, "waiting": tuple(item_from(one) for one in said["waiting"]), "first": tuple(said["first"]), "line": Line(**said["line"]),
+    return State(**{**said, "waiting": tuple(item_from(one) for one in said["waiting"]), "first": tuple(said["first"]), "deaf": tuple(said["deaf"]), "line": Line(**said["line"]),
                     "starting": {name: Start(**begun) for name, begun in said["starting"].items()}, "ended": {name: Ended(**how) for name, how in said["ended"].items()}})
 
 

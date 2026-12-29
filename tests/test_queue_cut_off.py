@@ -58,6 +58,7 @@ class Fleet:
         self.fates: list[str] = []  # what becomes of the next starts, `runs` once they are used up
         self.losses: list[str] = []  # what becomes of the next calls to another machine
         self.told_to = False
+        self.locked = False  # whether pc answers and reaches nobody, as with its ssh key locked
         self.stays_down = False  # whether a line lost in a start is down from then on
         patch.setattr(queue, "time", SimpleNamespace(time=lambda: self.now, strftime=time.strftime, localtime=time.localtime, monotonic=time.monotonic))
         patch.setattr(hosts, "here", lambda: self.me)
@@ -80,6 +81,8 @@ class Fleet:
             queue.DIR = self.dir / machine(before)
 
     def reaches(self, target: str) -> bool:
+        if self.me == PC and self.locked:
+            return target == PC
         return machine(self.me) == machine(target) or frozenset((machine(self.me), machine(target))) not in self.down
 
     def look(self) -> list:
@@ -220,6 +223,10 @@ class LinesComeAndGo(RuleBasedStateMachine):
     def a_line_goes_or_comes(self, line: tuple[str, str]) -> None:
         self.fleet.down ^= {frozenset(line)}
 
+    @rule()
+    def pcs_key_is_locked_or_unlocked(self) -> None:
+        self.fleet.locked = not self.fleet.locked
+
     @rule(where=st.sampled_from(sorted(TARGETS)))
     def a_machine_fills_or_empties(self, where: str) -> None:
         self.fleet.full ^= {where}
@@ -261,7 +268,7 @@ class LinesComeAndGo(RuleBasedStateMachine):
     def every_line_is_back(self) -> None:
         """What has not started stands in pc's one list, in the order it was asked for."""
         fleet = self.fleet
-        fleet.down, fleet.losses, fleet.fates = set(), [], []
+        fleet.down, fleet.losses, fleet.fates, fleet.locked = set(), [], [], False
         while fleet.spawning:
             fleet.begins(*fleet.spawning.pop(0))
         fleet.now += 10
@@ -348,6 +355,20 @@ def test_a_line_that_stutters_moves_nothing(fleet: Fleet) -> None:
     assert (fleet.dir / "pc/state.json").stat().st_mtime_ns == before and fleet.waits(PC) == ["x"]
     fleet.looks(PC)
     assert fleet.runs[0][:2] == ("dispatch-lamp-x", LAPTOP)
+
+
+def test_a_pc_that_answers_and_reaches_nobody_holds_up_no_other_machine(fleet: Fleet) -> None:
+    fleet.locked = True
+    fleet.add(LAPTOP, "x")
+    for _ in range(queue.ALONE // queue.LOOK):
+        assert fleet.by_itself == []
+        fleet.looks(PC)
+        fleet.looks(LAPTOP)
+        fleet.now += queue.LOOK
+    fleet.looks(LAPTOP)
+    assert fleet.by_itself == ["dispatch-lamp-x"] and fleet.waits(PC) == ["x"]
+    fleet.looks(LAPTOP)
+    assert fleet.waits(PC) == []
 
 
 def test_silence_counts_only_while_it_is_listened_to(fleet: Fleet) -> None:
