@@ -1080,7 +1080,7 @@ ROUTES = (
     Route("POST", "/api/release", lambda h: h.hub.moves.release(h.json(), h.hub.units.units_as), token=True,
           doc="""{"to", "unit"?, "accounts"?}, with the hub tab's token, which a peer's hub asks for as a
           local tool does: release the unit's session to the host `to`, or every idle or ended one
-          without a unit, refusing one with a job of its own still running, and one whose account is none of `accounts`, the account directories
+          without a unit, refusing one mx has no record of with a job of its own still running, and one whose account is none of `accounts`, the account directories
           `to` has, where it names them. Answers {"released": [{"unit", "title", "at"}], "refused": [{"unit", "title",
           "error"}]}; 409 {"error"} where the one unit asked for is refused, with the "open" and "went" of
           /api/resume where a window has its session in a later context or on another host."""),

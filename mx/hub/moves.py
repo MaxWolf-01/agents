@@ -291,8 +291,15 @@ class Moves:
             mx.let_go_to(record["id"], f"{USER}@{to}")
         at = self.clock.time()
         record = {"to": to, "at": at, "from": self.sources.host, "unit": self.kept.load(session)}
-        for path in written:
-            write_json(path.with_name(session + RELEASE), record)
+        releases = [path.with_name(session + RELEASE) for path in written]
+        try:
+            for path in releases:
+                write_json(path, record)
+        except OSError:
+            for path in releases:
+                path.unlink(missing_ok=True)
+            mx.stays(session)
+            raise
         self.front_end.crossing.start_links()
         return "", at
 
@@ -447,7 +454,12 @@ class Moves:
             return None
         if (pages := found["copy"].root / found["account"] / PAGES / session).is_dir():
             shutil.copytree(pages, account / PAGES / session, dirs_exist_ok=True)
-        local = self.front_end.of(found["transcript"]).bring(found["transcript"], account)  # after the pages: with it here, none is taken again
+        try:
+            self.front_end.base_harness.arrived(session, found["copy"].root / self.front_end.base_harness.IN_A_HOME)
+            self.front_end.crossing.start_links()
+        except OSError as e:  # the session goes on as a new one of mx's
+            print(f"the record of {session}: {e}", file=sys.stderr, flush=True)
+        local = self.front_end.of(found["transcript"]).bring(found["transcript"], account)  # after the pages and the record: with it here, neither is taken again
         if said["unit"] and said["unit"].get("key") == session:
             with self.kept.lock:
                 self.kept.save(said["unit"])
@@ -457,11 +469,6 @@ class Moves:
         if sources.pop(session, None):
             write_json(self.kept.state / "fork-sources.json", sources)
         self.sources.transcripts[session] = local
-        try:
-            self.front_end.base_harness.arrived(session, found["copy"].root / self.front_end.base_harness.IN_A_HOME)
-            self.front_end.crossing.start_links()
-        except OSError as e:  # the session goes on as a new one of mx's
-            print(f"the record of {session}: {e}", file=sys.stderr, flush=True)
         host = found["copy"].root.parent.name
         print(f"took over {session} from {host}", file=sys.stderr, flush=True)
         return host
