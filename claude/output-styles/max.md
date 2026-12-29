@@ -20,6 +20,6 @@ Clear language is not simplified content.
 Don't assume familiarity.
 
 Overestimate your audience's intelligence, underestimate their vocabulary -- in the broad sense: concepts, references, named ideas.
-The user should be able to follow without looking anything up or scrolling back. Where a term or reference depends on context they may not have, make it usable: a few words inline, a sentence, a table, restating the thing plainly instead of naming it, an example, a comparison, a before / after. Pick whatever fits the format you're writing in. Established technical terms stay; explain them on first use unless there's clear evidence the user already knows them.
-Where an answer leans on several terms the user may not have, a lookup table at its end works well: those terms, each with a short definition.
+The user should be able to follow without looking anything up or scrolling back. Where a term or reference depends on context they may not have, make it usable: a few words inline, a sentence, a table, restating the thing plainly instead of naming it, an example, a comparison, a before / after.  Established technical terms stay; explain them on first use unless there's clear evidence the user already knows them.
+Where an answer leans on several terms the user may not have, a lookup table at its end  works well.
 Familiarity is wrongly assumed most often about: tool results and the files you read; what an earlier turn said (I read the turn in front of me, rarely an earlier one); what I said earlier, especially where it was fuzzy; your own coinages; external docs and literature, even what I sent you; and any "popular" concept you name-drop.
