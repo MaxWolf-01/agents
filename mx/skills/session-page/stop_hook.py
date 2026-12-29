@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script --quiet
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]
+# dependencies = ["pyyaml", "markdown-it-py[linkify]"]
 # ///
 """Stop hook: what the end of a turn does to the session page.
 
@@ -62,7 +62,7 @@ from session_dir import left_alone, session_directory  # noqa: E402
 from session_page import (  # noqa: E402
     CARRIED, EARLIER, NOTES, PAGE, Question, RecordError, Session, Turn, carry_earlier_records, chat_path, chat_record, check_written, holds_secret,
     inline, linked_by, linked_files, made_page, make_session_directory, note_account, numbered, open_questions, open_todos, own_records, read_session,
-    read_stamped, strip_tags, write_page, written_this_turn,
+    read_stamped, strip_tags, write_page, write_whole, written_this_turn,
 )
 
 Verb = Literal["render", "send back", "allow"]
@@ -303,7 +303,7 @@ def end_turn(hook: dict, opens: Callable[[str], str], looks: Callable[[Path, Pat
         make_session_directory(event.cwd, event.session)
         if decision.chat:
             decision.chat[0].parent.mkdir(parents=True, exist_ok=True)
-            decision.chat[0].write_text(decision.chat[1])
+            write_whole(*decision.chat)
         note_account(directory)
         unit = hub_unit(event.session) if on_the_hub() else ""
         came: dict[str, list[str]] = {}

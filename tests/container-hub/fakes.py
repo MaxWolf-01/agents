@@ -89,7 +89,7 @@ class Clock:
 
 
 SETTINGS = {"url": "http://127.0.0.1:18377", "tailnet": "", "host": "", "peers": {}, "tmux_socket": None,
-            "clear_wait": 30.0, "start_wait": 30.0, "keepalive": 15.0, "pull": "", "agent_hours": "", "sort_purposes": "", "judgments": None,
+            "clear_wait": 30.0, "start_wait": 30.0, "keepalive": 15.0, "pull": "", "agent_hours": "", "sort_purposes": "", "judgments": None, "rank": "",
             "lifelog": (), "review": False}
 
 
@@ -130,6 +130,17 @@ def moved(home: Path, **extra: str) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("CLAUDE", "ANTIGRAVITY", "MX_", "GIT_", "XDG_", "CONTAINER_HUB", "TMUX", "JOB_", "DISPATCH_"))}
     return {**env, "HOME": str(home), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "PATH": f"{BIN}:{env['PATH']}", **extra}
+
+
+@cache
+def outside_tmux() -> int:
+    """The pid of a process no pane started, wherever this test runs."""
+    held.append(subprocess.Popen(["cat"], stdin=subprocess.PIPE, env={"PATH": os.environ["PATH"]}))
+    return held[-1].pid
+
+
+held = []
+"""Processes that end with the test, which holds their stdin."""
 
 
 def scrubbed(home: Path, **extra: str) -> dict[str, str]:
@@ -175,6 +186,26 @@ class Job:
         return lines
 
 
+STARTS = "start 'it now'"
+"""A command an option of the hub's names, as a shell would split it."""
+
+
+def never(*_, **__) -> None:
+    raise AssertionError("the command was run")
+
+
+def ends(status: int, stderr: str = "") -> Callable:
+    """A run of the command STARTS that ends so, once it was asked for as an option names it."""
+    def run(args: list[str], **_) -> subprocess.CompletedProcess:
+        assert args == ["start", "it now"]
+        return subprocess.CompletedProcess(args, status, "", stderr)
+    return run
+
+
+def cannot(*_, **__) -> None:
+    raise FileNotFoundError("no such command")
+
+
 def started(pid: int | str = "self") -> str:
     """When the process started, as Claude Code's registry records it: /proc/<pid>/stat's starttime field."""
     return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
@@ -190,7 +221,7 @@ def newer_mx(home: Path) -> Path:
     """An mx installed under `home`, newer than any release, each of whose files a hub might take for its own fails or
     says otherwise."""
     newer = home / ".claude/plugins/cache/market/mx/99.0.0"
-    for script in ("skills/tracker/tracker.py", "bin/tracker"):
+    for script in ("skills/tracker/tracker.py", "skills/tracker/tracker_data.py", "bin/tracker"):
         page(newer / script, "#!/bin/sh\nexit 1\n").chmod(0o755)
     for module in ("session-page/session_page.py", "handoff/checkpoint.py"):
         page(newer / "skills" / module, "raise RuntimeError('the installed mx')\n")
@@ -736,7 +767,7 @@ def diffview_page(root: Path, *paths: str) -> str:
 
 def tracker_data(agent: Path) -> dict:
     """What `tracker data` prints in an agent directory's repo, by the tracker's own rules."""
-    import tracker as tr  # on the path of the Python tests alone
+    import ticket_files as tr  # on the path of the Python tests alone
 
     root = (agent / "tickets").resolve()
     if not root.is_dir():

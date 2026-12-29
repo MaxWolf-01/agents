@@ -89,7 +89,7 @@ def replies(transcript: Path) -> list[Reply]:
     found = []
     for session in sessions:
         path = transcript_of(agy.home(), session)
-        for line in loaded(path.read_text(errors="replace").splitlines()) if path else ():
+        for line in loaded(path.read_text(errors="replace").split("\n")) if path else ():
             if used := usage(line):
                 model, count = line.get("model") or "", lambda name, used=used: used.get(name) or 0
                 found.append(Reply(f"{session}/{line['step_index']}", datetime.fromisoformat(agy_time(line, line["created_at"])).timestamp(),

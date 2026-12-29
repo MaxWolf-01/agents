@@ -14,6 +14,10 @@ _Avoid_: laptop agent
 max's life assistant and strategic agent: it holds the context of his life and keeps its own view of what matters to him over the long run.
 _Avoid_: life agent, assistant
 
+**Ranking**:
+A turn in which the hypervisor places what waits on max by how urgent and how important each thing is.
+_Avoid_: judging (it places one thing), sorting, triage
+
 **Talk**:
 A conversation by voice between max and the hypervisor about what waits on him and all his sessions, held while his hands and eyes are elsewhere.
 _Avoid_: call (a design decision), voice session
@@ -124,6 +128,14 @@ _Avoid_: effort, estimate, points
 The rendered view of the whole tracker: every ticket, the dependency graphs, the frontier, the review pages.
 _Avoid_: dashboard
 
+**Landscape**:
+The unfinished work of every tracker and session as one map, what is about the same thing lying together.
+_Avoid_: graph, board (one tracker's view)
+
+**Landscape thread**:
+The tickets and sessions of the landscape that are about one subject, across repos.
+_Avoid_: cluster, hill, thread (bare, outside the landscape: what the user raised)
+
 **Row mark**:
 One tag on a board row, carrying a single fact about the ticket for scanning.
 _Avoid_: mark (bare; a call mark is one too), badge, pill, label
@@ -176,6 +188,37 @@ _Avoid_: merged, finished, complete
 The branch work merges into: the default branch, or dev where that layer exists.
 _In code_: `integration` (`agent/repos.toml`)
 _Avoid_: integration branch, mainline
+
+### Room
+
+**Heavy run**:
+A command that fills a machine for minutes, a test suite or a build, whose caller said so by asking for room.
+Heavy now from its start to its end, heavy next while it waits.
+_In code_: `room run`
+_Avoid_: heavy job, check (which is any check)
+
+**Room**:
+Whether a machine can take one more heavy run or worker now, by its own word.
+_Avoid_: slot, capacity
+
+**Worker queue**:
+The workers of every machine that have not started yet, in the order they start.
+_In code_: `queue`
+_Avoid_: backlog, the queue where the merge queue (`mq`) could be meant
+
+**Queue keeper**:
+The one machine that holds the order of the worker queue, where queue moves are made.
+_In code_: `keeper`
+_Avoid_: server, master, the queue's machine
+
+**Start number**:
+What the target knows one start of a queued worker by: it takes each once, and refuses one it was asked about and had not begun.
+_In code_: `start-numbers`
+
+**Queue move**:
+A change to the order of the worker queue: a worker goes first, is held, tied to one machine or let go, or a whole checkout is held.
+A move ends once what it names or waits for is over.
+_Avoid_: priority, override
 
 ### Drain
 

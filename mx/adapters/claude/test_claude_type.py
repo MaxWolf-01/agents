@@ -14,6 +14,7 @@ import pytest
 import base_harness
 import claude_send
 import claude_type
+import operation_hook
 import operation_type
 import typed_message
 from base_harness import DEADLINE, NO_WAY, NOT_TAKEN, SENT
@@ -163,6 +164,24 @@ def test_a_message_goes_once_the_registry_says_a_dialog_is_closed_where_another_
     pane.display_message = piped_already
     assert send(pane, deadline=typed_message.BACKSTOP - 2) == (SENT, "%7")  # so the registry woke it
     assert not pane.fifo, "the pipe is another's"
+
+
+@pytest.mark.parametrize("stalls, code, sent, box", [
+    ("display-message", SENT, ["Job build ended."], ""), ("capture-pane", SENT, ["Job build ended."], ""), ("load-buffer", SENT, ["Job build ended."], ""),
+    ("paste-buffer", NOT_TAKEN, [], ""), ("send-keys", NOT_TAKEN, [], "Job build ended.")])
+def test_a_message_outlasts_a_tmux_that_stalls_before_its_paste_and_is_never_pasted_twice(
+    pane: Pane, stalls: str, code: int, sent: list[str], box: str
+) -> None:
+    """tmux gives no answer in time on a loaded machine."""
+    stalled = []
+
+    def tmux(command: str, *args: str, given: str | None = None) -> subprocess.CompletedProcess:
+        if command == stalls and not stalled:
+            stalled.append(command)
+            raise subprocess.TimeoutExpired(["tmux", command], 10)
+        return pane(command, *args, given=given)
+
+    assert (send(tmux, deadline=30)[0], pane.sent, pane.box) == (code, sent, box)
 
 
 def held(pane: Pane, hold: float, deadline: float = 30) -> tuple[int, str]:
@@ -317,6 +336,17 @@ def test_an_enter_the_session_loses_goes_once_more_and_no_third_time(pane: Pane,
     pane.box, pane.loses = "", 9
     register(tmp_path, status="busy")  # a turn can open a permission prompt, which would take the Enter
     assert "after Enter was pressed 1 time(s)" in send(pane)[1]
+
+
+def test_a_session_whose_registry_names_no_pane_is_typed_into_as_one_whose_does(pane: Pane, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    process = tmp_path / "proc" / "42"
+    process.mkdir(parents=True)
+    (process / "stat").write_text(f"42 (claude) S {' '.join(['0'] * 40)}")
+    (process / "environ").write_text("TMUX=/tmp/tmux,1,0\0TMUX_PANE=%7\0")
+    monkeypatch.setattr(operation_hook, "PROC", tmp_path / "proc")
+    register(tmp_path, 42, tmux=None)
+    pane.pid, pane.loses = 42, 1
+    assert send(pane, **CLOSED, pane="") == (SENT, "%7"), "found by its id, and idle, so the Enter it lost goes once more"
 
 
 @pytest.mark.parametrize("status", ["idle", "busy"])

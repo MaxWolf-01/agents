@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script --quiet
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]
+# dependencies = ["pyyaml", "markdown-it-py[linkify]"]
 # ///
 """The look for what another session already holds: the earlier sessions on a new session's subject, which its page
 lists for the user, and the other sessions' questions that ask for a permission this session is about to ask for,
@@ -272,7 +272,7 @@ class Earlier:
         """The one its base harness keeps."""
         with self.transcript.open("rb") as f:
             f.seek(max(0, self.transcript.stat().st_size - TAIL))
-            tail = f.read().decode(errors="replace").splitlines()
+            tail = f.read().decode(errors="replace").split("\n")
         return kept_title(self.transcript, parsed(tail))
 
     def named_in(self, message: str, names: dict[str, str]) -> bool:

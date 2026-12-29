@@ -105,6 +105,69 @@ def test_a_red_check_leaves_the_target_where_it_was_and_gives_the_checks_tail(re
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_conflict_in_a_file_whose_name_is_no_text_is_a_conflict(repo: Path) -> None:
+    name = os.fsdecode(b"caf\xe9.txt")
+    for at in ("feature", "master"):
+        git(repo, "checkout", "-q", "-B", at, "master")
+        (repo / name).write_text(at)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", at)
+
+    run = queue(repo, "merge", "feature", "--into", "master", "--check", "true", "--json")
+
+    assert run.returncode == 3, run.stderr
+    assert [os.fsencode(path) for path in json.loads(run.stdout)["conflicts"]] == [b"caf\xe9.txt"]
+
+
+def test_a_target_named_beside_others_in_one_rule_is_a_target_and_a_variable_is_none(tmp_path: Path) -> None:
+    (tmp_path / "Makefile").write_text("lint check: deps\n\t@echo test: x\ninstall :: deps\ntest:=no\nsetup := a:b\nall::=x\n")
+    assert mq.make_targets(tmp_path) == {"lint", "check", "install"}
+    assert mq.default_check(tmp_path) == "make check"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_check_that_leaves_a_directory_nobody_may_write_to_changes_no_outcome_and_leaves_no_worktree(repo: Path) -> None:
+    tip = branch(repo, "feature", "feature.txt")
+    leaves = "mkdir -p cache/module && touch cache/module/file && chmod 555 cache/module"
+    git(repo, "worktree", "add", str(repo.parent / "unmounted"), "-b", "elsewhere")
+    (repo.parent / "unmounted").rename(repo.parent / "away")
+
+    red = queue(repo, "merge", "feature", "--into", "master", "--check", f"{leaves}; exit 1")
+    assert red.returncode == 4, red.stderr
+    landed = queue(repo, "merge", "feature", "--into", "master", "--check", leaves)
+    assert landed.returncode == 0, landed.stderr
+    assert git(repo, "rev-parse", "master^2") == tip and landed.stdout.strip() == git(repo, "rev-parse", "master")
+    assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 2, "mq's own went, and the one out of reach stays"
+    assert not list((repo.parent / "scratch").glob("mq-*/"))
+
+
+def test_a_scratch_git_cannot_remove_is_deleted_past_closed_directories_and_what_stays_is_said(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(mq, "git", lambda *args, **kwargs: SimpleNamespace(returncode=1))
+    held = tmp_path / "held"
+
+    def scratch_with_a_closed_directory() -> Path:
+        closed = held / "mq-1" / "tree" / "module"
+        closed.mkdir(parents=True)
+        (closed / "file").touch()
+        (closed.parent / "link").symlink_to(tmp_path)
+        closed.chmod(0o555)
+        return held / "mq-1"
+
+    scratch = scratch_with_a_closed_directory()
+    mq.discard(scratch / "tree", scratch)
+    assert not scratch.exists() and capsys.readouterr().err == ""
+
+    scratch = scratch_with_a_closed_directory()
+    held.chmod(0o555)
+    mq.discard(scratch / "tree", scratch)
+    held.chmod(0o755)
+    assert scratch.exists() and f"{scratch} could not be deleted whole" in capsys.readouterr().err
+
+
+@pytest.mark.starts_process
 def test_the_check_defaults_to_the_makefiles_check_target_then_its_test_target(repo: Path) -> None:
     write(repo, "Makefile", "test:\n\t@echo ran test; exit 1\n")
     branch(repo, "feature", "feature.txt")

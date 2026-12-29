@@ -67,12 +67,13 @@ def test_a_network_that_does_not_give_what_the_cache_lacks_is_told_and_stops_the
 @pytest.mark.starts_process
 def test_a_make_target_fetches_first_and_runs_offline_on_the_cache_it_filled(tmp_path: Path) -> None:
     """The uv here notes UV_OFFLINE as it was called with, and is the real one otherwise."""
-    (tmp_path / "test_handed.py").write_text(f"import json, os\n\ndef test_handed(): json.dump(dict(os.environ), open({str(tmp_path / 'handed')!r}, 'w'))\n")
+    (tmp_path / "test_handed.py").write_text("import json, os\n\ndef test_handed():\n"
+                                              "    archives = os.path.realpath(os.environ['UV_CACHE_DIR'] + '/archive-v0')\n"
+                                              f"    json.dump({{**os.environ, 'archives': archives}}, open({str(tmp_path / 'handed')!r}, 'w'))\n")
     (tmp_path / "uv").write_text(f'#!/bin/sh\necho "${{UV_OFFLINE:-unset}} $*" >> {tmp_path}/calls\nexec {shutil.which("uv")} "$@"\n')
     (tmp_path / "uv").chmod(0o755)
     env = {name: value for name, value in os.environ.items() if name != "UV_OFFLINE"}  # an outer make's
-    kept = {name: subprocess.run(["uv", what, "dir"], capture_output=True, text=True, check=True).stdout.strip()
-            for name, what in (("UV_CACHE_DIR", "cache"), ("UV_PYTHON_INSTALL_DIR", "python"))}
+    cache, pythons = (subprocess.run(["uv", what, "dir"], capture_output=True, text=True, check=True).stdout.strip() for what in ("cache", "python"))
 
     done = subprocess.run(["make", "-s", "test", "JOBS=0", f"TEST_LOG={tmp_path / 'log'}", f"TESTS={tmp_path / 'test_handed.py'}"], cwd=ROOT,
                           capture_output=True, text=True, timeout=120, env={**env, "PATH": f"{tmp_path}:{env['PATH']}"})
@@ -85,4 +86,4 @@ def test_a_make_target_fetches_first_and_runs_offline_on_the_cache_it_filled(tmp
     # The fetch asks with 0 for what the cache lacks; a call left to its default could go online unasked.
     assert "unset" not in {offline for offline, _ in calls[fetched[0] + 1:]}, calls
     handed = json.loads((tmp_path / "handed").read_text())
-    assert {"UV_OFFLINE": "1", **kept}.items() <= handed.items()
+    assert {"UV_OFFLINE": "1", "UV_PYTHON_INSTALL_DIR": pythons, "archives": os.path.realpath(f"{cache}/archive-v0")}.items() <= handed.items()

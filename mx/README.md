@@ -105,9 +105,11 @@ Three parts fit me alone until you change them:
 - `plan-use`: how much of each subscription a span of time took, from the readings made on this host.
 - `model-runs`, `retro`: the log of model runs, and the retro that reads it.
 - `job`: run a long command in tmux and be told how it ended.
-- `container-hub`: the hub tab. `container-hub --port 8377` serves it at http://127.0.0.1:8377, and `container-hub open` hands it a page.
+- `container-hub`: the hub tab. `container-hub --port 8377` serves it at http://127.0.0.1:8377, `container-hub open` hands it a page, and `container-hub act` does on its list of what waits on you what you would press there: put a thing off, skip it, call it done.
 - `diffview`: render a diff as one review page.
 - `hosts`: the machines that run workers, what each has free, and where the next worker goes, from a list in `~/.config/machines.json`.
+- `queue`: the workers that wait to start on any machine, in one order, and what each waits for; a spawn hands its worker to it.
+- `room`: start a test suite or a build once the machine has room for it, and show what runs heavy there and what comes next.
 - `ratings`: rate a folder of files or texts one at a time in the browser.
 - `notify`: a desktop notification that stays up while something waits on you, with a button to its tmux session.
 - `sessions`: what this machine's sessions are and do. `sessions id` prints the id mx gave the one it runs in, whose code, its first four signs or a few more, you call it by; `sessions records` finds one on any machine by its id, a name it has or had, or a context's id, and `sessions free` lets a second window go on with it.
