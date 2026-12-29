@@ -5,10 +5,6 @@ from pathlib import Path
 
 import pytest
 
-import base_harness
-
-OF_A_SESSION = {name for adapter in base_harness.ADAPTERS.values() for name in getattr(adapter, "SESSION_VARIABLES", ())}
-
 
 @pytest.fixture(scope="session")
 def uv_directories() -> dict[str, str]:
@@ -22,6 +18,6 @@ def uv_directories() -> dict[str, str]:
 def own_home(tmp_path: Path, uv_directories: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> Path:
     for variable, value in (uv_directories | {"HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state")}).items():
         monkeypatch.setenv(variable, value)
-    for variable in (*OF_A_SESSION, "CLAUDE_CONFIG_DIR", "CLAUDE_ACCOUNT"):
+    for variable in ("CLAUDE_CONFIG_DIR", "CLAUDE_ACCOUNT"):
         monkeypatch.delenv(variable, raising=False)
     return tmp_path

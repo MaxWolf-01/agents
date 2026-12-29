@@ -4,20 +4,20 @@
 # dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
 """What the user was shown and what became of it: every page, prototype and build since a day, with the model, effort and
-mx that made each round of it, what read it, his words on it, and whether he took it.
+mx that made each round of it, what read it, their words on it, and whether they took it.
 
 It joins the session pages' records and transcripts, the session-page log, the run log and the trackers' history of the
 projects those sessions worked in. A page is an HTML file an agent made that a turn's record links, and one in an agent
 repo's `prototypes/` is a prototype; a build is a ticket that reached review.
 
-A page's round ends when it is shown again after a change, a build's when its ticket goes back to be worked on. His words
-on a page are what he said in its session until the next turn's record, whichever of that turn's pages they are about; a
+A page's round ends when it is shown again after a change, a build's when its ticket goes back to be worked on. Their words
+on a page are what they said in its session until the next turn's record, whichever of that turn's pages they are about; a
 model reads which, and what they come to, once per page and wording, and only a run under the account a session ran under
-has its words read. On a build they are what its ticket records as his.
+has its words read. On a build they are what its ticket records as the user's.
 
-`became`: `took`; `dropped`; `sent back`, where his last word asks for a change nobody has shown him yet; `landed`, a
-build merged with no word of his on record; `waiting`, a build still in review; `lay`, a page he said nothing about.
-A build's `sent_back` with no words on that round may be an agent's doing, so a comparison (--by) leaves it out of his.
+`became`: `took`; `dropped`; `sent back`, where their last word asks for a change nobody has shown them yet; `landed`, a
+build merged with no word of theirs on record; `waiting`, a build still in review; `lay`, a page they said nothing about.
+A build's `sent_back` with no words on that round may be an agent's doing, so a comparison (--by) leaves it out of the user's.
 
 JSON schema (--json):
 
@@ -29,7 +29,7 @@ JSON schema (--json):
 
 `where` is the session a page was first shown in, or a build's project. A field nothing on record gives is empty, and
 `missing` says which and why. `skills` is a hash of the skills' text, kept since mx 1.2.7. `remarks` is how many separate
-things he criticises on a page that round, null on a build. `tried` is the side of each trial a page's readers were on.
+things they criticise on a page that round, null on a build. `tried` is the side of each trial a page's readers were on.
 
 Examples:
 
@@ -73,7 +73,7 @@ import trial  # noqa: E402
 RUNS = Path(os.environ.get("MODEL_RUNS_LOG") or Path.home() / "logs" / "agent" / "runs.jsonl")  # the run log
 WORKLOGS = Path.home() / ".local" / "state" / "dispatch"  # each worker's, by its orchestrator's checkout
 COPIES = Path.home() / ".local" / "share" / "session-copies"  # the other hosts' sessions, `<host>/<user>/<account's directory>`
-READINGS = Path.home() / "logs" / "session-page" / "readings.jsonl"  # what the model read in his words, one line each
+READINGS = Path.home() / "logs" / "session-page" / "readings.jsonl"  # what the model read in their words, one line each
 
 Kind = Literal["page", "prototype", "build"]
 By = Literal["model", "effort", "mx", "skills", "reader", "kind", "page-reader"]
@@ -144,8 +144,8 @@ NO_MAKER = "no model: no call of the session that showed it, or of its subagents
 NO_WORKER = "no model: no worker run of its ticket is in the run log"
 NO_MX = "no mx version: neither a log nor its transcript names one"
 NO_READER = "no reader: no line of the run log names it"
-NO_READING = "no outcome: the model gave no reading of his words"
-OTHERS_WORDS = "no outcome: his words are of another account's session, which only a run under that account has read"
+NO_READING = "no outcome: the model gave no reading of their words"
+OTHERS_WORDS = "no outcome: their words are of another account's session, which only a run under that account has read"
 
 
 def main() -> None:
@@ -161,7 +161,7 @@ def main() -> None:
         Args:
             since: What was first shown on or after this day; the last 30 days where not given.
             kind: Pages, prototypes or builds alone.
-            by: Compare what a word of his or a landing settled, by who or what made its first round, by its reader or kind, or by the side of a trial it was on.
+            by: Compare what a word of theirs or a landing settled, by who or what made its first round, by its reader or kind, or by the side of a trial it was on.
             json: Print the whole record as one JSON object.
         """
         return since, kind, by, json
@@ -273,7 +273,7 @@ RUNS_CODE = re.compile(r"\b(python3?|uv|node|bun)\b|[\w-]\.(py|ts|js|sh)\b")
 WRITES_FILE = re.compile(r"write_text|writeFile|\.write\(|open\([^)\n]*,\s*['\"][wa]")
 ONLY_LOOKS = re.compile(r"cold.read|render.lint|playwright|chromium|file://")
 MX_NAMED = re.compile(r"/mx/(\d+\.\d+\.\d+)/")
-JOB_SAYS = re.compile(r"Job \S+ (ended with exit|is still running)")  # `mx/bin/job`, whose messages a transcript holds as his
+JOB_SAYS = re.compile(r"Job \S+ (ended with exit|is still running|lost its runner)")  # `mx/bin/job`, whose messages a transcript holds as the user's
 
 
 def showings(session: Session, home: Path, entries: list[dict], calls: list[Call], versions: list[tuple[datetime, str]], logged: dict[tuple[str, int, str], dict]) -> list[Showing]:
@@ -356,7 +356,7 @@ def versions_in(entries: Iterable[dict]) -> Iterable[tuple[datetime, str]]:
 
 def page_thing(project: str, page: str, told: list[Showing], runs: list[dict], reading: Callable[[str, list[Showing]], dict | None]) -> Thing:
     """The page as one thing, its showings over every session, oldest first, put into rounds. `reading`
-    says what his words come to."""
+    says what their words come to."""
     slug = ticket_of(page)
     works = [run for run in runs if slug and run["site"] == "worker" and run["ticket"] == slug and run["repo"] == project]
     merged: list[Showing] = []
@@ -406,22 +406,22 @@ def readers_of(runs: list[dict]) -> tuple[Reader, ...]:
     return tuple(dict.fromkeys(Reader(run["site"], named(run["model"], run["ran"]), run["effort"]) for run in runs))
 
 
-# ---- his words, read --------------------------------------------------------
+# ---- their words, read --------------------------------------------------------
 
-READ = """You are given one page or prototype a coding agent showed to its user, round by round: what the turn that showed it was about, and what the user said until the next turn. A turn may show several things, and what he says may be about none of them.
-For each round count his remarks on this page: the separate things about the page itself that he calls bad, asks to have changed, redone, cut or explained better, or says he cannot make sense of. A verdict on the whole in a word or two ("cut it", "shorter", "crammed", "follow the show skill") is one remark. The same thing said twice is one. Praise, an answer to a question the page puts to him, and a new wish for other work are none.
-For each round say also whether he sent this page back: `true` only where he asks for something about this page itself to be changed, redone or explained better, or says it is bad. A new wish for other work is not that.
+READ = """You are given one page or prototype a coding agent showed to its user, round by round: what the turn that showed it was about, and what the user said until the next turn. A turn may show several things, and what they say may be about none of them.
+For each round count their remarks on this page: the separate things about the page itself that they call bad, ask to have changed, redone, cut or explained better, or say they cannot make sense of. A verdict on the whole in a word or two ("cut it", "shorter", "crammed", "follow the show skill") is one remark. The same thing said twice is one. Praise, an answer to a question the page puts to them, and a new wish for other work are none.
+For each round say also whether they sent this page back: `true` only where they ask for something about this page itself to be changed, redone or explained better, or say it is bad. A new wish for other work is not that.
 Then say what became of the page in the end:
-- took: he approved it, used it, decided something on it or built on it
-- dropped: he rejected it or the idea it shows
-- sent back: his last word on it asks for a change, and no later round shows one
-- lay: nothing he said is about it
-Answer with one JSON object: {"remarks":[<how many, one number for each round>],"sent_back":[<the numbers of the rounds he sent back, from 1>],"became":"took"|"dropped"|"sent back"|"lay"}"""
+- took: they approved it, used it, decided something on it or built on it
+- dropped: they rejected it or the idea it shows
+- sent back: their last word on it asks for a change, and no later round shows one
+- lay: nothing they said is about it
+Answer with one JSON object: {"remarks":[<how many, one number for each round>],"sent_back":[<the numbers of the rounds they sent back, from 1>],"became":"took"|"dropped"|"sent back"|"lay"}"""
 OUTCOMES = ("took", "dropped", "sent back", "lay")
 
 
 def read_by_model(page: str, told: list[Showing]) -> dict | None:
-    """What the model reads in his words on the page, `sent_back` counted from 0; None where it gave no reading. A reading
+    """What the model reads in their words on the page, `sent_back` counted from 0; None where it gave no reading. A reading
     is kept, so the same words under the same prompt are read once. An account's words go to no other's model."""
     rounds = "\n\n".join(f"Round {n}, {stamp(one.at)}\nThe turn: {one.headline}\nHe said:\n" + ("\n---\n".join(one.words)[:4000] or "(nothing)")
                          for n, one in enumerate(told, 1))
@@ -462,7 +462,7 @@ class Step:
     words: tuple[str, ...]  # the user's, as the lines it added record them
 
 
-HIS = re.compile(r"\*\*\d{4}-\d\d-\d\d(?: [\d:]+)?, max\b")  # a comment that records what he said
+THEIRS = re.compile(r"\*\*\d{4}-\d\d-\d\d(?: [\d:]+)?, max\b")  # a comment that records what the user said
 RULED = re.compile(r"^\s*- Ruled \d{4}-\d\d-\d\d")
 
 
@@ -477,18 +477,18 @@ def steps(log: str) -> list[Step]:
             added = [line[1:] for line in part.split("\n") if line.startswith("+") and not line.startswith("+++")]
             top = re.search(r"^@@ -\S+ \+\d(?:,\d+)? @@.*\n(?:[-+].*\n)*?\+status: (.*)", part, re.MULTILINE)  # a body may quote a status
             status = top[1].strip() if top else ""
-            words = (*his_comments("\n".join(added)), *(line.strip() for line in added if RULED.match(line)))
+            words = (*their_comments("\n".join(added)), *(line.strip() for line in added if RULED.match(line)))
             out.append(Step(datetime.fromtimestamp(int(at), UTC), path[1], status, "\ndeleted file mode" in part, words))
     return out
 
 
-def his_comments(added: str) -> list[str]:
-    """What he said in each comment of his: the paragraph that opens it, the next where that is a heading alone, and
+def their_comments(added: str) -> list[str]:
+    """What they said in each comment of theirs: the paragraph that opens it, the next where that is a heading alone, and
     what is quoted right below. An agent's reading of it follows in the same comment."""
     out, takes = [], ""
     for paragraph in re.split(r"\n\s*\n", added):
         text = paragraph.strip()
-        if HIS.match(text):
+        if THEIRS.match(text):
             out.append(text)
             takes = "any" if re.fullmatch(r"\*\*[^*]*\*\*[.:]?", text) else ">"
         elif takes and (takes == "any" or text.startswith(">")):
@@ -568,7 +568,7 @@ def started_in(text: str) -> list[dict]:
 
 
 def by(things: list[Thing], what: By) -> dict[str, list[Thing]]:
-    """The things a word of his or a landing settled a round of, by who or what made their first round."""
+    """The things a word of theirs or a landing settled a round of, by who or what made their first round."""
     def of(thing: Thing) -> str:
         if what == "reader":
             return ", ".join(sorted({f"{r.model} {r.effort}".strip() for r in thing.readers})) or "nobody"
@@ -584,12 +584,12 @@ def by(things: list[Thing], what: By) -> dict[str, list[Thing]]:
 
 
 def back(thing: Thing) -> bool:
-    """Whether he sent it back: an agent sends a build back too, and then no word of his is on that round."""
+    """Whether they sent it back: an agent sends a build back too, and then no word of theirs is on that round."""
     return any(r.sent_back and r.words for r in thing.rounds)
 
 
 def remarks(things: list[Thing]) -> list[int]:
-    """How many remarks of his each thing got over its rounds, of those they were counted on."""
+    """How many remarks of theirs each thing got over its rounds, of those they were counted on."""
     return [sum(r.remarks for r in t.rounds) for t in things if None not in [r.remarks for r in t.rounds]]
 
 
@@ -613,7 +613,7 @@ def by_chance(a: list[float], b: list[float], shuffles: int = 10_000) -> float:
 
 def told(things: list[Thing], what: By) -> str:
     groups = by(things, what)
-    rows = [("made by " + what if what in ("model", "effort", "mx", "skills") else what, "things", "rounds", "his remarks", "he sent back", "95%", "took")]
+    rows = [("made by " + what if what in ("model", "effort", "mx", "skills") else what, "things", "rounds", "user's remarks", "user sent back", "95%", "took")]
     for name, held in groups.items():
         n, sent, took = len(held), sum(map(back, held)), sum(t.became in ("took", "landed") for t in held)
         low, high = wilson(sent, n)
@@ -625,10 +625,10 @@ def told(things: list[Thing], what: By) -> str:
     if len(known) == 2:
         (one, a), (other, b) = known
         lines += ["", f"{one} and {other}: by chance alone, rounds would differ this much in {by_chance([len(t.rounds) for t in a], [len(t.rounds) for t in b]):.0%} "
-                      f"of cases, and the share he sent back in {by_chance([float(back(t)) for t in a], [float(back(t)) for t in b]):.0%}"]
+                      f"of cases, and the share the user sent back in {by_chance([float(back(t)) for t in a], [float(back(t)) for t in b]):.0%}"]
         if what in TRIALS:
-            lines += [f"{one} less {other}: {of} {difference}" for of, difference in (("his remarks on a page", trial.told(remarks(a), remarks(b))),
-                                                                                    ("he sent back", trial.told([back(t) for t in a], [back(t) for t in b], points=True))) if difference]
+            lines += [f"{one} less {other}: {of} {difference}" for of, difference in (("the user's remarks on a page", trial.told(remarks(a), remarks(b))),
+                                                                                    ("the user sent back", trial.told([back(t) for t in a], [back(t) for t in b], points=True))) if difference]
     return "\n".join(lines)
 
 

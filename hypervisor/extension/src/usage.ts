@@ -22,8 +22,11 @@ export function usageLog(file: string, session: string): Usage {
 	};
 }
 
-/** The dollars the calls logged in `file` since `since`, an ISO date, cost; `undefined` where there is no log to read. */
-export function costSince(file: string, since: string): number | undefined {
+/**
+ * The dollars the calls logged in `file` since `since`, an ISO date, cost, or those of one `role` alone; `undefined`
+ * where there is no log to read.
+ */
+export function costSince(file: string, since: string, role?: "main" | "compactor"): number | undefined {
 	let text: string;
 	try {
 		text = readFileSync(file, "utf8");
@@ -38,5 +41,5 @@ export function costSince(file: string, since: string): number | undefined {
 			return [];
 		}
 	});
-	return lines.reduce((sum, { date, usage }) => (date >= since ? sum + usage.cost.total : sum), 0);
+	return lines.reduce((sum, line) => (line.date >= since && (role === undefined || line.role === role) ? sum + line.usage.cost.total : sum), 0);
 }

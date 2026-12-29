@@ -12,8 +12,9 @@ import { Type } from "typebox";
 import { checkpoint } from "./checkpoint.ts";
 import { type Pending, pending } from "./pending.ts";
 import { KINDS, NAME, RULES, systemPrompt } from "./prompt.ts";
+import { texts } from "./skills.ts";
 import { summaries } from "./summaries.ts";
-import { bounded, cached, context, exchange, type Kind, said, textOf } from "./transcript.ts";
+import { bounded, cached, carrying, context, exchange, type Kind, said, textOf } from "./transcript.ts";
 import { usageLog } from "./usage.ts";
 
 export interface Remembering {
@@ -215,7 +216,7 @@ export function remembering(pi: ExtensionAPI, { dir, opening, status }: { dir: s
 			const o = held();
 			if (o.fault) throw new Error(o.fault);
 			o.view ??= (await o.memory.turn({ carries: o.carried, signal: ctx.signal })).view;
-			return { messages: context(event.messages, { view: o.view, previous: o.previous, run: o.run, status: status() }) };
+			return { messages: context(event.messages, { view: o.view, previous: o.previous, run: carrying(o.run, texts()), status: status() }) };
 		} catch (error) {
 			// pi goes on with its own transcript where a handler throws, so the turn is ended here.
 			const stopped = ctx.signal?.aborted;

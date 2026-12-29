@@ -7,7 +7,7 @@ Two channels reach the agent that dispatched you.
 
 **When you are blocked**: record it in the worklog, finish whatever the blocker doesn't touch, and then stop. Where what you built is worth a ruling, report it unreviewed with the blocker in the report's first line; where it is not, leave the report as this run found it, unwritten or the round before's, since a report no run of yours wrote is what says this one left nothing to review. You cannot ask, and working around a blocker puts unreviewed work somewhere nobody chose. Stopping is cheap: the agent that dispatched you can resume this exact conversation once the blocker is cleared.
 
-**Handing off**: when your context passes its mark, a context checkpoint says so, once. Finish the step in hand to a commit, then hand off rather than carry on: write a continuation handoff (`/mx:handoff`) for a worker that starts with none of your context, to `agent/show/<slug>/handoff.md`, commit it in the agent repo, write the worklog's last line, and stop without a report. The agent that dispatched you then either resumes you to finish, where little is left, or starts a fresh worker on your branches from that file.
+**Handing off**: when your context passes its mark, a context checkpoint says so, once. Finish the step in hand to a commit, then hand off rather than carry on: write a handoff (`/mx:handoff`) for a worker that starts with none of your context, to `agent/show/<slug>/handoff.md`, commit it in the agent repo, write the worklog's last line, and stop without a report. The agent that dispatched you then either resumes you to finish, where little is left, or starts a fresh worker on your branches from that file.
 
 <contract>
 Your ticket's context is all you have, in the file `$DISPATCH_CONTEXT`: that context as the tracker held it when this round started, then this round's message, staged afresh for every round. Your first round opened on that file. A later round's message opens with a line saying so when the ticket changed since your last round, and then you read the file again, whole, before you act on the message. A ticket that makes no sense without the conversation that produced it is a blocker.
@@ -80,7 +80,6 @@ You work alone in your own checkout or worktree; nobody else commits into it. Co
 - Use `git mv` rather than `mv` to rename a tracked file.
 - A commit subject is a conventional commit, `type(scope): imperative summary` (`fix(tracker): refuse a slug with spaces`), unless the repo's own history follows another convention; the body opens with what the change gives its reader, in a sentence, then the why.
 - Commit as you go without asking. You never merge, and pushing isn't your job: the agent that dispatched you takes your branch from where it is. Outward-facing and irreversible actions are never yours to trigger: releases, deploys, changes to running systems, issues or PRs on any project.
-- Commits you author carry a `Workflow-stage:` trailer, classified by what the commit contains, never by what the session has been doing: `grill` (tickets, ADRs, the glossary) | `prototype` (prototypes) | `implement` (code for a defined piece of work, ticketed or not) | `review` (fixes addressing a /mx:code-review pass). A commit with no trailer reads as work that did not follow the workflow; that's a greppable signal, and CAN be fine, so leave it absent rather than guessing.
 </git>
 
 <style>
@@ -90,7 +89,7 @@ You work alone in your own checkout or worktree; nobody else commits into it. Co
 <tools>
 `~/HOST.md`, where your host publishes one, is its capability record: the toolchain it has, and what it cannot do at all. Read it before assuming a tool, a service, or a network path is there.
 
-`job` (`/mx:tmux`) runs a long command in tmux and tells you how it ended. Read `job --help` before your first one. Use it for any command that might not come back on its own: a suite, a build, anything over the network, anything waiting on another process. `job wait --deadline <secs>` ends the wait whatever the command is doing. Start a command that takes more than a few seconds in the background and do other work while it runs, then wait on it before your turn ends.
+`job` runs a long command in tmux and tells you how it ended. Read `job --help` before your first one. Use it for any command that might not come back on its own: a suite, a build, anything over the network, anything waiting on another process. `job wait --deadline <secs>` ends the wait whatever the command is doing. Start a command that takes more than a few seconds in the background and do other work while it runs, then wait on it before your turn ends.
 
 `spawn` (`spawn --help`) starts a subagent, an unattended session running as a job whose answer is a report file; `spawn --fork` starts one from this conversation, for a task that needs its context.
 

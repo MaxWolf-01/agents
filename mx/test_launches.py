@@ -231,8 +231,8 @@ def test_nothing_in_mx_but_the_adapters_starts_a_model_unattended() -> None:
 
 
 @pytest.mark.parametrize("asked", [
-    (), (("permissions", "skip"),), (("plugin", "/p"), ("no-subagents", "")), (("writes", "/w"), ("command", "date")),
-    (("reads", "/r"), ("writes", "/w"), ("command", "date"), ("subagents", "opus"))])
+    (), (("permissions", "skip"),), (("plugin", "/p"), ("no-subagents", "")), (("no-hooks", ""),), (("writes", "/w"), ("command", "date")),
+    (("reads", "/r"), ("writes", "/w"), ("command", "date"))])
 @pytest.mark.parametrize("source, sources", [("nothing", ""), ("project", "project"), ("user", "user,project,local")])
 def test_whatever_is_asked_of_claude_codes_adapter_its_launch_states_what_it_inherits(
         tmp_path: Path, asked: tuple, source: str, sources: str) -> None:
@@ -240,6 +240,7 @@ def test_whatever_is_asked_of_claude_codes_adapter_its_launch_states_what_it_inh
     assert argv[:2] == ["claude", "-p"] and argv[argv.index(STATES) + 1] == sources
     assert ("--strict-mcp-config" in argv) == (source != "user")
     assert ('"deny": ["Agent"]' in " ".join(argv)) == (("no-subagents", "") in asked)
+    assert ('"disableAllHooks": true' in " ".join(argv)) == (("no-hooks", "") in asked)
 
 
 def write(tmp_path: Path, name: str, text: str) -> Path:

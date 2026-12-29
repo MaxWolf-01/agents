@@ -5,14 +5,6 @@ const root = document.documentElement
 const reduce = matchMedia("(prefers-reduced-motion: reduce)")
 const behavior = () => (reduce.matches ? "auto" : "smooth")
 
-const scheme = document.getElementById("scheme")
-const setTheme = (night) => {
-  root.dataset.theme = night ? "night" : "day"
-  scheme.setAttribute("aria-label", night ? "switch to day" : "switch to night")
-}
-scheme.addEventListener("click", () => setTheme(root.dataset.theme !== "night"))
-setTheme(root.dataset.theme === "night")
-
 const help = document.getElementById("help")
 const toggleHelp = (on = help.hidden) => { help.hidden = !on }
 document.getElementById("keys").addEventListener("click", () => toggleHelp())
@@ -227,13 +219,15 @@ const isPast = (row) => row.matches(".past")
 const isHead = (row) => row.matches(".fold-head")
 const cardOf = (row) => (row && row.dataset.card ? document.getElementById(row.dataset.card) : null)
 const hub = (() => { try { return parent !== window && parent.hubWaiting && parent.hubWaiting.holds(window) ? parent.hubWaiting : null } catch { return null } })()
-const STAGED = "session-page:staged:" + document.getElementById("session-id").dataset.copy
+const stagedKey = (session) => "session-page:staged:" + session
+const STAGED = stagedKey(document.getElementById("session-id").dataset.copy)
 // staged: each item's answer by its handle, {pick, act, note}; sent: when each item went in a batch,
 // which keeps it off the tasks until a turn that ended after the send is on the page; said: what each
 // sent item was staged with, for its answered row
 let state = { staged: {}, sent: {}, said: {}, earlier: [] }
 let readable = true  // whether what the hub or this browser keeps could be read
-let loaded = !waiting, at = -1, open = false, reviewing = false, noting = null, before = "", pending = null
+let loaded = !waiting, at = -1, open = false, reviewing = false, noting = null, noteField = null, before = "", pending = null
+let unfiled = 0  // the files of a note the hub has not answered for yet
 const handles = new Set(rows.map((r) => r.dataset.handle))
 
 const items = () => rows.filter((r) => !state.sent[r.dataset.handle])
@@ -294,10 +288,31 @@ const waitWhat = (h) => stage(h, { pick: null, act: st(h).act === WAIT ? null : 
 // ended after its send, since that turn says whether it settled.
 const ended = [...document.querySelectorAll("[data-block][data-at]")].map((b) => Date.parse(b.dataset.at))
 const adopt = (doc) => {
-  if (!doc) return
+  if (!doc) return Promise.resolve()
   const sent = Object.fromEntries(Object.entries(doc.sent || {}).filter(([h, t]) => handles.has(h) && !ended.some((e) => e > t)))
   state = { staged: doc.staged || {}, sent,
             said: Object.fromEntries(Object.entries(doc.said || {}).filter(([h]) => sent[h])), earlier: doc.earlier || [] }
+  return passOn()
+}
+// What was staged here on an item a later session took over (the renderer's `went_on`) is staged on the page that holds
+// the item now, which sends it to that session; what is staged or sent there already is the newer.
+const passOn = async () => {
+  for (const to of waiting.querySelectorAll(".t-on")) {
+    const went = [...to.querySelectorAll("[data-handle]")].map((a) => a.dataset.handle).filter(goes), session = to.dataset.to
+    if (!went.length) continue
+    try {
+      const theirs = hub ? await hub.stagedOf(window, session) : { ok: true, staged: JSON.parse(localStorage.getItem(stagedKey(session)) || "null") }
+      if (!theirs.ok) throw new Error(theirs.error)
+      const doc = { staged: {}, sent: {}, said: {}, ...theirs.staged }
+      for (const h of went) if (!doc.sent[h] && !doc.staged[h]) doc.staged[h] = st(h)
+      const kept = hub ? await hub.stageOn(window, session, doc) : localStorage.setItem(stagedKey(session), JSON.stringify(doc))
+      if (kept && !kept.ok) throw new Error(kept.error)
+    } catch (e) { say(`${went.join(", ")} still staged here: ${e.message}`); continue }
+    for (const h of went) delete state.staged[h]
+    persist()
+    if (loaded) { draw(); if (hub) hub.restaged(window) }
+    say(`${went.join(", ")}: staged on the page ${went.length > 1 ? "they" : "it"} went on to`)
+  }
 }
 const read = !waiting ? Promise.resolve()
   : (hub ? Promise.resolve().then(() => hub.load(window)).then((r) => { if (!r.ok) throw new Error(r.error); return r.staged })
@@ -360,8 +375,8 @@ window.waitingSent = (text) => read.then(() => {
 window.waitingReviewing = () => reviewing
 // the box's words changed as the user typed there: the review's message shows them, the rest of it left as it is
 window.waitingWords = () => { if (reviewing) review.querySelector(".message").outerHTML = message() }
-// a reload under a note being typed would take the field from under the reader's fingers
-window.reloadWouldLose = () => noting !== null
+// a reload under a note being typed would take the field from under the reader's fingers, and one under a file being saved its path
+window.reloadWouldLose = () => noting !== null || unfiled > 0
 
 const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;")
 const picked = (row, s) => {
@@ -489,12 +504,17 @@ const note = (row) => {
   before = st(h).note || ""
   const field = Object.assign(document.createElement("textarea"), { className: "note-in", value: before, rows: 1,
     placeholder: `a note on ${h}; ↵ keeps it, ⇧↵ a new line, Esc drops the edit` })
+  const box = Object.assign(document.createElement("div"), { className: "note-box" })
+  box.append(field)
   const fit = () => { field.style.height = "auto"; field.style.height = `${field.scrollHeight + 2}px` }
   field.setAttribute("aria-label", "note")
+  const edit = { h, dropped: false }
+  let picking = false  // the browser's file picker is open
   const done = (keep) => {
     noting = null
+    edit.dropped = !keep
     stage(h, { note: keep ? field.value.trim() : before })
-    if (!c) field.remove()
+    if (!c) box.remove()
     ;(c || waiting).focus({ preventScroll: true })
   }
   // kept as typed, so a crash loses nothing; it belongs to the item it was opened on whatever moves
@@ -506,11 +526,69 @@ const note = (row) => {
     e.stopPropagation()
     done(e.key === "Enter")
   })
-  field.addEventListener("blur", () => { if (noting === h) done(true) })
-  if (c) { const out = c.querySelector(".staged"); out.hidden = false; out.replaceChildren(field) }
-  else { field.classList.add("t-note"); row.after(field) }
+  // the note stays open while the whole window is left, for the file picker or for a file to drag in
+  const left = () => !(hub ? parent.document : document).hasFocus()
+  box.addEventListener("focusout", (e) => { if (noting === h && !picking && !box.contains(e.relatedTarget) && !left()) done(true) })
+  const take = (files) => { field.focus(); saveFiles(edit, files) }
+  field.addEventListener("paste", (e) => { const files = filesIn(e.clipboardData); if (files.length) { e.preventDefault(); take(files) } })
+  field.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault() })
+  field.addEventListener("drop", (e) => { const files = filesIn(e.dataTransfer); if (files.length) { e.preventDefault(); take(files) } })
+  if (hub?.drop) {
+    const upload = document.getElementById("note-upload").content.firstElementChild.cloneNode(true)
+    const picker = Object.assign(document.createElement("input"), { type: "file", multiple: true, hidden: true })
+    upload.addEventListener("mousedown", (e) => e.preventDefault())  // the keyboard stays in the field
+    upload.addEventListener("click", () => { picking = true; picker.click() })
+    picker.addEventListener("cancel", () => { picking = false; field.focus() })
+    picker.addEventListener("change", () => {
+      picking = false
+      take([...picker.files])
+      picker.value = ""  // the same file picked again is a change too
+    })
+    box.append(upload, picker)
+  }
+  if (c) { const out = c.querySelector(".staged"); out.hidden = false; out.replaceChildren(box) }
+  else { box.classList.add("t-note"); row.after(box) }
+  noteField = field
   fit()
   field.focus()
+}
+
+// ---- files in a note: each saved by the hub on the session's host, its path put into the note
+
+// a phone's clipboard may hold its image among the items alone
+const filesIn = (data) => data?.files.length ? [...data.files]
+  : [...(data?.items ?? [])].filter((x) => x.kind === "file").map((x) => x.getAsFile()).filter(Boolean)
+const spaced = (before, path, after) => (before && !/\s$/.test(before) ? " " : "") + path + (after && !/^\s/.test(after) ? " " : "")
+// Into the item's field where one is open, at its cursor as it is by then, else after the note kept from it. False
+// where the item was sent meanwhile.
+const putPath = (h, path) => {
+  if (noting === h) {
+    const f = noteField, put = spaced(f.value.slice(0, f.selectionStart), path, f.value.slice(f.selectionEnd))
+    if (document.activeElement === f) return document.execCommand("insertText", false, put)  // the browser's own editing, which ctrl+z undoes
+    f.setRangeText(put, f.selectionStart, f.selectionEnd, "end")
+    return f.dispatchEvent(new Event("input"))
+  }
+  if (state.sent[h]) return false
+  const kept = st(h).note || ""
+  stage(h, { note: kept + spaced(kept, path, "") })
+  return true
+}
+let filing = Promise.resolve()  // one file at a time, so the paths land in the order the files came
+const saveFiles = (edit, files) => {
+  if (!hub?.drop) return say("open this page in the hub to attach files")
+  unfiled += files.length
+  say(`saving ${files.map((f) => f.name || "a pasted file").join(", ")}`, true)
+  filing = filing.then(async () => {
+    const refused = []
+    for (const f of files) {
+      const r = await hub.drop(window, f)
+      if (!r.ok) refused.push(`${f.name || "the pasted file"} not saved: ${r.error}`)
+      else if (!edit.dropped && !putPath(edit.h, r.path)) refused.push(`${edit.h} was sent without ${r.path}`)
+      unfiled--
+    }
+    say(refused.join("\n") || "saved")
+    if (!window.reloadWouldLose()) parent.pageFree?.(window)
+  })
 }
 
 const send = async () => {
@@ -642,6 +720,7 @@ viewToggle.addEventListener("click", () => setView(document.body.dataset.view ==
 const reveal = (id, how) => {
   const el = id && document.getElementById(id)
   if (!el) return
+  if (el.matches(".t-on a")) return el.click()  // its card is on the page it went on to
   if (dialog && dialog.contains(el) && el.matches(".card")) {
     if (loaded) openCard(rowOf(el.id))
     else pending = el.id
@@ -691,6 +770,7 @@ const place = () => {
     card: open && current() ? current().dataset.card : null,
     pastOpen: !!pastList && pastList.open,
     rests: rests.filter((d) => d.open).map((d) => d.id),
+    folds: rests.map((d) => d.id),
     folded: !!waiting && waiting.classList.contains("folded"),
     timelineFolded: !!column && column.classList.contains("folded"),
     earlier: !!earlier && !earlier.hidden && entryAt,
@@ -711,7 +791,8 @@ const restore = (s) => {
   mark()
   if (waiting) { pending = s.card; fold(!!s.folded) }
   if (pastList) pastList.open = !!s.pastOpen
-  rests.forEach((d) => { d.open = (s.rests || []).includes(d.id) })
+  // a fold the save did not know stays as rendered
+  rests.forEach((d) => { if ((s.folds || []).includes(d.id)) d.open = (s.rests || []).includes(d.id) })
   if (foldTimelineButton) foldTimeline(!!s.timelineFolded)
   const anchor = s.anchor && document.getElementById(s.anchor)
   const go = () => { pane.scrollTop = follows || s.top || !anchor ? 0 : offsetIn(anchor) + s.into; reach() }
@@ -918,20 +999,10 @@ if (earlier) {
   if (saved && Number.isInteger(saved.earlier)) showEarlier(true, true)
 }
 
-// ---- the links to files, on a page served over http
+// ---- copying
 
-// The browser refuses a file:// link on a page it got over the network. The hub serves the file at /f/<path>, under the
-// /h/<host> a relayed page came by. The hub tab, which `wcCatch` tells, follows file:// links itself.
-const inHubTab = (() => { try { return !!top.wcCatch } catch { return false } })()
-const written = new Map()  // each link pointed at the hub, with the file:// URL the renderer wrote
-if (location.protocol !== "file:" && !inHubTab) {
-  const relay = location.pathname.match(/^\/h\/[^/]+(?=\/)/)?.[0] ?? ""
-  for (const a of document.querySelectorAll('a[href^="file:"]')) {
-    const url = new URL(a.href)
-    written.set(a, url)
-    a.href = `${relay}/f${url.pathname}${url.search}${url.hash}`
-  }
-}
+// Each link's file:// URL as rendered, kept before the hub rewrites it to /f/ for http, so c still copies its path.
+const written = new Map([...document.querySelectorAll('a[href^="file:" i]')].map((a) => [a, a.href]))
 
 // c copies the link or code under the pointer, or the link Tab focused: a path written as code as the turn
 // shows it, `:line` and all, since a click opens the file and the browser's own copy gives its URL;
@@ -942,7 +1013,7 @@ const LINK = "a.path, a[href]:not([href^='#'])"
 const copyable = (el) => el && el.closest ? el.closest(LINK) || el.closest("pre, code") : null
 const copyText = (el) => {
   if (!el.matches("a") || el.matches(".path")) return el.textContent.replace(/\n$/, "")
-  const url = written.get(el) ?? new URL(el.href)
+  const url = new URL(written.get(el) ?? el.href)
   return url.protocol === "file:" ? decodeURIComponent(url.pathname) : el.href
 }
 const copyableAt = () => copyable([...document.querySelectorAll(":hover")].at(-1)) || copyable(document.activeElement)
@@ -1050,6 +1121,8 @@ document.addEventListener("keydown", (e) => {
     case "y": copyTurn(focused || blocks[0]); break
     case "Y": copySession("session"); break
     case "M": copySession("session-meta"); break
+    case "i": flipScheme(); break
+    case "I": document.getElementById("scheme").click(); break
     case "c": { const el = copyableAt(); if (el) write(copyText(el), el); else say("no link or code under the pointer"); break }
     default: {
       if (!/^[1-9]$/.test(e.key)) return

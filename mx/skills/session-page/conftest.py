@@ -45,6 +45,7 @@ def registry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     config = tmp_path / "claude-config"
     (config / "sessions").mkdir(parents=True)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))  # where the sessions of other base harnesses are kept
     monkeypatch.delenv(ACCOUNT_VARIABLE, raising=False)
     return config / "sessions"
 

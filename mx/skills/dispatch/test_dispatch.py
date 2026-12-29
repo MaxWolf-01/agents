@@ -451,6 +451,13 @@ printf '%s\\n' '{"event": "init", "conversation_id": "'$conv'", "init": {"model"
 """
 
 
+# The result of a run whose prompt a hook refused.
+REFUSED = {
+    "claude": '{"type": "result", "subtype": "success", "is_error": false, "prompt_ending": {"kind": "blocked_by_hook"}}',
+    "agy": '{"event": "result", "result": {"status": "ERROR", "finished_reason": "error", "error": "Not answered: session k7m4 is open in another window"}}',
+}
+
+
 def run_worker(state: Path, *args: str, claude: str = "", run_id: str = "run-1", model: str = "",
                cwd: Path | None = None, harness: str = "claude", **env: str | None) -> subprocess.CompletedProcess:
     """The runner `runner` staged, started on its message as a spawn starts it, for warm-preset, with
@@ -555,7 +562,7 @@ def resume(toy: Path, staged: Path, slug: str, message: str, resume_args: Sequen
     state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
     before = set(state.glob("*.status"))
     forked.run([str(staged), "prompt", slug], cwd=toy, input=message, check=True, env=environment(toy))
-    resumed = forked.run([str(staged), "ctl", "resume", slug, "sonnet", *resume_args], cwd=toy, env=environment(toy))
+    resumed = forked.run([str(staged), "ctl", "resume", slug, "sonnet", "--because", "comments", *resume_args], cwd=toy, env=environment(toy))
     assert resumed.returncode == 0, resumed.stderr
     return state / ended(toy, lambda: next(iter(set(state.glob("*.status")) - before), None)).stem
 
@@ -739,11 +746,13 @@ def test_the_effort_set_in_the_orchestrators_environment_reaches_a_remote_host(t
 @pytest.mark.full_path
 def test_a_resume_runs_at_the_effort_its_spawn_ran_at_unless_given_one(toy: Path, staged: Path) -> None:
     """D1, ruled: a worker sent back resumes with what it was started with, or with what it is
-    explicitly resumed with. Every resume once fell back to `medium`."""
+    explicitly resumed with. Every resume once fell back to `medium`. What the run is for is kept the same way, and why
+    it was started is said anew."""
     (staged.parent / "run-worker.sh").write_text(RUNNER.replace(
-        "printf 'stub: built %s\\n' \"$slug\"", "printf 'stub: built %s at %s\\n' \"$slug\" \"${DISPATCH_EFFORT:-unset}\""))
+        "printf 'stub: built %s\\n' \"$slug\"", "echo \"$DISPATCH_KIND ${DISPATCH_BECAUSE:-unsaid}\" >> \"$(dirname \"$0\")/said\"; "
+        "printf 'stub: built %s at %s\\n' \"$slug\" \"${DISPATCH_EFFORT:-unset}\""))
     run(toy, "claim", "warm-preset")
-    assert spawn(toy, staged, "warm-preset", "Work it.\n", spawn_args=["--effort", "high"]).returncode == 0
+    assert spawn(toy, staged, "warm-preset", "Work it.\n", spawn_args=["--effort", "high", "--kind", "understand"]).returncode == 0
     waited(toy)
 
     kept = resume(toy, staged, "warm-preset", "continue\n")
@@ -755,6 +764,7 @@ def test_a_resume_runs_at_the_effort_its_spawn_ran_at_unless_given_one(toy: Path
     # The run resumed is the last one, at low now.
     again = resume(toy, staged, "warm-preset", "continue\n")
     assert again.with_suffix(".log").read_text() == "stub: built warm-preset at low\n"
+    assert (again.parent / "said").read_text().splitlines() == ["understand unsaid", *["understand comments"] * 3]
 
 
 @pytest.mark.starts_process
@@ -921,7 +931,9 @@ def test_a_parent_ruled_whole_lands_its_tree_on_its_accept(toy: Path, staged: Pa
         if slug != "preset-format":  # a wait looks every 10 s, so one waits on a run still going and the others on one that ended
             state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-lamp-ui"
             ended(toy, lambda: next(iter(state.glob(f"dispatch-lamp-{slug}-*.status")), None))
-        assert run(worktree, "wait", slug, "--deadline", "60").returncode == 0
+        assert run(worktree, "wait", slug, "--deadline", "60", CLAUDE_CODE_SESSION_ID="orchestrator-1").returncode == 0
+        [theirs] = [line for line in run(worktree, "ps", "--session", "orchestrator-1").stdout.splitlines() if f"\t{slug}\t" in line]
+        assert "\tended\t" in theirs, "the session is the one the environment names"
         assert run(worktree, "fetch", slug).returncode == 0
         said = run(worktree, "review", slug)
         assert said.returncode == 0, said.stderr
@@ -1038,7 +1050,7 @@ def test_a_resumed_round_that_wrote_no_report_imports_the_round_before_it_nowher
     # line a run writes.
     quiet = toy.parent / "quiet-runner.sh"
     quiet.write_text(RUNNER)
-    resumed = forked.run([str(staged), "ctl", "--host", HERE, "resume", "warm-preset", "sonnet"],
+    resumed = forked.run([str(staged), "ctl", "--host", HERE, "resume", "warm-preset", "sonnet", "--because", "comments"],
                          cwd=toy, env=environment(toy, DISPATCH_RUNNER=str(quiet)))
     assert resumed.returncode == 0, resumed.stderr
     assert status_of(toy, "warm-preset") == "claimed", "a resumed build holds its ticket again"
@@ -1144,15 +1156,17 @@ def test_a_ticket_file_written_on_an_agent_branch_stops_the_import(toy: Path, st
     (False, False, 0, "attempts=2 exit=0 report=no"),
     (True, False, 0, "attempts=2 exit=0 report=no"),
     (True, True, 0, "attempts=1 exit=0 report=yes"),
+    (False, False, "refused", "attempts=1 exit=5 report=no"),
 ])
 @pytest.mark.parametrize("harness", ["claude", "agy"])
 def test_the_runner_reads_the_report_as_the_run_leaving_something_to_review(
-    tmp_path: Path, runner: Path, already: bool, wrote: bool, exits: int, says: str, harness: str
+    tmp_path: Path, runner: Path, already: bool, wrote: bool, exits: int | str, says: str, harness: str
 ) -> None:
     """The shipped runner, with `claude` stubbed rather than the runner itself: a run whose worker
     committed its report in the agent repo is finished whatever it exited with, one that committed
     none says so on its status line. A clean exit with no report is an early stop, resumed once on
-    the budget a crash spends; a second is the worker's own stop, as a blocker's is.
+    the budget a crash spends; a second is the worker's own stop, as a blocker's is. A refused
+    prompt, `model-runs`' 5, would be refused again.
 
     A resumed round starts with the round before it still committed there, so what the status line
     reads is whether this run wrote that file, never whether the file is there."""
@@ -1175,7 +1189,8 @@ def test_the_runner_reads_the_report_as_the_run_leaving_something_to_review(
         'git -C agent -c user.email=t@t -c user.name=t -c commit.gpgsign=false add -A\n'
         'git -C agent -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q -m report\n'
     )
-    claude = '#!/bin/sh\n[ "$1" = --version ] && exit 0\n' + (committing if wrote else "") + f"exit {exits}\n"
+    ending = f"echo '{REFUSED[harness]}'\nexit 3\n" if exits == "refused" else f"exit {exits}\n"
+    claude = '#!/bin/sh\n[ "$1" = --version ] && exit 0\n' + (committing if wrote else "") + ending
 
     done = run_worker(runner, claude=claude, cwd=worktree, harness=harness)
     assert done.returncode == 0, done.stderr
@@ -1203,7 +1218,7 @@ def test_a_worker_that_stops_early_is_resumed_until_it_reports(tmp_path: Path, r
         'git -C agent -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q -m report\n'
     )
 
-    done = run_worker(runner, claude=claude, model="sonnet", cwd=worktree)
+    done = run_worker(runner, claude=claude, model="sonnet", cwd=worktree, DISPATCH_KIND="check", DISPATCH_BECAUSE="findings")
     assert done.returncode == 0, done.stderr
     status = (runner / "run-1.status").read_text()
     assert status.startswith("attempts=2 exit=0 report=yes"), status
@@ -1212,6 +1227,11 @@ def test_a_worker_that_stops_early_is_resumed_until_it_reports(tmp_path: Path, r
     assert "report was committed" not in first, first
     assert f"--resume {session} Your session ended before this round's report was committed" in resumed, resumed
     assert "attempt 1 exited 0 with no report, an early stop; resuming" in (runner / "run-1.log").read_text()
+    assert [(line["kind"], line["because"]) for line in logged_runs(tmp_path)] == [("check", "findings"), ("check", "cut-off")]
+
+
+def logged_runs(home: Path) -> list[dict]:
+    return [json.loads(line) for line in (home / "logs" / "agent" / "runs.jsonl").read_text().splitlines()]
 
 
 @pytest.mark.starts_process
@@ -1246,6 +1266,7 @@ def test_a_worker_that_hands_off_is_finished_for_the_round_and_said_so(
     done = run_worker(runner, claude=claude, cwd=worktree, harness=harness)
     assert done.returncode == 0, done.stderr
     assert (runner / "run-1.status").read_text().startswith(says), (runner / "run-1.status").read_text()
+    assert logged_runs(tmp_path)[0]["because"] == ("handoff" if taken_over else "first")
 
 
 @pytest.mark.starts_process
@@ -1536,12 +1557,35 @@ def test_an_agy_worker_resumed_by_id_continues_that_conversation(tmp_path: Path,
     assert (runner / "run-1.status").read_text().split()[-2:] == ["session=conv-7", "models=gemini-4-neon-high"]
 
 
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_an_agy_worker_finds_mx_to_name_the_session_its_commits_are_made_in(tmp_path: Path, runner: Path) -> None:
+    """The commit hook asks mx's `live-sessions`, and agy puts nothing of a plugin on PATH."""
+    metadata = json.dumps({"rootConversationId": "conv-9"})
+    agy = (f"#!/bin/sh\nunset CLAUDECODE CLAUDE_CODE_SESSION_ID CLAUDE_PID\nexport ANTIGRAVITY_CONVERSATION_ID=a-subagents ANTIGRAVITY_SOURCE_METADATA='{metadata}'\n"
+           f'python3 "$MX_ADAPTERS/live-sessions" --here > {tmp_path}/here\n')
+    run_worker(runner, claude=agy, harness="agy", DISPATCH_PLUGIN_DIR=str(SKILL.parents[1]))
+    assert [session["id"] for session in json.loads((tmp_path / "here").read_text())] == ["conv-9"]
+
+
+@pytest.mark.starts_process
+def test_an_agy_worker_can_run_commands_and_write_files(tmp_path: Path, runner: Path) -> None:
+    """agy gives an agent file without a tools list no shell and no file writes, so the worker's names them; agy's own
+    subagents, messages, tasks and schedules stay out, since mx's primitives do that work."""
+    seen = tmp_path / "seen"
+    agy = f'#!/bin/sh\ngrep "^tools:" "$HOME/.gemini/config/agents/dispatch-worker.md" > {seen} || true\n'
+    run_worker(runner, claude=agy, harness="agy")
+    tools = seen.read_text().removeprefix("tools: [").strip().removesuffix("]").split(", ")
+    assert set(tools) == {"read_file", "write_file", "edit_file", "run_command", "search_web"}
+
+
 @pytest.mark.starts_process
 def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules(tmp_path: Path, runner: Path) -> None:
     """The worker reads the worker prompt and the asking rule as its system prompt, the skills
     worker-skills names and none other, and nothing of the user's agy config (their rules, plugins
-    and hooks), while its shell still finds the user's home; what the run built for it goes with
-    the run, and the user's own files stay."""
+    and hooks), while its shell still finds the user's home with default SIGHUP and without
+    MODEL_RUNS_LOG (even when the runner inherited it) and its own runs are still logged; what the
+    run built for it goes with the run, and the user's own files stay."""
     home = tmp_path
     config = home / ".gemini" / "config"
     (config / "rules").mkdir(parents=True)
@@ -1566,17 +1610,25 @@ def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules
            'echo "skills: $(cd "$HOME/.gemini/config/plugins/mx/skills" && ls */SKILL.md | paste -sd" ")"\n'
            'echo "host: $(sed -n 2p "$HOME/HOST.md")"\n'
            'echo "login: $(cat "$HOME/.gemini/antigravity-cli/login")"\n'
+           'echo "model_runs_log: ${MODEL_RUNS_LOG-unset}"\n'
+           'trap "" HUP\n'
+           'bash -c \'echo "sigign: $(awk "/^SigIgn:/ {print \\$2}" /proc/self/status)"; echo "which_bash: $(command -v bash)"\'\n'
            'cat "$HOME/.gemini/config/agents/dispatch-worker.md" "$HOME/.gemini/config/hooks.json"\n')
 
-    run_worker(runner, claude=agy, harness="agy", DISPATCH_PLUGIN_DIR=str(plugin))
+    run_worker(runner, claude=agy, harness="agy", DISPATCH_PLUGIN_DIR=str(plugin), MODEL_RUNS_LOG=None)
 
     said = seen.read_text()
-    lines = dict(line.split(": ", 1) for line in said.splitlines()[:7])
+    lines = dict(line.split(": ", 1) for line in said.splitlines()[:10])
     assert "--dangerously-skip-permissions" in lines["args"] and "--agent dispatch-worker" in lines["args"], lines
     assert lines["gemini"] == "antigravity-cli config", lines
     assert lines["config"] == "agents hooks.json plugins" and lines["plugins"] == "mx", lines
     assert lines["skills"] == "testing/SKILL.md", lines
     assert (lines["host"], lines["login"]) == ("isolated: true", "the account"), lines
+    assert lines["model_runs_log"] == "unset", lines
+    assert int(lines["sigign"], 16) & 1 == 0, lines
+    assert lines["which_bash"] == shutil.which("bash"), lines
+    logged = [json.loads(line) for line in (home / "logs/agent/runs.jsonl").read_text().splitlines()]
+    assert any(line["site"] == "worker" and line["ticket"] == "warm-preset" for line in logged), logged
     rules = (SKILL.parent / "session-page" / "RULES.md").read_text()
     asking = re.split(r"\n#{1,2} ", rules[rules.index("## What the user decides"):])[0].strip()
     assert (SKILL / "worker-prompt.md").read_text().strip() in said and asking in said
@@ -1584,6 +1636,64 @@ def test_an_agy_worker_gets_the_worker_prompt_and_mx_and_none_of_the_users_rules
     assert not (runner / "run-1.home").exists() and not (runner / "run-1.plugin").exists()
     assert (config / "AGENTS.md").read_text() == "max's own rules\n"
     assert (home / ".gemini" / "antigravity-cli" / "login").exists()
+    # Even when the runner itself inherited MODEL_RUNS_LOG, the worker sees it unset while its run still logs there.
+    custom_log = tmp_path / "custom-runs.jsonl"
+    run_worker(runner, claude=agy, run_id="run-2", harness="agy", DISPATCH_PLUGIN_DIR=str(plugin), MODEL_RUNS_LOG=str(custom_log))
+    lines2 = dict(line.split(": ", 1) for line in seen.read_text().splitlines()[:10])
+    assert lines2["model_runs_log"] == "unset", lines2
+    logged2 = [json.loads(line) for line in custom_log.read_text().splitlines()]
+    assert any(line["site"] == "worker" and line["ticket"] == "warm-preset" for line in logged2), logged2
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_real_agy_workers_shell_has_default_sighup_and_no_model_runs_log(tmp_path: Path, runner: Path) -> None:
+    """In a real Antigravity worker, SIGHUP is not ignored and MODEL_RUNS_LOG is unset, while the
+    worker's own run is still logged."""
+    if shutil.which("agy") is None:
+        pytest.skip("no agy on PATH")
+    env = dict(os.environ)
+    if "KEYRING_BUS" in env:
+        env["DBUS_SESSION_BUS_ADDRESS"] = env["KEYRING_BUS"]
+    status = subprocess.run(["agy", "login", "--status"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    if status.returncode:
+        pytest.skip(f"agy finds no sign-in (KEYRING_BUS: {env.get('KEYRING_BUS', 'none')}), `agy login --status` exited {status.returncode}: {status.stderr.strip()}")
+    home = tmp_path / "home"
+    (home / ".gemini").mkdir(parents=True)
+    (home / "HOST.md").write_text("---\nisolated: true\n---\n")
+    for entry in (Path.home() / ".gemini").iterdir():
+        if entry.name not in ("config", "GEMINI.md", "AGENTS.md"):
+            (home / ".gemini" / entry.name).symlink_to(entry)
+    seen = tmp_path / "seen"
+    message = tmp_path / "message.md"
+    message.write_text(
+        "This is an environment check, not a ticket. Do not read any files or commit anything.\n"
+        "Run this exact shell command once and reply done:\n"
+        f'{{ grep SigIgn /proc/self/status; printf "MODEL_RUNS_LOG=%s\\n" "${{MODEL_RUNS_LOG-unset}}"; }} > {seen}\n'
+    )
+    for var in ("MODEL_RUNS_LOG", "TMUX", "TMUX_PANE", "DISPATCH_CONTEXT", "DISPATCH_WORKLOG"):
+        env.pop(var, None)
+    env |= {
+        "HOME": str(home),
+        "TMUX_TMPDIR": str(tmp_path),
+        "DISPATCH_HARNESS": "agy",
+        "DISPATCH_PERMISSION_MODE": "skip",
+        "DISPATCH_EFFORT": "low",
+        "DISPATCH_PLUGIN_DIR": str(mx(tmp_path)),
+    }
+    work = tmp_path / "work"
+    work.mkdir()
+    done = subprocess.run(
+        ["bash", str(runner / "run-worker.sh"), str(message), "warm-preset", "gemini-4-neon", "run-1"],
+        cwd=work, capture_output=True, text=True, timeout=180, env=env,
+    )
+    assert done.returncode == 0, done.stderr
+    lines = seen.read_text().splitlines()
+    sigign = next(line.split()[-1] for line in lines if line.startswith("SigIgn:"))
+    assert int(sigign, 16) & 1 == 0, lines
+    assert "MODEL_RUNS_LOG=unset" in lines, lines
+    logged = [json.loads(line) for line in (home / "logs/agent/runs.jsonl").read_text().splitlines()]
+    assert any(line["site"] == "worker" and line["ticket"] == "warm-preset" for line in logged), logged
 
 
 def path_without(program: str, links: Path) -> str:
@@ -1717,7 +1827,7 @@ esac
     def again() -> str:
         held = list(state.glob("*.status"))
         subprocess.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="continue\n", text=True, check=True, env=env)
-        resumed = subprocess.run([str(staged), "ctl", "resume", "warm-preset", "gemini-4-neon"],
+        resumed = subprocess.run([str(staged), "ctl", "resume", "warm-preset", "gemini-4-neon", "--because", "comments"],
                                  cwd=toy, capture_output=True, text=True, env=env, timeout=180)
         assert resumed.returncode == 0, resumed.stderr
         waited_for(toy, state, held)
@@ -1746,19 +1856,19 @@ def test_a_run_resumes_only_on_the_base_harness_it_ran_on(toy: Path, staged: Pat
     ran = waited(toy)
     subprocess.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="continue\n", text=True, check=True, env=env)
 
-    refused = subprocess.run([str(staged), "ctl", "resume", "warm-preset", "opus"],
+    refused = subprocess.run([str(staged), "ctl", "resume", "warm-preset", "opus", "--because", "comments"],
                              cwd=toy, capture_output=True, text=True, env=env, timeout=180)
     assert refused.returncode == 1, refused.stderr
     assert "ran on agy, whose conversation opus cannot resume" in refused.stderr, refused.stderr
 
-    kept = subprocess.run([str(staged), "ctl", "resume", "warm-preset", "gemini-4-neon"],
+    kept = subprocess.run([str(staged), "ctl", "resume", "warm-preset", "gemini-4-neon", "--because", "comments"],
                           cwd=toy, capture_output=True, text=True, env=env, timeout=180)
     assert kept.returncode == 0, kept.stderr
 
     waited_for(toy, state, [ran])
     manifest = state / "manifest"
-    manifest.write_text("".join(line.rpartition("\t")[0] + "\n" for line in manifest.read_text().splitlines()))
-    unnamed = subprocess.run([str(staged), "ctl", "resume", "warm-preset", "gemini-4-neon"],
+    manifest.write_text("".join(line.rsplit("\t", 2)[0] + "\n" for line in manifest.read_text().splitlines()))
+    unnamed = subprocess.run([str(staged), "ctl", "resume", "warm-preset", "gemini-4-neon", "--because", "comments"],
                              cwd=toy, capture_output=True, text=True, env=env, timeout=180)
     assert "ran on claude, whose conversation gemini-4-neon cannot resume" in unnamed.stderr, unnamed.stderr
 
@@ -3382,7 +3492,7 @@ def test_dispatch_ctl_help_needs_no_repo(tmp_path: Path) -> None:
 
 
 @pytest.mark.starts_process
-@pytest.mark.parametrize(("script", "budget"), [("dispatch.py", 600), ("dispatch-ctl", 400)])
+@pytest.mark.parametrize(("script", "budget"), [("dispatch.py", 600), ("dispatch-ctl", 410)])
 def test_each_help_states_the_interface_within_its_budget(script: str, budget: int) -> None:
     """`/mx:dispatch` loads both helps into every dispatcher's context, so each holds what a
     dispatcher acts on, in at most `budget` words as `wc -w` counts them; the mechanism is in
@@ -3391,6 +3501,23 @@ def test_each_help_states_the_interface_within_its_budget(script: str, budget: i
     assert said.returncode == 0, said.stderr
     words = subprocess.run(["wc", "-w"], input=said.stdout, capture_output=True, text=True, check=True)
     assert int(words.stdout) <= budget, f"{script} --help is {words.stdout.strip()} words"
+
+
+WHY = "a resume says why with --because: findings, comments, checks, unblocked, handoff or cut-off"
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+@pytest.mark.parametrize(("options", "says"), [
+    ([], WHY),
+    (["--because", "first"], WHY),
+    (["--because", "coments"], "--because takes first, findings, comments, checks, unblocked, handoff or cut-off"),
+    (["--because", "findings", "--kind", "chore"], "--kind takes understand, make, check or pass-on"),
+    (["--because", "findings", "--repo", "a", "b", "c", "d"], "a resume keeps the listed repos its spawn recorded; --repo is a spawn's"),
+])
+def test_a_resume_with_an_option_dispatch_ctl_refuses_is_refused_before_a_project_is_read(tmp_path: Path, options: list[str], says: str) -> None:
+    refused = subprocess.run([DISPATCH, "ctl", "resume", "warm-preset", "sonnet", *options], cwd=tmp_path, capture_output=True, text=True)
+    assert (refused.returncode, refused.stderr) == (1, f"dispatch: {says}\n")
 
 
 # `dispatch.act`, which performs each step a command yields.
@@ -3454,6 +3581,11 @@ def test_a_file_step_makes_its_directory_and_an_edit_of_none_starts_from_nothing
     assert dispatch.act(dispatch_steps.Read(runs), shell) == "one\ntwo\n"
     dispatch.act(dispatch_steps.Write(tmp_path / "prompts" / "main" / "p.md", "Work it.\n"), shell)
     assert (tmp_path / "prompts" / "main" / "p.md").read_text() == "Work it.\n"
+
+
+def test_the_time_of_a_step_is_the_clocks_in_utc(shell: dispatch.Shell, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shell.clock, "now", lambda: 86400.5)
+    assert dispatch.act(dispatch_steps.Now(), shell) == "1970-01-02T00:00:00+00:00"
 
 
 def test_a_terminal_answers_its_size_and_a_file_none(shell: dispatch.Shell, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -3704,7 +3836,7 @@ def test_a_resume_continues_the_conversation_of_a_run_whose_runner_died_without_
     os.killpg(int(runner.stdout.split()[0]), signal.SIGKILL)  # the worker in it, as the killed server took both
     assert " gone  " in dispatched(toy, staged, env, "ctl", "probe").stdout
 
-    resumed = dispatched(toy, staged, env, "ctl", "resume", "warm-preset", MODELS[harness], message=("warm-preset", "continue\n"))
+    resumed = dispatched(toy, staged, env, "ctl", "resume", "warm-preset", MODELS[harness], "--because", "comments", message=("warm-preset", "continue\n"))
 
     assert resumed.returncode == 0, resumed.stderr
     waited(toy)
@@ -3725,7 +3857,7 @@ def test_a_resume_given_no_runner_runs_the_one_the_run_was_spawned_on(toy: Path,
     before = set(state.glob("*.log"))
 
     forked.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="continue\n", check=True, env=environment(toy))
-    resumed = forked.run([str(staged), "ctl", "--host", HERE, "resume", "warm-preset", "sonnet", "--effort", "low"],
+    resumed = forked.run([str(staged), "ctl", "--host", HERE, "resume", "warm-preset", "sonnet", "--because", "comments", "--effort", "low"],
                          cwd=toy, env=environment(toy))
     assert resumed.returncode == 0, resumed.stderr
     assert "effort=low" in resumed.stdout, resumed.stdout
@@ -3890,7 +4022,7 @@ def test_a_host_whose_home_is_locked_probes_each_run_locked_and_takes_no_round_u
     assert probed.stdout.startswith("agent@far  dispatch-lamp-warm-preset locked  ("), probed.stdout
     assert len(probed.stdout.splitlines()) == 1, "locked, and not gone besides: " + probed.stdout
     assert "`hosts unlock far`" in probed.stdout, probed.stdout
-    resumed = dispatched(toy, staged, env, "ctl", "resume", "warm-preset", "sonnet", message=("warm-preset", "continue\n"))
+    resumed = dispatched(toy, staged, env, "ctl", "resume", "warm-preset", "sonnet", "--because", "comments", message=("warm-preset", "continue\n"))
     assert resumed.returncode == 1
     assert "`hosts unlock far`" in resumed.stderr, resumed.stderr
     assert not remote.exists(), "a locked host is written nothing"
@@ -3921,7 +4053,7 @@ def test_a_host_that_lost_its_home_probes_each_run_it_held_gone_until_a_cleanup_
         assert probed.returncode == 0, probed.stderr
         assert probed.stdout.startswith("agent@far  dispatch-lamp-warm-preset gone  ("), probed.stdout + probed.stderr
         assert len(probed.stdout.splitlines()) == 1, probed.stdout
-        resumed = dispatched(toy, staged, env, "ctl", "resume", "warm-preset", "sonnet", message=("warm-preset", "continue\n"))
+        resumed = dispatched(toy, staged, env, "ctl", "resume", "warm-preset", "sonnet", "--because", "comments", message=("warm-preset", "continue\n"))
         assert resumed.returncode == 1, "a run gone with its host's home is resumed nowhere"
         assert not (remote / "repos" / "dispatch" / "lamp-warm-preset").exists()
         assert not (remote / ".local" / "state" / "dispatch" / "lamp-main" / "manifest").exists()
@@ -4199,7 +4331,7 @@ def test_a_resume_on_a_full_machine_waits_and_takes_a_slot_as_a_spawn_does(toy: 
     full.touch()
     clock = Clock(toy.parent / "clock")
     env = environment(toy, DISPATCH_RUNNER=str(slot_runner(toy)), DISPATCH_CLOCK=str(clock.path))
-    resuming, err = in_background(toy, staged, "warm-preset", "Again.\n", env, "resume", "warm-preset", "sonnet")
+    resuming, err = in_background(toy, staged, "warm-preset", "Again.\n", env, "resume", "warm-preset", "sonnet", "--because", "comments")
     try:
         asked_again(err, clock, f"no slot free on the machine of {HERE}")
         assert resuming.poll() is None, err.read_text()
