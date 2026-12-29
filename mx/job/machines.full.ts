@@ -1,7 +1,7 @@
 // Full-path check: `job` asked for the jobs of a second machine, which is a second home here behind a stand-in for ssh. Both
 // run the real `job` in tmux servers of the check's own. Run: make test-full-path TESTS=mx/job/machines.full.ts
 import { afterAll, expect, test } from "bun:test";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, watch, writeFileSync } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
 import path from "node:path";
@@ -31,10 +31,10 @@ import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 const command = process.argv.at(-1);
 const line = ${JSON.stringify(lines)} + "/" + process.pid;
-writeFileSync(line, command);
-if (existsSync(${JSON.stringify(`${dir}/down`)})) setInterval(() => {}, 1e6);
+if (existsSync(${JSON.stringify(`${dir}/down`)})) writeFileSync(line, command), setInterval(() => {}, 1e6);
 else {
   const there = spawn("sh", ["-c", command], { cwd: ${JSON.stringify(away)}, env: ${JSON.stringify(env(away))}, detached: true });
+  writeFileSync(line, "leads " + there.pid + "\\n" + command);
   process.stdin.pipe(there.stdin);
   there.stdin.on("error", () => {});
   there.stdout.on("data", (part) => process.stdout.write(part, () => appendFileSync(line, part)));
@@ -83,22 +83,24 @@ const waitingLine = (name: string, not: number[] = []) =>
 /** What a command said, without what no two jobs share: the machine, the times, a pid and the file's place. */
 const alike = ({ code, out, err }: Ended) => ({ code, out: plain(out), err: plain(err) });
 const plain = (text: string) =>
-  text.replaceAll(HERE, "M").replaceAll(THERE, "M").replace(/\d{4}-\d\d-\d\dT[\d:+-]+/g, "T").replace(/secs=\d+/g, "secs=S").replace(/written to the log for \d+s/, "written to the log for Ns").replace(/the file \S+\/\.local/g, "the file .local").replace(/\b(here|there)-/g, "");
+  text.replaceAll(HERE, "M").replaceAll(THERE, "M").replace(/\d{4}-\d\d-\d\dT[\d:+-]+/g, "T").replace(/secs=\d+/g, "secs=S").replace(/written to the log for \d+s/, "written to the log for Ns").replace(/the file \S+\/\.local/g, "the file .local").replace(/\b(here|there)-/g, "").replace(/job log lives@\S+/, "job log lives@M");
 
 test("log, wait, stop, probe and running say the same of a job here and there, and exit the same", async () => {
   const lived = ["--", "sh", "-c", "seq 30; exec sleep 100"];
   const failed = ["--", "sh", "-c", "seq 30; sleep 1.2; exit 7"];
   await Promise.all([job("run", "here-lives", ...lived), job("run", "there-lives", "--on", "pc", ...lived), job("run", "here-fails", ...failed), job("run", "there-fails", "--on", "pc", ...failed)]);
   const asked = [["wait", "fails"], ["log", "fails"], ["log", "fails", "all"], ["probe", "fails"], ["log", "lives", "3"], ["probe", "lives"], ["wait", "lives", "--watch", "^30$"],
-    ["wait", "lives", "--deadline", "1"], ["wait", "lives", "--stall", "1"], ["stop", "fails"], ["stop", "lives"], ["wait", "lives"], ["log", "none"]];
-  const codes = [];
+    ["wait", "lives", "--deadline", "1"], ["wait", "lives", "--stall", "1"], ["stop", "fails"], ["stop", "lives"], ["wait", "lives"], ["rm", "fails"], ["rm", "lives"]];
+  const codes: (number | null)[] = [];
   for (const [command, name, ...more] of asked) {
-    const [here, there] = await Promise.all([job(command!, `here-${name}`, ...more), job(command!, `there-${name}`, ...more)]);
+    // Asked by the name alone, and by the whole one.
+    const at = name === "lives" ? [`@${HERE}`, codes.length % 2 ? "@pc" : `@${THERE}`] : ["", ""];
+    const [here, there] = await Promise.all([job(command!, `here-${name}${at[0]}`, ...more), job(command!, `there-${name}${at[1]}`, ...more)]);
     expect(alike(there)).toEqual(alike(here));
-    if (name !== "none" && here.code !== 64) expect([here.out, there.out]).toEqual([expect.stringContaining(` on ${HERE}  `), expect.stringContaining(` on ${THERE}  `)]);
+    expect([here.out + here.err, there.out + there.err]).toEqual([expect.stringContaining(HERE), expect.stringContaining(THERE)]);
     codes.push(there.code);
   }
-  expect(codes).toEqual([1, 0, 0, 0, 0, 0, 3, 5, 2, 64, 0, 1, 64]);
+  expect(codes).toEqual([1, 0, 0, 0, 0, 0, 3, 5, 2, 64, 0, 1, 0, 0]);
 
   await Promise.all([job("run", "here-listed", ...lived), job("run", "there-listed", "--on", "pc", ...lived)]);
   const listed = (await job("running")).out.split("\n").filter((line) => line.includes("listed")).map(plain);
@@ -106,6 +108,19 @@ test("log, wait, stop, probe and running say the same of a job here and there, a
   const machines = JSON.parse((await job("running", "--json")).out).map((each: { job: string; machine: string }) => [each.job, each.machine]);
   expect(Object.fromEntries(machines)).toEqual({ "here-listed": HERE, "there-listed": THERE });
   await Promise.all([job("stop", "here-listed"), job("stop", "there-listed")]);
+});
+
+test("a name both machines hold is answered with both, until one lets it go", async () => {
+  await Promise.all([job("run", "both", "--on", "pc", "--", "true"), job("run", "both", "--", "true")]);
+  const both = await job("log", "both");
+  expect(both.code).toBe(64);
+  for (const whole of [`both@${HERE} `, `both@${THERE} `]) expect(both.err).toContain(whole);
+  const known = path.join(home, ".local/state/jobs/.machines");
+  execFileSync("flock", [path.join(known, ".asking"), "true"]); // what is asked behind the commands above, before the job goes
+  await start(["rm", "both"], away).ended;
+  await job("log", "both"); // at once, from what was known; asked again behind it
+  await until(known, () => (readFileSync(path.join(known, THERE), "utf8").includes("both") ? undefined : true));
+  expect((await job("log", "both")).out).toStartWith(`both done on ${HERE}  true`);
 });
 
 test("a wait goes on after a lost line, ends with the job, and one that is killed leaves nothing there", async () => {
@@ -122,22 +137,16 @@ test("a wait goes on after a lost line, ends with the job, and one that is kille
 
   await job("run", "left", "--on", "pc", "--", "sleep", "100");
   const left = start(["wait", "left"]);
-  await waitingLine("left");
-  const there = () => execFileSync("pgrep", ["-f", "job wait lef[t]"], { encoding: "utf8" }).trim().split("\n").map(Number);
-  while (!running(there)) await Bun.sleep(20); // the process table has no notice of a process that began
-  const waiting = there();
+  const line = path.join(lines, String(await waitingLine("left")));
+  await until(lines, () => (/^pid=\d+ born=/m.test(readFileSync(line, "utf8")) ? true : undefined));
+  const leader = Number(/^leads (\d+)/.exec(readFileSync(line, "utf8"))![1]);
+  const ended = (pid: number) => execFileSync("tail", [`--pid=${pid}`, "-f", "/dev/null"], { timeout: 20_000 });
   left.child.kill("SIGKILL");
-  for (const pid of waiting) execFileSync("tail", [`--pid=${pid}`, "-f", "/dev/null"], { timeout: 20_000 });
+  ended(leader);
+  for (const pid of spawnSync("pgrep", ["-g", String(leader)], { encoding: "utf8" }).stdout.split("\n").filter(Boolean)) ended(Number(pid));
   expect((await job("probe", "left")).out).toStartWith("left running");
   await job("stop", "left");
 });
-function running(there: () => number[]): boolean {
-  try {
-    return there().length > 0;
-  } catch {
-    return false;
-  }
-}
 
 test("a wait whose job was replaced while the line was lost does not tell the later run's end", async () => {
   await job("run", "again", "--on", "pc", "--", "sleep", "100");
@@ -172,6 +181,7 @@ test("a machine that does not answer holds up no command on a job of this one", 
 });
 
 test("a call there gives its output and exit as one here does, and an interrupt stops its command", async () => {
+  expect((await job("call", "in", "--on", HERE, "--cwd", "/", "--", "pwd")).out).toBe("/\n");
   const [here, there] = await Promise.all([job("call", "c", "--", "sh", "-c", "printf 'a\\377b'; exit 9"), job("call", "c", "--on", "pc", "--", "sh", "-c", "printf 'a\\377b'; exit 9")]);
   expect(there).toEqual(here);
   expect(there.code).toBe(9);

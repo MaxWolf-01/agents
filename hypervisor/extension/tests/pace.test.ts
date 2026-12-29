@@ -104,7 +104,7 @@ test("the model's arguments reach job as its arguments, and never a shell", asyn
 
 test("wait refuses what job would misread, a wait with no deadline, and a timer longer than a week", async () => {
 	const { wait } = setUp();
-	for (const params of [{ job: "build" }, { job: "build", minutes: 0 }, { job: "--status", minutes: 1 }, { job: "a b", minutes: 1 }, { job: "build", minutes: 1, watch: "-f/etc/passwd" }, { minutes: 1, stall: 2 }, { minutes: 7 * 24 * 60 + 1 }])
+	for (const params of [{ job: "build" }, { job: "build", minutes: 0 }, { job: "--status", minutes: 1 }, { job: "a b", minutes: 1 }, { job: "build@", minutes: 1 }, { job: "build@-x", minutes: 1 }, { job: "build", minutes: 1, watch: "-f/etc/passwd" }, { minutes: 1, stall: 2 }, { minutes: 7 * 24 * 60 + 1 }])
 		await assert.rejects(wait(params), Error, JSON.stringify(params));
 	assert.ok(!existsSync(path.join(dir, "job.calls")), "job never ran");
 });

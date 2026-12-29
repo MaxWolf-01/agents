@@ -3,7 +3,7 @@
 //
 // JOB_STATE_DIR set there keeps the asked `job` to its own machine, and is known to every release of it.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -136,6 +136,7 @@ async function wait(w: World, m: string, args: string[]): Promise<number> {
 
 const RETRY = [1, 2, 4, 8, 15, 30]; // seconds between two tries: a machine out of reach has no way to say that it is back
 const LATE = 5; // seconds after its deadline that a wait there has to say so
+const LONGEST = 2 ** 31 - 1; // ms, past which setTimeout fires at once
 
 async function waited(w: World, m: string, [name, ...flags]: string[]): Promise<Answer> {
   const at = flags.indexOf("--deadline");
@@ -147,7 +148,7 @@ async function waited(w: World, m: string, [name, ...flags]: string[]): Promise<
   let run = "";
   for (let tries = 0, away = false; ; ) {
     const left = Math.max(0, Math.ceil((ends - w.now()) / 1000));
-    const bound = ends === Infinity ? {} : { within: (left + LATE) * 1000 };
+    const bound = ends === Infinity ? {} : { within: Math.min((left + LATE) * 1000, LONGEST) };
     const said = await w.ask(m, "wait", [name!, run, ...flags, ...(ends === Infinity ? [] : ["--deadline", String(left)])], { tied: true, ...bound });
     const line = said.out.indexOf("\n");
     if (line >= 0) {
@@ -169,9 +170,9 @@ async function waited(w: World, m: string, [name, ...flags]: string[]): Promise<
 async function run(w: World, m: string, args: string[]): Promise<number> {
   const name = args[0]!;
   const said = await started(w, m, args);
-  if (said.code === USAGE) w.err(said.err.trimEnd());
+  if (said.code === USAGE) w.err(ofMachine(said.err.trimEnd(), m));
   else if (said.err.trim()) w.err(placed(said.err.trimEnd(), m));
-  if (said.out.length) w.out(placed(said.out.toString(), m).replace(`(tmux attach -t job-${name})`, `(ssh -t ${m} tmux attach -t job-${name})`));
+  if (said.out.length) w.out(attached(placed(said.out.toString(), m), m));
   if (said.code === 0 && said.out.toString().startsWith("started ")) w.out(`${UNTOLD}: \`job wait ${name}\` waits for its end\n`);
   return said.code!;
 }
@@ -204,10 +205,11 @@ async function call(w: World, m: string, args: string[]): Promise<number> {
     await w.ask(m, "job", ["stop", name], { within: 2 * ANSWER });
   });
   const start = await starting;
-  if (start.code === USAGE) return (w.err(start.err.trimEnd()), USAGE);
+  if (start.code === USAGE) return (w.err(ofMachine(start.err.trimEnd(), m)), USAGE);
   const end = await waited(w, m, [name, ...(within === undefined ? [] : ["--deadline", String(within)])]);
   if (cut) return 130;
   const read = await w.ask(m, "read", [name]);
+  if (read.code !== null && end.code === 4 && read.code !== 0) throw new Refused(`${m}: ${name} was removed before this call saw its end`, 4);
   if (read.code !== 0) throw new Refused(`${silence(w, m, read)}; \`job log ${name}@${m}\` shows its output once it is back`, OUT_OF_REACH);
   const [status, tty] = read.out.toString().split("\n", 2) as [string, string];
   const log = read.out.subarray(Buffer.byteLength(`${status}\n${tty}\n`));
@@ -349,10 +351,13 @@ function heardFrom(w: World, m: string, name: string, holds: boolean): void {
 
 // ---- wordings ----------------------------------------------------------------------------------------------------
 
-/** What `job` says, with the machine in it where this machine's own `job` puts it: before the first double space. */
-export const placed = (text: string, m: string) => text.replace(/^(.*?)  /, (_, before: string) => `${before} on ${m}  `);
+/** What `job` says, with the machine in it where this machine's own `job` puts it: before the first double space, or ending the line. */
+const placed = (text: string, m: string) => text.replace(/^(.*?)(  |\n|$)/, (_, before: string, end: string) => `${before} on ${m}${end}`);
 
-const ofMachine = (err: string, m: string) => err.replace(/^(job: no job '[^']*')( under .*)?$/m, (_, none: string) => `${none} on ${m}`);
+const ofMachine = (err: string, m: string) => attached(err.replace(/^(job: no job '[^']*') under .*$/m, "$1").replace(/^job: /m, () => `job: ${m}: `), m);
+
+/** The pane of a job of `m`, reached from here. */
+const attached = (text: string, m: string) => text.replace(/^.*\btmux attach -t job-.*/, (line) => line.replace("tmux attach", () => `ssh -t ${m} tmux attach`));
 
 /** A `log` of `m`'s, whose file is there and not here. */
 function logOf(text: string, m: string, name: string, asked: string): string {
@@ -381,12 +386,12 @@ function clock(at: number): string {
 const MARK = "job answers\n";
 // A shell that ssh starts for one command may lack the user's own PATH. Where a home is still locked after a boot, the login lands outside it.
 const FIRST = `PATH="$PATH:$HOME/.local/bin:$HOME/.nix-profile/bin:/etc/profiles/per-user/$(id -un)/bin:/run/current-system/sw/bin"
-printf '${MARK.trim()}\\n'
 [ -d "$HOME" ] || { echo "its home is not there, as while it is locked" >&2; exit 1; }
 PATH="$PATH:$(ls -dv "$HOME"/.claude/plugins/cache/*/mx/*/bin 2>/dev/null | tail -n 1)"
 job=$(type -P job) || { echo "it has no job command" >&2; exit 1; }
 PATH="$PATH:$(dirname "$(readlink -f "$job")")"  # where mx's session-message is, which it asks
 jobs=$HOME/.local/state/jobs
+printf '${MARK.trim()}\\n'
 `;
 const THERE = {
   /** A command about the jobs there, asked for by its command line. */
@@ -424,6 +429,8 @@ export type What = keyof typeof THERE;
 
 const SSH = ["-T", "-oBatchMode=yes", "-oConnectTimeout=5", "-oServerAliveInterval=5", "-oServerAliveCountMax=3", "-oStrictHostKeyChecking=accept-new"];
 const SSH_LOST = 255; // ssh's own exit, which `job` never has
+
+const WEEK = 7 * 24 * 60 * 60 * 1000; // for which `job` keeps a call's output
 
 class Real implements World {
   readonly me: string;
@@ -525,7 +532,8 @@ class Real implements World {
   keep(name: string, output: Buffer): string {
     const outputs = path.join(this.root, ".outputs");
     mkdirSync(outputs, { recursive: true });
-    const file = path.join(mkdtempSync(path.join(outputs, `${name}.`)), "log");
+    for (const kept of readdirSync(outputs).map((each) => path.join(outputs, each))) if (Date.now() - statSync(kept).mtimeMs > WEEK) rmSync(kept);
+    const file = path.join(outputs, `${name}.${process.pid}-${Date.now()}.log`);
     writeFileSync(file, output);
     return file;
   }

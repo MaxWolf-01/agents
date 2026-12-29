@@ -8,7 +8,7 @@
 # command line and loops forever. `job wait` is that predicate, written once.
 #
 # Usage: job run  <name> [--on MACHINE] [--cwd DIR] [--awake] [--tty] [--until-stopped] [--only-failure] [--as TEXT] -- <command> [args...]
-#        job call <name> [--on MACHINE [--cwd DIR]] [--within SECS | --no-window] [--as TEXT] -- <command> [args...]
+#        job call <name> [--on MACHINE] [--cwd DIR] [--within SECS | --no-window] [--as TEXT] -- <command> [args...]
 #        job wait <name> [wait-flags]
 #        job wait --status FILE --log FILE [--pid PID] [wait-flags]
 #        job probe [name]
@@ -109,17 +109,18 @@
 #   probe  one line per job, or for the one named: running, done (with its exit
 #          code), or gone
 #   running
-#          the jobs that still run, oldest first, one line each: its name, its
+#          the jobs that still run, oldest first, this machine's and then each
+#          other's as it answers, one line each: its name, its
 #          start and its command (the --as text where it has one). A call is
 #          one only once it has left its job running. --session lists
 #          those of one session: the ones it started, and the ones of an agent
 #          spawned for it ($MX_ORIGIN_SESSION). --json prints an array, the
-#          empty one where none runs:
+#          empty one where none runs, oldest first over all machines:
 #            [{"job": str, "machine": str, "pid": int, "started": ISO 8601 str, "tty": bool,
 #              "until_stopped": bool, "session": str|null, "agent": object|null,
 #              "origin": object|null, "as": str|null, "command": str}]
 #          each key but "job", "machine" and "command" as meta (below) has it, null for
-#          empty. "command", and a call's "as", have their secret-shaped tokens
+#          empty, and "machine" left out where no other can be asked. "command", and a call's "as", have their secret-shaped tokens
 #          redacted
 #   log    the job's command, status line and last [lines] (default 20) of
 #          its log, or `all` of it; --prev reads the previous run's instead
@@ -149,7 +150,8 @@
 # goes on instead, over lost connections, until the job ends or --deadline is
 # over. `probe` and `running` list the jobs of all that answer.
 # With JOB_STATE_DIR set, the jobs are those in it and no machine is asked or
-# named; so it is without `bun` or mx's `job/` beside this file's directory.
+# named. Without `bun`, or mx's `job/` beside this file's directory, no other
+# machine is asked.
 #
 # The exit code says how the wait ended, so the wake-up carries the answer.
 #
@@ -290,6 +292,8 @@ on=
 [ -n "${JOB_STATE_DIR-}" ] || on=" on $me"
 
 die() { echo "job: $1" >&2; exit 64; }
+# die, of a job: the machine is named as the answers name it.
+die_of() { die "${on:+$me: }$1"; }
 # The server a new session starts on. What is done to a session once it is there goes through own_tmux.
 tmux() { command tmux ${JOB_TMUX_SOCKET:+-S "$JOB_TMUX_SOCKET"} "$@"; }
 iso() { local at; printf -v at '%(%FT%T%z)T' "${1:--1}"; echo "${at::-2}:${at: -2}"; }
@@ -450,6 +454,7 @@ cmd_call() {
         case $1 in
             --within)    within=${2:-}; shift 2 || die "--within needs seconds" ;;
             --no-window) window=0; shift ;;
+            --cwd)       cwd=${2:-}; shift 2 || die "--cwd needs a directory" ;;
             --as)        as=${2:-}; shift 2 || die "--as needs the command's text" ;;
             --)          shift; break ;;
             *)           die "call: unexpected argument '$1' (the command goes after --)" ;;
@@ -1234,7 +1239,7 @@ cmd_wait() {
     status= log=
     if [ $# -ge 1 ] && [ "${1:0:2}" != "--" ]; then
         paths "$1"; shift
-        [ -d "$dir" ] || die "no job '$name' under $state_root"
+        [ -d "$dir" ] || die_of "no job '$name'${JOB_STATE_DIR:+ under $state_root}"
     else
         on=
     fi
@@ -1499,29 +1504,35 @@ find_machine() {
             esac
         done
     fi
-    [ "$machine" != "$me" ] || return 0
+    if [ "$machine" = "$me" ]; then
+        ask_again
+        return
+    fi
     if [ -n "$machine" ]; then
         paths "${args[1]}"
         [ -n "$on" ] || die "with JOB_STATE_DIR set, only this machine's jobs in $state_root are asked for, and none of $machine's"
         can_ask || die "asking $machine takes \`bun\` on PATH and mx's job/machines.ts beside bin/"
         ask_machines
     fi
-    [ -n "$on" ] && [[ $asked == [!-]* ]] || return 0
-    if [ "$command" != run ] && [ "$command" != call ]; then
-        paths "$asked"
-        if [ ! -d "$dir" ]; then
-            ! can_ask || ask_machines
-            return 0
-        fi
-        for known in "$state_root/.machines/"*; do
-            [[ ! -f $known || $'\n'$(< "$known")$'\n' != *$'\n'"$name"$'\n'* ]] || ! can_ask || ask_machines
-        done
-    fi
     # Every shell call of an agent is a `call`, and takes a name nobody else has.
-    [ "$command" != call ] || return 0
-    # Only machines that have answered from here before.
+    [ -n "$on" ] && [[ $asked == [!-]* ]] && [ "$command" != call ] || return 0
+    [ "$command" = run ] || paths "$asked"
+    if [ "$command" != run ] && [ ! -d "$dir" ]; then
+        ! can_ask || ask_machines
+        return 0
+    fi
+    ask_again
+    [ "$command" != run ] || return 0
     for known in "$state_root/.machines/"*; do
-        [ ! -f "$known" ] || ! can_ask ||
+        [[ ! -f $known || $'\n'$(< "$known")$'\n' != *$'\n'"$name"$'\n'* ]] || ! can_ask || ask_machines
+    done
+}
+
+# Has the machines that have answered from here before asked what they hold now, which nothing waits for.
+ask_again() {
+    local known
+    for known in "$state_root/.machines/"*; do
+        [ ! -f "$known" ] || [ -z "$on" ] || ! can_ask ||
             ( cd / && exec setsid flock -n "$state_root/.machines/.asking" bun "$asks" "$job_file" "$me" / again >/dev/null 2>&1 </dev/null & )
         break
     done
@@ -1546,7 +1557,7 @@ ask_machines() {
 cmd_probe() {
     if [ -n "${1-}" ]; then
         paths "$1"
-        [ -d "$dir" ] || die "no job '$name'"
+        [ -d "$dir" ] || die_of "no job '$name'"
         probe_job "$dir"
         wait
         return
@@ -1625,7 +1636,7 @@ cmd_running() {
             chomp $command;
             my %given = map { $_ => length($m{$_} // "") ? $m{$_} : undef } qw(session as);
             $given{as} = redact($given{as}) if $m{call} && defined $given{as};
-            push @jobs, {%given, ($on =~ /^ on (.*)/ ? (machine => $1) : ()), job => $name, pid => 0 + $m{pid}, started => $m{started}, command => redact($command),
+            push @jobs, {%given, job => $name, pid => 0 + $m{pid}, started => $m{started}, command => redact($command),
                          (map { $_ => $m{$_} ? JSON::PP::true : JSON::PP::false } qw(tty until_stopped)), agent => $agent, origin => $origin};
         }
         @jobs = sort { epoch($a->{started}) <=> epoch($b->{started}) } @jobs;
@@ -1637,12 +1648,12 @@ cmd_running() {
 
 cmd_log() {
     paths "${1:-}"
-    [ -d "$dir" ] || die "no job '$name'"
+    [ -d "$dir" ] || die_of "no job '$name'"
     shift
     lines=20 prev=
     while [ $# -gt 0 ]; do
         case $1 in
-            --prev) [ -d "$dir/prev" ] || die "job '$name' has no previous run"
+            --prev) [ -d "$dir/prev" ] || die_of "job '$name' has no previous run"
                     log=$dir/prev/log status=$dir/prev/status meta=$dir/prev/meta kept=$dir/prev/kept untold=$dir/prev/untold cut_off=$dir/prev/cut_off expired=$dir/prev/expired
                     prev=" --prev"; shift ;;
             *)      lines=$1; shift ;;
@@ -1677,13 +1688,13 @@ cmd_log() {
 
 cmd_stop() {
     paths "${1:-}"
-    [ -d "$dir" ] || die "no job '$name'"
+    [ -d "$dir" ] || die_of "no job '$name'"
     pid=$(metaval pid "$meta")
     case $(job_state "$status" "$meta") in
-        done) die "$name is not running" ;;
+        done) die_of "$name is not running" ;;
         gone) [ -n "$pid" ] && [ -d "/proc/$pid" ] &&
-                  die "$name is not running, and its pid $pid is another process's now, which was left alone"
-              die "$name is not running" ;;
+                  die_of "$name is not running, and its pid $pid is another process's now, which was left alone"
+              die_of "$name is not running" ;;
     esac
     # A signal to each group reaches the runner, the command and what the command started.
     for group in $(job_groups "$pid"); do
@@ -1695,19 +1706,19 @@ cmd_stop() {
     until_event job "$dir" ends "$ends"
     case $event in
         done)         echo "stopped $name$on  $detail"; shown "$name"; return ;;
-        gone|removed) die "$name's runner ended without writing a status line" ;;
+        gone|removed) die_of "$name's runner ended without writing a status line" ;;
     esac
-    die "$name wrote no status line 30s after TERM; \`tmux attach -t $session\` shows what it is doing"
+    die_of "$name wrote no status line 30s after TERM; \`tmux attach -t $session\` shows what it is doing"
 }
 
 cmd_rm() {
     paths "${1:-}"
-    [ -d "$dir" ] || die "no job '$name'"
+    [ -d "$dir" ] || die_of "no job '$name'"
     forget
     # `timeout` puts what still asks for the agent in a process group of its own, which the session's hangup does not reach.
     # After the job's files are gone, since a runner that finds them asks again. A run that was replaced asks for `prev/`.
     pkill -HUP -f " MX_ASKS_FOR=${dir//[^[:alnum:]\/_-]/.}[/ ]"
-    echo "removed $name"
+    echo "removed $name$on"
 }
 
 forget() {
