@@ -282,12 +282,22 @@ def render_session(directory: Path, transcript: Path, now: datetime | None = Non
 def write_page(session: "Session", now: datetime, before: Callable[[str], object] = lambda rendered: None) -> None:
     """Write the session's page and its tool-call log (`LOG`), with the images it shows, into its
     directory, the page last, so a page the hub reloads as it is written finds the log rendered with it, and whatever
-    `before` did with the rendered page."""
+    `before` did with the rendered page. Each lands whole, so a render cut short leaves the page that stood."""
     rendered = page(session, now)
     before(rendered)
     keep_images((image for steps in session.log.values() for step in steps for image in step.images), session.directory)
-    (session.directory / LOG).write_text(log_script(session))
-    (session.directory / PAGE).write_text(rendered)
+    for name, text in ((LOG, log_script(session)), (PAGE, rendered)):
+        write_whole(session.directory / name, text)
+
+
+def write_whole(path: Path, text: str) -> None:
+    """Write `path` in one step: a write cut short, by a disk that fills, leaves the file as it was."""
+    part = path.with_name(f"{path.name}.part")
+    try:
+        part.write_text(text)
+        part.replace(path)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = ()) -> "Session":
@@ -503,8 +513,29 @@ def taken_over(took: list[Path], asked: frozenset[Path] = frozenset()) -> dict[s
     for there in took:
         if there not in asked:  # two sessions may each have picked up the other's handoff
             onward = taken_over(took_over(goes_on_in(there)), asked | {there})
-            held |= {handle: onward.get(handle, there) for handle in CARRIED_ITEM.findall((there / "turns" / CARRIED).read_text()) if handle not in held}
+            held |= {handle: onward.get(handle, there) for handle in carried_items(there) if handle not in held}
     return held
+
+
+def carried_items(directory: Path) -> list[str]:
+    """The handles of what the page in `directory` took over at its pickup."""
+    record = directory / "turns" / CARRIED
+    return CARRIED_ITEM.findall(record.read_text()) if record.is_file() else []
+
+
+def came_from(directory: Path) -> dict[str, list[str]]:
+    """The sessions before `directory`'s whose pages held what it took over, by id, the last one first, each with the
+    handles its page held."""
+    found, held = {}, carried_items(directory)
+    for before in sessions_before(directory):
+        if not held:
+            break
+        if not draws_pages(before):  # it took nothing over: what it was handed stayed on the page before it
+            continue
+        found[before.name] = held
+        earlier = set(carried_items(before))
+        held = [h for h in held if h in earlier]
+    return found
 
 
 def plan_left(directory: Path, plan: tuple[PlanStep, ...], took: list[Path]) -> tuple[tuple[PlanStep, ...], tuple[Path, int] | None]:
@@ -868,7 +899,7 @@ def stamp_written(session: "Session") -> list[Path]:
         if turn.written is None:
             text = turn.path.read_text()
             end = text.index("\n---\n", 3) + 1
-            turn.path.write_text(f"{text[:end]}{STAMP}: {changed.isoformat()}\n{text[end:]}")
+            write_whole(turn.path, f"{text[:end]}{STAMP}: {changed.isoformat()}\n{text[end:]}")
             stamped.append(turn.path)
     return stamped
 
@@ -947,17 +978,33 @@ def in_order(turns: list[Turn], chats: list[Chat]) -> list[Turn | Chat]:
 CROSS_REFERENCE = re.compile(r"\b(?:see|under|in) (?:the )?(?:Details|Links|Questions)\b|\bsee (?:below|above)\b")
 
 
+# what opens a code block, on a line of its own or a list item's or a quote's
+FENCE = re.compile(r"[\s>]*(?:(?:[-*+]|\d+[.)])\s+[\s>]*)*(`{3,}(?=[^`]*$)|~{3,})")
+
+
+def with_fences(lines: list[str]) -> Iterator[tuple[str, bool]]:
+    """Each line, and whether it is part of a fenced code block, which only a line of the same mark, as long or longer, ends."""
+    fence = ""
+    for line in lines:
+        if fence:
+            yield line, True
+            mark = line.strip("> \t")
+            if set(mark) == {fence[0]} and len(mark) >= len(fence):
+                fence = ""
+        else:
+            opened = FENCE.match(line)
+            fence = opened[1] if opened else ""
+            yield line, bool(fence)
+
+
 def check_references(path: Path) -> None:
     """A record's prose points at another part of the page by linking it; code and the
     frontmatter, which holds the user's own words, are not prose. Checked as a record is written,
     never as the page renders, since a record is never edited and older ones predate the check."""
     lines = path.read_text().split("\n")
     body = lines.index("---", 1) + 1 if "---" in lines[1:] else 0
-    fence = False
-    for n, line in enumerate(lines[body:], start=body + 1):
-        if line.startswith("```"):
-            fence = not fence
-        elif not fence and (m := CROSS_REFERENCE.search(re.sub(r"`[^`]*`", "", line))):
+    for n, (line, code) in enumerate(with_fences(lines[body:]), start=body + 1):
+        if not code and (m := CROSS_REFERENCE.search(re.sub(r"`[^`]*`", "", line))):
             raise RecordError(path, n, f"{m.group()!r} points at another part of the page in words; link it instead: "
                                        "[text](#t07) opens turn 07, [text](#q3) shows question Q3")
 
@@ -1096,12 +1143,8 @@ def split_sections(path: Path, body: str, offset: int, allowed: set[str]) -> tup
     h1: str | None = None
     sections: dict[str, tuple[int, list[str]]] = {}
     current: str | None = None
-    fence = False
-    for i, line in enumerate(body.split("\n")):
-        n = offset + i
-        if line.startswith("```"):
-            fence = not fence
-        heading = None if fence else re.match(r"(#{1,2})(?!#)\s+(.+?)\s*$", line)
+    for n, (line, code) in enumerate(with_fences(body.split("\n")), start=offset):
+        heading = None if code else re.match(r"(#{1,2})(?!#)\s+(.+?)\s*$", line)
         if heading and heading.group(1) == "#":
             if h1 is not None:
                 raise RecordError(path, n, "a second H1; a record has one H1, its headline")
@@ -1916,7 +1959,7 @@ def assemble(v: View, now: datetime) -> str:
 <body>
 {GLYPHS}
 <header class="bar">
-  <span class="v-meta where"><span title="the repo the session runs in">{esc(session.repo.name)}</span><span class="sep">/</span><button class="id" id="session-id" data-copy="{esc(session.called or session.id)}" title="{esc(copies)}">{esc(session.called or session.id[:8])}</button>{name}{account}</span>{newest_control(v.rows)}
+  <span class="v-meta where"><span title="the repo the session runs in">{esc(session.repo.name)}</span><span class="sep">/</span><button class="id" id="session-id" data-session="{esc(session.directory.name)}" data-copy="{esc(session.called or session.id)}" title="{esc(copies)}">{esc(session.called or session.id[:8])}</button>{name}{account}</span>{newest_control(v.rows)}
   <button class="icon view-toggle" id="view-toggle" aria-controls="{QUESTIONS}" aria-label="the turns"><span class="to-turns">{ICONS["turns"]}</span><span class="to-tasks">{ICONS["tasks"]}</span></button>
   <button class="icon" id="keys" aria-label="keyboard shortcuts" aria-keyshortcuts="?"><kbd>?</kbd></button>
   <button class="icon" id="scheme" aria-label="colour scheme" aria-keyshortcuts="I">
@@ -2325,7 +2368,7 @@ def tasks_column(v: View) -> str:
         visit(step, None, -1)
     landed = sorted((s for s in walk(v.session.plan) if s.state == "done" and s.landed), key=lambda s: s.landed, reverse=True)
     count = len(v.waiting) + len(v.todos)
-    body = (went_on(v.session) + "".join(sections["needs"]) + next_steps(sections["next"], sections["doing"])
+    body = (went_on(v.session) + brought(v.session) + "".join(sections["needs"]) + next_steps(sections["next"], sections["doing"])
             + (landed_steps(landed) if landed else "")
             + threads_list(v.session.threads)
             + answered_list(v.session))
@@ -2373,6 +2416,12 @@ def went_on(session: Session) -> str:
         lines += (f'<p class="t-on" data-to="{esc(there.name)}">Went on in <a href="{page}">'
                   f'{inline(title_of(there), paths=False) or "the session that picked up the handoff"}</a>: {", ".join(names)}</p>') if names else ""
     return lines
+
+
+def brought(session: Session) -> str:
+    """The earlier sessions whose pages held an item before this one took it over, for page.js, which stages here what was staged there."""
+    return "".join(f'<p class="t-from" data-from="{esc(name)}" data-handles="{esc(json.dumps(handles))}" hidden></p>'
+                   for name, handles in came_from(session.directory).items())
 
 
 def card_dialog(v: View) -> str:

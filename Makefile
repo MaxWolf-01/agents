@@ -63,13 +63,16 @@ check: packages node_modules $(EXTENSION)/node_modules
 	@tools/model_guide.py --check
 	@$(BUN) tools/typecheck_scripts
 	@$(BUN) tools/typecheck_scripts mx/adapters/pi
-	@PYTHONDONTWRITEBYTECODE=1 $(PYTEST) -q --tb=short mx/adapters/test_adapters.py mx/test_launches.py mx/test_skill_files.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_hub_modules.py mx/test_house_tokens.py mx/test_house_schemes.py mx/test_house_keys.py mx/test_outside_styles.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_release.py tools/test_prompt_files.py tools/test_model_guide.py tools/test_run_stage.py tools/test_forked.py tools/test_browsing.py tools/test_coverage_target.py tools/test_contained_run.py tools/test_cache_packages.py tools/test_leak_check.py tools/test_process_starts.py tools/test_script_tests.py tools/test_may_miss.py tools/test_affected_tests.py tools/test_sembr.py tools/test_thread_reader_check.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
+	@PYTHONDONTWRITEBYTECODE=1 $(CURDIR)/mx/bin/room run --needs $(ROOM_NEEDS) --as '$(ROOM_AS)' -- $(PYTEST) -q --tb=short mx/adapters/test_adapters.py mx/test_launches.py mx/test_skill_files.py mx/test_skill_workflow.py mx/test_module_names.py mx/test_hub_modules.py mx/test_house_tokens.py mx/test_house_schemes.py mx/test_house_keys.py mx/test_outside_styles.py tools/test_show_conventions.py tools/test_changelog_section.py tools/test_release.py tools/test_prompt_files.py tools/test_model_guide.py tools/test_run_stage.py tools/test_forked.py tools/test_browsing.py tools/test_coverage_target.py tools/test_contained_run.py tools/test_cache_packages.py tools/test_leak_check.py tools/test_process_starts.py tools/test_script_tests.py tools/test_may_miss.py tools/test_affected_tests.py tools/test_sembr.py tools/test_thread_reader_check.py docs/figures/test_rendered_from.py docs/figures/test_board_fixture.py docs/test_how_a_ui_behaves.py
 	@echo "manifests parse and carry one version, hooks point at executables, every command and the install answer --help, every claude and agy launch written out under mx names what it inherits, Claude Code and agy load the core, every file agy loads fits under its cut and together in its budget, every sentence of the base harnesses' prompts stands in one file, the model guide's table is written from what pick-model decides by and says what it answers, every skill holds no ! line or allowed-tools and loads whole in Antigravity, base-harness/AGENTS.md and the worker prompt carry one line on WORKFLOW.md and one artefact table, every WORKFLOW.md sits beside its skill and every section named in one exists, no two scripts under mx share a name and no check imports another, the hub's modules import only from those above them and assign no name again, no file outside a base harness's adapter imports it or names what it holds, no file under mx defines one name twice, only the schemes of show's house style declare the house colours, each gives every colour and is readable, no page holds a colour of its own, no page asks another host for a font or a stylesheet, a page that wears the house style's keys.js listens for no key itself, every README image was rendered from its sources as they are now, docs/how-a-ui-behaves.html quotes each rule of How a UI behaves as the house style words it, every show directory belongs to live work, no render is tracked beside its source, tools/sembr.py hints at each line a commit adds that breaks one sentence per line and writes no file, a test run the Makefile starts ends every process it started and writes no file past FILE_LIMIT, a test that leaves a process running fails naming it, a .test file gets the verdict its exit and its output give it, a test starts a process only where it is marked starts_process, which no fast test gains, the set of .test files only shrinks, the sum of what files may miss in make coverage only falls, the CLI library, every bun script under tools/ and pi's extension type-check, stages sharing a log each keep their output whole, a script run on a fork ends and speaks as one started by its path, a test run asks the network for no package uv has cached, the thread reader's check tells the known from what was raised for nothing"
 
 # One test process per fast CPU thread; JOBS=1 runs them one after another. On a CPU with efficiency
 # cores, processes beyond the performance threads use more CPU and finish no sooner. Only such a CPU
 # has cpu_core; on any other, auto gives one per thread.
-JOBS ?= $(shell taskset -c "$$(cat /sys/devices/cpu_core/cpus 2>/dev/null)" nproc 2>/dev/null || echo auto)
+# Read once, here: a $(shell) read inside a recipe runs in that recipe's shell, which for a test run asks for room.
+ifeq ($(origin JOBS),undefined)
+JOBS := $(shell taskset -c "$$(cat /sys/devices/cpu_core/cpus 2>/dev/null)" nproc 2>/dev/null || echo auto)
+endif
 # What `make test-affected` measures the change from: the merge-base of this tree with BASE.
 BASE ?= master
 # Every test run runs contained: in a PID namespace of its own (bubblewrap), so whatever it started ends
@@ -106,6 +109,12 @@ RUFF = uvx --quiet ruff@0.17.0
 # worksteal: neighbouring checks take alike long, and the default scheduler hands a file's slow ones to one process.
 DIST = worksteal
 PYTEST = $(CONTAINED) $(UV_PYTEST) -n $(JOBS) --dist $(DIST)
+# A test run fills the machine for minutes, so it asks for room first (mx/bin/room), and what runs contained in one asks for none.
+# Private, as what these depend on is light.
+export ROOM_NEEDS ?= 4G
+export ROOM_AS = make $@$(if $(NAMED), of some files)
+test coverage test-full-path: private SHELL = $(CURDIR)/tools/heavy/sh
+CONTAINED += --setenv ROOM_DIR /dev/null
 # The test files a run is held to, where the command line names some: test runs their fast checks, test-full-path their
 # full-path ones. Never read from the environment, so an exported TESTS cannot narrow a release.
 TESTS = tests/ mx/ $(EXTENSION_FULL_PATH) $(BUN_FULL_PATH)
