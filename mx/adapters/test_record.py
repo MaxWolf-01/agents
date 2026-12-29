@@ -782,8 +782,10 @@ def test_a_fork_from_the_copy_of_another_machine_names_its_origin(machine: Calla
     assert base_harness.by_context(fork.context)["origin"] == {"session": session, "context": wrote.context}
 
 
-def test_a_handoff_written_on_another_machine_takes_the_session_over_from_there_and_back(machine: Callable[[str], Machine]) -> None:
-    lamp, desk = machine("lamp"), machine("desk")
+def test_a_handoff_written_on_another_machine_takes_the_session_over_from_there_and_back(
+        machine: Callable[[str], Machine], monkeypatch: pytest.MonkeyPatch) -> None:
+    lamp, desk, links = machine("lamp"), machine("desk"), []
+    monkeypatch.setattr(crossing, "started", lambda *args: links.append(args))
     before, wrote, back, reader = lamp.start(Claude), lamp.start(Claude), lamp.start(Claude), desk.start(Claude)
     lamp.sits()
     before.titles(before.context, "Ledger import")
@@ -795,7 +797,12 @@ def test_a_handoff_written_on_another_machine_takes_the_session_over_from_there_
     desk.pulls(lamp)
     desk.sits()
     reader.turn()
+    assert links == []
     assert session["id"] in reader.picks_up(wrote.context)
+    assert links == [("keep", "max@lamp")], "so that lamp lets go of it"
+    links.clear()
+    reader.turn()
+    assert set(links) == {("keep", "max@lamp")}, "as after a restart, which left no process to go on with it"
     record = one(given_up)
     assert (record["id"], record["code"], record["names"], record["machine"]) == (session["id"], session["code"], ["Ledger import"], {"host": "desk", "moves": 1})
     assert contexts(record) == [(before.context, "new"), (wrote.context, "handoff"), (reader.context, "handoff")]

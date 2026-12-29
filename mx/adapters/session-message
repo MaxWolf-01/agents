@@ -88,6 +88,8 @@ def mark_shown(job_dir: Path, to: str, msg_id: str, reads_stdout: bool, untold: 
     target_id = msg_id or mailbox.job_id_for(job_dir.name, meta)
     parsed = json.loads(to)
     raw = str(parsed.get("session") or meta.get("session") or "")
+    if not untold:
+        crossing.shown(raw, base_harness.machine(), [job_dir.name], mailbox.status_in(job_dir))
     mailbox.remove_job_mail(mailbox.resolve_session(raw), target_id, raw)
     return 0
 

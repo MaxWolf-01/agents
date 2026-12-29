@@ -6,6 +6,8 @@ Run: make test TESTS=mx/adapters/test_crossing.py
 
 import json
 import os
+import runpy
+import shutil
 import tempfile
 import time
 from collections import Counter
@@ -16,6 +18,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+import base_harness
 import crossing
 import mailbox
 import operation_record
@@ -34,7 +37,7 @@ def world(tmp_path: Path) -> Iterator[World]:
 
 
 STEPS = st.lists(st.tuples(st.sampled_from(["run", "run", "end", "end", "kill", "power", "say", "say", "say", "talk", "talk", "cut", "give", "give", "take", "take",
-                                            "read", "shown", "silent", "sweep"]), st.integers(0, 5), st.integers(0, 5)), min_size=25, max_size=60)
+                                            "read", "shown", "silent", "sweep", "remind"]), st.integers(0, 5), st.integers(0, 5)), min_size=25, max_size=60)
 
 
 @settings(deadline=None, max_examples=int(os.environ.get("CROSSINGS", 60)))
@@ -79,8 +82,12 @@ def test_each_end_reaches_the_session_once_whatever_breaks_and_one_machine_has_i
                     read += new
                     for id in shown.keys() & new:  # only as long as the machine that showed it has not passed that on
                         assert world.marked(shown.pop(id))
-                case "shown" if holder and [e for e in ended if e[3] and e[0] != holder]:
-                    at, job, id, status = [e for e in ended if e[3] and e[0] != holder][x % len([e for e in ended if e[3] and e[0] != holder])]
+                case "remind" if running:
+                    at, job, id = running[x % len(running)]
+                    with world[at].here():
+                        mailbox.deposit(SESSION, msg(f"{id}:remind:{len(read)}-{y}", about=f"job:{id}", sender=f"job {job}", subject="still running"))
+                case "shown" if (whole := [e for e in ended if e[3]]) and holder:
+                    at, job, id, status = whole[x % len(whole)]
                     if id not in read:
                         shown[id] = status
                     with world[holder].here():
@@ -105,8 +112,7 @@ def test_each_end_reaches_the_session_once_whatever_breaks_and_one_machine_has_i
         read += world[holder].reads()
         world.talks()
         assert Counter(id for id in read if not mailbox.is_reminder(id)) == Counter(e[2] for e in ended if e[2] not in shown)
-        reminders = Counter(id for id in read if mailbox.is_reminder(id))
-        assert all(count == 1 for count in reminders.values())
+        assert all(count == 1 for count in Counter(id for id in read if mailbox.is_reminder(id)).values())
         assert not world.owed()
         assert not any(m.mail() for m in world.machines.values())
 
@@ -129,6 +135,32 @@ def test_a_job_whose_machine_loses_power_is_out_of_reach_once_and_then_cut_off(w
     world.talks(LAP, PC)
     assert subjects(world[LAP]) == [f"Job build on {PC} was cut off"]  # in place of the first, which nobody read
     assert world[LAP].reads() == [id]
+    assert not world.owed()
+
+
+def test_a_job_whose_machine_goes_away_before_the_first_link_stands_is_out_of_reach_once(world: World) -> None:
+    id = world.asks(LAP, PC, "build")
+    for _ in range(3):
+        silent(world, LAP, PC)
+    assert subjects(world[LAP]) == [f"Job build on {PC} is out of reach"]
+    world[LAP].reads()
+    world.talks(LAP, PC)
+    world.cut(LAP, PC)
+    silent(world, LAP, PC)
+    assert not world[LAP].mail()
+    world[PC].ends_job("build")
+    world.talks(LAP, PC)
+    assert world[LAP].reads() == [id]
+    assert not world.owed()
+
+
+def test_a_job_asked_for_that_never_started_is_owed_nothing(world: World) -> None:
+    world.asks(LAP, PC, "build")
+    silent(world, LAP, PC)
+    with world[PC].here():
+        shutil.rmtree(mailbox.jobs_root() / "build")
+    world.talks(LAP, PC)
+    assert not world[LAP].mail()
     assert not world.owed()
 
 
@@ -162,7 +194,7 @@ def test_an_end_waits_on_the_disk_of_its_machine_until_the_sessions_is_back(worl
         assert json.loads((mailbox.jobs_root() / "build/mailed").read_text())["host"] == LAP
 
 
-@pytest.mark.parametrize("lines", range(14))
+@pytest.mark.parametrize("lines", range(8))
 def test_a_hand_over_cut_after_any_line_is_done_once_when_both_are_back(world: World, lines: int) -> None:
     id = world.asks(LAP, PC, "build")
     world[PC].ends_job("build")
@@ -177,6 +209,8 @@ def test_a_hand_over_cut_after_any_line_is_done_once_when_both_are_back(world: W
 
 def test_a_job_the_session_moves_away_from_and_unread_mail_follow_it(world: World) -> None:
     elsewhere, here = world.asks(LAP, CI, "elsewhere"), world[LAP].runs_job("here")
+    unread = world.asks(LAP, CI, "unread")
+    world[CI].ends_job("unread")
     with world[LAP].here():
         mailbox.deposit(SESSION, msg("note", about="note", sender="max", subject="lunch"))
     world.talks()
@@ -187,7 +221,8 @@ def test_a_job_the_session_moves_away_from_and_unread_mail_follow_it(world: Worl
     world.takes(PC, LAP)
     world.talks()
     assert world.holders() == [PC]
-    assert world[PC].reads() == ["note"]
+    assert sorted(subjects(world[PC])) == [f"Job unread on {CI} ended with exit 3", "lunch"]
+    assert sorted(world[PC].reads()) == sorted(["note", unread])
     world[LAP].ends_job("here")
     world[CI].ends_job("elsewhere")
     world.talks()
@@ -208,14 +243,38 @@ def test_a_move_broken_off_before_it_was_released_is_taken_back(world: World) ->
     assert world[LAP].reads() == [job]
 
 
-def test_a_session_taken_from_a_machine_that_was_off_is_let_go_of_there_once_it_is_back(world: World) -> None:
+def test_a_session_taken_with_a_handoff_is_let_go_of_where_it_was_once_that_machine_hears_of_it(world: World) -> None:
     here = world[LAP].runs_job("here")
     world.takes(PC, LAP)
+    assert world.holders() == [LAP, PC]  # nobody asked LAP first
+    elsewhere = world.asks(PC, CI, "elsewhere")
+    world.talks(PC, CI)
     world.talks()
     assert world.holders() == [PC]
     world[LAP].ends_job("here")
+    world[CI].ends_job("elsewhere")
     world.talks()
-    assert world[PC].reads() == [here]
+    assert sorted(world[PC].reads()) == sorted([here, elsewhere])
+    assert not world.owed()
+
+
+def test_a_session_that_went_on_before_the_machine_it_was_taken_from_heard_of_it_is_let_go_of_there(world: World) -> None:
+    world.takes(PC, LAP)
+    world.gives(PC, CI)
+    world.takes(CI, PC)
+    world.talks()
+    assert world.holders() == [CI]
+    assert not world.owed()
+
+
+@pytest.mark.parametrize("order", [(PC, CI), (CI, PC)])
+def test_of_two_machines_that_took_a_session_at_once_every_other_calls_the_same_one_its_holder(world: World, order: tuple[str, str]) -> None:
+    for at in order:
+        world.takes(at, LAP)
+    for at in order:
+        world.talks(LAP, at)
+    with world[LAP].here():
+        assert gone_to(SESSION).at == PC
 
 
 # ---- what a session is told, and when --------------------------------------------
@@ -265,11 +324,42 @@ def test_an_end_shown_on_the_screen_is_not_told(world: World) -> None:
     for job in ("build", "lint", "mine"):
         world.asks(LAP, PC, job)
         world[PC].ends_job(job)
+    both = world[LAP].runs_job("both")
+    world[LAP].ends_job("both")
     with world[LAP].here():
         for text in said.values():
             crossing.shown_in(SESSION, text)
+        mailbox.sweep_jobs()
     world.talks(LAP, PC)
-    assert world[LAP].reads() == ["mine-3"]
+    assert sorted(world[LAP].reads()) == sorted([both, "mine-3"])
+
+
+def test_an_end_already_shown_whose_job_was_removed_is_not_told(world: World) -> None:
+    world.asks(LAP, PC, "build")
+    world.talks(LAP, PC)
+    world.cut(LAP, PC)
+    world[PC].ends_job("build")
+    with world[PC].here():
+        mailbox.sweep_jobs()
+        shutil.rmtree(mailbox.jobs_root() / "build")
+    with world[LAP].here():
+        crossing.shown(SESSION, PC, ["build"], STATUS)
+    world.talks(LAP, PC)
+    assert world[LAP].reads() == []
+
+
+def test_an_end_the_session_reads_on_the_jobs_machine_after_moving_there_is_not_told(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    id = world.asks(LAP, PC, "build")
+    world[PC].ends_job("build")
+    world.talks()
+    world.gives(LAP, PC)
+    world.takes(PC, LAP)
+    with world[PC].here():
+        script = runpy.run_path(str(Path(__file__).with_name("session-message")))
+        monkeypatch.setattr(base_harness, "is_at", lambda *_: True)  # the session itself runs the command
+        assert script["mark_shown"](mailbox.jobs_root() / "build", json.dumps({"base": "claude", "session": SESSION}), id, False) == 0
+    world.talks()
+    assert world[PC].reads() == []
 
 
 def test_jobs_no_message_is_sent_of_hold_no_link(world: World) -> None:

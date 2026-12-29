@@ -164,13 +164,17 @@ class World:
         return found
 
     def asks(self, session_at: str, job_at: str, job: str) -> str:
-        """The session starts a job on another machine, as `job run --on` does: both have it on disk before the job is there."""
+        """The session starts a job on another machine, as `job run --on` does: both have it on disk before the job is there,
+        and the session's machine which job it is once it runs."""
         with self[session_at].here():
             moves = operation_record.record_in(operation_record.records(), SESSION)["machine"]["moves"]
             operation_record.claim(SESSION, job_at, moves)
         with self[job_at].here():
             let_go_to(SESSION, session_at, moves)
-        return self[job_at].runs_job(job)
+        id = self[job_at].runs_job(job)
+        with self[session_at].here():
+            crossing.asked_for(SESSION, job_at, job)
+        return id
 
 
 PC, LAP, CI = "agent@pc", "max@lap", "agent@ci"

@@ -134,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as err:
             print(f"job mail: {err}", file=sys.stderr)
             return 1
+        crossing.start_links()
         if sent["stopped"]:
             print(f"queued {args.name} for {sent['session']} (deliveries are stopped; run `job mail start` to deliver)")
         else:

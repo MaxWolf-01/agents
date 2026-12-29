@@ -4,11 +4,12 @@
 Usage:
     link.py keep MACHINE             dial MACHINE over ssh, and again after a lost line, until nothing is owed
     link.py serve MACHINE            the other end of it, which `keep` starts there: MACHINE is the one that dialled
-    link.py asks MACHINE [--start]   have MACHINE know which session asks it for a job, and print that session's address
+    link.py asks MACHINE [--start [JOB]]   have MACHINE know which session asks it for a job, and print that session's address;
+                                     with --start hold the link now, and JOB is one the session waits for from now
     link.py wake SESSION MESSAGE     wake the session for a message in its mailbox
 
 One process a machine holds the link to another, whichever of the two dialled, by a lock on `links/peers/<machine>`.
-That file says {"pid", "began", "state": "dialing|linked|waiting|old", "since", "why"}, which `job mail` shows.
+That file says {"pid", "began", "state": "dialing|linked|waiting|old|broken", "since", "why"}, which `job mail` shows.
 `asks` prints nothing outside a session, and for one that no message reaches later.
 
 What starts one: whatever writes down that something is owed, and mx's hooks, as after a restart.
@@ -23,8 +24,9 @@ import shlex
 import signal
 import subprocess
 import sys
+import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -64,7 +66,7 @@ class Hold:
 
     def __init__(self, peer: str):
         self.peer = peer
-        path = state_file(peer)
+        path = crossing.link_file(peer)
         path.parent.mkdir(parents=True, exist_ok=True)
         self.file = path.open("a+")
 
@@ -90,9 +92,13 @@ class Hold:
     def free(self) -> None:
         fcntl.flock(self.file, fcntl.LOCK_UN)
 
-
-def state_file(peer: str) -> Path:
-    return base_harness.state() / "links" / "peers" / peer
+    @contextlib.contextmanager
+    def says_what_breaks(self) -> Iterator[None]:
+        try:
+            yield
+        except Exception as why:  # nobody reads this process's stderr
+            self.says("broken", f"{type(why).__name__}: {why}")
+            raise
 
 
 # ---- the talk, the same at both ends -----------------------------------------------
@@ -110,7 +116,7 @@ def talk(side: crossing.Side, read: int, say: Callable[[str], None], dialled: bo
             say(json.dumps(line) + "\n")
             said_at = time.monotonic()
 
-    with event_watch([], 0) as (notices, _):
+    with event_watch([], 0) as (notices, watched):  # `watched` is empty where the user has no more to spare
         try:
             tell([{"hello": {}}] if not dialled else [])
             while True:
@@ -127,7 +133,7 @@ def talk(side: crossing.Side, read: int, say: Callable[[str], None], dialled: bo
                         tell([{"bye": {}}])
                         side.peer_owes = True  # until the other end says so once more
                 due = min(said_at + PING, heard_at + (DEAD if begun else HELLO)) - time.monotonic()
-                ready = select.select([read, notices, *runners.values()], [], [], max(0, due))[0]
+                ready = select.select([read, *watched, *runners.values()], [], [], max(0, due))[0]
                 now = time.monotonic()
                 if slept() - asleep > SLEPT or now - heard_at >= (DEAD if begun else HELLO):
                     return "lost"
@@ -202,13 +208,14 @@ def keep(peer: str) -> None:
         return hold.tell(signal.SIGUSR1)  # it may be waiting to try again
     signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGUSR1})
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    crossing.forget_old(time.time())
-    while True:
-        dials(hold, peer)
-        hold.free()
-        # What was written down before the lock was let go of found it taken.
-        if mailbox.is_stopped() or peer not in crossing.owed() or not hold.taken():
-            return
+    with hold.says_what_breaks():
+        crossing.forget_old(time.time())
+        while True:
+            dials(hold, peer)
+            hold.free()
+            # What was written down before the lock was let go of found it taken.
+            if mailbox.is_stopped() or peer not in crossing.owed() or not hold.taken():
+                return
 
 
 def dials(hold: Hold, peer: str) -> None:
@@ -239,7 +246,8 @@ def dialled(hold: Hold, peer: str) -> tuple[str, str]:
     """One connection: how it ended, "done", "lost" once it had stood, "busy" or "old" where the machine answered and
     took none, "silent" where nothing answered; and why."""
     inner = ["bash", "-c", THERE.read_text() + 'exec "$job" __link serve "$1"', "job", base_harness.machine()]
-    child = subprocess.Popen([*SSH, peer, shlex.join(inner)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    complaints = tempfile.TemporaryFile()  # no pipe: a proxy that ssh started can hold that open after ssh is gone
+    child = subprocess.Popen([*SSH, peer, shlex.join(inner)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=complaints)
     stood = []
 
     def say(text: str) -> None:
@@ -259,8 +267,10 @@ def dialled(hold: Hold, peer: str) -> tuple[str, str]:
             with contextlib.suppress(subprocess.TimeoutExpired):
                 child.wait(1)
         child.kill()
-        said = child.stderr.read()
         child.wait()
+        with complaints:
+            complaints.seek(0)
+            said = complaints.read()
     if end == "done" or stood:
         return end, ""
     reached, _, after = said.partition(MARK + b"\n")
@@ -281,18 +291,19 @@ def serve(peer: str) -> None:
         hold.tell(signal.SIGTERM)
         with base_harness.within(10):
             hold.taken(wait=True)
-    hold.says("linked")
+    signal.signal(signal.SIGUSR1, signal.SIG_IGN)  # with which `keep` has a holder that waits try again
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     signal.signal(signal.SIGHUP, lambda *_: sys.exit(0))
+    hold.says("linked")
 
     def say(text: str) -> None:
         sys.stdout.write(text)
         sys.stdout.flush()
 
     try:
-        talk(crossing.Side(peer, wake), sys.stdin.fileno(), say, False)
+        with hold.says_what_breaks():
+            talk(crossing.Side(peer, wake), sys.stdin.fileno(), say, False)
     finally:
-        hold.says("waiting", "the line was lost")
         hold.free()
         crossing.start_links({peer})
 
@@ -300,7 +311,7 @@ def serve(peer: str) -> None:
 # ---- the session that asks ---------------------------------------------------------------
 
 
-def asks(peer: str, start: bool) -> None:
+def asks(peer: str, start: bool, job: str = "") -> None:
     address = json.loads(base_harness.address() or "{}")
     if not address or address["unattended"] or not address.get("terminal", True) or base_harness.off():
         return
@@ -308,6 +319,8 @@ def asks(peer: str, start: bool) -> None:
         return
     moves = record["machine"]["moves"]
     base_harness.claim(record["id"], peer, moves)
+    if job:
+        crossing.asked_for(record["id"], peer, job)
     if start:
         crossing.start_links({peer})
     print(json.dumps(address | {"session": record["id"], "machine": base_harness.machine(), "moves": moves}))
@@ -325,8 +338,10 @@ def main(args: list[str]) -> None:
             keep(peer)
         case ["serve", peer]:
             serve(peer)
-        case ["asks", peer, *start] if start in ([], ["--start"]):
-            asks(peer, bool(start))
+        case ["asks", peer]:
+            asks(peer, False)
+        case ["asks", peer, "--start", *job] if len(job) < 2:
+            asks(peer, True, *job)
         case ["wake", session, message]:
             wakes(session, message)
         case _:

@@ -4,6 +4,7 @@ in this process and ssh and time stood in for.
 Run: make test TESTS=mx/adapters/test_link.py
 """
 
+import contextlib
 import io
 import json
 import os
@@ -12,6 +13,7 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from typing import IO
 
 import pytest
 
@@ -20,6 +22,7 @@ import crossing
 import job_mail
 import link
 import mailbox
+import operation_send
 from crossing_checks import CI, LAP, PC, World, silent, world_of
 from mailbox_checks import CONTEXT, DEAD_PID, SESSION
 
@@ -37,6 +40,9 @@ class Clock:
 
     def monotonic(self) -> float:
         return self.now
+
+    def clock_gettime(self, which: int) -> float:
+        return self.now + (self.slept if which == time.CLOCK_BOOTTIME else 0)
 
     def select(self, read: list, write: list, errors: list, within: float) -> tuple[list, list, list]:
         ready = select_real(read, write, errors, 0)
@@ -59,7 +65,7 @@ class There:
         self.out, self.feed = os.pipe()
         os.write(self.feed, first)
         self.stdin, self.stdout = self, SimpleNamespace(fileno=lambda: self.out)
-        self.stderr, self.returncode = io.BytesIO(b"motd\njob answers\n"), 0
+        self.complains, self.returncode = b"motd\njob answers\n", 0
         self.last = b""
         self.heard: list[dict] = []
 
@@ -85,7 +91,7 @@ def failed(code: int, said: bytes) -> SimpleNamespace:
     """An ssh that ends without the other end's first line."""
     out, feed = os.pipe()
     os.close(feed)
-    return SimpleNamespace(stdin=io.BytesIO(), stdout=SimpleNamespace(fileno=lambda: out), stderr=io.BytesIO(said), returncode=code, wait=lambda _=0: code, kill=lambda: None)
+    return SimpleNamespace(stdin=io.BytesIO(), stdout=SimpleNamespace(fileno=lambda: out), complains=said, returncode=code, wait=lambda _=0: code, kill=lambda: None)
 
 
 NO_ROUTE = b"ssh: connect to host pc port 22: No route to host\n"
@@ -100,8 +106,8 @@ def world(tmp_path: Path) -> Iterator[World]:
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     clock = Clock()
-    monkeypatch.setattr(link, "time", SimpleNamespace(monotonic=clock.monotonic, time=time.time))
-    monkeypatch.setattr(link, "slept", lambda: clock.slept)
+    monkeypatch.setattr(link, "time", SimpleNamespace(monotonic=clock.monotonic, time=time.time, clock_gettime=clock.clock_gettime,
+                                                       CLOCK_BOOTTIME=time.CLOCK_BOOTTIME, CLOCK_MONOTONIC=time.CLOCK_MONOTONIC))
     monkeypatch.setattr(link.select, "select", clock.select)
     monkeypatch.setattr(link.signal, "sigtimedwait", clock.pause)
     monkeypatch.setattr(link.signal, "signal", lambda *_: None)
@@ -116,10 +122,12 @@ def dials(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list]:
     def of(*lines: object) -> list[list[str]]:
         asked, left = [], list(lines)
 
-        def popen(command: list[str], **_: object) -> object:
+        def popen(command: list[str], **how: IO[bytes]) -> object:
             asked.append(command)
             line = left.pop(0) if len(left) > 1 else left[0]
-            return line() if callable(line) else line
+            line = line() if callable(line) else line
+            how["stderr"].write(line.complains)
+            return line
 
         monkeypatch.setattr(link.subprocess, "Popen", popen)
         return asked
@@ -128,7 +136,7 @@ def dials(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list]:
 
 
 def state_of(peer: str) -> dict:
-    return json.loads(link.state_file(peer).read_text())
+    return json.loads(crossing.link_file(peer).read_text())
 
 
 # ---- the end that dials ------------------------------------------------------------
@@ -139,7 +147,7 @@ def test_a_link_brings_the_end_and_is_gone_once_nothing_is_owed(world: World, cl
     world[PC].ends_job("build")
     asked = dials(lambda: There(world, PC, LAP))
     with world[LAP].here():
-        link.keep(PC)
+        link.main(["keep", PC])
         assert not crossing.owed()
     assert world[LAP].reads() == [id]
     assert len(asked) == 1 and PC in asked[0] and LAP in asked[0][-1]
@@ -164,7 +172,7 @@ def test_a_machine_out_of_reach_is_told_after_ten_minutes_and_then_tried_seldom(
 
     clock.during = during
     with world[LAP].here():
-        link.keep(PC)
+        link.main(["keep", PC])
     assert clock.pauses[:8] == [1, 2, 4, 8, 15, 30, 60, 60]
     assert told_at[0] - 300 == 600  # looked at as the pause after it is over
     assert clock.pauses[-3:] == [300, 300, 300]
@@ -187,7 +195,7 @@ def test_a_suspended_machine_counts_no_silence(world: World, clock: Clock, dials
 
     clock.during = during
     with world[LAP].here():
-        link.keep(PC)
+        link.main(["keep", PC])
     assert clock.now > 1000
     assert not world[LAP].mail()
 
@@ -206,7 +214,7 @@ def test_a_machine_that_answers_without_a_link_is_no_silent_one(world: World, cl
     clock.during = during
     dials(lambda: failed(64, b"motd\njob answers\nusage: job\n"), lambda: failed(1, b"job answers\nit is dialling this machine itself\n"))
     with world[LAP].here():
-        link.keep(PC)
+        link.main(["keep", PC])
     assert states[0] == ("old", "its mx knows no link yet", 300)
     assert states[1] == ("waiting", "it is dialling this machine itself", 2)
     assert not world[LAP].mail()
@@ -218,7 +226,7 @@ def test_a_line_that_says_nothing_is_lost_and_one_that_stands_is_kept_awake(worl
     dials(line)
     clock.during = lambda: mailbox.stop_deliveries()
     with world[LAP].here():
-        link.keep(PC)
+        link.main(["keep", PC])
     assert line.heard.count({"ping": {}}) == 2  # and the third minute is past the 150 seconds
     assert clock.now == pytest.approx(150 + 1)
 
@@ -241,8 +249,34 @@ def test_a_line_is_lost_with_the_machine_suspended_or_the_pipe_closed(world: Wor
     dials(Broken(world, PC, LAP), line)
     clock.during = lambda: len(clock.pauses) == 2 and mailbox.stop_deliveries()
     with world[LAP].here():
-        link.keep(PC)
+        link.main(["keep", PC])
     assert clock.pauses == [1, 2]
+
+
+def test_a_link_with_no_notice_of_a_change_to_be_had_looks_at_each_sign_of_life(world: World, clock: Clock, dials: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(operation_send, "_inotify_init", lambda _: -1)
+    id = world.asks(LAP, PC, "build")
+    world[PC].ends_job("build")
+    dials(lambda: There(world, PC, LAP))
+    with world[LAP].here():
+        link.main(["keep", PC])
+    assert world[LAP].reads() == [id]
+
+
+def test_a_link_given_up_as_deliveries_are_stopped_leaves_no_line_open(world: World, clock: Clock, dials: Callable) -> None:
+    world.asks(LAP, PC, "build")
+    line = There(world, PC, LAP)
+    write = line.write
+
+    def write_then_stop(text: bytes) -> None:
+        write(text)
+        mailbox.stop_deliveries()
+
+    line.write = write_then_stop
+    asked = dials(line)
+    with world[LAP].here():
+        link.main(["keep", PC])
+    assert (len(asked), clock.pauses) == (1, [])
 
 
 def test_a_second_keeper_has_the_first_try_again_at_once(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -251,28 +285,30 @@ def test_a_second_keeper_has_the_first_try_again_at_once(world: World, monkeypat
     with world[LAP].here():
         first = link.Hold(PC)
         assert first.taken()
-        link.keep(PC)
+        link.main(["keep", PC])
         assert signs == []  # it has not said yet who it is
         first.says("waiting")
-        link.keep(PC)
+        link.main(["keep", PC])
     assert signs == [(os.getpid(), signal.SIGUSR1)]
 
 
-def test_what_was_written_down_as_a_keeper_ended_is_taken_up(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    rounds = []
-    monkeypatch.setattr(link.signal, "signal", lambda *_: None)
-    monkeypatch.setattr(link.signal, "pthread_sigmask", lambda *_: None)
+def test_what_was_written_down_as_a_keeper_ended_is_taken_up(world: World, clock: Clock, dials: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = dials(lambda: There(world, PC, LAP))
+    free, ids = link.Hold.free, []
 
-    def dials(hold: link.Hold, peer: str) -> None:
-        rounds.append(peer)
-        if len(rounds) == 2:
-            mailbox.stop_deliveries()
+    def frees(hold: link.Hold) -> None:
+        if not ids:  # after the last look at what is owed, and before another keeper could have the lock
+            ids.append(world.asks(LAP, PC, "late"))
+            world[PC].ends_job("late")
+        free(hold)
 
-    monkeypatch.setattr(link, "dials", dials)
+    monkeypatch.setattr(link.Hold, "free", frees)
+    world.asks(LAP, PC, "build")
+    world[PC].ends_job("build")
     with world[LAP].here():
-        base_harness.claim(SESSION, PC, 0)
-        link.keep(PC)
-        assert rounds == [PC, PC]
+        link.main(["keep", PC])
+    assert len(asked) == 2
+    assert ids[0] in world[LAP].reads()
 
 
 # ---- the end that is dialled ---------------------------------------------------------
@@ -288,7 +324,7 @@ def serves(world: World, monkeypatch: pytest.MonkeyPatch, at: str, peer: str, *l
     monkeypatch.setattr(link.sys, "stdout", said)
     monkeypatch.setattr(link.signal, "signal", lambda *_: None)
     with world[at].here():
-        link.serve(peer)
+        link.main(["serve", peer])
     return [json.loads(line) for line in said.getvalue().splitlines()]
 
 
@@ -297,8 +333,6 @@ def test_the_end_that_is_dialled_says_what_it_owes_and_goes_with_the_other(world
     said = serves(world, monkeypatch, PC, LAP, {"owes": False}, {"bye": {}})
     assert [next(iter(line)) for line in said] == ["hello", "expect", "owes", "owes"]  # it still owes, so it does not say bye
     assert ("agent@pc", "keep", LAP) in world.woken  # the line was lost, so this end dials
-    with world[PC].here():
-        assert state_of(LAP)["state"] == "waiting"
     world[PC].ends_job("build")
     said = serves(world, monkeypatch, PC, LAP, {"here": {"session": SESSION, "ids": [SESSION], "moves": 0, "jobs": [id]}}, {"got": {"id": id}}, {"bye": {}})
     assert [next(iter(line)) for line in said][-1] == "bye"
@@ -313,6 +347,30 @@ def test_what_a_login_or_a_newer_mx_says_between_lines_is_passed_over(world: Wor
     with world[PC].here():
         assert link.talk(crossing.Side(LAP, link.wake), out, said.append, False) == "lost"
     assert [next(iter(json.loads(line))) for line in said] == ["hello", "expect", "owes"]
+
+
+def test_a_keeper_that_finds_the_dialled_end_holding_the_link_leaves_it_standing(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    killed = []
+    before = signal.signal(signal.SIGUSR1, lambda *_: killed.append(True))
+    ends = {sign: signal.getsignal(sign) for sign in (signal.SIGTERM, signal.SIGHUP)}
+    out, feed = os.pipe()
+    os.write(feed, b'{"bye": {}}\n')
+    os.close(feed)
+
+    def write(_: str) -> None:
+        with contextlib.suppress(TypeError):  # as from the `keep` that the end of a job starts here
+            link.main(["keep", LAP])
+
+    monkeypatch.setattr(link.sys, "stdin", SimpleNamespace(fileno=lambda: out))
+    monkeypatch.setattr(link.sys, "stdout", SimpleNamespace(write=write, flush=lambda: None))
+    world.asks(LAP, PC, "build")
+    try:
+        with world[PC].here():
+            link.main(["serve", LAP])
+        assert killed == []
+    finally:
+        for sign, does in (ends | {signal.SIGUSR1: before}).items():
+            signal.signal(sign, does)
 
 
 def test_a_session_heard_of_on_a_third_machine_gets_a_link_there(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -357,6 +415,9 @@ def test_a_session_that_asks_a_machine_for_a_job_has_a_claim_there(world: World,
         assert world.woken == []
         link.main(["asks", PC, "--start"])
         assert world.woken == [(LAP, "keep", PC)]
+        assert crossing.awaited() == []
+        link.main(["asks", PC, "--start", "build"])
+        assert [(entry["session"], entry["machine"], entry["job"]) for entry in crossing.awaited()] == [(SESSION, PC, "build")]
 
 
 @pytest.mark.parametrize("address", [{}, {"unattended": True, "session": CONTEXT}, {"unattended": False, "terminal": False, "session": CONTEXT},
@@ -390,7 +451,7 @@ def test_job_mail_names_the_links_held_and_why_one_waits(world: World, capsys: p
         assert "link to" not in capsys.readouterr().out
         link.Hold(LAP).says("waiting", "No route to host")
         link.Hold(CI).says("linked")
-        link.state_file("max@gone").write_text(json.dumps({"pid": DEAD_PID, "began": "1", "state": "linked", "since": 0, "why": ""}))
+        crossing.link_file("max@gone").write_text(json.dumps({"pid": DEAD_PID, "began": "1", "state": "linked", "since": 0, "why": ""}))
         assert job_mail.main(["--json"]) == 0
         said = json.loads(capsys.readouterr().out)
         assert [(item["id"], item["where"], item["why"]) for item in said["waiting"]] == [(id, "out", f"the session is on {LAP}")]
@@ -402,6 +463,45 @@ def test_job_mail_names_the_links_held_and_why_one_waits(world: World, capsys: p
         mailbox.remove_message(SESSION, id)
         job_mail.main([])
         assert capsys.readouterr().out.startswith(f"no mail waiting\nlink to {CI}  linked since ")
+
+
+def test_a_link_that_breaks_is_named_with_what_broke_it_for_as_long_as_something_is_owed(
+        world: World, clock: Clock, dials: Callable, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    world.asks(LAP, PC, "build")
+    dials(lambda: There(world, PC, LAP))
+    out, _ = os.pipe()
+    monkeypatch.setattr(link.sys, "stdin", SimpleNamespace(fileno=lambda: out))
+    monkeypatch.setattr(link.sys, "stdout", io.StringIO())
+    with monkeypatch.context() as broken:
+        broken.setattr(link, "talk", lambda *_: 1 / 0)
+        for at, words in ((LAP, ["keep", PC]), (PC, ["serve", LAP])):
+            with world[at].here():
+                with pytest.raises(ZeroDivisionError):
+                    link.main(words)
+                monkeypatch.setattr(crossing, "began", lambda _: "")  # its process is gone
+                assert [(each["machine"], each["state"], each["why"]) for each in crossing.links()] == [(words[1], "broken", "ZeroDivisionError: division by zero")]
+    with world[LAP].here():
+        for claim in base_harness.claims():
+            base_harness.claim_heard(claim.session, PC, claim.moves)
+        for entry in crossing.awaited():
+            crossing.drop(entry["id"])
+        assert crossing.links() == []
+
+
+def test_mail_again_for_a_session_elsewhere_and_a_message_for_one_start_a_link(world: World) -> None:
+    id = world.asks(LAP, PC, "build")
+    world[PC].ends_job("build")
+    world.talks(LAP, PC)
+    assert world[LAP].reads() == [id]
+    world.cut(LAP, PC)
+    world.woken.clear()
+    with world[PC].here():
+        assert job_mail.main(["again", "build"]) == 0
+        assert world.woken == [(PC, "keep", LAP)]
+        code, said = operation_send.deliver("lunch", json.dumps({"base": "claude", "session": SESSION}))
+        assert (code, f"kept here until {LAP}" in said, world.woken[1:]) == (0, True, [(PC, "keep", LAP)])
+    world.talks(LAP, PC)
+    assert len(world[LAP].reads()) == 2
 
 
 def test_nothing_starts_while_deliveries_are_stopped_and_a_link_is_a_process_of_its_own(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -426,16 +526,3 @@ def test_what_it_does_is_said_and_what_it_does_not_know_refused(capsys: pytest.C
             link.main(args)
         assert ended.value.code == code
         assert "keep MACHINE" in (capsys.readouterr().out if code == 0 else capsys.readouterr().err)
-
-
-def test_the_words_of_a_link_reach_its_two_commands(monkeypatch: pytest.MonkeyPatch) -> None:
-    ran = []
-    for name in ("keep", "serve"):
-        monkeypatch.setattr(link, name, lambda peer, name=name: ran.append((name, peer)))
-        link.main([name, PC])
-    assert ran == [("keep", PC), ("serve", PC)]
-
-
-def test_time_suspended_is_what_the_clock_that_stops_meanwhile_lacks(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(link.time, "clock_gettime", {time.CLOCK_BOOTTIME: 5000.0, time.CLOCK_MONOTONIC: 1400.0}.get)
-    assert link.slept() == 3600

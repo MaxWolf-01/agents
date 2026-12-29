@@ -34,10 +34,11 @@ export interface World {
   /** The address of the session this runs in, or nothing. */
   session(): string;
   /**
-   * Has the machine know which session of here asks it for a job, over the link its end comes by, held from now where `start` says
-   * so; that session's address, or nothing where no message reaches one.
+   * Has the machine know which session of here asks it for a job, over the link its end comes by; that session's address, or
+   * nothing where no message reaches one. The link is held from now where `waitsFor` is given: the job there whose end the
+   * session waits for, or "" for none.
    */
-  asks(machine: string, start: boolean): string;
+  asks(machine: string, waitsFor?: string): string;
   /** That what was printed there is shown to the session, the ends of jobs in it among that. */
   shown(printed: string, by: "out" | "err"): void;
   /** The names a machine held as it last answered, and when that was. */
@@ -144,6 +145,10 @@ async function wait(w: World, m: string, args: string[]): Promise<number> {
 /** Prints what `job` says of a job elsewhere, and where that tells an end, no message does. */
 function show(w: World, text: string, by: "out" | "err" = "out"): void {
   w[by](text);
+  marks(w, text, by);
+}
+
+function marks(w: World, text: string, by: "out" | "err" = "out"): void {
   if (/exit=\d+ ended=/.test(text)) w.shown(text, by);
 }
 
@@ -183,8 +188,11 @@ async function waited(w: World, m: string, [name, ...flags]: string[]): Promise<
 async function run(w: World, m: string, args: string[]): Promise<number> {
   // Written down before the job is there, so that its end finds the way even where this ends early.
   // And once more when it is there, since a link may have come and gone meanwhile.
-  const asker = w.asks(m, false);
-  const said = await started(w, m, args, asker).finally(() => asker && w.asks(m, true));
+  const asker = w.asks(m);
+  const said = await asksToRun(w, m, args, asker);
+  const mayRun = said.code === null ? said.reached : /^a message will say /m.test(said.out.toString());
+  if (asker) w.asks(m, mayRun ? args[0]! : "");
+  begun(w, m, args[0]!, said);
   if (said.code === USAGE) w.err(ofMachine(said.err.trimEnd(), m));
   else if (said.err.trim()) show(w, placed(said.err.trimEnd(), m), "err");
   const out = said.out.toString();
@@ -197,13 +205,15 @@ async function run(w: World, m: string, args: string[]): Promise<number> {
 
 const UNTOLD = "no message will say when it ends, since the mx there cannot send one here yet";
 
-async function started(w: World, m: string, args: string[], asker: string): Promise<Answer> {
-  const said = await w.ask(m, "run", [w.session(), asker, "run", ...args]);
+const asksToRun = (w: World, m: string, args: string[], asker: string) => w.ask(m, "run", [w.session(), asker, "run", ...args]);
+
+/** Refuses where `m` did not say whether it started the job. */
+function begun(w: World, m: string, name: string, said: Answer): Answer {
   if (said.code === null) {
-    const unknown = said.reached ? `; whether ${args[0]} started there is unknown, and \`job probe ${args[0]}@${m}\` says so once it is back` : "";
+    const unknown = said.reached ? `; whether ${name} started there is unknown, and \`job probe ${name}@${m}\` says so once it is back` : "";
     throw new Refused(`${silence(w, m, said)}${unknown}`, OUT_OF_REACH);
   }
-  if (said.code !== USAGE) heardFrom(w, m, args[0]!, true);
+  if (said.code !== USAGE) heardFrom(w, m, name, true);
   return said;
 }
 
@@ -214,7 +224,7 @@ async function started(w: World, m: string, args: string[], asker: string): Prom
 async function call(w: World, m: string, args: string[]): Promise<number> {
   const name = args[0]!;
   const { within, rest } = window(args.slice(1));
-  const starting = started(w, m, [name, ...rest], ""); // a call that returns the end needs no message of it
+  const starting = asksToRun(w, m, [name, ...rest], "").then((said) => begun(w, m, name, said)); // a call that returns the end needs no message of it
   // Interrupting the call stops the command, as it does one that runs here.
   let cut = false;
   w.interrupted(async () => {
@@ -237,22 +247,25 @@ async function call(w: World, m: string, args: string[]): Promise<number> {
     const lines = log.toString().replace(/\n$/, "").split("\n").length;
     return `${before}${lines} line${lines === 1 ? "" : "s"} and ${chars} characters of output${after}, the whole of it in ${w.keep(name, log)}\n`;
   };
-  const show = (before: string, after: string) => w.out(chars <= 10000 ? log : long(before, after));
+  const give = (before: string, after: string) => {
+    w.out(chars <= 10000 ? log : long(before, after));
+    if (chars <= 10000) marks(w, log.toString()); // it may hold the end of another job
+  };
   if (exit !== undefined || end.code === 4) {
-    show(`exit ${exit ?? 4}, `, "");
+    give(`exit ${exit ?? 4}, `, "");
     if (exit === undefined) w.err(`job: ${name}'s runner on ${m} died without a status line`);
     const missing = /output missing: .*/.exec(status);
     if (missing) w.err(`job: some of ${name}'s ${missing[0]}`);
     if (exit !== undefined && (await w.ask(m, "job", ["rm", name])).code === 0) heardFrom(w, m, name, false);
     return Number(exit ?? 4);
   }
-  show("", " so far");
+  give("", " so far");
   if (log.length && chars <= 10000 && log.at(-1) !== 10) w.out("\n");
   const state = tty === "1" ? `waits for input in its pane, which \`ssh -t ${m} tmux attach -t job-${name}\` reaches` : `is still running after ${within}s`;
-  const asker = w.asks(m, false);
-  const told = asker && (await w.ask(m, "tell", [asker, name], { within: ANSWER })).code === 0 ? "a message will say when it ends" : UNTOLD;
-  if (asker) w.asks(m, true);
-  w.out(`job ${name} on ${m} ${state}: \`job wait ${name}\` waits for its end, \`job log ${name}\` reads its output, \`job stop ${name}\` ends it${asker && `, and ${told}`}\n`);
+  const asker = w.asks(m);
+  const told = asker !== "" && (await w.ask(m, "tell", [asker, name], { within: ANSWER })).code === 0;
+  if (asker) w.asks(m, told ? name : "");
+  w.out(`job ${name} on ${m} ${state}: \`job wait ${name}\` waits for its end, \`job log ${name}\` reads its output, \`job stop ${name}\` ends it${asker && `, and ${told ? "a message will say when it ends" : UNTOLD}`}\n`);
   return 0;
 }
 
@@ -525,9 +538,9 @@ class Real implements World {
   }
 
   // By python3, as the hooks and `job mail`: link.py needs nothing but the standard library.
-  asks(machine: string, start: boolean): string {
+  asks(machine: string, waitsFor?: string): string {
     const link = path.resolve(import.meta.dirname, "../adapters/link.py");
-    const said = spawnSync("python3", [link, "asks", machine, ...(start ? ["--start"] : [])], { encoding: "utf8" });
+    const said = spawnSync("python3", [link, "asks", machine, ...(waitsFor === undefined ? [] : ["--start", waitsFor])], { encoding: "utf8" });
     return said.status === 0 ? said.stdout.trim() : "";
   }
 

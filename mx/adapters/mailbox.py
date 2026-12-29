@@ -220,7 +220,7 @@ def deposit(session_id: str, message: dict) -> Path:
         "body": str(message["body"]),
         "at": float(message.get("at", time.time())),
         "wake": bool(message.get("wake", True)),
-    } | ({"machine": str(message["machine"])} if message.get("machine") else {})
+    } | {key: str(message[key]) for key in ("machine", "status") if message.get(key)}
     with locked_dir(folder):
         if (existing := load_message(path)) is not None and not should_replace(existing, payload):
             return path
@@ -777,7 +777,7 @@ def deliver_job_end(
             return False, "deliveries stopped; end kept in job directory"
         if cut_off:
             write_atomic(job_dir / "cut_off", json.dumps({"at": at, "why": cut_off}) + "\n")
-        deposit(session_id, msg)
+        deposit(session_id, msg | {"status": status_in(job_dir)})
         if (job_dir / "told").exists():
             remove_message(session_id, msg["id"], raw_session)
             return False, "already shown"
@@ -1032,7 +1032,7 @@ def mail_again(
     else:
         why = cut_off_reason(job_dir, meta, boot)
         msg = job_cut_off_message(name, meta, why, msg_id, at)
-    deposit(target, msg)
+    deposit(target, msg | {"status": status_in(job_dir)})
     write_mailed(job_dir, target, msg_id, at, cut_off=why)
     if wake_fn is not None and not is_stopped():
         wake_fn(target, agent, msg)

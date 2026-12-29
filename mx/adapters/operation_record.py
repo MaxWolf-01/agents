@@ -21,8 +21,8 @@ Beside the records, `ids/<an id>` holds the id that one leads to: a context's it
 pickup joined to another the other's. `ids/<a code>` holds the id of the session it was given to, given up since or not,
 and a line for each where two machines gave it to two.
 It is written before the record it leads to, so what a process that dies in between leaves is finished at the next prompt.
-`away/<a session's id>.json` says which other machine has a session, and `claims/<a session's id>.json` which machine is
-still to hear that this one has it (`gone_to`, `Claim`).
+`away/<a session's id>.json` says which other machine has a session, and `claims/<a session's id>:<a machine>.json` that
+this machine is still to hear that this one has it (`gone_to`, `Claim`).
 A reader fills in the fields a record lacks, and a writer keeps those it does not know, since sessions that run an older
 mx and a newer one share the directory. So a field keeps its shape for good, and what needs another is a new field.
 
@@ -562,7 +562,7 @@ class Claim:
 
 
 def machine() -> str:
-    """This one, `user@host`, as `hosts targets` lists it. MX_MACHINE says it where a machine goes by another name."""
+    """This one, `user@host`, as `hosts targets` lists it. MX_MACHINE says it in a check, which has several on one host."""
     return os.environ.get("MX_MACHINE") or f"{pwd.getpwuid(os.getuid()).pw_name}@{host()}"
 
 
@@ -608,7 +608,7 @@ def stays(context: str) -> None:
 
 def claim(id: str, to: str, moves: int) -> None:
     if to != machine():
-        written(records() / "claims" / f"{id}.json", json.dumps({"to": to, "moves": moves}))
+        written(records() / "claims" / f"{id}:{to}.json", json.dumps({"session": id, "to": to, "moves": moves}))
 
 
 def claims() -> list[Claim]:
@@ -616,16 +616,15 @@ def claims() -> list[Claim]:
     for path in sorted((records() / "claims").glob("*.json")):
         try:
             said = json.loads(path.read_text())
-            found.append(Claim(path.stem, str(said["to"]), int(said["moves"])))
+            found.append(Claim(str(said["session"]), str(said["to"]), int(said["moves"])))
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return found
 
 
-def claim_heard(id: str, moves: int) -> None:
-    for held in claims():
-        if held.session == id and held.moves <= moves:
-            (records() / "claims" / f"{id}.json").unlink(missing_ok=True)
+def claim_heard(id: str, by: str, moves: int) -> None:
+    if any((held.session, held.to) == (id, by) and held.moves <= moves for held in claims()):
+        (records() / "claims" / f"{id}:{by}.json").unlink(missing_ok=True)
 
 
 # ---- every machine's -------------------------------------------------------------------

@@ -290,6 +290,7 @@
 set -uo pipefail
 # The environment run and call hand their command: the one this script was started in, which the kernel keeps as it was.
 [[ ${1-} != @(run|call) ]] || mapfile -d '' -t caller_env < "/proc/$$/environ"
+asked_by=${MX_ASKED_BY-}
 unset MX_ASKED_BY  # else a tmux server that starts here has it for good, and every job in it
 
 self=${BASH_SOURCE[0]}
@@ -669,7 +670,7 @@ cmd_tell() {
     runner=$(metaval pid "$meta")
     ends_in "$ANSWER_WAIT"
     await_answer "$ends"
-    learn_agent && [ -n "$agent" ]
+    learn_agent env MX_ASKED_BY="$asked_by" && [ -n "$agent" ]
 }
 
 # Starts learn_agent, as `asked`, whose answer is waited for until `answer_by`.

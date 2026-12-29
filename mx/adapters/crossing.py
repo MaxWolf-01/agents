@@ -6,10 +6,11 @@ So each machine keeps what it owes another, in files:
     links/out/<session id>/      messages for a session another machine has (`mailbox.box`), each kept until that machine
                                  has it on its disk
     links/jobs/<job id>.json     a job elsewhere whose end a session waits for:
-                                 {"id", "job", "machine", "session", "state": "waits|told", "silent": bool, "status": str, "at": float}
+                                 {"id", "job", "machine", "session", "state": "waits|told", "silent": bool, "status": str, "at": float};
+                                 its id is one of this machine's until the other says the job's own (`asked_for`)
     links/shown/<digest>         the end of a job elsewhere that a session was shown: {"session", "machine", "jobs", "status"},
                                  `jobs` being the words before the status line, the job's name among them
-    sessions/claims/<id>.json    that this machine has a session, which another is still to hear
+    sessions/claims/             that this machine has a session, which another is still to hear (`operation_record.claim`)
 
 `owed` reads what is owed to whom, and `link.py` holds a line to each machine for as long as there is any.
 Each line is one JSON object with one key, and one whose key is not known is passed over, so that an old and a new mx can talk:
@@ -19,9 +20,9 @@ Each line is one JSON object with one key, and one whose key is not known is pas
     expect    {"id", "job", "session", "machine"}       a job runs, or ran, whose end that session is to hear
     expecting {"id"}                                    and the other has written it down
     seen      {"id", "session", "machine", "jobs", "status"}   that session was shown that end
-    put       {"session", "message", "status"}          a message for that session
+    put       {"session", "message"}                    a message for that session
     got       {"id"}                                    and the other has it, or that end, on its disk
-    moved     {"session", "at", "moves"}                the session is on neither end of this line, but there
+    moved     {"session", "at", "moves"}                the session is on neither end of this line, but there; `noted` answers it
     over      {"id"}                                    nothing more will be told of that job
     owes      bool                                      whether the one who says it still owes or awaits anything
     again     {}                                        deliveries were stopped here and go on: say it all once more
@@ -100,6 +101,24 @@ def marks() -> list[dict]:
     return [said | {"id": path.name} for path in sorted(shown_root().glob("[!.]*")) if (said := loaded(path))]
 
 
+def asked_id(on: str, job: str) -> str:
+    return "asked." + hashlib.sha256(f"{job}@{on}".encode()).hexdigest()[:16]
+
+
+def asked_for(session: str, on: str, job: str) -> None:
+    """A session here has started that job there, or may have, and that machine has yet to say so."""
+    keep({"id": asked_id(on, job), "job": job, "machine": on, "session": session, "state": "waits", "silent": False, "status": "", "at": time.time()})
+
+
+def said_there(on: str, job: str) -> bool:
+    """The other machine has spoken of a job, which goes by its own id from now; whether its silence was told before."""
+    if not (entry := entry_of(asked_id(on, job))):
+        return False
+    mailbox.remove_job_mail(entry["session"], entry["id"])
+    drop(entry["id"])
+    return entry["silent"]
+
+
 def was_shown(session: str, on: str, job: str, status: str) -> bool:
     return bool(status) and any((end["session"], end["machine"], end["status"]) == (session, on, status) and job in end["jobs"] for end in marks())
 
@@ -108,11 +127,13 @@ def shown(session: str, on: str, jobs: list[str], status: str) -> None:
     """The session has been shown that end of a job, so no message tells it, come or still to come."""
     session = mailbox.resolve_session(session)
     if on == machine():
-        for job, run in ((job, run) for job in jobs if JOB.fullmatch(job) for run in (mailbox.jobs_root() / job, mailbox.jobs_root() / job / "prev")):
-            if mailbox.status_in(run) == status and (meta := mailbox.parse_meta(run / "meta")):
-                mailbox.write_atomic(run / "told", "told\n")
-                mailbox.remove_job_mail(session, mailbox.job_id_for(job, meta))
-        return
+        for job in filter(JOB.fullmatch, jobs):
+            for run in (mailbox.jobs_root() / job, mailbox.jobs_root() / job / "prev"):
+                if mailbox.status_in(run) == status and (meta := mailbox.parse_meta(run / "meta")):
+                    mailbox.write_atomic(run / "told", "told\n")
+                    mailbox.remove_job_mail(session, mailbox.job_id_for(job, meta))
+        if not ((record := record_in(records(), session)) and record["machine"]["moves"]):
+            return  # it has never been elsewhere, so no message of that end can still come from there
     with mailbox.locked_dir(shown_root()):
         said = json.dumps({"session": session, "machine": on, "jobs": jobs, "status": status})
         mailbox.write_atomic(shown_root() / hashlib.sha256(said.encode()).hexdigest(), said)
@@ -161,10 +182,9 @@ class Owed:
 
 def owed() -> dict[str, Owed]:
     """What is owed, by the machine it is owed to."""
-    mailbox.settle()
     found: defaultdict[str, Owed] = defaultdict(Owed)
     for held in claims():
-        if is_here(held.session):
+        if (away := gone_to(held.session)) and away.at != held.to or is_here(held.session):
             found[held.to].claims.append(held)
     for entry in awaited():
         if entry["state"] == "waits":
@@ -204,6 +224,7 @@ def start_links(peers: set[str] | None = None) -> None:
     """Have a link held to each machine something is owed to, or to those of `peers`."""
     if mailbox.is_stopped():
         return
+    mailbox.settle()
     for peer in owed():
         if peers is None or peer in peers:
             started("keep", peer)
@@ -215,19 +236,24 @@ def started(*args: str) -> None:
                      start_new_session=True, cwd="/")
 
 
+def link_file(peer: str) -> Path:
+    return state() / "links" / "peers" / peer
+
+
 def link_state(peer: str) -> dict:
     """What the process that holds the link to a machine says of it; nothing where none does, or it has not said yet."""
-    with contextlib.suppress(OSError, ValueError, KeyError):
-        said = json.loads((state() / "links" / "peers" / peer).read_text())
-        if began(said["pid"]) == said["began"]:
-            return said
-    return {}
+    said = loaded(link_file(peer)) or {}
+    return said if said and began(said["pid"]) == said["began"] else {}
 
 
 def links() -> list[dict]:
-    """The links held now, for `job mail`."""
-    peers = sorted(path.name for path in (state() / "links" / "peers").glob("*"))
-    return [{"machine": peer, "state": said["state"], "since": mailbox.iso(said["since"]), "why": said["why"]} for peer in peers if (said := link_state(peer))]
+    """The links held now, and those that broke with something still owed, for `job mail`."""
+    found = []
+    for path in sorted(link_file("").glob("*")):
+        said = link_state(path.name) or loaded(path) or {}
+        if said and (link_state(path.name) or said["state"] == "broken" and path.name in owed()):
+            found.append({"machine": path.name, "state": said["state"], "since": mailbox.iso(said["since"]), "why": said["why"]})
+    return found
 
 
 # ---- one end of a link ---------------------------------------------------------
@@ -242,6 +268,7 @@ class Side:
         self.known: set[str] = set()  # the sessions here that the peer has written down as such
         self.strays: set[str] = set()  # the sessions the peer has something for that are not here
         self.asked: set[str] = set()  # the jobs here that the peer waits for
+        self.awaits: set[str] = set()  # those there that the peer knows are waited for here
         self.ran: set[str] | None = None  # those that ran at the last look
         self.swept: set[str] = set()  # those whose end is in the mail, where they have one
         self.owes: bool | None = None  # what this end last said of itself
@@ -264,8 +291,14 @@ class Side:
             # It has asked the peer for one more job since, and hearing of the session has the peer look for that.
             self.known.discard(session)
             self.said = {what for what in self.said if what[:2] != ("here", session)}
-        for session, moves, jobs in self.sessions(mine):
-            if self.first("here", session, moves, *jobs):
+        for session in sorted({claim.session for claim in mine.claims}):
+            if (away := gone_to(session)) and self.first("moved", session, away):
+                out.append({"moved": {"session": session, "at": away.at, "moves": away.moves}})
+        here = self.sessions(mine)
+        self.awaits &= {id for _, _, jobs in here for id in jobs}
+        for session, moves, jobs in here:
+            if self.first("here", session, moves) or set(jobs) - self.awaits:
+                self.awaits |= set(jobs)
                 out.append({"here": {"session": session, "ids": [session, *given_up(records()).get(session, ())], "moves": moves, "jobs": jobs}})
         for job in mine.running:
             if self.first("job", job["id"]):
@@ -278,7 +311,7 @@ class Side:
                 out.append({"seen": end})
         for path, msg in mine.mail:
             if self.first("mail", msg["id"]):
-                out.append({"put": {"session": path.parent.name, "message": from_here(msg), "status": status_of(msg)}})
+                out.append({"put": {"session": path.parent.name, "message": from_here(msg)}})
         for session in sorted(self.strays):
             out += self.whereabouts(session)
         for id in sorted(self.asked - {job["id"] for job in mine.running} - {mailbox.job_id_of(msg["id"]) for _, msg in mine.mail}):
@@ -291,6 +324,7 @@ class Side:
 
     def owed(self) -> Owed:
         """What is owed to the peer, once the end of each runner that is gone since the last look has been put in the mail."""
+        mailbox.settle()
         mine = owed().get(self.peer, Owed())
         gone = ((self.ran or set()) | self.asked) - {job["id"] for job in mine.running} - self.swept
         if self.ran is None or gone:
@@ -305,7 +339,7 @@ class Side:
         jobs = defaultdict(list)
         for entry in mine.awaited:
             jobs[mailbox.resolve_session(entry["session"])].append(entry["id"])
-        held = {id: record_in(records(), id) for id in (*jobs, *(claim.session for claim in mine.claims))}
+        held = {id: record_in(records(), id) for id in (*jobs, *(claim.session for claim in mine.claims if is_here(claim.session)))}
         return [(id, record["machine"]["moves"], jobs[id]) for id, record in held.items() if record]
 
     def first(self, *what: object) -> bool:
@@ -331,7 +365,10 @@ class Side:
 
     def here(self, said: dict) -> list[dict]:
         for id in {mailbox.resolve_session(id) for id in (said["session"], *said["ids"])}:
-            let_go_to(id, self.peer, said["moves"])
+            known = gone_to(id)
+            # Of two that took it over at once, every machine has to call the same one its holder, as `newness` does.
+            if not known or (known.moves, known.at.partition("@")[2]) <= (said["moves"], self.peer.partition("@")[2]):
+                let_go_to(id, self.peer, said["moves"])
         self.asked |= set(said["jobs"])
         self.ran = None  # one it asked for may have come and gone unseen
         self.to_say_again()
@@ -342,7 +379,7 @@ class Side:
         self.said = {what for what in self.said if what[0] == "here"}
 
     def noted(self, said: dict) -> None:
-        claim_heard(said["session"], said["moves"])
+        claim_heard(said["session"], self.peer, said["moves"])
         self.known.add(said["session"])
 
     def expect(self, said: dict) -> list[dict]:
@@ -350,13 +387,17 @@ class Side:
             if not is_here(session := mailbox.resolve_session(said["session"])):
                 self.strays.add(session)
                 return []
+            self.awaits.add(said["id"])
+            silent = said_there(said["machine"], said["job"])
             if not entry_of(said["id"]):
-                keep({**{name: said[name] for name in ("id", "job", "machine")}, "session": session, "state": "waits", "silent": False,
+                keep({**{name: said[name] for name in ("id", "job", "machine")}, "session": session, "state": "waits", "silent": silent,
                       "status": "", "at": time.time()})
         return [{"expecting": {"id": said["id"]}}]
 
     def expecting(self, said: dict) -> None:
-        if (entry := entry_of(said["id"])) and gone_to(mailbox.resolve_session(entry["session"])):
+        if not (entry := entry_of(said["id"])):
+            self.asked.add(said["id"])
+        elif gone_to(mailbox.resolve_session(entry["session"])):
             drop(entry["id"])
 
     def seen(self, said: dict) -> list[dict]:
@@ -373,12 +414,13 @@ class Side:
             self.strays.add(session)
             return []
         msg = said["message"]
-        if self.taken(session, msg, said["status"]) and msg["wake"]:
+        if self.taken(session, msg) and msg["wake"]:
             self.wake(session, msg["id"])
         return [{"got": {"id": msg["id"]}}]
 
-    def taken(self, session: str, msg: dict, status: str) -> bool:
+    def taken(self, session: str, msg: dict) -> bool:
         """Whether the message is put in the session's mailbox: not where the session has been told or shown that end."""
+        status = msg.get("status", "")
         job_id, job, again = mailbox.job_id_of(msg["id"]), mailbox.job_name_of(msg), mailbox.is_again(msg["id"])
         ended = bool(job) and not mailbox.is_reminder(msg["id"])
         with mailbox.locked_dir(shown_root()):
@@ -390,6 +432,7 @@ class Side:
                 msg["wake"] = msg["wake"] and not (started and msg["at"] < started)
                 mailbox.deposit(session, msg)
             if ended:
+                said_there(msg["machine"], job)
                 keep({"id": job_id, "job": job, "machine": msg["machine"], "session": session, "state": "told", "silent": False,
                       "status": status, "at": time.time()})
         return not on_screen
@@ -416,9 +459,10 @@ class Side:
                 mailbox.remove_message(path.parent.name, msg["id"])
                 drop(mailbox.job_id_of(msg["id"]))  # the session may bring the message back unread
 
-    def moved(self, said: dict) -> None:
+    def moved(self, said: dict) -> list[dict]:
         if let_go_to(mailbox.resolve_session(said["session"]), said["at"], said["moves"]):
             self.to_say_again()
+        return [{"noted": {"session": said["session"], "moves": said["moves"]}}]
 
     def over(self, said: dict) -> None:
         if (entry := entry_of(said["id"])) and entry["state"] == "waits":
@@ -440,14 +484,6 @@ def from_here(msg: dict) -> dict:
     job = mailbox.job_name_of(msg)
     placed = {part: msg[part].replace(f"Job {job} ", f"Job {job} on {machine()} ", 1) for part in ("subject", "body")} if job else {}
     return msg | placed | {"machine": machine()}
-
-
-def status_of(msg: dict) -> str:
-    """The status line of the ended job a message is of."""
-    if "machine" in msg:
-        return (entry_of(mailbox.job_id_of(msg["id"])) or {}).get("status", "")
-    run = mailbox.run_of(mailbox.jobs_root(), msg)
-    return mailbox.status_in(run) if run else ""
 
 
 def tell_silent(peer: str, wake: Wake) -> None:

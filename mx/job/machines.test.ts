@@ -36,7 +36,7 @@ class Stage implements World {
   session = () => "the-session";
   /** The address of the session that asks, nothing for one no message reaches. */
   address = "";
-  asks = (m: string, start: boolean) => (this.address && this.did.push(`${start ? "links" : "claims"} ${m}`), this.address);
+  asks = (m: string, waitsFor?: string) => (this.address && this.did.push(waitsFor === undefined ? `claims ${m}` : `links ${m} for ${waitsFor || "no job"}`), this.address);
   shown = (printed: string, by: string) => void this.did.push(`shown by ${by}: ${printed}`);
   did: string[] = [];
   known = (m: string) => this.facts.get(m);
@@ -231,7 +231,7 @@ test("a run on another machine tells it which session asks, and promises the mes
   stage.address = "address";
   await job(stage, "run", "build", "--on", "pc", "--", "make");
   expect(stage.asked).toEqual([[PC, "run", "the-session", "address", "run", "build", "--", "make"]]);
-  expect(stage.did).toEqual(["claims agent@pc", "asked", "links agent@pc"]);
+  expect(stage.did).toEqual(["claims agent@pc", "asked", "links agent@pc for build"]);
   expect(stage.said).toBe(`${STARTED_THERE}a message will say when it ends, go on\n`);
 });
 
@@ -240,13 +240,16 @@ test("a machine whose mx sends no message promises none", async () => {
   stage.address = "address";
   await job(stage, "run", "build", "--on", "pc", "--", "make");
   expect(stage.said).toStartWith(`${STARTED_THERE}no message will say when it ends, since the mx there cannot send one here yet: \`job wait build\``);
+  expect(stage.did.at(-1)).toBe("links agent@pc for no job");
 });
 
-test("a run whose line was lost has its end brought all the same, where it did start", async () => {
-  const stage = new Stage({ [PC]: { jobs: {}, answers: () => DROPPED("") } });
-  stage.address = "address";
-  expect(await job(stage, "run", "build", "--on", "pc", "--", "make")).toBe(69);
-  expect(stage.did).toEqual(["claims agent@pc", "links agent@pc"]);
+test("a run whose line was lost is waited for where it may have started, and not where the machine never answered", async () => {
+  for (const [said, job_] of [[DROPPED(""), "build"], [{ ...DROPPED(""), reached: false }, "no job"]] as const) {
+    const stage = new Stage({ [PC]: { jobs: {}, answers: () => said } });
+    stage.address = "address";
+    expect(await job(stage, "run", "build", "--on", "pc", "--", "make")).toBe(69);
+    expect(stage.did).toEqual(["claims agent@pc", `links agent@pc for ${job_}`]);
+  }
 });
 
 test("an end that is printed counts as shown, and a job that runs does not", async () => {
@@ -287,6 +290,13 @@ test("a call's output past 10000 characters is a file here", async () => {
   expect(stage.kept!.toString()).toBe("é".repeat(10_001));
 });
 
+test("the end of another job in a call's output counts as shown", async () => {
+  const other = `lint done on agent@ci  ${ENDED.status}\n`;
+  const stage = new Stage({ [PC]: calling({ ...ENDED, log: other }, 1) });
+  await job(stage, "call", "build", "--on", "pc", "--", "job", "wait", "lint");
+  expect(stage.did).toEqual([`shown by out: ${other}`]);
+});
+
 test("a call still running past its window is left running, as is one that asks in its pane", async () => {
   const stage = new Stage({ [PC]: calling({ probe: "", log: "a" }, 5) });
   expect(await job(stage, "call", "build", "--on", "pc", "--within", "2", "--", "make")).toBe(0);
@@ -298,7 +308,7 @@ test("a call still running past its window is left running, as is one that asks 
     [stage.address, stage.did] = ["address", []];
     await job(stage, "call", "build", "--on", "pc", "--within", "2", "--", "make");
     expect(stage.said).toEndWith(`ends it, and ${promise}\n`);
-    expect(stage.did).toEqual(["claims agent@pc", "links agent@pc"]);
+    expect(stage.did).toEqual(["claims agent@pc", `links agent@pc for ${code ? "no job" : "build"}`]);
   }
   stage.address = "";
   stage.machines[PC] = calling({ probe: "", tty: "1" }, 5);
