@@ -34,6 +34,7 @@ from pathlib import Path
 import pytest
 from hypothesis import given, settings, strategies as st
 
+import base_harness
 import session_page
 from session_checks import (
     ACCOUNT_VARIABLE, DRAWN, SESSION, TURN_ANCHOR, anchors, answered_rows, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
@@ -842,7 +843,12 @@ def test_the_session_id_copies_whole_from_the_meta_line(worked_example: Path, tr
     assert f'data-copy="{SESSION}"' in button and button.endswith(f">{SESSION[:8]}</button>")
 
 
-@pytest.mark.parametrize("origin, named", [("", SESSION), ("b52e7d10-9a3c-4f68-8e17-3c9b2a5d4e81",) * 2], ids=["in a session", "in a subagent"])
+SPAWNER = "b52e7d10-9a3c-4f68-8e17-3c9b2a5d4e81"
+
+
+@pytest.mark.parametrize("origin, named", [("", SESSION), (f'{{"base": "claude", "pid": 7, "session": "{SPAWNER}"}}', SPAWNER), (SPAWNER, SPAWNER),
+                                           ('{"base": "pi", "pid": 7, "session": ""}', SESSION)],
+                         ids=["in a session", "in a subagent", "in a subagent an older mx started", "in a subagent of a session with no id"])
 def test_a_page_made_here_names_the_session_its_reader_resumes_and_the_command_that_does(
     origin: str, named: str, registry: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
@@ -922,6 +928,16 @@ def test_the_short_name_shows_in_the_bar_where_the_registry_has_the_session(
     assert name() == "agents-10"
     shown = elements(render_session(worked_example, transcript, now=NOW), "session-name")
     assert text_of(shown["session-name"]) == "agents-10", "the page shows the name the view holds"
+
+
+def test_the_bar_shows_what_mx_calls_the_session_and_its_contexts_id_until_it_has_a_record(
+    worked_example: Path, transcript: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "own-state"))
+    shown = lambda: text_of(elements(render_session(worked_example, transcript, now=NOW), "session-id")["session-id"])
+    assert shown() == SESSION[:8]
+    base_harness.save(base_harness.DEFAULTS | {"id": "k7m4xffffffffff2", "code": "k7m4", "contexts": [{"id": SESSION, "harness": "claude", "since": 0, "why": "new"}]})
+    assert shown() == "k7m4"
 
 
 

@@ -94,6 +94,7 @@ def test_a_pages_rounds_carry_what_made_each_and_his_words_on_it(machine: Path, 
         machine, {1: (2, link), 2: (4, link), 3: (6, link), 4: (8, "Merged.")},
         says(1, "draw the plan"), {"type": "user", "isMeta": True, "timestamp": at(1), "message": {"content": "Base directory: /p/mx/1.2.5/skills/show"}},
         call(1.5, "Write", "claude-opus-5-5", "medium", file_path=page), says(3, "too crammed"), says(3.1, "Job lint ended with exit 0 after 20 s: `x`."),
+        says(3.2, "Job lint lost its runner after 20 s, so nothing will tell how it ends: `x`."),
         says(5, "and the colours?"), call(5.5, "Bash", command=f"sed -i s/a/b/ {page} && cold-read {page}"), says(7, "yes, that one"))
     (tmp_path / "runs.jsonl").write_text(json.dumps(run("cold-read", 5.51, about=page)) + "\nnot json\n{\"id\"{}\n")
     record = shown.joined(DAY)
@@ -349,8 +350,8 @@ def test_a_trials_sides_are_held_against_each_other_by_his_remarks_and_what_he_s
     assert {t.name[-6]: t.tried for t in things} == {name: {"page-reader": sides[name]} if name in sides else {} for name in replies}
     lines = told(things, "page-reader").splitlines()
     assert lines[1].split() == ["ten-questions", "2", "1.50", "1.50", "50%", "9%-91%", "100%"] and lines[3].startswith("not on record")
-    assert lines[-2:] == ["ten-questions less strike-test: his remarks on a page -1.00, 95% interval -3.19 to +1.19",
-                          "ten-questions less strike-test: he sent back +0 points, 95% interval -98 to +98"]
+    assert lines[-2:] == ["ten-questions less strike-test: the user's remarks on a page -1.00, 95% interval -3.19 to +1.19",
+                          "ten-questions less strike-test: the user sent back +0 points, 95% interval -98 to +98"]
     assert "less" not in told(things, "model")
 
 

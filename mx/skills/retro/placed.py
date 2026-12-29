@@ -2,7 +2,7 @@
 `~/.cache/retro/`, and `retro_run.py --stages-only` runs there with that tree's copy of this host's home bound over the
 home's own path, so every path a prompt, a digest or a report names is the one it has here.
 
-The tree holds the run directory, a clone of each repo the stages read, so nothing ignored or untracked, max's comments
+The tree holds the run directory, a clone of each repo the stages read, so nothing ignored or untracked, the user's comments
 on the report's page, the seed, and this mx.
 It is removed once the run directory is back, with the profile the stages kept their transcripts in.
 
@@ -61,7 +61,9 @@ export MODEL_RUNS_LOG=${MODEL_RUNS_LOG:-$HOME/logs/agent/runs.jsonl}
 HOME=$home bwrap --die-with-parent --dev-bind / / --bind "$PWD$home" "$home" --chdir "$home" "$PWD/$1" "${@:2}" 9>&-
 echo $? > status
 """
-CLEAR = f'mkdir -p -m 700 ~/{TREES} ~/{KEPT} && mkdir -p ~/{KEPT}/mx && cd ~/{TREES} && rm -rf -- "$1"-[0-9]* && mkdir "$2" "$2/mx"'
+# A run's name (`retro_decisions.RUN_NAME`) as a glob: a repo's own name may go on with a digit, as `web-2` beside `web`.
+OF_A_RUN = "[0-9]" * 4 + "-[0-9][0-9]-[0-9][0-9]T" + "[0-9]" * 6 + "Z"
+CLEAR = f'mkdir -p -m 700 ~/{TREES} ~/{KEPT} && mkdir -p ~/{KEPT}/mx && cd ~/{TREES} && rm -rf -- "$1"-{OF_A_RUN} && mkdir "$2" "$2/mx"'
 # A line for each copy of a repo there: its path in the home, then its refs' objects and a sample of its commits, dense
 # among the newest, so that a copy whose tips are unknown here still shows how far back the two agree.
 LIST = fr"""cd && shopt -s dotglob && for copy in {KEPT}/*.git repos/dispatch/*.git; do

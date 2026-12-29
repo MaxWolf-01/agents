@@ -27,6 +27,7 @@ from pathlib import Path
 import base_harness
 from installed import mx_at
 
+REFUSED = 5  # the status of a run whose prompt a hook refused
 KEPT = 2048  # bytes of each output a line without a result holds
 # The values `report` uses for the fields a line lacks.
 BLANK = {"at": "", "site": "", "repo": "", "ticket": "", "axis": "", "model": "", "effort": "", "session": None, "duration_s": 0, "end": ""}
@@ -51,7 +52,7 @@ class Conclusion:
             return self.printed
         if as_json:
             return compact(self.result) + "\n"
-        return (self.result.get("result") or "").removesuffix("\n") + "\n"
+        return "" if self.result.get("subtype") == "refused" else (self.result.get("result") or "").removesuffix("\n") + "\n"
 
 
 def concluded(known: dict, status: int, ended: str, stdout: str, stderr: str, log: Iterable[str]) -> Conclusion:
@@ -64,18 +65,24 @@ def concluded(known: dict, status: int, ended: str, stdout: str, stderr: str, lo
         says.append(traceback.format_exc().rstrip())
         reading = base_harness.Reading()
     says += reading.says
+    if reading.refused:
+        says.append(reading.refused)
     stdout = stdout if reading.events is None else reading.events
     events = list(objects(stdout.split("\n")))
     result = next((event for event in reversed(events) if event.get("type") == "result"), None)
+    if result and reading.refused:
+        result |= {"subtype": "refused", "is_error": True, "result": "", "error": reading.refused}
     printed = "".join(f"{text}\n" for text in stdout.removesuffix("\n").split("\n") if stdout and not text.startswith('{"type":'))
     try:
-        line = share_of(line_of(known, status, ended, events, result or {}, reading.logged), log)
+        line = share_of(line_of(known, status, ended, events, result or {}, reading.logged), log, own_cost(events))
         if result is None:
             line["printed"] = {"stdout": end_of(printed), "stderr": end_of(stderr)}
+        else:
+            result["cost_usd"] = line["cost_usd"]
     except Exception as why:
         says.append(f"no line written for this run of {known['site']}: {type(why).__name__}: {why}")
         line = None
-    return Conclusion(line, tuple(says), result, printed, status_of(status, ended, result is not None, reading.exit))
+    return Conclusion(line, tuple(says), result, printed, status_of(status, ended, result is not None, reading))
 
 
 def line_of(known: dict, status: int, ended: str, events: list[dict], result: dict, logged: dict) -> dict:
@@ -91,6 +98,7 @@ def line_of(known: dict, status: int, ended: str, events: list[dict], result: di
     line = {
         **{field: known[field] for field in ("id", "at", "site", "repo", "ticket", "axis")},
         "attempt": int(known["attempt"]) if known["attempt"] else None,
+        **{field: known[field] or None for field in ("kind", "because")},
         **{field: known[field] for field in ("range", "host", "model", "effort", "mx", "about")},
         "tried": dict([known["tried"].split("=", 1)]) if known["tried"] else None,
         "session": result.get("session_id") or init.get("session_id"),
@@ -106,12 +114,20 @@ def line_of(known: dict, status: int, ended: str, events: list[dict], result: di
     return line | logged | {"tokens": line["tokens"] | logged.get("tokens", {})}
 
 
-def share_of(line: dict, log: Iterable[str]) -> dict:
+def own_cost(events: list[dict]) -> float | None:
+    """What the run cost by the usage of each of its results; None where they do not say."""
+    used = [event["model_usage_since_last_result"] for event in events if event.get("type") == "result" and event.get("model_usage_since_last_result")]
+    return sum(model["costUSD"] for models in used for model in models.values()) if used else None
+
+
+def share_of(line: dict, log: Iterable[str], own: float | None) -> dict:
     """The line with cost_usd and api_s cut down to this run's share of the session's running totals, which is what
-    claude reports for a resumed session: the totals less those on the session's last line that has them."""
+    claude reports for a resumed session: the totals less those on the session's last line that has them. On the first
+    line of a session the cost is the run's `own`, since a fork's total can hold what the session it came from had cost."""
     session, before = line["session"], (0, 0)
-    for earlier in objects(text for text in log if session and session in text):
-        if earlier.get("session") == session and total_of(earlier)[0] is not None:
+    lines = [earlier for earlier in objects(text for text in log if session and session in text) if earlier.get("session") == session]
+    for earlier in lines:
+        if total_of(earlier)[0] is not None:
             before = total_of(earlier)
 
     def share(total: float | None, earlier: float | None) -> float | None:
@@ -119,7 +135,8 @@ def share_of(line: dict, log: Iterable[str]) -> dict:
             return None
         return total if total < (earlier or 0) else rounded(total - (earlier or 0), 7)
 
-    return line | {"cost_usd": share(line["cost_usd"], before[0]), "api_s": share(line["api_s"], before[1]),
+    cost = share(line["cost_usd"], before[0]) if lines or own is None else rounded(own, 7)
+    return line | {"cost_usd": cost, "api_s": share(line["api_s"], before[1]),
                    "session_cost_usd": line["cost_usd"], "session_api_s": line["api_s"]}
 
 
@@ -128,11 +145,10 @@ def total_of(line: dict) -> tuple[float | None, float | None]:
     return (line["session_cost_usd"], line.get("session_api_s")) if "session_cost_usd" in line else (line.get("cost_usd"), line.get("api_s"))
 
 
-def status_of(status: int, ended: str, answered: bool, read: int) -> int:
-    """`read` is the status its adapter gives a run the base harness ended with 0."""
+def status_of(status: int, ended: str, answered: bool, reading: base_harness.Reading) -> int:
     if ended:
         return {"stopped": 143, "timeout": 124}[ended]
-    return status or (read if answered else 1)
+    return REFUSED if reading.refused else status or (reading.exit if answered else 1)
 
 
 def repo_of(git_dir: str) -> str:
@@ -236,6 +252,7 @@ def finish(log: str, stdout: str, stderr: str, status: str, ended: str, started:
     says = []
     try:
         Path(log).parent.mkdir(parents=True, exist_ok=True)
+        end_line(log)
         with open(log, "a+", errors="replace") as lines:
             lines.seek(0)
             log_before = list(lines)
@@ -262,7 +279,18 @@ def print_report(log: str, since: str, repo: str, site: str, as_json: str) -> No
     write(compact(rows) + "\n" if as_json else tables(rows))
 
 
+def end_line(log: str) -> None:
+    """End the log's last line where a full disk or a kill cut it off, so the next line written is not joined to it."""
+    with open(log, "ab+") as lines:
+        if not lines.tell():
+            return
+        lines.seek(-1, os.SEEK_END)
+        if lines.read(1) != b"\n":
+            lines.write(b"\n")
+
+
 def print_lacking(log: str) -> None:
+    end_line(log)  # the lines go to its end
     sys.stdin.reconfigure(errors="replace")
     with open(log, errors="replace") as lines:
         write("".join(lacking(lines, sys.stdin)))

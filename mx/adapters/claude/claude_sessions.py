@@ -7,13 +7,13 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from base_harness import BackgroundSession, LiveSession, Session, State
-from looks import globbed, looked
+from looks import globbed, looked, once
 
 HOLDS = ("custom-title", "customTitle", "ai-title", "aiTitle", "sessionId", "procStart", "statusUpdatedAt", "waitingFor", "claude --resume", "claude agents")
 
 # What Claude Code's registry says of a session, as 2.1.354 writes it: `shell` is a turn that is over with a shell of
 # its own still running, and an entry has no status while Claude Code starts, when it loses the Enter of a prompt pasted
-# into it (2.1.316).
+# into it (2.1.316). Its `kind` calls a print-mode run interactive too, which its `entrypoint` tells apart.
 STATES: dict[str | None, State] = {None: "starting", "busy": "busy", "waiting": "waiting", "shell": "background"}
 
 
@@ -34,20 +34,25 @@ def registered(home: Path) -> Iterator[LiveSession]:
                           state=STATES.get(entry.get("status"), "idle"), updated=entry.get("updatedAt") or 0,
                           cwd=Path(entry["cwd"]) if entry.get("cwd") else None, pane=pane_of(entry),
                           changed=seconds(entry.get("statusUpdatedAt")), began=str(entry.get("procStart") or ""),
-                          since=seconds(entry.get("startedAt")), interactive=entry.get("kind", "interactive") == "interactive",
+                          since=seconds(entry.get("startedAt")), interactive=entry.get("kind", "interactive") == "interactive" and entry.get("entrypoint") != "sdk-cli",
                           window=str(entry.get("tmux") or "").rpartition(".")[0], waiting_for=str(entry.get("waitingFor") or ""))
 
 
 def registry_entries(home: Path) -> Iterator[dict]:
     """The registry's entries as Claude Code writes them."""
-    for path in sorted(globbed(registry(home), "*.json")):
-        looked(path)
-        try:
-            entry = json.loads(path.read_text())
-            _ = entry["sessionId"], int(entry["pid"])
-        except (OSError, ValueError, KeyError, TypeError):
-            continue  # half written, or gone since the glob
-        yield entry
+    for path in once((home, "registry"), lambda: sorted(globbed(registry(home), "*.json"))):
+        if entry := once((path, "registry entry"), lambda path=path: registry_entry(path)):
+            yield entry
+
+
+def registry_entry(path: Path) -> dict | None:
+    looked(path)
+    try:
+        entry = json.loads(path.read_text())
+        _ = entry["sessionId"], int(entry["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None  # half written, or gone since the glob
+    return entry
 
 
 def seconds(milliseconds: object) -> float | None:

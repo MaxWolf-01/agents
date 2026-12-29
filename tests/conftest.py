@@ -32,6 +32,17 @@ RUNTIME_DIR = Path(f"/run/user/{os.getuid()}")
 CONTAINED = ["bwrap", "--unshare-pid", "--die-with-parent", "--dev-bind", "/", "/", "--proc", "/proc",
              *(["--perms", "0700", "--tmpfs", str(RUNTIME_DIR)] if RUNTIME_DIR.is_dir() else []),
              "--setenv", "DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null"]
+OWN_LOCK = tempfile.NamedTemporaryFile(prefix="mx-type-")
+
+
+def contained() -> list[str]:
+    """CONTAINED, with a typing lock of this test process's own in place of the host's.
+    The host's is one file for everything a user runs, so a script typing into a pane would wait on every other script's typing, and on the host's own hub's.
+    A script run outside the namespace takes the host's, since only a namespace can put another in its place."""
+    from base_harness import LOCK  # imported here, so that a run that starts no script does not load the adapters
+
+    LOCK.touch()  # bwrap would make a missing one, read-only
+    return [*CONTAINED, "--bind", OWN_LOCK.name, str(LOCK)]
 
 
 def pytest_collect_file(file_path: Path, parent: pytest.Collector) -> pytest.Collector | None:
@@ -63,7 +74,7 @@ class Script(pytest.Item):
         scratch = tempfile.mkdtemp(prefix="t.", dir="/tmp")
         try:
             ran = self.browsed(scratch) if self.browses else subprocess.run(
-                [*([] if self.outside else CONTAINED), "env", f"TMPDIR={scratch}", "timeout", "-k", str(KILL_AFTER), str(SECONDS), *self.command],
+                [*([] if self.outside else contained()), "env", f"TMPDIR={scratch}", "timeout", "-k", str(KILL_AFTER), str(SECONDS), *self.command],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
@@ -83,7 +94,7 @@ class Script(pytest.Item):
     def browsed(self, scratch: str) -> subprocess.CompletedProcess[str]:
         try:
             ran = browsing.run(self.command, env=os.environ | {"TMPDIR": scratch, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null"},
-                               timeout=SECONDS, within=CONTAINED)
+                               timeout=SECONDS, within=contained())
         except subprocess.TimeoutExpired as late:
             ran = subprocess.CompletedProcess(self.command, 124, late.stdout, late.stderr)
         return subprocess.CompletedProcess(self.command, ran.returncode, ran.stdout + ran.stderr)

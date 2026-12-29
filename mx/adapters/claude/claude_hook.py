@@ -10,7 +10,14 @@ from claude_transcript import SENT
 HOLDS = (
     "CLAUDE_CODE_SESSION_ID", "hook_event_name", "tool_input", "transcript_path", "stop_hook_active", "last_assistant_message",
     "PostToolUseFailure", "permissionDecision", "permissionDecisionReason", "hookSpecificOutput", "additionalContext",
-    "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_PID", "CLAUDE_PLUGIN_DATA", "CLAUDE_ACCOUNT",
+    "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_PID", "CLAUDE_PLUGIN_DATA", "CLAUDE_ACCOUNT", "CLAUDECODE",
+)
+# What Claude Code sets in its shells for the session they belong to.
+SESSION_VARIABLES = (
+    "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "AI_AGENT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
 )
 
 
@@ -44,8 +51,11 @@ class Event:
         return tuple(Call(c.get("tool_use_id", ""), c.get("tool_name", ""), c.get("tool_input") or {},
                           str(c.get("error", "")) if failed else c.get("tool_response"), failed) for c in named)
 
-    def answer(self, context: str = "", shown: str = "", refuse: str = "") -> None:
+    def answer(self, context: str = "", shown: str = "", refuse: str = "", called: str = "") -> None:
         own = {"additionalContext": context} if context else {}
+        if refuse and self.kind == "prompt":
+            print(json.dumps({"decision": "block", "reason": refuse}))
+            return
         own |= {"permissionDecision": "deny", "permissionDecisionReason": refuse} if refuse else {}
         said = {"systemMessage": shown} if shown else {}
         said |= {"hookSpecificOutput": {"hookEventName": self.name, **own}} if own else {}

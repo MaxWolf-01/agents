@@ -30,7 +30,7 @@ CONF
     read -r -t 30 -u "$ready" _ || { fail "the fake notification service starts"; finish; }
 }
 
-# Also ends every notify holder still up under $XDG_RUNTIME_DIR, by the pid its key's file names.
+# Also ends every notify holder still up under $XDG_RUNTIME_DIR, by ending the notify-send its key's file names.
 fake_notifications_stop() {
     local held
     for held in "${XDG_RUNTIME_DIR:-/nonexistent}"/notify/*; do
@@ -49,8 +49,8 @@ shown() {
 # log, which tail follows by inotify; the deadline is the backstop for a count that never comes.
 await_shown() { # <count> <secs>
     local log tailer end=$((SECONDS + $2)) rc=1
-    # Following before the first count, so an event landing between the two is still heard.
-    exec {log}< <(exec tail -n 0 -f "$fake_notifications_log")
+    # Following from the log's size before the first count, so an event landing before tail has opened it is still heard.
+    exec {log}< <(exec tail -c "+$(($(stat -c %s "$fake_notifications_log") + 1))" -f "$fake_notifications_log")
     tailer=$!
     while :; do
         [ "$(shown | grep -c .)" -eq "$1" ] && { rc=0; break; }

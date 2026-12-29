@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import re
+import runpy
 import shlex
 import subprocess
 import sys
@@ -230,10 +231,18 @@ def test_the_session_is_the_base_harness_nearest_above(within: Callable[[dict], 
 
 
 def test_a_process_that_has_ended_has_none_above_it() -> None:
-    assert list(base_harness.above(int(Path("/proc/sys/kernel/pid_max").read_text()) + 1)) == []
+    assert list(base_harness.parents(int(Path("/proc/sys/kernel/pid_max").read_text()) + 1)) == []
+
+
+def test_a_command_run_for_another_has_that_ones_processes_above_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As `job` runs `session-message address` in a pane, for a caller that may have ended by then."""
+    monkeypatch.setenv("MX_ABOVE", f"{2**22 + 1} {os.getpid()}")  # the first past the highest pid Linux gives
+    assert [pid for pid, _ in base_harness.above()] == [os.getpid()]
+    assert os.getpid() not in [*base_harness.parents(os.getpid())]
 
 
 @pytest.mark.parametrize("args, printed", [(["-p", "hi"], True), (["--print=hi"], True), (["--prompt", "hi"], True),
+                                           (["--input-format", "stream-json", "--output-format", "stream-json"], True),
                                            ([], False), (["--prompt-interactive", "hi"], False)])
 def test_a_print_mode_run_is_told_by_agys_own_command_line(args: list[str], printed: bool) -> None:
     assert base_harness.ADAPTERS["agy"].prints(["agy", *args]) == printed
@@ -321,6 +330,8 @@ def test_agy_runs_each_hook_on_the_events_it_is_for() -> None:
         ("PostToolUse", "write_file|edit_file", ["write_hook.py"]),
         ("PostToolUse", "*", ["agy_live.sh"]),
         ("PostInvocation", None, ["agy_when.py", "turn-end", "stop_hook.py"]),
+        ("PreInvocation", None, ["record_hook.py"]),
+        ("PostInvocation", None, ["record_hook.py"]),
         ("Stop", None, ["end_hook.py"]),
         ("Stop", None, ["checkpoint.py", "ended"]),
     ], key=str)
@@ -387,6 +398,6 @@ def test_a_hook_is_not_run_on_an_event_that_is_not_its_own(tmp_path: Path, in_pr
 
 def test_a_file_of_the_users_is_given_whole_to_the_model(tmp_path: Path, in_process: Callable[..., subprocess.CompletedProcess]) -> None:
     (file := tmp_path / "private.md").write_text("the lamp is Ada's\n")
-    said = in_process(agy_also.main, str(file), stdin=json.dumps(payload("SessionStart")))
+    said = in_process(lambda: runpy.run_path(agy_also.__file__, run_name="__main__"), str(file), stdin=json.dumps(payload("SessionStart")))
     [step] = json.loads(said.stdout)["injectSteps"]
     assert step["systemMessage"]["systemMessage"].endswith("\n\nthe lamp is Ada's\n")

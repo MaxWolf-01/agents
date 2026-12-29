@@ -1,5 +1,6 @@
 """List the sessions on this host, the running and the recorded, with the command that resumes each."""
 
+import json
 import os
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
@@ -7,7 +8,7 @@ from pathlib import Path
 from typing import Literal
 
 from base_harness import claimed, holding, implementing
-from operation_hook import current, session_id
+from operation_hook import current, proc, session_id
 from operation_status import loaded_json, statuses
 from transcripts import loaded
 
@@ -116,9 +117,9 @@ def placed(session: LiveSession) -> LiveSession:
     if cwd and pane is not None:
         return session
     try:
-        cwd = cwd or Path(f"/proc/{session.pid}/cwd").readlink()
+        cwd = cwd or (proc(session.pid) / "cwd").readlink()
         if pane is None:
-            variables = Path(f"/proc/{session.pid}/environ").read_bytes().split(b"\0")
+            variables = (proc(session.pid) / "environ").read_bytes().split(b"\0")
             pane = next((v.removeprefix(b"TMUX_PANE=").decode() for v in variables if v.startswith(b"TMUX_PANE=")), "")
     except OSError:  # it has ended, or is another user's
         pass
@@ -128,7 +129,7 @@ def placed(session: LiveSession) -> LiveSession:
 def began(pid: int) -> str | None:
     """When the process started, which tells it from a later one given its pid; None once it has ended."""
     try:
-        return Path(f"/proc/{pid}/stat").read_text(errors="replace").rpartition(")")[2].split()[19]
+        return (proc(pid) / "stat").read_text(errors="replace").rpartition(")")[2].split()[19]
     except OSError:
         return None
 
@@ -155,4 +156,7 @@ def resume_command(session: str) -> str:
 
 def origin_session() -> str:
     """The session the reader of a page made here goes back to: the one that started this subagent, else this one."""
-    return os.environ.get("MX_ORIGIN_SESSION") or session_id()
+    origin = os.environ.get("MX_ORIGIN_SESSION", "")
+    if origin.startswith("{"):  # its address; an mx before it was one passes the bare id on
+        origin = json.loads(origin)["session"]
+    return origin or session_id()

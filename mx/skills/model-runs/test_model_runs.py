@@ -28,8 +28,9 @@ from pathlib import Path
 
 import pytest
 
+import base_harness
 from base_harness import Ask, Launch, Refused, launch
-from model_runs import Conclusion, concluded, lacking, repo_of, report
+from model_runs import Conclusion, concluded, end_line, lacking, repo_of, report
 
 SCRIPT = Path(__file__).resolve().parent / "model-runs"
 # A run on Claude Code and one on agy that ask for nothing the check is about.
@@ -86,7 +87,7 @@ def lines(where: Path) -> list[dict]:
 def ended(*events: dict, text: str = "", stderr: str = "", status: int = 0, cut_off: str = "", log: str = "", **known: object) -> Conclusion:
     """What model-runs makes of a run that printed `events` and then `text`."""
     asked = {"id": "1", "at": "2026-10-01T10:00:00Z", "duration_s": 4, "host": "far", "site": "worker", "model": "opus"}
-    return concluded(asked | dict.fromkeys(("repo", "ticket", "axis", "attempt", "range", "effort", "mx", "about", "tried"), "") | known,
+    return concluded(asked | dict.fromkeys(("repo", "ticket", "axis", "attempt", "kind", "because", "range", "effort", "mx", "about", "tried"), "") | known,
                      status, cut_off, stream(*events) + text, stderr, log.splitlines(keepends=True))
 
 
@@ -113,15 +114,15 @@ def test_a_run_leaves_one_line_with_what_claude_reported_and_prints_the_answer(t
     (tmp_path / "runs.jsonl").write_text(stream({"session": "sess-1", "session_cost_usd": 0.1, "session_api_s": 1}))
     fake_claude(tmp_path, stream(INIT, TURN_A, TURN_B, TURN_C, RESULT))
     done = model_runs(tmp_path, "run", "--site", "review", "--about", "page.html", "--tried", "page-reader=strike-test", "--mx", str(mx), "--axis", "tests", "--range", "a1b2c3d..e4f5a6b",
-                      "--timeout", "30", "--attempt", "2", *ON_CLAUDE, "--effort=medium", stdin="the prompt", cwd=tmp_path / "lamp-warm-preset")
+                      "--timeout", "30", "--attempt", "2", "--kind", "check", "--because=findings", *ON_CLAUDE, "--effort=medium", stdin="the prompt", cwd=tmp_path / "lamp-warm-preset")
     assert done.returncode == 0, done.stderr
     assert done.stdout == "The answer.\n", "the caller sees what the model answered"
     assert (tmp_path / "stdin").read_text() == "the prompt", "claude reads the caller's stdin"
     assert "--verbose\n--output-format\nstream-json" in (tmp_path / "argv").read_text()
     _, line = lines(tmp_path)
     assert (line["cost_usd"], line["session_cost_usd"]) == (0.0234, 0.1234)
-    assert {k: line[k] for k in ("site", "repo", "ticket", "axis", "attempt", "range", "model", "effort", "session", "ran", "exit", "end")} == {
-        "site": "review", "repo": "lamp", "ticket": "warm-preset", "axis": "tests", "attempt": 2, "range": "a1b2c3d..e4f5a6b", "model": "opus",
+    assert {k: line[k] for k in ("site", "repo", "ticket", "axis", "attempt", "kind", "because", "range", "model", "effort", "session", "ran", "exit", "end")} == {
+        "site": "review", "repo": "lamp", "ticket": "warm-preset", "axis": "tests", "attempt": 2, "kind": "check", "because": "findings", "range": "a1b2c3d..e4f5a6b", "model": "opus",
         "effort": "medium", "session": "sess-1", "ran": ["claude-opus-5-5", "claude-sonnet-5"], "exit": 0, "end": "success"}
     assert (line["about"], line["tried"], line["mx"]["version"]) == ("page.html", {"page-reader": "strike-test"}, "9.8.7")
     model_runs(tmp_path, "run", "--site", "review", "--ticket", "dusk-preset", *ON_CLAUDE, stdin="the prompt", cwd=tmp_path / "lamp-warm-preset")
@@ -138,6 +139,17 @@ def test_a_line_carries_the_results_totals_and_nothing_it_printed() -> None:
     assert (line["session_cost_usd"], line["session_api_s"]) == (0.1234, 3.9), "a first run's share is the whole total"
     assert line["tokens"] == {"input": 23, "output": 71, "cache_read": 1101, "cache_write": 21}, "the result's totals, not the messages'"
     assert "printed" not in line, "a run that answered keeps none of its output"
+    assert (line["kind"], line["because"]) == (None, None), "a caller that says neither leaves both blank"
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_kind_or_a_reason_nobody_knows_is_refused_before_the_run(tmp_path: Path) -> None:
+    fake_claude(tmp_path, stream(INIT, RESULT))
+    for wrong in (("--kind", "chore"), ("--because", "why not"), ("--kind", "")):
+        refused = model_runs(tmp_path, "run", "--site", "worker", *wrong, *ON_CLAUDE)
+        assert refused.returncode == 1 and f"not {wrong[1] or 'nothing'}" in refused.stderr
+    assert not (tmp_path / "argv").exists() and not (tmp_path / "runs.jsonl").exists()
 
 
 @pytest.mark.parametrize("git_dir, repo", [("/srv/lamp/.git", "lamp"), ("/srv/lamp.git", "lamp"), ("", "")],
@@ -406,6 +418,17 @@ def test_a_total_below_the_one_before_it_is_the_runs_own() -> None:
     assert line["cost_usd"] == 0.05
 
 
+def test_a_forks_first_line_holds_its_own_cost_where_claude_adds_what_its_original_had_cost() -> None:
+    """The figures of a real fork of a session that had been closed, whose own call read 67,902 tokens and wrote 980: at
+    $0.20, $8 and $20 per million read, written and answered, $0.0215."""
+    fork = {**RESULT, "session_id": "sess-fork", "total_cost_usd": 0.4192406, "model_usage_since_last_result": {"claude-opus-5-6": {"costUSD": 0.0215084}}}
+    done = ended({**INIT, "session_id": "sess-fork"}, fork, log=stream(ended(INIT, RESULT).line))
+    assert (done.line["cost_usd"], done.line["session_cost_usd"]) == (0.0215084, 0.4192406)
+    assert json.loads(done.shown(as_json=True))["cost_usd"] == 0.0215084
+    resumed = {**fork, "total_cost_usd": 0.4692406, "model_usage_since_last_result": {"claude-opus-5-6": {"costUSD": 0.01}}}
+    assert ended(INIT, resumed, log=stream(done.line)).line["cost_usd"] == 0.05, "what a run cut off in between cost is the next one's"
+
+
 def test_a_run_after_a_line_from_before_the_fix_takes_that_lines_cost_for_the_sessions_total() -> None:
     line = ended(INIT, RESULT, log=stream({"session": "sess-1", "cost_usd": 0.1, "api_s": 1})).line
     assert (line["cost_usd"], line["api_s"]) == (0.0234, 2.9)
@@ -427,12 +450,12 @@ def test_json_prints_the_result_object_for_a_caller_that_reads_it(tmp_path: Path
     fake_claude(tmp_path, stream(INIT, RESULT))
     done = model_runs(tmp_path, "run", "--site", "briefing", "--json", *ON_CLAUDE)
     assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout) == RESULT
+    assert json.loads(done.stdout) == RESULT | {"cost_usd": 0.1234}
 
 
 def test_the_last_result_of_a_stream_is_the_runs() -> None:
     run = ended(INIT, {**RESULT, "session_id": "sess-0", "result": "An earlier answer.\n"}, RESULT)
-    assert (run.shown(as_json=False), json.loads(run.shown(as_json=True)), run.line["session"]) == ("The answer.\n", RESULT, "sess-1")
+    assert (run.shown(as_json=False), json.loads(run.shown(as_json=True)), run.line["session"]) == ("The answer.\n", RESULT | {"cost_usd": 0.1234}, "sess-1")
 
 
 @pytest.mark.starts_process
@@ -501,12 +524,33 @@ def test_asking_for_the_web_adds_the_two_web_tools_and_nothing_else(tmp_path: Pa
     assert {"WebSearch", "WebFetch"} <= listed(tmp_path, "--web")["--allowedTools"], "it holds a run by itself"
 
 
+def test_a_run_may_write_where_its_writes_reach_through_a_symlink(tmp_path: Path) -> None:
+    """Claude Code matches a write against the real path, so the rule names it beside the linked one."""
+    (tmp_path / "real" / "out").mkdir(parents=True)
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / ".local").symlink_to(tmp_path / "real")
+    linked = str(tmp_path / "home" / ".local" / "out")
+    held = listed(tmp_path, "--writes", linked, "--command", "date")
+    assert {f"Edit(/{linked}/**)", f"Edit(/{tmp_path / 'real' / 'out'}/**)"} <= held["--allowedTools"]
+
+
 def test_a_run_held_to_commands_has_the_tools_it_asked_for_and_no_other(tmp_path: Path) -> None:
     held = listed(tmp_path, "--command", "date", "--refuse", "date -s *")
     assert held["--tools"] == {"Read", "Grep", "Glob", "Bash"}
     assert held["--disallowedTools"] == {"Bash(date -s *)"}
     assert held["--permission-mode"] == {"manual"}, "a mode the settings it inherits name would let more through"
-    assert listed(tmp_path, "--command", "date", "--subagents", "haiku")["--tools"] == held["--tools"] | {"Agent"}
+
+
+def test_a_run_held_to_a_directory_reached_through_a_link_allows_and_hides_both_its_paths(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    held = listed(tmp_path, "--writes", str(link / "report"), "--hides", str(link / "secret"))
+    assert {f"Edit(/{link / 'report'}/**)", f"Edit(/{real / 'report'}/**)"} <= held["--allowedTools"]
+    assert held["--disallowedTools"] == {f"Read(/{link / 'secret'}/**)", f"Read(/{real / 'secret'}/**)"}
+    plain = launched(tmp_path, *ON_CLAUDE, "--writes", str(real / "report")).argv
+    assert [word for word in plain if word.startswith("Edit(")] == [f"Edit(/{real / 'report'}/**)"]
 
 
 def test_a_run_held_to_reading_alone_is_allowed_nothing_else(tmp_path: Path) -> None:
@@ -572,6 +616,24 @@ def test_a_run_reads_its_output_by_the_adapters_it_started_on(tmp_path: Path) ->
     assert done.returncode == 0 and lines(tmp_path)[0]["end"] == "success", done.stderr
 
 
+def test_a_line_cut_off_at_the_logs_end_is_ended_and_nothing_else_is(tmp_path: Path) -> None:
+    log = tmp_path / "runs.jsonl"
+    for held, after in ((b"", b""), (b'{"id":"a"}\n', b'{"id":"a"}\n'), (b'{"id":"a"}\n{"id":"b', b'{"id":"a"}\n{"id":"b\n')):
+        log.write_bytes(held)
+        end_line(str(log))
+        assert log.read_bytes() == after
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.parametrize("command", [("report", "--since"), ("report", "--repo", "lamp", "--site"), ("run", "--site"), ("run", "--site", "review", "--about")], ids=" ".join)
+def test_a_field_given_no_value_is_refused(tmp_path: Path, command: tuple[str, ...]) -> None:
+    (tmp_path / "runs.jsonl").write_text(stream(logged(id="a")))
+    done = subprocess.run([str(SCRIPT), *command], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+                          env={**os.environ, "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl")})
+    assert (done.returncode, done.stderr) == (1, f"model-runs: {command[-1]} takes a value\n")
+
+
 @pytest.mark.starts_process
 def test_a_staged_copy_reports_and_pulls_with_the_adapters_beside_it(tmp_path: Path) -> None:
     staged, scratch = tmp_path / "staged", tmp_path / "scratch"
@@ -635,7 +697,7 @@ def test_a_bare_run_on_the_installed_claude_loads_nothing_and_saves_its_session_
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-@pytest.mark.parametrize("asked, reads_it", [((), False), (("--subagents", "haiku"), False), (("--web",), True)])
+@pytest.mark.parametrize("asked, reads_it", [((), False), (("--web",), True)])
 def test_a_real_run_held_to_commands_reads_a_web_page_only_where_it_asks_for_the_web(tmp_path: Path, asked: tuple, reads_it: bool) -> None:
     """On docs.python.org, one of the sites Claude Code fetches without asking. The word to find is the page's, not the prompt's."""
     if shutil.which("claude") is None:
@@ -679,6 +741,70 @@ def test_a_real_run_that_inherits_the_project_sends_its_instructions_and_none_of
         endpoint.shutdown()
     said = "".join(asked)
     assert "The project's lamp is green." in said and "The user's lamp is red." not in said
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_real_claude_run_writes_into_a_directory_reached_through_a_link(tmp_path: Path) -> None:
+    """Drives the claude on PATH against a local endpoint that asks it to write under a linked --writes directory,
+    first by the linked path and then by its real path, so its real permission gate judges both without calling an API."""
+    if shutil.which("claude") is None:
+        pytest.skip("no claude on PATH")
+    real = tmp_path / "real" / "report"
+    real.mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path / "real")
+    targets = [link / "report" / "by-link.md", real / "by-real.md"]
+    turns = iter(targets)
+
+    class AsksToWrite(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers.get("content-length") or 0))
+            if not self.path.startswith("/v1/messages"):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+                return
+            if target := next(turns, None):
+                events = [
+                    {"type": "message_start", "message": {"id": "m1", "type": "message", "role": "assistant", "content": [], "model": "claude-haiku-4-5-20251001", "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}}},
+                    {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": f"toolu_{target.stem}", "name": "Write", "input": {}}},
+                    {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": json.dumps({"file_path": str(target), "content": f"{target.stem}\n"})}},
+                    {"type": "content_block_stop", "index": 0},
+                    {"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": None}, "usage": {"output_tokens": 10}},
+                    {"type": "message_stop"},
+                ]
+            else:
+                events = [
+                    {"type": "message_start", "message": {"id": "m2", "type": "message", "role": "assistant", "content": [], "model": "claude-haiku-4-5-20251001", "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}}},
+                    {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+                    {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "done"}},
+                    {"type": "content_block_stop", "index": 0},
+                    {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 5}},
+                    {"type": "message_stop"},
+                ]
+            body = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    home = tmp_path / "home"
+    home.mkdir()
+    with ThreadingHTTPServer(("127.0.0.1", 0), AsksToWrite) as endpoint:
+        threading.Thread(target=endpoint.serve_forever, daemon=True).start()
+        done = model_runs(tmp_path, "run", "--site", "write-link-check", "--model", "haiku", "--inherit", "nothing", "--unsaved",
+                          "--timeout", "60", "--writes", str(link / "report"), stdin="Write the reports.", limit=90,
+                          env={"CLAUDECODE": "", "CLAUDE_CODE_OAUTH_TOKEN": "", "HOME": str(home), "CLAUDE_CONFIG_DIR": str(home / ".claude"),
+                               "ANTHROPIC_API_KEY": "none", "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{endpoint.server_port}"})
+        endpoint.shutdown()
+    assert done.returncode == 0, done.stderr + done.stdout
+    assert (real / "by-link.md").read_text() == "by-link\n"
+    assert (real / "by-real.md").read_text() == "by-real\n"
 
 
 @pytest.mark.starts_process
@@ -858,6 +984,29 @@ def test_an_agy_run_that_exits_0_without_a_whole_answer_is_no_success(result: di
     assert run.shown(as_json=False).strip() == result.get("response", "The answer.")
     assert (run.line["exit"], run.line["end"], run.line.get("denied")) == (0, end, ["command"] if "denied_actions" in result else None)
     assert run.line["session"] == (init["conversation_id"] or None)
+
+
+WHY = "session k7m4 is open in another window: `tmux switch-client -t %7` goes there."
+
+
+@pytest.mark.parametrize("cut_off", ["", "timeout"])
+@pytest.mark.parametrize(("model", "status", "events"), [
+    # As Claude Code 2.1.358 ends a run whose prompt a hook blocked: with 0, and as a success.
+    ("opus", 0, [INIT,
+                 {"type": "system", "subtype": "informational", "prompt_submit_outcome": {"kind": "blocked_by_hook", "prompt_kept": False, "reason": WHY}},
+                 RESULT | {"num_turns": 0, "result": f"UserPromptSubmit operation blocked by hook:\n{WHY}\n\nOriginal prompt: go on",
+                           "prompt_ending": {"kind": "blocked_by_hook"}}]),
+    # As agy 1.6.2 does, which says no more of who ended it.
+    ("gemini-4-neon", 3, [AGY_INIT, agy_result(response="", status="ERROR", finished_reason="error", error=f"{base_harness.NOT_ANSWERED}{WHY}")]),
+], ids=["claude", "agy"])
+def test_a_run_whose_prompt_a_hook_refused_is_no_answer(model: str, status: int, events: list[dict], cut_off: str) -> None:
+    run = ended(*events, model=model, status=status, cut_off=cut_off)
+    assert run.status == (124 if cut_off else 5)
+    assert WHY in "\n".join(run.says) and "Original prompt" not in "\n".join(run.says)
+    assert run.shown(as_json=False).strip() == ""
+    answer = json.loads(run.shown(as_json=True))
+    assert (answer["is_error"], answer["subtype"], answer["result"], WHY in answer["error"]) == (True, "refused", "", True)
+    assert run.line["end"] == "refused"
 
 
 @pytest.mark.starts_process

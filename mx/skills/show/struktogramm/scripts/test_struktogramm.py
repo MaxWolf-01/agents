@@ -306,7 +306,9 @@ def test_preview_says_where_the_picture_is_to_look_at(tmp_path: Path, scheme: st
 
 @pytest.mark.starts_process
 def test_a_browser_that_takes_no_picture_fails_the_preview_saying_why(tmp_path: Path) -> None:
-    """With no picture there is nothing to look at: the preview exits 1 with the browser's own words."""
+    """With no picture there is nothing to look at: the preview exits 1 with the browser's own words, and
+    an earlier run's picture is not shown for this one's."""
+    (tmp_path / "preview.png").write_text("an earlier run's")
     done = preview_with(tmp_path, 'echo "Missing X server to draw on" >&2')
     assert done.returncode == 1
     assert "Missing X server to draw on" in done.stderr

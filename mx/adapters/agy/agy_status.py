@@ -34,6 +34,11 @@ def status(payload: dict) -> Status:
         answer_mark=None)  # agy refreshes the limits on its own while it works, and keeps the old ones where that fails
 
 
+def plan_of_limit(limit: Limit, account: str) -> str:
+    """The group of models the limit's id opens with, by which `agy_quota` names a plan too."""
+    return limit.id.rpartition("-")[0]
+
+
 def limits(buckets: list[dict]) -> tuple[Limit, ...]:
     """The limits agy says the share left of, those of one group of models together, the shortest window first."""
     said = [limit(b) for b in buckets if b.get("remaining_fraction") is not None and not b.get("disabled")]
