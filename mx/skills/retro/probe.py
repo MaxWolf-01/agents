@@ -172,7 +172,7 @@ def scope(seconds: int) -> list[str]:
     """The command line that runs the rest of it in a bounded systemd scope, for at most `seconds`."""
     bounds = dict(MemoryMax=MEMORY, MemorySwapMax=0, OOMPolicy="continue", TasksMax=TASKS, CPUWeight=20, RuntimeMaxSec=seconds,
                   Delegate="yes")
-    return ["systemd-run", "--user", "--scope", "--quiet", "--collect", *(f"--property={k}={v}" for k, v in bounds.items()), "--",
+    return ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", *(f"--property={k}={v}" for k, v in bounds.items()), "--",
             "bash", "-c", BOUNDED, f"{MEMORY} 0 {TASKS}"]
 
 
