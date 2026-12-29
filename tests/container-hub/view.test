@@ -55,8 +55,7 @@ import fakes  # noqa: E402  (the fixtures a hub's world is written with)
 from check import BIN, SCENARIOS, Skip, check, chromium, fail, finish, free_port, needs, scenario, settles, skip, until  # noqa: E402
 from fakes import SELF_STARTED, started  # noqa: E402
 
-sys.path[:0] = [fakes.ADAPTERS, str(BIN.parent / "skills" / "show")]
-import front_end  # noqa: E402
+sys.path.insert(0, str(BIN.parent / "skills" / "show"))
 from house_css import SCRIPTS, house_tokens  # noqa: E402
 
 ORCHESTRATOR = "aaaaaaaa-0000-4000-8000-000000000001"
@@ -639,7 +638,7 @@ class Pane:
         self.w.registered(ANSWERING, self.w.t0 - 301, status, pid=self.pid, started=self.started, tmux=self.target, **extra)
 
     def in_no_pane(self) -> None:
-        self.w.registered(ANSWERING, self.w.t0 - 301, pid=self.pid, started=self.started)
+        self.w.registered(ANSWERING, self.w.t0 - 301, pid=fakes.outside_tmux(), started=None)
 
     def says(self):
         return self.w.view.evaluate(f"(b => b && [b.dataset.state, b.querySelector('.how').textContent])({BOX})")
@@ -947,6 +946,7 @@ def agent_hours(w: World) -> None:
               ["The last 7 days' 3.0 agent hours are 2.2 at work and 0.8 standing still (0.5 laptop asleep, 0.3 a quick call left open for over 5 minutes). "
                f"When pc slept is known from {day_of(SLEEP_KNOWN)} on; hours it slept through before count as the call that was open."], went(".sum"))
         parts = lambda: w.homepage("[...h.querySelectorAll('.went .parts:not([hidden])')].map(p => p.innerText.split('\\n').filter(Boolean))")
+        check("...counted by a program that says no dollars, it offers none", ["what the agent hours went on", "what they were for"], went(".views button"))
         check("...a role's parts folded away", [], parts())
         v.locator("#home .went .role", has_text="Workers").click()
         check("...until a click on it", [["A clock or a condition", "1.2 h", "60%", "Laptop asleep", "0.5 h", "25%", "A quick call left open for over 5 minutes", "0.3 h", "15%"]], parts())
@@ -994,6 +994,99 @@ def agent_hours(w: World) -> None:
         settles("...and to the table again", 10, lambda: len(shown()))
     finally:
         pc.stop()
+
+
+def with_dollars(said: dict) -> dict:
+    """The hours with what their tokens cost: in the last 7 days $9 for the workers, a quarter of whose 1.2 hours at work no
+    price is known for, $22 for the sessions, and 5 cents for reviews no hour of which has its whole price; $1.75 in the one week anything
+    was done in; and before all of them a week of 2 hours that nothing prices."""
+    for week in [said["last_7_days"], *said["weeks"]]:
+        week |= {"cost": {}, "unpriced": {}, "dollars": 0.0}
+    said["last_7_days"] |= {"dollars": 31.05, "unpriced": {"worker": {"waiting": 0.3}, "review": {"thinking": 0.4}}, "cost": {
+        "worker": {"output": 6.0, "again": 2.5, "untold": 0.5}, "session": {"first": 22.0}, "review": {"first": 0.05}}}
+    said["last_7_days"]["activity"]["review"] = {"thinking": 0.4}
+    next(w for w in said["weeks"] if w["activity"]).update(dollars=1.75, cost={"worker": {"output": 1.0, "again": 0.25}, "session": {"first": 0.5}})
+    said["weeks"][0] |= {"agent_hours": 2.0, "dollars": None, "activity": {"worker": {"waiting": 2.0}}, "unpriced": {"worker": {"waiting": 2.0}}}
+    job = lambda role, name, hours, dollars, unpriced=0.0: {
+        "role": role, "name": name, "hours": hours, "unpriced": unpriced, "dollars": dollars, "cost": {"output": dollars or 0}}
+    price = {"input": 4, "cache_read": 0.2, "write_5m": 5, "write_1h": 8, "output": 20, "long_over": 0, "long_times": 1, "source": "https://prices.invalid/claude", "read_on": "2026-12-27"}
+    said["cost"] = {"note": "Dollars are list prices.", "unknown": ["claude-new-1"],
+                    "kinds": [{"key": k, "name": n} for k, n in (("output", "Put out"), ("first", "Read first"), ("again", "Read again"), ("untold", "Only the price known"))],
+                    "jobs": [job("session", "proj", 1.0, 22.0, 0.2), *(job("worker", f"Lamp {n}", 0.1, dollars) for n, dollars in LAMPS.items()), job("worker", "A lamp unpriced", 0.3, None, 0.3)],
+                    "prices": [{"model": "claude-opus-5-6", **price}, {"model": "claude-haiku-5-5", **price, "long_over": 100_000, "long_times": 5, "read_on": "2026-12-20"}]}
+    return said
+
+
+LAMPS = {5: 2.0, 3: 1.5, 9: 1.4, 1: 1.2, 8: 1.0, 2: 0.8, 7: 0.5, 4: 0.3, 6: 0.3}
+"""The dollars of the workers' jobs by their number, as the program that counts tells them: the dearest first."""
+
+
+@scenario
+def the_dollars_beside_the_agent_hours(w: World) -> None:
+    """the-panel-shows-tokens-beside-the-hours: one switch draws the same weeks and roles in dollars."""
+    v = w.view
+    noon = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    w.kill_hub()
+    w.hub_args += ["--agent-hours", f"cat {fakes.page(w.scratch / 'hours.json', json.dumps(with_dollars(hours(noon, read=['laptop/max']))))}"]
+    w.start_hub()
+    v.reload()
+    went = lambda js: w.homepage(f"[...h.querySelectorAll('.went {js}')].map(e => e.textContent)")
+    bars = lambda: went(".stack b")
+    role = lambda: w.homepage("[...h.querySelectorAll('.went .role')].map(r => [...r.children].filter(c => c.className !== 'bar').map(c => c.textContent))")
+    settles("the panel opens in hours, with what an hour of each role cost beside its bar, the hours no price is known for left out",
+            (["2.0", "1.4"], [["Workers", "1.2 h", "$10 an hour"], ["Sessions with you", "1.0 h", "$22 an hour"], ["Reviews", "0.4 h", "no price"]]), lambda: (bars(), role()), within=30)
+    v.locator("#home .went .choices button", has_text="Workers").click()
+    v.locator("#home .went .role", has_text="Workers").click()
+    v.locator("#home .went [data-measure=dollars]").click()
+    settles("a click draws the same weeks and roles in dollars, the role picked and the one opened as they were, and keeps the keyboard",
+            (["no prices", "$1.25"], [["Workers", "$9.00", "$10 an hour"], ["Sessions with you", "$22", "$22 an hour"], ["Reviews", "$0.05", "no price"]], ["Workers"], "dollars"),
+            lambda: (bars(), role(), went(".choices [aria-pressed=true]"), v.evaluate("document.activeElement.textContent")))
+    check("...under a heading that says so", "what the agent hours cost", went(".heads > :first-child")[0])
+    check("...a week's bar split by what the tokens did", [2, ["$1.00Put out", "$0.25Read again"]], w.homepage(
+        "(c => [c.querySelectorAll('.stack i').length, [...c.querySelectorAll('.reading > span:not(.q)')].map(e => e.textContent)])([...h.querySelectorAll('.went .column')].find(c => c.querySelector('.stack i')))"))
+    check("...and a role's", (["Put out", "Read first", "Read again", "Only the price known"], ["6.00Put out, 67%", "2.50Read again, 28%", "0.50Only the price known, 6%"]),
+          (went(".legend > span"), [t.removeprefix("Workers$") for t in went(".role:first-of-type .reading")]))
+    says = went(".sum")[0]
+    check("...and says which hours have no price", (True, True), ("cost $31." in says, "left out here: 0.7 in the last 7 days, 2.0 in the week from " in says))
+    jobs = lambda: w.homepage("[...h.querySelectorAll('.went .jobs:not([hidden]) .job')].map(j => [...j.children].map(c => c.textContent).filter(Boolean))")
+    check("...an opened role shows its jobs, the dearest first, and how many more", ([[f"Lamp {n}", "0.1 h", f"${dollars:.2f}"] for n, dollars in LAMPS.items()][:8], ["2 more, $0.30"]), (jobs(), went(".more")))
+    v.locator("#home .went .more").click()
+    settles("...which a click lists, one no price is known for too", (10, ["A lamp unpriced", "0.3 h", "no price"]), lambda: (len(jobs()), jobs()[-1]))
+    v.locator("#home .went .role", has_text="Sessions with you").click()
+    check("...and a job part of whose hours have none says so", ["0.2 h of it with no price"], went(".lacks"))
+    v.keyboard.press("Control+Alt+?")
+    v.locator("#keys .dollars summary").click()
+    card = v.locator("#keys .dollars").inner_text()
+    check("behind the ? stands what the dollars are, what a long prompt costs, and the model with none", [True] * 3,
+          [t in card for t in ("Dollars are list prices.", "claude-haiku-5-5 costs 5 times as much for a prompt of over 100,000 tokens.", "No price is known here for claude-new-1.")])
+    check("...each price by what it is for", [["per million tokens", "read first", "read again", "read first, kept\u00a05\u00a0min", "read first, kept\u00a01\u00a0h", "put out"], ["claude-opus-5-6", "$4", "$0.20", "$5", "$8", "$20"]],
+          v.evaluate("[...document.querySelectorAll('#keys .dollars tr')].slice(0, 2).map(r => [...r.cells].map(c => c.textContent))"))
+    day = lambda d: v.evaluate("d => new Date(2026, 11, d).toLocaleDateString([], { day: 'numeric', month: 'short' })", d)
+    check("...and where they were read, on each day they were", f"Read from prices.invalid on {day(27)} and prices.invalid on {day(20)}.", card.splitlines()[-1])
+    check("...and not on the panel", False, "list prices" in w.homepage("h.innerText"))
+    v.keyboard.press("Control+Alt+?")
+    v.keyboard.press("Control+Alt+y")
+    tables = lambda: w.homepage("[...h.querySelectorAll('.went-table')].map(t => [...t.rows].map(r => [...r.cells].map(c => c.textContent)))")
+    settles("the tables have the dollars by week", ["last 7 days", "6.00", "22.05", "2.50", "0.50", "31.05", "0.7"], lambda: tables()[2][1])
+    by_week, by_role, by_job = tables()[2:]
+    check("...a week with no price a dash", ["0.00", "0.00", "0.00", "0.00", "–", "2.0"], by_week[-1][1:])
+    check("...by role, with what an hour cost", (["all", "9.00", "22.00", "0.05"], ["an agent hour", "10.00", "22.00", "–"]), (by_role[-2], by_role[-1]))
+    check("...and the dearest jobs", ["proj", "Sessions with you", "1.0", "22.00", "0.2"], by_job[1])
+    v.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    v.locator("#home .agent-hours .copy").click()
+    settles("...which the copy holds too", True, lambda: "an agent hour\t10.00\t22.00\t–" in v.evaluate("navigator.clipboard.readText()"))
+    unpriced = with_dollars(hours(noon, read=["laptop/max"]))
+    *_, last = jobs_said = unpriced["cost"]["jobs"]
+    unpriced["cost"]["jobs"] = [*jobs_said[1:9], last, last | {"name": "Another unpriced"}]
+    unpriced["last_7_days"] |= {"dollars": None, "cost": {}}
+    w.kill_hub()
+    (w.scratch / "hours.json").write_text(json.dumps(unpriced))
+    w.start_hub()
+    v.reload()
+    v.locator("#home .went [data-measure=dollars]").click()
+    v.locator("#home .went .role", has_text="Workers").click()
+    settles("what nothing prices is told so and never as $0, in the jobs not listed and over the last 7 days",
+            (["2 more, no price"], True), lambda: (went(".more"), "No price is known for the last 7 days' agents." in went(".sum")[0]), within=30)
 
 
 @scenario
@@ -4174,6 +4267,33 @@ def links_between_session_pages(w: World) -> None:
             (after, True), lambda: (w.current(), (w.sidebar_url() or "").endswith(f"/sessions/{after}/index.html")))
     w.frame_of(after).click("#handoffs a")
     settles("...and its link back goes back to the unit before it", ORCHESTRATOR, w.current)
+    # a busy host's hub takes seconds to read its units
+    third, held, busy = "9b9b9b9b-0000-4000-8000-00000000009b", [], True
+    w.page(f"sessions/{third}/index.html", "<h1>a third session</h1>")
+    w.view.route("**/api/hub", lambda route: held.append(route) if busy else route.continue_())
+    w.frame_of(ORCHESTRATOR).click("#handoffs a")
+    settles("a link to a session the tab has goes there while the hub's read of its units is still to come", after, w.current)
+    w.frame_of(after).evaluate("html => document.body.insertAdjacentHTML('afterbegin', html)", handoff("continued in", third).replace("handoffs", "third"))
+    w.frame_of(after).click("#third a")
+    settles("...one to a session it has not says that it waits", True, lambda: f"session {third[:8]} opens once the hub has read it" in w.log())
+    w.frame_of(after).click("#handoffs a")
+    settles("...and holds up no other link meanwhile", ORCHESTRATOR, w.current)
+    busy = False
+    for route in held:
+        route.continue_()
+    w.view.wait_for_function(f"wc.state.units.some(u => u.unit === {json.dumps(third)})", timeout=30000)
+    w.hears(lambda: None)  # a read after the one the link waited on, drawn
+    check("...where the read, once it comes, leaves the user", ORCHESTRATOR, w.current())
+    asked = []
+    w.view.route("**/api/open", asked.append)
+    w.frame_of(ORCHESTRATOR).click("#handoffs a")
+    until(lambda: w.view.evaluate("1") and asked, "the tab to ask the hub for the link")
+    go = lambda unit: w.view.evaluate(f"document.querySelector('.nav[data-session=\"{unit}\"]').click()")
+    go(third)
+    settles("a user who goes elsewhere before the hub has answered a link's click", third, w.current)
+    asked[0].continue_()
+    w.written()
+    check("...stays there", third, w.current())
 
 
 PLACE = """(() => { const d = document.querySelector('#session-frames > .current iframe')?.contentDocument;
@@ -4240,6 +4360,7 @@ def a_session_moved_to_another_profile(w: World) -> None:
     for peer, counted in zip(peers, ("2 6", "1 8")):  # the slots each host's workers hold of all it has, as host-slots says
         fakes.page(w.scratch / peer.name / "bin/host-slots", f"#!/bin/sh\necho {counted}\n").chmod(0o755)
         peer.env["PATH"] = f"{w.scratch / peer.name / 'bin'}:{peer.env['PATH']}"
+        peer.env["ROOM_DIR"] = "/nowhere"
     at_work = session_id(0x43)  # a session at work on pc
     sent = []
 
@@ -4404,7 +4525,7 @@ def start_and_resume(w: World) -> None:
                      v.evaluate(IN_ALARM.replace("$", "#units .unit.failed .phase")),
                      "start one (tms), so that its saved sessions come back first" in (TIP(failed.locator(".nav")) or ""),
                      [TIP(b) for b in failed.locator(".acts button").all()]))
-    check("...having sent what the form held", ("start", {"project": str(w.code), "account": str((w.home / ".claude").resolve()),
+    check("...having sent what the form held", ("start", {"project": str(w.code), "harness": "claude", "account": str((w.home / ".claude").resolve()),
                                                         "model": "haiku", "effort": "low", "mode": "", "prompt": "map the columns"}), sent[-1])
     if shots := os.environ.get("HUB_START_RAIL_SCREENSHOTS"):
         rail = lambda: RAIL_CLIP(v)
@@ -4616,75 +4737,133 @@ SNAPSHOT = """[...document.querySelectorAll('#starter .card *')].map(e => { cons
 
 @scenario
 def starting_on_another_base_harness(w: World) -> None:
-    """A model of another base harness is offered beside the default's, and the efforts and modes are those of the one it
-    runs on."""
-    v, sent = w.view, []
+    """starter-picks-the-base-harness: a row of its own picks the base harness, and the profile, models, efforts and modes
+    are those it takes."""
+    v = w.view
+    sent = refused_starts(v)
+    alpha, beta = w.code, w.home / "repos" / "beta"
+    beta.mkdir(parents=True)
+    for i, project in enumerate((alpha, beta)):  # the latest first
+        transcript = fakes.page(w.home / ".claude" / "projects" / f"-p{i}" / f"{session_id(0x40 + i)}.jsonl",
+                                json.dumps({"type": "user", "cwd": str(project), "entrypoint": "cli"}) + "\n")
+        os.utime(transcript, (w.t0 - 3600 * i, w.t0 - 3600 * i))
+    claude_home = str((w.home / ".claude").resolve())
+    fakes.page(w.scratch / "state" / "project-starts.json", json.dumps({
+        str(beta): {"harness": "agy", "account": claude_home, "model": "claude-sonnet-5-5", "effort": "low", "mode": "accept-edits", "at": w.t0 - 3600}}))
+    row = lambda k: v.locator(f"#starter .pick[data-k={k}]")
+    pick = lambda k, value: row(k).locator(f'.o[data-value="{value}"]').click()
+    lit = lambda k: v.evaluate("k => document.querySelector(`#starter .pick[data-k=${k}] .o.on`)?.dataset.value ?? ''", k)
+    offered = lambda *ks: [v.evaluate(OPTIONS)[k] for k in ks]
+    to_high, line = ["default", "low", "medium", "high"], v.locator("#start-line")
 
-    def answering(route) -> None:
-        sent.append(unasked(route.request.post_data_json))
-        route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "no tmux server runs"}))
+    def opened() -> None:
+        v.locator("#start-button").click()
+        until(lambda: v.evaluate(PICKS)[0] == str(alpha) and v.evaluate(FOCUSED) == "start-line", "the form")
 
-    def offering(route) -> None:
-        """Another base harness with fewer efforts than the default's, which the two installed here share."""
-        answer = route.fetch()
-        offer = answer.json()
-        route.fulfill(response=answer, json={**offer, "others": [{**o, "efforts": ["low", "high"]} for o in offer["others"]]})
-    v.route("**/api/start", lambda route: answering(route) if route.request.method == "POST" else offering(route))
-    transcript = w.home / ".claude" / "projects" / "-alpha" / f"{session_id(0x40)}.jsonl"
-    transcript.parent.mkdir(parents=True, exist_ok=True)
-    transcript.write_text(json.dumps({"type": "user", "cwd": str(w.code), "entrypoint": "cli"}) + "\n")
-    agy = front_end.SHOWN["agy"]
-    v.locator("#start-button").click()
-    until(lambda: v.evaluate(PICKS)[0] == str(w.code), "the form")
-    v.keyboard.type("dontAsk max ")
-    check("an effort and a mode only the default takes are picked", ["max", "dontAsk"], v.evaluate(PICKS)[3:])
-    v.keyboard.type(f"{agy.OFFERED[0]} ")
-    check("a model of another base harness brings its efforts and modes, and drops the picks it does not take",
-          (["default", "low", "high"], [*agy.MODES], [agy.OFFERED[0], "", ""]),
-          (*(v.evaluate(OPTIONS)[k] for k in ("effort", "mode")), v.evaluate(PICKS)[2:]))
-    profile, model = (v.locator(f"#starter .pick[data-k={k}]") for k in ("profile", "model"))
-    check("...and one that runs on no account asks for no profile", False, profile.is_visible())
-    top = model.bounding_box()["y"]
-    model.locator('.o[data-value="opus"]').click()
-    settles("...where the default's does, the model's row staying where it was", (True, top), lambda: (profile.is_visible(), model.bounding_box()["y"]))
-    model.locator(f'.o[data-value="{agy.OFFERED[0]}"]').click()
-    model.press("ArrowUp")
-    check("...its row out of the keyboard's way too", "host", v.evaluate(FOCUSED))
-    v.keyboard.press("ArrowUp")
-    check("...and back up into the line", "start-line", v.evaluate(FOCUSED))
-    model.locator('.o[data-value="opus"]').click()
+    # --- the row
+    opened()
+    check("each base harness is an option of a row of its own, Claude Code's picked where nothing was started before",
+          (["claude", "agy"], "claude"), (*offered("harness"), lit("harness")))
+    pick("model", "opus")
+    pick("effort", "max")
+    pick("mode", "dontAsk")
+    tops = lambda: [row(k).bounding_box()["y"] for k in ("harness", "host", "model")]
+    before = tops()
+    pick("harness", "agy")
+    check("another picked brings its own models, efforts and modes, and drops the picks it does not take",
+          ([["default", "gemini-4-neon", "gemini-4-carbon", "claude-opus-5-5", "claude-sonnet-5-5", "other"], [*to_high, "xhigh"],
+            ["accept-edits", "auto", "plan"]], ["", "", ""]),
+          (offered("model", "effort", "mode"), v.evaluate(PICKS)[2:]))
+    check("...with no profile to pick where it runs on no account, every other row where it was", (False, before), (row("profile").is_visible(), tops()))
+    if shots := os.environ.get("HUB_START_FORM_SCREENSHOTS"):
+        v.screenshot(path=f"{shots}/agy.png")
+    pick("effort", "xhigh")
+    pick("model", "claude-opus-5-5")
+    check("a model takes the efforts it is limited to, an effort past them dropped", (to_high, ""), (*offered("effort"), lit("effort")))
+    pick("model", "gemini-4-neon")
+    check("...and one that takes more offers it again", [[*to_high, "xhigh"]], offered("effort"))
+    pick("harness", "claude")
+    check("Claude Code picked again asks for a profile, and offers its own models alone", (True, ["default", "fable", "opus", "sonnet", "haiku", "other"]),
+          (row("profile").is_visible(), *offered("model")))
+
+    # --- the keyboard, and the profiles
+    row("host").press("ArrowUp")
+    check("↑ goes from the host to the profile", "profile", v.evaluate(FOCUSED))
     v.keyboard.press("Control+Alt+m")
-    settles("the profiles unfolded under a model that runs on one", True, lambda: v.locator("#start-profiles").is_visible())
-    model.locator(f'.o[data-value="{agy.OFFERED[0]}"]').click()
-    settles("...are gone with a model that runs on none", False, lambda: v.locator("#start-profiles").is_visible())
+    settles("the profiles unfolded under a base harness that runs on one", True, lambda: v.locator("#start-profiles").is_visible())
+    pick("harness", "agy")
+    settles("...are gone with one that runs on none", False, lambda: v.locator("#start-profiles").is_visible())
     v.keyboard.press("Control+Alt+m")
     check("...and ctrl+alt+m unfolds none", False, v.locator("#start-profiles").is_visible())
-    v.locator("#start-line").focus()
-    v.keyboard.type("high plan ")
-    v.locator("#start-prompt").fill("mend the lamp")
-    v.locator("#start-prompt").press("Control+Enter")
-    settles("...and the start asks for them", [{"model": agy.OFFERED[0], "effort": "high", "mode": "plan"}],
-            lambda: [{k: s[k] for k in ("model", "effort", "mode")} for s in sent])
-    other = w.home / "repos" / "beta"
-    other.mkdir(parents=True)
-    older = fakes.page(w.home / ".claude" / "projects" / "-beta" / f"{session_id(0x41)}.jsonl",
-                       json.dumps({"type": "user", "cwd": str(other), "entrypoint": "cli"}) + "\n")
-    os.utime(older, (w.t0 - 3600, w.t0 - 3600))
-    fakes.page(w.scratch / "state" / "project-starts.json", json.dumps({
-        str(other): {"account": str(w.home / ".claude"), "model": "", "effort": "", "mode": "acceptEdits", "at": w.t0 - 3600}}))
-    v.reload()
-    v.locator("#start-button").click()
-    until(lambda: v.evaluate(PICKS)[0] == str(w.code), "the form")
-    v.keyboard.type(f"{agy.OFFERED[0]} beta")
-    until(lambda: v.evaluate(PICKS)[0] == str(other), "the project found")
+    row("host").press("ArrowUp")
+    check("...the profile's row out of the keyboard's way", "harness", v.evaluate(FOCUSED))
+    v.keyboard.press("ArrowUp")
+    check("...and ↑ from the top row goes back into the line", "start-line", v.evaluate(FOCUSED))
     v.keyboard.press("Enter")
-    v.locator("#start-line").focus()
+    line.focus()
     v.keyboard.press("ArrowDown")
-    check("with a project taken, ↓ goes from the line past the profile's row", "host", v.evaluate(FOCUSED))
+    check("...where ↓, a project taken, goes to it", "harness", v.evaluate(FOCUSED))
+    v.keyboard.press("c")
+    check("a letter picks a base harness as it does any option", "claude", lit("harness"))
+
+    # --- the line
+    line.focus()
+    v.keyboard.type("claude-opus-5-5 ")
+    check("a model only one base harness offers, typed in the line, picks that one with it", ("agy", "claude-opus-5-5"), (lit("harness"), lit("model")))
+    v.keyboard.type("max dontAsk opus")
+    check("...as the next one typed does, an effort and a mode typed before it, which only that one takes, kept for it",
+          ("claude", [str(alpha), "claude", "opus", "max", "dontAsk"]), (lit("harness"), v.evaluate(PICKS)))
+    line.fill("claude-opus-5-5 ")
+    line.fill("accept opus")
+    check("...a mode's first word read as the mode of the base harness the line ends on", ("claude", "acceptEdits"), (lit("harness"), lit("mode")))
+    line.fill("m:claude-opus-5-5 ")
+    check("a name after m: stays on the base harness picked, whatever another offers", ("claude", True),
+          (lit("harness"), row("model").locator(".o.on").text_content().startswith("other: claude-opus-5-5")))
+    line.fill("claude-opus-5-5 ")
+    check("...and without it goes to the one that offers it", ("agy", "claude-opus-5-5"), (lit("harness"), lit("model")))
+    line.fill("m:opus[1m] ")
+    check("...Antigravity's too", ("agy", "opus[1m]"), (lit("harness"), v.evaluate(PICKS)[2]))
+
+    # --- what the start asks for
+    line.fill("")
+    pick("harness", "agy")
+    row("model").locator(".o", has_text="other").click()
+    v.keyboard.type("named-by-hand")
+    v.locator("#start-prompt").click()
+    check("a model named under other keeps the base harness picked", ("agy", "named-by-hand"), (lit("harness"), v.evaluate(PICKS)[2]))
+    pick("effort", "high")
+    pick("mode", "plan")
     v.locator("#start-prompt").fill("mend the lamp")
     v.locator("#start-prompt").press("Control+Enter")
-    settles("a project last started in a mode that base harness does not take is started in none", [(str(other), agy.OFFERED[0], "")],
-            lambda: [(s["project"], s["model"], s["mode"]) for s in sent[1:]])
+    asked = {"project": str(alpha), "harness": "agy", "account": "", "model": "named-by-hand", "effort": "high", "mode": "plan", "prompt": "mend the lamp"}
+    settles("...and the start asks for it there, under no account", [asked], lambda: sent)
+    until(lambda: v.locator("#units .unit.failed .acts button", has_text="start again").count(), "the refusal's row")
+    v.locator("#units .unit.failed .acts button", has_text="start again").click()
+    until(lambda: v.evaluate(FOCUSED) == "start-prompt", "the form again")
+    v.keyboard.press("Control+Enter")
+    settles("...as it does when it is started again", [asked] * 2, lambda: sent)
+
+    # --- a project last started on another base harness than the default
+    opened()
+    check("a project shows the base harness of its last start where that runs on no profile", ["claude", "agy"],
+          v.evaluate("[...document.querySelectorAll('#start-projects li .who')].map(e => e.textContent)"))
+    v.keyboard.type("beta")
+    until(lambda: v.evaluate(PICKS)[0] == str(beta), "the project found")
+    check("...and starts with what that start picked", ("agy", ["claude-sonnet-5-5", "low", "accept-edits"]), (lit("harness"), v.evaluate(PICKS)[2:]))
+    pick("harness", "claude")
+    check("...but for what another base harness picked does not take", ("claude", ["", "low", ""]), (lit("harness"), v.evaluate(PICKS)[2:]))
+    line.fill("alpha")
+    line.fill("beta")
+    check("...which stays picked, without that model, once the project is found again", ("claude", ["", "low", ""]), (lit("harness"), v.evaluate(PICKS)[2:]))
+    v.keyboard.press("Control+Alt+c")
+
+    # --- a host with no profile to offer
+    fakes.page(w.home / ".config/container-hub/profiles.json", "{")
+    opened()
+    pick("harness", "agy")
+    v.locator("#start-prompt").fill("mend the lamp")
+    v.keyboard.press("Control+Enter")
+    settles("a base harness that runs on no account is started with no profile on offer", (3, "agy"), lambda: (len(sent), sent[-1]["harness"]))
 
 
 @scenario
@@ -4727,7 +4906,7 @@ def starting_from_the_keyboard(w: World) -> None:
     settles("the + on the rail's head opens the form, its projects the latest first, the latest picked, the keyboard in the line",
             (True, [str(d) for d in dirs], str(dirs[0]), "start-line"),
             lambda: (v.evaluate("document.getElementById('starter').open"), PROJECTS(v), picks()[0], v.evaluate(FOCUSED)))
-    host = v.evaluate(PICKED)[1]
+    host = v.evaluate(PICKED)[2]
     columns = {li[0]: li[1:] for li in v.evaluate("""[...document.querySelectorAll('#start-projects li')].map(li =>
         [li.querySelector('.path').textContent, ...[...li.children].slice(1).map(c => c.textContent), li.classList.contains('fresh')])""")}
     check("each project shows, in columns, what it would start with: its own last start's settings where this hub started "
@@ -4743,10 +4922,10 @@ def starting_from_the_keyboard(w: World) -> None:
     check("...under one header line naming each column", ["model", "effort", "mode", "host", "profile"],
           v.evaluate("[...document.querySelectorAll('#starter .cols span')].map(s => s.textContent).filter(Boolean)"))
     check("every setting is a row with every option in sight, the retired profile never offered (P3, P5)",
-          {"profile": ["personal", "work"], "host": [host], "model": ["default", "fable", "opus", "sonnet", "haiku", *front_end.SHOWN["agy"].OFFERED, "other"],
+          {"harness": ["claude", "agy"], "profile": ["personal", "work"], "host": [host], "model": ["default", "fable", "opus", "sonnet", "haiku", "other"],
            "effort": ["default", "low", "medium", "high", "xhigh", "max"],
            "mode": ["manual", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions"]}, v.evaluate(OPTIONS))
-    check("...the latest project's picked: its profile, and the host's last start", ["personal", host, "opus", "high", "auto"], v.evaluate(PICKED))
+    check("...the latest project's picked: its profile, and the host's last start", ["claude", "personal", host, "opus", "high", "auto"], v.evaluate(PICKED))
     settles("...and a session under the retired profile still on the rail (P3)", True,
             lambda: old_session in w.rail_units())
     if shots:
@@ -4807,7 +4986,7 @@ def starting_from_the_keyboard(w: World) -> None:
     v.keyboard.type("map the columns")
     v.keyboard.press("Control+Enter")
     settles("enter goes to the first prompt, and ctrl+enter starts with what the form holds",
-            [{"project": str(w.code), "account": personal, "model": "sonnet", "effort": "low", "mode": "acceptEdits", "prompt": "map the columns"}],
+            [{"project": str(w.code), "harness": "claude", "account": personal, "model": "sonnet", "effort": "low", "mode": "acceptEdits", "prompt": "map the columns"}],
             lambda: sent)
     settles("...a refusal said on its row in the rail, which keeps the first prompt, the form closed at the submit",
             (False, ["not started: no tmux server runs"]),
@@ -4869,7 +5048,7 @@ def starting_from_the_keyboard(w: World) -> None:
     if shots:
         v.screenshot(path=f"{shots}/override.png")
     v.keyboard.press("Control+Enter")
-    settles("...and the start goes under the profile picked", {"project": str(dirs[7]), "account": personal, "model": "haiku",
+    settles("...and the start goes under the profile picked", {"project": str(dirs[7]), "harness": "claude", "account": personal, "model": "haiku",
                                                              "effort": "max", "mode": "plan", "prompt": ""}, lambda: sent[-1] if len(sent) == 2 else None)
     until(lambda: v.locator("#units .unit.failed .acts button", has_text="start again").count(), "the refusal's row")
     v.locator("#units .unit.failed .acts button", has_text="start again").click()
@@ -5571,6 +5750,11 @@ def a_peers_projects(w: World) -> None:
         w.view.keyboard.press("Control+Enter")
         settles("...and starts it there: the laptop's hub is the one that answers", ["not started: 'no;model' is no model name"],
                 lambda: w.view.locator("#units .unit.failed .phase").all_text_contents())
+        w.view.route("**/h/laptop/api/start", lambda route: route.fulfill(json={"projects": [], "profiles": [], "hidden": [], "name": "Claude Code", "last": {}}))
+        w.view.locator("#start-button").click()
+        settles("a host whose hub is older than the base harnesses' row is not offered, the form saying so",
+                (["pc"], "laptop runs an older hub: update it to start a session there"),
+                lambda: (starts_on(w), w.view.locator("#starter .say").text_content()))
 
 
 @scenario

@@ -1,4 +1,4 @@
-"""The hub's modules (mx/hub): each imports only from those above it, and holds nothing that changes once it is imported.
+"""The hub's modules (mx/hub): each imports only from those above it, and no module-level name is assigned once it is imported.
 Run: pytest test_hub_modules.py, or `make check`."""
 
 import ast
@@ -24,15 +24,25 @@ def imported(tree: ast.Module) -> Iterator[str]:
 
 
 def assigned_again(tree: ast.Module) -> Iterator[str]:
-    """The module-level names a function assigns, and those the module assigns twice."""
+    """The module-level names a function assigns, those the module assigns twice, and those of another module of the hub's that this one assigns."""
     yield from (name for node in ast.walk(tree) if isinstance(node, ast.Global) for name in node.names)
+    modules = {alias.asname or alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and not node.module for alias in node.names}
+    yield from (at.attr for at in ast.walk(tree) if isinstance(at, ast.Attribute) and isinstance(at.ctx, ast.Store)
+                and isinstance(at.value, ast.Name) and at.value.id in modules)
     held = set()
-    for node in tree.body:
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign | ast.AugAssign) else []
-        for name in (at.id for target in targets for at in ast.walk(target) if isinstance(at, ast.Name) and isinstance(at.ctx, ast.Store)):
-            if name in held:
-                yield name
-            held.add(name)
+    for name in stored(tree):
+        if name in held:
+            yield name
+        held.add(name)
+
+
+def stored(node: ast.AST) -> Iterator[str]:
+    """The names assigned in this node's own scope, a block's in it included, in order."""
+    for at in ast.iter_child_nodes(node):
+        if isinstance(at, ast.Name) and isinstance(at.ctx, ast.Store):
+            yield at.id
+        elif not isinstance(at, ast.FunctionDef | ast.ClassDef | ast.Lambda | ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp):
+            yield from stored(at)
 
 
 def upward(name: str, tree: ast.Module) -> list[str]:
@@ -56,6 +66,7 @@ def test_an_import_of_a_module_below_or_of_itself_is_found(line: str) -> None:
     assert len(upward("loads", ast.parse(line))) == 1
 
 
-@pytest.mark.parametrize("line", ["A = 1\nA = 2", "A = None\ndef f():\n    global A\n    A = 1", "A = 0\nA += 1"])
+@pytest.mark.parametrize("line", ["A = 1\nA = 2", "A = None\ndef f():\n    global A\n    A = 1", "A = 0\nA += 1", "A = 1\nif True:\n    A = 2", "A = 1\nfor A in (2, 3):\n    pass",
+                                  "from . import disk\ndef f():\n    disk.A = 1"])
 def test_a_name_assigned_after_its_import_is_found(line: str) -> None:
     assert list(assigned_again(ast.parse(line))) == ["A"]

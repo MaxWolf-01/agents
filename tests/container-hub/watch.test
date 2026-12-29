@@ -548,13 +548,14 @@ try:
     code = fakes.own_bin(w.scratch / "plugin", *names)
     adapter = w.scratch / "front_end.py"  # not beside the hub, which would import it
     skills = fakes.MX / "skills"
-    check("the hub's code is that of the session page's reader, the handoff hooks and the tracker too", set(),
-          {fakes.READER, skills / "handoff/checkpoint.py", skills / "tracker/tracker.py"} - set(script_module.own_code(w.hub.programs).files))
+    check("the hub's code is that of its modules, the session page's reader, the handoff hooks and the tracker too", set(),
+          {fakes.READER, skills / "handoff/checkpoint.py", skills / "tracker/tracker.py", *(fakes.MX / "hub").glob("*.py")} - set(script_module.own_code(w.hub.programs).files))
     own_skills = w.scratch / "plugin/skills"
     own_skills.unlink()
     shutil.copytree(skills, own_skills)
     reader = own_skills / "session-page/session_page.py"
-    w.hub.own_code = script_module.Code(w.hub.disk.stamp, (code / "container-hub", code / "diffview", adapter, reader))
+    units = code.parent / "hub/units.py"
+    w.hub.own_code = script_module.Code(w.hub.disk.stamp, (code / "container-hub", code / "diffview", adapter, reader, units))
     w.hub.tab, w.hub.streams, w.hub.programs.diffview.TEMPLATE = (
         code / "container-hub.html", code / "container-hub-streams.js", code / "diffview.html")
     house = w.hub.programs.diffview.house_css()
@@ -568,6 +569,13 @@ try:
     (code / "container-hub").write_text((BIN / "container-hub").read_text() + "\ndef broken(:\n")
     check("the hub's code changed on disk but not compiling is not run", False, watched.step(3))
     check("...and the log says why", True, any("container-hub does not compile" in line for line in said()))
+    shutil.copy2(BIN / "container-hub", code)
+    unbroken = units.read_text()
+    units.write_text(unbroken.replace("        self.page_said", "        no_such_name\n        self.page_said", 1))
+    check("the hub's code changed to one that loads and makes no hub is not run", False, watched.step(3))
+    check("...and the log says why", True, any("name 'no_such_name' is not defined" in line for line in said()))
+    units.write_text(unbroken)
+    w.hub.own_code.loaded = w.hub.own_code.on_disk()
     (code / "container-hub").write_text((BIN / "container-hub").read_text() + "\n# changed\n")
     check("the hub's code changed on disk and compiling is run, as soon as the change is heard", True, watched.step(3))
     w.hub.own_code.loaded = w.hub.own_code.on_disk()

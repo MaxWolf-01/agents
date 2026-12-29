@@ -634,6 +634,9 @@ with sync_playwright() as pw:
                 toast("A1 was sent without /drops/g.png")
                 out["after_send"] = inner.evaluate("window.waitingBatch()")
                 out["dropped"] = page.evaluate("window.dropped.map((d) => [d.name, d.size])")
+            if args.get("brought"):
+                out["elsewhere"], out["saved"] = page.evaluate("[window.elsewhere, window.saved]")
+                out["batch"] = inner.evaluate("window.waitingBatch()")
             if args.get("went_on"):
                 out["elsewhere"], out["saved"] = page.evaluate("[window.elsewhere, window.saved.at(-1)]")
                 out["followed"] = inner.evaluate('''(tag) => { let to = null
@@ -652,7 +655,7 @@ with sync_playwright() as pw:
                 # and with no hub, where the browser keeps what is staged
                 page.goto(page.url.rsplit("/", 1)[0] + "/" + Path(page_url).name)
                 [own, other] = page.evaluate('''([doc]) => { const key = (s) => "session-page:staged:" + s
-                  const keys = [document.getElementById("session-id").dataset.copy, document.querySelector(".t-on").dataset.to].map(key)
+                  const keys = [document.getElementById("session-id").dataset.session, document.querySelector(".t-on").dataset.to].map(key)
                   localStorage.setItem(keys[0], JSON.stringify(doc)); return keys }''', [args["later"][0][1]])
                 page.reload()
                 page.wait_for_function("(key) => localStorage.getItem(key)", arg=other, timeout=60000)
@@ -1043,6 +1046,10 @@ with sync_playwright() as pw:
         page.click("#rest-landed > summary")
         page.reload()
         out["rests"] = page.evaluate("[...document.querySelectorAll('.rest')].map((d) => [d.id, d.open])")
+        file = Path(args["file"])
+        file.write_text(file.read_text().replace('<details class="rest" id="rest-next">', '<details class="rest" id="rest-new" open><summary>New</summary></details><details class="rest" id="rest-next">'))
+        page.reload()
+        out["new"] = page.evaluate("document.querySelector('#rest-new').open")
     elif scenario == "folds":
         context, page = open_page(args["width"], 1400)
         HEADS = [".said.more", "#rest-next", "#rest-landed", ".past-list", "#artefacts .chats"]
@@ -1320,13 +1327,14 @@ def waiting(tmp_path: Path, record: str) -> Path:
     return directory / PAGE
 
 
-def hub_tab(page: Path, kept: dict) -> str:
+def hub_tab(page: Path, kept: dict | None, elsewhere: dict | None = None) -> str:
     """A hub tab as the page meets one, written beside `page`: `hubWaiting` holding `kept`, the staging the hub
     kept for the page earlier, keeping each change, and a send that leaves out the to-do's line, as one restaged while the send was
-    under way would be, and hands the page back the lines it sent, the box's own words after them."""
+    under way would be, and hands the page back the lines it sent, the box's own words after them.
+    `elsewhere` is the staging the hub kept for other sessions' pages, by session."""
     tab = page.parent / "tab.html"
     tab.write_text("""<!doctype html><meta charset="utf-8"><script>
-window.wcCatch = () => {}; window.saved = []; window.dropped = []; window.freed = 0; window.pageFree = () => { window.freed++ }; window.sent = null; window.words = "and go"; window.kept = KEPT; window.elsewhere = {};
+window.wcCatch = () => {}; window.saved = []; window.dropped = []; window.freed = 0; window.pageFree = () => { window.freed++ }; window.sent = null; window.words = "and go"; window.kept = KEPT; window.elsewhere = ELSEWHERE;
 window.hubWaiting = {
   holds: () => true,
   restaged: () => { window.restaged = true },
@@ -1344,7 +1352,7 @@ window.hubWaiting = {
   },
 };
 </script><iframe src="PAGE" style="width: 100%; height: 860px"></iframe>
-""".replace("KEPT", json.dumps(kept)).replace("PAGE", page.name))
+""".replace("KEPT", json.dumps(kept)).replace("ELSEWHERE", json.dumps(elsewhere or {})).replace("PAGE", page.name))
     return tab.name
 
 
@@ -1989,8 +1997,9 @@ def folded_page(page: Path, second: str) -> list[str]:
 @pytest.mark.starts_process
 def test_a_chat_turn_folded_in_the_timeline_is_marked_on_the_fold(waiting_page: Path) -> None:
     ids = folded_page(waiting_page, filler(2))
-    seen = probe(waiting_page, "chats")
+    seen = probe(waiting_page, "chats", file=str(waiting_page))
     assert seen["rests"] == [["rest-next", False], ["rest-landed", True]], "each fold as the reader left it"
+    assert seen["new"], "a fold the reader has not met is as the page was rendered"
     assert seen["log"] == "chat Noted.", "the log's head names a chat turn by its first line"
     assert seen["folded"] == {"open": False, "marked": ["2 chat replies"], "turn": ids[1]}
     assert seen["opened"] == {"open": True, "marked": ["2 chat replies"], "turn": ids[1]}
@@ -2200,6 +2209,32 @@ def test_what_was_staged_on_an_item_that_went_on_to_another_page_is_staged_there
     assert seen["followed"] == f"{(onward / PAGE).as_uri()}#q1"
     assert seen["later"] == [[newer, "1"], [sent, "1"], [None, "2"]], "what is staged or sent there already is the newer, and what cannot go there stays"
     assert seen["alone"] == [{"A1": {"act": "done"}}, {"Q1": {"act": "wait what"}}]
+
+
+@pytest.mark.starts_process
+@pytest.mark.parametrize("kept", [None, {"staged": {"Q1": {"pick": "a"}}, "sent": {}}], ids=["nothing-staged-here", "a-newer-answer-here"])
+def test_what_was_staged_before_the_handoff_is_staged_on_the_page_that_took_the_item_over(tmp_path: Path, kept: dict | None) -> None:
+    """The hub closes a session's page as the session ends, so the page it hands over to is the only one open. Q1 was
+    answered two sessions before, and the page in between, never opened, passed nothing on."""
+    page = waiting(tmp_path, WAITING)
+    directory, between, first = page.parent, page.parent.with_name("b" * 8), page.parent.with_name("c" * 8)
+    (directory / "turns" / "01.md").rename(directory / "turns" / "00.md")
+    (between / "turns").mkdir(parents=True)
+    (between / "turns" / "00.md").write_text("---\ndate: 2026-09-23\n---\n\n# Carried over\n\n## Questions\n\n- [Q1] **Which?**\n  - (a) one\n  - (b) two\n")
+    first.mkdir()
+    (directory / "previous").write_text(f"{between.name}\n")
+    (between / "previous").write_text(f"{first.name}\n")
+    page.write_text(render_session(directory, tmp_path / "transcript.jsonl"))
+    answer, other = {"pick": "b", "note": "and soon"}, {"act": "dismissed"}  # the first session's A1 is no to-do of the one between
+    elsewhere = {between.name: {"staged": {"A1": {"act": "done"}, "Q9": {"note": "settled there"}}, "sent": {}, "said": {}},
+                 first.name: {"staged": {"Q1": answer, "A1": other}, "sent": {}, "said": {}}}
+    seen = probe(page, "framed", root=str(directory), tab=hub_tab(page, kept, elsewhere), brought=True)
+    q1 = answer if kept is None else {"pick": "a"}
+    assert seen["loaded"]["staged"] == ["Q1", "A1"] and seen["loaded"]["badge"] == "2", seen["loaded"]
+    assert seen["saved"][-1]["staged"] == {"Q1": q1, "A1": {"act": "done"}}
+    assert seen["batch"] == ("Q1: b, and soon" if kept is None else "Q1: a") + "\nA1: done"
+    left = {name: doc["staged"] for name, doc in seen["elsewhere"].items()}
+    assert left == {between.name: {"Q9": {"note": "settled there"}}, first.name: {"A1": other}}, "an older answer to Q1 left there would come back once the newer is cleared"
 
 
 @pytest.mark.starts_process

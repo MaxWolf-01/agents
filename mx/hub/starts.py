@@ -57,7 +57,7 @@ class Starts:
         """What the form that starts a session offers (--help, GET /api/start)."""
         last = read_json(self.kept.state / "last-start.json")
         kept = read_json(self.kept.state / "project-starts.json")
-        starts = {path: picked for path, picked in kept.items() if isinstance(picked, dict)} if isinstance(kept, dict) else {}
+        starts = {path: self.with_harness(picked) for path, picked in kept.items() if isinstance(picked, dict)} if isinstance(kept, dict) else {}
         shown, hidden = self.profiles()
         projects = self.recent_projects()
         listed = {p["path"] for p in projects}
@@ -66,14 +66,12 @@ class Starts:
                      for path, picked in starts.items() if path not in listed and os.path.isdir(path)]
         projects = sorted(({**p, **({"last": starts[p["path"]]} if p["path"] in starts else {})} for p in projects), key=lambda p: -p["at"])
         return {"projects": projects, "profiles": shown, "hidden": hidden,
-                **offered_by(default := self.front_end.running("")), "others": [
-                    {**offered_by(a), "claims": self.front_end.base_harness.ADAPTERS[name].MODELS} for name, a in self.front_end.SHOWN.items() if a is not default],
-                "last": last if isinstance(last, dict) else {}, "home": str(self.sources.home)}
+                "harnesses": [offered_by(name, adapter) for name, adapter in self.front_end.SHOWN.items()],
+                "last": self.with_harness(last) if last and isinstance(last, dict) else {}, "home": str(self.sources.home)}
 
-    def move_targets(self) -> dict:
-        """Where this host offers a session a move (GET /api/move-targets): the profiles a start is offered under, and the
-        tmux-job slots its workers hold of all it has, as `host-slots count` says, null where this host counts none."""
-        return {"profiles": self.profiles()[0], "slots": slots()}
+    def with_harness(self, picked: dict) -> dict:
+        """What a start picked, as kept: a hub that kept no base harness started each on the one its model runs on."""
+        return {"harness": self.front_end.running(str(picked.get("model") or "")).name, **picked}
 
     def profiles(self) -> tuple[list[dict], list[dict]]:
         """The profiles a start is offered under, the default first, and the hidden ones, as GET /api/start gives them: as
@@ -87,7 +85,7 @@ class Starts:
         except FileNotFoundError:
             here = {account_of(a): self.front_end.at(a).label(a) for a in self.sources.accounts() if self.front_end.at(a).ACCOUNTS and self.front_end.at(a).has_run(a)}
             found = [{"name": name, "dir": a, "paths": [], "colour": COLOURS[i % len(COLOURS)],
-                      "default": a == account_of(self.front_end.own_home()), "hidden": False} for i, (a, name) in enumerate(sorted(here.items()))]
+                      "default": a == account_of(self.front_end.default().home()), "hidden": False} for i, (a, name) in enumerate(sorted(here.items()))]
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             print(f"{self.sources.profiles_file} declares no profiles the hub can read ({e!r}); the start form offers none", file=sys.stderr, flush=True)
             return [], []
@@ -115,26 +113,30 @@ class Starts:
         return [{"path": p, **a} for p, a in projects.items()]
 
     def start(self, body: dict) -> tuple[int, dict]:
-        """Start a session on the base harness its model runs on, in a new tmux window, with its first prompt typed once it is
-        idle, or handed over on the command line where the base harness picks the session's id at that prompt."""
+        """Start a session on the base harness picked, else the one its model runs on, in a new tmux window, with its first
+        prompt typed once it is idle, or handed over on the command line where the base harness picks the session's id at that prompt."""
         project = expanded(str(body.get("project") or ""))
         if not project.is_absolute() or not project.is_dir():
             return 400, {"error": f"{project} is no directory to start a session in" if str(project) != "." else "no project"}
         picked = {k: str(body.get(k) or "") for k in CHOICES}
         if picked["model"] and not MODEL_NAME.fullmatch(picked["model"]):
             return 400, {"error": f"{picked['model']!r} is no model name"}
-        adapter = self.front_end.running(picked["model"])
-        account = account_of(adapter.ACCOUNTS and body.get("account") or self.front_end.own_home(picked["model"]))
+        harness = str(body.get("harness") or "")
+        if harness and harness not in self.front_end.SHOWN:
+            return 400, {"error": f"{harness!r} is no base harness the hub starts"}
+        adapter = self.front_end.running(picked["model"], harness)
+        account = account_of(adapter.ACCOUNTS and body.get("account") or adapter.home())
         if adapter.ACCOUNTS and not self.sources.is_account(account):
             return 400, {"error": f"{account} is no account of this host's"}
-        for k, allowed in (("effort", adapter.EFFORTS), ("mode", adapter.MODES)):
+        efforts = adapter.OFFERED.get(picked["model"], adapter.EFFORTS)
+        for k, allowed, on in (("effort", efforts, picked["model"] and f" on {picked['model']}"), ("mode", adapter.MODES, "")):
             if picked[k] and picked[k] not in allowed:
-                return 400, {"error": f"{picked[k]!r} is no {k} {adapter.NAME} takes"}
+                return 400, {"error": f"{picked[k]!r} is no {k} {adapter.NAME} takes{on}"}
         prompt = body.get("prompt") or ""
         if not isinstance(prompt, str):
             return 400, {"error": "the prompt is no text"}
         if adapter.NAMES_ITS_SESSIONS and not prompt.strip():
-            return 400, {"error": f"{adapter.NAME} makes a session at its first prompt, so a start on {picked['model']} takes one"}
+            return 400, {"error": f"{adapter.NAME} makes a session at its first prompt, so a start on it takes one"}
         session = str(uuid.uuid4())
         command = adapter.started(session, Path(account), picked, prompt)
         if not self.starting.acquire(timeout=self.START_QUEUE):
@@ -144,10 +146,11 @@ class Starts:
         finally:
             self.starting.release()
         if answer.get("pane"):
-            write_json(self.kept.state / "last-start.json", {"account": account, **picked})
+            kept = {"harness": adapter.name, "account": account, **picked}
+            write_json(self.kept.state / "last-start.json", kept)
             starts = read_json(self.kept.state / "project-starts.json")
             starts = starts if isinstance(starts, dict) else {}
-            write_json(self.kept.state / "project-starts.json", {**starts, str(project): {"account": account, **picked, "at": self.clock.time()}})
+            write_json(self.kept.state / "project-starts.json", {**starts, str(project): {**kept, "at": self.clock.time()}})
         return code, answer
 
     def still_starting(self, session: str) -> str | None:
@@ -273,16 +276,10 @@ class Starts:
             time.sleep(0.2)
 
 
-def offered_by(adapter) -> dict:
-    return {"name": adapter.NAME, "accounts": adapter.ACCOUNTS, "models": adapter.OFFERED, "efforts": adapter.EFFORTS, "modes": adapter.MODES}
-
-
-def slots() -> dict | None:
-    try:
-        said = subprocess.run(["host-slots", "count"], capture_output=True, text=True, timeout=5, check=True).stdout.split()
-        return {"held": int(said[0]), "slots": int(said[1])}
-    except (OSError, subprocess.SubprocessError, ValueError, IndexError):  # no host-slots here, or one that says nothing
-        return None
+def offered_by(name: str, adapter) -> dict:
+    return {"id": name, "name": adapter.NAME, "accounts": adapter.ACCOUNTS,
+            "models": [{"name": model, "efforts": efforts} for model, efforts in adapter.OFFERED.items()],
+            "efforts": adapter.EFFORTS, "modes": adapter.MODES}
 
 
 def children(pid: int) -> list[str]:

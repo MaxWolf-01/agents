@@ -38,6 +38,14 @@ def test_what_diffview_keeps_beside_an_opened_page_is_served_whole(w: InProcess)
     assert [w.hub.serving.serving(beside / f"{name}.state.json") for name in ("other.html", "nopage.html")] == ["whole", "rendered"]
 
 
+def test_a_page_opened_while_another_is_looked_up_breaks_neither(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+    beside = w.home / "notes"
+    w.opened(page(beside / "one.html"), ORCHESTRATOR)
+    broad, opened = w.hub.serving.too_broad, w.hub.kept.opened
+    monkeypatch.setattr(w.hub.serving, "too_broad", lambda directory: opened.add(beside / f"{len(opened)}.html") or broad(directory))
+    assert w.hub.serving.serving(page(w.home / "elsewhere.png")) is None
+
+
 @pytest.fixture
 def real(tmp_path: Path) -> Iterator[World]:
     with process_kept():
@@ -70,7 +78,7 @@ def test_a_clones_directory_shaped_as_a_repo_is_not_read_as_one(real: World) -> 
     assert not ran.exists()
 
 
-def test_a_frame_ancestors_source_admits_the_hub_tab_where_csp_says_it_would(w: InProcess) -> None:
+def test_a_frame_ancestors_source_admits_the_hub_tab_where_csp_says_it_would() -> None:
     """The tab on the tailnet, as tailscale serve puts it, is an https origin on a port of its own. CSP's own rules, a
     source with no port naming 443, read loosely where an http source would count for an https tab once upgraded."""
     tab, loopback = "https://pc.example.ts.net:8377", "http://127.0.0.1:8377"
@@ -98,7 +106,7 @@ def test_every_page_the_hub_writes_takes_the_house_palette_from_the_stylesheet_i
     ("fonts.css", 200, "text/css; charset=utf-8"), ("newsreader-latin-opsz-normal.woff2", 200, "font/woff2"),
     ("no-such-face.woff2", 404, "text/plain"), ("OFL-Newsreader.txt", 404, "text/plain"), ("../house-style/tokens.css", 404, "text/plain"),
 ])
-def test_the_house_fonts_are_served_and_nothing_else_beside_them(w: InProcess, name: str, status: int, kind: str) -> None:
+def test_the_house_fonts_are_served_and_nothing_else_beside_them(name: str, status: int, kind: str) -> None:
     assert house_font(name)[::2] == (status, kind)
 
 
@@ -107,7 +115,7 @@ def test_the_house_fonts_are_served_and_nothing_else_beside_them(w: InProcess, n
     ("index.html", b"a = 1\n", "text/html"), ("data.json", b"a = 1\n", "application/json"), ("fig.png", b"a = 1\n", "image/png"),
     ("paper.pdf", b"a = 1\n", "application/pdf"), ("blob", b"\xff\xfe\x00", "application/octet-stream"),
     ("out.zip", b"PK\x03\x04\xff", "application/zip")])
-def test_text_a_browser_would_download_is_served_as_plain_text_and_the_rest_as_what_it_is(w: InProcess, name: str, body: bytes, kind: str) -> None:
+def test_text_a_browser_would_download_is_served_as_plain_text_and_the_rest_as_what_it_is(name: str, body: bytes, kind: str) -> None:
     assert content_type(Path(name), body) == kind
 
 
@@ -124,7 +132,7 @@ def test_a_markdown_file_is_served_rendered(w: InProcess) -> None:
     assert "<title>bare.md</title>" in markdown_page(Path("bare.md"), b"text").decode(), "titled by its name where it has no heading"
 
 
-def test_a_rendered_markdown_file_carries_its_source_whatever_it_quotes(w: InProcess) -> None:
+def test_a_rendered_markdown_file_carries_its_source_whatever_it_quotes() -> None:
     source = b"# Notes\n\nA __BODY__ marker, `<!--<script>` and `</script>` quoted.\n"
     carried = re.search(r'<script type="application/json" id="source">(.*?)</script>', markdown_page(Path("n.md"), source).decode(), re.S)
     assert json.loads(carried[1]) == source.decode()

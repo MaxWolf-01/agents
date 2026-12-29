@@ -71,6 +71,7 @@ from steps import Spent, Step, keep_images, shown, spent_of, steps_of  # noqa: E
 from house_css import SCRIPTS, house_css  # noqa: E402
 from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which the log polls
 from session_dir import AGENT_REPO, ARTEFACTS, FORKED_FROM, MADE_IN, NOTES, PAGES, SESSIONS, agent_repo_at, agent_repo_of, pages_directory  # noqa: E402  where the session's directory sits
+from found_threads import Thread, Threads, read as read_threads  # noqa: E402  what the context before left without a home
 from session_plan import PLAN, PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the tasks column draws
 
 PAGE = "index.html"  # the rendered page, in the session's own directory
@@ -358,6 +359,7 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
         taken=taken,
         steps_taken=steps_taken,
         earlier=read_earlier(directory),
+        threads=read_threads(before) if before else None,
     )
 
 
@@ -501,8 +503,29 @@ def taken_over(took: list[Path], asked: frozenset[Path] = frozenset()) -> dict[s
     for there in took:
         if there not in asked:  # two sessions may each have picked up the other's handoff
             onward = taken_over(took_over(goes_on_in(there)), asked | {there})
-            held |= {handle: onward.get(handle, there) for handle in CARRIED_ITEM.findall((there / "turns" / CARRIED).read_text()) if handle not in held}
+            held |= {handle: onward.get(handle, there) for handle in carried_items(there) if handle not in held}
     return held
+
+
+def carried_items(directory: Path) -> list[str]:
+    """The handles of what the page in `directory` took over at its pickup."""
+    record = directory / "turns" / CARRIED
+    return CARRIED_ITEM.findall(record.read_text()) if record.is_file() else []
+
+
+def came_from(directory: Path) -> dict[str, list[str]]:
+    """The sessions before `directory`'s whose pages held what it took over, by id, the last one first, each with the
+    handles its page held."""
+    found, held = {}, carried_items(directory)
+    for before in sessions_before(directory):
+        if not held:
+            break
+        if not draws_pages(before):  # it took nothing over: what it was handed stayed on the page before it
+            continue
+        found[before.name] = held
+        earlier = set(carried_items(before))
+        held = [h for h in held if h in earlier]
+    return found
 
 
 def plan_left(directory: Path, plan: tuple[PlanStep, ...], took: list[Path]) -> tuple[tuple[PlanStep, ...], tuple[Path, int] | None]:
@@ -781,6 +804,7 @@ class Session:
     plan: tuple[PlanStep, ...] = ()  # the session's plan (`session_plan`), its steps in the file's order
     taken: dict[str, Path] = field(default_factory=dict)  # `taken_over`
     steps_taken: tuple[Path, int] | None = None  # the session that took the plan's undone steps over, and how many
+    threads: Threads | None = None  # what the session before left without a home; None where nobody looked
     earlier: tuple[EarlierNote, ...] = ()  # the earlier sessions on its subject, the most relevant first
 
 
@@ -1913,7 +1937,7 @@ def assemble(v: View, now: datetime) -> str:
 <body>
 {GLYPHS}
 <header class="bar">
-  <span class="v-meta where"><span title="the repo the session runs in">{esc(session.repo.name)}</span><span class="sep">/</span><button class="id" id="session-id" data-copy="{esc(session.called or session.id)}" title="{esc(copies)}">{esc(session.called or session.id[:8])}</button>{name}{account}</span>{newest_control(v.rows)}
+  <span class="v-meta where"><span title="the repo the session runs in">{esc(session.repo.name)}</span><span class="sep">/</span><button class="id" id="session-id" data-session="{esc(session.directory.name)}" data-copy="{esc(session.called or session.id)}" title="{esc(copies)}">{esc(session.called or session.id[:8])}</button>{name}{account}</span>{newest_control(v.rows)}
   <button class="icon view-toggle" id="view-toggle" aria-controls="{QUESTIONS}" aria-label="the turns"><span class="to-turns">{ICONS["turns"]}</span><span class="to-tasks">{ICONS["tasks"]}</span></button>
   <button class="icon" id="keys" aria-label="keyboard shortcuts" aria-keyshortcuts="?"><kbd>?</kbd></button>
   <button class="icon" id="scheme" aria-label="colour scheme" aria-keyshortcuts="I">
@@ -2276,9 +2300,9 @@ STATE_TIPS = {"wait": "Waits on you\nThe calls under it hold it up.", "doing": "
 NEXT = 3  # the steps to come that the column shows before the rest is asked for
 
 
-def rest_of(section: str, says: str, rows: str) -> str:
-    """The rows of a section past those it shows, folded."""
-    return f'<details class="rest" id="rest-{section}"><summary class="fold-head v-meta">{FOLD_CHEVRON}<span>{says}</span></summary>{rows}</details>'
+def rest_of(section: str, says: str, rows: str, opened: bool = False) -> str:
+    """The rows of a section past those it shows, folded unless `opened`."""
+    return f'<details class="rest" id="rest-{section}"{" open" if opened else ""}><summary class="fold-head v-meta">{FOLD_CHEVRON}<span>{says}</span></summary>{rows}</details>'
 
 
 def landed_steps(landed: list[PlanStep]) -> str:
@@ -2298,7 +2322,7 @@ def next_steps(coming: list[str], under_way: list[str]) -> str:
 def tasks_column(v: View) -> str:
     """The tasks, in the order the user should look at them: what needs them, each call and to-do under the
     plan step it holds up, those no step names first; the plan's next steps (`next_steps`); what landed last
-    (`landed_steps`); what was answered, folded. Each row's icon or tag says which of them it is.
+    (`landed_steps`); the threads the context before left without a home (`threads_list`); what was answered, folded. Each row's icon or tag says which of them it is.
     The plan's steps are drawn as the plan nests them, a step the user holds up at the top level.
     Every item's card waits in the page's dialog (`card_dialog`)."""
     open_rows = {q.handle: decide_row(t, q) for t, q in v.waiting} | {d.tag: todo_row(t, d) for t, d in v.todos}
@@ -2322,14 +2346,37 @@ def tasks_column(v: View) -> str:
         visit(step, None, -1)
     landed = sorted((s for s in walk(v.session.plan) if s.state == "done" and s.landed), key=lambda s: s.landed, reverse=True)
     count = len(v.waiting) + len(v.todos)
-    body = (went_on(v.session) + "".join(sections["needs"]) + next_steps(sections["next"], sections["doing"])
+    body = (went_on(v.session) + brought(v.session) + "".join(sections["needs"]) + next_steps(sections["next"], sections["doing"])
             + (landed_steps(landed) if landed else "")
+            + threads_list(v.session.threads)
             + answered_list(v.session))
     return f"""
     <section class="tasks" id="{QUESTIONS}" aria-labelledby="tasks-title" tabindex="-1">
       <div class="t-head"><h2 class="unseen" id="tasks-title">Tasks</h2><span class="grow"></span>{button("play", "Enter", "work", f"Work through the {count} waiting on you, one at a time" + chr(10) + "The keys are the same in there.", "pn").replace("</button>", f'<b class="v-num">{count}</b></button>') if count else ""}{button("send", "r", "review", "Review the batch" + chr(10) + "Read it before it goes, then Enter sends it.", "rv")}<button type="button" class="ib fold" id="fold-tasks" data-act="fold" aria-keyshortcuts="q" aria-expanded="true" aria-label="fold the tasks"{tip("Fold the tasks" + chr(10) + "The timeline gets the room.")}>{ICONS["up"].replace('class="ico"', 'class="ico when-open"')}{ICONS["down"].replace('class="ico"', 'class="ico when-folded"')}</button></div>
       <div class="t-list">{body}</div>
     </section>"""
+
+
+def threads_list(threads: Threads | None) -> str:
+    """The user's threads the context before left without a home: those filed as tickets, then those that got none or whose ticket
+    left its tracker again, each with its words and the reason."""
+    if threads is None:
+        return ""
+    if not threads.ended or threads.failed:
+        says = (f"The context before could not be read for your threads without a home: {esc(threads.failed)}" if threads.failed else
+                f"The context before is being read for your threads without a home, since {threads.at:%H:%M}.")
+        return f'<p class="t-thread">{says}</p>'
+    if not threads.found:
+        return ""
+
+    def row(t: Thread) -> str:
+        title = f'<a href="{esc(Path(t.ticket).as_uri())}" target="_blank" rel="noopener">{esc(t.title)}</a>' if t.ticket and not t.left else esc(t.title)
+        return f'<p class="t-thread">{title}<q>{esc(t.words)}</q><span>{esc(t.left or t.note)}</span></p>'
+
+    tickets, others = [t for t in threads.found if not t.dropped], [t for t in threads.found if t.dropped]
+    says = ", ".join(f"{len(some)} {became}" for some, became in ((tickets, "filed"), (others, "dropped")) if some)
+    dropped = '<p class="t-thread-head v-meta">dropped, and why</p>' if tickets and others else ""
+    return rest_of("threads", f"threads you left: {says}", "".join(map(row, tickets)) + dropped + "".join(map(row, others)), opened=True)
 
 
 def went_on(session: Session) -> str:
@@ -2347,6 +2394,12 @@ def went_on(session: Session) -> str:
         lines += (f'<p class="t-on" data-to="{esc(there.name)}">Went on in <a href="{page}">'
                   f'{inline(title_of(there), paths=False) or "the session that picked up the handoff"}</a>: {", ".join(names)}</p>') if names else ""
     return lines
+
+
+def brought(session: Session) -> str:
+    """The earlier sessions whose pages held an item before this one took it over, for page.js, which stages here what was staged there."""
+    return "".join(f'<p class="t-from" data-from="{esc(name)}" data-handles="{esc(json.dumps(handles))}" hidden></p>'
+                   for name, handles in came_from(session.directory).items())
 
 
 def card_dialog(v: View) -> str:

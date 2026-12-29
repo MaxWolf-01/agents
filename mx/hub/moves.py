@@ -26,6 +26,8 @@ from .starts import BUSY, CHOICES, Starts
 
 FETCH_WAIT = 30  # seconds a fork waits on origin, which a train's network or a captive portal can hold forever
 
+ROOM = Path(__file__).resolve().parents[1] / "bin/room"
+
 CLOSE_WAIT = 10.0
 """Seconds a release waits, after closing a session's panes, for its process to exit."""
 PULL_TRIES = 3
@@ -43,6 +45,11 @@ class Moves:
         self.front_end, self.clock = front_end, clock
         self.pull = pull
         """The command that pulls the peers' session copies once (--pull), run before this host takes over a session."""
+
+    def targets(self) -> dict:
+        """Where this host offers a session a move (GET /api/move-targets): the profiles a start is offered under, and the
+        tmux-job slots its workers hold of all it has, as `host-slots count` says, null where this host counts none."""
+        return {"profiles": self.starts.profiles()[0], "slots": slots()}
 
     def resume(self, body: dict) -> tuple[int, dict]:
         """Resume an ended session under its own id, in a new tmux window, in the directory, under the account and on the
@@ -462,3 +469,13 @@ def fetch(repo: Path, branch: str) -> str:
     except subprocess.TimeoutExpired:
         why = f"no answer within {FETCH_WAIT} s"
     return f"; origin could not be fetched ({why}), so it is as last fetched" if why else ""
+
+
+def slots() -> dict | None:
+    try:
+        if subprocess.run([ROOM, "list"], capture_output=True, timeout=5, check=False).returncode == 0:
+            return None  # its workers ask that list for room and take no slots, so all would seem free
+        said = subprocess.run(["host-slots", "count"], capture_output=True, text=True, timeout=5, check=True).stdout.split()
+        return {"held": int(said[0]), "slots": int(said[1])}
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):  # no host-slots here, or one that says nothing
+        return None

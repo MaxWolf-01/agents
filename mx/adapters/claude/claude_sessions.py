@@ -13,7 +13,7 @@ HOLDS = ("custom-title", "customTitle", "ai-title", "aiTitle", "sessionId", "pro
 
 # What Claude Code's registry says of a session, as 2.1.354 writes it: `shell` is a turn that is over with a shell of
 # its own still running, and an entry has no status while Claude Code starts, when it loses the Enter of a prompt pasted
-# into it (2.1.316).
+# into it (2.1.316). Its `kind` calls a print-mode run interactive too, which its `entrypoint` tells apart.
 STATES: dict[str | None, State] = {None: "starting", "busy": "busy", "waiting": "waiting", "shell": "background"}
 
 
@@ -34,7 +34,7 @@ def registered(home: Path) -> Iterator[LiveSession]:
                           state=STATES.get(entry.get("status"), "idle"), updated=entry.get("updatedAt") or 0,
                           cwd=Path(entry["cwd"]) if entry.get("cwd") else None, pane=pane_of(entry),
                           changed=seconds(entry.get("statusUpdatedAt")), began=str(entry.get("procStart") or ""),
-                          since=seconds(entry.get("startedAt")), interactive=entry.get("kind", "interactive") == "interactive",
+                          since=seconds(entry.get("startedAt")), interactive=entry.get("kind", "interactive") == "interactive" and entry.get("entrypoint") != "sdk-cli",
                           window=str(entry.get("tmux") or "").rpartition(".")[0], waiting_for=str(entry.get("waitingFor") or ""))
 
 
@@ -59,9 +59,10 @@ def seconds(milliseconds: object) -> float | None:
     return milliseconds / 1000 if isinstance(milliseconds, (int, float)) else None
 
 
-def pane_of(entry: dict) -> str:
-    """The pane in the entry's `<session>:@<window>.%<pane>`."""
-    return m[0] if (m := re.search(r"%\d+$", entry.get("tmux") or "")) else ""
+def pane_of(entry: dict) -> str | None:
+    """The pane in the entry's `<session>:@<window>.%<pane>`; None where it names none: the session is
+    outside tmux, or Claude Code left the pane out, as 2.1.358 does for some of many sessions started at once."""
+    return m[0] if (m := re.search(r"%\d+$", entry.get("tmux") or "")) else None
 
 
 def background(live: set[int]) -> list[BackgroundSession]:

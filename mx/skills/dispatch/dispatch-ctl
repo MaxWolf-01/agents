@@ -16,7 +16,7 @@
 #                 worktree, or beside it as <name>-<slug> where that is empty. Exit 1: no mx plugin here, the setup failed (its tail
 #                 printed), the run still runs, a listed repo this spawn
 #                 drops carries work, or another session has the name;
-#                 3: every slot held (`host-slots`).
+#                 3: no room for a worker now (`room`).
 # wait <slug> [--stall SECS] [--deadline SECS]
 #                 prints the run's probe line at its end. Exit 0 exited, 1
 #                 gone, 2 worklog silent for --stall, 5 --deadline passed; the
@@ -156,7 +156,7 @@ load_worker() { # <harness>
 }
 
 # init <repo> <base> [git-dir] [worktrees-dir] [agent-dir] [agent-base]: writes config, creates
-# the bare repos, installs the commit hook and `job`. The dirs default to this
+# the bare repos, installs the commit hook, `job` and `room`. The dirs default to this
 # host's ~/repos/dispatch; agent-base is the agent repo's own base branch.
 init() {
     repo=$1 base=$2
@@ -179,20 +179,24 @@ init() {
     elif ! cmp -s "$here/pre-commit" "$hooks/pre-commit"; then
         echo "init: $hooks/pre-commit is not the tracker's, so a worker's report is checked first at the import" >&2
     fi
-    # For the shells on this host; dispatch-ctl runs the staged one. A `job` installed elsewhere may be
-    # read-only and stays. Compared with -ef, since PATH may spell the directory otherwise. Renamed into
-    # place whole, so a concurrent `init` or a `job` starting meanwhile never meets half a file.
-    installed_job=$HOME/.local/bin/job
-    found_job=$(command -v job || echo "$installed_job")
-    if [ "$found_job" = "$installed_job" ] || [ "$found_job" -ef "$installed_job" ]; then
-        run mkdir -p "$(dirname "$installed_job")"
-        part=$(mktemp "$installed_job.XXXXXX")
-        if ! { run install -m 755 "$here/job" "$part" && run mv "$part" "$installed_job"; }; then
-            rm -f "$part"
-            die "could not install job at $installed_job"
-        fi
-    fi
+    install_staged job
+    install_staged room
     echo "initialised $here  base=$base  git=$git_dir  agent=$agent_dir@$agent_base  worktrees=$worktrees"
+}
+
+# Puts a staged command where the shells on this host find it; dispatch-ctl runs the staged one. One installed elsewhere may be
+# read-only and stays. Compared with -ef, since PATH may spell the directory otherwise. Renamed into place whole, so a concurrent
+# `init` or one starting meanwhile never meets half a file.
+install_staged() { # <command>
+    local at=$HOME/.local/bin/$1 found part
+    found=$(command -v "$1" || echo "$at")
+    [ "$found" = "$at" ] || [ "$found" -ef "$at" ] || return 0
+    run mkdir -p "$(dirname "$at")"
+    part=$(mktemp "$at.XXXXXX")
+    if ! { run install -m 755 "$here/$1" "$part" && run mv "$part" "$at"; }; then
+        rm -f "$part"
+        die "could not install $1 at $at"
+    fi
 }
 
 checkout() {
@@ -336,6 +340,10 @@ spawn() {
     [ -f "$context" ] || die "no context at $context; \`dispatch ctl\` stages one with every spawn and resume"
     # Checked here: typed into the pane, a missing runner fails where nobody reads it.
     [ -f "$runner" ] || die "no runner at $runner; \`dispatch ctl\` copies DISPATCH_RUNNER here on a spawn or resume"
+    local tool
+    for tool in git tmux jq uv pgrep; do
+        command -v "$tool" > /dev/null || die "no $tool on PATH here, which a worker needs; \`mx-check\` says what else is missing"
+    done
     use_harness "$model"
     current_run "$name"
     if [ -n "$run_id" ] && [ "$(run_state "$run_id" "$run_runner")" = running ]; then
@@ -387,14 +395,21 @@ spawn() {
     echo "spawned $name  run=$run_id  model=$model  effort=$effort  $harness=${version:-?}  mx=${plugin_dir##*/}"
 }
 
-# A machine runs at most as many workers as its slots, whichever of its worker users runs them, and
-# `host-slots` holds them: a spawn holds its slot until its runner starts, and the runner holds it
-# from then until the run ends, across its retries and whatever harness it runs. A host without
-# `host-slots` counts none.
+# Whether a machine has room for one more worker is `room`'s to say, where the machine keeps its list. One that keeps
+# none runs at most as many workers as its slots, whichever of its worker users runs them, and `host-slots` holds
+# them: a spawn holds its slot until its runner starts, and the runner holds it from then until the run ends, across
+# its retries and whatever harness it runs. A host without `host-slots` counts none.
 slotted=
 
-# Takes one of the machine's slots for this spawn, or exits 3 with none free.
+# Asks this machine for room for the worker, or takes one of its slots, or exits 3 with none.
 take_slot() {
+    "$here/room" admit "$name"
+    case $? in
+        0) return ;;
+        3) exit 3 ;;
+        4) ;;
+        *) die "\`room admit\` failed, so nothing says whether this machine has room" ;;
+    esac
     command -v host-slots > /dev/null 2>&1 || return 0
     host-slots take $$ dispatch-ctl
     case $? in

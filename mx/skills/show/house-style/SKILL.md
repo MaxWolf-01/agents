@@ -1,11 +1,11 @@
 ---
 name: house-style
-description: "House style for max's own sites and tools: parchment over brown ink by day, charcoal and sand by night, one moss accent, serif text, mono for data. Load before building or styling any page, app, report, board, figure or HTML artefact that is max's own, and when asked for the house style, the palette, or to make something look like mwolf.dev."
+description: "House style for the user's own sites and tools: parchment over brown ink by day, charcoal and sand by night, one moss accent, serif text, mono for data. Load before building or styling any page, app, report, board, figure or HTML artefact that is the user's own, and when asked for the house style, the palette, or to make something look like mwolf.dev."
 ---
 
 # House style
 
-The look of [mwolf.dev](https://mwolf.dev) as a floor: a quiet page, separated by space rather than by boxes, on which nothing raises its voice. Bring the house's CSS in, then fit the serif, its size and leading, the measure and the spacing to the project. The colours, the muted/strong split and the habits make it the house, so they stay.
+The look the user likes for their own sites and tools, [mwolf.dev](https://mwolf.dev) among them, as a floor: a quiet page, separated by space rather than by boxes, on which nothing raises its voice. Bring the house's CSS in, then fit the serif, its size and leading, the measure and the spacing to the project. The colours, the muted/strong split and the habits make it the house, so they stay.
 
 The fit goes after the house, as the page's own declarations: a token redeclared in `:root` wins over the house's, and a rule of the page's own wins over the house's rules, which sit in layers. So the house is a baseline the page links and overrides, never one it copies and edits:
 
@@ -92,7 +92,7 @@ Roles, so a page asks for a heading rather than a size:
 1. **Separate with space, not with boxes.** A hairline only where two things would otherwise touch; a filled block only where something must be found. A number only where the content is a sequence. A hairline does what a shadow would, and the dimmed backdrop says which layer is in front.
 2. **Labels in sentence case, never small caps.** Small type in capitals shouts, and one shouting label makes the whole palette loud.
 3. **One accent, one job.** Links and the primary action wear it and nothing else does, so the eye can trust it: one meaning, however many marks carry it.
-4. **Progressive disclosure: the screen holds what is read every time.** A chart or a table few read, the tail of a long list: each sits one hover, click or key away, where the reader is; what the page is waits behind `?` (On the page, on Ctrl, behind `?` in [`SKILL.md`](../SKILL.md)). A long list shows its first rows and a button for the next ones, and a thing already on the page opens its own details, so no second section repeats it. Decluttering moves a needed fact to a better place rather than deleting it.
+4. **Progressive disclosure: the screen holds what is read every time.** A chart or a table few read, the tail of a long list: each sits one hover, click or key away, where the reader is; what the page is waits behind `?` (On the page, on Ctrl, behind `?` in [`SKILL.md`](../SKILL.md)). A long list shows its first rows and a button for the next ones, and a thing already on the page opens its own details, so no second section repeats it. The way on is where the reader stands (HATEOAS, for a page): what was left out says how much there is, and a state that needs something done holds the control that does it. Decluttering moves a needed fact to a better place rather than deleting it.
 5. **A state or a kind shows by how it looks, and each fact shows once.** What a word beside a mark still has to do, the strike test decides ([`SKILL.md`](../SKILL.md)); the good state needs no mark at all. Things of several kinds stay one list, the most important first, each kind shown in the item itself the way syntax highlighting shows a keyword: a column or a heading per kind spreads them out until nobody skims them. Where the accent or the series colours already mean something else on the page, the kind gets another look, such as an icon or the mono face.
 6. **Each thing sits beside what it is about**: a status with the item it describes, an action next to its subject, a control where its effect shows.
 7. **Every word reads cold**, in words the user already has.
@@ -105,7 +105,7 @@ Copy on the page is artefact text: `/mx:writing-for-humans` binds every label an
 
 ## How a UI behaves
 
-Every page or app of max's that the user clicks, types into or reads more than once behaves like this; `PARTS.md` says how each part looks doing it, and [`docs/how-a-ui-behaves.html`](../../../../docs/how-a-ui-behaves.html), in this repo, shows each rule broken beside kept.
+Every page or app of the user's that they click, type into or read more than once behaves like this; `PARTS.md` says how each part looks doing it, and [`docs/how-a-ui-behaves.html`](../../../../docs/how-a-ui-behaves.html), in this repo, shows each rule broken beside kept.
 
 - **Anything clickable is a control and looks like one.** It answers hover, its on and off states differ at a glance, and an action is a button rather than a bare click zone.
 - **Every action carries an icon**, from the project's one icon set ([Lucide](https://lucide.dev) where it has none). An action is a control that does something (save, delete, open); a choice among options (a pill, a switch, a select) and a field are none. A word joins the icon only where the icon alone would be a guess.
@@ -131,4 +131,4 @@ The default-page kit: a middle dot between facts, a hero with a big number and a
 - `keys.js`: a page's keys, bound, shown on a held Ctrl and listed behind `?`, whose button it adds; its head comment is the interface. Linked, or put in by `house-css` where the page is one file.
 - `demo.html`: every token, role and part rendered, with the scheme button and the keys to copy.
 
-Before presenting anything built on this, lint it, have it read cold, look at it by day and by night and drive it, as show's [`SKILL.md`](../SKILL.md) says under Produce and present. Then go through Habits and How a UI behaves rule by rule on the render, and fix what breaks: most of what max sends back was already written here.
+Before presenting anything built on this, lint it, have it read cold, look at it by day and by night and drive it, as show's [`SKILL.md`](../SKILL.md) says under Produce and present. Then go through Habits and How a UI behaves rule by rule on the render, and fix what breaks: most of what the user sends back was already written here.

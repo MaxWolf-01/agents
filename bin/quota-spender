@@ -70,6 +70,7 @@ import time
 import tomllib
 import urllib.error
 import urllib.request
+import weakref
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -471,6 +472,10 @@ class Controller:
             off = described({**last, "mode": "off",
                              "accounts": [described_account({**a, "mode": "off"}) for a in last.get("accounts", [])]})
             write_atomic(DIR / "state.json", json.dumps({**off, "at": iso(time.time())}) + "\n")
+            signal.set_wakeup_fd(-1)
+            self.selector.unregister(woken)
+            os.close(woken)
+            os.close(wake)
 
     def step(self) -> None:
         now, pause = time.time(), pause_state()
@@ -761,6 +766,7 @@ class Inotify:
     def __init__(self, directory: Path):
         libc = ctypes.CDLL(None, use_errno=True)
         self.fd = libc.inotify_init1(os.O_CLOEXEC)
+        weakref.finalize(self, lambda fd: fd < 0 or os.close(fd), self.fd)
         if self.fd < 0 or libc.inotify_add_watch(self.fd, str(directory).encode(), self.MASK) < 0:
             die(f"cannot watch {directory}: {os.strerror(ctypes.get_errno())}")
 

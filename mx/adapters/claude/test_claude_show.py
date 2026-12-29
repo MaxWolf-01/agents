@@ -209,7 +209,7 @@ def test_a_session_is_started_and_forked_under_an_id_given_to_it(account: Path) 
     claude, picked = front_end.running("opus"), {"model": "opus", "effort": "", "mode": "plan"}
     assert claude.started(ONE, account, picked, "hi") == f"env -u CLAUDE_CONFIG_DIR claude --session-id {ONE} --model opus --permission-mode plan"
     assert claude.forked(TWO, ONE, account, {}) == f"env -u CLAUDE_CONFIG_DIR claude --session-id {TWO} --resume {ONE} --fork-session"
-    assert (front_end.own_home("opus"), front_end.home_variables()) == (account, ["CLAUDE_CONFIG_DIR"])
+    assert (claude.home(), front_end.home_variables()) == (account, ["CLAUDE_CONFIG_DIR"])
 
 
 def test_a_copied_registry_is_read_whether_or_not_its_processes_run_here(tmp_path: Path, account: Path) -> None:
@@ -241,6 +241,24 @@ def test_a_transcript_brought_to_another_account_keeps_what_is_beside_it(account
     assert (local.read_text(), (local.with_suffix("") / "subagents").is_dir(), claude.home_of(local)) == ("{}\n", True, work)
     assert sorted(front_end.written(ONE)) == sorted([path, local])
     assert {claude.label(h) for h in front_end.homes_in(account.parent)} == {"claude", "work"}
+
+
+def reply(minute: int, id: str, output: int, **more: object) -> dict:
+    usage = {"input_tokens": 3, "cache_read_input_tokens": 700, "cache_creation_input_tokens": 50, "output_tokens": output,
+             "cache_creation": {"ephemeral_1h_input_tokens": 40, "ephemeral_5m_input_tokens": 10}, "speed": "standard"}
+    return {"type": "assistant", "timestamp": at(minute), "message": {"id": id, "model": "claude-opus-5-6", "usage": usage | more}}
+
+
+def test_a_sessions_replies_are_its_own_and_its_subagents_each_once_with_the_tokens_of_its_last_line(account: Path) -> None:
+    path = wrote(account, ONE, said(1, "go"), reply(2, "m1", 1), reply(2, "m1", 90),
+                 {"type": "assistant", "timestamp": at(3), "message": {"id": "m2", "model": "<synthetic>", "usage": {"input_tokens": 0, "output_tokens": 0}}})
+    beside = path.with_suffix("") / "subagents" / "of-a-run" / "agent-1.jsonl"
+    beside.parent.mkdir(parents=True)
+    beside.write_text("".join(json.dumps(line, separators=(",", ":")) + "\n" for line in (
+        reply(2, "m1", 90), reply(4, "m3", 7, cache_creation=None, speed="fast"))))
+    assert front_end.of(path).replies(path) == [
+        base_harness.Reply("m1", epoch(2), "claude-opus-5-6", input=3, cache_read=700, write_5m=10, write_1h=40, output=90),
+        base_harness.Reply("m3", epoch(4), "claude-opus-5-6", input=3, cache_read=700, write_5m=50, write_1h=0, output=7, fast=True)]
 
 
 def test_the_plugin_each_account_and_session_has_is_read(account: Path) -> None:
