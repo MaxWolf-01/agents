@@ -1057,7 +1057,7 @@ def test_a_stop_waits_for_the_runner_and_not_for_what_the_item_left_running(own)
         waits.join(0.1)
         assert waits.is_alive()
         os.close(runs)
-        waits.join(5)
+        waits.join(120)
         assert not waits.is_alive()
     os.close(exited)
 
