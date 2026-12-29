@@ -2,6 +2,8 @@
 another profile."""
 
 import http.client
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -472,10 +474,19 @@ def fetch(repo: Path, branch: str) -> str:
 
 
 def slots() -> dict | None:
+    if keeps_room():
+        return None  # its workers ask for room and take no slots, so all would seem free
     try:
-        if subprocess.run([ROOM, "list"], capture_output=True, timeout=5, check=False).returncode == 0:
-            return None  # its workers ask that list for room and take no slots, so all would seem free
         said = subprocess.run(["host-slots", "count"], capture_output=True, text=True, timeout=5, check=True).stdout.split()
         return {"held": int(said[0]), "slots": int(said[1])}
     except (OSError, subprocess.SubprocessError, ValueError, IndexError):  # no host-slots here, or one that says nothing
         return None
+
+
+def keeps_room() -> bool:
+    """Whether this machine keeps the list of heavy runs, by `room`'s own code: `room list` takes readings of the machine
+    before it answers, a quarter of a second."""
+    loader = importlib.machinery.SourceFileLoader("room", str(ROOM))
+    room = importlib.util.module_from_spec(importlib.util.spec_from_loader("room", loader))
+    loader.exec_module(room)
+    return room.kept()
