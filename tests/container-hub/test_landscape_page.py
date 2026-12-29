@@ -20,6 +20,7 @@ from check import free_port
 from fakes import Hub, InProcess, World, page, process_kept, request, started, with_trellis
 from hub import landscape
 from hub.landscape import VIEW, printed
+from hub.translation import Script
 from hub_checks import ORCHESTRATOR, TREE
 
 
@@ -132,6 +133,7 @@ def test_the_drawing_is_asked_with_the_units_their_session_pages_and_the_judgmen
 
 def test_the_streams_name_the_pages_version_which_changes_with_the_page_and_is_none_without_it(w: InProcess) -> None:
     w.hub.landscape_page = page(w.scratch / "landscape.html", "one")
+    w.hub.script = Script(translate=lambda _: b"")
     one = w.hub.code_versions()["landscape"]
     assert one == w.hub.code_versions()["landscape"]
     page(w.hub.landscape_page, "two")

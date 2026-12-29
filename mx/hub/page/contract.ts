@@ -98,6 +98,8 @@ export interface Unit {
   called: string;
   tree: string | null;
   repo: string | null;
+  /** The directory the session was started in, empty where that is not known. */
+  cwd: string;
   project: string | null;
   state: string;
   waiting_for: string | null;
