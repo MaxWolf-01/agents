@@ -103,6 +103,7 @@ def load(clock: Clock, state: Path, **settings) -> "server.Hub":
     hub = Hub(Settings(**{**SETTINGS, "copies": Path.home() / ".local/share/session-copies", **settings, "state": state}),
               load_programs(), SimpleNamespace(files=(), changed=lambda: False), clock)
     hub.disk.behind.waits = True
+    weakref.finalize(hub.disk.behind, os.close, hub.disk.behind.wake)
     hub.sources.read_agent_hours = lambda: None
     return hub
 
@@ -298,7 +299,6 @@ is too deep."""
 RUN = Path(tempfile.mkdtemp(prefix="hub.", dir=SHORT_TMP))
 """Every world's scratch directory, gone when the test ends; a world's HOME holds the hub's default socket."""
 atexit.register(shutil.rmtree, RUN, ignore_errors=True)
-WORLDS: list["World"] = []
 
 
 def hub_process(argv: list[str], env: dict[str, str], stderr) -> "subprocess.Popen | forked.Started":
@@ -515,7 +515,6 @@ exit 1
         self.commits = itertools.count(int(self.t0) - 100_000, 10)
         """When each fixture commit is made: ten seconds after the one before, so their order never rests on the wall clock."""
         self.hub = self.loaded((self.scratch / "state").resolve())
-        WORLDS.append(self)
 
     def environment(self) -> dict[str, str]:
         return scrubbed(self.home, TMPDIR=str(self.temp))
@@ -716,7 +715,6 @@ class InProcess(World):
         hub = super().loaded(state, **settings)
         hub.sources.git, hub.sources.tracker_data, hub.serving.run_diffview, hub.sources.dispatched = self.answers, tracker_data, self.diffview, self.workers.__contains__
         hub.sources.listed_jobs = lambda: listed_jobs(hub.sources.job_state)
-        weakref.finalize(hub.disk.behind, os.close, hub.disk.behind.wake)
         return hub
 
     def init(self, repo: Path) -> None:

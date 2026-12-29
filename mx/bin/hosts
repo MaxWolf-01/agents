@@ -282,7 +282,7 @@ if grep -qx '[0-9]*' "$users/memory.max" 2>/dev/null; then
   echo "users_max_kb=$(($(cat "$users/memory.max") / 1024))"
   inactive=$(awk '$1 == "inactive_file" {print $2}' "$users/memory.stat")
   echo "users_used_kb=$(( ($(cat "$users/memory.current") - ${inactive:-0}) / 1024 ))"
-  # What a user's slice is protected up to (max's sessions reserve) is never
+  # What a slice is protected up to (the reserve of the user's own sessions) is never
   # the workers' to use.
   cat "$users"/user-*.slice/memory.low 2>/dev/null |
     awk '/^[0-9]+$/ {s += $1} END {print "users_reserved_kb=" int(s / 1024)}'

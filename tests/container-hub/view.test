@@ -4205,6 +4205,14 @@ with tempfile.TemporaryDirectory() as scratch:
 """
 
 
+def render_session_page(directory: Path, home: Path | None = None) -> None:
+    """Render `directory`'s session page through the mx plugin, with HOME overridden where given."""
+    skills = BIN.parent / "skills"
+    env = os.environ | {"PYTHONDONTWRITEBYTECODE": "1", **({"HOME": str(home)} if home else {})}
+    subprocess.run(["uv", "run", "--quiet", "--no-project", "--with", "tyro", "--with", "pyyaml", "--with", "markdown-it-py[linkify]",
+                    "python", "-c", RENDER, str(skills / "session-page"), str(skills / "show"), str(directory)], check=True, env=env)
+
+
 @scenario
 def files_into_a_note_of_the_session_page(w: World) -> None:
     """question-fields-take-pasted-and-uploaded-files: a file given to a note on the mx plugin's own session page is
@@ -4213,9 +4221,7 @@ def files_into_a_note_of_the_session_page(w: World) -> None:
     directory = w.agent / "sessions" / ANSWERING
     (directory / "turns").mkdir(parents=True, exist_ok=True)
     (directory / "turns" / "01.md").write_text(QUEUE_RECORD.format(todo="Upload the raw logs"))
-    skills = BIN.parent / "skills"
-    subprocess.run(["uv", "run", "--quiet", "--no-project", "--with", "tyro", "--with", "pyyaml", "--with", "markdown-it-py[linkify]", "python", "-c", RENDER,
-                    str(skills / "session-page"), str(skills / "show"), str(directory)], check=True, env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"})
+    render_session_page(directory)
     w.opened(p.session_page, ANSWERING)
     png = b"\x89PNG"
 
@@ -6669,6 +6675,134 @@ def a_page_named_in_the_address_closes_on_the_phone(w: World) -> None:
         settles("✕ closes it", ["session", False], lambda: ph.url.startswith(w.origin) and ph.evaluate(SCREEN))
     finally:
         context.close()
+
+
+@scenario
+def markdown_and_session_links_open_everywhere(w: World) -> None:
+    """markdown-links-open-outside-the-hub-tab: absolute, ~/ and relative links of a markdown page, and links of a
+    session page, each open in the hub tab, in a browser tab of their own, and on a page of another host."""
+
+    def make_pages(host: str, home: Path, agent: Path, session: str) -> dict[str, Path]:
+        (agent / "tickets").mkdir(parents=True, exist_ok=True)
+        files = {
+            "abs": fakes.page(agent / "show/links/abs target.html", f"<!doctype html><h1 id='sec'>{host} abs</h1>"),
+            "home": fakes.page(agent / "show/links/home.html", f"<!doctype html><h1>{host} home</h1>"),
+            "rel": fakes.page(agent / "show/rel.md", f"# {host} rel\n"),
+            "artefact": fakes.page(agent / "show/links/artefact.html", f"<!doctype html><h1>{host} artefact</h1>"),
+            "inline": fakes.page(agent / "show/links/inline.md", f"# {host} inline\n"),
+            "question": fakes.page(agent / "show/links/question.html", f"<!doctype html><h1>{host} question</h1>"),
+            "earlier": fakes.page(agent / "show/links/earlier.html", f"<!doctype html><h1>{host} earlier</h1>"),
+        }
+        md = fakes.page(agent / "show/links/notes.md", (
+            f"# {host} links\n\n"
+            f"- [abs](<{files['abs']}?v=1#sec>)\n"
+            f"- [home](~/{files['home'].relative_to(home)})\n"
+            f"- [rel](../rel.md)\n"
+        ))
+        directory = agent / "sessions" / session
+        (directory / "turns").mkdir(parents=True, exist_ok=True)
+        (directory / "turns/01.md").write_text(
+            "---\ndate: 2026-12-27\n---\n\n# Links turn\n\n"
+            "## Questions\n\n- [Q1] **Ship it?**\n"
+            "  - [the question link](agent/show/links/question.html): context\n"
+            "  - (a) Yes\n  - (b) No\n\n"
+            "## Links\n\n- [the artefact](agent/show/links/artefact.html): artefact link\n\n"
+            "## Details\n\nSee `agent/show/links/inline.md`.\n"
+        )
+        (directory / "earlier.json").write_text(json.dumps({"sessions": [
+            {"id": session_id(0x99), "title": "Before", "last": "2026-12-01T10:00+01:00", "line": "Earlier note.",
+             "why": "Context.", "page": str(files["earlier"]), "text": str(directory / "turns")}]}))
+        render_session_page(directory, home)
+        return {**files, "md": md, "session": directory / "index.html"}
+
+    def check_standalone(host: str, prefix: str, pages: dict[str, Path]) -> None:
+        served = lambda p, tail="": f"{w.origin}{prefix}/f{urllib.parse.quote(str(p))}{tail}"
+        for kind, selector, target, tail, heading in (
+            ("markdown absolute", 'a:text-is("abs")', pages["abs"], "?v=1#sec", f"{host} abs"),
+            ("markdown ~/", 'a:text-is("home")', pages["home"], "", f"{host} home"),
+            ("markdown relative", 'a:text-is("rel")', pages["rel"], "", f"{host} rel"),
+        ):
+            tab = w.context.new_page()
+            try:
+                tab.goto(served(pages["md"]))
+                with tab.expect_navigation(timeout=10000):
+                    tab.click(selector)
+                tab.wait_for_load_state()
+                check(f"{host} standalone {kind} link opens the file", (served(target, tail), heading),
+                      (tab.url, tab.locator("h1").inner_text()))
+            finally:
+                tab.close()
+
+    def opened_frame(want: str):
+        w.view.wait_for_function(
+            f"[...document.querySelectorAll('iframe')].some(f => f.contentDocument?.readyState === 'complete'"
+            f" && (f.contentWindow.location.pathname + f.contentWindow.location.search).endsWith({json.dumps(want)}))", timeout=30000)
+        frame = until(lambda: next((f for f in w.view.frames if f.url.endswith(want)), None) or w.view.evaluate("false"),
+                      f"a frame showing {want}", within=10)
+        # Wait for Trellis's focus handover to finish before the next focus_view switches tabs.
+        w.view.wait_for_function(HOLDS_KEYBOARD, timeout=10000)
+        return frame
+
+    def check_in_hub(host: str, prefix: str, pages: dict[str, Path], md_id: str) -> None:
+        suffix = lambda p, query="": f"{prefix}/f{urllib.parse.quote(str(p))}{query}"
+        md_frame = w.frame_at(suffix(pages["md"]))
+        for kind, selector, target, query, heading in (
+            ("markdown absolute", 'a:text-is("abs")', pages["abs"], "?v=1", f"{host} abs"),
+            ("markdown ~/", 'a:text-is("home")', pages["home"], "", f"{host} home"),
+            ("markdown relative", 'a:text-is("rel")', pages["rel"], "", f"{host} rel"),
+        ):
+            w.focus_view(md_id)  # bring notes.md to its panel's front tab so the click reaches it
+            md_frame.click(selector)
+            check(f"{host} in hub tab {kind} link opens the file", heading, opened_frame(suffix(target, query)).locator("h1").inner_text())
+        w.focus_view(md_id)
+        with w.context.expect_page(timeout=10000) as tab:
+            md_frame.click('a:text-is("abs")', modifiers=["Control"])
+        tab.value.wait_for_load_state()
+        check(f"{host} ctrl-click on markdown absolute link keeps its query and fragment",
+              (f"{w.origin}{suffix(pages['abs'], '?v=1')}#sec", f"{host} abs"),
+              (tab.value.url, tab.value.locator("h1").inner_text()))
+        tab.value.close()
+
+        sess_frame = w.frame_at(suffix(pages["session"]))
+        sess_frame.click("#artefacts a.artefact")
+        check(f"{host} in hub tab session artefact link opens the file", f"{host} artefact",
+              opened_frame(suffix(pages["artefact"])).locator("h1").inner_text())
+        if sess_frame.evaluate("document.body.dataset.view !== 'turns'"):
+            sess_frame.click("#view-toggle")
+        sess_frame.click("#turns-pane a.path")
+        check(f"{host} in hub tab session inline path link opens the file", f"{host} inline",
+              opened_frame(suffix(pages["inline"])).locator("h1").inner_text())
+        sess_frame.click("#earlier-open")
+        sess_frame.click("a.earlier-line")
+        check(f"{host} in hub tab session earlier link opens the file", f"{host} earlier",
+              opened_frame(suffix(pages["earlier"])).locator("h1").inner_text())
+        if sess_frame.evaluate("document.body.dataset.view !== 'tasks'"):
+            sess_frame.click("#view-toggle")
+        sess_frame.click(".t-row[data-handle=Q1] .t-h")
+        sess_frame.click("#card-dialog .links a")
+        check(f"{host} in hub tab session question link opens the file", f"{host} question",
+              opened_frame(suffix(pages["question"])).locator("h1").inner_text())
+
+    pc = make_pages("pc", w.home, w.agent, ORCHESTRATOR)
+    with laptop_relayed(w) as lap:
+        laptop = make_pages("laptop", lap.home, lap.home / "proj/agent", PEER)
+        pc_md_id = w.opened(pc["md"], ORCHESTRATOR)
+        lap_md = lap.api("/api/open", {"target": str(laptop["md"]), "session": PEER})
+        lap_md_id = f"{lap.key}~{lap_md['id']}"
+        lap.api("/api/open", {"target": str(laptop["session"]), "session": PEER})
+
+        check_standalone("pc", "", pc)
+        check_standalone("laptop", "/h/laptop", laptop)
+
+        w.view.locator(f'#units button[data-session="{ORCHESTRATOR}"] .name').click()
+        until(lambda: w.current() == ORCHESTRATOR, "pc's unit")
+        w.settle()
+        check_in_hub("pc", "", pc, pc_md_id)
+
+        w.view.locator(f'#units button[data-session="{PEER}"] .name').click()
+        until(lambda: w.current() == lap.key, "laptop's unit")
+        w.settle()
+        check_in_hub("laptop", "/h/laptop", laptop, lap_md_id)
 
 
 # ---- running them
