@@ -1,16 +1,13 @@
-"""A message to a Claude Code session: to its inbox, or to the address one of its commands was given."""
+"""A message to a Claude Code session: to its inbox socket, or waking an idle session in its tmux pane."""
 
 import json
 import os
 import socket
-import time
-from pathlib import Path
 
 from base_harness import LiveSession, Tmux, Unreachable, began, own_tmux
 from claude_hook import session_id
 from claude_sessions import registry
-from claude_type import Terminal, runs
-from typed_message import Place, ends, turn_ends, typed
+from claude_type import Terminal
 
 HOLDS = ("messagingSocketPath",)
 
@@ -56,20 +53,22 @@ def address() -> dict:
     return {"pid": pid, "started": began(pid), "session": session_id(), "pane": os.environ.get("TMUX_PANE", "")}
 
 
-def deliver(text: str, address: dict, deadline: float, tmux: Tmux = own_tmux, *, sender: str = "", subject: str = "",
-            returns: bool = True, hold: float = 0) -> tuple[int, str]:
-    """Type the message into the session's pane, as its user would: the one it is resumed in, where it was closed. Amid a
-    turn, Claude Code queues what is typed, and nothing takes it out of there."""
-    terminal, by = Terminal(tmux), time.monotonic() + deadline
-    turn_ends(address, min(hold, deadline))
-    return typed(terminal.quoted(text), lambda: place(terminal, address, returns, by), terminal, deadline, by)
+def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux) -> tuple[bool, str]:
+    """Wake an idle Claude Code session once, without waiting, by typing into its tmux pane.
 
-
-def place(terminal: Terminal, address: dict, returns: bool, by: float) -> Place:
-    """An entry has no status while Claude Code starts, when it loses the Enter of a prompt pasted into it."""
-    pane, entry, why = terminal.find(**address)
-    pid, known = address["pid"], bool(address["pid"] and address["session"])
-    closed = returns and known and (not runs(pid, address["started"]) or not pane and ends(pid, by))
-    if pane and str(entry.get("entrypoint", "")).startswith("sdk"):
-        pane, why = "", f"the session in tmux pane {pane} runs without a terminal to type into"
-    return Place(pane, why, closed and not pane, takes=not entry or entry.get("status") not in (None, "waiting"))
+    Returns `(True, pane)` when pasted, or `(False, why)` when the session is closed, busy, waiting on a dialog,
+    starting, outside tmux, or has a draft in its input box (the mailbox delivers at its next prompt or turn end).
+    """
+    terminal = Terminal(tmux)
+    pane, entry, why = terminal.find(address["pid"], address.get("started"), address.get("session", ""), address.get("pane", ""))
+    if not pane:
+        return False, why
+    if str(entry.get("entrypoint", "")).startswith("sdk"):
+        return False, f"the session in tmux pane {pane} runs without a terminal to type into"
+    if entry and entry.get("status") not in ("idle", "shell"):
+        return False, f"the session in tmux pane {pane} is {entry.get('status') or 'starting'}"
+    with terminal.typing:
+        if not terminal.holds_nothing(pane):
+            return False, f"the input box in tmux pane {pane} holds something"
+        failed = terminal.paste(pane, terminal.quoted(text))
+    return (False, failed) if failed else (True, pane)

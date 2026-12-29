@@ -37,7 +37,7 @@ class Event:
     @property
     def kind(self) -> Kind:
         if self.name == "PreInvocation":
-            return "prompt" if self.hook["invocationNum"] == 0 else ""
+            return "prompt" if self.hook["invocationNum"] == 0 else "step"
         if self.name == "PostInvocation":
             return "turn end" if not self.subagent and self.reply else ""
         kinds: dict[str, Kind] = {"SessionStart": "session start", "PreToolUse": "call", "PostToolUse": "calls done"}

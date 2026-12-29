@@ -309,6 +309,7 @@ def test_agy_runs_each_hook_on_the_events_it_is_for() -> None:
         ("PostToolUse", "write_file|edit_file", ["write_hook.py"]),
         ("PostToolUse", "*", ["agy_live.sh"]),
         ("PostInvocation", None, ["agy_when.py", "turn-end", "stop_hook.py"]),
+        ("SessionStart", None, ["record_hook.py"]),
         ("PreInvocation", None, ["record_hook.py"]),
         ("PostInvocation", None, ["record_hook.py"]),
         ("Stop", None, ["end_hook.py"]),
@@ -325,6 +326,7 @@ ONLY = {
         "answer_hook.py": "under agy an answered item is among the answered once its turn ends",
         "self_matching_pkill.py": "it refuses a call, and on agy any answer before a call decides its permission",
         "plugin_updates.py": "agy gives a plugin no data directory to keep the version a session had in",
+        "claude_mail.sh": "agy checks mail between steps in `PreInvocation` via `record_hook.py` already",
     },
     "agy": {
         "agy_live.sh": "starts `live_hook.py`",

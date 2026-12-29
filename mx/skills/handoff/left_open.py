@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from base_harness import entries_from_the_start, homes, session_id, transcript_of
+from base_harness import entries_from_the_start, homes, led, records, session_id, transcript_of
 from narrator import LINK_TARGET
 from session_page import (
     CARRIED, FRONTMATTER, LEAD, PAGE, STAMP, URL, Question, RecordError, Session, TicketQuestion, ToDo, account, file_part, local_file,
@@ -114,7 +114,8 @@ def jobs_of(sessions: Iterable[str]) -> list[Path]:
     names = os.listdir(state) if state.is_dir() else []
     unended = [state / name / "meta" for name in sorted(names)
                if not os.path.exists(f"{state}/{name}/status") and os.path.exists(f"{state}/{name}/meta")]
-    return [meta for meta in unended if told(meta, "session") in set(sessions)]
+    wanted = {s for s in sessions} | {led(records(), s) for s in sessions}
+    return [meta for meta in unended if told(meta, "session") in wanted]
 
 
 def told(meta: Path, key: str) -> str:
