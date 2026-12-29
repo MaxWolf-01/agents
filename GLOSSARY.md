@@ -124,6 +124,14 @@ _Avoid_: effort, estimate, points
 The rendered view of the whole tracker: every ticket, the dependency graphs, the frontier, the review pages.
 _Avoid_: dashboard
 
+**Landscape**:
+The unfinished work of every tracker and session as one map, what is about the same thing lying together.
+_Avoid_: graph, board (one tracker's view)
+
+**Landscape thread**:
+The tickets and sessions of the landscape that are about one subject, across repos.
+_Avoid_: cluster, hill, thread (bare, outside the landscape: what the user raised)
+
 **Row mark**:
 One tag on a board row, carrying a single fact about the ticket for scanning.
 _Avoid_: mark (bare; a call mark is one too), badge, pill, label

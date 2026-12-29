@@ -53,6 +53,7 @@ from hypothesis import strategies as st
 import dispatch
 import dispatch_steps
 import forked
+import ticket_files
 import tracker
 
 # This machine as dispatch names it, `id -un`@`uname -n`, as it names every other host.
@@ -1243,13 +1244,32 @@ def test_a_worker_that_stops_early_is_resumed_until_it_reports(tmp_path: Path, r
     session = status.split("session=")[1].split()[0]
     first, resumed = (tmp_path / "said1").read_text(), (tmp_path / "said2").read_text()
     assert "report was committed" not in first, first
-    assert f"--resume {session} Your session ended before this round's report was committed" in resumed, resumed
+    assert f"--resume {session} " in resumed and " -- Your session ended before this round's report was committed" in resumed, resumed
     assert "attempt 1 exited 0 with no report, an early stop; resuming" in (runner / "run-1.log").read_text()
     assert [(line["kind"], line["because"]) for line in logged_runs(tmp_path)] == [("check", "findings"), ("check", "cut-off")]
 
 
 def logged_runs(home: Path) -> list[dict]:
     return [json.loads(line) for line in (home / "logs" / "agent" / "runs.jsonl").read_text().splitlines()]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_worker_that_deletes_the_handoff_it_took_over_has_left_none(tmp_path: Path, runner: Path) -> None:
+    """Retired as `/mx:pickup` retires one, then the turn ended early: a run to resume, which `handoff=yes` would end."""
+    worktree = tmp_path / "lamp-warm-preset"
+    (worktree / "agent" / "show" / "warm-preset").mkdir(parents=True)
+    git(worktree / "agent", "init", "-q", "-b", "ticket/warm-preset", ".")
+    (worktree / "agent" / "show" / "warm-preset" / "handoff.md").write_text("# the worker before\n")
+    git(worktree / "agent", "add", "-A")
+    git(worktree / "agent", "commit", "-q", "-m", "the worker before's handoff")
+    claude = ('#!/bin/sh\n[ "$1" = --version ] && exit 0\n'
+              'git -C agent rm -q show/warm-preset/handoff.md 2>/dev/null || exit 0\n'
+              'git -C agent -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q -m "picked up"\n')
+
+    run_worker(runner, claude=claude, cwd=worktree)
+    status = (runner / "run-1.status").read_text()
+    assert status.startswith("attempts=2 exit=0 report=no handoff=no"), status
 
 
 @pytest.mark.starts_process
@@ -1459,13 +1479,16 @@ def test_a_worker_runs_under_its_run_id_whatever_run_spawned_it(tmp_path: Path, 
 @pytest.mark.parametrize("harness", ["claude", "agy"])
 def test_a_worker_is_marked_as_spawned(tmp_path: Path, runner: Path, harness: str) -> None:
     """MX_SPAWNED keeps a worker's long shell calls blocking (dotfiles' bin/claude-shell), since nothing wakes a `-p`
-    session once its turn ends."""
+    session once its turn ends.
+    On Claude Code it waits out an outage too."""
     seen = tmp_path / "spawned"
 
-    run_worker(runner, claude=f'#!/bin/sh\n[ "$1" = --version ] && exit 0\necho "$MX_SPAWNED" >> {seen}\n',
-               harness=harness, MX_SPAWNED=None)
+    run_worker(runner, claude=f'#!/bin/sh\n[ "$1" = --version ] && exit 0\necho "$MX_SPAWNED,$CLAUDE_CODE_RETRY_WATCHDOG" >> {seen}\n',
+               harness=harness, MX_SPAWNED=None, CLAUDE_CODE_RETRY_WATCHDOG=None)
 
-    assert seen.read_text().splitlines() == ["1"]
+    spawned, retries = seen.read_text().strip().split(",")
+    assert spawned == "1"
+    assert harness != "claude" or retries == "1", "it waits out an outage"
 
 
 @pytest.mark.starts_process
@@ -2578,7 +2601,7 @@ def test_an_accept_merges_the_ticket_branch_after_its_check_goes_green(toy: Path
     assert git(toy, "log", "-1", "--format=%s", "main").strip() == "Warm preset", "the ticket's H1"
     assert status_of(toy, "warm-preset") == "done"
     assert not git(toy, "branch", "--list", "ticket/warm-preset")
-    assert tracker.merged_tip(tracker.git_at(toy), "warm-preset", ("main",)) == tip, "found by its merge, the branch gone"
+    assert tracker.merged_tip(ticket_files.git_at(toy), "warm-preset", ("main",)) == tip, "found by its merge, the branch gone"
 
 
 @pytest.mark.starts_process
@@ -2958,6 +2981,11 @@ def test_a_respawn_holds_only_the_listed_repos_its_ticket_names_now(toy: Path, s
     said = respawn("Backend", refused=True)
     assert "no longer names jarvis, whose worktree here carries work" in said.stderr, said.stderr
     assert git(hosted / "jarvis-warm-preset", "log", "-1", "--format=%s").strip() == "ticket/warm-preset: warm.rs"
+    # Nor is it dropped where the host's repo lost the base that would say what is the ticket's.
+    trunk = git(hosted / "lamp-jarvis.git", "rev-parse", "main").strip()
+    git(hosted / "lamp-jarvis.git", "update-ref", "-d", "refs/heads/main")
+    assert "jarvis, whose worktree here carries work" in respawn("Backend", refused=True).stderr
+    git(hosted / "lamp-jarvis.git", "update-ref", "refs/heads/main", trunk)
     git(hosted / "jarvis-warm-preset", "reset", "-q", "--hard", "HEAD~1")  # fetched, and let go
 
     respawn("Backend")
@@ -4565,6 +4593,123 @@ def test_a_workers_attempt_carries_a_cpu_weight_and_no_cap(tmp_path: Path, runne
 
     weight, quota = seen.read_text().split()[:2]
     assert (weight, quota) == (expected, "max")
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_spawn_that_ended_before_its_setup_was_through_starts_no_worker_in_that_tree_at_the_next(
+        toy: Path, staged: Path) -> None:
+    """A project with no setup command of any kind is refused at each spawn, and leaves no tree. A
+    spawn killed in the middle of its setup, as by a reboot, leaves one: the next runs the setup in
+    it before its worker starts."""
+    env = environment(toy)
+    tree = toy.parent / "lamp-warm-preset"
+    forked.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", check=True, env=env)
+    for _ in range(2):
+        refused = dispatched(toy, staged, env, "ctl", "--host", HERE, "spawn", "warm-preset", "sonnet")
+        assert refused.returncode == 1 and "no setup command for" in refused.stderr, refused.stderr
+        assert not tree.exists()
+
+    killed = ("p=$PPID; while tr '\\0' ' ' < /proc/$p/cmdline | grep -q dispatch-ctl; do "
+              "up=$(ps -o ppid= -p $p | tr -d ' '); kill -9 $p; p=$up; done")
+    died = dispatched(toy, staged, env, "ctl", "--host", HERE, "--setup-cmd", killed, "spawn", "warm-preset", "sonnet")
+    assert died.returncode != 0 and tree.is_dir(), died.stderr
+    again = dispatched(toy, staged, env, "ctl", "--host", HERE, "--setup-cmd", "touch set-up", "spawn", "warm-preset", "sonnet")
+    assert again.returncode == 0, again.stderr
+    assert (tree / "set-up").exists()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_spawn_that_died_as_git_wrote_the_files_is_gone_on_from_and_a_tree_made_by_hand_keeps_its_work(toy: Path, staged: Path) -> None:
+    env, tree = environment(toy), toy.parent / "lamp-warm-preset"
+    forked.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", check=True, env=env)
+    git(toy, "worktree", "add", "--no-checkout", "--lock", str(tree), "-b", "ticket/warm-preset")
+    Path(git(tree, "rev-parse", "--path-format=absolute", "--git-path", "index.lock")).touch()
+    said = dispatched(toy, staged, env, "ctl", "--host", HERE, "--setup-cmd", "true", "spawn", "warm-preset", "sonnet")
+    assert said.returncode == 0, said.stderr
+    waited(toy)
+    assert git(tree, "status", "--porcelain", "-uno") == ""
+
+    assert dispatched(toy, staged, env, "ctl", "cleanup", "warm-preset", "--force").returncode == 0
+    git(toy, "worktree", "add", str(tree), "ticket/warm-preset")
+    (tree / "by-hand").write_text("an hour of work\n")
+    failed = dispatched(toy, staged, env, "ctl", "--host", HERE, "--setup-cmd", "false", "spawn", "warm-preset", "sonnet")
+    assert failed.returncode == 1 and (tree / "by-hand").exists(), failed.stderr
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_worker_starts_in_its_worktree_whatever_the_directories_above_it_are_called(
+        tmp_path: Path, awaited: Callable[..., None]) -> None:
+    """tmux reads a format in a session's directory, `#S` in `C#Sharp` the session's name."""
+    (tmp_path / "C#Sharp").mkdir()
+    for toy in project(tmp_path / "C#Sharp" / "lamp", awaited):
+        staged = skill_copy(toy)
+        (staged.parent / "run-worker.sh").write_text(RUNNER.replace("printf 'attempts", "pwd > \"$state/$run_id.pwd\"\nprintf 'attempts"))
+        said = spawn(toy, staged, "warm-preset", "Work it.\n")
+        assert said.returncode == 0, said.stderr
+        state = waited(toy).parent
+        assert [at.read_text().strip() for at in state.glob("*.pwd")] == [str(toy.parent / "lamp-warm-preset")]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_model_named_with_brackets_reaches_the_runner_as_named(toy: Path, staged: Path) -> None:
+    """`opus[1m]`, typed bare into a zsh pane, is a pattern that no file matches, and zsh then runs nothing."""
+    if not (zsh := shutil.which("zsh")):
+        pytest.skip("no zsh here, whose panes the check is of")
+    (staged.parent / "run-worker.sh").write_text(RUNNER.replace("printf 'stub: built %s\\n' \"$slug\"", "printf 'on %s\\n' \"$3\""))
+    said = spawn(toy, staged, "warm-preset", "Work it.\n", env=environment(toy, SHELL=zsh), model="opus[1m]")
+    assert said.returncode == 0, said.stderr
+    assert waited(toy).with_suffix(".log").read_text() == "on opus[1m]\n"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_cleanup_deletes_what_a_build_left_read_only_and_fails_where_the_worktree_stays(toy: Path, staged: Path) -> None:
+    """A Go module cache is read-only directories. A cleanup that said a worktree was gone would have the next spawn start
+    its worker in what is left of it."""
+    tree = toy.parent / "lamp-warm-preset"
+    env = environment(toy)
+    forked.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", check=True, env=env)
+    leaves = "mkdir -p cache/module && touch cache/module/file && chmod 555 cache/module"
+    spawned = dispatched(toy, staged, env, "ctl", "--host", HERE, "--setup-cmd", leaves, "spawn", "warm-preset", "sonnet")
+    assert spawned.returncode == 0, spawned.stderr
+    waited(toy)
+    # A file of another user's, as a container leaves one: rm fails over it, and git too, which forgets the worktree then.
+    held, real = toy.parent / "held", shutil.which("git")
+    held.touch()
+    (toy.parent / "bin" / "rm").write_text(f'#!/bin/sh\ncase "$*" in *"{tree}"*) [ ! -e "{held}" ] || exit 1 ;; esac\nexec {shutil.which("rm")} "$@"\n')
+    (toy.parent / "bin" / "git").write_text(
+        f'#!/bin/sh\ncase "$*" in *"worktree remove --force {tree}")\n'
+        f'    [ ! -e "{held}" ] || {{ mv "{tree}" "{tree}.aside"; "{real}" "$@"; "{real}" -C "{toy}" worktree prune; mv "{tree}.aside" "{tree}"; exit 1; }} ;;\n'
+        f'esac\nexec "{real}" "$@"\n')
+    for stand_in in ("rm", "git"):
+        (toy.parent / "bin" / stand_in).chmod(0o755)
+    kept = dispatched(toy, staged, env, "ctl", "cleanup", "warm-preset", "--force")
+    assert kept.returncode == 1 and f"{tree} could not be deleted whole" in kept.stderr, kept.stderr
+    held.unlink()
+    cleaned = dispatched(toy, staged, env, "ctl", "cleanup", "warm-preset", "--force")
+    assert cleaned.returncode == 0 and not tree.exists(), cleaned.stderr
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_spawn_that_gave_up_on_its_pane_starts_no_worker_later(toy: Path, staged: Path) -> None:
+    """The line is typed by then, and a shell that takes longer than the spawn waits reads it once it is up."""
+    slow, starts, read, typed = (toy.parent / name for name in ("slow-shell", "starts", "read", "typed"))
+    os.mkfifo(starts)
+    os.mkfifo(read)
+    slow.write_text(f"#!/usr/bin/env bash\ntrap : INT\nuntil read -r _ < '{starts}'; do :; done\n"
+                    f"read -r -t 1 line && echo \"$line\" > '{typed}'\necho > '{read}'\n")
+    slow.chmod(0o755)
+    starting, done = (os.open(at, os.O_RDWR) for at in (starts, read))
+    said = spawn(toy, staged, "warm-preset", "Work it.\n", env=environment(toy, SHELL=str(slow)))
+    assert said.returncode == 1 and "after 15s" in said.stderr, said.stderr
+    os.write(starting, b"\n")
+    assert select.select([done], [], [], 60)[0], "the shell never came up"
+    assert not typed.exists(), "the line still waited for the shell"
 
 
 if __name__ == "__main__":

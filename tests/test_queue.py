@@ -522,18 +522,18 @@ def test_the_command_acts_on_the_queues_machine_and_goes_there_from_any_other(
     assert "nothing waits to start" in in_process(queue.main).stdout and json.loads(in_process(queue.main, "--json").stdout)["waiting"] == []
     assert in_process(queue.main, "add", "dispatch-lamp-a").returncode == 2 and went == []
 
-    listed(name="keeper", ssh="keeper")
+    listed(name="faraway", ssh="faraway")
     gone = in_process(queue.main, "first", "a")
-    assert (gone.returncode, gone.stderr) == (255, "queue: keeper, which keeps the order, does not answer\n")
+    assert (gone.returncode, gone.stderr) == (255, "queue: faraway, which keeps the order, does not answer\n")
     at = f"{BIN / 'queue'}"
-    assert went == [["keeper", f"env QUEUE_HERE=1 {at} first a"]]
+    assert went == [["faraway", f"env QUEUE_HERE=1 {at} first a"]]
     # On its own machine, a user whose it is not goes to the one whose it is.
     listed(queue="/nowhere/queue")
     in_process(queue.main, "wait", "a")
     assert went.pop() == ["self", "env QUEUE_HERE=1 /nowhere/queue wait a"]
-    listed(name="keeper", ssh="keeper")
+    listed(name="faraway", ssh="faraway")
     in_process(queue.main, "wait", "a")
-    assert went[1:] == [["keeper", f"env QUEUE_HERE=1 {at} wait a"]]
+    assert went[1:] == [["faraway", f"env QUEUE_HERE=1 {at} wait a"]]
     monkeypatch.setattr(queue.subprocess, "call", lambda command, **_: 5)
     assert in_process(queue.main, "wait", "a").returncode == 5
     monkeypatch.setenv("QUEUE_HERE", "1")

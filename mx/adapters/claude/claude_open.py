@@ -33,12 +33,13 @@ def accounts() -> dict[str, dict[str, str | None]]:
 
 def held_up(directory: Path, env: dict[str, str | None]) -> str:
     """Claude Code asks whether to trust a directory before it takes a first prompt there, unless its config records
-    that for the directory or one above it."""
+    that for the directory, by the path its links lead to, or for one above it."""
     config = Path((os.environ | env).get("CLAUDE_CONFIG_DIR") or Path.home()) / ".claude.json"
     try:
         projects = json.loads(config.read_text()).get("projects") or {}
     except (OSError, ValueError):
         projects = {}
-    if any(projects.get(str(at), {}).get("hasTrustDialogAccepted") is True for at in (directory, *directory.parents)):
+    real = directory.resolve()
+    if any(projects.get(str(at), {}).get("hasTrustDialogAccepted") is True for at in (real, *real.parents)):
         return ""
     return f"Claude Code has no record of being trusted in {directory}, so its trust dialog may hold the prompt until it is accepted in that window."

@@ -166,6 +166,21 @@ def test_a_finished_run_reports_its_status_line_less_the_session(tmp_path: Path,
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_worker_of_a_branch_with_a_slash_in_its_name_has_a_row(tmp_path: Path, tmux: dict[str, str]):
+    """Its scratch dir is `<repo>-feature/presets`, a level further down than the rest."""
+    d = scratch(tmp_path, "lamp", "feature/presets")
+    finished(d, spawned(d, "warm"))
+    finished(scratch(tmp_path, ".lamp", "main"), spawned(tmp_path / ".lamp-main", "light"))
+    named_as_a_leftover = scratch(tmp_path, "lamp", "fix/install-linux")
+    finished(named_as_a_leftover, spawned(named_as_a_leftover, "cold"))
+    (d / "install-1").mkdir()
+    (d / "install-1" / "config").write_text("a plugin's\n")
+    assert sorted(row[:3] for row in rows(tmp_path, tmux)) == [
+        [".lamp/main", "light", "exited"], ["lamp/feature/presets", "warm", "exited"], ["lamp/fix/install-linux", "cold", "exited"]]
+
+
+@pytest.mark.starts_process
 def test_a_run_without_status_or_runner_is_gone(tmp_path: Path, tmux: dict[str, str]):
     spawned(scratch(tmp_path, "agents", "master"), "greenlet-setting")
 
@@ -187,6 +202,53 @@ def test_a_live_runner_reports_its_worklogs_last_line(tmp_path: Path, tmux: dict
         worker.wait()
     assert row[2] == "running"
     assert row[7] == "review round 2: make test 45 passed", "the worklog's last line, without the probe's `log:`"
+
+
+def ctl(d: Path, env: dict[str, str], *args: str) -> str:
+    said = subprocess.run(["bash", str(d / "dispatch-ctl"), *args], capture_output=True, text=True, env=env, timeout=60)
+    return said.stdout + said.stderr
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_live_run_of_a_repo_named_as_a_pattern_is_running(tmp_path: Path, tmux: dict[str, str]):
+    """`c++` as a pattern matches no `c++`: the run read as `gone`, and a resume started a second worker beside it."""
+    d = scratch(tmp_path, "c++", "main")
+    worker = running(d, spawned(d, "port"))
+    try:
+        assert ctl(d, tmux, "probe").split()[:2] == ["dispatch-c++-port", "running"]
+    finally:
+        worker.kill()
+        worker.wait()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_runner_that_ends_while_probe_looks_reads_as_exited(tmp_path: Path, tmux: dict[str, str]):
+    """Its status line comes after probe looked for one, and it is gone before probe looks for its process."""
+    d = scratch(tmp_path, "agents", "master")
+    status = d / f"{spawned(d, 'light')}.status"
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "pgrep").write_text(f"#!/bin/sh\necho 'attempts=1 exit=0 report=yes session=ccc' > '{status}'\nexit 1\n")
+    (tmp_path / "bin" / "pgrep").chmod(0o755)
+    assert ctl(d, {**tmux, "PATH": f"{tmp_path / 'bin'}:{tmux['PATH']}"}, "probe").split()[1] == "exited"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_stop_reaches_a_runner_that_has_forked_a_subshell(tmp_path: Path, tmux: dict[str, str]):
+    """The subshell has the runner's command line, as every `$(...)` of run-worker.sh does while it runs."""
+    d = scratch(tmp_path, "agents", "master")
+    run = spawned(d, "light")
+    (d / "run-worker.sh").write_text(
+        "trap 'echo exit=stopped session=ccc > \"${0%/*}/$4.status\"; exit' TERM\n( touch \"$0.forked\"; sleep 50; : ) &\nwait\n")
+    worker = Runner(["bash", str(d / "run-worker.sh"), "prompt", "light", "opus", run], process_group=0)
+    try:
+        assert until((d / "run-worker.sh.forked").exists), "the runner forked no subshell"
+        assert "stopped dispatch-agents-light  exit=stopped" in ctl(d, tmux, "stop", "light")
+    finally:
+        worker.kill()
+        worker.wait()
 
 
 @pytest.mark.starts_process

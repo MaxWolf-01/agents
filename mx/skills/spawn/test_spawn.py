@@ -86,6 +86,21 @@ def started(stub: Path, run: int = 0) -> tuple[list[str], dict, str]:
     return (d / "argv").read_text().splitlines(), env, (d / "message").read_text()
 
 
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_spawn_that_finds_no_job_says_so_and_leaves_no_run_to_continue(stub: Path) -> None:
+    launched(stub, "survey", "Look.", "--model", "opus", "--effort", "low", "--kind", "understand")
+    session = (stub / "state/survey/1/session").read_text()
+    (stub / "bin/job").rename(stub / "job")
+    bare = f"{stub / 'bin'}:" + os.pathsep.join(at for at in os.environ["PATH"].split(os.pathsep) if not Path(at, "job").exists())
+    refused = spawn(stub, "--continue", "survey", "Go on.", "--model", "opus", "--effort", "low", "--kind", "understand", "--because", "comments", PATH=bare)
+    assert (refused.returncode, refused.stderr) == (1, "spawn: no `job` on PATH, which mx has in its bin/\n")
+    assert [run.name for run in (stub / "state/survey").iterdir()] == ["1"]
+    (stub / "job").rename(stub / "bin/job")
+    launched(stub, "--continue", "survey", "Go on.", "--model", "opus", "--effort", "low", "--kind", "understand", "--because", "comments")
+    assert (stub / "state/survey/2/session").read_text() == session
+
+
 def after(argv: list[str], flag: str) -> str:
     return argv[argv.index(flag) + 1]
 
@@ -115,6 +130,7 @@ def test_a_spawn_prints_its_report_path_and_the_subagent_runs_as_job_name_and_wr
     origin = json.loads(env["MX_ORIGIN_SESSION"])
     began = Path("/proc/self/stat").read_text().rpartition(")")[2].split()[19]
     assert (env["MX_SPAWNED"], origin["session"], origin["pid"], origin["started"]) == ("1", CALLER, os.getpid(), began)
+    assert env["CLAUDE_CODE_RETRY_WATCHDOG"] == "1", "it waits out an outage"
     assert not {**CALLERS_SHELL, **AGYS_SHELL}.keys() & env.keys(), "the subagent is a session of its own"
     line = json.loads((stub / "runs.jsonl").read_text())
     assert (line["site"], line["kind"], line["because"]) == ("spawn", "make", "first"), "the run is logged by model-runs"
