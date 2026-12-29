@@ -46,7 +46,7 @@ pub struct New {
     json: bool
 }
 
-/// Check ticket files.
+/// Check ticket files, and exit with their number.
 @derive(tool.Args, std.Json)
 pub struct Check {
     /// the files.
@@ -62,9 +62,8 @@ pub enum Tracker { New(New), Check(Check) }
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Tty } fails { std.sys.IoError } {
     tool.main<Tracker>("tracker") { args, io =>
         match args {
-            .New(a) => io.print(std.json.encode(a))?,
-            .Check(a) => io.print(std.json.encode(a))?,
+            .New(a) => { io.print(std.json.encode(a))?; 0 }
+            .Check(a) => { io.print(std.json.encode(a))?; a.paths.len().to_u8() }
         }
-        0
     }?
 }

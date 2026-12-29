@@ -1,16 +1,17 @@
 // Full-path check: the Blood library, built by Nix from its pinned compiler, and `cli.ts` are given the same command lines.
 import { expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { choice, command, flag, int, list, optional, pos, rest, run, short, str, zshCompletion, type App, type Args, type Field, type Sys } from "./cli.ts";
 import { hosts, tracker } from "./blood/compare/tracker.ts";
 
 type MadeField = { name: string; help: string; short: string; pos: boolean; kind: "STR" | "INT" | "{S,M}" | "flag" | "optional" | "list"; default: string | null };
 type Made = { name: string; help: string; examples: string; schema: string; runs: boolean; fields: MadeField[]; subs: Made[] };
-type Ask = { app: "tracker" | "hosts" | "made"; argv: string[]; styled: boolean; width: number; made: Made | null; rows: string[][] };
+type Ask = { app: "tracker" | "hosts" | "made"; argv: string[]; colour: { out: boolean; err: boolean }; width: number; made: Made | null; rows: string[][] };
 type Said = { code: number; out: string; err: string };
 
-const nix = Bun.which("nix-build");
-const built = nix && execFileSync(nix, ["--no-out-link", `${import.meta.dirname}/blood`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const built = execFileSync("nix-build", ["--no-out-link", `${import.meta.dirname}/blood`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 // ── What is asked ───────────────────────────────────────────────────────────
 
@@ -27,11 +28,11 @@ const times = <T>(most: number, make: () => T): T[] => Array.from({ length: Math
 
 const VALUES = [
   "x", "a.md", "map-columns", "-", "x=1", "été", "two words", "S", "M", "personal", "work", "", " ", "soon", "$HOME", '"q"', "it's", "naïve—dash", "🙂", "a\tb", "a\nb",
-  "0", "3", "7", "007", "+7", " 7 ", "-5", "-1.5", "7.0", "1e3", "-1e3", "1e", ".5", "5.", "0x10", "-0x10", "0b11", "0o17", "0x", "1_000", "NaN", "-nan", "inf", "-inf", "Infinity", "-Infinity", "-.5",
+  "0", "3", "7", "007", "+7", " 7 ", "-5", "-1.5", "7.0", "1e3", "-1e3", "1e", ".5", "5.", "0x10", "-0x10", "0b11", "0o17", "0x", "0x+1", "\u00a07", "\ufeff7", "\u00857", "1_000", "NaN", "-nan", "inf", "-inf", "Infinity", "-Infinity", "-.5",
 ];
 const LINES = {
   tracker: {
-    commands: ["new", "new", "new", "check", "nwe", "chekc", "constructor"],
+    commands: ["new", "new", "new", "check", "nwe", "chekc", "n🙂🙂ew", "constructor"],
     flags: ["--priority", "--size", "--blocked-by", "--needs-user", "--no-needs-user", "--merge", "--no-merge", "--weeks", "--no-weeks", "--width", "--json", "-n", "-w", "-j", "-nj", "-jw", "-w7", "-nw=-2", "-q", "-nqj", "--priorty", "--sise", "--blockedby", "-é", "--", "--="],
   },
   hosts: {
@@ -77,7 +78,7 @@ function ask(): Ask {
   return {
     app,
     argv: app === "made" ? [] : commandLine(app),
-    styled: chance(0.4),
+    colour: { out: chance(0.4), err: chance(0.4) },
     width: app === "made" ? 20 + Math.floor(random() * 81) : pick([200, 100, 80, 60, 40, 10]),
     made: app === "made" ? madeProgram() : null,
     rows: [["pc", "up"], ...times(3, () => [pick(VALUES), pick(VALUES)].slice(0, chance(0.8) ? 2 : 1))],
@@ -106,9 +107,9 @@ const appOf = (m: Made): App<any> => ({
   ...(m.subs.length && { commands: Object.fromEntries(m.subs.map((s) => [s.name, command<any>({ ...spec(s), schema: s.schema, args: args(s.fields), run: () => {} })])) }),
 }) as App<any>;
 
-async function answer({ app, argv, styled, width, made, rows }: Ask): Promise<Said> {
+async function answer({ app, argv, colour, width, made, rows }: Ask): Promise<Said> {
   const said = { code: -1, out: "", err: "" };
-  const sys: Sys = { out: (t) => void (said.out += t), err: (t) => void (said.err += t), outTty: styled, errTty: styled, columns: width, env: {} };
+  const sys: Sys = { out: (t) => void (said.out += t), err: (t) => void (said.err += t), outTty: colour.out, errTty: colour.err, columns: width, env: {} };
   if (made) {
     said.code = await run(appOf(made), ["--help"], sys);
     said.out += zshCompletion(appOf(made));
@@ -125,7 +126,7 @@ function difference({ made, ...line }: Ask, blood: Said, typescript: Said): stri
 
 // ── The comparison ──────────────────────────────────────────────────────────
 
-test.skipIf(!nix)("the Blood library answers a command line as cli.ts does: the same output, errors and exit status", async () => {
+test("the Blood library answers a command line as cli.ts does: the same output, errors and exit status", async () => {
   const seed = Number(process.env.SEED ?? 1);
   state = seed;
   const asks = Array.from({ length: 20_000 }, ask);
@@ -137,7 +138,7 @@ test.skipIf(!nix)("the Blood library answers a command line as cli.ts does: the 
   const differ: string[] = [];
   for (const [i, asked] of asks.entries()) {
     const said = await answer(asked);
-    kinds[said.code ? "refused" : asked.made || said.out.includes("Usage: ") || said.out.startsWith("#compdef") ? "page" : "ran"]++;
+    kinds[said.err ? "refused" : asked.made || said.out.includes("Usage: ") || said.out.startsWith("#compdef") ? "page" : "ran"]++;
     if (!Bun.deepEquals(answers[i], said)) differ.push(difference(asked, answers[i]!, said));
   }
   if (differ.length) throw new Error(`${differ.length} of ${asks.length} differ (SEED=${seed}), the first of them:\n${differ.slice(0, 5).join("\n")}`);
@@ -162,7 +163,7 @@ async function onTerminal(program: string[], argv: string[], { cols, env = {} }:
 
 const PROGRAMS = { blood: [`${built}/bin/tracker`], typescript: [process.execPath, `${import.meta.dirname}/blood/compare/tracker.ts`] };
 
-test.skipIf(!nix)("a Blood program reads its command line, terminal and environment as one on cli.ts does", async () => {
+test("a Blood program reads its command line, terminal and environment as one on cli.ts does", async () => {
   const cases: [string[], Terminal][] = [
     [["new", "--help"], { cols: 50 }],
     [["new", "--help"], { cols: 160 }],
@@ -174,6 +175,13 @@ test.skipIf(!nix)("a Blood program reads its command line, terminal and environm
     const [blood, typescript] = await Promise.all([PROGRAMS.blood, PROGRAMS.typescript].map((program) => onTerminal(program, argv, terminal)));
     expect({ argv, terminal, said: blood }).toEqual({ argv, terminal, said: typescript });
   }
+  // One stream on the terminal and the other in a pipe: each is styled by where it goes itself.
+  for (const apart of ['{ "$0" "$@" 2>&1 >&3 | cat; } 3>&1', '"$0" "$@" | cat']) {
+    for (const argv of [["--help"], ["nwe"]]) {
+      const [blood, typescript] = await Promise.all([PROGRAMS.blood, PROGRAMS.typescript].map((program) => onTerminal(["sh", "-c", apart, ...program], argv, { cols: 80 })));
+      expect({ argv, apart, said: blood }).toEqual({ argv, apart, said: typescript });
+    }
+  }
   for (const env of [{}, { FORCE_COLOR: "1" }, { FORCE_COLOR: "0" }, { FORCE_COLOR: "1", NO_COLOR: "1" }]) {
     for (const argv of [["--help"], ["nwe"], ["check", "a.md"]]) {
       const [blood, typescript] = [PROGRAMS.blood, PROGRAMS.typescript].map(([command, ...first]) => {
@@ -182,5 +190,17 @@ test.skipIf(!nix)("a Blood program reads its command line, terminal and environm
       });
       expect({ argv, env, ...blood }).toEqual({ argv, env, ...typescript! });
     }
+  }
+}, 60_000);
+
+test("zsh offers the commands of a command, and nothing is printed over the prompt", () => {
+  const fpath = mkdtempSync(`${tmpdir()}/zsh-blood-`);
+  try {
+    writeFileSync(`${fpath}/_cli_gitlet`, execFileSync(`${built}/bin/gitlet`, ["--zsh-completion"]));
+    const offers = (line: string) => execFileSync(`${import.meta.dirname}/zsh-offers.zsh`, [fpath, line], { encoding: "utf8", timeout: 50_000 }).trim().split("\n").sort();
+    expect(offers("gitlet remote-host ")).toEqual(["add", "remove"]);
+    expect(offers("gitlet remote-host add --")).toEqual(["--help", "--plain"]);
+  } finally {
+    rmSync(fpath, { recursive: true });
   }
 }, 60_000);

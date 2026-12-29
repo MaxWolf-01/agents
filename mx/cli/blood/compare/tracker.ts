@@ -32,7 +32,7 @@ export const tracker: App = {
       },
       run: print,
     }),
-    check: command({ help: "Check ticket files.", args: { paths: rest(str("the files.")) }, run: print }),
+    check: command({ help: "Check ticket files, and exit with their number.", args: { paths: rest(str("the files.")) }, run: (args, io) => (print(args, io), args.paths.length) }),
   },
 };
 

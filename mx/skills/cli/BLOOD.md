@@ -45,7 +45,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Tty } fails { st
             .List(a) => {
                 let tickets = find(a)
                 if a.json { io.print(std.json.encode(tickets))? }
-                else { io.print(io.table(["slug", "size"], [[t.slug.clone(), std.json.encode(t.size).replace("\"", "")] for t in tickets], { cell, _ => if cell == "S" { "32" } else { "" } }))? }
+                else { io.print(io.table(["slug", "size"], [[t.slug.clone(), std.json.encode(t.size).replace("\"", "")] for t in tickets], { cell, _ => if cell == "S" { .Green } else { .Plain } }))? }
             }
         }
         0
@@ -60,7 +60,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Tty } fails { st
 - A type of your own implements `tool.Value`, and fails with `tool.Unread { expected: "expected a port" }`.
 - A program with one command derives `tool.Args` on its struct and passes that to `tool.main`; the variant marked `@tool.Args(own: true)` runs when no subcommand is named.
 - The closure's value is the exit status.
-- `io.table` returns the text, where `cli.ts` prints it; a cell's colour is an ANSI code, `"32"` for green.
+- `io.table` returns the text, where `cli.ts` prints it; its closure gives each cell's `tool.Style`.
 
 ## What differs from `cli.ts`
 
@@ -72,7 +72,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Tty } fails { st
 
 A tool is built with the release `mx/cli/blood/compiler.nix` pins.
 
-Three shapes give wrong results on 0.0.25 though `blood check` accepts them, so write each another way:
+Three shapes give wrong results though `blood check` accepts them, so write each another way:
 
 - an argument read beside one that changes it in the same call: `length(v, add(mut v))` ([#917](https://github.com/anomalyco/blood/issues/917));
 - `?` on a `Result` inside `try`, in a function that returns a `Result` ([#5452](https://github.com/anomalyco/blood/issues/5452));

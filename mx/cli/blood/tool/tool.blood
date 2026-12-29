@@ -59,6 +59,7 @@ impl Value for i64 {
     fn from_texts(texts: Vec<str>) -> i64 fails { Unread } {
         let written: Option<i64> = try std.num.parse_i64(texts[0])
         if written is .Some(v) { return v }
+        if prefixed(trimmed(texts[0])) is .Some(v) { if v <= std.i64.MAX.to_u64() { return v.to_i64() } }
         if number(texts[0]) is .Some(v) { if v == v.trunc() && v.abs() < 9.2e18 && !trimmed(texts[0]).is_empty() { return v.to_i64() } }
         fail Unread { expected: "expected an integer" }
     }
@@ -71,6 +72,7 @@ impl Value for u64 {
     fn from_texts(texts: Vec<str>) -> u64 fails { Unread } {
         let written: Option<u64> = try std.num.parse_u64(texts[0])
         if written is .Some(v) { return v }
+        if prefixed(trimmed(texts[0])) is .Some(v) { return v }
         if number(texts[0]) is .Some(v) { if v == v.trunc() && v >= 0.0 && v < 1.8e19 && !trimmed(texts[0]).is_empty() { return v.to_u64() } }
         fail Unread { expected: "expected an integer from 0" }
     }
@@ -118,15 +120,17 @@ priv fn number(text: str) -> Option<f64> {
     if t.ends_with("Infinity") && t.len() <= 9 {
         return match t { "Infinity" | "+Infinity" => .Some(1.0 / 0.0), "-Infinity" => .Some(-1.0 / 0.0), _ => .None }
     }
-    let radix: u8 = if t.len() < 3 || t.byte(0) != '0' { 10 } else { match t.byte(1) { 'x' | 'X' => 16, 'o' | 'O' => 8, 'b' | 'B' => 2, _ => 10 } }
-    if radix != 10 {
-        if t.byte(2) == '+' || t.byte(2) == '-' { return .None }
-        let n: Option<u64> = try std.num.parse_u64_radix(t[2..], radix)
-        return if n is .Some(v) { .Some(v.to_f64()) } else { .None }
-    }
+    if prefixed(t) is .Some(v) { return .Some(v.to_f64()) }
     // Blood reads `nan` and `inf` as floats too.
     for c in t.chars() { if !(c >= '0' && c <= '9') && c != '+' && c != '-' && c != '.' && c != 'e' && c != 'E' { return .None } }
     try std.num.parse_f64(t)
+}
+
+/// `0x10`, `0o17` or `0b11`, kept apart from `number` since a float rounds what is above 2^53.
+priv fn prefixed(t: str) -> Option<u64> {
+    if t.len() < 3 || t.byte(0) != '0' || t.byte(2) == '+' || t.byte(2) == '-' { return .None }
+    let radix: u8 = match t.byte(1) { 'x' | 'X' => 16, 'o' | 'O' => 8, 'b' | 'B' => 2, _ => return .None }
+    try std.num.parse_u64_radix(t[2..], radix)
 }
 
 /// JavaScript's whitespace: Unicode's, with the byte order mark and without U+0085.
@@ -291,8 +295,8 @@ pub fn answer<T: Args>(name: str, argv: Vec<str>, screen: Screen) -> Answer<T> {
         try { return .Run { args: T.read(g, 0)?, io: out } } catch { Unread { expected } => errors.push(expected) }
     }
     let said = ""
-    for e in errors { said.push("${err.paint("1;31", "error")} $full: $e\n") }
-    said.push("${err.paint("2", "$full --help says what it takes")}\n")
+    for e in errors { said.push("${coded(err, "1;31", "error")} $full: $e\n") }
+    said.push("${err.paint(.Dim, "$full --help says what it takes")}\n")
     .Say { code: 2, out: "", err: said }
 }
 
@@ -421,10 +425,19 @@ priv fn length(s: str) -> u64 { let n: u64 = 0; for c in s.chars() { n += units(
 
 priv fn units(c: std.text.Char) -> u64 { if c > 0xFFFF { 2 } else { 1 } }
 
+priv fn utf16(s: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for c in s.chars() {
+        let n = c.to_u64()
+        if n > 0xFFFF { out.push(0xD800 + (n - 0x10000) / 0x400); out.push(0xDC00 + (n - 0x10000) % 0x400) } else { out.push(n) }
+    }
+    out
+}
+
 priv fn distance(a: str, b: str) -> u64 {
-    let to: Vec<std.text.Char> = [c for c in b.chars()]
+    let to = utf16(b)
     let row: Vec<u64> = [j for j in 0..to.len() + 1]
-    for c in a.chars() {
+    for c in utf16(a) {
         let diagonal = row[0]
         row[0] += 1
         for j in 1..row.len() {

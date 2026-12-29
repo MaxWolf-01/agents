@@ -52,7 +52,10 @@ struct Made { name: str, help: str, examples: str, schema: str, runs: bool, fiel
 struct MadeField { name: str, help: str, short: str, pos: bool, kind: str, default: Option<str> }
 
 @derive(std.Json)
-struct Ask { app: str, argv: Vec<str>, styled: bool, width: u64, made: Option<Made>, rows: Vec<Vec<str>> }
+struct Colour { out: bool, err: bool }
+
+@derive(std.Json)
+struct Ask { app: str, argv: Vec<str>, colour: Colour, width: u64, made: Option<Made>, rows: Vec<Vec<str>> }
 
 @derive(std.Json)
 struct Said { code: u8, out: str, err: str }
@@ -77,28 +80,30 @@ priv fn field(f: MadeField) -> tool.Field {
     }
 }
 
-priv fn run<T: tool.Args>(name: str, a: Ask, show: (T, tool.Io) -> str) -> Said {
-    match move tool.answer<T>(name, a.argv, tool.Screen { out_styled: a.styled, err_styled: a.styled, width: a.width }) {
-        .Run { args, io } => Said { code: 0, out: "${show(args, io)}\n", err: "" },
+priv fn run<T: tool.Args>(name: str, a: Ask, show: (T, tool.Io) -> Said) -> Said {
+    match move tool.answer<T>(name, a.argv, tool.Screen { out_styled: a.colour.out, err_styled: a.colour.err, width: a.width }) {
+        .Run { args, io } => show(args, io),
         .Say { code, out, err } => Said { code, out, err },
     }
 }
 
+priv fn ran(code: u8, line: str) -> Said { Said { code, out: "$line\n", err: "" } }
+
 priv fn said(a: Ask) -> Said {
     if a.made is .Some(m) {
         let p = program(m)
-        let io = tool.Io { styled: a.styled, width: a.width }
+        let io = tool.Io { styled: a.colour.out, width: a.width }
         let page = tool.help_text(m.name, p, true, io)
         return Said { code: 0, out: "$page\n${tool.zsh_completion(m.name, p)}", err: "" }
     }
     if a.app == "hosts" {
         run<Hosts>("hosts", a, { t, io => match t {
-            .View(v) => std.json.encode(v),
-            .Place(p) => std.json.encode(p),
-            .List(_) => io.table(["host", "state"], a.rows, { cell, _ => if cell == "up" { "32" } else { "" } }),
+            .View(v) => ran(0, std.json.encode(v)),
+            .Place(p) => ran(0, std.json.encode(p)),
+            .List(_) => ran(0, io.table(["host", "state"], a.rows, { cell, _ => if cell == "up" { .Green } else { .Plain } })),
         } })
     } else {
-        run<compare.tracker.Tracker>("tracker", a, { t, _ => match t { .New(n) => std.json.encode(n), .Check(c) => std.json.encode(c) } })
+        run<compare.tracker.Tracker>("tracker", a, { t, _ => match t { .New(n) => ran(0, std.json.encode(n)), .Check(c) => ran(c.paths.len().to_u8(), std.json.encode(c)) } })
     }
 }
 

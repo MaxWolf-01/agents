@@ -1,5 +1,5 @@
 # The Blood compiler, a binary release.
-# A new release can compile a program into one that gives a wrong result without an error, so it moves only with a pass of mx/cli/blood.full.ts.
+# A new release can compile a program into one that gives a wrong result without an error, so it moves only with a pass of mx/cli/blood.full.ts, and the bugs listed in mx/skills/cli/BLOOD.md are tried again.
 { stdenv, fetchurl, autoPatchelfHook, makeWrapper, clang }:
 stdenv.mkDerivation (finalAttrs: {
   pname = "blood";

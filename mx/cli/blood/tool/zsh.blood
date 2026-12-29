@@ -42,7 +42,6 @@ priv fn body(p: Program) -> Vec<str> {
     if p.subs.is_empty() { return ["_arguments ${arguments(p.fields, true)}"] }
     let named = [quoted("${s.name}:${brief(s.help)}") for s in p.subs]
     let lines: Vec<str> = [
-        "local curcontext=\"$$curcontext\" state line",
         "_arguments -C ${arguments(p.fields, false)} '1: :->command' '*::arg:->args'",
         "case $$state in",
         "  command) local -a commands=(${std.text.join(named, " ")}); _describe -t commands command commands ;;",
@@ -58,6 +57,8 @@ priv fn body(p: Program) -> Vec<str> {
 pub fn zsh_completion(name: str, p: Program) -> str {
     // zsh has functions of its own named after a noun (`_hosts` completes host names), so ours carries a prefix.
     let out = "#compdef $name\n_cli_$name() {\n"
+    // Once for commands of commands too: zsh prints a variable that is declared a second time.
+    if !p.subs.is_empty() { out.push("  local curcontext=\"$$curcontext\" state line\n") }
     for l in body(p) { out.push("  $l\n") }
     out.push("}\n_cli_$name \"$$@\"\n")
     out
