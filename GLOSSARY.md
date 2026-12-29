@@ -240,12 +240,12 @@ What mx keeps of a session on the machine it runs on: its id, its code, its name
 _Avoid_: registry entry (a base harness's of a process), transcript
 
 **Mailbox**:
-The unread messages of one session, kept until it has read them, on the machine that has the session.
+The unread messages of one session, kept until it has read them.
 _Avoid_: inbox, queue
 _In code_: `mailbox`, `mail/<session id>`
 
-**Link**:
-The line between two machines over which each gives the other the job ends and the mail that are its sessions'. It is there only while one of them owes the other something.
+**Machine link**:
+The connection between two machines over which each gives the other the job ends and the mail that are for its sessions.
 _Avoid_: tunnel, sync
 _In code_: `link.py`, `crossing.py`
 

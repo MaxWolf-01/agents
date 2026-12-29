@@ -12,7 +12,7 @@ Both took the job and the session to be on one machine.
 A job started with `--on` told nobody, and the hub refused to move a session to another host while a job of its own ran, since the end would have reached a mailbox nobody read.
 
 The machines are not alike: the workers' hosts are always on, the laptop sleeps, changes networks, and nothing can connect into it.
-max ruled on 2026-12-29 that a message goes straight between the two machines, with no server of ours in between.
+max ruled on 2026-12-26 that a message goes straight between the two machines, with no server of ours in between.
 
 ## 2 Decision
 
@@ -41,6 +41,10 @@ max ruled on 2026-12-29 that a message goes straight between the two machines, w
 - Reminders of a call that `--on` left running. Its end is told, and nothing before it.
 - Protection from a machine of the user's own that lies. One that knows a session's id can claim it, as one whose copies are pulled can under ADR 0005.
 - Holding a session's mailbox on two machines, to read it where the other is away.
+- A move of a session that mx has no record of while a job of its own runs.
+  No id says where that end should go, so the hub refuses the move, as it did for every session before.
+- Saying on the job's machine that an end which reached the session's was never read.
+  `job log` says so of mail that expires after 30 days on the job's own machine alone.
 
 ## 4 What happens where something fails
 
@@ -50,17 +54,20 @@ Beside them, `each_end_reaches_the_session_once_…` there runs three machines t
 | What fails | What happens | Check |
 | --- | --- | --- |
 | The job's machine loses power while the job runs | The session is told after ten minutes that it is out of reach, and once it is back that the job was cut off | `a_job_whose_machine_loses_power_…` |
+| The same before the two machines have spoken of the job at all | The same first message, as the session's machine writes the job down as it starts it | `a_job_whose_machine_goes_away_before_the_first_link_stands_…` |
 | The job's machine is cut off and the job goes on | The same first message, then the job's real end | `a_job_that_goes_on_out_of_reach_…` |
 | The session's machine is off or asleep as the job ends | The end waits on the job's machine and is told once, when both are back | `an_end_waits_on_the_disk_of_its_machine_…` |
 | The laptop sleeps in the middle of handing a message over | The message is handed over once more, and told once | `a_hand_over_cut_after_any_line_…` |
-| A central server is down | There is none | |
 | The machine that waits was itself asleep | Its sleep counts as no silence of the other's | `test_link.py`: `a_suspended_machine_counts_no_silence` |
 | The line is up but carries nothing | It is given up after 150 seconds and opened again | `test_link.py`: `a_line_that_says_nothing_is_lost_…` |
-| The process that holds the line dies | The other side opens it, or the next job or prompt on this one does | `test_link.py`: `the_end_that_is_dialled_…`; `machines.full.ts`: `a line cut while the job runs …` |
+| The process that holds the line dies | The other side opens it, or the next job or prompt on this one does | `test_link.py`: `the_end_that_is_dialled_…`; `test_record.py`: `a_handoff_written_on_another_machine_…`; `machines.full.ts`: `a line cut while the job runs …` |
+| It dies of a fault of its own | `job mail` names the fault for as long as something is owed there | `test_link.py`: `a_link_that_breaks_is_named_…` |
 | The job's runner is killed | The end is told as cut off | `machines.full.ts`: `a line cut while the job runs …` |
-| A move breaks off before the release is written | No machine has the mailbox until the session is resumed where it was, which takes it back | `a_move_broken_off_…`; `test_units.py`: `a_move_broken_off_before_its_release_…` |
-| A move breaks off after that | The other host takes the session at its next pull or resume, with the mail | `a_job_the_session_moves_away_from_…` |
-| A session is taken over while its machine is off | That machine lets go once it hears of it, and hands over what it has | `a_session_taken_from_a_machine_that_was_off_…` |
+| The release cannot be written, as on a full disk | The session stays where it is | `test_units.py`: `a_move_whose_release_cannot_be_written_…` |
+| The hub dies before the release is written | No machine has the mailbox until the hub resumes the session where it was, which takes it back. Resumed in a terminal instead, it goes on as a fork | `a_move_broken_off_…`; `test_units.py`: `a_move_broken_off_before_its_release_…` |
+| A move breaks off after that | The other host takes the session at its next pull or resume, with the mail, however far it had got | `a_job_the_session_moves_away_from_…`; `test_sessions.py`: `a_take_over_broken_off_…` |
+| A session is taken over without a release, by a handoff picked up on another machine | Both machines have a mailbox of it until the first has heard of it, which it does at once where it can be reached. It then lets go, and hands over what came meanwhile | `a_session_taken_with_a_handoff_…`, `a_session_that_went_on_before_…` |
+| Two machines take it over at once | Every other machine gives the ends to the same one of them, and the other goes on as a fork (ADR 0005) | `of_two_machines_that_took_a_session_at_once_…` |
 | Both machines open a line at once | That of the first by name stands | `test_link.py`: `of_two_machines_that_dial_at_once_…` |
 | Two processes would hold a line to one machine | The second has the first try again at once, and ends | `test_link.py`: `a_second_keeper_…` |
 | An older mx is on the other side | It knows no link, is asked again every five minutes, and `job run --on` says that no message will come | `test_link.py`: `a_machine_that_answers_without_a_link_…`; `machines.test.ts`: `a machine whose mx sends no message …` |
@@ -68,12 +75,13 @@ Beside them, `each_end_reaches_the_session_once_…` there runs three machines t
 
 To steady it by hand, on either machine:
 
-- `job mail` lists what waits, for whom and why, and each link with its state and the reason it has none.
+- `job mail` lists what waits, for whom and why, and each link with its state and the reason it does not stand.
 - `job mail stop` holds everything back, on this machine and towards it, and loses nothing. `job mail start` goes on.
 - `job mail again <name>` sends a job's end once more.
 
-The way back is `job mail stop` on every machine and an older mx.
-What is kept under `~/.local/state/mx/links/` is then read by nothing and does no harm, and a session given away is resumed on the machine that took it.
+The way back is an older mx, once `job mail` lists nothing as `out` on any machine.
+An end that still is counts as sent with an older mx, which does not know the place it waits in, and is never told; `job log <name>` has it.
+What else is kept under `~/.local/state/mx/links/` is then read by nothing and does no harm, and a session given away is resumed on the machine that took it.
 
 ## 5 Alternatives
 
