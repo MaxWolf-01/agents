@@ -4326,12 +4326,12 @@ def the_place_menu_goes_with_its_page(w: World) -> None:
     menus = lambda: v.evaluate("""[document, ...[...document.querySelectorAll('#session-frames iframe')].map((f) => f.contentDocument)]
         .map((d) => d?.querySelectorAll('#hub-place').length ?? 0)""")
     v.locator("#session-account .hub-chip").click()
-    until(lambda: v.evaluate(MENU) and len(listed) == 2, "the menu open, and asked for what it lists")
+    until(lambda: menus()[0] and listed, "the menu open, and the hub asked for what it lists")
     v.unroute(places)
     for route in listed:
         route.continue_()
-    settles("the menu opens in the row over the sidebar", ["profile", "claude*", "other", "host"],
-            lambda: [row.rstrip("*") if i > 2 else row for i, row in enumerate(v.evaluate(MENU) or [])][:4])
+    settles("the menu opens in the row over the sidebar", ["profile", "claude", "other", "host"], lambda: v.evaluate(
+        "[...document.querySelectorAll('#hub-place .head, #hub-place .row')].map(e => (e.children[1] ?? e).textContent).slice(0, 4)"))
     check("...there alone", 1, menus()[0])
     for route in held:
         route.continue_()
@@ -5829,20 +5829,21 @@ LOCAL_WITHIN = 0.3  # seconds what this host answers alone has, whatever another
 
 @contextmanager
 def slow_line(w: World):
-    """The world's hub as pc's, relaying a laptop's over a line the scenario holds (fakes.Line), with SECOND beside
-    ORCHESTRATOR on pc and FAR on the laptop, every page of both loaded in the world's tab."""
+    """The world's hub as pc's, relaying a laptop's over a line the scenario holds (fakes.Line) and a server's that
+    answers, with SECOND beside ORCHESTRATOR on pc and FAR on the laptop, every page of both loaded in the world's tab."""
     w.second()
-    lap = fakes.Hub(w.scratch, "laptop", "--url", "http://laptop.invalid")
+    lap, server = (fakes.Hub(w.scratch, name, "--url", f"http://{name}.invalid") for name in ("laptop", "server"))
     line, processes = fakes.Line(w.scratch / "line.sock", lap.socket), []
     try:
         lap.start()
+        server.start()
         for n, session in enumerate(FAR):
             processes.append(lap.running(session))
-            shown = (fakes.page(lap.home / f"notes/far-{n}.html", f"<!doctype html><h1>far {n}</h1>") if n % 2 else
+            shown = (fakes.page(lap.home / f"notes/far-{n}.html", f"<!doctype html><h1>far {n}</h1><a href='file:///a'>a</a>") if n % 2 else
                      fakes.page(lap.home / f"notes/far-{n}.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"/>'))
             fakes.request(lap.socket, "POST", "/api/open", {"target": str(shown), "session": session})
         w.kill_hub()
-        w.hub_args += ["--host", "pc", "--peer", f"laptop={line.path}"]
+        w.hub_args += ["--host", "pc", "--peer", f"laptop={line.path}", f"server={server.socket}"]
         w.start_hub()
         w.view.reload()
         w.view.wait_for_function(f"window.wc && {ON_RAIL}('laptop') === {len(FAR)} && {ON_RAIL}('pc') === 2", timeout=30000)
@@ -5853,7 +5854,9 @@ def slow_line(w: World):
         for process in processes:
             process.kill()
             process.wait()
-        lap.stop()
+        for hub in (lap, server):
+            if hub.proc:
+                hub.stop()
 
 
 ON_RAIL = "(host => wc.state.units.filter(u => u.host === host && u.session && document.querySelector(`#rail .nav[data-session=\"${u.session}\"]`)).length)"
@@ -6012,16 +6015,22 @@ def going_home_from_a_peer_that_stopped(w: World) -> None:
         soon("...and a click on one shows its page", gone_to(page, SECOND, ORCHESTRATOR), clicks)
         in_far()
         page.close()
+        on_their_way = set()  # the tab's requests of the laptop; its streams are the shared worker's
+        w.context.on("request", lambda r: on_their_way.add(r) if "/h/laptop/" in r.url else None)
+        w.context.on("response", lambda r: on_their_way.discard(r.request))
+        w.context.on("requestfailed", on_their_way.discard)
         page, _ = opened_afresh(w)
         asked = len(line.asked)
-        line.hold(lambda path: path == "/api/move-targets")  # asked for the session's place chip
+        line.hold(lambda path: path in ("/api/move-targets", "/api/copies"))  # asked for the session's place chip, and for its page's links
         settles("a tab opened there starts in it, once the laptop answers", far, lambda: w.current(page), within=20)
         w.frame_at("/far-1.html", page)
-        until(lambda: "/api/move-targets" in line.asked[asked:] or page.evaluate("false"), "the laptop to be asked where its session may move")
+        until(lambda: {"/api/move-targets", "/api/copies"} & {*line.asked[asked:]} or page.evaluate("false"), "the laptop to be asked one of the two")
         line.hold()
         for session in FAR[2:]:
             page.locator(f'#units button[data-session="{session}"] .name').click()
             until(lambda: w.current(page) == f"laptop/{session}", "the laptop's other unit")
+        held = [urllib.parse.urlsplit(r.url).path for r in on_their_way]
+        check(f"the laptop holds three of the browser's connections at most ({', '.join(held)})", True, len(held) <= 3)
         soon("after four of the laptop's sessions, their pages on their way, a click on one of this host's shows its page",
              gone_to(page, SECOND, ORCHESTRATOR), clicks)
         page.close()

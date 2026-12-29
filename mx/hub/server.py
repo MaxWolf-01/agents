@@ -532,6 +532,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
+        if (origin := self.headers.get("Origin")) in self.mine():  # the hub tab hears its streams from the port's other name
+            self.send_header("Access-Control-Allow-Origin", origin)
         self.end_headers()
 
     def relay_stream(self, host: str, path: str, headers: dict[str, str]) -> None:

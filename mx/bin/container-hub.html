@@ -1183,9 +1183,9 @@ function local(change, what, body, then = null) {
 }
 // What this browser's hub tabs ask of a peer goes one request at a time of each `kind`: a "read", which the relay gives up
 // within seconds, a "change" or a "page", which it waits on for minutes. A browser opens at most six connections to one
-// HTTP/1.1 origin, for all its tabs, and those a peer that answers none holds are lost to this host. Beside the three go
-// this hub's event stream and the peer's, which leaves this host one. A page on an insecure origin has no locks, and each
-// tab there waits on its own.
+// HTTP/1.1 origin, for all its tabs, and those a peer that answers none holds are lost to this host: three, which leaves
+// this host three, the event streams going elsewhere (container-hub-streams.js). A page on an insecure origin has no locks,
+// and each tab there waits on its own.
 const lanes = new Map();
 function alone(kind, host, act) {
   if (!host || host === home) return act();
@@ -1196,8 +1196,9 @@ function alone(kind, host, act) {
   return turn;
 }
 const ask = (host, url, how) => alone(how ? "change" : "read", host, () => fetch(url, how));
-// What a host's hub answers to a read; null where it does not.
-const readFrom = (host, path) => ask(host, base(host) + path).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+// What a host's hub answers to a read; null where it does not, or where the read's turn comes once it is not `wanted`.
+const readFrom = (host, path, wanted = () => true) => alone("read", host, () => (wanted() ? fetch(base(host) + path) : null))
+  .then((r) => (r?.ok ? r.json() : null)).catch(() => null);
 // One after another to each host: a hub takes each request on a thread of its own, so a close and the reopen right after
 // it sent at once could land the other way round, and the hub would keep the page closed.
 const turns = new Map(); // host -> the last request in turn there
@@ -2517,8 +2518,8 @@ function markCopies(doc) {
   const links = [...doc.querySelectorAll("a[href]")]
     .filter((a) => a.protocol === "file:" || (a.origin === location.origin && toHost(host, a.pathname).startsWith("/f/")));
   if (!links.length) return;
-  ask(host, `${base(host)}/api/copies`, { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ targets: [...new Set(links.map((a) => toHost(host, a.href)))] }) })
+  alone("read", host, () => fetch(`${base(host)}/api/copies`, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ targets: [...new Set(links.map((a) => toHost(host, a.href)))] }) }))
     .then((r) => r.json()).then(({ copies = [] }) => {
       const copied = new Set(copies);
       const marked = links.filter((a) => copied.has(toHost(host, a.href)));
@@ -6324,8 +6325,9 @@ function findProjects(keep = null) { // `keep`, a path: the highlight stays on i
 }
 async function askDir(typed) {
   const host = start.host;
-  const answer = await readFrom(host, `/api/dir?path=${encodeURIComponent(typed)}`);
-  if (!answer?.dir || parseLine().query.trim() !== typed || start.host !== host) return; // typed on since
+  const still = () => parseLine().query.trim() === typed && start.host === host; // not typed on since
+  const answer = await readFrom(host, `/api/dir?path=${encodeURIComponent(typed)}`, still);
+  if (!answer?.dir || !still()) return;
   start.typedDir = typed;
   findProjects();
 }

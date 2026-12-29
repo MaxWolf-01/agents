@@ -125,7 +125,8 @@ class Peers:
 
     def wait_for(self, host: str, method: str, path: str) -> float:
         """Seconds the peer has to answer a request the relay carries."""
-        return self.read_wait(host) if method == "GET" and path.startswith("/api/") else LONG_WAIT
+        read = path == "/api/copies" or (method == "GET" and path.startswith("/api/"))
+        return self.read_wait(host) if read else LONG_WAIT
 
     def slow(self, host: str, failed: Exception) -> bool:
         """Whether a peer that failed to answer is slow, there but too busy: it took the request and said nothing in time,
