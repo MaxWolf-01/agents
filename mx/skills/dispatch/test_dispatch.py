@@ -42,7 +42,7 @@ import tarfile
 import termios
 import threading
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TypeVar
 
@@ -600,9 +600,10 @@ def test_what_a_queue_says_of_one_spawn_reaches_nothing_the_spawn_starts(monkeyp
     monkeypatch.setattr(dispatch_steps, "dispatched", steps_of)
     monkeypatch.setenv("DISPATCH_SESSION", "s1")
     monkeypatch.setenv("DISPATCH_QUEUED", "main")
+    monkeypatch.setenv("QUEUE_START", "me 7 5")
     assert dispatch.main(["ps"]) == 0
     assert (callers[0].session, callers[0].env["DISPATCH_QUEUED"]) == ("s1", "main")
-    assert not {"DISPATCH_SESSION", "DISPATCH_QUEUED"} & os.environ.keys()
+    assert callers[0].env["QUEUE_START"] == "me 7 5" and not {"DISPATCH_SESSION", "DISPATCH_QUEUED", "QUEUE_START"} & os.environ.keys()
 
 
 @pytest.mark.starts_process
@@ -4464,6 +4465,7 @@ def test_a_spawn_handed_to_the_queue_starts_there_and_its_wait_sees_the_run_end(
     assert ran.returncode == 0, ran.stderr
     said = waits.communicate(timeout=60)[0]
     assert waits.returncode == 0 and f"lamp-warm-preset started on {HERE}" in said and "dispatch-lamp-warm-preset exited" in said
+    assert (Path(env["HOME"]) / ".local/state/mx/starts" / HERE).read_text().endswith(" begun\n"), "under the number the queue gave it"
 
 
 @pytest.mark.starts_process
@@ -4707,6 +4709,59 @@ def test_a_spawn_that_gave_up_on_its_pane_starts_no_worker_later(toy: Path, stag
     os.write(starting, b"\n")
     assert select.select([done], [], [], 60)[0], "the shell never came up"
     assert not typed.exists(), "the line still waited for the shell"
+
+
+# A start that took no number is looked for among all this user's spawns, those of the checks beside this one too.
+NAME_OF_NONE = "dispatch-lamp-none"
+
+
+def start_numbers(staged: Path, env: Mapping[str, str], *args: str) -> str:
+    return subprocess.run([staged.parent / "start-numbers", *args], env=env, capture_output=True, text=True, check=True).stdout
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_start_that_was_given_up_or_made_before_starts_no_worker(toy: Path, staged: Path) -> None:
+    def numbered(number: int) -> subprocess.CompletedProcess:
+        return spawn(toy, staged, "warm-preset", "Work it.\n", env=environment(toy, QUEUE_START=f"max@laptop {number} {number}"))
+    assert start_numbers(staged, environment(toy), "ask", "max@laptop", "7", "7", NAME_OF_NONE, "60") == "answer=not\n"
+    late = numbered(7)
+    assert late.returncode == 1 and "start 7 of max@laptop was taken here before, or given up" in late.stderr
+    assert not (toy.parent / "lamp-warm-preset").exists()
+    made = numbered(8)
+    assert made.returncode == 0, made.stderr
+    waited(toy)
+    again = numbered(8)
+    assert again.returncode == 1 and "start 8 of max@laptop was taken" in again.stderr
+    assert start_numbers(staged, environment(toy), "ask", "max@laptop", "8", "8", NAME_OF_NONE, "0") == "answer=started\n"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_start_given_up_while_its_pane_had_yet_to_read_the_line_starts_no_worker(toy: Path, staged: Path) -> None:
+    slow, starts, ran = (toy.parent / name for name in ("slow-shell", "starts", "ran"))
+    os.mkfifo(starts)
+    os.mkfifo(ran)
+    slow.write_text(f"#!/usr/bin/env bash\nread -r _ < '{starts}'\nread -r line\nbash -c \"$line\" 2> '{ran}'\nread -r _\n")
+    slow.chmod(0o755)
+    env = environment(toy, SHELL=str(slow), QUEUE_START="max@laptop 7 7")
+    question = ("ask", "max@laptop", "7", "7", NAME_OF_NONE, "60")
+    forked.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", check=True, env=env)
+    starting, said = (os.open(at, os.O_RDWR) for at in (starts, ran))
+    spawns = subprocess.Popen([str(staged), "ctl", "--host", HERE, "--setup-cmd", "true", "spawn", "warm-preset", "sonnet"], cwd=toy, env=env,
+                              start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    until = time.monotonic() + 60
+    while subprocess.run(["pgrep", "-f", f"{tmux_dir(toy).resolve()}/.* wait-for dispatch-lamp-warm-preset-"], stdout=subprocess.DEVNULL).returncode:
+        assert time.monotonic() < until and spawns.poll() is None, "the line was never typed"
+        time.sleep(0.05)
+    assert start_numbers(staged, env, *question) == "answer=starting\n"
+    os.killpg(spawns.pid, signal.SIGKILL)
+    spawns.wait()
+    assert start_numbers(staged, env, *question) == "answer=not\n"
+    os.write(starting, b"\n")
+    assert select.select([said], [], [], 60)[0], "the pane never ran the line"
+    assert b"start 7 of max@laptop was given up" in os.read(said, 4096)
+    assert not list((Path(env["HOME"]) / ".local/state/dispatch").glob("*/dispatch-lamp-warm-preset-*.log"))
 
 
 if __name__ == "__main__":

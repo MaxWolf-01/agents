@@ -10,6 +10,9 @@
 
 set -uo pipefail
 
+# `hosts` reads the machine it runs on without ssh, and the names below are those of real ones.
+[ "$(uname -n)" = nowhere ] || exec bwrap --dev-bind / / --unshare-uts --hostname nowhere "$0" "$@"
+
 bin="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../mx/bin" && pwd)"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -198,6 +201,11 @@ out=$("$bin/hosts" pc 2>/dev/null)
 [[ $out == *"# Worker host: agent@pc"* && $out == *"# Worker host: agent-hl@pc"* ]] &&
     passed "a machine named alone prints the record of each worker user on it" ||
     fail "a machine named alone prints the record of each worker user on it" "$out"
+
+jq -n --arg me "$(id -un)" '[{name: "nowhere", ssh: "nowhere", workers: [{user: $me, account: "personal"}]}]' >"$scratch/own.json"
+echo "# This machine" >"$scratch/home/HOST.md"
+check "the record of the machine it runs on is read without ssh" "# This machine" "$(HOME=$scratch/home MACHINES_FILE=$scratch/own.json "$bin/hosts" nowhere 2>&1)"
+rm "$scratch/home/HOST.md"
 
 # --- slow line
 

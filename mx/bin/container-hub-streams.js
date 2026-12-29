@@ -9,6 +9,11 @@
 // have told it. A stream the browser closed for good (an answer other than a stream, say) opens again on the next
 // follow, a tab's reload, for every tab that followed it.
 
+// Over plain http a page's six connections are to the name in its address, so the streams go to the other name of the
+// same port, which has six of its own: with several peers, their streams would leave the page none.
+const OTHER = { "127.0.0.1": "localhost", localhost: "127.0.0.1" }[location.hostname];
+const FROM = location.protocol === "http:" && OTHER ? `http://${OTHER}:${location.port}` : "";
+
 const streams = new Map(); // url -> {source, ports, code, timer}
 
 // A clock, since nothing tells of a stream that stalls with its connection open: the hub that serves this sends a
@@ -35,7 +40,7 @@ else connected(self);
 // A stream opened anew retires the one it replaces, which never tells or opens anything again.
 function open(url, ports = new Set()) {
   streams.get(url)?.retire();
-  const s = { source: new EventSource(url), ports, code: null, timer: null };
+  const s = { source: new EventSource(FROM + url), ports, code: null, timer: null };
   const live = () => streams.get(url) === s;
   s.retire = () => {
     clearTimeout(s.timer);

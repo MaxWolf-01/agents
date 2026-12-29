@@ -204,13 +204,13 @@ class Proxy:
     sends on each connection open at that moment reaches nobody, the connection held open, as a stream stalls behind
     something between that stops passing its bytes. While it holds, so does each event stream opened since, which then
     never opens; once it lets go, a connection made after passes through. A request names the hub's address in place
-    of the proxy's, since the hub answers no Host but its own. The hub closes every connection after one answer, so a
+    of the proxy's, since the hub answers no Host but its own, and a stream's head the proxy's again. The hub closes every connection after one answer, so a
     connection's first request is its only one."""
 
     def __init__(self, to: int):
         self.to, self.server = to, socket.create_server(("127.0.0.1", 0))
         self.origin = f"http://127.0.0.1:{self.server.getsockname()[1]}"
-        self.named = (self.origin.removeprefix("http://").encode(), f"127.0.0.1:{to}".encode())
+        self.ports = f":{self.server.getsockname()[1]}".encode(), f":{to}".encode()
         self.conns, self.streams_opened, self.holding, self.refusing, self.refused = [], 0, False, None, 0
         threading.Thread(target=self.accept, daemon=True).start()
 
@@ -238,8 +238,11 @@ class Proxy:
                         conn["client"].sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                         break
                 if src == "client":
-                    data = data.replace(*self.named)
+                    for name in (b"127.0.0.1", b"localhost"):
+                        data = data.replace(*(name + port for port in self.ports))
                 else:
+                    if self.stream(conn):
+                        data = data.replace(*(b"Access-Control-Allow-Origin: http://127.0.0.1" + port for port in reversed(self.ports)))
                     conn["keepalives"] += data.count(b"event: keepalive")
                     conn["events"] += data.count(b"data: ") - data.count(b'data: {"type": "keepalive"}')
                 if not (src == "hub" and conn["swallowed"]):
@@ -349,7 +352,7 @@ def loopback_alone(browser, scratch: Path) -> None:
     that drops them: the hubs start and a tab loads, shows a session's page and follows it."""
     hosts = Hosts(scratch / "offline")
     nowhere = socket.create_server(("127.0.0.1", 0))  # a proxy that takes every connection into its backlog, and says nothing
-    context = browser.new_context(proxy={"server": f"http://127.0.0.1:{nowhere.getsockname()[1]}", "bypass": "127.0.0.1"})
+    context = browser.new_context(proxy={"server": f"http://127.0.0.1:{nowhere.getsockname()[1]}", "bypass": "127.0.0.1,localhost"})
     try:
         sid = hosts.session("pc", 1)
         start = time.monotonic()

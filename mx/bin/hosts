@@ -20,7 +20,7 @@ The machines are listed in ~/.config/machines.json (MACHINES_FILE points elsewhe
      "unlock": [{"run": [a command's words], "secret": the sops file it reads on stdin, "ageKey": true to read the
                  age key there instead}],
      "backups": [the restic backups it runs, by unit name],
-     "queue": the path of `queue` there, on the one machine that keeps the queue of workers; it is reached at `ssh`}
+     "queue": the path of `queue` there, on the one machine that keeps the order of the workers that wait; it is reached at `ssh`}
 
 `name` and a worker's `user` are required; a field left out is empty.
 
@@ -355,12 +355,16 @@ def parse(out: str) -> dict[str, list[str]]:
     return values
 
 
+def reach(target: str) -> list[str]:
+    """What runs a command as that user@host. This one needs no ssh, which a machine cut off from its network may not have to itself."""
+    return [] if target == here() else ["ssh", *SSH_OPTS, target]
+
+
 def probe(entry: dict) -> Answer:
     # stderr is kept, not discarded: an unauthorized key and a machine that is off both produce no output, and only
     # the error tells you which one you are looking at. One of them you can fix in a minute.
-    reach = [] if entry.get("unlisted") else ["ssh", *SSH_OPTS, target(entry)]
     try:
-        done = subprocess.run([*reach, "bash", "-s"], input=REMOTE_PROBE,
+        done = subprocess.run([*reach(target(entry)), "bash", "-s"], input=REMOTE_PROBE,
                               capture_output=True, text=True, errors="replace", check=False, timeout=PROBE_SECONDS)
     except subprocess.TimeoutExpired:
         return Answer({}, f"it did not answer the probe within {PROBE_SECONDS} s")
@@ -698,7 +702,7 @@ def record(entry: dict) -> str:
         own = Path.home() / "HOST.md"
         return own.read_text() if own.is_file() else f"{t} has no ~/HOST.md\n"
     # With a stdin of its own: ssh would read the list out of a `hosts targets | while read` around this command.
-    remote = subprocess.run(["ssh", *SSH_OPTS, t, "cat", "HOST.md"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+    remote = subprocess.run([*reach(t), "cat", "HOST.md"], cwd=Path.home(), stdin=subprocess.DEVNULL, capture_output=True, text=True,
                             errors="replace", check=False)
     if remote.returncode == 0:
         return remote.stdout

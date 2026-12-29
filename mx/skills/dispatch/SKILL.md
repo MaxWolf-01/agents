@@ -87,7 +87,7 @@ For each ticket in the wave:
    - `--because` wherever the ticket had a round before, and at every resume (`model-runs --help` lists the reasons).
    - `--account`, the project's `DISPATCH_ACCOUNT`, where its work is not the personal account's.
    - `--cpu-weight` for a time-critical ticket.
-   - `--host`, which goes past the queue, only when you know something the records don't, or when the queue's machine is away. A laptop that suspends kills every worker on it; on a host with no record, assume only what you have verified.
+   - `--host`, which goes past the queue, only when you know something the records don't. A laptop that suspends kills every worker on it; on a host with no record, assume only what you have verified.
 5. `dispatch wait <slug> --deadline <secs>`, run as a `job`, the deadline the longest you will go without checking.
 
 ### 4. Stop or sleep
