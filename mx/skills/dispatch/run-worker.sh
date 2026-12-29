@@ -163,7 +163,7 @@ git -C agent rev-parse --git-dir > /dev/null 2>&1 || {
 if systemd-run --user --scope --quiet --collect -- true 2> /dev/null; then
     scoped() {
         local unit=$1; shift
-        systemd-run --user --scope --quiet --collect --unit="$unit" --property=CPUWeight="$cpu_weight" --property=OOMPolicy=continue -- "$@"
+        systemd-run --user --scope --quiet --collect --expand-environment=no --unit="$unit" --property=CPUWeight="$cpu_weight" --property=OOMPolicy=continue -- "$@"
     }
     unscope() { systemctl --user stop "$1.scope" 2> /dev/null; }
 else
