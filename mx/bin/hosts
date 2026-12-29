@@ -352,11 +352,15 @@ def parse(out: str) -> dict[str, list[str]]:
     return values
 
 
+def reach(target: str) -> list[str]:
+    """What runs a command as that user@host. This one needs no ssh, which a machine cut off from its network may not have to itself."""
+    return [] if target == here() else ["ssh", *SSH_OPTS, target]
+
+
 def probe(entry: dict) -> Answer:
     # stderr is kept, not discarded: an unauthorized key and a machine that is off both produce no output, and only
     # the error tells you which one you are looking at. One of them you can fix in a minute.
-    reach = [] if entry.get("unlisted") else ["ssh", *SSH_OPTS, target(entry)]
-    done = subprocess.run([*reach, "bash", "-s"], input=REMOTE_PROBE, capture_output=True, text=True, check=False)
+    done = subprocess.run([*reach(target(entry)), "bash", "-s"], input=REMOTE_PROBE, capture_output=True, text=True, check=False)
     # One cut off partway lacks what comes last, which a reader would take for what the machine does not have.
     return Answer(parse(done.stdout) if done.returncode == 0 else {}, done.stderr)
 
