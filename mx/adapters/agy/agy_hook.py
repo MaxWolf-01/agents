@@ -72,7 +72,7 @@ class Event:
 
     @property
     def again(self) -> bool:
-        started_or_sent = (e for e in reversed(translated(parsed(self.transcript.read_text().splitlines())))
+        started_or_sent = (e for e in reversed(translated(parsed(self.transcript.read_text().split("\n"))))
                            if e.get("subtype") == SENT_BACK or e["type"] == "user" and isinstance(e["message"]["content"], str))
         return next(started_or_sent, {}).get("subtype") == SENT_BACK
 
