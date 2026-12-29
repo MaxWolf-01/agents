@@ -1,6 +1,8 @@
 // What max's latest words do, read by OpenAI's Decisions API, which answers with choices and probabilities alone: so it
 // can point at his words, and has no way to say them again its own way. https://developers.openai.com/api/docs/guides/decisions
+// It has no way to name a number either, so for how long he wants to be left alone the same model is asked for one.
 
+import { formatLocal } from "../time.ts";
 import type { Decision, State } from "./core.ts";
 import { HYPERVISOR, itemOf, left, opensWith } from "./core.ts";
 
@@ -8,7 +10,9 @@ import { HYPERVISOR, itemOf, left, opensWith } from "./core.ts";
 const LINES = 16;
 /** How much of each item not in hand is read: he may answer one by an option of it alone. */
 const GLIMPSE = 500;
-const MINUTES = [5, 10, 15, 30, 60, 120];
+/** How many of his last lines may say for how long he wants to be left alone. */
+const SAYS_LONG = 3;
+const MODEL = "gpt-6-luna";
 /** From how likely on an answer says that the thing is done, which takes it off his list. */
 const DONE = 0.6;
 /** From how likely on words count as setting going what a revert does not undo. It errs on asking him. */
@@ -43,14 +47,35 @@ interface Read {
 /** Reads the latest words of the talk as it stands in `state`, whose `lines` are not empty. */
 export async function decide(state: State, { key }: { key: string }): Promise<Decision> {
 	const { input, questions, items } = asked(state);
-	const answer = await fetch("https://api.openai.com/v1/decisions", {
+	const { answers } = (await openai("decisions", key, { model: MODEL, input, questions })) as { answers: Read[] };
+	const decision = read(answers, items, state);
+	return decision.wants === "later" ? { ...decision, ...(await minutesOf(state, key)) } : decision;
+}
+
+/** For how many minutes he wants to be left alone, by his last words; none where he does not say. */
+async function minutesOf({ lines }: State, key: string): Promise<{ minutes?: number }> {
+	const his = lines.filter(({ who }) => who === "max").slice(-SAYS_LONG);
+	const { output } = (await openai("responses", key, {
+		model: MODEL,
+		reasoning: { effort: "none" },
+		store: false,
+		instructions: `max wants to be left alone by a voice assistant for a while. From what he said, his latest words last, give for how many minutes. It is ${formatLocal(new Date(his.at(-1)!.to))}, for where he names a time of day. Null where his latest words name neither a length nor a time.`,
+		input: his.map(({ text }) => text.trim()).join("\n"),
+		text: { format: { type: "json_schema", name: "alone", strict: true, schema: { type: "object", properties: { minutes: { type: ["number", "null"] } }, required: ["minutes"], additionalProperties: false } } },
+	})) as { output: { content?: { text?: string }[] }[] };
+	const { minutes } = JSON.parse(output.flatMap(({ content = [] }) => content).map(({ text = "" }) => text).join("")) as { minutes: number | null };
+	return minutes && minutes > 0 ? { minutes } : {};
+}
+
+async function openai(endpoint: string, key: string, body: object): Promise<unknown> {
+	const answer = await fetch(`https://api.openai.com/v1/${endpoint}`, {
 		method: "POST",
 		headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-		body: JSON.stringify({ model: "gpt-6-luna", input, questions }),
+		body: JSON.stringify(body),
 		signal: AbortSignal.timeout(6000),
 	});
-	if (!answer.ok) throw new Error(`Decisions answered ${answer.status}: ${(await answer.text()).slice(0, 300)}`);
-	return read(((await answer.json()) as { answers: Read[] }).answers, items, state);
+	if (!answer.ok) throw new Error(`OpenAI's ${endpoint} answered ${answer.status}: ${(await answer.text()).slice(0, 300)}`);
+	return answer.json();
 }
 
 /** The request: what the talk is about, its last lines, and what is asked of them. Exported for its checks. */
@@ -105,7 +130,6 @@ export function asked(state: State) {
 		{ type: "choice", name: "item", instructions: "Which item are max's latest words about? The one in hand, unless he names another, names an option of another, or answers on another that he and the assistant just spoke of.", choices: [...items.map((item, i) => ({ value: String(i + 1), description: item.title })), { value: "none", description: "None of these: his sessions or his work as a whole, or something that no item asks about." }] },
 		...(his.length > 1 ? [{ type: "choice" as const, name: "from", instructions: "If max's latest words answer an item, at which of his lines does that answer begin? An answer said in several breaths begins at the first of them, which may be before his latest words: \"looks good\", the assistant's \"okay\", then \"but sort it\" begins at \"looks good\". A question he asked is no part of the answer that follows it: that begins at a line after the question.", choices: his.slice(-6).map((line) => ({ value: String(line.n) })) }] : []),
 		{ type: "predicate", name: "lasting", instructions: "If the session acts on max's latest words, does something happen that reverting a commit does not undo: a deploy, a release or a publish, money spent, a message, mail or post sent in his name to another person or to the public, data deleted, a key or an account changed? A merge, a design choice or more work on a branch does not count, nor does waiting or holding back, nor that such a thing has happened already, nor work he gives: \"tell them to fix that next\" is for the agents that asked." },
-		{ type: "choice", name: "minutes", instructions: "If he wants to be left alone, for how many minutes does he say?", choices: [{ value: "unsaid", description: "He names no time." }, ...MINUTES.map((minutes) => ({ value: String(minutes) }))] },
 		{ type: "predicate", name: "done", instructions: `Does max say that he has already done himself what the item asks, or that it has been settled, so that nothing of it waits on him any more? That he agrees to it, wants it done, or will do it is not that.${unsent?.done ? ` He said so in "${unsent.words}", which has not gone out yet: that holds, unless his latest words correct it.` : ""}` },
 		...(state.pending
 			? [
@@ -126,7 +150,6 @@ function read(answered: Read[], items: string[], { handed, pending, holding, lin
 	const named = of("item")?.choice;
 	const item = named === "none" ? null : named && items[Number(named) - 1];
 	const from = of("from")?.choice;
-	const minutes = Number(of("minutes")?.choice);
 	const wants = of("wants")?.choice ?? "nothing";
 	const word = of("word")?.choice;
 	const holds = of("holds")?.choice;
@@ -147,7 +170,6 @@ function read(answered: Read[], items: string[], { handed, pending, holding, lin
 		saidBack: (of("said_back")?.probability ?? 0) >= SAID_BACK && likely("word", "yes") >= YES,
 		...(item || item === null ? { item, unsure: likely("item") < SURE } : {}),
 		...(from ? { from: Number(from) } : {}),
-		...(minutes ? { minutes } : {}),
 		...((of("done")?.probability ?? 0) >= DONE ? { done: true } : {}),
 		...(word === "yes" || word === "no" ? { word } : {}),
 	};

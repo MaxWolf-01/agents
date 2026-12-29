@@ -690,6 +690,24 @@ test("the-hypervisor-is-talked-to-by-voice#P2: what the reading model answers ho
 	assert.match(gone.questions.find(({ name }) => name === "said_back")!.instructions, /meant for "Merge the form\?"/, "also of an item that left the queue since he answered it");
 });
 
+test("he is left alone for as many minutes as he says, whatever the number, for twenty where he says none, and is asked again where it could not be read", async (t) => {
+	const alone = async (said: string, minutes: number | null, status = 200) => {
+		const wants = { name: "wants", choice: "later", probabilities: [{ value: "later", probability: 1 }] };
+		t.mock.method(globalThis, "fetch", async (url: string, { body }: { body: string }) => {
+			if (url.endsWith("/decisions")) return Response.json({ answers: [wants] });
+			assert.ok(body.includes(said), "the number is read from his words");
+			return Response.json({ output: [{ type: "reasoning" }, { type: "message", content: [{ type: "output_text", text: JSON.stringify({ minutes }) }] }] }, { status });
+		});
+		const state = heard([said], { line: "open", heard: 1, reading: 1 });
+		const [quiet] = step(state, { type: "decided", heard: 1, decision: await decide(state, { key: "none" }) }, 0);
+		return quiet.quietUntil / 60_000;
+	};
+	assert.equal(await alone("Give me seven minutes.", 7), 7);
+	assert.equal(await alone("Not for an hour and a half.", 90), 90);
+	assert.equal(await alone("Not now.", null), 20);
+	await assert.rejects(alone("Give me seven minutes.", 7, 500), /500/);
+});
+
 /** The page's microphone, off the audio thread: each second given it is a level in dB, and it answers with what it let out. */
 function microphone() {
 	const RATE = 48_000;

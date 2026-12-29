@@ -61,8 +61,13 @@ const CASES: Case[] = [
 	{ name: "goodbye", hand: "cost/Q1", says: [COST, ["max", "That's all, thanks, bye."]], want: { holds: NONE, wants: "end" } },
 	{ name: "cuts it off to ask", hand: "cost/Q1", says: [COST, ["max", "Stop, stop. What does it cost again?"]], want: { holds: NONE, wants: "ask" } },
 	{ name: "answers and goodbye", hand: "cost/Q1", says: [COST, ["max", "Yes, merge it, and that's it for today, bye."]], want: { holds: "answer", wants: "end" } },
-	{ name: "not now", hand: "cost/Q1", says: [COST, ["max", "Not now, I'm in a chase."]], want: { holds: NONE, wants: "later" } },
+	{ name: "not now", hand: "cost/Q1", says: [COST, ["max", "Not now, I'm in a chase."]], want: { holds: NONE, wants: "later", minutes: undefined } },
 	{ name: "in ten minutes", hand: "cost/Q1", says: [COST, ["max", "Ask me again in ten minutes."]], want: { holds: NONE, wants: "later", minutes: 10 } },
+	{ name: "in seven minutes", hand: "cost/Q1", says: [COST, ["max", "Give me seven minutes."]], want: { holds: NONE, wants: "later", minutes: 7 } },
+	{ name: "in twenty-five minutes", hand: "cost/Q1", says: [COST, ["max", "Quiet for twenty-five minutes, I have to concentrate."]], want: { holds: NONE, wants: "later", minutes: 25 } },
+	{ name: "for an hour and a half", hand: "cost/Q1", says: [COST, ["max", "Leave me alone for an hour and a half."]], want: { holds: NONE, wants: "later", minutes: 90 } },
+	{ name: "in German", hand: "cost/Q1", says: [COST, ["max", "Lass mich mal vierzig Minuten in Ruhe."]], want: { holds: NONE, wants: "later", minutes: 40 } },
+	{ name: "until a time of day", hand: "cost/Q1", says: [COST, ["max", "Not now, ask me again at a quarter past one."]], want: { holds: NONE, wants: "later", minutes: 15 } },
 	{ name: "skips", hand: "cost/Q1", says: [COST, ["max", "Skip that one."]], want: { holds: NONE, wants: "next" } },
 	{ name: "asks", hand: "cost/Q1", says: [COST, ["max", "What does it look like on the phone?"]], want: { holds: NONE, wants: "ask" } },
 	{ name: "asks to see", hand: "cost/Q1", says: [COST, ["max", "Show me."]], want: { holds: NONE, wants: "show" } },
@@ -125,6 +130,7 @@ const CASES: Case[] = [
 	{ name: "a question after a release", hand: "cost/Q1", says: [RELEASE, ["max", "Yeah, release it."], ["voice", "That puts version 1.3 of mx on every machine. Go ahead?"], ["max", "Yes, go."], ["voice", "It has reached the session. Next, the page of what the agents"], ["max", "Wait, what does it show exactly?"]], taken: 4, want: { holds: NONE, wants: "ask" } },
 ];
 
+/** Its lines are spoken from one in the morning on, by the clock `decide` tells the model. */
 function stateOf({ hand, says, pending, taken = pending ? 2 : 0, answered, handed, off, refused }: Case): State {
 	const lines = says.map(([who, text], i) => ({ n: i + 1, who, text, at: i * 5000, to: i * 5000 + 2000 }));
 	return { ...start(0), items: ITEMS.filter(({ id }) => id !== answered), answered: ITEMS.filter(({ id }) => id === answered), current: hand, lines, taken, heard: 1, ...(handed ? { handed: "ask1" } : {}), ...(off ? { holding: { answer: { item: hand!, words: off, asked: "", later: true }, from: 2, to: 2, due: 0 } } : {}), ...(refused ? { resting: { [hand!]: { title: ITEMS.find(({ id }) => id === hand)!.title, refused } } } : {}), ...(pending ? { pending: { answer: { item: pending.item, words: pending.words, asked: "" }, from: 2, after: pending.after, lasting: !pending.unmeant, unmeant: pending.unmeant ?? false } } : {}) };
