@@ -34,8 +34,8 @@
 #           nothing in it can ask there: an agy that is not signed in fails.
 #           --json prints the run's result object instead of the answer text,
 #           for a caller that reads the session id or the cost itself: result,
-#           session_id, num_turns, usage, is_error and subtype on every base
-#           harness.
+#           session_id, num_turns, usage, is_error, subtype and cost_usd, the
+#           line's, on every base harness.
 #           A run that ends without a result (killed, crashed, cut off) still
 #           gets its line: `end` says `no result`, `tokens` are summed from
 #           the messages that did arrive, `cost_usd` is null, and `printed`
@@ -49,13 +49,16 @@
 #           that came although an action was refused that way. Each refused
 #           action is named on stderr, and so is each call a rule blocked,
 #           which leaves the status as it is.
+#           Where a hook refused the prompt, so that no model ran, the status
+#           is 5 on every base harness, `end` and subtype say `refused`, the
+#           answer is empty, and stderr and the result's `error` say why.
 #           A need the base harness cannot hold refuses the run before it
 #           starts, with status 1 and no line. On agy a run is --bare,
 #           --inherit nothing with one --writes and at least one --command, or
 #           --inherit project or user with --permissions skip; and none of
 #           --reads, --hides, --refuse, --web, --schema, --prompt, --session, --fork,
-#           --unsaved, --append-system-prompt, --plugin or the two on
-#           subagents holds there.
+#           --unsaved, --append-system-prompt, --plugin, --no-subagents or --no-hooks
+#           holds there.
 #   What a run needs:
 #     --model <m>, --effort <e>
 #     --system-prompt <text>   in place of the base harness's own
@@ -93,10 +96,17 @@
 #     --hides <dir>     a directory in those it may not read
 #     --refuse <pattern>   a command refused although a --command lists it
 #     --web             it may search the web and fetch pages
-#     --subagents <model>, --no-subagents   the model its subagents run on, or none
+#     --no-subagents    it starts no subagent
+#     --no-hooks        no hook of what it loads runs, the plugins' included
 #     --short-cache     the calls come close together, so the prompt cache need not outlive a few minutes
 #     --apart           a session of its own, though the caller runs in one:
 #                       the variables that name the caller's are kept from it
+#     --unwaited        nobody waits for the answer: on Claude Code the run
+#                       retries through about 20 hours without network, where
+#                       it otherwise gives up after 3 to 7 minutes, and waits
+#                       for a usage limit that resets within 6 hours. A later
+#                       reset or a spent spend limit ends it at once, with the
+#                       limit's message. agy runs the same either way
 #   On agy a run held by --writes starts in an empty directory, since agy runs
 #   the hooks of the tree it starts in. A listed command runs in the directory
 #   this one was called from, its words taken literally, and a git option that
@@ -133,7 +143,9 @@
 #   cost_usd, api_s   this run's cost and API time. claude reports a resumed
 #             session's running total, so a run's share is that total minus
 #             the session's total on its previous line in this log; a run
-#             that ended without a result leaves its cost to the next run's
+#             that ended without a result leaves its cost to the next run's.
+#             On a session's first line the cost is the run's own by its
+#             usage, since the total of a fork can hold its original's
 #   session_cost_usd, session_api_s   the running totals claude reported
 #             agy reports no cost and no API time, so all four are null
 #   duration_s, turns   this script's clock; the turns claude reported, or
@@ -163,9 +175,11 @@ log=${MODEL_RUNS_LOG:-$HOME/logs/agent/runs.jsonl}
 here=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
 adapters=$here/../../adapters
 # By its own path: python finds its library from the path it is started by, and PATH may lose it during a run.
-python=$(realpath "$(type -P python3)" 2> /dev/null)
+# Without one, the one uv runs mx's other scripts on.
+python=$(realpath "$(type -P python3 || uv python find '>=3.11' 2> /dev/null)" 2> /dev/null)
 
 die() { echo "model-runs: $1" >&2; exit 1; }
+[ -n "$python" ] || case ${1:-} in run|bare|pull|report) die "no python3 on PATH, and none that uv has installed" ;; esac
 # A directory of this command's own, gone when it ends. `dispatch` stages the adapters on a host as an archive beside
 # this script. A run reads its output, hours later, by the version it started on, whatever was staged since.
 unpack() {
@@ -183,6 +197,8 @@ run() {
     while [ $# -gt 0 ]; do
         case $1 in --*=*) set -- "${1%%=*}" "${1#*=}" "${@:2}" ;; esac
         case $1 in
+            # Without a value `shift 2` shifts nothing, and this loop would go round for ever.
+            --site|--ticket|--axis|--attempt|--range|--about|--mx) [ $# -gt 1 ] || die "$1 takes a value" ;;&
             --site)    site=${2:-};    shift 2 ;;
             --ticket)  ticket=${2:-};  shift 2 ;;
             --axis)    axis=${2:-};    shift 2 ;;
@@ -195,7 +211,7 @@ run() {
             --because) because=${2:-}; [[ $because =~ ^(first|findings|comments|checks|unblocked|handoff|cut-off)$ ]] || die "--because takes first, findings, comments, checks, unblocked, handoff or cut-off, not ${because:-nothing}"; shift 2 ;;
             --timeout) timeout=${2:-}; [[ $timeout =~ ^[1-9][0-9]*$ ]] || die "--timeout takes a whole number of seconds"; shift 2 ;;
             --json)    json=1; shift ;;
-            --bare|--web|--unsaved|--no-subagents|--short-cache|--apart) needs+=("$1"); shift ;;
+            --bare|--web|--unsaved|--no-subagents|--no-hooks|--short-cache|--apart|--unwaited) needs+=("$1"); shift ;;
             --) die "run takes what the run needs, not a command line after --: model-runs --help lists the needs" ;;
             --*)
                 [ $# -gt 1 ] || die "$1 takes a value"
@@ -270,6 +286,7 @@ report() {
     local since= repo= site= json=
     while [ $# -gt 0 ]; do
         case $1 in
+            --since|--repo|--site) [ $# -gt 1 ] || die "$1 takes a value" ;;&  # as in run
             --since) since=${2:-}; shift 2 ;;
             --repo)  repo=${2:-};  shift 2 ;;
             --site)  site=${2:-};  shift 2 ;;

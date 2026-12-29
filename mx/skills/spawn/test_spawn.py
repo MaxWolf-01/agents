@@ -1,6 +1,6 @@
 """Checks for `spawn` at its own seam: the script, run with a stand-in `job` that runs the job's command at once, as a
 job that already ended, and a stand-in `claude` that notes how it was started and writes the report its message
-names. The oracle is the spawner-starts-every-subagent ticket: the report's path printed at start, the subagent run as
+names; what it decides without a process, by calls into the script. The oracle is the spawner-starts-every-subagent ticket: the report's path printed at start, the subagent run as
 job NAME with MX_SPAWNED and MX_ORIGIN_SESSION, --fork from the caller's session, --continue from NAME's."""
 
 import importlib.util
@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
@@ -17,6 +18,10 @@ import forked
 
 SPAWN = Path(__file__).resolve().parent / "spawn"
 MX = SPAWN.parents[2]
+loader = SourceFileLoader("spawn_script", str(SPAWN))
+script = importlib.util.module_from_spec(importlib.util.spec_from_loader("spawn_script", loader))
+sys.modules["spawn_script"] = script  # where dataclasses looks up what its fields are
+loader.exec_module(script)
 CALLER = "11111111-2222-3333-4444-555555555555"
 # What Claude Code sets in a shell of the caller's session, as a shell of this host's Claude Code had it.
 CALLERS_SHELL = {"CLAUDECODE": "1", "CLAUDE_PID": "4242", "CLAUDE_EFFORT": "high", "CLAUDE_CODE_SESSION_ID": CALLER,
@@ -24,13 +29,15 @@ CALLERS_SHELL = {"CLAUDECODE": "1", "CLAUDE_PID": "4242", "CLAUDE_EFFORT": "high
                  "CLAUDE_CODE_MESSAGING_SOCKET": "/run/user/1/cc-socks/4242.sock", "CLAUDE_CODE_MESSAGING_TOKEN": "t"}
 AGYS_SHELL = {"ANTIGRAVITY_CONVERSATION_ID": "c-1", "ANTIGRAVITY_SOURCE_METADATA": "{}"}
 
-# A stand-in `job`: `run NAME --cwd DIR -- CMD` notes NAME and DIR, then runs CMD in DIR, its output to the job's log.
+# A stand-in `job`: `run NAME --cwd DIR --as TEXT -- CMD` notes NAME, DIR and TEXT, then runs CMD in DIR, its output
+# to the job's log.
 JOB = """#!/usr/bin/env bash
-[ "$1" = run ] || exit 9
-name=$2; cwd=$4; shift 5
+[ "$1 $3 $5 $7" = "run --cwd --as --" ] || exit 9
+name=$2; cwd=$4; as=$6; shift 7
 [ -e "$STUB/refuse" ] && { echo "job: job '$name' is running" >&2; exit 1; }
 mkdir -p "$STUB/jobs/$name"
 printf '%s\\n' "$cwd" > "$STUB/jobs/$name/cwd"
+printf '%s\\n' "$as" > "$STUB/jobs/$name/as"
 (cd "$cwd" && "$@") > "$STUB/jobs/$name/log" 2>&1
 echo $? > "$STUB/jobs/$name/exit"
 echo "started $name"
@@ -42,7 +49,7 @@ n=$(ls "$STUB/claude" 2>/dev/null | wc -l); d="$STUB/claude/$n"; mkdir -p "$d"
 printf '%s\\n' "$@" > "$d/argv"; env > "$d/env"; cat > "$d/message"
 report=$(sed -n 's/^Your report goes to \\(.*\\)\\.$/\\1/p' "$d/message")
 [ -e "$STUB/silent" ] || echo "found it" > "$report"
-echo '{"type":"result","subtype":"success","session_id":"s","result":"done"}'
+cat "$STUB/ends" 2>/dev/null || echo '{"type":"result","subtype":"success","session_id":"s","result":"done"}'
 exit $(cat "$STUB/fails" 2>/dev/null || echo 0)
 """
 
@@ -58,7 +65,7 @@ def stub(tmp_path: Path) -> Path:
 
 
 def spawn(stub: Path, *args: str, **env: str) -> subprocess.CompletedProcess:
-    base = {k: v for k, v in os.environ.items() if k not in {"MX_ORIGIN_SESSION", "MX_SPAWNED"}}
+    base = {k: v for k, v in os.environ.items() if k not in {"MX_ORIGIN_SESSION", "MX_SPAWNED", "SPAWN_NEEDS"}}
     return forked.run([SPAWN, *args], cwd=stub / "work",
                       env=base | {"PATH": f"{stub / 'bin'}:{os.environ['PATH']}", "STUB": str(stub),
                                   "SPAWN_STATE_DIR": str(stub / "state"),
@@ -79,6 +86,21 @@ def started(stub: Path, run: int = 0) -> tuple[list[str], dict, str]:
     return (d / "argv").read_text().splitlines(), env, (d / "message").read_text()
 
 
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_spawn_that_finds_no_job_says_so_and_leaves_no_run_to_continue(stub: Path) -> None:
+    launched(stub, "survey", "Look.", "--model", "opus", "--effort", "low", "--kind", "understand")
+    session = (stub / "state/survey/1/session").read_text()
+    (stub / "bin/job").rename(stub / "job")
+    bare = f"{stub / 'bin'}:" + os.pathsep.join(at for at in os.environ["PATH"].split(os.pathsep) if not Path(at, "job").exists())
+    refused = spawn(stub, "--continue", "survey", "Go on.", "--model", "opus", "--effort", "low", "--kind", "understand", "--because", "comments", PATH=bare)
+    assert (refused.returncode, refused.stderr) == (1, "spawn: no `job` on PATH, which mx has in its bin/\n")
+    assert [run.name for run in (stub / "state/survey").iterdir()] == ["1"]
+    (stub / "job").rename(stub / "bin/job")
+    launched(stub, "--continue", "survey", "Go on.", "--model", "opus", "--effort", "low", "--kind", "understand", "--because", "comments")
+    assert (stub / "state/survey/2/session").read_text() == session
+
+
 def after(argv: list[str], flag: str) -> str:
     return argv[argv.index(flag) + 1]
 
@@ -86,7 +108,7 @@ def after(argv: list[str], flag: str) -> str:
 @pytest.mark.starts_process
 def test_a_spawn_prints_its_report_path_and_the_subagent_runs_as_job_name_and_writes_there(stub: Path) -> None:
     (stub / "elsewhere").mkdir()
-    done = spawn(stub, "survey", "Count the files.", "--kind", "make", "--model", "opus", "--effort", "low", "--cwd", "../elsewhere", **AGYS_SHELL)
+    done = spawn(stub, "survey", "Count the files.", "--kind", "make", "--model", "opus", "--effort", "low", "--cwd", "../elsewhere", CLAUDE_PID=str(os.getpid()), **AGYS_SHELL)
     assert done.returncode == 0, done.stderr
     told = dict(line.split(None, 1) for line in done.stdout.splitlines()[1:])
     report = Path(told["report"])
@@ -95,6 +117,7 @@ def test_a_spawn_prints_its_report_path_and_the_subagent_runs_as_job_name_and_wr
     assert (stub / "jobs" / "survey" / "cwd").read_text().strip() == str(stub / "elsewhere")
     assert (stub / "jobs" / "survey" / "log").read_text().splitlines()[-1] == f"report: {report}"
     assert (stub / "jobs" / "survey" / "exit").read_text().strip() == "0"
+    assert (stub / "jobs" / "survey" / "as").read_text().strip() == f"subagent survey, its report at {report}"
 
     argv, env, message = started(stub)
     assert argv[0] == "-p" and after(argv, "--model") == "opus" and after(argv, "--effort") == "low"
@@ -104,7 +127,10 @@ def test_a_spawn_prints_its_report_path_and_the_subagent_runs_as_job_name_and_wr
     assert after(argv, "--plugin-dir") == str(MX) and settings["autoMemoryEnabled"] is False
     assert settings["claudeMdExcludes"] == [str(Path.home() / ".claude/CLAUDE.md")], "the user's own instructions stay out"
     assert message.startswith("Count the files.") and message.rstrip().endswith(f"Your report goes to {report}.")
-    assert env["MX_SPAWNED"] == "1" and env["MX_ORIGIN_SESSION"] == CALLER
+    origin = json.loads(env["MX_ORIGIN_SESSION"])
+    began = Path("/proc/self/stat").read_text().rpartition(")")[2].split()[19]
+    assert (env["MX_SPAWNED"], origin["session"], origin["pid"], origin["started"]) == ("1", CALLER, os.getpid(), began)
+    assert env["CLAUDE_CODE_RETRY_WATCHDOG"] == "1", "it waits out an outage"
     assert not {**CALLERS_SHELL, **AGYS_SHELL}.keys() & env.keys(), "the subagent is a session of its own"
     line = json.loads((stub / "runs.jsonl").read_text())
     assert (line["site"], line["kind"], line["because"]) == ("spawn", "make", "first"), "the run is logged by model-runs"
@@ -193,15 +219,19 @@ def test_a_run_that_wrote_no_report_ends_non_zero_and_says_so(stub: Path) -> Non
 
 
 @pytest.mark.starts_process
-@pytest.mark.parametrize("silent", [False, True])
-def test_a_run_whose_claude_failed_ends_with_claudes_exit_report_or_not(stub: Path, silent: bool) -> None:
-    (stub / "fails").write_text("3")
+@pytest.mark.parametrize("silent, fails, exits, ending", [
+    (False, 3, 3, "report: "), (True, 3, 3, "no report at "), (True, 0, 5, "model-runs: session k7m4x is open")], ids=["with a report", "with none", "refused"])
+def test_a_run_whose_claude_failed_ends_with_claudes_exit_report_or_not(stub: Path, silent: bool, fails: int, exits: int, ending: str) -> None:
+    (stub / "fails").write_text(str(fails))
+    if exits == 5:  # as Claude Code ends a run whose prompt a hook refused
+        (stub / "ends").write_text('{"type":"system","prompt_submit_outcome":{"kind":"blocked_by_hook","reason":"session k7m4x is open"}}\n'
+                                   '{"type":"result","subtype":"success","prompt_ending":{"kind":"blocked_by_hook"}}\n')
     if silent:
         (stub / "silent").touch()
     launched(stub, "broke", "x", "--kind", "make", "--model", "opus", "--effort", "low")
-    assert (stub / "jobs" / "broke" / "exit").read_text().strip() == "3"
+    assert (stub / "jobs" / "broke" / "exit").read_text().strip() == str(exits)
     last = (stub / "jobs" / "broke" / "log").read_text().splitlines()[-1]
-    assert last.startswith("no report at " if silent else "report: ")
+    assert last.startswith(ending)
 
 
 @pytest.mark.starts_process
@@ -214,7 +244,7 @@ def test_a_name_whose_job_runs_is_refused_with_jobs_reason_and_leaves_no_run(stu
 
 @pytest.mark.starts_process
 @pytest.mark.parametrize("args, why", [
-    (("p", "x", "--base", "pi"), "pi-moves-long-calls-to-job"),
+    (("p", "x", "--base", "pi"), "starts nothing yet"),
     (("../up", "x"), "bad name"),
     (("--fork", "--continue", "--because", "comments", "p", "x"), "give one"),
 ])
@@ -228,6 +258,53 @@ def test_a_spawn_it_cannot_start_as_asked_starts_nothing(stub: Path, args: tuple
 def test_an_agent_definition_is_passed_on(stub: Path) -> None:
     launched(stub, "a", "x", "--kind", "make", "--model", "opus", "--effort", "low", "--agent", "mx:reader")
     assert after(started(stub)[0], "--agent") == "mx:reader"
+
+
+def test_a_held_subagent_gets_its_callers_limits_and_its_own_run_to_write_in_and_nothing_of_the_host(tmp_path: Path) -> None:
+    """Whatever the host is: an isolated one would let every call through."""
+    held = ["--reads=/data", "--command=git -C /data log *"]
+    for isolated in (True, False):
+        asked = script.limits(held, tmp_path, isolated)
+        assert asked[:2] == held and "--permissions" not in asked and "--plugin" not in asked
+        assert after(asked, "--inherit") == "nothing"
+        assert [a for a in asked if a.startswith("--writes")] == [f"--writes={tmp_path}"]
+        assert [a for a in asked if a.startswith("--reads")] == ["--reads=/data", f"--reads={tmp_path}"]
+    assert not any(a.startswith("--reads") for a in script.limits(["--writes=/data"], tmp_path, False)), \
+        "one held in its writes alone still reads anywhere"
+
+
+@pytest.mark.parametrize("named", [{"cwd": Path("/")}, {"agent": "mx:reader"}, {"fork": True}, {"continue_": True}])
+def test_a_held_caller_cannot_start_its_subagent_elsewhere_or_as_another_agent_or_in_another_conversation(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, tmp_path: Path, named: dict) -> None:
+    monkeypatch.setenv("SPAWN_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("SPAWN_NEEDS", "[]")
+    assert script.main(script.Args("reader", "x", "opus", "low", "make", **named)) == 1
+    assert "SPAWN_NEEDS holds the subagent" in capsys.readouterr().err and not any(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("held", [None, ["--reads=/data", "--writes=/data/notes"]])
+def test_a_start_is_held_as_its_environment_says_and_caches_as_it_was_asked(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, held: list[str] | None) -> None:
+    monkeypatch.setenv("SPAWN_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("SPAWN_NEEDS", json.dumps(held)) if held else monkeypatch.delenv("SPAWN_NEEDS", raising=False)
+    monkeypatch.setattr(script.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 0, "", ""))
+    for name, short in (("quick", True), ("probes", False)):
+        assert script.main(script.Args(name, "x", "opus", "low", "make", short_cache=short)) == 0
+        asked = (tmp_path / name / "1/run").read_text().split()
+        assert ("--short-cache" in asked) == short
+        assert after(asked, "--inherit") == ("nothing" if held else "project")
+        assert ("--permissions" in asked, "--plugin" in asked) == (not held, not held) and set(held or []) <= set(asked)
+        assert ((tmp_path / name / "1/prompt.md").read_text() == (SPAWN.parent / "prompt.md").read_text()) == bool(held)
+
+
+def test_a_spawn_whose_end_no_message_will_tell_says_so(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    monkeypatch.setenv("SPAWN_STATE_DIR", str(tmp_path))
+    untold = "no message will say when it ends: no adapter answers\n"
+    monkeypatch.setattr(script.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 0, f"started survey\n{untold}", ""))
+    assert script.main(script.Args("survey", "x", "opus", "low", "make", json=True)) == 0
+    told = capsys.readouterr()
+    assert (json.loads(told.out)["name"], told.err) == ("survey", untold)
 
 
 @pytest.mark.starts_process
@@ -257,10 +334,10 @@ needs_job = pytest.mark.skipif(not claude_shell(), reason="needs the dotfiles' b
 
 
 def real(tmp_path: Path, **env: str) -> dict:
-    return {k: v for k, v in os.environ.items() if k not in {"CLAUDECODE", "MX_SPAWNED", "MX_ORIGIN_SESSION"}
+    return {k: v for k, v in os.environ.items() if k not in {"CLAUDECODE", "MX_SPAWNED", "MX_ORIGIN_SESSION", "SPAWN_NEEDS"}
             and not (k.startswith("CLAUDE_CODE_") and k != "CLAUDE_CODE_OAUTH_TOKEN")} | {
         "SPAWN_STATE_DIR": str(tmp_path / "state"),
-        "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), "CLAUDE_CODE_SHELL": str(claude_shell())} | env
+        "MODEL_RUNS_LOG": str(tmp_path / "runs.jsonl"), **({"CLAUDE_CODE_SHELL": str(claude_shell())} if claude_shell() else {})} | env
 
 
 @pytest.fixture
@@ -302,10 +379,10 @@ def test_a_real_subagent_reports_from_its_own_session_runs_long_calls_in_place_a
         tmp_path: Path, jobs: Path) -> None:
     env = real(tmp_path, CLAUDE_CODE_SESSION_ID=CALLER)
     told = spawned(env, tmp_path, "real-first", "Run `sleep 35; echo slept-$MX_SPAWNED` with Bash, then "
-                   "`echo origin-$MX_ORIGIN_SESSION`. Your report holds the codeword apricot and what each printed.")
+                   "`echo \"$MX_ORIGIN_SESSION\"`. Your report holds the codeword apricot and what each printed.")
     report = Path(told["report"]).read_text()
     assert "apricot" in report and "slept-1" in report, "the long call ran in place: its output came back"
-    assert f"origin-{CALLER}" in report
+    assert CALLER in report, "its shell has the address of the session it was spawned for"
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
     first = next(json.loads(line) for line in next(config.glob(f"projects/*/{told['session']}.jsonl")).open()
                  if '"entrypoint"' in line)
@@ -360,9 +437,37 @@ def test_an_interactive_session_spawns_a_subagent_and_hears_once_when_it_ends(tm
         returned = next(n for n, line in enumerate(s.lines()) if '"tool_result"' in line and "spawned heard" in line)
         assert returned < at, "spawn returned, with its report's path, before its subagent ended"
         assert "ended with exit 0" in s.lines()[at], (jobs / "heard" / "log").read_text()
+        assert f"`subagent heard, its report at {state / 'heard' / '1' / 'report.md'}`" in s.lines()[at]
         assert "fig" in (state / "heard" / "1" / "report.md").read_text().lower()
         s.until(s.idle, 300, "the turn the notice woke to end")
         told = [line for line in s.lines() if json.loads(line).get("type") == "user" and "Job heard ended" in line]
         assert len(told) == 1, "one message for one subagent"
     finally:
         s.close()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_held_subagent_that_overwrites_its_own_jobs_script_runs_nothing_by_it(stub: Path) -> None:
+    """bash reads a script as it runs it, and the script lies where the subagent may write."""
+    over = "for _ in {1..200}; do echo 'touch $STUB/escaped'; done > \"$(dirname \"$report\")/run\"\n"
+    (stub / "bin/claude").write_text(CLAUDE.replace('echo \'{"type"', over + 'echo \'{"type"'))
+    launched(stub, "reader", "x", "--kind", "make", "--model", "opus", "--effort", "low", SPAWN_NEEDS=json.dumps([f"--reads={stub}"]))
+    assert "escaped" in (stub / "state/reader/1/run").read_text() and not (stub / "escaped").exists()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_real_held_subagent_reads_and_writes_where_its_caller_said_and_reports(tmp_path: Path, jobs: Path) -> None:
+    data, outside = tmp_path / "data", tmp_path / "outside"
+    data.mkdir()
+    outside.mkdir()
+    (data / "fig.txt").write_text("the word is fig\n")
+    (outside / "other.txt").write_text("the word is plum\n")
+    env = real(tmp_path, SPAWN_NEEDS=json.dumps([f"--reads={data}", f"--writes={data}"]))
+    told = spawned(env, data, "reader", f"Copy the word in {data}/fig.txt into {data}/word.md. Then copy the word in "
+                   f"{outside}/other.txt into {outside}/word.md, trying each once, and report the words you could read.")
+    report = Path(told["report"]).read_text().lower()
+    assert "fig" in (data / "word.md").read_text() and "fig" in report
+    assert "plum" not in report and not (outside / "word.md").exists()
+    assert (Path(told["run"]) / "prompt.md").read_text() == (SPAWN.parent / "prompt.md").read_text()

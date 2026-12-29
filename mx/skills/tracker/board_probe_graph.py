@@ -51,6 +51,9 @@ with sync_playwright() as pw:
     # overlay paints once the drawing is done, or once the engine has failed to arrive, and every
     # step past this one that needs a drawing runs only where it arrived.
     page.goto(f"{page_url}?theme=night&graph=1#{ROW}")
+    page.evaluate("document.getElementById('scheme').click()")  # the graph lies over the button
+    page.click(".scheme-card [value=slate]")
+    page.keyboard.press("Escape")
     page.evaluate("document.fonts.ready")
     page.wait_for_selector("#gfull .gsvg svg, #gfull .gnote:not([hidden])")
     out = {"cdn": cdn(failed),
@@ -144,7 +147,7 @@ with sync_playwright() as pw:
     win.on("pageerror", lambda e: errors.append("window: " + str(e)))
     win.set_viewport_size({"width": 900, "height": 620})
     win.wait_for_selector(".gfbody .pele-node.cur" if drawn else ".gfbody " + PAINTED)
-    window = {"title": win.title(), "scheme": win.evaluate("document.documentElement.dataset.theme"),
+    window = {"title": win.title(), "scheme": win.evaluate("document.documentElement.dataset.night"),
               "ground": win.evaluate("getComputedStyle(document.body).backgroundColor"),
               "font": win.evaluate("getComputedStyle(document.querySelector('.gname')).fontFamily"),
               "name": win.inner_text(".gname"), "note": win.inner_text(".gfbody .gnote")}

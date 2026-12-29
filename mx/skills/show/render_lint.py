@@ -448,7 +448,7 @@ class Args:
     (page_cache.py says how). A copy is never refreshed, so a page linking an address whose content
     moves is measured against the day it was first fetched."""
     json: bool = False
-    """Emit findings as a JSON array. Schema: [{"file": str, "width": int, "kind": "escapes"|"overlap"|"tight"|"clipped"|"unmeasurable", "where": str, "el": str, "text": str, "by": float, "box": {"x","y","w","h"}, "crop": str|null}], and a clipped finding adds "cutters": [str], every box that cuts off what the boxes inside it left showing."""
+    """Emit findings as a JSON array. Schema: [{"file": str, "width": int, "kind": "escapes"|"overlap"|"tight"|"clipped"|"unmeasurable", "where": str, "el": str, "text": str, "by": float, "box": {"x","y","w","h"}, "crop": str|null}], `crop` null without --crops and for a finding past the page's edge, and a clipped finding adds "cutters": [str], every box that cuts off what the boxes inside it left showing."""
 
 
 def chromium(args: Args) -> list[dict]:  # pragma: no cover: drives Chromium, which test_render_lint.py's checks run
@@ -470,7 +470,7 @@ def chromium(args: Args) -> list[dict]:  # pragma: no cover: drives Chromium, wh
 
                 serve(context, args.cache)
             try:
-                for f in measure(page, spec, args, TimeoutError):
+                for f in measure(page, spec, args, TimeoutError, before=len(findings)):
                     findings.append({"file": str(spec), "crop": None} | f)
             finally:
                 page.close()
@@ -498,9 +498,11 @@ def main(args: Args, browse: Callable[[Args], list[dict]] = chromium) -> int:
 
 
 def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
-            clock: Callable[[], float] = time.monotonic) -> list[dict]:
-    """What one address, in a tab of its own, holds at each width it comes to rest at (`at_widths`)."""
-    path = str(spec).partition("#")[0].partition("?")[0]
+            clock: Callable[[], float] = time.monotonic, before: int = 0) -> list[dict]:
+    """What one address, in a tab of its own, holds at each width it comes to rest at (`at_widths`).
+    `before` is how many findings the run has made on other pages: a crop is named by its number in
+    the run, since many a page is called index.html."""
+    path = str(spec) if Path(spec).is_file() else str(spec).partition("#")[0].partition("?")[0]
     found: list[dict] = []
     made: set[tuple] = set()
     for width, restless in at_widths(page, spec, args, slow, clock):
@@ -512,7 +514,12 @@ def measure(page: Page, spec: Path, args: Args, slow: type[Exception],
             f["width"] = width
             if args.crops:
                 b, m = f["box"], 24
-                out = args.crops / f"{Path(path).stem}-{len(found) + 1:02d}-{f['kind']}.png"
+                # not the window's height: a page laid out in vh outgrows the window made as tall as it
+                wide, tall = (page.evaluate(f"document.documentElement.{side}") for side in ("scrollWidth", "scrollHeight"))
+                if b["x"] - m >= wide or b["y"] - m >= tall or b["x"] + b["w"] + m <= 0 or b["y"] + b["h"] + m <= 0:
+                    found.append(f)  # past the page's edge, where there is nothing to picture
+                    continue
+                out = args.crops / f"{Path(path).stem}-{before + len(found) + 1:02d}-{f['kind']}.png"
                 page.screenshot(path=str(out), full_page=True, clip={"x": max(0, b["x"] - m), "y": max(0, b["y"] - m), "width": b["w"] + 2 * m, "height": b["h"] + 2 * m})
                 f["crop"] = str(out)
             found.append(f)
@@ -524,6 +531,8 @@ def address(spec: Path | str) -> str:
     """Where a tab opens `spec`: a file, with the query and the fragment that follow its path, or an address as it stands."""
     if str(spec).startswith(("http://", "https://")):
         return str(spec)
+    if Path(spec).is_file():  # its name may hold a `#` or a `?`
+        return Path(spec).resolve().as_uri()
     head, mark, fragment = str(spec).partition("#")
     path, _, query = head.partition("?")
     return Path(path).resolve().as_uri() + (f"?{query}" if query else "") + mark + fragment
@@ -624,6 +633,9 @@ def cli() -> None:
         args = tyro.cli(Args, description=__doc__)
     except SystemExit as stop:  # argparse answers a usage error with 2, which a page holds here
         raise SystemExit(3 if stop.code else 0) from None
+    if not args.files:  # tyro takes a list of none, as an unset variable or an empty glob leaves it
+        print("no page to measure", file=sys.stderr)
+        sys.exit(3)
     try:
         code = main(args)
     except Exception:

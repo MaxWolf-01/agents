@@ -3,11 +3,11 @@
 # requires-python = ">=3.11"
 # dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
-"""Have models sort max's messages of the month, and draw up from it the part of a retro's page on how he prompts.
+"""Have models sort the user's messages of the month, and draw up from it the part of a retro's page on how they prompt.
 
 A small model says of every message what it does, at which level, in which mood, what became of its steering and whether
-he had said it before. A stronger one sorts {sample} of them again, and guesses the steering ones among those from what stood
-before them. It then sorts, each into groups it finds itself, the messages in which he was annoyed, those that brought
+they had said it before. A stronger one sorts {sample} of them again, and guesses the steering ones among those from what stood
+before them. It then sorts, each into groups it finds itself, the messages in which they were annoyed, those that brought
 something, and those that said something again.
 
 It reads `prompting/messages.jsonl` and `prompting/answers.json` in a retro's run directory and writes `prompting.json`, which
@@ -80,46 +80,46 @@ def sorts(got: object) -> bool:
             and isinstance(got.get("again"), bool))
 
 
-SORT_SYSTEM = """You sort messages a person, max, typed or dictated to his coding agents. Each comes with the end of the agent's text before it and what followed. Judge max's message. Swearing is his normal tone: it is not anger by itself.
+SORT_SYSTEM = """You sort messages a user typed or dictated to their coding agents. Each comes with the end of the agent's text before it and what followed. Judge the user's message. Swearing by itself is not anger.
 For each give:
-does: the one or two things the message mainly does, of: answers (settles a question he was asked), go (waves through, says continue or merge, adds nothing), starts (sets off a new piece of work), clarify (asks what the agent meant), asks (wants facts, evidence or more detail), idea (gives a direction or an idea of what to build or how), taste (judges quality, look or wording), corrects (says something is wrong, false or not what he asked), supplies (gives a fact, file or output the agent lacked).
-level: intent (what it is for, what he wants to reach), design (the shape or approach), detail (one concrete thing: a name, a line, a value, a command), none.
+does: the one or two things the message mainly does, of: answers (settles a question they were asked), go (waves through, says continue or merge, adds nothing), starts (sets off a new piece of work), clarify (asks what the agent meant), asks (wants facts, evidence or more detail), idea (gives a direction or an idea of what to build or how), taste (judges quality, look or wording), corrects (says something is wrong, false or not what they asked), supplies (gives a fact, file or output the agent lacked).
+level: intent (what it is for, what they want to reach), design (the shape or approach), detail (one concrete thing: a name, a line, a value, a command), none.
 mood: pleased, neutral, annoyed, angry.
-steer: if the message pushes the work in some direction, what became of it as far as the following shows: better (the agent changed course and it held or he was content), same (nothing changed, or the agent was doing it already), worse (it led astray or was taken back), unclear; none if it does not steer.
-again: true if he says something he visibly said before, or a rule the agent already had.
+steer: if the message pushes the work in some direction, what became of it as far as the following shows: better (the agent changed course and it held or they were content), same (nothing changed, or the agent was doing it already), worse (it led astray or was taken back), unclear; none if it does not steer.
+again: true if they say something they visibly said before, or a rule the agent already had.
 Answer with JSON: {"m": [{"n": 1, "does": ["..."], "level": "...", "mood": "...", "steer": "...", "again": false}, ...]}, one entry per message, in order."""
 SORT = Step("claude-sonnet-5-6", "low", SORT_SYSTEM, "m", 15, sorts)
 AGAIN = Step("claude-opus-5-6", "medium", SORT_SYSTEM, "m", 15, sorts)
-GUESS = Step("claude-opus-5-6", "low", """Each entry is the end of what a coding agent wrote to max, an expert who directs many agents, wants things simple, fast and well built, and dislikes text. Write what max says next, in one or two sentences of substance: his decision, objection, idea or question.
+GUESS = Step("claude-opus-5-6", "low", """Each entry is the end of what a coding agent wrote to the user, an expert who directs many agents, wants things simple, fast and well built, and dislikes text. Write what the user says next, in one or two sentences of substance: their decision, objection, idea or question.
 Answer with JSON: {"guess": ["...", ...]}, one per entry, in order.""", "guess", 10, lambda got: isinstance(got, str) and bool(got.strip()))
-COMPARE = Step("claude-opus-5-6", "low", """For each entry compare a guess with what max really said. same: acting on the guess would have given him what he asked for. part: some of it. no: something else.
+COMPARE = Step("claude-opus-5-6", "low", """For each entry compare a guess with what the user really said. same: acting on the guess would have given them what they asked for. part: some of it. no: something else.
 Answer with JSON: {"v": ["same"|"part"|"no", ...]}, one per entry, in order.""", "v", 10, lambda got: got in prompting.GUESSED)
 
 ASKED = {
-    "annoyed": "These are the messages of a month in which max was annoyed or angry with his coding agents. What set him off? Sort each into one cause, of causes you find yourself, 4 to 7 of them, each about what the agent did.",
-    "supplies": "In these messages max gave his coding agents a fact, a file, a screenshot or an output they lacked. Sort each by what it was and whether an agent with a shell, a browser, his files and his other sessions could have got it itself: 4 to 7 groups you find yourself, each name saying whether it was fetchable, and `fetchable` saying it too.",
-    "again": "In these messages max said something he had said before, or a rule his agents already had. What did he have to repeat? 4 to 7 groups you find yourself.",
+    "annoyed": "These are the messages of a month in which the user was annoyed or angry with their coding agents. What set them off? Sort each into one cause, of causes you find yourself, 4 to 7 of them, each about what the agent did.",
+    "supplies": "In these messages the user gave their coding agents a fact, a file, a screenshot or an output they lacked. Sort each by what it was and whether an agent with a shell, a browser, their files and their other sessions could have got it itself: 4 to 7 groups you find yourself, each name saying whether it was fetchable, and `fetchable` saying it too.",
+    "again": "In these messages the user said something they had said before, or a rule their agents already had. What did they have to repeat? 4 to 7 groups you find yourself.",
 }
 
 
 def grouping(key: str, held: int) -> Step:
     """The step that sorts `held` messages, asked about as one thing."""
-    return Step("claude-opus-5-6", "medium", ASKED[key] + """ Plain words, a group's name at most 9 words, few groups where there are few messages. max reads the names, so a name calls him "you": "your laptop", "misread you", "what you saw", and never he, him or his.
+    return Step("claude-opus-5-6", "medium", ASKED[key] + """ Plain words, a group's name at most 9 words, few groups where there are few messages. The user reads the names, so a name calls them "you": "your laptop", "misread you", "what you saw", and never "the user", they, them or their.
 A message that on reading is no case of this goes to `no_case`: never make a group of such messages, whatever they share.
 Answer with JSON: {"sorted": [{"groups": [{"name": "...", "ids": [...], "best": <the id of the clearest short example>, "fetchable": false}], "no_case": [...]}]}. Every message is once in one group or in `no_case`.""",
                 "sorted", 1, lambda got: groups_right(got, held), timeout=600)
 
 
-ABOUT_HIM = re.compile(r"\b(he|him|his)\b", re.I)  # the page speaks to him
+IN_THE_THIRD_PERSON = re.compile(r"\b(he|him|his|the user(?! interface))\b", re.I)  # the page speaks to its reader; they may be the agents
 
 
 def groups_right(got: object, held: int) -> bool:
     """Whether no message is in two places and next to none of the `held` in no place, and each group has a name
-    that does not speak of him to himself, and an example of its own."""
+    that speaks to the user rather than of them, and an example of its own."""
     try:
         placed = [i for g in got["groups"] for i in g["ids"]] + got["no_case"]  # type: ignore[index]
         return (len(placed) == len(set(placed)) and set(placed) <= set(range(held)) and (held - len(placed)) * 100 <= MOST_UNREAD * held
-                and all(g["name"].strip() and not ABOUT_HIM.search(g["name"]) and g["best"] in g["ids"] for g in got["groups"]))  # type: ignore[index]
+                and all(g["name"].strip() and not IN_THE_THIRD_PERSON.search(g["name"]) and g["best"] in g["ids"] for g in got["groups"]))  # type: ignore[index]
     except (KeyError, TypeError, AttributeError):
         return False
 
@@ -232,7 +232,7 @@ def ask_model(step: Step, prompt: str, because: str) -> str | None:
 
 
 def shown(m: dict) -> str:
-    return f"AGENT BEFORE: …{m['before']}\nMAX: {m['text'][:1800]}\nAFTER:\n{m['after']}"
+    return f"AGENT BEFORE: …{m['before']}\nUSER: {m['text'][:1800]}\nAFTER:\n{m['after']}"
 
 
 def sampled(said: Sequence[dict]) -> list[dict]:
@@ -244,7 +244,7 @@ def guessed(reading: Reading, sample: Sequence[dict], again: Sequence[dict | Non
     """An agent's guess at each steering message of the sample, and how near it came."""
     steering = [m for m, got in zip(sample, again) if got and got["steer"] != "none" and len(m["before"]) > GUESSABLE]
     guesses = [(m, guess) for m, guess in zip(steering, reading.answers(GUESS, [m["before"] for m in steering])) if guess]
-    hits = reading.answers(COMPARE, [f"GUESS: {guess}\nHE SAID: {m['text'][:1200]}" for m, guess in guesses])
+    hits = reading.answers(COMPARE, [f"GUESS: {guess}\nTHE USER SAID: {m['text'][:1200]}" for m, guess in guesses])
     return [(m, {"guess": guess, "hit": hit}) for (m, guess), hit in zip(guesses, hits) if hit]
 
 
@@ -265,7 +265,7 @@ def read(run: Path, reading: Reading) -> dict:
 
     def groups(key: str) -> dict | None:
         held = [m for m in known if prompting.SORTED[key](m)]
-        listed = "\n".join(f"[{i}] agent: …{m['before'][-220:]!r} MAX: {m['text'][:420]!r}" for i, m in enumerate(held))
+        listed = "\n".join(f"[{i}] agent: …{m['before'][-220:]!r} USER: {m['text'][:420]!r}" for i, m in enumerate(held))
         return reading.answers(grouping(key, len(held)), [listed])[0] if held else None
 
     with ThreadPoolExecutor(len(prompting.SORTED)) as pool:

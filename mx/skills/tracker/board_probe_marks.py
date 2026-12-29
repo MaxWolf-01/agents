@@ -151,6 +151,7 @@ with sync_playwright() as pw:
     page.click('.treechip[data-tree="saved-views"]')
     out["scheme_before_switch"] = page.evaluate("document.documentElement.dataset.theme")
     page.click("#scheme")
+    page.click(f".scheme-card [data-half={'day' if out['scheme_before_switch'] == 'night' else 'night'}]")
     after("document.documentElement.dataset.drawing === '0'")
     out["graphs_after_switch"] = page.evaluate("document.querySelectorAll('.side .mermaid svg').length")
     out["unloaded_after_switch"] = page.is_visible("#gunloaded")

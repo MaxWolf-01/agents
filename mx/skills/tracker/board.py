@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script --quiet
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["tyro", "pyyaml", "markdown", "markdown-it-py[linkify]"]
+# dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
 """Render the tracker board: one HTML page for a tracker's whole agent/tickets tree.
 
@@ -82,17 +82,17 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated, NoReturn
 
-import markdown
 import tyro
 
 from board_page import (  # the page: what it shows as values, their markup and its template, beside this script
-    ALONE, COPY_CAP, GRAPH_WINDOW, OVERLAY, PAGE, VIEW_JS, Absence, Artefact, Asked, Block, Briefed, Copy, Group, Mark,
+    ALONE, COPY_CAP, GRAPH_WINDOW, MARKDOWN, OVERLAY, PAGE, VIEW_JS, Absence, Artefact, Asked, Block, Briefed, Copy, Group, Mark,
     MarkKind, Pill, Row, View, Worked, absence_html, briefing_html, column_tokens, group_html, pill_html,
 )
 import briefing  # the board briefing: the session that writes it, and the cache it lives in, beside this script
 import github  # the state of the pull requests and issues the tickets name, beside this script
 import qualified  # what a qualified tag the page shows names, which the page links
-import tracker  # the one parser of a ticket file, and the rules it refuses one by, beside this script
+import ticket_files  # the one parser of a ticket file, and the rules it refuses one by, beside this script
+import tracker  # what holds a ticket back, beside this script
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "session-page"))
 from session_page import PAGE as SESSION_PAGE, SESSIONS, agent_repo_at, pages_directory  # noqa: E402  where a session's page lives
@@ -174,30 +174,31 @@ def main(args: Args) -> None:
 def started(args: Args, tickets_root: Path, repo: Path, out: Path) -> "Watch":
     """A start of the board's own. A restart on new code skips it (`taken`): its tab is open, and a
     tracker that refuses must not end it."""
+    drawn = tracker_snapshot(tickets_root, repo)  # before the render, so what moves during it is a change
     try:
         render(tickets_root, repo, out)
-    except tracker.Refused as refused:
+    except ticket_files.Refused as refused:
         sys.exit(f"board: the tracker holds a ticket no reader can read:\n{refused}")
     address = None
     if args.open:
         address = served(tickets_root.parent, out)
         browser = os.environ.get("DIFFVIEW_BROWSER") or "xdg-open"
         subprocess.Popen([browser, address or str(out)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return Watch(Seen(), Briefer(repo, out), address)
+    return Watch(Seen(drawn=drawn), Briefer(repo, out), address)
 
 
 def project(tickets_root: Path) -> Path:
     """The code repo's root: the directory the agent repo sits in, which is the project the tracker
     plans and the repo its commit log and its briefing session read."""
-    return tracker.project_root(tickets_root)
+    return ticket_files.project_root(tickets_root)
 
 
 def find_tracker(start: Path) -> Path:
     """Where this project's ticket files are, as the one command that writes them answers it: the
     `agent/tickets` of the agent repo the project holds, in that repo's main checkout."""
     try:
-        return tracker.tracker_root(start)
-    except tracker.Refused as refused:
+        return ticket_files.tracker_root(start)
+    except ticket_files.Refused as refused:
         sys.exit(f"board: {refused}")
 
 
@@ -263,7 +264,7 @@ def read(root: Path, repo: Path, out: Path) -> Reading:
     # once per render: the sessions that committed on a ticket, and the transcripts written, while the board watches
     session_log.cache_clear()
     recorded_here.cache_clear()
-    with tracker.held_still():
+    with ticket_files.held_still():
         tickets = load_tickets(root, repo, out.parent)
     log = git_log(code)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -292,7 +293,7 @@ def tracker_statuses(root: Path, repo: Path) -> tuple[tuple[str, str], ...]:
     between the two would otherwise sit inside the snapshot and outside the baseline. It costs one
     load of the tracker per watcher start. The links are no part of a status, so this writes them
     from the tracker's own directory (briefing_state does the same)."""
-    with tracker.held_still():
+    with ticket_files.held_still():
         return statuses(load_tickets(root, repo, root.parent))
 
 
@@ -473,7 +474,9 @@ class Seen:
     session is pinged about; `briefing` is when the cache file the rendered page holds was written;
     `asked` is when GitHub's answer beside the board was got, and `armed` the answer the render that
     asked again has been done for. `quiet` is what the last run of the model that answered nothing
-    said: it writes no cache file, so nothing else here moves with it.
+    said: it writes no cache file, so nothing else here moves with it. `drawn` is the tracker as the
+    page drawn at the start read it, which the first pass draws again where it has moved since: the
+    browser and the server beside it are started in between, which can take a minute.
     """
 
     snapshot: tuple | None = None
@@ -482,6 +485,7 @@ class Seen:
     asked: datetime.datetime | None = None
     armed: datetime.datetime | None = None
     quiet: str = ""
+    drawn: tuple | None = None
 
 
 def look(seen: Seen, session: "Briefer", tickets_root: Path, repo: Path, out: Path) -> Seen:
@@ -509,6 +513,8 @@ def look(seen: Seen, session: "Briefer", tickets_root: Path, repo: Path, out: Pa
             # quiet since the last one is the board a returning user opens
             current = tracker_statuses(tickets_root, repo)
             session.opened(snapshot, current, None if briefing.Briefing.read(cache) else now())
+            if seen.drawn is not None and snapshot != seen.drawn:
+                render(tickets_root, repo, out)
     elif written != seen.briefing or quiet != seen.quiet or lapsed:
         render(tickets_root, repo, out)  # nothing under the tracker moved, so no status did either
         if lapsed:
@@ -682,7 +688,7 @@ def changed_note(before: tuple, after: tuple, code: Path) -> str:
             ("changed", {p for p in since.keys() & was.keys() if since[p] != was[p]}),
         ) if paths
     ]
-    if before[1] != after[1]:
+    if before[1:heads] != after[1:heads]:  # a watcher restarted before its first pass succeeded has told nothing: ()
         said.append(f"the repo has moved on: {git_log(code).strip().splitlines()[0]} is its last commit")
     return "\n".join(said) or "something under the tracker was touched without changing"
 
@@ -853,7 +859,7 @@ class Beside:
 def load_tickets(root: Path, repo: Path, here: Path) -> list[Ticket]:
     """Every ticket the board shows, as the tracker and what stands beside it are now. `here` is the
     directory the page is written in, which every link on it is relative to."""
-    read = tracker.tracker_of(root, start=project(root))  # what merged is read in the code repo it plans, wherever the board runs from
+    read = ticket_files.tracker_of(root, start=project(root))  # what merged is read in the code repo it plans, wherever the board runs from
     return tickets_of(read, Beside(
         {slug: ticket_sessions(one.path, repo) for slug, one in read.tickets.items()},
         {slug for slug in read.tickets if review_file(root, slug).is_file()},
@@ -861,21 +867,22 @@ def load_tickets(root: Path, repo: Path, here: Path) -> list[Ticket]:
     ), here)
 
 
-def tickets_of(read: "tracker.Tracker", beside: Beside, here: Path) -> list[Ticket]:
+def tickets_of(read: "ticket_files.Tracker", beside: Beside, here: Path, opened: bool = True) -> list[Ticket]:
     """Every ticket the board shows, read through the one parser of a ticket file; refused where a
-    file is one no reader can read, with its own file and line.
+    file is one no reader can read, with its own file and line. Without `opened`, for a reader of the
+    rows alone, a ticket holds none of what it reads as opened, which is most of the time this takes.
 
     One directory holds them all: ticket files are written and committed in the tracker's own
     checkout, claims and review flips included, so nothing of a build in flight is anywhere else."""
-    tracker.refuse([refusal for one in read.tickets.values() for refusal in tracker.refusals_of(one, read)])
+    ticket_files.refuse([refusal for one in read.tickets.values() for refusal in ticket_files.refusals_of(one, read)])
     under = folded(read)
-    tickets = [shown(one, read, beside, here, under.get(one.slug)) for one in read.tickets.values()]
+    tickets = [shown(one, read, beside, here, under.get(one.slug), opened) for one in read.tickets.values()]
     ids = [slug_id(one.slug) for one in tickets]
     assert len(ids) == len(set(ids)), f"slugs collide as mermaid ids: {sorted(ids)}"
     return sorted(tickets, key=lambda one: one.slug)
 
 
-def folded(read: "tracker.Tracker") -> dict[str, str]:
+def folded(read: "ticket_files.Tracker") -> dict[str, str]:
     """The rows that fold under their parent ticket's row, each to that parent's slug. Every child
     of a parent at its close-out does, since the user rules on the parent whole with them. Under a
     parent still being built, each child in review that is merged into the parent's branch does,
@@ -887,7 +894,7 @@ def folded(read: "tracker.Tracker") -> dict[str, str]:
     }
 
 
-def tree_of(slug: str, tickets: dict[str, "tracker.Ticket"]) -> str:
+def tree_of(slug: str, tickets: dict[str, "ticket_files.Ticket"]) -> str:
     """The slug of the top-level ticket this one's ancestry runs to, when that ticket has a
     descendant; "" for a ticket with no parent ticket and no child tickets."""
     root, seen = slug, {slug}
@@ -900,8 +907,8 @@ def tree_of(slug: str, tickets: dict[str, "tracker.Ticket"]) -> str:
 
 
 def shown(
-    read: "tracker.Ticket", whole: "tracker.Tracker", beside: Beside, here: Path,
-    under: str | None,
+    read: "ticket_files.Ticket", whole: "ticket_files.Tracker", beside: Beside, here: Path,
+    under: str | None, opened: bool,
 ) -> Ticket:
     """One ticket as the board shows it: what its file says, plus the status derived from what it
     waits on, and the review page and sessions beside it. An open ticket is blocked while a
@@ -926,7 +933,7 @@ def shown(
         blocked_by=blocked_by,
         freed=freed,
         gh=[str(ref) for ref in read.meta.get("gh") or []],
-        blocks=ticket_blocks(read, read.questions, path=read.path, status=status, beside=beside, here=here),
+        blocks=ticket_blocks(read, read.questions, path=read.path, status=status, beside=beside, here=here) if opened else (),
         diffview=href(review_file(whole.root, read.slug), here) if read.slug in beside.reviewed else None,
         path=read.path,
         priority=read.meta.get("priority"),
@@ -939,7 +946,7 @@ def shown(
     )
 
 
-def ref_status(ref: str, tickets: dict[str, "tracker.Ticket"]) -> str:
+def ref_status(ref: str, tickets: dict[str, "ticket_files.Ticket"]) -> str:
     """The status of a ticket another one waits on. A reference the board cannot see counts as
     done: the tracker refuses a dangling one where it is written, so what is left here is a ticket
     retired since the edge onto it was written."""
@@ -1001,22 +1008,10 @@ def answers(address: str) -> bool:
     return True
 
 
-# One converter of each kind per thread, reset per text: building one costs more than most texts
-# take to convert, and one holds a conversion's state, which the briefing thread would share.
-CONVERTERS = threading.local()
-
-
-def converter(kind: str) -> markdown.Markdown:
-    if not hasattr(CONVERTERS, kind):
-        made = markdown.Markdown(extensions=["fenced_code", "tables"], tab_length=3) if kind == "body" else markdown.Markdown()
-        setattr(CONVERTERS, kind, made)
-    return getattr(CONVERTERS, kind).reset()
-
-
 @functools.lru_cache(maxsize=4096)
 def inline_md(text: str) -> str:
     """Markdown as one line of HTML: a brief or a headline carries code and emphasis, never a block."""
-    return re.sub(r"^<p>|</p>$", "", converter("inline").convert(text).strip()) if text else ""
+    return re.sub(r"^<p>|</p>$", "", MARKDOWN.render(text).strip()) if text else ""
 
 
 def ref_anchor(ref: str) -> str:
@@ -1025,7 +1020,7 @@ def ref_anchor(ref: str) -> str:
 
 @functools.lru_cache(maxsize=4096)  # a watcher's next render converts only the texts that changed
 def render_body(md: str) -> str:
-    out = converter("body").convert(md)
+    out = MARKDOWN.render(md)
     # a link to another ticket file becomes that row's anchor, wherever the writer wrote it from
     return re.sub(r'href="(?:[\w./-]*/)?([a-z0-9][\w-]*)\.md"', r'href="#t-\1"', out)
 
@@ -1070,7 +1065,7 @@ def needs_me(status: str, needs_user: bool, priority: int, open_question: bool) 
     return bool(needs_user) and priority in (1, 2) and status == "open"
 
 
-Question = tracker.Question  # one `[Dn]` item under a ticket's `## Questions`, read by the one parser
+Question = ticket_files.Question  # one `[Dn]` item under a ticket's `## Questions`, read by the one parser
 
 
 @dataclass(frozen=True)
@@ -1205,7 +1200,7 @@ def repo_name(path: Path) -> str | None:
 @functools.cache
 def toplevel(directory: Path) -> Path | None:
     """The top of the checkout `directory` is in, or None where it is in none."""
-    done = tracker.tried(directory, "rev-parse", "--show-toplevel")  # the tracker's question, which a render asks once
+    done = ticket_files.tried(directory, "rev-parse", "--show-toplevel")  # the tracker's question, which a render asks once
     return Path(done.stdout.strip()).resolve() if done.returncode == 0 else None
 
 
@@ -1239,7 +1234,7 @@ STALE = "This board is stale since {since}: every pass of its watcher fails, on 
 
 
 def ticket_blocks(
-    read: "tracker.Ticket", asked: Sequence[Question], path: Path, status: str, beside: Beside,
+    read: "ticket_files.Ticket", asked: Sequence[Question], path: Path, status: str, beside: Beside,
     here: Path,
 ) -> tuple[Block, ...]:
     """A ticket opened on the board, as blocks: its questions with the detail the row has no room
@@ -1266,7 +1261,7 @@ def ticket_blocks(
     return tuple(filter(None, front + blocks)) + ((Block("comments", render_body(comments)),) if comments.strip() else ())
 
 
-def shown_sections(read: "tracker.Ticket", asked: Sequence[Question]) -> list[tuple[str | None, str]]:
+def shown_sections(read: "ticket_files.Ticket", asked: Sequence[Question]) -> list[tuple[str | None, str]]:
     """What an opened ticket reads as, out of the sections the one parser found: whatever stands
     above the first heading, under no heading of its own, since a proposed ticket's line of
     provenance is written there; then each section's own words.
@@ -1821,13 +1816,13 @@ def render_page(reading: Reading, stamp: str, stamp_src: str) -> str:
     board = view(reading.tickets, reading.gh)
     graphs = ""
     for p in board.pills:
-        inner = (f'<pre class="mermaid" data-key="g:{p.tree}">{p.graph}</pre>' if p.graph
+        inner = (f'<pre class="mermaid" data-key="g:{p.tree}">{html.escape(p.graph)}</pre>' if p.graph
                  else f'<div class="gnote">nothing in {html.escape(p.tree)} waits on anything</div>')
         graphs += f'<div class="g" data-tree="{html.escape(p.tree)}" hidden>{inner}</div>'
     whole = board_graph(reading.tickets)
     graphs += '<div class="g" data-tree="*" hidden>' + (
         f'<pre class="mermaid" data-key="g:*"></pre><div class="gnote" hidden>every ticket with an edge is in a hidden tree</div>'
-        f'<script type="application/json" class="parts">{json.dumps(whole).replace("</", "<\\/")}</script>'
+        f'<script type="application/json" class="parts">{json.dumps(whole).replace("</", "<\\/").replace("<!--", "\\u003c!--")}</script>'
         if whole else '<div class="gnote">nothing waits on anything</div>'
     ) + "</div>"
 

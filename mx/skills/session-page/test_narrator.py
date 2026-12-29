@@ -646,6 +646,7 @@ def test_the_real_critic_comes_back_and_the_real_narrator_then_writes_a_record_t
     monkeypatch.undo()  # the fixtures' stand-in for the model, and their config directory, which holds no login
     if LOGIN_CONFIG is None:
         monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("MODEL_RUNS_LOG", str(tmp_path / "runs.jsonl"))
     monkeypatch.setattr(narrator.session_log, "LOG", tmp_path / "log.jsonl")
     monkeypatch.setattr(critic, "tossed", lambda session, tag: True)
@@ -658,6 +659,41 @@ def test_the_real_critic_comes_back_and_the_real_narrator_then_writes_a_record_t
     notes.write_text(notes.read_text().replace("- Weighed:", "- Weighed: it stands, both options are the user's to pick from"))
     n = narrate(worked_example, unrecorded)
     assert n.how == "written", n.why
+
+
+def test_a_log_with_a_line_cut_short_keeps_no_record_from_being_written(
+    notes: Path, worked_example: Path, unrecorded: Path, model: Callable[..., list[str]], attended: Path,
+) -> None:
+    """The log is every session's, so one line a full disk cut would stop each of them."""
+    attended.write_text('{"ts": "2026-12-26T10:00:00+00:00", "session_id": "another", "ver')
+    session_log.log("another", verb="render")
+    session_log.log("another", verb="allow")
+    model(RECORD)
+    assert narrate(worked_example, unrecorded).how == "written"
+    assert [entry.get("verb") for entry in session_log.entries()][:2] == ["render", "allow"]
+
+
+@pytest.mark.parametrize("words", ["keep both ---", "|-\n    this\n    ---\n    or that"])
+def test_an_answer_that_holds_three_dashes_reaches_the_record_whole(
+    notes: Path, worked_example: Path, unrecorded: Path, model: Callable[..., list[str]], words: str,
+) -> None:
+    notes.write_text(NOTES.replace("Q7: a", f"Q7: {words}", 1))
+    model(RECORD, RECORD)
+    n = narrate(worked_example, unrecorded)
+    assert n.how == "written", n.why
+    assert session_page.read_turn(n.record).answered["Q7"] == ("keep both ---" if words[0] == "k" else "this\n---\nor that")
+
+
+def test_a_disk_that_fills_as_the_narrator_asks_leaves_the_notes(
+    notes: Path, worked_example: Path, unrecorded: Path, model: Callable[..., list[str]], full_disk: Callable[[], None],
+) -> None:
+    model(ASKS)
+    stood = notes.read_text()
+    full_disk()
+    with pytest.raises(OSError):
+        narrate(worked_example, unrecorded)
+    assert notes.read_text() == stood
+
 
 
 if __name__ == "__main__":

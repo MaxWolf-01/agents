@@ -26,14 +26,14 @@ SID = "95b46b42-1111-2222-3333-444455556666"
 
 
 def test_each_message_of_his_comes_with_what_stood_before_it_and_the_four_turns_after() -> None:
-    talk = [("2026-12-20T23:59:00Z", "MAX", "too old"), ("2026-12-21T09:00:00Z", "A", "x" * 800 + " Shall I?"),
-            ("2026-12-21T09:01:00Z", "MAX (queued while the agent worked)", "yes"), ("2026-12-21T09:02:00Z", "MAX INTERRUPTED", ""),
-            ("2026-12-21T09:03:00Z", "MAX", "/clear"), ("2026-12-21T09:04:00Z", "MAX", "Job suite ended with exit 0 after 3m: `make test`."),
-            ("2026-12-21T09:05:00Z", "A", "Done. " + "y" * 400), ("2026-12-21T09:06:00Z", "MAX", "good")]
+    talk = [("2026-12-20T23:59:00Z", "USER", "too old"), ("2026-12-21T09:00:00Z", "A", "x" * 800 + " Shall I?"),
+            ("2026-12-21T09:01:00Z", "USER (queued while the agent worked)", "yes"), ("2026-12-21T09:02:00Z", "USER INTERRUPTED", ""),
+            ("2026-12-21T09:03:00Z", "USER", "/clear"), ("2026-12-21T09:04:00Z", "USER", "Job suite ended with exit 0 after 3m: `make test`."),
+            ("2026-12-21T09:05:00Z", "A", "Done. " + "y" * 400), ("2026-12-21T09:06:00Z", "USER", "good")]
     first, last = prompting.messages(SID, talk, datetime(2026, 12, 21, tzinfo=UTC))
     assert (first["at"], first["session"], first["text"]) == ("2026-12-21T09:01:00Z", SID, "yes")
     assert first["before"].endswith("x Shall I?") and len(first["before"]) == 700
-    assert first["after"].splitlines() == ["MAX: /clear", "MAX: Job suite ended with exit 0 after 3m: `make test`.", "AGENT: Done. " + "y" * 294]
+    assert first["after"].splitlines() == ["USER: /clear", "USER: Job suite ended with exit 0 after 3m: `make test`.", "AGENT: Done. " + "y" * 294]
     assert (last["text"], last["after"]) == ("good", "")
 
 
@@ -42,13 +42,13 @@ PICKUP = ("Continue from /r/agent/handoffs/x.md: first run `/p/handoff/pickup.py
 
 
 def test_the_line_a_handoff_gives_him_to_paste_is_not_his_and_what_he_writes_under_it_is() -> None:
-    talk = [("2026-12-21T09:00:00Z", "MAX", PICKUP), ("2026-12-21T09:01:00Z", "MAX", f"{PICKUP}\n\nwait what, which one?"),
-            ("2026-12-21T09:02:00Z", "MAX", "Continue from where you were")]
+    talk = [("2026-12-21T09:00:00Z", "USER", PICKUP), ("2026-12-21T09:01:00Z", "USER", f"{PICKUP}\n\nwait what, which one?"),
+            ("2026-12-21T09:02:00Z", "USER", "Continue from where you were")]
     assert [m["text"] for m in prompting.messages(SID, talk, UNTIL - prompting.READ)] == ["wait what, which one?", "Continue from where you were"]
     assert prompting.conversation(SID, "/repo", talk[:1], UNTIL - prompting.READ) == ""
     text = prompting.conversation(SID, "/repo", talk, UNTIL - prompting.READ)
-    assert f"[09:00] NOT HIS WORDS: {PICKUP}\n[09:01] MAX: wait what, which one?\n" in text
-    assert not any("pickup.py" in his for his in prompting.HIS.findall(text)), "no finding can quote it as his"
+    assert f"[09:00] NOT THE USER'S WORDS: {PICKUP}\n[09:01] USER: wait what, which one?\n" in text
+    assert not any("pickup.py" in his for his in prompting.THEIRS.findall(text)), "no finding can quote it as his"
 
 
 @pytest.mark.parametrize(("typed", "recorded", "kind"), [
@@ -139,14 +139,14 @@ def section(title: str) -> str:
 
 
 @pytest.mark.parametrize(("title", "holds"), [
-    ("What set him off", ["Of 3 messages sorted twice, both readers marked 1 so, and one alone 1.", "|  | all | 2026-12-14 | 2026-12-21 |", "| messages read | 44 | 19 | 25 |",
+    ("What set the user off", ["Of 3 messages sorted twice, both readers marked 1 so, and one alone 1.", "|  | all | 2026-12-14 | 2026-12-21 |", "| messages read | 44 | 19 | 25 |",
                           "| annoyed or angry | 2 | 0 | 2 |", "| it was slow | 1 | 0 | 1 |", 'it was slow:\n\n- "why is it slow again" (95b46b42, 2026-12-21)']),
-    ("What he had to bring", ["| a face, his alone | 1 | 0 | 1 |", "| a log, fetchable | 1 | 0 | 1 |", '- "here is the log you wanted" (']),
-    ("What he had to say again", ["| said before, or a rule the agent had | 1 | 0 | 1 |", 'that it is slow:\n\n- "why is it slow again" (']),
-    ("What became of his steering", ["the same of it in 100 % of 3 messages", "| steering messages | 3 | 0 | 3 |", "| nothing changed | 1 | 0 | 1 |", '- "the shape should be flat" (']),
+    ("What the user had to bring", ["| a face, his alone | 1 | 0 | 1 |", "| a log, fetchable | 1 | 0 | 1 |", '- "here is the log you wanted" (']),
+    ("What the user had to say again", ["| said before, or a rule the agent had | 1 | 0 | 1 |", 'that it is slow:\n\n- "why is it slow again" (']),
+    ("What became of the user's steering", ["the same of it in 100 % of 3 messages", "| steering messages | 3 | 0 | 3 |", "| nothing changed | 1 | 0 | 1 |", '- "the shape should be flat" (']),
     ("Whether an agent could have guessed it", ["| no, something else | 1 | 0 | 1 |", '(95b46b42, 2026-12-21); an agent guessed: "Make it round."']),
-    ("What his messages do", ["the same of it in 67 % of 3 messages", "| ask for facts, evidence or more detail | 42 | 19 | 23 |", *(f'- "{text}" (' for text in ("the shape should be flat", "message number 24", "message number 23"))]),
-    ("At which level he talks", ["the same of it in 67 % of 3 messages", "| the shape or approach | 1 | 0 | 1 |", '- "the shape should be flat" (']),
+    ("What the user's messages do", ["the same of it in 67 % of 3 messages", "| ask for facts, evidence or more detail | 42 | 19 | 23 |", *(f'- "{text}" (' for text in ("the shape should be flat", "message number 24", "message number 23"))]),
+    ("At which level the user talks", ["the same of it in 67 % of 3 messages", "| the shape or approach | 1 | 0 | 1 |", '- "the shape should be flat" (']),
     ("The rest, by week", ["| Swearing |  | - | 4 % of 25 |", "| Took none of the options offered |  | - | 40 % of 5 |", '- "answer 1" (95b46b42, 2026-12-21), to the question "Ship?"']),
 ])
 def test_the_later_stages_get_every_reading_with_its_weeks_its_agreement_and_cases(title: str, holds: list[str]) -> None:
@@ -164,18 +164,18 @@ def test_a_group_shows_its_clearest_case_and_then_its_newest() -> None:
 def test_a_month_without_a_message_draws_nothing_and_says_so_to_the_later_stages() -> None:
     empty = prompting.month([], [], {}, {}, {})
     assert (empty["messages"], empty["weeks"], empty["agree"]) == (0, [], {})
-    assert prompting.evidence(empty) == "# He wrote no message in the month\n" and prompting.misquoted({prompting.CHARTS: json.dumps(empty)}.get) == []
+    assert prompting.evidence(empty) == "# The user wrote no message in the month\n" and prompting.misquoted({prompting.CHARTS: json.dumps(empty)}.get) == []
 
 
 @pytest.mark.parametrize("pasted", ["here is the log:\n[09:12] server started\n[09:13] it crashed", "my notes:\n## 2026-12-20\nit crashed"])
 def test_a_quote_on_the_page_that_no_message_of_his_holds_is_named_and_a_pasted_log_is_his(pasted: str) -> None:
     month = [*MONTH, one(30, text=pasted, does=["supplies"], mood="annoyed")]
-    held = prompting.conversation(SID, "/repo", [(m["at"], "MAX", m["text"]) for m in month], UNTIL - prompting.READ)
+    held = prompting.conversation(SID, "/repo", [(m["at"], "USER", m["text"]) for m in month], UNTIL - prompting.READ)
     files = {prompting.CHARTS: json.dumps(prompting.month(month, ANSWERS, {}, {}, GROUPS)), f"prompting/{SID}.md": held,
              prompting.BATCHES: json.dumps([{"name": "month-01", "digests": [f"prompting/{SID}.md"]}])}
     assert prompting.misquoted(files.get) == [], "an answer read from the page's record is not looked for among his messages"
     [wrong] = set(prompting.misquoted((files | {f"prompting/{SID}.md": held.replace("here is my face", "here is my hand")}).get))
-    assert wrong == 'the page quotes "here is my face", which no message of his in session 95b46b42 holds on 2026-12-21'
+    assert wrong == 'the page quotes "here is my face", which no message of the user\'s in session 95b46b42 holds on 2026-12-21'
 
 
 # ── what the stage reads ─────────────────────────────────────────────────────
@@ -188,18 +188,18 @@ def test_a_conversation_keeps_his_messages_and_the_agents_first_and_last_text_be
     del t.entries[-1]["timestamp"]
     d = retro_collect.digest_of(t.sid, ".claude", "", t.entries, {})
     assert d and [(who, text) for _, who, text in d.talk] == [
-        ("MAX", "why?"), ("A", "Looking."), ("A", "Because."), ("MAX INTERRUPTED", ""), ("MAX", "ok")]
+        ("USER", "why?"), ("A", "Looking."), ("A", "Because."), ("USER INTERRUPTED", ""), ("USER", "ok")]
     text = prompting.conversation(SID, "/repo", d.talk, UNTIL - prompting.READ)
-    assert text.startswith(f"# session {SID}\nproject: /repo\n\n## 2026-12-21\n\n[09:01] MAX: why?\n[09:02] A: Looking.\n")
+    assert text.startswith(f"# session {SID}\nproject: /repo\n\n## 2026-12-21\n\n[09:01] USER: why?\n[09:02] A: Looking.\n")
     assert prompting.conversation(SID, "/repo", d.talk, UNTIL) == "", "nothing of his in it"
     later = prompting.conversation(SID, "/repo", d.talk, datetime(2026, 12, 21, 9, 3, tzinfo=UTC))
-    assert "why?" not in later and "MAX: ok" in later, "a long session's days before the month stay out"
+    assert "why?" not in later and "USER: ok" in later, "a long session's days before the month stay out"
 
 
 # ── what a prompting finding has to hold ─────────────────────────────────────
 
-CONVERSATION = ("# session x\n\n## 2026-12-20\n\n[09:00] MAX: Q7: wait what\n\n## 2026-12-21\n\n"
-                "[09:00] MAX: What do you mean with\nwrite the step out?\n[09:01] A: Looking into it now.\n")
+CONVERSATION = ("# session x\n\n## 2026-12-20\n\n[09:00] USER: Q7: wait what\n\n## 2026-12-21\n\n"
+                "[09:00] USER: What do you mean with\nwrite the step out?\n[09:01] A: Looking into it now.\n")
 FINDING = """### F{n} One word after "wait what" gets you out
 
 **Took longer**
@@ -239,10 +239,10 @@ def test_a_finding_whose_quotes_stand_in_their_sessions_and_whose_replay_changed
 
 
 @pytest.mark.parametrize(("change", "says"), [
-    (("write the step out?\" (95b46b42", "write the step down?\" (95b46b42"), 'F1 quotes "What do you mean with write the step down?", which no message of his in session 95b46b42 holds'),
-    (("(95b46b42, 2026-12-20)", "(95b46b42, 2026-12-21)"), 'F1 quotes "Q7: wait what", which no message of his in session 95b46b42 holds on 2026-12-21'),
-    (("(95b46b42, 2026-12-20)", "(00000000, 2026-12-20)"), 'F1 quotes "Q7: wait what", which no message of his in session 00000000 holds'),
-    (("- \"What do you mean with write the step out?\"", "- \"Looking into it now.\""), 'F1 quotes "Looking into it now.", which no message of his'),
+    (("write the step out?\" (95b46b42", "write the step down?\" (95b46b42"), 'F1 quotes "What do you mean with write the step down?", which no message of the user\'s in session 95b46b42 holds'),
+    (("(95b46b42, 2026-12-20)", "(95b46b42, 2026-12-21)"), 'F1 quotes "Q7: wait what", which no message of the user\'s in session 95b46b42 holds on 2026-12-21'),
+    (("(95b46b42, 2026-12-20)", "(00000000, 2026-12-20)"), 'F1 quotes "Q7: wait what", which no message of the user\'s in session 00000000 holds'),
+    (("- \"What do you mean with write the step out?\"", "- \"Looking into it now.\""), 'F1 quotes "Looking into it now.", which no message of the user\'s'),
     (("> Q7: wait what", "> Q7: wait, what"), 'F1 quotes "Q7: wait, what" above its evidence'),
     (("One word after \"wait what\"", "One word after “wdym”"), 'F1 quotes "wdym" above its evidence'),
     (("  - \"Q7: wait what\" (95b46b42, 2026-12-20)\n", ""), "F1 has fewer than two evidence lines"),
@@ -341,7 +341,7 @@ def test_the_command_puts_each_side_to_the_model_and_leaves_the_verdict_in_the_r
 said=$(cat)
 case "$*" in
   *"You judge one reply"*) case "$said" in *IMAGES*) answer=YES;; *) answer=NO;; esac;;
-  *"You are max's coding agent"*) case "$said" in *"get everything"*) answer=IMAGES;; *) answer=videos;; esac;;
+  *"You are the user's coding agent"*) case "$said" in *"get everything"*) answer=IMAGES;; *) answer=videos;; esac;;
 esac
 echo '{"type": "result", "subtype": "success", "result": "'$answer'"}'
 """)

@@ -19,9 +19,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-import tracker
+import ticket_files
+from agent_repo import TICKETS
 
-TICKETS = Path(tracker.TICKETS.name)  # in an agent repo: the tracker
+TICKETS = Path(TICKETS.name)  # in an agent repo: the tracker
 RETRO = Path("retro")  # in an agent repo: where its living report is, `report.md` and the page built from it (retro/retro_run.py)
 RANGE = r"[0-9a-f]{7,40}\.\.[0-9a-f]{7,40}"  # a review's range, as its reports' directory is named
 
@@ -30,7 +31,7 @@ RANGE = r"[0-9a-f]{7,40}\.\.[0-9a-f]{7,40}"  # a review's range, as its reports'
 # makes one a citation (`cites`), so prose that merely looks like it ("step 2 P3") names nothing.
 QUALIFIED = re.compile(
     rf"(?<![\w/.-])(?:retro (?P<entry>[FA]\d+)|review (?P<range>{RANGE}) (?P<finding>[A-Z]\d+)"
-    rf"|(?P<ticket>{tracker.SLUG.pattern})[ #](?P<tag>[DPA]\d+))\b")
+    rf"|(?P<ticket>{ticket_files.SLUG.pattern})[ #](?P<tag>[DPA]\d+))\b")
 
 
 def handle(slug: str, tag: str) -> str:
@@ -72,13 +73,13 @@ class Named:
 def resolver(tickets: Path) -> Callable[[str, str], Named | None]:
     """A lookup of `(slug, tag)` in the tracker at `tickets`, each ticket file read once: None where
     the tracker holds no such ticket or the ticket no such tag."""
-    read: dict[str, tracker.Ticket | None] = {}
+    read: dict[str, ticket_files.Ticket | None] = {}
 
-    def ticket(slug: str) -> tracker.Ticket | None:
+    def ticket(slug: str) -> ticket_files.Ticket | None:
         if slug not in read:
             path = tickets / f"{slug}.md"
             try:
-                read[slug] = tracker.read(path, path.read_text()) if tracker.SLUG.fullmatch(slug) else None
+                read[slug] = ticket_files.read(path, path.read_text()) if ticket_files.SLUG.fullmatch(slug) else None
             except OSError:
                 read[slug] = None
         return read[slug]
@@ -90,7 +91,7 @@ def resolver(tickets: Path) -> Callable[[str, str], Named | None]:
     return resolve
 
 
-def named(ticket: tracker.Ticket, tag: str) -> Named | None:
+def named(ticket: ticket_files.Ticket, tag: str) -> Named | None:
     """What `tag` names in `ticket`, None where it names nothing there."""
     at = dict(ticket=ticket.slug, tag=tag, done=ticket.status == "done")
     for q in ticket.questions:
@@ -102,11 +103,11 @@ def named(ticket: tracker.Ticket, tag: str) -> Named | None:
     for a in ticket.assumptions:
         if f"A{a.id}" == tag:
             return Named(**at, kind="assumption", headline=a.text)
-    for section in tracker.section_named(ticket.sections, "comments"):
+    for section in ticket_files.section_named(ticket.sections, "comments"):
         for bullet in section.bullets:
-            if not bullet.indent and (entry := tracker.ASKED.fullmatch(bullet.head)) and entry.group(1) == tag:
+            if not bullet.indent and (entry := ticket_files.ASKED.fullmatch(bullet.head)) and entry.group(1) == tag:
                 text = " ".join(entry.group(2).split())
-                bold = tracker.HEADLINE.fullmatch(text)
+                bold = ticket_files.HEADLINE.fullmatch(text)
                 return Named(**at, kind="detail", headline=bold.group(1) if bold else text, detail=bold.group(2) if bold else "")
     return None
 
@@ -232,7 +233,7 @@ def findings(span: str) -> dict[str, tuple[str, str]]:
 def ever_tracked(agent: Path) -> set[str]:
     """Every slug git's history of the tracker ever added a file for, retired tickets among them;
     none where the agent repo has no history, whose tracker then never retired a ticket."""
-    done = tracker.tried(agent, "log", "--format=", "--name-only", "--diff-filter=A", "--", str(TICKETS))
+    done = ticket_files.tried(agent, "log", "--format=", "--name-only", "--full-history", "--diff-filter=A", "--", str(TICKETS))
     return {Path(name).stem for name in done.stdout.split()} if done.returncode == 0 else set()
 
 

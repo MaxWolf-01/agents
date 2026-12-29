@@ -7,10 +7,12 @@ import os
 import re
 import subprocess
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+import agy_send
 import base_harness
 import operation_type
 
@@ -34,6 +36,8 @@ class Pane:
         self.sent: list[str] = []
         self.ran = 0  # commands an Enter approved
         self.loses = 0  # how many Enters the session loses
+        self.lags = 0  # screens it takes to draw what was typed or sent
+        self.behind, self.drew = 0, ""
         self.opens_at = ""  # the tmux command a dialog opens under
         self.copy_mode, self.refuses, self.buffer = False, "", ""
 
@@ -54,7 +58,8 @@ class Pane:
 
     def styled_box(self) -> str:
         sign, grey = THEMES[self.theme]
-        shown = self.box
+        shown = self.drew if self.behind else self.box
+        self.behind = max(self.behind - 1, 0)
         if not shown and self.hint:
             shown = f"\x1b[{grey}m{self.hint}\x1b[39m"
         elif self.selected:
@@ -65,7 +70,7 @@ class Pane:
 
     def display_message(self, args, given) -> str:
         if ";" not in args:
-            return {"#{pane_in_mode}": str(int(self.copy_mode)), "#{pane_pid}": str(os.getpid())}[args[-1]]
+            return {"#{pane_in_mode}": str(int(self.copy_mode)), "#{pane_pid}": str(os.getpid()), "#{pane_pipe}": "1"}[args[-1]]
         assert [a for a in args[3:] if a != "-e"] == ["#{cursor_flag} #{cursor_y}", ";", "capture-pane", "-p", "-t", "%7"]
         lines, cursor = self.drawn()
         screen = "\n".join(lines)
@@ -76,6 +81,7 @@ class Pane:
 
     def paste_buffer(self, args, given) -> None:
         assert not self.copy_mode and "-p" in args  # without it a newline sends what is before it
+        self.behind, self.drew = self.lags, self.box
         if self.opens_at == "paste-buffer":
             self.dialog = True
         elif self.buffer.startswith("/") and self.buffer.endswith(".png"):
@@ -96,7 +102,8 @@ class Pane:
             self.loses -= 1
         elif self.box.split()[-1:] and self.box.split()[-1].startswith("@") and not self.box.endswith(" "):
             self.box += "completed "
-        else:
+        elif self.box or self.attached:
+            self.behind, self.drew = self.lags, self.box
             self.sent.append(self.box if not self.attached else f"{self.attached} attached")
             self.box, self.attached = "", 0
 
@@ -104,6 +111,7 @@ class Pane:
 @pytest.fixture
 def pane(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Pane:
     monkeypatch.setattr(operation_type, "TAKEN_WAIT", 0.06)
+    monkeypatch.setattr(operation_type, "LATE_WAIT", 0.12)
     monkeypatch.setattr(operation_type, "LOCK", own_home / "lock")
     return Pane()
 
@@ -111,7 +119,7 @@ def pane(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Pane:
 @pytest.fixture(scope="module")
 def process() -> Iterator[subprocess.Popen]:
     """A process in the pane %7."""
-    started = subprocess.Popen(["sleep", "infinity"], env=os.environ | {"TMUX_PANE": "%7"})
+    started = subprocess.Popen(["sleep", "infinity"], env=os.environ | {"TMUX": "/tmp/tmux,1,0", "TMUX_PANE": "%7"})
     yield started
     started.kill()
     started.wait()
@@ -120,7 +128,7 @@ def process() -> Iterator[subprocess.Popen]:
 @pytest.fixture
 def session(pane: Pane, process: subprocess.Popen) -> Callable[[str], None]:
     """Puts the state it is given in the registry of the pane's session, idle until then."""
-    [registry] = [r for r in base_harness.registries() if r.is_relative_to(base_harness.state())]
+    registry = base_harness.ADAPTERS["agy"].registry(base_harness.state())
     registry.mkdir(parents=True)
 
     def does(state: str) -> None:
@@ -206,6 +214,15 @@ def test_an_enter_agy_loses_goes_once_more_while_the_session_is_idle(pane: Pane,
     assert "after Enter was pressed 1 time(s)" in terminal.paste("%7", "more")
 
 
+@pytest.mark.parametrize("idle", [True, False])
+def test_a_session_slow_to_draw_is_waited_for(pane: Pane, monkeypatch: pytest.MonkeyPatch, idle: bool) -> None:
+    monkeypatch.setattr(operation_type, "LATE_WAIT", 30)
+    monkeypatch.setattr(agy_send.Terminal, "idle_in", lambda self, pane: idle)
+    pane.lags = 6
+    assert agy_send.Terminal(pane).paste("%7", "go on") == ""
+    assert pane.sent == ["go on"]
+
+
 @pytest.mark.starts_process
 def test_a_last_word_agy_would_complete_is_sent_as_it_is(pane: Pane, terminal: base_harness.Terminal) -> None:
     assert terminal.paste("%7", "ask @max") == ""
@@ -234,3 +251,14 @@ def test_a_tmux_that_refuses_is_said(pane: Pane, terminal: base_harness.Terminal
 def test_a_pane_is_idle_where_its_session_is(terminal: base_harness.Terminal, session: Callable[[str], None], state: str, idle: bool) -> None:
     session(state)
     assert (terminal.idle_in("%7"), terminal.idle_in("%8")) == (idle, False)
+
+
+def test_a_message_to_a_closed_session_goes_into_the_pane_it_is_resumed_in(pane: Pane, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(agy_send, "placed", lambda session: replace(session, pane="%7"))
+    [registry] = [r for r in base_harness.registries() if r.name == "agy-running"]
+    registry.mkdir(parents=True)
+    (registry / f"{os.getpid()}.json").write_text(json.dumps(
+        {"session": "s", "began": base_harness.began(os.getpid()), "state": "idle", "interactive": True, "changed": 1, "updated": 1}))
+    closed = {"pid": 2**22 + 1, "started": "1", "session": "s", "alone": True}  # past the highest pid Linux gives
+    assert agy_send.deliver("Job build ended.", closed, 0, pane) == (base_harness.SENT, "%7")
+    assert pane.sent == ["Job build ended."]

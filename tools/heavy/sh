@@ -1,0 +1,4 @@
+#!/bin/sh
+# make's shell for a recipe that fills the machine: it runs once there is room for it. Named sh, since make hands a recipe of
+# several lines on as written only to a shell whose name it knows.
+exec "$(dirname "$0")/../../mx/bin/room" run --needs "$ROOM_NEEDS" --as "$ROOM_AS" -- /bin/sh "$@"
