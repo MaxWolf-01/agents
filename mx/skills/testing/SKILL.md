@@ -23,7 +23,7 @@ Its tests are calls: a call holds what the code decides, from what a command pri
 A test in it that starts one of those is a **Full Path in the Fast Suite**.
 
 **Full-path checks** drive the real thing end to end: a browser on the page, tmux, the real desktop, the paid API, the VPN.
-They have a target of their own (`make test-full-path`) and run deliberately, on a host that has what they drive: before a release, and on a change that reaches their path, which is one to anything their test files exercise.
+They have a target of their own (`make test-full-path`) and run deliberately, on a host that has what they drive: before a release, and on a change that reaches their path, by touching what their test files exercise.
 That a command's parts are joined, so that it runs by its path, hands the decision what it read and does what the decision says, is one full-path check per command.
 
 In either, a test waits on an event (the ready line on a process's output, a socket accepting, a process exit, a signal, a selector in the page) or on a stand-in clock run forward (the page's, a seam the code takes).

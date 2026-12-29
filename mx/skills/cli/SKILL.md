@@ -5,18 +5,19 @@ description: "Command lines that people, agents and programs drive: `--help` as 
 
 # Command lines
 
-A CLI is a small program that does one thing and composes with others through text, so it serves people and programs (LLMs, scripts, pipelines) alike.
+A CLI does one thing and composes with others through text, so it serves people and programs (LLMs, scripts, pipelines) alike.
 
 A new script is TypeScript on bun, with a CLI library of our own: [TYPESCRIPT.md](TYPESCRIPT.md).
 Python, for a script that is Python already or sits in a Python project: [PYTHON.md](PYTHON.md).
 
 ## `--help` is the documentation
 
-Every CLI carries a program description with concrete example invocations and a help string on every argument, so nobody running `--help` needs to read the source.
+Every CLI carries a program description with concrete example invocations and a help string on every argument, so nobody needs to read the source.
 
 ### Scope: the CLI, not the workflow
 
-`--help` describes the tool: what each flag accepts, what it rejects, what the tool does with it. Process (who runs it, in what order, what to do with the output) belongs to the skill or doc that owns the policy; a copy in a help string is the one nobody updates when the policy changes.
+`--help` describes the tool: what each flag accepts, what it rejects, what the tool does with it.
+Process (who runs it, in what order, what to do with the output) belongs to the skill or doc that owns the policy.
 
 ```text
 BAD:  --notes FILE  JSON notes file. Schema: {...}. Pick each id once, leave a gap when a note is dropped, never renumber.
@@ -31,7 +32,7 @@ A CLI emits JSON and leaves other formats to the consumer's `jq` (`@csv`, `@tsv`
 
 ### Each answer leads to the next
 
-An answer holds what its reader needs to go on, and says how to get the rest: HATEOAS, REST's rule that a response carries the links to what can be done next, held for a command line.
+An answer holds what its reader needs to go on, and says how to get the rest (HATEOAS, held for a command line).
 
 - **What decides the reader's next step is in the answer**: what is still to come, what was left out and how much of it, what was not done and why.
 - **The rest is one command away, and the answer names it**, filled in for this case: `job log build`, where "see the log" leaves the reader to find out how.
@@ -50,7 +51,7 @@ A command's default output is styled for a person at a terminal: one accent colo
 
 ### `--plain`: terse, undecorated text
 
-Compact text (TSV, plain prose) with no progress bars, unicode boxes, color codes or other decoration, for a consumer that wants readable text without the chrome. `--plain` covers every output path: tables, progress indicators, summaries.
+Compact text (TSV, plain prose) with no progress bars, unicode boxes, color codes or other decoration, on every output path: tables, progress indicators, summaries.
 
 ### `--json`: structured data
 
@@ -58,7 +59,7 @@ A command that lists, queries or returns structured data gets a `--json` flag. U
 
 ### JSON schemas in `--help`
 
-A command with `--json` documents the JSON's schema in its program description, so a consumer knows the shape without trial and error:
+A command with `--json` documents the JSON's schema in its program description:
 
 ```text
 List available resources.
