@@ -15,14 +15,16 @@ export interface Step {
   screen: Screen;
   unit: string | null;
   page: Paged | null;
+  /** What waits on you is open over it. */
+  queue: boolean;
 }
 type Unit = Placed & { pages?: readonly Listed[] };
 
 /** A reload stays where the tab was. A tab opened at a unit's address starts in its session page, with the page the address names over it, a
  * step of its own, as any page opened over a screen; any other starts at the rail. */
 export function startsAt(kept: Step | null, unit: string | null, asked: boolean, over: Paged | null): Step[] {
-  if (kept?.screen && !asked) return [{ ...kept, unit }];
-  const first: Step = { screen: asked && unit ? "session" : "rail", unit, page: null };
+  if (kept?.screen && !asked) return [{ ...kept, unit, queue: false }];
+  const first: Step = { screen: asked && unit ? "session" : "rail", unit, page: null, queue: false };
   return over ? [first, { ...first, page: over }] : [first];
 }
 

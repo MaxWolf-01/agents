@@ -3,11 +3,13 @@
 import json
 import shutil
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
 from fakes import MX, InProcess, page
 from hub.owner import USER
+from hub.server import ROUTES
 from hub.units import rail_index
 from hub_checks import ORCHESTRATOR, SPIKER, note_of, titled
 
@@ -33,6 +35,9 @@ def test_the_hubs_answers_are_what_the_contract_says(w: InProcess) -> None:
     copied, gone = w.hub.owner.copies / "pc" / USER, "77777777-0000-4000-8000-000000000077"
     page(copied / ".claude/projects/-alpha" / f"{gone}.jsonl", titled("ai", "on the host that is down", gone))
     page(copied.with_name(f"{USER}.pulled.json"), json.dumps({"at": 3, "home": "/home/a"}))
+    skipped = w.hub.acts.act({"id": f"{ORCHESTRATOR}/Q1", "act": "skip"})[1]["mark"]
+    later = next(r for r in ROUTES if r.address == "/api/later").answer(SimpleNamespace(hub=w.hub))[1]
+    listed = w.hub.queue.life_items("followup", [{"title": "Pay the rent", "due": None}])
     from_copy = w.hub.units.with_copies("pc", None, f"/api/u/{gone}")
     assert from_copy and said["Index"]["units"] and said["Details"]["members"] and said["Details"]["asks"]
     assert said["Reports"]["reports"] and said["StartOffer"]["harnesses"]
@@ -40,7 +45,8 @@ def test_the_hubs_answers_are_what_the_contract_says(w: InProcess) -> None:
     project.mkdir()
     shutil.copy(MX / "hub/page/contract.ts", project)
     lines = [f"export const {name}: C.{name} = {json.dumps(answer)};" for name, answer in said.items()]
-    lines.append(f"export const fromACopy: C.Details = {json.dumps(from_copy)};")
+    lines += [f"export const {name}: {kind} = {json.dumps(answer)};" for name, kind, answer in (
+        ("fromACopy", "C.Details", from_copy), ("skipped", "C.Mark", skipped), ("later", "{ times: C.LaterTime[] }", later), ("listed", "C.LifeItem[]", listed))]
     (project / "said.ts").write_text("\n".join(["import type * as C from './contract.ts';", *lines]))
     ran = subprocess.run([str(TSC), "--strict", "--noEmit", "--module", "preserve", "--allowImportingTsExtensions", "--target", "esnext",
                           "--types", "", str(project / "said.ts")], capture_output=True, text=True, check=False)

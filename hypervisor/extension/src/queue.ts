@@ -10,7 +10,7 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Inbox } from "./inbox.ts";
 import { by } from "./skills.ts";
-import { age } from "./time.ts";
+import { age, formatLocal } from "./time.ts";
 
 /** Where the hub listens. */
 export interface HubConfig {
@@ -63,6 +63,10 @@ export interface Item {
 	judged?: Held;
 	/** When, in epoch milliseconds, that judgment has to be looked at again (`LOOK_AGAIN_MS`). */
 	lapses?: number;
+	/** What took it off his list for now, in words; none while it is on it. */
+	away?: string;
+	/** Until when, in epoch seconds, he skipped it: it comes after the others. */
+	skipped?: number;
 }
 
 /** One of his sessions that has not ended, as its hub shows it. */
@@ -94,9 +98,10 @@ export interface Session {
 	peer?: string;
 }
 
-/** What waits on max now, his sessions, and the hosts whose items are missing since their hub does not answer. */
+/** What waits on max now, what is off his list until its time or until it changes, his sessions, and the hosts whose items are missing since their hub does not answer. */
 export interface Queue {
 	items: Item[];
+	away: Item[];
 	sessions: Session[];
 	peers: string[];
 	silent: string[];
@@ -111,14 +116,23 @@ const RETRY_MS = 30_000;
 const GAP_MS = 10 * 60_000;
 /** With at least this much time left to its deadline, an item is judged again once half of that time is gone. */
 const LOOK_AGAIN_MS = 24 * 3_600_000;
-/** The hub's events after which its items may differ: the stream opened, a session's page or the life items changed, a peer is back. */
-const CHANGES = new Set(["code", "disk", "life", "reached"]);
+/** The hub's events after which its items may differ: the stream opened, a session's page, the life items or max's acts on the items changed, a peer is back. */
+const CHANGES = new Set(["code", "disk", "life", "queue", "reached"]);
+
+/** What max's act left of an item, as the hub keeps it. */
+export interface Mark {
+	act?: string;
+	/** Epoch seconds. */
+	until?: number;
+	word?: string;
+	place?: [number, number];
+}
 
 /** The hub's answer to `/api/hub`, as far as the queue is read from it. */
 interface HubIndex {
 	units: Unit[];
 	life?: { items: { id: string; source: string; title: string; detail?: string; at?: number; due?: number }[] };
-	queue?: Record<string, { sig: string; dismissed?: boolean; place?: [number, number] | null }>;
+	queue?: Record<string, Mark>;
 	peers?: string[];
 	unreachable?: unknown;
 }
@@ -164,8 +178,8 @@ export async function waiting(config: HubConfig, store: string): Promise<Queue> 
 	const answered = theirs.flatMap((index, i) => (index && !index.unreachable ? [{ index, peer: peers[i] }] : []));
 	const held = judgments(store);
 	const sessions = [sessionsOf(own), ...answered.map(({ index, peer }) => sessionsOf(index, peer))].flat();
-	const items = [itemsOf(own), ...answered.map(({ index, peer }) => itemsOf(index, peer))].flat().map((item) => (held[item.id]?.of === item.version ? { ...item, judged: held[item.id], lapses: lapse(item, held[item.id]) } : item));
-	return { items, sessions, peers, silent: peers.filter((_, i) => !theirs[i] || theirs[i].unreachable) };
+	const all = [itemsOf(own), ...answered.map(({ index, peer }) => itemsOf(index, peer))].flat().map((item) => (held[item.id]?.of === item.version ? { ...item, judged: held[item.id], lapses: lapse(item, held[item.id]) } : item));
+	return { items: all.filter((item) => !item.away), away: all.filter((item) => item.away), sessions, peers, silent: peers.filter((_, i) => !theirs[i] || theirs[i].unreachable) };
 }
 
 /** Whether the hypervisor has to judge `item`: nothing did as it stands, or its deadline has come much closer since. */
@@ -193,9 +207,9 @@ export function judge(store: string, queue: Queue, given: ({ id: string } & Judg
 	return { gone, changed };
 }
 
-/** The judgments that still hold: those of an item that waits as it was judged, and of one a silent host may still have. */
+/** The judgments that still hold: those of an item that waits as it was judged, or will again, and of one a silent host may still have. */
 function standing(store: string, queue: Queue): Record<string, Held> {
-	const versions = new Map(queue.items.map((item) => [item.id, item.version]));
+	const versions = new Map([...queue.items, ...queue.away].map((item) => [item.id, item.version]));
 	return Object.fromEntries(Object.entries(judgments(store)).filter(([id, { of }]) => (versions.has(id) ? versions.get(id) === of : queue.silent.length > 0)));
 }
 
@@ -313,15 +327,13 @@ export function shownItem(item: Item, now: number, whole = false): string {
 /** How much of an item's words the list shows. */
 const LISTED = 400;
 
-/** What waits on max on one host, less what he dismissed. An appointment is a time to be somewhere, which the hub ranks nowhere. */
+/** What waits on max on one host, on his list or off it. An appointment is a time to be somewhere, which the hub ranks nowhere. */
 function itemsOf(index: HubIndex, peer?: string): Item[] {
 	const asked = index.units
 		.filter((unit) => unit.session)
 		.flatMap((unit) =>
-			(unit.asks ?? []).map((ask) => ({
-				// How the hub tab signs an item, under which it keeps max's mark on it (items in mx/hub/page/queue.ts).
-				signed: JSON.stringify([ask.headline, ask.options.map((o) => o.letter), ask.written]),
-				...versioned({
+			(unit.asks ?? []).map((ask) =>
+				versioned({
 					id: `${unit.unit}/${ask.handle}`,
 					kind: ask.kind,
 					from: [unit.project, plain(unit.title)].filter(Boolean).join(", "),
@@ -334,18 +346,22 @@ function itemsOf(index: HubIndex, peer?: string): Item[] {
 					links: (ask.links ?? []).map(({ text, href }) => ({ text: plain(text), href })),
 					asked: { unit: unit.unit, handle: ask.handle, ...dirOf(unit), tickets: unit.worked_on ?? [], ...(peer === undefined ? {} : { peer }) },
 				}),
-			})),
+			),
 		);
 	const life = (index.life?.items ?? [])
 		.filter((item) => !item.at)
-		.map((item) => ({
-			signed: JSON.stringify([item.title, item.due]),
-			...versioned({ id: `life/${item.id}`, kind: "life" as const, from: item.source, title: item.title, detail: item.detail ?? "", recap: "", options: [], unblocks: "", due: item.due ?? undefined, links: [] }),
-		}));
-	return [...asked, ...life].flatMap(({ signed, ...item }) => {
-		const mark = index.queue?.[item.id]?.sig === signed ? index.queue[item.id] : undefined;
-		return mark?.dismissed ? [] : [{ ...item, ...(mark?.place ? { placed: mark.place } : {}) }];
+		.map((item) => versioned({ id: `life/${item.id}`, kind: "life" as const, from: item.source, title: item.title, detail: item.detail ?? "", recap: "", options: [], unblocks: "", due: item.due ?? undefined, links: [] }));
+	return [...asked, ...life].map((item) => {
+		const mark = index.queue?.[item.id];
+		return { ...item, away: awayBy(mark), ...(mark?.act === "skip" ? { skipped: mark.until } : {}), ...(mark?.place ? { placed: mark.place } : {}) };
 	});
+}
+
+/** What takes an item off max's list, in words, from the mark the hub keeps of his act on it. */
+function awayBy(mark?: Mark): string | undefined {
+	if (mark?.act === "later") return `put off until ${formatLocal(new Date(mark.until! * 1000))}`;
+	if (mark?.act === "done") return mark.word ? `done: ${mark.word}` : "done";
+	return mark?.act === "let-go" ? "let go" : undefined;
 }
 
 /** The sessions that run on one host, less those he put aside. */

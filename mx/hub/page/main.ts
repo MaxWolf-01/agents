@@ -3,7 +3,7 @@
 // same thing.
 // A key's effect is applied to that state here at once, and the hub's answer confirms it.
 import { createWorkspace, createDocument, layout as L } from "__TRELLIS__/index.js";
-import type { Handoff } from "./contract.ts";
+import type { Act, Handoff } from "./contract.ts";
 import * as Hosts from "./hosts.ts";
 import { keyOf, peerOf } from "./hosts.ts";
 import * as Rail from "./rail.ts";
@@ -707,7 +707,7 @@ function route(href, U, win = window, el = null) {
   const within = Links.within(net(), href, U);
   if (within && "waiting" in within) return openQueue();
   if (over === "landscape" && framed.get(win.frameElement)?.params.kind === over) showOver(""); // which would cover what opens
-  if (within) return frameUnit(within.go);
+  if (within && "go" in within) return frameUnit(within.go);
   const { host, target } = Links.targetOf(net(), href, U);
   const from = current;
   // After what the tab sent before it, and before what it sends next, so a page minimized and its link clicked at once
@@ -802,7 +802,7 @@ function toggleKeys() {
 const framedKeys = () => Keys.pageKeys(focusedPage()?.element.querySelector("iframe")?.contentDocument?.getElementById("page-keys")?.textContent).map((k) => mount(k));
 $("framed-keys").before(...Keys.keyCard().map((k) => mount(k)));
 // What each press is named by, without what else it carries: an act missing below is an error of the type check's.
-type NameOf<Do> = Exclude<Do extends unknown ? keyof Do : never, "listed" | "letter" | "quadrant">;
+type NameOf<Do> = Exclude<Do extends unknown ? keyof Do : never, "listed" | "letter" | "quadrant" | "until" | "stop">;
 const KEY_ACTS: Record<Keys.Act, () => unknown> = {
   armPin, enterSections, toggleViewPanel, startSearch, nextUnit: () => stepUnit(1), previousUnit: () => stepUnit(-1), nextNewUnit, toggleAside, toggleListed,
   paneLeft: () => focusPane(-1), paneRight: () => focusPane(1), toggleSession, toggleQuestions, toNewestTurn, focusBox, jump: () => paneKey(jumpTo),
@@ -1688,22 +1688,40 @@ const Q: { from?: any; view: Queueview.Queue["view"]; [state: string]: any } = {
   drafts: new Map(), // item id → what is typed in its field
   fields: new Map(), // item id → its field, drawn again as the same element, since a file being saved goes into it
   marking: new Map(), // item id → the mark sent and not yet answered, laid over the hub's
+  unfolded: false, // whether what is off the list is unfolded
+  later: null, // the item being put off (Queue.Later), with `input`, its field for any other time, and `read`, settled once its times are read
 };
 let queued = []; // the items as the last render built them, which the home's entry and the queue's draw read
 const queueItems = () => Queue.items(state.units, read, Q.marking, now());
-const queueNow = () => ({ all: queued, read, view: Q.view, project: Q.project, hand: Q.sel, sent: Q.sent, failed: Q.failed, current, now: now(), url: tabUrl });
+const queueNow = () => ({ all: queued, read, view: Q.view, project: Q.project, hand: Q.sel, later: Q.later, unfolded: Q.unfolded, sent: Q.sent, failed: Q.failed, current, now: now(), url: tabUrl });
 const itemOf = (id) => queued.find((i) => i.id === id);
 
-// A mark, laid over the hub's at once and sent to the item's host.
-async function markItem(i, change) {
-  const mark = Queue.marked(i, Q.marking.get(i.id) ?? read.queue[i.id], change);
+// An act, laid over the hub's marks at once and sent to the item's host. One it refuses puts the item back, in hand, saying why.
+async function actOn(i, act: Act, more: Queue.More = {}) {
+  const mark = Queue.marked(i, Q.marking.get(i.id) ?? read.queue[i.id], act, more, now());
   Q.marking = new Map(Q.marking).set(i.id, mark);
+  Q.failed.delete(i.id);
+  if (Q.later?.id === i.id) Q.later = null;
   drawQueue(true);
-  const a = await inTurn(i.host, () => post(i.host, "/api/queue", { id: i.local, sig: i.sig, ...change }));
+  const a = await inTurn(i.host, () => post(i.host, "/api/queue", { id: i.local, sig: i.sig, act, ...more }));
   if (a.ok) read.queue = Queue.answered(read.queue, i.host, a.queue);
-  else note(`the hub kept no mark: ${a.error}`);
+  else if (Q.marking.get(i.id) === mark) { // else you acted on it again meanwhile
+    Q.sel = i.id;
+    Q.failed.set(i.id, Queue.refusedWords(act, a.error));
+    note(Q.failed.get(i.id));
+  }
   Q.marking = Queue.stillMarking(Q.marking, i.id, mark);
   drawQueue(true);
+  return a.ok;
+}
+const putAway = (act: Act) => (i, _, root) => { advance(i, root); Q.last = i.id; actOn(i, act); };
+// Done, with what its field holds as the word on it.
+async function finish(i, _, root) {
+  const typed = Q.drafts.get(i.id) ?? "", word = Queue.wordOf(i, typed);
+  advance(i, root);
+  Q.last = i.id;
+  if (await actOn(i, "done", word ? { word } : {}) && (Q.drafts.get(i.id) ?? "") === typed) Q.drafts.delete(i.id); // else you typed on meanwhile
+  mayReloadTab();
 }
 async function sendTo(i, words) {
   const text = words.trim();
@@ -1714,7 +1732,7 @@ async function sendTo(i, words) {
     Q.sent.set(i.id, { at: now(), text });
     if (Q.drafts.get(i.id)?.trim() === text) Q.drafts.delete(i.id); // else you typed on meanwhile
   }
-  else Q.failed.set(i.id, a.error);
+  else Q.failed.set(i.id, `not sent: ${a.error}`);
   drawQueue(true);
   mayReloadTab();
   return a.ok;
@@ -1726,7 +1744,7 @@ function fieldOf(i) {
     placeholder: i.kind === "question" ? (i.options?.length ? "a letter picks an option, or your own words" : "your answer") : "how it went" });
   field.addEventListener("input", () => Q.drafts.set(i.id, field.value));
   field.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) onQueue({ send: i.id }, e); }
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); const does = !e.repeat && itemOf(i.id) && Queue.entered(itemOf(i.id)); if (does) onQueue(does, e); }
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); field.closest("[data-keys]")?.focus(); }
   });
   const said = Object.assign(document.createElement("p"), { className: "q-said", role: "status", hidden: true });
@@ -1735,7 +1753,7 @@ function fieldOf(i) {
     said.hidden = false;
     said.classList.toggle("bad", refused);
   });
-  takesFiles(field, attach);
+  if (i.kind !== "life") takesFiles(field, attach);
   const picker = Object.assign(document.createElement("input"), { type: "file", multiple: true, hidden: true, onchange: () => {
     if (picker.files.length) attach([...picker.files]);
     picker.value = ""; // the same file picked again is a change too
@@ -1751,34 +1769,67 @@ function draft(i, words) {
   field.focus();
 }
 
+// Putting off: the times take the place of the item's buttons, its field for any other time behind them.
+function openLater(i) {
+  const input = Object.assign(document.createElement("input"), { type: "datetime-local", className: "q-field q-when", ariaLabel: "any other time" });
+  input.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) onQueue(e.key === "Enter" ? { typedTime: i.id } : { closeLater: i.id }, e);
+  });
+  const held = Q.later = { id: i.id, times: [], other: false, late: null, input, read: null };
+  held.read = ask(home, "/api/later").then((r) => r.json()).then(({ times }) => { held.times = times; drawQueue(true); })
+    .catch(() => { if (Q.later === held) { Q.later = null; note("the hub is down; nothing was put off"); drawQueue(true); } });
+  drawQueue(true);
+}
+function putOff(i, until, root) {
+  const off = Queue.putOff(i, until, Q.later?.late, now());
+  if ("late" in off) { Q.later.late = off.late; return drawQueue(true); }
+  advance(i, root);
+  Q.last = i.id;
+  actOn(i, "later", off.send);
+}
+
 // Where the press was: the home's queue or the overlay's, each with the list its keys walk and the element that has them.
 const queueRoot = Object.assign(document.createElement("section"), { className: "pane qv", tabIndex: 0 });
 queueRoot.dataset.keys = "";
 const keysOf = (el) => (queueRoot.contains(el) ? queueRoot : overlay.querySelector(".qc"));
-// Once `i` is answered, or as it is let go, the one after it is in hand, the keyboard on the list; unless you went on to another before the
+const focusList = (root) => (root === queueRoot ? root : overlay.querySelector(".qc"))?.focus();
+// Once `i` is answered, or as it is acted on, the one after it is in hand, the keyboard on the list; unless you went on to another before the
 // answer came, or typed on in its field.
 function advance(i, root) {
   if (Queueview.inHand(queueNow())?.id !== i.id || (Q.drafts.get(i.id) && document.activeElement?.matches(".q-field"))) return;
   Q.sel = Queue.after(Queueview.listOf(queueNow()), i.id);
   drawQueue(true);
-  (root === queueRoot ? root : overlay.querySelector(".qc"))?.focus();
+  focusList(root);
 }
 const sendOn = async (i, words, root) => { if (await sendTo(i, words)) { fieldOf(i).said.hidden = true; advance(i, root); } };
 const QUEUE_ACTS: Record<Exclude<NameOf<Queue.QueueDo>, "close" | "project" | "view" | "back">, (i: any, what?: any, root?: any) => unknown> = {
-  hand: (i, _, root) => { Q.sel = i.id; drawQueue(true); (root === queueRoot ? root : overlay.querySelector(".qc"))?.focus(); },
+  hand: (i, _, root) => { Q.sel = i.id; drawQueue(true); focusList(root); },
   option: (i, { letter }) => draft(i, `${Queue.answerOf(i, letter)} `),
-  field: (i) => Queue.typeable(i) && fieldOf(i).field.focus(),
-  send: (i, _, root) => sendOn(i, fieldOf(i).field.value, root), done: (i, _, root) => sendOn(i, Queue.answerOf(i, "done"), root),
+  field: (i) => fieldOf(i).field.focus(),
+  send: (i, _, root) => sendOn(i, fieldOf(i).field.value, root),
   upload: (i) => fieldOf(i).picker.click(),
   enter: (i) => {
     if (i.kind === "life") return note(`${plain(i.title)}: a life item has no session`);
-    closeQueue();
+    closeQueue({ stepped: true }); // so a phone's back gesture comes back to the list
     frameUnit(i.u.unit);
   },
   pane: async (i) => { const a = await post(i.host, "/api/jump", { unit: i.u.unit }); note(a.ok ? `jumped to ${a.pane ?? "its pane"}` : `not jumped: ${a.error}`); },
   open: (i) => (i.links?.length ? open(tabUrl(i.links[0].href, i.host), "_blank", "noopener") : note("it links nothing to open")),
-  letGo: (i, _, root) => { advance(i, root); Q.last = i.id; markItem(i, { dismissed: true }); },
-  place: (i, { quadrant }) => markItem(i, { place: quadrant === null ? null : [...Queue.QUADRANTS[quadrant].place] }),
+  done: finish, skip: putAway("skip"), letGo: putAway("let-go"), later: openLater,
+  closeLater: (_, __, root) => { Q.later = null; drawQueue(true); focusList(root); },
+  otherTime: () => { Q.later.other = true; drawQueue(true); Q.later.input.focus(); },
+  typedTime: (i, _, root) => { const { input } = Q.later; input.value ? putOff(i, new Date(input.value).getTime() / 1000, root) : input.focus(); },
+  putOff: (i, { until }, root) => putOff(i, until, root),
+  putOffTo: async (i, { stop }, root) => {
+    const held = Q.later;
+    await held.read;
+    const until = held.times[stop ?? Queue.likely(i, held.times, now())]?.until;
+    if (until && Q.later === held) putOff(i, until, root); // else you closed it, or put it off already
+  },
+  place: (i, { quadrant }) => actOn(i, "place", { place: quadrant === null ? null : [...Queue.QUADRANTS[quadrant].place] }),
 };
 function onQueue(what, e) {
   const root = keysOf(e.currentTarget), [[act, on]] = Object.entries<any>(what);
@@ -1790,24 +1841,26 @@ function onQueue(what, e) {
     drawQueue(true);
     return (Q.open ? overlay.querySelector(".qc") : queueRoot).focus();
   }
-  if (act === "back") { // this tab's last let go, else the one a reload leaves as the last
-    const i = itemOf(on ?? Q.last) ?? Queue.lastLetGo(queued, read.queue);
-    if (!i) return note("nothing let go to bring back");
+  if (act === "back") {
+    const i = on ? itemOf(on) : Queue.lastActed(queued, Q.last);
+    if (!i) return note("nothing to take back");
     Q.last = null;
     Q.sel = i.id;
-    return markItem(i, { dismissed: false });
+    return actOn(i, "take-back");
   }
   const i = itemOf(on);
   if (i) QUEUE_ACTS[act](i, what, root);
 }
-function listKeys(e) {
-  if (e.ctrlKey || e.altKey || e.metaKey || e.target.matches("textarea, input")) return;
-  if (e.key === "Enter" && e.target.closest("button, a, summary")) return; // the press of what the keyboard is on
-  const q = queueNow(), does = Queue.queueKey(e.key, { list: Queueview.listOf(q), hand: Queueview.inHand(q)?.id ?? null, view: Q.view, repeat: e.repeat });
-  if (!does) return;
+/** Whether the key was one of the list's. */
+function listKeys(e): boolean {
+  if (e.ctrlKey || e.altKey || e.metaKey || e.target.matches("textarea, input")) return false;
+  if (e.key === "Enter" && e.target.closest("button, a, summary")) return false; // the press of what the keyboard is on
+  const q = queueNow(), does = Queue.queueKey(e.key, { list: Queueview.listOf(q), hand: Queueview.inHand(q)?.id ?? null, view: Q.view, later: Q.later, repeat: e.repeat });
+  if (!does) return false;
   if (does !== "nothing") onQueue(does, e);
   e.preventDefault();
   e.stopPropagation();
+  return true;
 }
 
 // The keys show once ctrl has been held alone for 400 ms, and go at any other key, a pointer press, or ctrl let go.
@@ -1827,10 +1880,12 @@ function drawQueueIn(root) {
   root.dataset.view = Q.view;
   root.replaceChildren(...Queueview.queueView(q).map((part) => mount(part, onQueue)));
   for (const slot of root.querySelectorAll("slot[data-field]")) {
-    const i = itemOf(slot.dataset.field), { field, picker, said } = fieldOf(i), typed = Q.drafts.get(i.id) ?? "";
+    const i = itemOf(slot.dataset.field), { field } = fieldOf(i), typed = Q.drafts.get(i.id) ?? "";
     if (field.value !== typed) field.value = typed;
-    slot.replaceWith(field, picker, said);
+    slot.replaceWith(field);
   }
+  for (const slot of root.querySelectorAll("slot[data-files]")) { const { picker, said } = fieldOf(itemOf(slot.dataset.files)); slot.replaceWith(picker, said); }
+  root.querySelector("slot[data-when]")?.replaceWith(Q.later.input);
 }
 const overlay = Object.assign(document.createElement("div"), { id: "queue-overlay" });
 document.body.append(overlay);
@@ -1855,15 +1910,19 @@ for (const host of [overlay, queueRoot]) {
 // page in a frame) would take the keys meant for it.
 document.addEventListener("focusin", (e) => { if (Q.open && !overlay.contains(e.target as Node)) overlay.querySelector(".qc")?.focus(); });
 function toggleQueue() { Q.open ? closeQueue() : openQueue(); }
-function openQueue() {
+// On a phone it is a step of the history too, which the back gesture closes; `stepped` where that step was taken already.
+function openQueue({ stepped = false } = {}) {
   Q.from = document.activeElement;
   Q.open = true;
+  if (phone() && !stepped) history.pushState(step(), "");
   drawQueue(true);
   overlay.querySelector(".qc")?.focus();
 }
-function closeQueue() {
+function closeQueue({ stepped = false } = {}) {
   if (!Q.open) return;
+  if (phone() && !stepped && history.state?.queue) return history.back();
   Q.open = false;
+  Q.later = null;
   drawQueue(true);
   Q.from?.focus?.();
 }
@@ -1873,7 +1932,7 @@ function drawOverlay() {
   const box = mount(h("div", { className: "qc", role: "dialog", ariaLabel: "what waits on you", tabIndex: 0, dataset: { keys: "", view: Q.view } }, h("div", { className: "qc-body" }),
     h("button", { className: "qc-close", title: "closes it; ctrl+alt+space opens it again", ariaLabel: "close", do: { close: true } }, icon(QUEUE_ICONS.x, "i"), h("kbd", { className: "q-k", textContent: "esc" }))), onQueue);
   box.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || e.target.matches("textarea")) return listKeys(e);
+    if (listKeys(e) || e.key !== "Escape" || e.target.matches("textarea")) return;
     e.preventDefault();
     e.stopPropagation();
     closeQueue();
@@ -1882,25 +1941,33 @@ function drawOverlay() {
   overlay.replaceChildren(box);
 }
 
+// The button of a list drawn anew that `was` is now: Enter, meant for it, would go into the session else.
+function sameButton(list, was) {
+  const item = (b) => b.closest("[data-id]")?.dataset.id;
+  return was.matches("button") && [...list?.querySelectorAll("button") ?? []].find((b) => b.className === was.className && b.textContent === was.textContent && item(b) === item(was));
+}
+
 // Both drawn anew on every render of the tab's, and put in only where something they show changed; nothing redraws
 // under a field being typed in but what the user did there.
 let queueDrawn = "";
 function drawQueue(force = false) {
   const focus = document.activeElement, at = [focus?.selectionStart, focus?.selectionEnd];
-  if (!force && focus?.matches?.("textarea") && (overlay.contains(focus) || queueRoot.contains(focus))) return;
+  if (!force && focus?.matches?.("textarea, .q-when") && (overlay.contains(focus) || queueRoot.contains(focus))) return;
   if (force) queued = queueItems();
   Q.sel = Queueview.inHand(queueNow())?.id ?? null; // what is in hand stays so, whatever comes to stand above it
   const atHomeQueue = atHome() && homeProject === Queueview.QUEUE && queueRoot.isConnected, shown = `${Queueview.shownOf(queueNow())}${Q.open}${atHomeQueue}`;
   if (!force && shown === queueDrawn) return;
   queueDrawn = shown;
+  Q.unfolded = (overlay.querySelector(".q-away") ?? document.querySelector<HTMLDetailsElement>(".q-away"))?.open ?? Q.unfolded;
   // the keyboard stays with the list it was in, whatever of it was redrawn
   const inside = Q.open && overlay.contains(focus) ? () => overlay.querySelector(".qc") : queueRoot.contains(focus) ? () => queueRoot : null;
   if (atHomeQueue) drawQueueIn(queueRoot);
   drawOverlay();
   if (inside && document.activeElement !== focus) {
     // a field typed in while the hub's answer about an item came goes on: the next letters are the list's keys else
-    if (focus.isConnected && focus.matches(".q-field")) focus.focus(), focus.setSelectionRange(...at);
-    else inside()?.focus();
+    if (focus.isConnected && focus.matches("textarea.q-field")) focus.focus(), focus.setSelectionRange(...at);
+    else if (focus.isConnected && focus.matches(".q-when")) focus.focus();
+    else ((!force && sameButton(inside(), focus)) || inside())?.focus(); // by an act of yours, the keyboard goes on to the list
   }
   document.querySelectorAll(":is(.q-drow, .q-card).current").forEach((r) => r.scrollIntoView({ block: "nearest" }));
 }
@@ -3413,7 +3480,7 @@ let screen = null; // "rail", "session" or "pages"; null until the tab is at pho
 let paged = null; // the page over the screens: { unit, url, title }
 
 // The step of history the phone is at, which the back gesture comes back to.
-const step = () => ({ screen, unit: current, page: paged });
+const step = () => ({ screen, unit: current, page: paged, queue: Q.open });
 
 function showScreen(to) {
   if (!screen) return; // the tab is starting, and startPhone says where
@@ -3440,6 +3507,7 @@ function openOnPhone(U, url, title) {
 addEventListener("popstate", (e) => {
   if (!phone()) return;
   const was = e.state ?? {};
+  if (Q.open !== !!was.queue) was.queue ? openQueue({ stepped: true }) : closeQueue({ stepped: true });
   if (was.unit && was.unit !== current && unit(was.unit)) {
     enter(was.unit);
     if (!unit(was.unit).number) apply();
@@ -3462,7 +3530,7 @@ function drawPhone() {
 
 function drawTabs() {
   const u = unit(current), bar = Phone.barOf(state.units, u, current);
-  for (const b of $("tabs").querySelectorAll("button")) {
+  for (const b of $("tabs").querySelectorAll("[data-screen]")) {
     if (b.dataset.screen === screen) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
     if (b.dataset.screen !== "rail") b.disabled = bar.none;
@@ -3472,7 +3540,8 @@ function drawTabs() {
   session.querySelector(".mark").replaceWith(markNow(u));
   session.querySelector(".label").textContent = bar.label;
   session.title = bar.title;
-  $("tabs").querySelector(".count").textContent = `${bar.pages}`;
+  $("tabs").querySelector('[data-screen="pages"] .count').textContent = `${bar.pages}`;
+  $("queue-tab").querySelector(".count").textContent = `${Queue.waiting(queued, Q.project).length || ""}`;
 }
 
 // A page's title as its line on the session page says it, where the page is loaded and lists it; else the hub's.
@@ -3517,7 +3586,8 @@ function stepPage(by) {
   drawPhone();
 }
 
-for (const b of $("tabs").querySelectorAll("button")) b.onclick = () => showScreen(b.dataset.screen);
+for (const b of $("tabs").querySelectorAll("[data-screen]")) b.onclick = () => showScreen(b.dataset.screen);
+$("queue-tab").onclick = () => openQueue();
 $("page").querySelector(".shut").onclick = () => history.back();
 $("page").querySelector(".back").onclick = () => stepPage(-1);
 $("page").querySelector(".next").onclick = () => stepPage(1);

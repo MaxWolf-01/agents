@@ -1788,6 +1788,9 @@ def the_queue(w: World) -> None:
     v.evaluate(f"{BOX}?.querySelector('textarea')?.focus()")  # as the unit's box does once its page has loaded
     check("...which it keeps from what takes focus under it", "qc", v.evaluate("document.activeElement.className"))
     v.locator("#queue-overlay .q-card.current .q-btn", has_text="let go").focus()
+    judgments({**judged, f"{ANSWERING}/Q1": {**judged[f"{ANSWERING}/Q1"], "why": "Judged meanwhile."}})
+    v.locator("#queue-overlay", has_text="Judged meanwhile.").wait_for(timeout=10000)
+    check("the list drawn anew leaves the keyboard on the button it was on", (True, first), (v.evaluate("document.activeElement.matches('.q-btn') && document.activeElement.textContent.includes('let go')"), hand()))
     held = []
     v.route("**/api/queue", held.append)
     v.keyboard.press("Enter")
@@ -1804,6 +1807,26 @@ def the_queue(w: World) -> None:
     v.keyboard.press("Escape")
     v.keyboard.press("u")
     settles("esc leaves the field for the list, whose u brings the last let go back in hand", (first, 2), lambda: (hand(), cards()))
+
+    # put off to a time typed
+    v.keyboard.press("l")
+    v.locator("#queue-overlay .q-stop").nth(4).wait_for()
+    v.keyboard.press("t")
+    when = v.locator("#queue-overlay .q-when")
+    settles("l and t go to the field for any other time", True, lambda: when.evaluate("(field) => field === document.activeElement"))
+    when.fill("2030-01-02T10:30")
+    judgments({**judged, f"{ANSWERING}/Q1": {**judged[f"{ANSWERING}/Q1"], "why": "Judged once more."}})
+    v.wait_for_function(f"wc.state.judged[{json.dumps(f'{ANSWERING}/Q1')}].why === 'Judged once more.'", timeout=10000)
+    when.press("Enter")
+    off = lambda: v.locator("#queue-overlay .q-gone > span").all_text_contents()
+    settles("...whose time puts it off, though a judgment came meanwhile, the keyboard on the list", (1, second, "qc", True),
+            lambda: (cards(), hand(), v.evaluate("document.activeElement.className"), bool(re.search(r"^Which layout does the picker take\? until .*(2 Jan|Jan 2).* 10:30$", (off() or [""])[0]))))
+    v.locator("#queue-overlay .q-away summary").click()
+    v.keyboard.press("p")
+    v.keyboard.press("p")
+    v.locator("#queue-overlay .q-gone button").click()  # in sight only where what is off the list stayed unfolded
+    settles("what is off the list stays unfolded over a redraw, and take back puts the one beside it in hand", (first, 2), lambda: (hand(), cards()))
+    judgments(judged)
 
     # files into its field
     field, png = v.locator("#queue-overlay .q-field"), b"\x89PNG"  # under names no image has: an image's path goes into a pane as a paste of its own
@@ -1844,6 +1867,30 @@ def the_queue(w: World) -> None:
     v.keyboard.up("Control")
     settles("ctrl+enter held a moment too long types the answer into the session's pane once, the keyboard back on the list", (1, "qc", "Q1: b see <a.pdf> <b.pdf> <c.pdf> <d.pdf> and"),
             lambda: (w.posted("type"), v.evaluate("document.activeElement.className"), dropped_into(w, re.sub(r"\x1b\[20[01]~|\r", "", p.arrived().decode()))[0]))
+
+    # done, said in the pane, and taken back
+    rows = lambda: v.locator("#queue-overlay .q-drow").count()
+    v.locator("#queue-overlay .q-drow", has_text=first).click()
+    v.keyboard.press("r")
+    v.keyboard.type("the second it is")
+    v.keyboard.press("Escape")
+    v.route("**/api/queue", lambda r: r.fulfill(status=409, json={"error": "the session is blocked in its terminal"}))
+    v.keyboard.press("o")
+    settles("done that the hub refuses is back in hand, the reason said and its word still in the field", (2, True, "the second it is", "not done: the session is blocked in its terminal"),
+            lambda: (rows(), v.locator("#queue-overlay .q-drow.current", has_text=first).count() == 1, field.input_value(), v.locator("#queue-overlay .q-said.bad:not([role])").text_content()))
+    v.unroute("**/api/queue")
+    before = len(p.arrived())
+    with v.expect_response("**/api/queue"):  # which the hub gives once the pane took the words: until then it refuses another act
+        v.keyboard.press("o")
+    settles("done takes it off the list, its word in the session's pane", (1, True), lambda: (rows(), b"Q1: done, the second it is" in p.arrived()[before:]))
+    with v.expect_response("**/api/queue"):
+        v.keyboard.press("u")
+    settles("taken back, the session is told so", (2, True), lambda: (rows(), b"Q1: not done after all" in p.arrived()[before:]))
+    ran = subprocess.run([BIN / "container-hub", "act", f"{ANSWERING}/Q1", "skip"], capture_output=True, text=True, timeout=120, env={**w.env, "CONTAINER_HUB_SOCKET": str(w.scratch / "hub.sock")})
+    check("container-hub act makes the same call from a shell", (0, ""), (ran.returncode, ran.stderr))
+    v.keyboard.press("u")
+    settles("...which the open list takes back", {}, lambda: v.evaluate("fetch('/api/hub').then((r) => r.json()).then((hub) => Object.fromEntries(Object.entries(hub.queue).filter(([, mark]) => mark.act)))"))
+
     v.keyboard.press("Escape")
     settles("esc puts it away", 0, lambda: v.locator("#queue-overlay.on").count())
 
@@ -2984,6 +3031,30 @@ def on_the_phone(w: World) -> None:
         for back, where in (("the page", ["pages", False]), ("the pages", ["session", False]), ("the session page", ["rail", False])):
             ph.go_back()
             settles(f"the back gesture leaves {back}", where, shows)
+
+        record = w.agent / "sessions" / ANSWERING / "turns" / "01.md"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(QUEUE_RECORD.format(todo="Upload the raw logs"))
+        (w.scratch / "judgments.json").write_text(json.dumps({f"{ANSWERING}/{h}": {"urgent": 3, "important": 3, "why": "", "step": ""} for h in ("Q1", "A1")}))
+        tab, cards, shown = ph.locator("#queue-tab"), ph.locator("#queue-overlay .q-card"), lambda: ph.locator("#queue-overlay.on").count()
+        fits = lambda: ph.evaluate("document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#queue-overlay :is(.q-acts, .q-time) > *')].every((e) => e.getBoundingClientRect().right <= innerWidth)")
+        settles("the bar counts what waits on you", "2", tab.locator(".count").text_content)
+        tab.tap()
+        settles("...whose tab opens the list, nothing wider than the screen", (1, 2, True), lambda: (shown(), cards.count(), fits()))
+        ph.locator("#queue-overlay .q-btn", has_text="later").tap()
+        ph.locator("#queue-overlay .q-stop").nth(4).wait_for()
+        check("...the times to put an item off to neither", True, fits())
+        ph.locator("#queue-overlay .q-stop", has_text="tomorrow").tap()
+        settles("a tap on one puts it off", 1, cards.count)
+        ph.go_back()
+        settles("the back gesture closes the list", (0, ["rail", False]), lambda: (shown(), shows()))
+        tab.tap()
+        ph.locator("#queue-overlay .q-btn", has_text="switch in").tap()
+        settles("switch in goes to the session", (0, ["session", False]), lambda: (shown(), shows()))
+        ph.go_back()
+        settles("...and back is the list again", 1, shown)
+        ph.locator("#queue-overlay .qc-close").tap()
+        settles("...which its close button closes", (0, ["rail", False]), lambda: (shown(), shows()))
 
         ph.goto(f"{w.origin}/u/{ORCHESTRATOR}#{w.mids['csv-import']}")
         ph.wait_for_function("window.wc && document.body.dataset.screen", timeout=30000)

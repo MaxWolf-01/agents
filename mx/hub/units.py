@@ -26,7 +26,7 @@ from .owner import Owner, copy_mark, copy_page
 from .panes import Panes, in_panes
 from .handoff import Handoff
 from .starts import Starts
-from .queue import Queue
+from .queue import Queue, signed
 
 
 NOTHING_SAID = {"questions": 0, "todos": 0, "recorded": 0, "status_line": "", "asks": []}
@@ -327,9 +327,9 @@ class Units:
                               "href": self.page_reader.href(self.page_reader.ticket_path(ticket.split()[0]), session.root, session.directory)})
             named = getattr(item, "named", None)
             detail = getattr(item, "detail", "") or (named.detail if named and not hasattr(item, "detail") else "")
-            return {"handle": item.handle, "kind": kind,
-                    "written": turn.written.timestamp() if turn.written else 0,
-                    "headline": self.page_reader.inline(item.headline), "detail": self.page_reader.inline(detail),
+            written, headline = turn.written.timestamp() if turn.written else 0, self.page_reader.inline(item.headline)
+            return {"handle": item.handle, "kind": kind, "written": written, "headline": headline,
+                    "sig": signed(headline, [o.letter for o in getattr(item, "options", ())], written), "detail": self.page_reader.inline(detail),
                     "recap": self.page_reader.block(item.recap) if getattr(item, "recap", "") else "",
                     "unblocks": self.page_reader.inline(getattr(item, "unblocks", "")),
                     "options": [{"letter": o.letter, "text": self.page_reader.inline(o.text)} for o in getattr(item, "options", ())],

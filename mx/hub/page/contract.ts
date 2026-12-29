@@ -42,6 +42,8 @@ export interface Ask {
   kind: string;
   written: number;
   headline: string;
+  /** The item as it stands, as its host signs it. */
+  sig: string;
   detail: string;
   recap: string;
   unblocks: string;
@@ -191,20 +193,31 @@ export interface LifeItem {
   source: string;
   title: string;
   detail?: string;
+  /** An appointment's start, which has no sig; `due` a deadline. */
   at?: number;
-  due?: number;
+  due?: number | null;
+  sig?: string;
 }
 export interface Life {
   items: LifeItem[];
   failed: { source: string; why: string }[];
 }
-/** The user's mark on an item, which holds while the item is as `sig` has it. */
+export type Act = "skip" | "later" | "done" | "let-go" | "place" | "take-back";
+/** What the acts left of an item, which holds while the item is as `sig` has it, its act until `until` where it has one. */
 export interface Mark {
   sig?: string;
-  dismissed?: boolean;
+  act?: Exclude<Act, "place" | "take-back">;
+  until?: number;
+  /** What was said with "done". */
+  word?: string;
   /** Urgent, important; null where its judgment has it. */
   place?: Place | null;
   at?: number;
+}
+/** A time an item is put off to by name (GET /api/later), null for one that has begun. */
+export interface LaterTime {
+  name: string;
+  until: number | null;
 }
 export type Place = [urgent: number, important: number];
 /** How urgent and how important an item is, each 0 to 3, why, and a first small step into it. */

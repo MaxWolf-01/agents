@@ -8,12 +8,13 @@ const page = (id: string, over: Partial<Listed> = {}): Listed => ({ id, url: `/f
 const over = { unit: "a", url: "/f/p.html", title: "p" };
 
 test("the phone starts at the rail, or at the address's unit with the page it names a step over it; a reload stays", () => {
-  expect(startsAt(null, "a", false, null)).toEqual([{ screen: "rail", unit: "a", page: null }]);
-  expect(startsAt(null, "a", true, over)).toEqual([{ screen: "session", unit: "a", page: null }, { screen: "session", unit: "a", page: over }]);
-  expect(startsAt(null, null, true, null)).toEqual([{ screen: "rail", unit: null, page: null }]);
-  const kept = { screen: "pages" as const, unit: "a", page: over };
+  expect(startsAt(null, "a", false, null)).toEqual([{ screen: "rail", unit: "a", page: null, queue: false }]);
+  expect(startsAt(null, "a", true, over)).toEqual([{ screen: "session", unit: "a", page: null, queue: false }, { screen: "session", unit: "a", page: over, queue: false }]);
+  expect(startsAt(null, null, true, null)).toEqual([{ screen: "rail", unit: null, page: null, queue: false }]);
+  const kept = { screen: "pages" as const, unit: "a", page: over, queue: false };
   expect(startsAt(kept, "a", false, null)).toEqual([kept]);
-  expect(startsAt(kept, "b", true, null)).toEqual([{ screen: "session", unit: "b", page: null }]);
+  expect(startsAt({ ...kept, queue: true }, "a", false, null)).toEqual([kept]); // what waits on you is closed after a reload
+  expect(startsAt(kept, "b", true, null)).toEqual([{ screen: "session", unit: "b", page: null, queue: false }]);
 });
 
 test("a page over the screens steps round the unit's pages that can be framed", () => {

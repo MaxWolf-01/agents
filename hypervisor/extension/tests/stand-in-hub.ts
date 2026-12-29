@@ -1,5 +1,6 @@
 // A stand-in for the container hub: it answers on a unix socket as the real one does (dotfiles, bin/container-hub).
 
+import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -28,7 +29,10 @@ export async function standInHub(t: TestContext, answers: Record<string, object>
 		const body: Buffer[] = [];
 		request.on("data", (chunk: Buffer) => body.push(chunk));
 		request.on("end", () => {
-			if (request.method === "POST") posted.push({ path: request.url!, ...JSON.parse(Buffer.concat(body).toString()) });
+			if (request.method === "POST") {
+				assert.equal(request.headers["x-hub-token"], (answers["/api/token"] as { token: string }).token);
+				posted.push({ path: request.url!, ...JSON.parse(Buffer.concat(body).toString()) });
+			}
 			response.writeHead(!said ? 502 : "error" in said ? 409 : 200, { "Content-Type": "application/json" });
 			response.end(JSON.stringify(said ?? { error: "silent" }));
 		});
@@ -39,7 +43,7 @@ export async function standInHub(t: TestContext, answers: Record<string, object>
 		server.close();
 		rmSync(dir, { recursive: true, force: true });
 	});
-	const [waiting, judge] = queueTools({ socket }, store, clock);
+	const [waiting, judge, act, tellTalk] = queueTools({ socket }, store, clock);
 	const call = (tool: typeof waiting, params: object) => tool.execute("call", params as never, undefined, undefined, undefined as never).then(resultText);
 	return {
 		config: { socket },
@@ -51,6 +55,8 @@ export async function standInHub(t: TestContext, answers: Record<string, object>
 		tell: (type: string, address = "/events") => at(address).forEach((stream) => stream.write(`data: ${JSON.stringify({ type })}\n\n`)),
 		hangUp: (address = "/events") => at(address).forEach((stream) => stream.end()),
 		waiting: (params = {}) => call(waiting, params),
+		act: (params: object) => call(act, params),
+		tellTalk: (params: object) => call(tellTalk, params),
 		judge: (...judgments: object[]) => call(judge, { judgments }),
 		file: () => JSON.parse(readFileSync(path.join(store, "judgments.json"), "utf8")) as Record<string, Record<string, unknown>>,
 	};

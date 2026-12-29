@@ -107,6 +107,18 @@ kill -9 "$(sed -n 's/^pid=//p' "$JOB_STATE_DIR/jt-quiet/meta")"
 "$job" wait jt-quiet >/dev/null
 check "a runner killed without a status line waits to 4" 4 $?
 
+# --- under a slice, whose systemd-run would put in its own environment's words for a command's ${x} and $$
+
+manager=(env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="/run/user/$UID" JOB_SLICE=jobtest.slice)
+if "${manager[@]}" systemd-run --user --scope --quiet --collect -- true 2>/dev/null; then
+    check "a command under a slice reaches its shell as it was written" \
+        "in the slice: inner, 1 pid" \
+        "$("${manager[@]}" "$job" call jt-slice --no-window -- bash -c \
+            'x=inner; [[ $(</proc/self/cgroup) != */jobtest.slice/* ]] || printf "in the slice: "; [ "$$" = "$BASHPID" ] && echo "${x}, 1 pid"' 2>&1)"
+else
+    skipped "a command under a slice" "no user systemd manager here"
+fi
+
 # --- a caller kept off the server its jobs go to, as a dispatched worker is
 
 # A bare tmux command of the job's, a kill-server among them, reaches the caller's own server, never the one its session

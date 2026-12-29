@@ -1,7 +1,8 @@
 // What waits on you, drawn in the home under its first entry and over any view (ctrl+alt+space): the few to start now, or the matrix to plan on.
 import { icon, QUEUE_ICONS } from "./icons.ts";
 import type { Whole } from "./reading.ts";
-import { agoWords, answerOf, appointments, dayTime, gradeWords, lifeName, nextOf, QUADRANTS, quadrantOf, typeable, untilWords, waiting, whenWords, type Item, type QueueDo } from "./queue.ts";
+import { agoWords, answerOf, appointments, atWords, AWAY, awayWords, dayTime, gradeWords, lifeName, likely, nextOf, pastDeadline, QUADRANTS, quadrantOf, stopName, stopWords, typeable, untilWords, waiting,
+  whenWords, type Item, type Later, type QueueDo } from "./queue.ts";
 import { mark } from "./sessions.ts";
 import { type El, h, kept, plain } from "./view.ts";
 
@@ -14,7 +15,10 @@ export interface Queue {
   project: string;
   /** The item in hand, or the list's first where it is not in it (`inHand`). */
   hand: string | null;
-  /** What was typed into its session's pane, and why the hub refused, each by the item. */
+  /** The item being put off, and whether what is off the list is unfolded. */
+  later: Later | null;
+  unfolded: boolean;
+  /** What was typed into its session's pane, and what the hub refused and why, each by the item. */
   sent: ReadonlyMap<string, { at: number; text: string }>;
   failed: ReadonlyMap<string, string>;
   current: string | null;
@@ -32,7 +36,7 @@ const cap = (key: string): Part => h("kbd", { className: "q-k", textContent: key
 const line = (textContent: string, className = "q-said", title?: string): Part => h("p", { className, textContent, ...(title && { title }) });
 const glyph = (name: keyof typeof QUEUE_ICONS): Part => icon(QUEUE_ICONS[name], "i");
 const button = (name: keyof typeof QUEUE_ICONS, label: string, title: string, does: QueueDo, className = "", key?: string): Part =>
-  h("button", { className: `q-btn ${className}`, title, do: does }, glyph(name), h("span", { textContent: label }), ...(key ? [cap(key)] : []));
+  h("button", { className: `q-btn ${className}`, title, do: does }, glyph(name), ...(label ? [h("span", { textContent: label })] : []), ...(key ? [cap(key)] : []));
 
 function markOf(q: Queue, i: Item): Part {
   const drawn = i.u ? mark(i.u, q.current) : h("span", { className: "mark", dataset: { life: i.source! } });
@@ -46,8 +50,8 @@ const KINDS: Record<string, string> = { question: "question", todo: "to do" };
 const head = (q: Queue, i: Item): Part[] => [line(kept([i.kind === "life" ? i.context : i.project, KINDS[i.kind], whenWords(i, q.now)]).join(" · "), "q"),
   h("h3", { className: "q-head", innerHTML: i.title }), ...judged(i)];
 
-/** What it asks, its recap and the artefacts it leans on as its session page shows them, its options, a field typed straight into its
- * session's pane, and its actions. The field, whose words outlive a redraw, is the shell's to put in the slot. */
+/** What it asks, its recap and the artefacts it leans on as its session page shows them, its options, a field whose words go into
+ * its session's pane, or with "done", and its actions. The fields, whose words outlive a redraw, and the file picker are the shell's to put in the slots. */
 function answer(q: Queue, i: Item): Part {
   const can = typeable(i), life = i.kind === "life", sent = q.sent.get(i.id), failed = q.failed.get(i.id);
   return h("div", { className: "q-answer" }, ...kept<Part>([
@@ -56,16 +60,33 @@ function answer(q: Queue, i: Item): Part {
       h("span", {}, glyph("open")), h("span", { textContent: l.text }), ...(n ? [] : [cap("v")])))),
     i.options?.length && h("div", { className: "q-options" }, ...i.options.map((o) => h<QueueDo>("button", { className: "q-opt", do: { option: i.id, letter: o.letter },
       title: `puts "${answerOf(i, o.letter)}" in the field, for your words after it; ctrl+enter sends it` }, h("b", { textContent: o.letter }), h("span", { innerHTML: o.text })))),
-    can && h("slot", { dataset: { field: i.id } }), !can && !life && line("The session is at work: its pane takes words once its turn ends."),
-    sent && line(`sent ${q.now - sent.at < 60 ? "just now" : `${agoWords(sent.at, q.now)} ago`}: ${sent.text}`), failed && line(`not sent: ${failed}`, "q-said bad"),
-    h("div", { className: "q-acts" }, ...kept([
+    h("slot", { dataset: { field: i.id } }), can && h("slot", { dataset: { files: i.id } }), !can && !life && line("The session is at work: it takes an answer once its turn ends."),
+    sent && line(`sent ${q.now - sent.at < 60 ? "just now" : `${agoWords(sent.at, q.now)} ago`}: ${sent.text}`), failed && line(failed, "q-said bad"),
+    ...(q.later?.id === i.id ? times(q.later, i, q.now) : [h<QueueDo>("div", { className: "q-acts" }, ...kept([
       can && button("send", "send", "types what the field holds into the session's pane, and presses Enter", { send: i.id }, "solid", "ctrl+enter"),
       can && button("attach", "upload", "a file from this device, which goes into the field as the path the hub saved it under", { upload: i.id }),
-      can && i.kind === "todo" && button("done", "done", `tells the session it is done: types "${answerOf(i, "done")}"`, { done: i.id }, "", "o"),
+      button("done", "done", life ? "off the list, what the field holds kept as a word on it; lifelog keeps it as pending"
+        : `tells the session: types "${answerOf(i, "done")}" and what the field holds after it`, { done: i.id }, "", "o"),
+      button("skip", "skip", "to the foot of the list, for this sitting", { skip: i.id }, "", "s"),
+      button("later", "later", "off the list until a time you pick, or until it changes", { later: i.id }, "", "l"),
       !life && button("enter", "switch in", "into the session: its page, and its box to type in", { enter: i.id }, "", "enter"),
       !life && button("pane", "pane", "moves your terminal to the session's tmux pane", { pane: i.id }, "ghost", "g"),
-      button("x", "let go", `off the list until it changes${life ? "" : "; the session is not told"}`, { letGo: i.id }, "ghost", "x")])),
+      button("x", "let go", `off the list until it changes${life ? "" : "; the session is not told"}`, { letGo: i.id }, "ghost", "x")]))]),
   ]));
+}
+/** The times to put it off to, as stops on one line in the place of its buttons. */
+function times({ times, other, late }: Later, i: Item, now: number): Part[] {
+  const marked = likely(i, times, now);
+  return kept([
+    h("div", { className: "q-time", role: "group", ariaLabel: "until when" }, ...times.map(({ name, until }, n) => {
+      const tooLate = !!until && pastDeadline(i, until, now);
+      return h<QueueDo>("button", { className: kept(["q-stop", n === marked && "likely", tooLate && "late"]).join(" "), disabled: !until, do: { putOff: i.id, until: until ?? 0 },
+        title: until ? `off the list until ${atWords(until, now)}${tooLate ? `, after its deadline, ${atWords(i.due!, now)}` : ""}` : "it has begun" },
+      h("b", { textContent: n + 1 }), h("span", {}, stopName(name), ...(n === marked ? [cap("l")] : [])), h("small", { textContent: !until ? "now" : tooLate ? "too late" : stopWords(until, now) }));
+    }), button("date", "", "any other time", { otherTime: i.id }, "ghost", "t"), button("back", "", "leaves it as it is", { closeLater: i.id }, "ghost", "esc")),
+    other && h("div", { className: "q-acts" }, h("slot", { dataset: { when: i.id } }), button("later", "put off", "off the list until then", { typedTime: i.id }, "", "enter")),
+    late && h("p", { className: "q-said bad", role: "alert" }, `${atWords(late, now)} is after its deadline, ${atWords(i.due!, now)}. `,
+      button("later", "put off all the same", "off the list until then, past its deadline", { putOff: i.id, until: late }, "", "enter"))]);
 }
 
 function unread({ life, judgedFailed }: Queue["read"]): Part[] {
@@ -87,13 +108,13 @@ function nextView(q: Queue): Part[] {
     ...(ahead.length ? [h<QueueDo>("div", { className: "q-appts" }, ...ahead.map((a) => h("span", { className: "q-appt", title: `${a.detail}, ${untilWords(a.at!, q.now)}` },
       h("b", { className: "v-num", textContent: dayTime(a.at!, q.now) }), h("span", { textContent: a.title }))))] : []), ...unread(q.read),
     next.length ? h("div", { className: "q-cards" }, ...next.map(card))
-      : line(list.length ? "Nothing judged is worth starting now. The plan holds the rest: place an item there to bring it here." : "Nothing waits on you.", "q-empty")];
+      : line(list.length ? "Nothing judged is worth starting now. The plan holds the rest: place an item there to bring it here." : "Nothing waits on you.", "q-empty"), ...awayLine(q)];
 }
 
 /** Every item on the matrix, the unjudged apart, the item in hand beside them. An element with a `data-drop` takes a row dragged onto it to
  * that quadrant, or out of every one. */
 function planView(q: Queue): Part[] {
-  const list = waiting(q.all, q.project), hand = inHand(q), unjudged = list.filter((i) => !i.place), gone = q.all.filter((i) => i.dismissed);
+  const list = waiting(q.all, q.project), hand = inHand(q), unjudged = list.filter((i) => !i.place);
   // a div, not a button: Chromium starts no drag from a button
   const row = (i: Item) => h<QueueDo>("div", { role: "button", className: kept(["q-drow", i === hand && "current", q.sent.has(i.id) && "sent"]).join(" "), draggable: true, dataset: { id: i.id }, title: gradeWords(i), do: { hand: i.id } },
     markOf(q, i), h("span", { className: "q-title", innerHTML: i.title }), ...(i === hand ? [cap("j k")] : []),
@@ -107,12 +128,20 @@ function planView(q: Queue): Part[] {
       h("div", { className: "qd-grid" }, ...QUADRANTS.map(({ name, hint }, n) => held("qd-q", String(n), `${hint}. Drag an item here, or ${n + 1} moves the highlighted one`, name, String(n + 1), list.filter((i) => quadrantOf(i.place) === n)))),
       ...(unjudged.length ? [held("qd-unjudged", "", "what no judgment places yet: 1 to 4 places the highlighted one", "not judged", null, unjudged)] : [])),
     h("div", { className: "q-hand" }, ...(hand ? [...head(q, hand), answer(q, hand)] : [line("Nothing waits on you.", "q-empty")]),
-      ...(gone.length ? [h<QueueDo>("details", { className: "q-dismissed" }, h("summary", { className: "q", textContent: `${gone.length} let go`, title: "what you let go; each comes back on its own once it changes" }),
-        ...gone.map((i) => h<QueueDo>("div", { className: "q-gone" }, h("span", { innerHTML: i.title }), button("undo", "back", "back on the list", { back: i.id }, "ghost"))))] : [])))];
+      ...awayLine(q)))];
+}
+/** What is off the list, the next to come back first, the rest by the act, the newest first. */
+function awayLine(q: Queue): Part[] {
+  const until = (i: Item) => i.until ?? Number.MAX_VALUE, away = q.all.filter((i) => i.away).sort((a, b) => until(a) - until(b) || b.actedAt - a.actedAt);
+  const counts = Object.entries(AWAY).flatMap(([act, words]) => { const n = away.filter((i) => i.act === act).length; return n ? [`${n} ${words}`] : []; });
+  return away.length ? [h<QueueDo>("details", { className: "q-away", open: q.unfolded },
+    h("summary", { className: "q", textContent: counts.join(", "), title: "off the list: each comes back at its time, or once it changes" }),
+    ...away.map((i) => h<QueueDo>("div", { className: "q-gone" }, h("span", {}, h("span", { innerHTML: i.title }), h("span", { className: "q", textContent: ` ${awayWords(i, q.now)}` })),
+      button("undo", "take back", "on the list again; a session told it is done is told it is not", { back: i.id }, "ghost"))))] : [];
 }
 /** Each project and source with something waiting, where there are several: a click shows it alone, or every one again. */
 function filter(q: Queue): Part[] {
-  const live = q.all.filter((i) => !i.dismissed), projects = [...new Set(live.map((i) => i.project))].sort();
+  const live = q.all.filter((i) => !i.away), projects = [...new Set(live.map((i) => i.project))].sort();
   return projects.length < 2 ? [] : [h("div", { className: "q-controls" }, ...projects.map((p) => {
     const on = q.project === p;
     return h<QueueDo>("button", { className: `q-pill${on ? " on" : ""}`, title: on ? "every project and source again" : `only what ${p} holds`, do: { project: on ? "" : p } },
@@ -123,7 +152,7 @@ export const queueView = (q: Queue): Part[] => (q.view === "plan" ? planView(q) 
 
 /** What is picked on the home where the queue is, which no repo is named. */
 export const QUEUE = "\u0000queue";
-/** The home's first entry, there while anything waits, an item let go or an appointment included. */
+/** The home's first entry, there while anything waits, an item off the list or an appointment included. */
 export function queueEntry(q: Pick<Queue, "all" | "read" | "now">, picked: boolean): El<{ pick: string }>[] {
   if (!holds(q)) return [];
   const list = waiting(q.all), next = nextOf(list).length;
@@ -133,5 +162,5 @@ export function queueEntry(q: Pick<Queue, "all" | "read" | "now">, picked: boole
 }
 export const holds = (q: Pick<Queue, "all" | "read" | "now">): boolean => q.all.length > 0 || appointments(q.read, q.now).length > 0;
 /** What of the list and what is said of it shows, to redraw only where that changed. */
-export const shownOf = (q: Queue): string => JSON.stringify([q.all.map((i) => [i.id, i.sig, i.dismissed, i.place, i.judgment, i.u?.state]), appointments(q.read, q.now).map((a) => a.id), q.read.life.failed,
-  q.read.judgedFailed, q.hand, q.view, q.project, [...q.sent.keys()], [...q.failed], Math.floor(q.now / 60)]);
+export const shownOf = (q: Queue): string => JSON.stringify([q.all.map((i) => [i.id, i.sig, i.act, i.until, i.word, i.place, i.judgment, i.u?.state]), appointments(q.read, q.now).map((a) => a.id), q.read.life.failed,
+  q.read.judgedFailed, q.hand, q.view, q.project, [...q.sent.keys()], [...q.failed], q.later?.id, Math.floor(q.now / 60)]);
