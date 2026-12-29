@@ -20,7 +20,7 @@ For a thing with no existing page to live inside, such as an entirely new top-le
 
 ### 1. State the question and pick N
 
-N is the number of rival whole designs the question holds, with no fixed count, two or ten or more, since the reader cycles through them on the switcher.
+N is the number of rival whole designs the question holds: two, or ten or more.
 
 Write the plan in one line (how many variants of what, on which route), in the prototype's location or a top-of-file comment.
 
@@ -30,7 +30,7 @@ Variants are **structurally different**: in layout, information hierarchy and pr
 
 Two more tests every variant passes before it is offered for a pick:
 
-- **Different at rest.** Loaded and left untouched, each variant differs on what a reader sees first, before anything is opened, hovered or expanded. Variants that part ways only once something is opened read as one design, and the pick never happens.
+- **Different at rest.** Loaded and left untouched, each variant differs on what a reader sees first, before anything is opened, hovered or expanded.
 - **Whole.** Each variant is a complete design that could ship as it stands. Where the question has independent axes (where a panel sits, how its rows read), each variant commits to one answer on every axis, so the user never assembles a design to pick one. The axes may also be exposed beside the wholes (step 4) where that helps the user see more variations or try a combination of their own; the pick is still offered from the wholes.
 
 ### 3. Wire them together
@@ -39,20 +39,18 @@ One switcher component on the route reads `?variant=` and renders that variant w
 
 ### 4. Build the floating switcher
 
-A small fixed-position bar at the bottom-centre of the screen with three pieces, plus the axis controls below where they are exposed:
+A small fixed-position bar at the bottom-centre of the screen.
 
-- **Left arrow**: cycles to the previous variant (wraps around).
-- **Variant label**: the current variant's key, and its name where it exports one, e.g. `B: Sidebar layout`.
-- **Right arrow**: cycles forward (wraps around).
+A left and a right arrow that cycle through the variants, wrapping around, and between them the current variant's key, with its name where it exports one, e.g. `B: Sidebar layout`.
 
 Behaviour:
 
-- Clicking an arrow updates the URL search param so the variant is shareable and reload-stable.
+- Clicking an arrow updates the URL search param.
 - Keyboard: `←` and `→` also cycle, except while an `<input>`, `<textarea>` or `[contenteditable]` has focus.
 - Visually distinct from the page (a high-contrast pill, a subtle shadow), so nobody takes it for part of the design being judged.
-- Hidden in production builds: gate on `process.env.NODE_ENV !== 'production'` or an equivalent check, so a stray prototype merge can't ship the bar to users.
+- Hidden in production builds: gate on `process.env.NODE_ENV !== 'production'` or an equivalent check.
 
-Where the axes are exposed beside the wholes (step 2), the bar also carries one control per axis, each kept in its own search param beside `?variant=` (e.g. `?variant=B&panel=left`) so a combination is shareable and reload-stable too. Cycling to a variant resets every axis to that variant's answers.
+Where the axes are exposed beside the wholes (step 2), the bar also carries one control per axis, each kept in its own search param beside `?variant=` (e.g. `?variant=B&panel=left`). Cycling to a variant resets every axis to that variant's answers.
 
 ### 5. Hand it over
 
@@ -60,15 +58,11 @@ Give the user the URL and the `?variant=` keys. The useful feedback is usually *
 
 ### 6. Capture the answer and clean up
 
-Once a variant has won, capture the answer (which variant and why) and the prototype the way the [SKILL](SKILL.md) describes, fold the winner into the real code, and move the rest out of the app tree to where rule 7 of the [SKILL](SKILL.md) moves a captured prototype:
-
-- **Sub-shape A**: fold the winner into the existing page; move the losing variants and the switcher out of the app tree.
-- **Sub-shape B**: promote the winning variant to a real route; move the throwaway route and the switcher out of the app tree.
-
-The full set of variants is kept there, not binned, for as long as the work is being built; variants and a switcher left in the app tree rot fast and confuse the next reader.
+Once a variant has won, capture the answer (which variant and why) and the prototype as rules 7 and 8 of the [SKILL](SKILL.md) say, and rewrite the winner into the real code: into the existing page (sub-shape A) or a real route (sub-shape B).
+The losing variants, the throwaway route and the switcher leave the app tree for where rule 7 puts a captured prototype, and the full set is kept there for as long as the work is being built.
 
 ## Anti-patterns
 
 - **Sharing too much code between variants.** A shared `<Header>` is fine; a shared `<Layout>` is not, since each variant has to be free to throw out the layout.
-- **Wiring variants to real mutations.** A variant that has to mutate points at a stub: the question is "what should this look like", not "does the backend work".
-- **Promoting the prototype directly to production.** Variant code was written without tests and with minimal error handling; rewrite it properly when you fold it in.
+- **Wiring variants to real mutations.** A variant that has to mutate points at a stub.
+- **Promoting the prototype directly to production.** Variant code has no tests and minimal error handling; rewrite it properly when you fold it in.
