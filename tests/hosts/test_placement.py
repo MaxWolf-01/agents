@@ -212,6 +212,23 @@ def test_a_spawn_no_host_takes_now_waits_or_is_never_placed(
     assert hosts.place(readings, account, needs) == ([], code)
 
 
+def test_a_heavy_run_goes_where_it_starts_now_and_waits_on_the_laptop_on_battery_last() -> None:
+    def says(name: str, spare: float, battery: bool = False, waits: int = 0, **said) -> Reading:
+        return r(f"agent@{name}", room=keeps(worker="2 heavy runs wait here already", next=[{}] * waits) | {"spare": spare, "battery": battery}, **said)
+
+    def order(*readings: Reading, heavy: int = 4) -> list[tuple[str, str | None]]:
+        return [(one.host, why) for one, why in hosts.takers(list(readings), "personal", (), False, heavy)]
+
+    laptop, down = says("laptop", 9, battery=True, pressure=0), r("agent@off", state="unreachable")
+    full, fuller = says("pc", 1.5, waits=1, pressure=50), says("xmg19", 0, waits=2, pressure=0)
+    free = says("tower", 4, waits=3, pressure=90)
+    assert order(laptop, down, fuller, full, free) == [
+        ("tower", None), ("pc", "1.5G is free for a heavy run, and it needs 4G"), ("xmg19", "0G is free for a heavy run, and it needs 4G"),
+        ("laptop", "it runs on battery"), ("off", "unreachable")]
+    assert hosts.place([laptop, full], "personal", (), heavy=4) == ([], WAITS)
+    assert order(r("agent@old", room=keeps())) == [("old", None)], "one whose room says nothing of heavy runs is asked as for a worker"
+
+
 def test_with_no_machines_list_a_spawn_goes_to_this_machine_while_it_has_the_memory_and_what_is_asked() -> None:
     def alone(**said) -> Reading:
         return r(hosts.here(), account=None, isolated=None, held=None, slots=None, pressure=None, **said)
@@ -288,12 +305,12 @@ def test_a_placement_prints_the_hosts_that_take_the_spawn_or_why_none_does(monke
 
     def placed(*needs: str, account: str = "personal", as_json: bool = False) -> tuple[int, str, str]:
         with pytest.raises(SystemExit) as done:
-            hosts.Place(account, needs, as_json).run()
+            hosts.Place(account, needs, as_json=as_json).run()
         return done.value.code, *capsys.readouterr()
 
     assert placed("nix")[:2] == (0, "agent@box\tisolated\n")
     code, out, _ = placed("nix", as_json=True)
-    assert code == 0 and [(one["target"], one["offers"]) for one in json.loads(out)] == [("agent@box", ["docker", "nix", "x86_64"])]
+    assert code == 0 and [(one["target"], one["offers"], one["refusal"]) for one in json.loads(out)] == [("agent@box", ["docker", "nix", "x86_64"], None)]
     code, out, said = placed("notify-send")
     assert (code, out) == (1, "") and "no host on account personal that offers notify-send" in said
     monkeypatch.setattr(hosts, "probe", lambda said, needs=(): answer(*UP, "held=6"))

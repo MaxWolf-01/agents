@@ -57,6 +57,17 @@ def test_there_is_room_where_memory_is_free_and_a_heavy_run_beside_another_leave
     assert room.no_room(here, NOW, needs, processes) == why
 
 
+@pytest.mark.parametrize(("spare", "here"), [
+    pytest.param(17.25, on(), id="what is free, less the eighth"),
+    pytest.param(17.25, on(XMG19, heavy("a", needs=30)), id="one that waits for more than there is lets it past"),
+    pytest.param(0, on(XMG19, heavy("a", needs=30), first=("dispatch-lamp-a",)), id="one that is first does not"),
+    pytest.param(0, on(XMG19, heavy("a", started=NOW - 600, holds=4), running=13), id="the threads are taken"),
+    pytest.param(0, on(waits_for_memory=26), id="memory is waited for"),
+])
+def test_a_machine_says_what_a_heavy_run_asked_for_now_would_start_with(spare: float, here: Machine) -> None:
+    assert room.spare(here, NOW) == spare
+
+
 # --- whose turn it is
 
 

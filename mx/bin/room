@@ -95,9 +95,10 @@ class List:
 
     JSON (--json), memory in GiB and times in seconds since the epoch; "of" is the worker a run belongs to, as its tmux
     session is named, or null outside one, "worker" why no worker may start now, or null where one may, and "first_worker" the same for one that is
-    first in the order, which the runs that wait hold up only where one of them is first too:
+    first in the order, which the runs that wait hold up only where one of them is first too, "spare" the most a heavy run
+    asked for now could need and start at once, 0 where it would wait whatever it needs, and "battery" whether the machine runs on one:
 
-        {"worker": str|null, "first_worker": str|null, "free": float, "most": float, "running": int, "threads": int,
+        {"worker": str|null, "first_worker": str|null, "spare": float, "battery": bool, "free": float, "most": float, "running": int, "threads": int,
          "now": [{"label", "project", "of": str|null, "needs": float, "holds": float, "since": int}],
          "next": [{"label", "project", "of": str|null, "needs": float, "since": int, "why": str}],
          "order": {"first": [str], "held": {str: str}}}
@@ -267,15 +268,25 @@ def no_room(here: Machine, at: float, needs: float, processes: int = 0) -> str |
     """Why something that needs that many GiB, and has that many processes that want to run, may not start now."""
     if here.waits_for_memory > WAITING_FOR_MEMORY:
         return f"work here waits for memory {here.waits_for_memory:.0f} % of the time"
-    coming = sum(max(0, h.needs - h.holds) for h in here.now if at - (h.started or 0) < YOUNG)
-    coming += WORKER * sum(at - since < YOUNG for since in here.workers)
-    free = max(0, here.free - coming - here.most / KEEP)
-    if free < needs:
+    if (free := unclaimed(here, at)) < needs:
         return f"{free:.1f}G is free for it, and it needs {needs:g}G"
     # Alone it starts at any load: what never asked, or belongs to somebody else, could hold it back for ever.
     if processes and here.now and here.running + processes > PER_THREAD * here.threads:
         return f"{here.running} processes want the {here.threads} threads already"
     return None
+
+
+def unclaimed(here: Machine, at: float) -> float:
+    """The GiB free for something that starts now: less the eighth that stays free, and what the young ones have yet to take."""
+    coming = sum(max(0, h.needs - h.holds) for h in here.now if at - (h.started or 0) < YOUNG)
+    coming += WORKER * sum(at - since < YOUNG for since in here.workers)
+    return max(0, here.free - coming - here.most / KEEP)
+
+
+def spare(here: Machine, at: float) -> float:
+    """The most a heavy run asked for now could need and start at once."""
+    behind = any(here.first(run) and not here.held(run) for run in here.next)
+    return 0 if behind or no_room(here, at, 0, here.threads) else unclaimed(here, at)
 
 
 def turns(here: Machine, at: float) -> tuple[str | None, dict[str, str]]:
@@ -643,7 +654,8 @@ def as_data(here: Machine, at: float) -> dict:
 
     def one(run: Heavy, **more: object) -> dict:
         return {"label": run.label, "project": run.project, "of": run.of, "needs": run.needs, **more}
-    return {"worker": no_worker(here, at), "first_worker": no_worker(here, at, first=True), "free": round(here.free, 1), "most": round(here.most, 1), "running": here.running, "threads": here.threads,
+    return {"worker": no_worker(here, at), "first_worker": no_worker(here, at, first=True),
+            "spare": round(spare(here, at), 1), "battery": here.battery, "free": round(here.free, 1), "most": round(here.most, 1), "running": here.running, "threads": here.threads,
             "now": [one(h, holds=round(h.holds, 1), since=int(h.started or 0)) for h in here.now],
             "next": [one(h, since=int(h.asked), why=why.get(h.id, "it starts")) for h in here.next],
             "order": {"first": list(mine.first), "held": dict(mine.held)}}

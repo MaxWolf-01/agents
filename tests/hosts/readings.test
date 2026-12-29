@@ -71,7 +71,8 @@ EOF
 printf '#!/bin/sh\n[ "$1" = count ] && echo "${HELD_OF:?}"\n' >"$scratch/bin/host-slots"
 printf '#!/bin/sh\necho 12\n' >"$scratch/bin/nproc"
 printf '#!/bin/sh\necho "NVIDIA GeForce GTX 1650, 0, 460, 4096"\n' >"$scratch/bin/nvidia-smi"
-chmod +x "$scratch/bin/ssh" "$scratch/bin/slow-line" "$scratch/bin/pgrep" "$scratch/bin/nproc" "$scratch/bin/nvidia-smi" "$scratch/bin/host-slots"
+printf '#!/bin/sh\nexit 4\n' >"$scratch/bin/room"  # a machine that keeps no list of heavy runs, so its slots count
+chmod +x "$scratch/bin/ssh" "$scratch/bin/room" "$scratch/bin/slow-line" "$scratch/bin/pgrep" "$scratch/bin/nproc" "$scratch/bin/nvidia-smi" "$scratch/bin/host-slots"
 # The machines, the laptop's GPU withheld, which overheats under load.
 export MACHINES_FILE="$scratch/machines.json"
 cat >"$MACHINES_FILE" <<'JSON'

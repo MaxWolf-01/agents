@@ -652,7 +652,7 @@ def test_a_move_nobody_carries_out_says_so(home: Path, machines: Callable, monke
 
 def test_the_machines_are_read_as_hosts_reads_them(listed: Callable, monkeypatch: pytest.MonkeyPatch) -> None:
     listed(workers=[{"user": "agent", "account": "personal"}])
-    monkeypatch.setattr(hosts, "probe", lambda entry: hosts.Answer({}))
+    monkeypatch.setattr(hosts, "probe", lambda entry, needs=(): hosts.Answer({}))
     assert [(r.target, r.state) for r in queue.look()] == [(f"agent@{os.uname().nodename}", "unreachable")]
 
 
