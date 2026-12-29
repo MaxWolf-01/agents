@@ -5873,7 +5873,7 @@ def a_peers_session_closed(w: World) -> None:
 LAPSED = 40  # seconds within which a confirm window (CONFIRM_MS, 5 s) is over, on a busy host too
 FAR = [session_id(0x50 + n) for n in range(6)]  # sessions on a laptop, each with a page or a figure open
 LOCAL_WITHIN = 0.3  # seconds what this host answers alone has, whatever another host does
-UNHELD = 0.9 * float(re.search(r"^READ_WAIT = (.+)", (BIN / "container-hub").read_text(), re.M)[1])  # seconds: what came sooner waited on no host that answers nothing
+UNHELD = 0.9 * float(re.search(r"^READ_WAIT = (.+)", (fakes.MX / "hub/peers.py").read_text(), re.M)[1])  # seconds: what came sooner waited on no host that answers nothing
 
 
 @contextmanager

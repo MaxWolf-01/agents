@@ -36,7 +36,7 @@ from fakes import GZIP  # noqa: E402
 SESSION = "aaaaaaaa-0000-4000-8000-000000000001"
 SCRATCH = Path(tempfile.mkdtemp(prefix="relay.", dir=fakes.RUN))
 PORT = free_port()
-READ_WAIT = float(re.search(r"^READ_WAIT = (.+)", (BIN / "container-hub").read_text(), re.M)[1])  # what comes sooner waited on no host that says nothing
+READ_WAIT = float(re.search(r"^READ_WAIT = (.+)", (fakes.MX / "hub/peers.py").read_text(), re.M)[1])  # what comes sooner waited on no host that says nothing
 ORIGIN = f"http://127.0.0.1:{PORT}"
 
 
