@@ -183,6 +183,11 @@ out=$("$bin/hosts" pc 2>/dev/null)
     passed "a machine named alone prints the record of each worker user on it" ||
     fail "a machine named alone prints the record of each worker user on it" "$out"
 
+jq -n --arg me "$(id -un)" '[{name: "nowhere", ssh: "nowhere", workers: [{user: $me, account: "personal"}]}]' >"$scratch/own.json"
+echo "# This machine" >"$scratch/home/HOST.md"
+check "the record of the machine it runs on is read without ssh" "# This machine" "$(HOME=$scratch/home MACHINES_FILE=$scratch/own.json "$bin/hosts" nowhere 2>&1)"
+rm "$scratch/home/HOST.md"
+
 # --- slow line
 
 out=$(ZEPHYLUX_SLOW_JSON='{"on":true,"phase":"holding","cap_kbit":720,"line_kbit":800}' "$bin/hosts")

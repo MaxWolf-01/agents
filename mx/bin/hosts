@@ -692,7 +692,7 @@ def record(entry: dict) -> str:
     if entry.get("unlisted"):
         own = Path.home() / "HOST.md"
         return own.read_text() if own.is_file() else f"{t} has no ~/HOST.md\n"
-    remote = subprocess.run(["ssh", *SSH_OPTS, t, "cat", "HOST.md"], capture_output=True, text=True, check=False)
+    remote = subprocess.run([*reach(t), "cat", "HOST.md"], cwd=Path.home(), capture_output=True, text=True, check=False)
     if remote.returncode == 0:
         return remote.stdout
     if not entry.get("record"):
