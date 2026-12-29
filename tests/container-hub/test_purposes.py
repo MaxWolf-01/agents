@@ -2,13 +2,12 @@
 
 import json
 import os
-import subprocess
 from collections.abc import Callable
 
 import pytest
 
 import fakes
-from fakes import InProcess, page
+from fakes import InProcess, STARTS, cannot, ends, never, page
 
 RUNS = {"pid": os.getpid(), "started": fakes.started(), "at": 1}
 """A sorting under way, as its state file has it: this test's own process."""
@@ -17,22 +16,6 @@ SORTED = {"at": 1, "runs": {"worker": 2, "session": 1}}
 
 def kept(w: InProcess, text: str) -> None:
     page(w.home / ".local/state/sort-purposes/state.json", text)
-
-
-def never(*_, **__) -> None:
-    raise AssertionError("a sorting was started")
-
-
-def ends(status: int, stderr: str = "") -> Callable:
-    """A run of the command that ends so, once it was asked for as the option names it."""
-    def run(args: list[str], **_) -> subprocess.CompletedProcess:
-        assert args == ["start", "it now"]
-        return subprocess.CompletedProcess(args, status, "", stderr)
-    return run
-
-
-def cannot(*_, **__) -> None:
-    raise FileNotFoundError("no such command")
 
 
 def test_a_host_that_never_sorted_and_starts_no_sorting_says_nothing_of_one(w: InProcess) -> None:
@@ -49,7 +32,7 @@ def test_the_last_sorting_shows_on_a_host_that_starts_none(w: InProcess) -> None
 
 
 def test_a_second_sorting_is_refused_while_one_runs(w: InProcess) -> None:
-    w.hub.sources.sort_command = "start 'it now'"
+    w.hub.sources.sort_command = STARTS
     kept(w, json.dumps({"result": SORTED, "running": RUNS}))
     assert w.hub.sources.purposes_state() == {"result": SORTED, "failed": None, "running": RUNS, "can_sort": True}
     assert w.hub.sources.sort_purposes(never) == (409, {"error": "a sorting is under way"})
@@ -57,7 +40,7 @@ def test_a_second_sorting_is_refused_while_one_runs(w: InProcess) -> None:
 
 @pytest.mark.parametrize("gone", [{"started": "1"}, {"pid": fakes.NO_PROCESS}], ids=["its pid another process's", "its process gone"])
 def test_a_sorting_killed_before_it_could_say_so_holds_up_no_other(w: InProcess, gone: dict) -> None:
-    w.hub.sources.sort_command = "start 'it now'"
+    w.hub.sources.sort_command = STARTS
     kept(w, json.dumps({"running": RUNS | gone}))
     assert w.hub.sources.purposes_state()["running"] is None
     assert w.hub.sources.sort_purposes(ends(0)) == (200, {"ok": True})
@@ -65,7 +48,7 @@ def test_a_sorting_killed_before_it_could_say_so_holds_up_no_other(w: InProcess,
 
 @pytest.mark.parametrize(("run", "why"), [(ends(1, "Unit not found.\n"), "Unit not found."), (cannot, "no such command")])
 def test_a_sorting_that_does_not_start_says_why(w: InProcess, run: Callable, why: str) -> None:
-    w.hub.sources.sort_command = "start 'it now'"
+    w.hub.sources.sort_command = STARTS
     assert w.hub.sources.sort_purposes(run) == (502, {"error": f"the sorting did not start: {why}"})
 
 

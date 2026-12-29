@@ -774,7 +774,7 @@ cmd_exec() {
     wrap=()
     [ "$awake" = 1 ] && command -v nosleep >/dev/null && wrap=(nosleep --why "job $name")
     caller_var JOB_SLICE slice
-    [ -n "$slice" ] && wrap+=(systemd-run --user --scope --quiet --collect --slice="$slice")
+    [ -n "$slice" ] && wrap+=(systemd-run --user --scope --quiet --collect --expand-environment=no --slice="$slice")
     # The copier writes its answer where the runner has only `said`, to read from, which ends without an answer where the
     # copier died.
     if [ "$tty" = 1 ]; then

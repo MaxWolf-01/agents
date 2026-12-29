@@ -26,7 +26,7 @@ from .owner import Owner, copy_mark, copy_page
 from .panes import Panes, in_panes
 from .handoff import Handoff
 from .starts import Starts
-from .queue import Queue
+from .queue import Queue, signed
 
 
 NOTHING_SAID = {"questions": 0, "todos": 0, "recorded": 0, "status_line": "", "asks": []}
@@ -52,10 +52,10 @@ ROW = ("context", "visited", "needs_you", "agent_opened_at")
 it holds: what the statusline's numbers and a visit change, and nothing else of the index does."""
 
 REGISTRY, STATUSLINES, UNITS = ("registry",), ("statusline",), ("units",)
-SPENDER, HOURS, PURPOSES, JUDGED, PLANS = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("plans",)
+SPENDER, HOURS, PURPOSES, JUDGED, RANKING, PLANS = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("ranking",), ("plans",)
 """The readers that are no unit, beside JOBS: the session registry, the statusline inputs and the names of the units'
 state files, which the units share, the quota spender's state, the agent hours, what they were for, the queue's
-judgments and the declared plans. Every other reader of a read of the hub is a unit, by its key."""
+judgments, how the ranking that writes them stands and the declared plans. Every other reader of a read of the hub is a unit, by its key."""
 
 
 class Units:
@@ -327,9 +327,9 @@ class Units:
                               "href": self.page_reader.href(self.page_reader.ticket_path(ticket.split()[0]), session.root, session.directory)})
             named = getattr(item, "named", None)
             detail = getattr(item, "detail", "") or (named.detail if named and not hasattr(item, "detail") else "")
-            return {"handle": item.handle, "kind": kind,
-                    "written": turn.written.timestamp() if turn.written else 0,
-                    "headline": self.page_reader.inline(item.headline), "detail": self.page_reader.inline(detail),
+            written, headline = turn.written.timestamp() if turn.written else 0, self.page_reader.inline(item.headline)
+            return {"handle": item.handle, "kind": kind, "written": written, "headline": headline,
+                    "sig": signed(headline, [o.letter for o in getattr(item, "options", ())], written), "detail": self.page_reader.inline(detail),
                     "recap": self.page_reader.block(item.recap) if getattr(item, "recap", "") else "",
                     "unblocks": self.page_reader.inline(getattr(item, "unblocks", "")),
                     "options": [{"letter": o.letter, "text": self.page_reader.inline(o.text)} for o in getattr(item, "options", ())],
@@ -537,6 +537,9 @@ class Units:
             self.common["agent_hours"] = self.disk.watch.read(HOURS, lambda: self.sources.agent_hours(self.last and self.last[0].get("agent_hours")))
         if heard is None or JUDGED in heard or "judged" not in self.common:
             self.common["judged"] = self.disk.watch.read(JUDGED, self.queue.judgments)
+        if heard is None or RANKING in heard or "ranking" not in self.common:
+            self.common["ranking"] = ranking = self.disk.watch.read(RANKING, self.queue.ranking)
+            self.disk.watch.processes(RANKING, {ranking["pid"]} if ranking and ranking["on"] else set())
         if heard is None or PURPOSES in heard or "purposes" not in self.common:
             self.common["purposes"] = purposes = self.disk.watch.read(PURPOSES, self.sources.purposes_state)
             self.disk.watch.processes(PURPOSES, {purposes["running"]["pid"]} if purposes and purposes["running"] else set())
@@ -608,7 +611,7 @@ class Units:
         limits = [{**row, **self.common["plans"].get(row["account"], {})} for row in usage(self.common["inputs"])]
         return {"units": rail_order(units), "usage": limits, "spender": self.common["spender"],
                 "agent_hours": (hours := self.common["agent_hours"]) and hours | {"purposes": self.common["purposes"]},
-                "judged": self.common["judged"]}, details
+                "judged": self.common["judged"], "ranking": self.common["ranking"]}, details
 
     def unit_row(self, key: str, live: dict[str, dict], contexts: dict[str, dict], jobs: dict[str, list[dict]], memo: Memo) -> tuple[dict | None, str | None]:
         """A unit as rows holds it."""
@@ -837,7 +840,7 @@ class Units:
         self.row_digests = held = {u["unit"]: self.row_digest(u) for u in view["units"]}
         numbers = {"usage": view["usage"], "spender": view.get("spender"), "agent_hours": view.get("agent_hours"),
                    "accounts": self.sources.account_names(view), "rows": {key: rows for key, (_, _, rows) in held.items()}}
-        index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("judged")]
+        index = [sorted((key, digest) for key, (_, digest, _) in held.items()), view.get("judged"), view.get("ranking")]
         return {"index": hashlib.sha1(json.dumps(index, sort_keys=True).encode()).hexdigest(), "numbers": numbers, "units": details}
 
     def row_digest(self, unit: dict) -> tuple[dict, str, dict]:

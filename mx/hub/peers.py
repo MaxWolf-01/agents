@@ -207,15 +207,21 @@ class Peers:
         """The peer's units read once, as the hub tab would read them, for the relay to keep."""
         try:
             for path in paths:
-                try:
-                    status, _, body = self.peer_get(host, urllib.parse.quote(path), {}, self.read_wait(host))
-                except (OSError, http.client.HTTPException):
+                if not self.read_anew(host, path):
                     return
-                if status == 200:
-                    self.remember(host, path, body)
         finally:
             with self.lock:
                 self.reading_units.discard(host)
+
+    def read_anew(self, host: str, path: str) -> bool:
+        """One read of the peer, kept as the relay keeps it; whether the peer answered at all."""
+        try:
+            status, _, body = self.peer_get(host, urllib.parse.quote(path), {}, self.read_wait(host))
+        except (OSError, http.client.HTTPException):
+            return False
+        if status == 200:
+            self.remember(host, path, body)
+        return True
 
 
 def silent(host: str, is_slow: bool) -> str:

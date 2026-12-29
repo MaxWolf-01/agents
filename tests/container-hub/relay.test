@@ -33,6 +33,7 @@ from check import check, finish, free_port, settles  # noqa: E402
 from fakes import GZIP  # noqa: E402
 
 SESSION = "aaaaaaaa-0000-4000-8000-000000000001"
+ASKS = "---\ndate: 2026-12-17\n---\n\n# One call\n\n## Questions\n\n- [Q1] **Which way?** One.\n  - (a) this\n  - (b) that\n"
 SCRATCH = Path(tempfile.mkdtemp(prefix="relay.", dir=fakes.RUN))
 PORT = free_port()
 ORIGIN = f"http://127.0.0.1:{PORT}"
@@ -224,6 +225,17 @@ try:
     check("...and one taken off the list on pc is off it on the laptop's hub and on pc's", (200, [True, True]),
           (status, [next(u["unlisted"] for u in request("GET", path, to=to)[2]["units"] if u["unit"] == SESSION)
                     for path, to in (("/api/hub", laptop.socket), ("/h/laptop/api/hub", None))]))
+    asking = laptop.home / ".claude/session-pages" / SESSION
+    fakes.page(asking / "turns/01.md", ASKS)
+    fakes.page(asking / "index.html")
+    settles("the laptop's session asks", 1, lambda: sum(len(u.get("asks") or []) for u in request("GET", "/api/hub", to=laptop.socket)[2]["units"]))
+    act = lambda path, **more: request("POST", path, {"id": f"{SESSION}/Q1", **more}, {"X-Hub-Token": tab})
+    held = lambda: {key: mark["act"] for key, mark in request("GET", "/api/hub", to=laptop.socket)[2]["queue"].items()}
+    status = act("/api/queue", act="later", until="tomorrow")[0]
+    check("an act on what waits there, by its id alone, reaches the laptop's hub, though pc has not read it since it was asked",
+          (200, {f"{SESSION}/Q1": "later"}), (status, held()))
+    status, _, said = act("/h/laptop/api/queue", act="take-back")
+    check("...and one through the relay does", (200, None, {}), (status, said["mark"], held()))
     status, _, said = request("POST", f"/h/laptop/api/drop?unit={SESSION}&name=shot.png", b"png bytes",
                               {"Content-Type": "application/octet-stream", "X-Hub-Token": tab})
     check("with pc's token, the laptop's hub acts, with its own: the file is saved in the laptop's HOME",
