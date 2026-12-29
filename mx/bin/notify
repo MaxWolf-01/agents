@@ -23,8 +23,8 @@
 #
 # Keys are names of your choosing, per user ($XDG_RUNTIME_DIR/notify/<key>).
 #
-# For a blocking ask only: a command waiting on the user's touch, password
-# or answer. Never for news; a notification nobody needs to act on soon trains
+# For what waits on the user only: a command that needs their touch, password
+# or answer, a session that was killed and that they may resume. Never for news; a notification nobody needs to act on soon trains
 # the user to ignore the ones that do.
 #
 # An agent raises from its Bash tool, whose shell ends at once, so it names its

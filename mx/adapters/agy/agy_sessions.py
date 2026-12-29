@@ -30,7 +30,7 @@ def recorded(home: Path) -> Iterator[Session]:
             yield Session(session, home, transcript, resume(session))
 
 
-CLEARS_ENTRY = False  # whether a process takes its entry away as it ends, so that one left behind is of a process that was killed
+CLEARS_ENTRY = False
 
 
 def registered(home: Path) -> Iterator[LiveSession]:

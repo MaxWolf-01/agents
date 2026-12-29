@@ -144,7 +144,7 @@ class Units:
         if data is None:
             return None
         session = data.get("session")
-        killed = self.sources.killed(session, memo) if session and session not in live else None
+        killed = self.sources.death(session, memo) if session and session not in live else None
         kept = [m for m in data["members"] if self.stays(m)]
         tracker, gone = self.unit_tracker(kept, session, memo)
         committed = [s for s in self.sources.session_tickets(tracker.agent, session, memo) if s in tracker.tickets] if tracker and session else []
@@ -687,7 +687,7 @@ class Units:
                 tuple((self.stamp_once(f, memo), self.watched(record)) for f, record in files),
                 tuple(self.page_dir_inputs(*d, memo) for d in dirs),
                 live.get(session) if session else None,
-                session and self.sources.killed(session, memo),
+                session and self.sources.death(session, memo),
                 session and self.transcript_inputs(session, memo))
 
     def trackers_read(self, key: str, memo: Memo) -> tuple[tuple | None, tuple | None, tuple]:

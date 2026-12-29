@@ -29,7 +29,7 @@ def registry(home: Path) -> Path:
     return home / "running"
 
 
-CLEARS_ENTRY = True  # whether a process takes its entry away as it ends, so that one left behind is of a process that was killed
+CLEARS_ENTRY = True
 
 
 def registered(home: Path) -> Iterator[LiveSession]:

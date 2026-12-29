@@ -1936,7 +1936,7 @@ function toggleAside() {
   if (!current) return note("you are in no orchestrator");
   const u = unit(current);
   if (u?.dismissed && asideArmed?.unit === current && performance.now() < asideArmed.until) return forceAside(current);
-  if (u?.dismissed) return bringBack(current);
+  if (u?.dismissed && !u.killed) return bringBack(current);
   if (!u?.session || u.unreachable) return note(`${u?.title ?? current} cannot be set aside: ${u?.unreachable ? "its host does not answer" : "it has no session"}`);
   setAside(current, true);
 }

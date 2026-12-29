@@ -33,7 +33,7 @@ joined to it at a pickup, and `origin` is what a fork came from:
 
 `killed`, each session of this host that was killed and has not gone on since, the last first, as long as `mx/services/killed-sessions`
 runs here. `at` is when it died, `cause` what killed it, empty where nothing tells, and `resume` the shell command that goes on with it
-where it ran:
+where it ran, or from anywhere once that directory is gone. Where the service does not run, stderr says so:
 
     [{"id": "str", "harness": "str", "home": "str", "cwd": "str", "name": "str", "at": "float", "cause": "str", "resume": "str"}]
 
@@ -133,6 +133,8 @@ def killed_(forget: str = "") -> None:
     """
     listed = killed.killed_sessions()
     if not forget:
+        if not killed.watched():
+            print("killed-sessions does not run on this host, so no session killed since it last did is listed", file=sys.stderr)
         return print(json.dumps([record | {"resume": resume_line(record)} for record in listed]))
     if forget not in (record["id"] for record in listed):
         sys.exit(f"no killed session is {forget}")
@@ -140,9 +142,10 @@ def killed_(forget: str = "") -> None:
 
 
 def resume_line(record: dict) -> str:
+    cwd = record["cwd"] if Path(record["cwd"]).is_dir() else ""
     if record["harness"] in front_end.SHOWN:
-        return front_end.restore_line(record["id"], Path(record["home"]), record["cwd"])
-    return f"cd {shlex.quote(record['cwd'])} && {base_harness.ADAPTERS[record['harness']].resume(record['id'])}"
+        return front_end.restore_line(record["id"], Path(record["home"]), cwd)
+    return (f"cd {shlex.quote(cwd)} && " if cwd else "") + base_harness.ADAPTERS[record["harness"]].resume(record["id"])
 
 
 @app.command

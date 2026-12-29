@@ -15,6 +15,7 @@ from transcripts import loaded
 ADAPTER_DEFINES = (
     "owns_line", "home", "homes", "recorded", "registry", "CLEARS_ENTRY", "registered", "background", "title", "transcript_of", "resume",
 )
+# CLEARS_ENTRY says whether a process takes its entry out of the registry as it ends, so that one left behind is of a process that was killed.
 
 # What a running session is doing: starting up, before it takes a prompt; a turn; something it started in the background
 # with its turn over; waiting on the user in its terminal; or nothing. One whose registry cannot tell the second from the
