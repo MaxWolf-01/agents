@@ -56,12 +56,7 @@ def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux) -> t
         if live.id == session and live.interactive and runs(live) and live.state in ("idle", "background"):
             pane = placed(live).pane
             if pane and holds(pane, live.pid, tmux):
-                terminal = Terminal(tmux)
-                with terminal.typing:
-                    if not terminal.holds_nothing(pane):
-                        return False, f"the input box in tmux pane {pane} holds something"
-                    failed = terminal.paste(pane, text)
-                return (False, failed) if failed else (True, pane)
+                return Terminal(tmux).wake(pane, text)
     return False, f"no idle agy pane holds session {session}"
 
 

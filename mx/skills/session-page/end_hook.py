@@ -27,6 +27,7 @@ worker's records sit in its own worktree, and committing them would put them in 
 Every decision, and what came of the commit, is one JSON line in `session_log.LOG`.
 """
 
+import contextlib
 import json
 import os
 import shutil
@@ -117,34 +118,54 @@ def commit_records(directory: Path) -> str:
     wanted = {f"{session_id}/{record}" for record in records}
     # what git cannot put back: each untracked path the copy writes, as it was, None where it was not there
     untracked = {path: (sessions / path).read_bytes() if (sessions / path).is_file() else None for path in wanted - tracked}
-    for record in records:
-        (sessions / session_id / record).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(directory / record, sessions / session_id / record)
-    for path in tracked - wanted:
-        (sessions / path).unlink(missing_ok=True)
+    try:
+        copy_records(directory, sessions, records, tracked - wanted)
+    except OSError:  # as where the disk fills
+        put_back(sessions, untracked, tracked)
+        raise
     paths = sorted(wanted | tracked)
     message = f"session {session_id}: its records"
     deadline = time.monotonic() + LOCK_WAIT
     while True:
-        done = git(sessions, "add", "--force", "--", *paths)
+        done = git_over(paths, sessions, "add", "--force")
         if done.returncode == 0:
-            if git(sessions, "diff", "--cached", "--quiet", "--", *paths).returncode == 0:
+            staged = git(sessions, "diff", "--cached", "--name-only", "--no-renames", "--relative", "-z", "--", session_id)
+            if staged.returncode == 0 and not {*staged.stdout.split("\0")} & {*paths}:
                 return "nothing changed since the last commit"
-            done = git(sessions, "commit", "--quiet", "-m", message, "--trailer", f"Session: {session_id}", "--", *paths)
+            # less a file that is a directory now, which commit refuses; the paths under it take it out of the index
+            files = [path for path in paths if not (sessions / path).is_dir()]
+            done = git_over(files, sessions, "commit", "--quiet", "-m", message, "--trailer", f"Session: {session_id}")
             if done.returncode == 0:
                 return "committed " + " ".join(f"{sessions.name}/{path}" for path in paths) + without
         if "index.lock" not in done.stderr or time.monotonic() > deadline:
-            unstaged = git(sessions, "reset", "--quiet", "--", *paths)
+            unstaged = git_over(paths, sessions, "reset", "--quiet")
             left = "unstaged" if unstaged.returncode == 0 else f"left staged: {unstaged.stderr.strip()}"
-            for path, was in untracked.items():
-                if was is None:
-                    (sessions / path).unlink(missing_ok=True)
-                else:
-                    (sessions / path).write_bytes(was)
-            if tracked:
-                git(sessions, "checkout", "--", *sorted(tracked))
+            put_back(sessions, untracked, tracked)
             return f"git {done.args[3]} failed: {done.stderr.strip()}; {left}"
         time.sleep(0.2)
+
+
+def copy_records(directory: Path, sessions: Path, records: list[str], gone: set[str]) -> None:
+    """Make the agent repo's copy of the session what `directory` holds: `records` copied over, the `gone` ones deleted."""
+    for path in gone:  # first, since a file may stand now where a directory stood, or the other way round
+        (sessions / path).unlink(missing_ok=True)
+        with contextlib.suppress(OSError):  # up to the first that still holds something
+            os.removedirs((sessions / path).parent)
+    for record in records:
+        (sessions / directory.name / record).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(directory / record, sessions / directory.name / record)
+
+
+def put_back(sessions: Path, untracked: dict[str, bytes | None], tracked: set[str]) -> None:
+    """Take the copy back: each untracked path as it was, the tracked ones as git has them."""
+    for path, was in untracked.items():
+        if was is None:
+            with contextlib.suppress(NotADirectoryError):  # never reached: a file still stands where its directory would
+                (sessions / path).unlink(missing_ok=True)
+        else:
+            (sessions / path).write_bytes(was)
+    if tracked:
+        git_over(sorted(tracked), sessions, "checkout")
 
 
 def artefacts(directory: Path, agent: Path) -> list[str]:
@@ -154,21 +175,28 @@ def artefacts(directory: Path, agent: Path) -> list[str]:
     Raises RuntimeError, git's own words, where git cannot say which files it ignores, and OSError
     where `show/` cannot be walked."""
     show = directory / ARTEFACTS
-    files = sorted(path.relative_to(show).as_posix() for path in show.rglob("*") if path.is_file())
+    files = sorted(path.relative_to(show).as_posix() for path in show.rglob("*")
+                   if path.is_file() and ".git" not in path.relative_to(show).parts)  # git adds no path that holds one
     if not files:
         return []
     # -z on both ends: without it git quotes a path holding a non-ASCII character
     asked = subprocess.run(["git", "-C", str(agent), "check-ignore", "--no-index", "--stdin", "-z"],
                            input="".join(f"{ARTEFACTS}/{directory.name}/{path}\0" for path in files),
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, errors="surrogateescape")
     if asked.returncode not in (0, 1):  # 1 is "none of them ignored"
         raise RuntimeError(f"git check-ignore failed: {asked.stderr.strip()}")
     ignored = set(asked.stdout.split("\0"))
     return [f"{ARTEFACTS}/{path}" for path in files if f"{ARTEFACTS}/{directory.name}/{path}" not in ignored]
 
 
-def git(where: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True)
+def git_over(paths: list[str], where: Path, *args: str) -> subprocess.CompletedProcess:
+    """git on `paths`, handed over on its input, since a `show/` can hold more of them than a command line takes."""
+    return git(where, *args, "--pathspec-from-file=-", "--pathspec-file-nul", given="\0".join(paths))
+
+
+def git(where: Path, *args: str, given: str = "") -> subprocess.CompletedProcess:
+    """Its output as text, a file name that is no UTF-8 as Python has one, so it names the file again."""
+    return subprocess.run(["git", "-C", str(where), *args], input=given, capture_output=True, text=True, errors="surrogateescape")
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { getCurrentSystemMessage, type ImageContent, type Message, type TextContent, type UserMessage } from "@earendil-works/pi-ai";
 import { CAP, cachePayload, cap } from "memtree";
 import { type KINDS, STATUS } from "./prompt.ts";
-import { by } from "./skills.ts";
+import { by } from "./inbox.ts";
 
 export type Kind = keyof typeof KINDS;
 type Content = string | (TextContent | ImageContent)[];

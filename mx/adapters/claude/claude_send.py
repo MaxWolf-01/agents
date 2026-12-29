@@ -67,8 +67,4 @@ def wake(text: str, address: dict, msg_id: str = "", tmux: Tmux = own_tmux) -> t
         return False, f"the session in tmux pane {pane} runs without a terminal to type into"
     if entry and entry.get("status") not in ("idle", "shell"):
         return False, f"the session in tmux pane {pane} is {entry.get('status') or 'starting'}"
-    with terminal.typing:
-        if not terminal.holds_nothing(pane):
-            return False, f"the input box in tmux pane {pane} holds something"
-        failed = terminal.paste(pane, terminal.quoted(text))
-    return (False, failed) if failed else (True, pane)
+    return terminal.wake(pane, terminal.quoted(text))

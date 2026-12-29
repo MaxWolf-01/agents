@@ -12,7 +12,7 @@ import pytest
 from fakes import InProcess, World, page, process_kept
 from hub_checks import ORCHESTRATOR
 from hub.sources import git_env
-from hub.serving import TOKENS, admits_hub, content_type, house_font, listing, markdown_page, renders_with, unreachable_page
+from hub.serving import TOKENS, admits_hub, content_type, house_font, listing, markdown_page, renders_with, stream_headers, unreachable_page
 
 PAGES = ["chart.png", "clip.mp4", "diagram.svg", "notes.md", "other.html", "pages", "talk.ogg"]
 LOADS = {"style": ["style.css"], "script": ["app.js", "app.mjs"], "image": ["chart.png", "diagram.svg"],
@@ -157,3 +157,11 @@ def test_a_disk_watch_that_keeps_failing_says_so_once_per_error_and_once_that_it
         w.hub.units.view_digest = read
         state = w.hub.watch_round(state)
     assert capsys.readouterr().err.splitlines() == ["watching: OSError: a ticket moved", "watching: OSError: a page went", "watching again"]
+
+
+@pytest.mark.parametrize("origin, reads", [
+    ("http://localhost:8377", True), ("http://127.0.0.1:8377", True), ("http://attacker.example", False), ("null", False), (None, False),
+])
+def test_only_a_page_of_the_hubs_own_reads_its_streams_from_another_name(origin: str | None, reads: bool) -> None:
+    allowed = stream_headers(origin, ("http://127.0.0.1:8377", "http://localhost:8377")).get("Access-Control-Allow-Origin")
+    assert allowed == (origin if reads else None)

@@ -6,7 +6,8 @@
 """Give an agent's session a message from outside it, whichever base harness it runs on.
 
 `address`, run by a command of the session, prints two lines: the session's id (mx's lasting session id when recorded,
-else the context's), and the address a message reaches it by. Outside a session it prints nothing.
+else the context's), and the address a message reaches it by. Outside a session it prints nothing, but for a job that a
+session of another machine asked for: MX_ASKED_BY then holds that session's address, as that machine gave it.
 
 `is`, run by a command of a session, exits 0 where that is the session at an address, and 1 where it is another, or none.
 
@@ -15,6 +16,7 @@ immediately without waiting. Where the session is closed, busy, or has a draft o
 in the mailbox until the session starts, prompts, or ends its turn.
 
 `shown` marks a job's end as already shown directly to the session that started it and removes its unread mail.
+`shown-away` does so for the jobs of other machines whose ends stand in what `job` printed, which it reads on stdin.
 
 Exit codes of `send`:
 
@@ -28,18 +30,24 @@ Examples:
 """
 
 import json
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import base_harness  # noqa: E402
+import crossing  # noqa: E402
 import mailbox  # noqa: E402
 
 
 def address() -> int:
     if to := base_harness.address():
         print(mailbox.resolve_session(base_harness.session_id()), to, sep="\n")
+    elif asked := os.environ.get("MX_ASKED_BY"):
+        by = json.loads(asked)
+        base_harness.let_go_to(by["session"], by["machine"], by["moves"])
+        print(by["session"], asked, sep="\n")
     return 0
 
 
@@ -80,7 +88,17 @@ def mark_shown(job_dir: Path, to: str, msg_id: str, reads_stdout: bool, untold: 
     target_id = msg_id or mailbox.job_id_for(job_dir.name, meta)
     parsed = json.loads(to)
     raw = str(parsed.get("session") or meta.get("session") or "")
+    if not untold:
+        crossing.shown(raw, base_harness.machine(), [job_dir.name], mailbox.status_in(job_dir))
     mailbox.remove_job_mail(mailbox.resolve_session(raw), target_id, raw)
+    return 0
+
+
+def shown_away(printed: str, reads_stdout: bool) -> int:
+    session = base_harness.session_id() if base_harness.address() else ""
+    if not session or reads_stdout and not base_harness.reads(sys.stdout.fileno()):
+        return 1
+    crossing.shown_in(session, printed)
     return 0
 
 
@@ -152,8 +170,18 @@ def command():
         def run(self) -> int:
             return mark_shown(self.job_dir, self.to, self.id, self.reads_stdout, self.untold)
 
+    @dataclass
+    class ShownAway:
+        """Take the ends of other machines' jobs in stdin, as `job` prints them, as shown to the session this runs in."""
+
+        reads_stdout: bool = False
+        """Only when the session reads this command's stdout."""
+
+        def run(self) -> int:
+            return shown_away(sys.stdin.read(), self.reads_stdout)
+
     return tyro.extras.subcommand_cli_from_dict(
-        {"address": Address, "is": Is, "send": Send, "shown": Shown},
+        {"address": Address, "is": Is, "send": Send, "shown": Shown, "shown-away": ShownAway},
         description=__doc__,
     )
 

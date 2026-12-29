@@ -107,6 +107,15 @@
       }
     ]
   },
+  "room": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "env -u CLAUDE_CODE_SESSION_ID ./hooks/room_hook.sh",
+        "timeout": 30
+      }
+    ]
+  },
   "session-record": {
     "SessionStart": [
       {

@@ -117,6 +117,8 @@ def main(args: Args) -> int:
     before = latest(runs)
     if args.continue_ and not (before and (before / "session").is_file()):
         return refuse(f"no run of {args.name} to continue under {runs}")
+    if not shutil.which("job"):
+        return refuse("no `job` on PATH, which mx has in its bin/")
 
     run = runs / str(int(before.name) + 1 if before else 1)
     run.mkdir(parents=True)
@@ -134,7 +136,7 @@ def main(args: Args) -> int:
     (run / "message").write_text(f"{args.task}\n\nYour report goes to {report}.\n")
     (run / "prompt.md").write_text((HERE / "prompt.md").read_text() + ("" if held is not None else shared_prompt()))
     needs = [*which, "--model", args.model, "--effort", args.effort, *limits(held, run, isolated()),
-             "--no-subagents", "--apart", "--append-system-prompt-file", str(run / "prompt.md"),
+             "--no-subagents", "--apart", "--unwaited", "--append-system-prompt-file", str(run / "prompt.md"),
              *(["--agent", args.agent] if args.agent else []), *(["--short-cache"] if args.short_cache else [])]
     origin = os.environ.get("MX_ORIGIN_SESSION") or address()
     (run / "run").write_text(launch(run, needs, origin, args.kind, args.because))

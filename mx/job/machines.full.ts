@@ -1,8 +1,8 @@
 // Full-path check: `job` asked for the jobs of a second machine, which is a second home here behind a stand-in for ssh. Both
 // run the real `job` in tmux servers of the check's own. Run: make test-full-path TESTS=mx/job/machines.full.ts
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 
@@ -13,7 +13,7 @@ const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "job-machines-")));
 const [home, away, lines] = [path.join(dir, "here"), path.join(dir, "pc"), path.join(dir, "lines")];
 const uv = (what: string) => execFileSync("uv", [what, "dir"], { encoding: "utf8" }).trim();
 const env = (of: string): Record<string, string> => ({
-  PATH: `${of === home ? `${dir}/bin:` : ""}${process.env.PATH}`, HOME: of, LANG: "C.UTF-8", TMUX_TMPDIR: path.join(of, "tmux"), SHELL: "/bin/sh",
+  PATH: `${path.join(dir, of === home ? "bin" : "no-way-in")}:${BIN}:${process.env.PATH}`, HOME: of, MX_MACHINE: of === home ? HERE : THERE, LANG: "C.UTF-8", TMUX_TMPDIR: path.join(of, "tmux"), SHELL: "/bin/sh",
   MACHINES_FILE: path.join(dir, "machines.json"),
   UV_CACHE_DIR: process.env.UV_CACHE_DIR ?? uv("cache"), UV_PYTHON_INSTALL_DIR: process.env.UV_PYTHON_INSTALL_DIR ?? uv("python"),
 });
@@ -23,7 +23,9 @@ for (const of of [home, away]) {
   // Holds the server open while the last job of a check ends.
   execFileSync("tmux", ["-f", "/dev/null", "new-session", "-d", "-s", "server", "sleep", "infinity"], { env: env(of) });
 }
-for (const made of ["bin", "lines"]) mkdirSync(path.join(dir, made));
+for (const made of ["bin", "no-way-in", "lines"]) mkdirSync(path.join(dir, made));
+writeFileSync(path.join(dir, "no-way-in/ssh"), "#!/bin/sh\nexit 255\n");
+chmodSync(path.join(dir, "no-way-in/ssh"), 0o755);
 writeFileSync(path.join(dir, "machines.json"), JSON.stringify([{ name: "pc", workers: [{ user: "agent" }] }, { name: hostname(), workers: [{ user: userInfo().username }] }]));
 // Like ssh, it holds the only ends of the pipes to there, so killing it is a lost line; and a login there greets on stderr. While `down` is there, no line comes about or fails.
 writeFileSync(path.join(dir, "bin/ssh"), `#!${process.execPath}
@@ -61,8 +63,8 @@ function start(args: string[], of = home) {
 const job = (...args: string[]) => start(args).ended;
 
 /** Once `holds` of what is in `at`, looked at whenever something changes there. */
-async function until<T>(at: string, holds: () => T | undefined): Promise<T> {
-  const changes = watch(at);
+async function until<T>(at: string, holds: () => T | undefined, recursive = false): Promise<T> {
+  const changes = watch(at, { recursive });
   try {
     for (;;) {
       const next = new Promise((resolve) => changes.once("change", resolve));
@@ -209,4 +211,75 @@ test("a call there gives its output and exit as one here does, and an interrupt 
   call.child.kill("SIGINT");
   expect((await call.ended).code).toBe(130);
   expect((await job("probe", "cut")).out).toStartWith(`cut done on ${THERE}`);
+});
+
+const [SESSION, CONTEXT] = ["y6m6w6kymk7k779w", "00000000-0000-4000-8000-000000000001"] as const;
+const MX = ".local/state/mx";
+/** `job <args>` as a command of a session here, which this process passes for: it has the file that the output goes to open. No message wakes it, so its mail stays in the mailbox. */
+async function asAgent(...args: string[]): Promise<Ended> {
+  const file = path.join(dir, `said-${args[0]}-${args[1]}`);
+  const fd = openSync(file, "w+");
+  const child = spawn(path.join(BIN, "job"), args, { cwd: home, stdio: ["ignore", fd, fd],
+    env: { ...env(home), CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: CONTEXT, CLAUDE_PID: String(process.pid) } });
+  const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
+  closeSync(fd);
+  return { code, out: readFileSync(file, "utf8"), err: "" };
+}
+const mail = () => {
+  const at = path.join(home, MX, "mail", SESSION);
+  return existsSync(at) ? readdirSync(at).filter((file) => file.endsWith(".json")).map((file) => JSON.parse(readFileSync(path.join(at, file), "utf8")).subject) : [];
+};
+beforeAll(() => {
+  const record = { id: SESSION, code: "y6m6", names: [], contexts: [{ id: CONTEXT, harness: "claude", since: 1, why: "new" }], origin: null, held: null,
+    machine: { host: hostname(), moves: 0 }, cwd: "/", runs_on: { model: "", effort: "" }, context: null };
+  execFileSync("python3", ["-c", `import sys, json; sys.path.insert(0, "${BIN}/../adapters"); import base_harness; base_harness.save(json.loads(sys.argv[1]))`, JSON.stringify(record)], { env: env(home) });
+  mkdirSync(path.join(home, MX, "mail"), { recursive: true });
+});
+
+test("a job there tells its end to the session here, over a line that only this side can open", async () => {
+  const { out } = await asAgent("run", "tells", "--on", "pc", "--", "sh", "-c", "until [ -e tell ]; do sleep 0.1; done; exit 3");
+  expect(out).toContain("a message will say when it ends");
+  writeFileSync(path.join(away, "tell"), "");
+  await until(path.join(home, MX, "mail"), () => mail()[0], true);
+  expect(mail()).toEqual([`Job tells on ${THERE} ended with exit 3`]);
+});
+
+const outcome = () => until(path.join(home, MX, "mail"), () => mail()[0], true);
+const read = () => rmSync(path.join(home, MX, "mail", SESSION), { recursive: true, force: true });
+/** Once no process here holds a link any more: what it held it for has been settled at both ends. */
+const settled = () => {
+  for (const pid of spawnSync("pgrep", ["-f", `link.py keep ${THERE}`], { encoding: "utf8" }).stdout.split("\n").filter(Boolean)) {
+    if (readFileSync(`/proc/${pid}/environ`, "utf8").includes(`HOME=${home}\0`)) execFileSync("tail", [`--pid=${pid}`, "-f", "/dev/null"], { timeout: 40_000 });
+  }
+};
+const link = () => until(lines, () => readdirSync(lines).map(Number).find((pid) => {
+  const said = readFileSync(path.join(lines, String(pid)), "utf8");
+  return existsSync(`/proc/${pid}`) && said.includes("__link serve") && said.includes('"expect"');
+}));
+
+test("a line cut while the job runs is opened again, and a job whose runner was killed there is told as cut off, once", async () => {
+  read();
+  await asAgent("run", "killed", "--on", "pc", "--", "sh", "-c", "until [ -e killed ]; do sleep 0.1; done");
+  process.kill(await link(), "SIGKILL");
+  const pid = Number(/^pid=(\d+)/m.exec(readFileSync(path.join(away, ".local/state/jobs/killed/meta"), "utf8"))![1]);
+  process.kill(pid, "SIGKILL");
+  await outcome();
+  writeFileSync(path.join(away, "killed"), "");
+  settled();
+  expect(mail()).toEqual([expect.stringMatching(/^Job killed on agent@pc (lost its runner|was cut off)$/)]); // by whether its pane was gone yet
+  expect((await start(["mail", "--plain"], away).ended).out).toBe("no mail waiting\n");
+});
+
+test("a call left running there has its end told, and one the session waited for has not", async () => {
+  read();
+  const { out } = await asAgent("call", "slow", "--on", "pc", "--within", "0", "--", "sh", "-c", "until [ -e slow ]; do sleep 0.1; done; exit 4");
+  expect(out).toEndWith("ends it, and a message will say when it ends\n");
+  await asAgent("run", "seen", "--on", "pc", "--", "sh", "-c", "until [ -e seen ]; do sleep 0.1; done; exit 5");
+  const waits = asAgent("wait", "seen");
+  await reached("seen");
+  writeFileSync(path.join(away, "seen"), "");
+  expect((await waits).out).toStartWith(`done seen on ${THERE}  exit=5`);
+  writeFileSync(path.join(away, "slow"), "");
+  settled();
+  expect(mail()).toEqual([`Job slow on ${THERE} ended with exit 4`]);
 });

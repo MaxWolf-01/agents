@@ -1,0 +1,1182 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["tyro"]
+# ///
+"""The workers of every machine that have not started yet, in the order they start; with no command, the machines and
+what waits.
+
+Each machine keeps the workers asked for on it, and it alone starts them, so none starts twice. Their order across all
+machines is kept on one, the keeper, whose entry in the machines list names it (`hosts --help`: "queue"): it says which starts next, and where.
+A worker starts on the first machine that offers what it needs and says it has room, in the order `hosts place` gives; one
+that finds none lets those behind it past.
+
+Once the keeper has not answered for three minutes, or could not reach it for as long, a machine goes through its own workers in the order they came, on the
+machines it reaches itself. As soon as the keeper answers again, what has not started stands in its order as before.
+
+Without a move they start in the order they were asked for. `first`, `hold`, `only` and `go` change that, for a worker that waits
+or, the first two, for the heavy runs (`room --help`) of one that runs already. A move ends by itself once the worker it
+names is over, a hold once what it waits for is. A hold can take a checkout too, and with it one orchestrator: every
+worker asked for there, those it asks for later among them. Moves are made on the keeper, from any machine, and hold for as
+long as it answers.
+
+`queue run` starts them: a service on the keeper, and on each machine that is to go on without it, runs it for as long as
+there is something to do (~/.local/state/mx/queue/open exists; QUEUE_DIR names another directory).
+
+Exit 4: no machine in the list keeps the order. Exit 255: this takes the keeper, and it does not answer.
+
+Examples:
+
+    queue
+    queue --json | jq '.waiting[] | {name, why}'
+    queue add dispatch-lamp-hub --needs gpu -- dispatch ctl --host {} spawn hub opus
+    queue wait dispatch-lamp-hub --deadline 3600
+    queue first yapit-release
+    queue hold lamp-hub lamp-menu --until yapit-training
+    queue hold max@laptop:/home/max/repos/lamp --until 18:00
+    queue only yapit-training --on xmg19
+    queue go lamp-hub
+"""
+
+import contextlib
+import ctypes
+import fcntl
+import getpass
+import json
+import os
+import re
+import select
+import shlex
+import signal
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime, timedelta
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+from pathlib import Path
+from typing import Annotated, Literal, NoReturn, Union
+
+import tyro
+from tyro.conf import Positional, UseAppendAction, arg, subcommand
+
+
+def beside(name: str):
+    """The command <name> beside this one, as a module."""
+    sys.dont_write_bytecode = True  # the directory is on PATH
+    loader = SourceFileLoader(name, str(Path(__file__).resolve().with_name(name)))
+    module = module_from_spec(spec_from_loader(name, loader))
+    sys.modules[name] = module
+    loader.exec_module(module)
+    return module
+
+
+hosts = beside("hosts")
+Reading = hosts.Reading
+
+DIR = Path(os.environ.get("QUEUE_DIR") or Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "mx/queue")
+LOOK = 30  # seconds between two looks at the machines while something waits: another machine tells nobody here that room came free
+START_LASTS = 1800  # seconds a start may take: it sets up a new worktree, and nothing else starts until it is through
+FULL, NO_SSH = 3, 255  # a start's exits where the machine had no room after all, and where the line to it was lost
+ALONE = 180  # seconds the keeper is silent before a machine goes on without it, measured in ADR 0006
+SLEPT = 600  # seconds between two tries to reach a silent keeper from which on this machine was asleep itself, or had nothing to say
+REST = 300  # seconds between two tries to reach a silent keeper once nothing waits here and it only has to hear what started
+REMEMBERED = 30 * 86400  # seconds it is kept how a worker left the queue and which checkout asked for it, which outlasts its rounds
+SSH = ["ssh", *hosts.SSH_OPTS, "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2"]
+
+
+# --- the commands
+
+
+@dataclass(frozen=True)
+class View:
+    """The machines, what runs heavy on each and what comes next, then the workers that wait and what each waits for.
+
+    Away from the keeper this is its list, and, where it does not answer, what this machine keeps itself.
+
+    JSON (--json): {"runs": whether `queue run` is at work, "keeper": null on the keeper, elsewhere {"name", "answered": when it last did, in
+    seconds since the epoch, or null, "alone": whether this machine goes on without it}, "waiting": [{"name", "asked": seconds since the epoch, "source":
+    the user@host it was asked from, "at": the directory there, "account", "needs": [str], "why": what it waits for}], "starting": {name: the user@host},
+    "first": [name], "held": {name or checkout: until when}, "only": {name: machine}, "checkouts": {user@host:directory: [the workers asked
+    for there that wait or run]}, "machines": [as `hosts --json`]}.
+    """
+
+    as_json: Annotated[bool, arg(name="json")] = False
+    """As JSON."""
+
+    def run(self, _: Sequence[str]) -> int:
+        keeper = elsewhere()
+        if keeper and say_to(keeper) is not None:  # so that its list has what was asked for here while it was away
+            code, out = over_ssh(keeper["ssh"], ["env", "QUEUE_HERE=1", keeper["queue"], "view", *(["--json"] if self.as_json else [])])
+            if code == 0:
+                line = load().line
+                print(json.dumps(json.loads(out) | {"keeper": about(keeper, line)}, indent=2) if self.as_json else f"{out}\n{keeper_line(keeper, line)}")
+                return 0
+        state, readings = load(), look()
+        print(json.dumps(as_data(state, readings, at_work(), keeper), indent=2) if self.as_json else as_text(state, readings, at_work(), time.time(), keeper))
+        return 0
+
+
+@dataclass(frozen=True)
+class Add:
+    """Put the worker NAME at the end of the queue. COMMAND, after `--`, starts it: the word `{}` in it is the user@host it is
+    to start on. It runs on this machine, in the directory this runs in, and exits 0 once the worker runs, 3 where that
+    machine has no room after all, 255 where the line to it was lost.
+
+    Exit 1: it waits already.
+    """
+
+    name: Positional[str]
+    """The worker, as its tmux session is named."""
+    account: str = "personal"
+    """The account it runs on."""
+    needs: Annotated[tuple[str, ...], UseAppendAction, arg(metavar="CAPABILITY")] = ()
+    """A capability it needs, as `hosts place` takes it."""
+
+    def run(self, command: Sequence[str]) -> int:
+        if not command:
+            die("add takes the command that starts it after `--`, `{}` being the user@host")
+        item = Item(self.name, time.time(), hosts.here(), os.getcwd(), os.environ.get("SSH_AUTH_SOCK", ""), self.account, self.needs, tuple(command),
+                    ("env", f"PATH={os.environ['PATH']}", str(Path(__file__).resolve())))
+        with changing() as change:
+            if self.name in [one.name for one in change.state.waiting]:
+                print(f"queue: {self.name} waits already", file=sys.stderr)
+                return 1
+            change.to(replace(change.state, waiting=(*change.state.waiting, item), ended=but(change.state.ended, self.name)))
+        log(f"{self.name} added")
+        keeper = elsewhere()
+        order = say_to(keeper) if keeper else [one.name for one in load().order]
+        if ended := load().ended.get(self.name):  # the keeper would not have it, or it has started since
+            print(f"queue: {ended.said}", file=sys.stderr)
+            return 0 if ended.code == 0 else 1
+        if order is None:
+            line = load().line
+            when = "" if line.alone(time.time()) else f" from {clock(line.away + ALONE)} on"
+            print(f"{called(self.name)} waits here: {keeper['name']}, which keeps the order, does not answer, so this machine starts it itself{when}, once it finds room")
+        else:
+            print(f"{called(self.name)} is number {order.index(self.name) + 1} in the queue; `queue` shows what it waits for")
+        if not at_work(within=5):
+            away = f"with {keeper['name']} away " if keeper else ""
+            print(f"queue: {away}nothing starts it: no `queue run` is at work on {os.uname().nodename}", file=sys.stderr)
+        return 0
+
+
+@dataclass(frozen=True)
+class Wait:
+    """Wait until the worker NAME has left the queue, and print where it started or what its start said.
+
+    Exit 0: it started. Exit 1: its start failed, or it was dropped. Exit 3: it is not in the queue, nor was it this month.
+    Exit 5: --deadline passed.
+    """
+
+    name: Positional[str]
+    """The worker, by its whole name or the end of it."""
+    deadline: float | None = None
+    """Seconds after which to stop waiting."""
+    now: bool = False
+    """Exit 3 at once where it does not wait or start now, saying nothing of how it left before."""
+
+    def run(self, _: Sequence[str]) -> int:
+        until = time.monotonic() + self.deadline if self.deadline is not None else None
+        if self.now and not known(self.name, {one.name for one in load().waiting}):
+            return 3
+        changed = Watch(DIR)
+        while True:
+            state = load()
+            name = known(self.name, {*(one.name for one in state.waiting), *state.ended})
+            if name is None:
+                print(f"queue: {self.name} is not in the queue", file=sys.stderr)
+                return 3
+            if ended := state.ended.get(name):
+                print(ended.said)
+                return 0 if ended.code == 0 else 1
+            left = None if until is None else until - time.monotonic()
+            if left is not None and left <= 0:
+                print(f"queue: {called(name)} still waits", file=sys.stderr)
+                return 5
+            if changed.wait(left) == "nobody reads":
+                return 1
+
+
+@dataclass(frozen=True)
+class Drop:
+    """Take the worker NAME out of the queue, or give up one whose start was cut off, where it was asked for. Exit 1: it does
+    not wait there, or it is starting."""
+
+    name: Positional[str]
+    """The worker, by its whole name or the end of it."""
+
+    def run(self, _: Sequence[str]) -> int:
+        with starting_here() as lock, changing() as change:
+            state = change.state
+            name = known(self.name, {one.name for one in state.waiting})
+            item = next((one for one in state.waiting if one.name == name), None)
+            begun = state.starting.get(name)
+            if item is None or begun and (lock is None or item.source != hosts.here()):
+                print(f"queue: {self.name} {'is starting' if item else 'is not in the queue'}", file=sys.stderr)
+                return 1
+            unsure = f"; it may run on {begun.on} all the same" if begun else ""
+            change.to(left(state, name, Ended(time.time(), None, f"{called(name)} was taken out of the queue{unsure}", asked=item.asked)))
+        if unsure:
+            print(f"{called(name)} may run on {begun.on} all the same")
+        log(f"{name} dropped")
+        if keeper := elsewhere():
+            say_to(keeper)
+        elif item.source != hosts.here():
+            print(f"{item.source}, where it was asked for, hears of it when it next answers; cut off, it may have started it by then")
+        return 0
+
+
+@dataclass(frozen=True)
+class First:
+    """Put each NAME before all others, in this order: it starts next, and its heavy runs go before those of others. A
+    machine without room for it starts nothing else until it has started."""
+
+    names: Annotated[Positional[tuple[str, ...]], arg(metavar="NAME...")]
+    """Workers that wait or run, each by its whole name or the end of it."""
+
+    def run(self, _: Sequence[str]) -> int:
+        return moved(self.names, lambda state, names: replace(
+            state, first=(*names, *(one for one in state.first if one not in names)), held=but(state.held, *names)))
+
+
+@dataclass(frozen=True)
+class Hold:
+    """Hold each NAME: one that waits does not start, and one that runs starts no further heavy run. A checkout is held with
+    every worker the queue was handed there and those it is handed later, but for the one it is held until; `first` lets another past."""
+
+    names: Annotated[Positional[tuple[str, ...]], arg(metavar="NAME...")]
+    """Workers that wait or run, each by its whole name or the end of it, or checkouts (`queue --json`: "checkouts"), each
+    as user@host:directory or an end of that with a / in it."""
+    until: Annotated[str, arg(metavar="NAME|HH:MM")]
+    """The worker whose end lets them go, or the next time the clock shows this."""
+
+    def run(self, _: Sequence[str]) -> int:
+        if clock := re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", self.until):
+            then = datetime.now().replace(hour=int(clock[1]), minute=int(clock[2]), second=0, microsecond=0)
+            end = (then if then > datetime.now() else then + timedelta(days=1)).timestamp()
+            return moved(self.names, lambda state, names: hold(state, names, end), checkouts=True)
+        if is_checkout(self.until):
+            die("--until takes a worker or a time")
+        return moved(self.names and (*self.names, self.until), lambda state, names: hold(state, names[:-1], names[-1]), checkouts=True)
+
+
+@dataclass(frozen=True)
+class Only:
+    """Start each NAME on one machine and nowhere else."""
+
+    names: Annotated[Positional[tuple[str, ...]], arg(metavar="NAME...")]
+    """Workers that wait, each by its whole name or the end of it."""
+    on: Annotated[str, arg(metavar="MACHINE")]
+    """The machine, by its name in the list."""
+
+    def run(self, _: Sequence[str]) -> int:
+        if self.on not in (names := [m["name"] for m in hosts.machines() if m.get("workers")]):
+            die(f"no machine {self.on} runs workers (have: {' '.join(names)})")
+        return moved(self.names, lambda state, names: replace(state, only={**state.only, **dict.fromkeys(names, self.on)}), running=False)
+
+
+@dataclass(frozen=True)
+class Go:
+    """Let each NAME go: it takes the place it came in, on any machine. A worker whose checkout is held stays held with it."""
+
+    names: Annotated[Positional[tuple[str, ...]], arg(metavar="NAME...")]
+    """Workers that wait or run, or checkouts that are held, each as `queue hold` takes it."""
+
+    def run(self, _: Sequence[str]) -> int:
+        return moved(self.names, lambda state, names: replace(
+            state, first=tuple(one for one in state.first if one not in names), held=but(state.held, *names), only=but(state.only, *names)), checkouts=True)
+
+
+@dataclass(frozen=True)
+class Starter:
+    """Start what waits, one at a time, until nothing is left to do; the service runs it. Exits at once where another is at work."""
+
+    def run(self, _: Sequence[str]) -> int:
+        DIR.mkdir(parents=True, exist_ok=True)
+        with open(DIR / "run.lock", "a") as lock:
+            for _ in range(5):  # what asks whether one is at work holds the lock for a moment
+                with contextlib.suppress(BlockingIOError):
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                time.sleep(0.1)
+            else:
+                return 0
+            changed = Watch(DIR)
+            while True:
+                seen = one_look()
+                if not load().open:
+                    break
+                changed.drain()  # what the look itself wrote is no change
+                if seen == load():
+                    changed.wait(LOOK if seen.waiting or seen.first or seen.held else REST)
+        return 0
+
+
+@dataclass(frozen=True)
+class StartHere:
+    """What the keeper runs on the machine a worker was asked for on: start NAME now, unless that has happened. Prints how it went."""
+
+    name: Positional[str]
+    """The worker, by its whole name."""
+    asked: float
+    """When it was asked for, which tells it from one of its name asked for since."""
+    on: Annotated[str, arg(metavar="USER@HOST")]
+    """Where it is to start."""
+
+    def run(self, _: Sequence[str]) -> int:
+        print(json.dumps(asdict(made(self.name, self.asked, self.on))))
+        return 0
+
+
+@dataclass(frozen=True)
+class Told:
+    """What every other machine runs on the keeper: it takes in, from stdin, what waits there and what has left since. Prints
+    the order, the workers it does not take, each with why, and whether it reaches the machine that says so, to have them start."""
+
+    def run(self, _: Sequence[str]) -> int:
+        said = json.load(sys.stdin)
+        with changing() as change:
+            deaf = said["source"] in change.state.deaf
+            state, refused = taken_in(change.state, said["source"], [item_from(one) for one in said["waiting"]],
+                                      {name: Ended(**how) for name, how in said["ended"].items()})
+            change.to(state)
+        print(json.dumps({"order": [one.name for one in state.order], "refused": refused, "reached": not deaf}))
+        return 0
+
+
+COMMANDS = {"view": View, "add": Add, "wait": Wait, "drop": Drop, "first": First, "hold": Hold, "only": Only, "go": Go, "run": Starter,
+            "start": StartHere, "told": Told}
+
+
+def main() -> None:
+    given = sys.argv[1:]
+    if not given or given[0] not in (*COMMANDS, "-h", "--help"):
+        given = ["view", *given]
+    args, command = (given[:given.index("--")], given[given.index("--") + 1:]) if "--" in given else (given, [])
+    listing = args[0] in ("-h", "--help")
+    kinds = Union[tuple(
+        Annotated[kind, subcommand(name, prefix_name=False, description=hosts.summary(kind) if listing else None)]
+        for name, kind in COMMANDS.items())]
+    asked = tyro.cli(kinds, args=args, description=__doc__)
+    if not queue_machine():
+        print("queue: no machine keeps a queue (`hosts --help`: \"queue\")", file=sys.stderr)
+        sys.exit(4)
+    if (keeper := elsewhere()) and for_the_keeper(asked):
+        # One that left here may wait there again, asked for on another machine since.
+        left_here = isinstance(asked, Wait) and known(asked.name, load().ended)
+        code = there(keeper, args, quiet=bool(left_here))
+        if not (left_here and code in (3, NO_SSH)):
+            sys.exit(code)
+    sys.exit(asked.run(command))
+
+
+def for_the_keeper(asked: object) -> bool:
+    """Whether a command is the keeper's: a move, or one on a worker that does not wait here."""
+    if isinstance(asked, (Wait, Drop)):
+        return known(asked.name, {one.name for one in load().waiting}) is None
+    return isinstance(asked, (First, Hold, Only, Go))
+
+
+def die(message: str) -> NoReturn:
+    print(f"queue: {message}", file=sys.stderr)
+    sys.exit(2)
+
+
+def queue_machine() -> dict | None:
+    """The entry of the machine that keeps the order."""
+    return next((m for m in hosts.machines() if m.get("queue")), None) if hosts.MACHINES.exists() else None
+
+
+def elsewhere() -> dict | None:
+    """The keeper's entry, or None where this is the keeper. A command that came over ssh is where it belongs, whatever the list
+    there says, so none goes round in circles; and another user of the keeper's machine reaches it over ssh too."""
+    keeper = queue_machine()
+    here = os.environ.get("QUEUE_HERE") or keeper is None or keeper["name"] == os.uname().nodename and is_mine(keeper["queue"])
+    return None if here else keeper
+
+
+def is_mine(path: str) -> bool:
+    """Whether the queue whose command this is belongs to this user."""
+    try:
+        return os.stat(path).st_uid == os.getuid()
+    except OSError:
+        return False
+
+
+def there(keeper: Mapping, args: Sequence[str], quiet: bool = False) -> int:
+    """This command on the keeper: ssh's exit, or its own; <quiet> where this machine can still answer itself."""
+    code = subprocess.call([*SSH, keeper["ssh"], shlex.join(["env", "QUEUE_HERE=1", keeper["queue"], *args])], stderr=subprocess.DEVNULL if quiet else None)
+    if code == NO_SSH and not quiet:
+        print(f"queue: {keeper['name']}, which keeps the order, does not answer", file=sys.stderr)
+    return code
+
+
+def over_ssh(to: str, words: Sequence[str], given: str = "", within: float = 60) -> tuple[int, str]:  # pragma: no cover: starts ssh; test_a_laptop_* holds it
+    """A command on another machine: its exit, or 255 where the line did not last, and what it printed."""
+    try:
+        done = subprocess.run([*SSH, to, shlex.join(words)], input=given, capture_output=True, text=True, timeout=within, check=False)
+    except subprocess.TimeoutExpired:
+        return NO_SSH, ""
+    if done.returncode not in (0, NO_SSH):
+        print(done.stderr.rstrip(), file=sys.stderr)
+    return done.returncode, done.stdout
+
+
+# --- the rule
+
+
+@dataclass(frozen=True)
+class Item:
+    """A worker that waits."""
+
+    name: str
+    asked: float
+    source: str  # the user@host its command runs on
+    at: str  # the directory it runs in
+    agent: str
+    account: str
+    needs: tuple[str, ...]
+    command: tuple[str, ...]
+    by: tuple[str, ...] = ()  # what runs `queue` there, where an ssh command may find less than whoever asked
+
+    @property
+    def checkout(self) -> str:
+        return f"{self.source}:{self.at}"
+
+
+@dataclass(frozen=True)
+class Ended:
+    """How a worker left the queue."""
+
+    at: float
+    code: int | None  # its start's exit; None for one that was dropped
+    said: str
+    on: str = ""  # the user@host it started on
+    checkout: str = ""  # where it was asked for
+    asked: float = 0  # when
+    write: int = 0  # which write of the state it came with
+
+
+@dataclass(frozen=True)
+class Start:
+    """A start that was begun, until it is known what became of it."""
+
+    on: str
+    at: float
+    number: int = 0  # what its target knows it by; 0 for one this machine did not make, or made while starts had none
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What came of having a worker start."""
+
+    kind: Literal["left", "not there", "unsure", "busy"]
+    """It has left the queue, now or before; its target is out of it until the next look; it may have started, which is not known
+    yet; or the machine it was asked for on starts nothing now."""
+    said: str = ""  # why, or for one that is unsure, where
+    ended: Ended | None = None  # how it left, where that is not known here already
+
+
+@dataclass(frozen=True)
+class Line:
+    """How a machine stands with the keeper; empty on the keeper itself."""
+
+    answered: float | None = None  # when it last took in what waits here
+    away: float | None = None  # since when it has not answered, or cannot reach this machine, as with its ssh key still locked after a boot
+    tried: float = 0  # when that was last so
+    heard: int = 0  # the last write of the state here that it knows of
+
+    def alone(self, at: float) -> bool:
+        return self.away is not None and at - self.away >= ALONE
+
+    def lost(self, at: float) -> "Line":
+        # Silence counts only while it is listened to: a laptop that slept knows nothing of the hours between.
+        return replace(self, away=self.away if self.away is not None and 0 <= at - self.tried < SLEPT else at, tried=at)
+
+
+@dataclass(frozen=True)
+class State:
+    """What a machine keeps: the workers asked for on it, and on the keeper a copy of every other machine's, with the moves."""
+
+    waiting: tuple[Item, ...] = ()
+    starting: Mapping[str, Start] = field(default_factory=dict)
+    ended: Mapping[str, Ended] = field(default_factory=dict)
+    first: tuple[str, ...] = ()
+    held: Mapping[str, str | float] = field(default_factory=dict)  # each worker or checkout, until the worker named is over, or that time
+    only: Mapping[str, str] = field(default_factory=dict)  # each to one machine
+    seen: Mapping[str, str] = field(default_factory=dict)  # where each worker a move names last ran, as a user@host
+    writes: int = 0  # how often it was written, which orders what happened here where a clock may be set back
+    number: int = 0  # that of the last start made here
+    deaf: tuple[str, ...] = ()  # on the keeper: the machines it could not reach at its last look, of those whose workers wait
+    line: Line = Line()
+
+    @property
+    def open(self) -> bool:
+        """Whether there is something for `queue run` to do: a worker to start, a move whose end it has to see, or a worker that
+        left while the keeper was away, which it has to hear of."""
+        return bool(self.waiting or self.first or self.held or self.unheard)
+
+    @property
+    def unheard(self) -> dict[str, Ended]:
+        """The workers that left since the keeper last took in what waits here."""
+        if self.line == Line():
+            return {}
+        return {name: how for name, how in self.ended.items() if how.write > self.line.heard}
+
+    @property
+    def settled(self) -> int:
+        """The number below which it is known of every start made here what became of it, or it was given up."""
+        return min((one.number for one in self.starting.values() if one.number), default=self.number + 1)
+
+    @property
+    def order(self) -> list[Item]:
+        return sorted(self.waiting, key=lambda one: (self.first.index(one.name) if one.name in self.first else len(self.first), one.asked))
+
+    @property
+    def checkouts(self) -> dict[str, str]:
+        """Where each worker was asked for, those that left the queue among them."""
+        return {**{name: how.checkout for name, how in self.ended.items() if how.checkout}, **{one.name: one.checkout for one in self.waiting}}
+
+    def ends(self, name: str) -> list[str | float]:
+        """What <name>, a worker or a checkout, is held until: its own hold, then its checkout's, which leaves out the worker it
+        lasts until. Empty for a worker that goes first."""
+        if name in self.first:
+            return []
+        return [self.held[one] for one in (name, self.checkouts.get(name)) if one in self.held and (one == name or self.held[one] != name)]
+
+    def until(self, name: str) -> str | None:
+        """The first of its `ends`, in words."""
+        if not (ends := self.ends(name)):
+            return None
+        end = ends[0]
+        return f"{called(end)} is over" if isinstance(end, str) else clock(end)
+
+
+@dataclass(frozen=True)
+class Turns:
+    start: tuple[Item, str] | None  # who starts now, and where
+    never: tuple[Item, ...]  # those no machine could ever take
+    why: Mapping[str, str]  # what each of the others waits for
+
+
+def turns(state: State, readings: Sequence[Reading], not_now: Mapping[str, str] = {}, later: Mapping[str, str] = {}) -> Turns:
+    """What the queue does next, given what the machines say; until the next look <not_now> says why a machine is out of it,
+    and <later> why every worker asked for on a machine is."""
+    start, never, why = None, [], {}
+    kept = {}  # each machine that waits for one that goes first
+    asleep = {r.target for r in readings if r.state == "unreachable"} - {hosts.here()}
+    for item in state.order:
+        if begun := state.starting.get(item.name):
+            mute = any(r.target == begun.on and r.state != "up" for r in readings)
+            why[item.name] = f"it may have started on {begun.on}, which does not answer" if mute else f"starting on {begun.on}"
+            continue
+        possible = [r for r in readings if hosts.could_ever(r, item.account, item.needs, item.source)]
+        if not possible:
+            never.append(item)
+            continue
+        if until := state.until(item.name):
+            why[item.name] = f"held until {until}"
+            continue
+        if item.source in asleep:  # its command runs there
+            why[item.name] = f"{item.source}, where it was asked from, does not answer"
+            continue
+        if item.source in later:
+            why[item.name] = f"{item.source}, where it was asked from: {later[item.source]}"
+            continue
+        tied = state.only.get(item.name)
+        on = [r for r in possible if tied in (None, r.host)]
+        first = item.name in state.first
+        said = {r.target: hosts.refusal(r, first) or not_now.get(r.target) or kept.get(r.host) for r in on}
+        fits = sorted((r for r in on if not said[r.target]), key=hosts.rank)
+        if fits:
+            why[item.name] = "after the one before it" if start else "it starts"
+            start = start or (item, fits[0].target)
+        elif on:
+            why[item.name] = "; ".join(f"{r.host}: {said[r.target]}" for r in on)
+            kept |= {r.host: f"{called(item.name)} goes first" for r in on if first}
+        else:
+            why[item.name] = f"it may go to {tied} alone, which does not offer what it needs"
+    return Turns(start, tuple(never), why)
+
+
+def settled(state: State, readings: Sequence[Reading], at: float, waited: Collection[str] = ()) -> State:
+    """The state without the moves that are over: those for a worker that is, and the holds until one that is, or until a
+    time that has come. A worker is over once it neither waits nor runs; one on a machine that does not answer still runs, and
+    so does one that still waited as the machines were asked (<waited>) and has started since."""
+    waits, runs = {one.name for one in state.waiting}, {name: r.target for r in readings for name in r.runs}
+    silent = {r.target for r in readings if r.state != "up"}
+    named = {*state.first, *state.held, *(end for end in state.held.values() if isinstance(end, str))} - waits
+    seen = {name: on for name in sorted(named) if (on := runs.get(name) or (was if (was := state.seen.get(name)) in silent or name in waited else None))}
+    lives = waits | set(seen)
+    return replace(state, seen=seen, first=tuple(one for one in state.first if one in lives), only={one: on for one, on in state.only.items() if one in waits},
+                   held={one: end for one, end in state.held.items() if (one in lives or is_checkout(one)) and (end in lives if isinstance(end, str) else end > at)})
+
+
+def hold(state: State, names: Sequence[str], end: str | float) -> State:
+    return replace(state, held={**state.held, **dict.fromkeys(names, end)},
+                   first=tuple(one for one in state.first if one not in names and state.checkouts.get(one) not in names))
+
+
+def refuse_a_circle(state: State) -> None:
+    """Exits where a worker is held until something that waits for that worker itself."""
+    for end in state.held.values():
+        passed, after = set(), state.ends(end)
+        while after:
+            if (one := after.pop()) == end:
+                die(f"{called(end)} would wait for itself")
+            if isinstance(one, str) and one not in passed:
+                passed.add(one)
+                after += state.ends(one)
+
+
+def order_of(state: State) -> dict:
+    """The moves as `room order` takes them, which knows workers alone. One that is between two rounds is among them: its next
+    goes to its machine without passing here."""
+    workers = sorted({one for one in state.held if not is_checkout(one)} | {*state.checkouts})
+    return {"first": list(state.first), "held": {name: until for name in workers if (until := state.until(name))}}
+
+
+def by_checkout(state: State, readings: Sequence[Reading]) -> dict[str, list[str]]:
+    """The workers that wait or run, by the checkout each was asked for in."""
+    there, found = {one.name for one in state.waiting} | {name for r in readings for name in r.runs}, {}
+    for name, checkout in state.checkouts.items():
+        if name in there:
+            found.setdefault(checkout, []).append(name)
+    return found
+
+
+def taken_in(state: State, source: str, waiting: Sequence[Item], ended: Mapping[str, Ended]) -> tuple[State, dict[str, str]]:
+    """The keeper's state once <source> has said what waits there and what has left since it was last heard, and why it does
+    not take one of them."""
+    others = {one.name: one for one in state.waiting if one.source != source}
+    refused = {}
+    for one in waiting:
+        how = state.ended.get(one.name)
+        if other := others.get(one.name):
+            refused[one.name] = f"{called(one.name)} waits already, asked for on {other.source}"
+        elif how and how.asked == one.asked and how.code != 0:  # dropped here, or no machine could ever take it
+            refused[one.name] = how.said
+    now = state
+    for name, how in ended.items():
+        # A call that comes late may tell of one asked for before the last of its name that left.
+        if name not in others and (name not in state.ended or how.asked >= state.ended[name].asked):
+            now = left(now, name, how)
+    mine = tuple(one for one in waiting if one.name not in refused)
+    here = {*others, *(one.name for one in mine)}
+    now = replace(now, waiting=(*others.values(), *mine), ended=but(now.ended, *(one.name for one in mine)),
+                  starting={name: begun for name, begun in now.starting.items() if name in here})
+    return now, refused
+
+
+def left(state: State, name: str, how: Ended) -> State:
+    """The state once the worker has left the queue; the ends it need not remember any more go."""
+    kept = {one: ended for one, ended in state.ended.items() if how.at - ended.at < REMEMBERED}
+    return replace(state, waiting=tuple(one for one in state.waiting if one.name != name),
+                   starting=but(state.starting, name), ended={**kept, name: replace(how, checkout=how.checkout or state.checkouts.get(name, ""), write=state.writes + 1)},
+                   seen={**state.seen, name: how.on} if how.on else state.seen)
+
+
+def but(mapping: Mapping, *names: str) -> dict:
+    return {one: value for one, value in mapping.items() if one not in names}
+
+
+def is_checkout(name: str) -> bool:
+    return "/" in name  # no worker's name has one
+
+
+def known(name: str, names: Collection[str]) -> str | None:
+    """The one of <names> that <name> is, or is the end of."""
+    if name in names:
+        return name
+    found = sorted(one for one in names if one.endswith(tuple(f"{before}{name}" for before in ("/:@" if is_checkout(name) else "-"))))
+    if len(found) > 1:
+        die(f"{name} may be {' or '.join(found)}")
+    return found[0] if found else None
+
+
+def called(name: str) -> str:
+    return name.removeprefix("dispatch-")
+
+
+# --- starting
+
+
+def one_look() -> State:
+    """Starts the next worker that finds room, if one does; the state as it was decided on. Away from the keeper only once that
+    has been silent for long enough: until then it says which starts."""
+    keeper = elsewhere()
+    with starting_here() as lock:
+        if lock is not None:
+            settle_starts()
+    if keeper:
+        say_to(keeper)
+        if not (state := load()).line.alone(time.time()):
+            return state
+    readings, waited = look_and_who_waited()
+    with changing() as change:
+        # A start the keeper had another machine make says nothing here any more: that machine knows what became of it.
+        own = {one.name for one in change.state.waiting if one.source == hosts.here()}
+        begun = {name: start for name, start in change.state.starting.items() if name in own}
+        # One whose user no machine lists has no reading, and is deaf by the last start it was to make.
+        mute = {r.target for r in readings if r.state == "unreachable"} | {*change.state.deaf} - {r.target for r in readings}
+        deaf = mute & {one.source for one in change.state.waiting} - {hosts.here()}
+        change.to(settled(replace(change.state, starting=begun, deaf=tuple(sorted(deaf))), readings, time.time(), waited))
+    if not keeper:
+        send_order(readings)
+    not_now, later = {}, {}
+    while True:
+        state = load()
+        now = turns(state, readings, not_now, later)
+        for item in now.never:
+            leave(item.name, Ended(time.time(), 1, f"no machine could ever take {called(item.name)}: none on account {item.account} offers "
+                                                   f"{' '.join(item.needs) or 'to run workers'}", asked=item.asked))
+        if not now.start:
+            if now.never:
+                continue
+            return state
+        item, target = now.start
+        with contextlib.nullcontext() if keeper else order_kept():
+            came = made(item.name, item.asked, target) if item.source == hosts.here() else have_started(item, target)
+        if came.kind == "left" and came.ended and came.ended.code is not None:  # not one that was dropped since
+            return state
+        if came.kind == "not there":
+            not_now[target] = came.said
+        elif came.kind == "unsure":
+            not_now[came.said] = "the line to it was lost"
+        elif came.kind == "busy":
+            later[item.source] = came.said
+
+
+def look_and_who_waited() -> tuple[list[Reading], set[str]]:
+    """What every machine says, and the workers that waited as they were asked."""
+    waited = {one.name for one in load().waiting}
+    return look(), waited
+
+
+def have_started(item: Item, target: str) -> Outcome:
+    """Has the machine <item> was asked for on start it, which alone knows whether it has started already."""
+    with changing() as change:
+        if item not in change.state.waiting:  # it left since
+            return Outcome("left")
+        change.to(replace(change.state, starting={**change.state.starting, item.name: Start(target, time.time())}))
+    log(f"{item.name} is to start on {target}, from {item.source}")
+    code, out = over_ssh(address(item.source), [*item.by, "start", item.name, "--asked", repr(item.asked), "--on", target], within=START_LASTS + 60)
+    came = outcome_from(json.loads(out)) if code == 0 else Outcome("busy", "it does not answer")
+    log(f"{item.name}: {came.kind} {came.said}")
+    with changing() as change:
+        unsure = {item.name: Start(came.said, time.time())} if came.kind == "unsure" and item in change.state.waiting else {}
+        deaf = {*change.state.deaf} - {item.source} | ({item.source} if code == NO_SSH else set())
+        change.to(replace(change.state, starting={**but(change.state.starting, item.name), **unsure}, deaf=tuple(sorted(deaf))))
+    if came.ended:
+        leave(item.name, came.ended)
+    return came
+
+
+def made(name: str, asked: float, target: str) -> Outcome:
+    """Starts a worker asked for on this machine, unless that was done, or may have been. Every start here passes through this
+    one, whoever says so, and holds the lock meanwhile."""
+    with starting_here() as lock:
+        if lock is None:
+            return Outcome("busy", "another start is under way there")
+        settle_starts()
+        with changing() as change:
+            state = change.state
+            item = next((one for one in state.waiting if (one.name, one.asked) == (name, asked)), None)
+            if item is None:
+                how = state.ended.get(name)
+                gone = Ended(time.time(), None, f"{called(name)} waits no more on {hosts.here()}", asked=asked)
+                return Outcome("left", ended=how if how and how.asked == asked else gone)
+            if begun := state.starting.get(name):
+                return Outcome("unsure", begun.on)
+            # By the clock too, so that a machine that lost its state gives no number twice.
+            begun = Start(target, time.time(), max(state.number + 1, int(time.time())))
+            change.to(now := replace(state, starting={**state.starting, name: begun}, number=begun.number))
+        on_the_disk()
+        log(f"{name} starts on {target}, as number {begun.number}")
+        code, said = start(item, target, f"{hosts.here()} {begun.number} {now.settled}", lock)
+        came = "started" if code == 0 else "not" if code == FULL else became(name, begun, now.settled)
+        if came == "started":
+            return Outcome("left", ended=started(item, target))
+        if came == "not" and code not in (FULL, NO_SSH):
+            return Outcome("left", ended=leave(name, Ended(time.time(), code, f"{called(name)} did not start on {target}, exit {code}:\n{said}", asked=asked)))
+        log(f"{name}, exit {code} on {target}: {'it waits as before' if came == 'not' else 'nobody says yet whether it started'}")
+        if came != "not":
+            return Outcome("unsure", target)
+        waits_again(name)
+        return Outcome("not there", "it turned the last worker away" if code == FULL else "the line to it was lost")
+
+
+def settle_starts() -> None:
+    """What became of each start of this machine's that was cut off, where its target says; needs the lock of `starting_here`."""
+    state = load()
+    for item in state.waiting:
+        if item.source == hosts.here() and (begun := state.starting.get(item.name)):
+            came = became(item.name, begun, state.settled)
+            if came == "started":
+                started(item, begun.on)
+            elif came == "not":
+                waits_again(item.name)
+
+
+def started(item: Item, target: str) -> Ended:
+    waited = hosts.span(time.time() - item.asked)
+    return leave(item.name, Ended(time.time(), 0, f"{called(item.name)} started on {target}, after {waited} in the queue", target, asked=item.asked))
+
+
+def waits_again(name: str) -> None:
+    with changing() as change:
+        change.to(replace(change.state, starting=but(change.state.starting, name)))
+
+
+@contextlib.contextmanager
+def starting_here() -> Iterator[int | None]:
+    """The lock one start holds on this machine, or None where another does. The start's own processes hold it too, so one whose
+    `queue` was ended is still under way."""
+    DIR.mkdir(parents=True, exist_ok=True)
+    with open(DIR / "start.lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield None
+            return
+        yield lock.fileno()
+
+
+def became(name: str, begun: Start, settled: int) -> str | None:
+    """What became of a start: `started`, `not`, or None where its target does not say or is still at it. After a `not` its target
+    refuses it, however late it arrives (`start-numbers`)."""
+    # By its age, as the two clocks need not agree; whole seconds on the target.
+    said = ask(begun.on, [hosts.here(), str(begun.number), str(settled), name, str(int(time.time() - begun.at) + 2)])
+    return None if said == "starting" else said
+
+
+def ask(target: str, start: Sequence[str]) -> str | None:  # pragma: no cover: starts ssh; test_a_start_leaves_* holds it
+    """What `start-numbers ask` says on <target>, by this machine's copy of it."""
+    script = Path(__file__).resolve().parents[1] / "skills/dispatch/start-numbers"
+    done = subprocess.run([*hosts.reach(target), "bash", "-s", "--", "ask", *start], input=script.read_text(), capture_output=True, text=True, check=False)
+    return next(iter(hosts.parse(done.stdout).get("answer", [])), None)
+
+
+@contextlib.contextmanager
+def order_kept() -> Iterator[None]:
+    """Goes on telling the machines of the moves, and ending those that are over, while a start takes its time."""
+    over = threading.Event()
+
+    def keep() -> None:
+        while not over.wait(LOOK):
+            readings, waited = look_and_who_waited()
+            with changing() as change:
+                change.to(settled(change.state, readings, time.time(), waited))
+            send_order(readings)
+    keeping = threading.Thread(target=keep)
+    keeping.start()
+    try:
+        yield
+    finally:
+        over.set()
+        keeping.join()
+
+
+def leave(name: str, how: Ended) -> Ended:
+    with changing() as change:
+        change.to(left(change.state, name, how))
+    log(f"{name} left: {how.said.splitlines()[0]}")
+    return how
+
+
+def say_to(keeper: Mapping) -> list[str] | None:
+    """Tells the keeper what waits here and what has left since it last answered, and takes out what it refuses: its order
+    then, or None where it does not answer."""
+    state = load()
+    own = {one.name: one for one in state.waiting if one.source == hosts.here()}
+    said = {"source": hosts.here(), "waiting": [asdict(one) for one in own.values()], "ended": {name: asdict(how) for name, how in state.unheard.items()}}
+    code, out = over_ssh(keeper["ssh"], ["env", "QUEUE_HERE=1", keeper["queue"], "told"], json.dumps(said))
+    with changing() as change:
+        if code != 0:
+            change.to(replace(change.state, line=change.state.line.lost(time.time())))
+            return None
+        answer = json.loads(out)
+        line = Line() if answer["reached"] else change.state.line.lost(time.time())
+        now = replace(change.state, line=replace(line, answered=time.time(), heard=max(state.writes, change.state.line.heard)))
+        for name, why in answer["refused"].items():
+            if own[name] in now.waiting and name not in now.starting:
+                now = left(now, name, Ended(time.time(), 1, why, asked=own[name].asked))
+        change.to(now)
+    return answer["order"]
+
+
+def send_order(readings: Sequence[Reading]) -> None:
+    """Tells each machine whose heavy runs go first there and whose are held. One that is told of any is told again at
+    each look, since a machine drops an order it no longer hears of (`room order --help`)."""
+    order = order_of(load())
+    told = [r.target for r in readings if r.room and (r.room["order"] != order or any(order.values()))]
+    with ThreadPoolExecutor(max_workers=len(readings)) as pool:
+        list(pool.map(lambda target: tell(target, order), told))
+
+
+def tell(target: str, order: Mapping) -> None:  # pragma: no cover: starts ssh; test_a_laptop_* holds it
+    # One that does not take it reads differently at the next look, and is told again.
+    subprocess.run([*SSH, target, "room", "order"], input=json.dumps(order), text=True, capture_output=True, check=False)
+
+
+# --- the moves
+
+
+def moved(names: Sequence[str], move: Callable[[State, list[str]], State], running: bool = True, checkouts: bool = False) -> int:
+    """Makes a move for the workers <names> are, those that run among them where it may be for one, and for the checkouts
+    where it may take one, and says how things stand."""
+    if not names:
+        die("a move takes the workers it is for")
+    readings = look()
+    with changing() as change:
+        there = {one.name for one in change.state.waiting} | ({name for r in readings for name in r.runs} | set(change.state.seen) if running else set())
+        found = [the_checkout(name.rstrip("/"), change.state) if checkouts and is_checkout(name) else known(name, there) for name in names]
+        if lost := [name for name, one in zip(names, found) if one is None]:
+            die(f"no worker {', '.join(lost)} {'waits or runs' if running else 'waits'} (have: {' '.join(sorted(called(one) for one in there)) or 'none'})")
+        # Only `queue run` ends moves: a start may have been made since these readings.
+        now = move(change.state, found)
+        refuse_a_circle(now)
+        change.to(now)
+    log(f"moved: {shlex.join(sys.argv[1:])}")
+    print("\n".join(moves(now)) or "no move stands")
+    if now.open and not at_work(within=5):
+        print(f"queue: nothing carries this out: no `queue run` is at work on {os.uname().nodename}", file=sys.stderr)
+    return 0
+
+
+def the_checkout(name: str, state: State) -> str:
+    """The checkout <name> is: one that asked for a worker or is held, by an end of it, or any other of a listed machine in full."""
+    have = {*state.checkouts.values(), *(one for one in state.held if is_checkout(one))}
+    if found := known(name, have):
+        return found
+    if (full := re.fullmatch(r"[^@:/]+@([^:/]+):/.+", name)) and full[1] in [m["name"] for m in hosts.machines()]:
+        print(f"queue: no worker was asked for in {name} yet", file=sys.stderr)
+        return name
+    die(f"no worker was asked for in {name} (have: {' '.join(sorted(have)) or 'none'}); any other checkout is named in full, user@host:/directory")
+
+
+def moves(state: State) -> list[str]:
+    return [*(f"first  {called(one)}" for one in state.first), *(f"hold   {'all of ' if is_checkout(one) else ''}{called(one)} until {state.until(one)}" for one in state.held),
+            *(f"only   {called(one)} on {on}" for one, on in state.only.items())]
+
+
+def address(source: str) -> str:
+    """How this user reaches a user@host over ssh: as the list says, where the user is the same."""
+    user, _, name = source.partition("@")
+    listed = next((m["ssh"] for m in hosts.machines() if m["name"] == name and m.get("ssh")), source)
+    return listed if user == getpass.getuser() else source
+
+
+def words(item: Item, target: str, number: str) -> list[str]:
+    """Its command for <target>, which is told the start's number (`start-numbers`). An ssh agent forwarded to where it was
+    asked for went with its connection; what runs this has the machine's own."""
+    command = [target if word == "{}" else word for word in item.command]
+    return ["env", f"QUEUE_START={number}", *([f"SSH_AUTH_SOCK={item.agent}"] if os.path.exists(item.agent) else []), *command]
+
+
+def start(item: Item, target: str, number: str, lock: int) -> tuple[int, str]:  # pragma: no cover: runs the command; test_a_start_* holds it
+    """Runs its command for <target>, which holds <lock> with it: the exit, and the last it said, all of which goes to its log."""
+    kept = DIR / "starts" / f"{item.name}.log"
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    with open(kept, "w") as out:
+        try:
+            running = subprocess.Popen(words(item, target, number), cwd=item.at, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                       start_new_session=True, pass_fds=(lock,))
+            code = running.wait(START_LASTS)
+        except subprocess.TimeoutExpired:
+            os.killpg(running.pid, signal.SIGKILL)  # what it started too, which would go on to start the worker
+            running.wait()
+            code = 124
+            out.write(f"queue: stopped after {START_LASTS} s\n")
+        except OSError as failed:
+            code = 127
+            out.write(f"queue: {failed}\n")
+    return code, "\n".join(kept.read_text(errors="replace").splitlines()[-15:]) + f"\n({kept} on {os.uname().nodename} holds all of it)"
+
+
+# --- the state, as each machine keeps its own
+
+
+@dataclass
+class Change:
+    state: State
+
+    def to(self, state: State) -> None:
+        self.state = state
+
+
+@contextlib.contextmanager
+def changing() -> Iterator[Change]:
+    """The state, held until what it is changed to is written."""
+    DIR.mkdir(parents=True, exist_ok=True)
+    with open(DIR / "lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        change = Change(load())
+        before = change.state
+        yield change
+        if change.state != before:
+            write(DIR / "state.json", json.dumps(asdict(replace(change.state, writes=before.writes + 1)), indent=1))
+            # What the service's path unit watches for.
+            if change.state.open:
+                (DIR / "open").touch()
+            else:
+                (DIR / "open").unlink(missing_ok=True)
+
+
+def load() -> State:
+    try:
+        said = json.loads((DIR / "state.json").read_text())
+    except FileNotFoundError:
+        return State()
+    if not isinstance(said["starting"], dict):  # as mx wrote it up to 2026-12-29, when one queue held every worker: [name, user@host] or null
+        begun = dict([said["starting"]] if said["starting"] else [])
+        said |= {"starting": {one["name"]: {"on": begun[one["name"]], "at": one["asked"]} for one in said["waiting"] if one["name"] in begun}, "deaf": [], "line": {}}
+    return State(**{**said, "waiting": tuple(item_from(one) for one in said["waiting"]), "first": tuple(said["first"]), "deaf": tuple(said["deaf"]), "line": Line(**said["line"]),
+                    "starting": {name: Start(**begun) for name, begun in said["starting"].items()}, "ended": {name: Ended(**how) for name, how in said["ended"].items()}})
+
+
+def item_from(said: Mapping) -> Item:
+    return Item(**{**said, **{words: tuple(said.get(words, ())) for words in ("needs", "command", "by")}})
+
+
+def outcome_from(said: Mapping) -> Outcome:
+    return Outcome(**{**said, "ended": said["ended"] and Ended(**said["ended"])})
+
+
+def write(path: Path, text: str) -> None:
+    aside = path.with_name(f".{path.name}.new")
+    aside.write_text(text)
+    aside.replace(path)
+
+
+def on_the_disk() -> None:
+    """The state as it stands outlasts a power cut from here on: a start nobody remembers would be made again."""
+    for path in (DIR / "state.json", DIR):
+        at = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(at)
+        finally:
+            os.close(at)
+
+
+def log(line: str) -> None:
+    """What happened, in order, for whoever asks later why a worker started when it did."""
+    with open(DIR / "log", "a") as out:
+        out.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')}  {line}\n")
+
+
+def at_work(within: float = 0) -> bool:
+    """Whether a `queue run` is, or is within that many seconds: the service takes a moment to see that there is something to do."""
+    until = time.monotonic() + within
+    while True:
+        try:
+            with open(DIR / "run.lock") as lock:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        except FileNotFoundError:
+            pass
+        if time.monotonic() >= until or not load().open:
+            return False
+        time.sleep(0.2)
+
+
+class Watch:
+    """The changes to the state, as events."""
+
+    MOVED_TO = 0x80
+
+    def __init__(self, directory: Path) -> None:
+        directory.mkdir(parents=True, exist_ok=True)
+        libc = ctypes.CDLL(None, use_errno=True)
+        self.fd = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
+        if self.fd < 0 or libc.inotify_add_watch(self.fd, str(directory).encode(), self.MOVED_TO) < 0:  # pragma: no cover: no inotify left
+            die(f"cannot watch {directory}: {os.strerror(ctypes.get_errno())}")
+        self.poller = select.poll()
+        self.poller.register(self.fd, select.POLLIN)
+        # An ssh that lost its caller closes this one's output, which nothing else would tell it.
+        self.poller.register(1, 0)
+
+    def drain(self) -> None:
+        with contextlib.suppress(BlockingIOError):
+            os.read(self.fd, 65536)
+
+    def wait(self, seconds: float | None) -> str:
+        """Returns at the next change, after <seconds>, or once nobody reads what this prints."""
+        for fd, _ in self.poller.poll(None if seconds is None else max(0, seconds) * 1000):
+            if fd != self.fd:
+                return "nobody reads"
+            os.read(self.fd, 65536)
+        return "changed"
+
+
+def look() -> list[Reading]:
+    """What every machine says now."""
+    entries = hosts.worker_entries()
+    return [hosts.reading(entry, answer) for entry, answer in zip(entries, hosts.probe_all(entries))]
+
+
+# --- what a reader sees
+
+
+def as_data(state: State, readings: Sequence[Reading], working: bool, keeper: Mapping | None = None) -> dict:
+    now = turns(state, readings)
+    return {"runs": working, "keeper": keeper and about(keeper, state.line), "starting": {name: begun.on for name, begun in state.starting.items()},
+            "waiting": [{"name": one.name, "asked": round(one.asked), "source": one.source, "at": one.at, "account": one.account, "needs": list(one.needs),
+                         "why": waits_for(now, one)} for one in state.order],
+            "first": list(state.first), "held": {one: state.until(one) for one in state.held}, "only": dict(state.only),
+            "checkouts": by_checkout(state, readings),
+            "machines": [asdict(r) for r in readings]}
+
+
+def as_text(state: State, readings: Sequence[Reading], working: bool, at: float, keeper: Mapping | None = None) -> str:
+    lines = [line for host in dict.fromkeys(r.host for r in readings) for line in machine_lines([r for r in readings if r.host == host])]
+    lines += ["", "waiting to start" if state.waiting else "nothing waits to start"]
+    now, width = turns(state, readings), max((len(called(one.name)) for one in state.waiting), default=0)
+    lines += [f"  {number:<2} {called(one.name):<{width}}  {hosts.span(at - one.asked):>6}   {waits_for(now, one)}" for number, one in enumerate(state.order, 1)]
+    lines += ["", "moves", *(f"  {move}" for move in moves(state))] if moves(state) else []
+    if state.open and not working:
+        lines += ["", f"nothing starts them: no `queue run` is at work on {os.uname().nodename}"]
+    return "\n".join([*lines, *(["", keeper_line(keeper, state.line)] if keeper else [])])
+
+
+def about(keeper: Mapping, line: Line) -> dict:
+    return {"name": keeper["name"], "answered": line.answered, "alone": line.alone(time.time())}
+
+
+def keeper_line(keeper: Mapping, line: Line) -> str:
+    """When the keeper last answered, and what its silence means here."""
+    days = "" if line.answered is None or time.time() - line.answered < 86400 else time.strftime(" on %Y-%m-%d", time.localtime(line.answered))
+    last = f"last answered at {clock(line.answered)}{days}" if line.answered else "has not answered yet"
+    said = f"{keeper['name']}, which keeps the order, {last}"
+    if line.away is None:
+        return said
+    return f"{said}; this machine starts what was asked for here itself{'' if line.alone(time.time()) else f' from {clock(line.away + ALONE)} on'}"
+
+
+def clock(at: float) -> str:
+    return time.strftime("%H:%M", time.localtime(at))
+
+
+def waits_for(now: Turns, item: Item) -> str:
+    return now.why.get(item.name, "no machine could ever take it")
+
+
+def machine_lines(readings: Sequence[Reading]) -> list[str]:
+    """One machine, whose worker users each have a reading: what it holds, and what runs heavy there now and next."""
+    first = next((r for r in readings if r.state == "up"), readings[0])
+    if first.state != "up":
+        return [f"{first.host:<10}{first.state}"]
+    workers, room = sum(len(r.runs) for r in readings), next((r.room for r in readings if r.room), None)
+    holds = f"{room['running']} processes on {room['threads']} threads   {room['most'] - room['free']:.1f}G of {room['most']:.0f}G held   " if room else ""
+    return [f"{first.host:<10}{holds}{workers} worker{'' if workers == 1 else 's'}   {hosts.taking(first).removeprefix(f'{first.host} ')}",
+            *(f"{'':<12}{when.rstrip(':'):<12}{run}" for when, run in hosts.heavy(first))]
+
+
+if __name__ == "__main__":  # pragma: no cover: as started
+    main()

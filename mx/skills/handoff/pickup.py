@@ -36,6 +36,7 @@ Examples:
     pickup.py --preview 46944b2a-c996-4889-b308-48c1d884a675
 """
 
+import contextlib
 import os
 import re
 import subprocess
@@ -54,6 +55,7 @@ import yaml
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "session-page"), str(Path(__file__).resolve().parents[2] / "adapters")]
 import session_log  # noqa: E402
 from base_harness import called, picked_up, session_id, transcript_of, within  # noqa: E402
+import crossing  # noqa: E402
 import found_threads  # noqa: E402
 from left_open import ASK_S, BIN, CARRIED, Ask, asked, left_open, line_of, put_on_page, said  # noqa: E402
 from live_hook import locked  # noqa: E402
@@ -217,6 +219,8 @@ def recorded(text: str) -> str:
         return f"nothing: {type(why).__name__}: {why}"
     if not record:
         return "nothing: the handoff continues no session, this runs in none, or mx's records are off"
+    with contextlib.suppress(Exception):  # a machine it was taken over from is to let go of it
+        crossing.start_links()
     whose = f", which comes from {record['origin']['session'] or record['origin']['context']}" if record["origin"] else ""
     return f"this is session {called(record)}, with the id {record['id']}{whose}"
 

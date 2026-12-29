@@ -7,6 +7,7 @@ import shutil
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import dispatch_steps as steps
@@ -99,8 +100,8 @@ class World:
     env: dict[str, str] = field(default_factory=dict)
     runner: str = ""
     session: str = ""
-    now: str = "2026-10-06T08:00:00+00:00"
-    installed: bool = True  # `hosts` on PATH
+    now: str = "2026-10-06T08:00:00+00:00"  # the clock, which a wait moves
+    installed: bool = True  # `hosts` and `queue` on PATH
     terminal: tuple[int, int] | None = None
     typed: str = ""  # stdin
     ran: list[str] = field(default_factory=list)
@@ -163,6 +164,8 @@ class World:
             if re.search(pattern, line):
                 answer = answer() if callable(answer) else answer
                 return answer if isinstance(answer, steps.Done) else steps.Done(answer) if isinstance(answer, int) else steps.Done(0, answer)
+        if words[0] == "queue":  # no machine keeps one
+            return steps.Done(4)
         return self.git(Path(words[2]), *words[3:]) if words[:2] == ("git", "-C") else steps.Done(0)
 
     def git(self, top: Path, *words: str) -> steps.Done:
@@ -278,7 +281,11 @@ class World:
     def on_wait(self, step: steps.Wait) -> None:
         self.said.append(step.line)
         self.waits.append((step.what, step.seconds))
+        self.passes(step.seconds)
         self.waited()
+
+    def passes(self, seconds: int) -> None:
+        self.now = (datetime.fromisoformat(self.now) + timedelta(seconds=seconds)).isoformat()
 
     def on_now(self, step: steps.Now) -> str:
         return self.now

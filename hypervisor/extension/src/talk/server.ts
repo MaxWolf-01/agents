@@ -29,7 +29,7 @@ export interface ServerConfig {
 	/** The addresses the page may be opened at beside this machine's own, as a browser shows them. */
 	at?: string[];
 	/** The last talks, and the directory they are kept in. */
-	past?: () => { dir: string; talks: Past[] };
+	past?: () => { dir: string; talks: Omit<Past, "answered">[] };
 	/** Starts a talk on the page that just opened its microphone. */
 	begin(sound: Sound, screen: Screen): Talk;
 	log?: (line: string) => void;

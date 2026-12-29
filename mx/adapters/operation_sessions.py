@@ -119,17 +119,26 @@ def placed(session: LiveSession) -> LiveSession:
     try:
         cwd = cwd or (proc(session.pid) / "cwd").readlink()
         if pane is None:
-            variables = (proc(session.pid) / "environ").read_bytes().split(b"\0")
-            pane = next((v.removeprefix(b"TMUX_PANE=").decode() for v in variables if v.startswith(b"TMUX_PANE=")), "")
+            pane = pane_started_in(session.pid)
     except OSError:  # it has ended, or is another user's
         pass
     return replace(session, cwd=cwd, pane=pane or "")
 
 
+def pane_started_in(pid: int) -> str:
+    """The tmux pane the process's environment names; empty outside tmux, and for a process that has ended or is another
+    user's."""
+    try:
+        variables = dict(v.partition(b"=")[::2] for v in (proc(pid) / "environ").read_bytes().split(b"\0"))
+    except OSError:
+        return ""
+    return variables.get(b"TMUX_PANE", b"").decode() if variables.get(b"TMUX") else ""
+
+
 def began(pid: int) -> str | None:
     """When the process started, which tells it from a later one given its pid; None once it has ended."""
     try:
-        return (proc(pid) / "stat").read_text().rpartition(")")[2].split()[19]
+        return (proc(pid) / "stat").read_text(errors="replace").rpartition(")")[2].split()[19]
     except OSError:
         return None
 

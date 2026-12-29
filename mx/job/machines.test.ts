@@ -34,6 +34,11 @@ class Stage implements World {
   sleep = async (ms: number) => void (this.clock += ms);
   others = () => Object.keys(this.machines);
   session = () => "the-session";
+  /** The address of the session that asks, nothing for one no message reaches. */
+  address = "";
+  asks = (m: string, waitsFor?: string) => (this.address && this.did.push(waitsFor === undefined ? `claims ${m}` : `links ${m} for ${waitsFor || "no job"}`), this.address);
+  shown = (printed: string, by: string) => void this.did.push(`shown by ${by}: ${printed}`);
+  did: string[] = [];
   known = (m: string) => this.facts.get(m);
   learn = (m: string, names: string[]) => void this.facts.set(m, { names, at: this.clock });
   interrupted = (first: () => Promise<unknown>) => void (this.stop = first);
@@ -210,12 +215,50 @@ test("a run that no machine took is not remembered as one's job", async () => {
   }
 });
 
-test("a run on another machine names it, and promises no message", async () => {
-  const stage = new Stage({ [PC]: { jobs: {}, answers: () => ({ out: Buffer.from("started build  pid=7  (tmux attach -t job-build)\n") }) } });
+const STARTED = "started build  pid=7  (tmux attach -t job-build)\n";
+const STARTED_THERE = "started build on agent@pc  pid=7  (ssh -t agent@pc tmux attach -t job-build)\n";
+
+test("a run on another machine names it, and promises nobody a message where no session asks", async () => {
+  const stage = new Stage({ [PC]: { jobs: {}, answers: () => ({ out: Buffer.from(STARTED) }) } });
   expect(await job(stage, "run", "build", "--on", "pc", "--", "make")).toBe(0);
-  expect(stage.asked).toEqual([[PC, "run", "the-session", "run", "build", "--", "make"]]);
-  expect(stage.said).toStartWith("started build on agent@pc  pid=7  (ssh -t agent@pc tmux attach -t job-build)\nno message will say when it ends");
+  expect(stage.asked).toEqual([[PC, "run", "the-session", "", "run", "build", "--", "make"]]);
+  expect(stage.said).toBe(STARTED_THERE);
   expect(stage.known(PC)!.names).toEqual(["build"]);
+});
+
+test("a run on another machine tells it which session asks, and promises the message the machine does", async () => {
+  const stage = new Stage({ [PC]: { jobs: {}, answers: () => (stage.did.push("asked"), { out: Buffer.from(`${STARTED}a message will say when it ends, go on\n`) }) } });
+  stage.address = "address";
+  await job(stage, "run", "build", "--on", "pc", "--", "make");
+  expect(stage.asked).toEqual([[PC, "run", "the-session", "address", "run", "build", "--", "make"]]);
+  expect(stage.did).toEqual(["claims agent@pc", "asked", "links agent@pc for build"]);
+  expect(stage.said).toBe(`${STARTED_THERE}a message will say when it ends, go on\n`);
+});
+
+test("a machine whose mx sends no message promises none", async () => {
+  const stage = new Stage({ [PC]: { jobs: {}, answers: () => ({ out: Buffer.from(STARTED) }) } });
+  stage.address = "address";
+  await job(stage, "run", "build", "--on", "pc", "--", "make");
+  expect(stage.said).toStartWith(`${STARTED_THERE}no message will say when it ends, since the mx there cannot send one here yet: \`job wait build\``);
+  expect(stage.did.at(-1)).toBe("links agent@pc for no job");
+});
+
+test("a run whose line was lost is waited for where it may have started, and not where the machine never answered", async () => {
+  for (const [said, job_] of [[DROPPED(""), "build"], [{ ...DROPPED(""), reached: false }, "no job"]] as const) {
+    const stage = new Stage({ [PC]: { jobs: {}, answers: () => said } });
+    stage.address = "address";
+    expect(await job(stage, "run", "build", "--on", "pc", "--", "make")).toBe(69);
+    expect(stage.did).toEqual(["claims agent@pc", `links agent@pc for ${job_}`]);
+  }
+});
+
+test("an end that is printed counts as shown, and a job that runs does not", async () => {
+  const stage = new Stage({ [PC]: { jobs: { build: BUILD, ended: { ...ENDED, probe: `ended done  ${ENDED.status}` } }, answers: (what) => (what === "run" ? { code: 1, err: `job: build failed at once  ${ENDED.status}\n-- log, last line: port taken\n` } : undefined) } });
+  await job(stage, "probe", "build");
+  expect(stage.did).toEqual([]);
+  await job(stage, "probe", "ended");
+  await job(stage, "run", "build", "--on", "pc", "--", "false");
+  expect(stage.did).toEqual([`shown by out: ended done on agent@pc  ${ENDED.status}\n`, `shown by err: job: build failed at once on agent@pc  ${ENDED.status}\n-- log, last line: port taken`]);
 });
 
 test("--on takes one machine there is, this one among them", async () => {
@@ -228,8 +271,8 @@ test("--on takes one machine there is, this one among them", async () => {
 });
 
 /** A machine whose `call`ed job is `held`, its wait ending with `code`. */
-const calling = (held: Held, code: number): Machine => ({
-  jobs: { build: held },
+const calling = (held: Held, code: number, name = "build"): Machine => ({
+  jobs: { [name]: held },
   answers: (what) => (what === "run" ? { out: Buffer.from("started build  pid=7  (tmux)\n") } : what === "wait" ? { code, out: Buffer.from("r\n") } : undefined),
 });
 
@@ -247,14 +290,35 @@ test("a call's output past 10000 characters is a file here", async () => {
   expect(stage.kept!.toString()).toBe("é".repeat(10_001));
 });
 
+test("the end of another job in a call's output counts as shown", async () => {
+  const other = `lint done on agent@ci  ${ENDED.status}\n`;
+  const stage = new Stage({ [PC]: calling({ ...ENDED, log: other }, 1) });
+  await job(stage, "call", "build", "--on", "pc", "--", "job", "wait", "lint");
+  expect(stage.did).toEqual([`shown by out: ${other}`]);
+});
+
 test("a call still running past its window is left running, as is one that asks in its pane", async () => {
   const stage = new Stage({ [PC]: calling({ probe: "", log: "a" }, 5) });
   expect(await job(stage, "call", "build", "--on", "pc", "--within", "2", "--", "make")).toBe(0);
   expect(stage.said).toStartWith("a\njob build on agent@pc is still running after 2s: `job wait build` waits for its end");
+  expect(stage.said).toEndWith("ends it\n");
+  for (const [code, promise] of [[0, "a message will say when it ends"], [64, "no message will say when it ends, since the mx there cannot send one here yet"]] as const) {
+    const { answers } = calling({ probe: "" }, 5);
+    stage.machines[PC] = { jobs: { build: { probe: "", log: "a" } }, answers: (what, args, how) => (what === "tell" ? { code } : answers!(what, args, how)) };
+    [stage.address, stage.did] = ["address", []];
+    await job(stage, "call", "build", "--on", "pc", "--within", "2", "--", "make");
+    expect(stage.said).toEndWith(`ends it, and ${promise}\n`);
+    expect(stage.did).toEqual(["claims agent@pc", `links agent@pc for ${code ? "no job" : "build"}`]);
+  }
+  stage.address = "";
   stage.machines[PC] = calling({ probe: "", tty: "1" }, 5);
   stage.said = "";
   await job(stage, "call", "build", "--on", "pc", "--", "sudo make");
   expect(stage.said).toStartWith("job build on agent@pc waits for input in its pane, which `ssh -t agent@pc tmux attach -t job-build` reaches");
+  stage.machines[PC] = calling({ probe: "", tty: "1" }, 5, "build.x");
+  stage.said = "";
+  await job(stage, "call", "build.x", "--on", "pc", "--", "sudo make");
+  expect(stage.said).toContain("`ssh -t agent@pc tmux attach -t job-build.x:` reaches");
 });
 
 test("an interrupted call stops its command and leaves the job, as one of this machine does", async () => {

@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import select
+import subprocess
 import time
 from collections.abc import Iterable, Iterator
 from pathlib import Path
@@ -13,13 +14,13 @@ from pathlib import Path
 import mailbox
 from base_harness import holding, implementing
 from operation_hook import current
-from operation_record import by_context, is_open, record_in, records
+from operation_record import by_context, gone_to, is_open, record_in, records
 from operation_sessions import LiveSession, began, live_sessions, registries
 
 ADAPTER_DEFINES = ("send", "address", "wake")
 
-# Outcomes of `deliver` / `NotTaken`: in the session's mailbox, no way to reach it, or typed without Enter.
-SENT, NO_WAY, NOT_TAKEN = 0, 3, 6
+# Outcomes of `deliver`: in the session's mailbox, or no way to reach it.
+SENT, NO_WAY = 0, 3
 
 # Turn-end hooks (`stop_hook.py` timeout 30 s) run while the session still shows `busy`; a message deposited after
 # `record_hook.py` looked would otherwise leave the session idle once those hooks finish.
@@ -30,6 +31,10 @@ _IN_WATCH = 0x2 | 0x4 | 0x8 | 0x40 | 0x80 | 0x100 | 0x200 | 0x400 | 0x800 | 0x10
 
 class Unreachable(Exception):
     """Why a session was given no message."""
+
+
+class NotTaken(str):
+    """Why words typed into a session's terminal wait in its input box: they were typed, but not sent."""
 
 
 def send(session: LiveSession, text: str, sender: str) -> None:
@@ -121,7 +126,7 @@ def _inotify_init(libc: ctypes.CDLL) -> int:
 
 
 @contextlib.contextmanager
-def _event_watch(dirs: Iterable[Path], pid: int) -> Iterator[tuple[int, list[int]]]:
+def event_watch(dirs: Iterable[Path], pid: int) -> Iterator[tuple[int, list[int]]]:
     """Watch `dirs` with inotify and `pid` with pidfd; yields `(inotify_fd, selectable_fds)`."""
     libc = ctypes.CDLL(None, use_errno=True)
     ifd = _inotify_init(libc)
@@ -140,10 +145,21 @@ def _event_watch(dirs: Iterable[Path], pid: int) -> Iterator[tuple[int, list[int
             os.close(fd)
 
 
-def _drain_inotify(fd: int) -> None:
-    with contextlib.suppress(BlockingIOError):
+def drain_inotify(fd: int) -> None:
+    with contextlib.suppress(OSError):  # it is empty, or there is none
         while True:
             os.read(fd, 65536)
+
+
+def _woken(adapter: object, text: str, addr: dict, msg_id: str, by: float) -> tuple[bool, str]:
+    """The adapter's `wake`, asked again until the monotonic clock reads `by` where tmux gives no answer in time, as on a
+    loaded machine. Whether anything was typed by then is the adapter's to say, with a NotTaken."""
+    while True:
+        try:
+            return adapter.wake(text, addr, msg_id)
+        except subprocess.TimeoutExpired as slow:
+            if time.monotonic() >= by:
+                return False, f"tmux gave no answer: {slow}"
 
 
 def _wait_and_wake(
@@ -154,12 +170,12 @@ def _wait_and_wake(
     msg_id: str,
     pid: int,
     last_why: str,
-    wait: float,
+    deadline: float,
 ) -> tuple[bool, str]:
-    """Wait on kernel events for a busy or starting session to go idle or remove `msg_id`, bounded by `wait`."""
-    deadline = time.monotonic() + wait
+    """Wait on kernel events for a busy or starting session to go idle or remove `msg_id`, until the monotonic clock
+    reads `deadline`."""
     mail_folders = mailbox.mailboxes_for(session_id, fallback_ctx)
-    with _event_watch(_watch_dirs(mail_folders), pid) as (ifd, fds):
+    with event_watch(_watch_dirs(mail_folders), pid) as (ifd, fds):
         if not fds:
             return False, last_why
         while True:
@@ -176,17 +192,15 @@ def _wait_and_wake(
             if entry.state in ("idle", "background"):
                 if msg_id and not mailbox.is_unread(session_id, msg_id, fallback_ctx):
                     return False, "already delivered"
-                return adapter.wake(text, addr, msg_id)
+                return _woken(adapter, text, addr, msg_id, deadline)
             if entry.state not in ("busy", "starting"):
                 return False, f"session is {entry.state}"
             left = deadline - time.monotonic()
             if left <= 0:
                 return False, last_why
-            ready = select.select(fds, [], [], left)[0]
-            if not ready:
+            if not select.select(fds, [], [], left)[0]:
                 return False, last_why
-            if ifd in ready:
-                _drain_inotify(ifd)
+            drain_inotify(ifd)
 
 
 def wake_session(
@@ -205,19 +219,22 @@ def wake_session(
     `starting`, waits on kernel events (inotify + pidfd) until it becomes idle, reads the message, exits, or `wait`
     seconds pass.
     """
+    if away := gone_to(mailbox.resolve_session(session_id)):
+        return False, f"the session is on {away.at}"
     fallback_ctx = str(fallback_address.get("session") or "") if fallback_address else ""
     if msg_id and not mailbox.is_unread(session_id, msg_id, fallback_ctx):
         return False, "already delivered"
     adapter, addr = _resolve_target(session_id, fallback_address)
     if adapter is None or addr is None:
         return False, "session is closed"
-    ok, why = adapter.wake(text, addr, msg_id)
-    if ok or wait <= 0:
+    deadline = time.monotonic() + wait
+    ok, why = _woken(adapter, text, addr, msg_id, deadline)
+    if ok or wait <= 0 or isinstance(why, NotTaken):  # a second try could type it twice
         return ok, why
     entry = _live_entry(addr)
     if entry is None or entry.state not in ("busy", "starting", "idle", "background"):
         return False, why
-    return _wait_and_wake(session_id, fallback_address, fallback_ctx, text, msg_id, entry.pid, why, wait)
+    return _wait_and_wake(session_id, fallback_address, fallback_ctx, text, msg_id, entry.pid, why, deadline)
 
 
 def deliver(
@@ -268,6 +285,11 @@ def deliver(
         if job_dir is not None and (job_dir / "told").exists():
             return SENT, "already shown"
         mailbox.deposit(target, message)
+    if away := gone_to(target):
+        import crossing  # which imports what this one is part of
+
+        crossing.start_links({away.at})
+        return SENT, f"kept here until {away.at}, which has session {target}, has it"
     if wake and not mailbox.is_stopped():
         wake_session(target, to, text, msg_id)
     return SENT, f"the mailbox of session {target}"

@@ -3,7 +3,7 @@
 //
 // JOB_STATE_DIR set there keeps the asked `job` to its own machine, and is known to every release of it.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -33,6 +33,14 @@ export interface World {
   heard(args: string[]): Answer;
   /** The address of the session this runs in, or nothing. */
   session(): string;
+  /**
+   * Has the machine know which session of here asks it for a job, over the link its end comes by; that session's address, or
+   * nothing where no message reaches one. The link is held from now where `waitsFor` is given: the job there whose end the
+   * session waits for, or "" for none.
+   */
+  asks(machine: string, waitsFor?: string): string;
+  /** That what was printed there is shown to the session, the ends of jobs in it among that. */
+  shown(printed: string, by: "out" | "err"): void;
   /** The names a machine held as it last answered, and when that was. */
   known(machine: string): { names: string[]; at: number } | undefined;
   learn(machine: string, names: string[]): void;
@@ -69,7 +77,7 @@ export async function main(w: World, { command, machine, asked, args }: Asking):
     const holder = await find(w, name, machine, command);
     if (holder.machine === w.me) return w.here([command, `${name}@${w.me}`, ...args.slice(1)]);
     if (command === "wait") return await wait(w, holder.machine, args);
-    if (holder.line) return (w.out(`${placed(holder.line, holder.machine)}\n`), 0);
+    if (holder.line) return (show(w, `${placed(holder.line, holder.machine)}\n`), 0);
     return await pass(w, holder.machine, command, asked, args);
   } catch (why) {
     if (!(why instanceof Refused)) throw why;
@@ -106,7 +114,7 @@ async function list(w: World, command: string, args: string[]): Promise<number> 
     if (said.code !== 0) return w.err(`job: ${silence(w, m, said)}`);
     if (json) return void jobs.push(...JSON.parse(said.out.toString()).map((job: object) => ({ ...job, machine: m })));
     const lines = said.out.toString().split("\n").filter((line) => (command === "probe" ? PROBED : /^\S+  since /).test(line));
-    if (lines.length) w.out(lines.map((line) => `${placed(line, m)}\n`).join(""));
+    if (lines.length) show(w, lines.map((line) => `${placed(line, m)}\n`).join(""));
   }));
   if (json) w.out(`${JSON.stringify(jobs.sort((a, b) => Date.parse(String(a.started)) - Date.parse(String(b.started))))}\n`);
   return 0;
@@ -122,7 +130,7 @@ async function pass(w: World, m: string, command: string, asked: string, args: s
   }
   heardFrom(w, m, name, !lacks(said) && (command !== "rm" || said.code !== 0));
   if (said.err.trim()) w.err(ofMachine(said.err.trimEnd(), m));
-  if (said.out.length) w.out(command === "log" ? logOf(said.out.toString(), m, name, asked) : placed(said.out.toString(), m));
+  if (said.out.length) show(w, command === "log" ? logOf(said.out.toString(), m, name, asked) : placed(said.out.toString(), m));
   return said.code;
 }
 
@@ -130,8 +138,18 @@ async function pass(w: World, m: string, command: string, asked: string, args: s
 async function wait(w: World, m: string, args: string[]): Promise<number> {
   const said = await waited(w, m, args);
   if (said.err.trim()) w.err(ofMachine(said.err.trimEnd(), m));
-  if (said.out.length) w.out(placed(said.out.toString(), m));
+  if (said.out.length) show(w, placed(said.out.toString(), m));
   return said.code!;
+}
+
+/** Prints what `job` says of a job elsewhere, and where that tells an end, no message does. */
+function show(w: World, text: string, by: "out" | "err" = "out"): void {
+  w[by](text);
+  marks(w, text, by);
+}
+
+function marks(w: World, text: string, by: "out" | "err" = "out"): void {
+  if (/exit=\d+ ended=/.test(text)) w.shown(text, by);
 }
 
 const RETRY = [1, 2, 4, 8, 15, 30]; // seconds between two tries: a machine out of reach has no way to say that it is back
@@ -168,25 +186,35 @@ async function waited(w: World, m: string, [name, ...flags]: string[]): Promise<
 
 /** Starts the job on `m`. */
 async function run(w: World, m: string, args: string[]): Promise<number> {
-  const name = args[0]!;
-  const said = await started(w, m, args);
+  // Written down before the job is there, so that its end finds the way even where this ends early.
+  // And once more when it is there, since a link may have come and gone meanwhile.
+  const asker = w.asks(m);
+  const said = await asksToRun(w, m, args, asker);
+  const mayRun = said.code === null ? said.reached : /^a message will say /m.test(said.out.toString());
+  if (asker) w.asks(m, mayRun ? args[0]! : "");
+  begun(w, m, args[0]!, said);
   if (said.code === USAGE) w.err(ofMachine(said.err.trimEnd(), m));
-  else if (said.err.trim()) w.err(placed(said.err.trimEnd(), m));
-  if (said.out.length) w.out(attached(placed(said.out.toString(), m), m));
-  if (said.code === 0 && said.out.toString().startsWith("started ")) w.out(`${UNTOLD}: \`job wait ${name}\` waits for its end\n`);
+  else if (said.err.trim()) show(w, placed(said.err.trimEnd(), m), "err");
+  const out = said.out.toString();
+  const promise = /^(no|a) message will say .*\n/m.exec(out)?.[0] ?? "";
+  const printed = out.replace(promise, () => "");
+  if (printed) show(w, attached(placed(printed, m), m));
+  if (asker && said.code === 0 && printed.startsWith("started ")) w.out(promise || `${UNTOLD}: \`job wait ${args[0]}\` waits for its end\n`);
   return said.code!;
 }
 
-const UNTOLD = "no message will say when it ends, since it runs on another machine";
+const UNTOLD = "no message will say when it ends, since the mx there cannot send one here yet";
 
-async function started(w: World, m: string, args: string[]): Promise<Answer> {
-  const said = await w.ask(m, "run", [w.session(), "run", ...args]);
+const asksToRun = (w: World, m: string, args: string[], asker: string) => w.ask(m, "run", [w.session(), asker, "run", ...args]);
+
+/** Refuses where `m` did not say whether it started the job. */
+function begun(w: World, m: string, name: string, said: Answer): Answer {
   if (said.code === null) {
-    const unknown = said.reached ? `; whether ${args[0]} started there is unknown, and \`job probe ${args[0]}@${m}\` says so once it is back` : "";
+    const unknown = said.reached ? `; whether ${name} started there is unknown, and \`job probe ${name}@${m}\` says so once it is back` : "";
     throw new Refused(`${silence(w, m, said)}${unknown}`, OUT_OF_REACH);
   }
-  if (said.code !== USAGE) heardFrom(w, m, args[0]!, true);
-  return { ...said, out: Buffer.from(said.out.toString().replace(/^(no|a) message will say .*\n/m, "")) };
+  if (said.code !== USAGE) heardFrom(w, m, name, true);
+  return said;
 }
 
 /**
@@ -196,7 +224,7 @@ async function started(w: World, m: string, args: string[]): Promise<Answer> {
 async function call(w: World, m: string, args: string[]): Promise<number> {
   const name = args[0]!;
   const { within, rest } = window(args.slice(1));
-  const starting = started(w, m, [name, ...rest]);
+  const starting = asksToRun(w, m, [name, ...rest], "").then((said) => begun(w, m, name, said)); // a call that returns the end needs no message of it
   // Interrupting the call stops the command, as it does one that runs here.
   let cut = false;
   w.interrupted(async () => {
@@ -219,19 +247,26 @@ async function call(w: World, m: string, args: string[]): Promise<number> {
     const lines = log.toString().replace(/\n$/, "").split("\n").length;
     return `${before}${lines} line${lines === 1 ? "" : "s"} and ${chars} characters of output${after}, the whole of it in ${w.keep(name, log)}\n`;
   };
-  const show = (before: string, after: string) => w.out(chars <= 10000 ? log : long(before, after));
+  const give = (before: string, after: string) => {
+    w.out(chars <= 10000 ? log : long(before, after));
+    if (chars <= 10000) marks(w, log.toString()); // it may hold the end of another job
+  };
   if (exit !== undefined || end.code === 4) {
-    show(`exit ${exit ?? 4}, `, "");
+    give(`exit ${exit ?? 4}, `, "");
     if (exit === undefined) w.err(`job: ${name}'s runner on ${m} died without a status line`);
     const missing = /output missing: .*/.exec(status);
     if (missing) w.err(`job: some of ${name}'s ${missing[0]}`);
     if (exit !== undefined && (await w.ask(m, "job", ["rm", name])).code === 0) heardFrom(w, m, name, false);
     return Number(exit ?? 4);
   }
-  show("", " so far");
+  give("", " so far");
   if (log.length && chars <= 10000 && log.at(-1) !== 10) w.out("\n");
-  const state = tty === "1" ? `waits for input in its pane, which \`ssh -t ${m} tmux attach -t job-${name}\` reaches` : `is still running after ${within}s`;
-  w.out(`job ${name} on ${m} ${state}: \`job wait ${name}\` waits for its end, \`job log ${name}\` reads its output, \`job stop ${name}\` ends it, and ${UNTOLD}\n`);
+  const attaches = `job-${name}${name.includes(".") ? ":" : ""}`; // tmux reads a dot in a bare name as the start of a pane's
+  const state = tty === "1" ? `waits for input in its pane, which \`ssh -t ${m} tmux attach -t ${attaches}\` reaches` : `is still running after ${within}s`;
+  const asker = w.asks(m);
+  const told = asker !== "" && (await w.ask(m, "tell", [asker, name], { within: ANSWER })).code === 0;
+  if (asker) w.asks(m, told ? name : "");
+  w.out(`job ${name} on ${m} ${state}: \`job wait ${name}\` waits for its end, \`job log ${name}\` reads its output, \`job stop ${name}\` ends it${asker && `, and ${told ? "a message will say when it ends" : UNTOLD}`}\n`);
   return 0;
 }
 
@@ -384,23 +419,17 @@ function clock(at: number): string {
 // ---- what runs there ---------------------------------------------------------------------------------------------
 
 const MARK = "job answers\n"; // on stdout and on stderr, after whatever the login wrote there
-// A shell that ssh starts for one command may lack the user's own PATH. Where a home is still locked after a boot, the login lands outside it.
-const FIRST = `PATH="$PATH:$HOME/.local/bin:$HOME/.nix-profile/bin:/etc/profiles/per-user/$(id -un)/bin:/run/current-system/sw/bin"
-[ -d "$HOME" ] || { echo "its home is not there, as while it is locked" >&2; exit 1; }
-PATH="$PATH:$(ls -dv "$HOME"/.claude/plugins/cache/*/mx/*/bin 2>/dev/null | tail -n 1)"
-job=$(type -P job) || { echo "it has no job command" >&2; exit 1; }
-PATH="$PATH:$(dirname "$(readlink -f "$job")")"  # where mx's session-message is, which it asks
-jobs=$HOME/.local/state/jobs
-echo '${MARK.trim()}' >&2
-echo '${MARK.trim()}'
-`;
+const FIRST = readFileSync(path.join(import.meta.dirname, "there.sh"), "utf8");
 const THERE = {
   /** A command about the jobs there, asked for by its command line. */
   job: `${FIRST}JOB_STATE_DIR=$jobs exec "$job" "$@"`,
-  /** The start of one, asked for by the address of the session it is for and its command line. */
+  /** The start of one, asked for by the address of the session an agent was spawned for, that of the session that hears of its end, each or nothing, and its command line. */
   run: `${FIRST}[ -z "$1" ] || export MX_ORIGIN_SESSION="$1"
-shift
+[ -z "$2" ] || export MX_ASKED_BY="$2"
+shift 2
 exec "$job" "$@"`,
+  /** That a session hears of the end of one that runs, asked for by the session's address and the job's name. */
+  tell: `${FIRST}MX_ASKED_BY="$1" exec "$job" __tell "$2"`,
   /**
    * The wait for one, asked for by its name, the run it is known to be or nothing, and the flags. Its first line says the
    * run, by the two lines of its meta that name it. The read ends with the line to here, and takes the wait along.
@@ -507,6 +536,18 @@ class Real implements World {
     if (process.env.MX_ORIGIN_SESSION) return process.env.MX_ORIGIN_SESSION;
     const said = spawnSync("session-message", ["address"], { encoding: "utf8" });
     return (said.status === 0 && said.stdout.split("\n")[1]) || "";
+  }
+
+  // By python3, as the hooks and `job mail`: link.py needs nothing but the standard library.
+  asks(machine: string, waitsFor?: string): string {
+    const link = path.resolve(import.meta.dirname, "../adapters/link.py");
+    const said = spawnSync("python3", [link, "asks", machine, ...(waitsFor === undefined ? [] : ["--start", waitsFor])], { encoding: "utf8" });
+    return said.status === 0 ? said.stdout.trim() : "";
+  }
+
+  shown(printed: string, by: "out" | "err"): void {
+    if (!existsSync(path.join(process.env.XDG_STATE_HOME || path.join(process.env.HOME!, ".local/state"), "mx/links"))) return;
+    spawnSync("session-message", ["shown-away", "--reads-stdout"], { input: printed, stdio: ["pipe", by === "out" ? 1 : 2, "ignore"] });
   }
 
   known(machine: string): { names: string[]; at: number } | undefined {

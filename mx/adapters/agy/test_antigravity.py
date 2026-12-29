@@ -149,6 +149,14 @@ def test_a_turn_stays_sent_back_while_tasks_finish_and_the_next_one_is_not(tmp_p
         assert read(payload("PostInvocation", tmp_path / "t")).again is again
 
 
+def test_a_turn_is_told_from_the_one_sent_back_before_it_whatever_its_prompt_holds(tmp_path: Path) -> None:
+    """U+0085 ends a line to `str.splitlines` and not to JSON, and agy may be halfway through a letter as the hook reads."""
+    lines = TRANSCRIPT.read_text().splitlines()
+    asked = json.dumps(json.loads(lines[0]) | {"content": "one\x85two"}, ensure_ascii=False)
+    (tmp_path / "t").write_bytes("\n".join([*lines[:5], asked, lines[4], '{"content": "ü']).encode()[:-1])
+    assert read(payload("PostInvocation", tmp_path / "t")).again is False
+
+
 def test_a_turn_whose_start_the_transcript_does_not_hold_was_never_sent_back(tmp_path: Path) -> None:
     (tmp_path / "t").write_text(TRANSCRIPT.read_text().splitlines(keepends=True)[2])
     assert read(payload("PostInvocation", tmp_path / "t")).again is False
@@ -249,6 +257,20 @@ def test_a_command_agy_runs_finds_the_agy_above_it(own_home: Path) -> None:
     assert done.stdout.strip() == "agy-1 True"
 
 
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.parametrize("name, argument", [("prüfung-der-sätze.sh", b"x"), ("check.sh", b"caf\xe9")],
+                         ids=["a name the kernel cuts inside a letter", "a word in Latin-1"])
+def test_a_process_above_whose_name_or_words_are_no_utf8_hides_none(tmp_path: Path, name: str, argument: bytes) -> None:
+    """The kernel keeps 15 bytes of a process's name."""
+    asks = "import os, base_harness; print(base_harness.began(os.getppid()), [pid for pid, _ in base_harness.above()])"
+    script = tmp_path / name
+    script.write_text(f"#!/bin/sh\n{sys.executable} -c {shlex.quote(asks)}; :\n")
+    script.chmod(0o755)
+    done = subprocess.run([os.fsencode(script), argument], capture_output=True, text=True, env=os.environ | {"PYTHONPATH": str(ADAPTERS)})
+    assert done.stderr == "" and f" {os.getpid()}," in done.stdout
+
+
 # ---- what agy runs ----------------------------------------------------------
 
 
@@ -310,6 +332,7 @@ def test_agy_runs_each_hook_on_the_events_it_is_for() -> None:
         ("PostToolUse", "*", ["agy_live.sh"]),
         ("PostInvocation", None, ["agy_when.py", "turn-end", "stop_hook.py"]),
         ("SessionStart", None, ["record_hook.py"]),
+        ("PreInvocation", None, ["room_hook.sh"]),
         ("PreInvocation", None, ["record_hook.py"]),
         ("PostInvocation", None, ["record_hook.py"]),
         ("Stop", None, ["end_hook.py"]),

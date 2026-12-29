@@ -4,6 +4,7 @@ draws Claude Code 2.1.354's input box and answers tmux's commands. Run: make tes
 import json
 import os
 import subprocess
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,8 @@ import base_harness
 import claude_send
 import claude_type
 import mailbox
+import operation_hook
+import operation_send
 import operation_type
 from base_harness import NO_WAY, SENT
 
@@ -126,6 +129,30 @@ def test_a_busy_waiting_or_starting_session_is_not_woken(pane: Pane, tmp_path: P
     assert ok is False and not pane.sent and (status or "starting") in why
 
 
+@pytest.mark.parametrize("stalls, why, sent, box", [
+    ("display-message", "%7", ["Job build ended."], ""), ("capture-pane", "%7", ["Job build ended."], ""), ("load-buffer", "%7", ["Job build ended."], ""),
+    ("paste-buffer", "it may wait in the session's input box", [], ""), ("send-keys", "it may wait in the session's input box", [], "Job build ended.")])
+def test_a_wake_outlasts_a_tmux_that_stalls_before_its_paste_and_never_pastes_twice(
+    pane: Pane, monkeypatch: pytest.MonkeyPatch, stalls: str, why: str, sent: list[str], box: str
+) -> None:
+    """tmux gives no answer in time on a loaded machine."""
+    stalled = []
+
+    def tmux(command: str, *args: str, given: str | None = None) -> subprocess.CompletedProcess:
+        if command == stalls and not stalled:
+            stalled.append(command)
+            raise subprocess.TimeoutExpired(["tmux", command], 10)
+        return pane(command, *args, given=given)
+
+    monkeypatch.setattr(base_harness.ADAPTERS["claude"], "wake", partial(claude_send.wake, tmux=tmux))
+    to = {"base": "claude", "pid": os.getpid(), "started": base_harness.began(os.getpid()), "session": SESSION, "pane": "%7"}
+    ok, said = operation_send.wake_session(SESSION, to, "Job build ended.", wait=30)
+    assert (ok, said.endswith(why), pane.sent, pane.box) == (bool(sent), True, sent, box)
+    stalled.clear()
+    pane.box = ""
+    assert operation_send.wake_session(SESSION, to, "Job build ended.", wait=0)[0] is False, "nobody waits for it"
+
+
 def test_a_session_is_found_by_its_process_then_by_its_id(pane: Pane, tmp_path: Path) -> None:
     register(tmp_path, sessionId="the one a /clear began")
     assert wake(pane) == (True, "%7")
@@ -175,6 +202,17 @@ def test_an_enter_the_session_loses_goes_once_more_and_no_third_time(pane: Pane,
     pane.box, pane.loses = "", 9
     register(tmp_path, status="busy")  # a turn can open a permission prompt, which would take the Enter
     assert "after Enter was pressed 1 time(s)" in claude_type.Terminal(pane).paste("%7", "Job build ended.")
+
+
+def test_a_session_whose_registry_names_no_pane_is_typed_into_as_one_whose_does(pane: Pane, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    process = tmp_path / "proc" / "42"
+    process.mkdir(parents=True)
+    (process / "stat").write_text(f"42 (claude) S {' '.join(['0'] * 40)}")
+    (process / "environ").write_text("TMUX=/tmp/tmux,1,0\0TMUX_PANE=%7\0")
+    monkeypatch.setattr(operation_hook, "PROC", tmp_path / "proc")
+    register(tmp_path, 42, tmux=None)
+    pane.pid, pane.loses = 42, 1
+    assert wake(pane, **CLOSED, pane="") == (True, "%7"), "found by its id, and idle, so the Enter it lost goes once more"
 
 
 def test_a_session_slow_to_draw_is_waited_for_during_paste(pane: Pane, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

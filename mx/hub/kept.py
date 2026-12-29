@@ -73,10 +73,10 @@ class Kept:
         with self.disk.reading:
             self.disk.watch.told = min(self.disk.watch.told, self.disk.watch.reads - 1)
 
-    def broadcast(self, event: dict) -> None:
-        """Every listener is told."""
+    def broadcast(self, event: dict, pages: bool = False) -> None:
+        """Every hub tab is told, and with `pages` every page that listens for itself."""
         with self.lock:
-            qs = list(self.listeners)
+            qs = self.listeners + (self.page_listeners if pages else [])
         for q in qs:
             q.put(event)
 

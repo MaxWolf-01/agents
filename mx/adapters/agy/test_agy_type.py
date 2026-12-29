@@ -119,7 +119,7 @@ def pane(own_home: Path, monkeypatch: pytest.MonkeyPatch) -> Pane:
 @pytest.fixture(scope="module")
 def process() -> Iterator[subprocess.Popen]:
     """A process in the pane %7."""
-    started = subprocess.Popen(["sleep", "infinity"], env=os.environ | {"TMUX_PANE": "%7"})
+    started = subprocess.Popen(["sleep", "infinity"], env=os.environ | {"TMUX": "/tmp/tmux,1,0", "TMUX_PANE": "%7"})
     yield started
     started.kill()
     started.wait()

@@ -9,6 +9,7 @@ import json
 import os
 import re
 import runpy
+import signal
 import subprocess
 import tempfile
 import time
@@ -21,10 +22,12 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import base_harness
+import crossing
 import front_end
 import mailbox
 import operation_record
 import record_hook
+from mailbox_checks import jobs_read, make_meta, make_record, notes_open
 from record_checks import HARNESSES, Agy, Claude, Harness, Machine, Pi, script
 
 sessions = script("sessions")
@@ -36,6 +39,7 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], 
     monkeypatch.setattr(tempfile, "tempdir", None)
     for variable in ("CLAUDE_CONFIG_DIR", "CLAUDE_ACCOUNT"):
         monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setattr(crossing, "started", lambda *_: None)  # these machines have no line to each other
     return lambda host: Machine(host, tmp_path / host / "max", monkeypatch)
 
 
@@ -646,6 +650,23 @@ def test_where_the_record_fails_the_session_goes_on_and_is_told_once(here: Machi
     assert one(process.context)["id"] in told
 
 
+def test_a_limit_holds_where_its_first_alarm_is_missed() -> None:
+    with pytest.raises(operation_record.TookTooLong), base_harness.within(0.05):
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+        signal.sigwait({signal.SIGALRM})  # takes the alarm, as one is lost that comes just before a call blocks
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+        time.sleep(2)
+    assert signal.getitimer(signal.ITIMER_REAL) == (0, 0)
+
+
+def test_a_limit_ends_a_read_that_goes_on_past_an_error() -> None:
+    with pytest.raises(operation_record.TookTooLong), base_harness.within(0.05):
+        try:
+            time.sleep(2)
+        except OSError:
+            pytest.fail("the read took the end of its time for a file that is missing")
+
+
 def test_a_file_off_beside_the_records_stops_all_that_writes_them(machine: Callable[[str], Machine], kind: type[Harness]) -> None:
     lamp, desk = machine("lamp"), machine("desk")
     elsewhere = desk.start(kind)
@@ -780,8 +801,10 @@ def test_a_fork_from_the_copy_of_another_machine_names_its_origin(machine: Calla
     assert base_harness.by_context(fork.context)["origin"] == {"session": session, "context": wrote.context}
 
 
-def test_a_handoff_written_on_another_machine_takes_the_session_over_from_there_and_back(machine: Callable[[str], Machine]) -> None:
-    lamp, desk = machine("lamp"), machine("desk")
+def test_a_handoff_written_on_another_machine_takes_the_session_over_from_there_and_back(
+        machine: Callable[[str], Machine], monkeypatch: pytest.MonkeyPatch) -> None:
+    lamp, desk, links = machine("lamp"), machine("desk"), []
+    monkeypatch.setattr(crossing, "started", lambda *args: links.append(args))
     before, wrote, back, reader = lamp.start(Claude), lamp.start(Claude), lamp.start(Claude), desk.start(Claude)
     lamp.sits()
     before.titles(before.context, "Ledger import")
@@ -793,7 +816,12 @@ def test_a_handoff_written_on_another_machine_takes_the_session_over_from_there_
     desk.pulls(lamp)
     desk.sits()
     reader.turn()
+    assert links == []
     assert session["id"] in reader.picks_up(wrote.context)
+    assert links == [("keep", "max@lamp")], "so that lamp lets go of it"
+    links.clear()
+    reader.turn()
+    assert set(links) == {("keep", "max@lamp")}, "as after a restart, which left no process to go on with it"
     record = one(given_up)
     assert (record["id"], record["code"], record["names"], record["machine"]) == (session["id"], session["code"], ["Ledger import"], {"host": "desk", "moves": 1})
     assert contexts(record) == [(before.context, "new"), (wrote.context, "handoff"), (reader.context, "handoff")]
@@ -1005,6 +1033,24 @@ def test_the_command_finds_frees_and_messages_a_session_of_this_host(machine: Ca
     assert re.search(r"names 2 sessions, say which by more of its id:\n  \w{16}    idle on desk\n", several)
 
 
+def test_a_prompt_reads_no_job_that_ended_long_ago_though_a_session_is_elsewhere(here: Machine, tmp_path: Path, kind: type[Harness]) -> None:
+    jobs = tmp_path / "jobs"
+    here.patch.setenv("JOB_STATE_DIR", str(jobs))
+    process = here.start(kind)
+    process.turn()
+    make_record(gone := "y6m6w6kymk7k779w", "elsewhere")
+    base_harness.let_go_to(gone, "agent@desk")
+    for n in range(30):
+        make_meta(jobs / f"ended-{n}", job_id=f"e{n}", started=mailbox.iso(time.time()), session=gone)
+        (jobs / f"ended-{n}/status").write_text(f"exit=0 ended={mailbox.iso(time.time())} secs=1\n")
+    process.turn()
+    make_meta(jobs / "runs", pid=os.getpid(), born=f"{mailbox.boot_id()} {base_harness.began(os.getpid())}", job_id="runs", session=gone)
+    with jobs_read(jobs) as read:
+        assert process.turn().refused == ""
+        assert [job["job"] for job in crossing.owed()["agent@desk"].running] == ["runs"]
+    assert read == {"runs"}
+
+
 def test_record_hook_delivers_mail_on_prompt_and_turn_end_and_sweeps_for_pi_and_off(here: Machine, tmp_path: Path) -> None:
     jobs = tmp_path / "jobs"
     here.patch.setenv("JOB_STATE_DIR", str(jobs))
@@ -1047,6 +1093,7 @@ def test_record_hook_delivers_mail_on_prompt_and_turn_end_and_sweeps_for_pi_and_
         f"pid={2**22 + 1}\nborn={mailbox.boot_id()} 1\nid=j-other\nstarted={mailbox.iso(now - 10)}\ncwd={other}\n"
         f"awake=0\ntty=0\nuntil_stopped=0\nonly_failure=0\nsession={session_id}\nagent=\nunknown=\norigin=\ncall=0\nas=\ncmd=true\n"
     )
+    notes_open(jobs, "other-cut", "j-other")
     woken: list[str] = []
     def boom_wake(sid: str, _a: dict | None, _t: str, _mid: str = "", *, wait: float = 0) -> tuple[bool, str]:
         assert wait == 0

@@ -119,13 +119,16 @@ export MX_SPAWNED=1
 # This round's, not any: a resumed round starts with the round before it already committed there,
 # so what the run is measured against is the blob that was there when it started. A crash before
 # the worker writes anything then reads as the unfinished run it is.
-was_reported=$(git -C agent rev-parse -q --verify "HEAD:show/$slug/report.md" 2> /dev/null)
-reported() { [ "$(git -C agent rev-parse -q --verify "HEAD:show/$slug/report.md" 2> /dev/null)" != "$was_reported" ]; }
+committed() { git -C agent rev-parse -q --verify "HEAD:show/$slug/$1" 2> /dev/null; }
+# Whether <file> is there and another than <blob>: a worker may delete the one it started with.
+rewritten() { local now; now=$(committed "$1") && [ "$now" != "$2" ]; } # <file> <blob>
+was_reported=$(committed report.md)
+reported() { rewritten report.md "$was_reported"; }
 # A worker past its context mark commits a handoff instead of a report and stops: finished for this
 # round as much as a reported one, and for the orchestrator to resume or hand to a fresh worker.
 # This round's, as with the report: a worker that took over from a handoff starts with it there.
-was_handed_off=$(git -C agent rev-parse -q --verify "HEAD:show/$slug/handoff.md" 2> /dev/null)
-handed_off() { [ "$(git -C agent rev-parse -q --verify "HEAD:show/$slug/handoff.md" 2> /dev/null)" != "$was_handed_off" ]; }
+was_handed_off=$(committed handoff.md)
+handed_off() { rewritten handoff.md "$was_handed_off"; }
 because=${DISPATCH_BECAUSE:-$(if [ -z "$resume_session" ] && [ -n "$was_handed_off" ]; then echo handoff; else echo first; fi)}
 # Opened with one line from the runner, so a log holding only that line says the worker wrote
 # nothing after starting, where a missing file would say it was never told about the log.
@@ -154,12 +157,13 @@ git -C agent rev-parse --git-dir > /dev/null 2>&1 || {
 # attempt ends: whatever the worker started and left running (a load generator whose shell was
 # killed before its `kill` line, a process that detached itself) goes with it. The scope's
 # CPUWeight applies only while workers compete for the CPU, and only among this user's workers:
-# a worker alone uses every core. A host with no user systemd manager runs the attempt as it is,
-# and the worklog says those processes outlive it.
+# a worker alone uses every core. OOMPolicy: where the kernel ends one process of it for want of memory, the
+# worker goes on; systemd's default ends the whole scope. A host with no user systemd manager runs the attempt as it
+# is, and the worklog says those processes outlive it.
 if systemd-run --user --scope --quiet --collect -- true 2> /dev/null; then
     scoped() {
         local unit=$1; shift
-        systemd-run --user --scope --quiet --collect --unit="$unit" --property=CPUWeight="$cpu_weight" -- "$@"
+        systemd-run --user --scope --quiet --collect --expand-environment=no --unit="$unit" --property=CPUWeight="$cpu_weight" --property=OOMPolicy=continue -- "$@"
     }
     unscope() { systemctl --user stop "$1.scope" 2> /dev/null; }
 else

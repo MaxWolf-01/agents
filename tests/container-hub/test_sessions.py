@@ -344,3 +344,26 @@ def test_a_session_moved_here_is_called_what_it_was_and_is_moved_without_its_rec
     transcript_of(w, moving, project="-ledger").unlink()
     w.hub.sources.transcripts.clear()
     assert (w.hub.moves.take_over(moving), w.hub.units.unit_read(moving)["called"]) == ("pc", "k7m4")
+
+
+def test_a_session_moved_here_is_claimed_from_the_host_it_ran_on(w: InProcess, moving: str) -> None:
+    w.hub.moves.take_over(moving)
+    mx = w.hub.moves.front_end.base_harness
+    assert mx.is_here("k7m4xffffffffff2")
+    assert [(claim.session, claim.to) for claim in mx.claims()] == [("k7m4xffffffffff2", f"{USER}@pc")]
+    assert w.linked == [("keep", f"{USER}@pc")]
+
+
+def test_a_take_over_broken_off_before_the_session_is_here_is_finished_at_the_next(w: InProcess, moving: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    def dies(*_: object) -> None:
+        raise KeyboardInterrupt  # the hub is killed there
+
+    mx = w.hub.moves.front_end.base_harness
+    adapter = w.hub.moves.front_end.of(w.hub.owner.released_here(moving)[0]["transcript"])
+    for broken, what in ((mx, "arrived"), (adapter, "bring")):
+        with monkeypatch.context() as cut, pytest.raises(KeyboardInterrupt):
+            cut.setattr(broken, what, dies)
+            w.hub.moves.take_over(moving)
+        w.hub.sources.transcripts.clear()
+    assert w.hub.moves.take_over(moving) == "pc"
+    assert mx.is_here("k7m4xffffffffff2")
