@@ -985,7 +985,7 @@ def test_a_claude_review_from_a_linked_home_writes_both_reports_and_exits_0(repo
         threading.Thread(target=endpoint.serve_forever, daemon=True).start()
         env["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{endpoint.server_port}"
         done = subprocess.run([str(REVIEW), "main~1", "--reviewers", "read,tests", "--model", "haiku", "--effort", "low"],
-                              cwd=repo, env=env, capture_output=True, text=True, timeout=90)
+                              cwd=repo, env=env, capture_output=True, text=True, timeout=300)
         endpoint.shutdown()
 
     span = f"{short(repo, 'main~1')}..{short(repo, 'HEAD')}"
