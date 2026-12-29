@@ -1,11 +1,13 @@
 """What the form that starts a session offers, and which base harness a start goes to."""
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from fakes import InProcess, page
+from hub import moves
 
 TO_HIGH = ["low", "medium", "high"]
 
@@ -77,3 +79,11 @@ def test_a_start_remembered_without_a_base_harness_ran_on_the_one_of_its_model(w
 def test_a_start_its_base_harness_does_not_take_is_refused(w: InProcess, launched: list[tuple], picked: dict, why: str) -> None:
     assert w.hub.starts.start({"project": str(w.home), "prompt": "go", **picked}) == (400, {"error": why})
     assert launched == []
+
+
+def test_a_host_names_its_free_slots_only_while_its_workers_take_them(w: InProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+    exits = {"host-slots": 0, moves.ROOM: 4}  # `room` where the machine keeps no list
+    monkeypatch.setattr(moves.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, exits[command[0]], "2 6\n"))
+    assert w.hub.moves.targets()["slots"] == {"held": 2, "slots": 6}
+    exits[moves.ROOM] = 0
+    assert w.hub.moves.targets()["slots"] is None, "its workers ask for room instead, and none holds a slot"

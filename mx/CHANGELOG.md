@@ -1,3 +1,18 @@
+## 1.2.13
+
+- A hung lock never outlasts its limit
+  The time limit on work with mx's session records repeats its alarm until one is heard, and ends the block by an exception no read under it catches. A prompt or a pickup could hang by it as the release did.
+- A job runs under its caller's memory and CPU ceiling
+  `JOB_SLICE`, which the dotfiles' claude-shell sets on the laptop, puts each job's command in a systemd slice. tests/job/job.test on xmg19: 184 checks green, none red, when it landed; its last ones were still running. max, 2026-12-29: skip the suite for this kind of merge.
+- The hypervisor has a shell
+  It has pi's bash tool as every pi session of mx's has it: a call past 30 s becomes a job, whose end starts a turn and is told at the next start where the hypervisor was off. Small things it does itself, `lifelog` and git logs among them; code, tickets, docs and work max wants to watch still go to a session. Its commands carry none of what its own pi signs in with. ADR 0007 replaces 0004.
+- Work waits in one queue, and each machine says whether it has room
+  `room` holds each machine's list of heavy runs: a suite or a build asks for memory through `room run`, waits until it is free and is ended at its limit, and `make test`, `check`, `coverage` and `test-full-path` ask by themselves. `queue` holds the workers of every machine that have not started; `dispatch ctl spawn` hands a worker to it, and `queue first`, `hold`, `only` and `go` change the order. `hosts` shows both. A hook tells an agent how to ask where the kernel ended a command that did not. ADR 0006 has the reasons.
+- fix(adapters): a session in a tmux pane is found there though Claude Code's registry names none
+  Claude Code sometimes leaves a session's tmux pane out of its registry entry, as when many sessions start at once. mx took such a session for one outside tmux, so the hub gave it no input box, an Enter it lost was not pressed again, and a message to it once resumed found no pane. The pane is now read from the environment of the session's process where the entry names none; a process outside tmux still has none.
+- Answers staged before a hand-off are staged on the new session's page
+  What max staged on a session page and had not sent is now on the page of the session that took the handoff over. Before, only the old page could pass it on, and the hub closes that page as its session ends, so the answers stayed behind under the ended session. The new page fetches them from the pages that held the item before, however many hand-offs ago, past sessions that draw no page. An answer already given on the new page wins, and the older one goes. With no hub, staging is kept under the context's id in place of the session's code.
+
 ## 1.2.12
 
 - Claude reviews from a Gemini worker write their report

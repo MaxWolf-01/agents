@@ -157,12 +157,13 @@ git -C agent rev-parse --git-dir > /dev/null 2>&1 || {
 # attempt ends: whatever the worker started and left running (a load generator whose shell was
 # killed before its `kill` line, a process that detached itself) goes with it. The scope's
 # CPUWeight applies only while workers compete for the CPU, and only among this user's workers:
-# a worker alone uses every core. A host with no user systemd manager runs the attempt as it is,
-# and the worklog says those processes outlive it.
+# a worker alone uses every core. OOMPolicy: where the kernel ends one process of it for want of memory, the
+# worker goes on; systemd's default ends the whole scope. A host with no user systemd manager runs the attempt as it
+# is, and the worklog says those processes outlive it.
 if systemd-run --user --scope --quiet --collect -- true 2> /dev/null; then
     scoped() {
         local unit=$1; shift
-        systemd-run --user --scope --quiet --collect --unit="$unit" --property=CPUWeight="$cpu_weight" -- "$@"
+        systemd-run --user --scope --quiet --collect --unit="$unit" --property=CPUWeight="$cpu_weight" --property=OOMPolicy=continue -- "$@"
     }
     unscope() { systemctl --user stop "$1.scope" 2> /dev/null; }
 else

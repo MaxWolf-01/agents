@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from base_harness import claimed, holding, implementing
-from transcripts import SHELLS, WRITES
+from transcripts import SHELLS, WRITES, whole
 
 ADAPTER_DEFINES = (
     "owns", "Event", "present", "is_it", "session_id", "print_mode", "home", "homes", "account_of", "named_account",
@@ -67,7 +67,7 @@ class Event(Protocol):
 
 def read(hook: dict) -> Event:
     """The event of the payload a hook was handed."""
-    return claimed("hook", lambda adapter: adapter.owns(hook)).Event(hook)
+    return claimed("hook", lambda adapter: adapter.owns(hook)).Event(whole(hook))
 
 
 def current():
@@ -113,9 +113,10 @@ def climbed(processes: Iterable[int]) -> Iterator[tuple[int, list[str]]]:
 
 
 def parents(pid: int) -> Iterator[int]:
-    """The processes above one, nearest first, a job's runner and its tmux server among them."""
+    """The processes above one, nearest first, a job's runner and its tmux server among them. Neither a process's words nor
+    its name, which the kernel cuts to 15 bytes, has to be UTF-8."""
     with contextlib.suppress(OSError):  # it has ended
-        while (pid := int((proc(pid) / "stat").read_text().rpartition(")")[2].split()[1])) > 1:
+        while (pid := int((proc(pid) / "stat").read_text(errors="replace").rpartition(")")[2].split()[1])) > 1:
             yield pid
 
 
@@ -140,7 +141,7 @@ def pids(file: Path) -> list[int]:
 
 
 def command_line(pid: int | str) -> list[str]:
-    return (proc(pid) / "cmdline").read_text().split("\0")[:-1]
+    return (proc(pid) / "cmdline").read_text(errors="replace").split("\0")[:-1]
 
 
 def state() -> Path:

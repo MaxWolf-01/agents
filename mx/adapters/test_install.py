@@ -158,6 +158,14 @@ def test_a_profile_imports_what_it_imported_before_and_files_of_its_own(home: Pa
     assert not (home / ".claude-work/mcp.json").exists()
 
 
+def test_a_profile_imports_a_file_whose_name_holds_a_space(home: Path) -> None:
+    """Claude Code ends an import at a space with no backslash before it."""
+    (home / "a second.md").touch()
+    for _ in range(2):
+        Claude(also=(home / "a second.md",)).place()
+    assert imports(home) == [CORE, r"@~/a\ second.md"]
+
+
 def hooked(home: Path) -> dict:
     return json.loads((home / ".gemini/config/hooks.json").read_text())
 
@@ -214,6 +222,7 @@ def test_pi_lists_each_file_given_for_its_extension(home: Path) -> None:
 def test_each_skill_of_a_directory_is_linked_into_the_profile(home: Path) -> None:
     (home / "skills/mine").mkdir(parents=True)
     (home / "skills/README.md").touch()
+    (home / "skills/.git").mkdir()  # linked, it would make the profile's own skills directory that repo
     Claude(skills=(Path("~/skills"),)).place()
     linked = home / ".claude/skills"
     assert [p.name for p in linked.iterdir()] == ["mine"]
