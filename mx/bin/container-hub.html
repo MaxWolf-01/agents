@@ -5356,7 +5356,7 @@ window.hubWaiting = {
     showBox(boxOf(U), unit(U));
     return post(hostOf(U), "/api/staged", { unit: U, staged: doc, by: TAB });
   }),
-  // the same of another session's page, which took over an item staged here; `by` no tab, so that one showing it hears
+  // the same of another session's page, one that took an item over from this one or that this one took it over from; `by` no tab, so that one showing it hears
   stagedOf: ofUnit((U, win, session) => post(hostOf(U), "/api/staged", { unit: session })),
   stageOn: ofUnit((U, win, session, doc) => post(hostOf(U), "/api/staged", { unit: session, staged: doc, by: null })),
   words: ofUnit((U) => boxOf(U).area.value),
