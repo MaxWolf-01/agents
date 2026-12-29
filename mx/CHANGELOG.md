@@ -1,3 +1,42 @@
+## 1.2.13
+
+- A hung lock never outlasts its limit
+  The time limit on work with mx's session records repeats its alarm until one is heard, and ends the block by an exception no read under it catches. A prompt or a pickup could hang by it as the release did.
+- A job runs under its caller's memory and CPU ceiling
+  `JOB_SLICE`, which the dotfiles' claude-shell sets on the laptop, puts each job's command in a systemd slice. tests/job/job.test on xmg19: 184 checks green, none red, when it landed; its last ones were still running. max, 2026-12-29: skip the suite for this kind of merge.
+- The hypervisor has a shell
+  It has pi's bash tool as every pi session of mx's has it: a call past 30 s becomes a job, whose end starts a turn and is told at the next start where the hypervisor was off. Small things it does itself, `lifelog` and git logs among them; code, tickets, docs and work max wants to watch still go to a session. Its commands carry none of what its own pi signs in with. ADR 0007 replaces 0004.
+- Work waits in one queue, and each machine says whether it has room
+  `room` holds each machine's list of heavy runs: a suite or a build asks for memory through `room run`, waits until it is free and is ended at its limit, and `make test`, `check`, `coverage` and `test-full-path` ask by themselves. `queue` holds the workers of every machine that have not started; `dispatch ctl spawn` hands a worker to it, and `queue first`, `hold`, `only` and `go` change the order. `hosts` shows both. A hook tells an agent how to ask where the kernel ended a command that did not. ADR 0006 has the reasons.
+- fix(adapters): a session in a tmux pane is found there though Claude Code's registry names none
+  Claude Code sometimes leaves a session's tmux pane out of its registry entry, as when many sessions start at once. mx took such a session for one outside tmux, so the hub gave it no input box, an Enter it lost was not pressed again, and a message to it once resumed found no pane. The pane is now read from the environment of the session's process where the entry names none; a process outside tmux still has none.
+- Answers staged before a hand-off are staged on the new session's page
+  What max staged on a session page and had not sent is now on the page of the session that took the handoff over. Before, only the old page could pass it on, and the hub closes that page as its session ends, so the answers stayed behind under the ended session. The new page fetches them from the pages that held the item before, however many hand-offs ago, past sessions that draw no page. An answer already given on the new page wins, and the older one goes. With no hub, staging is kept under the context's id in place of the session's code.
+
+## 1.2.12
+
+- Claude reviews from a Gemini worker write their report
+- No fast test waits out a retry
+- A link to another session's page goes there at once
+  In the hub tab, a click on a link to another session, such as a handoff's successor, opens that session immediately where the tab already holds it. Before, the tab first read all the host's sessions again, over 20 s on a busy host, showed nothing meanwhile, and held up every other link clicked. A session the tab does not hold yet still waits for that read; the rail's log says so, and other links keep working. A link that resolves late no longer takes the user away from where they have gone since.
+- Help texts say the user
+- A page's links to files open outside the hub tab too
+  A link to a file on a markdown page or a session page, written as a file:// address, did nothing where the page was open in a browser tab of its own, since a browser refuses such an address on a page it got over http. Every page the hub serves now points these links at the hub's own copy of the file there, under the host's prefix for a page of another machine; in the hub tab they work as before. One place does it for all pages, and the session page's own version of it is gone.
+- The hub in modules
+- mx installs on somebody else's machine
+  `mx-check`, new, names the tools a machine lacks and what each is for, and installs nothing. Without uv the hooks do nothing and a session's start says so once, where every prompt showed errors. With no machines list, `hosts` places a worker on this machine; dispatch names a missing git, tmux, jq, uv, pgrep or claude; `review` and `model-runs` run on uv's Python where there is no `python3`; `pick-model` gives its reason for not knowing the quota once. The README's "On your machine" says how to take the setup, the plugin alone or the clone with `mx/adapters/install`, how `agent/` is kept, and what in it fits max alone. The tracker and dispatch skills say "standing instructions" where they named Claude Code's CLAUDE.md, which Gemini and pi do not have. `tests/test_stranger_install.py` runs the README's steps in an empty Debian up to a dispatched worker, against a stand-in for the model's API.
+- A held Claude run writes where its --writes reaches through a symlink
+  Claude Code matches a write against the real path, so a rule naming only a symlinked path refused it. On an Antigravity worker home is a folder of links, so both code-review subagents of the first two agy-built tickets were refused their reports. The write and hide rules of a held Claude run now name the real path beside the given one; a model-runs check holds it, and a live Haiku run wrote through the link with the fix and was refused without it. The merge's check leaves out the two live agy runs, which Gemini's five-hour quota refused.
+- The thread reader sees the question beside each answer
+  At a pickup it now reads the turn records of the session's page whole, with the question or to-do under each line of max's that answers one, where it had only the last 1,200 characters the agent wrote. On 17 of his sessions, read twice each, it finds 15 of 16 known lost threads instead of 11, with 5 needless instead of 4, for about 2 cents more a pickup. More effort and opening files did no better and are not in it.
+- Skills say the user
+- An Antigravity worker's shell is a plain one
+- The tmux skill is gone, and `job --help` is where a long run is explained
+  The skill that taught agents to run long commands is removed; `job`, which it described, stays as it was. AGENTS.md asks for `job --help` before the first `job run` and names what is there: a message only on failure, an earlier reminder, a server, a prompt for max. Three facts that stood only in the skill moved: a driven terminal program gets a tmux server of its own and a session no message reaches waits with `job wait` (AGENTS.md), and one unlock reaches one command, a pane is read through `job log`, and `job` works alone on a host without mx (`job --help`). The skills that pointed to it name `job`.
+- The panel on agents' time shows dollars beside the hours
+  One switch, hours | dollars, redraws the same weeks and roles by what their tokens cost at list price, split by what the tokens did. Beside each role stands what an agent hour of it cost, and a click on a role in dollars lists its jobs, the dearest first. The prices, their source and day, and that max pays by subscription stand behind `?`. A hub whose `agent-hours` says no dollars draws the panel as before.
+- A renewal runs on its session's login
+
 ## 1.2.11
 
 - A pickup in the sessions' checks starts no thread reader

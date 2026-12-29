@@ -132,6 +132,17 @@ def moved(home: Path, **extra: str) -> dict[str, str]:
     return {**env, "HOME": str(home), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "PATH": f"{BIN}:{env['PATH']}", **extra}
 
 
+@cache
+def outside_tmux() -> int:
+    """The pid of a process no pane started, wherever this test runs."""
+    held.append(subprocess.Popen(["cat"], stdin=subprocess.PIPE, env={"PATH": os.environ["PATH"]}))
+    return held[-1].pid
+
+
+held = []
+"""Processes that end with the test, which holds their stdin."""
+
+
 def scrubbed(home: Path, **extra: str) -> dict[str, str]:
     """`moved`, for what starts the scripts under it, each by uv."""
     return {**moved(home), **{k: v for k, v in uv_dirs().items() if v}, **extra}
