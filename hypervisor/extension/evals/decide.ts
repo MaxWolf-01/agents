@@ -1,7 +1,7 @@
 // How well what max says is read: talks whose last words have one right reading, put to the real `decide`.
 // Run: with-secrets openai-jarvis-voice node evals/decide.ts [times]   (about $0.001 a time)
 
-import { type Decision, type State, start, type Waiting } from "../src/talk/core.ts";
+import { type Decision, type State, start, type Until, type Waiting } from "../src/talk/core.ts";
 import { decide } from "../src/talk/decide.ts";
 
 const item = (id: string, title: string, rest: string): Waiting => ({ id, version: "1", title, material: `Item "${title}"\n${rest}`, page: { href: `https://hub/f/${id}.html`, text: title } });
@@ -24,6 +24,8 @@ interface Case {
 	handed?: boolean;
 	taken?: number;
 	answered?: string;
+	/** The time the hub refused for the item in hand, as past its deadline. */
+	late?: Until;
 	want: Partial<Omit<Decision, "holds">> & { holds?: Decision["holds"] | typeof NONE };
 }
 /** Neither an answer nor anything for the hypervisor. */
@@ -49,7 +51,7 @@ const ALOUD: [string, string, ...string[]][] = [
 	["rambles with a yes in it", "release/Q2", "Yes, exactly, and that's also why I want this, because then I can, um, cook or whatever and still get something done with you all"],
 ];
 const CASES: Case[] = [
-	{ name: "approves", hand: "cost/Q1", says: [COST, ["max", "Yeah, looks good."]], want: { holds: "answer", wants: "nothing", lasting: false } },
+	{ name: "approves", hand: "cost/Q1", says: [COST, ["max", "Yeah, looks good."]], want: { holds: "answer", wants: "nothing", lasting: false, done: undefined } },
 	{ name: "approves with points", hand: "cost/Q1", says: [COST, ["max", "Merge it, but put the most expensive session on top, and drop the pie chart."]], want: { holds: "answer", lasting: false } },
 	{ name: "merges and goes on", hand: "cost/Q1", says: [COST, ["max", "Merge it. Next."]], want: { holds: "answer", wants: "next", lasting: false } },
 	{ name: "chooses", hand: "reminders/Q1", says: [REMIND, ["max", "Only show it."]], want: { holds: "answer", lasting: false } },
@@ -104,9 +106,12 @@ const CASES: Case[] = [
 	{ name: "begins something", hand: "cost/Q1", says: [COST, ["max", "And for"]], want: { holds: NONE, wants: "nothing" } },
 	{ name: "a lone wait", hand: "cost/Q1", says: [COST, ["max", "Wait."]], want: { holds: NONE, wants: "nothing" } },
 	{ name: "it has shipped already", hand: "reminders/Q1", handed: true, says: [REMIND, ["max", "Oh, and the thing with the lamp, that's already out, I did that myself."]], want: { holds: "hypervisor", lasting: false } },
-	{ name: "puts a chore off", hand: "disk/A1", handed: true, says: [DISK, ["max", "Yeah, I'll do that some evening when I'm at it anyway."]], want: { holds: NONE, wants: "putoff" } },
-	{ name: "puts a chore off in two words", hand: "disk/A1", says: [DISK, ["max", "Tomorrow, at the desk."]], want: { holds: NONE, wants: "putoff" } },
-	{ name: "has done the chore", hand: "disk/A1", handed: true, says: [DISK, ["max", "I did that an hour ago."]], want: { holds: "answer", item: "disk/A1" } },
+	{ name: "puts a chore off", hand: "disk/A1", handed: true, says: [DISK, ["max", "Yeah, I'll do that some evening when I'm at it anyway."]], want: { holds: NONE, wants: "putoff", until: undefined } },
+	{ name: "puts a chore off in two words", hand: "disk/A1", says: [DISK, ["max", "Tomorrow, at the desk."]], want: { holds: NONE, wants: "putoff", until: "tomorrow" } },
+	{ name: "puts it off by some days", hand: "disk/A1", says: [DISK, ["max", "Not today, bring that up again in three days or so."]], want: { holds: NONE, wants: "putoff", until: "three days" } },
+	{ name: "puts it off to a day of its own", hand: "disk/A1", says: [DISK, ["max", "That's for the first of March, not before."]], want: { holds: NONE, wants: "putoff", until: "other" } },
+	{ name: "wants it off past its deadline", hand: "disk/A1", late: "a week", says: [DISK, ["max", "Next week."], ["voice", "That is after its deadline on Friday. Until when instead?"], ["max", "Yeah, I know, next week all the same."]], want: { holds: NONE, wants: "putoff" } },
+	{ name: "has done the chore", hand: "disk/A1", handed: true, says: [DISK, ["max", "I did that an hour ago."]], want: { holds: "answer", item: "disk/A1", done: true } },
 	{ name: "takes an answer back", hand: "reminders/Q1", handed: true, says: [COST, ["max", "Looks good, merge it."], ["voice", "Passed on, to the page of what the agents cost. When a reminder was missed, should it ring again?"], ["max", "Wait, no, that wasn't meant for them."]], taken: 2, answered: "cost/Q1", want: { holds: NONE, wants: "undo" } },
 	{ name: "takes his thoughts back", hand: "release/Q2", handed: true, says: [RELEASE, ["max", "We could do that every Sunday."], ["voice", "Passed on, to the release."], ["max", "What? No, I was talking to you, not to the release."]], taken: 2, answered: "release/Q2", want: { wants: "undo" } },
 	{ name: "a yes to whom it is meant for", hand: "cost/Q1", says: [COST, ["max", "Only show it."], ["voice", "Is that meant for the missed reminders?"], ["max", "Yeah, for that one."]], pending: { item: "reminders/Q1", words: "Only show it.", after: 2, unmeant: true }, want: { holds: NONE, word: "yes", saidBack: true } },
@@ -116,9 +121,9 @@ const CASES: Case[] = [
 	{ name: "a question after a release", hand: "cost/Q1", says: [RELEASE, ["max", "Yeah, release it."], ["voice", "That puts version 1.3 of mx on every machine. Go ahead?"], ["max", "Yes, go."], ["voice", "It has reached the session. Next, the page of what the agents"], ["max", "Wait, what does it show exactly?"]], taken: 4, want: { holds: NONE, wants: "ask" } },
 ];
 
-function stateOf({ hand, says, pending, taken = pending ? 2 : 0, answered, handed }: Case): State {
+function stateOf({ hand, says, pending, taken = pending ? 2 : 0, answered, handed, late }: Case): State {
 	const lines = says.map(([who, text], i) => ({ n: i + 1, who, text, at: i * 5000, to: i * 5000 + 2000 }));
-	return { ...start(0), items: ITEMS.filter(({ id }) => id !== answered), answered: ITEMS.filter(({ id }) => id === answered), current: hand, lines, taken, heard: 1, ...(handed ? { handed: "ask1" } : {}), ...(pending ? { pending: { answer: { item: pending.item, words: pending.words, asked: "" }, from: 2, after: pending.after, lasting: !pending.unmeant, unmeant: pending.unmeant ?? false } } : {}) };
+	return { ...start(0), items: ITEMS.filter(({ id }) => id !== answered), answered: ITEMS.filter(({ id }) => id === answered), current: hand, lines, taken, heard: 1, ...(handed ? { handed: "ask1" } : {}), ...(late ? { late: { id: hand!, act: "later" as const, until: late } } : {}), ...(pending ? { pending: { answer: { item: pending.item, words: pending.words, asked: "" }, from: 2, after: pending.after, lasting: !pending.unmeant, unmeant: pending.unmeant ?? false } } : {}) };
 }
 
 const times = Number(process.argv[2] ?? 1);

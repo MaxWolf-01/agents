@@ -1,9 +1,9 @@
-// What lasts from one talk to the next, in the store's `talks/`: a log of each, word for word, and which items he
-// answered or put off, each as it stood then.
+// What lasts from one talk to the next, in the store's `talks/`: a log of each, word for word. What he put off is the
+// hub's to keep.
 
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { type Line, start, step } from "./core.ts";
+import { type Event, type Line, start, step } from "./core.ts";
 import { formatLocal } from "../time.ts";
 
 /** A talk that is over, or was cut off. */
@@ -12,30 +12,34 @@ export interface Past {
 	from: string;
 	to: string;
 	lines: Pick<Line, "who" | "text">[];
+	/** The version of each item he answered in it, by its id: its session may have it still open. */
+	answered: Record<string, string>;
 }
 
 /** What the talks before leave a new one, and where that one leaves its own. */
 export interface Memory {
 	recollection: string;
-	/** The version of each item he answered or put off, by its id. */
-	settled: Record<string, string>;
-	settle(settled: Record<string, string>): void;
+	/** What he answered in the talks of the last two weeks, as `Past` has it. */
+	answered: Record<string, string>;
 	/** Its log. */
 	file: string;
 }
 
-const SETTLED = "settled.json";
 /** How many talks a new one remembers, and how much of them, in characters: the voice's instructions hold 16,000 tokens. */
 const REMEMBERED = 3;
 const RECOLLECTION = 8000;
+/** How long what he answered is remembered, whose session may be at work on it still. */
+const ANSWERED_MS = 14 * 24 * 3_600_000;
 
 /** The memory of a talk that starts at `now`, whose talks are kept in `dir`. */
-export const memoryOf = (dir: string, now: number): Memory => ({
-	recollection: recollect(pastTalks(dir, REMEMBERED), RECOLLECTION),
-	settled: settledIn(dir),
-	settle: (settled) => settle(dir, settled),
-	file: path.join(dir, `${new Date(now).toISOString().replace(/[:.]/g, "-")}.jsonl`),
-});
+export function memoryOf(dir: string, now: number): Memory {
+	const past = pastTalks(dir, REMEMBERED, now - ANSWERED_MS);
+	return {
+		recollection: recollect(past.slice(0, REMEMBERED), RECOLLECTION),
+		answered: Object.assign({}, ...past.map(({ answered }) => answered).toReversed()),
+		file: path.join(dir, nameOf(now)),
+	};
+}
 
 /** A log of one talk, a line of JSON for each thing that happened, on disk by the time the call returns. A disk that takes none ends no talk. */
 export const logTo = (file: string) => (line: object) => {
@@ -45,14 +49,17 @@ export const logTo = (file: string) => (line: object) => {
 	} catch {}
 };
 
-/** The last `many` talks in `dir` in which he said something, the latest first. */
-export function pastTalks(dir: string, many: number): Past[] {
+const nameOf = (at: number) => `${new Date(at).toISOString().replace(/[:.]/g, "-")}.jsonl`;
+
+/** The last `many` talks in `dir` in which he said something, and all others since `since`, the latest first. */
+export function pastTalks(dir: string, many: number, since?: number): Past[] {
 	const past: Past[] = [];
 	for (const name of names(dir)) {
-		if (past.length === many) break;
-		const said = readFileSync(path.join(dir, name), "utf8").split("\n").filter((line) => /"type":"(heard|said)"/.test(line)).flatMap(read);
+		if (past.length >= many && (since === undefined || name < nameOf(since))) break;
+		const events = readFileSync(path.join(dir, name), "utf8").split("\n").flatMap(read);
+		const said = events.filter(({ event }) => event.type === "heard" || event.type === "said");
 		const { lines } = said.reduce((state, { at, event }) => step(state, event, Date.parse(at))[0], start(0));
-		if (lines.some(({ who }) => who === "max")) past.push({ from: said[0]!.at, to: said.at(-1)!.at, lines: lines.map(({ who, text }) => ({ who, text: text.trim() })) });
+		if (lines.some(({ who }) => who === "max")) past.push({ from: said[0]!.at, to: said.at(-1)!.at, lines: lines.map(({ who, text }) => ({ who, text: text.trim() })), answered: answeredIn(events.map(({ event }) => event)) });
 	}
 	return past;
 }
@@ -63,14 +70,29 @@ function names(dir: string): string[] {
 		return [];
 	}
 }
-/** One logged word; none where the line was cut off as it was written. */
-function read(line: string): { at: string; event: { type: "heard" | "said"; text: string } }[] {
+/** One logged event of those a talk is remembered by; none where the line was cut off as it was written. */
+function read(line: string): { at: string; event: Event }[] {
+	if (!/"type":"(heard|said|waiting|sent)"/.test(line)) return [];
 	try {
 		const { at, event } = JSON.parse(line);
-		return event?.type === "heard" || event?.type === "said" ? [{ at, event }] : [];
+		return event ? [{ at, event }] : [];
 	} catch {
 		return [];
 	}
+}
+/** What took an answer of his by the end of `events`. What he said is done is off his list, and he may have put it back there since. */
+function answeredIn(events: Event[]): Record<string, string> {
+	const versions = new Map<string, string>();
+	const answered = new Map<string, string>();
+	for (const event of events) {
+		if (event.type === "waiting") for (const { id, version } of event.items) versions.set(id, version);
+		if (event.type !== "sent" || event.answer.done) continue;
+		const { item, takesBack } = event.answer;
+		const version = versions.get(item);
+		if (takesBack) answered.delete(item);
+		else if (version !== undefined) answered.set(item, version);
+	}
+	return Object.fromEntries(answered);
 }
 
 /** `past` as it is remembered: of each talk its end, in at most `most` characters all together, the latest talk first served. */
@@ -87,21 +109,4 @@ export function recollect(past: Pick<Past, "from" | "lines">[], most: number): s
 		if (kept.length) texts.unshift(`On ${formatLocal(new Date(from))}${kept.length < lines.length ? ", its end" : ""}:\n${kept.join("\n")}`);
 	}
 	return texts.join("\n\n");
-}
-
-function settledIn(dir: string): Record<string, string> {
-	try {
-		return JSON.parse(readFileSync(path.join(dir, SETTLED), "utf8"));
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-		throw error;
-	}
-}
-
-/** Keeps `settled`, whole, so no reader sees half of it. */
-function settle(dir: string, settled: Record<string, string>) {
-	mkdirSync(dir, { recursive: true, mode: 0o700 });
-	const file = path.join(dir, SETTLED);
-	writeFileSync(`${file}.tmp`, `${JSON.stringify(settled, null, 2)}\n`, { mode: 0o600 });
-	renameSync(`${file}.tmp`, file);
 }

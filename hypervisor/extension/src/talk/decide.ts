@@ -2,13 +2,24 @@
 // can point at his words, and has no way to say them again its own way. https://developers.openai.com/api/docs/guides/decisions
 
 import type { Decision, State } from "./core.ts";
-import { HYPERVISOR, itemOf, left, opensWith } from "./core.ts";
+import { HYPERVISOR, itemOf, left, opensWith, type Until } from "./core.ts";
 
 /** How many of the talk's last lines are read. */
 const LINES = 16;
 /** How much of each item not in hand is read: he may answer one by an option of it alone. */
 const GLIMPSE = 500;
 const MINUTES = [5, 10, 15, 30, 60, 120];
+/** When an item he puts off comes back, as he may say it. */
+const TIMES: Record<Until | "other", string> = {
+	"an hour": "In an hour, or later but still in this sitting.",
+	tonight: "Tonight, this evening.",
+	tomorrow: "Tomorrow.",
+	"three days": "In two, three or four days, or once a few days are over.",
+	"a week": "In a week, next week.",
+	other: "Another time, which none of these comes near: a date, an hour of the clock, a weekday, in a month.",
+};
+/** From how likely on an answer says that the thing is done, which takes it off his list. */
+const DONE = 0.6;
 /** From how likely on words count as setting going what a revert does not undo. It errs on asking him. */
 const LASTING = 0.35;
 const SAID_BACK = 0.5;
@@ -59,6 +70,8 @@ export function asked(state: State) {
 	const hand = itemOf(state, state.current ?? state.pending?.answer.item);
 	const lines = state.lines.slice(-LINES);
 	const his = lines.filter((line) => line.who === "max" && line.n > state.taken && !state.asides.includes(line.n));
+	const late = itemOf(state, state.late?.id);
+	const unsent = (state.holding ?? state.pending)?.answer;
 	const context = [
 		"max is playing a driving game while a voice assistant tells him what waits on him and takes his answers, each of which goes to the agent session that asked. He also speaks to the assistant about his work at large, and thinks aloud. The transcript numbers the lines; a transcription wrote them, so some words are misheard.",
 		"The items:",
@@ -66,6 +79,7 @@ export function asked(state: State) {
 		items.length > told.length && `More of them, by name alone:\n${items.slice(told.length).map((item, i) => `${told.length + i + 1}. ${item.title}`).join("\n")}`,
 		hand && `The one in hand, whole:\n${hand.material}`,
 		state.pending && `His answer "${state.pending.answer.words}" is held back until he says yes to it. The assistant was told after line ${state.pending.after} ${toAsk(state)}.`,
+		late && `He put "${late.title}" off until ${state.late!.until}, was told that this is past its deadline, and was asked until when instead. A word to that, such as another time or that he wants it all the same, is for the assistant, and puts the item off.`,
 	];
 	const transcript = lines.map((line) => `${line.n} ${line.who === "max" ? `max${line.n > state.taken ? "" : " (passed on already)"}` : "assistant"}: ${line.text.trim()}`);
 	const latest = his.at(-1);
@@ -91,7 +105,7 @@ export function asked(state: State) {
 				{ value: "next", description: "To skip or leave this one, or to be told of the next. Work that is to be done next is none of it." },
 				{ value: "later", description: "To be left alone by the assistant for now: not now, later, he has to concentrate on the game. That one item can wait is none of it, and thinking the question over is nothing." },
 				{ value: "putoff", description: "To have this one item rest until there is a reason to bring it up: he does it himself later, when it is convenient, tonight, at his desk." },
-				{ value: "undo", description: "To take back what was passed on: no, that was not for them; I did not mean that one; do not send that; you got that wrong, that was meant for you." },
+				{ value: "undo", description: "To take back what was passed on: no, that was not for them; I did not mean that one; do not send that; you got that wrong, that was meant for you; or to have what he put off back on the list." },
 				{ value: "show", description: "To have the page opened: show me, open it, let me see it." },
 				{ value: "ask", description: "To be told something: any question, how it looks or works and what his agents do or which of them are stuck included, or something to look up; also where he first cut the assistant off with a stop or a wait." },
 				{ value: "end", description: "To end the talk: that is all, goodbye, bye, stop listening, also after an answer. A stop before a question only cuts the assistant off." },
@@ -101,6 +115,8 @@ export function asked(state: State) {
 		...(his.length > 1 ? [{ type: "choice" as const, name: "from", instructions: "If max's latest words answer an item, at which of his lines does that answer begin? An answer said in several breaths begins at the first of them, which may be before his latest words: \"looks good\", the assistant's \"okay\", then \"but sort it\" begins at \"looks good\". A question he asked is no part of the answer that follows it: that begins at a line after the question.", choices: his.slice(-6).map((line) => ({ value: String(line.n) })) }] : []),
 		{ type: "predicate", name: "lasting", instructions: "If the session acts on max's latest words, does something happen that reverting a commit does not undo: a deploy, a release or a publish, money spent, a message, mail or post sent in his name to another person or to the public, data deleted, a key or an account changed? A merge, a design choice or more work on a branch does not count, nor does waiting or holding back, nor that such a thing has happened already, nor work he gives: \"tell them to fix that next\" is for the agents that asked." },
 		{ type: "choice", name: "minutes", instructions: "If he wants to be left alone, for how many minutes does he say?", choices: [{ value: "unsaid", description: "He names no time." }, ...MINUTES.map((minutes) => ({ value: String(minutes) }))] },
+		{ type: "choice", name: "until", instructions: "If he puts the item off, until when does he say?", choices: [{ value: "unsaid", description: "He names no time: later, when it is convenient, some time." }, ...Object.entries(TIMES).map(([value, description]) => ({ value, description }))] },
+		{ type: "predicate", name: "done", instructions: `Does max say that he has already done himself what the item asks, or that it has been settled, so that nothing of it waits on him any more? That he agrees to it, wants it done, or will do it is not that.${unsent?.done ? ` He said so in "${unsent.words}", which has not gone out yet: that holds, unless his latest words correct it.` : ""}` },
 		...(state.pending
 			? [
 					{ type: "choice" as const, name: "word", instructions: `What do max's latest words say to ${state.pending.unmeant ? `whether the held answer is meant for "${itemOf(state, state.pending.answer.item)?.title}"` : "going ahead with the held answer"}?`, choices: [{ value: "yes", description: "A yes to it: yes, go ahead, do it, okay, for that one." }, { value: "no", description: "Only no, wait, or stop, without what is to be done instead." }, { value: "changed", description: "Another answer in its place, such as no, do this first, or more to it." }, { value: "goodbye", description: "That is it, that is all, or bye, with no yes to it." }, { value: "game", description: "A shout or a cheer at what happens in the game, even one with a yes or a go in it." }, { value: "neither", description: "Anything else, such as a question or a sound." }] },
@@ -121,6 +137,7 @@ function read(answered: Read[], items: string[], { handed, pending, holding, lin
 	const item = named === "none" ? null : named && items[Number(named) - 1];
 	const from = of("from")?.choice;
 	const minutes = Number(of("minutes")?.choice);
+	const until = of("until")?.choice;
 	const wants = of("wants")?.choice ?? "nothing";
 	const word = of("word")?.choice;
 	const holds = of("holds")?.choice;
@@ -142,6 +159,8 @@ function read(answered: Read[], items: string[], { handed, pending, holding, lin
 		...(item || item === null ? { item, unsure: likely("item") < SURE } : {}),
 		...(from ? { from: Number(from) } : {}),
 		...(minutes ? { minutes } : {}),
+		...(until && until in TIMES ? { until: until as Decision["until"] } : {}),
+		...((of("done")?.probability ?? 0) >= DONE ? { done: true } : {}),
 		...(word === "yes" || word === "no" ? { word } : {}),
 	};
 }
