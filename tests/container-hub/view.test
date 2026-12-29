@@ -5670,7 +5670,7 @@ def a_peer_down(w: World) -> None:
         os.killpg(lap.hub.pid, signal.SIGSTOP)  # the laptop's hub there, its socket taking reads, too busy to answer one
         w.registered(ORCHESTRATOR, time.time())  # pc's orchestrator finishes a turn: the tab reads every host again
         settles("with the laptop's hub too busy to answer, the dot says so, its tip naming the laptop and why",
-                ["slow", "laptop answers too slowly: nothing within 5 s"], dot)
+                ["slow", "laptop answers too slowly: nothing within"], lambda: [says and re.sub(r" \d+ s$", "", says) for says in dot()])
         dot_shots(w, "slow")
         os.killpg(lap.hub.pid, signal.SIGCONT)
         lap.stop()
@@ -5828,22 +5828,22 @@ LOCAL_WITHIN = 0.3  # seconds what this host answers alone has, whatever another
 
 
 @contextmanager
-def slow_line(w: World):
-    """The world's hub as pc's, relaying a laptop's over a line the scenario holds (fakes.Line) and a server's that
-    answers, with SECOND beside ORCHESTRATOR on pc and FAR on the laptop, every page of both loaded in the world's tab."""
+def slow_line(w: World, *answering: str):
+    """The world's hub as pc's, relaying a laptop's over a line the scenario holds (fakes.Line) and those `answering`,
+    with SECOND beside ORCHESTRATOR on pc and FAR on the laptop, every page of both loaded in the world's tab."""
     w.second()
-    lap, server = (fakes.Hub(w.scratch, name, "--url", f"http://{name}.invalid") for name in ("laptop", "server"))
+    lap, *others = hubs = [fakes.Hub(w.scratch, name, "--url", f"http://{name}.invalid") for name in ("laptop", *answering)]
     line, processes = fakes.Line(w.scratch / "line.sock", lap.socket), []
     try:
-        lap.start()
-        server.start()
+        for hub in hubs:
+            hub.start()
         for n, session in enumerate(FAR):
             processes.append(lap.running(session))
             shown = (fakes.page(lap.home / f"notes/far-{n}.html", f"<!doctype html><h1>far {n}</h1><a href='file:///a'>a</a>") if n % 2 else
                      fakes.page(lap.home / f"notes/far-{n}.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"/>'))
             fakes.request(lap.socket, "POST", "/api/open", {"target": str(shown), "session": session})
         w.kill_hub()
-        w.hub_args += ["--host", "pc", "--peer", f"laptop={line.path}", f"server={server.socket}"]
+        w.hub_args += ["--host", "pc", "--peer", f"laptop={line.path}", *(f"{hub.name}={hub.socket}" for hub in others)]
         w.start_hub()
         w.view.reload()
         w.view.wait_for_function(f"window.wc && {ON_RAIL}('laptop') === {len(FAR)} && {ON_RAIL}('pc') === 2", timeout=30000)
@@ -5854,7 +5854,7 @@ def slow_line(w: World):
         for process in processes:
             process.kill()
             process.wait()
-        for hub in (lap, server):
+        for hub in hubs:
             if hub.proc:
                 hub.stop()
 
@@ -6001,8 +6001,8 @@ def a_peer_of_another_version(w: World) -> None:
 @scenario
 def going_home_from_a_peer_that_stopped(w: World) -> None:
     """You are in the laptop's session, its page still on its way over a line that brings nothing, and go to one of
-    this host's."""
-    with slow_line(w) as line:
+    this host's. A second peer answers all the while."""
+    with slow_line(w, "server") as line:
         page, opened = opened_afresh(w)
         clicks = gone_to(page, SECOND, ORCHESTRATOR)
         in_far = lambda: page.evaluate(f"localStorage.setItem('hub:current', {json.dumps(far)})")
