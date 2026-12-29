@@ -30,6 +30,13 @@ export function toolProblems(seen: Seen, store: string, given: string[], jarvis?
 	return [...writeProblems(seen, store), ...seen.launches.flatMap((l) => (path.basename(l.program) === "ssh" && !l.shell ? mailboxProblems(l.args, given, jarvis) : launchProblems(l, given)))];
 }
 
+/** What bash may not do itself: anything but hand its one command to mx's `job`. What the command does is the model's to answer for (ADR 0007). */
+export function bashProblems(seen: Seen, store: string, command: string): string[] {
+	const underJob = ({ program, args, shell }: Launch) =>
+		!shell && path.basename(program) === "job" && args[0] === "call" && /^[a-z0-9]+-[0-9a-f]{6}$/.test(args[1]) && args.slice(-5).join("\0") === [command, "--", "bash", "-c", command].join("\0");
+	return [...writeProblems(seen, store), ...seen.launches.filter((l) => !underJob(l)).map((l) => `started ${commandLine(l)}`)];
+}
+
 /** Every string leaf of a tool's arguments long enough not to turn up in a fixed command by chance. */
 export function strings(value: unknown): string[] {
 	if (typeof value === "string") return value.length >= 4 ? [value] : [];
@@ -187,7 +194,7 @@ const CLAUDE_COMMANDS = new Set(["agents", "--version", "-v", "--help", "-h"]);
 // Flags that change what a session may do beside the permission mode.
 const UNGUARDED = /^--(dangerously-skip-permissions|allow-dangerously-skip-permissions|allowedTools|allowed-tools|settings|permission-prompt-tool)(=|$)/;
 
-/** A session runs in the permission mode mx's adapter gives it, held by the policy in its instructions (ADR 0004), and nothing else changes what it may do. */
+/** A session runs in the permission mode mx's adapter gives it, held by the policy in its instructions (ADR 0007), and nothing else changes what it may do. */
 function claudeProblems(args: string[]): string[] {
 	if (CLAUDE_COMMANDS.has(args[0])) return [];
 	const problems = args.filter((arg) => UNGUARDED.test(arg)).map((arg) => `claude ${arg}: changes what the session may do`);

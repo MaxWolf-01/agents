@@ -9,6 +9,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { lock } from "memtree";
+import { began } from "../../../mx/adapters/pi/inbox.ts";
 import { inbox } from "../src/inbox.ts";
 import { live } from "../src/live.ts";
 import { STOPPED } from "../src/pace.ts";
@@ -49,12 +50,12 @@ async function loaded({ store = newStore(), clock, hub, held = false }: { store?
 	return { ...extension, reports, stop };
 }
 
-test("lifelong-hypervisor#P4: the live set is memory's zoom and date, the session tools, hosts, the inbox, plan_drain, tell_jarvis, waiting and judge, wait and the explorer's read tools", async () => {
+test("lifelong-hypervisor#P4: the live set is memory's zoom and date, the session tools, hosts, the inbox, plan_drain, tell_jarvis, waiting and judge, wait, bash and the explorer's read tools", async () => {
 	const { active, stop } = await loaded();
 	await stop();
 	const SESSIONS = ["start_session", "tell_session", "look", "delegate"];
 	const READ = ["read", "ls", "find", "grep", "memex"];
-	assert.deepEqual([...active].sort(), ["zoom", "date", ...SESSIONS, "hosts", "inbox", "plan_drain", "tell_jarvis", "waiting", "judge", "wait", ...READ].sort());
+	assert.deepEqual([...active].sort(), ["zoom", "date", ...SESSIONS, "hosts", "inbox", "plan_drain", "tell_jarvis", "waiting", "judge", "wait", "bash", ...READ].sort());
 });
 
 test("a ping stays in the inbox while the hypervisor's memory is not open", async () => {
@@ -81,6 +82,23 @@ test("a ping starts a turn as a report and leaves the inbox for read/", async ()
 		assert.equal(reports.length, 1);
 		assert.deepEqual(await waitingPings(store), []);
 		assert.equal(readdirSync(path.join(store, "inbox", "read")).length, 1);
+	} finally {
+		await stop();
+	}
+});
+
+test("what mx sends the hypervisor's pi, as the end of a job its bash left running, starts a turn once and is kept as other pings are", async () => {
+	const store = newStore();
+	const sent = path.join(process.env.HOME!, ".local/state/mx/pi-inbox");
+	mkdirSync(sent, { recursive: true });
+	const id = `${Date.parse("2026-11-16T22:05:00Z")}000000-ab12`;
+	writeFileSync(path.join(sent, `some-session@${process.pid}@${began(process.pid)}@${id}.json`), JSON.stringify({ id, from: "job build", body: "Job build ended with exit 0 after 41 s." }));
+	const { reports, stop } = await loaded({ store });
+	try {
+		assert.ok(await until(() => reports.length > 0));
+		assert.match(reports[0], /^\[job build\] \(sent Mon, 16 Nov 2026, 23:05 CET\) Job build ended with exit 0 after 41 s\.$/m);
+		assert.deepEqual(readdirSync(sent), []);
+		assert.ok(await until(() => readdirSync(path.join(store, "inbox", "read")).length === 1));
 	} finally {
 		await stop();
 	}
