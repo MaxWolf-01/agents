@@ -503,32 +503,42 @@ def wait(args: list[str], caller: Caller) -> Steps[int]:
     here = yield from locate(caller)
     slug, options = args[0], args[1:]
     if (yield Installed("queue")):
-        at = options.index("--deadline") + 1 if "--deadline" in options[:-1] else None
         began = datetime.fromisoformat((yield Now()))
-        asked = ("queue", "wait", session_of(here, slug), *(options[at - 1:at + 1] if at else ()))
+        at = options.index("--deadline") if "--deadline" in options[:-1] else len(options)
+        until = options[at:at + 2]
+        asked = ("queue", "wait", session_of(here, slug))
         if host_of((yield from recorded(here)), here.base, slug):
             # The record is written as the start begins. The run it names is waited for with the queue away, too.
-            rc = (yield Run((*asked, "--now"))).code
+            rc = (yield Run((*asked, *until, "--now"))).code
             rc = NOT_WAITING if rc == SSH_LOST else rc
         else:
-            rc = yield from asked_until_it_answers("the queue", Run(asked))
+            rc = yield from asked_until_it_answers("the queue", until, lambda left: Run((*asked, *left)))
         if rc not in (0, NOT_WAITING, NO_QUEUE):
             return rc
-        if at:  # what is left of it for the run
-            spent = datetime.fromisoformat((yield Now())) - began
-            options[at] = str(max(0, int(options[at]) - int(spent.total_seconds())))
+        options = with_deadline_less(options, int((datetime.fromisoformat((yield Now())) - began).total_seconds()))
     host = yield from ticket_host(here, slug)
-    waiting = on_host(here, host, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", "wait", slug, *options)
-    return (yield from registered(here, host, "wait", slug, asked_until_it_answers(host, waiting)))
+    return (yield from registered(here, host, "wait", slug, asked_until_it_answers(host, options, lambda left: on_host(
+        here, host, "bash", f"{scratch_dir(here, host)}/dispatch-ctl", "wait", slug, *left))))
 
 
-def asked_until_it_answers(host: str, waiting: Run) -> Steps[int]:
-    for attempt in range(1, 9):
-        rc = (yield waiting).code
-        if rc != SSH_LOST:  # a lost connection is retried for two minutes
+def asked_until_it_answers(host: str, options: Sequence[str], waiting: Callable[[Sequence[str]], Run]) -> Steps[int]:
+    """The exit status of <waiting>, asked again while its connection is lost, with what is left of the --deadline in <options>."""
+    began, lost = datetime.fromisoformat((yield Now())), 0
+    while lost < 8:  # a lost connection is retried for two minutes
+        asked = datetime.fromisoformat((yield Now()))
+        rc = (yield waiting(with_deadline_less(options, int((asked - began).total_seconds())))).code
+        if rc != SSH_LOST:
             return rc
-        yield Wait(15, "retry", f"no connection to {host} (attempt {attempt} of 8); retrying in 15s")
+        # A wait lasts hours, and one connection that held says the host was there: only what failed since then counts.
+        held = datetime.fromisoformat((yield Now())) - asked
+        lost = 1 if held.total_seconds() >= 60 else lost + 1
+        yield Wait(15, "retry", f"no connection to {host} (attempt {lost} of 8); retrying in 15s")
     raise Died(f"{host} unreachable for two minutes; probe it when it is back and arm a new wait")
+
+
+def with_deadline_less(args: Sequence[str], spent: int) -> list[str]:
+    """A wait's arguments with the seconds it has already taken off its --deadline."""
+    return [str(max(0, int(one) - spent)) if before == "--deadline" and one.isdecimal() else one for before, one in zip(["", *args], args)]
 
 
 def fetch(args: list[str], caller: Caller) -> Steps[int]:

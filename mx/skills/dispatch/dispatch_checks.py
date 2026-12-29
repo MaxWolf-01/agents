@@ -7,6 +7,7 @@ import shutil
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import dispatch_steps as steps
@@ -99,7 +100,7 @@ class World:
     env: dict[str, str] = field(default_factory=dict)
     runner: str = ""
     session: str = ""
-    now: str = "2026-10-06T08:00:00+00:00"
+    now: str = "2026-10-06T08:00:00+00:00"  # the clock, which a wait moves
     installed: bool = True  # `hosts` and `queue` on PATH
     terminal: tuple[int, int] | None = None
     typed: str = ""  # stdin
@@ -280,7 +281,11 @@ class World:
     def on_wait(self, step: steps.Wait) -> None:
         self.said.append(step.line)
         self.waits.append((step.what, step.seconds))
+        self.passes(step.seconds)
         self.waited()
+
+    def passes(self, seconds: int) -> None:
+        self.now = (datetime.fromisoformat(self.now) + timedelta(seconds=seconds)).isoformat()
 
     def on_now(self, step: steps.Now) -> str:
         return self.now

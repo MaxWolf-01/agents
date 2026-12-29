@@ -15,7 +15,7 @@ A job is a file drain/jobs/<name>.toml:
 
     command = "now"                               # split as a shell would, `~` expanded, run in the home directory
     budgets = ["agy/gemini", "claude/personal"]   # what it may run on, the preferred first; it runs on no other
-    minutes = 60                                  # optional: an item still running then has failed
+    minutes = 60                                  # optional: an item still running then has failed; at most a week's
 
     <command> --left --budget B    prints {"new": n, "backfill": n}
     <command> --one --budget B     does one item, the newest new one first, and prints {"item": id, "title": str}
@@ -234,7 +234,7 @@ class Stop(Changed):
         with ThreadPoolExecutor(len(BUDGETS) * AT_ONCE) as each:
             list(each.map(end, runs))
         for run in runs:
-            released(run)
+            await_end(run)
         print(f"paused, and {len(runs)} running items ended; `drain resume` starts them again")
 
 
@@ -405,6 +405,7 @@ class State:
     in_a_row: dict = field(default_factory=dict)  # by job: items set aside since one was last done
     lines: int = 0
     news: list = field(default_factory=list)  # (line, at, what changed) the hypervisor was not told of
+    planned: int = 0  # the line the plan was written in
     dry_told: set = field(default_factory=set)  # budgets it was told have nothing left, since the plan was written
     untold: str | None = None  # why the last message did not get through
 
@@ -424,7 +425,7 @@ class State:
         self.prompt = e["to"]
 
     def on_plan(self, e: dict) -> None:
-        self.plan, self.made, self.dry_told = e["to"], {}, set()
+        self.plan, self.planned, self.made, self.dry_told = e["to"], self.lines, {}, set()
         for run in self.runs.values():
             run.entry = None  # a place in the plan before
 
@@ -480,7 +481,8 @@ class State:
 
     def on_told(self, e: dict) -> None:
         self.untold = None
-        self.dry_told |= set(e["budgets"])
+        if e["upto"] >= self.planned:  # else it told of the plan before, which was replaced while it was on its way
+            self.dry_told |= set(e["budgets"])
         if e["about"] == "change":
             self.news = [n for n in self.news if n[0] > e["upto"]]
 
@@ -624,7 +626,7 @@ def closed(state: State, budget: str, now: float) -> Wait | None:
         return Wait("paused")
     if limits.rate <= 0:
         return Wait("off: its rate is 0")
-    if not reading or now - reading["at"] >= FRESH:
+    if not reading or not -60 < now - reading["at"] < FRESH:  # one of a time to come was read before the clock was set back
         return Wait("no reading of the week in the last 15 minutes" + (f": {e}" if (e := state.unread.get(budget)) else ""))
     if reading["resets_at"] and reading["resets_at"] <= now:
         return Wait("the week has reset; waiting for its first reading")
@@ -633,8 +635,8 @@ def closed(state: State, budget: str, now: float) -> Wait | None:
     five = reading.get("five_hour")
     if five and five["used"] >= FIVE_HOUR_CAP and not (five["resets_at"] and five["resets_at"] <= now):
         return Wait(f"{five['used']:.0f} % of the 5-hour limit is used", five["resets_at"])
-    if (gone := state.offline.get(budget, 0) + OFFLINE_WAIT) > now:
-        return Wait("the connection was gone", gone)
+    if (gone := state.offline.get(budget, 0)) <= now < gone + OFFLINE_WAIT:
+        return Wait("the connection was gone", gone + OFFLINE_WAIT)
     return None
 
 
@@ -695,7 +697,9 @@ def decide(state: State, jobs: dict[str, Job], budget: str, now: float) -> Start
     coming = sum(state.expected(budget, r.job, sure=True) for r in [*running, *(r for r in state.ended if r.budget == budget)])
     if reading["used"] + coming + state.expected(budget, start.job, sure=True) > limits.until:
         return Wait(f"at its cap: {reading['used']:.1f} points are used and {coming:.1f} are running, of {limits.until:g}")
-    last = max([*running, *([state.paced[budget]] if budget in state.paced else [])], key=lambda r: r.since, default=None)
+    # One that began at a time to come began before the clock was set back, and paces nothing.
+    began = [r for r in [*running, *([state.paced[budget]] if budget in state.paced else [])] if r.since <= now]
+    last = max(began, key=lambda r: r.since, default=None)
     # What stalls reads as cheap while it runs, so the dearer of the two costs paces.
     if last and (due := last.since + max(state.expected(budget, last.job, sure) for sure in (False, True)) / limits.rate * 3600) > now:
         return Wait(f"the next item starts at {clock(due)}, by its rate", due)
@@ -754,7 +758,8 @@ class Log:
         size = os.fstat(self.fd).st_size
         if size and os.pread(self.fd, 1, size - 1) != b"\n":
             line = b"\n" + line
-        os.write(self.fd, line)
+        while line:  # a disk that fills up takes a part of it, and raises only on the next write
+            line = line[os.write(self.fd, line):]
         os.fsync(self.fd)
         self.read()
         return event
@@ -771,10 +776,14 @@ def expire(log: Log, now: float, read: dict[str, dict] | None = None) -> None:
     `read`: the new week may begin before the reset that the last reading gave."""
     state = log.state
     for budget, limits in state.limits.items():
-        before, new = state.readings.get(budget) or {"resets_at": None}, (read or {}).get(budget, {})
-        reset = before["resets_at"]
-        over = reset and (reset <= now or "used" in new and next_week(before, new))
-        if limits.rate and not limits.every_week and over and state.set_at[budget] < reset:
+        if not limits.rate or limits.every_week:
+            continue
+        before, new = state.readings.get(budget) or {"resets_at": None, "at": 0}, (read or {}).get(budget, {})
+        reset, set_at = before["resets_at"], state.set_at[budget]
+        over = reset and set_at < reset and (reset <= now or "used" in new and next_week(before, new))
+        # No loop ran from before it was set until after its week, so no reading gave that week's reset.
+        missed = before["at"] < set_at < now - WEEK
+        if over or missed:
             limit(log, budget, "loop", "the week it was set for has reset", rate=0.0)
 
 
@@ -797,7 +806,12 @@ def launch(run: str, job: Job, budget: str, aside: list[str]) -> None:
                                   pass_fds=[fd], start_new_session=True, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                   env={**os.environ, "DRAIN_ASIDE": json.dumps(aside)})
-        os.pwrite(fd, str(runner.pid).encode(), 0)
+        try:
+            os.pwrite(fd, str(runner.pid).encode(), 0)
+        except OSError:  # a full disk: a runner the log calls failed would do its item uncounted
+            os.killpg(runner.pid, signal.SIGKILL)
+            runner.wait()
+            raise
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         os.close(fd)
@@ -829,7 +843,8 @@ def run_item(run: str, budget: str, job: dict, fd: int) -> None:
         os.close(wake)
     said = parsed(out)
     error = (err.read_text(errors="replace").strip() or f"exit {code}")[-2000:]
-    if code == 0 and "item" in said:
+    item = said.get("item")
+    if code == 0 and item is not None:
         outcome = "done"
     elif ended == "stopped":
         outcome = "stopped"
@@ -840,7 +855,7 @@ def run_item(run: str, budget: str, job: dict, fd: int) -> None:
     else:
         outcome = {3: "nothing", 4: "offline"}.get(code, "failed")
     with Log() as log:
-        log.append("end", "loop", run=run, outcome=outcome, item=str(said["item"]) if "item" in said else None,
+        log.append("end", "loop", run=run, outcome=outcome, item=None if item is None else str(item),
                    title=said.get("title"), error=error if outcome in ("failed", "offline") else None)
     forget(run)
 
@@ -874,7 +889,8 @@ def forget(run: str) -> None:
 
 def parsed(out: Path) -> dict:
     """The last line of an item's output that is a JSON object, empty where none is."""
-    for line in reversed(out.read_text(errors="replace").splitlines() if out.exists() else []):
+    # At newlines alone: `splitlines` also cuts at U+2028 and its like, which JSON leaves as they are in a title.
+    for line in reversed(out.read_text(errors="replace").split("\n") if out.exists() else []):
         try:
             if isinstance(said := json.loads(line), dict):
                 return said
@@ -904,11 +920,15 @@ class Loop:
     def __init__(self):
         (DIR / "runs").mkdir(parents=True, exist_ok=True)
         self.held = os.open(DIR / "loop.lock", os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o600)
-        try:
-            fcntl.flock(self.held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            os.close(self.held)
-            die("a loop runs already; `drain status` shows what it does")
+        for more in range(10, -1, -1):
+            try:
+                fcntl.flock(self.held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:  # `loop_runs` holds it too, for as long as it looks: a `watch` looks as the loop before ends
+                if not more:
+                    os.close(self.held)
+                    die("a loop runs already; `drain status` shows what it does")
+                select.select([], [], [], 0.05)
         self.meter = shlex.split(os.environ.get("DRAIN_METER") or shlex.join([sys.executable, __file__, "meter"]))
         self.teller = shlex.split(os.environ.get("DRAIN_TELL") or shlex.join([str(REPO / "bin/hv"), "tell", "--ping"]))
         self.log = Log()
@@ -944,6 +964,8 @@ class Loop:
 
     def step(self, now: float) -> float | None:
         """Does everything that is due, and says when something next is."""
+        # What was asked at a time to come was asked before the clock was set back, and would not be due until then.
+        self.asked = {key: at for key, at in self.asked.items() if at <= now}
         with self.log as log:
             expire(log, now)
             self.bury()
@@ -954,8 +976,9 @@ class Loop:
         dues = [self.read_meter(now), self.count_left(jobs, now)]
         dues += [self.start(jobs, budget) for budget in BUDGETS]
         dues.append(self.tell(jobs, now))
+        now = time.time()  # past the questions asked above, which one asked at a time to come is not among
         for key, probe in list(self.probes.items()):
-            if probe.asked + self.WITHIN <= now:
+            if not now - self.WITHIN < probe.asked <= now:
                 os.killpg(probe.child.pid, signal.SIGKILL)
             else:
                 dues.append(probe.asked + self.WITHIN)
@@ -972,8 +995,13 @@ class Loop:
                     return found.until
                 run = f"{time.strftime('%Y%m%dT%H%M%S', time.localtime(now))}-{uuid.uuid4().hex[:6]}"
                 log.append("start", "loop", run=run, budget=budget, job=found.job, entry=found.entry)
-                launch(run, jobs[found.job], budget, log.state.set_aside(found.job))
-                self.watch(run)
+                try:
+                    launch(run, jobs[found.job], budget, log.state.set_aside(found.job))
+                except OSError as e:  # no process or memory to spare, or this Python gone from uv's cache
+                    log.append("end", "loop", run=run, outcome="failed", item=None, title=None, error=f"its runner did not start: {e}")
+                    forget(run)
+                else:
+                    self.watch(run)
 
     # - items
 
@@ -1116,7 +1144,7 @@ class Loop:
             try:
                 said = json.loads(out) if code == 0 else {}
                 count = {"new": int(said["new"]), "backfill": int(said["backfill"])}
-            except (ValueError, KeyError, TypeError):
+            except (ValueError, KeyError, TypeError, OverflowError):  # json reads 1e999 as infinity, which is no int
                 count = {"error": (error or (f"--left exited {code}" if code else "--left printed no count"))[-500:]}
             with self.log as log:
                 if log.state.left.get((budget, name)) != count:
@@ -1138,10 +1166,12 @@ def load_jobs() -> tuple[dict[str, Job], list[str]]:
             command = tuple(os.path.expanduser(part) for part in shlex.split(said["command"]))
             if not command:
                 raise ValueError("its command is empty")
-            jobs[path.stem] = Job(path.stem, command, tuple(said["budgets"]), float(said.get("minutes", 60)))
+            if not 0 < (minutes := float(said.get("minutes", 60))) <= WEEK / 60:
+                raise ValueError(f"minutes is above 0 and at most a week's {WEEK // 60}, not {minutes:g}")
+            jobs[path.stem] = Job(path.stem, command, tuple(said["budgets"]), minutes)
         except KeyError as e:
             errors.append(f"{path}: it lacks {e}")
-        except (OSError, ValueError, TypeError, AttributeError) as e:
+        except (OSError, ValueError, TypeError, AttributeError, OverflowError) as e:
             errors.append(f"{path}: {e}")
     return jobs, errors
 
@@ -1365,12 +1395,23 @@ def alive(pid: int) -> bool:
 
 
 def released(run: str) -> None:
-    """Waits until nothing of the run is left; its runner bounds that by GRACE."""
+    """Waits until nothing of the run is left, for as long as that takes."""
     try:
         with lock_of(run).open() as held:
             fcntl.flock(held, fcntl.LOCK_EX)
     except FileNotFoundError:
         pass
+
+
+def await_end(run: str) -> None:
+    """Waits until the runner of a run is through, which writes the run's end first. What the command left in a session of
+    its own may hold the run for as long as it likes, and a runner that was killed is waited for no more."""
+    with suppress(FileNotFoundError), lock_of(run).open() as held:
+        try:
+            fcntl.flock(held, fcntl.LOCK_SH | fcntl.LOCK_NB)  # nothing holds it, so its pid may be another's by now
+        except BlockingIOError:
+            with suppress(ProcessLookupError), open(os.pidfd_open(int(held.read().split()[0]))) as exited:
+                readable([exited.fileno()], 2 * GRACE + 5)
 
 
 # --- inotify, which the stdlib does not reach

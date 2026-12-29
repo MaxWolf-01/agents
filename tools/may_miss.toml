@@ -14,7 +14,7 @@ misses = 39
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/kept.py"]
-misses = 31
+misses = 29
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/sources.py"]
@@ -66,7 +66,7 @@ misses = 127
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/server.py"]
-misses = 499
+misses = 493
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/bin/hosts"]

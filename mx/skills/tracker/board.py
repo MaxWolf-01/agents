@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script --quiet
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["tyro", "pyyaml", "markdown", "markdown-it-py[linkify]"]
+# dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]
 # ///
 """Render the tracker board: one HTML page for a tracker's whole agent/tickets tree.
 
@@ -82,11 +82,10 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated, NoReturn
 
-import markdown
 import tyro
 
 from board_page import (  # the page: what it shows as values, their markup and its template, beside this script
-    ALONE, COPY_CAP, GRAPH_WINDOW, OVERLAY, PAGE, VIEW_JS, Absence, Artefact, Asked, Block, Briefed, Copy, Group, Mark,
+    ALONE, COPY_CAP, GRAPH_WINDOW, MARKDOWN, OVERLAY, PAGE, VIEW_JS, Absence, Artefact, Asked, Block, Briefed, Copy, Group, Mark,
     MarkKind, Pill, Row, View, Worked, absence_html, briefing_html, column_tokens, group_html, pill_html,
 )
 import briefing  # the board briefing: the session that writes it, and the cache it lives in, beside this script
@@ -868,15 +867,16 @@ def load_tickets(root: Path, repo: Path, here: Path) -> list[Ticket]:
     ), here)
 
 
-def tickets_of(read: "ticket_files.Tracker", beside: Beside, here: Path) -> list[Ticket]:
+def tickets_of(read: "ticket_files.Tracker", beside: Beside, here: Path, opened: bool = True) -> list[Ticket]:
     """Every ticket the board shows, read through the one parser of a ticket file; refused where a
-    file is one no reader can read, with its own file and line.
+    file is one no reader can read, with its own file and line. Without `opened`, for a reader of the
+    rows alone, a ticket holds none of what it reads as opened, which is most of the time this takes.
 
     One directory holds them all: ticket files are written and committed in the tracker's own
     checkout, claims and review flips included, so nothing of a build in flight is anywhere else."""
     ticket_files.refuse([refusal for one in read.tickets.values() for refusal in ticket_files.refusals_of(one, read)])
     under = folded(read)
-    tickets = [shown(one, read, beside, here, under.get(one.slug)) for one in read.tickets.values()]
+    tickets = [shown(one, read, beside, here, under.get(one.slug), opened) for one in read.tickets.values()]
     ids = [slug_id(one.slug) for one in tickets]
     assert len(ids) == len(set(ids)), f"slugs collide as mermaid ids: {sorted(ids)}"
     return sorted(tickets, key=lambda one: one.slug)
@@ -908,7 +908,7 @@ def tree_of(slug: str, tickets: dict[str, "ticket_files.Ticket"]) -> str:
 
 def shown(
     read: "ticket_files.Ticket", whole: "ticket_files.Tracker", beside: Beside, here: Path,
-    under: str | None,
+    under: str | None, opened: bool,
 ) -> Ticket:
     """One ticket as the board shows it: what its file says, plus the status derived from what it
     waits on, and the review page and sessions beside it. An open ticket is blocked while a
@@ -933,7 +933,7 @@ def shown(
         blocked_by=blocked_by,
         freed=freed,
         gh=[str(ref) for ref in read.meta.get("gh") or []],
-        blocks=ticket_blocks(read, read.questions, path=read.path, status=status, beside=beside, here=here),
+        blocks=ticket_blocks(read, read.questions, path=read.path, status=status, beside=beside, here=here) if opened else (),
         diffview=href(review_file(whole.root, read.slug), here) if read.slug in beside.reviewed else None,
         path=read.path,
         priority=read.meta.get("priority"),
@@ -1008,22 +1008,10 @@ def answers(address: str) -> bool:
     return True
 
 
-# One converter of each kind per thread, reset per text: building one costs more than most texts
-# take to convert, and one holds a conversion's state, which the briefing thread would share.
-CONVERTERS = threading.local()
-
-
-def converter(kind: str) -> markdown.Markdown:
-    if not hasattr(CONVERTERS, kind):
-        made = markdown.Markdown(extensions=["fenced_code", "tables"], tab_length=3) if kind == "body" else markdown.Markdown()
-        setattr(CONVERTERS, kind, made)
-    return getattr(CONVERTERS, kind).reset()
-
-
 @functools.lru_cache(maxsize=4096)
 def inline_md(text: str) -> str:
     """Markdown as one line of HTML: a brief or a headline carries code and emphasis, never a block."""
-    return re.sub(r"^<p>|</p>$", "", converter("inline").convert(text).strip()) if text else ""
+    return re.sub(r"^<p>|</p>$", "", MARKDOWN.render(text).strip()) if text else ""
 
 
 def ref_anchor(ref: str) -> str:
@@ -1032,7 +1020,7 @@ def ref_anchor(ref: str) -> str:
 
 @functools.lru_cache(maxsize=4096)  # a watcher's next render converts only the texts that changed
 def render_body(md: str) -> str:
-    out = converter("body").convert(md)
+    out = MARKDOWN.render(md)
     # a link to another ticket file becomes that row's anchor, wherever the writer wrote it from
     return re.sub(r'href="(?:[\w./-]*/)?([a-z0-9][\w-]*)\.md"', r'href="#t-\1"', out)
 
