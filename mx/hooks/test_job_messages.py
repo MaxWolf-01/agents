@@ -88,7 +88,9 @@ def test_a_session_hears_its_jobs_end_mid_turn_idle_after_a_clear_resumed_in_ano
         s.start("--resume", s.session)
         s.turn("continue")
         s.until(lambda: notice_in(s.lines(), "closed-check") is not None, 120, "end notice once resumed", "closed-check")
-        assert sum(1 for line in s.lines() if "Job closed-check ended with exit" in line) == 1, "the notice comes once"
+        # Claude Code also keeps a copy of the request it sent, as a line of its own (seen with 2.1.358).
+        told = [line for line in s.lines() if "Job closed-check ended with exit" in line and json.loads(line)["type"] != "api-request-blob"]
+        assert len(told) == 1, "the notice comes once"
         assert not (jobs / "closed-check" / "kept").exists()
     finally:
         s.close()
