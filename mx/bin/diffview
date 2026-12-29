@@ -1803,7 +1803,7 @@ def parse_patch(text: str, strip_roots: tuple[str, ...] = ()) -> list[dict]:
 
 EXT_LANG = {
     ".py": "python", ".nix": "nix", ".sh": "bash", ".bash": "bash", ".zsh": "bash",
-    ".md": ".json": "json", ".yml": "yaml", ".yaml": "yaml",
+    ".md": "markdown", ".json": "json", ".yml": "yaml", ".yaml": "yaml",
     ".toml": "ini", ".ini": "ini", ".conf": "ini", ".env": "bash", ".test": "bash",
     ".service": "ini", ".timer": "ini",
     ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascript",
@@ -1924,7 +1924,7 @@ HLJS = {  # sha256 of each file at HLJS_VERSION; moving the version moves every 
 }
 HLJS_COMMON = {  # bundled in highlight.min.js
     "bash", "c", "cpp", "csharp", "css", "diff", "go", "graphql", "ini", "java",
-    "javascript", "json", "kotlin", "less", "lua", "makefile", "objectivec",
+    "javascript", "json", "kotlin", "less", "lua", "makefile", "markdown", "objectivec",
     "perl", "php", "plaintext", "python", "r", "ruby", "rust", "scss", "shell", "sql",
     "swift", "typescript", "xml", "yaml",
 }
