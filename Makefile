@@ -83,7 +83,7 @@ BASE ?= master
 # runtime directory is empty there too: a process without the bus's address in its environment looks for the socket in it.
 # pytest's full-path checks are offered KEYRING_BUS, for one that drives a program signed in through the keyring.
 # `systemctl --user` refuses a caller in another PID namespace than the user manager's, so the checks
-# marked user_systemd, full-path checks all, run outside it, in a stage of their own, and under FILE_LIMIT all the same.
+# marked user_systemd, full-path checks all, run outside it, in a stage of their own, under FILE_LIMIT and OWN_ENVIRONMENTS all the same.
 FILE_LIMIT ?= 2147483648
 LIMITED = prlimit --fsize=$(FILE_LIMIT)
 RUNTIME_DIR := $(wildcard /run/user/$(shell id -u))
@@ -96,7 +96,8 @@ NO_CALLER_PATHS = $(addprefix --unsetenv ,TMUX TMUX_PANE TMUX_TMPDIR JOB_TMUX_SO
 # git's background maintenance, which no repo a check makes lives long enough to need.
 GIT_SETTINGS = --setenv GIT_CONFIG_COUNT 2 --setenv GIT_CONFIG_KEY_0 commit.gpgsign --setenv GIT_CONFIG_VALUE_0 false \
   --setenv GIT_CONFIG_KEY_1 maintenance.auto --setenv GIT_CONFIG_VALUE_1 false
-CONTAINED = $(LIMITED) bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc $(NO_CALLER_PATHS) $(NO_USER_BUS) $(GIT_SETTINGS)
+OWN_ENVIRONMENTS = $(CURDIR)/tools/own_environments
+CONTAINED = $(LIMITED) $(OWN_ENVIRONMENTS) bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc $(NO_CALLER_PATHS) $(NO_USER_BUS) $(GIT_SETTINGS)
 # The fast suite finds stand-ins that fail for the programs that are signed in on one machine and missing on the next, so what
 # it covers is the same on both.
 test coverage: CONTAINED += --setenv PATH "$(CURDIR)/tests/kept-out:$$PATH"
@@ -139,7 +140,7 @@ BUN_ERRORS := '/^\# Unhandled error/,/^error: /{s/^error: (.*)/ERROR unhandled e
 PYTEST_REPORT := -vv -rfEs --tb=short
 PYTEST_STAGE = $(STAGE) $(PYTEST_PASSING) pytest $(TEST_LOG) $(PYTEST_ERRORS) $(WITH_KEYRING_BUS) $(PYTEST) $(PYTEST_REPORT)
 # pytest exits 5 when it ran nothing, as here on a tree whose files hold no such check.
-USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(LIMITED) $(UV_PYTEST) $(PYTEST_REPORT) -m user_systemd
+USER_SYSTEMD_STAGE = $(STAGE) --passing 5 pytest-user-systemd $(TEST_LOG) $(PYTEST_ERRORS) $(LIMITED) $(OWN_ENVIRONMENTS) $(UV_PYTEST) $(PYTEST_REPORT) -m user_systemd
 NODE_STAGE = $(STAGE) node $(TEST_LOG) $(NODE_ERRORS) $(CONTAINED) node --test --import=$(CURDIR)/$(EXTENSION)/tests/scratch-home.ts --test-reporter=$(CURDIR)/tools/node_test_reporter.mjs
 # BUN_TIMEOUT, in ms, ends a wait that never ends. A busy host can take longer than bun's own 5 s, and only the flag reaches every
 # file: bunfig.toml takes no timeout, and a preload's setDefaultTimeout holds for the first file alone (bun 1.4.5).
