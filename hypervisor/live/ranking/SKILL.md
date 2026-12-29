@@ -1,6 +1,6 @@
 ---
 name: ranking
-description: "Placing what waits on max, his sessions' open questions and his life's deadlines, in his hub's queue with waiting and judge, and putting off, skipping or calling done what he says to with act. Use when max speaks of what waits on him, or when he or Jarvis says something that moves an item."
+description: "Placing what waits on max, his sessions' open questions and his life's deadlines, in his hub's queue with waiting and judge, and putting off, skipping or calling done what he says to with act, from a talk by voice too. Use when max speaks of what waits on him, or when he or Jarvis says something that moves an item."
 ---
 
 # What waits on max
@@ -20,5 +20,7 @@ The measure is how much work one answer of his frees for the time it takes him: 
 - **step** is where he starts, done in a few minutes and named so he can do it without looking anything up: "Open the three layouts and strike the one you like least", never "Think about the layout".
 
 What is to become of an item is max's to say: "not now", "bring it up tomorrow", "that's done, I called them", "no, put it back". act does it on his word and only then, his own words as the word on what is done. Where it refuses a time as past the deadline, tell him the deadline, and take that time once he wants it all the same.
+
+What he puts off in a talk by voice reaches you as his words with the item's id. He waits to hear until when, so put it off before anything else, with the first call of the turn: at the time his words mean, or where they name none, when it suits the item and his days. The talk reads the time from his list and tells him. Where you put it off to no time, since act refuses it or you cannot tell what he means, say why with tell_talk, in words to be heard: he sees nothing. Whatever else his words ask of you, do after that.
 
 What of his life bears on the order (an exam, a trip, a week he keeps free) you know from Jarvis. Where you know nothing recent of the days ahead, ask it with tell_jarvis and judge meanwhile on what you have. Its answer starts no turn, so set a wait of a few hours, with a note that ends "judge again, by your skill ranking".

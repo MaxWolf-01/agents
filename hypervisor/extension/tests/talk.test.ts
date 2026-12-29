@@ -11,13 +11,14 @@ import { EventEmitter, once } from "node:events";
 import { test, type TestContext } from "node:test";
 import vm from "node:vm";
 import { WebSocket } from "ws";
-import { type Answer, type Decision, type Effect, type Event, HYPERVISOR, start, type State, step } from "../src/talk/core.ts";
+import { type Answer, type Decision, due, type Effect, type Event, HYPERVISOR, start, type State, step } from "../src/talk/core.ts";
 import { asked, decide } from "../src/talk/decide.ts";
 import { names } from "../src/talk/names.ts";
 import { startTalk, type View } from "../src/talk/run.ts";
 import { serve } from "../src/talk/server.ts";
 import { logTo, memoryOf } from "../src/talk/talks.ts";
 import type { Hears, Voice } from "../src/talk/voice.ts";
+import { hearWords, type Words } from "../src/talk/word.ts";
 import { standInHub } from "./stand-in-hub.ts";
 
 const [APP, WORK, SMALL] = ["efefefef-0000-4000-8000-000000000001", "efefefef-0000-4000-8000-000000000002", "efefefef-0000-4000-8000-000000000003"];
@@ -66,6 +67,9 @@ async function talking(t: TestContext, answers: object, reads: Partial<Decision>
 	/** What of it waits in its inbox, and starts no turn. */
 	const waits: string[] = [];
 	const past = dir ? memoryOf(dir, Date.now()) : undefined;
+	const words: Words = new EventEmitter();
+	const hearing = await hearWords(hub.store, words);
+	t.after(() => hearing.close());
 	const written: string[] = [];
 	const talk = startTalk(
 		{
@@ -74,6 +78,7 @@ async function talking(t: TestContext, answers: object, reads: Partial<Decision>
 			tell: (text, wait) => arrives.then(() => void (told.push(text), wait && waits.push(text))),
 			mind: { see() {}, radar: async () => radar, brief: async ({ title }) => `Read ahead on "${title}".`, answer: async (_, about) => `Looked up on "${about?.title}".`, close() {} },
 			voice,
+			words,
 			decide: async (state: State) => (take("read")(asked(state)), { holds: "nothing", wants: "nothing", ...reads.shift() }),
 			prompt: "Be short.",
 			...(past ? { past, log: (line: object) => void written.push(JSON.stringify(line)) } : {}),
@@ -259,21 +264,55 @@ test("an item is named by words of its title that no other item has, close toget
 	assert.ok(!named("And then I would like to search through all of these days with you and see what I could do in the next two hours or so"));
 });
 
-test("what he puts off is off his list in the hub, and told as that once the hub has it; what he says is done is done there, with his words", async (t) => {
-	const { hub, pass, has, hears, talk } = await talking(t, { "/api/queue": { error: "Fri is after its deadline, Thu", past_deadline: 1_798_400_000 } }, [{ holds: "aside", wants: "putoff", until: "tomorrow" }, { holds: "aside", wants: "putoff" }, { holds: "answer", done: true }]);
+/** What the hub answers once `mark` is on the upload's notice. */
+const marked = (mark: object) => ({ ...INDEX, queue: { [`${APP}/Q1`]: mark } });
+const MARCH = Date.parse("2027-03-01T08:00:00Z") / 1000;
+
+test("what he puts off goes to the hypervisor's window in his words, and the talk goes on; he hears why it was not put off, and until when once his list has it", async (t) => {
+	const { hub, given, told, waits, pass, has, hears, talk } = await talking(t, {}, [{ holds: "aside", wants: "putoff" }, { holds: "answer", done: true }]);
 	await pass("the first item", has("Does a third failure tell the user?"));
-	hears().heard("Tomorrow, at my desk.");
-	await pass("why it is not put off", has(/is NOT put off: Fri is after its deadline, Thu/));
-	assert.ok(!has(/is put off/)());
-	hub.answers["/api/queue"] = { ok: true, mark: { act: "later", until: Date.parse("2026-12-28T08:00:00Z") / 1000 } };
-	hears().heard("All the same.");
-	await pass("word that it is", has(/is put off, until Mon, 28 Dec 2026, 09:00/));
+	hears().heard("Not before the first of March.");
 	await pass("the next item", has(/Bring this up now.*Merge the triage form/s));
+	assert.match(told.join("\n"), new RegExp(`puts this off.*"Does a third failure tell the user\\?" \\(${APP}/Q1\\)\\. Not before the first of March\\.`, "s"));
+	assert.deepEqual([waits, hub.posted], [[], []], "which starts a turn there, and only there it is put off");
+	assert.ok(!given.some((text) => /off his list|first of March/.test(text) && !text.startsWith("read")), "nobody claims that it is done");
+	await hub.tellTalk({ id: `${APP}/Q1`, text: "It is due on Thursday." });
+	await pass("why not", has(/did NOT put "Does a third failure tell the user\?" off as he wanted, for this: It is due on Thursday\./));
+	hub.answers["/api/hub"] = marked({ act: "later", until: MARCH });
+	hub.tell("queue");
+	await pass("until when", has(/"Does a third failure tell the user\?" is off his list now, put off until Mon, 1 Mar 2027, 09:00/));
 	hears().said("Merge the triage form?");
 	hears().heard("I merged it this morning.");
 	await pass("word that it is done", has(/Merge the triage form\?" is marked done/));
-	const later = { path: "/api/queue", id: `${APP}/Q1`, act: "later", until: "tomorrow" };
-	assert.deepEqual(hub.posted, [later, { ...later, past_deadline: true }, { path: "/api/queue", id: `${WORK}/Q1`, act: "done", word: "I merged it this morning." }]);
+	assert.deepEqual(hub.posted, [{ path: "/api/queue", id: `${WORK}/Q1`, act: "done", word: "I merged it this morning." }]);
+	talk.stop();
+	await talk.over;
+	await assert.rejects(hub.tellTalk({ id: `${APP}/Q1`, text: "It is due on Thursday." }), /no talk runs now/);
+});
+
+test("what he put off he has back: from his list once it is off it, and from the hypervisor's window before", async (t) => {
+	const { hub, told, pass, has, hears, talk } = await talking(t, {}, [{ holds: "aside", wants: "putoff" }, { holds: "aside", wants: "undo" }, { holds: "aside", wants: "putoff" }, { holds: "aside", wants: "undo" }]);
+	const next = has(/Bring this up now.*Merge the triage form/s);
+	await pass("the first item", has("Does a third failure tell the user?"));
+	hears().heard("Next week.");
+	await pass("the next item", next);
+	hub.answers["/api/hub"] = marked({ act: "later", until: MARCH });
+	hub.tell("queue");
+	await pass("until when", has(/off his list now/));
+	hears().heard("No, put it back.");
+	await pass("the act", () => hub.posted.length);
+	assert.deepEqual(hub.posted, [{ path: "/api/queue", id: `${APP}/Q1`, act: "take-back" }]);
+	assert.ok(!has(/on his list again/)(), "nobody claims it before his list has it");
+	hub.answers["/api/hub"] = INDEX;
+	hub.tell("queue");
+	await pass("word that it is back", has(/Does a third failure tell the user\?" is on his list again/));
+	hears().heard("That form, next week.");
+	await pass("the form in the window", () => told.length === 2);
+	hears().heard("No, leave it.");
+	await pass("word of that in the window", () => told.length === 3);
+	assert.match(told[2]!, /wants back on his list what he put off.*"Merge the triage form\?"/);
+	await pass("word of it", has(/"Merge the triage form\?" is on his list, and stays there/));
+	assert.equal(hub.posted.length, 1);
 	talk.stop();
 	await talk.over;
 });
@@ -513,60 +552,49 @@ test("an item that is brought up again was spoken of before: his answer needs no
 	assert.deepEqual(wentTo(out), [["a", "Yes, do that.", false]]);
 });
 
+const putoffs = (effects: Effect[]) => delivered(effects).map(({ item, words, later, takesBack }) => [item, words, takesBack ? "back" : later ? "off" : "answer"]);
+const putoff = (holds: Decision["holds"] = "aside", more: Partial<Decision> = {}) => reads(holds, { wants: "putoff", ...more });
+
 test("an item he puts off while his answer to it waits for his yes stays away, and that answer is not sent", () => {
 	const [waits] = run(heard([], { line: "open" }), [says("Release it."), 0], [reads("answer", { lasting: true }), 1000], [{ type: "tick" }, 9000]);
-	const [off, out] = run(waits, [{ type: "said", text: "It goes to every machine. Go ahead?" }, 10_000], [says("I'll do that myself tonight."), 12_000], [reads("aside", { wants: "putoff" }), 13_000]);
-	assert.deepEqual([acts(out), wentTo(out)], [[{ id: "a", act: "later", until: "tomorrow" }], []]);
-	assert.notEqual(off.current, "a");
-	const [asked, words] = run(waits, [says("No, on the first of March."), 12_000], [later("other"), 13_000]);
-	assert.deepEqual([acts(words), asked.pending, asked.current, asked.done.a], [[], undefined, "a", undefined], "where his list has no name for the time, it stays in hand");
-	assert.match(JSON.stringify(words), /Nothing was sent on.*Ask him which/);
-	assert.doesNotMatch(JSON.stringify(words), /Bring this up now/);
-	assert.deepEqual(acts(run(asked, [says("In a week."), 20_000], [later("a week"), 21_000])[1]), [{ id: "a", act: "later", until: "a week" }]);
-});
-
-const acts = (effects: Effect[]) => effects.flatMap((effect) => (effect.type === "act" ? [effect.asked] : []));
-const last = (effects: Effect[]) => acts(effects).at(-1)!;
-const later = (until?: Decision["until"]) => reads("aside", { wants: "putoff", ...(until ? { until } : {}) });
-
-test("a time past the deadline is told him, and taken only once he wants it all the same; another reason to refuse is no deadline", () => {
-	for (const [late, again, asked] of [[true, undefined, { until: "a week", past_deadline: true }], [true, "a week", { until: "a week", past_deadline: true }], [true, "tonight", { until: "tonight" }], [false, "a week", { until: "a week" }]] as const) {
-		const [waits, out] = run(heard([], { line: "open" }), [says("Next week."), 0], [later("a week"), 1000]);
-		assert.deepEqual(acts(out), [{ id: "a", act: "later", until: "a week" }]);
-		const [told, words] = run(waits, [{ type: "unacted", asked: last(out), why: "Mon is after its deadline, Fri", late }, 2000]);
-		assert.match(JSON.stringify(words), /Merge the form\?.{0,3} is NOT put off: Mon is after its deadline, Fri/);
-		assert.deepEqual([told.current, told.done.a], ["a", undefined], "it is in hand again, and still to be spoken of");
-		assert.deepEqual(acts(run(told, [says("That one."), 10_000], [later(again), 11_000])[1]), [{ id: "a", act: "later", ...asked }]);
-		const [answers] = run(told, [says("Then merge it."), 10_000], [reads("answer"), 11_000], [{ type: "tick" }, 19_000]);
-		assert.equal(run(answers, [{ type: "sent", answer: answers.sending[0]! }, 20_000])[0].late, undefined, "which is no question any more once he answered it");
+	for (const holds of ["aside", "hypervisor"] as const) {
+		const [off, out] = run(waits, [{ type: "said", text: "It goes to every machine. Go ahead?" }, 10_000], [says("I'll do that myself tonight."), 12_000], [putoff(holds), 13_000], [{ type: "tick" }, 16_000]);
+		assert.deepEqual([putoffs(out), off.pending], [[["a", "I'll do that myself tonight.", "off"]], undefined]);
+		assert.match(JSON.stringify(out), /Nothing was sent on/);
+		const [sent] = run(off, [{ type: "sent", answer: delivered(out)[0]! }, 17_000]);
+		assert.notEqual(sent.current, "a");
 	}
 });
 
-test("a time his list has no name for puts nothing off, and he is asked for one it has", () => {
-	const [state, out] = run(heard([], { line: "open" }), [says("On the first of March."), 0], [later("other"), 1000]);
-	assert.deepEqual([acts(out), state.current], [[], "a"]);
-	assert.match(JSON.stringify(out), /an hour, tonight, tomorrow, three days, a week\. Ask him which/);
+test("the time he says a breath later goes along with what he puts off, and an answer to it goes to its session beside", () => {
+	const [off] = run(heard([], { line: "open" }), [says("Not now."), 0], [putoff(), 1000]);
+	const [, joined] = run(off, [says("On the first of March."), 2000], [putoff(), 3000], [{ type: "tick" }, 9000]);
+	assert.deepEqual(putoffs(joined), [["a", "Not now. On the first of March.", "off"]]);
+	const [, after] = run(off, [says("But blue is right."), 2000], [reads("answer"), 3000], [{ type: "tick" }, 9000]);
+	assert.deepEqual(putoffs(after), [["a", "Not now.", "off"], ["a", "But blue is right.", "answer"]]);
+	const [, both] = run(heard([], { line: "open" }), [says("Blue, and the rest next week."), 0], [putoff("answer"), 1000], [{ type: "tick" }, 9000]);
+	assert.deepEqual(putoffs(both), [["a", "Blue, and the rest next week.", "off"], ["a", "Blue, and the rest next week.", "answer"]]);
 });
 
-test("what he put off he takes back, also while the hub still has it, and not an answer he gave before", () => {
+test("while he wants to be left alone he hears nothing of what he put off, and all of it after", () => {
+	const [off, out] = run(heard([], { line: "open" }), [says("Next week."), 0], [putoff(), 1000], [{ type: "tick" }, 9000]);
+	const [alone] = run(off, [{ type: "sent", answer: delivered(out)[0]! }, 10_000], [says("Leave me alone."), 20_000], [reads("aside", { wants: "later" }), 21_000], [{ type: "waiting", items: off.items.slice(1), away: { a: "put off until Monday" } }, 22_000]);
+	assert.equal(due({ ...alone, line: "closed" }), alone.quietUntil);
+	assert.match(JSON.stringify(run(alone, [{ type: "closed" }, 23_000], [{ type: "tick" }, alone.quietUntil])[1]), /is off his list now, put off until Monday/);
+});
+
+test("he takes back what he put off once, and next what he answered before it", () => {
 	const merged = { item: "c", words: "Paint it.", asked: "" };
-	const [waits, out] = run(heard([], { line: "open", arrived: [merged] }), [says("Later."), 0], [later(), 1000]);
-	const [put] = run(waits, [{ type: "acted", asked: last(out), until: 1_800_000_000 }, 2000]);
-	for (const state of [waits, put]) {
-		const [undone, back] = run(state, [says("No, put it back."), 10_000], [reads("aside", { wants: "undo" }), 11_000]);
-		assert.deepEqual([acts(back), wentTo(back)], [[{ id: "a", act: "take-back" }], []]);
-		const [again] = run(undone, ...(state === waits ? [[{ type: "acted", asked: last(out) }, 12_000] as [Event, number]] : []), [{ type: "acted", asked: last(back) }, 13_000]);
-		assert.equal(again.done.a, undefined, "and it comes up again");
-		const [, more] = run(again, [says("No, that was not for them."), 20_000], [reads("aside", { wants: "undo" }), 21_000]);
-		assert.deepEqual([acts(more), wentTo(more)[0]], [[], ["c", "Paint it.", true]], "once: what he takes back next is what came before");
-	}
-	const [answered] = run(put, [{ type: "sent", answer: { ...merged, item: "b" } }, 3000]);
-	assert.deepEqual(wentTo(run(answered, [says("No, that was not for them."), 10_000], [reads("aside", { wants: "undo" }), 11_000])[1])[0], ["b", "Paint it.", true], "but an answer he gave since is what he takes back");
+	const [waits, out] = run(heard([], { line: "open", arrived: [merged] }), [says("Later."), 0], [putoff(), 1000], [{ type: "tick" }, 5000]);
+	const [undone, back] = run(waits, [says("No, put it back."), 10_000], [reads("aside", { wants: "undo" }), 11_000], [{ type: "sent", answer: delivered(out)[0]! }, 12_000]);
+	assert.deepEqual(putoffs(back), [["a", "Later.", "back"]], "though it was still on its way");
+	const [, more] = run(undone, [{ type: "sent", answer: delivered(back)[0]! }, 13_000], [says("No, that was not for them."), 20_000], [reads("aside", { wants: "undo" }), 21_000]);
+	assert.deepEqual(putoffs(more)[0], ["c", "Paint it.", "back"]);
 });
 
 test("what comes back on his list in the middle of a talk comes up again, though he had answered it or put it off before", () => {
 	const [form, release] = heard([]).items;
-	const [away] = run(heard([], { line: "open", done: { a: "1", b: "1" }, current: undefined }), [{ type: "waiting", items: [release!], away: ["a"] }, 0], [{ type: "waiting", items: [form!, release!], away: [] }, 1000]);
+	const [away] = run(heard([], { line: "open", done: { a: "1", b: "1" }, current: undefined }), [{ type: "waiting", items: [release!], away: { a: "done" } }, 0], [{ type: "waiting", items: [form!, release!], away: {} }, 1000]);
 	assert.match(JSON.stringify(run(away, [{ type: "tick" }, 60_000])[1]), /Bring this up now.*about the form/);
 });
 

@@ -58,15 +58,9 @@ export interface Decision {
 	wants: "nothing" | "next" | "later" | "show" | "ask" | "end" | "putoff" | "undo";
 	/** For "later": how many minutes, where he said. */
 	minutes?: number;
-	/** For "putoff": the time he said, one the hub has a name for or "other"; none where he said none. */
-	until?: Until | "other";
 	/** Whether his answer says that the thing is done already. */
 	done?: boolean;
 }
-
-/** The times an item is put off to by name, each as the hub has it. */
-export const UNTIL = ["an hour", "tonight", "tomorrow", "three days", "a week"] as const;
-export type Until = (typeof UNTIL)[number];
 
 export interface Answer {
 	/** Its item's id, or the hypervisor's. */
@@ -85,11 +79,13 @@ export interface Answer {
 	takesBack?: boolean;
 	/** It says that the thing is done: it is his word on it, and takes it off his list. */
 	done?: boolean;
+	/** It puts the thing off: it goes to the hypervisor, which works out until when. */
+	later?: boolean;
 }
 
 export type Event =
-	/** What is on his list, and the ids of what is off it for now. */
-	| { type: "waiting"; items: Waiting[]; away?: string[] }
+	/** What is on his list; and what is off it for now, by its id, each with how. */
+	| { type: "waiting"; items: Waiting[]; away?: Record<string, string> }
 	| { type: "opened" }
 	| { type: "closed" }
 	/** The microphone heard what may be him while no line is open. */
@@ -102,9 +98,8 @@ export type Event =
 	| { type: "misread"; heard: number }
 	| { type: "sent"; answer: Answer }
 	| { type: "refused"; answer: Answer; why: string }
-	/** The hub took an act, which holds until then, in epoch seconds; or it did not, `late` where the time is past the deadline. */
-	| { type: "acted"; asked: Act; until?: number }
-	| { type: "unacted"; asked: Act; why: string; late?: boolean }
+	/** The hypervisor's word on an item he put off, where it did not put it off. */
+	| { type: "word"; item: string; text: string }
 	/** What the mind has at hand on an item, for his questions. */
 	| { type: "briefed"; item: string; version: string; text: string }
 	/** The mind's answer to a question. */
@@ -170,11 +165,10 @@ export interface State {
 	/** How often the voice was heard; and for each item it was told to bring up, how often by then. */
 	voiced: number;
 	raised: Record<string, number>;
-	/** What he puts off, or back on his list, and the hub has not said yet whether it did; and what he put off last, which he may take back. */
-	acting: Rest[];
-	rested?: Rest;
-	/** The time the hub refused last as past the deadline, which he has been told. */
-	late?: Act;
+	/** What is off his list, by its id, each with how, as the hub has it. */
+	away: Record<string, string>;
+	/** What he put off in this talk, by its id. */
+	resting: Record<string, Resting>;
 	/** No item is brought up before this; `hushed` where he asked for it, so that not even a new one is. */
 	quietUntil: number;
 	hushed: boolean;
@@ -197,9 +191,17 @@ export interface State {
 	over: boolean;
 }
 
-interface Rest {
-	item: Waiting;
-	asked: Act;
+/** An item he put off. He is told of it whenever `away` has it otherwise than he knows. */
+interface Resting {
+	title: string;
+	/** How it was off his list when he was last told; none while it was on it. */
+	known?: string;
+	/** Until when, in epoch ms, something is to come of what he said; none once it has. */
+	due?: number;
+	/** Why the hypervisor did not put it off, until he is told. */
+	word?: string;
+	/** He was told that, and may have another time in mind. */
+	refused?: boolean;
 }
 
 /** Why an answer needs his yes: it sets going what a revert does not undo; and it may not be meant for its item. */
@@ -209,7 +211,7 @@ interface Doubts {
 }
 
 /** `answered` holds the version of each item he answered in the talks before: it comes up again once it changes. */
-export const start = (now: number, answered: Record<string, string> = {}): State => ({ items: [], counted: false, begun: false, done: answered, arrived: [], recalled: [], voiced: 0, raised: {}, acting: [], told: [], briefs: {}, lines: [], line: "closed", heard: 0, read: 0, seen: 0, fresh: 1, taken: 0, asides: [], lasting: [], answered: [], quietUntil: 0, hushed: false, sending: [], unsent: [], asking: [], used: now, ending: false, over: false });
+export const start = (now: number, answered: Record<string, string> = {}): State => ({ items: [], counted: false, begun: false, done: answered, arrived: [], recalled: [], voiced: 0, raised: {}, away: {}, resting: {}, told: [], briefs: {}, lines: [], line: "closed", heard: 0, read: 0, seen: 0, fresh: 1, taken: 0, asides: [], lasting: [], answered: [], quietUntil: 0, hushed: false, sending: [], unsent: [], asking: [], used: now, ending: false, over: false });
 
 /** How long after his last word what he said is read, and how long where the voice has handed it over, which it does once he is done. */
 const SETTLE_MS = 900;
@@ -222,6 +224,8 @@ const THINKS_MS = 6000;
 const LULL_MS = 2500;
 /** How long an open line may be of no use before it is closed: it costs as long as it is open. */
 const REST_MS = 20_000;
+/** How long the hypervisor may take to put an item off. Nothing tells of a window that hangs, or of a model that does not answer. */
+export const RESTS_MS = 3 * 60_000;
 /** How long he is left alone after "not now" where he named no time, and after he did not answer. */
 const LATER_MS = 20 * 60_000;
 /** Words of one speaker further apart than this are two lines. */
@@ -242,9 +246,10 @@ export const materialOf = (state: State, item: Waiting) => [item.material, state
 /** The items the mind is to have read before he asks: the one in hand, and the next. */
 export const toBrief = (state: State) => [itemOf(state, state.current), left(state).find((item) => !item.minor && item.id !== state.current)].filter((item) => item !== undefined && !(versionOf(item) in state.briefs)) as Waiting[];
 const pressing = (state: State) => left(state).find((item) => !item.minor);
-/** Whether an answer to `item` made of his lines `from` to `to` needs his yes, and why. What adds to one that waits for it needs it too. */
-function doubts(state: State, item: string, { from, to, unsure }: { from: number; to: number; unsure?: boolean }): Doubts | undefined {
+/** Whether `answer`, made of his lines `from` to `to`, needs his yes, and why. What adds to one that waits for it needs it too. One that puts an item off never does: he hears what became of it, and can take it back. */
+function doubts(state: State, { item, later }: Answer, { from, to, unsure }: { from: number; to: number; unsure?: boolean }): Doubts | undefined {
 	const { pending } = state;
+	if (later) return undefined;
 	const lasting = pending?.lasting || state.lasting.some((n) => n >= from && n <= to);
 	const unmeant = item !== HYPERVISOR.id && (pending?.unmeant || unsure || !spokenOf(state, item));
 	return lasting || unmeant || pending ? { lasting, unmeant } : undefined;
@@ -254,22 +259,27 @@ function spokenOf(state: State, id: string): boolean {
 	const item = itemOf(state, id);
 	return state.voiced > (state.raised[id] ?? Infinity) || (item !== undefined && !(state.raised[id] === Infinity) && state.lines.some(({ text }) => names(text, item, [...state.items, ...state.answered])));
 }
-/** Whether the hub has yet to say what became of something he said. */
-const withHub = (state: State) => state.sending.length + state.acting.length > 0;
 const lastOf = (state: State, who: Line["who"]) => state.lines.findLast((line) => line.who === who);
 
 /** When the talk next wants a tick, or never. */
 export function due(state: State): number {
 	if (state.over) return Infinity;
-	return Math.min(readAt(state), releaseAt(state), bringAt(state), state.line === "open" && !state.asking.length ? state.used + REST_MS : Infinity);
+	return Math.min(readAt(state), releaseAt(state), newsAt(state), bringAt(state), state.line === "open" && !state.asking.length ? state.used + REST_MS : Infinity);
 }
 const readAt = (state: State) => (state.read < state.heard && state.reading === undefined ? lastOf(state, "max")!.to + (state.handed ? HANDED_MS : SETTLE_MS) : Infinity);
 const releaseAt = (state: State) => (state.holding && state.read === state.heard ? state.holding.due : Infinity);
 /** An item in hand holds the next one back only while the line is open: it closed because he did not answer. */
 function bringAt(state: State): number {
-	const busy = state.ending || state.line === "opening" || (state.line === "open" && state.current) || state.holding || state.pending || withHub(state) || state.handed || state.asking.length || state.read < state.heard;
-	if (busy || !(pressing(state) || (state.counted && !state.begun))) return Infinity;
-	return Math.max(state.quietUntil, state.line === "open" ? Math.max(...state.lines.slice(-2).map((line) => line.to), 0) + LULL_MS : 0);
+	if (busy(state) || (state.line === "open" && state.current) || !(pressing(state) || (state.counted && !state.begun))) return Infinity;
+	return Math.max(state.quietUntil, lullAt(state));
+}
+/** Whether something is still to come of what was last said. */
+const busy = (state: State) => state.ending || state.line === "opening" || state.holding || state.pending || state.sending.length || state.handed || state.asking.length || state.read < state.heard;
+const lullAt = (state: State) => (state.line === "open" ? Math.max(...state.lines.slice(-2).map((line) => line.to), 0) + LULL_MS : 0);
+/** When he is to hear of what he put off. */
+function newsAt(state: State): number {
+	const at = Math.min(...Object.entries(state.resting).map(([id, one]) => (one.word !== undefined || state.away[id] !== one.known ? 0 : (one.due ?? Infinity))));
+	return at === Infinity || busy(state) ? Infinity : Math.max(at, lullAt(state), state.hushed ? state.quietUntil : 0);
 }
 
 export function step(state: State, event: Event, now: number): [State, Effect[]] {
@@ -283,7 +293,7 @@ export function step(state: State, event: Event, now: number): [State, Effect[]]
 function after(state: State, event: Event, now: number): [State, Effect[]] {
 	switch (event.type) {
 		case "waiting":
-			return waiting(state, event.items, event.away ?? []);
+			return waiting(state, event.items, event.away ?? {});
 		case "stirred":
 			return state.line === "closed" && !state.ending ? [{ ...state, used: now }, [{ type: "open", say: STIRRED }]] : [state, []];
 		case "opened":
@@ -307,10 +317,10 @@ function after(state: State, event: Event, now: number): [State, Effect[]] {
 			return sent(state, event.answer, now);
 		case "refused":
 			return refused(state, event.answer, event.why, now);
-		case "acted":
-			return acted(state, event.asked, event.until, now);
-		case "unacted":
-			return unacted(state, event.asked, event.why, event.late ?? false, now);
+		case "word": {
+			const { due, ...known } = state.resting[event.item] ?? { title: title(state, event.item), known: state.away[event.item] };
+			return [{ ...state, resting: { ...state.resting, [event.item]: { ...known, word: event.text } } }, []];
+		}
 		case "briefed": {
 			const next = { ...state, briefs: { ...state.briefs, [versionOf({ id: event.item, version: event.version })]: event.text } };
 			const item = itemOf(next, event.item);
@@ -339,15 +349,15 @@ function seen([state, effects]: [State, Effect[]], aside?: boolean): [State, Eff
 	const passed = state.lines.filter((line) => line.who === "max" && line.n >= state.fresh && line.n > Math.max(state.taken, state.holding?.to ?? 0)).map((line) => line.n);
 	return [{ ...state, seen: n, fresh: n + 1, asides: aside ? [...state.asides, ...passed] : state.asides }, effects];
 }
-const same = (a: Answer, b: Answer) => a.item === b.item && a.words === b.words && a.takesBack === b.takesBack;
-const title = (state: State, id: string) => itemOf(state, id)?.title ?? "an earlier question";
+const same = (a: Answer, b: Answer) => a.item === b.item && a.words === b.words && a.takesBack === b.takesBack && a.later === b.later;
+const title = (state: State, id: string) => itemOf(state, id)?.title ?? state.resting[id]?.title ?? "an earlier question";
 /** Has the voice act on `text` now, over a line opened for it where none is. */
 const voice = (state: State, text: string): Effect[] => (state.line === "closed" ? [{ type: "open", say: text }] : [{ type: "instruct", text }]);
 /** What a line opens with the material of: the item in hand, and the first of those left. */
 export const opensWith = (state: State) => [...new Set([...state.items.filter(({ id }) => id === state.current), ...foremost(state)])];
 const foremost = (state: State) => left(state).slice(0, OPENS_WITH);
 
-function waiting(state: State, items: Waiting[], away: string[]): [State, Effect[]] {
+function waiting(state: State, items: Waiting[], away: Record<string, string>): [State, Effect[]] {
 	const known = new Map(state.items.map(({ id, version }) => [id, version]));
 	const fresh = items.filter((item) => known.get(item.id) !== item.version);
 	// One that left the list was answered elsewhere, but for one he has answered here: its answer still needs it.
@@ -355,7 +365,7 @@ function waiting(state: State, items: Waiting[], away: string[]): [State, Effect
 	const retried = state.unsent.map(({ answer }) => answer).filter((answer) => !state.sending.some((held) => same(held, answer)));
 	const answering = [state.holding?.answer, state.pending?.answer, ...state.sending, ...state.unsent.map(({ answer }) => answer)].map((answer) => answer?.item);
 	// Once it is back on his list it is to come up again, whatever he said to it before.
-	const next: State = { ...state, counted: true, done: without(state.done, ...away), items: [...items, ...state.items.filter(({ id }) => answering.includes(id) && !items.some((item) => item.id === id))] };
+	const next: State = { ...state, counted: true, away, done: without(state.done, ...Object.keys(away)), items: [...items, ...state.items.filter(({ id }) => answering.includes(id) && !items.some((item) => item.id === id))] };
 	const gone = state.current !== undefined && !next.items.some(({ id }) => id === state.current);
 	const news = state.line === "open" ? foremost(next).filter(({ id }) => fresh.some((item) => item.id === id) || !state.told.includes(id)) : [];
 	return [
@@ -378,13 +388,14 @@ function closed(state: State, now: number): [State, Effect[]] {
 	const [free, out] = state.pending && !state.holding ? unsaid(state) : [state, []];
 	const shut: State = { ...free, line: "closed", told: [], reading: undefined, handed: undefined, asking: [] };
 	// What he said before his goodbye still goes its way, and he is told where it did not arrive.
-	if (state.ending) return shut.holding || withHub(shut) || shut.read < shut.heard ? [shut, out] : [{ ...shut, over: true }, [{ type: "end" }]];
+	if (state.ending) return shut.holding || shut.sending.length || shut.read < shut.heard ? [shut, out] : [{ ...shut, over: true }, [{ type: "end" }]];
 	return [state.current && !state.hushed ? { ...shut, quietUntil: Math.max(state.quietUntil, now + LATER_MS) } : shut, out];
 }
 
 function tick(state: State, now: number): [State, Effect[]] {
 	if (now >= readAt(state)) return [{ ...state, reading: state.heard }, [{ type: "decide", heard: state.heard }]];
 	if (now >= releaseAt(state)) return release(state, now);
+	if (now >= newsAt(state)) return news(state, now);
 	if (now >= bringAt(state)) {
 		const next = { ...state, begun: true, hushed: false };
 		const item = pressing(state);
@@ -399,6 +410,38 @@ function tick(state: State, now: number): [State, Effect[]] {
 	return [state, []];
 }
 
+/** Tells him what became of what he put off, by what his list shows, or the hypervisor's word where it put nothing off, or that nothing came. */
+function news(state: State, now: number): [State, Effect[]] {
+	const said: string[] = [];
+	const resting: State["resting"] = {};
+	/** The first of those not put off, which he now has to say something to. */
+	let open: string | undefined;
+	for (const [id, one] of Object.entries(state.resting)) {
+		const { title } = one;
+		const how = state.away[id];
+		const onList = state.items.some((item) => item.id === id);
+		if (how && how !== one.known) said.push(`"${title}" is off his list now, ${how}: tell him in a few words, a day as one says it aloud.`);
+		if (!how && one.known) {
+			// One that is neither on his list nor off it was answered elsewhere.
+			if (onList) said.push(`"${title}" is on his list again: say so in a few words.`);
+			continue;
+		}
+		if (one.word !== undefined) {
+			said.push(`You did NOT put "${title}" off as he wanted, for this: ${one.word}\nTell him so plainly, and what you need of him.`);
+			if (onList) open ??= id;
+		} else if (how === one.known && now >= (one.due ?? Infinity)) said.push(`Nothing has come of his putting "${title}" off, and it is ${how ?? (onList ? "still on his list" : "gone from his list")}. Tell him so plainly, and that your window has his words.`);
+		else if (how === one.known) {
+			resting[id] = one;
+			continue;
+		}
+		resting[id] = { title, ...(how ? { known: how } : {}), ...(one.word === undefined ? {} : { refused: true }) };
+	}
+	const next: State = { ...state, resting, hushed: false, used: now, ...(open === undefined ? {} : { current: state.current ?? open, done: without(state.done, open) }) };
+	if (!said.length) return [next, []];
+	const all = `${said.join("\n")} `;
+	return next.current ? [next, voice(next, all)] : goOn(next, all, now);
+}
+
 /** Brings `item` up, after `first` where there is something to say before it. */
 function bring(state: State, item: Waiting, first: string, now: number): [State, Effect[]] {
 	const say = `${first}Bring this up now, in two or three short spoken sentences: what it is about, then what it needs of him.${item.page ? " Its page is on his screen now." : ""}\n${materialOf(state, item)}`;
@@ -409,7 +452,7 @@ const nothingPresses = (state: State) => `${left(state).length ? `Nothing that p
 
 /** Goes on after `first`: to the next item, one that presses unless he asked for more, or to the end of the talk. */
 function goOn(state: State, first: string, now: number, more = false): [State, Effect[]] {
-	if (state.holding || state.pending || withHub(state) || (state.ending && state.read < state.heard)) return [state, first ? voice(state, first) : []];
+	if (state.holding || state.pending || state.sending.length || (state.ending && state.read < state.heard)) return [state, first ? voice(state, first) : []];
 	if (state.ending && state.line === "closed" && !first) return [{ ...state, over: true }, [{ type: "end" }]];
 	if (state.ending) return [{ ...state, over: true }, [...voice(state, `${first}He is ending the talk: say goodbye in two or three words.`), { type: "end" }]];
 	const next = pressing(state) ?? (more ? left(state)[0] : undefined);
@@ -421,41 +464,9 @@ function goOn(state: State, first: string, now: number, more = false): [State, E
 
 const pass = (state: State, id?: string): State => {
 	const item = itemOf(state, id);
-	return { ...state, current: state.current === id ? undefined : state.current, late: state.late?.id === id ? undefined : state.late, done: item ? { ...state.done, [item.id]: item.version } : state.done };
+	return { ...state, current: state.current === id ? undefined : state.current, done: item ? { ...state.done, [item.id]: item.version } : state.done };
 };
-const without = (versions: Record<string, string>, ...ids: string[]) => Object.fromEntries(Object.entries(versions).filter(([id]) => !ids.includes(id)));
-/** Puts `item` off until the time he said, or else until tomorrow. A time past its deadline is taken once he says it again. One his list has no name for leaves it in hand, and he is asked for another, after `first`. */
-function putOff(state: State, item: Waiting, said: Decision["until"], first = ""): [State, Effect[]] {
-	const late = state.late?.id === item.id ? state.late.until : undefined;
-	const until = said ?? late ?? "tomorrow";
-	if (until === "other") return [{ ...state, current: item.id }, voice(state, `${first}"${item.title}" is not put off yet: his list takes one of these times from a talk: ${UNTIL.join(", ")}. Ask him which.`)];
-	const asked: Act = { id: item.id, act: "later", until, ...(until === late ? { past_deadline: true } : {}) };
-	return [{ ...pass(state, item.id), acting: [...state.acting, { item, asked }] }, [{ type: "act", asked }]];
-}
-/** What the hub made of an act: told him, and gone on from. One that he need not hear of is not in `acting`. */
-function acted(state: State, asked: Act, until: number | undefined, now: number): [State, Effect[]] {
-	const rest = state.acting.find((one) => one.asked === asked);
-	if (!rest) return [state, []];
-	const free: State = { ...state, acting: state.acting.filter((one) => one !== rest), used: now };
-	const { title } = rest.item;
-	/** He has said meanwhile that he wants it back. */
-	const undone = free.acting.some((one) => one.asked.act === "take-back" && one.asked.id === asked.id);
-	const [next, said]: [State, string] =
-		asked.act === "take-back"
-			? [{ ...free, done: without(free.done, asked.id) }, `"${title}" is on his list again: say so in a few words. `]
-			: [undone ? free : { ...free, rested: rest }, `"${title}" is put off, until ${until === undefined ? asked.until : formatLocal(new Date(until * 1000))}: say so in a few words. `];
-	return next.current && !next.ending ? [next, voice(next, said)] : goOn(next, said, now);
-}
-function unacted(state: State, asked: Act, why: string, late: boolean, now: number): [State, Effect[]] {
-	const rest = state.acting.find((one) => one.asked === asked);
-	if (!rest) return [state, []];
-	const free: State = { ...state, acting: state.acting.filter((one) => one !== rest), used: now };
-	const { id, title } = rest.item;
-	if (asked.act === "take-back") return goOn(free, `"${title}" could NOT be put back on his list: ${why}. Tell him so plainly. `, now);
-	const next: State = { ...free, done: without(free.done, id), current: free.current ?? id, ...(late ? { late: asked } : {}) };
-	const said = `"${title}" is NOT put off: ${why}. Tell him so plainly`;
-	return next.ending ? goOn(next, `${said}. `, now) : [next, voice(next, `${said}, and ask him until when instead${late ? ", or whether he wants that time all the same" : ""}.`)];
-}
+const without = <T>(all: Record<string, T>, ...ids: string[]): Record<string, T> => Object.fromEntries(Object.entries(all).filter(([id]) => !ids.includes(id)));
 const hush = (state: State, minutes: number | undefined, now: number): State => ({ ...state, current: undefined, hushed: true, quietUntil: now + (minutes ? minutes * 60_000 : LATER_MS) });
 
 function decided(state: State, read: Decision, now: number): [State, Effect[]] {
@@ -465,8 +476,10 @@ function decided(state: State, read: Decision, now: number): [State, Effect[]] {
 	const item = decision.item === null ? undefined : itemOf(state, about);
 	// Where what he said begins: not after the lines this reading is of.
 	const first = Math.min(decision.from ?? Infinity, state.fresh);
-	// What answers no item has no session to go to.
-	const to = decision.holds === "hypervisor" ? HYPERVISOR : decision.holds === "answer" ? (item ?? HYPERVISOR) : undefined;
+	const { n: last } = lastOf(state, "max")!;
+	const rests = decision.wants === "putoff" && last > state.taken ? item : undefined;
+	// What answers no item has no session to go to. What he says to the hypervisor beside putting an item off goes to it with that.
+	const to = decision.holds === "answer" ? (item ?? HYPERVISOR) : decision.holds === "hypervisor" && !rests ? HYPERVISOR : undefined;
 	const { handed: ask } = state;
 	const asks = ask !== undefined && decision.wants === "ask";
 	const wants = asks ? "nothing" : decision.wants;
@@ -481,7 +494,7 @@ function decided(state: State, read: Decision, now: number): [State, Effect[]] {
 	let next: State = { ...state, told: item ? [...new Set([...state.told, item.id])] : state.told, handed: undefined, asking: asks ? [...state.asking, ask] : state.asking, ending: wants === "end" || (state.ending && (wants === "nothing" || wants === "later")) };
 	const and = ([after, effects]: [State, Effect[]]): [State, Effect[]] => [after, [...settled, ...effects]];
 
-	if (state.pending && !state.holding && !to) {
+	if (state.pending && !state.holding && !to && decision.holds !== "hypervisor") {
 		const { answer, after } = state.pending;
 		if (decision.word === "yes" && (decision.saidBack || wants !== "end")) {
 			const saidBack = state.lines.filter((line) => line.who === "voice" && line.n > after);
@@ -492,11 +505,9 @@ function decided(state: State, read: Decision, now: number): [State, Effect[]] {
 		}
 		if (decision.word === "no" || ["next", "later", "end", "undo", "putoff"].includes(wants)) {
 			const [free, out] = unsaid(next);
-			const rests = wants === "putoff" ? (item ?? itemOf(state, answer.item)!) : HYPERVISOR;
-			const [off, acts] = rests === HYPERVISOR ? [free, []] : putOff(free, rests, decision.until, out.length ? "" : nothingSent(state, answer));
-			if (off.current === rests.id) return and([off, [...out, ...acts]]);
-			settled.push(...acts);
-			next = out.length ? off : pass(off, answer.item);
+			const off = wants === "putoff" && last > state.taken ? (item ?? itemOf(state, answer.item)) : undefined;
+			next = out.length || off?.id === answer.item ? free : pass(free, answer.item);
+			if (off && off !== HYPERVISOR) return and([hold(next, off, first, { later: true }), out.length ? out : voice(next, nothingSent(state, answer))]);
 			if (wants === "later") next = hush(next, decision.minutes, now);
 			// It goes on once the hub has said that the hypervisor has it.
 			return and(out.length ? [next, out] : goOn(next, nothingSent(state, answer), now));
@@ -509,21 +520,19 @@ function decided(state: State, read: Decision, now: number): [State, Effect[]] {
 		next = free;
 		settled.push(...out);
 	}
-	if (wants === "putoff" && item) {
-		const [off, acts] = putOff(next, item, decision.until);
-		if (!to) return and([off, acts]);
-		next = off;
-		settled.push(...acts);
-	}
-	if (to) {
-		const { n: last } = lastOf(state, "max")!;
-		const [free, out] = besides(next, to, Math.min(decision.from ?? Infinity, last));
+	const whom = to ?? rests;
+	if (whom) {
+		const [free, out] = besides(next, whom, Math.min(decision.from ?? Infinity, last), !to);
 		// What he said since the last reading is one answer, whatever the voice put in between.
-		const from = Math.min(free.pending?.from ?? Infinity, Math.max(Math.min(first, free.holding?.from ?? Infinity), free.taken + 1));
-		const lasting = decision.lasting ? [...free.lasting, last] : free.lasting;
-		next = wants === "later" ? { ...hush(free, decision.minutes, now), current: free.current } : free;
-		const done = to !== HYPERVISOR && decision.done;
-		next = { ...next, lasting, holding: { answer: { ...answerOf(state, to, from, last), ...(done ? { done } : {}) }, from, to: last, due: lastOf(state, "max")!.to + (to === HYPERVISOR ? THINKS_MS : HOLD_MS), unsure: decision.unsure && to !== HYPERVISOR } };
+		next = hold(free, whom, first, to ? { done: (to !== HYPERVISOR && decision.done) || undefined } : { later: true }, decision.unsure);
+		if (to && decision.lasting) next = { ...next, lasting: [...next.lasting, last] };
+		if (wants === "later") next = { ...hush(next, decision.minutes, now), current: next.current };
+		if (to && rests) {
+			// He answers it and puts it off in one breath: its session has the one, the hypervisor the other.
+			const [both, later] = deliver(next, { ...next.holding!.answer, done: undefined, later: true });
+			next = both;
+			out.push(...later);
+		}
 		return and([next, [...out, ...(wants === "show" ? show(item) : [])]]);
 	}
 	if (wants === "show") return and([next, show(item)]);
@@ -536,6 +545,13 @@ function decided(state: State, read: Decision, now: number): [State, Effect[]] {
 	return and(next.ending ? goOn(next, "", now) : [next, []]);
 }
 
+/** Holds what he said, from line `first` on where it is not in an answer yet, as one for `item` for the rest of it to come. */
+function hold(state: State, item: Waiting, first: number, more: Partial<Answer>, unsure = false): State {
+	const { n, to } = lastOf(state, "max")!;
+	const from = Math.min(state.pending?.from ?? Infinity, Math.max(Math.min(first, state.holding?.from ?? Infinity), state.taken + 1));
+	return { ...state, holding: { answer: { ...answerOf(state, item, from, n), ...more }, from, to: n, due: to + (item === HYPERVISOR ? THINKS_MS : HOLD_MS), unsure: unsure && item !== HYPERVISOR } };
+}
+
 /** The first of the lines he said since the voice last spoke, and since his last answer: a question takes him several breaths. */
 function breath(state: State): number {
 	const last = lastOf(state, "max")!.n;
@@ -543,29 +559,30 @@ function breath(state: State): number {
 	return state.lines.find((line) => line.who === "max" && line.n > Math.max(before, state.taken))?.n ?? last;
 }
 
-/** Where what he says from line `from` on is for `item`, and his answer to another has not left: that one goes out with the lines before, or he is told that it did not. */
-function besides(state: State, item: Waiting, from: number): [State, Effect[]] {
+/** Where what he says from line `from` on is for `item`, and what he said to another has not left, or what puts this one off, or an answer to it that he did not say yes to and now puts off (`later`): that goes out with the lines before, or he is told that it did not. */
+function besides(state: State, item: Waiting, from: number, later: boolean): [State, Effect[]] {
 	const { holding, pending } = state;
 	const other = itemOf(state, holding?.answer.item ?? pending?.answer.item);
-	if (!other || other.id === item.id) return [state, []];
+	if (!other || (other.id === item.id && (later ? !pending : !holding?.answer.later))) return [state, []];
+	const again = other.id === item.id ? "" : "It comes up again.";
 	if (!holding) {
 		const [free, out] = unsaid(state);
-		return [free, out.length ? out : voice(free, `${nothingSent(state, pending!.answer)}It comes up again.`)];
+		return [free, out.length ? out : voice(free, nothingSent(state, pending!.answer) + again)];
 	}
 	// A line that was read for the other stays with it, unless it was read again now.
 	const own = { ...holding, to: Math.min(holding.to, Math.max(from, state.fresh) - 1) };
 	const taken = { ...state, taken: Math.max(state.taken, own.to), holding: { ...own, answer: { ...holding.answer, ...answerOf(state, other, own.from, own.to) } } };
 	if (!taken.holding.answer.words) return [{ ...taken, holding: undefined }, []];
-	const why = doubts(taken, other.id, own);
+	const why = doubts(taken, taken.holding.answer, own);
 	if (!why) return deliver({ ...taken, holding: undefined }, taken.holding.answer);
 	const [free, out] = unsaid(taken);
-	return [free, out.length ? out : voice(free, `${nothingSent(state, taken.holding.answer)}It comes up again.`)];
+	return [free, out.length ? out : voice(free, nothingSent(state, taken.holding.answer) + again)];
 }
 
 /** The answer that has not left, held or waiting for his yes, and why it needs one. */
 function unsent(state: State): ({ answer: Answer } & Doubts) | undefined {
 	const { holding, pending } = state;
-	return holding ? { answer: holding.answer, lasting: false, unmeant: false, ...doubts(state, holding.answer.item, holding) } : pending;
+	return holding ? { answer: holding.answer, lasting: false, unmeant: false, ...doubts(state, holding.answer, holding) } : pending;
 }
 /** Lets go of an answer he did not say yes to. One that may not have been meant for its item is for the hypervisor, but for what a revert does not undo: that goes nowhere. */
 function unsaid(state: State): [State, Effect[]] {
@@ -584,21 +601,16 @@ function undo(state: State, item: Waiting | undefined, until: number, now: numbe
 		return [free, out.length ? out : voice(state, nothingSent(state, pending.answer))];
 	}
 	if (holding) return [{ ...state, holding: undefined, pending: undefined, taken: Math.max(state.taken, Math.min(holding.to, until)) }, voice(state, `Nothing was sent on "${title(state, holding.answer.item)}": say so in a few words.`)];
-	const rest = [state.rested, ...state.acting].findLast((one) => one?.asked.act === "later");
 	const out = [...state.arrived, ...state.unsent.map(({ answer }) => answer), ...state.sending].filter((answer) => !answer.takesBack);
-	const named = out.findLast((one) => one.item === item?.id);
-	if (rest && (rest.item.id === item?.id || !named)) {
-		const asked: Act = { id: rest.item.id, act: "take-back" };
-		return [{ ...state, rested: undefined, acting: [...state.acting, { item: rest.item, asked }] }, [{ type: "act", asked }]];
-	}
-	const answer = named ?? out.at(-1);
+	const answer = out.findLast((one) => one.item === item?.id) ?? out.at(-1);
 	if (!answer) return [state, []];
 	if (state.sending.includes(answer)) return [{ ...state, recalled: [...state.recalled, answer] }, [{ type: "know", text: "It is taken back as soon as it has arrived: you are told." }]];
 	return takeBack(state, answer, now);
 }
 function takeBack(state: State, answer: Answer, now: number): [State, Effect[]] {
-	const next: State = { ...state, done: without(state.done, answer.item), raised: { ...state.raised, [answer.item]: Infinity }, recalled: state.recalled.filter((one) => !same(one, answer)), arrived: state.arrived.filter((one) => !same(one, answer)), unsent: state.unsent.filter((held) => !same(held.answer, answer)), quietUntil: Math.max(state.quietUntil, now + LULL_MS) };
-	const others = answer.item === HYPERVISOR.id ? [] : [instead(state, answer)];
+	const { item: id, later } = answer;
+	const next: State = { ...state, done: without(state.done, id), ...(later ? {} : { raised: { ...state.raised, [id]: Infinity } }), recalled: state.recalled.filter((one) => !same(one, answer)), arrived: state.arrived.filter((one) => !same(one, answer)), unsent: state.unsent.filter((held) => !same(held.answer, answer)), quietUntil: Math.max(state.quietUntil, now + LULL_MS) };
+	const others = id === HYPERVISOR.id || later ? [] : [instead(state, answer)];
 	// One that did not arrive needs no word that it was not meant.
 	const word = state.unsent.some((held) => same(held.answer, answer)) ? [] : [{ ...answer, takesBack: true }];
 	const all = [...word, ...(answer.lasting ? [] : others)];
@@ -611,7 +623,7 @@ const show = (item?: Waiting): Effect[] => (item?.page ? [{ type: "show", item: 
 function release(state: State, now: number): [State, Effect[]] {
 	const { answer, from } = state.holding!;
 	const next = { ...state, holding: undefined, pending: undefined, taken: lastOf(state, "max")!.n, used: now };
-	const why = doubts(state, answer.item, state.holding!);
+	const why = doubts(state, answer, state.holding!);
 	return why ? [{ ...next, pending: { answer, from, after: state.lines.at(-1)!.n, ...why } }, voice(state, readBack(state, answer, why))] : deliver(next, answer);
 }
 
@@ -634,9 +646,17 @@ function sent(state: State, answer: Answer, now: number): [State, Effect[]] {
 	const item = itemOf(state, answer.item);
 	const own = item === HYPERVISOR || answer.takesBack;
 	const answered = item && !own ? [...state.answered.filter(({ id }) => id !== answer.item), item].slice(-ADDS_TO) : state.answered;
-	const next: State = { ...(own ? arrived(state, answer) : pass(arrived(state, answer), answer.item)), answered, ...(answer.takesBack ? {} : { arrived: [...state.arrived, answer].slice(-ADDS_TO), rested: undefined }), used: now };
 	const name = title(state, answer.item);
-	const said = answer.takesBack
+	const known = state.away[answer.item];
+	// What he took back is told once his list has it: now, or when it has it back.
+	const resting = !answer.later ? state.resting : answer.takesBack && !known ? without(state.resting, answer.item) : { ...state.resting, [answer.item]: { title: name, known, ...(answer.takesBack ? {} : { due: now + RESTS_MS }) } };
+	const next: State = { ...(own ? arrived(state, answer) : pass(arrived(state, answer), answer.item)), answered, resting, ...(answer.takesBack ? {} : { arrived: [...state.arrived, answer].slice(-ADDS_TO) }), used: now };
+	if (answer.later && answer.takesBack && known) return [next, []];
+	const said = answer.later
+		? answer.takesBack
+			? `"${name}" is on his list, and stays there: say so in a few words. `
+			: `His words on "${name}" are with you in your window now, where you put it off by them, and you are told until when. Say at most "okay", never that it is put off or until when. `
+		: answer.takesBack
 		? `The one that had his words on "${name}" now knows that they were not meant for it: say so in a few words, naming it. `
 		: item === HYPERVISOR
 			? `What he said is with you in your window now, in his words, and you take it up there: say so in a few words${answer.instead ? `, and that nothing of it stands with "${answer.instead}"` : ""}, and never that it is done. `
@@ -655,8 +675,8 @@ function refused(state: State, answer: Answer, why: string, now: number): [State
 	const still = kept(state, answer, why);
 	const next = { ...(answer.takesBack ? still : pass(still, answer.item)), used: now };
 	const name = title(state, answer.item);
-	const [what, where] = answer.item === HYPERVISOR.id ? ["What he said to you", "its window"] : answer.done ? [`His word that "${name}" is done`, "his list"] : [`His answer to "${name}"`, "its session"];
-	const said = `${answer.takesBack ? `The word that his answer to "${name}" was not meant for it` : what} did NOT reach ${where}: ${why}. Tell him so plainly. It is kept on the page, and tried again when something changes there. `;
+	const [what, where] = answer.item === HYPERVISOR.id ? ["What he said to you", "its window"] : answer.done ? [`His word that "${name}" is done`, "his list"] : answer.later ? [`His putting "${name}" off`, "your window"] : [`His answer to "${name}"`, "its session"];
+	const said = `${answer.takesBack ? `The word that ${answer.later ? `"${name}" is to stay on his list` : `his answer to "${name}" was not meant for it`}` : what} did NOT reach ${where}: ${why}. Tell him so plainly. It is kept on the page, and tried again when something changes there. `;
 	return known && !state.ending ? [next, []] : goOn(next, known ? "" : said, now);
 }
 

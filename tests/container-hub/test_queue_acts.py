@@ -21,7 +21,6 @@ from hub.queue import signed
 
 command = bin_module("container-hub")
 
-REPO = Path(__file__).resolve().parents[2]
 ASKER = "efefefef-0000-4000-8000-000000000009"
 QUESTION, TODO, LANDLORD = f"{ASKER}/Q1", f"{ASKER}/A1", "life/followup:Reply to the landlord"
 RECORD = """---
@@ -109,11 +108,6 @@ def test_a_question_a_to_do_and_a_thing_of_his_life_take_each_act_and_give_it_ba
 def test_the_named_times_are_his_day(w: InProcess, now: str, expected: dict) -> None:
     times = acts.later_times(datetime.fromisoformat(now).timestamp())
     assert {name: at and local(at) for name, at in times.items()} == expected
-
-
-def test_the_talk_puts_off_to_the_same_names() -> None:
-    core = (REPO / "hypervisor/extension/src/talk/core.ts").read_text()
-    assert f"UNTIL = {json.dumps(list(acts.later_times(NOON)))} as const" in core
 
 
 def test_what_is_put_off_is_back_at_its_time(w: InProcess, typed: list[str]) -> None:

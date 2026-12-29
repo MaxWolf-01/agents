@@ -5,6 +5,7 @@ import { act, type Act } from "./acts.ts";
 import { drainStatus, writePlan } from "./drain.ts";
 import type { Inbox } from "./inbox.ts";
 import { type JarvisConfig, tellJarvis } from "./jarvis.ts";
+import { say } from "./talk/word.ts";
 import { formatLocal } from "./time.ts";
 import { type HubConfig, judge, open, shownItem, waiting } from "./queue.ts";
 import { DELEGATE_MINUTES, delegation, look, type SessionConfig, spawn, tell } from "./sessions.ts";
@@ -91,7 +92,7 @@ export function drainTool(home: string): ToolDefinition {
 	}) as ToolDefinition;
 }
 
-/** The tools for what waits on max: `waiting` lists it as the hub `config` names has it, `judge` ranks it, in `store`'s judgments, and `act` does what max says is to become of it. `clock` tells the time. */
+/** The tools for what waits on max: `waiting` lists it as the hub `config` names has it, `judge` ranks it, in `store`'s judgments, `act` does what max says is to become of it, and `tell_talk` says in his talk why it was not done. `clock` tells the time. */
 export function queueTools(config: HubConfig, store: string, clock = Date.now): ToolDefinition[] {
 	/** The version of each item as waiting last showed it, which is what a judgment judges. */
 	const read = new Map<string, string>();
@@ -161,6 +162,19 @@ export function queueTools(config: HubConfig, store: string, clock = Date.now): 
 			execute: async (_id, asked) => {
 				const mark = await act(config, asked);
 				return answer(mark?.until && mark.act === "later" ? `Off his list until ${formatLocal(new Date(mark.until * 1000))}.` : asked.act === "take-back" ? "On his list again." : `Taken: ${asked.act}.`);
+			},
+		}),
+		defineTool({
+			name: "tell_talk",
+			label: "Tell the talk",
+			description: "Say something to max in the talk by voice that runs now, on a thing he put off there and you did not: why, and what you need of him. What you do put off he hears from the talk by itself. Fails where no talk runs.",
+			parameters: Type.Object({
+				id: Type.String({ description: "The item's id." }),
+				text: Type.String({ minLength: 1, description: "One or two sentences to be said to him aloud." }),
+			}),
+			execute: async (_id, { id, text }) => {
+				await say(store, { item: id, text });
+				return answer("The talk has it, and says it to him.");
 			},
 		}),
 	] as ToolDefinition[];
