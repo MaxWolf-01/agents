@@ -232,8 +232,8 @@ def evidence(drawn: dict) -> str:
         groups("What set the user off", "annoyed", "annoyed or angry"),
         groups("What the user had to bring", "supplies", "brought something the agent lacked"),
         groups("What the user had to say again", "again", "said before, or a rule the agent had"),
-        lines("What became of the user's steering", "steer", f"{twice('steer')} Read from the next four turns alone: what they took back days later is not in it.", "steering messages"),
-        lines("Whether an agent could have guessed it", "guessed", "Of the steering messages sorted twice: an agent's guess from what stood before, held against what they said by one model, unchecked.", "guessed at"),
+        lines("What became of the user's steering", "steer", f"{twice('steer')} Read from the next four turns alone: what the user took back days later is not in it.", "steering messages"),
+        lines("Whether an agent could have guessed it", "guessed", "Of the steering messages sorted twice: an agent's guess from what stood before, held against what the user said by one model, unchecked.", "guessed at"),
         lines("What the user's messages do", "does", f"{twice('does')} A message may do two things."),
         lines("At which level the user talks", "level", twice("level")),
         "## The rest, by week\n\nCounted by script but for pleased, on which a mood's agreement bears: " + twice("mood")
