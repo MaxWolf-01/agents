@@ -122,7 +122,7 @@ def main(argv: Sequence[str]) -> int:
     runner = os.environ.get("DISPATCH_RUNNER")
     env = dict(os.environ)
     # What a queue says of this one spawn. A tmux server the spawn starts would hand it to every session after.
-    session = [os.environ.pop(name, "") for name in (steps.SESSION, steps.QUEUED)][0]
+    session = [os.environ.pop(name, "") for name in (steps.SESSION, steps.QUEUED, steps.START)][0]
     caller = steps.Caller(f"{pwd.getpwuid(os.getuid()).pw_name}@{os.uname().nodename}", Path.home(), env, SKILL,
                           session or base_harness.session_id(), os.getpid(), os.path.realpath(runner) if runner else "")
     with contextlib.ExitStack() as leaving:
@@ -404,7 +404,7 @@ def staged_files(aside: Path) -> list[Path]:
     # dereference: a checkout may link them in.
     with tarfile.open(aside / "adapters.tar", "w", dereference=True) as archive:
         archive.add(ADAPTERS, "adapters", filter=plain)
-    return [SKILL / "dispatch-ctl", SKILL / "run-worker.sh", SKILL / "worker-prompt.md", SKILL.parent / "model-runs" / "model-runs",
+    return [SKILL / "dispatch-ctl", SKILL / "start-numbers", SKILL / "run-worker.sh", SKILL / "worker-prompt.md", SKILL.parent / "model-runs" / "model-runs",
             SKILL.parent / "tracker" / "pre-commit", SKILL.parents[1] / "bin" / "job", SKILL.parents[1] / "bin" / "room", aside / "adapters.tar"]
 
 

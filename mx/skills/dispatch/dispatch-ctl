@@ -66,6 +66,9 @@ case $runner in /*) ;; *) runner=$here/$runner ;; esac
 isolated=
 [ "$(sed -n '2,/^---$/s/^isolated: *//p' "$HOME/HOST.md" 2> /dev/null | head -1)" != true ] || isolated=1
 effort=${DISPATCH_EFFORT:-}
+# The number `queue` gave this start (`start-numbers`), none for a spawn past it.
+read -r start_by start_number start_settled <<< "${QUEUE_START:-}"
+unset QUEUE_START  # a tmux server this starts would hand it to every session after
 cpu_weight=100 kind= because=
 
 # Echoes a command that changes something before running it, so a step can be redone by hand.
@@ -363,6 +366,7 @@ take_options() {
 spawn() {
     take_options "$@"; set -- "${positional[@]}"
     load; names "$1"
+    [ -z "$start_by" ] || "$here/start-numbers" take "$start_by" "$start_number" "$start_settled" $$ || die "$name is not started"
     model=$2 session_id=${3:-}
     [ -f "$prompt" ] || die "no prompt at $prompt"
     [ -f "$context" ] || die "no context at $context; \`dispatch ctl\` stages one with every spawn and resume"
@@ -413,7 +417,9 @@ spawn() {
     printf -v line '%q ' DISPATCH_HARNESS="$harness" DISPATCH_PERMISSION_MODE="$mode" DISPATCH_EFFORT="$effort" \
         DISPATCH_CPU_WEIGHT="$cpu_weight" DISPATCH_KIND="$kind" ${because:+DISPATCH_BECAUSE="$because"} DISPATCH_PLUGIN_DIR="$plugin_dir" DISPATCH_CONTEXT="$context" \
         bash "$runner" "$prompt" "$slug" "$model" "$run_id" ${session_id:+"$session_id"}
-    run tmux -S "$own_socket" send-keys -t "$own_pane" -l "${own_env:+$own_env }${line% }" &&
+    line=${own_env:+$own_env }${line% }
+    [ -z "$start_by" ] || line="$(printf '%q ' bash "$here/start-numbers" begin "$start_by" "$start_number")&& $line"
+    run tmux -S "$own_socket" send-keys -t "$own_pane" -l "$line" &&
         run tmux -S "$own_socket" send-keys -t "$own_pane" Enter ||
         die "could not type into the pane the spawn made in $name; where that pane is closed, close the session, then spawn or resume again"
 

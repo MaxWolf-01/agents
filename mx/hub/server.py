@@ -28,7 +28,7 @@ from .kept import Kept, REVIEW_SAYS
 from .sources import Sources
 from .pages import Pages, STAND_IN, expanded
 from .owner import Owner
-from .peers import LONG_WAIT, Peers, RELAY, SILENT_STREAM, SLOW_STREAM, kept_read, relayed_location, silent
+from .peers import Peers, RELAY, SILENT_STREAM, SLOW_STREAM, kept_read, relayed_location, silent
 from .panes import DROP_LIMIT, Panes
 from .handoff import Handoff
 from .starts import Starts
@@ -42,7 +42,7 @@ from .landscape import Landscape
 from .serving import (
     FONTS, MARKDOWN_SUFFIXES, Serving, TEXT, TOKENS, TRELLIS, TRELLIS_PATH, TRELLIS_VERSION, after_body, banner,
     content_type, copy_banner, fork_line, gzipped_json, house_font, html_type, listing, markdown_page, renders_with,
-    review_badge, takes_gzip, unreachable_page, with_links_caught,
+    review_badge, stream_headers, takes_gzip, unreachable_page, with_links_caught,
 )
 from .translation import Script, sources
 
@@ -456,7 +456,7 @@ class Handler(BaseHTTPRequestHandler):
         tokened = bool(carried and carried.token)
         if method == "GET" and asked.startswith("/api/u/") and (failed := self.hub.peers.failed.get(host)) and asked in self.hub.peers.last_reads(host):
             return self.unreachable(host, asked, method, *failed)
-        wait = self.hub.peers.read_wait(host) if kept_read(asked) or asked == "/api/sessions" or (method, asked) == ("GET", "/api/start") else LONG_WAIT
+        wait = self.hub.peers.wait_for(host, method, asked)
         try:
             for again in (False, True):
                 if tokened:
@@ -533,8 +533,8 @@ class Handler(BaseHTTPRequestHandler):
         with self.hub.answered:
             self.hub.answering.discard(self)
         self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-store")
+        for name, value in stream_headers(self.headers.get("Origin"), self.mine()).items():
+            self.send_header(name, value)
         self.end_headers()
 
     def relay_stream(self, host: str, path: str, headers: dict[str, str]) -> None:

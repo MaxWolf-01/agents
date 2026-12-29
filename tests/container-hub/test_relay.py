@@ -59,3 +59,10 @@ def test_a_page_too_large_to_keep_costs_none_of_those_kept(w: InProcess, peer: P
     for target in ("/a", "/b", "/a"):
         w.hub.peers.peer_get("laptop", target, {}, 1)
     assert peer.brought == ["/a", "/b"]
+
+
+@pytest.mark.parametrize("method, path, seconds", [
+    ("GET", "/api/move-targets", 5), ("POST", "/api/copies", 5), ("GET", "/diff", 330), ("POST", "/api/start", 330),
+])
+def test_a_peer_that_hangs_is_waited_on_for_minutes_only_where_it_may_take_them(w: InProcess, method: str, path: str, seconds: float) -> None:
+    assert w.hub.peers.wait_for("laptop", method, path) == seconds

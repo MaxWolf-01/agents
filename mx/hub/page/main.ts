@@ -142,9 +142,9 @@ function local(change, what, body, then = null) {
 }
 // What this browser's hub tabs ask of a peer goes one request at a time of each `kind`: a "read", which the relay gives up
 // within seconds, a "change" or a "page", which it waits on for minutes. A browser opens at most six connections to one
-// HTTP/1.1 origin, for all its tabs, and those a peer that answers none holds are lost to this host. Beside the three go
-// this hub's event stream and the peer's, which leaves this host one. A page on an insecure origin has no locks, and each
-// tab there waits on its own.
+// HTTP/1.1 origin, for all its tabs, and those a peer that answers none holds are lost to this host: three, which leaves
+// this host three, the event streams going elsewhere (container-hub-streams.js). A page on an insecure origin has no locks,
+// and each tab there waits on its own.
 const lanes = new Map();
 function alone(kind, host, act) {
   if (!host || host === home) return act();
@@ -155,6 +155,9 @@ function alone(kind, host, act) {
   return turn;
 }
 const ask = (host, url, how?) => alone(how ? "change" : "read", host, () => fetch(url, how));
+// What a host's hub answers to a read; null where it does not, or where the read's turn comes once it is not `wanted`.
+const readFrom = (host, path, wanted = () => true) => alone("read", host, () => (wanted() ? fetch(base(host) + path) : null))
+  .then((r) => (r?.ok ? r.json() : null)).catch(() => null);
 // One after another to each host: a hub takes each request on a thread of its own, so a close and the reopen right after
 // it sent at once could land the other way round, and the hub would keep the page closed.
 const turns = new Map(); // host -> the last request in turn there
@@ -1109,8 +1112,8 @@ function markCopies(doc) {
   const links = [...doc.querySelectorAll("a[href]")]
     .filter((a) => a.protocol === "file:" || (a.origin === location.origin && toHost(host, a.pathname).startsWith("/f/")));
   if (!links.length) return;
-  fetch(`${base(host)}/api/copies`, { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ targets: [...new Set(links.map((a) => toHost(host, a.href)))] }) })
+  alone("read", host, () => fetch(`${base(host)}/api/copies`, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ targets: [...new Set(links.map((a) => toHost(host, a.href)))] }) }))
     .then((r) => r.json()).then(({ copies = [] }) => {
       const copied = new Set(copies);
       const marked = links.filter((a) => copied.has(toHost(host, a.href)));
@@ -1137,12 +1140,13 @@ const FIGURE = /\.(svg|png|jpe?g|gif|webp|avif)$/i;
 const isFigure = (url) => FIGURE.test(new URL(url, location.href).pathname);
 const figures = new Map(); // view id -> { step(n), scale() }: what the zoom keys and the tab's badge reach
 
-// One on another origin that does not share its source keeps the size it was drawn at.
+// One on another origin that does not share its source keeps the size it was drawn at. Its source is what the browser
+// has just drawn, so no host is asked for it again.
 async function naturalSize(img, url) {
   const drawn = { w: img.naturalWidth, h: img.naturalHeight };
   if (!/\.svg$/i.test(new URL(url, location.href).pathname)) return drawn;
   let svg;
-  try { svg = new DOMParser().parseFromString(await (await fetch(url)).text(), "image/svg+xml").documentElement; } catch { return drawn; }
+  try { svg = new DOMParser().parseFromString(await (await fetch(url, { cache: "force-cache" })).text(), "image/svg+xml").documentElement; } catch { return drawn; }
   return sizeOf(drawn, { viewBox: svg.getAttribute("viewBox"), width: svg.getAttribute("width"), height: svg.getAttribute("height") });
 }
 
@@ -2105,7 +2109,7 @@ async function goFound(s) {
   if (unit(s.unit)) return frameUnit(s.unit);
   let r;
   try {
-    r = await fetch(`${base(s.host)}/api/u/${encodeURIComponent(s.session)}`);
+    r = await ask(s.host, `${base(s.host)}/api/u/${encodeURIComponent(s.session)}`);
   } catch {
     return note(`the hub did not answer for session ${s.short}`);
   }
@@ -2394,7 +2398,7 @@ function keepDraft(box, wait = DRAFT_SAVE_MS) {
   clearTimeout(box.saveAfter);
   box.saveAfter = setTimeout(() => saveDraft(box), wait);
 }
-const postDraft = (box, body) => alone("change", hostOf(box.unit), () => post(hostOf(box.unit), "/api/draft", body));
+const postDraft = (box, body) => postAlone(hostOf(box.unit), "/api/draft", body);
 // One write at a time, so the hub ends on the newest words; a box that changed meanwhile saves again.
 async function saveDraft(box) {
   if (box.saving) return void (box.saveAgain = true);
@@ -2600,6 +2604,8 @@ const post = (host, path, body, type = "application/json") =>
     body: type === "application/json" ? JSON.stringify(outgoing(body)) : body })
     .then(async (r) => hosted(host, { ok: r.ok, ...(await r.json().catch(() => ({ error: `the hub answered ${r.status}` }))) }),
       () => ({ ok: false, error: "the hub is down; nothing was sent" }));
+// One the tab makes by itself, in its turn among the host's changes.
+const postAlone = (host, path, body) => alone("change", host, () => post(host, path, body));
 
 async function sendBox(box, alone = false) {
   const text = box.area.value, staged = stagedOn(box.unit), sends = (alone) => Box.sends(text, { stuck: box.stuck?.typed ?? null, alone, reviewing: reviewing(box.unit), staged });
@@ -2679,14 +2685,14 @@ const ofUnit = (act) => (win, ...rest) => {
 window.hubWaiting = {
   holds: (win) => unitOfPage(win) !== undefined,
   restaged: ofUnit((U) => showBox(boxOf(U), unit(U))), // the page has read what it staged: the box counts it
-  load: ofUnit((U) => post(hostOf(U), "/api/staged", { unit: U })),
+  load: ofUnit((U) => postAlone(hostOf(U), "/api/staged", { unit: U })),
   save: ofUnit((U, win, doc) => {
     showBox(boxOf(U), unit(U));
-    return post(hostOf(U), "/api/staged", { unit: U, staged: doc, by: TAB });
+    return postAlone(hostOf(U), "/api/staged", { unit: U, staged: doc, by: TAB });
   }),
   // the same of another session's page, one that took an item over from this one or that this one took it over from; `by` no tab, so that one showing it hears
-  stagedOf: ofUnit((U, win, session) => post(hostOf(U), "/api/staged", { unit: session })),
-  stageOn: ofUnit((U, win, session, doc) => post(hostOf(U), "/api/staged", { unit: session, staged: doc, by: null })),
+  stagedOf: ofUnit((U, win, session) => postAlone(hostOf(U), "/api/staged", { unit: session })),
+  stageOn: ofUnit((U, win, session, doc) => postAlone(hostOf(U), "/api/staged", { unit: session, staged: doc, by: null })),
   words: ofUnit((U) => boxOf(U).area.value),
   drop: ofUnit((U, win, file) => saveFile(hostOf(U), keyOf(U), file)), // answers {ok, path}, or {ok: false, error}
   send: ofUnit(async (U, win) => {
@@ -3027,8 +3033,7 @@ const answering = () => (read.hosts ?? [{ host: home }]).filter((h) => !h.unreac
 // it, a second moves the session there; esc closes. A session that may not move keeps its label as the page wrote it.
 const targets = new Map(); // each answering host's {profiles, slots}, as its hub last said
 function readTargets(host) {
-  return hubFetch(`${base(host)}/api/move-targets`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
-    .then((o) => { if (o) { targets.set(host, o); drawTools(); } });
+  return readFrom(host, "/api/move-targets").then((o) => { if (o) { targets.set(host, o); drawTools(); } });
 }
 const moveMenu = { U: null, doc: null, moving: null }; // the menu open, in which unit's page; `moving` the row armed
 document.addEventListener("pointerdown", (e) => { if (moveMenu.U && !e.target.closest?.("#hub-place, #session-account")) closePlace(); }, true);
@@ -3218,7 +3223,7 @@ function toForm(form) {
   if (ask !== offering.dir && (offering.dir = ask)) askDir(Start.unknownPath(form), form.host);
 }
 async function askDir(path, host) {
-  const answer = await hubFetch(`${base(host)}/api/dir?path=${encodeURIComponent(path)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const answer = await readFrom(host, `/api/dir?path=${encodeURIComponent(path)}`, () => Start.isDirectory(start, path, host) !== start); // null once typed on
   if (answer?.dir) toForm(Start.isDirectory(start, path, host));
 }
 const rowOf = (k) => starter.querySelector(`.pick[data-k="${k}"]`);
@@ -3329,7 +3334,7 @@ async function openStarter(repo = null) {
   $("start-projects").replaceChildren();
   say("");
   const hosts = answering(), at = offering.at = acted, asked = offering.asked = new Map(hosts.map((h) =>
-    [h, ask(h, `${base(h)}/api/start`).then((r) => (r.ok ? r.json() : null)).catch(() => null)]));
+    [h, readFrom(h, "/api/start")]));
   offering.dir = null;
   // This host's offer opens the form; a peer's joins it as it comes, bringing its defaults only where you did nothing yet.
   const offered = async (host) => {
@@ -3804,7 +3809,7 @@ function reloadTabWouldLose() {
 // A member of a unit the tab does not lay out, for the note an agent's open of it earns.
 async function memberOf(U, mid) {
   try {
-    const m = hosted(hostOf(U), await (await fetch(`${base(hostOf(U))}/api/u/${encodeURIComponent(keyOf(U))}`)).json()).members?.find((x) => x.id === mid);
+    const m = hosted(hostOf(U), await (await ask(hostOf(U), `${base(hostOf(U))}/api/u/${encodeURIComponent(keyOf(U))}`)).json()).members?.find((x) => x.id === mid);
     return m && { ...m, id: vid(U, m.id), mid: m.id, group: U };
   } catch {
     return null;

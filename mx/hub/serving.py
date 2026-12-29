@@ -512,6 +512,12 @@ def gzipped_json(body: bytes) -> bytes:
     return gzip.compress(body, 6, mtime=0)
 
 
+def stream_headers(origin: str | None, mine: tuple[str, ...]) -> dict[str, str]:
+    """An event stream's headers to a page at `origin`. The hub tab hears its streams from the port's other name, another
+    origin to the browser, which lets a page read them only where they name it."""
+    return {"Content-Type": "text/event-stream", "Cache-Control": "no-store", **({"Access-Control-Allow-Origin": origin} if origin in mine else {})}
+
+
 def takes_gzip(accepted: str | None) -> bool:
     """Whether an Accept-Encoding takes gzip: named, or as *, and not at q=0."""
     for coding in (accepted or "").split(","):

@@ -34,6 +34,7 @@ LOCKED, UNSTAGED = 3, 4  # `host_gap`'s exits
 SLOT_WAIT = 60  # seconds between two rounds of asking machines that were all full
 QUEUED = "DISPATCH_QUEUED"  # set for a spawn that `queue run` makes, to the branch it was handed to the queue from
 SESSION = "DISPATCH_SESSION"  # set beside it, to the session that asked
+START = "QUEUE_START"  # the number `queue` gives each start (`start-numbers`)
 NOT_WAITING, NO_QUEUE = 3, 4  # `queue wait`'s exit for a worker the queue knows nothing of, and `queue`'s where no machine keeps one
 
 
@@ -361,9 +362,6 @@ def handed_to_the_queue(here: Here, asked: Ctl) -> Steps[bool]:
     rc = (yield Run(("queue", "add", session_of(here, asked.name), "--account", asked.account, *asked.needs, "--",
                      "env", *(f"{key}={value}" for key, value in env.items()),
                      str(here.caller.skill / "dispatch.py"), "ctl", "--host", "{}", *setup, *asked.args))).code
-    if rc == SSH_LOST:
-        raise Died(f"{asked.name} is not started. Without the queue it starts on a machine you name: `hosts place {' '.join([asked.account, *asked.needs])}` names those "
-                   f"with room, and `dispatch ctl --host <user@host> spawn {asked.name} …` starts it there")
     if rc not in (0, NO_QUEUE):
         raise Died(f"`queue add` failed, so {asked.name} is not started")
     return rc == 0
@@ -444,6 +442,8 @@ def carried(here: Here, host: str, sub: str, name: str, listed_prompt: str, args
     if sub == "resume":
         # The one no model names, which a run recorded without its base harness ran on.
         env.append(f"DISPATCH_DEFAULT_HARNESS={(yield from harness_of(here, ''))}")
+    elif number := here.caller.env.get(START):
+        env.append(f"{START}={number}")
     rounds = here.prompts / "round"
     if sub == "spawn":
         yield Write(rounds / f"listed-{name}", listed_prompt)
@@ -1172,8 +1172,6 @@ def probe_all(here: Here) -> Steps[int]:
 def still_queued(here: Here) -> Steps[list[str]]:
     """A line for each worker of this checkout that waits in the queue."""
     said = (yield Run(("queue", "--json"), "kept")) if (yield Installed("queue")) else Done(NO_QUEUE)
-    if said.code not in (0, NO_QUEUE):
-        yield Say("the queue does not answer, so workers that have not started yet are missing here")
     return [f"queue  {one['name']} waits  ({one['why']})" for one in (json.loads(said.out)["waiting"] if said.code == 0 else ())
             if one["source"] == here.me and Path(one["at"]).is_relative_to(here.root)]
 
