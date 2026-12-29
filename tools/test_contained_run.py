@@ -1,6 +1,6 @@
 """A test run the Makefile starts is contained: every process it started is gone once it has ended, however
 it ended and whatever session the process moved to, no file it writes grows past FILE_LIMIT,
-it has no user bus but one that reaches the keyring alone, and it is handed no path to what it cannot reach."""
+it has no user bus but one that reaches the keyring alone, it leaves no script environment in uv's cache, and it is handed no path to what it cannot reach."""
 
 import json
 import os
@@ -76,6 +76,25 @@ import pytest
 @pytest.mark.full_path
 def test_says_what_it_was_handed():
     json.dump(dict(os.environ), open("{seen}", "w"))
+"""
+
+STARTING = """
+import subprocess
+from pathlib import Path
+import pytest
+
+def start(name):
+    script = Path("{tmp}", name)
+    script.write_text("#!/usr/bin/env -S uv run --script --quiet\\n# /// script\\n# dependencies = []\\n# ///\\nimport sys\\nprint(sys.prefix)\\n")
+    script.chmod(0o755)
+    script.with_suffix(".prefix").write_text(subprocess.run([script], capture_output=True, text=True, check=True).stdout)
+
+@pytest.mark.full_path
+def test_contained(): start("contained")
+
+@pytest.mark.full_path
+@pytest.mark.user_systemd
+def test_beside_systemd(): start("beside-systemd")
 """
 
 
@@ -180,6 +199,20 @@ def test_the_keyring_bus_of_a_full_path_run_reaches_the_keyring_and_not_systemd(
             daemon.terminate()
     assert done.returncode == 0, (tmp_path / "test.log").read_text()
     assert [path.name for path in called.iterdir()] == ["org.freedesktop.secrets"]
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_the_environment_uv_builds_for_a_script_goes_with_the_run(tmp_path: Path) -> None:
+    (tmp_path / "test_starting.py").write_text(STARTING.format(tmp=tmp_path))
+    kept = Path(subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip()) / "environments-v2"
+
+    done = subprocess.run(full_path_run(tmp_path, tmp_path / "test_starting.py"), cwd=ROOT, capture_output=True, text=True, timeout=300)
+
+    assert done.returncode == 0, done.stdout
+    built = [Path((tmp_path / f"{name}.prefix").read_text().strip()) for name in ("contained", "beside-systemd")]
+    assert [environment.parent for environment in built] == [kept, kept]
+    assert not [environment for environment in built if environment.exists()]
 
 
 # What names a check of every kind to `make test-full-path`, whose pytest stage starts none of them here.
