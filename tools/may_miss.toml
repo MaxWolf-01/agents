@@ -6,7 +6,7 @@ misses = 177
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/loads.py"]
-misses = 7
+misses = 5
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/disk.py"]
