@@ -4210,11 +4210,12 @@ def the_ring_fills_with_time(w: World) -> None:
     w.kill_hub()
     w.hub_args += ["--rank", "true"]
     w.start_hub()
-    v.clock.install(time=began + 750)
+    v.clock.install(time=began)
     intercept(v, "**/api/rank", lambda route: held.append(route))
     v.reload()
     v.wait_for_function("window.wc && wc.state.units.length")
     v.keyboard.press("Control+Alt+Space")
+    v.clock.pause_at(began + 780)  # mid-minute, and standing still however long the machine takes
     ring = lambda: v.evaluate("(b => b && [b.querySelector('.q-due')?.textContent ?? b.querySelector('span').textContent,"
                               " Math.round(parseFloat(b.querySelector('.full')?.getAttribute('stroke-dasharray')) / 5) * 5])(document.querySelector('#queue-overlay .q-rank'))")
     settles("a quarter of the way to the next ranking, the ring is a quarter full", 25, lambda: (ring() or [None, None])[1])
