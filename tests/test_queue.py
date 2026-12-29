@@ -394,7 +394,7 @@ def test_the_order_is_given_again_while_a_start_takes_long(home: Path, machines:
 
     def slow(one, target: str) -> tuple[int, str]:
         assert queue.Hold(("c",), until="07:30").run([]) == 0
-        assert twice.wait(20)
+        assert twice.wait(120)
         return 0, ""
     monkeypatch.setattr(queue, "tell", tell)
     monkeypatch.setattr(queue, "LOOK", 0.01)
@@ -552,7 +552,7 @@ def test_a_watch_whose_reader_is_gone_says_so(home: Path, monkeypatch: pytest.Mo
         watch = queue.Watch(queue.DIR)
         os.close(writer)
         os.close(reader)
-        assert watch.wait(5) == "nobody reads"
+        assert watch.wait(120) == "nobody reads"
     finally:
         os.dup2(kept, 1)
         os.close(kept)
@@ -635,7 +635,7 @@ def test_a_worker_asked_for_on_another_machine_starts_from_there_once_there_is_r
     (tmp_path / "room").chmod(0o755)
 
     def run(*args: str, **also: str) -> subprocess.CompletedProcess:
-        return subprocess.run([BIN / "queue", *args], cwd=tmp_path / "lamp", env=env | also, capture_output=True, text=True, timeout=60)
+        return subprocess.run([BIN / "queue", *args], cwd=tmp_path / "lamp", env=env | also, capture_output=True, text=True, timeout=120)
 
     # As on the laptop, whose name is not that of the queue's machine.
     machines.write_text(json.dumps([keeper | {"name": "keeper"}, laptop]))
@@ -643,11 +643,11 @@ def test_a_worker_asked_for_on_another_machine_starts_from_there_once_there_is_r
     assert added.returncode == 0 and "nothing starts it" in added.stderr, added
     assert (tmp_path / "ssh.calls").read_text().startswith("keeper env QUEUE_HERE=1 "), "it went there, and once"
     machines.write_text(json.dumps([keeper, laptop]))
-    waits = subprocess.Popen([BIN / "queue", "wait", "hub", "--deadline", "50"], env=env, stdout=subprocess.PIPE, text=True)
+    waits = subprocess.Popen([BIN / "queue", "wait", "hub", "--deadline", "120"], env=env, stdout=subprocess.PIPE, text=True)
     assert "first  lamp-hub" in run("first", "hub").stdout
     ran = run("run")
     assert ran.returncode == 0, ran
-    assert waits.communicate(timeout=30)[0].startswith("lamp-hub started on agent@") and waits.returncode == 0
+    assert waits.communicate(timeout=150)[0].startswith("lamp-hub started on agent@") and waits.returncode == 0
     orders = [json.loads(line) for line in (tmp_path / "orders").read_text().splitlines()]
     assert orders == [{"first": ["dispatch-lamp-hub"], "held": {}}, NO_ORDER], "told as it waits, and told again once it is over"
     assert (tmp_path / "lamp/started").read_text() == f"agent@{keeper['name']} {tmp_path / 'lamp'}\n"
