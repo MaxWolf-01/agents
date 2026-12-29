@@ -20,8 +20,6 @@
     --tty-job: var(--purple); /* a job waiting on what you type into it, and nothing else */
   }
 
-  /* thin, quiet scrollbars, as diffview has them; the same rule goes into every page in the hub tab */
-  * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 35%, transparent) transparent; }
   body { display: flex; height: 100vh; overflow: hidden; }
   #work { flex: 1; min-width: 0; height: 100vh; position: relative; }
   #app { width: 100%; height: 100%; }
@@ -2365,7 +2363,15 @@ function zoomFocused(step) {
   applyZoom(view);
 }
 
-const QUIET_SCROLLBARS = "* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, currentColor 25%, transparent) transparent; }";
+// The house's scrollbars (house-style/tokens.css), for a page that has none of the house's CSS or an earlier one's.
+const QUIET_SCROLLBARS = `@supports selector(::-webkit-scrollbar) {
+  * { scrollbar-color: auto !important; }
+  ::-webkit-scrollbar { width: 11px; height: 11px; background: none; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: none; }
+  ::-webkit-scrollbar-button { display: none; }
+  ::-webkit-scrollbar-thumb { min-height: 2.5rem; min-width: 2.5rem; border: 3px solid transparent; border-radius: 99px; background: color-mix(in srgb, currentColor 28%, transparent) content-box; }
+  ::-webkit-scrollbar-thumb:is(:hover, :active) { border-width: 2px; background-color: color-mix(in srgb, currentColor 55%, transparent); }
+}`;
 
 // Pages the hub serves share this origin, so the view reaches into them: a plain click on a link opens it
 // as a panel of the page's unit, a ctrl-, shift- or middle-click as a browser tab, and the hub's

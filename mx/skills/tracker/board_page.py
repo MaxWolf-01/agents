@@ -499,7 +499,6 @@ ${columns}
   /* What a row asks wears a hue each: magenta, which the priority ramps on, yellow, purple, and red, which a question's
      tag takes from the answer it waits for. Cyan is the user's time and nothing else. */
   * { box-sizing: border-box; }
-  html { scrollbar-color: var(--edge) var(--ground); }
   p { margin: 0; }
   .tree, .slug, .asks, .pri, .time, .chip, .rp, .gh, .label, .n, .treechip, .search,
     .btn, .gname, .log, .footmeta, kbd { font-family: var(--font-mono); }
