@@ -66,10 +66,10 @@ cmd_raise() {
         command -v "$tool" >/dev/null || die "no $tool on PATH" 69
     done
     mkdir -p "$dir" || die "cannot create $dir" 69
-    # One raise at a time: of two of a key at once neither finds the other's record, and the one whose record is written
+    # One raise of a key at a time: of two of a key at once neither finds the other's record, and the one whose record is written
     # over stays on screen with nothing left to withdraw it by.
     local turn
-    exec {turn}<"$dir"
+    exec {turn}>"$dir/.$key.turn"
     flock -w 30 "$turn" || die "another raise has not ended within 30 s" 69
     cmd_withdraw "$key"
     # The holder keeps the notification while it is up. It runs in a session of

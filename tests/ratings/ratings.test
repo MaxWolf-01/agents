@@ -129,8 +129,8 @@ server.shutdown()
 
 tailnet = {*ratings.LOOPBACK, "pc", "100.64.0.1", "fd7a::1"}
 for bind, reached in {"127.0.0.1": (["127.0.0.1"], "127.0.0.1"), "::1": (["[::1]"], "[::1]"),
-                      "0.0.0.0": (["100.64.0.1", "pc"], "127.0.0.1"), "100.64.0.1": (["100.64.0.1", "pc"], "100.64.0.1"),
-                      "fd7a::1": (["100.64.0.1", "[fd7a::1]", "pc"], "[fd7a::1]")}.items():
+                      "0.0.0.0": (["100.64.0.1", "pc"], "127.0.0.1"), "100.64.0.1": (["100.64.0.1"], "100.64.0.1"),
+                      "fd7a::1": (["[fd7a::1]"], "[fd7a::1]")}.items():
     check(f"a server on {bind} names what reaches it, and opens where it listens",
           reached, ratings.reached_by(bind, set(ratings.LOOPBACK) if bind in ratings.LOOPBACK else tailnet))
 server = ratings.make_server(root, items, log, "digits", "::1", 0)

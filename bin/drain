@@ -234,7 +234,7 @@ class Stop(Changed):
         with ThreadPoolExecutor(len(BUDGETS) * AT_ONCE) as each:
             list(each.map(end, runs))
         for run in runs:
-            over(run)
+            await_end(run)
         print(f"paused, and {len(runs)} running items ended; `drain resume` starts them again")
 
 
@@ -635,8 +635,8 @@ def closed(state: State, budget: str, now: float) -> Wait | None:
     five = reading.get("five_hour")
     if five and five["used"] >= FIVE_HOUR_CAP and not (five["resets_at"] and five["resets_at"] <= now):
         return Wait(f"{five['used']:.0f} % of the 5-hour limit is used", five["resets_at"])
-    if (gone := state.offline.get(budget, 0) + OFFLINE_WAIT) > now:
-        return Wait("the connection was gone", gone)
+    if (gone := state.offline.get(budget, 0)) <= now < gone + OFFLINE_WAIT:
+        return Wait("the connection was gone", gone + OFFLINE_WAIT)
     return None
 
 
@@ -697,7 +697,9 @@ def decide(state: State, jobs: dict[str, Job], budget: str, now: float) -> Start
     coming = sum(state.expected(budget, r.job, sure=True) for r in [*running, *(r for r in state.ended if r.budget == budget)])
     if reading["used"] + coming + state.expected(budget, start.job, sure=True) > limits.until:
         return Wait(f"at its cap: {reading['used']:.1f} points are used and {coming:.1f} are running, of {limits.until:g}")
-    last = max([*running, *([state.paced[budget]] if budget in state.paced else [])], key=lambda r: r.since, default=None)
+    # One that began at a time to come began before the clock was set back, and paces nothing.
+    began = [r for r in [*running, *([state.paced[budget]] if budget in state.paced else [])] if r.since <= now]
+    last = max(began, key=lambda r: r.since, default=None)
     # What stalls reads as cheap while it runs, so the dearer of the two costs paces.
     if last and (due := last.since + max(state.expected(budget, last.job, sure) for sure in (False, True)) / limits.rate * 3600) > now:
         return Wait(f"the next item starts at {clock(due)}, by its rate", due)
@@ -779,9 +781,8 @@ def expire(log: Log, now: float, read: dict[str, dict] | None = None) -> None:
         before, new = state.readings.get(budget) or {"resets_at": None, "at": 0}, (read or {}).get(budget, {})
         reset, set_at = before["resets_at"], state.set_at[budget]
         over = reset and set_at < reset and (reset <= now or "used" in new and next_week(before, new))
-        # No loop ran from before it was set until after its week: no reading gave that week's reset, but it was set over a
-        # week ago and the week that runs now began since.
-        missed = before["at"] < set_at < now - WEEK and new.get("resets_at") and set_at < new["resets_at"] - WEEK
+        # No loop ran from before it was set until after its week, so no reading gave that week's reset.
+        missed = before["at"] < set_at < now - WEEK
         if over or missed:
             limit(log, budget, "loop", "the week it was set for has reset", rate=0.0)
 
@@ -805,7 +806,12 @@ def launch(run: str, job: Job, budget: str, aside: list[str]) -> None:
                                   pass_fds=[fd], start_new_session=True, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                   env={**os.environ, "DRAIN_ASIDE": json.dumps(aside)})
-        os.pwrite(fd, str(runner.pid).encode(), 0)
+        try:
+            os.pwrite(fd, str(runner.pid).encode(), 0)
+        except OSError:  # a full disk: a runner the log calls failed would do its item uncounted
+            os.killpg(runner.pid, signal.SIGKILL)
+            runner.wait()
+            raise
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         os.close(fd)
@@ -971,7 +977,7 @@ class Loop:
         dues += [self.start(jobs, budget) for budget in BUDGETS]
         dues.append(self.tell(jobs, now))
         for key, probe in list(self.probes.items()):
-            if probe.asked + self.WITHIN <= now:
+            if not now - self.WITHIN < probe.asked <= now:
                 os.killpg(probe.child.pid, signal.SIGKILL)
             else:
                 dues.append(probe.asked + self.WITHIN)
@@ -1388,7 +1394,7 @@ def alive(pid: int) -> bool:
 
 
 def released(run: str) -> None:
-    """Waits until nothing of the run is left; its runner bounds that by GRACE."""
+    """Waits until nothing of the run is left, for as long as that takes."""
     try:
         with lock_of(run).open() as held:
             fcntl.flock(held, fcntl.LOCK_EX)
@@ -1396,15 +1402,15 @@ def released(run: str) -> None:
         pass
 
 
-def over(run: str) -> None:
-    """Waits until a run's end is written, after which its runner takes its files away, or nothing of the run is left. What
-    its command left in a session of its own may hold the run for as long as it likes."""
+def await_end(run: str) -> None:
+    """Waits until the runner of a run is through, which writes the run's end first. What the command left in a session of
+    its own may hold the run for as long as it likes, and a runner that was killed is waited for no more."""
     with suppress(FileNotFoundError), lock_of(run).open() as held:
-        while lock_of(run).exists():
-            try:
-                return fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                select.select([], [], [], 0.05)
+        try:
+            fcntl.flock(held, fcntl.LOCK_SH | fcntl.LOCK_NB)  # nothing holds it, so its pid may be another's by now
+        except BlockingIOError:
+            with suppress(ProcessLookupError), open(os.pidfd_open(int(held.read().split()[0]))) as exited:
+                readable([exited.fileno()], 2 * GRACE + 5)
 
 
 # --- inotify, which the stdlib does not reach

@@ -61,7 +61,7 @@ SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKe
 WATCH_SECONDS = 10
 # A probe takes a second or two. One that has not ended by then is of a host that went away or hangs, a mount or a GPU
 # driver that never answers for one.
-PROBE_SECONDS = float(os.environ.get("HOSTS_PROBE_SECONDS") or 30)
+PROBE_SECONDS = 30
 # A worker fits where this much memory is free for workers: its own few hundred MB, and room for the checks it
 # runs.
 GIB_KB = 1024 * 1024
@@ -363,9 +363,9 @@ def probe(entry: dict) -> Answer:
         done = subprocess.run([*reach, "bash", "-s"], input=REMOTE_PROBE,
                               capture_output=True, text=True, errors="replace", check=False, timeout=PROBE_SECONDS)
     except subprocess.TimeoutExpired:
-        return Answer({}, f"it did not answer the probe within {PROBE_SECONDS:g} s")
-    if done.returncode:  # the probe exits 0, so this one was cut off, and the half it said would read as a host without slots
-        return Answer({}, done.stderr or f"the probe was cut off (exit {done.returncode})")
+        return Answer({}, f"it did not answer the probe within {PROBE_SECONDS} s")
+    if done.returncode:  # cut off, or its list of heavy runs cannot be read: what it did say would read as a host without slots
+        return Answer({}, done.stderr or f"the probe ended early (exit {done.returncode})")
     return Answer(parse(done.stdout), done.stderr)
 
 

@@ -330,11 +330,13 @@ def allowed_hosts(bind: str) -> set[str]:
 
 
 def reached_by(bind: str, hosts: set[str]) -> tuple[list[str], str]:
-    """The names to print, and the one to open here, as a URL writes them, of a server listening on `bind`: no IPv6 address
-    of a server on IPv4, and this machine's loopback only where it listens there."""
+    """The names to print, and the one to open here, as a URL writes them, of a server listening on `bind`: this machine's
+    names only where it listens on every address, and no IPv6 address of a server on IPv4."""
     written = lambda h: f"[{h}]" if ":" in h else h  # noqa: E731
     everywhere = {"0.0.0.0": "127.0.0.1", "::": "::1"}
     here = written(everywhere.get(bind, bind))
+    if bind not in everywhere:
+        return [here], here
     names = sorted(h for h in hosts if h not in LOOPBACK and h not in everywhere and (":" not in h or ":" in bind))
     return [written(h) for h in names] or [here], here
 

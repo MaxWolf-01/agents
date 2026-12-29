@@ -409,7 +409,8 @@ def test_a_limit_ends_with_its_week_unless_it_was_set_for_every_week(tmp_path: P
     assert drain.decide(log.state, {}, "agy/3p", now + 60).why.startswith("the week has reset")
 
 
-@pytest.mark.parametrize(("back", "used", "rate"), [(9 * 86400, 30, 0), (2 * 86400, 50, 25)], ids=["a week later", "in the same week"])
+@pytest.mark.parametrize(("back", "used", "rate"), [(9 * 86400, 30, 0), (9 * 86400, 0, 0), (2 * 86400, 50, 25)],
+                         ids=["a week later", "a week later, with nothing used yet", "in the same week"])
 def test_a_limit_set_while_no_loop_ran_ends_with_its_week_all_the_same(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, back: float, used: float, rate: float) -> None:
     monkeypatch.setattr(drain, "DIR", tmp_path)
     monkeypatch.setattr(drain, "LOG", tmp_path / "log.jsonl")
@@ -417,7 +418,7 @@ def test_a_limit_set_while_no_loop_ran_ends_with_its_week_all_the_same(tmp_path:
         now = time.time()
         log.append("reading", "loop", read_at=now - 3 * 86400, budgets={BUDGET: {"used": 90, "resets_at": now - 86400, "five_hour": None}})
         drain.limit(log, BUDGET, "max", "", rate=25.0)
-        reset = now + 6 * 86400 + (WEEK if back > 6 * 86400 else 0)
+        reset = now + 6 * 86400 + (WEEK if back > 6 * 86400 else 0) if used else None  # agy names none before the first use
         drain.expire(log, now + back, {BUDGET: {"used": used, "resets_at": reset, "five_hour": None}})
         assert log.state.limits[BUDGET].rate == rate
 
@@ -686,6 +687,7 @@ class Stand:
             def __init__(self, command, stdin=None, stdout=None, stderr=None, pass_fds=(), env=None, **_):
                 self.pid = next(stand.pids)
                 if "_item" in command:
+                    self.code = -9
                     stand.runners[self.pid] = (command, os.dup(pass_fds[0]), env)
                     return
                 said = "" if isinstance(stdin, int) else stdin.read().decode()
@@ -716,7 +718,8 @@ class Stand:
         monkeypatch.setattr(drain, "time", SimpleNamespace(time=lambda: self.now, strftime=time.strftime, localtime=time.localtime))
         monkeypatch.setattr(drain, "GRACE", 0)
         monkeypatch.setattr(os, "pidfd_open", self.pidfd)
-        monkeypatch.setattr(os, "killpg", lambda pid, sig: [os.close(end) for end in self.hangs.pop(pid, [])])
+        monkeypatch.setattr(os, "killpg", lambda pid, sig: self.die(pid) if pid in self.runners else
+                            [os.close(end) for end in self.hangs.pop(pid, [])])
         monkeypatch.setattr(os, "kill", lambda pid, sig: self.stops.add(pid) if pid in self.runners else kill(pid, sig))
         self.kill = kill
 
@@ -843,6 +846,7 @@ def test_a_clock_set_back_leaves_no_reading_to_count_for_longer(desktop: Desktop
     desktop.stand.run(lambda: desktop.stand.now > 1_799_983_000)
     reads = [e["read_at"] for e in desktop.log("reading") if e["read_at"] < 1_800_000_000]
     assert len(reads) > 5
+    assert [e for e in desktop.log("start") if e["at"] < 1_800_000_000], "what began before the clock was set back holds up nothing"
 
 
 def test_what_an_item_costs_paces_the_next_and_the_cap_ends_it(desktop: Desktop) -> None:
@@ -1002,14 +1006,14 @@ def test_a_stop_ends_what_runs_and_a_resume_starts_it_again(desktop: Desktop) ->
     stand.work = lambda pid: None
     stand.run(lambda: bool(stand.runners))
     desktop.answers["one"] = None  # it never ends by itself
-    over, runs = drain.over, []
-    desktop.own.monkeypatch.setattr(drain, "over", lambda run: (runs.append(run), [work(pid) for pid in list(stand.runners)], over(run)))
+    await_end, runs = drain.await_end, []
+    desktop.own.monkeypatch.setattr(drain, "await_end", lambda run: (runs.append(run), [work(pid) for pid in list(stand.runners)], await_end(run)))
     assert "1 running items ended" in desktop.own.says("stop", "--why", "a game")
     assert [e["outcome"] for e in desktop.log("end")] == ["stopped"]
     assert desktop.own.says("stop") == "paused, and 0 running items ended; `drain resume` starts them again\n"
     del desktop.answers["one"]
     stand.work = work
-    desktop.own.monkeypatch.setattr(drain, "over", over)
+    desktop.own.monkeypatch.setattr(drain, "await_end", await_end)
     desktop.own.says("resume")
     stand.run(lambda: len(desktop.paid) == 1)
 
@@ -1032,21 +1036,44 @@ def test_a_stop_ends_the_command_of_a_runner_that_was_killed_and_passes_over_wha
             return os.open("/dev/null", os.O_RDONLY)
         raise ProcessLookupError
 
-    desktop.own.monkeypatch.setattr(os, "killpg", lambda pid, sig: (killed.append((pid, sig)), held.close()))
+    desktop.own.monkeypatch.setattr(os, "killpg", lambda pid, sig: (killed.append((pid, sig)), command == "runs" and held.close()))
     desktop.own.monkeypatch.setattr(os, "pidfd_open", pidfd)
     desktop.own.says("stop")
     assert killed[-1] == (6, signal.SIGKILL) and {pid for pid, _ in killed} == {6}
+    held.close()
 
 
-def test_a_stop_waits_for_the_end_of_an_item_and_not_for_what_it_left_running(own) -> None:
+def test_a_stop_waits_for_the_runner_and_not_for_what_the_item_left_running(own) -> None:
     drain.Log()
     (drain.DIR / "runs").mkdir()
+    exited, runs = os.pipe()  # the runner's pidfd, readable once it ends
+    own.monkeypatch.setattr(os, "pidfd_open", lambda pid: os.dup(exited))
     with (drain.DIR / "runs/a").open("w") as left:  # what the command put in a session of its own holds this on
+        left.write("5 6")
+        left.flush()
         fcntl.flock(left, fcntl.LOCK_EX)
-        waited = []
-        own.monkeypatch.setattr(drain.select, "select", lambda *_: (waited.append(1), len(waited) == 2 and drain.forget("a")))
-        drain.over("a")
-        assert waited == [1, 1]
+        waits = threading.Thread(target=drain.await_end, args=("a",), daemon=True)
+        waits.start()
+        waits.join(0.1)
+        assert waits.is_alive()
+        os.close(runs)
+        waits.join(5)
+        assert not waits.is_alive()
+    os.close(exited)
+
+
+def test_a_launch_the_disk_has_no_room_for_leaves_no_runner_at_work(desktop: Desktop) -> None:
+    write, refused = os.pwrite, iter([True])
+
+    def pwrite(fd: int, data: bytes, at: int) -> int:
+        if next(refused, False):
+            raise OSError(28, "No space left on device")
+        return write(fd, data, at)
+
+    desktop.own.monkeypatch.setattr(os, "pwrite", pwrite)
+    desktop.own.says("set", BUDGET, "--rate", "1")
+    desktop.stand.run(lambda: len(desktop.log("end")) == 2)
+    assert [e["outcome"] for e in desktop.log("end")] == ["failed", "done"] and len(desktop.paid) == 1
 
 
 def test_an_item_stopped_before_its_command_started_never_starts_it(desktop: Desktop) -> None:
@@ -1187,10 +1214,8 @@ def test_a_loop_starts_while_another_command_looks_whether_one_runs(own) -> None
     drain.Log()
     looks = (drain.DIR / "loop.lock").open("w")
     fcntl.flock(looks, fcntl.LOCK_SH)
-    waited = []
-    own.monkeypatch.setattr(drain.select, "select", lambda *_: (waited.append(1), looks.close()))
+    own.monkeypatch.setattr(drain.select, "select", lambda *_: looks.close())
     loop = drain.Loop()
-    assert waited == [1]
     os.close(loop.held)
 
 
