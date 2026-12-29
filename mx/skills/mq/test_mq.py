@@ -143,6 +143,30 @@ def test_a_check_that_leaves_a_directory_nobody_may_write_to_changes_no_outcome_
     assert not list((repo.parent / "scratch").glob("mq-*/"))
 
 
+def test_a_scratch_git_cannot_remove_is_deleted_past_closed_directories_and_what_stays_is_said(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(mq, "git", lambda *args, **kwargs: SimpleNamespace(returncode=1))
+    held = tmp_path / "held"
+
+    def scratch_with_a_closed_directory() -> Path:
+        closed = held / "mq-1" / "tree" / "module"
+        closed.mkdir(parents=True)
+        (closed / "file").touch()
+        (closed.parent / "link").symlink_to(tmp_path)
+        closed.chmod(0o555)
+        return held / "mq-1"
+
+    scratch = scratch_with_a_closed_directory()
+    mq.discard(scratch / "tree", scratch)
+    assert not scratch.exists() and capsys.readouterr().err == ""
+
+    scratch = scratch_with_a_closed_directory()
+    held.chmod(0o555)
+    mq.discard(scratch / "tree", scratch)
+    held.chmod(0o755)
+    assert scratch.exists() and f"{scratch} could not be deleted whole" in capsys.readouterr().err
+
+
 @pytest.mark.starts_process
 def test_the_check_defaults_to_the_makefiles_check_target_then_its_test_target(repo: Path) -> None:
     write(repo, "Makefile", "test:\n\t@echo ran test; exit 1\n")

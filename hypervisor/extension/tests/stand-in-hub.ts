@@ -15,6 +15,7 @@ export async function standInHub(t: TestContext, answers: Record<string, object>
 	const socket = path.join(dir, "hub.sock");
 	const store = path.join(dir, "store");
 	const posted: Record<string, unknown>[] = [];
+	const read: string[] = [];
 	const streams = new Map<string, Set<http.ServerResponse>>();
 	const at = (address: string) => streams.get(address) ?? streams.set(address, new Set()).get(address)!;
 	const server = http.createServer((request, response) => {
@@ -25,6 +26,7 @@ export async function standInHub(t: TestContext, answers: Record<string, object>
 			response.on("close", () => at(request.url!).delete(response));
 			return;
 		}
+		read.push(request.url!);
 		const said = answers[request.url!];
 		const body: Buffer[] = [];
 		request.on("data", (chunk: Buffer) => body.push(chunk));
@@ -51,6 +53,7 @@ export async function standInHub(t: TestContext, answers: Record<string, object>
 		answers,
 		posted,
 		start,
+		reads: (address: string) => read.filter((url) => url === address).length,
 		streams: (address: string) => at(address).size,
 		tell: (type: string, address = "/events") => at(address).forEach((stream) => stream.write(`data: ${JSON.stringify({ type })}\n\n`)),
 		hangUp: (address = "/events") => at(address).forEach((stream) => stream.end()),

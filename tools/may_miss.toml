@@ -34,7 +34,7 @@ misses = 59
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/panes.py"]
-misses = 99
+misses = 93
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/hub/handoff.py"]

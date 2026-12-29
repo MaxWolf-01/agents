@@ -3,7 +3,7 @@
 
 import http from "node:http";
 import { type HubConfig, type Item, plain, relayed } from "../queue.ts";
-import { by } from "../skills.ts";
+import { by } from "../inbox.ts";
 import { type Answer, HYPERVISOR } from "./core.ts";
 
 /** The hub waits on the session's screen to take the text, twice, before it answers. */
