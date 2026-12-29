@@ -361,9 +361,6 @@ def handed_to_the_queue(here: Here, asked: Ctl) -> Steps[bool]:
     rc = (yield Run(("queue", "add", session_of(here, asked.name), "--account", asked.account, *asked.needs, "--",
                      "env", *(f"{key}={value}" for key, value in env.items()),
                      str(here.caller.skill / "dispatch.py"), "ctl", "--host", "{}", *setup, *asked.args))).code
-    if rc == SSH_LOST:
-        raise Died(f"{asked.name} is not started. Without the queue it starts on a machine you name: `hosts place {' '.join([asked.account, *asked.needs])}` names those "
-                   f"with room, and `dispatch ctl --host <user@host> spawn {asked.name} …` starts it there")
     if rc not in (0, NO_QUEUE):
         raise Died(f"`queue add` failed, so {asked.name} is not started")
     return rc == 0

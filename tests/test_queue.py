@@ -602,26 +602,71 @@ def test_the_machines_are_read_as_hosts_reads_them(listed: Callable, monkeypatch
 @pytest.mark.starts_process
 def test_a_start_that_hangs_or_cannot_run_ends_and_says_so(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(queue, "START_LASTS", 0.3)
-    here = replace(item("a"), at=str(home))
-    code, said = queue.start(replace(here, command=("sh", "-c", "echo setting up; exec sleep 60")), "agent@pc")
+    here, lock = replace(item("a"), at=str(home)), os.open(home / "lock", os.O_CREAT)
+    code, said = queue.start(replace(here, command=("sh", "-c", "echo setting up; sleep 60 & wait")), "agent@pc", lock)
     assert code == 124 and said.startswith("setting up\nqueue: stopped after 0.3 s\n(")
-    code, said = queue.start(replace(here, at=str(home / "gone")), "agent@pc")
+    code, said = queue.start(replace(here, at=str(home / "gone")), "agent@pc", lock)
     assert code == 127 and f"No such file or directory: '{home / 'gone'}'" in said
 
 
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_start_whose_queue_was_ended_is_still_under_way(home: Path) -> None:
+    """Its processes hold the lock, so nobody starts the worker beside it."""
+    ready = home / "ready"
+    os.mkfifo(ready)
+    with queue.starting_here() as lock:
+        left = subprocess.Popen(["sh", "-c", f"echo > {ready}; exec sleep 60"], pass_fds=(lock,))
+        ready.read_text()
+    try:
+        with queue.starting_here() as lock:
+            assert lock is None
+    finally:
+        left.kill()
+        left.wait()
+    with queue.starting_here() as lock:
+        assert lock is not None
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_a_start_leaves_its_trace_where_the_queue_looks_for_it(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.undo()
+    monkeypatch.setenv("HOME", str(home))
+    scratch = home / ".local/state/dispatch/lamp-main"
+    scratch.mkdir(parents=True)
+    then = int(time.time()) - 50
+    for log in (f"{A}-{then}.log", f"{A}-later-{then}.log", f"{A}.install.log"):
+        (scratch / log).touch()
+    (scratch / "dispatch-ctl").write_text("read -r _\n")
+    spawn = subprocess.Popen(["bash", str(scratch / "dispatch-ctl"), "spawn", "b", "opus"], stdin=subprocess.PIPE)
+    try:
+        said = queue.traces(HERE, A)
+        assert said["looked"] == ["1"] and len(said["began"]) == 1 and 50 <= int(said["began"][0]) < 110 and "lamp-main b" in said["spawns"]
+        assert queue.became(A, queue.Start(HERE, time.time() - 60)) == "started" and queue.became(A, queue.Start(HERE, time.time())) == "not"
+        assert queue.became(B, queue.Start(HERE, time.time())) is None
+    finally:
+        spawn.communicate(b"\n")
+    assert queue.became(B, queue.Start(HERE, time.time())) == "not"
+
+
+# Runs a command as another machine: with that name, and the queue it keeps there. One that is `gone` does not answer.
 SSH = """#!/usr/bin/env bash
 while [[ $1 == -o ]]; do shift 2; done
-target=$1; shift
-echo "$target $*" >> "$SCRATCH/ssh.calls"
-[ "$target" = gone ] && exit 255
-[ "$*" = "bash -s" ] && { cat > /dev/null; [ "$target" = "$TAKES" ] && printf 'memtotal_kb=9000000\\nmemavail_kb=9000000\\npressure=1\\nroom=%s\\n' "$(room list --json)"; exit 0; }
-exec bash -c "$*"
+target=${1#*@}; shift
+[ -e "$SCRATCH/$target.gone" ] && exit 255
+if [ $# = 0 ]; then echo "no command" >&2; exit 2; fi
+exec "$SCRATCH/on" "$target" bash -c "$*"
+"""
+ON = """#!/usr/bin/env bash
+name=$1; shift
+exec bwrap --dev-bind / / --unshare-uts --hostname "$name" --setenv QUEUE_DIR "$SCRATCH/$name" "$@"
 """
 
 
-# `room` on that machine: an order is a line of `orders`, and the last one is the order it lists.
+# `room` there: an order is a line of `<machine>.orders`, and the last one is the order it lists.
 ROOM = """#!/usr/bin/env bash
-orders=$SCRATCH/orders
+orders=$SCRATCH/$(uname -n).orders
 if [ "$1" = order ]; then { cat; echo; } >> "$orders"; exit; fi
 order=$(tail -n1 "$orders" 2>/dev/null)
 echo "{\\"worker\\": null, \\"first_worker\\": null, \\"now\\": [], \\"next\\": [], \\"order\\": ${order:-null}, \\"running\\": 1, \\"threads\\": 2, \\"most\\": 8, \\"free\\": 8}"
@@ -630,41 +675,52 @@ echo "{\\"worker\\": null, \\"first_worker\\": null, \\"now\\": [], \\"next\\": 
 
 @pytest.mark.full_path
 @pytest.mark.starts_process
-def test_a_worker_asked_for_on_another_machine_starts_from_there_once_there_is_room(tmp_path: Path) -> None:
-    """Through the command, ssh stood in for: `add` on a laptop goes to the queue's machine, `queue run` there starts it by the
-    command the laptop gave, on the laptop, in its directory; a wait begun before hears of it at once."""
-    (tmp_path / "ssh").write_text(SSH)
-    (tmp_path / "ssh").chmod(0o755)
-    machines = tmp_path / "machines.json"
-    keeper = {"name": os.uname().nodename, "ssh": "keeper", "queue": str(BIN / "queue"), "workers": [{"user": "agent", "account": "personal"}]}
-    laptop = {"name": "laptop", "ssh": "laptop"}
+def test_a_laptop_has_its_worker_started_in_the_keepers_order_and_by_itself_once_the_keeper_is_gone(tmp_path: Path) -> None:
+    """Through the commands, two machines of this one: what is asked for on the laptop starts there, in its directory, by the command
+    given, whichever of the two says when, and a wait begun before hears of it at once."""
+    for name, text in (("ssh", SSH), ("on", ON), ("room", ROOM)):
+        (tmp_path / name).write_text(text)
+        (tmp_path / name).chmod(0o755)
+    me = HERE.partition("@")[0]
+    machines = [{"name": "keeper", "ssh": "keeper", "queue": str(BIN / "queue"), "workers": [{"user": "agent", "account": "personal"}]},
+                {"name": "laptop", "ssh": "laptop", "workers": [{"user": me, "account": None, "placement": "last"}]}]
+    (tmp_path / "machines.json").write_text(json.dumps(machines))
     env = {**{k: v for k, v in os.environ.items() if "TOKEN" not in k}, "PATH": f"{tmp_path}:{os.environ['PATH']}", "SCRATCH": str(tmp_path),
-           "MACHINES_FILE": str(machines), "QUEUE_DIR": str(tmp_path / "queue"), "TAKES": f"agent@{keeper['name']}"}
+           "MACHINES_FILE": str(tmp_path / "machines.json")}
     (tmp_path / "lamp").mkdir()
-    # What this machine has free is no matter of the check's.
-    (tmp_path / "room").write_text(ROOM)
-    (tmp_path / "room").chmod(0o755)
 
-    def run(*args: str, **also: str) -> subprocess.CompletedProcess:
-        return subprocess.run([BIN / "queue", *args], cwd=tmp_path / "lamp", env=env | also, capture_output=True, text=True, timeout=60)
+    def on(machine: str, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([tmp_path / "on", machine, BIN / "queue", *args], cwd=tmp_path / "lamp", env=env, capture_output=True, text=True, timeout=60)
 
-    # As on the laptop, whose name is not that of the queue's machine.
-    machines.write_text(json.dumps([keeper | {"name": "keeper"}, laptop]))
-    added = run("add", "dispatch-lamp-hub", "--source", FAR, "--", "sh", "-c", 'echo "$0 $PWD" > started', "{}")
-    assert added.returncode == 0 and "nothing starts it" in added.stderr, added
-    assert (tmp_path / "ssh.calls").read_text().startswith("keeper env QUEUE_HERE=1 "), "it went there, and once"
-    machines.write_text(json.dumps([keeper, laptop]))
-    waits = subprocess.Popen([BIN / "queue", "wait", "hub", "--deadline", "50"], env=env, stdout=subprocess.PIPE, text=True)
-    assert "first  lamp-hub" in run("first", "hub").stdout
-    ran = run("run")
+    starts = ("--", "sh", "-c", 'echo "$0 $(uname -n) $PWD" >> started', "{}")
+    added = on("laptop", "add", "dispatch-lamp-hub", *starts)
+    assert added.returncode == 0 and "lamp-hub is number 1 in the queue" in added.stdout and "nothing starts it" in added.stderr, added
+    waits = subprocess.Popen([tmp_path / "on", "laptop", BIN / "queue", "wait", "hub", "--deadline", "50"], env=env, stdout=subprocess.PIPE, text=True)
+    assert "first  lamp-hub" in on("laptop", "first", "hub").stdout, "a move is the keeper's, from any machine"
+    seen = on("laptop")
+    assert "lamp-hub" in seen.stdout and "keeper, which keeps the order, last answered at" in seen.stdout, seen
+    ran = on("keeper", "run")
     assert ran.returncode == 0, ran
-    assert waits.communicate(timeout=30)[0].startswith("lamp-hub started on agent@") and waits.returncode == 0
-    orders = [json.loads(line) for line in (tmp_path / "orders").read_text().splitlines()]
+    assert waits.communicate(timeout=30)[0].startswith("lamp-hub started on agent@keeper") and waits.returncode == 0
+    assert (tmp_path / "lamp/started").read_text() == f"agent@keeper laptop {tmp_path / 'lamp'}\n"
+    orders = [json.loads(line) for line in (tmp_path / "keeper.orders").read_text().splitlines()]
     assert orders == [{"first": ["dispatch-lamp-hub"], "held": {}}, NO_ORDER], "told as it waits, and told again once it is over"
-    assert (tmp_path / "lamp/started").read_text() == f"agent@{keeper['name']} {tmp_path / 'lamp'}\n"
 
-    machines.write_text(json.dumps([{**keeper, "name": "keeper", "ssh": "gone"}]))
-    gone = run("wait", "hub")
-    assert (gone.returncode, gone.stderr) == (255, "queue: keeper, which keeps the queue, does not answer\n")
-    machines.write_text(json.dumps([laptop]))
-    assert run().returncode == 4
+    (tmp_path / "keeper.gone").touch()
+    added = on("laptop", "add", "dispatch-lamp-menu", *starts)
+    assert added.returncode == 0 and "keeper, which keeps the order, does not answer, so this machine starts it itself from " in added.stdout, added
+    assert on("laptop", "first", "menu").returncode == 255
+    state = json.loads((tmp_path / "laptop/state.json").read_text())
+    state["line"]["away"] -= queue.ALONE
+    (tmp_path / "laptop/state.json").write_text(json.dumps(state))
+    runs = subprocess.Popen([tmp_path / "on", "laptop", BIN / "queue", "run"], env=env, stderr=subprocess.PIPE, text=True)
+    assert on("laptop", "wait", "menu", "--deadline", "50").stdout.startswith(f"lamp-menu started on {me}@laptop")
+    (tmp_path / "keeper.gone").unlink()
+    on("laptop")  # which the keeper answers, so the service has nothing left to do
+    assert runs.wait(timeout=30) == 0, runs.stderr.read()
+    runs.stderr.close()
+    assert (tmp_path / "lamp/started").read_text().splitlines()[1:] == [f"{me}@laptop laptop {tmp_path / 'lamp'}"]
+    assert on("keeper", "wait", "menu").stdout.startswith(f"lamp-menu started on {me}@laptop")
+
+    (tmp_path / "machines.json").write_text(json.dumps(machines[1:]))
+    assert on("laptop").returncode == 4

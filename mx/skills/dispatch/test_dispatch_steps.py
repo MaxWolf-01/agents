@@ -560,14 +560,10 @@ def test_a_spawn_without_a_host_is_handed_to_the_queue_with_what_starts_it_later
     assert (started(world), world.runs, world.waits) == ([], [], [])
 
 
-@pytest.mark.parametrize("code, says", [
-    (255, f"{SLUG} is not started. Without the queue it starts on a machine you name: `hosts place personal --needs gpu` names those with room, and "
-          f"`dispatch ctl --host <user@host> spawn {SLUG} …` starts it there"),
-    (1, f"`queue add` failed, so {SLUG} is not started")])
-def test_a_spawn_the_queue_does_not_take_starts_nothing_and_says_how_to_go_on(code: int, says: str) -> None:
+def test_a_spawn_the_queue_does_not_take_starts_nothing_and_says_so() -> None:
     world = spawning()
-    world.answers["^queue add"] = code
-    assert (world.play("ctl", "--needs", "gpu", "spawn", SLUG, "opus"), world.said, started(world)) == (1, [says], [])
+    world.answers["^queue add"] = 1
+    assert (world.play("ctl", "--needs", "gpu", "spawn", SLUG, "opus"), world.said, started(world)) == (1, [f"`queue add` failed, so {SLUG} is not started"], [])
 
 
 def test_a_spawn_with_no_message_stays_out_of_the_queue() -> None:

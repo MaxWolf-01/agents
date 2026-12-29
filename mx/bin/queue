@@ -902,7 +902,7 @@ def send_order(readings: Sequence[Reading]) -> None:
         list(pool.map(lambda target: tell(target, order), told))
 
 
-def tell(target: str, order: Mapping) -> None:  # pragma: no cover: starts ssh; test_a_worker_asked_* holds it
+def tell(target: str, order: Mapping) -> None:  # pragma: no cover: starts ssh; test_a_laptop_* holds it
     # One that does not take it reads differently at the next look, and is told again.
     subprocess.run([*SSH, target, "room", "order"], input=json.dumps(order), text=True, capture_output=True, check=False)
 
