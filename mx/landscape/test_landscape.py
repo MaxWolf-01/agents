@@ -213,8 +213,15 @@ def test_a_thread_has_the_name_given_to_its_members_and_keeps_it_as_they_change(
     assert left["threads"][things(left)["lamp:voices-that-are-new-1"]["thread"]] == "Speech"
 
 
+def test_a_tracker_no_reader_takes_is_told_and_the_others_are_drawn(world: World) -> None:
+    kept = world.ticket("lamp", "still-to-do")
+    world.ticket("desk", "being-built", colour="red")
+    drawn = world.drawn()
+    assert (set(things(drawn)), [*drawn["unread"]], "`colour` is no ticket field" in drawn["unread"]["desk"]) == ({kept}, ["desk"], True)
+
+
 def test_with_nothing_under_way_there_is_an_empty_drawing(world: World) -> None:
-    assert world.drawn() == {"at": NOW, "things": [], "edges": [], "threads": [], "unnamed": []}
+    assert world.drawn() == {"at": NOW, "things": [], "edges": [], "threads": [], "unnamed": [], "unread": {}}
 
 
 def test_the_command_draws_what_it_is_handed_from_the_last_drawing_and_the_names(world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:

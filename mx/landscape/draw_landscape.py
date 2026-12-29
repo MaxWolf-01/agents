@@ -7,8 +7,8 @@
 
 The container hub runs this as its landscape page is opened (`container-hub --help`, /landscape).
 It reads {"units", "judged"} on stdin, as the hub answers GET /api/hub, a unit's "page" the directory of its session page beside them.
-It prints the drawing as one JSON object: {"at", "things", "edges", "threads", "unnamed"}.
-The trackers are those whose board a unit shows, read from disk, as are the sessions' plans and answers and the model run log.
+It prints the drawing as one JSON object: {"at", "things", "edges", "threads", "unnamed", "unread"}.
+The trackers are those whose board a unit shows, one that cannot be read told in "unread" with why. They are read from disk, as are the sessions' plans and answers and the model run log.
 Left out: what is an employer's (~/.config/container-hub/profiles.json, as `container-hub --help` describes it), and a session dismissed or never named.
 
 Things that use the same words lie near each other, a rare word counting most, and so do those tied to each other on record.
@@ -72,7 +72,8 @@ def drawing(asked: dict, last: dict, names: dict[str, list[str]], now: float, ea
     trackers = [agent for agent in trackers_of(asked["units"]) if not employers.owns(them, agent)]
     theirs = {kinds.repo_of(agent) for agent in trackers_of(asked["units"])} - {kinds.repo_of(agent) for agent in trackers}
     sessions = [u for u in kinds.sessions_of(asked["units"]) if u["repo"] not in theirs and not employers.named(them, [], [f"{u['title']} {u['project']}"])]
-    tickets = [t for read in each(read_tracker, trackers, [now] * len(trackers)) for t in read]
+    read = list(each(read_tracker, trackers, [now] * len(trackers)))
+    tickets = [t for found, _ in read for t in found]
     things, edges = kinds.landscape(tickets, sessions, asked["judged"], read_runs(), now)
     was = {x["id"]: x for x in last.get("things", ()) if "at" in x}
     words = placed(things, edges, was)
@@ -85,7 +86,7 @@ def drawing(asked: dict, last: dict, names: dict[str, list[str]], now: float, ea
         before[last["threads"][x["thread"]]].add(x["id"])
     given = named(members, {name: [set(ids), before[name]] for name, ids in names.items()})
     return {"at": now, "things": things, "edges": edges, "threads": [given.get(k, ", ".join(said)) for k, said in enumerate(words)],
-            "unnamed": [k for k in range(len(words)) if k not in given]}
+            "unnamed": [k for k in range(len(words)) if k not in given], "unread": {kinds.repo_of(agent): why for agent, (_, why) in zip(trackers, read) if why}}
 
 
 def trackers_of(units: list[dict]) -> list[Path]:
@@ -93,8 +94,12 @@ def trackers_of(units: list[dict]) -> list[Path]:
     return sorted({Path(urllib.parse.unquote(u["board"].removeprefix("/f"))).parent for u in units if u["board"]})
 
 
-def read_tracker(agent: Path, now: float) -> list[dict]:
-    return kinds.tickets_of(agent, *asked_of_git(agent), now)
+def read_tracker(agent: Path, now: float) -> tuple[list[dict], str]:
+    """The tracker's unfinished tickets, or why it cannot be read: a ticket no reader takes leaves out its own tracker alone."""
+    try:
+        return kinds.tickets_of(agent, *asked_of_git(agent), now), ""
+    except board.tracker.Refused as refused:
+        return [], str(refused)
 
 
 def asked_of_git(agent: Path) -> tuple[board.tracker.Tracker, str]:  # pragma: no cover: test_the_landscape_page draws a tracker git holds
