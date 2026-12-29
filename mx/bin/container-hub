@@ -369,6 +369,10 @@ on the work of the employer whose profile it is, its name alone where left out: 
 "colour": blue, violet, cyan, rose or olive, "hidden": whether the form leaves it out}, ...}}, `~` the home directory.
 Without that file, each account directory with sessions is a profile.
 
+What waits on you, the open questions and to-dos of every host's sessions and the things of your life lifelog lists, is
+one list, over any view (ctrl+alt+space), in the home and on a phone in its bar. Its acts are those of POST /api/queue
+(below), each a button and a key there; `container-hub act` (its own --help) does the same from a shell.
+
 Examples:
 
     container-hub --port 8377
@@ -379,6 +383,7 @@ Examples:
 
 import atexit
 import fcntl
+import html
 import http.client
 import json
 import os
@@ -393,6 +398,7 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable, Literal
@@ -404,7 +410,7 @@ sys.path.insert(0, str(HUB.parent))
 sys.dont_write_bytecode = True  # its cache would land in mx's directory
 from hub.loads import load_adapters, load_programs, loaded_from  # noqa: E402
 from hub.unix_http import PeerConnection  # noqa: E402
-if sys.argv[1:2] != ["open"]:  # which reads no session
+if sys.argv[1:2] not in (["open"], ["act"]):  # neither reads a session
     from hub.kept import REVIEW_SAYS
     from hub.loads import Programs
     from hub.server import SEND_WAIT, Handler, Hub, Settings, routes_help
@@ -512,6 +518,7 @@ def main(args: Args, programs: "Programs") -> None:
         threading.Thread(target=hub.units.read_anew, daemon=True).start()
     threading.Thread(target=hub.units.keep_reads, daemon=True).start()
     threading.Thread(target=watch_disk, args=(hub, code, servers), daemon=True).start()
+    hub.acts.watch_lapses()
     if not settings.review:
         threading.Thread(target=hub.handoff.keep_plugins_current, daemon=True).start()
     for server in servers[1:]:
@@ -779,12 +786,12 @@ class Open:
     --help), and a lane given once holds when the page is opened again without one."""
 
 
-def hub_ask(method: str, target: str, body: dict | None = None, timeout: float = 8) -> tuple[int, bytes]:
+def hub_ask(method: str, target: str, body: dict | None = None, timeout: float = 8, headers: dict[str, str] | None = None) -> tuple[int, bytes]:
     """The hub's answer on SOCKET; status 0 where nothing answers within `timeout` seconds."""
     conn = PeerConnection(SOCKET, timeout=timeout)
     try:
         conn.request(method, target, body=json.dumps(body).encode() if body is not None else None,
-                     headers={"Content-Type": "application/json"} if body is not None else {})
+                     headers={**({"Content-Type": "application/json"} if body is not None else {}), **(headers or {})})
         answer = conn.getresponse()
         return answer.status, answer.read()
     except (OSError, http.client.HTTPException):
@@ -836,7 +843,69 @@ def open_pages(args: Open) -> int:
     return missing
 
 
+# --------------------------------------------------------------------------
+# `container-hub act`: what becomes of a thing that waits on the user, as a press in the hub tab does it
+# --------------------------------------------------------------------------
+
+
+@dataclass
+class Act:
+    """Do an act on a thing that waits on the user, on whichever host it waits, as a press in the hub tab does it. Prints
+    what became of it. Exits 1 with the hub's reason where it refuses; for an id nothing has, that lists the id and title
+    of everything that waits.
+
+    JSON schema (--json):
+
+        {"act": "skip|later|done|let-go" or null, "until": epoch seconds, "word": "str", "place": [0|1, 0|1], "sig": "str", "at": epoch seconds}, or null where no mark is left
+
+    Examples:
+
+        container-hub act 3f2a…/Q1 later --until tomorrow
+        container-hub act 3f2a…/A2 done --word "sent it by mail"
+        container-hub act "life/followup:Reply to the landlord" later --until 2027-01-05T09:00
+        container-hub act 3f2a…/Q1 take-back
+    """
+
+    id: tyro.conf.Positional[str]
+    """The item: <unit key>/<handle> for a session's question or to-do, life/<id> for a thing of the user's life."""
+    act: tyro.conf.Positional[Literal["skip", "later", "done", "let-go", "take-back"]]
+    """skip: to the foot of the list for 12 hours. later: off the list until --until. done: off the list, the asking session told so with --word. let-go: off the list, its session not told. take-back: undoes any of these. Each holds until the item changes."""
+    until: str | None = None
+    """For later: "an hour", "tonight", "tomorrow", "three days", "a week", or an ISO 8601 time, in the host's zone where it names none."""
+    past_deadline: bool = False
+    """For later: put it off though the time is past its deadline, which is refused without this."""
+    word: str | None = None
+    """For done: a word on it."""
+    json: bool = False
+    """Print the item's mark after the act as JSON."""
+
+
+def act_from_shell(args: Act) -> int:
+    from hub.peers import LONG_WAIT  # `open` loads no module it does not need
+
+    asked = {"id": args.id, "act": args.act, **{k: v for k in ("until", "word") if (v := getattr(args, k)) is not None},
+             **({"past_deadline": True} if args.past_deadline else {})}
+    status, answer = hub_ask("GET", "/api/token")
+    if status == 200:
+        status, answer = hub_ask("POST", "/api/queue", asked, LONG_WAIT, {"X-Hub-Token": json.loads(answer)["token"]})
+    if status == 0:
+        print(f"container-hub act: no container hub answers at {SOCKET}", file=sys.stderr)
+        return 1
+    said = json.loads(answer)
+    if status != 200:
+        print(f"container-hub act: {said.get('error') or f'the hub answered {status}'}", file=sys.stderr)
+        for key, title in (said.get("waits") or {}).items():
+            print(f"  {key}  {html.unescape(re.sub('<[^>]*>', '', title or ''))}", file=sys.stderr)
+        return 1
+    mark = said["mark"]
+    until = f" until {datetime.fromtimestamp(mark['until']):%a %d %b %H:%M}" if mark and mark.get("act") == "later" else ""
+    print(json.dumps(mark) if args.json else f"{args.id}: {'on the list again' if args.act == 'take-back' else args.act + until}")
+    return 0
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["act"]:
+        sys.exit(act_from_shell(tyro.cli(Act, args=sys.argv[2:], prog="container-hub act", description=Act.__doc__)))
     if sys.argv[1:2] == ["open"]:
         sys.exit(open_pages(tyro.cli(Open, args=sys.argv[2:], prog="container-hub open", description=Open.__doc__)))
     if not (loaded := load_programs()):

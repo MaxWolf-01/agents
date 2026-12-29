@@ -3,6 +3,7 @@
 
 import http from "node:http";
 import { type HubConfig, type Item, plain, relayed } from "../queue.ts";
+import { by } from "../skills.ts";
 import { type Answer, HYPERVISOR } from "./core.ts";
 
 /** The hub waits on the session's screen to take the text, twice, before it answers. */
@@ -20,10 +21,11 @@ function spokenAnswer(handle: string | undefined, { words, asked, confirmed, ins
 	return `${handle === undefined ? "" : `${handle}: `}${words}\n\n(${note.filter(Boolean).join(" ")})`;
 }
 
-/** Gives `answer` to the session that asked, or to the hypervisor's window what is for the hypervisor or on an item no session asked; throws with why it did not get there. */
+/** Gives `answer` to the session that asked, or to the hypervisor's window what is for the hypervisor, puts an item off or is on one no session asked; throws with why it did not get there. */
 export async function deliver(config: HubConfig, tell: (text: string) => Promise<void>, item: Item | undefined, answer: Answer): Promise<void> {
 	if (answer.item === HYPERVISOR.id) return tell(`In a talk by voice, max said to you: ${spokenAnswer(undefined, answer)}`);
 	if (!item) throw new Error("nothing waits on it any more");
+	if (answer.later) return tell(`In a talk by voice, max ${answer.takesBack ? "wants back on his list what he put off, so do not put it off, or take that back" : "puts this off; do it now, for he waits to hear until when"}, ${by("ranking")}: "${item.title}" (${item.id}). ${spokenAnswer(undefined, { ...answer, takesBack: false })}`);
 	if (!item.asked) return tell(`On "${item.title}" (${item.id}): ${spokenAnswer(undefined, answer)}`);
 	const { unit, handle, peer } = item.asked;
 	const { token } = (await ask(config, "GET", "/api/token")) as { token: string };
@@ -38,12 +40,12 @@ export async function pageText(config: HubConfig, href: string, peer?: string): 
 	return /^\s*</.test(page.text) ? plain(page.text.replace(/<(script|style|svg|head)\b[\s\S]*?<\/\1>/gi, " ")) : page.text;
 }
 
-/** Asks the hub, and answers with its JSON; throws with what it said where it refused. */
+/** Asks the hub, and answers with its JSON; throws with what it said where it refused, its whole answer as the cause. */
 export async function ask(config: HubConfig, method: string, path: string, body?: object, token?: string): Promise<unknown> {
 	const { status, text } = await fetched(config, method, path, body, token);
 	const said = parse(text);
 	if (status === 200) return said;
-	throw new Error(typeof said?.error === "string" ? said.error : `the hub answered ${status}`);
+	throw new Error(typeof said?.error === "string" ? said.error : `the hub answered ${status}`, { cause: said });
 }
 
 function fetched(config: HubConfig, method: string, path: string, body?: object, token?: string): Promise<{ status?: number; text: string }> {

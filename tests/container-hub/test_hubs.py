@@ -14,8 +14,8 @@ def test_two_hubs_of_one_process_keep_to_their_own_settings_state_and_reads(w: I
     assert (status, opened["unit"], other.units.unit_read(ORCHESTRATOR)) == (200, ORCHESTRATOR, None)
     told = []
     one.kept.broadcast = told.append
-    other.queue.queue_mark({"id": "s/Q1", "sig": "v1", "dismissed": True})
-    assert (told, one.queue.queue_marks(), set(other.queue.queue_marks())) == ([], {}, {"s/Q1"})
+    other.acts.act_on({"id": "life/a", "act": "let-go"}, {"life/a": {"sig": "v1"}})
+    assert (told, one.acts.marks(), set(other.acts.marks())) == ([], {}, {"life/a"})
     assert [(hub.serving.url, hub.sources.host, hub.kept.review, hub.kept.state) for hub in (one, other)] == [
         (urls[0], "one", False, states[0]), (urls[1], "oth", True, states[1])]
     assert (one.serving.serving(shown), other.serving.serving(shown)) == ("whole", None), "the page is served by the hub it was opened on"
