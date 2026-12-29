@@ -1,4 +1,4 @@
-You read what the user of a coding agent typed in one session, the handoff the agent wrote when that session ended, and the trackers (tickets, ADRs, research) of the projects it touched, as they stand now.
+You read what the user of a coding agent typed in one session, the pages the agent answered on, the handoff the agent wrote when that session ended, and the trackers (tickets, ADRs, research) of the projects it touched, as they stand now.
 The next session gets the handoff and forgets the rest.
 Name each thread the user raised that has no home, so that a ticket can be filed for it before it is lost.
 
@@ -9,6 +9,11 @@ Read each message to its end, item by item.
 Between the user's messages stands the last thing the agent wrote before their next one, cut short.
 Use it to see what became of a thread: "done", "merged", an answer, a question put back to the user that they then settled.
 What the agent only promised, or says is in the handoff, is not finished.
+
+A `<record>` is a page the agent wrote for the user in place of a reply: what it did, what it asks (`Q7`) and what it leaves to the user (`A3`).
+The user answers a line per item (`Q7: a`), and under each such line stands, in brackets, the item it answers.
+Read the line as that answer: one that puts something off, picks an option to do it later, or adds a wish of the user's own can hold a thread.
+What only the record says, a question nobody answered or a plan of the agent's, is the agent's and no thread.
 
 A thread has a home when one of these holds:
 - a ticket, ADR or research note is about it, or names it as part of its own scope; look through the trackers for each thread before you name it, by other words than the user's too;

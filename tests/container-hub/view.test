@@ -968,6 +968,7 @@ def agent_hours(w: World) -> None:
               ["The last 7 days' 3.0 agent hours are 2.2 at work and 0.8 standing still (0.5 laptop asleep, 0.3 a quick call left open for over 5 minutes). "
                f"When pc slept is known from {day_of(SLEEP_KNOWN)} on; hours it slept through before count as the call that was open."], went(".sum"))
         parts = lambda: w.homepage("[...h.querySelectorAll('.went .parts:not([hidden])')].map(p => p.innerText.split('\\n').filter(Boolean))")
+        check("...counted by a program that says no dollars, it offers none", ["what the agent hours went on", "what they were for"], went(".views button"))
         check("...a role's parts folded away", [], parts())
         v.locator("#home .went .role", has_text="Workers").click()
         check("...until a click on it", [["A clock or a condition", "1.2 h", "60%", "Laptop asleep", "0.5 h", "25%", "A quick call left open for over 5 minutes", "0.3 h", "15%"]], parts())
@@ -1015,6 +1016,99 @@ def agent_hours(w: World) -> None:
         settles("...and to the table again", 10, lambda: len(shown()))
     finally:
         pc.stop()
+
+
+def with_dollars(said: dict) -> dict:
+    """The hours with what their tokens cost: in the last 7 days $9 for the workers, a quarter of whose 1.2 hours at work no
+    price is known for, $22 for the sessions, and 5 cents for reviews no hour of which has its whole price; $1.75 in the one week anything
+    was done in; and before all of them a week of 2 hours that nothing prices."""
+    for week in [said["last_7_days"], *said["weeks"]]:
+        week |= {"cost": {}, "unpriced": {}, "dollars": 0.0}
+    said["last_7_days"] |= {"dollars": 31.05, "unpriced": {"worker": {"waiting": 0.3}, "review": {"thinking": 0.4}}, "cost": {
+        "worker": {"output": 6.0, "again": 2.5, "untold": 0.5}, "session": {"first": 22.0}, "review": {"first": 0.05}}}
+    said["last_7_days"]["activity"]["review"] = {"thinking": 0.4}
+    next(w for w in said["weeks"] if w["activity"]).update(dollars=1.75, cost={"worker": {"output": 1.0, "again": 0.25}, "session": {"first": 0.5}})
+    said["weeks"][0] |= {"agent_hours": 2.0, "dollars": None, "activity": {"worker": {"waiting": 2.0}}, "unpriced": {"worker": {"waiting": 2.0}}}
+    job = lambda role, name, hours, dollars, unpriced=0.0: {
+        "role": role, "name": name, "hours": hours, "unpriced": unpriced, "dollars": dollars, "cost": {"output": dollars or 0}}
+    price = {"input": 4, "cache_read": 0.2, "write_5m": 5, "write_1h": 8, "output": 20, "long_over": 0, "long_times": 1, "source": "https://prices.invalid/claude", "read_on": "2026-12-27"}
+    said["cost"] = {"note": "Dollars are list prices.", "unknown": ["claude-new-1"],
+                    "kinds": [{"key": k, "name": n} for k, n in (("output", "Put out"), ("first", "Read first"), ("again", "Read again"), ("untold", "Only the price known"))],
+                    "jobs": [job("session", "proj", 1.0, 22.0, 0.2), *(job("worker", f"Lamp {n}", 0.1, dollars) for n, dollars in LAMPS.items()), job("worker", "A lamp unpriced", 0.3, None, 0.3)],
+                    "prices": [{"model": "claude-opus-5-6", **price}, {"model": "claude-haiku-5-5", **price, "long_over": 100_000, "long_times": 5, "read_on": "2026-12-20"}]}
+    return said
+
+
+LAMPS = {5: 2.0, 3: 1.5, 9: 1.4, 1: 1.2, 8: 1.0, 2: 0.8, 7: 0.5, 4: 0.3, 6: 0.3}
+"""The dollars of the workers' jobs by their number, as the program that counts tells them: the dearest first."""
+
+
+@scenario
+def the_dollars_beside_the_agent_hours(w: World) -> None:
+    """the-panel-shows-tokens-beside-the-hours: one switch draws the same weeks and roles in dollars."""
+    v = w.view
+    noon = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    w.kill_hub()
+    w.hub_args += ["--agent-hours", f"cat {fakes.page(w.scratch / 'hours.json', json.dumps(with_dollars(hours(noon, read=['laptop/max']))))}"]
+    w.start_hub()
+    v.reload()
+    went = lambda js: w.homepage(f"[...h.querySelectorAll('.went {js}')].map(e => e.textContent)")
+    bars = lambda: went(".stack b")
+    role = lambda: w.homepage("[...h.querySelectorAll('.went .role')].map(r => [...r.children].filter(c => c.className !== 'bar').map(c => c.textContent))")
+    settles("the panel opens in hours, with what an hour of each role cost beside its bar, the hours no price is known for left out",
+            (["2.0", "1.4"], [["Workers", "1.2 h", "$10 an hour"], ["Sessions with you", "1.0 h", "$22 an hour"], ["Reviews", "0.4 h", "no price"]]), lambda: (bars(), role()), within=30)
+    v.locator("#home .went .choices button", has_text="Workers").click()
+    v.locator("#home .went .role", has_text="Workers").click()
+    v.locator("#home .went [data-measure=dollars]").click()
+    settles("a click draws the same weeks and roles in dollars, the role picked and the one opened as they were, and keeps the keyboard",
+            (["no prices", "$1.25"], [["Workers", "$9.00", "$10 an hour"], ["Sessions with you", "$22", "$22 an hour"], ["Reviews", "$0.05", "no price"]], ["Workers"], "dollars"),
+            lambda: (bars(), role(), went(".choices [aria-pressed=true]"), v.evaluate("document.activeElement.textContent")))
+    check("...under a heading that says so", "what the agent hours cost", went(".heads > :first-child")[0])
+    check("...a week's bar split by what the tokens did", [2, ["$1.00Put out", "$0.25Read again"]], w.homepage(
+        "(c => [c.querySelectorAll('.stack i').length, [...c.querySelectorAll('.reading > span:not(.q)')].map(e => e.textContent)])([...h.querySelectorAll('.went .column')].find(c => c.querySelector('.stack i')))"))
+    check("...and a role's", (["Put out", "Read first", "Read again", "Only the price known"], ["6.00Put out, 67%", "2.50Read again, 28%", "0.50Only the price known, 6%"]),
+          (went(".legend > span"), [t.removeprefix("Workers$") for t in went(".role:first-of-type .reading")]))
+    says = went(".sum")[0]
+    check("...and says which hours have no price", (True, True), ("cost $31." in says, "left out here: 0.7 in the last 7 days, 2.0 in the week from " in says))
+    jobs = lambda: w.homepage("[...h.querySelectorAll('.went .jobs:not([hidden]) .job')].map(j => [...j.children].map(c => c.textContent).filter(Boolean))")
+    check("...an opened role shows its jobs, the dearest first, and how many more", ([[f"Lamp {n}", "0.1 h", f"${dollars:.2f}"] for n, dollars in LAMPS.items()][:8], ["2 more, $0.30"]), (jobs(), went(".more")))
+    v.locator("#home .went .more").click()
+    settles("...which a click lists, one no price is known for too", (10, ["A lamp unpriced", "0.3 h", "no price"]), lambda: (len(jobs()), jobs()[-1]))
+    v.locator("#home .went .role", has_text="Sessions with you").click()
+    check("...and a job part of whose hours have none says so", ["0.2 h of it with no price"], went(".lacks"))
+    v.keyboard.press("Control+Alt+?")
+    v.locator("#keys .dollars summary").click()
+    card = v.locator("#keys .dollars").inner_text()
+    check("behind the ? stands what the dollars are, what a long prompt costs, and the model with none", [True] * 3,
+          [t in card for t in ("Dollars are list prices.", "claude-haiku-5-5 costs 5 times as much for a prompt of over 100,000 tokens.", "No price is known here for claude-new-1.")])
+    check("...each price by what it is for", [["per million tokens", "read first", "read again", "read first, kept\u00a05\u00a0min", "read first, kept\u00a01\u00a0h", "put out"], ["claude-opus-5-6", "$4", "$0.20", "$5", "$8", "$20"]],
+          v.evaluate("[...document.querySelectorAll('#keys .dollars tr')].slice(0, 2).map(r => [...r.cells].map(c => c.textContent))"))
+    day = lambda d: v.evaluate("d => new Date(2026, 11, d).toLocaleDateString([], { day: 'numeric', month: 'short' })", d)
+    check("...and where they were read, on each day they were", f"Read from prices.invalid on {day(27)} and prices.invalid on {day(20)}.", card.splitlines()[-1])
+    check("...and not on the panel", False, "list prices" in w.homepage("h.innerText"))
+    v.keyboard.press("Control+Alt+?")
+    v.keyboard.press("Control+Alt+y")
+    tables = lambda: w.homepage("[...h.querySelectorAll('.went-table')].map(t => [...t.rows].map(r => [...r.cells].map(c => c.textContent)))")
+    settles("the tables have the dollars by week", ["last 7 days", "6.00", "22.05", "2.50", "0.50", "31.05", "0.7"], lambda: tables()[2][1])
+    by_week, by_role, by_job = tables()[2:]
+    check("...a week with no price a dash", ["0.00", "0.00", "0.00", "0.00", "–", "2.0"], by_week[-1][1:])
+    check("...by role, with what an hour cost", (["all", "9.00", "22.00", "0.05"], ["an agent hour", "10.00", "22.00", "–"]), (by_role[-2], by_role[-1]))
+    check("...and the dearest jobs", ["proj", "Sessions with you", "1.0", "22.00", "0.2"], by_job[1])
+    v.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    v.locator("#home .agent-hours .copy").click()
+    settles("...which the copy holds too", True, lambda: "an agent hour\t10.00\t22.00\t–" in v.evaluate("navigator.clipboard.readText()"))
+    unpriced = with_dollars(hours(noon, read=["laptop/max"]))
+    *_, last = jobs_said = unpriced["cost"]["jobs"]
+    unpriced["cost"]["jobs"] = [*jobs_said[1:9], last, last | {"name": "Another unpriced"}]
+    unpriced["last_7_days"] |= {"dollars": None, "cost": {}}
+    w.kill_hub()
+    (w.scratch / "hours.json").write_text(json.dumps(unpriced))
+    w.start_hub()
+    v.reload()
+    v.locator("#home .went [data-measure=dollars]").click()
+    v.locator("#home .went .role", has_text="Workers").click()
+    settles("what nothing prices is told so and never as $0, in the jobs not listed and over the last 7 days",
+            (["2 more, no price"], True), lambda: (went(".more"), "No price is known for the last 7 days' agents." in went(".sum")[0]), within=30)
 
 
 @scenario
@@ -4059,6 +4153,14 @@ with tempfile.TemporaryDirectory() as scratch:
 """
 
 
+def render_session_page(directory: Path, home: Path | None = None) -> None:
+    """Render `directory`'s session page through the mx plugin, with HOME overridden where given."""
+    skills = BIN.parent / "skills"
+    env = os.environ | {"PYTHONDONTWRITEBYTECODE": "1", **({"HOME": str(home)} if home else {})}
+    subprocess.run(["uv", "run", "--quiet", "--no-project", "--with", "tyro", "--with", "pyyaml", "--with", "markdown-it-py[linkify]",
+                    "python", "-c", RENDER, str(skills / "session-page"), str(skills / "show"), str(directory)], check=True, env=env)
+
+
 @scenario
 def files_into_a_note_of_the_session_page(w: World) -> None:
     """question-fields-take-pasted-and-uploaded-files: a file given to a note on the mx plugin's own session page is
@@ -4067,9 +4169,7 @@ def files_into_a_note_of_the_session_page(w: World) -> None:
     directory = w.agent / "sessions" / ANSWERING
     (directory / "turns").mkdir(parents=True, exist_ok=True)
     (directory / "turns" / "01.md").write_text(QUEUE_RECORD.format(todo="Upload the raw logs"))
-    skills = BIN.parent / "skills"
-    subprocess.run(["uv", "run", "--quiet", "--no-project", "--with", "tyro", "--with", "pyyaml", "--with", "markdown-it-py[linkify]", "python", "-c", RENDER,
-                    str(skills / "session-page"), str(skills / "show"), str(directory)], check=True, env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"})
+    render_session_page(directory)
     w.opened(p.session_page, ANSWERING)
     png = b"\x89PNG"
 
@@ -4209,6 +4309,33 @@ def links_between_session_pages(w: World) -> None:
             (after, True), lambda: (w.current(), (w.sidebar_url() or "").endswith(f"/sessions/{after}/index.html")))
     w.frame_of(after).click("#handoffs a")
     settles("...and its link back goes back to the unit before it", ORCHESTRATOR, w.current)
+    # a busy host's hub takes seconds to read its units
+    third, held, busy = "9b9b9b9b-0000-4000-8000-00000000009b", [], True
+    w.page(f"sessions/{third}/index.html", "<h1>a third session</h1>")
+    w.view.route("**/api/hub", lambda route: held.append(route) if busy else route.continue_())
+    w.frame_of(ORCHESTRATOR).click("#handoffs a")
+    settles("a link to a session the tab has goes there while the hub's read of its units is still to come", after, w.current)
+    w.frame_of(after).evaluate("html => document.body.insertAdjacentHTML('afterbegin', html)", handoff("continued in", third).replace("handoffs", "third"))
+    w.frame_of(after).click("#third a")
+    settles("...one to a session it has not says that it waits", True, lambda: f"session {third[:8]} opens once the hub has read it" in w.log())
+    w.frame_of(after).click("#handoffs a")
+    settles("...and holds up no other link meanwhile", ORCHESTRATOR, w.current)
+    busy = False
+    for route in held:
+        route.continue_()
+    w.view.wait_for_function(f"wc.state.units.some(u => u.unit === {json.dumps(third)})", timeout=30000)
+    w.hears(lambda: None)  # a read after the one the link waited on, drawn
+    check("...where the read, once it comes, leaves the user", ORCHESTRATOR, w.current())
+    asked = []
+    w.view.route("**/api/open", asked.append)
+    w.frame_of(ORCHESTRATOR).click("#handoffs a")
+    until(lambda: w.view.evaluate("1") and asked, "the tab to ask the hub for the link")
+    go = lambda unit: w.view.evaluate(f"document.querySelector('.nav[data-session=\"{unit}\"]').click()")
+    go(third)
+    settles("a user who goes elsewhere before the hub has answered a link's click", third, w.current)
+    asked[0].continue_()
+    w.written()
+    check("...stays there", third, w.current())
 
 
 PLACE = """(() => { const d = document.querySelector('#session-frames > .current iframe')?.contentDocument;
@@ -6574,6 +6701,134 @@ def a_page_named_in_the_address_closes_on_the_phone(w: World) -> None:
         settles("✕ closes it", ["session", False], lambda: ph.url.startswith(w.origin) and ph.evaluate(SCREEN))
     finally:
         context.close()
+
+
+@scenario
+def markdown_and_session_links_open_everywhere(w: World) -> None:
+    """markdown-links-open-outside-the-hub-tab: absolute, ~/ and relative links of a markdown page, and links of a
+    session page, each open in the hub tab, in a browser tab of their own, and on a page of another host."""
+
+    def make_pages(host: str, home: Path, agent: Path, session: str) -> dict[str, Path]:
+        (agent / "tickets").mkdir(parents=True, exist_ok=True)
+        files = {
+            "abs": fakes.page(agent / "show/links/abs target.html", f"<!doctype html><h1 id='sec'>{host} abs</h1>"),
+            "home": fakes.page(agent / "show/links/home.html", f"<!doctype html><h1>{host} home</h1>"),
+            "rel": fakes.page(agent / "show/rel.md", f"# {host} rel\n"),
+            "artefact": fakes.page(agent / "show/links/artefact.html", f"<!doctype html><h1>{host} artefact</h1>"),
+            "inline": fakes.page(agent / "show/links/inline.md", f"# {host} inline\n"),
+            "question": fakes.page(agent / "show/links/question.html", f"<!doctype html><h1>{host} question</h1>"),
+            "earlier": fakes.page(agent / "show/links/earlier.html", f"<!doctype html><h1>{host} earlier</h1>"),
+        }
+        md = fakes.page(agent / "show/links/notes.md", (
+            f"# {host} links\n\n"
+            f"- [abs](<{files['abs']}?v=1#sec>)\n"
+            f"- [home](~/{files['home'].relative_to(home)})\n"
+            f"- [rel](../rel.md)\n"
+        ))
+        directory = agent / "sessions" / session
+        (directory / "turns").mkdir(parents=True, exist_ok=True)
+        (directory / "turns/01.md").write_text(
+            "---\ndate: 2026-12-27\n---\n\n# Links turn\n\n"
+            "## Questions\n\n- [Q1] **Ship it?**\n"
+            "  - [the question link](agent/show/links/question.html): context\n"
+            "  - (a) Yes\n  - (b) No\n\n"
+            "## Links\n\n- [the artefact](agent/show/links/artefact.html): artefact link\n\n"
+            "## Details\n\nSee `agent/show/links/inline.md`.\n"
+        )
+        (directory / "earlier.json").write_text(json.dumps({"sessions": [
+            {"id": session_id(0x99), "title": "Before", "last": "2026-12-01T10:00+01:00", "line": "Earlier note.",
+             "why": "Context.", "page": str(files["earlier"]), "text": str(directory / "turns")}]}))
+        render_session_page(directory, home)
+        return {**files, "md": md, "session": directory / "index.html"}
+
+    def check_standalone(host: str, prefix: str, pages: dict[str, Path]) -> None:
+        served = lambda p, tail="": f"{w.origin}{prefix}/f{urllib.parse.quote(str(p))}{tail}"
+        for kind, selector, target, tail, heading in (
+            ("markdown absolute", 'a:text-is("abs")', pages["abs"], "?v=1#sec", f"{host} abs"),
+            ("markdown ~/", 'a:text-is("home")', pages["home"], "", f"{host} home"),
+            ("markdown relative", 'a:text-is("rel")', pages["rel"], "", f"{host} rel"),
+        ):
+            tab = w.context.new_page()
+            try:
+                tab.goto(served(pages["md"]))
+                with tab.expect_navigation(timeout=10000):
+                    tab.click(selector)
+                tab.wait_for_load_state()
+                check(f"{host} standalone {kind} link opens the file", (served(target, tail), heading),
+                      (tab.url, tab.locator("h1").inner_text()))
+            finally:
+                tab.close()
+
+    def opened_frame(want: str):
+        w.view.wait_for_function(
+            f"[...document.querySelectorAll('iframe')].some(f => f.contentDocument?.readyState === 'complete'"
+            f" && (f.contentWindow.location.pathname + f.contentWindow.location.search).endsWith({json.dumps(want)}))", timeout=30000)
+        frame = until(lambda: next((f for f in w.view.frames if f.url.endswith(want)), None) or w.view.evaluate("false"),
+                      f"a frame showing {want}", within=10)
+        # Wait for Trellis's focus handover to finish before the next focus_view switches tabs.
+        w.view.wait_for_function(HOLDS_KEYBOARD, timeout=10000)
+        return frame
+
+    def check_in_hub(host: str, prefix: str, pages: dict[str, Path], md_id: str) -> None:
+        suffix = lambda p, query="": f"{prefix}/f{urllib.parse.quote(str(p))}{query}"
+        md_frame = w.frame_at(suffix(pages["md"]))
+        for kind, selector, target, query, heading in (
+            ("markdown absolute", 'a:text-is("abs")', pages["abs"], "?v=1", f"{host} abs"),
+            ("markdown ~/", 'a:text-is("home")', pages["home"], "", f"{host} home"),
+            ("markdown relative", 'a:text-is("rel")', pages["rel"], "", f"{host} rel"),
+        ):
+            w.focus_view(md_id)  # bring notes.md to its panel's front tab so the click reaches it
+            md_frame.click(selector)
+            check(f"{host} in hub tab {kind} link opens the file", heading, opened_frame(suffix(target, query)).locator("h1").inner_text())
+        w.focus_view(md_id)
+        with w.context.expect_page(timeout=10000) as tab:
+            md_frame.click('a:text-is("abs")', modifiers=["Control"])
+        tab.value.wait_for_load_state()
+        check(f"{host} ctrl-click on markdown absolute link keeps its query and fragment",
+              (f"{w.origin}{suffix(pages['abs'], '?v=1')}#sec", f"{host} abs"),
+              (tab.value.url, tab.value.locator("h1").inner_text()))
+        tab.value.close()
+
+        sess_frame = w.frame_at(suffix(pages["session"]))
+        sess_frame.click("#artefacts a.artefact")
+        check(f"{host} in hub tab session artefact link opens the file", f"{host} artefact",
+              opened_frame(suffix(pages["artefact"])).locator("h1").inner_text())
+        if sess_frame.evaluate("document.body.dataset.view !== 'turns'"):
+            sess_frame.click("#view-toggle")
+        sess_frame.click("#turns-pane a.path")
+        check(f"{host} in hub tab session inline path link opens the file", f"{host} inline",
+              opened_frame(suffix(pages["inline"])).locator("h1").inner_text())
+        sess_frame.click("#earlier-open")
+        sess_frame.click("a.earlier-line")
+        check(f"{host} in hub tab session earlier link opens the file", f"{host} earlier",
+              opened_frame(suffix(pages["earlier"])).locator("h1").inner_text())
+        if sess_frame.evaluate("document.body.dataset.view !== 'tasks'"):
+            sess_frame.click("#view-toggle")
+        sess_frame.click(".t-row[data-handle=Q1] .t-h")
+        sess_frame.click("#card-dialog .links a")
+        check(f"{host} in hub tab session question link opens the file", f"{host} question",
+              opened_frame(suffix(pages["question"])).locator("h1").inner_text())
+
+    pc = make_pages("pc", w.home, w.agent, ORCHESTRATOR)
+    with laptop_relayed(w) as lap:
+        laptop = make_pages("laptop", lap.home, lap.home / "proj/agent", PEER)
+        pc_md_id = w.opened(pc["md"], ORCHESTRATOR)
+        lap_md = lap.api("/api/open", {"target": str(laptop["md"]), "session": PEER})
+        lap_md_id = f"{lap.key}~{lap_md['id']}"
+        lap.api("/api/open", {"target": str(laptop["session"]), "session": PEER})
+
+        check_standalone("pc", "", pc)
+        check_standalone("laptop", "/h/laptop", laptop)
+
+        w.view.locator(f'#units button[data-session="{ORCHESTRATOR}"] .name').click()
+        until(lambda: w.current() == ORCHESTRATOR, "pc's unit")
+        w.settle()
+        check_in_hub("pc", "", pc, pc_md_id)
+
+        w.view.locator(f'#units button[data-session="{PEER}"] .name').click()
+        until(lambda: w.current() == lap.key, "laptop's unit")
+        w.settle()
+        check_in_hub("laptop", "/h/laptop", laptop, lap_md_id)
 
 
 # ---- running them

@@ -33,7 +33,7 @@ BATCH_CHARS = 300_000  # digest text one read-fresh reader reads
 FIRST_WEEKS = 8  # how far back a repo retro's first run reads, given no --since; --first-weeks overrides it
 REPORT_PATH = f"{qualified.RETRO}/report.md"  # in the agent repo, which synthesis writes
 MODEL_RUNS = HERE.parent / "model-runs" / "model-runs"
-TAKE_UPS = "take-ups.json"  # in the run directory: the tickets synthesis asks the run to file for max's take-ups
+TAKE_UPS = "take-ups.json"  # in the run directory: the tickets synthesis asks the run to file for the user's take-ups
 PROBE = HERE / "probe.py"
 REPLAY = HERE / "replay.py"
 READ_MESSAGES = HERE / "read_messages.py"
@@ -256,7 +256,7 @@ def pack(prefix: str, digests: list[str], size: Callable[[str], int]) -> list[di
 
 def earlier_reports(current: str, comments: str, runs: Mapping[datetime, str]) -> dict[str, str]:
     """`previous/`, by file name: the report as it stands now, where there is one, verdicts since the
-    last run included, with max's open `comments` on its page, and the reports of earlier `runs`,
+    last run included, with the user's open `comments` on its page, and the reports of earlier `runs`,
     each named for the end of its period."""
     return {**({"current.md": current, "comments.md": comments} if current else {}),
             **{f"{dirname(until)}.md": report for until, report in runs.items()}}
@@ -340,12 +340,12 @@ def prompt_values(kind: Kind, terms: Terms, run: Path, agent: Path, repos: list[
                 probe=f"{PROBE} {run}", replay=f"{REPLAY} {run}",
                 kind=kind.name, agent=str(agent), repos="\n".join(f"- {r}" for r in repos),
                 code="\n".join(f"- {r}" for r in code_of(kind, repos)),
-                sessions="every interactive session of max's, from every profile on this host" if kind is WORKFLOW
-                         else "max's interactive sessions that worked in its repos, listed below",
+                sessions="every interactive session of the user's, from every profile on this host" if kind is WORKFLOW
+                         else "the user's interactive sessions that worked in its repos, listed below",
                 sample=f"about {retro_collect.SAMPLE_SIZE} older sessions that started "
                        f"{retro_collect.SAMPLE_WINDOW[0].days // 7} to {retro_collect.SAMPLE_WINDOW[1].days // 7} "
                        f"weeks before the period's end",
-                focus=f'max named a focus for this run: "{terms.focus}".' if terms.focus else "max named no focus for this run.")
+                focus=f'The user named a focus for this run: "{terms.focus}".' if terms.focus else "The user named no focus for this run.")
 
 
 def stage_prompt(stage: Stage, template: str, readers: str, values: Mapping[str, str]) -> str:
@@ -372,9 +372,9 @@ def picked_up(left: Path | None, host: str, resume: Path | None, since: datetime
 
 
 def isolated_host(account: str, targets: str, status: int, listing: str) -> str:
-    """The host for a worker on `account` that keeps it from max's own files: the first such one of `listing`, what
+    """The host for a worker on `account` that keeps it from the user's own files: the first such one of `listing`, what
     `hosts place` printed, best first, as it exited `status`; empty where none is free now. Exits where none ever will be."""
-    # `hosts place` offers max's own user on this host for any account, so its answer never refuses one no worker has.
+    # `hosts place` offers the user's own login on this host for any account, so its answer never refuses one no worker has.
     if account not in {target["account"] for target in json.loads(targets)}:
         raise SystemExit(f"no worker host is on the account {account or 'an empty --place names'}")
     if status not in (0, 3):
@@ -488,12 +488,12 @@ def uncommitted(e: Exception) -> str:
     return f"its page failed ({failure(e)})"
 
 
-# ── max's take-ups ───────────────────────────────────────────────────────────
+# ── the user's take-ups ──────────────────────────────────────────────────────
 
 
 @dataclass(frozen=True)
 class TakeUp:
-    """A ticket synthesis files for a comment of max's that took an entry up, as `take-ups.json` holds it."""
+    """A ticket synthesis files for a comment of the user's that took an entry up, as `take-ups.json` holds it."""
     entry: str
     comment: str
     slug: str
@@ -510,7 +510,7 @@ def take_ups(text: str) -> list[TakeUp]:
 
 def take_up_problems(read: Read) -> list[str]:
     """Where synthesis's take-ups and its report disagree: each take-up answers an open comment of
-    max's and names an entry whose State is taken up as its ticket; no entry is left to take up; and
+    the user's and names an entry whose State is taken up as its ticket; no entry is left to take up; and
     the run's changes name every open comment, as a ruling or as context."""
     try:
         asked = take_ups(read(TAKE_UPS) or "")
@@ -522,7 +522,7 @@ def take_up_problems(read: Read) -> list[str]:
     left = {e.id: m[1] for e in (report_page.load(current)[4] if current else [])
             if (m := re.search(r"\bto take up, (C\d+)", e.state))}
     states = {e.id: e.state for e in report_page.load(read("report.md") or "")[4] if e.id}
-    problems = [f"{t.slug} answers {t.comment}, which is no open comment of max's" for t in asked
+    problems = [f"{t.slug} answers {t.comment}, which is no open comment of the user's" for t in asked
                 if t.comment not in open_ids and left.get(t.entry) != t.comment]
     problems += [f"{t.entry}'s State does not say `taken up as {t.slug}`" for t in asked
                  if f"taken up as {t.slug}" not in states.get(t.entry, "")]
@@ -542,18 +542,18 @@ class Filing:
 
 
 def filing(t: TakeUp, comments: list[dict], ticket: str, until: datetime) -> Filing | str:
-    """The ticket a take-up files, its brief opening on the entry, the report and max's comment; or
+    """The ticket a take-up files, its brief opening on the entry, the report and the user's comment; or
     why it cannot be filed, "" where `ticket`, the text of the one its slug names, was filed for the
     same entry and comment and stays as it is. `comments` are those the report's page holds."""
     if not (comment := next((c for c in reversed(comments) if c["id"] == t.comment), None)):
         return f"{t.slug} takes up {t.comment}, which the page's comments do not hold"
-    took = f"which max took up in his comment {t.comment} on its page"
+    took = f"which the user took up in their comment {t.comment} on its page"
     if re.search(rf"^From the retro's {t.entry}, .*, {took}", ticket, flags=re.M):
         return ""  # filed by an earlier run that failed to commit, or an earlier attempt at this one
     quoted = "\n".join(f"> {line}".rstrip() for line in comment["text"].splitlines())
     opening = f"From the retro's {t.entry}, `{REPORT_PATH}` of {until.date()}, {took}, {comment['at'][:10]}:\n\n{quoted}"
     return Filing([t.slug, "--status", "open", "--priority", str(t.priority), "--size", t.size, "--title", t.title,
-                   "--message", f"file {t.slug}: max took up the retro's {t.entry} in {t.comment}"],
+                   "--message", f"file {t.slug}: the user took up the retro's {t.entry} in {t.comment}"],
                   f"{opening}\n\n{t.brief.strip()}\n", "".join(f"- [ ] {c}\n" for c in t.criteria))
 
 
@@ -563,7 +563,7 @@ def filed(asked: Sequence[TakeUp]) -> str:
 
 def delegation(asked: Sequence[TakeUp], kind: Kind, repo: Path, agent: Path) -> str:
     """What the hypervisor is told of the tickets a run filed."""
-    return (f"The {kind.name} of {repo} filed tickets in {agent / 'tickets'}, each open since max's comment on the "
+    return (f"The {kind.name} of {repo} filed tickets in {agent / 'tickets'}, each open since the user's comment on the "
             f"report's page took its entry up: {filed(asked)}. Delegate each to an orchestrator of {repo}, which dispatches it.")
 
 

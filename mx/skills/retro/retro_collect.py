@@ -3,20 +3,20 @@ every git work tree: `retro_run.py`'s collect stage. What it writes there:
 
 - `sessions/<id>.md`: a digest of every interactive session with an entry in the period, from
   every home given (`base_harness.recording_homes`), holding the period's days alone; in a repo retro, of those
-  alone that worked in the repos its tracker plans (`Worked`). A digest keeps max's messages
+  alone that worked in the repos its tracker plans (`Worked`). A digest keeps the user's messages
   verbatim, pasted text clipped; every tool call's input, error and denial in full, and which calls
   the auto mode classifier allowed; the model's text; and the session page's turn records. It
   keeps no tool output. Beside them it marks interrupts, rewinds, messages queued while the agent
   worked, hook send-backs, context compactions and how long each turn took.
 - `sample/<id>.md`: digests of about 20 older sessions, from two to eight weeks before the end
-  of the period, drawn at random, weighted to sessions with more of max's messages; in a repo
+  of the period, drawn at random, weighted to sessions with more of the user's messages; in a repo
   retro, from those that worked in its repos.
-- `sessions.jsonl`: one row per digest above: id, profile, project, start, end, max's messages,
+- `sessions.jsonl`: one row per digest above: id, profile, project, start, end, the user's messages,
   and which of the two it is in.
 - `git/<repo>.md` for each repo: its commits in the period with their messages, its reverts,
   and, where the repo holds an agent repo, the tickets filed, every status change, the tickets
   deleted, and the worker reports committed in the period; and `versions.md`.
-- `todo/<repo>/<file>`: each repo's TODO files, where max jots quick thoughts, ideas and
+- `todo/<repo>/<file>`: each repo's TODO files, where the user jots quick thoughts, ideas and
   priorities, mostly gitignored, as they stand at collect time: every file at the repo's root
   named `TODO` or `todos`, in any case and with or without an extension.
 - `proposed.md` and `in-flight.md`, given an agent repo: its commit at collect time and the slugs
@@ -28,9 +28,9 @@ every git work tree: `retro_run.py`'s collect stage. What it writes there:
   `auto-mode.failed` saying why there is none.
 - `touched.md`: the files the period's commits touched in the repos whose code the lens pass
   reads.
-- `prompting/`, how max prompted in the last month: each session's conversation, his messages and, between them, the
-  agent's first and last text, in `batches.json`'s batches; `messages.jsonl`, each message of his with what stood around
-  it; `answers.json`, his answers to the session page's questions; and `readings.jsonl`, what the last run's models said of
+- `prompting/`, how the user prompted in the last month: each session's conversation, their messages and, between them, the
+  agent's first and last text, in `batches.json`'s batches; `messages.jsonl`, each message of theirs with what stood around
+  it; `answers.json`, their answers to the session page's questions; and `readings.jsonl`, what the last run's models said of
   the messages, so that none is read twice.
 
 Digests are cached per session in the cache directory and digested again only once the
@@ -67,7 +67,7 @@ from history import Repo, first_parents  # noqa: E402
 
 SAMPLE_SIZE = 20
 SAMPLE_WINDOW = (timedelta(weeks=2), timedelta(weeks=8))  # how far before the period's end
-PASTE_CLIP = 600  # pasted text in a message of max's
+PASTE_CLIP = 600  # pasted text in a message of the user's
 REPLY_CLIP = 1200  # the agent's text in a conversation of the prompting stage's
 # A denial in a transcript that predates `toolDenialKind`: the harness's own wordings, not a shell's "Permission denied".
 DENIAL = re.compile(r"^(Permission to use \S+ has been denied|The user doesn't want to proceed)")
@@ -77,7 +77,7 @@ NAMED_PATH = re.compile(r"(?<![\w.~/$-])~?/[^\s\"'`;|&<>(){}\[\],]*")
 # A tool input's field that holds a path and nothing else, or a list of them, by its name: `file_path`, `paths`, `cwd`.
 PATH_FIELD = re.compile(r"(paths?|files?|cwd|dir|directory)$", re.I)
 PASTED = re.compile(r"(<pasted_content\b[^>]*>)(.*?)(</pasted_content>)", re.S)
-TODO_FILE = re.compile(r"todos?(\.\w+)?", re.I)  # a file name of max's TODO files at a repo's root
+TODO_FILE = re.compile(r"todos?(\.\w+)?", re.I)  # a file name of the user's TODO files at a repo's root
 IN_FLIGHT = tuple(s for s in tracker.STATUSES if s not in ("proposed", "done"))  # ruled on, not done yet
 
 
@@ -88,7 +88,7 @@ def collect_sessions(since: datetime, until: datetime, run: Path, cache: Path, h
                      repos: list[Path], sample_seed: int | None = None, agent: Path | None = None,
                      worked: Worked | None = None, unprompted: Sequence[Path] = ()) -> None:
     """The digests, the git records, the versions and the tickets, written into `run`: of every
-    session, or of the sessions alone that worked where `worked` says. What it writes of how max prompts leaves
+    session, or of the sessions alone that worked where `worked` says. What it writes of how the user prompts leaves
     out the sessions of the `unprompted` directories, each a project's, one above it, or one of `homes`."""
     digests = interactive_digests(homes, cache, repos, min(since, until - SAMPLE_WINDOW[1]))
     period, older = chosen(digests, since, until, worked)
@@ -136,7 +136,7 @@ def read_for_prompting(digests: list[Digest], homes: Sequence[Path], left_out: S
 
 
 def write_prompting(run: Path, until: datetime, digests: list[Digest]) -> None:
-    """`prompting/`, of the month's sessions, and what the last run that read his messages kept of their readings."""
+    """`prompting/`, of the month's sessions, and what the last run that read their messages kept of their readings."""
     since = until - prompting.READ
     shutil.rmtree(run / "prompting", ignore_errors=True)  # a run again into the same directory replaces them
     (run / "prompting").mkdir()
@@ -395,7 +395,7 @@ def worktrees(repo: Path) -> list[Path]:
 
 
 def weighted_sample(digests: list[Digest], k: int, rng: random.Random) -> list[Digest]:
-    """`k` digests drawn without replacement, each with odds proportional to max's messages in
+    """`k` digests drawn without replacement, each with odds proportional to the user's messages in
     it (Efraimidis and Spirakis' keys)."""
     keyed = [(rng.random() ** (1 / d.messages), d) for d in digests if d.messages > 0]
     return [d for _, d in sorted(keyed, key=lambda kd: kd[0], reverse=True)[:k]]
@@ -420,7 +420,7 @@ class Digest:
     paths: dict[str, list[str]] = field(default_factory=dict)  # day: the working directories and the paths its tool calls named
     page_at: int = 0  # where in `text` the days end and the session page's records begin
     talk: list[list[str]] = field(default_factory=list)  # the conversation alone (`prompting.Talk`), of the agent's texts between two messages the first and the last
-    answers: list[dict] = field(default_factory=list)  # what max answered to the session page's questions with options (`answered`)
+    answers: list[dict] = field(default_factory=list)  # what the user answered to the session page's questions with options (`answered`)
 
     def since(self, start: datetime) -> str:
         """The digest from the day `start` falls on: its header, a line naming the days before,
@@ -482,7 +482,7 @@ class _Inline:
         return map(f, *items)
 
 
-CACHE_FORMAT = 14  # raised when what a cached digest holds changes, so every cached digest is redone
+CACHE_FORMAT = 15  # raised when what a cached digest holds changes, so every cached digest is redone
 
 
 def cache_key(transcript: Path, records: list[Path]) -> list:
@@ -522,9 +522,9 @@ def digest(session: Session, records: list[Path]) -> Digest | None:
 
 
 def answered(entries: list[dict], records: list[Path]) -> list[dict]:
-    """What max answered to each question with options that a turn's record asks: when, the question, his words and which of
-    `prompting.KINDS` they are. His words are the first line of his that names the question after it was asked, a
-    "wait what" too, else what a later record says he answered."""
+    """What the user answered to each question with options that a turn's record asks: when, the question, their words and which of
+    `prompting.KINDS` they are. Their words are the first line of theirs that names the question after it was asked, a
+    "wait what" too, else what a later record says they answered."""
     turns = []
     for record in records:
         try:
@@ -626,8 +626,8 @@ def digest_of(sid: str, profile: str, title: str, entries: list[dict], records: 
                 put(at, f"! HOOK → agent: {flatten(a.get('content'))}")
             elif a.get("type") == "queued_command" and a.get("commandMode", "prompt") == "prompt" and "peers" not in e and (t := said(a.get("prompt"))):
                 messages += 1
-                put(at, f"MAX (queued while the agent worked): {t}")
-                says(at, "MAX (queued while the agent worked)", t)
+                put(at, f"USER (queued while the agent worked): {t}")
+                says(at, "USER (queued while the agent worked)", t)
         elif kind == "user" and session_page.prompted(e):
             content = e.get("message", {}).get("content")
             for block in content if isinstance(content, list) else []:
@@ -646,17 +646,17 @@ def digest_of(sid: str, profile: str, title: str, entries: list[dict], records: 
                 continue
             text = flat(content)
             if text.lstrip().startswith("[Request interrupted"):
-                put(at, "MAX INTERRUPTED")
-                says(at, "MAX INTERRUPTED", "")
+                put(at, "USER INTERRUPTED")
+                says(at, "USER INTERRUPTED", "")
                 continue
             if not (t := said(content)):
                 continue
             messages += 1
-            tag = "MAX"
+            tag = "USER"
             if parent := e.get("parentUuid"):
                 parents[parent] += 1
                 if parents[parent] > 1:
-                    tag = "MAX REWOUND and re-sent (the agent's turn after the first send was abandoned)"
+                    tag = "USER REWOUND and re-sent (the agent's turn after the first send was abandoned)"
             put(at, f"{tag}: {t}")
             says(at, tag, t)
 
@@ -665,7 +665,7 @@ def digest_of(sid: str, profile: str, title: str, entries: list[dict], records: 
     start, end = min(times), max(times)
     head = [f"# session {sid}", f"title: {title or '-'}",
             f"project: {cwd or '-'}", f"profile: {profile}",
-            f"from {stamp(start)} to {stamp(end)}, {messages} messages of max's",
+            f"from {stamp(start)} to {stamp(end)}, {messages} messages of the user's",
             f"models: {', '.join(models) or '-'}", f"claude code: {', '.join(versions) or '-'}"]
     page = [f"\n## Session page: {name}\n\n{record.strip()}" for name, record in records.items()]
     text = "\n".join(head + lines + page) + "\n" if interactive else ""  # only interactive sessions are read
@@ -693,7 +693,7 @@ def named_paths(value: object, field: str = "") -> Iterable[str]:
 
 
 def said(content: object) -> str:
-    """A prompt of max's as the session page reads it, each pasted block clipped first; empty for
+    """A prompt of the user's as the session page reads it, each pasted block clipped first; empty for
     what the base harness writes as the user."""
     pasted = PASTED.sub(lambda m: m.group(1) + clip(m.group(2), PASTE_CLIP) + m.group(3), flat(content))
     if not (text := session_page.message_text(pasted)):

@@ -11,7 +11,7 @@ Run by hand on such a repo, the scan works in `report.md`:
 
 1. Before the scan, read the report's candidates of the architecture code lens and its Dismissed section.
 2. In step 2, enter the scan's candidates under the next ids, holding to the rules on ids and dismissals in [`../retro/REPORT.md`](../retro/REPORT.md).
-3. In step 4, write each ruling the grilling gets on a candidate into the report, as that file's max's verdicts section says.
+3. In step 4, write each ruling the grilling gets on a candidate into the report, as that file's the user's verdicts section says.
 
 Elsewhere, step 2 writes `candidates.md` to the work's show directory, slug `architecture-review-<date>`, and the page step 3 builds from it goes beside it.
 

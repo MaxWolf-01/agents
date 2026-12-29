@@ -524,6 +524,16 @@ def test_asking_for_the_web_adds_the_two_web_tools_and_nothing_else(tmp_path: Pa
     assert {"WebSearch", "WebFetch"} <= listed(tmp_path, "--web")["--allowedTools"], "it holds a run by itself"
 
 
+def test_a_run_may_write_where_its_writes_reach_through_a_symlink(tmp_path: Path) -> None:
+    """Claude Code matches a write against the real path, so the rule names it beside the linked one."""
+    (tmp_path / "real" / "out").mkdir(parents=True)
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / ".local").symlink_to(tmp_path / "real")
+    linked = str(tmp_path / "home" / ".local" / "out")
+    held = listed(tmp_path, "--writes", linked, "--command", "date")
+    assert {f"Edit(/{linked}/**)", f"Edit(/{tmp_path / 'real' / 'out'}/**)"} <= held["--allowedTools"]
+
+
 def test_a_run_held_to_commands_has_the_tools_it_asked_for_and_no_other(tmp_path: Path) -> None:
     held = listed(tmp_path, "--command", "date", "--refuse", "date -s *")
     assert held["--tools"] == {"Read", "Grep", "Glob", "Bash"}

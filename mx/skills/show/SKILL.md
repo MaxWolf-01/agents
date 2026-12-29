@@ -1,17 +1,17 @@
 ---
 name: show
-description: "Show, don't tell, and the house style: the artifacts that make a thing visible (a figure, a diagram, a demo, an explainer page), and the default look of anything of max's that renders (palette, type, how a UI behaves, parts, the Tailwind mapping). Load before building, styling or editing any UI, page, app, tool, board, report, figure or HTML artefact of max's; when writing a ticket's Decisions or an ADR; when work lands for the user's ruling; when a research finding goes to the user; when a turn changes something the user looks at or explains how something works or fits; when someone asks for a demo, the house style, the palette, or a look like mwolf.dev; or when another skill needs an artifact."
+description: "Show, don't tell, and the house style: the artifacts that make a thing visible (a figure, a diagram, a demo, an explainer page), and the default look of anything of the user's that renders (palette, type, how a UI behaves, parts, the Tailwind mapping). Load before building, styling or editing any UI, page, app, tool, board, report, figure or HTML artefact of the user's; when writing a ticket's Decisions or an ADR; when work lands for the user's ruling; when a research finding goes to the user; when a turn changes something the user looks at or explains how something works or fits; when someone asks for a demo, the house style, the palette, or a look like mwolf.dev; or when another skill needs an artifact."
 ---
 
 # Show
 
-A thing is understood in front of a render: the reader sees what it is and what it does, whether ruling on it, grilling it, reviewing it or learning how it works. Anything of max's that renders, an explanation or a tool, wears the house style unless it has a reason to look otherwise.
+A thing is understood in front of a render: the reader sees what it is and what it does, whether ruling on it, grilling it, reviewing it or learning how it works. Anything of the user's that renders, an explanation or a tool, wears the house style unless it has a reason to look otherwise.
 
 ## The file for the job
 
 | Job | Open |
 | --- | --- |
-| Style or build any page, app, tool, board or report of max's: palette, type, habits, how a UI behaves | [`house-style/SKILL.md`](house-style/SKILL.md), then its `PARTS.md` for how each part looks |
+| Style or build any page, app, tool, board or report of the user's: palette, type, habits, how a UI behaves | [`house-style/SKILL.md`](house-style/SKILL.md), then its `PARTS.md` for how each part looks |
 | Decide what to show a reader: the level, the form and the medium for the thing's shape | [`WHAT-TO-SHOW.md`](WHAT-TO-SHOW.md) |
 | A figure whose coordinates you place | [`SVG-FIGURES.md`](SVG-FIGURES.md), worn as [`house-style/FIGURES.md`](house-style/FIGURES.md) says |
 | A diagram whose layout is solved for you (Mermaid) | [`mermaid/SKILL.md`](mermaid/SKILL.md) |

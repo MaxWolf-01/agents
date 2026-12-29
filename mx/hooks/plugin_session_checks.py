@@ -44,7 +44,7 @@ def job_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, awaited: Call
 def claude_p(prompt: str, env: dict, cwd: Path,
              mode: str = "bypassPermissions") -> tuple[list[str], list[tuple[int, str]]]:
     """A `claude -p` session on this checkout's mx plugin and the env of the user settings (claude/settings.json), as
-    a session max starts has them: its transcript's lines, and each tool result with the line it is on."""
+    a session the user starts has them: its transcript's lines, and each tool result with the line it is on."""
     session = str(uuid.uuid4())
     ran = subprocess.run(
         ["claude", "-p", "--setting-sources", "", "--strict-mcp-config", "--plugin-dir", str(MX),

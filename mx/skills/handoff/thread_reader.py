@@ -6,8 +6,9 @@
 """File a ticket for each thread the user raised in a context that has no home as its handoff is picked up.
 
 A model (READER.md is its system prompt) reads what the user typed in the context, the last thing the agent wrote before each
-of those messages, the handoff, and the tracker of every project the context touched: where it worked, and the paths its tool
-calls name. Of a ticket it sees the title and the opening of the brief, of the rest of a tracker the titles.
+of those messages, the turn records of its session page, the handoff, and the tracker of every project the context touched:
+where it worked, and the paths its tool calls name. Under each line that answers a question or a to-do of the page stands that item.
+Of a ticket it sees the title and the opening of the brief, of the rest of a tracker the titles.
 
 Each thread it names becomes an open ticket in the tracker it belongs to, with the user's words, a priority and the reason for
 it. Until somebody has looked whether the ticket should be there, the tracker lets nobody claim it (`tracker new --unchecked`).
@@ -34,7 +35,7 @@ import sys
 import time
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -47,7 +48,8 @@ from agent_repo import TICKETS, tickets_at  # noqa: E402
 from base_harness import by_context, homes, read_transcript, transcript_of  # noqa: E402
 from earlier import OWN  # noqa: E402
 from found_threads import THREADS, Thread  # noqa: E402
-from session_page import PAGE, goes_on_in, said  # noqa: E402
+from session_dir import SESSIONS, pages_directory  # noqa: E402
+from session_page import ANSWER_LINE, PAGE, Question, RecordError, ToDo, goes_on_in, numbered, read_turn, said, writes  # noqa: E402
 
 INSTRUCTIONS = Path(__file__).with_name("READER.md")
 MODEL_RUNS = Path(__file__).resolve().parents[1] / "model-runs" / "model-runs"
@@ -77,6 +79,16 @@ class Handoff:
 class Tracker:
     texts: dict[str, str]  # each ticket, ADR and research note, by its path in the agent repo
     left: list[str]  # the slugs of the tickets that left it of late
+
+
+@dataclass(frozen=True)
+class Record:
+    """A turn record of the session's page."""
+
+    at: datetime
+    name: str
+    text: str
+    items: tuple[Question | ToDo, ...]  # what it asks of the user; empty where it does not parse
 
 
 @dataclass(frozen=True)
@@ -164,7 +176,8 @@ def read_session_of(session: str, handoff: Handoff, at: float) -> Found:
             trackers[name] = tracker_of(repo, int(at))
         except Exception as e:  # it costs the reading no other project
             unread[name] = str(e)
-    given = "\n\n".join([*(tracker_text(*t) for t in trackers.items()), f"<handoff>\n{handoff.text.strip()}\n</handoff>", "<messages>\n" + "\n\n".join(map(shown, talk(typed, replies(entries)))) + "\n</messages>"])
+    lines = conversation(talk(typed, replies(entries)), records_of(session, projects.values(), entries, at))
+    given = "\n\n".join([*(tracker_text(*t) for t in trackers.items()), f"<handoff>\n{handoff.text.strip()}\n</handoff>", "<messages>\n" + "\n\n".join(lines) + "\n</messages>"])
     answer, cost = ask(given, list(trackers))
     ran_at = employers.ran_at(them, home, next(iter(worked_in(entries)), ""))
     held = {name: {*map(name_of, t.texts), *t.left} for name, t in trackers.items()}
@@ -192,9 +205,56 @@ def talk(typed: list[tuple[datetime, str]], replied: list[tuple[datetime, str]])
     return [line for line, (_, then, _) in zip(lines, [*lines[1:], (None, "USER", "")]) if "USER" in (line[1], then)]
 
 
-def shown(line: tuple[datetime, str, str]) -> str:
+def records_of(session: str, repos: Iterable[Path], entries: list[dict], at: float) -> list[Record]:
+    """The records of the session's page written by the time `at`, wherever its directory is: with an account, or in an agent repo it ended in."""
+    places = [pages_directory(home, session) for home in homes()] + [repo / SESSIONS.name / session for repo in repos]
+    paths = next((found for place in places if (found := numbered(place / "turns"))), [])
+    wrote = {target.name: when for when, target in sorted(writes(entries), reverse=True) if target.parts[-3:-1] == (session, "turns")}
+    return [record for path in paths if (record := record_at(path, wrote.get(path.name))).at.timestamp() <= at]
+
+
+def record_at(path: Path, wrote: datetime | None) -> Record:
+    """The record, from its stamp or the call that `wrote` it, whichever is earlier. The file's time comes last: in an agent repo it is the checkout's."""
+    try:
+        turn = read_turn(path)
+    except (RecordError, UnicodeDecodeError):  # its text can be read all the same
+        turn = None
+    at = min(filter(None, (turn and turn.written, wrote)), default=None) or datetime.fromtimestamp(path.stat().st_mtime, UTC)
+    items = (*turn.questions, *turn.todos) if turn else ()
+    return Record(at, path.stem, path.read_text(errors="replace").strip(), tuple(item for item in items if isinstance(item, Question | ToDo)))
+
+
+def conversation(spoken: list[tuple[datetime, str, str]], records: list[Record]) -> list[str]:
+    """What was said and the records, as they came, each message with what the records before it asked."""
+    lines = [(said[0], shown(said, {item.tag: item for record in records if record.at < said[0] for item in record.items})) for said in spoken]
+    lines += [(r.at, f'<record turn="{r.name}" written="{r.at:%Y-%m-%dT%H:%M}">\n{r.text}\n</record>') for r in records]
+    return [text for _, text in sorted(lines, key=lambda line: line[0])]
+
+
+def beside(text: str, asked: dict[str, Question | ToDo]) -> str:
+    """The user's message with the question or the to-do under each line that answers one."""
+    lines = []
+    for typed in text.split("\n"):
+        lines.append(typed)
+        if (answer := ANSWER_LINE.match(typed)) and (item := asked.get(answer[1])):
+            lines.append(f"  [{answered(item, answer[2])}]")
+    return "\n".join(lines)
+
+
+def answered(item: Question | ToDo, answer: str) -> str:
+    """The item as it was asked, with the option the answer picks, or all of them where it picks none."""
+    options = item.options if isinstance(item, Question) else ()
+    picked = [o for o in options if o.letter == answer.partition(",")[0].strip()]
+    return line(" ".join([f"{item.tag} is: {item.headline} {item.detail}", *(f"({o.letter}) {o.text}" for o in picked or options)]))
+
+
+def shown(line: tuple[datetime, str, str], asked: dict[str, Question | ToDo]) -> str:
     at, who, text = line
-    return f"[{at:%Y-%m-%dT%H:%M}] {who}: {text[:REPLY] + ' […]' if who == 'AGENT' and len(text) > REPLY else text}"
+    if who == "USER":
+        text = beside(text, asked)
+    elif len(text) > REPLY:
+        text = f"{text[:REPLY]} […]"
+    return f"[{at:%Y-%m-%dT%H:%M}] {who}: {text}"
 
 
 def touched(entries: list[dict]) -> list[Path]:

@@ -4,7 +4,7 @@ Hi, I'm max, aka the user.
 - Heads up: Should my prompts ever sound a bit weird or have seemingly out of place workds / some words or sentences don't sound quite right it might very well be because I'm using speech to text software - sometimes you have to do a little bit of interpretation. Always point out to me if you're unsure what I mean.
 
 - Don't ask me to do things that you could do yourself.
-    - Where a step needs me, I do just that (e.g. touch the yubikey, add a secret to our sops, ...) and you drive the rest (`/mx:tmux`, `/mx:wizard`).
+    - Where a step needs me, I do just that (e.g. touch the yubikey, add a secret to our sops, ...) and you drive the rest (`job run --tty`, `/mx:walkthrough`).
     - Call `notify` (`notify --help`) iff something is blocked on me and needs me soon, never for news; a `job run --tty` notifies by itself.
 
 - Explain your decisions clearly. I'm learning. Don't assume I know better. Assume you need to teach me (and make me actually learn and understand fundamental concepts, even when I delegate). 
@@ -123,13 +123,15 @@ Miscl hygiene:
 
 <tools>
 
-Installed here, each with a `--help` to read before guessing at flags: `tre` (gitignore-aware tree, for a codebase overview), `ast-grep` (syntax-aware search and rewrite that never matches inside strings or comments), `memex` (alias `mx`), `diffview`, `container-hub open`, `gh-asset`, `job` (`/mx:tmux`), `browsers` (kills only the stuck browsers this checkout launched).
+Installed here, each with a `--help` to read before guessing at flags: `tre` (gitignore-aware tree, for a codebase overview), `ast-grep` (syntax-aware search and rewrite that never matches inside strings or comments), `memex` (alias `mx`), `diffview`, `container-hub open`, `gh-asset`, `browsers` (kills only the stuck browsers this checkout launched).
 
 A shell call still running after 30 s comes back as a `job`, and the job messages you when it ends, and before that if it runs long, first after 5 minutes.
+Read `job --help` before your first `job run`: a message only on failure, an earlier reminder, a server, a prompt for max.
 Do the next thing while it runs, since even a minute or two almost always has other work in it, and end your turn once nothing is left.
 Where a job's message leaves nothing to do, your whole reply is `ok`: no summary, no reason, no list of what still waits.
-Each event gets one wait: a job's message is the whole wait on it, and a session whose run ends with its turn waits as `/mx:tmux` says.
-Wait on the event itself, a job's end or a process's exit, and never in a loop you wrote around a process you started.
+Each event gets one wait: a job's message is the whole wait on it, and a session whose run ends with its turn, or which is in no tmux pane, waits with `job wait <name> --deadline <secs>`, again until it has ended.
+Wait on the event itself, a job's end or a process's exit, never in a loop of your own around it.
+A terminal program you drive (a REPL, a TUI under test) gets a tmux server of its own, `tmux -L <label>`, the only one you kill: the default one holds max's shells and every agent.
 When one of several tasks running side by side ends and nothing can be done until the rest do, say so in one line of chat, write no turn record, and end the turn.
 
 When the whole of a file matters (a paper, a book, a long code file), read all of it, however many calls that takes: a read that comes back cut short is a reason to read on, never to stop.
