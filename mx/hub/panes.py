@@ -203,6 +203,7 @@ class Panes:
         if code != 200:
             return code, answer
         key = str(body["unit"])
+        self.front_end.killed.drop_killed(key)
         entry = self.sources.registry().get(key) if key != LOOSE else None
         if not entry:
             return 200, {"ok": True, "closed": []}

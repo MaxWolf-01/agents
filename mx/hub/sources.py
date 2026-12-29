@@ -237,6 +237,15 @@ class Sources:
             found[s.id] = {**entry, "processes": [*found.get(s.id, {}).get("processes", []), entry]}
         return found
 
+    def killed_sessions(self, memo: Memo) -> dict[str, dict]:
+        """The killed sessions of this host that a front end shows, by their ids."""
+        return memo.once("killed", lambda: {record["id"]: record for record in self.front_end.killed.killed_sessions() if record["harness"] in self.front_end.SHOWN})
+
+    def killed(self, session: str, memo: Memo) -> dict | None:
+        """What a killed session's unit shows of its end: a reader of its own, so that a death has that session's unit read again alone."""
+        record = memo.once(("killed", session), lambda: self.killed_sessions(memo).get(session))
+        return record and {"at": record["at"], "cause": record["cause"]}
+
     def transcript(self, session: str, memo: Memo) -> Path | None:
         """A session's transcript, where there still is one."""
         if session in self.transcripts and self.disk.stamp(self.transcripts[session]) is None:  # cleaned away, or moved to another account

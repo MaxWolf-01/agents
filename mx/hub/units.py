@@ -40,7 +40,7 @@ UNHEARD, AHEAD, ASKED = "unheard", "ahead", "asked"
 
 KEEP_EVERY = 60.0
 """Seconds from one write of the last read to --state to the next, at least."""
-READ_VERSION = 1
+READ_VERSION = 2
 """The shape of the last read as --state keeps it; one kept in another is let go. A field of a unit's row that comes,
 goes or changes its meaning makes another."""
 
@@ -51,9 +51,9 @@ ROW = ("context", "visited", "needs_you", "agent_opened_at")
 """What a unit's row of the rail's index holds that a numbers event carries whole, for the tab to lay over the index
 it holds: what the statusline's numbers and a visit change, and nothing else of the index does."""
 
-REGISTRY, STATUSLINES, UNITS = ("registry",), ("statusline",), ("units",)
+REGISTRY, KILLED, STATUSLINES, UNITS = ("registry",), ("killed",), ("statusline",), ("units",)
 SPENDER, HOURS, PURPOSES, JUDGED, PLANS = ("spender",), ("agent-hours",), ("purposes",), ("judged",), ("plans",)
-"""The readers that are no unit, beside JOBS: the session registry, the statusline inputs and the names of the units'
+"""The readers that are no unit, beside JOBS: the session registry, the killed sessions, the statusline inputs and the names of the units'
 state files, which the units share, the quota spender's state, the agent hours, what they were for, the queue's
 judgments and the declared plans. Every other reader of a read of the hub is a unit, by its key."""
 
@@ -144,6 +144,7 @@ class Units:
         if data is None:
             return None
         session = data.get("session")
+        killed = self.sources.killed(session, memo) if session and session not in live else None
         kept = [m for m in data["members"] if self.stays(m)]
         tracker, gone = self.unit_tracker(kept, session, memo)
         committed = [s for s in self.sources.session_tickets(tracker.agent, session, memo) if s in tracker.tickets] if tracker and session else []
@@ -160,10 +161,11 @@ class Units:
                 roots = data.setdefault("roots", {})
                 # a tree once known and no longer in its tracker is retired; a tracker that refuses to read retires nothing.
                 # The loose pages belong to no session's tree, and go only once every one of them is deleted. A running
-                # session that has opened no page has its stand-in alone until it renders its page, and stays while it runs.
+                # session that has opened no page has its stand-in alone until it renders its page, and stays while it runs,
+                # and once killed for as long as it is listed so.
                 known = roots.get(str(tracker.root)) if tracker else None
                 retired = session and (gone or (tracker and known and not tree and known not in tracker.tickets))
-                if retired or not (session in live or [m for m in kept if not stand_in(m)]):
+                if retired or not (session in live or killed or [m for m in kept if not stand_in(m)]):
                     self.kept.state_file(key).unlink(missing_ok=True)
                     self.kept.under_way_file("draft", key).unlink(missing_ok=True)
                     return None
@@ -211,7 +213,7 @@ class Units:
         dismissed = bool(data.get("dismissed")) and data["dismissed"] >= (prompted or 0)
         return {"unit": key, "session": session, "account": account, "title": title,
                 "tree": tree, "repo": tracker.repo if tracker else "",
-                "state": state, **self.in_registry(session, entry, tracker.repo if tracker else ""),
+                "state": state, "killed": killed, **self.in_registry(session, entry, tracker.repo if tracker else ""),
                 "last": last, "number": None,
                 "dismissed": dismissed, "unlisted": dismissed and bool(data.get("unlisted")),
                 "pinned": data.get("pinned"), "started": data.get("started") or 0, "prompted": prompted,
@@ -458,7 +460,8 @@ class Units:
         status = entry["status"] if entry else "ended"
         state = "idle" if status in ("background", "starting") else status
         same, quiet = state == row["state"], status not in RUNNING  # quiet: no run of its own is left, which no transcript need say
-        return {**row, **self.in_registry(row["session"], entry, row["repo"]), "state": state, "account": entry["account"] if entry else row["account"],
+        return {**row, **self.in_registry(row["session"], entry, row["repo"]), "state": state, "killed": None if entry else row.get("killed"),
+                "account": entry["account"] if entry else row["account"],
                 "needs_you": row["needs_you"] if same else None, "handoff": row["handoff"] if same else None,
                 "asks": row["asks"] if entry else [], "context": row["context"] if entry else None, "tty_job": row["tty_job"] if entry else None,
                 "background": [] if quiet else row["background"],
@@ -523,6 +526,10 @@ class Units:
             if self.adopt_running(live if heard is None or UNITS in heard else {s: live[s] for s in moved if s in live}):
                 self.common.pop("names", None)
         live = self.common["live"]
+        if heard is None or KILLED in heard:
+            killed = self.disk.watch.read(KILLED, lambda: self.sources.killed_sessions(memo))
+            if self.adopt({session: record["cwd"] for session, record in killed.items() if not self.kept.state_file(session).exists()}):
+                self.common.pop("names", None)
         if heard is None or STATUSLINES in heard or "inputs" not in self.common:
             inputs = self.disk.watch.read(STATUSLINES, lambda: self.sources.statusline_inputs(memo))
             contexts, before = context_use(inputs), self.common.get("contexts", {})
@@ -680,6 +687,7 @@ class Units:
                 tuple((self.stamp_once(f, memo), self.watched(record)) for f, record in files),
                 tuple(self.page_dir_inputs(*d, memo) for d in dirs),
                 live.get(session) if session else None,
+                session and self.sources.killed(session, memo),
                 session and self.transcript_inputs(session, memo))
 
     def trackers_read(self, key: str, memo: Memo) -> tuple[tuple | None, tuple | None, tuple]:
@@ -775,7 +783,7 @@ class Units:
         tracker of its working directory; True where it made one. A dispatched worker's session, and one that is not
         interactive, get none: the first reaches max through its orchestrator's unit, and nobody
         types into the second."""
-        made = False
+        found = {}
         for session, entry in live.items():
             self.starts.launched.pop(session, None)  # registered: a resume is refused for running now
             pid = int(entry["pid"])
@@ -784,10 +792,15 @@ class Units:
             if not entry["interactive"] or self.sources.dispatched(pid):
                 self.off_rail.add((session, pid))
                 continue
-            agent, _ = agent_of(Path(entry["cwd"])) if entry.get("cwd") else (None, ())
+            found[session] = entry.get("cwd")
+        return self.adopt(found)
+
+    def adopt(self, sessions: dict[str, str | None]) -> bool:
+        """Make a unit of each session, under the tracker of the directory it worked in; True where there was one to make."""
+        for session, cwd in sessions.items():
+            agent, _ = agent_of(Path(cwd)) if cwd else (None, ())
             self.pages.adopt(session, str(agent / "tickets") if agent else None)
-            made = True
-        return made
+        return bool(sessions)
 
     def with_copies(self, host: str, body: dict | None, path: str) -> dict | None:
         """A read of a host that does not answer, answered from what its relay last read of it, where it did, and from
@@ -820,7 +833,7 @@ class Units:
         return {"unit": session, "session": session, "account": f"{found['copy'].home.rstrip('/')}/{found['account']}",
                 "title": read.title or f"session {session[:8]}", "short": session[:8], "tree": None, "repo": "",
                 "called": self.sources.called(session, found["copy"].root / self.front_end.base_harness.IN_A_HOME),
-                "state": {"idle": "idle", "working": "busy"}.get(found["state"], "ended"),
+                "state": {"idle": "idle", "working": "busy"}.get(found["state"], "ended"), "killed": None,
                 "waiting_for": None, "untyped": None, "pane": None, "panes": [], "last": found["transcript"].stat().st_mtime, "number": None,
                 "dismissed": False, "unlisted": False, "pinned": None, "started": 0, "prompted": read.prompted, "project": "",
                 "first": 0, "visited": 0, "status_line": "", "needs_you": None, "background": [], "jobs_unread": None, "refused": [], "resume": "",

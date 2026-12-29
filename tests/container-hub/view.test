@@ -2275,6 +2275,47 @@ def set_aside(w: World) -> None:
 
 
 @scenario
+def killed_sessions(w: World) -> None:
+    """The killed sessions stand above the ended, the one killed last first, each with when and of what, and are resumed or let
+    go of from there."""
+    v, early, late = w.view, session_id(0x31), session_id(0x32)
+    kept = w.home / ".local/state/mx/killed"
+    kept.mkdir(parents=True)
+    for session, name, at, cause in ((early, "round the ledger", w.t0 - 7200, "SIGKILL"), (late, "map the columns", w.t0 - 60, "the kernel ran out of memory"),
+                                     (ORCHESTRATOR, "alpha", w.t0 - 3600, "")):
+        fakes.page(w.home / f".claude/projects/-home-repos-alpha/{session}.jsonl", "".join(json.dumps(entry, separators=(",", ":")) + "\n" for entry in (
+            {"type": "user", "cwd": str(w.code), "sessionId": session, "entrypoint": "cli"}, {"type": "ai-title", "aiTitle": name, "sessionId": session})))
+        if session == ORCHESTRATOR:
+            gone = subprocess.Popen(["true"])
+            gone.wait()
+            w.registered(ORCHESTRATOR, w.t0 - 4000, pid=gone.pid)
+        (kept / f"{session}.json").write_text(json.dumps({"id": session, "harness": "claude", "home": str(w.home / ".claude"), "cwd": str(w.code),
+                                                          "name": name, "at": at, "cause": cause}))
+    listed = lambda: v.evaluate("""(() => { const under = {}; let at = null; for (const e of document.querySelectorAll('#aside-units > *')) {
+        if (e.tagName === 'H2') at = e.dataset.section; else (under[at] ??= []).push(e.querySelector('.nav').dataset.session); } return under; })()""")
+    settles("the killed sessions are listed apart, the one killed last first, one the hub never saw run among them",
+            {"killed": [late, ORCHESTRATOR, early]}, listed)
+    row = lambda session: v.locator(f'#aside-units .unit[data-unit="{session}"]')
+    clock = lambda at: datetime.fromtimestamp(at).strftime("%H:%M")
+    check("...each with when it was killed and of what", (True, "the kernel ran out of memory"),
+          (clock(w.t0 - 60) in row(late).locator(".badges").inner_text(), row(late).locator(".cause").inner_text()))
+    check("...or no cause where nothing tells it", 0, row(ORCHESTRATOR).locator(".cause").count())
+    resumes = []
+    v.route("**/api/resume", lambda route: (resumes.append(unasked(route.request.post_data_json)),
+                                            route.fulfill(status=409, content_type="application/json", body='{"error": "a stand-in"}')))
+    row(late).locator(".resume").click()
+    settles("a killed session is resumed from its row", [{"unit": late}], lambda: resumes)
+    settles("...which goes into its unit", late, w.current)
+    row(early).locator(".unlist").click()
+    settles("the icon beside it sets one aside, off the killed ones for good", ({"killed": [late, ORCHESTRATOR]}, False),
+            lambda: ({k: s for k, s in listed().items() if k == "killed"}, (kept / f"{early}.json").exists()))
+    v.keyboard.press("Control+Alt+d")
+    settles("...as ctrl+alt+d in it does", [ORCHESTRATOR], lambda: listed()["killed"])
+    w.registered(ORCHESTRATOR, w.t0)
+    settles("one that runs again leaves them", None, lambda: listed().get("killed"))
+
+
+@scenario
 def off_the_list(w: World) -> None:
     """set-aside-sessions-can-leave-the-list: a unit set aside is taken off the rail's list, by its icon or its key, put
     back for a few seconds, and found by the search after."""

@@ -362,7 +362,9 @@
   .aside-acts button:is(:hover, :focus-visible) { color: var(--accent); }
   .aside-acts button[aria-disabled="true"] { opacity: 0.4; color: var(--muted); cursor: default; }
   .aside-acts svg.i { width: 14px; height: 14px; }
-  .unit .copy, .unit .forked, .unit .released { color: var(--muted); }
+  .aside-acts .resume { display: inline; margin: 0; padding: 2px; }
+  .unit .cause { flex-basis: 100%; }
+  .unit .copy, .unit .forked, .unit .released, .unit .cause { color: var(--muted); }
   /* moving every idle or ended session of one host to another, at the rail's foot */
   .move-host { display: block; margin: 2px 0; padding: 2px 0; font: 11px/1.4 var(--font-mono); color: var(--muted); text-align: left; }
   .move-host:hover, .move-host:focus-visible, .move-host.armed { color: var(--accent); text-decoration: underline; }
@@ -1839,7 +1841,7 @@ let asideArmed = null; // {unit, until}
 function setAside(U, aside) {
   const title = unit(U)?.title ?? U;
   asideArmed = null;
-  local((s) => { const u = s.units.find((x) => x.unit === U); if (u) Object.assign(u, { dismissed: aside, unlisted: false }, aside && { pinned: null }); },
+  local((s) => { const u = s.units.find((x) => x.unit === U); if (u) Object.assign(u, { dismissed: aside, unlisted: false }, aside && { pinned: null, killed: null }); },
     aside ? "dismiss" : "recall", { unit: U }, aside && ((a) => asideSaid(U, title, a)));
   apply();
   if (!aside) note(`${title} back`);
@@ -2820,12 +2822,16 @@ function render() {
       tools.append(x);
     }
     if (tools.childElementCount) box.append(tools);
-    if (u.dismissed) box.append(asideActs(u));
+    if (u.dismissed && !u.killed) box.append(asideActs(u));
     else if (resumable(u)) {
       const resume = Object.assign(document.createElement("button"), { className: "resume", textContent: "resume",
         title: resumeTitle(u) });
       resume.onclick = () => paneKey(resumeIn, u.unit);
-      box.append(resume);
+      if (u.killed) {
+        const acts = span("aside-acts", "");
+        acts.append(resume, iconButton("unlist", "set it aside, off the killed ones (ctrl+alt+d in it): its page and transcript stay", () => setAside(u.unit, true)));
+        box.append(acts);
+      } else box.append(resume);
     }
     if (u.unreachable && u.copy && !u.forked) {
       const fork = Object.assign(document.createElement("button"), { className: "resume", textContent: `fork onto ${home}`,
@@ -2910,7 +2916,7 @@ function copyable(el, text, value, title) {
 }
 
 // The rail's list: the units pinned on top, in their places, then the rest as the view orders and groups them; under
-// them the hosts that do not answer, the loose pages, the ended, and last the units set aside, the latest used first.
+// them the hosts that do not answer, the loose pages, the killed, the one killed last first, the ended, and last the units set aside, the latest used first.
 // A click on a section's heading, or Enter on it, folds it to its heading and the count of its rows, and unfolds it
 // again; this browser profile keeps which are folded.
 const folded = new Set((() => { try { return JSON.parse(localStorage.getItem("hub:folded")) ?? []; } catch { return []; } })());
@@ -2946,10 +2952,12 @@ function listUnits(unitRow) {
     }));
   const down = silentHosts().map((h) => [`down:${h.host}`, notAnswering(h.host, h.unreachable),
     (u) => u.host === h.host && u.session && u.state !== "ended", true]);
-  const lists = [...down, ["loose", "no session", (u) => !u.session], ["ended", "ended", (u) => u.state === "ended" && !u.dismissed],
-    ["aside", "set aside", (u) => u.dismissed && (!u.unreachable || u.state === "ended")]];
+  const lists = [...down, ["loose", "no session", (u) => !u.session], ["killed", "killed", (u) => u.killed],
+    ["ended", "ended", (u) => u.state === "ended" && !u.dismissed && !u.killed],
+    ["aside", "set aside", (u) => u.dismissed && !u.killed && (!u.unreachable || u.state === "ended")]];
   $("aside-units").replaceChildren(...lists.flatMap(([id, name, holds, always]) => {
-    const units = state.units.filter((u) => !u.number && holds(u) && (!u.unlisted || leaving.has(u.unit)));
+    const units = state.units.filter((u) => !u.number && holds(u) && (!u.unlisted || u.killed || leaving.has(u.unit)));
+    if (id === "killed") units.sort((a, b) => b.killed.at - a.killed.at);
     return units.length || always ? section(id, name, id === "ended" ? endedRows(units, unitRow) : units.map(unitRow), units.length) : [];
   }));
   $("host-moves").replaceChildren(...hostMoves(heading));
@@ -3030,6 +3038,7 @@ function asideActs(u) {
   if (u.unlisted) acts.lastChild.append("put back");
   return acts;
 }
+const killedWords = (u) => `killed ${dayClock(u.killed.at * 1000)}${u.killed.cause ? ` (${u.killed.cause})` : ""}`;
 function rowIcons(u) {
   const item = (name, text, title, cls) => {
     const el = span(`ic ${cls}`, "", title);
@@ -3040,6 +3049,7 @@ function rowIcons(u) {
   const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
   const out = [], facts = [], n = u.needs_you ?? {}, opened = fresh(u).length, waits = u.state === "idle" ? runs(u) : [];
   if (u.state === "waiting") out.push(item("alarm", "blocked", `blocked in its terminal${u.waiting_for ? `: ${u.waiting_for}` : ""}`, "blocked"));
+  if (u.killed) out.push(item("alarm", dayClock(u.killed.at * 1000), killedWords(u), "blocked"));
   if (u.tty_job) out.push(item("terminal", u.tty_job.job, waitsWords(u), "tty"));
   if (n.questions) out.push(item("question", String(n.questions), plural(n.questions, "open question"), "needs"));
   if (n.todos) out.push(item("todo", String(n.todos), plural(n.todos, "to-do"), "needs"));
@@ -3060,6 +3070,7 @@ function rowIcons(u) {
   if (u.unreachable && u.copy) facts.push(span("copy", `copy, ${u.copy.state} ${dayClock(u.copy.at * 1000)}`, copyWords(u)));
   if (u.forked) facts.push(span("forked", `forked on ${u.forked.on}`, forkedWords(u)));
   if (u.released) facts.push(span("released", `released to ${u.released.to}`, releasedWords(u)));
+  if (u.killed?.cause) facts.push(span("cause", u.killed.cause, killedWords(u)));
   return { badges: out, facts };
 }
 
@@ -3071,7 +3082,7 @@ function drawPeek() {
   if (!u || !box || phone()) return $("peek").classList.remove("on");
   const p = $("peek");
   p.replaceChildren(span("title", u.title), ...(saidLine(u) ? [span("said", saidLine(u))] : []),
-    span("state", (box.querySelector(".mark").title || box.querySelector(".mark").dataset.tip) || (u.state === "ended" ? "ended" : u.session ? "" : "pages no session opened")));
+    span("state", (box.querySelector(".mark").title || box.querySelector(".mark").dataset.tip) || (u.killed ? killedWords(u) : u.state === "ended" ? "ended" : u.session ? "" : "pages no session opened")));
   const ids = span("ids", "");
   if (u.tree) ids.append(copyable(span("tree", ""), u.tree, u.tree, `the tree it works on${u.repo ? ` in ${u.repo}` : ""}: a click copies it`));
   if (u.session) ids.append(copyable(span("session", ""), u.session, u.session, "a click copies the session id"));
@@ -5032,6 +5043,7 @@ function boxState(u) {
   if (u.released) return { state: "none", say: releasedWords(u), released: true };
   if (u.unreachable && u.copy) return { state: "none", say: `${notAnswering(u.host, u.unreachable)}. ${copyWords(u)}`, fork: true };
   if (u.unreachable) return { state: "none", say: `${notAnswering(u.host, u.unreachable)}, so nothing reaches the session until it does.` };
+  if (u.killed) return { state: "none", say: `the session was ${killedWords(u)}.`, resume: true };
   if (u.state === "ended") return { state: "none", say: "the session has ended, so there is nothing to type into.", resume: true };
   if (u.untyped) return { state: "none", say: `No input box: ${u.untyped}.` };
   if (!u.pane) return { state: "none", say: "No input box. The session runs in no tmux pane, so the hub has nowhere to type; answer it in its terminal." };

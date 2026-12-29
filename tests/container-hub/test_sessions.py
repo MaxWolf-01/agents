@@ -41,6 +41,38 @@ def test_an_ended_session_keeps_its_unit_only_where_its_page_was_rendered(w: InP
     assert (w.view(ORCHESTRATOR), w.view(NOVICE)["state"]) == (None, "ended")
 
 
+def test_a_killed_session_shows_when_it_died_and_of_what_until_it_is_resumed(w: InProcess) -> None:
+    alpha = w.repo("alpha", TREE)
+    w.registered(ORCHESTRATOR, cwd=alpha)
+    assert w.view(ORCHESTRATOR)["killed"] is None
+    w.ended(ORCHESTRATOR)
+    assert w.view(ORCHESTRATOR) is None, "it opened no page"
+    w.killed(ORCHESTRATOR, at=w.clock.now - 60, cause="the kernel ran out of memory", cwd=alpha)
+    unit = w.view(ORCHESTRATOR)
+    assert values(unit, "state", "number", "killed") == ("ended", None, {"at": w.clock.now - 60, "cause": "the kernel ran out of memory"})
+    assert unit["members"][0]["tracker"] == str(alpha / "agent/tickets"), "under the tracker of the repo it worked in"
+    w.killed(ORCHESTRATOR, cause="SIGKILL")
+    assert w.view(ORCHESTRATOR)["killed"]["cause"] == "SIGKILL"
+    w.registered(ORCHESTRATOR, cwd=alpha)  # before the service has heard of it
+    assert values(w.view(ORCHESTRATOR), "state", "killed") == ("idle", None)
+
+
+def test_a_killed_session_set_aside_is_let_go_of(w: InProcess) -> None:
+    w.opened(page(w.home / "show/old/index.html"), NOVICE)
+    for session in (ORCHESTRATOR, NOVICE):
+        w.killed(session)
+        assert w.view(session)["killed"]
+        assert w.hub.panes.set_aside({"unit": session}) == (200, {"ok": True, "closed": []})
+    assert w.view(ORCHESTRATOR) is None
+    assert values(w.view(NOVICE), "killed", "dismissed") == (None, True)
+    assert list((w.home / ".local/state/mx/killed").iterdir()) == []
+
+
+def test_a_killed_session_of_a_base_harness_the_hub_does_not_show_is_no_unit(w: InProcess) -> None:
+    w.killed(NOVICE, harness="pi")
+    assert w.rail() == []
+
+
 # --- a session that a window has is gone to, not opened a second time
 
 
