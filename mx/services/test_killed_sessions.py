@@ -324,24 +324,24 @@ def test_without_a_journal_the_signal_is_the_cause(world: World) -> None:
 
 
 def test_after_the_machine_went_down_those_are_listed_that_did_not_come_back(world: World) -> None:
-    before, back, back_later, left, left_long_ago = (said_in(world) for _ in range(5))
+    before, *back, left, left_long_ago = (said_in(world) for _ in range(6))
     watcher = world.watches()
     world.ends(left_long_ago, OF_ITSELF)
     watcher.step()
     world.burst_over(watcher)
     world.ends(left, OF_ITSELF)  # as the machine going down ends it, ahead of the service
     watcher.step()
-    for one in (before, back, back_later):
+    for one in (before, *back):
         one.killed()
     world.boots("0b00-8")
     world.now, world.booted = 20.0, world.booted + 9000
     world.journal = [{"__REALTIME_TIMESTAMP": "1800000003000000"}]
     watcher = world.watches()
-    assert sorted(listed()) == sorted(one.context for one in (before, back, back_later, left))
+    assert sorted(listed()) == sorted(one.context for one in (before, *back, left))
     assert {(record["at"], record["cause"]) for record in killed_sessions()} == {(1_800_000_003.0, "the machine went down")}
     assert (world.asked[-1].endswith(" --lines 1 _BOOT_ID=0b007"), watcher.over) == (True, None)
 
-    for one in (back, back_later):
+    for one in back:  # each within a minute of the one before it, and the last of them later than that after the first
         world.now += 40
         world.machine.start(Claude, one.context).resume(one.context)
         watcher.step()
