@@ -261,7 +261,8 @@ async function call(w: World, m: string, args: string[]): Promise<number> {
   }
   give("", " so far");
   if (log.length && chars <= 10000 && log.at(-1) !== 10) w.out("\n");
-  const state = tty === "1" ? `waits for input in its pane, which \`ssh -t ${m} tmux attach -t job-${name}\` reaches` : `is still running after ${within}s`;
+  const attaches = `job-${name}${name.includes(".") ? ":" : ""}`; // tmux reads a dot in a bare name as the start of a pane's
+  const state = tty === "1" ? `waits for input in its pane, which \`ssh -t ${m} tmux attach -t ${attaches}\` reaches` : `is still running after ${within}s`;
   const asker = w.asks(m);
   const told = asker !== "" && (await w.ask(m, "tell", [asker, name], { within: ANSWER })).code === 0;
   if (asker) w.asks(m, told ? name : "");

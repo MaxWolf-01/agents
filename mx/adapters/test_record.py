@@ -9,6 +9,7 @@ import json
 import os
 import re
 import runpy
+import signal
 import subprocess
 import tempfile
 import time
@@ -647,6 +648,23 @@ def test_where_the_record_fails_the_session_goes_on_and_is_told_once(here: Machi
     mended()
     told = process.say().told
     assert one(process.context)["id"] in told
+
+
+def test_a_limit_holds_where_its_first_alarm_is_missed() -> None:
+    with pytest.raises(operation_record.TookTooLong), base_harness.within(0.05):
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+        signal.sigwait({signal.SIGALRM})  # takes the alarm, as one is lost that comes just before a call blocks
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+        time.sleep(2)
+    assert signal.getitimer(signal.ITIMER_REAL) == (0, 0)
+
+
+def test_a_limit_ends_a_read_that_goes_on_past_an_error() -> None:
+    with pytest.raises(operation_record.TookTooLong), base_harness.within(0.05):
+        try:
+            time.sleep(2)
+        except OSError:
+            pytest.fail("the read took the end of its time for a file that is missing")
 
 
 def test_a_file_off_beside_the_records_stops_all_that_writes_them(machine: Callable[[str], Machine], kind: type[Harness]) -> None:

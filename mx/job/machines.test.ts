@@ -271,8 +271,8 @@ test("--on takes one machine there is, this one among them", async () => {
 });
 
 /** A machine whose `call`ed job is `held`, its wait ending with `code`. */
-const calling = (held: Held, code: number): Machine => ({
-  jobs: { build: held },
+const calling = (held: Held, code: number, name = "build"): Machine => ({
+  jobs: { [name]: held },
   answers: (what) => (what === "run" ? { out: Buffer.from("started build  pid=7  (tmux)\n") } : what === "wait" ? { code, out: Buffer.from("r\n") } : undefined),
 });
 
@@ -315,6 +315,10 @@ test("a call still running past its window is left running, as is one that asks 
   stage.said = "";
   await job(stage, "call", "build", "--on", "pc", "--", "sudo make");
   expect(stage.said).toStartWith("job build on agent@pc waits for input in its pane, which `ssh -t agent@pc tmux attach -t job-build` reaches");
+  stage.machines[PC] = calling({ probe: "", tty: "1" }, 5, "build.x");
+  stage.said = "";
+  await job(stage, "call", "build.x", "--on", "pc", "--", "sudo make");
+  expect(stage.said).toContain("`ssh -t agent@pc tmux attach -t job-build.x:` reaches");
 });
 
 test("an interrupted call stops its command and leaves the job, as one of this machine does", async () => {

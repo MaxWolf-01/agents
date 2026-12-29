@@ -15,7 +15,7 @@ from typing import Protocol
 
 from base_harness import holding
 from operation_hook import parents
-from operation_send import NOT_TAKEN
+from operation_send import NotTaken
 from operation_sessions import live_sessions
 
 ADAPTER_DEFINES = ("terminal",)
@@ -25,12 +25,6 @@ LOCK = Path("/tmp") / f"mx-type-{os.getuid()}.lock"  # one path, whatever the ca
 STYLE = re.compile(r"\x1b\[[0-9;]*m")  # in a screen tmux captured with `-e`
 TAKEN_WAIT = 2.0  # seconds after which an idle session that shows no sign of an Enter is taken to have lost it
 LATE_WAIT = 30.0  # seconds a session, on a machine without a free moment, has to show what was typed into it or that it took it
-
-
-class NotTaken(str):
-    """Why words typed into a session's terminal wait in its input box: they were typed, but not sent."""
-
-    code = NOT_TAKEN
 
 
 def own_tmux(command: str, *args: str, given: str | None = None) -> subprocess.CompletedProcess:
@@ -76,6 +70,22 @@ class Typist:
 
     def __init__(self, tmux: Tmux = own_tmux) -> None:
         self.tmux = tmux
+        self.inserted = False  # whether tmux was told to paste a text, which may then be in the input box
+
+    def wake(self, pane: str, text: str) -> tuple[bool, str]:
+        """Give the session in the pane the text as its next prompt, unless something waits in its input box: whether it
+        went, and the pane or why not.
+        A tmux that gives no answer raises before the paste; after it the text may be in the box, which is a NotTaken."""
+        with self.typing:
+            if not self.holds_nothing(pane):
+                return False, f"the input box in tmux pane {pane} holds something"
+            try:
+                failed = self.paste(pane, text)
+            except subprocess.TimeoutExpired:
+                if not self.inserted:
+                    raise
+                failed = NotTaken(f"tmux gave no answer as the message was typed into pane {pane}; it may wait in the session's input box")
+        return (False, failed) if failed else (True, pane)
 
     def screen(self, pane: str) -> str:
         return self.tmux("capture-pane", "-p", "-t", pane).stdout
@@ -93,6 +103,7 @@ class Typist:
         import secrets  # here, since the live hook never needs it
         buffer = f"mx-typing-{secrets.token_hex(4)}"
         for args, given in [(("load-buffer", "-b", buffer, "-"), text), (("paste-buffer", "-p", "-d", "-b", buffer, "-t", pane), None)]:
+            self.inserted |= args[0] == "paste-buffer"
             if (run := self.tmux(*args, given=given)).returncode != 0:
                 self.tmux("delete-buffer", "-b", buffer)
                 return f"tmux {args[0]} into {pane}: {run.stderr.strip()}"

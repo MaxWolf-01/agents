@@ -13,6 +13,7 @@ import { inbox } from "../src/inbox.ts";
 import { live } from "../src/live.ts";
 import { STOPPED } from "../src/pace.ts";
 import type { HubConfig } from "../src/queue.ts";
+import { sessionOf } from "../src/shell.ts";
 import { formatLocalFromISO } from "../src/time.ts";
 import { pinged, resultText, until, waitingPings } from "./helpers.ts";
 import { load } from "./properties/stand-in.ts";
@@ -49,12 +50,12 @@ async function loaded({ store = newStore(), clock, hub, held = false }: { store?
 	return { ...extension, reports, stop };
 }
 
-test("lifelong-hypervisor#P4: the live set is memory's zoom and date, the session tools, hosts, the inbox, plan_drain, tell_jarvis, waiting and judge, wait and the explorer's read tools", async () => {
+test("lifelong-hypervisor#P4: the live set is memory's zoom and date, the session tools, hosts, the inbox, plan_drain, tell_jarvis, waiting, judge, act and tell_talk, wait, bash and the explorer's read tools", async () => {
 	const { active, stop } = await loaded();
 	await stop();
 	const SESSIONS = ["start_session", "tell_session", "look", "delegate"];
 	const READ = ["read", "ls", "find", "grep", "memex"];
-	assert.deepEqual([...active].sort(), ["zoom", "date", ...SESSIONS, "hosts", "inbox", "plan_drain", "tell_jarvis", "waiting", "judge", "wait", ...READ].sort());
+	assert.deepEqual([...active].sort(), ["zoom", "date", ...SESSIONS, "hosts", "inbox", "plan_drain", "tell_jarvis", "waiting", "judge", "act", "tell_talk", "wait", "bash", ...READ].sort());
 });
 
 test("a ping stays in the inbox while the hypervisor's memory is not open", async () => {
@@ -81,6 +82,26 @@ test("a ping starts a turn as a report and leaves the inbox for read/", async ()
 		assert.equal(reports.length, 1);
 		assert.deepEqual(await waitingPings(store), []);
 		assert.equal(readdirSync(path.join(store, "inbox", "read")).length, 1);
+	} finally {
+		await stop();
+	}
+});
+
+test("what mx sends the hypervisor's pi, as the end of a job its bash left running, starts a turn once and is kept as other pings are", async () => {
+	const store = newStore();
+	const mail = path.join(process.env.HOME!, ".local/state/mx/mail");
+	const sent = path.join(mail, sessionOf(path.join(store, "optchat", "profiles", "hv")));
+	mkdirSync(sent, { recursive: true });
+	const at = Date.now() / 1000;
+	writeFileSync(path.join(sent, "about-job.json"), JSON.stringify({ id: "ab12", from: "job build", body: "Job build ended with exit 0 after 41 s.", at }));
+	const { reports, stop } = await loaded({ store });
+	try {
+		assert.ok(await until(() => reports.length > 0));
+		assert.ok(reports[0]!.includes(`
+[job build] (sent ${formatLocalFromISO(new Date(at * 1000).toISOString())}) Job build ended with exit 0 after 41 s.`), reports[0]);
+		assert.deepEqual(readdirSync(mail), []);
+		assert.ok(await until(() => readdirSync(path.join(store, "inbox", "read")).length === 1));
+		assert.equal(reports.length, 1);
 	} finally {
 		await stop();
 	}

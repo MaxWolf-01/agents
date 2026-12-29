@@ -26,6 +26,8 @@ from .starts import BUSY, CHOICES, Starts
 
 FETCH_WAIT = 30  # seconds a fork waits on origin, which a train's network or a captive portal can hold forever
 
+ROOM = Path(__file__).resolve().parents[1] / "bin/room"
+
 CLOSE_WAIT = 10.0
 """Seconds a release waits, after closing a session's panes, for its process to exit."""
 PULL_TRIES = 3
@@ -212,7 +214,7 @@ class Moves:
         """Release sessions of this host's to another host (`to`): the unit's (`unit`), or, without one, every session of
         `units_as` that is idle or ended. An idle one's panes are closed and its process waited out first; one at work
         or blocked in its terminal is refused, and so is one whose process runs where the hub cannot close it. Its jobs run
-        on here, and its unread mail and their ends follow it (decisions/0006). Answers {"released": [{"unit", "title", "at"}], "refused": [{"unit", "title", "error"}]};
+        on here, and its unread mail and their ends follow it (decisions/0008). Answers {"released": [{"unit", "title", "at"}], "refused": [{"unit", "title", "error"}]};
         for one unit, 409 {"error"} where it is refused."""
         to = str(body["to"])
         if not re.fullmatch(r"[A-Za-z0-9.-]+", to) or to == self.sources.host:
@@ -487,6 +489,8 @@ def fetch(repo: Path, branch: str) -> str:
 
 def slots() -> dict | None:
     try:
+        if subprocess.run([ROOM, "list"], capture_output=True, timeout=5, check=False).returncode == 0:
+            return None  # its workers ask that list for room and take no slots, so all would seem free
         said = subprocess.run(["host-slots", "count"], capture_output=True, text=True, timeout=5, check=True).stdout.split()
         return {"held": int(said[0]), "slots": int(said[1])}
     except (OSError, subprocess.SubprocessError, ValueError, IndexError):  # no host-slots here, or one that says nothing

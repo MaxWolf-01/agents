@@ -41,7 +41,7 @@ The rules that follow from it:
 
 - Resuming a session from another machine's copy as the same session: the copy can lack its last turns, so it goes on as a fork.
   A handoff needs none of them.
-- Going on only once the other machine has heard that a session was taken over: it hears of it over the link of ADR 0006, or at its next pull where no link comes about, and until then would go on with the session.
+- Going on only once the other machine has heard that a session was taken over: it hears of it over the link of ADR 0008, or at its next pull where no link comes about, and until then would go on with the session.
 - A session's turns: they stay in the base harness's own transcript.
 
 ## 4 What happens where something fails
@@ -100,4 +100,4 @@ A file `off` in `~/.local/state/mx/sessions/` stops the records altogether, and 
 
 ## Changes
 
-- 2026-12-29: the machine a session was taken from hears of it over the link of ADR 0006, before its next pull.
+- 2026-12-29: the machine a session was taken from hears of it over the link of ADR 0008, before its next pull.

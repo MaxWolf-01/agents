@@ -34,11 +34,9 @@ export type Message = { id: string; body: string; about?: string; from?: string;
 export type Holder = { session: string; context?: string; pid: string; began: string; durable: boolean; held: Set<string> };
 
 export function readsInbox(pi: ExtensionAPI) {
-	const stateDir = process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state");
-	const mailRoot = path.join(stateDir, "mx", "mail");
+	const { stateDir, mailRoot, legacyInbox } = places();
 	const recordsDir = path.join(stateDir, "mx", "sessions");
-	const legacyInbox = path.join(stateDir, "mx", "pi-inbox");
-	const own = { pid: String(process.pid), began: began(process.pid)! };
+	const own = thisProcess();
 	let openedAt = Date.now() / 1000;
 	const given = new Set<string>();
 	const watchers = new Map<string, FSWatcher>();
@@ -209,6 +207,38 @@ export function readsInbox(pi: ExtensionAPI) {
 		ctx = undefined;
 	});
 }
+
+/**
+ * For a pi whose extension keeps its messages itself, under a session id of its own that mx has no record of: each call
+ * hands `keep` what waits for `session`, oldest first, with when it was sent, and removes a message once `keep` has it.
+ * A call during another hands over nothing.
+ */
+export function handsOver(session: string, keep: (message: Omit<Message, "at"> & { at: Date }) => Promise<void>): () => Promise<void> {
+	let handing = false;
+	return async () => {
+		const { mailRoot, legacyInbox } = places();
+		if (handing || isStopped(mailRoot)) return;
+		handing = true;
+		try {
+			const [folder, holder] = [path.join(mailRoot, session), { ...thisProcess(), session, durable: true, held: new Set<string>() }];
+			for (const message of [...takeLegacy(legacyInbox, holder).messages, ...readMail([folder], holder.held)]) {
+				await keep({ ...message, at: new Date((message.at ?? Date.now() / 1000) * 1000) });
+				holder.held.add(message.id);
+				clearMail([folder], true, holder.held);
+				clearLegacy(legacyInbox, holder);
+			}
+		} finally {
+			handing = false;
+		}
+	};
+}
+
+function places() {
+	const stateDir = process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state");
+	return { stateDir, mailRoot: path.join(stateDir, "mx", "mail"), legacyInbox: path.join(stateDir, "mx", "pi-inbox") };
+}
+
+const thisProcess = () => ({ pid: String(process.pid), began: began(process.pid)! });
 
 /** Follows `sessions/ids/<id>` links to the canonical lasting session id, or returns `id` unchanged. */
 export function resolveSession(recordsDir: string, id: string): string {

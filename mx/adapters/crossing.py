@@ -28,7 +28,7 @@ Each line is one JSON object with one key, and one whose key is not known is pas
     again     {}                                        deliveries were stopped here and go on: say it all once more
 
 What was not answered before a line was lost is said again on the next, and saying it twice changes nothing.
-decisions/0006 has why, and what happens where something fails.
+decisions/0008 has why, and what happens where something fails.
 """
 
 import contextlib
@@ -150,7 +150,7 @@ def shown_in(session: str, text: str) -> None:
     """`shown` for each end of a job elsewhere that `job` printed in `text`: the job and its machine before the status line,
     in `job log` on the line above."""
     above = ""
-    for line in text.splitlines():
+    for line in text.split("\n"):
         if (ended := STATUS.match(line)) and (placed := PLACED.match(ended["head"] or above)) and placed["machine"] != machine():
             shown(session, placed["machine"], placed["words"].split(), ended["status"].strip())
         above = line

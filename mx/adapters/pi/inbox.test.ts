@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, watch, writeFi
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { began, clearLegacy, clearMail, type Holder, isStopped, mailboxesFor, readMail, readsInbox, resolveSession, takeLegacy } from "./inbox.ts";
+import { began, clearLegacy, clearMail, handsOver, type Holder, isStopped, mailboxesFor, readMail, readsInbox, resolveSession, takeLegacy } from "./inbox.ts";
 
 const HERE = { pid: String(process.pid), began: began(process.pid)! };
 const ENDED = { pid: String(2 ** 22 + 1), began: "7" }; // past the highest pid Linux gives
@@ -86,6 +86,31 @@ test("readMail orders oldest first, skips held and expired messages, and clearMa
 	expect(readdirSync(dir).length).toBe(4);
 	clearMail([dir], true, new Set(["first"]));
 	expect(readMail([dir], new Set(), now).map(({ id }) => id)).toEqual(["second"]);
+});
+
+test("an extension that keeps its messages itself has each once, oldest first, and one it could not keep again", async () => {
+	const kept: [string, number][] = [];
+	let full = true;
+	const look = handsOver("a", async ({ id, at }) => {
+		if (id === "3" && full) throw new Error("no room");
+		kept.push([id, at.getTime()]);
+	});
+	leftLegacy("1", "a", ENDED);
+	utimesSync(path.join(legacyInbox, `a@${ENDED.pid}@${ENDED.began}@1.json`), 5, 5);
+	const sent = Date.now() / 1000;
+	deposit("a", "3", { at: sent });
+	deposit("a", "2", { at: sent - 60 });
+	deposit("b", "4");
+	writeFileSync(path.join(mailRoot, "stopped"), "{}");
+	await look();
+	expect(kept).toEqual([]);
+	rmSync(path.join(mailRoot, "stopped"));
+	await expect(look()).rejects.toThrow("no room");
+	full = false;
+	await Promise.all([look(), look()]);
+	await look();
+	expect(kept).toEqual([["1", 5000], ["2", Math.trunc((sent - 60) * 1000)], ["3", Math.trunc(sent * 1000)]]);
+	expect([readdirSync(mailRoot), readdirSync(legacyInbox)]).toEqual([["b"], []]);
 });
 
 test("legacy pi-inbox files are still drained and cleared once durable", () => {

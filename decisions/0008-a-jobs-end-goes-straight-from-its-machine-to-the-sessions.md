@@ -1,4 +1,4 @@
-# 6. A job's end goes straight from its machine to the session's
+# 8. A job's end goes straight from its machine to the session's
 
 Date: 2026-12-29
 

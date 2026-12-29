@@ -29,10 +29,35 @@ def entry(**said) -> dict:
 
 
 def r(target: str, *, account="personal", isolated=True, state="up", held=0, slots=6, offers=("x86_64",),
-      free=8388608, most=10485760, pressure=1.0, withholds=(), placement=None, slow_line=None):
+      free=8388608, most=10485760, pressure=1.0, withholds=(), placement=None, slow_line=None, room=None):
     slow = hosts.SlowLine(*slow_line) if isinstance(slow_line, tuple) else slow_line
     return Reading(target, target.split("@")[1], account, isolated, state, held, slots, list(offers), free, most,
-                   pressure, list(withholds), placement, slow)
+                   pressure, list(withholds), placement, slow, [], room)
+
+
+def keeps(*, worker=None, now=(), next=()) -> dict:
+    """What `room list --json` says on a machine that keeps a list, of what `hosts` reads there."""
+    return {"worker": worker, "now": list(now), "next": list(next)}
+
+
+# --- what a probe that did not end well reads as
+
+
+@pytest.mark.parametrize(("said", "error"), [
+    (hosts.subprocess.TimeoutExpired("ssh", 30), "it did not answer the probe within 30 s"),
+], ids=["never ended"])
+def test_a_host_whose_probe_did_not_end_is_waited_for_not_ruled_out(monkeypatch: pytest.MonkeyPatch, said: object, error: str) -> None:
+    def run(*_, timeout: float, **__):
+        if isinstance(said, Exception):
+            raise said
+        return said
+
+    monkeypatch.setattr(hosts.subprocess, "run", run)
+    listed = entry(account="personal")
+    answered = hosts.probe(listed)
+    reading = hosts.reading(listed, answered)
+    assert (reading.state, answered.error) == ("unreachable", error)
+    assert hosts.place([reading], "personal", ()) == ([], 3)
 
 
 # --- a reading, from a probe's answer
@@ -48,6 +73,17 @@ def r(target: str, *, account="personal", isolated=True, state="up", held=0, slo
 ])
 def test_the_memory_a_host_offers_is_what_its_workers_may_use(lines: list[str], free_and_most: tuple[int, int]) -> None:
     assert hosts.memory(answer("memtotal_kb=16000000", *lines)) == free_and_most
+
+
+def test_a_machine_that_keeps_a_list_is_shown_with_the_memory_it_decides_by() -> None:
+    read = hosts.reading(entry(), answer("memtotal_kb=16000000", "memavail_kb=9000000", 'room={"worker": null, "free": 1.5, "most": 10}'))
+    assert (read.free_kb, read.most_kb) == (1572864, 10485760)
+
+
+@pytest.mark.parametrize("code, state", [(0, "up"), (255, "unreachable"), (1, "unreachable")], ids=["whole", "cut off partway", "its list cannot be read"])
+def test_an_answer_that_is_not_whole_is_none(monkeypatch: pytest.MonkeyPatch, code: int, state: str) -> None:
+    monkeypatch.setattr(hosts.subprocess, "run", lambda *_, **__: hosts.subprocess.CompletedProcess([], code, "uptime=1d\ncores=8\n", ""))
+    assert hosts.reading(entry(), hosts.probe(entry())).state == state
 
 
 def test_a_host_offers_what_was_probed_and_its_entrys_has_less_its_withholds() -> None:
@@ -90,7 +126,7 @@ def test_json_names_each_field_of_a_reading() -> None:
     assert json.dumps(hosts.row(reading, "A box."), separators=(",", ":")) == (
         '{"target":"agent@box","host":"box","account":"personal","isolated":true,"state":"up","slots_held":1,"slots":6,'
         '"offers":["gpu","x86_64"],"free_kb":9000000,"most_kb":16000000,"cpu_pressure":2.5,"withholds":["docker"],"placement":"last",'
-        '"slow_line":{"cap_kbit":720,"line_kbit":800},"description":"A box."}')
+        '"slow_line":{"cap_kbit":720,"line_kbit":800},"runs":[],"room":null,"description":"A box."}')
 
 
 # --- placing a spawn
@@ -141,6 +177,13 @@ WAITS, NEVER = 3, 1
     pytest.param(["agent@xmg19"], "personal", ("mem=16G",),
                  [r("agent@pc", most=10485760, pressure=0), r("agent@xmg19", most=25165824, pressure=20)],
                  id="memory the spawn needs is the most the workers may use"),
+    pytest.param(["agent@xmg19", "agent@pc"], "personal", (),
+                 [r("agent@pc", pressure=0), r("agent@xmg19", placement="first", pressure=30)],
+                 id="a first-placed one before every other that can take the spawn, however busy"),
+    pytest.param(["agent@xmg19"], "personal", (),
+                 [r("agent@pc", room=keeps(worker="0.2G is free for it, and it needs 0.6G")),
+                  r("agent@xmg19", slots=6, held=6, free=1048576, pressure=None, room=keeps())],
+                 id="where a machine keeps a list, its own word and no slot, memory or pressure read beside it"),
     pytest.param([hosts.here()], "helferline", (), [r(hosts.here(), account=None)],
                  id="a record naming no account takes a spawn on any from a dispatcher on its machine"),
 ])
@@ -153,6 +196,8 @@ def test_a_spawn_is_placed_on_the_hosts_that_can_take_it_now(
 @pytest.mark.parametrize(("code", "account", "needs", "readings"), [
     pytest.param(WAITS, "personal", (), [r("agent@pc", held=6), r("agent@xmg19", slots=2, held=2)], id="every machine full"),
     pytest.param(WAITS, "personal", (), [r("agent@pc", free=0)], id="its memory taken"),
+    pytest.param(WAITS, "personal", (), [r("agent@pc", slots=None, held=None, room=keeps(worker="held until noon"))],
+                 id="a machine that counts no slots and says it has no room now"),
     pytest.param(WAITS, "personal", ("gpu",), [r("agent@pc", state="unreachable")], id="a host down may take it once back"),
     pytest.param(NEVER, "personal", ("gpu",), [r("agent@pc", state="unreachable", withholds=["gpu"])],
                  id="a host down whose record withholds what it needs"),
@@ -202,6 +247,18 @@ def test_placer_readings_name_a_slow_line_cap_when_on_and_omit_it_otherwise() ->
     assert shown[2].endswith("slow line (cap 800 kbit/s)")
 
 
+@pytest.mark.parametrize(("reading", "says"), [
+    pytest.param(r("agent@pc", held=2), "2 of 6 slots held on pc", id="slots, where it keeps no list"),
+    pytest.param(r("agent@pc", held=None, slots=None), "pc has no slot count", id="neither"),
+    pytest.param(r("agent@pc", held=2, room=keeps()), "pc has room for a worker", id="room"),
+    pytest.param(r("agent@pc", held=2, room=keeps(worker="2 heavy runs wait here already")),
+                 "pc takes no worker: 2 heavy runs wait here already", id="no room"),
+    pytest.param(r("agent@pc", state="unreachable"), "-", id="unreachable"),
+])
+def test_the_placer_says_of_each_machine_whether_it_takes_a_worker(reading: Reading, says: str) -> None:
+    assert f"   {says}   cpu " in hosts.show([reading]).replace("unreachable ", "unreachable   ")
+
+
 # --- what a person reads
 
 
@@ -235,3 +292,13 @@ def test_a_slow_line_is_drawn_on_an_up_host_and_omitted_when_off(
     else:
         assert f"\n{expected}\n" in said
     assert not no_color or "\033" not in said
+
+
+def test_a_machine_that_keeps_a_list_shows_what_runs_heavy_and_what_comes_next(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(hosts.time, "time", lambda: 6000)
+    room = keeps(now=[{"label": "make test", "project": "lamp", "of": "dispatch-lamp-hub", "since": 5400, "holds": 3.0}],
+                 next=[{"label": "docker build .", "project": "barn", "of": None, "since": 5820, "why": "it needs 6G"}])
+    said = hosts.render(r("agent@pc", room=room), {"host": "pc", "user": "agent"}, answer("uptime=1d 2h")).splitlines()
+    assert "  heavy now: make test of lamp-hub, for 10 min, 3G held" in said
+    assert "  heavy next: docker build . of barn, for 3 min: it needs 6G" in said
+    assert "  workers: 0 running here; pc has room for a worker" in said

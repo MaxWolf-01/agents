@@ -119,13 +119,20 @@ def locked() -> Iterator[None]:
         os.close(lock)
 
 
+class TookTooLong(Exception):
+    """The time `within` gives is over. No OSError, as a TimeoutError is: a read in there takes one for a missing file and goes on."""
+
+
 @contextmanager
 def within(seconds: float) -> Iterator[None]:
     """Give up on what runs longer."""
     def late(*_: object) -> None:
-        raise TimeoutError(f"it took longer than {seconds} s")
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        raise TookTooLong(f"it took longer than {seconds} s")
     before = signal.signal(signal.SIGALRM, late)
-    signal.setitimer(signal.ITIMER_REAL, seconds)
+    # Again and again until one is heard: Python runs the handler between two bytecodes, so an alarm that comes just before a
+    # system call blocks does not end that call (https://docs.python.org/3/library/signal.html#execution-of-python-signal-handlers).
+    signal.setitimer(signal.ITIMER_REAL, seconds, min(seconds, 0.1))
     try:
         yield
     finally:

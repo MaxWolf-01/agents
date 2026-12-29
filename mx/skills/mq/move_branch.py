@@ -169,4 +169,5 @@ def must(*args: str, cwd: Path | None = None, index: Path | None = None) -> str:
 
 def git(*args: str, cwd: Path | None = None, index: Path | None = None) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "GIT_INDEX_FILE": str(index)} if index else None
-    return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True)
+    # A path may hold bytes that are no text, and comes through whole.
+    return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, errors="surrogateescape")
