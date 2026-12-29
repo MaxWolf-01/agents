@@ -1346,6 +1346,7 @@ def minimized_pages_listed(w: World) -> None:
         w.hears(lambda: None)
         v.keyboard.press("Control+Alt+Shift+W")
         settles("...the one minimized last comes back first, the hub read since", (False, True), lambda: (first in w.docked(), last in w.docked()))
+        w.handed()
         v.keyboard.press("Control+Alt+Shift+W")
         settles("...then the one before it", True, lambda: first in w.docked())
     answers = True
