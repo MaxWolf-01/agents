@@ -34,6 +34,7 @@ from .handoff import Handoff
 from .starts import Starts
 from .moves import Moves
 from .queue import Queue
+from .acts import Acts, later_times
 from .units import Units, disk_event, rail_index
 from .search import Search
 from .reports import Reports
@@ -431,11 +432,11 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST":
             if self.write_refused(asked):
                 return
-            if self.hub.kept.review:  # a mark on a peer's item stays in this hub's copy of its state; nothing else goes to the peer
-                if asked != "/api/queue":
-                    self.skip_body()
-                    return self.send_json({"error": REVIEW_SAYS}, 403)
-                return self.send_json(*reversed(self.hub.queue.review_mark(host, self.json())))
+            if asked == "/api/queue":
+                return self.send_json(*reversed(self.hub.acts.on_peer(host, self.json())))
+            if self.hub.kept.review:
+                self.skip_body()
+                return self.send_json({"error": REVIEW_SAYS}, 403)
             size = int(self.headers.get("Content-Length") or 0)
             if size > DROP_LIMIT:  # the relay holds a body whole, so every one it carries has the drop's limit
                 return self.send_json({"error": f"over {DROP_LIMIT // 2**20} MB; give the session its path instead"}, 413)
@@ -473,7 +474,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 said = self.hub.owner.marked(host, json.loads(answer))
                 if self.hub.kept.review and asked == "/api/hub":
-                    said["queue"] = self.hub.queue.review_marks(host)
+                    said["queue"] = self.hub.acts.review_marks(host, said)
                 answer = json.dumps(said).encode()
             except ValueError:
                 pass
@@ -756,6 +757,7 @@ class Hub:
         self.units = Units(self.disk, self.kept, self.sources, self.pages, self.owner, self.panes, self.handoff, self.starts,
                            self.queue, front_end=programs.front_end, page_reader=programs.page_reader,
                            diffview=programs.diffview, clock=clock)
+        self.acts = Acts(self.kept, self.owner, self.peers, self.panes, self.queue, self.units, clock=clock)
         self.search = Search(self.kept, self.sources, self.pages, self.owner, front_end=programs.front_end)
         self.reports = Reports(self.sources, clock=clock)
         self.landscape = Landscape(self.kept, self.queue, self.units, clock=clock)
@@ -1139,14 +1141,24 @@ ROUTES = (
           doc="""{"path"}: from a local tool only, serve a page with what sits beside it, or a
           directory with everything under it, without making it a member. Answers {"url"}, at
           the hub's --url."""),
-    Route("POST", "/api/queue", lambda h: h.hub.queue.queue_mark(h.json()),
+    Route("POST", "/api/queue", lambda h: h.hub.acts.act(h.json()), token=True,
           review=True,
-          doc="""{"id", "sig", "dismissed"?, "place"?}: the user dismissed an item of what waits on them (true), or took
-          it back (false); placed it in a quadrant of the matrix ([urgent, important], each 0 or 1), or put it back
-          where its judgment places it (null). A mark is kept with the item's "sig", and one under another sig is let go.
-          Answers {"ok", "queue"}, the marks as GET /api/hub has them."""),
+          doc="""{"id", "act", "sig"?, "until"?, "past_deadline"?, "word"?, "place"?}: an act on an item of what waits on
+          the user. Its id is <unit key>/<handle> for a question or to-do of a session's, life/<id> for a life item, as
+          GET /api/hub lists them; one that waits on a peer alone is acted on there. With "sig", the item's as listed, an
+          item changed since is left alone (409). The acts, of which an item is under one at most:
+          "skip", to the foot of the list for 12 hours; "later", off the list "until" a name GET /api/later lists, an ISO
+          8601 time or epoch seconds, refused past the item's deadline (409, with "past_deadline", the deadline)
+          unless "past_deadline" is true; "done", off the list, "<handle>: done, <word>" typed into the session that
+          asked as /api/type does, and refused where that is; "let-go", off the list, its session not told; "take-back"
+          undoes any of these, and tells the session where it was told; "place" puts the item in a quadrant of the
+          matrix ([urgent, important], each 0 or 1), or back where its judgment has it (null).
+          Each holds until the item changes. Answers {"ok", "mark", "queue"}: the item's mark, null
+          where none is left, and every item's as GET /api/hub has them; 404 has "waits", the title of each item by its id."""),
+    Route("GET", "/api/later", lambda h: (200, {"times": [{"name": n, "until": t} for n, t in later_times(h.hub.clock.time()).items()]}),
+          doc="""{"times": [{"name", "until"}]}: the times an item is put off to by name, null for one that has begun."""),
     Route("GET", "/api/hub", lambda h: (200, {**rail_index(view := h.hub.units.hub_view()), "accounts": h.hub.sources.account_names(view, *h.hub.sources.accounts()), "host": h.hub.sources.host, "peers": sorted(h.hub.peers.sockets),
-                                              "queue": h.hub.queue.queue_marks(), "life": h.hub.queue.life_answer()}),
+                                              "queue": h.hub.acts.marks_of({**view, "life": h.hub.queue.life}), "life": h.hub.queue.life_answer()}),
           doc="""{"units": [...], "usage": [...], "spender", "agent_hours", "accounts"}: the rail's index. Every unit, the numbered ones
           first in the rail's order, then the loose pages, then the ended, the latest turn first,
           then the dismissed, the latest used first, as /api/u/<key> has it but for its details:
@@ -1160,9 +1172,10 @@ ROUTES = (
           counts (--agent-hours), null before it has or where there are none, with "purposes", null where this host sorts
           none: the "result", "failed" and "running" that --sort-purposes says, and "can_sort", whether /api/sort-purposes starts one;
           "accounts", what each account's directory is called; "host", this host's name, and "peers", the hosts it relays.
-          "queue", what the user marked of what waits on them (POST
-          /api/queue), by item; "life", the life items lifelog lists where this hub reads it
-          (--lifelog): {"items": [{"id", "source", "title", "detail", "at" or "due"}], "failed":
+          "queue", what the acts on what waits on the user left of it (POST /api/queue), by item id, as it holds now:
+          {"sig", "at", "act"?, "until"?, "word"?, "place"?}, an item off the list under "later", "done" and "let-go";
+          "life", the life items lifelog lists where this hub reads it
+          (--lifelog): {"items": [{"id", "source", "title", "detail", "at" or "due", "sig"}], "failed":
           [{"source", "why"}], "at"}, "at" an appointment's start and "due" a deadline; "judged",
           the judgments of the queue's items --judgments holds: {"items": {id: {"urgent",
           "important", "why", "step"}}, "failed"}."""),
@@ -1194,7 +1207,7 @@ ROUTES = (
           statusline last had them),
           "last", "number", "status_line", "needs_you" ({"questions", "todos", "unseen"},
           where it needs you), "asks" (its session page's open questions and to-dos while it runs,
-          as its cards hold them: [{"handle", "kind", "written", "headline", "detail",
+          as its cards hold them: [{"handle", "kind", "written", "headline", "sig", "detail",
           "recap", "unblocks", "options": [{"letter", "text"}], "links": [{"text", "href"}]}], the words HTML), "tty_job" (the --tty job it started that waits on you, the one
           waiting longest: {"job", "command", "at"}), "board", "worked_on" (the tickets the board
           marks),
