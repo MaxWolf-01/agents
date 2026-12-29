@@ -3,7 +3,7 @@
 //
 // JOB_STATE_DIR set there keeps the asked `job` to its own machine, and is known to every release of it.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -542,13 +542,6 @@ class Real implements World {
   close(): void {
     for (const child of this.children) child.kill();
   }
-
-  /** Forgets the machines that are none any more. */
-  prune(): void {
-    const dir = path.join(this.root, ".machines");
-    const all = this.others();
-    for (const file of readdirSync(dir)) if (!file.startsWith(".") && !all.includes(file)) rmSync(path.join(dir, file));
-  }
 }
 
 if (import.meta.main) {
@@ -557,7 +550,6 @@ if (import.meta.main) {
   for (const out of [process.stdout, process.stderr]) out.on("error", () => (w.close(), process.exit(1))); // its reader is gone
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => void w.interrupt().finally(() => process.exit(130)));
   const code = await main(w, { command, machine, asked, args });
-  if (command === "again" && code === 0) w.prune();
   w.close();
   for (const out of [process.stdout, process.stderr]) await new Promise((done) => out.write("", done));
   process.exit(code);
