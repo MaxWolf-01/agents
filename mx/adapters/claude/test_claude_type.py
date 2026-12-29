@@ -166,6 +166,24 @@ def test_a_message_goes_once_the_registry_says_a_dialog_is_closed_where_another_
     assert not pane.fifo, "the pipe is another's"
 
 
+@pytest.mark.parametrize("stalls, code, sent, box", [
+    ("display-message", SENT, ["Job build ended."], ""), ("capture-pane", SENT, ["Job build ended."], ""), ("load-buffer", SENT, ["Job build ended."], ""),
+    ("paste-buffer", NOT_TAKEN, [], ""), ("send-keys", NOT_TAKEN, [], "Job build ended.")])
+def test_a_message_outlasts_a_tmux_that_stalls_before_its_paste_and_is_never_pasted_twice(
+    pane: Pane, stalls: str, code: int, sent: list[str], box: str
+) -> None:
+    """tmux gives no answer in time on a loaded machine."""
+    stalled = []
+
+    def tmux(command: str, *args: str, given: str | None = None) -> subprocess.CompletedProcess:
+        if command == stalls and not stalled:
+            stalled.append(command)
+            raise subprocess.TimeoutExpired(["tmux", command], 10)
+        return pane(command, *args, given=given)
+
+    assert (send(tmux, deadline=30)[0], pane.sent, pane.box) == (code, sent, box)
+
+
 def held(pane: Pane, hold: float, deadline: float = 30) -> tuple[int, str]:
     to = {"pid": os.getpid(), "started": base_harness.began(os.getpid()), "session": SESSION, "pane": "%7"}
     return claude_send.deliver("Job build ended.", to, deadline, pane, hold=hold)
