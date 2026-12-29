@@ -31,7 +31,7 @@ const UNHANDED = 0.5;
 /** An item less likely than this may as well be another. */
 const SURE = 0.6;
 /** From how likely on he is left alone, or the talk ends: a lone "wait" is neither. */
-const QUIET = 0.5;
+const QUIET = 0.4;
 /** Fewer words than this are the start of something, and up to so many a question or a "later" and nothing beside it. */
 const FRAGMENT = 4;
 const SHORT = 20;
@@ -103,12 +103,12 @@ export function asked(state: State) {
 			choices: [
 				{ value: "nothing", description: "Nothing: he only answers, reacts, makes a sound, or speaks to the game." },
 				{ value: "next", description: "To skip or leave this one, or to be told of the next. Work that is to be done next is none of it." },
-				{ value: "later", description: "To be left alone by the assistant for now: not now, later, he has to concentrate on the game. That one item can wait is none of it, and thinking the question over is nothing." },
-				{ value: "putoff", description: "To have this one item rest until there is a reason to bring it up: he does it himself later, when it is convenient, tonight, at his desk." },
+				{ value: "later", description: "To be left alone by the assistant for now, for minutes at the most: not now, later, ask me again in ten minutes, he has to concentrate on the game. That one item can wait is none of it, and thinking the question over is nothing." },
+				{ value: "putoff", description: "To have this one item rest and come back another time: in three days, next week, not before a date he names, tonight, at his desk, when it is convenient, or because he does it himself later. Minutes are none of it." },
 				{ value: "undo", description: "To take back what was passed on: no, that was not for them; I did not mean that one; do not send that; you got that wrong, that was meant for you; or to have what he put off back on the list." },
 				{ value: "show", description: "To have the page opened: show me, open it, let me see it." },
 				{ value: "ask", description: "To be told something: any question, how it looks or works and what his agents do or which of them are stuck included, or something to look up; also where he first cut the assistant off with a stop or a wait." },
-				{ value: "end", description: "To end the talk: that is all, goodbye, bye, stop listening, also after an answer. A stop before a question only cuts the assistant off." },
+				{ value: "end", description: "To end the talk: that is all, goodbye, bye, stop listening, also as the last word after an answer or an order. A stop before a question only cuts the assistant off." },
 			],
 		},
 		{ type: "choice", name: "item", instructions: "Which item are max's latest words about? The one in hand, unless he names another, names an option of another, or answers on another that he and the assistant just spoke of.", choices: [...items.map((item, i) => ({ value: String(i + 1), description: item.title })), { value: "none", description: "None of these: his sessions or his work as a whole, or something that no item asks about." }] },
