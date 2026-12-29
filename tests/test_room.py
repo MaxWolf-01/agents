@@ -375,7 +375,7 @@ def limited(limit: str, *command: str) -> list[str]:
 def test_a_heavy_run_is_listed_held_to_its_limit_and_asks_for_more_the_next_time(env: dict[str, str]) -> None:
     def run(needs: str, *command: str) -> subprocess.CompletedProcess:
         # In a scope of its own, as this may run inside a heavy run, where asking is over.
-        return subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--", "room", "run", "--needs", needs, "--as", "suite", "--", *command], env=env, capture_output=True, text=True, timeout=60)
+        return subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--", "room", "run", "--needs", needs, "--as", "suite", "--", *command], env=env, capture_output=True, text=True, timeout=60)
     # `room run` inside it is in it already, and waits for nothing.
     seen = run("0.1G", "sh", "-c", "room list --json; room run --needs 9999G -- cat /proc/self/cgroup; exit 7")
     listed, cgroup = seen.stdout.splitlines()
