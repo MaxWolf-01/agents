@@ -84,6 +84,14 @@ test("a deadline that passes first reaches the inbox as job says it, whatever it
 	assert.deepEqual(await pinged(store), ["[wait api-build] deadline  not finished 60s into this wait"]);
 });
 
+test("a job two machines hold is waited for by its whole name", async () => {
+	const { store, wait } = setUp();
+	await wait({ job: "api-build@agent@pc", minutes: 1 });
+	release("job", 0, "done api-build on agent@pc  exit=0");
+	await pinged(store);
+	assert.deepEqual(calls("job"), [["wait", "api-build@agent@pc", "--deadline", "60"]]);
+});
+
 test("the model's arguments reach job as its arguments, and never a shell", async () => {
 	const { store, wait } = setUp();
 	const pattern = "$(touch pwned); `touch pwned` | rm -rf ~";
@@ -96,7 +104,7 @@ test("the model's arguments reach job as its arguments, and never a shell", asyn
 
 test("wait refuses what job would misread, a wait with no deadline, and a timer longer than a week", async () => {
 	const { wait } = setUp();
-	for (const params of [{ job: "build" }, { job: "build", minutes: 0 }, { job: "--status", minutes: 1 }, { job: "a b", minutes: 1 }, { job: "build", minutes: 1, watch: "-f/etc/passwd" }, { minutes: 1, stall: 2 }, { minutes: 7 * 24 * 60 + 1 }])
+	for (const params of [{ job: "build" }, { job: "build", minutes: 0 }, { job: "--status", minutes: 1 }, { job: "a b", minutes: 1 }, { job: "build@", minutes: 1 }, { job: "build@-x", minutes: 1 }, { job: "build", minutes: 1, watch: "-f/etc/passwd" }, { minutes: 1, stall: 2 }, { minutes: 7 * 24 * 60 + 1 }])
 		await assert.rejects(wait(params), Error, JSON.stringify(params));
 	assert.ok(!existsSync(path.join(dir, "job.calls")), "job never ran");
 });

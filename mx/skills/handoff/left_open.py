@@ -36,7 +36,12 @@ Ask = Callable[..., str]  # a command of mx's by its name and arguments, answere
 
 def asked(command: str, *args: str) -> str:
     return subprocess.run([str(BIN / command), *args], capture_output=True, text=True, errors="replace", timeout=ASK_S,
-                          stdin=subprocess.DEVNULL, check=True).stdout
+                          stdin=subprocess.DEVNULL, check=True, env={**os.environ, "JOB_STATE_DIR": str(job_state())}).stdout
+
+
+def job_state() -> Path:
+    """Where this machine's jobs are. `job` asks no other machine for them where it is told so."""
+    return Path(os.environ.get("JOB_STATE_DIR") or Path.home() / ".local/state/jobs")
 
 
 @dataclass(frozen=True)
@@ -109,7 +114,7 @@ Runs = tuple[list[str], list[str]]  # what runs, and what could not be learned o
 def jobs_of(sessions: Iterable[str]) -> list[Path]:
     """The meta of each job the sessions started that has written no status line (`job --help` says what a job's directory
     holds)."""
-    state = Path(os.environ.get("JOB_STATE_DIR") or Path.home() / ".local/state/jobs")
+    state = job_state()
     # by os's own calls on strings: a machine keeps thousands of ended jobs
     names = os.listdir(state) if state.is_dir() else []
     unended = [state / name / "meta" for name in sorted(names)
