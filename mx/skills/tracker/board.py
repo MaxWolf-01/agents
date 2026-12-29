@@ -866,15 +866,16 @@ def load_tickets(root: Path, repo: Path, here: Path) -> list[Ticket]:
     ), here)
 
 
-def tickets_of(read: "tracker.Tracker", beside: Beside, here: Path) -> list[Ticket]:
+def tickets_of(read: "tracker.Tracker", beside: Beside, here: Path, opened: bool = True) -> list[Ticket]:
     """Every ticket the board shows, read through the one parser of a ticket file; refused where a
-    file is one no reader can read, with its own file and line.
+    file is one no reader can read, with its own file and line. Without `opened`, for a reader of the
+    rows alone, a ticket holds none of what it reads as opened, which is most of the time this takes.
 
     One directory holds them all: ticket files are written and committed in the tracker's own
     checkout, claims and review flips included, so nothing of a build in flight is anywhere else."""
     tracker.refuse([refusal for one in read.tickets.values() for refusal in tracker.refusals_of(one, read)])
     under = folded(read)
-    tickets = [shown(one, read, beside, here, under.get(one.slug)) for one in read.tickets.values()]
+    tickets = [shown(one, read, beside, here, under.get(one.slug), opened) for one in read.tickets.values()]
     ids = [slug_id(one.slug) for one in tickets]
     assert len(ids) == len(set(ids)), f"slugs collide as mermaid ids: {sorted(ids)}"
     return sorted(tickets, key=lambda one: one.slug)
@@ -906,7 +907,7 @@ def tree_of(slug: str, tickets: dict[str, "tracker.Ticket"]) -> str:
 
 def shown(
     read: "tracker.Ticket", whole: "tracker.Tracker", beside: Beside, here: Path,
-    under: str | None,
+    under: str | None, opened: bool,
 ) -> Ticket:
     """One ticket as the board shows it: what its file says, plus the status derived from what it
     waits on, and the review page and sessions beside it. An open ticket is blocked while a
@@ -931,7 +932,7 @@ def shown(
         blocked_by=blocked_by,
         freed=freed,
         gh=[str(ref) for ref in read.meta.get("gh") or []],
-        blocks=ticket_blocks(read, read.questions, path=read.path, status=status, beside=beside, here=here),
+        blocks=ticket_blocks(read, read.questions, path=read.path, status=status, beside=beside, here=here) if opened else (),
         diffview=href(review_file(whole.root, read.slug), here) if read.slug in beside.reviewed else None,
         path=read.path,
         priority=read.meta.get("priority"),
