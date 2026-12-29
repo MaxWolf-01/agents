@@ -14,9 +14,6 @@ function skills() {
 	return skills;
 }
 
-/** How a message names the skill its turn goes by. `bin/drain` words its ping so too. */
-export const by = (skill: string) => `by your skill ${skill}`;
-
 /** Each skill's name, description and file, as pi lists them in a system prompt. */
 export const listed = () => formatSkillsForPrompt(skills()).trim();
 
