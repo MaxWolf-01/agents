@@ -12,6 +12,9 @@ import pytest
 
 import fakes
 from fakes import InProcess, page
+from hub.disk import RETRY_FIRST
+from hub.pages import PAGES
+from hub.owner import FORK_RECORD
 
 ONE = "aaaaaaaa-0000-4000-8000-000000000001"
 OTHER = "bbbbbbbb-0000-4000-8000-000000000002"
@@ -26,10 +29,10 @@ def agent(w: InProcess) -> Iterator[Path]:
         w.statusline(session, w.clock.now, context=(10, 1000))
         page(w.home / ".claude/projects/-alpha" / f"{session}.jsonl", fakes.transcript(session, alpha))
         w.opened(page(alpha / f"agent/show/{slug}/p.html"), session)
-    assert w.hub.WATCH.start()
+    assert w.hub.disk.watch.start()
     settled(w)
     yield alpha / "agent"
-    w.hub.WATCH.off("the test is done")
+    w.hub.disk.watch.off("the test is done")
 
 
 def transcript(w: InProcess, session: str, directory: str, cwd: Path) -> Path:
@@ -42,10 +45,10 @@ def transcript(w: InProcess, session: str, directory: str, cwd: Path) -> Path:
 def settled(w: InProcess) -> None:
     """Read until a read finds nothing: what a read first listens for is read once more, and so is what an answer came in for."""
     for _ in range(10):
-        w.hub.BEHIND.settled(60)
+        w.hub.disk.behind.settled(60)
         with fakes.Reads(w.hub) as read:
             w.rail()
-        if read.heard == [set()] and not w.hub.BEHIND.asking:
+        if read.heard == [set()] and not w.hub.disk.behind.asking:
             return
     raise AssertionError(f"every read finds something: {read.heard}")
 
@@ -59,7 +62,7 @@ def units_read(w: InProcess) -> set[str]:
 
 @pytest.mark.parametrize("late", [False, True], ids=["answered at once", "answered later"])
 def test_a_ticket_written_reads_the_unit_that_shows_it_alone(w: InProcess, agent: Path, late: bool) -> None:
-    w.hub.BEHIND.waits = not late
+    w.hub.disk.behind.waits = not late
     fakes.ticket(agent, "map-columns", "review")
     assert units_read(w) == {ONE}
     assert [t["status"] for t in w.view(ONE)["tickets"]] == ["review"]
@@ -67,18 +70,18 @@ def test_a_ticket_written_reads_the_unit_that_shows_it_alone(w: InProcess, agent
 
 @pytest.mark.parametrize("late", [False, True], ids=["answered at once", "answered later"])
 def test_a_ticket_no_unit_shows_reads_none(w: InProcess, agent: Path, late: bool) -> None:
-    w.hub.BEHIND.waits = not late
+    w.hub.disk.behind.waits = not late
     fakes.ticket(agent, "unrelated", "review")
     assert units_read(w) == set()
     fakes.ticket(agent, "unrelated", "done")
-    w.hub.WATCH.heard()  # the change asked about
-    w.hub.BEHIND.settled(60)
-    assert w.hub.WATCH.heard() == set(), "and its answer, which changes no unit, has nothing read"
+    w.hub.disk.watch.heard()  # the change asked about
+    w.hub.disk.behind.settled(60)
+    assert w.hub.disk.watch.heard() == set(), "and its answer, which changes no unit, has nothing read"
 
 
 @pytest.mark.parametrize("late", [False, True], ids=["answered at once", "answered later"])
 def test_a_commit_reads_the_unit_of_the_session_that_made_it_alone(w: InProcess, agent: Path, late: bool) -> None:
-    w.hub.BEHIND.waits = not late
+    w.hub.disk.behind.waits = not late
     w.committed(agent, "unrelated", ONE)
     assert units_read(w) == {ONE}
     assert [t["slug"] for t in w.view(ONE)["tickets"]] == ["unrelated", "map-columns"]
@@ -88,7 +91,7 @@ def test_a_commit_reaches_the_rail_though_the_worktree_the_log_was_read_through_
     alpha = w.repo("alpha", [("map-columns", None, ONE), ("unrelated", None, "")])
     worktree = w.answers.worktree(alpha / "agent", w.home / "wt/agent")
     w.opened(page(worktree / "show/map-columns/p.html"), OTHER)
-    assert w.hub.WATCH.start()
+    assert w.hub.disk.watch.start()
     try:
         settled(w)  # the log read through the worktree, before the other unit asks for it
         w.opened(page(alpha / "agent/show/map-columns/p.html"), ONE)
@@ -99,7 +102,7 @@ def test_a_commit_reaches_the_rail_though_the_worktree_the_log_was_read_through_
         settled(w)
         assert [t["slug"] for t in w.view(ONE)["tickets"]] == ["unrelated", "map-columns"]
     finally:
-        w.hub.WATCH.off("the test is done")
+        w.hub.disk.watch.off("the test is done")
 
 
 def test_a_transcript_that_comes_or_goes_reads_the_unit_of_its_session_alone(w: InProcess, agent: Path) -> None:
@@ -118,14 +121,14 @@ def test_a_transcript_that_comes_or_goes_reads_the_unit_of_its_session_alone(w: 
 
 
 def test_a_transcript_written_before_its_directory_was_listened_to_is_found(w: InProcess, agent: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    add = w.hub.WATCH.notices.add
+    add = w.hub.disk.watch.notices.add
 
     def late(directory: str, *mask: int) -> int:
         if directory.endswith("-elsewhere"):
             transcript(w, OTHER, "-elsewhere", agent)
         return add(directory, *mask)
 
-    monkeypatch.setattr(w.hub.WATCH.notices, "add", late)
+    monkeypatch.setattr(w.hub.disk.watch.notices, "add", late)
     transcript(w, ONE, "-elsewhere", agent)
     assert units_read(w) == {ONE, OTHER}
     assert w.view(OTHER)["resume"].startswith(f"cd {agent} && ")
@@ -156,18 +159,18 @@ def test_a_tracker_that_failed_is_asked_again_once_its_retry_comes_with_nothing_
     def refuses(_: Path) -> dict:
         raise RuntimeError("a ticket caught mid-write")
     with monkeypatch.context() as broken:
-        broken.setattr(w.hub, "tracker_data", refuses)
+        broken.setattr(w.hub.sources, "tracker_data", refuses)
         fakes.ticket(agent, "map-columns", "review")
         assert units_read(w) == set()
     assert units_read(w) == set()
-    w.clock.tick(w.hub.RETRY_FIRST)
+    w.clock.tick(RETRY_FIRST)
     assert units_read(w) == {ONE}
     assert [t["status"] for t in w.view(ONE)["tickets"]] == ["review"]
 
 
 def test_a_transcript_that_grows_builds_its_unit_again_only_where_it_says_something_new(w: InProcess, agent: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    built, unit_view = [], w.hub.unit_view
-    monkeypatch.setattr(w.hub, "unit_view", lambda key, *rest: (built.append(key), unit_view(key, *rest))[1])
+    built, unit_view = [], w.hub.units.unit_view
+    monkeypatch.setattr(w.hub.units, "unit_view", lambda key, *rest: (built.append(key), unit_view(key, *rest))[1])
     transcript = w.home / ".claude/projects/-alpha" / f"{ONE}.jsonl"
 
     def grows(line: dict) -> None:
@@ -196,14 +199,14 @@ def test_a_session_that_starts_or_ends_reaches_the_rail_with_its_context_use(w: 
 
 def test_a_fork_made_of_a_session_shows_on_its_unit(w: InProcess, agent: Path) -> None:
     fork = "dddddddd-0000-4000-8000-000000000004"
-    page(w.home / ".claude" / w.hub.PAGES / fork / w.hub.FORK_RECORD, json.dumps(
-        {"host": w.hub.HOST, "session": ONE, "on": "laptop", "at": w.clock.now, "pulled": w.clock.now, "point": 0}))
+    page(w.home / ".claude" / PAGES / fork / FORK_RECORD, json.dumps(
+        {"host": w.hub.sources.host, "session": ONE, "on": "laptop", "at": w.clock.now, "pulled": w.clock.now, "point": 0}))
     settled(w)
     assert (w.view(ONE)["forked"]["session"], w.view(OTHER)["forked"]) == (fork, None)
 
 
 def test_a_unit_whose_state_file_breaks_leaves_the_others_and_comes_back_once_it_reads(w: InProcess, agent: Path) -> None:
-    state = w.hub.state_file(ONE)
+    state = w.hub.kept.state_file(ONE)
     kept = state.read_text()
     state.write_text(json.dumps({"key": ONE, "session": ONE}))  # without its members
     assert {u["unit"] for u in w.rail()} == {OTHER}
@@ -215,45 +218,45 @@ def test_a_unit_whose_state_file_breaks_leaves_the_others_and_comes_back_once_it
 
 
 def test_a_hub_started_anew_shows_each_units_tickets_as_kept_until_their_tracker_answers(w: InProcess, agent: Path) -> None:
-    w.hub.keep_read(None)
+    w.hub.units.keep_read(None)
     fakes.ticket(agent, "map-columns", "review")
     fakes.ticket(agent, "csv-import", "review")
-    hub, answers = w.loaded(w.hub.STATE), threading.Event()
-    tracker_data = hub.tracker_data
-    hub.BEHIND.waits, hub.tracker_data = False, lambda at: (answers.wait(60), tracker_data(at))[1]
-    hub.take_up()
-    assert hub.WATCH.start()
-    tickets = lambda: {u["unit"]: [t["status"] for t in u["tickets"]] for u in hub.last_read()["read"][0]["units"]}
+    hub, answers = w.loaded(w.hub.kept.state), threading.Event()
+    tracker_data = hub.sources.tracker_data
+    hub.disk.behind.waits, hub.sources.tracker_data = False, lambda at: (answers.wait(60), tracker_data(at))[1]
+    hub.units.take_up()
+    assert hub.disk.watch.start()
+    tickets = lambda: {u["unit"]: [t["status"] for t in u["tickets"]] for u in hub.units.last_read()["read"][0]["units"]}
     try:
         for _ in range(6):  # each reads one of the two anew
-            hub.read_hub()
+            hub.units.read_hub()
             assert tickets() == {ONE: ["open"], OTHER: ["open"]}
         answers.set()
         for _ in range(10):
-            hub.BEHIND.settled(60)
-            hub.read_hub()
-        assert not hub.STALE, f"units still to be read anew: {hub.STALE}"
+            hub.disk.behind.settled(60)
+            hub.units.read_hub()
+        assert not hub.units.stale, f"units still to be read anew: {hub.units.stale}"
         assert tickets() == {ONE: ["review"], OTHER: ["review"]}
     finally:
         answers.set()
-        hub.BEHIND.settled(60)
-        hub.WATCH.off("the test is done")
+        hub.disk.behind.settled(60)
+        hub.disk.watch.off("the test is done")
 
 
 def test_a_job_list_that_fails_again_for_the_same_reason_is_asked_again_at_its_next_retry(w: InProcess, agent: Path) -> None:
     def refuses() -> list[dict]:
         raise ChildProcessError("job: broken")
 
-    lists, w.hub.listed_jobs = w.hub.listed_jobs, refuses
+    lists, w.hub.sources.listed_jobs = w.hub.sources.listed_jobs, refuses
     w.job("late-build", ONE, tty=False, command="make late")
     settled(w)
-    w.clock.tick(w.hub.RETRY_FIRST)
+    w.clock.tick(RETRY_FIRST)
     settled(w)
     assert (w.view(ONE)["jobs_unread"], w.view(ONE)["background"]) == ("job: broken", [])
-    w.hub.listed_jobs = lists
+    w.hub.sources.listed_jobs = lists
     settled(w)
     assert w.view(ONE)["jobs_unread"] == "job: broken", "asked again before its retry came"
-    w.clock.tick(2 * w.hub.RETRY_FIRST)
+    w.clock.tick(2 * RETRY_FIRST)
     settled(w)
     assert (w.view(ONE)["jobs_unread"], [j["command"] for j in w.view(ONE)["background"]]) == (None, ["make late"])
 
@@ -262,12 +265,12 @@ def test_a_log_that_failed_is_asked_again_once_its_retry_comes_with_nothing_writ
     def refuses(*_: Path) -> tuple:
         raise RuntimeError("git log failed")
 
-    reads, w.hub.read_log = w.hub.read_log, refuses
+    reads, w.hub.sources.read_log = w.hub.sources.read_log, refuses
     w.commit(agent, f"note\n\nSession: {ONE}", "tickets/unrelated.md")
     assert units_read(w) == set()
-    w.hub.read_log = reads
+    w.hub.sources.read_log = reads
     assert units_read(w) == set()
-    w.clock.tick(w.hub.RETRY_FIRST)
+    w.clock.tick(RETRY_FIRST)
     assert units_read(w) == {ONE}
     assert [t["slug"] for t in w.view(ONE)["tickets"]] == ["unrelated", "map-columns"]
 

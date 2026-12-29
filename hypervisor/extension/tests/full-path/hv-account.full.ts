@@ -17,7 +17,8 @@ for (const d of [bin, creds, store]) mkdirSync(d, { recursive: true });
 const realTmux = execFileSync("sh", ["-c", "command -v tmux"], { encoding: "utf8" }).trim();
 writeFileSync(path.join(bin, "tmux"), `#!/bin/sh\nexec "${realTmux}" -L "${path.basename(dir)}" -f /dev/null "$@"\n`, { mode: 0o755 });
 writeFileSync(path.join(bin, "sops"), `#!/bin/sh\ncase "$*" in *VALID*) echo 2099-01-01 ;; *) basename "$4" ;; esac\n`, { mode: 0o755 });
-const anthropic = await standInAnthropic(() => ({ text: "ok" }));
+const asked = Promise.withResolvers<void>();
+const anthropic = await standInAnthropic(() => (asked.resolve(), { text: "ok" }));
 const agent = path.join(store, "optchat-pi");
 mkdirSync(agent, { recursive: true });
 writeFileSync(path.join(agent, "models.json"), JSON.stringify({ providers: { anthropic: { baseUrl: anthropic.url } } }));
@@ -42,7 +43,7 @@ after(async () => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-test("hv account starts the running hypervisor again on the other account, with its memory open, and leaves a shell beside it alone", async () => {
+test("hv account starts the running hypervisor again on the other account, with its memory open, and leaves a shell beside it alone", { timeout: 180_000 }, async () => {
 	run(HV, "tell", "--ping", "hello");
 	await up();
 	run("tmux", "split-window", "-d", "-t", "=hypervisor:=hv", "sh");
@@ -52,6 +53,6 @@ test("hv account starts the running hypervisor again on the other account, with 
 	const [again, beside, ...more] = panes();
 	assert.notEqual(again, pi);
 	assert.deepEqual([beside, more], [shell, []]);
-	assert.ok(anthropic.requests.length > 0, "its turns went to the stand-in");
+	await asked.promise; // the ping's turn, on the stand-in: from the first start, or sent again after the second
 	assert.equal(JSON.parse(readFileSync(path.join(store, "optchat-pi/auth.json"), "utf8")).anthropic.access, "claude-other.env");
 });

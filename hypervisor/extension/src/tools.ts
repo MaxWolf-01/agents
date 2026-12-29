@@ -7,7 +7,7 @@ import { type JarvisConfig, tellJarvis } from "./jarvis.ts";
 import { type HubConfig, judge, open, shownItem, waiting } from "./queue.ts";
 import { DELEGATE_MINUTES, delegation, look, type SessionConfig, spawn, tell } from "./sessions.ts";
 import type { Background } from "./pace.ts";
-import { EFFORTS, FAMILIES, KINDS, MODELS, PURPOSES } from "./place.ts";
+import { EFFORTS, FAMILIES, KINDS, machines, MODELS, PURPOSES } from "./place.ts";
 import { WORK_RESULT } from "./transcript.ts";
 
 /** A tool's answer: the text it printed, or `(nothing)`. */
@@ -42,6 +42,18 @@ export function jarvisTool(config: JarvisConfig): ToolDefinition {
 			"Leave Jarvis, max's life assistant on his VPS, a message. It waits in Jarvis's inbox until Jarvis's next wake. What Jarvis sends you waits in your inbox, from jarvis.",
 		parameters: Type.Object({ message: Type.String({ description: "The message, as Jarvis reads it." }) }),
 		execute: async (_id, { message }) => answer(await tellJarvis(config, message)),
+	}) as ToolDefinition;
+}
+
+/** The hosts tool: max's machines as they stand now, for the user whose home is `home`. */
+export function hostsTool(home: string): ToolDefinition {
+	return defineTool({
+		name: "hosts",
+		label: "Hosts",
+		description:
+			"max's machines, asked now: each account that work can run on there, what the machine is for, whether it can be reached, how busy it is, its free memory and disk, and the workers on it. It only looks.",
+		parameters: Type.Object({}),
+		execute: async (_id, _params, signal) => answer(await machines(home, signal)),
 	}) as ToolDefinition;
 }
 

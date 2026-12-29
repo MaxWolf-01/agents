@@ -4,7 +4,6 @@
 import type { Session } from "../queue.ts";
 import { age } from "../time.ts";
 import { COMMON, spelt } from "./names.ts";
-import { namesWork } from "./outward.ts";
 
 /** How many of the sessions that want nothing of him are listed, the latest used first. */
 const RESTING = 60;
@@ -26,10 +25,9 @@ const signOf = ({ code, unit }: Session) => code || `id ${unit.slice(0, 4)}`;
 /** A session no one named: a scheduled run. */
 const isRun = ({ title }: Session) => /^\d{4}-\d\d-\d\dt\d+z/i.test(title);
 
-/** All sessions, a line each, for whoever answers him about them; `order` is what waits on him by its id, the most important first. What names his work is counted, and no more. */
+/** All sessions, a line each, for whoever answers him about them; `order` is what waits on him by its id, the most important first. */
 export function overview(sessions: Session[], order: string[]): string {
-	const named = sessions.filter((session) => !namesWork(session));
-	const open = named.filter((session) => !isRun(session));
+	const open = sessions.filter((session) => !isRun(session));
 	const place = new Map(order.map((id, i) => [id, i]));
 	const placeOf = ({ unit }: Session, { handle }: Session["asks"][0]) => place.get(`${unit}/${handle}`) ?? order.length;
 	const first = (session: Session) => Math.min(...session.asks.map((ask) => placeOf(session, ask)));
@@ -43,28 +41,26 @@ export function overview(sessions: Session[], order: string[]): string {
 				const what = group === "stuck" ? session.stuck : group === "rests" ? "" : [ask && `${ask.kind === "todo" ? "he is to" : "asks"}: ${ask.headline}${more.length ? ` (and ${more.length} more)` : ""}`, group === "works" && session.said].filter(Boolean).join("; ");
 				return `- ${signOf(session)}: ${session.title}${session.peer ? `, on ${session.peer}` : ""}${what ? `. ${what}` : ""}`;
 			});
-	const at = sessions.length - named.length;
-	const runs = named.length - open.length;
+	const runs = sessions.length - open.length;
 	return [
-		`His open sessions, ${open.length}${at ? `, and ${at} at his work, which this talk leaves out` : ""}${runs ? `; ${runs} scheduled runs besides` : ""}. Before each stands its code, or "id" and the start of its id, where it has no code yet.`,
+		`His open sessions, ${open.length}${runs ? `; ${runs} scheduled runs besides` : ""}. Before each stands its code, or "id" and the start of its id, where it has no code yet.`,
 		...(Object.keys(GROUPS) as Group[]).flatMap((group) => (groups.has(group) ? [`${GROUPS[group]}: ${groups.get(group)!.length}.`, ...lines(group)] : [])),
 	].join("\n");
 }
 
 /** The sessions `said` may mean, the likeliest first: by a code or the start of an id as it is spoken or typed, else by the words of a title. */
 export function named(sessions: Session[], said: string): Session[] {
-	const open = sessions.filter((session) => !namesWork(session));
 	const sign = spelt(said);
 	const signs = ({ code, unit }: Session) => [code, unit.replaceAll("-", "")].filter((one) => one !== "");
-	const exact = sign.length < 4 ? [] : open.filter((session) => session.code === sign || session.unit.replaceAll("-", "").startsWith(sign));
+	const exact = sign.length < 4 ? [] : sessions.filter((session) => session.code === sign || session.unit.replaceAll("-", "").startsWith(sign));
 	if (exact.length) return exact;
-	const near = sign.length === 4 ? open.filter((session) => signs(session).some((one) => [...sign].filter((letter, i) => letter !== one[i]).length === 1)) : [];
-	const words = new Map(open.map((session) => [session, wordsOf(`${session.title} ${session.short} ${session.project}`)]));
+	const near = sign.length === 4 ? sessions.filter((session) => signs(session).some((one) => [...sign].filter((letter, i) => letter !== one[i]).length === 1)) : [];
+	const words = new Map(sessions.map((session) => [session, wordsOf(`${session.title} ${session.short} ${session.project}`)]));
 	// The fewer sessions have a word, the more it says.
 	const weight = new Map(wordsOf(said).map((word) => [word, 1 / [...words.values()].filter((has) => has.includes(word)).length]));
 	const fits = (session: Session) => words.get(session)!.reduce((sum, word) => sum + (weight.get(word) ?? 0), 0);
-	const best = Math.max(0, ...open.map(fits));
-	return [...near, ...(best ? open.filter((session) => fits(session) === best) : [])].slice(0, NEAR);
+	const best = Math.max(0, ...sessions.map(fits));
+	return [...near, ...(best ? sessions.filter((session) => fits(session) === best) : [])].slice(0, NEAR);
 }
 
 const wordsOf = (text: string) => [...new Set(text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])].filter((word) => !COMMON.has(word));

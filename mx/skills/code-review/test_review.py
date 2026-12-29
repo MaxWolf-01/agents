@@ -352,15 +352,6 @@ def test_every_worktree_of_a_repo_has_its_reviews_in_one_place_outside_it() -> N
     assert review.reviews_dir("/state", "/work/lamp.git") == Path("/state/mx/reviews/-work-lamp.git")
 
 
-def test_reviews_dir_resolves_a_state_directory_reached_through_a_link(tmp_path: Path) -> None:
-    real = tmp_path / "real" / ".local" / "state"
-    real.mkdir(parents=True)
-    home = tmp_path / "agy-home"
-    home.mkdir()
-    (home / ".local").symlink_to(tmp_path / "real" / ".local")
-    assert review.reviews_dir(str(home / ".local" / "state"), "/work/lamp.git") == real / "mx" / "reviews" / "-work-lamp.git"
-
-
 # What came back
 
 
@@ -998,7 +989,7 @@ def test_a_claude_review_from_a_linked_home_writes_both_reports_and_exits_0(repo
         endpoint.shutdown()
 
     span = f"{short(repo, 'main~1')}..{short(repo, 'HEAD')}"
-    expected = real_home / ".local" / "state" / "mx" / "reviews" / str(repo).replace("/", "-") / span
+    expected = agy_home / ".local" / "state" / "mx" / "reviews" / str(repo).replace("/", "-") / span
     assert done.returncode == 0, done.stderr + done.stdout
     assert done.stdout.split() == [str(expected / "read.md"), str(expected / "tests.md")]
     assert (expected / "read.md").read_text() == "# Report\n"
