@@ -40,8 +40,11 @@ import pytest
 from hypothesis import HealthCheck, example, given, settings, strategies as st
 
 import dispatch
+import forked
 import in_step
+import ticket_files
 import tracker as tr
+import tracker_data
 from history import InMemory, reached
 from project_checks import TODAY, Project, built, commit, merged, refused, ticket_text
 
@@ -650,7 +653,9 @@ def test_a_ticket_on_stdin_is_read_the_same_way_as_one_on_disk(tickets: Path, re
     for read in (("data", "one-flow"), ("data", str(path))):
         said = json.loads(run(repo, *read).out)["tickets"][0]
         assert (said["assumptions"], said["ancestors"]) == (given["assumptions"], ["lamp-ui"]), read
-    assert [one["slug"] for one in json.loads(run(repo, "data").out)["tickets"]] == ["lamp-ui", "one-flow"]
+    whole = run(repo, "data")
+    assert [one["slug"] for one in json.loads(whole.out)["tickets"]] == ["lamp-ui", "one-flow"]
+    assert forked.run([tracker_data.__file__, "data"], cwd=repo, check=True).stdout == whole.out, "the hub's way to the same answer, with nothing changed since"
     missing = run(repo, "data", str(tickets / "nowhere.md"))
     assert missing.code == 1 and "nowhere.md" in missing.err and missing.out == "", missing.said
 
@@ -1176,7 +1181,7 @@ SECOND_PARSER = re.compile(
 )
 PLUGIN = Path(tr.__file__).parents[2]
 # The parser and what checks it; everything else under mx/ goes through the command.
-OWNS_THE_PARSER = ("skills/tracker/tracker.py", "skills/tracker/test_tracker.py")
+OWNS_THE_PARSER = ("skills/tracker/ticket_files.py", "skills/tracker/test_tracker.py")
 
 
 @pytest.mark.starts_process
@@ -2220,7 +2225,7 @@ def test_the_repo_list_is_printed_one_repo_a_line_with_its_path_trunk_and_check(
 
 
 def test_a_listed_repo_at_a_home_relative_path_is_found_there() -> None:
-    assert tr.listed_path(Path("/lamp/agent/tickets"), {"path": "~/jarvis"}) == (Path.home() / "jarvis").resolve()
+    assert ticket_files.listed_path(Path("/lamp/agent/tickets"), {"path": "~/jarvis"}) == (Path.home() / "jarvis").resolve()
 
 
 @pytest.mark.parametrize("written, reason", [
