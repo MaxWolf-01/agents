@@ -282,12 +282,22 @@ def render_session(directory: Path, transcript: Path, now: datetime | None = Non
 def write_page(session: "Session", now: datetime, before: Callable[[str], object] = lambda rendered: None) -> None:
     """Write the session's page and its tool-call log (`LOG`), with the images it shows, into its
     directory, the page last, so a page the hub reloads as it is written finds the log rendered with it, and whatever
-    `before` did with the rendered page."""
+    `before` did with the rendered page. Each lands whole, so a render cut short leaves the page that stood."""
     rendered = page(session, now)
     before(rendered)
     keep_images((image for steps in session.log.values() for step in steps for image in step.images), session.directory)
-    (session.directory / LOG).write_text(log_script(session))
-    (session.directory / PAGE).write_text(rendered)
+    for name, text in ((LOG, log_script(session)), (PAGE, rendered)):
+        write_whole(session.directory / name, text)
+
+
+def write_whole(path: Path, text: str) -> None:
+    """Write `path` in one step: a write cut short, by a disk that fills, leaves the file as it was."""
+    part = path.with_name(f"{path.name}.part")
+    try:
+        part.write_text(text)
+        part.replace(path)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = ()) -> "Session":
@@ -868,7 +878,7 @@ def stamp_written(session: "Session") -> list[Path]:
         if turn.written is None:
             text = turn.path.read_text()
             end = text.index("\n---\n", 3) + 1
-            turn.path.write_text(f"{text[:end]}{STAMP}: {changed.isoformat()}\n{text[end:]}")
+            write_whole(turn.path, f"{text[:end]}{STAMP}: {changed.isoformat()}\n{text[end:]}")
             stamped.append(turn.path)
     return stamped
 
@@ -947,17 +957,33 @@ def in_order(turns: list[Turn], chats: list[Chat]) -> list[Turn | Chat]:
 CROSS_REFERENCE = re.compile(r"\b(?:see|under|in) (?:the )?(?:Details|Links|Questions)\b|\bsee (?:below|above)\b")
 
 
+# what opens a code block, on a line of its own or a list item's or a quote's
+FENCE = re.compile(r"[\s>]*(?:(?:[-*+]|\d+[.)])\s+[\s>]*)*(`{3,}(?=[^`]*$)|~{3,})")
+
+
+def with_fences(lines: list[str]) -> Iterator[tuple[str, bool]]:
+    """Each line, and whether it is part of a fenced code block, which only a line of the same mark, as long or longer, ends."""
+    fence = ""
+    for line in lines:
+        if fence:
+            yield line, True
+            mark = line.strip("> \t")
+            if set(mark) == {fence[0]} and len(mark) >= len(fence):
+                fence = ""
+        else:
+            opened = FENCE.match(line)
+            fence = opened[1] if opened else ""
+            yield line, bool(fence)
+
+
 def check_references(path: Path) -> None:
     """A record's prose points at another part of the page by linking it; code and the
     frontmatter, which holds the user's own words, are not prose. Checked as a record is written,
     never as the page renders, since a record is never edited and older ones predate the check."""
     lines = path.read_text().split("\n")
     body = lines.index("---", 1) + 1 if "---" in lines[1:] else 0
-    fence = False
-    for n, line in enumerate(lines[body:], start=body + 1):
-        if line.startswith("```"):
-            fence = not fence
-        elif not fence and (m := CROSS_REFERENCE.search(re.sub(r"`[^`]*`", "", line))):
+    for n, (line, code) in enumerate(with_fences(lines[body:]), start=body + 1):
+        if not code and (m := CROSS_REFERENCE.search(re.sub(r"`[^`]*`", "", line))):
             raise RecordError(path, n, f"{m.group()!r} points at another part of the page in words; link it instead: "
                                        "[text](#t07) opens turn 07, [text](#q3) shows question Q3")
 
@@ -1096,12 +1122,8 @@ def split_sections(path: Path, body: str, offset: int, allowed: set[str]) -> tup
     h1: str | None = None
     sections: dict[str, tuple[int, list[str]]] = {}
     current: str | None = None
-    fence = False
-    for i, line in enumerate(body.split("\n")):
-        n = offset + i
-        if line.startswith("```"):
-            fence = not fence
-        heading = None if fence else re.match(r"(#{1,2})(?!#)\s+(.+?)\s*$", line)
+    for n, (line, code) in enumerate(with_fences(body.split("\n")), start=offset):
+        heading = None if code else re.match(r"(#{1,2})(?!#)\s+(.+?)\s*$", line)
         if heading and heading.group(1) == "#":
             if h1 is not None:
                 raise RecordError(path, n, "a second H1; a record has one H1, its headline")

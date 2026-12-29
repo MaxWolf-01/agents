@@ -255,6 +255,8 @@ let changes = 0
 // Each save waits for the one before it, so the hub keeps the newest.
 const persist = () => {
   changes++
+  // a save replaces all the hub keeps, so one made without having read that would lose it
+  if (hub && !readable) return say("not kept: what you staged before could not be read. Reload the page to stage on top of it")
   const doc = JSON.parse(JSON.stringify(state))
   if (!hub) {
     try { localStorage.setItem(STAGED, JSON.stringify(doc)) } catch (e) { say(`not kept: this browser's storage refused it (${e.name})`) }
@@ -262,8 +264,14 @@ const persist = () => {
   }
   saving = saving.then(() => hub.save(window, doc)).then((r) => { if (!r.ok) say(`not kept: ${r.error}`) }, () => say("not kept: the hub tab did not answer"))
 }
+// Whether what was staged is still being read, which says so: an answer taken before it is in would replace all of it.
+const reading = () => {
+  if (!loaded) say("what you staged is still being read")
+  return !loaded
+}
 // `redraw` false leaves the row as it is, for the note field typed into
 const stage = (h, patch, redraw = true) => {
+  if (reading()) return
   const s = { ...st(h), ...patch }
   Object.keys(s).forEach((k) => { if (!s[k]) delete s[k] })
   if (Object.keys(s).length) state.staged[h] = s
@@ -326,6 +334,7 @@ window.waitingChanged = () => {
   const asked = ++changes
   return read.then(() => saving).then(() => hub.load(window)).then((r) => {
     if (!r.ok || asked !== changes) return
+    readable = true
     const typed = noting !== null ? st(noting).note : null, row = current()
     adopt(r.staged || { staged: {}, sent: {} })
     // an open card stays open where the other browser sent its item, read-only from then on, and an answered row keeps the keys
@@ -491,6 +500,7 @@ const fold = (on = !waiting.classList.contains("folded")) => {
 
 // a note on the row, in a field under it, or in the open card's
 const note = (row) => {
+  if (reading()) return
   const h = row.dataset.handle, c = open && cardOf(row)
   noting = h
   before = st(h).note || ""
@@ -634,7 +644,6 @@ const bandKey = (key) => {
     if (link) link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: key === "O" }))
     return true
   }
-  if (!loaded && /^[a-z]$/.test(key)) { say("what you staged is still being read"); return true }
   if (kind === "past") {
     if (!"dxnwu".includes(key) && !(row.dataset.options || "").includes(key)) return false
     say(`${h} is answered: its card is read-only`)
