@@ -5,6 +5,7 @@ Run: make test TESTS=mx/adapters/test_mailbox.py
 
 import json
 import os
+import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -15,7 +16,7 @@ from hypothesis import strategies as st
 
 import base_harness
 import mailbox
-from mailbox_checks import BOOT_A, BOOT_B, CONTEXT, DEAD_PID, SECOND_CONTEXT, SESSION, make_meta, make_record, msg
+from mailbox_checks import BOOT_A, BOOT_B, CONTEXT, DEAD_PID, SECOND_CONTEXT, SESSION, jobs_read, make_meta, make_record, msg
 
 
 # ---- coalescing & property tests ---------------------------------------------
@@ -477,7 +478,7 @@ def test_hook_delivery_prompt_dedup_shown_mode_and_dekker_told_guard(own_home: P
     assert mailbox.remove_message(SESSION, "j-race") is False
 
 
-def test_sweep_skips_only_failure_zero_unattended_unclaimed_call_expired_and_incremental_old(
+def test_sweep_skips_only_failure_zero_unattended_unclaimed_call_and_expired(
     own_home: Path, tmp_path: Path
 ) -> None:
     jobs = tmp_path / "jobs"
@@ -520,14 +521,42 @@ def test_sweep_skips_only_failure_zero_unattended_unclaimed_call_expired_and_inc
     assert mailbox.sweep_jobs(jobs, now=now, current_boot=BOOT_A) == []
     assert "only-failure" in (jobs / "only-ok" / "untold").read_text()
 
-    # Incremental sweep skips old ended dirs without opening meta.
-    make_meta(jobs / "old-status", job_id="j-old", started=started, session=SESSION)
-    st_path = jobs / "old-status" / "status"
-    st_path.write_text(f"exit=0 ended={mailbox.iso(now - 100)} secs=1\n")
-    os.utime(st_path, (now - 100, now - 100))
-    assert mailbox.sweep_jobs(jobs, now=now, current_boot=BOOT_A, incremental=True) == []
-    # Full sweep picks it up!
-    assert [m["id"] for m in mailbox.sweep_jobs(jobs, now=now, current_boot=BOOT_A, incremental=False)] == ["j-old"]
+    assert not list((jobs / ".open").glob("[!.]*")), "none of them is looked at again"
+
+
+def test_a_sweep_reads_the_jobs_whose_end_is_still_open_and_no_other(own_home: Path, tmp_path: Path) -> None:
+    jobs, now = tmp_path / "jobs", 1_800_000_000.0
+    started, status = mailbox.iso(now - 20), f"exit=1 ended={mailbox.iso(now)} secs=1\n"
+    for n in range(30):
+        make_meta(jobs / f"ended-{n}", job_id=f"e{n}", started=started)
+        (jobs / f"ended-{n}/status").write_text(status)
+    assert len(mailbox.sweep_jobs(jobs, now=now, current_boot=BOOT_A)) == 30
+    make_meta(jobs / "ended-7/prev", job_id="replaced", started=started)
+    make_meta(jobs / "removed", job_id="removed", started=started)
+    shutil.rmtree(jobs / "removed")
+    make_meta(jobs / "runs", pid=os.getpid(), born=f"{BOOT_A} {base_harness.began(os.getpid())}", job_id="runs", started=started)
+    for told in (["replaced"], []):
+        with jobs_read(jobs) as read:
+            assert [m["id"] for m in mailbox.sweep_jobs(jobs, now=now, current_boot=BOOT_A)] == told
+        assert read == {"runs"} | ({"ended-7", "removed"} if told else set())
+
+
+def test_a_run_no_note_names_is_found_once_a_boot_and_as_deliveries_start(own_home: Path, tmp_path: Path) -> None:
+    jobs, now = tmp_path / "jobs", 1_800_000_000.0
+
+    def by_an_older_job(name: str) -> None:
+        make_meta(jobs / name, job_id=name, started=mailbox.iso(now - 20))
+        (jobs / f".open/{name}.{name}").unlink()
+
+    def swept(boot: str, **how: bool) -> list[str]:
+        return [m["id"] for m in mailbox.sweep_jobs(jobs, now=now, current_boot=boot, **how)]
+
+    by_an_older_job("first")
+    assert swept(BOOT_A) == ["first"]
+    by_an_older_job("second")
+    assert (swept(BOOT_A), swept(BOOT_B)) == ([], ["second"])
+    by_an_older_job("third")
+    assert (swept(BOOT_B), swept(BOOT_B, whole=True)) == ([], ["third"])
 
 
 def test_session_wait_reasons_and_formatting_helpers(own_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -845,7 +874,7 @@ def test_restart_cut_off_and_pre_process_ends_do_not_wake_while_live_boot_runner
     make_meta(jobs / "start-cut", pid=DEAD_PID, born=f"{mailbox.boot_id()} 10", job_id="jid-start-cut", started=mailbox.iso(proc_start - 30), session=sess_a)
     start_woken: list[str] = []
     ctx, shown = mailbox.for_session_hook(
-        sess_a, "ctx-a", None, rec_a, deliver=False, incremental=False, now=now + 1, jobs_dir=jobs,
+        sess_a, "ctx-a", None, rec_a, deliver=False, now=now + 1, jobs_dir=jobs,
         wake_fn=lambda target, _a, m: start_woken.append(m["id"]),
     )
     assert ctx == "" and "Job start-cut was cut off" in shown and start_woken == []

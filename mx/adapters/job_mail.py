@@ -122,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.action == "start":
         mailbox.start_deliveries()
-        delivered = mailbox.sweep_jobs(wake_fn=wake_fn)
+        delivered = mailbox.sweep_jobs(wake_fn=wake_fn, whole=True)
         mailbox.expire_mail()
         crossing.start_links()
         woken = wake_waiting_mailboxes(skip={m["session"] for m in delivered if m.get("wake")})

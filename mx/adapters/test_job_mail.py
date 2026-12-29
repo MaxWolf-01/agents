@@ -21,6 +21,7 @@ import job_mail
 import mailbox
 import operation_send
 from base_harness import NO_WAY, SENT
+from mailbox_checks import notes_open
 
 SESSION = "y6m6w6kymk7k779w"
 CTX1 = "ctx-1"
@@ -37,6 +38,7 @@ def make_job(jobs: Path, name: str, *, status: str = "", job_id: str = "jid-1", 
         f"agent={json.dumps({'base': 'claude', 'pid': DEAD_PID, 'started': '1', 'session': CTX1, 'pane': ''})}\n"
         "unknown=\norigin=\ncall=0\nas=\ncmd=echo hi\n"
     )
+    notes_open(jobs, name, job_id)
     if status:
         (d / "status").write_text(status)
     return d

@@ -1,7 +1,13 @@
 """What the checks of mail between jobs and sessions share: a job's `meta`, a session's record and a message."""
 
+import contextlib
+import io
 import json
+import os
+from collections.abc import Callable, Iterator
 from pathlib import Path
+
+import pytest
 
 import base_harness
 
@@ -50,7 +56,35 @@ def make_meta(
     ]
     meta = job_dir / "meta"
     meta.write_text("\n".join(lines) + "\n")
+    if job_id is not None:  # as the runner does; an older `job` gave its runs no id
+        [name, root] = [job_dir.parent.name, job_dir.parents[1]] if job_dir.name == "prev" else [job_dir.name, job_dir.parent]
+        notes_open(root, name, job_id)
     return meta
+
+
+def notes_open(jobs: Path, name: str, job_id: str) -> None:
+    (jobs / ".open").mkdir(exist_ok=True)
+    (jobs / ".open" / f"{job_id}.{name}").touch()
+
+
+@contextlib.contextmanager
+def jobs_read(jobs: Path) -> Iterator[set[str]]:
+    """The names of the jobs any file or directory of which is looked at or opened meanwhile."""
+    found: set[str] = set()
+
+    def note(path: object) -> None:
+        with contextlib.suppress(TypeError, ValueError):
+            [name, *_] = Path(os.fsdecode(path)).relative_to(jobs).parts or [""]
+            found.update({name} - {"", ".open"})
+
+    def noting(call: Callable) -> Callable:
+        return lambda path, *args, **how: (note(path), call(path, *args, **how))[1]
+
+    with pytest.MonkeyPatch.context() as mp:
+        for name in ("stat", "lstat", "scandir", "listdir", "open"):
+            mp.setattr(os, name, noting(getattr(os, name)))
+        mp.setattr(io, "open", noting(io.open))
+        yield found
 
 
 def make_record(session_id: str, *contexts: str, given_up_from: str = "", held: dict | None = None) -> dict:

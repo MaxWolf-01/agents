@@ -119,7 +119,6 @@ def kept(event) -> dict[str, str]:
                     mailbox.sweep_jobs(
                         now=now,
                         wake_fn=lambda target, agent, msg: wake_other(target, agent, msg) if target != canonical else None,
-                        incremental=event.kind != "session start",
                         quiet_sessions={canonical} if event.kind == "session start" else (),
                     )
                 mailbox.expire_mail(now=now)
@@ -131,7 +130,6 @@ def kept(event) -> dict[str, str]:
                     record,
                     prompt=event.prompt if event.kind == "prompt" else "",
                     deliver=event.kind != "session start",
-                    incremental=event.kind != "session start",
                     now=now,
                     wake_fn=wake_other,
                     holder=_holder(pid) if event.kind == "turn end" else None,

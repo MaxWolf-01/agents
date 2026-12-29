@@ -286,7 +286,9 @@
 # and beside them, in .outputs/, the output of each call past 10000 characters,
 # kept a week after it was written: a call that writes one removes the older; and
 # in .machines/, a file for each other machine, written as it answers: the names
-# of the jobs it holds
+# of the jobs it holds; and in .open/ an empty file <id>.<name> for each run whose
+# end mx may still have to tell, by which it knows them without reading every job:
+# the runner makes it, and mx's sweep (adapters/mailbox.py) removes it
 set -uo pipefail
 # The environment run and call hand their command: the one this script was started in, which the kernel keeps as it was.
 [[ ${1-} != @(run|call) ]] || mapfile -d '' -t caller_env < "/proc/$$/environ"
@@ -796,6 +798,11 @@ cmd_exec() {
     printf 'pid=%s\nborn=%s\nid=%s\nstarted=%s\ncwd=%s\nawake=%s\ntty=%s\nuntil_stopped=%s\nonly_failure=%s\nsession=\nagent=\nunknown=\norigin=%s\ncall=%s\nas=%s\ncmd=%s\n' \
         "$$" "$born" "$job_id" "$(iso "$started")" "$PWD" "$awake" "$tty" "$until_stopped" "$only_failure" \
         "$origin" "$call" "$label" "$*" > "$meta"
+    # Where there is no mx, nobody tells of the end, and nobody would remove the note.
+    if command -v session-message >/dev/null; then
+        [ -d "$state_root/.open" ] || mkdir -p "$state_root/.open"
+        : > "$state_root/.open/$job_id.$name"
+    fi
     # Holds a place on the disk, which the output may fill, for the status line.
     echo > "$status.new"
     notifies=0

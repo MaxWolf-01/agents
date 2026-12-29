@@ -205,11 +205,9 @@ def owed() -> dict[str, Owed]:
 
 def running_for_others() -> list[dict]:
     """The jobs of this machine that run for a session another has."""
-    if not any((records() / "away").glob("*.json")) or not (root := mailbox.jobs_root()).is_dir():
-        return []
     found, boot = [], mailbox.boot_id()
-    for name, run in mailbox.iter_job_runs(root):
-        if any((run / mark).exists() for mark in ("mailed", "told", "untold")) or not (meta := mailbox.parse_meta(run / "meta")):
+    for _, name, run, meta in mailbox.open_runs(mailbox.jobs_root()):
+        if meta is None or mailbox.marked(run):
             continue
         session, agent = mailbox.job_session(meta)
         if not session or (agent and agent.get("unattended")) or meta.get("call") == "1" and not (run / "claim").is_dir():

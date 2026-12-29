@@ -26,6 +26,7 @@ import front_end
 import mailbox
 import operation_record
 import record_hook
+from mailbox_checks import jobs_read, make_meta, make_record, notes_open
 from record_checks import HARNESSES, Agy, Claude, Harness, Machine, Pi, script
 
 sessions = script("sessions")
@@ -1014,6 +1015,24 @@ def test_the_command_finds_frees_and_messages_a_session_of_this_host(machine: Ca
     assert re.search(r"names 2 sessions, say which by more of its id:\n  \w{16}    idle on desk\n", several)
 
 
+def test_a_prompt_reads_no_job_that_ended_long_ago_though_a_session_is_elsewhere(here: Machine, tmp_path: Path, kind: type[Harness]) -> None:
+    jobs = tmp_path / "jobs"
+    here.patch.setenv("JOB_STATE_DIR", str(jobs))
+    process = here.start(kind)
+    process.turn()
+    make_record(gone := "y6m6w6kymk7k779w", "elsewhere")
+    base_harness.let_go_to(gone, "agent@desk")
+    for n in range(30):
+        make_meta(jobs / f"ended-{n}", job_id=f"e{n}", started=mailbox.iso(time.time()), session=gone)
+        (jobs / f"ended-{n}/status").write_text(f"exit=0 ended={mailbox.iso(time.time())} secs=1\n")
+    process.turn()
+    make_meta(jobs / "runs", pid=os.getpid(), born=f"{mailbox.boot_id()} {base_harness.began(os.getpid())}", job_id="runs", session=gone)
+    with jobs_read(jobs) as read:
+        assert process.turn().refused == ""
+        assert [job["job"] for job in crossing.owed()["agent@desk"].running] == ["runs"]
+    assert read == {"runs"}
+
+
 def test_record_hook_delivers_mail_on_prompt_and_turn_end_and_sweeps_for_pi_and_off(here: Machine, tmp_path: Path) -> None:
     jobs = tmp_path / "jobs"
     here.patch.setenv("JOB_STATE_DIR", str(jobs))
@@ -1056,6 +1075,7 @@ def test_record_hook_delivers_mail_on_prompt_and_turn_end_and_sweeps_for_pi_and_
         f"pid={2**22 + 1}\nborn={mailbox.boot_id()} 1\nid=j-other\nstarted={mailbox.iso(now - 10)}\ncwd={other}\n"
         f"awake=0\ntty=0\nuntil_stopped=0\nonly_failure=0\nsession={session_id}\nagent=\nunknown=\norigin=\ncall=0\nas=\ncmd=true\n"
     )
+    notes_open(jobs, "other-cut", "j-other")
     woken: list[str] = []
     def boom_wake(sid: str, _a: dict | None, _t: str, _mid: str = "", *, wait: float = 0) -> tuple[bool, str]:
         assert wait == 0

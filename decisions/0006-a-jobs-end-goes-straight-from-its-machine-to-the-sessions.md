@@ -25,6 +25,9 @@ max ruled on 2026-12-26 that a message goes straight between the two machines, w
 - **Mail for a session that is elsewhere is kept apart from every mailbox**, so no session can read it by mistake, and leaves only once the other machine says that it is on its disk.
 - **Each side writes down what it owes before anything depends on it**, in files: a message on its way, a job whose end a session waits for, a session the other machine is still to hear of.
   What was said and not answered before a line broke is said again on the next, and hearing it twice changes nothing.
+- **Which jobs may still have an end to tell is noted as each starts**, by an empty file beside the jobs that goes once the end is told.
+  So a prompt reads those few, and none of the thousands that ended long ago.
+  Every job is read once a boot, for those that an older mx started or whose note a power cut took.
 - **A process per pair of machines holds the line, and only while something is owed.**
   Whatever writes down that something is owed starts it, and mx's hooks do after a restart.
   It ends by itself, so there is no service to install, watch or update.

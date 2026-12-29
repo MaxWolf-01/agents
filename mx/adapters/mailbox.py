@@ -447,18 +447,6 @@ def note_job_expired(jobs_dir: Path, msg: dict, now: float) -> None:
         write_atomic(run / "expired", f"{iso(now)}  unread mail expired after 30 days\n")
 
 
-def swept_file() -> Path:
-    return mail_root() / ".swept"
-
-
-def last_swept() -> tuple[str, float]:
-    try:
-        data = json.loads(swept_file().read_text())
-        return str(data.get("boot", "")), float(data.get("at", 0.0))
-    except (OSError, ValueError, TypeError):
-        return "", 0.0
-
-
 def _take_fresh(remaining: list[tuple[Path, dict]], holder: tuple[int, str] | None) -> list[dict]:
     """Messages not yet handed to `holder` (`(pid, began)`), recording them under lock so parallel or rapid
     tool hooks in the same process never double a message before the transcript flushes to disk."""
@@ -513,7 +501,6 @@ def for_session_hook(
     *,
     prompt: str = "",
     deliver: bool = True,
-    incremental: bool = True,
     now: float | None = None,
     jobs_dir: Path | None = None,
     wake_fn: "WakeFn | None" = None,
@@ -540,7 +527,6 @@ def for_session_hook(
             jroot,
             now=at,
             wake_fn=other_wake,
-            incremental=incremental,
             quiet_sessions={canonical} if not deliver else (),
         )
     expire_mail(now=at, jobs_dir=jroot)
@@ -844,6 +830,32 @@ def iter_job_runs(jroot: Path) -> Iterator[tuple[str, Path]]:
         yield entry.name, job_dir
 
 
+def open_runs(jroot: Path) -> list[tuple[Path, str, Path, dict[str, str] | None]]:
+    """The job runs whose end may still have to be told: the note that names each, `(note, name, dir, meta)`, without `meta`
+    where the run is gone. Every other run ended and was told long ago, and there are thousands of them."""
+    found = []
+    for note in (jroot / ".open").glob("[!.]*"):
+        job_id, _, name = note.name.partition(".")
+        # In this order, as a run moves to prev/ when another takes its name.
+        runs = ((run, parse_meta(run / "meta")) for run in (jroot / name, jroot / name / "prev"))
+        found.append((note, name, *next((each for each in runs if each[1] and job_id_for(name, each[1]) == job_id), (jroot / name, None))))
+    return sorted(found, key=lambda each: (each[1], each[2].name != "prev"))
+
+
+def marked(run: Path) -> bool:
+    """Whether the end of a run has been told, or needs not be."""
+    return any((run / mark).exists() for mark in ("mailed", "told", "untold"))
+
+
+def note_open_runs(jroot: Path) -> None:
+    """Read every run there is, and note each that `open_runs` is to know: those an older `job` started, and those of a
+    machine that lost power before the note was on its disk."""
+    (jroot / ".open").mkdir(exist_ok=True)
+    for name, run in iter_job_runs(jroot):
+        if not marked(run) and (meta := parse_meta(run / "meta")) and (meta.get("id") or not (run / "status").is_file()):
+            (jroot / ".open" / f"{job_id_for(name, meta)}.{name}").touch()
+
+
 WakeFn = Callable[[str, dict | None, dict], None]
 
 
@@ -854,13 +866,14 @@ def sweep_jobs(
     current_boot: str | None = None,
     wake_fn: WakeFn | None = None,
     ttl: float = MAIL_TTL,
-    incremental: bool = False,
+    whole: bool = False,
     quiet_sessions: Iterable[str] = (),
 ) -> list[dict]:
-    """Deliver every unmailed ended or cut-off job in `jobs_dir` into its session's mailbox.
+    """Deliver every unmailed ended or cut-off job in `jobs_dir` into its session's mailbox, and forget the notes of those
+    with nothing left to tell.
 
     Does nothing while deliveries are stopped (`job mail stop`).
-    When `incremental` is True and a prior sweep ran on this boot, ended jobs whose `status` is older than that sweep are skipped without opening `meta`; unended jobs are always checked.
+    Reads the runs that are noted as open, and every run there is where `whole` is True or none was read whole on this boot.
     Same-boot cut-off jobs targeting a session in `quiet_sessions` (such as a session just starting up) are stored with `wake=False` so they do not start a turn automatically.
     Returns the list of messages delivered.
     """
@@ -872,25 +885,25 @@ def sweep_jobs(
         return []
     at = time.time() if now is None else now
     boot = boot_id() if current_boot is None else current_boot
-    prev_boot, prev_at = last_swept() if incremental else ("", 0.0)
-    skip_old_ended = incremental and prev_boot == boot and prev_at > 0
+    read_whole = jroot / ".open" / ".boot"  # that on which every run was last read
+    if whole or not read_whole.is_file() or read_whole.read_text() != boot:
+        note_open_runs(jroot)
+        write_atomic(read_whole, boot)
     quiet = set(quiet_sessions)
     delivered: list[dict] = []
-    for name, job_dir in iter_job_runs(jroot):
-        if (job_dir / "mailed").exists() or (job_dir / "untold").exists() or (job_dir / "told").exists():
+    for note, name, job_dir, meta in open_runs(jroot):
+        if meta is None or marked(job_dir):
+            note.unlink(missing_ok=True)
             continue
         status_path = job_dir / "status"
-        if skip_old_ended and status_path.is_file() and status_path.stat().st_mtime < prev_at - 2:
-            continue
-        meta = parse_meta(job_dir / "meta")
-        if meta is None:
-            continue
         due = job_needs_delivery(job_dir, meta, boot, at, ttl=ttl, name=name)
         if due is None:
             if status_path.is_file() and meta.get("id") and meta.get("only_failure") == "1" and not runner_lives(meta, name, boot) and STATUS_RE.search(status_path.read_text(errors="replace")):
                 write_atomic(job_dir / "untold", "it exited 0, and was started with --only-failure\n")
                 session, _ = job_session(meta)
                 remove_job_mail(resolve_session(session), meta["id"], session)
+            if not runner_lives(meta, name, boot):
+                note.unlink(missing_ok=True)
             continue
         kind, msg = due
         session, agent = job_session(meta)
@@ -906,11 +919,10 @@ def sweep_jobs(
         claimed, _ = deliver_job_end(job_dir, target, msg, at, cut_off=why)
         if not claimed:
             continue
+        note.unlink(missing_ok=True)
         delivered.append(msg | {"session": target, "agent": agent})
         if wake_fn is not None and msg.get("wake"):
             wake_fn(target, agent, msg)
-    if not skip_old_ended or delivered:
-        write_atomic(swept_file(), json.dumps({"boot": boot, "at": at}) + "\n")
     return delivered
 
 
