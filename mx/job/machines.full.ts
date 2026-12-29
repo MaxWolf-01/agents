@@ -80,6 +80,11 @@ const waitingLine = (name: string, not: number[] = []) =>
     const command = readFileSync(path.join(lines, String(pid)), "utf8");
     return !not.includes(pid) && command.includes("exec 3<&0") && command.includes(`'${name}'`);
   }));
+/** The same, once it has said which run it waits for. */
+async function reached(name: string): Promise<number> {
+  const pid = await waitingLine(name);
+  return until(lines, () => (/^pid=\d+ born=/m.test(readFileSync(path.join(lines, String(pid)), "utf8")) ? pid : undefined));
+}
 
 /** What a command said, without what no two jobs share: the machine, the times, a pid and the file's place. */
 const alike = ({ code, out, err }: Ended) => ({ code, out: plain(out), err: plain(err) });
@@ -127,7 +132,7 @@ test("a name both machines hold is answered with both, until one lets it go", as
 test("a wait goes on after a lost line, ends with the job, and one that is killed leaves nothing there", async () => {
   await job("run", "lost", "--on", "pc", "--", "sh", "-c", "until [ -e go ]; do sleep 0.1; done; exit 3");
   const waits = start(["wait", "lost"]);
-  const first = await waitingLine("lost");
+  const first = await reached("lost");
   process.kill(first, "SIGKILL");
   await waitingLine("lost", [first]);
   writeFileSync(path.join(away, "go"), "");
@@ -138,8 +143,7 @@ test("a wait goes on after a lost line, ends with the job, and one that is kille
 
   await job("run", "left", "--on", "pc", "--", "sleep", "100");
   const left = start(["wait", "left"]);
-  const line = path.join(lines, String(await waitingLine("left")));
-  await until(lines, () => (/^pid=\d+ born=/m.test(readFileSync(line, "utf8")) ? true : undefined));
+  const line = path.join(lines, String(await reached("left")));
   const leader = Number(/^leads (\d+)/.exec(readFileSync(line, "utf8"))![1]);
   const ended = (pid: number) => execFileSync("tail", [`--pid=${pid}`, "-f", "/dev/null"], { timeout: 20_000 });
   left.child.kill("SIGKILL");
@@ -152,9 +156,7 @@ test("a wait goes on after a lost line, ends with the job, and one that is kille
 test("a wait whose job was replaced while the line was lost does not tell the later run's end", async () => {
   await job("run", "again", "--on", "pc", "--", "sleep", "100");
   const waits = start(["wait", "again"]);
-  const first = await waitingLine("again");
-  // The line has said which run it is.
-  await until(lines, () => (/^pid=\d+ born=/m.test(readFileSync(path.join(lines, String(first)), "utf8")) ? true : undefined));
+  const first = await reached("again");
   writeFileSync(path.join(dir, "down"), "");
   process.kill(first, "SIGKILL");
   const second = await waitingLine("again", [first]);
