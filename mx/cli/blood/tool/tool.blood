@@ -25,12 +25,11 @@ pub trait Args {
 }
 
 /// Text that is no value of its type; `expected` says what would be.
-@derive(Eq, Show)
 pub struct Unread { pub expected: str }
 
 // ---- values ----------------------------------------------------------------
 
-@derive(Copy, Eq)
+@derive(Copy)
 pub enum Shape { One, Flag, Maybe, Many }
 
 /// `@tool.Value(word: "1")` on a variant: how it is typed, where that is not its name.
@@ -224,7 +223,7 @@ pub fn group(help: str, examples: str, schema: str, move all: Vec<Program>, own:
 pub fn read_sub<T: Args>(g: Given, at: u64) -> T fails { Unread } { T.read(g, at + 1)? }
 
 /// `NewTicket` is typed `new-ticket`.
-pub fn kebab(name: str) -> str {
+priv fn kebab(name: str) -> str {
     let out = ""
     for c in name.chars() {
         if c >= 'A' && c <= 'Z' {
@@ -277,8 +276,7 @@ pub fn answer<T: Args>(name: str, argv: Vec<str>, screen: Screen) -> Answer<T> {
         path.push(program.subs[hit].variant)
         full.push(" ")
         full.push(tokens[used])
-        let next = program.subs.swap_remove(hit) ?? Program {}
-        program = next
+        program = program.subs.swap_remove(hit) ?? Program {}
         used += 1
     }
     if has(flags, "--help") || has(flags, "-h") { return says(help_text(full, program, path.is_empty(), out)) }
@@ -314,7 +312,7 @@ priv fn give(f: Field, i: u64, label: str, text: str, mut texts: Vec<Vec<str>>, 
 }
 
 /// Reads `argv` into `texts`, one entry per field, and answers every reason it could not.
-pub fn parse(fields: Vec<Field>, argv: [str], mut texts: Vec<Vec<str>>) -> Vec<str> {
+priv fn parse(fields: Vec<Field>, argv: [str], mut texts: Vec<Vec<str>>) -> Vec<str> {
     let r = Reading { seen: Vec.filled(fields.len(), false), errors: [], unknown: [] }
     for _ in fields { texts.push([]) }
     let loose: Vec<str> = []
@@ -396,7 +394,7 @@ priv fn named(fields: Vec<Field>, name: str) -> u64 { fields.find_index({ f => !
 priv fn may_be_left_out(f: Field) -> bool { f.default is .Some(_) || !(f.shape is .One) }
 
 /// A field as the usage line has it: `SLUG`, `[AFTER]`, `--weeks INT`, `--no-merge`.
-pub fn usage_of(f: Field) -> str {
+priv fn usage_of(f: Field) -> str {
     if f.pos {
         let name = std.text.upper(f.name)
         return if f.shape is .Many { "[$name…]" } else if may_be_left_out(f) { "[$name]" } else { name }
