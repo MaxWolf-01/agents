@@ -20,8 +20,8 @@ import crossing
 import job_mail
 import link
 import mailbox
-from test_crossing import CI, LAP, PC, World, silent, world_of
-from test_mailbox import CONTEXT, DEAD_PID, SESSION
+from crossing_checks import CI, LAP, PC, World, silent, world_of
+from mailbox_checks import CONTEXT, DEAD_PID, SESSION
 
 select_real = link.select.select
 
@@ -302,6 +302,17 @@ def test_the_end_that_is_dialled_says_what_it_owes_and_goes_with_the_other(world
     world[PC].ends_job("build")
     said = serves(world, monkeypatch, PC, LAP, {"here": {"session": SESSION, "ids": [SESSION], "moves": 0, "jobs": [id]}}, {"got": {"id": id}}, {"bye": {}})
     assert [next(iter(line)) for line in said][-1] == "bye"
+
+
+def test_what_a_login_or_a_newer_mx_says_between_lines_is_passed_over(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.asks(LAP, PC, "build")
+    out, feed = os.pipe()
+    os.write(feed, b'half a li\n[1, 2]\n{"two": 1, "keys": 2}\n{"weather": "fine"}\n{"owes": false}\n')
+    os.close(feed)
+    said = []
+    with world[PC].here():
+        assert link.talk(crossing.Side(LAP, link.wake), out, said.append, False) == "lost"
+    assert [next(iter(json.loads(line))) for line in said] == ["hello", "expect", "owes"]
 
 
 def test_a_session_heard_of_on_a_third_machine_gets_a_link_there(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
