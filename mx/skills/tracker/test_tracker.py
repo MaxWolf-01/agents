@@ -41,6 +41,7 @@ from hypothesis import HealthCheck, example, given, settings, strategies as st
 
 import dispatch
 import in_step
+import ticket_files
 import tracker as tr
 from history import InMemory, reached
 from project_checks import TODAY, Project, built, commit, merged, refused, ticket_text
@@ -1176,7 +1177,7 @@ SECOND_PARSER = re.compile(
 )
 PLUGIN = Path(tr.__file__).parents[2]
 # The parser and what checks it; everything else under mx/ goes through the command.
-OWNS_THE_PARSER = ("skills/tracker/tracker.py", "skills/tracker/test_tracker.py")
+OWNS_THE_PARSER = ("skills/tracker/ticket_files.py", "skills/tracker/test_tracker.py")
 
 
 @pytest.mark.starts_process
@@ -2220,7 +2221,7 @@ def test_the_repo_list_is_printed_one_repo_a_line_with_its_path_trunk_and_check(
 
 
 def test_a_listed_repo_at_a_home_relative_path_is_found_there() -> None:
-    assert tr.listed_path(Path("/lamp/agent/tickets"), {"path": "~/jarvis"}) == (Path.home() / "jarvis").resolve()
+    assert ticket_files.listed_path(Path("/lamp/agent/tickets"), {"path": "~/jarvis"}) == (Path.home() / "jarvis").resolve()
 
 
 @pytest.mark.parametrize("written, reason", [

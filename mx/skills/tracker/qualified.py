@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+import ticket_files
 import tracker
 
 TICKETS = Path(tracker.TICKETS.name)  # in an agent repo: the tracker
@@ -104,9 +105,9 @@ def named(ticket: tracker.Ticket, tag: str) -> Named | None:
             return Named(**at, kind="assumption", headline=a.text)
     for section in tracker.section_named(ticket.sections, "comments"):
         for bullet in section.bullets:
-            if not bullet.indent and (entry := tracker.ASKED.fullmatch(bullet.head)) and entry.group(1) == tag:
+            if not bullet.indent and (entry := ticket_files.ASKED.fullmatch(bullet.head)) and entry.group(1) == tag:
                 text = " ".join(entry.group(2).split())
-                bold = tracker.HEADLINE.fullmatch(text)
+                bold = ticket_files.HEADLINE.fullmatch(text)
                 return Named(**at, kind="detail", headline=bold.group(1) if bold else text, detail=bold.group(2) if bold else "")
     return None
 

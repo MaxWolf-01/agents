@@ -98,6 +98,14 @@ def taken_out() -> tuple[InMemory, Asked]:
     return repo, [("refs/heads/main", "v1", "v1"), ("v1", "refs/heads/main", "v1"), ("refs/heads/ticket/lamp", "v1", "v1")]
 
 
+def moved_away() -> tuple[InMemory, Asked]:
+    """`src/lamp` leaves `v1`'s history under another name, which git would call a rename."""
+    repo = InMemory()
+    repo.tips["refs/tags/v1"] = first = repo.commit("first", files={"src/lamp": "warm\n"})
+    repo.tips["refs/heads/main"] = repo.commit("moved", first, files={"src/lamp": None, "src/deep/lamp": "warm\n"}, at=1)
+    return repo, [("v1", "refs/heads/main", "v1"), ("refs/heads/main", "v1", "v1")]
+
+
 @functools.cache  # each example's repo stands still
 def said(at: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(at), *args], capture_output=True, text=True)
@@ -115,6 +123,7 @@ def named_by_git(at: Path, names: list[str]) -> dict[str, str | None]:
 @example(drawn=criss_cross())
 @example(drawn=shared_prefix())
 @example(drawn=taken_out())
+@example(drawn=moved_away())
 @settings(max_examples=15, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
 def test_a_repo_in_memory_answers_as_git_does(tmp_path_factory: pytest.TempPathFactory, drawn: tuple[InMemory, Asked]) -> None:
     repo, questions = drawn
@@ -155,6 +164,11 @@ def test_a_repo_in_memory_answers_as_git_does(tmp_path_factory: pytest.TempPathF
                 assert git.wrote(of(one), path, removed) == repo.wrote(of(one), path, removed), (one, path, removed)
         if "gone" not in (of(one), of(other)):
             assert git.changed(of(one), of(other), "src") == repo.changed(of(one), of(other), "src")
+            held = said(at, "merge-base", "--is-ancestor", of(one), of(other)).returncode == 0
+            new = said(at, "rev-list", "--no-merges", f"{of(one)}..{of(other)}").stdout.split()
+            listed = [said(at, "diff-tree", "--root", "-r", "--no-commit-id", "--no-renames", "--name-only", "--diff-filter=D", sha, "--", "src").stdout.split() for sha in new]
+            for asked in (git, repo):
+                assert asked.removed_since(of(one), of(other), "src") == (frozenset(sum(listed, [])) if held else None), (one, other)
 
 
 def unpicked_by_git(at: Path, upstream: str, head: str) -> bool:

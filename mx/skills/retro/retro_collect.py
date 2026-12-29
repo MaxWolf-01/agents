@@ -62,6 +62,7 @@ import session_page  # noqa: E402  what counts as the user's own message, as the
 from base_harness import Session, permissions, read_transcript, recorded_sessions, title as kept_title  # noqa: E402
 from transcripts import flat  # noqa: E402
 import prompting  # noqa: E402
+import ticket_files  # noqa: E402  the repo list, as the tracker reads it
 import tracker  # noqa: E402  a ticket file and the repo list, as the tracker reads them
 from history import Repo, first_parents  # noqa: E402
 
@@ -220,7 +221,7 @@ def repo_names(repos: list[Path]) -> list[str]:
 def merges(repos: list[Path], since: datetime, trunks: dict[Path, str]) -> int:
     """How many merges the repos' trunks took since `since`. A repo's trunk is the branch `trunks`
     names for it, else the one its origin/HEAD names, else main or master."""
-    return sum(merges_into_trunk(tracker.git_at(repo), trunks.get(repo.resolve()) or tracker.git_at(repo).origin_head(), since) for repo in repos)
+    return sum(merges_into_trunk(ticket_files.git_at(repo), trunks.get(repo.resolve()) or ticket_files.git_at(repo).origin_head(), since) for repo in repos)
 
 
 def merges_into_trunk(repo: Repo, trunk: str | None, since: datetime) -> int:
@@ -314,10 +315,10 @@ def planned(agent: Path) -> Plan:
     """The agent repo's repo list, as its retro reads it; exits when the list cannot be read."""
     root = agent / tracker.TICKETS.name
     try:
-        tables = tracker.repo_list(root).values()
+        tables = ticket_files.repo_list(root).values()
     except tracker.Refused as refused:
         sys.exit(str(refused))
-    listed = {tracker.listed_path(root, table): table for table in tables}
+    listed = {ticket_files.listed_path(root, table): table for table in tables}
     return plan(listed, {path for path in listed if (path / "agent" / ".git").exists()})
 
 

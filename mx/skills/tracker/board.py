@@ -92,6 +92,7 @@ from board_page import (  # the page: what it shows as values, their markup and 
 import briefing  # the board briefing: the session that writes it, and the cache it lives in, beside this script
 import github  # the state of the pull requests and issues the tickets name, beside this script
 import qualified  # what a qualified tag the page shows names, which the page links
+import ticket_files  # what a ticket file holds, beside this script
 import tracker  # the one parser of a ticket file, and the rules it refuses one by, beside this script
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "session-page"))
@@ -1076,7 +1077,7 @@ def needs_me(status: str, needs_user: bool, priority: int, open_question: bool) 
     return bool(needs_user) and priority in (1, 2) and status == "open"
 
 
-Question = tracker.Question  # one `[Dn]` item under a ticket's `## Questions`, read by the one parser
+Question = ticket_files.Question  # one `[Dn]` item under a ticket's `## Questions`, read by the one parser
 
 
 @dataclass(frozen=True)
