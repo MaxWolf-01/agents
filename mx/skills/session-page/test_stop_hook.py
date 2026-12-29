@@ -1638,5 +1638,15 @@ def test_a_reply_that_holds_half_an_emoji_is_recorded(worked_example: Path, unre
     assert chat.read_text().endswith("Cut here: \ufffd\n")
 
 
+def test_a_disk_that_fills_as_a_reply_is_recorded_leaves_no_half_of_it(
+    worked_example: Path, unrecorded: Path, run: Callable[[dict], None], full_disk: Callable[[], None]
+) -> None:
+    """Half a record would be sent back at every later turn."""
+    full_disk()
+    with pytest.raises(OSError):
+        run(payload(worked_example, unrecorded, reply="On it."))
+    assert list((worked_example / "turns").glob("chat-*")) == []
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider", "-m", "not full_path", *sys.argv[1:]]))

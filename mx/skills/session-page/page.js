@@ -271,6 +271,7 @@ const reading = () => {
 }
 // `redraw` false leaves the row as it is, for the note field typed into
 const stage = (h, patch, redraw = true) => {
+  if (reading()) return
   const s = { ...st(h), ...patch }
   Object.keys(s).forEach((k) => { if (!s[k]) delete s[k] })
   if (Object.keys(s).length) state.staged[h] = s
@@ -499,6 +500,7 @@ const fold = (on = !waiting.classList.contains("folded")) => {
 
 // a note on the row, in a field under it, or in the open card's
 const note = (row) => {
+  if (reading()) return
   const h = row.dataset.handle, c = open && cardOf(row)
   noting = h
   before = st(h).note || ""
@@ -642,7 +644,6 @@ const bandKey = (key) => {
     if (link) link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: key === "O" }))
     return true
   }
-  if (/^[a-z]$/.test(key) && reading()) return true
   if (kind === "past") {
     if (!"dxnwu".includes(key) && !(row.dataset.options || "").includes(key)) return false
     say(`${h} is answered: its card is read-only`)
@@ -685,10 +686,10 @@ const onTasks = (e) => {
   if (act && act.dataset.act === "work") { openCard(items().find(cardOf)); return }
   if (act && act.dataset.act === "review") { openReview(); return }
   if (act && act.dataset.act === "fold") { fold(); return }
-  if (row && act) { e.preventDefault(); if (!reading()) rowAct(row, act.dataset.act); return }
-  if (row && t.closest(".pill")) { if (reading()) return; at = items().indexOf(row); toggle(row.dataset.handle, "pick", t.closest(".pill").dataset.pick); return }
+  if (row && act) { e.preventDefault(); rowAct(row, act.dataset.act); return }
+  if (row && t.closest(".pill")) { at = items().indexOf(row); toggle(row.dataset.handle, "pick", t.closest(".pill").dataset.pick); return }
   const option = t.closest("tr[data-option]")
-  if (option && c && !c.matches(".past")) { if (reading()) return; const r = rows.find((x) => x.dataset.card === c.id); toggle(r.dataset.handle, "pick", option.dataset.option); return }
+  if (option && c && !c.matches(".past")) { const r = rows.find((x) => x.dataset.card === c.id); toggle(r.dataset.handle, "pick", option.dataset.option); return }
   // a row's tag or words open its card; a link in it, a ticket's, opens what it names
   if (row && !t.closest("a:not(.qt), button, input")) { e.preventDefault(); if (!openCard(row)) focusRow(stops().indexOf(row)) }
 }

@@ -25,9 +25,16 @@ from self_matching_pkill import self_matches
     "pkill -f container-hub -u agent",
     "pkill -HUP -f container-hub",
     "pkill -f -STOP container-hub",
+    "pkill -f -uagent container-hub",
+    "pkill -int -f container-hub",
+    "pkill -fu agent container-hub",
 ])
 def test_a_pattern_that_matches_its_own_command_line_is_found(command: str) -> None:
     assert self_matches(command, command) == "container-hub"
+
+
+def test_a_number_before_a_redirection_is_a_pattern_where_a_space_parts_them() -> None:
+    assert self_matches("pkill -f 8080 > /dev/null", "pkill -f 8080 > /dev/null") == "8080"
 
 
 @pytest.mark.parametrize("command", [

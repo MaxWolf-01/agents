@@ -23,9 +23,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters"))
 from base_harness import read  # noqa: E402
 
 CONTROL = set(";&|()\n")  # what ends a command, in a word of its own or several run together, as in `;` before a newline
+DESCRIPTOR = re.compile(r"(?<!\S)\d+(?=[<>])")  # taken out of the text, since shlex loses the space that tells `2>` from `8080 >`
 REDIRECTS = re.compile(r"&?[<>]+[&|]?")
-# pkill's options whose value is the word after them; `-HUP` and `-STOP` are signals
-VALUED = re.compile(r"-(?![A-Z]{2})\w*[dgGOpPstuUFr]|--(?:signal|delimiter|pgroup|group|older|pid|parent|session|terminal|euid|uid|pidfile|"
+# pkill's options whose value is the word after them: a letter that takes one, after letters that take none; `-int` is a signal
+VALUED = re.compile(r"-(?!int$)[HecfinoxLA]*[qgGOPstuUFr]|--(?:queue|signal|delimiter|pgroup|group|older|pid|parent|session|terminal|euid|uid|pidfile|"
                     "runstates|cgroup|ns|nslist|env)")
 REASON = ("`pkill -f {pattern}` would kill the shell running it (exit 144), whose command line holds the pattern. "
           "Stop a background process by its handle (`job stop <name>` for one started with `job run`, `kill $pid` "
@@ -51,8 +52,6 @@ def arguments(words: list[str]) -> list[str]:
         if set(word) <= CONTROL:
             break
         if REDIRECTS.fullmatch(word):
-            if len(args) > 1 and args[-1].isdigit():  # the descriptor it redirects
-                args.pop()
             into = True
         elif into:
             into = False
@@ -64,7 +63,7 @@ def arguments(words: list[str]) -> list[str]:
 def self_matches(command: str, text: str) -> str | None:
     """The first pattern of a `pkill -f` in `command` that matches `text`."""
     try:
-        lexer = shlex.shlex(Command(command.replace("\\\n", "")), posix=True, punctuation_chars=";<>|&()\n")
+        lexer = shlex.shlex(Command(DESCRIPTOR.sub("", command.replace("\\\n", ""))), posix=True, punctuation_chars=";<>|&()\n")
         lexer.whitespace = " \t\r"
         lexer.whitespace_split = True
         words = list(lexer)

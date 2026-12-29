@@ -20,7 +20,7 @@ def entries() -> list[dict]:
     for line in lines:
         with contextlib.suppress(ValueError):
             found.append(json.loads(line))
-    return [entry for entry in found if isinstance(entry, dict)]
+    return found
 
 
 def log(session_id: str | None, **entry: object) -> None:

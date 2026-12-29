@@ -957,7 +957,8 @@ def in_order(turns: list[Turn], chats: list[Chat]) -> list[Turn | Chat]:
 CROSS_REFERENCE = re.compile(r"\b(?:see|under|in) (?:the )?(?:Details|Links|Questions)\b|\bsee (?:below|above)\b")
 
 
-FENCE = re.compile(r"\s*(`{3,}(?=[^`]*$)|~{3,})")  # what opens a code block; a list item indents its own
+# what opens a code block, on a line of its own or a list item's or a quote's
+FENCE = re.compile(r"[\s>]*(?:(?:[-*+]|\d+[.)])\s+[\s>]*)*(`{3,}(?=[^`]*$)|~{3,})")
 
 
 def with_fences(lines: list[str]) -> Iterator[tuple[str, bool]]:
@@ -966,7 +967,7 @@ def with_fences(lines: list[str]) -> Iterator[tuple[str, bool]]:
     for line in lines:
         if fence:
             yield line, True
-            mark = line.strip()
+            mark = line.strip("> \t")
             if set(mark) == {fence[0]} and len(mark) >= len(fence):
                 fence = ""
         else:

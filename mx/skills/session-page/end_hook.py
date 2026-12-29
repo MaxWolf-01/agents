@@ -129,8 +129,8 @@ def commit_records(directory: Path) -> str:
     while True:
         done = git_over(paths, sessions, "add", "--force")
         if done.returncode == 0:
-            staged = git(sessions, "diff", "--cached", "--name-only", "--no-renames", "--relative", "-z", "--", session_id).stdout
-            if not {*staged.split("\0")} & {*paths}:
+            staged = git(sessions, "diff", "--cached", "--name-only", "--no-renames", "--relative", "-z", "--", session_id)
+            if staged.returncode == 0 and not {*staged.stdout.split("\0")} & {*paths}:
                 return "nothing changed since the last commit"
             # less a file that is a directory now, which commit refuses; the paths under it take it out of the index
             files = [path for path in paths if not (sessions / path).is_dir()]

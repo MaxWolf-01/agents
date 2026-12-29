@@ -525,6 +525,8 @@ with sync_playwright() as pw:
             pick = lambda: inner.evaluate("document.querySelector('.t-row:not(.past) .pill[data-pick=a]').click()")
             pick()
             out["early"] = {"saved": page.evaluate("saved"), "said": inner.evaluate("document.getElementById('toast').textContent")}
+            inner.evaluate("note(items()[0])")
+            out["early"]["noting"] = inner.evaluate("noting")
             page.evaluate("release()")
             page.wait_for_function("window.restaged", timeout=60000)
             pick()
@@ -2357,7 +2359,7 @@ def test_a_click_never_replaces_the_staging_the_page_has_not_read(waiting_page: 
     said = "{ ok: true, staged: window.kept }" if answers else '{ ok: false, error: "it is restarting" }'
     tab.write_text(tab.read_text().replace(load, f"load: () => new Promise((done) => (window.release = () => done({said}))),"))
     seen = probe(waiting_page, "early", root=str(waiting_page.parent), tab=tab.name)
-    assert seen["early"] == {"saved": [], "said": "what you staged is still being read"}
+    assert seen["early"] == {"saved": [], "said": "what you staged is still being read", "noting": None}
     if answers:
         assert seen["later"]["saved"][-1]["staged"] == kept["staged"] | {"Q1": {"pick": "a"}}
     else:
