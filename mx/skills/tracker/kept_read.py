@@ -3,16 +3,14 @@
 # requires-python = ">=3.11"
 # dependencies = ["pyyaml"]
 # ///
-"""`tracker data` over a whole tracker, which reads and checks the tickets that changed since it last
-answered and takes the rest from what it kept then.
+"""`tracker data` over a whole tracker, read on from its last answer: only the tickets that changed since are read again.
 
-What it keeps is taken back by content alone: a ticket's by its text, and a ticket's reading as one the
-rules take by what the tickets it names give it. The file, `tracker-data` in the git directory of the
-checkout the tickets are in, can go at any time, and the next read then reads every ticket.
+    kept_read.py data    # prints what `tracker data` does
 
-    kept_read.py data    # prints what `tracker data` does, in a third of its processor time
-
-It starts without the command line's parser, for a caller that asks at every change.
+It loads no command line parser, for a caller that asks at every change.
+A ticket is read again once its text is another, and checked again once a ticket it names came, went or states other properties.
+What it keeps is the file `tracker-data` in the git directory of the checkout the tickets are in.
+The file can be deleted at any time, and the next read then reads every ticket.
 """
 
 from __future__ import annotations
@@ -55,8 +53,10 @@ def print_data() -> int:
 
 @dataclass(frozen=True)
 class Entry:
-    """What a read keeps of one ticket. The tracker's rules read another ticket's `slug`, `parent` and
-    `properties` alone, so entries stand in for the tickets a changed one is checked against."""
+    """What a read keeps of one ticket.
+
+    The rules read another ticket's `slug`, `parent` and `properties` alone, so entries stand in for the tickets a changed one is checked against.
+    """
 
     slug: str
     digest: str  # its text's
@@ -78,8 +78,10 @@ class Kept:
 
 
 def read_again(tracker: Tracker, texts: Mapping[Path, str], before: Kept) -> Kept:
-    """The tracker whose ticket files are `texts`, read on from `before`; refused as a read of every
-    ticket is. `tracker` holds everything but the tickets."""
+    """The tracker whose ticket files are `texts`, read on from `before`; refused as a read of every ticket is.
+
+    `tracker` holds everything but the tickets.
+    """
     entries: dict[str, Entry] = {}
     changed: dict[str, Ticket] = {}
     for path, text in texts.items():
@@ -103,9 +105,11 @@ def entry_of(ticket: Ticket, digest: str) -> Entry:
 
 
 def no_longer_the_same(tracker: Tracker, before: Kept) -> set[str]:
-    """The names a ticket may carry that no longer give it what they did at `before`: a ticket that came,
-    went or states other properties, and a retired one its history may now say something else of. A new
-    parent closes a cycle only through the ticket that names it, which has changed itself."""
+    """The names a ticket may carry that no longer give it what they did at `before`.
+
+    That is a ticket that came, went or states other properties, and a retired one its history may now say something else of.
+    A cycle is no reason of its own: a new parent closes one only through the ticket that names it, which has changed itself.
+    """
     now, then = tracker.tickets, before.entries
     other = {slug for slug in now.keys() | then.keys()
              if slug not in now or slug not in then or ids(now[slug]) != ids(then[slug])}
@@ -141,8 +145,7 @@ def indented(value: object, by: int) -> str:
 
 
 # ---- the file --------------------------------------------------------------
-# One line of JSON, then every entry's `shown`, one after the other: parsed as JSON too, they
-# would take most of the time of a read.
+# One line of JSON, then every entry's `shown`, one after the other, which nothing has to parse.
 
 
 def reader(tracker: Tracker) -> str:
@@ -168,8 +171,7 @@ def loaded(file: Path, by: str) -> Kept:
 
 
 def keep(file: Path, by: str, kept: Kept) -> None:
-    """Written whole or not at all, a read under way beside this one included. Where the git directory
-    takes no file the next read does without."""
+    """Written whole or not at all, beside another read's write too; where the git directory takes no file, the next read does without."""
     entries = kept.entries.values()
     head = {"by": by, "tip": kept.tip, "lengths": [len(one.shown) for one in entries],
             "entries": [(one.slug, one.digest, one.parent, one.names, [(p.id, p.text, p.line) for p in one.properties]) for one in entries]}

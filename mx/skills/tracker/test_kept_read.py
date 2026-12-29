@@ -1,8 +1,6 @@
-"""Checks for `tracker data` over a whole tracker, read on from what the last read kept. Run: pytest
-test_kept_read.py
+"""Checks for `tracker data` over a whole tracker, read on from what the last read kept. Run: pytest test_kept_read.py
 
-The oracle is a read of every ticket: each ticket file parsed, held to every rule, and printed as JSON,
-with nothing kept (`read_whole`).
+The oracle is a read of every ticket (`read_whole`): each file parsed, held to every rule and printed as JSON, with nothing kept.
 """
 
 import json
@@ -84,8 +82,7 @@ def removed(draw: st.DrawFn) -> Callable[[Project], None]:
 
 
 def merged_in(project: Project) -> None:
-    """What the other machine committed since the first commit, merged: `one-flow` filed there, still open
-    and then taken out by hand."""
+    """What the other machine committed since the first commit, merged: `one-flow` filed there, and taken out by hand while open."""
     agent, name = project.agent, "tickets/one-flow.md"
     here = project.committed()
     first = next(iter(agent.graph))
