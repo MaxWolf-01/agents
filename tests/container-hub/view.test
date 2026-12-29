@@ -1148,10 +1148,13 @@ def the_rail(w: World) -> None:
     # the pointer
     sid = row(ORCHESTRATOR).locator(".sid")
     sid.hover()
-    v.clock.run_for(600)
-    check("a control's words show in the rail's own tooltip, just below it and over its middle", [f"session {ORCHESTRATOR}: a click copies it", True, True],
-          v.evaluate("""(([t, r]) => [document.getElementById('tip').textContent, t.top >= r.bottom, t.left <= (r.left + r.right) / 2 && (r.left + r.right) / 2 <= t.right])
-              (['#tip.on', '#units .sid'].map((q) => document.querySelector(q).getBoundingClientRect()))"""))
+
+    def tip() -> list | None:
+        v.clock.run_for(600)  # at each look, since a rail drawn anew under the pointer starts its wait again
+        return v.evaluate("""(([tip, sid]) => { if (!tip) return null; const [t, r] = [tip, sid].map((e) => e.getBoundingClientRect());
+            return [tip.textContent, t.top >= r.bottom, t.left <= (r.left + r.right) / 2 && (r.left + r.right) / 2 <= t.right]; })
+            (['#tip.on', '#units .sid'].map((q) => document.querySelector(q)))""")
+    settles("a control's words show in the rail's own tooltip, just below it and over its middle", [f"session {ORCHESTRATOR}: a click copies it", True, True], tip)
     check("...and no control on the rail carries the browser's own", 0, v.locator("#rail [title]").count())
     sid.click()
     settles("a click copies the whole id, says so over it, and enters no unit", (ORCHESTRATOR, "copied", None),
@@ -1245,9 +1248,19 @@ def the_rail(w: World) -> None:
     v.keyboard.press("Enter")
     settles("Enter on it brings them back, the name keeping the keyboard", (1, True), lambda: (views(), account.evaluate("e => e === document.activeElement")))
     v.unroute("**/api/hub")
-    w.hears(lambda: None)  # what they load is drawn, so nothing redraws the name between the key's press and its release
+    w.hears(lambda: None)  # what they load is drawn
+    # A redraw of the name between the key's press and its release loses the key, so the hub's answers are held from here.
+    # The tab reads one at a time: once a read is held, the one before it is drawn.
+    held, busy = [], True
+    v.route(re.compile(r"/api/(hub$|u/)"), lambda route: held.append(route) if busy else route.continue_())
+    w.opened(w.page("show/unit-7/news.html", "<h1>news</h1>"), work)
+    until(lambda: v.evaluate("1") and any(route.request.url.endswith("/api/hub") for route in held), "the tab's next read of the hub")
+    w.settle()
     v.keyboard.press("Space")
     settles("...and Space hides them again", 0, views)
+    busy = False
+    for route in held:
+        route.continue_()
     v.keyboard.press("Escape")
     settles("esc puts the limits away", False, lambda: v.locator("#usage").is_visible())
 
