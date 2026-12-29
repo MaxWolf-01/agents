@@ -2,8 +2,6 @@
 another profile."""
 
 import http.client
-import importlib.machinery
-import importlib.util
 import json
 import os
 import re
@@ -16,6 +14,7 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
+from .loads import load_command
 from .disk import Memo
 from .kept import Kept, LOOSE, write_json
 from .sources import RUNNING, Sources, account_of, git_env
@@ -27,8 +26,6 @@ from .starts import BUSY, CHOICES, Starts
 
 
 FETCH_WAIT = 30  # seconds a fork waits on origin, which a train's network or a captive portal can hold forever
-
-ROOM = Path(__file__).resolve().parents[1] / "bin/room"
 
 CLOSE_WAIT = 10.0
 """Seconds a release waits, after closing a session's panes, for its process to exit."""
@@ -484,9 +481,5 @@ def slots() -> dict | None:
 
 
 def keeps_room() -> bool:
-    """Whether this machine keeps the list of heavy runs, by `room`'s own code: `room list` takes readings of the machine
-    before it answers, a quarter of a second."""
-    loader = importlib.machinery.SourceFileLoader("room", str(ROOM))
-    room = importlib.util.module_from_spec(importlib.util.spec_from_loader("room", loader))
-    loader.exec_module(room)
-    return room.kept()
+    """Whether this machine keeps the list of heavy runs, by `room`'s own code."""
+    return load_command("room").kept()
