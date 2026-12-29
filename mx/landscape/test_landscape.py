@@ -17,7 +17,7 @@ import pytest
 
 import draw_landscape
 import employers
-import tracker
+import ticket_files
 from draw_landscape import drawing
 
 NOW = 1_800_000_000.0
@@ -42,9 +42,9 @@ class World:
             self.units.append(unit(f"board-of-{repo}", board="/f" + str(agent / "board.html"), title=""))
         return agent
 
-    def asked(self, agent: Path) -> tuple[tracker.Tracker, str]:
+    def asked(self, agent: Path) -> tuple[ticket_files.Tracker, str]:
         tickets = agent / "tickets"
-        return tracker.indexed(tickets, {path: path.read_text() for path in sorted(tickets.glob("*.md"))}), self.logs[agent]
+        return ticket_files.indexed(tickets, {path: path.read_text() for path in sorted(tickets.glob("*.md"))}), self.logs[agent]
 
     def ticket(self, repo: str, slug: str, says: str = "", days: Iterable[int] = (3,), **meta: object) -> str:
         """An unfinished ticket, committed that many days ago each; its id."""
