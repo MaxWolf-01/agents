@@ -9,7 +9,6 @@ import contextlib
 import io
 import json
 import os
-import subprocess
 import sys
 import time
 from collections import Counter
@@ -23,7 +22,7 @@ from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 
-from check import BIN, bin_module
+from check import bin_module
 
 queue = bin_module("queue", "queue_cut_off")
 hosts = queue.hosts

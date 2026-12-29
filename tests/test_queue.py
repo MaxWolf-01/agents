@@ -7,7 +7,6 @@ here as `hosts` reads it; mx/bin/queue itself, driven as a command with a stand-
 
 import json
 import os
-import shlex
 import subprocess
 import threading
 import time

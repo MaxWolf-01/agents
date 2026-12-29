@@ -112,12 +112,11 @@ class View:
         if keeper and say_to(keeper) is not None:
             code, out = over_ssh(keeper["ssh"], ["env", "QUEUE_HERE=1", keeper["queue"], "view", *(["--json"] if self.as_json else [])])
             if code == 0:
-                about = about_keeper(keeper, load().line, time.time())
-                print(json.dumps(json.loads(out) | {"keeper": about}, indent=2) if self.as_json else f"{out}\n{keeper_line(about, load().line)}")
+                line = load().line
+                print(json.dumps(json.loads(out) | {"keeper": about(keeper, line)}, indent=2) if self.as_json else f"{out}\n{keeper_line(keeper, line)}")
                 return 0
         state, readings = load(), look()
-        about = keeper and about_keeper(keeper, state.line, time.time())
-        print(json.dumps(as_data(state, readings, at_work(), about), indent=2) if self.as_json else as_text(state, readings, at_work(), time.time(), about))
+        print(json.dumps(as_data(state, readings, at_work(), keeper), indent=2) if self.as_json else as_text(state, readings, at_work(), time.time(), keeper))
         return 0
 
 
@@ -1099,9 +1098,9 @@ def look() -> list[Reading]:
 # --- what a reader sees
 
 
-def as_data(state: State, readings: Sequence[Reading], working: bool, about: Mapping | None = None) -> dict:
+def as_data(state: State, readings: Sequence[Reading], working: bool, keeper: Mapping | None = None) -> dict:
     now = turns(state, readings)
-    return {"runs": working, "keeper": about, "starting": {name: begun.on for name, begun in state.starting.items()},
+    return {"runs": working, "keeper": keeper and about(keeper, state.line), "starting": {name: begun.on for name, begun in state.starting.items()},
             "waiting": [{"name": one.name, "asked": round(one.asked), "source": one.source, "at": one.at, "account": one.account, "needs": list(one.needs),
                          "why": waits_for(now, one)} for one in state.order],
             "first": list(state.first), "held": {one: state.until(one) for one in state.held}, "only": dict(state.only),
@@ -1109,7 +1108,7 @@ def as_data(state: State, readings: Sequence[Reading], working: bool, about: Map
             "machines": [asdict(r) for r in readings]}
 
 
-def as_text(state: State, readings: Sequence[Reading], working: bool, at: float, about: Mapping | None = None) -> str:
+def as_text(state: State, readings: Sequence[Reading], working: bool, at: float, keeper: Mapping | None = None) -> str:
     lines = [line for host in dict.fromkeys(r.host for r in readings) for line in machine_lines([r for r in readings if r.host == host])]
     lines += ["", "waiting to start" if state.waiting else "nothing waits to start"]
     now, width = turns(state, readings), max((len(called(one.name)) for one in state.waiting), default=0)
@@ -1117,21 +1116,21 @@ def as_text(state: State, readings: Sequence[Reading], working: bool, at: float,
     lines += ["", "moves", *(f"  {move}" for move in moves(state))] if moves(state) else []
     if state.open and not working:
         lines += ["", f"nothing starts them: no `queue run` is at work on {os.uname().nodename}"]
-    return "\n".join([*lines, *(["", keeper_line(about, state.line)] if about else [])])
+    return "\n".join([*lines, *(["", keeper_line(keeper, state.line)] if keeper else [])])
 
 
-def about_keeper(keeper: Mapping, line: Line, at: float) -> dict:
-    return {"name": keeper["name"], "answered": line.answered, "alone": line.alone(at)}
+def about(keeper: Mapping, line: Line) -> dict:
+    return {"name": keeper["name"], "answered": line.answered, "alone": line.alone(time.time())}
 
 
-def keeper_line(about: Mapping, line: Line) -> str:
+def keeper_line(keeper: Mapping, line: Line) -> str:
     """When the keeper last answered, and what its silence means here."""
     days = "" if line.answered is None or time.time() - line.answered < 86400 else time.strftime(" on %Y-%m-%d", time.localtime(line.answered))
     last = f"last answered at {clock(line.answered)}{days}" if line.answered else "has not answered yet"
-    said = f"{about['name']}, which keeps the order, {last}"
+    said = f"{keeper['name']}, which keeps the order, {last}"
     if line.away is None:
         return said
-    return f"{said}; this machine starts what was asked for here itself{'' if about['alone'] else f' from {clock(line.away + ALONE)} on'}"
+    return f"{said}; this machine starts what was asked for here itself{'' if line.alone(time.time()) else f' from {clock(line.away + ALONE)} on'}"
 
 
 def clock(at: float) -> str:
