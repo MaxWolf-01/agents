@@ -44,9 +44,9 @@ them and its output in <reviewer>.log, and the reports' paths are this
 script's own output: the reports of the reviewers that finished. Exit 1 names
 each reviewer that died or left no report, with the last line its reviewer
 printed, which is where a usage limit or a crash says itself, and the command
-that re-runs them. In an unattended session (MX_SPAWNED) a reviewer waits out
-an outage or a usage limit first, as `model-runs run --unwaited` does. One review of a range runs at a time: a second is refused
-while the first, or anything it started, is alive.
+that re-runs them. In an unattended session (MX_SPAWNED) each reviewer runs
+with `--unwaited` (`model-runs --help`). One review of a range runs at a
+time: a second is refused while the first, or anything it started, is alive.
 
 A reviewer starts from none of the caller's setup: no settings files, MCP
 servers, skills or memory, so what it works from is its prompt, the same on
