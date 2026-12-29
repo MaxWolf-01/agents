@@ -1369,9 +1369,9 @@ exec {shutil.which("curl")} "$@"
         TMUX_CALLS.write_text("")
         acting = [("/api/type", {"unit": ANSWERER, "text": "rm -rf ~"}), ("/api/enter", {"unit": ANSWERER}), ("/api/jump", {"unit": ANSWERER}),
                   ("/api/close-panes", {"unit": ANSWERER}), ("/api/dismiss", {"unit": ANSWERER}),
-                  ("/api/hand-off", {"unit": ANSWERER, "offer": "write"}), ("/api/start", {"project": str(alpha)}), ("/api/resume", {"unit": STRANGER})]
-        check("a page the hub serves can neither type, press Enter, jump, close, set aside, hand off, start nor resume without "
-              "the tab's token, the session idle in its pane", ([403] * 16, set(), b"", True),
+                  ("/api/hand-off", {"unit": ANSWERER, "offer": "write"}), ("/api/start", {"project": str(alpha)}), ("/api/resume", {"unit": STRANGER}), ("/api/rank", {})]
+        check("a page the hub serves can neither type, press Enter, jump, close, set aside, hand off, start, resume nor rank without "
+              "the tab's token, the session idle in its pane", ([403] * 18, set(), b"", True),
               ([request("POST", route, body, {"Origin": ORIGIN, "X-Hub-Token": t})[0] for route, body in acting for t in ("", "guessed")],
                acted(), arrives(b""), pane in tmux("list-panes", "-a", "-F", "#{pane_id}").split()))
         check("...which the tab's token types into", (200, b"\x1b[200~go on\x1b[201~\r"),

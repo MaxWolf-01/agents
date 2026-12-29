@@ -14,6 +14,10 @@ _Avoid_: laptop agent
 max's life assistant and strategic agent: it holds the context of his life and keeps its own view of what matters to him over the long run.
 _Avoid_: life agent, assistant
 
+**Ranking**:
+A turn in which the hypervisor places what waits on max by how urgent and how important each thing is.
+_Avoid_: judging (it places one thing), sorting, triage
+
 **Talk**:
 A conversation by voice between max and the hypervisor about what waits on him and all his sessions, held while his hands and eyes are elsewhere.
 _Avoid_: call (a design decision), voice session

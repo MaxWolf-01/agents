@@ -89,7 +89,7 @@ class Clock:
 
 
 SETTINGS = {"url": "http://127.0.0.1:18377", "tailnet": "", "host": "", "peers": {}, "tmux_socket": None,
-            "clear_wait": 30.0, "start_wait": 30.0, "keepalive": 15.0, "pull": "", "agent_hours": "", "sort_purposes": "", "judgments": None,
+            "clear_wait": 30.0, "start_wait": 30.0, "keepalive": 15.0, "pull": "", "agent_hours": "", "sort_purposes": "", "judgments": None, "rank": "",
             "lifelog": (), "review": False}
 
 
@@ -184,6 +184,26 @@ class Job:
         lines = len(self.calls.read_text().splitlines()) if self.calls.exists() else 0
         self.calls.unlink(missing_ok=True)
         return lines
+
+
+STARTS = "start 'it now'"
+"""A command an option of the hub's names, as a shell would split it."""
+
+
+def never(*_, **__) -> None:
+    raise AssertionError("the command was run")
+
+
+def ends(status: int, stderr: str = "") -> Callable:
+    """A run of the command STARTS that ends so, once it was asked for as an option names it."""
+    def run(args: list[str], **_) -> subprocess.CompletedProcess:
+        assert args == ["start", "it now"]
+        return subprocess.CompletedProcess(args, status, "", stderr)
+    return run
+
+
+def cannot(*_, **__) -> None:
+    raise FileNotFoundError("no such command")
 
 
 def started(pid: int | str = "self") -> str:
