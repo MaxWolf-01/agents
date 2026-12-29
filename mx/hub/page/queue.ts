@@ -32,7 +32,8 @@ export interface Item {
   actedAt: number;
   /** Off the list. */
   away: boolean;
-  /** Until when it is at the foot of the list, 0 where it is not skipped. */
+  /** Until when it is at the foot of the list, 0 where it is not skipped. One whose time the hub has yet to give stands behind those that have
+   * theirs, which were skipped before it. */
   skipped: number;
   /** By hand. */
   placed: boolean;
@@ -100,11 +101,11 @@ export interface More {
   place?: Place | null;
 }
 /** The mark an act leaves, as the hub will answer it, over `kept` where that still holds of the item: a place outlasts every act, and an act
- * ends the one before it. A skipped item stands behind those skipped before it, whose times the hub gave. */
+ * ends the one before it. */
 export function marked(i: Item, kept: Mark | undefined, act: Act, { past_deadline, ...more }: More, now: number): Mark {
   const was: Mark = kept && kept.sig === i.sig ? kept : {}, bare: Mark = { sig: i.sig, at: now };
   if (act === "place") return { ...was, ...more, ...bare };
-  return { ...(was.place && { place: was.place }), ...(act !== "take-back" && { act, ...(act === "skip" && { until: Infinity }), ...more }), ...bare };
+  return { ...(was.place && { place: was.place }), ...(act !== "take-back" && { act, ...more }), ...bare };
 }
 const REFUSED: Record<Act, string> = { skip: "not skipped", later: "not put off", done: "not done", "let-go": "not let go", place: "not placed", "take-back": "not taken back" };
 export const refusedWords = (act: Act, error: string): string => `${REFUSED[act]}: ${error}`;
