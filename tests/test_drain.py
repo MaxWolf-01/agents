@@ -897,7 +897,7 @@ def test_a_drain_that_is_over_holds_no_file(desktop: Desktop) -> None:
         os.killpg(pid, signal.SIGKILL)
     for waiting in set(threading.enumerate()) - threads:
         waiting.join(30)  # it holds the loop until its run is let go
-    assert open_fds() == before
+    assert open_fds().items() <= before.items()  # one an earlier test left may be closed meanwhile
 
 
 def test_a_connection_that_is_gone_is_no_failure_of_an_item(desktop: Desktop) -> None:
