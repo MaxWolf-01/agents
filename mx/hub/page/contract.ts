@@ -219,6 +219,16 @@ export interface LaterTime {
   name: string;
   until: number | null;
 }
+/** How the ranking that writes the judgments stands: whether what ranks runs, whether a ranking is under way, when the last began, when the next
+ * may run (null where nothing came that wants one) and the seconds from one to the next, null before the first. */
+export interface Ranking {
+  on: boolean;
+  running: boolean;
+  pid?: number | null;
+  last: number | null;
+  next: number | null;
+  every: number | null;
+}
 export type Place = [urgent: number, important: number];
 /** How urgent and how important an item is, each 0 to 3, why, and a first small step into it. */
 export interface Judgment {
@@ -246,6 +256,8 @@ export interface Index extends Numbers {
   queue?: Record<string, Mark>;
   life?: Life;
   judged?: { items: Record<string, Judgment>; failed?: string | null };
+  /** Null where this hub can ask for none. */
+  ranking?: Ranking | null;
   unreachable?: Unreachable | null;
 }
 

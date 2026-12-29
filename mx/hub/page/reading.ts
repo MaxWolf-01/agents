@@ -1,11 +1,11 @@
 // The hosts' indexes made into the one the tab draws.
-import type { Counted, Details, Index, Judgment, Life, LifeItem, Mark, Member, Numbers, Row, Unreachable, Usage } from "./contract.ts";
+import type { Counted, Details, Index, Judgment, Life, LifeItem, Mark, Member, Numbers, Ranking, Row, Unreachable, Usage } from "./contract.ts";
 import { hosted, type Net } from "./hosts.ts";
 
 /** A unit of the index as the tab has it: keyed and addressed by its host, unreachable where that host does not answer. */
 export type Hosted = Row & { host: string; unreachable?: Unreachable | null };
 
-export interface Whole extends Omit<Index, "units" | "queue" | "life" | "judged" | "agent_hours"> {
+export interface Whole extends Omit<Index, "units" | "queue" | "life" | "judged" | "ranking" | "agent_hours"> {
   units: Hosted[];
   /** With the host that counted them. */
   agent_hours?: Counted | null;
@@ -15,6 +15,7 @@ export interface Whole extends Omit<Index, "units" | "queue" | "life" | "judged"
   life: { items: (LifeItem & { host: string })[]; failed: Life["failed"] };
   judged: Record<string, Judgment>;
   judgedFailed: string[];
+  ranking: (Ranking & { host: string }) | null;
 }
 
 /** A host whose index the tab has not read. */
@@ -61,6 +62,8 @@ export function merged(net: Net, own: Index, others: [host: string, index: Index
     life: { items: every.flatMap(([host, i]) => (i.life?.items ?? []).map((l) => ({ ...l, host }))), failed: every.flatMap(([, i]) => i.life?.failed ?? []) },
     // a judgment is by the item's id alone: one host's file judges the items of every host
     judged: Object.assign({}, ...every.map(([, i]) => i.judged?.items)),
+    // what ranks it runs on one host too, which is asked only while it answers
+    ranking: every.flatMap(([host, i]) => (i.ranking && !i.unreachable ? [{ ...i.ranking, host }] : []))[0] ?? null,
     judgedFailed: every.flatMap(([, i]) => i.judged?.failed || []),
     hosts: every.map(([host, i], n) => ({ host, unreachable: n ? i.unreachable ?? null : null })),
   };

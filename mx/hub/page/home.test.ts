@@ -6,8 +6,8 @@ import { QUEUE } from "./queueview.ts";
 import { text, type El } from "./view.ts";
 
 const NOW = +new Date(2026, 11, 28, 15) / 1000, HOUR = 3600, DAY = 86400;
-const life = (items: { id: string; source: string; title: string; host: string }[] = []) => ({ queue: {}, life: { items, failed: [] }, judged: {}, judgedFailed: [] });
-const home = (over: Partial<Home> = {}): Home => ({ units: [], picked: null, whole: false, numbers: false, queue: { all: [], read: life() }, reports: null, hours: null,
+const life = (items: { id: string; source: string; title: string; host: string }[] = []) => ({ queue: {}, life: { items, failed: [] }, judged: {}, judgedFailed: [], ranking: null });
+const home = (over: Partial<Home> = {}): Home => ({ units: [], picked: null, whole: false, numbers: false, queue: { all: [], read: life(), project: "" }, reports: null, hours: null,
   silent: [], names: {}, targets: new Map(), now: NOW, ...over });
 const a = unit("a", { repo: "alpha", last: NOW - 2 * HOUR, first: NOW - 2 * HOUR }), b = unit("b", { repo: "alpha", last: NOW - HOUR, first: NOW - 2 * DAY });
 const c = unit("c", { repo: "beta", last: NOW - 60, first: NOW - 60 });
@@ -132,7 +132,7 @@ test("a report says its headline beside what it was at your last look, or how it
 
 test("the queue picked leaves its slot to the list, while anything waits", () => {
   const read = life([{ id: "mail", source: "mail", title: "Answer", host: "pc" }]) as unknown as Home["queue"]["read"], all1 = [{ id: "life:mail", kind: "life", source: "mail", title: "Answer", host: "pc" }] as unknown as Home["queue"]["all"];
-  const el = homeView(home({ units: [a], picked: QUEUE, queue: { all: all1, read } }));
+  const el = homeView(home({ units: [a], picked: QUEUE, queue: { all: all1, read, project: "" } }));
   expect([all(el, ".queue-slot").length, texts(el, "h2")]).toEqual([1, []]);
   expect(click(el, ".queue-entry")).toEqual({ pick: QUEUE });
   expect(texts(homeView(home({ units: [a], picked: QUEUE })), "h2")).toEqual(["alpha"]);

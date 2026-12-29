@@ -22,7 +22,7 @@ export interface Home {
   /** The picked project's every session and ticket unfolded, and the fold of numbers open. */
   whole: boolean;
   numbers: boolean;
-  queue: Pick<Queue, "all" | "read">;
+  queue: Pick<Queue, "all" | "read" | "project">;
   reports: Reports | null;
   hours: { found: Counted; ui: HoursUi; address: (path: string) => string } | null;
   /** The hosts that do not answer. */

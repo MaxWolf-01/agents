@@ -1909,6 +1909,40 @@ def the_queue(w: World) -> None:
     narrow.close()
 
 
+@scenario
+def what_waits_is_ranked(w: World) -> None:
+    """In a browser for what one alone shows of the ranking: that a press reaches the hub's command, from the rail and from the
+    list, and that the ring fills with nothing read. What the button says of how it stands is held by mx/hub/page/ranking.test.ts."""
+    v, state, asked, began = w.view, w.scratch / "ranking.json", w.scratch / "asked", time.time()
+    rank = fakes.page(w.scratch / "rank", f"#!/bin/sh\n[ -e {w.scratch}/refuses ] && {{ echo 'no tmux server' >&2; exit 1; }}\necho asked >> {asked}\n")
+    rank.chmod(0o755)
+    w.kill_hub()
+    w.hub_args += ["--rank", str(rank)]
+    w.start_hub()
+    v.clock.install(time=began)
+    v.reload()
+    v.wait_for_function("window.wc && wc.state.units.length", timeout=30000)
+    off = lambda: v.evaluate("(b => b.checkVisibility() ? b.innerText.split(/\\s*\\n\\s*/).join(' ') : null)(document.getElementById('hypervisor-off'))")
+    settles("with what ranks off, the rail says so beside whatever session is open", "hypervisor off start", off)
+    v.click("#hypervisor-off")
+    settles("...and one press there starts it", ("asked\n", "hypervisor starts"), lambda: (asked.read_text() if asked.exists() else "", off()))
+    fakes.page(state, json.dumps({"pid": os.getpid(), "started": SELF_STARTED, "last": began - 1, "next": began + 36000, "running": False, "every": 36000}))
+    settles("...which the rail then says no more of", None, off)
+    v.keyboard.press("Control+Alt+Space")
+    shown = lambda: v.locator("#queue-overlay .q-rank span").all_text_contents()
+    settles("the list's button says when the next ranking is", ["rank", "in 10 h"], shown)
+    v.clock.fast_forward(18_000_000)
+    settles("...and its ring fills with nothing read since", (["rank", "in 5 h"], 50),
+            lambda: (shown(), round(float(v.locator("#queue-overlay .q-ring .full").get_attribute("stroke-dasharray").split()[0]))))
+    (w.scratch / "refuses").touch()
+    v.keyboard.press("n")
+    settles("a press that could ask for none says why, and may be tried again", (True, ["rank", "in 5 h"]),
+            lambda: ("not ranked: no tmux server" in v.evaluate("document.getElementById('log').textContent"), shown()))
+    (w.scratch / "refuses").unlink()
+    v.keyboard.press("n")
+    settles("n asks for one", ("asked\nasked\n", ["asked"]), lambda: (asked.read_text(), shown()))
+
+
 GIVE_FILE = """(field, [how, ...names]) => {
   const data = new DataTransfer();
   for (const name of names) data.items.add(new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" }));

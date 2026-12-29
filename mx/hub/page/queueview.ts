@@ -1,15 +1,18 @@
 // What waits on you, drawn in the home under its first entry and over any view (ctrl+alt+space): the few to start now, or the matrix to plan on.
 import { icon, QUEUE_ICONS } from "./icons.ts";
 import type { Whole } from "./reading.ts";
-import { agoWords, answerOf, appointments, atWords, AWAY, awayWords, dayTime, gradeWords, lifeName, likely, nextOf, pastDeadline, QUADRANTS, quadrantOf, stopName, stopWords, typeable, untilWords, waiting,
+import { agoWords, answerOf, appointments, atWords, AWAY, awayWords, dayTime, gradeWords, heldTo, lifeName, likely, nextOf, pastDeadline, QUADRANTS, quadrantOf, stopName, stopWords, typeable, unranked, untilWords, waiting,
   whenWords, type Item, type Later, type QueueDo } from "./queue.ts";
+import { ring, standing, type Asked } from "./ranking.ts";
 import { mark } from "./sessions.ts";
 import { type El, h, kept, plain } from "./view.ts";
 
 type Part = El<QueueDo>;
 export interface Queue {
   all: readonly Item[];
-  read: Pick<Whole, "queue" | "life" | "judged" | "judgedFailed">;
+  read: Pick<Whole, "queue" | "life" | "judged" | "judgedFailed" | "ranking">;
+  /** A ranking asked for, until it begins. */
+  asked: Asked | null;
   view: "plan" | "next";
   /** The project or source picked, "" for every one. */
   project: string;
@@ -45,7 +48,7 @@ function markOf(q: Queue, i: Item): Part {
 /** Why it is where it is, and the first small step into it. */
 const judged = (i: Item): Part[] => i.judgment ? kept([i.judgment.why && line(i.judgment.why, "q-why"),
   i.judgment.step && h("p", { className: "q-step", title: "the first small step into it" }, h("span", {}, glyph("step")), i.judgment.step)])
-  : [line(i.placed ? "placed by you, not judged" : "not judged yet", "q-why unjudged")];
+  : [line(i.placed ? "placed by you, not ranked yet" : "not ranked yet", "q-why unjudged")];
 const KINDS: Record<string, string> = { question: "question", todo: "to do" };
 const head = (q: Queue, i: Item): Part[] => [line(kept([i.kind === "life" ? i.context : i.project, KINDS[i.kind], whenWords(i, q.now)]).join(" · "), "q"),
   h("h3", { className: "q-head", innerHTML: i.title }), ...judged(i)];
@@ -93,28 +96,36 @@ function unread({ life, judgedFailed }: Queue["read"]): Part[] {
   return kept([life.failed.length && line(`lifelog listed nothing from ${life.failed.map((f) => lifeName(f.source)).join(", ")}`, "q-said bad", life.failed.map((f) => `${f.source}: ${f.why}`).join("\n")),
     judgedFailed.length && line("some judgments could not be read", "q-said bad", judgedFailed.join("\n"))]);
 }
-const top = (title: string, says: string, other: Part): Part => h("div", { className: "q-top" }, h("div", {}, h("h2", { textContent: title }), line(says, "q")), other);
+/** The line over the list in either view: what it is and how much waits, then every control of the list as a whole. */
+const top = (q: Queue, title: string, says: string, swap: Part): Part => h("div", { className: "q-top" }, h("div", {}, h("h2", { textContent: title }), line(says, "q")),
+  h("div", { className: "q-does" }, ...rank(q), ...filter(q), swap));
+/** The ranking, and a press that has it run now, which starts what ranks where it is off. */
+function rank({ read: { ranking }, asked, now }: Queue): Part[] {
+  if (!ranking) return [];
+  const { state, full, label, when, title } = standing(ranking, asked, now);
+  return [h<QueueDo>("button", { className: "q-btn q-rank", dataset: { state }, title, do: { rank: true } }, ring(full), h("span", { textContent: label }), ...(when ? [h("span", { className: "q-due", textContent: when })] : []), cap("n"))];
+}
 
 /** The few judged worth starting now, each with why and its first step, the one in hand open; the rest are the plan's. */
 function nextView(q: Queue): Part[] {
-  const list = waiting(q.all, q.project), next = nextOf(list), hand = inHand(q), rest = list.length - next.length, unjudged = list.filter((i) => !i.place).length;
+  const list = waiting(q.all, q.project), next = nextOf(list), hand = inHand(q), rest = list.length - next.length, without = unranked(list);
   const ahead = appointments(q.read, q.now);
   const card = (i: Item) => h<QueueDo>("article", { className: kept(["q-card", i === hand && "current", q.sent.has(i.id) && "sent"]).join(" "), dataset: { id: i.id } },
     h("div", { className: "q-crow", role: "button", title: i === hand ? gradeWords(i) : `${gradeWords(i)}; a click opens it`, do: { hand: i.id } },
       markOf(q, i), h("span", { className: "q-crow-text" }, ...head(q, i)), ...(i === hand ? [cap("j k")] : [])), ...(i === hand ? [answer(q, i)] : []));
   return [
-    top("waiting on you", next.length ? `${next.length} to start now${rest ? `, ${rest} more in the plan` : ""}${unjudged ? `, ${unjudged} not judged` : ""}` : `${list.length} wait, ${unjudged} of them not judged`,
+    top(q, "waiting on you", next.length ? `${next.length} to start now${rest ? `, ${rest} more in the plan` : ""}${without ? `, ${without} not ranked yet` : ""}` : `${list.length} wait, ${without} of them not ranked yet`,
       button("plan", "plan", "every item on the urgent × important matrix, where you place an item or let it go", { view: "plan" }, "", "p")),
     ...(ahead.length ? [h<QueueDo>("div", { className: "q-appts" }, ...ahead.map((a) => h("span", { className: "q-appt", title: `${a.detail}, ${untilWords(a.at!, q.now)}` },
       h("b", { className: "v-num", textContent: dayTime(a.at!, q.now) }), h("span", { textContent: a.title }))))] : []), ...unread(q.read),
     next.length ? h("div", { className: "q-cards" }, ...next.map(card))
-      : line(list.length ? "Nothing judged is worth starting now. The plan holds the rest: place an item there to bring it here." : "Nothing waits on you.", "q-empty"), ...awayLine(q)];
+      : line(list.length ? "Nothing ranked is worth starting now. The plan holds the rest: place an item there to bring it here." : "Nothing waits on you.", "q-empty"), ...awayLine(q)];
 }
 
-/** Every item on the matrix, the unjudged apart, the item in hand beside them. An element with a `data-drop` takes a row dragged onto it to
+/** Every item on the matrix, the unplaced apart, the item in hand beside them. An element with a `data-drop` takes a row dragged onto it to
  * that quadrant, or out of every one. */
 function planView(q: Queue): Part[] {
-  const list = waiting(q.all, q.project), hand = inHand(q), unjudged = list.filter((i) => !i.place);
+  const list = waiting(q.all, q.project), hand = inHand(q), unplaced = list.filter((i) => !i.place), without = unranked(list);
   // a div, not a button: Chromium starts no drag from a button
   const row = (i: Item) => h<QueueDo>("div", { role: "button", className: kept(["q-drow", i === hand && "current", q.sent.has(i.id) && "sent"]).join(" "), draggable: true, dataset: { id: i.id }, title: gradeWords(i), do: { hand: i.id } },
     markOf(q, i), h("span", { className: "q-title", innerHTML: i.title }), ...(i === hand ? [cap("j k")] : []),
@@ -122,11 +133,11 @@ function planView(q: Queue): Part[] {
   const held = (className: string, drop: string, title: string, name: string, key: string | null, here: Item[]) => h<QueueDo>("section", { className, dataset: { drop } },
     h("h3", { className: "q", title }, h("span", { className: "qd-name", textContent: name }), ...(key ? [cap(key)] : []), h("span", { className: "qd-sum", textContent: here.length || "" })), ...here.map(row));
   return [
-    top("plan", `${list.length} wait on you${unjudged.length ? `, ${unjudged.length} not judged` : ""}`, button("next", "next", "the few to start now, each with why and its first step", { view: "next" }, "", "p")),
-    ...filter(q), ...unread(q.read),
+    top(q, "plan", `${list.length} wait on you${without ? `, ${without} not ranked yet` : ""}`, button("next", "next", "the few to start now, each with why and its first step", { view: "next" }, "", "p")),
+    ...unread(q.read),
     h("div", { className: "qd-body" }, h("div", {},
       h("div", { className: "qd-grid" }, ...QUADRANTS.map(({ name, hint }, n) => held("qd-q", String(n), `${hint}. Drag an item here, or ${n + 1} moves the highlighted one`, name, String(n + 1), list.filter((i) => quadrantOf(i.place) === n)))),
-      ...(unjudged.length ? [held("qd-unjudged", "", "what no judgment places yet: 1 to 4 places the highlighted one", "not judged", null, unjudged)] : [])),
+      ...(unplaced.length ? [held("qd-unjudged", "", "what came since the last ranking: 1 to 4 places the highlighted one", "not ranked yet", null, unplaced)] : [])),
     h("div", { className: "q-hand" }, ...(hand ? [...head(q, hand), answer(q, hand)] : [line("Nothing waits on you.", "q-empty")]),
       ...awayLine(q)))];
 }
@@ -141,9 +152,9 @@ function awayLine(q: Queue): Part[] {
 }
 /** Each project and source with something waiting, where there are several: a click shows it alone, or every one again. */
 function filter(q: Queue): Part[] {
-  const live = q.all.filter((i) => !i.away), projects = [...new Set(live.map((i) => i.project))].sort();
-  return projects.length < 2 ? [] : [h("div", { className: "q-controls" }, ...projects.map((p) => {
-    const on = q.project === p;
+  const live = q.all.filter((i) => !i.away), held = heldTo(q.all, q.project), projects = [...new Set(live.map((i) => i.project))].sort();
+  return projects.length < 2 ? [] : [h("div", { className: "q-where" }, ...projects.map((p) => {
+    const on = held === p;
     return h<QueueDo>("button", { className: `q-pill${on ? " on" : ""}`, title: on ? "every project and source again" : `only what ${p} holds`, do: { project: on ? "" : p } },
       p, h("span", { className: "n", textContent: ` ${live.filter((i) => i.project === p).length}` }));
   }))];
@@ -153,14 +164,14 @@ export const queueView = (q: Queue): Part[] => (q.view === "plan" ? planView(q) 
 /** What is picked on the home where the queue is, which no repo is named. */
 export const QUEUE = "\u0000queue";
 /** The home's first entry, there while anything waits, an item off the list or an appointment included. */
-export function queueEntry(q: Pick<Queue, "all" | "read" | "now">, picked: boolean): El<{ pick: string }>[] {
+export function queueEntry(q: Pick<Queue, "all" | "read" | "project" | "now">, picked: boolean): El<{ pick: string }>[] {
   if (!holds(q)) return [];
-  const list = waiting(q.all), next = nextOf(list).length;
+  const list = waiting(q.all, q.project), next = nextOf(list).length;
   return [h("button", { className: `queue-entry${picked ? " current" : ""}`, do: { pick: QUEUE },
-    title: `${list.length} wait on you, ${list.filter((i) => i.place).length} of them judged: the few to start now first, the rest one key away. ctrl+alt+space opens it over any view` },
+    title: `${list.length} wait on you, ${list.length - unranked(list)} of them ranked: the few to start now first, the rest one key away. ctrl+alt+space opens it over any view` },
   h("span", { textContent: "waiting on you" }), h("span", { className: next ? "q new" : "q", textContent: next ? `${next} now · ${list.length}` : list.length || "" })), h("div", { className: "sep" })];
 }
 export const holds = (q: Pick<Queue, "all" | "read" | "now">): boolean => q.all.length > 0 || appointments(q.read, q.now).length > 0;
 /** What of the list and what is said of it shows, to redraw only where that changed. */
 export const shownOf = (q: Queue): string => JSON.stringify([q.all.map((i) => [i.id, i.sig, i.act, i.until, i.word, i.place, i.judgment, i.u?.state]), appointments(q.read, q.now).map((a) => a.id), q.read.life.failed,
-  q.read.judgedFailed, q.hand, q.view, q.project, [...q.sent.keys()], [...q.failed], q.later?.id, Math.floor(q.now / 60)]);
+  q.read.judgedFailed, q.read.ranking, q.asked, q.hand, q.view, q.project, [...q.sent.keys()], [...q.failed], q.later?.id, Math.floor(q.now / 60)]);

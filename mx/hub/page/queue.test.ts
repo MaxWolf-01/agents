@@ -10,9 +10,9 @@ const NOW = 1_800_000_000, HOUR = 3600;
 const ask = (handle: string, over: Partial<Ask> = {}): Ask => ({ handle, kind: handle[0] === "A" ? "todo" : "question", written: NOW - 2 * HOUR, headline: `${handle}?`, sig: `${handle} as signed`, detail: "", recap: "", unblocks: "", options: [], links: [], ...over });
 const session = (asks: Ask[], over: Partial<Placed> = {}) => unit("s", { title: "The picker", asks, ...over });
 const judge = (urgent: number, important: number, over: Partial<Judgment> = {}): Judgment => ({ urgent, important, ...over });
-const read = (over: Partial<Shown["read"]> = {}): Shown["read"] => ({ queue: {}, life: { items: [], failed: [] }, judged: {}, judgedFailed: [], ...over });
+const read = (over: Partial<Shown["read"]> = {}): Shown["read"] => ({ queue: {}, life: { items: [], failed: [] }, judged: {}, judgedFailed: [], ranking: null, ...over });
 const queue = (units: Placed[], r = read(), over: Partial<Shown> = {}): Shown => ({ all: Queue.items(units, r, new Map(), NOW), read: r, view: "next", project: "", hand: null, sent: new Map(), failed: new Map(),
-  later: null, unfolded: false, current: null, now: NOW, url: (href, host) => `served:${host}:${href}`, ...over });
+  asked: null, later: null, unfolded: false, current: null, now: NOW, url: (href, host) => `served:${host}:${href}`, ...over });
 const drawn = (q: Shown) => h("div", {}, ...queueView(q));
 const heads = (q: Shown, inside = "div") => texts(drawn(q), `${inside} ${q.view === "plan" ? "span.q-title" : "h3.q-head"}`);
 const key = (k: string, q: Shown, repeat = false) => Queue.queueKey(k, { list: listOf(q), hand: inHand(q)?.id ?? null, view: q.view, later: q.later, repeat });
@@ -23,7 +23,7 @@ const THREE = [session([ask("Q1"), ask("Q2"), ask("A1")])], JUDGED = read({ judg
 
 test("the few to start now are the judged ones, the unjudged in the plan alone", () => {
   const r = read({ judged: { "s/Q1": judge(3, 3, { why: "The picker waits on it.", step: "Look at the list." }) } }), q = queue([session([ask("Q1"), ask("A1")])], r);
-  expect([heads(q), texts(drawn(q), "p.q-why"), texts(drawn(q), "p.q-step"), texts(drawn(q), "div.q-top p")]).toEqual([["Q1?"], ["The picker waits on it."], ["Look at the list."], ["1 to start now, 1 more in the plan, 1 not judged"]]);
+  expect([heads(q), texts(drawn(q), "p.q-why"), texts(drawn(q), "p.q-step"), texts(drawn(q), "div.q-top p")]).toEqual([["Q1?"], ["The picker waits on it."], ["Look at the list."], ["1 to start now, 1 more in the plan, 1 not ranked yet"]]);
   const plan = { ...q, view: "plan" as const };
   expect([heads(plan, "section[data-drop=0]"), heads(plan, "section.qd-unjudged")]).toEqual([["Q1?"], ["A1?"]]);
 });
@@ -82,7 +82,7 @@ test("the skipped stand at the foot, of their quadrant and of the few to start n
   const at = (now: number) => ({ ...queue([session(asks)], read({ judged, queue: marks })), all: Queue.items([session(asks)], read({ judged, queue: marks }), new Map(), now) });
   expect([heads(at(NOW)), heads({ ...at(NOW), view: "plan" }, "section[data-drop=0]"), heads(at(NOW + 61))]).toEqual([["Q3?", "Q4?", "Q2?"], ["Q3?", "Q2?", "Q1?"], ["Q2?", "Q3?", "Q4?"]]);
   const just = Queue.marked(at(NOW).all[2]!, undefined, "skip", {}, NOW); // sent, and not answered yet: behind those the hub has skipped
-  expect(Queue.waiting(Queue.items([session(asks)], read({ judged, queue: marks }), new Map([[id("Q3"), just]]), NOW)).map((i) => i.handle)).toEqual(["Q2", "Q1", "Q3", "Q4"]);
+  expect(Queue.waiting(Queue.items([session(asks)], read({ judged, queue: marks }), new Map([[id("Q3"), just]]), NOW), "").map((i) => i.handle)).toEqual(["Q2", "Q1", "Q3", "Q4"]);
 });
 
 test("an item put off is back at its time", () => {
@@ -143,9 +143,9 @@ test("a key does of the item in hand what its button does", () => {
   expect(["send", "upload", "done", "skip", "later", "switch in", "pane", "let go"].map((b) => click(d, "button.q-btn", b))).toEqual([{ send: id("A1") }, { upload: id("A1") }, { done: id("A1") }, { skip: id("A1") }, { later: id("A1") }, { enter: id("A1") }, { pane: id("A1") }, { letGo: id("A1") }]);
 });
 
-test("p swaps the few to start now and the plan, u takes the last act back, on an empty list too", () => {
+test("p swaps the few to start now and the plan, n has what waits ranked and u takes the last act back, on an empty list too", () => {
   const none = queue([]);
-  expect([key("p", none), key("p", { ...none, view: "plan" }), key("u", none), key("x", none), key("z", none)]).toEqual([{ view: "plan" }, { view: "next" }, { back: null }, "nothing", null]);
+  expect([key("p", none), key("p", { ...none, view: "plan" }), key("n", none), key("u", none), key("x", none), key("z", none)]).toEqual([{ view: "plan" }, { view: "next" }, { rank: true }, { back: null }, "nothing", null]);
 });
 
 test("a key held down moves on and lets nothing go", () => {
@@ -235,6 +235,18 @@ test("the plan shows one project alone, where several wait", () => {
   expect([heads({ ...q, project: "beta" }), click(drawn({ ...q, project: "beta" }), "button.on"), all(drawn(queue(THREE, read(), { view: "plan" })), "button.q-pill")]).toEqual([["Q2?"], { project: "" }, []]);
 });
 
+test("a project picked holds either view to what is its, until nothing of it waits", () => {
+  const units = [session([ask("Q1")]), unit("t", { project: "beta", asks: [ask("Q2")] })], judged = { "s/Q1": judge(3, 3), "t/Q2": judge(3, 3) }, q = queue(units, read({ judged }), { project: "beta" });
+  expect([heads(q), heads({ ...q, view: "plan" }), texts(drawn(q), "button.on"), queueEntry(q, false).map(text)[0]]).toEqual([["Q2?"], ["Q2?"], ["beta 1"], "waiting on you1 now · 1"]);
+  const gone = queue([...units.slice(0, 1), unit("g", { project: "gamma", asks: [ask("Q3")] })], read({ judged }), { project: "beta" });
+  expect([heads(gone), texts(drawn(gone), "button.on"), heads({ ...gone, view: "plan" }).length]).toEqual([["Q1?"], [], 2]);
+});
+
+test("an item you placed and nothing ranked counts as not ranked yet", () => {
+  const q = queue([session([ask("Q1")])], read({ queue: { [id("Q1")]: { sig: "Q1 as signed", place: [1, 1] } } }));
+  expect([texts(drawn(q), "div.q-top p"), texts(drawn(q), "p.unjudged")]).toEqual([["1 to start now, 1 not ranked yet"], ["placed by you, not ranked yet"]]);
+});
+
 test("the home's first entry says how many to start now, of how many, and is there while anything waits", () => {
   const entry = (q: Shown) => queueEntry(q, false).map(text);
   expect([entry(queue([session([ask("Q1"), ask("A1")])], read({ judged: { "s/Q1": judge(3, 3) } }))), entry(queue([]))]).toEqual([["waiting on you1 now · 2", ""], []]);
@@ -243,10 +255,10 @@ test("the home's first entry says how many to start now, of how many, and is the
 });
 
 test("nothing waiting is said, and so is nothing worth starting now", () => {
-  expect([texts(drawn(queue([])), "p.q-empty"), texts(drawn(queue(THREE)), "p.q-empty")]).toEqual([["Nothing waits on you."], ["Nothing judged is worth starting now. The plan holds the rest: place an item there to bring it here."]]);
+  expect([texts(drawn(queue([])), "p.q-empty"), texts(drawn(queue(THREE)), "p.q-empty")]).toEqual([["Nothing waits on you."], ["Nothing ranked is worth starting now. The plan holds the rest: place an item there to bring it here."]]);
 });
 
 test("the queue is drawn anew for what of it changed, and for each minute gone", () => {
   const q = queue(THREE, JUDGED);
-  expect([shownOf(q) === shownOf({ ...q }), shownOf(q) === shownOf({ ...q, hand: id("Q2") }), shownOf(q) === shownOf({ ...q, now: NOW + 61 }), shownOf(q) === shownOf({ ...q, later: TIMES })]).toEqual([true, false, false, false]);
+  expect([shownOf(q) === shownOf({ ...q }), shownOf(q) === shownOf({ ...q, hand: id("Q2") }), shownOf(q) === shownOf({ ...q, now: NOW + 61 }), shownOf(q) === shownOf({ ...q, later: TIMES }), shownOf(q) === shownOf({ ...q, asked: { at: 1, last: null, on: false } })]).toEqual([true, false, false, false, false]);
 });

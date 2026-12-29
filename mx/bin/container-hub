@@ -468,7 +468,13 @@ class Args:
     to 3, why the item sits there, and the first small step to start it with. An item's id is <unit key>/<handle> for
     a session's question or to-do, and life/<id> for a life item as /api/hub lists it. It judges the items of every
     host a hub tab shows, so give it on one host. The hub reads it again as it changes; an item it does not judge the
-    tab shows as unjudged."""
+    tab shows as not ranked yet."""
+    rank: str = ""
+    """The command, as a shell would split it, that has what waits on the user ranked now, starting what ranks where it is
+    off, and returns at once; a press in the hub tab's queue runs it, and with none the tab has no button for it. How the
+    ranking stands is read from `ranking.json` beside --judgments: {"pid", "started": what ranks and that process's start
+    time in /proc, "last": when the last ranking began, "next": when the next is due, or null where nothing came since,
+    "running": whether one is under way, "every": the seconds from one to the next at least}, times in epoch seconds."""
     review: bool = False
     """Start a hub for someone to try on the live sessions: it types into no pane, reloads no session, writes nothing
     outside a copy of --state made for it and gone once it stops, and says so on every page it serves."""
@@ -556,6 +562,7 @@ def settings_of(args: Args) -> "Settings":
         clear_wait=args.clear_wait, start_wait=args.start_wait, keepalive=args.keepalive,
         agent_hours=args.agent_hours, sort_purposes=args.sort_purposes,
         judgments=args.judgments.expanduser().absolute() if args.judgments else None,
+        rank=args.rank,
         lifelog=("uv", "run", "--quiet", "--project", str(args.lifelog.expanduser()), "lifelog") if args.lifelog else ())
 
 

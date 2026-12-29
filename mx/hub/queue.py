@@ -1,4 +1,5 @@
-"""The queue of what waits on the user: its judgments, the life items lifelog lists, and how an item is signed."""
+"""The queue of what waits on the user: its judgments, the ranking that writes them, the life items lifelog lists, and how an
+item is signed."""
 
 import json
 import re
@@ -6,7 +7,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-from .disk import Disk
+from .disk import Disk, refusal, still_runs
 from .kept import Kept
 
 
@@ -37,12 +38,14 @@ columns)."""
 
 
 class Queue:
-    """The judgments of what waits on the user, and the life items."""
+    """The judgments of what waits on the user, the ranking that writes them, and the life items."""
 
-    def __init__(self, disk: Disk, kept: Kept, *, clock, judgments: Path | None, lifelog: tuple[str, ...]):
+    def __init__(self, disk: Disk, kept: Kept, *, clock, judgments: Path | None, rank: str, lifelog: tuple[str, ...]):
         self.disk, self.kept, self.clock = disk, kept, clock
         self.judgments_file = judgments
         """The file the judgments of the queue's items are read from (--judgments); None where this hub reads none."""
+        self.rank_command = rank
+        """The command that has what waits ranked now (--rank)."""
         self.lifelog = lifelog
         """The command that runs lifelog, which `sql --json <query>` follows; none where this hub lists no life items (--lifelog)."""
         self.life = {"items": [], "failed": [], "at": None}
@@ -67,6 +70,28 @@ class Queue:
                  for k, j in held.items() if judged(j)}
         unread = sorted(held.keys() - items.keys())
         return {"items": items, "failed": f"{self.judgments_file}: no grades of 0 to 3 in {', '.join(unread)}" if unread else None}
+
+    def ranking(self) -> dict | None:
+        """How the ranking stands, as `ranking.json` beside --judgments has it, and whether what ranks still runs ("on");
+        None where this hub can ask for none."""
+        if not self.rank_command or self.judgments_file is None:
+            return None
+        path = self.judgments_file.with_name("ranking.json")
+        try:
+            kept = json.loads(path.read_text()) if self.disk.stamp(path) else {}
+        except (OSError, ValueError):
+            kept = {}
+        on = bool(kept) and still_runs(kept)
+        return {"on": on, "running": on and kept["running"], **{k: kept.get(k) for k in ("pid", "last", "next", "every")}}
+
+    def rank(self, run=subprocess.run) -> tuple[int, dict]:
+        """Have what waits ranked now, which starts what ranks where it is off."""
+        if (ranking := self.ranking()) is None:
+            return 409, {"error": "this hub asks for no ranking: it has no --rank, or no --judgments"}
+        if ranking["running"]:
+            return 409, {"error": "a ranking is under way"}
+        why = refusal(self.rank_command, run)
+        return (200, {"ok": True}) if why is None else (502, {"error": why})
 
     def life_answer(self) -> dict:
         """The life items as last listed, asking lifelog again in the background once they are LIFE_EVERY old: a read of the

@@ -211,6 +211,13 @@
   .unit .ic.runs { color: var(--accent-2); }
   #jobs-unread { padding: 4px 9px; font: 11px/1.45 var(--font-mono); color: var(--alarm); overflow-wrap: anywhere; white-space: pre-line; }
   #jobs-unread:empty { display: none; }
+  #hypervisor-off { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 6px 9px; border: 1px solid var(--accent-2);
+    border-radius: var(--radius); font: 12px/1.45 var(--font-mono); color: var(--accent-2); cursor: pointer; }
+  #hypervisor-off[hidden] { display: none; }
+  #hypervisor-off b { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; font-weight: 600; }
+  #hypervisor-off:hover { background: var(--wash); }
+  #hypervisor-off:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #hypervisor-off:disabled { cursor: default; color: var(--muted); border-color: var(--edge); background: none; }
   .unit .called { color: var(--body); }
   .unit .sid { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   /* the session's name: a click copies it, the row staying where it is */
@@ -886,8 +893,16 @@
     .q-pill:hover { color: var(--accent); border-color: var(--accent); }
     .q-pill.on { background: var(--accent); border-color: var(--accent); color: var(--ground); }
     .q-pill .n { opacity: 0.75; }
-    .q-controls { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; }
     .q-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 1em; margin-bottom: 14px; }
+    .q-does { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
+    .q-where { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 8px; }
+    .q-ring { transform: rotate(-90deg); stroke-width: 2.5; stroke-linecap: butt; }
+    .q-ring circle { stroke: var(--edge); }
+    .q-ring .full { stroke: var(--accent); }
+    .q-due { font: 12px/1.5 var(--font-mono); color: var(--muted); white-space: nowrap; }
+    .q-rank[data-state="off"] { border-color: var(--accent-2); }
+    .q-rank[data-state="off"] .q-due { color: var(--accent-2); }
+    .q-rank[data-state="running"] { color: var(--muted); }
     .q-top h2 { margin: 0; font: 600 1.45em/1.25 var(--font-body); color: var(--strong); }
     .q-appts { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0 0 16px; font-size: 14px; color: var(--body); }
     .q-appt { display: inline-flex; align-items: baseline; gap: 8px; }
@@ -982,7 +997,7 @@
     .qc-close { position: absolute; top: 14px; right: 14px; display: inline-flex; align-items: center; color: var(--muted); padding: 4px; }
     .qc-close:hover { color: var(--accent); }
   }
-  /* after the rules above, which they override: the plan narrower than its quadrants and the item in hand side by side: the item under them, then one quadrant a row */
+  /* after the rules above, which they override: the plan narrower than its quadrants and the item in hand side by side: the item under them, then one quadrant a row and the list's controls under its heading */
   @container (max-width: 56em) {
     :is(#home, #queue-overlay) .qd-body { grid-template-columns: minmax(0, 1fr); }
     :is(#home, #queue-overlay) .q-hand { position: static; border-left: 0; padding: 14px 0 0; border-top: 1px solid var(--edge); margin-top: 10px; }
@@ -990,6 +1005,8 @@
   @container (max-width: 34em) {
     :is(#home, #queue-overlay) .qd-grid { grid-template-columns: minmax(0, 1fr); }
     :is(#home, #queue-overlay) .qd-q:nth-child(n) { min-height: 0; border-right: 0; padding-left: 0; border-bottom: 1px solid var(--edge); }
+    :is(#home, #queue-overlay) .q-top { flex-direction: column; gap: 10px; }
+    :is(#home, #queue-overlay) .q-does { justify-content: flex-start; }
   }
 </style>
 <div class="side" id="rail-side">
@@ -1003,6 +1020,7 @@
     id="start-button" data-cap="c" title="start a session (ctrl+alt+c)" aria-label="start a session" aria-controls="starter"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button></div>
   <div id="view" hidden></div>
   <div id="jobs-unread" role="status"></div>
+  <button id="hypervisor-off" hidden></button>
   <div id="units"></div>
   <div id="aside-units"></div>
   <div id="host-moves"></div>

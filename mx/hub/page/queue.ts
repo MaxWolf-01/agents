@@ -83,10 +83,13 @@ export function items(units: readonly Placed[], read: Read, marking: ReadonlyMap
 /** Those of the next two days still ahead, at their time, apart from what is ranked. */
 export const appointments = (read: Read, now: number) => read.life.items.filter((l) => l.at && l.at > now - 15 * MIN).sort((a, b) => a.at! - b.at!);
 const foot = (a: Item, b: Item): number => (a.skipped === b.skipped ? 0 : a.skipped - b.skipped);
-/** What still waits, of one project or source where one is picked, by where it sits, the skipped at the foot of each quadrant, the one skipped first before
+/** The project or source the list is held to, while anything of it waits. */
+export const heldTo = (all: readonly Item[], project: string): string => (all.some((i) => !i.away && i.project === project) ? project : "");
+/** What still waits, of one project or source where the list is held to one, by where it sits, the skipped at the foot of each quadrant, the one skipped first before
  * the others, then the higher graded first, then the one waiting longest. */
-export const waiting = (all: readonly Item[], project = ""): Item[] => all.filter((i) => !i.away && (!project || i.project === project))
-  .sort((a, b) => quadrantOf(a.place) - quadrantOf(b.place) || foot(a, b) || b.score - a.score || a.since - b.since);
+export const waiting = (all: readonly Item[], project: string): Item[] => { const held = heldTo(all, project); return all.filter((i) => !i.away && (!held || i.project === held))
+  .sort((a, b) => quadrantOf(a.place) - quadrantOf(b.place) || foot(a, b) || b.score - a.score || a.since - b.since); };
+export const unranked = (list: readonly Item[]): number => list.filter((i) => !i.judgment).length;
 export const nextOf = (list: readonly Item[]): Item[] => list.filter((i) => quadrantOf(i.place) < 3).sort(foot).slice(0, NEXT_FEW);
 
 /** What an act sends beside its name. */
@@ -151,7 +154,7 @@ export const putOff = (i: Item, until: number, late: number | null, now: number)
 export type QueueDo =
   | { hand: string } | { option: string; letter: string } | { send: string } | { upload: string } | { done: string } | { enter: string } | { pane: string } | { open: string }
   | { skip: string } | { later: string } | { closeLater: string } | { otherTime: string } | { typedTime: string } | { putOff: string; until: number } | { putOffTo: string; stop: number | null }
-  | { letGo: string } | { back: string | null } | { place: string; quadrant: number | null } | { field: string } | { view: "plan" | "next" } | { project: string } | { close: true };
+  | { letGo: string } | { back: string | null } | { place: string; quadrant: number | null } | { field: string } | { view: "plan" | "next" } | { project: string } | { rank: true } | { close: true };
 
 const HELD = ["j", "k", "ArrowDown", "ArrowUp"];
 /** What a key does on the list, the item `hand` in hand; null where the key is none of the list's, "nothing" where it is and does nothing now.
@@ -166,7 +169,7 @@ export function queueKey(key: string, { list, hand, view, later = null, repeat =
     j: () => move(1), ArrowDown: () => move(1), k: () => move(-1), ArrowUp: () => move(-1), Enter: () => own(({ id }) => ({ enter: id })),
     g: () => own((x) => (x.kind === "life" ? null : { pane: x.id })), v: () => own(({ id }) => ({ open: id })), x: () => own(({ id }) => ({ letGo: id })), u: () => ({ back: null }),
     r: () => own(({ id }) => ({ field: id })), o: () => own(({ id }) => ({ done: id })), s: () => own(({ id }) => ({ skip: id })), l: () => own(({ id }) => ({ later: id })),
-    p: () => ({ view: view === "plan" ? "next" : "plan" }),
+    p: () => ({ view: view === "plan" ? "next" : "plan" }), n: () => ({ rank: true }),
     1: () => place(0), 2: () => place(1), 3: () => place(2), 4: () => place(3), 0: () => place(null),
   };
   if (Object.hasOwn(keys, key)) return (repeat && !HELD.includes(key) ? null : keys[key]!()) ?? "nothing";
@@ -197,5 +200,5 @@ export const stopWords = (t: number, now: number): string => { const days = (t -
 /** Why it is off the list. */
 export const awayWords = (i: Item, now: number): string => i.act === "later" ? `until ${atWords(i.until!, now)}`
   : `${AWAY[i.act as keyof typeof AWAY]}${i.word ? `, ${i.word}` : ""}${i.act === "done" && i.kind === "life" ? "; still pending in lifelog" : ""}`;
-export const gradeWords = (i: Item): string => i.placed ? `placed here by you; 0 puts it where ${i.judgment ? "its judgment has it" : "it was, unjudged"}`
-  : i.judgment ? `urgent ${i.judgment.urgent} of 3, important ${i.judgment.important} of 3${i.judgment.why ? `: ${i.judgment.why}` : ""}` : "not judged yet: 1 to 4 places it";
+export const gradeWords = (i: Item): string => i.placed ? `placed here by you; 0 puts it where ${i.judgment ? "its judgment has it" : "it was, not ranked yet"}`
+  : i.judgment ? `urgent ${i.judgment.urgent} of 3, important ${i.judgment.important} of 3${i.judgment.why ? `: ${i.judgment.why}` : ""}` : "not ranked yet: 1 to 4 places it";

@@ -12,6 +12,7 @@ import { CONFIRM_MS } from "./aside.ts";
 import * as Pins from "./pins.ts";
 import * as Queue from "./queue.ts";
 import * as Queueview from "./queueview.ts";
+import * as Ranking from "./ranking.ts";
 import { h, plain } from "./view.ts";
 import * as Rows from "./rows.ts";
 import * as Bar from "./viewbar.ts";
@@ -93,7 +94,7 @@ const silentHosts = () => unanswered().filter((h) => peerReads.has(h.host) || la
 
 let ws = null;
 let codeDue = false; // a tab that runs other code than the hub serves now; read by mayReloadTab, which a change the hub answers while the tab first reads it calls
-let read: Whole = { units: [], usage: [], hosts: [], queue: {}, life: { items: [], failed: [] }, judged: {}, judgedFailed: [] }; // the hub's last index (/api/hub), every account's units in it
+let read: Whole = { units: [], usage: [], hosts: [], queue: {}, life: { items: [], failed: [] }, judged: {}, judgedFailed: [], ranking: null }; // the hub's last index (/api/hub), every account's units in it
 let ownRead = null; // this hub's own part of it, as /api/hub answered it, the numbers told since laid over it
 const details = new Map(); // /api/u/<key> of each unit the tab lays out: its pages and members, which the index leaves out
 let state: Pick<Shown, "units" | "members"> = { units: [], members: [] }; // those answers as the tab shows them: the shown accounts', with the user's changes
@@ -1635,7 +1636,7 @@ function goHome() {
 // one that reads the same. The queue draws in an element of its own, which this moves over and never rebuilds.
 let homeDrawn = "";
 const reading = (el) => el.outerHTML.replace(/(data-at="[^"]*">)[^<]*/g, "$1");
-const homeNow = () => ({ units: state.units, picked: homeProject, whole: homeWhole, numbers: numbersOpen, queue: { all: queued, read }, reports, hours: hoursNow(),
+const homeNow = () => ({ units: state.units, picked: homeProject, whole: homeWhole, numbers: numbersOpen, queue: { all: queued, read, project: Q.project }, reports, hours: hoursNow(),
   silent: silentHosts().map((x) => x.host), names: read.accounts ?? {}, targets, now: now() });
 function drawHome() {
   document.body.classList.toggle("at-home", atHome());
@@ -1687,13 +1688,14 @@ const Q: { from?: any; view: Queueview.Queue["view"]; [state: string]: any } = {
   failed: new Map(), // item id → why the hub refused
   drafts: new Map(), // item id → what is typed in its field
   fields: new Map(), // item id → its field, drawn again as the same element, since a file being saved goes into it
+  asked: null, // a ranking asked for (Ranking.Asked), until it begins
   marking: new Map(), // item id → the mark sent and not yet answered, laid over the hub's
   unfolded: false, // whether what is off the list is unfolded
   later: null, // the item being put off (Queue.Later), with `input`, its field for any other time, and `read`, settled once its times are read
 };
 let queued = []; // the items as the last render built them, which the home's entry and the queue's draw read
 const queueItems = () => Queue.items(state.units, read, Q.marking, now());
-const queueNow = () => ({ all: queued, read, view: Q.view, project: Q.project, hand: Q.sel, later: Q.later, unfolded: Q.unfolded, sent: Q.sent, failed: Q.failed, current, now: now(), url: tabUrl });
+const queueNow = () => ({ all: queued, read, view: Q.view, project: Q.project, hand: Q.sel, asked: Q.asked, later: Q.later, unfolded: Q.unfolded, sent: Q.sent, failed: Q.failed, current, now: now(), url: tabUrl });
 const itemOf = (id) => queued.find((i) => i.id === id);
 
 // An act, laid over the hub's marks at once and sent to the item's host. One it refuses puts the item back, in hand, saying why.
@@ -1805,7 +1807,7 @@ function advance(i, root) {
   focusList(root);
 }
 const sendOn = async (i, words, root) => { if (await sendTo(i, words)) { fieldOf(i).said.hidden = true; advance(i, root); } };
-const QUEUE_ACTS: Record<Exclude<NameOf<Queue.QueueDo>, "close" | "project" | "view" | "back">, (i: any, what?: any, root?: any) => unknown> = {
+const QUEUE_ACTS: Record<Exclude<NameOf<Queue.QueueDo>, "close" | "project" | "view" | "back" | "rank">, (i: any, what?: any, root?: any) => unknown> = {
   hand: (i, _, root) => { Q.sel = i.id; drawQueue(true); focusList(root); },
   option: (i, { letter }) => draft(i, `${Queue.answerOf(i, letter)} `),
   field: (i) => fieldOf(i).field.focus(),
@@ -1834,6 +1836,7 @@ const QUEUE_ACTS: Record<Exclude<NameOf<Queue.QueueDo>, "close" | "project" | "v
 function onQueue(what, e) {
   const root = keysOf(e.currentTarget), [[act, on]] = Object.entries<any>(what);
   if (act === "close") return closeQueue();
+  if (act === "rank") return rankNow();
   if (act === "project") { Q.project = on; return drawQueue(true); }
   if (act === "view") {
     Q.view = on;
@@ -1851,6 +1854,32 @@ function onQueue(what, e) {
   const i = itemOf(on);
   if (i) QUEUE_ACTS[act](i, what, root);
 }
+// ---- the ranking of what waits (ranking.ts)
+
+function drawOff() {
+  Q.asked = Ranking.askedStill(read.ranking, Q.asked);
+  const off = Ranking.offShown(read.ranking, Q.asked, now()), b = $("hypervisor-off");
+  b.hidden = !off;
+  if (!off || b.dataset.starts === String(off.starts)) return;
+  b.dataset.starts = String(off.starts);
+  Object.assign(b, { disabled: off.starts, title: off.title });
+  b.replaceChildren(...off.parts.map((part) => mount(part)));
+}
+$("hypervisor-off").onclick = () => rankNow();
+setInterval(() => read.ranking && drawQueue(), 30000); // the ring fills with no read of the hub
+async function rankNow() {
+  if (!read.ranking) return;
+  const asked = Ranking.press(read.ranking, Q.asked, now());
+  if (typeof asked === "string") return note(asked);
+  Q.asked = asked;
+  drawQueue(true);
+  const a = await post(read.ranking.host, "/api/rank", {});
+  if (a.ok) return;
+  Q.asked = Ranking.refused(Q.asked, asked);
+  note(`not ranked: ${a.error}`);
+  drawQueue(true);
+}
+
 /** Whether the key was one of the list's. */
 function listKeys(e): boolean {
   if (e.ctrlKey || e.altKey || e.metaKey || e.target.matches("textarea, input")) return false;
@@ -1951,6 +1980,7 @@ function sameButton(list, was) {
 // under a field being typed in but what the user did there.
 let queueDrawn = "";
 function drawQueue(force = false) {
+  drawOff();
   const focus = document.activeElement, at = [focus?.selectionStart, focus?.selectionEnd];
   if (!force && focus?.matches?.("textarea, .q-when") && (overlay.contains(focus) || queueRoot.contains(focus))) return;
   if (force) queued = queueItems();
