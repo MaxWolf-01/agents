@@ -1573,7 +1573,7 @@ def test_an_agy_worker_can_run_commands_and_write_files(tmp_path: Path, runner: 
     """agy gives an agent file without a tools list no shell and no file writes, so the worker's names them; agy's own
     subagents, messages, tasks and schedules stay out, since mx's primitives do that work."""
     seen = tmp_path / "seen"
-    agy = f'#!/bin/sh\ngrep "^tools:" "$HOME/.gemini/config/agents/dispatch-worker.md" > {seen}\n' + REPORTING
+    agy = f'#!/bin/sh\ngrep "^tools:" "$HOME/.gemini/config/agents/dispatch-worker.md" > {seen} || true\n'
     run_worker(runner, claude=agy, harness="agy")
     tools = seen.read_text().removeprefix("tools: [").strip().removesuffix("]").split(", ")
     assert set(tools) == {"read_file", "write_file", "edit_file", "run_command", "search_web"}
