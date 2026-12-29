@@ -22,7 +22,7 @@ Nothing here acts on a tab before he applies the set, except writing a link down
    Each proposal's `reason` says, in 80 to 300 characters, what the tab is and why this action, so he never has to open it to decide.
 4. **Write the proposals** as one JSON file in a directory of your own (`mktemp -d`), each with the tab's `url` exactly as `list` gave it.
    `tabs review` refuses a malformed set whole and names every fault: fix them and run it again.
-5. **Put them to max**: `tabs review <file> --json`, run as a job (`/mx:tmux`), since it waits until he applies the set.
+5. **Put them to max**: `tabs review <file> --json`, run as a `job`, since it waits until he applies the set.
    The page opens by itself; tell him it is open.
    Wait on the job, with no deadline shorter than his day.
 6. **Report** what was not applied as proposed, from its output: a `gone` or `changed` tab moved on after you read it, and a `failed` one says why.

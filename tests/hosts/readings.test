@@ -28,8 +28,17 @@ case \$target in
     *@xmg19) HOME=$scratch/missing exec bash -s ;;
     agent-hl@pc) PROCESSES=$scratch/agent-hl HELD_OF='2 6' HOME=$scratch/home exec bash -s ;;
     *@pc) HELD_OF='2 6' HOME=$scratch/home exec bash -s ;;
+    *@zephylux)
+        SLOW_LINE_JSON="\${ZEPHYLUX_SLOW_JSON:-}" HELD_OF="\${ZEPHYLUX_HELD_OF:-}" \
+            HOME=$scratch/home exec bash -s ;;
     *) HOME=$scratch/home exec bash -s ;;
 esac
+EOF
+cat >"$scratch/bin/slow-line" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = status ] && [ "$2" = --json ] || exit 2
+[ -n "${SLOW_LINE_JSON:-}" ] || exit 3
+printf '%s\n' "$SLOW_LINE_JSON"
 EOF
 # The test runner's threads, slots and GPU are stand-ins too: the machine has 12 threads, pc holds 2 of its 6 slots
 # and zephylux counts none, and each has a GPU, which pc's records withhold.
@@ -59,7 +68,7 @@ EOF
 printf '#!/bin/sh\n[ "$1" = count ] && echo "${HELD_OF:?}"\n' >"$scratch/bin/host-slots"
 printf '#!/bin/sh\necho 12\n' >"$scratch/bin/nproc"
 printf '#!/bin/sh\necho "NVIDIA GeForce GTX 1650, 0, 460, 4096"\n' >"$scratch/bin/nvidia-smi"
-chmod +x "$scratch/bin/ssh" "$scratch/bin/pgrep" "$scratch/bin/nproc" "$scratch/bin/nvidia-smi" "$scratch/bin/host-slots"
+chmod +x "$scratch/bin/ssh" "$scratch/bin/slow-line" "$scratch/bin/pgrep" "$scratch/bin/nproc" "$scratch/bin/nvidia-smi" "$scratch/bin/host-slots"
 # The machines, the laptop's GPU withheld, which overheats under load.
 export MACHINES_FILE="$scratch/machines.json"
 cat >"$MACHINES_FILE" <<'JSON'
@@ -189,5 +198,34 @@ out=$("$bin/hosts" pc 2>/dev/null)
 [[ $out == *"# Worker host: agent@pc"* && $out == *"# Worker host: agent-hl@pc"* ]] &&
     passed "a machine named alone prints the record of each worker user on it" ||
     fail "a machine named alone prints the record of each worker user on it" "$out"
+
+# --- slow line
+
+out=$(ZEPHYLUX_SLOW_JSON='{"on":true,"phase":"holding","cap_kbit":720,"line_kbit":800}' "$bin/hosts")
+[[ $(section max@zephylux) == *"  slow line: cap 720 kbit/s of 800"* && $(section agent@pc) != *"slow line"* ]] &&
+    passed "hosts shows a slow line on the capped host alone, leaving machines without slow-line unchanged" ||
+    fail "hosts shows a slow line on the capped host alone, leaving machines without slow-line unchanged" "$out"
+
+json=$(ZEPHYLUX_SLOW_JSON='{"on":true,"phase":"holding","cap_kbit":720,"line_kbit":800}' "$bin/hosts" --json)
+check "hosts --json reports slow_line on a capped host and null on one without slow-line" \
+    'null|{"cap_kbit":720,"line_kbit":800}' \
+    "$(jq -c '.[0].slow_line' <<<"$json")|$(jq -c '.[2].slow_line' <<<"$json")"
+
+slow_machines="$scratch/slow-machines.json"
+cat >"$slow_machines" <<'JSON'
+[
+  {"name": "zephylux", "workers": [{"user": "agent", "account": "personal", "isolated": true}]},
+  {"name": "pc", "workers": [{"user": "agent", "account": "personal", "isolated": true}]}
+]
+JSON
+if [[ -n $free ]] && awk -v free="$free" 'BEGIN {exit !(free < 2.05)}'; then
+    skipped "slow-line placement through the probe" "the placer read ${free}G free for workers here"
+else
+    placed=$(MACHINES_FILE="$slow_machines" ZEPHYLUX_HELD_OF='0 6' \
+        ZEPHYLUX_SLOW_JSON='{"on":true,"phase":"holding","cap_kbit":720,"line_kbit":800}' \
+        "$bin/hosts" place personal 2>/dev/null)
+    check "hosts place puts a slow-line host after another host that can take the spawn" \
+        "$(printf 'agent@pc\tisolated\nagent@zephylux\tisolated')" "$placed"
+fi
 
 finish

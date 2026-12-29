@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-kind="report">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -38,7 +38,7 @@ details[open]>summary{margin-bottom:.5rem}
 .n{font-family:var(--font-mono);font-size:.75rem;color:var(--muted);font-weight:400}
 
 .bar{padding-bottom:.6rem;border-bottom:1px solid var(--edge)}
-.line.stick{column-gap:1.6rem;margin-top:1rem;position:sticky;top:0;z-index:5;background:var(--ground);padding:.6rem 0 .5rem}
+.line.stick{column-gap:1.6rem;margin-top:1rem;position:sticky;top:0;z-index:5;background:var(--over);padding:.6rem 0 .5rem}
 .line{display:flex;flex-wrap:wrap;gap:.35rem .4rem;align-items:center}
 .bar .line+.line{margin-top:.45rem}
 .bar .lbl{font-family:var(--font-mono);font-size:.75rem;color:var(--muted);margin-right:1.1rem}
@@ -88,7 +88,7 @@ details[open]>summary{margin-bottom:.5rem}
 .full li.entry{margin-top:.6em}
 
 /* Sheet */
-#sheet{position:fixed;top:0;right:0;bottom:0;width:var(--sheet);background:var(--ground);border-left:1px solid var(--edge);z-index:20;display:flex;flex-direction:column;opacity:0;pointer-events:none;transition:opacity 200ms}
+#sheet{position:fixed;top:0;right:0;bottom:0;width:var(--sheet);background:var(--over);border-left:1px solid var(--edge);z-index:20;display:flex;flex-direction:column;opacity:0;pointer-events:none;transition:opacity 200ms}
 body.open #sheet{opacity:1;pointer-events:auto}
 .sh-head{display:flex;align-items:center;gap:.5rem;padding:.6rem 1rem;border-bottom:1px solid var(--edge)}
 .sh-head .pos{flex:1}
@@ -144,7 +144,7 @@ body.open #sheet{opacity:1;pointer-events:auto}
 .crow .tt code{font-size:.82em;background:var(--ground-2);padding:0 .25em;border-radius:3px}
 .crow .mv{font-family:var(--font-mono);font-size:.72rem;color:var(--muted);white-space:nowrap}
 
-/* How max prompts */
+/* How the user prompts */
 .hp{margin:1.8rem 0 2.4rem;container-type:inline-size}
 .hp h3{font-size:1.05rem;font-weight:600;line-height:1.35;color:var(--strong);margin:1.9rem 0 .6rem}
 .hp h4{font-weight:400;font-size:.95rem;line-height:1.35;color:var(--body);margin:0 0 .6rem}
@@ -202,8 +202,10 @@ body.open #sheet{opacity:1;pointer-events:auto}
 .art img{max-width:100%;height:auto;border:1px solid var(--edge);border-radius:var(--radius);background:var(--ground-2)}
 .art iframe{width:100%;height:28rem;border:1px solid var(--edge);border-radius:var(--radius);background:var(--ground)}
 .art figcaption{font-family:var(--font-mono);font-size:.72rem;color:var(--muted);margin-top:.2rem}
-#toast{position:fixed;left:50%;bottom:1.2rem;transform:translateX(-50%);background:var(--ground);border:1px solid var(--accent-2);border-radius:var(--radius);padding:.5rem .9rem;font-size:.9rem;z-index:30;max-width:min(36rem,92vw)}
+#toast{position:fixed;left:50%;bottom:1.2rem;transform:translateX(-50%);background:var(--over);border:1px solid var(--accent-2);border-radius:var(--radius);padding:.5rem .9rem;font-size:.9rem;z-index:30;max-width:min(36rem,92vw)}
 </style>
+<script>
+__SCHEMESJS__</script>
 </head>
 <body>
 <div class="wrap">
@@ -246,11 +248,6 @@ const ENTRIES = DATA.entries;
 const root = document.documentElement, body = document.body;
 const $ = id => document.getElementById(id);
 const esc = t => String(t).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
-const theme = new URLSearchParams(location.search).get('theme');
-root.dataset.theme = theme === 'day' || theme === 'night' ? theme
-  : (matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day');
-$('scheme').onclick = () => { root.dataset.theme = root.dataset.theme === 'night' ? 'day' : 'night'; };
-
 /* ---- overview: filters, views, the sheet ---- */
 let view = 'grouped', current = null;
 const filt = {q: '', area: new Set(), state: new Set(), commented: false};
@@ -435,7 +432,7 @@ pageKeys([
   {key: 'ctrl+Enter', does: 'add or save the comment', at: () => focused().closest('.new, .ed')?.querySelector('.add, .save')},
   {key: 'y', does: 'copy every comment as markdown', at: '#copy'},
   {key: 'f', does: 'to the whole report', at: '#whole'},
-  {key: 'i', does: 'day or night', at: '#scheme'},
+  ...schemeKeys,
 ], DATA.title);
 
 /* ---- comments ----
@@ -502,7 +499,10 @@ function persist() {
   const blob = {writer: WRITER, savedAt: LAST_SAVED, since: SINCE, comments: clone(C)};
   try { localStorage.setItem(LOCAL_KEY, JSON.stringify({...blob, landed: LANDED})); } catch (e) {}
   INFLIGHT++;
-  fetch(STATE_URL, {method: 'POST', body: JSON.stringify(blob), keepalive: true})
+  // A browser fails a save that is to outlive the page once 64 KiB of them are under way; a larger one goes without,
+  // and the copy above brings back what a reload cuts off.
+  const whole = JSON.stringify(blob), outlives = new Blob([whole]).size * INFLIGHT < 60000;
+  fetch(STATE_URL, {method: 'POST', body: whole, keepalive: outlives})
     .then(res => {
       if (res.status === 409) return takeFile().then(persist);
       if (!res.ok) throw new Error(res.status);

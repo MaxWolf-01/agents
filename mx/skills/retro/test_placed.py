@@ -272,13 +272,13 @@ def test_a_placed_runs_stages_get_what_they_read_and_no_more_and_its_report_is_c
     """The paths are the ones they have here, on a host whose own files at those paths are others. Its slots are all
     held when the stages first get there, so it is asked for once more."""
     if kind == "workflow retro":
-        mine, stages = request.getfixturevalue("mine"), ["read fresh", "follow up", "go deep", "lens pass", "how max prompts", "synthesize"]
+        mine, stages = request.getfixturevalue("mine"), ["read fresh", "follow up", "go deep", "lens pass", "how the user prompts", "synthesize"]
     else:
         request.getfixturevalue("code")
         for one in (".dotfiles", "quartz", "jarvis"):
             (tmp_path / one).rename(tmp_path / "home" / one)
         mine = tmp_path / "home/.dotfiles"
-        stages = ["read fresh", "follow up", "lens pass", "how max prompts", "synthesize"]
+        stages = ["read fresh", "follow up", "lens pass", "how the user prompts", "synthesize"]
     agent, seed = mine / "agent", mine.parent / "october/REPORT.md"
     seed.parent.mkdir()
     seed.write_text("# An earlier retro\n")
@@ -353,7 +353,7 @@ def test_a_run_whose_stages_failed_there_says_why_and_a_resume_places_the_rest(
     monkeypatch.delenv("STUB_FAILS_AT")
     done = ran(mine, "--place", "personal", "--resume", str(run_of(mine)))
     assert done.returncode == 0, done.stderr
-    assert (stub / "order").read_text().split("\n")[3:-1] == ["lens pass", "lens pass", "how max prompts", "synthesize"]
+    assert (stub / "order").read_text().split("\n")[3:-1] == ["lens pass", "lens pass", "how the user prompts", "synthesize"]
 
 
 @pytest.mark.starts_process
@@ -424,6 +424,16 @@ def test_the_check_that_meets_a_run_another_retro_waits_for_is_a_skip(mine: Path
         with pytest.raises(SystemExit, match="another retro is already waiting"):
             placed.bring_back(run)
     assert placed.still_out(mine.parent / "data/agents") == run, "the run stays the other one's"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_new_tree_clears_the_repos_older_ones_and_no_other_repos(tmp_path: Path) -> None:
+    trees, older, other = tmp_path / placed.TREES, "web-2026-10-05T020000Z", "web-2-2026-10-05T020000Z"
+    for tree in (older, other):
+        (trees / tree).mkdir(parents=True)
+    subprocess.run(["bash", "-c", placed.CLEAR, "clear", "web", "web-2026-10-12T020000Z"], env=os.environ | {"HOME": str(tmp_path)}, check=True)
+    assert sorted(p.name for p in trees.iterdir()) == [other, "web-2026-10-12T020000Z"]
 
 
 @pytest.mark.starts_process
@@ -641,3 +651,19 @@ def test_a_placed_run_probes_a_repos_tests_on_its_host(user_systemd: None, stub:
 
     assert ended.status == "0", ended.printed
     assert (group / "verdicts.txt").read_text().splitlines() == ["fewer.patch: survived", "none.patch: killed: FAILED test_retries.sh"]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_placed_runs_readers_run_in_the_trees_view_of_the_home_and_their_reports_come_back(
+        stub: Path, worker: Path, mine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (stub / "bin/tmux").unlink()
+    (mine.parent / "diary.md").write_text("in the home, in no repo\n")
+    monkeypatch.setenv("STUB_READER", "looks")
+    done = ran(mine, "--place", "personal", "--since", SINCE.isoformat())
+    assert done.returncode == 0, done.stderr
+    run = run_of(mine)
+    saw = (stub / "reader-saw").read_text().split()
+    assert "agents" in saw and "diary.md" not in saw and str(run) in saw
+    assert (run / "readers/read-fresh/looks/1/report.md").read_text() == "looked\n"
+    assert list((worker / ".cache/retro").iterdir()) == [], "nothing of the run stays on the host"

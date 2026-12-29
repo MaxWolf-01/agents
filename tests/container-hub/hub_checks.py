@@ -62,9 +62,3 @@ def prompted(at: float, content: str) -> str:
 def titled(kind: str, text: str, session: str) -> str:
     """A title as Claude Code 2.1.289 keeps it: its own (`ai`) or the user's from /rename (`custom`)."""
     return line(type=f"{kind}-title", **{f"{kind}Title": text}, sessionId=session)
-
-
-def notice(call: str, task: str = "b1") -> str:
-    """The end of a background command or agent, as Claude Code notifies the session of it."""
-    return (f"<task-notification>\n<task-id>{task}</task-id>\n<tool-use-id>{call}</tool-use-id>\n"
-            "<status>completed</status>\n</task-notification>")

@@ -88,7 +88,7 @@ def render(camera: Callable[[], ContextManager[Shoot]] | None = None) -> None:
             for scheme, suffix in SCHEMES.items():
                 shoot(html, scheme, ASSETS / (html.stem + suffix))
     for html in figures:
-        rendered_from.record(html.stem, RENDERER, RENDERER, html, TOKENS, *sorted(FONTS.glob("*.css")), *sorted(FONTS.glob("*.woff2")))  # an edit to this script redraws it too
+        rendered_from.record(html.stem, RENDERER, RENDERER, html, TOKENS, *sorted(TOKENS.parent.glob("schemes/house-*.css")), *sorted(FONTS.glob("*.css")), *sorted(FONTS.glob("*.woff2")))  # an edit to this script redraws it too
 
 
 @contextmanager

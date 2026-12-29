@@ -155,7 +155,7 @@ test("the watch pings when something is to judge, once an item and at most every
 	t.after(watchQueue(hub.config, store, inbox(store), (error) => failures.push(error), { ...time, retry: 10 }));
 	await hub.start();
 	assert.ok(await pinged(), "a hub that starts later is followed once it answers");
-	assert.deepEqual(await read(), ["1 of 1 to judge."]);
+	assert.deepEqual(await read(), ["1 of 1 to judge, by your skill ranking."]);
 
 	// Something new within the gap: a timer is set for its end, and nothing comes before.
 	hub.answers["/api/hub"] = index(ASKS, [], { peers: ["pc"] });
@@ -164,7 +164,7 @@ test("the watch pings when something is to judge, once an item and at most every
 	assert.deepEqual(await read(), []);
 	time.pass(10 * 60_000);
 	assert.ok(await pinged());
-	assert.deepEqual(await read(), ["2 of 2 to judge."]);
+	assert.deepEqual(await read(), ["2 of 2 to judge, by your skill ranking."]);
 
 	// Judged, then a deadline of a relayed host's, told by that host's stream alone, a gap later.
 	await hub.waiting();
@@ -174,7 +174,7 @@ test("the watch pings when something is to judge, once an item and at most every
 	hub.answers["/h/pc/api/hub"] = index([], [far]);
 	hub.tell("life", "/h/pc/events");
 	assert.ok(await pinged());
-	assert.deepEqual(await read(), ["1 of 3 to judge."], "the two judged and the one new");
+	assert.deepEqual(await read(), ["1 of 3 to judge, by your skill ranking."], "the two judged and the one new");
 
 	// The look a changed item brings takes its judgment out; its ping is the same look's.
 	time.pass(10 * 60_000);
@@ -183,7 +183,7 @@ test("the watch pings when something is to judge, once an item and at most every
 	hub.answers["/api/hub"] = index([ASKS[0], { ...ASKS[1], headline: "Rotate both keys" }], [], { peers: ["pc"] });
 	hub.tell("disk");
 	assert.ok(await pinged());
-	assert.deepEqual(await read(), ["2 of 3 to judge."]);
+	assert.deepEqual(await read(), ["2 of 3 to judge, by your skill ranking."]);
 	assert.deepEqual(Object.keys(hub.file()), [NOTICE]);
 
 	// Events that bring nothing new bring no ping; the last one is known to be looked at since it empties the file.
@@ -202,6 +202,6 @@ test("the watch pings when something is to judge, once an item and at most every
 	assert.ok(await until(() => Number.isFinite(time.next())));
 	time.pass(time.next());
 	assert.ok(await pinged());
-	assert.deepEqual(await read(), ["1 of 1 to judge."]);
+	assert.deepEqual(await read(), ["1 of 1 to judge, by your skill ranking."]);
 	assert.deepEqual(failures, []);
 });
