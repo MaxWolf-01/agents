@@ -362,7 +362,7 @@ def in_scope(run: Heavy, caller: Path, command: Sequence[str]) -> list[str]:
     pane's, so what a worker started ends with the worker."""
     bound = [f"--property={how}={caller.name}" for how in ("BindsTo", "After")] if caller.suffix == ".scope" and "/user@" in str(caller) else []
     return ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={UNIT}{run.id}", "--slice=room.slice",
-            f"--property=MemoryMax={round(run.limit * GIB)}", "--property=OOMPolicy=continue", *bound, "--", *command]
+            f"--property=MemoryMax={round(run.limit * GIB)}", "--property=MemorySwapMax=0", "--property=OOMPolicy=continue", *bound, "--", *command]
 
 
 def started(entry: int, command: list[str]) -> int:  # pragma: no cover: runs the command; test_a_heavy_run_* hold it
@@ -580,7 +580,7 @@ def wanting() -> int:
     """The processes that want to run, the middle one of nine looks, since one look alone jumps about."""
     looks = []
     for _ in range(9):
-        looks.append(int(re.search(r"^procs_running (\d+)", Path("/proc/stat").read_text(), re.M)[1]))
+        looks.append(int(re.search(r"^procs_running (\d+)", Path("/proc/stat").read_text(), re.MULTILINE)[1]))
         time.sleep(0.02)
     return sorted(looks)[4]
 

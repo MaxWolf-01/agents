@@ -366,7 +366,7 @@ def env(tmp_path: Path) -> Iterator[dict[str, str]]:
 def limited(limit: str, *command: str) -> list[str]:
     """The command as it runs on a machine that limits what did not ask."""
     return ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--property=MemoryMax={limit}", "--property=MemorySwapMax=0",
-            "--property=OOMPolicy=continue", "--", *command]
+            "--property=MemorySwapMax=0", "--property=OOMPolicy=continue", "--", *command]
 
 
 @pytest.mark.full_path
