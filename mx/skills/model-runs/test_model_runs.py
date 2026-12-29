@@ -839,6 +839,7 @@ def test_pull_appends_the_lines_a_host_has_that_this_log_lacks_and_no_line_twice
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
 def test_a_line_cut_off_at_the_logs_end_takes_no_later_run_with_it(tmp_path: Path) -> None:
     fake_claude(tmp_path, stream(INIT, RESULT))
     (tmp_path / "runs.jsonl").write_text(stream({"id": "a"}) + '{"id": "cut o')

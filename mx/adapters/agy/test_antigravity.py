@@ -258,6 +258,7 @@ def test_a_command_agy_runs_finds_the_agy_above_it(own_home: Path) -> None:
 
 
 @pytest.mark.starts_process
+@pytest.mark.full_path
 @pytest.mark.parametrize("name, argument", [("prüfung-der-sätze.sh", b"x"), ("check.sh", b"caf\xe9")],
                          ids=["a name the kernel cuts inside a letter", "a word in Latin-1"])
 def test_a_process_above_whose_name_or_words_are_no_utf8_hides_none(tmp_path: Path, name: str, argument: bytes) -> None:
