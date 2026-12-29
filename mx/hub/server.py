@@ -41,7 +41,7 @@ from .landscape import Landscape
 from .serving import (
     FONTS, MARKDOWN_SUFFIXES, Serving, TEXT, TOKENS, TRELLIS, TRELLIS_PATH, TRELLIS_VERSION, after_body, banner,
     content_type, copy_banner, fork_line, gzipped_json, house_font, html_type, listing, markdown_page, renders_with,
-    review_badge, takes_gzip, unreachable_page, with_links_caught,
+    review_badge, stream_headers, takes_gzip, unreachable_page, with_links_caught,
 )
 
 
@@ -530,10 +530,8 @@ class Handler(BaseHTTPRequestHandler):
         with self.hub.answered:
             self.hub.answering.discard(self)
         self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-store")
-        if (origin := self.headers.get("Origin")) in self.mine():  # the hub tab hears its streams from the port's other name
-            self.send_header("Access-Control-Allow-Origin", origin)
+        for name, value in stream_headers(self.headers.get("Origin"), self.mine()).items():
+            self.send_header(name, value)
         self.end_headers()
 
     def relay_stream(self, host: str, path: str, headers: dict[str, str]) -> None:
