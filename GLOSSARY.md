@@ -283,7 +283,7 @@ What mx keeps of a session on the machine it runs on: its id, its code, its name
 _Avoid_: registry entry (a base harness's of a process), transcript
 
 **Killed session**:
-A session that died without ending itself or being asked to, and has not gone on since.
+A session that ended without the user ending it, and has not gone on since: something killed it, or it failed.
 _Avoid_: dead session, crashed session, ended session (which counts one the user closed), lost session
 
 **Pause**:

@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
-"""Write down each session on this host that is killed, and tell the user, until the session goes on or is let go of.
+"""Write down each session on this host that ended unexpectedly, until it goes on or is let go of.
 
 Runs until it is stopped, as a user service that is started again whenever it ends. It learns of a session from its base
-harness's registry, and waits on its process. A session counts as killed where a signal ended its process, but for the
-three that ask one to end (HUP, INT and TERM), and where the machine went down under it. A dispatched worker's session is
-left out, as is one nobody types into, and one that has nothing to resume yet.
+harness's registry, and waits on its process and on the tmux server it runs in. A session is written down where
 
-`sessions killed` prints them, and the container hub shows them. The deaths of one burst raise one notification, by
-`notify`, which goes once each of them is off the list. After a restart of the machine it comes once the sessions have
-stopped coming back, and is of those that did not. Where no desktop shows it, it is tried again as the next session
-starts or ends.
+- a signal ended its process, but for the three that ask one to end (HUP, INT and TERM)
+- its process ended itself with an error, which is any exit code but 0 and those of the same three signals (129, 130, 143)
+- its tmux server was killed, or systemd ended its scope or its tmux server's because memory ran out there, though the
+  session then ended in order
+- the machine went down under it
+
+One the user ended, by its own command or by closing its window, is not. Left out too are a dispatched worker's, one
+nobody types into, and one that has nothing to resume yet.
+
+`sessions killed` prints them, and the container hub shows them. Nothing is sent to the user.
 
 What the kernel and systemd-oomd say of a kill is in the system's journal, which some systems show to an administrator's
-account alone. Where this user cannot read it, the signal is all that is written down as the cause.
+account alone. What systemd says of a scope of the user's is in their own. Where neither tells, the signal is the cause.
 
 Needs Python and nothing else, on Linux 6.15 or later: an older kernel does not tell how another's process ended, so that
 only an entry left in the registry tells of a kill there, which agy leaves behind however it ends.
@@ -42,15 +46,17 @@ sys.path[:0] = [str(MX), str(MX / "adapters")]
 import base_harness  # noqa: E402
 import looks  # noqa: E402
 from hub.disk import Disk  # noqa: E402
-from killed import drop_killed, keep_killed, killed_directory, killed_sessions, lock_file  # noqa: E402
+from killed import drop_killed, keep_killed, killed_directory, killed_sessions, watched_file  # noqa: E402
 
-BURST = 3.0
-"""Seconds after a death until the user is told, for those that come with it, and for the journal to have its cause."""
-RESTORED = 60.0
-"""The same after a session comes up while the user is still to be told, for those a restore brings back with it."""
+SETTLES = 3.0
+"""Seconds after a session's end until it is looked at again, for the journal to have what ended it."""
 ASKED_TO_END = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+IN_ORDER = (0, *(128 + asked for asked in ASKED_TO_END))
+"""The exit codes of a session that was ended by its own command, its window's close or a signal that asks. Claude Code
+2.1.358, agy 1.6.2 and pi give no other."""
 WENT_DOWN = "the machine went down"
-KEY = "killed-sessions"
+OUT_OF_MEMORY, OOMD_KILLED = "fe6faa94e7774663a0da52717891d8ef", "d989611b15e44c9dbf31e3c81256e4ed"
+"""The ids of systemd's messages on a unit that the kernel, and that systemd-oomd, killed in (`journalctl --list-catalog`)."""
 
 # linux/pidfd.h: ioctl PIDFD_GET_INFO with PIDFD_INFO_EXIT, on a struct pidfd_info as long as its first version.
 INFO_SIZE, INFO_EXIT, EXIT_CODE_AT = 64, 1 << 3, 60
@@ -76,30 +82,40 @@ def journal(*asked: str) -> list[dict]:
     return [json.loads(line) for line in said.splitlines()]
 
 
-def notify(*args: str) -> bool:
-    """Whether it did; where it could not, it has said why itself."""
-    return subprocess.run([str(MX / "bin" / "notify"), *args], check=False).returncode == 0
-
-
 def boot() -> str:
     return base_harness.proc("sys/kernel/random/boot_id").read_text().strip()
 
 
-def cgroup(pid: int) -> str:
+def said_of(pid: int, what: str) -> str:
+    """A file /proc has of the process; empty once it has ended."""
     try:
-        return (base_harness.proc(pid) / "cgroup").read_text().strip().rpartition("0::")[2]
+        return (base_harness.proc(pid) / what).read_text(errors="replace").strip()
     except OSError:
         return ""
 
 
+def cgroup(pid: int) -> str:
+    return said_of(pid, "cgroup").rpartition("0::")[2]
+
+
 def cause_said(entries: list[dict], pid: int, group: str) -> str:
-    """What the kernel's or systemd-oomd's entries say killed the process, which ran in the control group; empty for nothing."""
-    for said in (entry["MESSAGE"] for entry in entries if isinstance(entry.get("MESSAGE"), str)):
+    """What the kernel's, systemd-oomd's or systemd's entries say ended the process, which ran in the control group; empty for
+    nothing."""
+    for entry in entries:
+        said = entry["MESSAGE"] if isinstance(entry.get("MESSAGE"), str) else ""
         if re.search(rf"(Memory cgroup o|O)ut of memory[^:]*: Killed process {pid} \(", said):
             return "the kernel ran out of memory" if said.startswith("Out") else "its memory limit was reached"
         if (m := re.match(r"Killed (/\S*) due to (memory \w+)", said)) and f"{group}/".startswith(f"{m[1].rstrip('/')}/"):
             return f"systemd-oomd, for {m[2]}"
+        if (entry.get("USER_UNIT") or entry.get("UNIT")) == group.rpartition("/")[2] != "":  # a unit above it says so too, and runs on
+            if (by := entry.get("MESSAGE_ID")) in (OUT_OF_MEMORY, OOMD_KILLED):
+                return "memory ran out in its scope" if by == OUT_OF_MEMORY else "systemd-oomd, for memory"
     return ""
+
+
+def tmux_server(pid: int) -> int | None:
+    """The tmux server that the process runs in a pane of."""
+    return next((over for over in base_harness.parents(pid) if said_of(over, "comm") == "tmux: server"), None)
 
 
 def resumable(row: dict) -> bool:
@@ -119,46 +135,60 @@ def went_on(session: str) -> bool:
     return bool(record and record["contexts"][-1]["id"] != session or base_harness.moved_away(record, session))
 
 
+type Process = tuple[int, str]
+"""A process by its pid and when it began, which no other has had."""
+
+
 class Watcher:
-    """`rows` has each running session it watches by its process, (pid, when it began):
+    """What it knows, `kept` for its next start too:
 
-        {"id": str, "harness": str, "home": str, "cwd": str, "name": str, "pid": int, "began": str, "cgroup": str}
-
-    `untold` has the rows of those killed that the user is still to be told of, by session.
-    `kept` holds both for the next start, and the rows whose process ended of itself less than a burst ago: a machine that goes
-    down ends its sessions before this."""
+    - `rows`, each running session it watches, by its process:
+      {"id", "harness", "home", "cwd", "name", "pid", "began", "cgroup", "server": its tmux server's Process or null}
+    - `servers`, each tmux server one of them runs in or ran in, by its process:
+      {"pid", "began", "cgroup", "ended": null while it runs, else the signal that ended it, "" for none}
+    - `ended`, the rows whose process ended less than SETTLES ago, each with "at", when it did, "listed", whether it is
+      written down already, and "after", its tmux server where that had ended first. A machine that goes down ends its
+      sessions before this, so its next start writes down those too."""
 
     def __init__(self, disk: Disk, clock=time):
         self.disk, self.clock = disk, clock
-        self.kept = base_harness.state() / "watched-sessions.json"
-        self.rows: dict[tuple[int, str], dict] = {}
-        self.pidfds: dict[int, tuple[int, str]] = {}
-        self.ended: list[dict] = []  # of themselves, since the last burst was over
+        self.kept = watched_file()
+        self.rows: dict[Process, dict] = {}
+        self.servers: dict[Process, dict] = {}
+        self.ended: list[dict] = []
+        self.pidfds: dict[int, Process] = {}
         self.live: set[str] = set()
-        self.untold: dict[str, dict] = {}
-        self.over: float | None = None  # when the burst under way is, by the clock's monotonic()
-        self.told = False
+        self.taken_up: dict[Process, dict] = {}  # the rows that the watcher before this one left
+        self.settles: float | None = None  # when what has ended is looked at again, by the clock's monotonic()
 
     def start(self) -> None:
         """Take up what the watcher before this one left."""
         if not self.disk.watch.start():
             sys.exit("killed-sessions: without inotify it hears of no session")
         before = base_harness.loaded_json(self.kept)
+        left_at = self.kept.stat().st_mtime if before else 0.0
+        same_boot = bool(before) and before["boot"] == boot()
+        if same_boot:
+            self.taken_up = {(row["pid"], row["began"]): row for row in before["sessions"]}
         self.look()
-        self.untold = before.get("untold", {})
-        if self.untold:
-            self.over = self.clock.monotonic() + BURST
         gone = [row for row in before.get("sessions", []) if (row["pid"], row["began"]) not in self.rows]
-        if before and before["boot"] != boot():
+        self.ended = before.get("ended", [])
+        if before and not same_boot:
             last = journal("--lines", "1", f"_BOOT_ID={before['boot'].replace('-', '')}")
             at = int(last[0]["__REALTIME_TIMESTAMP"]) / 1e6 if last else self.clock.time() - self.clock.monotonic()
-            for row in gone:
-                self.died(row, at, WENT_DOWN)
-            self.over = self.clock.monotonic() + RESTORED if self.rows else None
+            for row in [*(row for row in self.ended if not row["listed"]), *gone]:
+                self.write_down(row, at, WENT_DOWN)
+            self.ended = []
         else:
+            for server in before.get("servers", []):
+                process = server["pid"], server["began"]
+                if process not in self.servers:
+                    runs = base_harness.began(process[0]) == process[1] and self.waits_on(process)
+                    self.servers[process] = server | {"ended": None if runs else server["ended"] or ""}
             for row in gone:
-                if self.left_behind(row):
-                    self.died(row, self.clock.time(), "")
+                self.ends(row, "" if self.left_behind(row) else None, since=left_at)
+            if self.ended:
+                self.settles = self.clock.monotonic() + SETTLES
         self.keep()
 
     def left_behind(self, row: dict) -> bool:
@@ -172,34 +202,65 @@ class Watcher:
         waits.register(self.disk.watch.notices.fd, select.POLLIN)
         for pidfd in self.pidfds:
             waits.register(pidfd, 0)  # the hangup alone, which comes once the process is reaped and its status there
-        left = None if self.over is None else max(0, math.ceil((self.over - self.clock.monotonic()) * 1000))
-        for fd, _ in waits.poll(left):
-            if fd in self.pidfds:
-                self.process_ended(fd)
+        left = None if self.settles is None else max(0, math.ceil((self.settles - self.clock.monotonic()) * 1000))
+        over = [fd for fd, _ in waits.poll(left) if fd in self.pidfds]
+        for fd in sorted(over, key=lambda fd: self.pidfds[fd] not in self.servers):  # a server before the sessions that end with it
+            self.process_ended(fd)
+        if self.settles is not None and self.clock.monotonic() >= self.settles:
+            self.settle()
         self.look()
-        if self.over is not None and self.clock.monotonic() >= self.over:
-            self.burst_over()
         self.keep()
 
     def process_ended(self, pidfd: int) -> None:
-        row = self.rows.pop(self.pidfds.pop(pidfd))
-        status = wait_status(pidfd)
+        process, status = self.pidfds.pop(pidfd), wait_status(pidfd)
         os.close(pidfd)
         by = os.WTERMSIG(status) if status is not None and os.WIFSIGNALED(status) else 0
-        if by and by not in ASKED_TO_END:
-            self.died(row, self.clock.time(), signal.Signals(by).name)
-        elif status is None and self.left_behind(row):
-            self.died(row, self.clock.time(), "")
-        else:
-            self.ended.append(row)
-            self.over = self.over or self.clock.monotonic() + BURST
-
-    def died(self, row: dict, at: float, cause: str) -> None:
-        if row["id"] in {other["id"] for other in self.rows.values()} or not resumable(row):
+        name = signal.Signals(by).name if by and by not in ASKED_TO_END else ""
+        if process in self.servers:
+            self.servers[process]["ended"] = name
             return
-        keep_killed({field: row[field] for field in ("id", "harness", "home", "cwd")} | {"name": name_of(row), "at": at, "cause": cause})
-        self.untold[row["id"]] = row
-        self.over = max(self.over or 0, self.clock.monotonic() + BURST)
+        row = self.rows.pop(process)
+        if status is None:
+            cause = "" if self.left_behind(row) else None
+        elif by:
+            cause = name or None
+        else:
+            cause = None if (code := os.WEXITSTATUS(status)) in IN_ORDER else f"it ended with error {code}"
+        self.ends(row, cause)
+
+    def ends(self, row: dict, cause: str | None, since: float | None = None) -> None:
+        """Take in the end of a session: by `cause`, None where it ended in order, as far as is known yet."""
+        at, server = self.clock.time(), row["server"] and self.servers.get(tuple(row["server"]))
+        self.ended.append(row | {"at": at, "since": at if since is None else since, "listed": cause is not None,
+                                 "after": row["server"] if server and server["ended"] is not None else None})
+        self.settles = self.clock.monotonic() + SETTLES
+        if cause is not None:
+            self.write_down(row, at, cause)
+
+    def settle(self) -> None:
+        """Ask the journal what ended the sessions that did, and write down those it says were not ended by the user."""
+        entries = journal("--since", f"@{int(min(row['since'] for row in self.ended)) - 10}", "_TRANSPORT=kernel", "+", "SYSLOG_IDENTIFIER=systemd-oomd",
+                          "+", f"MESSAGE_ID={OUT_OF_MEMORY}", "+", f"MESSAGE_ID={OOMD_KILLED}")
+        listed = {record["id"]: record for record in killed_sessions()}
+        for row in self.ended:
+            cause = cause_said(entries, row["pid"], row["cgroup"])
+            if row["listed"]:
+                if cause and (record := listed.get(row["id"])):
+                    keep_killed(record | {"cause": cause})
+                continue
+            if not cause and row["after"]:
+                server = self.servers[tuple(row["after"])]
+                if by := cause_said(entries, server["pid"], server["cgroup"]) or server["ended"]:
+                    cause = f"its tmux server was killed: {by}"
+            if cause:
+                self.write_down(row, row["at"], cause)
+        self.ended, self.settles = [], None
+        used = {tuple(row["server"]) for row in self.rows.values() if row["server"]}
+        self.servers = {process: server for process, server in self.servers.items() if server["ended"] is None or process in used}
+
+    def write_down(self, row: dict, at: float, cause: str) -> None:
+        if row["id"] not in {other["id"] for other in self.rows.values()} and resumable(row):
+            keep_killed({field: row[field] for field in ("id", "harness", "home", "cwd")} | {"name": name_of(row), "at": at, "cause": cause})
 
     def look(self) -> None:
         """Read the registries again where they changed, and what is listed."""
@@ -214,9 +275,6 @@ class Watcher:
             watch.settled()
             if not watch.on:
                 sys.exit("killed-sessions: it no longer hears of the sessions, and is to be started again")
-        for record in killed_sessions():
-            if record["id"] in self.live or went_on(record["id"]):
-                drop_killed(record["id"])
 
     def sessions(self) -> None:
         looks.looked(killed_directory(), "*.json")
@@ -226,48 +284,43 @@ class Watcher:
             process = session.pid, session.began or base_harness.began(session.pid)
             known = self.rows.get(process)
             if not known:
-                if not session.interactive or base_harness.dispatched(session.pid):
+                if not session.interactive or base_harness.dispatched(session.pid) or not self.waits_on(process):
                     continue
-                try:
-                    self.pidfds[os.pidfd_open(session.pid)] = process
-                except ProcessLookupError:
-                    continue
-                if self.untold:
-                    self.over = self.clock.monotonic() + RESTORED
+                known = self.taken_up.pop(process, None) or {"cgroup": cgroup(session.pid), "server": self.server_of(session.pid)}
             self.rows[process] = {"id": session.id, "harness": base_harness.harness_of(session), "home": str(session.home), "cwd": str(session.cwd or ""),
-                                  "name": session.name, "pid": process[0], "began": process[1], "cgroup": known["cgroup"] if known else cgroup(session.pid)}
+                                  "name": session.name, "pid": process[0], "began": process[1], "cgroup": known["cgroup"], "server": known["server"]}
 
-    def burst_over(self) -> None:
-        self.over, self.ended = None, []
-        killed_now = [record for record in killed_sessions() if record["id"] in self.untold]
-        if any(record["cause"] != WENT_DOWN for record in killed_now):
-            entries = journal("--since", f"@{int(min(record['at'] for record in killed_now)) - 10}", "_TRANSPORT=kernel", "+", "SYSLOG_IDENTIFIER=systemd-oomd")
-            for record in killed_now:
-                row = self.untold[record["id"]]
-                if said := cause_said(entries, row["pid"], row["cgroup"]):
-                    keep_killed(record | {"cause": said})
-        names = [record["name"] for record in killed_now]
-        summary = f"{len(names)} sessions were killed" if len(names) > 1 else "A session was killed"
-        shown = names and notify("raise", KEY, "--while", str(os.getpid()), summary, "\n".join([*names, "", "The hub and `sessions killed` have them, with the way to resume each."]))
-        self.told = self.told or bool(shown)
-        if shown or not names:
-            self.untold = {}
+    def server_of(self, pid: int) -> Process | None:
+        """The tmux server the process runs in, watched from now on."""
+        server = tmux_server(pid)
+        if server is None or (process := (server, base_harness.began(server) or "")) in self.servers:
+            return server and process
+        if not self.waits_on(process):
+            return None
+        self.servers[process] = {"pid": server, "began": process[1], "cgroup": cgroup(server), "ended": None}
+        return process
+
+    def waits_on(self, process: Process) -> bool:
+        """Hear the process end; False where it has already."""
+        try:
+            self.pidfds[os.pidfd_open(process[0])] = process
+        except ProcessLookupError:
+            return False
+        return True
 
     def keep(self) -> None:
-        """Leave what the next start needs, and take the notification down once nothing is listed."""
-        now = {"boot": boot(), "sessions": [*self.rows.values(), *self.ended], "untold": self.untold}
-        if now != base_harness.loaded_json(self.kept):
+        """Take off the list what went on, and leave what the next start needs."""
+        for record in killed_sessions():
+            if record["id"] in self.live or went_on(record["id"]):
+                drop_killed(record["id"])
+        now = {"pid": os.getpid(), "started": base_harness.began(os.getpid()), "boot": boot(),
+               "sessions": [*self.rows.values()], "servers": [*self.servers.values()], "ended": self.ended}
+        if json.loads(json.dumps(now)) != base_harness.loaded_json(self.kept):
             base_harness.write_whole(self.kept, now)
-        if self.told and not killed_sessions():
-            notify("withdraw", KEY)
-            self.told = False
 
 
 def main() -> None:
     argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
-    lock_file().parent.mkdir(parents=True, exist_ok=True)
-    lock = lock_file().open("w")
-    fcntl.flock(lock, fcntl.LOCK_EX)  # one started beside another waits for its end
     watcher = Watcher(Disk(looks))
     watcher.start()
     while True:

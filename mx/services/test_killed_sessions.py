@@ -10,6 +10,7 @@ import json
 import os
 import runpy
 import select
+import shutil
 import signal
 import struct
 import subprocess
@@ -22,7 +23,7 @@ import pytest
 
 import base_harness
 import looks
-from killed import drop_killed, killed_sessions, lock_file
+from killed import drop_killed, killed_sessions
 from record_checks import HARNESSES, Agy, Claude, Harness, Machine, script
 
 service = script("../services/killed-sessions")
@@ -32,7 +33,7 @@ KILLED, OF_ITSELF, OUT_OF_MEMORY = signal.SIGKILL, 0, "Out of memory: Killed pro
 
 @dataclass
 class World:
-    """A machine whose processes end as the check says, and what the user is told."""
+    """A machine whose processes end as the check says."""
 
     machine: Machine
     patch: pytest.MonkeyPatch
@@ -40,18 +41,15 @@ class World:
     booted: float = 1_800_000_000.0
     journal: list[dict] | None = field(default_factory=list)  # what journalctl prints, None where there is none
     asked: list[str] = field(default_factory=list)
-    told: list[str] = field(default_factory=list)
-    up: set[str] = field(default_factory=set)  # the keys of the notifications on screen
-    desktop: bool = True  # whether one is there to show them
     lives: dict[int, int] = field(default_factory=dict)  # by pid, what keeps its pidfd from hanging up
-    statuses: dict[int, int | None] = field(default_factory=dict)  # by pidfd, None where the kernel does not tell
+    statuses: dict[int, int | None] = field(default_factory=dict)  # by pid, None where the kernel does not tell
 
     def __post_init__(self) -> None:
         self.pids: dict[int, int] = {}
         self.boots("0b00-7")
         self.patch.setattr(os, "pidfd_open", self.pidfd)
         self.patch.setattr(fcntl, "ioctl", self.info)
-        self.patch.setattr(subprocess, "run", self.runs)
+        self.patch.setattr(subprocess, "run", self.journalctl)
         for listens in ("heard", "kept"):
             self.patch.setattr(looks, listens, None)
 
@@ -78,22 +76,30 @@ class World:
         struct.pack_into("Q", into, 0, 1 << 3)
         struct.pack_into("i", into, 60, status)
 
-    def runs(self, argv: list[str], **_: object) -> SimpleNamespace:
-        if argv[0] == "journalctl":
-            if self.journal is None:
-                raise FileNotFoundError
-            self.asked.append(" ".join(argv))
-            return SimpleNamespace(stdout="".join(f"{json.dumps(entry)}\n" for entry in self.journal))
-        assert argv[0].endswith("/bin/notify")
-        if argv[1] == "withdraw":
-            self.up.discard(argv[2])
-        else:
-            what, key, whiles, pid, summary, body = argv[1:]
-            assert (what, whiles, pid) == ("raise", "--while", str(os.getpid()))
-            if self.desktop:
-                self.up.add(key)
-                self.told.append(f"{summary}: {', '.join(body.partition('\n\n')[0].splitlines())}")
-        return SimpleNamespace(returncode=0 if self.desktop else 69)
+    def journalctl(self, argv: list[str], **_: object) -> SimpleNamespace:
+        assert argv[0] == "journalctl", "it runs nothing else"
+        if self.journal is None:
+            raise FileNotFoundError
+        self.asked.append(" ".join(argv))
+        return SimpleNamespace(stdout="".join(f"{json.dumps(entry)}\n" for entry in self.journal))
+
+    def tmux(self, *panes: Harness, scope: str = "app.slice/tmux.scope") -> int:
+        """A tmux server with each of them in a pane, under the pane's shell."""
+        server = max(int(at.name) for at in self.machine.table.iterdir() if at.name.isdigit()) + 1000
+        for pid, name, over in ((server, "tmux: server", 1), *((server + n, "zsh", server) for n in range(1, len(panes) + 1))):
+            (at := self.machine.table / str(pid)).mkdir()
+            at.joinpath("stat").write_text(f"{pid} (x) S {over} {'0 ' * 17}{pid}")
+            at.joinpath("comm").write_text(f"{name}\n")
+            at.joinpath("cgroup").write_text(f"0::/user.slice/user@1000.service/{scope}\n")
+        for n, one in enumerate(panes, 1):
+            one.listed(one.pid, server + n, one.began)
+        return server
+
+    def server_ends(self, server: int, status: int | None) -> None:
+        self.statuses[server] = status
+        shutil.rmtree(self.machine.table / str(server))
+        if server in self.lives:
+            os.close(self.lives.pop(server))
 
     def ends(self, one: Harness, status: int | None) -> None:
         self.statuses[one.pid] = status
@@ -106,8 +112,8 @@ class World:
         watcher.start()
         return watcher
 
-    def burst_over(self, watcher: "service.Watcher") -> None:
-        self.now = watcher.over
+    def settles(self, watcher: "service.Watcher") -> None:
+        self.now = watcher.settles
         watcher.step()
 
 
@@ -135,6 +141,15 @@ def listed() -> list[str]:
     return [record["id"] for record in killed_sessions()]
 
 
+def causes() -> dict[str, str]:
+    return {record["id"]: record["cause"] for record in killed_sessions()}
+
+
+def scoped(message_id: str, unit: str) -> dict:
+    """What systemd says of a unit of the user's."""
+    return {"MESSAGE_ID": message_id, "MESSAGE": f"{unit}: The kernel OOM killer killed some processes in this unit.", "USER_UNIT": unit, "UNIT": None}
+
+
 def test_a_killed_session_is_listed_with_its_name_when_it_died_and_what_killed_it(world: World, kind: type[Harness]) -> None:
     watcher = world.watches()
     one = said_in(world, kind)
@@ -148,68 +163,132 @@ def test_a_killed_session_is_listed_with_its_name_when_it_died_and_what_killed_i
     [record] = killed_sessions()
     assert record == {"id": one.context, "harness": kind.name, "home": str(one.pages()), "cwd": str(world.machine.cwd),
                       "name": "The ledger's rounding", "at": died, "cause": "SIGKILL"}
-    world.burst_over(watcher)
-    assert (killed_sessions(), world.told) == ([record], ["A session was killed: The ledger's rounding"])
+    world.settles(watcher)
+    assert killed_sessions() == [record]
 
 
-@pytest.mark.parametrize("status", [OF_ITSELF, 143 << 8, signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
+@pytest.mark.parametrize("status", [OF_ITSELF, 129 << 8, 130 << 8, 143 << 8, signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
 def test_a_session_that_ended_as_it_was_asked_to_is_not_listed_and_the_wait_goes_on_without_a_clock(world: World, status: int) -> None:
     one = said_in(world)
+    world.tmux(one)
     watcher = world.watches()
     world.ends(one, status)
     watcher.step()
-    world.burst_over(watcher)
-    assert (listed(), world.told) == ([], [])
+    world.settles(watcher)
+    assert listed() == []
     waits: list[int | None] = []
     world.patch.setattr(select, "poll", lambda: SimpleNamespace(register=lambda *_: None, poll=lambda timeout=None: waits.append(timeout) or []))
     watcher.step()
-    assert waits[0] is None
+    assert waits == [None]
 
 
-def test_a_burst_of_deaths_raises_one_notification_which_goes_with_the_last_of_them(world: World) -> None:
-    three = [said_in(world, kind) for kind in HARNESSES]
+def test_a_session_that_failed_is_listed_with_its_exit_code(world: World, kind: type[Harness]) -> None:
+    one = said_in(world, kind)
     watcher = world.watches()
-    for one in three:
-        world.now += 2
-        world.ends(one, KILLED)
+    world.ends(one, 1 << 8)
+    watcher.step()
+    assert causes() == {one.context: "it ended with error 1"}
+
+
+def test_the_sessions_of_a_tmux_server_that_was_killed_are_listed_until_they_are_restored(world: World) -> None:
+    """Each ends in order once its terminal is gone, some long after the server."""
+    three, elsewhere = [said_in(world, kind) for kind in HARNESSES], said_in(world)
+    server, other = world.tmux(*three), world.tmux(elsewhere)
+    watcher = world.watches()
+    world.server_ends(server, KILLED)
+    watcher.step()
+    for one in (*three, elsewhere):
+        world.now += 5
+        world.ends(one, OF_ITSELF)
         watcher.step()
-    assert world.told == []
-    world.burst_over(watcher)
-    assert (len(world.told), world.told[0].partition(":")[0], len(world.up)) == (1, "3 sessions were killed", 1)
-    again = world.machine.start(type(three[0]), three[0].context)
-    again.resume(three[0].context)
+        world.settles(watcher)
+    assert (other in world.lives, causes()) == (True, {one.context: "its tmux server was killed: SIGKILL" for one in three})
+    world.machine.start(type(three[0]), three[0].context).resume(three[0].context)
     watcher.step()
-    assert (sorted(listed()), len(world.told), len(world.up)) == (sorted(one.context for one in three[1:]), 1, 1)
-    for one in three[1:]:
-        drop_killed(one.context)
-    watcher.step()
-    assert world.up == set()
+    assert sorted(listed()) == sorted(one.context for one in three[1:])
 
 
-def test_a_burst_that_the_service_is_started_again_in_is_told_all_the_same(world: World) -> None:
+def test_a_session_ended_before_its_tmux_server_was_killed_is_not_listed(world: World) -> None:
+    one, another = said_in(world), said_in(world)
+    server = world.tmux(one, another)
+    watcher = world.watches()
+    world.ends(one, OF_ITSELF)
+    watcher.step()
+    world.server_ends(server, KILLED)
+    watcher.step()
+    world.settles(watcher)
+    assert listed() == []
+
+
+@pytest.mark.parametrize("asked", [OF_ITSELF, signal.SIGTERM])
+def test_a_tmux_server_that_ended_as_it_was_asked_to_lists_none(world: World, asked: int) -> None:
     one = said_in(world)
+    server = world.tmux(one)
     watcher = world.watches()
-    world.journal = [{"MESSAGE": OUT_OF_MEMORY.format(pid=one.pid)}]
-    world.ends(one, KILLED)
+    world.server_ends(server, asked)
+    world.ends(one, OF_ITSELF)
     watcher.step()
-    watcher = world.watches()
-    world.burst_over(watcher)
-    assert (len(world.told), killed_sessions()[0]["cause"]) == (1, "the kernel ran out of memory")
+    world.settles(watcher)
+    assert listed() == []
 
 
-def test_a_burst_that_no_desktop_shows_is_told_once_one_does(world: World) -> None:
-    first, second = said_in(world), said_in(world)
+@pytest.mark.parametrize(("message", "unit", "cause"), [
+    (service.OOMD_KILLED, "tmux.scope", "its tmux server was killed: systemd-oomd, for memory"),
+    (service.OUT_OF_MEMORY, "tmux.scope", "its tmux server was killed: memory ran out in its scope"),
+    (service.OUT_OF_MEMORY, "pane-1.scope", "memory ran out in its scope"),
+    (service.OUT_OF_MEMORY, "user@1000.service", None),  # above them all, which says so too and runs on
+    ("39f53479d3a045ac8e11786248231fbf", "tmux.scope", None),  # that it started
+])
+def test_what_systemd_ended_for_memory_is_listed_though_it_ended_in_order(world: World, message: str, unit: str, cause: str | None) -> None:
+    one = said_in(world)
+    server = world.tmux(one)
+    (one.proc / "cgroup").write_text("0::/user.slice/user@1000.service/app.slice/pane-1.scope\n")
     watcher = world.watches()
-    world.desktop = False
-    world.ends(first, KILLED)
+    world.journal = [scoped(message, unit)]
+    world.server_ends(server, OF_ITSELF)
+    world.ends(one, 143 << 8)
     watcher.step()
-    world.burst_over(watcher)
-    assert (world.told, watcher.over) == ([], None)
-    world.desktop = True
-    world.ends(second, OF_ITSELF)
+    assert listed() == []
+    world.settles(watcher)
+    assert causes() == ({one.context: cause} if cause else {})
+
+
+def test_the_service_started_again_goes_on_from_what_it_knew(world: World) -> None:
+    refined, waiting, running = (said_in(world) for _ in range(3))
+    server = world.tmux(waiting, running)
+    watcher = world.watches()
+    world.server_ends(server, KILLED)
+    world.ends(waiting, OF_ITSELF)
+    world.ends(refined, KILLED)
     watcher.step()
-    world.burst_over(watcher)
-    assert [said.partition(":")[0] for said in world.told] == ["A session was killed"]
+    world.journal = [{"MESSAGE": OUT_OF_MEMORY.format(pid=refined.pid)}]
+    watcher = world.watches()
+    world.settles(watcher)
+    by_tmux = "its tmux server was killed: SIGKILL"
+    assert causes() == {refined.context: "the kernel ran out of memory", waiting.context: by_tmux}
+    world.ends(running, OF_ITSELF)
+    watcher.step()
+    world.settles(watcher)
+    assert causes()[running.context] == by_tmux
+
+
+def test_a_tmux_server_that_outlived_the_service_is_watched_on(world: World) -> None:
+    closed, stays = said_in(world), said_in(world)
+    server = world.tmux(closed, stays)
+    watcher = world.watches()
+    world.ends(closed, OF_ITSELF)
+    watcher.step()
+    came = said_in(world)
+    came.listed(came.pid, server + 1, came.began)
+    watcher = world.watches()
+    world.settles(watcher)
+    assert listed() == []
+    world.server_ends(server, KILLED)
+    for one in (stays, came):
+        world.ends(one, OF_ITSELF)
+    watcher.step()
+    world.settles(watcher)
+    assert sorted(listed()) == sorted([stays.context, came.context])
 
 
 def test_a_session_that_went_on_leaves_the_list_however_it_did(world: World, tmp_path: Path, kind: type[Harness]) -> None:
@@ -243,8 +322,8 @@ def test_a_session_handed_off_before_its_process_is_killed_is_not_listed(world: 
     said_in(world, kind).picks_up(one.context)
     world.ends(one, KILLED)
     watcher.step()
-    world.burst_over(watcher)
-    assert (listed(), world.told) == ([], [])
+    world.settles(watcher)
+    assert listed() == []
 
 
 def test_the_context_a_session_was_cleared_to_is_the_one_listed(world: World) -> None:
@@ -276,16 +355,16 @@ def test_a_worker_a_script_and_a_session_nothing_was_said_in_are_not_listed(worl
     for one in (silent, worker, scripted):
         world.ends(one, KILLED)
     watcher.step()
-    world.burst_over(watcher)
-    assert (listed(), world.told) == ([], [])
+    world.settles(watcher)
+    assert listed() == []
 
 
 def test_a_process_that_ends_as_it_is_read_is_none_to_watch(world: World) -> None:
     ending, runs = said_in(world), said_in(world)
-    opened = os.pidfd_open
+    server, opened = world.tmux(runs), os.pidfd_open
 
     def gone(pid: int) -> int:
-        if pid == ending.pid:
+        if pid in (ending.pid, server):
             raise ProcessLookupError
         return opened(pid)
     world.patch.setattr(os, "pidfd_open", gone)
@@ -310,7 +389,7 @@ def test_the_cause_is_what_the_system_says_killed_it(world: World, message: obje
     world.journal = [{"MESSAGE": message.format(pid=one.pid) if isinstance(message, str) else message}]
     world.ends(one, KILLED)
     watcher.step()
-    world.burst_over(watcher)
+    world.settles(watcher)
     assert [record["cause"] for record in killed_sessions()] == [cause]
 
 
@@ -319,49 +398,43 @@ def test_without_a_journal_the_signal_is_the_cause(world: World) -> None:
     watcher = world.watches()
     world.ends(one, signal.SIGSEGV)
     watcher.step()
-    world.burst_over(watcher)
-    assert ([record["cause"] for record in killed_sessions()], len(world.told)) == (["SIGSEGV"], 1)
+    world.settles(watcher)
+    assert [record["cause"] for record in killed_sessions()] == ["SIGSEGV"]
 
 
 def test_after_the_machine_went_down_those_are_listed_that_did_not_come_back(world: World) -> None:
-    before, *back, left, left_long_ago = (said_in(world) for _ in range(6))
+    before, back, left, killed_first, left_long_ago = (said_in(world) for _ in range(5))
     watcher = world.watches()
     world.ends(left_long_ago, OF_ITSELF)
     watcher.step()
-    world.burst_over(watcher)
+    world.settles(watcher)
     world.ends(left, OF_ITSELF)  # as the machine going down ends it, ahead of the service
+    world.ends(killed_first, KILLED)
     watcher.step()
-    for one in (before, *back):
+    for one in (before, back):
         one.killed()
     world.boots("0b00-8")
     world.now, world.booted = 20.0, world.booted + 9000
     world.journal = [{"__REALTIME_TIMESTAMP": "1800000003000000"}]
     watcher = world.watches()
-    assert sorted(listed()) == sorted(one.context for one in (before, *back, left))
-    assert {(record["at"], record["cause"]) for record in killed_sessions()} == {(1_800_000_003.0, "the machine went down")}
-    assert (world.asked[-1].endswith(" --lines 1 _BOOT_ID=0b007"), watcher.over) == (True, None)
-
-    for one in back:  # each within a minute of the one before it, and the last of them later than that after the first
-        world.now += 40
-        world.machine.start(Claude, one.context).resume(one.context)
-        watcher.step()
-    assert (sorted(listed()), world.told) == (sorted([before.context, left.context]), [])
-    world.burst_over(watcher)
-    assert [said.partition(":")[0] for said in world.told] == ["2 sessions were killed"]
+    assert {(record["id"], record["at"], record["cause"]) for record in killed_sessions() if record["id"] != killed_first.context} == {
+        (one.context, 1_800_000_003.0, "the machine went down") for one in (before, back, left)}
+    assert (causes()[killed_first.context], world.asked[-1].endswith(" --lines 1 _BOOT_ID=0b007"), watcher.settles) == ("SIGKILL", True, None)
+    world.machine.start(Claude, back.context).resume(back.context)
+    watcher.step()
+    assert sorted(listed()) == sorted(one.context for one in (before, left, killed_first))
 
 
-def test_where_sessions_were_back_before_it_started_the_user_is_told_all_the_same(world: World) -> None:
+def test_where_sessions_were_back_before_it_started_only_the_others_are_listed(world: World) -> None:
     lost, back = said_in(world), said_in(world)
     world.watches()
     for one in (lost, back):
         one.killed()
     world.boots("0b00-8")
     world.machine.start(Claude, back.context).resume(back.context)
-    watcher = world.watches()
+    world.watches()
     [record] = killed_sessions()
     assert (record["id"], record["at"]) == (lost.context, world.booted)  # where the journal has nothing of the boot before
-    world.burst_over(watcher)
-    assert len(world.told) == 1
 
 
 @pytest.mark.parametrize("away", [True, False], ids=["while-nothing-watched", "on-a-kernel-that-does-not-tell"])
@@ -406,11 +479,12 @@ def test_sessions_killed_prints_them_with_how_to_resume_each_and_forgets_one(wor
         world.ends(one, KILLED)
         watcher.step()
         world.now += 1
+    shutil.rmtree(world.machine.table / str(os.getpid()))
     alone = in_process(sessions.main, "killed")
     assert "killed-sessions does not run" in alone.stderr
-    with lock_file().open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        ran = in_process(sessions.main, "killed")
+    three["pi"].listed(os.getpid(), 1)
+    watcher.keep()
+    ran = in_process(sessions.main, "killed")
     assert (ran.stderr, ran.stdout) == ("", alone.stdout)
     printed = json.loads(ran.stdout)
     there, context = f"cd {world.machine.cwd} && ", {name: one.context for name, one in three.items()}

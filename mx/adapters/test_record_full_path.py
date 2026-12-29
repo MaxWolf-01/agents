@@ -586,7 +586,7 @@ def test_a_renewal_reads_the_whole_of_an_idle_session_and_leaves_no_trace_in_it(
 @pytest.fixture
 def watching(host: Callable[..., Real]) -> Iterator[None]:
     """`killed-sessions` runs, as its user service has it run."""
-    service = subprocess.Popen([ROOT / "mx/services/killed-sessions"], stderr=subprocess.DEVNULL)  # that there is no desktop to notify
+    service = subprocess.Popen([ROOT / "mx/services/killed-sessions"], stderr=subprocess.DEVNULL)
     try:
         until((base_harness.state() / "watched-sessions.json").exists, lambda: "it did not start")
         yield
@@ -597,6 +597,28 @@ def watching(host: Callable[..., Real]) -> Iterator[None]:
 
 def killed_ones() -> list[dict]:
     return json.loads(subprocess.run([ROOT / "mx/adapters/sessions", "killed"], capture_output=True, text=True, check=True).stdout)
+
+
+@pytest.mark.starts_process
+def test_a_session_its_user_ends_in_any_way_is_not_listed_and_those_of_a_killed_tmux_server_are(watching: None, start: Callable[..., Real]) -> None:
+    def twice(one: Real) -> None:
+        for _ in range(2):
+            tmux("send-keys", "-t", one.pane, "C-c")
+            time.sleep(0.3)  # within the second in which another one ends it
+    ways = [lambda one: one.types("/quit" if one.name == "pi" else "/exit"), twice, Real.closes]
+    if start.args[0] is not Agy:  # agy ends at no Ctrl-D
+        ways.append(lambda one: tmux("send-keys", "-t", one.pane, "C-d", "C-d"))
+    each = [start() for _ in ways]
+    left = start()
+    for one in (*each, left):
+        assert one.says("said first")
+    context = left.context()
+    for one, end in zip(each, ways, strict=True):
+        end(one)
+        until(lambda one=one: base_harness.began(one.pid) is None, lambda one=one: f"it still runs:\n{one.screen()}")
+    os.kill(int(tmux("display-message", "-p", "#{pid}")), signal.SIGKILL)
+    [record] = until(killed_ones, lambda: "the one the server took with it is not listed")
+    assert (record["id"], record["cause"]) == (context, "its tmux server was killed: SIGKILL")
 
 
 @pytest.mark.starts_process
