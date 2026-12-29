@@ -25,8 +25,9 @@ FLAGS = {
 # The needs that say together what the run may do, written once, where the first of them was asked for.
 HOLDS_TO = ("reads", "hides", "writes", "command", "refuse", "web")
 RULES = {"command": "Bash({})", "refuse": "Bash({})", "writes": "Edit(/{}/**)", "hides": "Read(/{}/**)"}
-# The needs another need's flags or the environment carry.
-CARRIED = ("plugin", "command-timeout", "no-subagents", "no-hooks", "short-cache", "apart")
+# The needs that become no flag of their own here: another need's flags, the environment or the end of the command line
+# carry them.
+CARRIED = ("prompt", "plugin", "command-timeout", "no-subagents", "no-hooks", "short-cache", "apart")
 # `--tools ""` and `--setting-sources ""` name what to load, and `--safe-mode` turns every customisation off, so a
 # tool or customisation a later Claude Code adds stays out too.
 BARE = ["--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--disable-slash-commands"]
@@ -35,7 +36,6 @@ BARE = ["--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--tools"
 def launch(ask: Ask) -> Launch:
     written = {need: lambda value, flag=flag: [flag, value] for need, flag in FLAGS.items()} | {
         "fork": lambda session: ["--resume", session, "--fork-session"],
-        "prompt": lambda text: [text],
         "permissions": lambda mode: ["--permission-mode", "bypassPermissions" if mode == "skip" else mode],
         "inherit": lambda source: inherited(source, ask),
         "bare": lambda _: BARE,
@@ -48,7 +48,8 @@ def launch(ask: Ask) -> Launch:
     if "held" in asked and (free := asked.keys() & {"bare", "permissions"}):
         raise Refused(f"{', '.join(f'--{need}' for need in HOLDS_TO)} hold nothing on a --{min(free)} run")
     flags = [flag for need, value in asked.items() for flag in written[need](value)]
-    return Launch(["claude", "-p", *flags, "--verbose", "--output-format", "stream-json"], environment(ask),
+    prompt = ["--", ask.get("prompt")] if "prompt" in ask else []  # one that opens with a dash would be read as an option
+    return Launch(["claude", "-p", *flags, "--verbose", "--output-format", "stream-json", *prompt], environment(ask),
                   sites_directory(ask.site) if "bare" in ask else None)
 
 
@@ -102,7 +103,8 @@ def held(ask: Ask) -> list[str]:
     if "reads" in ask:
         others = [place for _, place in ask.all("reads") if Path(place).resolve() != Path.cwd()]
         tools = ["Read", "Grep", "Glob", "Write", "Edit", *web, *(["Bash"] if "command" in ask else [])]
-        return ["--restricted", *(["--add-dir", *others] if others else []), *denied, "--allowedTools", *allowed,
+        return ["--restricted", *(["--add-dir", *others] if others else []), *denied,
+                *(["--allowedTools", *allowed] if allowed else []),  # without a value it takes the next flag as one
                 "--tools", ",".join(tools), "--permission-mode", "manual", "--permission-prompts", "none"]
     # A tool left off --tools is one no subagent has either. Claude Code's web-fetch subagent otherwise fetches some sites unasked.
     tools = ["Read", "Grep", "Glob", *(["Bash"] if "command" in ask else []), *(["Edit", "Write"] if "writes" in ask else []), *web]

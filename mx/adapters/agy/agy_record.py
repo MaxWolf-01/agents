@@ -22,7 +22,7 @@ def came_from(event, left: Callable[[], str]) -> tuple[str, str]:
     count from 0, or by `/fork`, whose steps count on from the one before. One it resumed holds an answer already."""
     if not (before := left()) or before == event.session:
         return "", ""
-    lines = list(loaded(event.transcript.read_text().split("\n")))
+    lines = list(loaded(event.transcript.read_bytes().splitlines()))
     if any(line["type"] == "PLANNER_RESPONSE" for line in lines):
         return "", ""
     return "fork" if lines and lines[0]["step_index"] else "clear", before

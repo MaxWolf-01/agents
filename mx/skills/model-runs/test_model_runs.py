@@ -553,6 +553,20 @@ def test_a_run_held_to_a_directory_reached_through_a_link_allows_and_hides_both_
     assert [word for word in plain if word.startswith("Edit(")] == [f"Edit(/{real / 'report'}/**)"]
 
 
+def test_a_run_held_to_reading_alone_is_allowed_nothing_else(tmp_path: Path) -> None:
+    """claude takes the word after `--allowedTools` as its value even where that is a flag, and every word up to the next flag."""
+    held = launched(tmp_path, *ON_CLAUDE, "--reads", ".").argv
+    assert "--allowedTools" not in held, "with nothing to allow, it would swallow --tools and allow Write and Edit"
+    assert held[held.index("--tools") + 1] == "Read,Grep,Glob,Write,Edit"
+
+
+def test_a_prompt_that_opens_with_a_dash_is_no_option(tmp_path: Path) -> None:
+    prompt = "- rebase onto the branch\n- rerun the check"
+    argv = launched(tmp_path, *ON_CLAUDE, "--resume", "s-1").argv
+    asked = launch(Ask((("model", "opus"), ("inherit", "nothing"), ("resume", "s-1"), ("prompt", prompt)), "x", tmp_path)).argv
+    assert asked == [*argv, "--", prompt]
+
+
 @pytest.mark.starts_process
 def test_a_bare_run_hands_claude_the_flags_that_load_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
@@ -822,6 +836,16 @@ def test_pull_appends_the_lines_a_host_has_that_this_log_lacks_and_no_line_twice
     assert [line["id"] for line in lines(tmp_path)] == ["a", "b"]
     call = (tmp_path / "ssh.calls").read_text()
     assert "agent@far" in call and "MODEL_RUNS_LOG" in call and "logs/agent/runs.jsonl" in call, "the same path is read on the host"
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_line_cut_off_at_the_logs_end_takes_no_later_run_with_it(tmp_path: Path) -> None:
+    fake_claude(tmp_path, stream(INIT, RESULT))
+    (tmp_path / "runs.jsonl").write_text(stream({"id": "a"}) + '{"id": "cut o')
+    assert model_runs(tmp_path, "run", "--site", "one", *ON_CLAUDE).returncode == 0
+    whole, cut_off, run = (tmp_path / "runs.jsonl").read_text().splitlines()
+    assert cut_off == '{"id": "cut o' and json.loads(run)["site"] == "one"
 
 
 def test_a_line_the_log_holds_is_not_pulled_again_even_past_one_that_cannot_be_read() -> None:
