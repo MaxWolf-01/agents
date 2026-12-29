@@ -120,6 +120,7 @@ Every page or app of the user's that they click, type into or read more than onc
 - **Done with an item puts it away.** The act that ends the work on an item closes what was open of it, one level, and takes the next one in hand; when it is taken back, the item is in hand again. It holds where the act leaves nothing to do there: ticking off a to-do folds its details and goes on to the next. It does not where the work may go on: moving a row up a list keeps that row in hand, since the next press may move it again.
 - **Focus always shows**, on everything Tab reaches.
 - **The page works at 700px wide**: nothing scrolls sideways and nothing is cut off.
+- **Scrollbars are the house's**, and come with `tokens.css`: a page sets no `scrollbar-width` or `scrollbar-color` of its own, which would bring the browser's track and arrows back, but for `scrollbar-width: none`.
 
 ## Ruled out
 

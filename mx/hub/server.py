@@ -34,9 +34,11 @@ from .handoff import Handoff
 from .starts import Starts
 from .moves import Moves
 from .queue import Queue
+from .acts import Acts, later_times
 from .units import Units, disk_event, rail_index
 from .search import Search
 from .reports import Reports
+from .landscape import Landscape
 from .serving import (
     FONTS, MARKDOWN_SUFFIXES, Serving, TEXT, TOKENS, TRELLIS, TRELLIS_PATH, TRELLIS_VERSION, after_body, banner,
     content_type, copy_banner, fork_line, gzipped_json, house_font, html_type, listing, markdown_page, renders_with,
@@ -321,6 +323,12 @@ class Handler(BaseHTTPRequestHandler):
     def house_tokens(self) -> None:
         self.send(200, self.hub.programs.house_css.house_tokens().encode(), "text/css; charset=utf-8")
 
+    def drawing(self) -> None:
+        try:
+            self.send(200, self.hub.landscape.drawn.read_bytes(), "application/json")
+        except FileNotFoundError:
+            self.send_json(None, 404)
+
     def stand_in(self) -> None:
         view = self.hub.units.unit_read(urllib.parse.unquote(self.rest))
         self.send_page(self.hub.serving.stand_in_page(view)) if view else self.send(404, b"no such unit", "text/plain")
@@ -424,11 +432,11 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST":
             if self.write_refused(asked):
                 return
-            if self.hub.kept.review:  # a mark on a peer's item stays in this hub's copy of its state; nothing else goes to the peer
-                if asked != "/api/queue":
-                    self.skip_body()
-                    return self.send_json({"error": REVIEW_SAYS}, 403)
-                return self.send_json(*reversed(self.hub.queue.review_mark(host, self.json())))
+            if asked == "/api/queue":
+                return self.send_json(*reversed(self.hub.acts.on_peer(host, self.json())))
+            if self.hub.kept.review:
+                self.skip_body()
+                return self.send_json({"error": REVIEW_SAYS}, 403)
             size = int(self.headers.get("Content-Length") or 0)
             if size > DROP_LIMIT:  # the relay holds a body whole, so every one it carries has the drop's limit
                 return self.send_json({"error": f"over {DROP_LIMIT // 2**20} MB; give the session its path instead"}, 413)
@@ -466,7 +474,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 said = self.hub.owner.marked(host, json.loads(answer))
                 if self.hub.kept.review and asked == "/api/hub":
-                    said["queue"] = self.hub.queue.review_marks(host)
+                    said["queue"] = self.hub.acts.review_marks(host, said)
                 answer = json.dumps(said).encode()
             except ValueError:
                 pass
@@ -692,10 +700,7 @@ class Followed:
                 except Exception as e:  # one page's record (another user's, malformed) stops the telling of none other
                     print(f"telling {page}: {e}", file=sys.stderr, flush=True)
                     continue
-                with self.hub.kept.lock:
-                    qs = self.hub.kept.listeners + self.hub.kept.page_listeners
-                for q in qs:
-                    q.put(event)
+                self.hub.kept.broadcast(event, pages=True)
 
     def heard(self, notices: list[tuple[int, int, str]]) -> list[tuple[Path, str]]:
         """The pages the notices name a change beside, each with what changed; a page deleted is followed no more."""
@@ -752,8 +757,10 @@ class Hub:
         self.units = Units(self.disk, self.kept, self.sources, self.pages, self.owner, self.panes, self.handoff, self.starts,
                            self.queue, front_end=programs.front_end, page_reader=programs.page_reader,
                            diffview=programs.diffview, clock=clock)
+        self.acts = Acts(self.kept, self.owner, self.peers, self.panes, self.queue, self.units, clock=clock)
         self.search = Search(self.kept, self.sources, self.pages, self.owner, front_end=programs.front_end)
         self.reports = Reports(self.sources, clock=clock)
+        self.landscape = Landscape(self.kept, self.queue, self.units, clock=clock)
         self.serving = Serving(self.kept, self.sources, self.pages, self.owner, self.reports, diffview=programs.diffview,
                                clock=clock, url=settings.url)
         self.tailnet = settings.tailnet
@@ -764,7 +771,8 @@ class Hub:
         """Set by the disk watch once the hub's own code or its pages' changed."""
         self.tab = self.sources.bin / "container-hub.html"
         self.streams = self.sources.bin / "container-hub-streams.js"
-        self.page_code = (self.tab, self.streams, self.sources.bin / "diffview.html", TOKENS, FONTS / "fonts.css",
+        self.landscape_page = self.sources.bin / "container-hub-landscape.html"
+        self.page_code = (self.tab, self.streams, self.landscape_page, self.sources.bin / "diffview.html", TOKENS, FONTS / "fonts.css",
                           *sorted(programs.house_css.SCHEMES.glob("*.css")), *programs.house_css.SCRIPTS.values())
         """The pages' code, which the hub reads at each request: a change to it is told to every event stream (tell_code)."""
         self.answering: set["Handler"] = set()
@@ -851,16 +859,22 @@ class Hub:
 
     def tab_version(self, tab: bytes) -> str:
         """The version of the code a hub tab runs: its page, the shared worker holding its streams, and the trellis it loads."""
-        return hashlib.sha256(tab + self.streams.read_bytes() + TRELLIS_VERSION.encode()).hexdigest()[:16]
+        return version_of(tab + self.streams.read_bytes() + TRELLIS_VERSION.encode())
+
+    def landscape_version(self) -> str | None:
+        try:
+            return version_of(self.landscape_page.read_bytes())
+        except OSError:
+            return None
 
     def code_versions(self) -> dict:
-        """The event each stream opens with: the version of the code a hub tab and a diffview page would be served now,
+        """The event each stream opens with: the version of the code a hub tab, a diffview page and the landscape would be served now,
         which a page that runs other code reloads on, once that loses nothing typed. None for a page the hub cannot serve."""
         try:
             tab = self.tab_version(self.tab.read_bytes())
         except OSError:
             tab = None
-        return {"type": "code", "hub": tab, "diffview": self.programs.diffview.template_version() if self.programs.diffview else None}
+        return {"type": "code", "hub": tab, "landscape": self.landscape_version(), "diffview": self.programs.diffview.template_version() if self.programs.diffview else None}
 
     def tell_code(self) -> None:
         """Every event stream hears the versions anew once the pages' code changed on disk and held still for a moment, so a
@@ -871,10 +885,11 @@ class Hub:
         if tuple(map(self.disk.stamp, self.page_code)) != now:
             return
         self.pages_told, event = now, self.code_versions()
-        with self.kept.lock:
-            qs = self.kept.listeners + self.kept.page_listeners
-        for q in qs:
-            q.put(event)
+        self.kept.broadcast(event, pages=True)
+
+
+def version_of(code: bytes) -> str:
+    return hashlib.sha256(code).hexdigest()[:16]
 
 
 def top_level(headers) -> bool:
@@ -932,7 +947,7 @@ ROUTES = (
           is {"type": "disk", "units"}, naming the units whose details (as /api/hub leaves them
           out) changed, or, where only the numbers did, {"type": "numbers", "usage", "spender", "agent_hours", "accounts",
           "rows"}: the usage, the spender, the agent hours and the names of the accounts in sight as /api/hub gives them, and of each unit, by its key, what its row there holds of ROW. Each
-          stream opens with {"type": "code", "hub", "diffview"}, the versions of the code each
+          stream opens with {"type": "code", "hub", "diffview", "landscape"}, the versions of the code each
           page would be served now, and hears it again once that code changes on disk. A start, resume, move or
           fork under way is {"type": "launch", "phase", "unit", "ask"}: "phase" "environment" while the new
           window's shell loads the project's environment, then "session" once the base harness starts; "unit" the
@@ -1098,18 +1113,52 @@ ROUTES = (
     Route("POST", "/api/look", lambda h: h.hub.reports.look(h.json()),
           doc="""{"job"}: the user looked at that job's report, a line in ~/logs/looks.jsonl. Answers
           as GET /api/reports does."""),
+    Route("GET", "/landscape", lambda h: h.send_page(h.hub.landscape_page.read_bytes().replace(b"__CODE__", h.hub.landscape_version().encode())),
+          doc="""the unfinished tickets of this host's trackers and its open sessions as a landscape, drawn as the page is
+          opened, with the last drawing there meanwhile. Its address holds the view, which a link opens it at: ?view=land
+          or hour (what an hour of the user's buys, "time" minutes long), "show" what is lit up, one id or several
+          with commas between, "selected" one id, "thread" a thread by its name, "ask" a question by its key, or "height", "colour" and "size" each a
+          measure, and "back" and "still" (days) what a measure looks back over. POST /api/landscape/view names the
+          words of each when it refuses one. An id is <repo>:<slug> for a ticket, a unit's key for a session,
+          <unit>/<handle> for a question or to-do."""),
+    Route("GET", "/api/landscape", lambda h: (200, h.hub.landscape.state()),
+          doc="""{"drawing": whether one is under way, "failed": why the latest failed, else "", "view": what the user looks
+          at, as the page's address has it, "show" a list}."""),
+    Route("GET", "/api/landscape/drawing", lambda h: h.drawing(),
+          doc="""the last drawing, as draw_landscape.py prints it; 404 before the first. The names of its threads are an
+          agent's to give, in landscape-names.json in --state: {name: [the ids of its members]}."""),
+    Route("POST", "/api/landscape/draw", lambda h: h.hub.landscape.open(),
+          review=True,
+          doc="""a page of it opened: draw it anew, unless a drawing is under way or a minute old at most. Answers as GET
+          /api/landscape does. /events and /events/pages say {"type": "landscape", "drawing", "failed"} as one starts and
+          ends."""),
+    Route("POST", "/api/landscape/view", lambda h: h.hub.landscape.look(h.json()),
+          review=True,
+          doc="""{"view", "by"?}: set the view on every open page, what "view" leaves out as it is and null as an address
+          without it has it; with "by", a page saying what the user moved on it. Answers as GET /api/landscape does. The
+          event streams say {"type": "landscape-view", "view", "by"}."""),
     Route("POST", "/api/serve", lambda h: h.hub.serving.share(h.json()), tool=no_page,
           doc="""{"path"}: from a local tool only, serve a page with what sits beside it, or a
           directory with everything under it, without making it a member. Answers {"url"}, at
           the hub's --url."""),
-    Route("POST", "/api/queue", lambda h: h.hub.queue.queue_mark(h.json()),
+    Route("POST", "/api/queue", lambda h: h.hub.acts.act(h.json()), token=True,
           review=True,
-          doc="""{"id", "sig", "dismissed"?, "place"?}: the user dismissed an item of what waits on them (true), or took
-          it back (false); placed it in a quadrant of the matrix ([urgent, important], each 0 or 1), or put it back
-          where its judgment places it (null). A mark is kept with the item's "sig", and one under another sig is let go.
-          Answers {"ok", "queue"}, the marks as GET /api/hub has them."""),
+          doc="""{"id", "act", "sig"?, "until"?, "past_deadline"?, "word"?, "place"?}: an act on an item of what waits on
+          the user. Its id is <unit key>/<handle> for a question or to-do of a session's, life/<id> for a life item, as
+          GET /api/hub lists them; one that waits on a peer alone is acted on there. With "sig", the item's as listed, an
+          item changed since is left alone (409). The acts, of which an item is under one at most:
+          "skip", to the foot of the list for 12 hours; "later", off the list "until" a name GET /api/later lists, an ISO
+          8601 time or epoch seconds, refused past the item's deadline (409, with "past_deadline", the deadline)
+          unless "past_deadline" is true; "done", off the list, "<handle>: done, <word>" typed into the session that
+          asked as /api/type does, and refused where that is; "let-go", off the list, its session not told; "take-back"
+          undoes any of these, and tells the session where it was told; "place" puts the item in a quadrant of the
+          matrix ([urgent, important], each 0 or 1), or back where its judgment has it (null).
+          Each holds until the item changes. Answers {"ok", "mark", "queue"}: the item's mark, null
+          where none is left, and every item's as GET /api/hub has them; 404 has "waits", the title of each item by its id."""),
+    Route("GET", "/api/later", lambda h: (200, {"times": [{"name": n, "until": t} for n, t in later_times(h.hub.clock.time()).items()]}),
+          doc="""{"times": [{"name", "until"}]}: the times an item is put off to by name, null for one that has begun."""),
     Route("GET", "/api/hub", lambda h: (200, {**rail_index(view := h.hub.units.hub_view()), "accounts": h.hub.sources.account_names(view, *h.hub.sources.accounts()), "host": h.hub.sources.host, "peers": sorted(h.hub.peers.sockets),
-                                              "queue": h.hub.queue.queue_marks(), "life": h.hub.queue.life_answer()}),
+                                              "queue": h.hub.acts.marks_of({**view, "life": h.hub.queue.life}), "life": h.hub.queue.life_answer()}),
           doc="""{"units": [...], "usage": [...], "spender", "agent_hours", "accounts"}: the rail's index. Every unit, the numbered ones
           first in the rail's order, then the loose pages, then the ended, the latest turn first,
           then the dismissed, the latest used first, as /api/u/<key> has it but for its details:
@@ -1123,9 +1172,10 @@ ROUTES = (
           counts (--agent-hours), null before it has or where there are none, with "purposes", null where this host sorts
           none: the "result", "failed" and "running" that --sort-purposes says, and "can_sort", whether /api/sort-purposes starts one;
           "accounts", what each account's directory is called; "host", this host's name, and "peers", the hosts it relays.
-          "queue", what the user marked of what waits on them (POST
-          /api/queue), by item; "life", the life items lifelog lists where this hub reads it
-          (--lifelog): {"items": [{"id", "source", "title", "detail", "at" or "due"}], "failed":
+          "queue", what the acts on what waits on the user left of it (POST /api/queue), by item id, as it holds now:
+          {"sig", "at", "act"?, "until"?, "word"?, "place"?}, an item off the list under "later", "done" and "let-go";
+          "life", the life items lifelog lists where this hub reads it
+          (--lifelog): {"items": [{"id", "source", "title", "detail", "at" or "due", "sig"}], "failed":
           [{"source", "why"}], "at"}, "at" an appointment's start and "due" a deadline; "judged",
           the judgments of the queue's items --judgments holds: {"items": {id: {"urgent",
           "important", "why", "step"}}, "failed"}."""),
@@ -1157,7 +1207,7 @@ ROUTES = (
           statusline last had them),
           "last", "number", "status_line", "needs_you" ({"questions", "todos", "unseen"},
           where it needs you), "asks" (its session page's open questions and to-dos while it runs,
-          as its cards hold them: [{"handle", "kind", "written", "headline", "detail",
+          as its cards hold them: [{"handle", "kind", "written", "headline", "sig", "detail",
           "recap", "unblocks", "options": [{"letter", "text"}], "links": [{"text", "href"}]}], the words HTML), "tty_job" (the --tty job it started that waits on you, the one
           waiting longest: {"job", "command", "at"}), "board", "worked_on" (the tickets the board
           marks),
@@ -1197,7 +1247,7 @@ ROUTES = (
           asking for its summary again: of its diffview watcher, or, with none running and no summary yet, of
           the hub itself; 409 where neither can"""),
     Route("GET", "/events/pages", lambda h: h.stream(pages=True),
-          doc="""an event stream of the "page" events alone, for a diffview page in no hub tab:
+          doc="""an event stream of the "page" and landscape events alone, for a diffview page or a landscape in no hub tab:
           {"type": "page", "url", "saved": true} once the page's state file is written, and
           {"type": "page", "url", "watch"} with its watch record as GET answers it, once its watcher
           writes the record or exits; and the "code" events of /events"""),
@@ -1210,6 +1260,8 @@ ROUTES = (
           doc="""the house tokens and every colour scheme: the one palette every page the hub writes links."""),
     Route("GET", "/static/schemes.js", lambda h: h.send(200, h.hub.programs.house_css.SCRIPTS["schemes"].read_bytes(), "text/javascript; charset=utf-8"),
           doc="""what every page the hub writes wears its colour scheme by."""),
+    Route("GET", "/static/keys.js", lambda h: h.send(200, h.hub.programs.house_css.SCRIPTS["keys"].read_bytes(), "text/javascript; charset=utf-8"),
+          doc="""what a page of the hub's own binds and shows its keys by."""),
     Route("GET", "/static/fonts/<name>", lambda h: h.send(*house_font(h.rest)),
           doc="""the house fonts: `fonts.css` and the files it names."""),
     Route("GET", "/static/streams.js", lambda h: h.send(200, h.hub.streams.read_bytes().replace(b"__KEEPALIVE__", str(h.hub.keepalive).encode()),

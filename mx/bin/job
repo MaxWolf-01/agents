@@ -113,7 +113,10 @@
 #          empty. "command", and a call's "as", have their secret-shaped tokens
 #          redacted
 #   log    the job's command, status line and last [lines] (default 20) of
-#          its log, or `all` of it; --prev reads the previous run's instead
+#          its log, or `all` of it; --prev reads the previous run's instead.
+#          Here and wherever else job prints the log's last lines, one that was
+#          redrawn in place, as a progress bar is, reads as it last stood, and
+#          one past 1000 bytes is cut there; `all` leaves both whole
 #   stop   TERM the job, which still gets to write its status line. TERM, like
 #          Ctrl-C in the job's pane, reaches the command itself, and the
 #          status line holds whatever exit the command made of it. Refused,
@@ -244,7 +247,9 @@
 #            2 s. Its presence is what makes a finished job knowable without
 #            asking the process table anything
 # and beside them, in .outputs/, the output of each call past 10000 characters,
-# kept a week after it was written: a call that writes one removes the older.
+# kept a week after it was written: a call that writes one removes the older;
+# and in .starting/ 64 empty files at most, one of them locked while a job starts:
+# the same one for each start of a name.
 set -uo pipefail
 # The environment run and call hand their command: the one this script was started in, which the kernel keeps as it was.
 [[ ${1-} != @(run|call) ]] || mapfile -d '' -t caller_env < "/proc/$$/environ"
@@ -252,6 +257,8 @@ set -uo pipefail
 self=${BASH_SOURCE[0]}
 [[ $self == /* ]] || self=$PWD/$self
 state_root=${JOB_STATE_DIR:-$HOME/.local/state/jobs}
+# The runner reads it from the job's directory.
+case $state_root in /*) ;; *) state_root=$PWD/$state_root ;; esac
 
 die() { echo "job: $1" >&2; exit 64; }
 # The server a new session starts on. What is done to a session once it is there goes through own_tmux.
@@ -273,6 +280,9 @@ paths() {
     untold=$dir/untold
     session_file=$dir/tmux
     session=job-$name
+    # What `tmux attach -t` takes: it reads a dot in a bare name as the start of a pane's.
+    attaches=$session
+    [[ $name != *.* ]] || attaches=$session:
 }
 
 # Reads which tmux session the run in $dir created.
@@ -308,7 +318,13 @@ set_meta() {
 # token, a line of a private key) is printed as [redacted]. A git commit id,
 # 40 lowercase hex digits, and a UUID, cut into short runs by its dashes, stay.
 redaction='s{(?<![A-Za-z0-9+/=_])(?=[A-Za-z0-9+/=_]*\d)(?=[A-Za-z0-9+/=_]*[A-Za-z])[A-Za-z0-9+/=_]{32,}}{$& =~ /^[0-9a-f]{40}$/ ? $& : "[redacted]"}ge'
-redact() { perl -pe "$redaction"; }
+redact() { perl -pe "$redaction" "$@"; }
+# last_lines <count> <log>: the log's last lines as job prints them, each as a terminal would show it: of one that a
+# progress bar redrew in place, what stands last, and of a longer one than anybody reads, its first 1000 bytes.
+last_lines() {
+    tail -n "$1" "$2" | redact | of=${name-} perl -pe 'my $end = s/\r*\n\z// ? "\n" : ""; s/\r+\z//; s/^.*\r//s;
+        if (length > 1000) { my $all = length; $_ = substr $_, 0, 1000; s/[\xC0-\xFF][\x80-\xBF]*\z//; $_ .= "… ($all bytes" . ($ENV{of} && "; whole: job log $ENV{of} all") . ")" } $_ .= $end'
+}
 exit_of() { sed -n 's/.*exit=\([0-9]*\).*/\1/p' "$@"; }
 
 # running | done | gone. The status file is the runner's last act, which makes
@@ -374,7 +390,7 @@ cmd_run() {
     if [ -f "$status" ]; then
         if [ "$(exit_of "$status")" != 0 ]; then
             echo "job: $name failed at once  $(cat "$status")" >&2
-            echo "-- log, last line: $(tail -n 1 "$log" | redact)" >&2
+            echo "-- log, last line: $(last_lines 1 "$log")" >&2
             shown "$name" >&2
             exit 1
         fi
@@ -382,7 +398,7 @@ cmd_run() {
         shown "$name"
         return
     fi
-    echo "started $name  pid=$(metaval pid "$meta")  (tmux attach -t $session)"
+    echo "started $name  pid=$(metaval pid "$meta")  (tmux attach -t $attaches)"
     # An answer still to come after that is no failure. Where mx is not installed nobody expects a message, and nothing
     # is said.
     ends_in "$ANSWER_WAIT"
@@ -469,15 +485,17 @@ cmd_call() {
     waited=$(waited_on "${as:-$*}")
     waited=${waited//$'\n'/ and }
     state="is still running after ${within}s"
-    [ "$(metaval tty "$meta")" = 1 ] && state="waits for input in its pane, which \`tmux attach -t $session\` reaches"
+    [ "$(metaval tty "$meta")" = 1 ] && state="waits for input in its pane, which \`tmux attach -t $attaches\` reaches"
     echo "job $name $state: \`job wait $name\` waits for its end, \`job log $name\` reads its output, \`job stop $name\` ends it$([ "$window" = 0 ] || promise ", and ")"
 }
 
 # output <before> <after>: the job's log as a call returns it, whole up to 10000 characters, and past that a line
 # naming its size and a file under .outputs/ holding it, between <before> and <after>.
 output() {
-    local chars lines saved ends outputs=$state_root/.outputs
-    chars=$(LC_ALL=C.UTF-8 wc -m < "$log")
+    local chars bytes lines saved ends outputs=$state_root/.outputs
+    read -r chars bytes < <(LC_ALL=C.UTF-8 wc -mc < "$log")
+    # wc counts no byte that is part of no character, and a character has four bytes at most.
+    [ "$bytes" -le $(( chars * 4 )) ] || chars=$bytes
     if [ "$chars" -le 10000 ]; then
         # Looked for first: all that is found is then in what is printed.
         { ends=$(grep -a -B 1 -E "$STATUS_LINE" "$log"); } 2>/dev/null
@@ -538,8 +556,17 @@ shown() (
 # its runner has written meta.
 start() {
     [ -d "$cwd" ] || die "no such directory: $cwd"
+    ( CDPATH='' cd -- "$cwd" ) 2>/dev/null || die "cannot enter $cwd"
+    case $cwd in /*) ;; *) cwd=$PWD/$cwd ;; esac
     type -P tmux >/dev/null || die "tmux is not installed"
     type -P perl >/dev/null || die "perl is not installed"
+    # One start of a name at a time, until its runner has written meta: a second would find a session and no meta yet,
+    # take that for a run that never started, and replace it, with both callers told that theirs had started.
+    mkdir -p "$state_root/.starting" || die "cannot create $state_root/.starting"
+    local starting at letter slot=0
+    for (( at = 0; at < ${#name}; at++ )); do printf -v letter %d "'${name:at:1}"; slot=$(( (slot * 31 + letter) % 64 )); done
+    exec {starting}>> "$state_root/.starting/$slot"
+    flock "$starting"
     [ -e "$dir" ] && retire
 
     mkdir -p "$dir" || die "cannot create $dir"
@@ -555,10 +582,12 @@ start() {
     # after the end. `resume` calls itself, as bash leaves a loop whose job is stopped. The login shell is not there from
     # the start, since it reads its startup files first. tmux starts the leader with the signals ignored that stop a
     # command asking for the terminal, which a shell cannot undo.
-    line=$(printf 'resume() { [ $? != 148 ] || { fg; resume; }; }; JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_UNTIL_STOPPED=%q JOB_ONLY_FAILURE=%q JOB_CALL=%q JOB_CALLER=%q %q %q __exec %q; resume >/dev/null 2>&1; exec -l "$SHELL"' \
-        "$state_root" "$awake" "$tty" "$until_stopped" "$only_failure" "$call" "$$" "$BASH" "$self" "$name")
-    tmux new-session -d -P -F '#{pid} #{session_id} #{pane_id} #{socket_path}' -s "$session" -c "$cwd" \
-        /usr/bin/env --default-signal=TTIN,TTOU "$BASH" -mc "$line" > "$session_file" || {
+    # The shell enters the directory itself, and not by -c: tmux reads a format in the directory it is given, so it takes
+    # `C#Sharp` for another name, and starts the pane in the home directory, without a word, where it finds none.
+    line=$(printf 'CDPATH= cd -- %q || exit 1; resume() { [ $? != 148 ] || { fg; resume; }; }; JOB_STATE_DIR=%q JOB_AWAKE=%q JOB_TTY=%q JOB_UNTIL_STOPPED=%q JOB_ONLY_FAILURE=%q JOB_CALL=%q JOB_CALLER=%q %q %q __exec %q; resume >/dev/null 2>&1; exec -l "$SHELL"' \
+        "$cwd" "$state_root" "$awake" "$tty" "$until_stopped" "$only_failure" "$call" "$$" "$BASH" "$self" "$name")
+    tmux new-session -d -P -F '#{pid} #{session_id} #{pane_id} #{socket_path}' -s "$session" \
+        /usr/bin/env --default-signal=TTIN,TTOU "$BASH" -mc "$line" > "$session_file" {starting}>&- || {
         tmux has-session -t "=$session" 2>/dev/null && die "a tmux session $session exists that this job has no record of creating; close it or pick another name"
         die "could not create tmux session $session"
     }
@@ -577,6 +606,7 @@ start() {
         rmdir "$dir" 2>/dev/null
         die "$name wrote no meta in 10s; the pane's last lines are above"
     fi
+    exec {starting}>&-
 }
 
 # --- the agent that started the job
@@ -744,7 +774,7 @@ cmd_exec() {
     wrap=()
     [ "$awake" = 1 ] && command -v nosleep >/dev/null && wrap=(nosleep --why "job $name")
     caller_var JOB_SLICE slice
-    [ -n "$slice" ] && wrap+=(systemd-run --user --scope --quiet --collect --slice="$slice")
+    [ -n "$slice" ] && wrap+=(systemd-run --user --scope --quiet --collect --expand-environment=no --slice="$slice")
     # The copier writes its answer where the runner has only `said`, to read from, which ends without an answer where the
     # copier died.
     if [ "$tty" = 1 ]; then
@@ -754,8 +784,11 @@ cmd_exec() {
         # by a control sequence that no terminal knows.
         # tmux starts the copier on its own time, so the runner holds the pipe for it until a first line says it has it.
         exec {answer}<> <(:)
-        own_tmux pipe-pane -t "$pane_id" "exec > /proc/$$/fd/$answer; echo; $(printf 'PATH=%q exec %q __copy %q "" "job %s ended"' \
-            "$PATH" "$self" "$log" $$)" && read -r _ <&"$answer"
+        # tmux reads a format and a time's % in the command it is given, so each is doubled.
+        copier_line="exec > /proc/$$/fd/$answer; echo; $(printf 'PATH=%q exec %q __copy %q "" "job %s ended"' \
+            "$PATH" "$self" "$log" $$)"
+        copier_line=${copier_line//%/%%}
+        own_tmux pipe-pane -t "$pane_id" "${copier_line//#/##}" && read -r _ <&"$answer"
         exec {said}<"/dev/fd/$answer" {answer}>&-
         # So does the hangup of a pane that is closed, which the runner outlives to tell the end.
         trap : HUP
@@ -1039,7 +1072,7 @@ waits_on_user() {
     # The notification goes first and the mark last: a call returns on the mark, and by then the user has been told.
     if command -v notify >/dev/null; then
         notifies=1
-        as_caller env --default-signal=TERM TMUX="$socket,$server_pid,${session_id#?}" notify raise "job-$name" --tmux "$session" "job $name waits for you" "$(printf '%s' "$*" | redact)" 2>/dev/null
+        as_caller env --default-signal=TERM TMUX="$socket,$server_pid,${session_id#?}" notify raise "job-$name" --tmux "$attaches" "job $name waits for you" "$(printf '%s' "$*" | redact)" 2>/dev/null
     fi
     set_meta tty 1
 }
@@ -1259,7 +1292,7 @@ verdict() { # <state> <detail> <log>
     echo "$1  $2"
     if [ -s "$3" ]; then
         echo "-- log tail"
-        tail -n 10 "$3" | redact
+        last_lines 10 "$3"
     fi
 }
 
@@ -1470,7 +1503,7 @@ cmd_probe() {
             done)    IFS= read -r ended < "$status"
                      echo "$name done  $ended"
                      [ -z "$lives" ] || { shown "$name" & } ;;
-            running) echo "$name running  since $(metaval started "$meta")  log: $({ tail -1 "$log" 2>/dev/null || echo -; } | redact)" ;;
+            running) echo "$name running  since $(metaval started "$meta")  log: $(last_lines 1 "$log" 2>/dev/null || echo -)" ;;
             gone)    echo "$name gone  (runner died without a status line)" ;;
         esac
     done
@@ -1545,13 +1578,15 @@ cmd_log() {
     local ended=$?
     if [ -f "$log" ]; then
         total=$(awk 'END { print NR }' "$log")
-        [ "$lines" = all ] && lines=$total
+        local print=(last_lines "$lines" "$log")
+        [ "$lines" = all ] && lines=$total print=(redact "$log")
         if [ "$total" -gt "$lines" ]; then
             echo "-- log, last $lines of $total lines; all of it: job log $name all$prev, or the file $log"
         else
             echo "-- log, all $total lines"
         fi
-        tail -n "$lines" "$log" | redact
+        # What follows starts a line of its own, after a last one left without a newline.
+        "${print[@]}" | sed '$a\'
     else
         echo "(no log)"
     fi
@@ -1585,7 +1620,7 @@ cmd_stop() {
         done)         echo "stopped $name  $detail"; shown "$name"; return ;;
         gone|removed) die "$name's runner ended without writing a status line" ;;
     esac
-    die "$name wrote no status line 30s after TERM; \`tmux attach -t $session\` shows what it is doing"
+    die "$name wrote no status line 30s after TERM; \`tmux attach -t $attaches\` shows what it is doing"
 }
 
 cmd_rm() {

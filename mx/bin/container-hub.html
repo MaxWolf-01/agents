@@ -20,8 +20,6 @@
     --tty-job: var(--purple); /* a job waiting on what you type into it, and nothing else */
   }
 
-  /* thin, quiet scrollbars, as diffview has them; the same rule goes into every page in the hub tab */
-  * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 35%, transparent) transparent; }
   body { display: flex; height: 100vh; overflow: hidden; }
   #work { flex: 1; min-width: 0; height: 100vh; position: relative; }
   #app { width: 100%; height: 100%; }
@@ -770,7 +768,7 @@
   body.phone[data-screen="rail"] #rail-side, body.phone[data-screen="session"] #session-side:not(.empty) { display: block; }
   body.phone[data-screen="pages"] #pages { display: block; overflow-y: auto; overscroll-behavior: contain; background: var(--ground); }
   body.phone :is(.grip, #box-grip, #session > .head, #keys-button, .zoomer, #home-entry, .unit .close, #log, .reply .jump,
-    #board .key) { display: none; }
+    #board .key, #landscape .key) { display: none; }
   body.phone :is(#rail > :not(.foot), #session-box) { zoom: 1; }
   /* fingers, not a pointer: taller rows, larger type, and under 16px iOS zooms the page into a field */
   body.phone #rail { overscroll-behavior: contain; }
@@ -804,6 +802,13 @@
   body.phone #start-projects li > .age { display: none; }
   body.phone #start-profiles { margin-left: 0; }
   body.phone #start-profiles .list { grid-template-columns: auto minmax(0, 1fr); }
+  body.phone #queue-overlay .qc { width: 100%; height: 100%; max-height: none; border: 0; border-radius: 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
+  body.phone #queue-overlay .q-btn { padding: 9px 12px; }
+  body.phone #queue-overlay .q-pill { padding: 6px 12px; }
+  body.phone #queue-overlay .q-time { height: 58px; margin-left: -20px; --stop: 25px; }
+  body.phone #queue-overlay .q-stop { font-size: 12px; }
+  body.phone #queue-overlay .q-time .q-btn { padding: 9px 7px; }
+  body.phone #queue-overlay .q-when { font-size: 16px; }
   body.phone .reply { padding: 8px 10px; }
   body.phone .reply textarea { max-height: 35vh; }
   body.phone .reply .send { display: block; flex: none; width: 36px; height: 36px; margin: 0 6px 6px 0; border-radius: 50%;
@@ -861,8 +866,8 @@
   @media (prefers-reduced-motion: no-preference) { #queue-overlay.on { animation: queue-in 200ms ease-out; } }
   @keyframes queue-in { from { opacity: 0; } }
   :is(#home, #queue-overlay) {
-    .q-btn, .q-pill, .q-opt, .q-drow, .qc-close, .q-crow { all: unset; box-sizing: border-box; cursor: pointer; }
-    :is(.q-btn, .q-pill, .q-opt, .q-drow, .qc-close, .q-crow):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .q-btn, .q-pill, .q-stop, .q-opt, .q-drow, .qc-close, .q-crow { all: unset; box-sizing: border-box; cursor: pointer; }
+    :is(.q-btn, .q-pill, .q-stop, .q-opt, .q-drow, .qc-close, .q-crow):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     :is(.qc, .qv):focus-visible { outline: none; } /* the list has the keys; its highlighted row shows where they act */
     .q { font: 400 0.72rem/1.6 var(--font-mono); color: var(--muted); margin: 0; }
     .q-k { margin-left: 6px; padding: 0 5px; border: 1px solid var(--edge); border-radius: 3px; background: var(--ground);
@@ -916,8 +921,21 @@
     .q-said { margin: 0; font: 12px/1.5 var(--font-mono); color: var(--muted); }
     .q-said.bad { color: var(--accent-2); }
     .q-empty { margin: 4px 0; color: var(--muted); font-size: 14px; line-height: 1.5; max-width: 36em; }
-    .q-dismissed { margin-top: 18px; }
-    .q-dismissed summary { cursor: pointer; }
+    .q-away { margin-top: 18px; }
+    .q-away summary { cursor: pointer; }
+    /* putting off: the times as stops on one line, in the place of the item's buttons */
+    .q-time { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) auto auto; align-items: center; height: 48px; --stop: 17px; }
+    .q-stop { position: relative; display: grid; grid-template-columns: 100%; justify-items: center; align-self: start; font-size: 13.5px; line-height: 1.25; white-space: nowrap; }
+    .q-stop + .q-stop::before { content: ""; position: absolute; right: 50%; width: 100%; top: calc(var(--stop) / 2); height: 1px; background: var(--muted); }
+    .q-stop .q-k { position: absolute; z-index: 1; top: 0; left: calc(50% + var(--stop) / 2); }
+    .q-stop b { z-index: 1; display: grid; place-items: center; box-sizing: border-box; width: var(--stop); height: var(--stop); border: 1px solid var(--muted); border-radius: 50%;
+      background: var(--ground); color: var(--muted); font: 500 10.5px/1 var(--font-mono); }
+    .q-stop small { font: 10.5px/1.3 var(--font-mono); color: var(--muted); }
+    .q-stop:not(:disabled):hover { color: var(--accent); }
+    .q-stop:is(.likely, :not(:disabled):hover) b { background: var(--accent); border-color: var(--accent); color: var(--ground); }
+    .q-stop.late, .q-stop.late small { color: var(--accent-2); }
+    .q-stop:disabled { cursor: default; } .q-stop:disabled > * { opacity: 0.45; }
+    .q-acts .q-when { width: auto; padding: 4px 8px; font: 12px/1.5 var(--font-mono); }
     .q-gone { display: flex; justify-content: space-between; gap: 1em; align-items: center; color: var(--muted); font-size: 13.5px; }
 
     /* the next view: a few cards, the one in hand open */
@@ -990,6 +1008,7 @@
   <div id="host-moves"></div>
   <button class="nav" id="home-entry"><span class="name">home</span><span class="key">ctrl+alt+0</span></button>
   <button class="nav" id="board"><span class="name">board</span><span class="key">ctrl+alt+b</span></button>
+  <button class="nav" id="landscape"><span class="name">landscape</span><span class="key">ctrl+alt+shift+l</span></button>
   <div class="v-meta log" id="log"></div>
   <div class="foot"><button id="scheme" title="colour scheme (ctrl+alt+shift+i); i, day or night, where no page or field has the keyboard" aria-label="colour scheme">
       <svg class="sun" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
@@ -1042,7 +1061,8 @@
   <button class="next" title="the unit's next page" aria-label="next page">›</button></header></section>
 <nav id="tabs"><button data-screen="rail"><span class="label">sessions</span><span class="badge" title="sessions that need you"></span></button>
   <button data-screen="session"><span class="mark"></span><span class="label">session</span></button>
-  <button data-screen="pages"><span class="label">pages</span><span class="count"></span></button></nav>
+  <button data-screen="pages"><span class="label">pages</span><span class="count"></span></button>
+  <button id="queue-tab" title="what waits on you, the few to start now first"><span class="label">for you</span><span class="count"></span></button></nav>
 
 <script type="module">
 // The layout is not edited step by step: every change rebuilds it from the hub's state (units, members, closes,
@@ -1147,7 +1167,7 @@ let current = asked ?? localStorage.getItem("hub:current") ?? null;
 // The accounts hidden from the rail, by their directories: this browser profile's alone. An account the hub comes to know
 // later shows until it is hidden.
 const hiddenAccounts = new Set(JSON.parse(localStorage.getItem("hub:accounts:hidden") || "[]"));
-let boardOpen = localStorage.getItem("hub:board") === "1";
+let over = localStorage.getItem("hub:over") ?? ""; // what floats over every unit: "board", "landscape", or "" for neither
 let endedUnfolded = false;
 // The board opens over the whole workspace, as a maximized window does; a drag moves it until it closes.
 const BOARD_WHOLE = { x: 0, y: 0, w: 1, h: 1 };
@@ -1720,6 +1740,9 @@ const panelElement = (id) => document.querySelector(`[data-trellis-part="panel"]
 // first a unit has. A unit in no tracker has none. Its view's id is its address, so another tree's board loads anew.
 const boardOf = () => handed?.url ?? (current ? unit(current)?.board : state.units.find((u) => u.board)?.board) ?? null;
 const boardId = (url) => `board~${url}`;
+const LANDSCAPE = "/landscape";
+// What floats, as a view of the workspace; null while nothing does, an open board with no tracker to show included.
+const floats = () => (over === "landscape" ? { id: LANDSCAPE, url: LANDSCAPE } : over === "board" && boardOf() ? { id: boardId(boardOf()), url: boardOf() } : null);
 // The unit whose tickets the board marks: the one you are in, else the one it was handed from, where it is that
 // unit's tree's board.
 const boardUnit = () => [current, handed?.unit].map(unit).find((u) => u?.board && u.board === boardOf()) ?? null;
@@ -1737,9 +1760,9 @@ function apply({ select } = {}) {
   const float = before.floating.find((f) => f.panel.id === "board-panel");
   if (float) boardRect = float.rect;
   const s = spec(before, select);
-  const board = boardOf();
-  const floating = boardOpen && board
-    ? [{ panel: L.panel({ id: "board-panel" }, L.view("board", { id: boardId(board), title: "board", params: { url: board, kind: "board" } })),
+  const top = floats();
+  const floating = top
+    ? [{ panel: L.panel({ id: "board-panel" }, L.view(over, { id: top.id, title: over, params: { url: top.url, kind: over } })),
          rect: boardRect, layer: "overlay" }]
     : [];
   const doc = s ? createDocument(s, { floating }) : { schema: 1, root: null, floating, hidden: [], views: {} };
@@ -1819,7 +1842,7 @@ function enter(U) {
   if (lacks || (U && filling)) // read, they may still wait to be drawn (fill)
     (lacks && peerOf(U) ? refresh([], hostOf(U)) : bring(U)).then(() => { derive(); apply(); if (current === U && acted === at) focusIn(U); });
   // an unnumbered unit leaves the layout with you, and an open board is the new unit's tree's
-  if ((left && !unit(left)?.number) || (boardOpen && boardOf() !== board)) apply();
+  if ((left && !unit(left)?.number) || (over === "board" && boardOf() !== board)) apply();
   render();
 }
 
@@ -1941,18 +1964,19 @@ function toggleAside() {
 
 function toggleBoard() {
   handed = null;
-  if (!boardOpen && !boardOf()) return note(current ? `${unit(current)?.title ?? current} is in no tracker, so it has no board` : "no orchestrator here has a board");
-  showBoard(!boardOpen);
+  if (over !== "board" && !boardOf()) return note(current ? `${unit(current)?.title ?? current} is in no tracker, so it has no board` : "no orchestrator here has a board");
+  showOver(over === "board" ? "" : "board");
 }
+const toggleLandscape = () => (phone() ? openOnPhone(current, LANDSCAPE, "landscape") : showOver(over === "landscape" ? "" : "landscape"));
 
 // focus is false for a board an agent handed in, which never takes the keyboard from what you are typing
-function showBoard(open, focus = true) {
-  if (open && !boardOpen) boardRect = BOARD_WHOLE;
-  boardOpen = open;
-  localStorage.setItem("hub:board", boardOpen ? "1" : "0");
+function showOver(what, focus = true) {
+  if (what && !over) boardRect = BOARD_WHOLE;
+  over = what;
+  localStorage.setItem("hub:over", over);
   boardScrolled = null;
   apply();
-  if (focus && boardOpen && boardOf()) ws.focus(boardId(boardOf()));
+  if (focus && floats()) ws.focus(floats().id);
 }
 
 // The unit's tickets marked on the board, and the first of them that shows scrolled into view: once each time the
@@ -2017,9 +2041,13 @@ function openAsTab(url) {
 function route(href, U, win = window, el = null) {
   if (!/^(https?|file):/.test(href)) return window.open(href, "_blank"); // a mailto: link, say
   if (refuses(href)) return openAsTab(href);
+  if (href === location.origin + WAITING) return openQueue();
+  if (over === "landscape" && framed.get(win.frameElement)?.params.kind === over) showOver(""); // which would cover what opens
   const from = current; // a link takes nobody away who has gone elsewhere since the click
   const host = hostIn(href) ?? hostOf(U); // a peer's page is under its prefix; a file:// link is the unit's host's
   const target = toHost(host, href.startsWith(`${location.origin}/`) ? href.slice(location.origin.length) : href);
+  const key = target.match(/^\/u\/([^/?#]+)$/)?.[1];
+  if (key) return frameUnit(keyIn(host, decodeURIComponent(key)));
   // After what the tab sent before it, and before what it sends next, so a page minimized and its link clicked at once
   // stays open. What it sends next waits while the hub asks another origin whether it may be framed.
   inTurn(host, () => ask(host, `${base(host)}/api/open`, { method: "POST", headers: { "Content-Type": "application/json" },
@@ -2075,7 +2103,7 @@ function copiedAt(el) {
 function openBoard(url, U, focus = true) {
   if (phone()) return focus ? openOnPhone(U, url, "board") : render(); // an agent's board puts nothing over the phone
   handed = { url, unit: U };
-  showBoard(true, focus);
+  showOver("board", focus);
 }
 
 // A browser tab cannot open file:// from an http page; the hub of the host the file is on serves the same file.
@@ -2169,6 +2197,7 @@ const KEYS = [
   { keys: "ctrl+enter", words: "in the start form: start" },
   { acts: { m: toggleProfiles }, words: "the profiles the start form offers, hidden ones too, folded open under its profile row, as a click on that row's label does; again, or esc, folds them away" },
   { acts: { b: toggleBoard }, words: "board, over everything" },
+  { acts: { l: toggleLandscape }, shift: true, words: "the landscape of the unfinished work, over everything" },
   { acts: { a: () => toggleRail() }, words: "fold the rail" },
   { keys: "ctrl+alt+?", words: "fold this list open and shut; a focused page that lists its own keys adds them at its foot" },
   { keys: "click", words: "link as a panel; another session's session page, that session's unit; a page that refuses to be framed, as a tab; a directory or a file the hub does not serve, its path copied" },
@@ -2245,7 +2274,7 @@ const dist = (r, p) => Math.hypot((r.left + r.right) / 2 - p.x, (r.top + r.botto
 function close(id) {
   const view = ws.view(id);
   if (!view) return;
-  if (view.params.kind === "board") return toggleBoard();
+  if (view.params.kind === over) return showOver("");
   const el = document.querySelector(`[data-trellis-part="panel"][data-panel="${CSS.escape(view.panelId)}"]`);
   const r = el?.getBoundingClientRect();
   const member = state.members.find((x) => x.id === id);
@@ -2305,11 +2334,12 @@ function restore(reframe = true) {
 // The camera left the maximized panel: Esc, a double-click, the panel gone from the layout.
 const leftMaximized = () => maximized?.kind === "panel" && ws.navigation.framed !== maximized.framed;
 
-// The board's tab carries its key.
+// The tab of what floats carries its key.
 function labelTabs() {
   for (const { view, icon } of ws.surfaces()) {
     icon.innerHTML = "";
-    if (view.params.kind === "board") icon.append(Object.assign(document.createElement("span"), { className: "tabkey", textContent: "b" }));
+    const key = { board: "b", landscape: "⇧l" }[view.params.kind];
+    if (key) icon.append(Object.assign(document.createElement("span"), { className: "tabkey", textContent: key }));
   }
 }
 
@@ -2354,7 +2384,15 @@ function zoomFocused(step) {
   applyZoom(view);
 }
 
-const QUIET_SCROLLBARS = "* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, currentColor 25%, transparent) transparent; }";
+// The house's scrollbars (house-style/tokens.css), for a page that has none of the house's CSS or an earlier one's.
+const QUIET_SCROLLBARS = `@supports selector(::-webkit-scrollbar) {
+  * { scrollbar-color: auto !important; }
+  ::-webkit-scrollbar { width: 11px; height: 11px; background: none; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: none; }
+  ::-webkit-scrollbar-button { display: none; }
+  ::-webkit-scrollbar-thumb { min-height: 2.5rem; min-width: 2.5rem; border: 3px solid transparent; border-radius: 99px; background: color-mix(in srgb, currentColor 28%, transparent) content-box; }
+  ::-webkit-scrollbar-thumb:is(:hover, :active) { border-width: 2px; background-color: color-mix(in srgb, currentColor 55%, transparent); }
+}`;
 
 // Pages the hub serves share this origin, so the view reaches into them: a plain click on a link opens it
 // as a panel of the page's unit, a ctrl-, shift- or middle-click as a browser tab, and the hub's
@@ -2758,13 +2796,13 @@ const types = {
   },
   // A diffview reflows badly when narrow, so it lays out wide and scales down instead.
   diff: { title: (v) => v.title, minSize: { width: 1180, height: 640 }, menu: tabMenu, mount: (el, view) => frame(el, view) },
-  // The board is the whole tree's: one, floating over every unit, toggled rather than closed.
-  board: {
-    title: "board",
+  // The board is the whole tree's and the landscape every tracker's: one of them floats over every unit, toggled rather than closed.
+  ...Object.fromEntries(["board", "landscape"].map((title) => [title, {
+    title,
     minSize: { width: 900, height: 560 },
     menu: tabMenu,
-    mount: (el, view) => frame(el, view, { onClose: () => { toggleBoard(); return false; } }),
-  },
+    mount: (el, view) => frame(el, view, { onClose: () => { showOver(""); return false; } }),
+  }])),
 };
 
 // ---- the rail: every unit
@@ -2851,7 +2889,8 @@ function render() {
   $("home-entry").classList.toggle("current", !current);
   // the board's entry sits on the rail alone, and says whose tickets it marks, or why the unit you are in has none
   const board = boardOf(), marking = boardUnit();
-  $("board").classList.toggle("current", boardOpen && !!board);
+  $("board").classList.toggle("current", over === "board" && !!board);
+  $("landscape").classList.toggle("current", over === "landscape");
   $("board").hidden = !board && !unit(current);
   $("board").querySelector(".key").textContent = !board ? "none here, in no tracker"
     : marking?.worked_on.length ? `ctrl+alt+b · marks ${marking.title}'s tickets` : "ctrl+alt+b";
@@ -2861,7 +2900,7 @@ function render() {
   for (const U of sessionPages.keys()) { drawSentState(U); showRuns(U); sessionTools(U); }
   drawTools();
   for (const [U, box] of boxes) showBox(box, unit(U));
-  document.body.classList.toggle("bare", (bare() || starting()) && !(boardOpen && boardOf())); // the board floats over all as it is
+  document.body.classList.toggle("bare", (bare() || starting()) && !floats()); // what floats is over all as it is
   queued = queueItems();
   drawHome();
   drawQueue();
@@ -3306,10 +3345,10 @@ const live = (u) => u.session && u.state !== "ended" && !u.dismissed;
 let homeProject = localStorage.getItem("hub:home:project"); // the project picked last in this browser, by its repo
 let homeWhole = false; // the picked project's every session and ticket unfolded, until another is picked
 let numbersOpen = false; // the fold of numbers, closed at every load
-const atHome = () => !current && !(boardOpen && boardOf());
+const atHome = () => !current && !floats();
 
 function goHome() {
-  if (boardOpen) showBoard(false);
+  if (over) showOver("");
   enter(null);
   if ($("work").contains(document.activeElement)) document.activeElement.blur(); // a page out of sight takes no keys
 }
@@ -3468,8 +3507,8 @@ function reportRow(h, r) {
 
 // ---- what waits on you: one item per question or to-do of every host's sessions, and per life item lifelog lists, in
 // the home under its first entry and over any view (ctrl+alt+space). A judgment, which the hub reads, grades each
-// item; a mark the user puts on an item (let go, placed by hand) is kept by the item's host with the item as it
-// stood, and lapses once the item changes.
+// item; what the acts left of an item (skipped, put off, done, let go, placed by hand) its host keeps, whose
+// POST /api/queue says what each does and how long it holds.
 
 const QUEUE = "\u0000queue"; // homeProject while the queue is picked, which no repo is named
 const MIN = 60, HOUR = 3600;
@@ -3481,6 +3520,8 @@ const Q = {
   drafts: new Map(), // item id → what is typed in its field
   fields: new Map(), // item id → its field, drawn again as the same element, since a file being saved goes into it
   marking: new Map(), // item id → the mark sent and not yet answered, laid over the hub's
+  unfolded: false, // whether what is off the list is unfolded
+  later: null, // the item being put off: {id, times: what /api/later answers, input: its field for any other time, other: whether that is out, late: the time past its deadline said and not yet confirmed}
 };
 const KINDS = { question: "question", todo: "to do", life: "" };
 const LIFE_NAMES = { followup: "Jarvis", moodle: "Moodle", kusss: "KUSSS", primary: "calendar" };
@@ -3494,31 +3535,34 @@ const QUADRANTS = [[1, 1, "urgent, important", "start these first"], [0, 1, "imp
 const NEXT_FEW = 3;
 const graded = (j) => (j ? [+(j.urgent >= 2), +(j.important >= 2)] : null);
 const quadrantOf = (place) => (place ? QUADRANTS.findIndex(([u, im]) => u === place[0] && im === place[1]) : QUADRANTS.length);
-const byPlace = (a, b) => quadrantOf(a.place) - quadrantOf(b.place) || b.score - a.score || a.since - b.since;
+// A skipped item is at the foot of its quadrant, and of the next view's few, the one skipped first before the others.
+const byPlace = (a, b) => quadrantOf(a.place) - quadrantOf(b.place) || a.skipped - b.skipped || b.score - a.score || a.since - b.since;
+const AWAY = { later: "put off", done: "done", "let-go": "let go" }; // the acts that take an item off the list, and how the list counts them
 
 // Every item, each with its host, its id there (which its mark and its judgment are kept by), and its sig: the item as
-// it stands, which a mark kept under another sig no longer holds. A title and a detail are HTML, as the hub renders a
+// it stands, as its host signs it. A title and a detail are HTML, as the hub renders a
 // question's. What the rail shows already (a session blocked in its terminal, a job waiting on a touch, a turn to read)
 // is no item.
 function queueItems() {
   const out = [];
-  const add = (host, local, sigOf, item) => {
-    const id = `${host}\u0000${local}`, sig = JSON.stringify(sigOf);
+  const add = (host, local, sig, item) => {
+    const id = `${host}\u0000${local}`;
     const kept = Q.marking.has(id) ? Q.marking.get(id) : read.queue?.[id];
-    const mark = kept?.sig === sig ? kept : {};
-    const judgment = read.judged?.[local] ?? null;
-    out.push({ ...item, host, local, id, sig, judgment, dismissed: !!mark.dismissed, placed: !!mark.place,
+    const mark = kept && kept.sig === sig ? kept : {};
+    const judgment = read.judged?.[local] ?? null, act = mark.until <= now() ? undefined : mark.act;
+    out.push({ ...item, host, local, id, sig, judgment, act, until: mark.until, word: mark.word, actedAt: mark.at ?? now(),
+      away: act in AWAY, skipped: act === "skip" ? mark.until : 0, placed: !!mark.place,
       place: mark.place ?? graded(judgment), score: judgment ? judgment.urgent + judgment.important : 0 });
   };
   for (const u of state.units) {
     if (!u.session || u.unreachable || !["idle", "busy", "waiting"].includes(u.state)) continue;
     const of = { unit: u.unit, u, project: u.project || "no project", context: u.title, since: u.last || u.started || now() };
     for (const a of u.asks ?? [])
-      add(u.host, `${keyOf(u.unit)}/${a.handle}`, [a.headline, a.options.map((o) => o.letter), a.written], { ...of, ...a, title: a.headline, since: a.written || of.since });
+      add(u.host, `${keyOf(u.unit)}/${a.handle}`, a.sig, { ...of, ...a, title: a.headline, since: a.written || of.since });
   }
   for (const l of read.life?.items ?? []) {
     if (l.at) continue; // an appointment is a time to be somewhere: appointments() lists it
-    add(l.host, `life/${l.id}`, [l.title, l.due], { kind: "life", source: l.source, project: lifeName(l.source), context: lifeName(l.source),
+    add(l.host, `life/${l.id}`, l.sig, { kind: "life", source: l.source, project: lifeName(l.source), context: lifeName(l.source),
       title: escQ(l.title), detail: escQ(l.detail ?? ""), due: l.due ?? null, since: l.due ?? now() });
   }
   return out;
@@ -3529,8 +3573,8 @@ const textOf = (markup) => Object.assign(document.createElement("div"), { innerH
 // The appointments of the next two days still ahead, at their time, apart from what is ranked.
 const appointments = () => (read.life?.items ?? []).filter((l) => l.at && l.at > now() - 15 * MIN).sort((a, b) => a.at - b.at);
 
-const queueShown = (all) => all.filter((i) => !i.dismissed && (!Q.project || i.project === Q.project)).sort(byPlace);
-const nextOf = (list) => list.filter((i) => quadrantOf(i.place) < 3).slice(0, NEXT_FEW);
+const queueShown = (all) => all.filter((i) => !i.away && (!Q.project || i.project === Q.project)).sort(byPlace);
+const nextOf = (list) => list.filter((i) => quadrantOf(i.place) < 3).sort((a, b) => a.skipped - b.skipped).slice(0, NEXT_FEW);
 
 // ---- words
 
@@ -3539,6 +3583,9 @@ const untilQ = (t) => { const s = t - now(); return s < 0 ? `${agoQ(t)} ago` : s
 const whenQ = (i) => (i.kind === "life" ? (!i.due ? "" : i.due < now() ? `overdue ${agoQ(i.due)}` : `due ${untilQ(i.due)}`) : `waiting ${agoQ(i.since)}`);
 const metaQ = (i) => [i.kind === "life" ? i.context : i.project, KINDS[i.kind], whenQ(i)].filter(Boolean).join(" · ");
 const dayTime = (t) => { const d = new Date(t * 1000); return `${d.toDateString() === new Date().toDateString() ? "today" : d.toLocaleDateString([], { weekday: "short" })} ${clock(d)}`; };
+// A time an item is put off to: its day only where that is another, its date from a week on.
+const atQ = (t) => { const d = new Date(t * 1000), today = d.toDateString() === new Date().toDateString();
+  return `${today ? "" : `${d.toLocaleDateString([], { weekday: "short", ...(t - now() > 6 * 86400 && { day: "numeric", month: "short" }) })} `}${clock(d)}`; };
 const gradeTip = (i) => (i.placed ? `placed here by you; 0 puts it where ${i.judgment ? "its judgment has it" : "it was, unjudged"}`
   : i.judgment ? `urgent ${i.judgment.urgent} of 3, important ${i.judgment.important} of 3${i.judgment.why ? `: ${i.judgment.why}` : ""}`
   : "not judged yet: 1 to 4 places it");
@@ -3557,6 +3604,10 @@ const QUEUE_ICONS = {
   plan: '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
   next: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
   step: '<path d="m9 18 6-6-6-6"/>',
+  back: '<path d="m15 18-6-6 6-6"/>',
+  skip: '<path d="M5 4v16l10-8z"/><path d="M19 5v14"/>',
+  later: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  date: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
 };
 const qIcon = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${QUEUE_ICONS[name]}</svg>`;
 const qel = (tag, props = {}, ...kids) => {
@@ -3575,33 +3626,122 @@ const qk = (key) => qel("kbd", { className: "q-k" }, key);
 const qbutton = (icon, label, title, onclick, { cls = "", key = null } = {}) =>
   qel("button", { className: `q-btn ${cls}`, title, html: `${qIcon(icon)}${label ? `<span>${label}</span>` : ""}`, onclick }, key && qk(key));
 
-// A mark, laid over the hub's at once and sent to the item's host, which answers with every mark it keeps.
-async function markItem(i, change) {
-  const kept = Q.marking.get(i.id) ?? read.queue?.[i.id];
-  const mark = { ...(kept?.sig === i.sig ? kept : {}), ...change, sig: i.sig };
+// An act, laid over the hub's marks at once and sent to the item's host, which answers with every mark it keeps. One it
+// refuses puts the item back, in hand, saying why.
+async function actOn(i, act, more = {}) {
+  const last = Q.marking.get(i.id) ?? read.queue?.[i.id], was = last && last.sig === i.sig ? last : {};
+  const mark = { sig: i.sig, at: now(), ...(act === "place" ? { ...was, ...more } : { place: was.place, ...(act !== "take-back" && { act, until: act === "skip" ? Infinity : undefined, ...more }) }) };
   Q.marking.set(i.id, mark);
+  Q.failed.delete(i.id);
+  if (Q.later?.id === i.id) Q.later = null;
   drawQueue(true);
-  const a = await inTurn(i.host, () => post(i.host, "/api/queue", { id: i.local, sig: i.sig, ...change }));
+  const a = await inTurn(i.host, () => post(i.host, "/api/queue", { id: i.local, sig: i.sig, act, ...more }));
   if (a.ok) read.queue = { ...Object.fromEntries(Object.entries(read.queue ?? {}).filter(([id]) => !id.startsWith(`${i.host}\u0000`))),
     ...Object.fromEntries(Object.entries(a.queue).map(([id, m]) => [`${i.host}\u0000${id}`, m])) };
-  else note(`the hub kept no mark: ${a.error}`);
-  if (Q.marking.get(i.id) === mark) Q.marking.delete(i.id); // else you marked it again meanwhile
+  if (Q.marking.get(i.id) === mark) { // else you acted on it again meanwhile
+    Q.marking.delete(i.id);
+    if (!a.ok) {
+      Q.sel = i.id;
+      Q.failed.set(i.id, `${{ skip: "not skipped", later: "not put off", done: "not done", "let-go": "not let go", place: "not placed", "take-back": "not taken back" }[act]}: ${a.error}`);
+      note(Q.failed.get(i.id));
+    }
+  }
   drawQueue(true);
+  return a.ok;
 }
-function dismiss(i) {
-  Q.last = i;
-  markItem(i, { dismissed: true });
+const putAway = (act) => (i) => { Q.last = i.id; return actOn(i, act); };
+const letGo = putAway("let-go"), skip = putAway("skip");
+// Done, with what its field holds as the word on it.
+async function finish(i) {
+  const draft = Q.drafts.get(i.id) ?? "", word = draft.replace(new RegExp(`^${i.handle}: `), "").trim();
+  Q.last = i.id;
+  if (await actOn(i, "done", word ? { word } : {}) && Q.drafts.get(i.id) === draft) Q.drafts.delete(i.id); // else you typed on meanwhile
+  mayReloadTab();
 }
-// The last let go: this tab's last, else the one whose mark is newest, as a reload leaves it.
-function undoDismiss(i = Q.last ?? queueItems().filter((x) => x.dismissed).sort((a, b) => (read.queue?.[b.id]?.at ?? 0) - (read.queue?.[a.id]?.at ?? 0))[0]) {
-  if (!i) return note("nothing let go to bring back");
+// The last act taken back: this tab's last, else the newest its hosts keep, as a reload leaves it.
+function takeBack(i) {
+  const under = queueItems().filter((x) => x.act);
+  i ??= under.find((x) => x.id === Q.last) ?? under.sort((a, b) => b.actedAt - a.actedAt)[0];
+  if (!i) return note("nothing to take back");
   Q.last = null;
   Q.sel = i.id;
-  markItem(i, { dismissed: false });
+  return actOn(i, "take-back");
 }
+
+// Putting off: the times by name, as the hub reckons them, as stops on one line in the place of the item's buttons, and
+// behind them a field for any other.
+const STOPS = { "an hour": "1 hour", "three days": "3 days" };
+const stopAt = (t) => { const d = new Date(t * 1000), days = (t - now()) / 86400;
+  return days < 2 ? clock(d) : d.toLocaleDateString([], days < 6 ? { weekday: "short" } : { day: "numeric", month: "short" }); };
+function openLater(i) {
+  const input = qel("input", { type: "datetime-local", className: "q-field q-when", "aria-label": "any other time" });
+  const held = Q.later = { id: i.id, times: [], input, other: false, late: null };
+  held.read = ask(home, "/api/later").then((r) => r.json()).then(({ times }) => { held.times = times; drawQueue(true); })
+    .catch(() => { if (Q.later === held) { Q.later = null; note("the hub is down; nothing was put off"); drawQueue(true); } });
+  drawQueue(true);
+}
+function closeLater() {
+  Q.later = null;
+  drawQueue(true);
+  (Q.open ? overlay.querySelector(".qc") : queueRoot).focus();
+}
+function otherTime() {
+  Q.later.other = true;
+  drawQueue(true);
+  Q.later.input.focus();
+}
+const pastDeadline = (i, until) => i.due > now() && until > i.due;
+// The stop that is marked, which l and Enter take: tomorrow, or the nearest before it where the deadline comes sooner.
+const likely = (i, times) => [2, 1, 0].find((n) => times[n]?.until && !pastDeadline(i, times[n].until)) ?? 0;
+// One past the item's deadline is said first, and taken once it is asked for again.
+function putOff(i, until, after) {
+  if (!until) return;
+  if (pastDeadline(i, until) && Q.later?.late !== until) {
+    Q.later.late = until;
+    return drawQueue(true);
+  }
+  after(i);
+  Q.last = i.id;
+  actOn(i, "later", { until, ...(pastDeadline(i, until) && { past_deadline: true }) });
+}
+async function putOffNamed(i, n, after) {
+  const held = Q.later;
+  await held.read;
+  if (Q.later === held) putOff(i, held.times[n ?? likely(i, held.times)]?.until, after); // else you closed it, or put it off already
+}
+function laterRow(i, after) {
+  const { times, input, other, late } = Q.later, marked = likely(i, times);
+  const typed = () => (input.value ? putOff(i, new Date(input.value).getTime() / 1000, after) : input.focus());
+  input.onkeydown = (e) => {
+    if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); if (!e.repeat) typed(); }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeLater(); }
+  };
+  const stop = ({ name, until }, n) => {
+    const tooLate = until && pastDeadline(i, until);
+    return qel("button", { className: `q-stop${n === marked ? " likely" : ""}${tooLate ? " late" : ""}`, disabled: !until,
+      title: !until ? "it has begun" : `off the list until ${atQ(until)}${tooLate ? `, after its deadline, ${atQ(i.due)}` : ""}`, onclick: () => putOff(i, until, after) },
+    qel("b", {}, String(n + 1)), qel("span", {}, STOPS[name] ?? name, n === marked && qk("l")), qel("small", {}, !until ? "now" : tooLate ? "too late" : stopAt(until)));
+  };
+  return [qel("div", { className: "q-time", role: "group", "aria-label": "until when" }, times.map(stop),
+    qbutton("date", "", "any other time", otherTime, { cls: "ghost", key: "t" }),
+    qbutton("back", "", "leaves it as it is", closeLater, { cls: "ghost", key: "esc" })),
+  other && qel("div", { className: "q-acts" }, input, qbutton("later", "put off", "off the list until then", typed, { key: "enter" })),
+  late && qel("p", { className: "q-said bad", role: "alert" }, `${atQ(late)} is after its deadline, ${atQ(i.due)}. `,
+    qbutton("later", "put off all the same", "off the list until then, past its deadline", () => putOff(i, late, after), { key: "enter" }))];
+}
+// The keys while an item is being put off; true where one was taken.
+function laterKey(e, i, after) {
+  if (!i || Q.later?.id !== i.id) return false;
+  const act = { Escape: closeLater, l: () => putOffNamed(i, null, after), t: otherTime,
+    Enter: () => (Q.later.late ? putOff(i, Q.later.late, after) : putOffNamed(i, null, after)) }[e.key]
+    ?? (/^[1-5]$/.test(e.key) ? () => putOffNamed(i, e.key - 1, after) : null);
+  if (act && !e.repeat) act();
+  return !!act;
+}
+
 function switchIn(i) {
   if (i.kind === "life") return note(`${textOf(i.title)}: a life item has no session`);
-  closeQueue();
+  closeQueue({ stepped: true }); // so a phone's back gesture comes back to the list
   frameUnit(i.unit);
 }
 async function toPane(i) {
@@ -3622,7 +3762,7 @@ async function sendTo(i, text) {
     Q.sent.set(i.id, { at: now(), text });
     if (Q.drafts.get(i.id)?.trim() === text) Q.drafts.delete(i.id); // else you typed on meanwhile
   }
-  else Q.failed.set(i.id, a.error);
+  else Q.failed.set(i.id, `not sent: ${a.error}`);
   drawQueue(true);
   mayReloadTab();
   return a.ok;
@@ -3660,7 +3800,7 @@ function fieldOf(i) {
     said.hidden = false;
     said.classList.toggle("bad", refused);
   });
-  takesFiles(field, attach);
+  if (i.kind !== "life") takesFiles(field, attach);
   const picker = qel("input", { type: "file", multiple: true, hidden: true, onchange: () => {
     if (picker.files.length) attach([...picker.files]);
     picker.value = ""; // the same file picked again is a change too
@@ -3673,7 +3813,8 @@ function answerer(i, { after = () => {} } = {}) {
   const sent = Q.sent.get(i.id), failed = Q.failed.get(i.id), can = typeable(i);
   const { field, picker, said } = fieldOf(i), draft = Q.drafts.get(i.id) ?? "";
   if (field.value !== draft) field.value = draft;
-  const go = async () => { if (await sendTo(i, field.value)) { said.hidden = true; after(i); } };
+  const done = () => { after(i); finish(i); };
+  const go = i.kind === "life" ? done : async () => { if (can && await sendTo(i, field.value)) { said.hidden = true; after(i); } };
   field.onkeydown = (e) => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) go(); }
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); field.closest("[data-keys]")?.focus(); }
@@ -3687,37 +3828,43 @@ function answerer(i, { after = () => {} } = {}) {
     i.options?.length ? qel("div", { className: "q-options" }, i.options.map((o) => qel("button", { className: "q-opt",
       title: `puts "${answerOf(i, o.letter)}" in the field, for your words after it; ctrl+enter sends it` , onclick: () => pick(o) },
       qel("b", {}, o.letter), qel("span", { html: o.text })))) : null,
-    can && [field, picker, said],
-    !can && i.kind !== "life" && qel("p", { className: "q-said" }, "The session is at work: its pane takes words once its turn ends."),
+    field, can && [picker, said],
+    !can && i.kind !== "life" && qel("p", { className: "q-said" }, "The session is at work: it takes an answer once its turn ends."),
     sent && qel("p", { className: "q-said" }, `sent ${now() - sent.at < MIN ? "just now" : `${agoQ(sent.at)} ago`}: ${sent.text}`),
-    failed && qel("p", { className: "q-said bad" }, `not sent: ${failed}`),
-    qel("div", { className: "q-acts" },
+    failed && qel("p", { className: "q-said bad" }, failed),
+    Q.later?.id === i.id ? laterRow(i, after) : qel("div", { className: "q-acts" },
       can && qbutton("send", "send", "types what the field holds into the session's pane, and presses Enter", go, { cls: "solid", key: "ctrl+enter" }),
       can && qbutton("attach", "upload", "a file from this device, which goes into the field as the path the hub saved it under", () => picker.click()),
-      i.kind === "todo" && can && qbutton("done", "done", `tells the session it is done: types "${i.handle}: done"`, async () => { if (await sendTo(i, `${i.handle}: done`)) after(i); }, { key: "o" }),
+      qbutton("done", "done", i.kind === "life" ? "off the list, what the field holds kept as a word on it; lifelog keeps it as pending"
+        : `tells the session: types "${i.handle}: done" and what the field holds after it`, done, { key: "o" }),
+      qbutton("skip", "skip", "to the foot of the list, for this sitting", () => { after(i); skip(i); }, { key: "s" }),
+      qbutton("later", "later", "off the list until a time you pick, or until it changes", () => openLater(i), { key: "l" }),
       i.kind !== "life" && qbutton("enter", "switch in", "into the session: its page, and its box to type in", () => switchIn(i), { key: "enter" }),
       i.kind !== "life" && qbutton("pane", "pane", "moves your terminal to the session's tmux pane", () => toPane(i), { cls: "ghost", key: "g" }),
-      qbutton("x", "let go", `off the list until it changes${i.kind === "life" ? "" : "; the session is not told"}`, () => { after(i); dismiss(i); }, { cls: "ghost", key: "x" })));
+      qbutton("x", "let go", `off the list until it changes${i.kind === "life" ? "" : "; the session is not told"}`, () => { after(i); letGo(i); }, { cls: "ghost", key: "x" })));
 }
 
-// The keys of a list: j k move, Enter switches in, a letter picks an option, r goes to the field, o tells a to-do's
-// session it is done, g goes to its pane, v opens what it links, x lets it go, u brings the last let go back, 1 to 4
-// place it in a quadrant and 0 back where its judgment has it, p swaps the next view and the plan.
+// The keys of a list: j k move, Enter switches in, a letter picks an option, r goes to the field, o is done with what the
+// field holds, s skips, l puts off (laterKey has its keys), g goes to its pane, v opens what it links, x lets it go, u takes
+// the last act back, 1 to 4 place it in a quadrant and 0 back where its judgment has it, p swaps the next view and the plan.
 function listKeys(e, list, { field, after = () => {} } = {}) {
   if (e.ctrlKey || e.altKey || e.metaKey || e.target.matches("textarea, input")) return;
   if (e.key === "Enter" && e.target.closest("button, a, summary")) return; // the press of what the keyboard is on
   const i = list.find((x) => x.id === Q.sel), at = list.indexOf(i);
+  if (laterKey(e, i, after)) { e.preventDefault(); return e.stopPropagation(); }
   const move = (step) => { Q.sel = list[Math.max(0, Math.min(list.length - 1, at + step))]?.id; drawQueue(true); };
-  const place = (q) => i && markItem(i, { place: q === null ? null : QUADRANTS[q].slice(0, 2) });
+  const place = (q) => i && actOn(i, "place", { place: q === null ? null : QUADRANTS[q].slice(0, 2) });
   const act = {
     j: () => move(1), ArrowDown: () => move(1), k: () => move(-1), ArrowUp: () => move(-1),
     Enter: () => i && switchIn(i),
     g: () => i && i.kind !== "life" && toPane(i),
     v: () => i && openLink(i),
-    x: () => { if (!i) return; after(i); dismiss(i); },
-    u: () => undoDismiss(),
+    x: () => { if (!i) return; after(i); letGo(i); },
+    s: () => { if (!i) return; after(i); skip(i); },
+    l: () => i && openLater(i),
+    u: () => takeBack(),
     r: () => field()?.focus(),
-    o: () => i?.kind === "todo" && typeable(i) && sendTo(i, `${i.handle}: done`).then((ok) => ok && after(i)),
+    o: () => { if (!i) return; after(i); finish(i); },
     p: () => queueView(Q.view === "plan" ? "next" : "plan"),
     1: () => place(0), 2: () => place(1), 3: () => place(2), 4: () => place(3), 0: () => place(null),
   }[e.key];
@@ -3742,7 +3889,7 @@ addEventListener("pointerdown", keysOff, true);
 addEventListener("blur", keysOff);
 
 function whereFilter(all) {
-  const live = all.filter((i) => !i.dismissed), projects = [...new Set(live.map((i) => i.project))].sort();
+  const live = all.filter((i) => !i.away), projects = [...new Set(live.map((i) => i.project))].sort();
   if (projects.length < 2) return null;
   const pill = (on, label, title, set, count) => qel("button", { className: `q-pill${on ? " on" : ""}`, title, onclick: () => { set(); drawQueue(true); } },
     label, qel("span", { className: "n" }, ` ${count}`));
@@ -3750,12 +3897,16 @@ function whereFilter(all) {
     () => { Q.project = Q.project === p ? "" : p; }, live.filter((i) => i.project === p).length)));
 }
 
-function dismissedLine(all) {
-  const gone = all.filter((i) => i.dismissed);
-  if (!gone.length) return null;
-  return qel("details", { className: "q-dismissed" }, qel("summary", { className: "q", title: "what you let go; each comes back on its own once it changes" }, `${gone.length} let go`),
-    gone.map((i) => qel("div", { className: "q-gone" }, qel("span", { html: i.title }),
-      qbutton("undo", "back", "back on the list", () => undoDismiss(i), { cls: "ghost" }))));
+const awayWords = (i) => (i.act === "later" ? `until ${atQ(i.until)}`
+  : `${AWAY[i.act]}${i.word ? `, ${i.word}` : ""}${i.act === "done" && i.kind === "life" ? "; still pending in lifelog" : ""}`);
+function awayLine(all) {
+  const away = all.filter((i) => i.away).sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity) || b.actedAt - a.actedAt);
+  if (!away.length) return null;
+  const counts = Object.entries(AWAY).map(([act, words]) => [away.filter((i) => i.act === act).length, words]);
+  return qel("details", { className: "q-away", open: Q.unfolded, ontoggle: (e) => { Q.unfolded = e.target.open; } },
+    qel("summary", { className: "q", title: "off the list: each comes back at its time, or once it changes" }, counts.filter(([n]) => n).map(([n, words]) => `${n} ${words}`).join(", ")),
+    away.map((i) => qel("div", { className: "q-gone" }, qel("span", {}, qel("span", { html: i.title }), qel("span", { className: "q" }, ` ${awayWords(i)}`)),
+      qbutton("undo", "take back", "on the list again; a session told it is done is told it is not", () => takeBack(i), { cls: "ghost" }))));
 }
 
 function failedLines() {
@@ -3828,7 +3979,8 @@ function nextView(all, focusRoot, { after } = {}) {
     qbutton("plan", "plan", "every item on the urgent × important matrix, where you place an item or let it go", () => queueView("plan"), { key: "p" })),
   appointmentStrip(), ...failedLines(),
   next.length ? qel("div", { className: "q-cards" }, next.map(card))
-    : qel("p", { className: "q-empty" }, list.length ? "Nothing judged is worth starting now. The plan holds the rest: place an item there to bring it here." : "Nothing waits on you.")];
+    : qel("p", { className: "q-empty" }, list.length ? "Nothing judged is worth starting now. The plan holds the rest: place an item there to bring it here." : "Nothing waits on you."),
+  awayLine(all)];
 }
 
 // The plan: every item on the matrix, the unjudged apart, the item in hand beside them.
@@ -3846,7 +3998,7 @@ function planView(all, focusRoot, { after } = {}) {
   const drop = (place) => ({
     ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add("over"); },
     ondragleave: (e) => e.currentTarget.classList.remove("over"),
-    ondrop: (e) => { e.preventDefault(); const x = list.find((y) => y.id === e.dataTransfer.getData("text/plain")); if (x) markItem(x, { place }); } });
+    ondrop: (e) => { e.preventDefault(); const x = list.find((y) => y.id === e.dataTransfer.getData("text/plain")); if (x) actOn(x, "place", { place }); } });
   const quad = ([u, im, name, hint], q) => {
     const here = list.filter((x) => quadrantOf(x.place) === q);
     return qel("section", { className: "qd-q", ...drop([u, im]) },
@@ -3866,7 +4018,7 @@ function planView(all, focusRoot, { after } = {}) {
         qel("h3", { className: "q", title: "what no judgment places yet: 1 to 4 places the highlighted one" }, qel("span", { className: "qd-name" }, "not judged"),
           qel("span", { className: "qd-sum" }, String(unjudged.length))), unjudged.map(row)) : null),
     qel("div", { className: "q-hand" }, i ? [itemHead(i, "h3"), answerer(i, { after })] : qel("p", { className: "q-empty" }, list.length ? "" : "Nothing waits on you."),
-      dismissedLine(all)))];
+      awayLine(all)))];
 }
 
 function drawQueueView(root, all, focusRoot, how = {}) {
@@ -3890,16 +4042,21 @@ for (const host of [overlay, queueRoot]) {
 // Open, it keeps the keyboard, as a dialog does: a view under it that takes focus once it has loaded (a unit's box, a
 // page in a frame) would take the keys meant for it.
 document.addEventListener("focusin", (e) => { if (Q.open && !overlay.contains(e.target)) overlay.querySelector(".qc")?.focus(); });
+const WAITING = "/#waiting"; // the address the hub tab opens at with this list open, and a link to it
 function toggleQueue() { Q.open ? closeQueue() : openQueue(); }
-function openQueue() {
+// On a phone it is a step of the history too, which the back gesture closes; `stepped` where that step was taken already.
+function openQueue({ stepped = false } = {}) {
   Q.from = document.activeElement;
   Q.open = true;
+  if (phone() && !stepped) history.pushState(step(), "");
   drawQueue(true);
   overlay.querySelector(".qc")?.focus();
 }
-function closeQueue() {
+function closeQueue({ stepped = false } = {}) {
   if (!Q.open) return;
+  if (phone() && !stepped && history.state?.queue) return history.back();
   Q.open = false;
+  Q.later = null;
   drawQueue(true);
   Q.from?.focus?.();
 }
@@ -3910,25 +4067,30 @@ function drawOverlay(all) {
   let list = [];
   const next = advance(() => list, focusRoot);
   const box = qel("div", { className: "qc", role: "dialog", "aria-label": "what waits on you", tabindex: "0", "data-keys": "",
-    onkeydown: (e) => { if (e.key === "Escape" && !e.target.matches("textarea")) { e.preventDefault(); e.stopPropagation(); return closeQueue(); }
+    onkeydown: (e) => { if (e.key === "Escape" && !(Q.later && Q.later.id === Q.sel) && !e.target.matches("textarea")) { e.preventDefault(); e.stopPropagation(); return closeQueue(); }
       listKeys(e, list, { field: () => box.querySelector(".q-hand textarea, .q-card.current textarea"), after: next }); } });
   const body = qel("div", { className: "qc-body" });
   list = drawQueueView(body, all, focusRoot, { after: next });
   box.dataset.view = Q.view;
   box.append(body, qel("button", { className: "qc-close", title: "closes it; ctrl+alt+space opens it again", "aria-label": "close", html: qIcon("x") }, qk("esc")));
-  box.querySelector(".qc-close").onclick = closeQueue;
+  box.querySelector(".qc-close").onclick = () => closeQueue();
   overlay.replaceChildren(box);
 }
 
 // Both drawn anew on every render of the tab's, and put in only where something they show changed; nothing redraws
 // under a field being typed in but what the user did there.
 let queueDrawn = "";
+// The button of a list drawn anew that `was` is now: Enter, meant for it, would go into the session else.
+function sameButton(list, was) {
+  const item = (b) => b.closest("[data-id]")?.dataset.id;
+  return was.matches("button") && [...list?.querySelectorAll("button") ?? []].find((b) => b.className === was.className && b.textContent === was.textContent && item(b) === item(was));
+}
 function drawQueue(force = false) {
   const focus = document.activeElement, at = [focus?.selectionStart, focus?.selectionEnd];
-  if (!force && focus?.matches?.("textarea") && (overlay.contains(focus) || queueRoot.contains(focus))) return;
+  if (!force && focus?.matches?.("textarea, .q-when") && (overlay.contains(focus) || queueRoot.contains(focus))) return;
   const all = force ? (queued = queueItems()) : queued, atHomeQueue = atHome() && homeProject === QUEUE && queueRoot.isConnected;
-  const sig = JSON.stringify([all.map((i) => [i.id, i.sig, i.dismissed, i.place, i.judgment, i.u?.state]), appointments().map((a) => a.id),
-    read.life?.failed, read.judgedFailed, Q.sel, Q.view, Q.project, Q.open, [...Q.sent.keys()], [...Q.failed], atHomeQueue, Math.floor(now() / MIN)]);
+  const sig = JSON.stringify([all.map((i) => [i.id, i.sig, i.act, i.until, i.word, i.place, i.judgment, i.u?.state]), appointments().map((a) => a.id),
+    read.life?.failed, read.judgedFailed, Q.sel, Q.view, Q.project, Q.open, [...Q.sent.keys()], [...Q.failed], Q.later?.id, atHomeQueue, Math.floor(now() / MIN)]);
   if (!force && sig === queueDrawn) return;
   queueDrawn = sig;
   // the keyboard stays with the list it was in, whatever of it was redrawn
@@ -3937,8 +4099,9 @@ function drawQueue(force = false) {
   drawOverlay(all);
   if (inside && document.activeElement !== focus) {
     // a field typed in while the hub's answer about an item came goes on: the next letters are the list's keys else
-    if (focus.isConnected && focus.matches(".q-field")) focus.focus(), focus.setSelectionRange(...at);
-    else inside()?.focus();
+    if (focus.isConnected && focus.matches("textarea.q-field")) focus.focus(), focus.setSelectionRange(...at);
+    else if (focus.isConnected && focus.matches(".q-when")) focus.focus();
+    else ((!force && sameButton(inside(), focus)) || inside())?.focus(); // by an act of yours, the keyboard goes on to the list
   }
   document.querySelectorAll(":is(.q-drow, .q-card).current").forEach((r) => r.scrollIntoView({ block: "nearest" }));
 }
@@ -6688,6 +6851,7 @@ document.addEventListener("keydown", (e) => {
   else if (!$("usage").hidden) { showLimits(false); $("limits").focus(); }
 });
 $("board").onclick = () => (phone() && boardOf() ? openOnPhone(current, boardOf(), "board") : toggleBoard());
+$("landscape").onclick = toggleLandscape;
 $("start-button").onclick = () => openStarter();
 
 // ---- each sidebar's zoom, one for everything it shows: the rail whole, and in the session sidebar every unit's session
@@ -6743,7 +6907,7 @@ let screen = null; // "rail", "session" or "pages"; null until the tab is at pho
 let paged = null; // the page over the screens: { unit, url, title }
 
 // The step of history the phone is at, which the back gesture comes back to.
-const step = () => ({ screen, unit: current, page: paged });
+const step = () => ({ screen, unit: current, page: paged, queue: Q.open });
 
 function showScreen(to) {
   if (!screen) return; // the tab is starting, and startPhone says where
@@ -6770,6 +6934,7 @@ function openOnPhone(U, url, title) {
 addEventListener("popstate", (e) => {
   if (!phone()) return;
   const was = e.state ?? {};
+  if (Q.open !== !!was.queue) was.queue ? openQueue({ stepped: true }) : closeQueue({ stepped: true });
   if (was.unit && was.unit !== current && unit(was.unit)) {
     enter(was.unit);
     if (!unit(was.unit).number) apply();
@@ -6801,7 +6966,7 @@ function drawPhone() {
 
 function drawTabs() {
   const u = unit(current), none = !u && !numbered().length;
-  for (const b of $("tabs").querySelectorAll("button")) {
+  for (const b of $("tabs").querySelectorAll("[data-screen]")) {
     if (b.dataset.screen === screen) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
     if (b.dataset.screen !== "rail") b.disabled = none;
@@ -6812,7 +6977,8 @@ function drawTabs() {
   drawMark(session.querySelector(".mark"), u);
   session.querySelector(".label").textContent = u?.title ?? "session";
   session.title = u ? `session · ${u.title}` : "the first session on the rail";
-  $("tabs").querySelector(".count").textContent = u?.pages?.length ?? "";
+  $("tabs").querySelector('[data-screen="pages"] .count').textContent = u?.pages?.length ?? "";
+  $("queue-tab").querySelector(".count").textContent = queueShown(queued).length || "";
 }
 
 // A page's title as its line on the session page says it, where the page is loaded and lists it; else the hub's.
@@ -6873,7 +7039,8 @@ function stepPage(by) {
   drawPhone();
 }
 
-for (const b of $("tabs").querySelectorAll("button")) b.onclick = () => showScreen(b.dataset.screen);
+for (const b of $("tabs").querySelectorAll("[data-screen]")) b.onclick = () => showScreen(b.dataset.screen);
+$("queue-tab").onclick = openQueue;
 $("page").querySelector(".shut").onclick = () => history.back();
 $("page").querySelector(".back").onclick = () => stepPage(-1);
 $("page").querySelector(".next").onclick = () => stepPage(1);
@@ -7015,6 +7182,10 @@ function begin() {
   const front = arrived?.id ?? (!asked && start && ws.view(had)?.params.group === start ? had : null);
   if (front && !phone() && !waited) ws.focus(front);
   if (phone()) waited ? drawPhone() : startPhone(arrived);
+  if (`${location.pathname}${location.hash}` === WAITING) {
+    history.replaceState(history.state, "", "/"); // a reload stays where you are then
+    openQueue();
+  }
 }
 if (answered) begin();
 
@@ -7047,7 +7218,7 @@ window.pageFree = (w) => {
 // that serves it. A tab that runs other code reloads once that loses nothing, and its frames with it; another host's
 // hub serves none of its code.
 function newCode(ev, host) {
-  tellPages({ type: "code", diffview: ev.diffview, base: base(host) });
+  tellPages({ ...ev, base: base(host) });
   if (host || !ev.hub || ev.hub === CODE) return;
   codeDue = true;
   mayReloadTab();
@@ -7175,7 +7346,7 @@ function listenTo(host) {
 }
 async function heard(ev, host = home) {
   if (ev.type === "code") return newCode(ev);
-  if (ev.type === "page") return tellPages(ev); // nothing of the hub's index changed
+  if (["page", "landscape", "landscape-view"].includes(ev.type)) return tellPages({ ...ev, base: base(host) }); // nothing of the hub's index changed
   if (ev.type === "under-way") return ev.by === TAB ? undefined : underWay(ev.unit, ev.kind);
   if (ev.type === "numbers") return layOver(null, ev);
   if (ev.type === "launch") return launchAt(ev);

@@ -117,6 +117,8 @@ def main(args: Args) -> int:
     before = latest(runs)
     if args.continue_ and not (before and (before / "session").is_file()):
         return refuse(f"no run of {args.name} to continue under {runs}")
+    if not shutil.which("job"):
+        return refuse("no `job` on PATH, which mx has in its bin/")
 
     run = runs / str(int(before.name) + 1 if before else 1)
     run.mkdir(parents=True)

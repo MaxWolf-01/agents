@@ -107,6 +107,18 @@ kill -9 "$(sed -n 's/^pid=//p' "$JOB_STATE_DIR/jt-quiet/meta")"
 "$job" wait jt-quiet >/dev/null
 check "a runner killed without a status line waits to 4" 4 $?
 
+# --- under a slice, whose systemd-run would put in its own environment's words for a command's ${x} and $$
+
+manager=(env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="/run/user/$UID" JOB_SLICE=jobtest.slice)
+if "${manager[@]}" systemd-run --user --scope --quiet --collect -- true 2>/dev/null; then
+    check "a command under a slice reaches its shell as it was written" \
+        "in the slice: inner, 1 pid" \
+        "$("${manager[@]}" "$job" call jt-slice --no-window -- bash -c \
+            'x=inner; [[ $(</proc/self/cgroup) != */jobtest.slice/* ]] || printf "in the slice: "; [ "$$" = "$BASHPID" ] && echo "${x}, 1 pid"' 2>&1)"
+else
+    skipped "a command under a slice" "no user systemd manager here"
+fi
+
 # --- a caller kept off the server its jobs go to, as a dispatched worker is
 
 # A bare tmux command of the job's, a kill-server among them, reaches the caller's own server, never the one its session
@@ -648,6 +660,59 @@ check "spaces, quotes, globs and newlines survive the pane" \
     'a b "c" $HOME *
 two
 lines' "$(cat "$JOB_STATE_DIR/jt-args/log")"
+
+# --- a --tty job's log, under a directory tmux would read a time or a format in
+
+JOB_STATE_DIR="$scratch/100%H#S" "$job" run jt-percent --tty -- echo shown >/dev/null
+JOB_STATE_DIR="$scratch/100%H#S" "$job" wait jt-percent --deadline 20 >/dev/null
+check "a --tty job's output is in its log, whatever its directory's name" shown "$(tr -d '\r' < "$scratch/100%H#S/jt-percent/log")"
+
+# --- a call whose output is no text
+
+check "a call prints binary output past the limit as a file's name" yes \
+    "$("$job" call jt-binary -- perl -e 'print "\xff" x 300000' | grep -q '300000 characters of output, the whole of it in ' && echo yes || echo no)"
+
+# --- a progress bar, which is one line however long it runs
+
+"$job" run jt-bar -- bash -c 'for i in $(seq 3000); do printf "\rstep %s of 3000" "$i"; done; echo >&2; printf "\rwarm\r"; echo; for i in $(seq 3000); do printf "long "; done; echo; printf "\rstep 1\rstep 2 of 9"; sleep 60' >/dev/null
+"$job" wait jt-bar --watch 'step 2 of 9' >/dev/null
+check "probe shows a bar as it stands" "log: step 2 of 9" "$("$job" probe | sed -n 's/^jt-bar .*  \(log: .*\)/\1/p')"
+check "log and a wait's tail do, and cut a line nobody reads whole" "step 3000 of 3000 warm 1000 step 2 of 9" \
+    "$("$job" log jt-bar 4 | sed '1d; /^-- /d' | sed 's/^\(long .*\)… (15000 bytes; whole: job log jt-bar all)$/\1/; s/^long .*/echo "&" | tr -d "\\n" | wc -c/e' | xargs)"
+check "log all leaves it whole" yes "$([ "$("$job" log jt-bar all | wc -c)" -gt 60000 ] && echo yes || echo no)"
+"$job" rm jt-bar >/dev/null
+
+"$job" run jt-open -- bash -c 'printf "no newline"' >/dev/null
+printf 'at 9:00  not sent: gone\nthe message\n' > "$JOB_STATE_DIR/jt-open/kept"
+check "what log prints after an unfinished last line starts a line" 1 "$("$job" log jt-open | grep -cx -- '-- messages not delivered')"
+
+# --- a name with a dot in it
+
+target=$("$job" run jt-dot.ted -- sleep 60 | sed -n 's/.*(tmux attach -t \(.*\))$/\1/p')
+# As attach reads its target, which a pane lookup does too.
+check "the target run names for attach finds the job's session" job-jt-dot.ted "$(tmux list-panes -t "$target" -F '#{session_name}' 2>&1)"
+"$job" rm jt-dot.ted >/dev/null
+
+# --- one name started twice at once
+
+for i in 1 2 3 4; do
+    ( "$job" run jt-twice -- bash -c "echo $i; sleep 60" >/dev/null 2>&1 && echo "$i" >> "$scratch/told-started" ) &
+done
+wait $(jobs -p | tail -n 4)
+check "of callers starting one name at once, one is told its job started, and that one runs" \
+    "$(cat "$JOB_STATE_DIR/jt-twice/log")" "$(cat "$scratch/told-started")"
+"$job" rm jt-twice >/dev/null
+
+# --- the command runs in the directory asked for, whatever its name
+
+# tmux reads a format in the directory a session is given, and a `;` ending a word as the end of a command.
+for odd in 'C#Sharp' '#{pid}' 'semi;' "it's" '100%H' '-dash'; do
+    mkdir -p "$scratch/dirs/$odd"
+    ( cd "$scratch/dirs" && "$job" run jt-odd --cwd "./$odd" -- pwd ) >/dev/null
+    check "a job runs in the directory $odd" "$scratch/dirs/$odd" "$(realpath "$(cat "$JOB_STATE_DIR/jt-odd/log")")"
+done
+( cd "$scratch" && JOB_STATE_DIR=jobs-here "$job" run jt-relative --cwd dirs -- echo hi ) >/dev/null 2>&1
+check "a relative JOB_STATE_DIR is the caller's, whatever directory the job runs in" hi "$(cat "$scratch/jobs-here/jt-relative/log")"
 
 # --- the command runs in the caller's environment
 

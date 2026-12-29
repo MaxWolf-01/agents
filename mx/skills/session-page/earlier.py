@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script --quiet
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["tyro", "pyyaml", "markdown-it-py[linkify]"]
+# dependencies = ["pyyaml", "markdown-it-py[linkify]"]
 # ///
 """The look for what another session already holds: the earlier sessions on a new session's subject, which its page
 lists for the user, and the other sessions' questions that ask for a permission this session is about to ask for,
