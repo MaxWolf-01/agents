@@ -1506,6 +1506,12 @@ def test_a_nested_list_renders_nested_at_the_indent_its_writers_use(held: Projec
     assert re.search(r"<li>The two stores:\s*<ul>", written), f"the three-space nesting rendered flat: {written}"
 
 
+def test_a_tickets_markdown_shows_raw_html_as_text_and_a_list_right_under_its_paragraph() -> None:
+    assert "&lt;slug&gt;" in board.render_body("run <slug> now") and "&lt;slug&gt;" in board.inline_md("run <slug> now")
+    assert "<script" not in board.render_body("<script>x</script>")
+    assert "<ul>" in board.render_body("Two:\n- a\n- b")
+
+
 def test_a_ticket_that_says_less_gets_fewer_blocks(held: Project) -> None:
     """The board invents no block: a ticket with no artefacts and no comments opens as what it does
     say, a question with no detail shows none, and a checkbox outside the acceptance criteria is

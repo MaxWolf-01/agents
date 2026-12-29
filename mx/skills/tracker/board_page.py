@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 # ---- what the page shows, as values ---------------------------------------
 
 
-# What tickets, notes and the briefing are written in: GitHub's markdown, raw HTML shown as the text it is, so a `<slug>` stays readable.
+# Raw HTML is shown as text, so a `<slug>` in a ticket stays readable.
 MARKDOWN = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
 
 ALONE = "alone"  # the pill for a ticket with no parent ticket and no child tickets
