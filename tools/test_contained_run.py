@@ -203,16 +203,35 @@ def test_the_keyring_bus_of_a_full_path_run_reaches_the_keyring_and_not_systemd(
 
 @pytest.mark.full_path
 @pytest.mark.starts_process
-def test_the_environment_uv_builds_for_a_script_goes_with_the_run(tmp_path: Path) -> None:
+def test_the_environments_uv_builds_for_scripts_go_with_the_run_and_the_users_cache_gains_none(tmp_path: Path) -> None:
     (tmp_path / "test_starting.py").write_text(STARTING.format(tmp=tmp_path))
-    kept = Path(subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip()) / "environments-v2"
+    cache = Path(subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip())
 
     done = subprocess.run(full_path_run(tmp_path, tmp_path / "test_starting.py"), cwd=ROOT, capture_output=True, text=True, timeout=300)
 
     assert done.returncode == 0, done.stdout
     built = [Path((tmp_path / f"{name}.prefix").read_text().strip()) for name in ("contained", "beside-systemd")]
-    assert [environment.parent for environment in built] == [kept, kept]
-    assert not [environment for environment in built if environment.exists()]
+    assert not [environment for environment in built if environment.exists() or cache in environment.parents]
+    assert not [*cache.glob("environments-v2/contained-*"), *cache.glob("environments-v2/beside-systemd-*")]
+
+
+@pytest.mark.full_path
+@pytest.mark.starts_process
+def test_what_a_killed_run_left_of_its_environments_goes_as_the_next_starts_and_a_live_runs_stay(tmp_path: Path) -> None:
+    (tmp_path / "cache").mkdir()
+    env = {**os.environ, "UV_CACHE_DIR": str(tmp_path / "cache")}
+    says_where = [ROOT / "tools/own_environments", "sh", "-c", 'echo "$UV_CACHE_DIR"; read -r line']
+    live, killed = (subprocess.Popen(says_where, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for _ in range(2))
+    with live, killed:
+        of_live, of_killed = (Path(run.stdout.readline().strip()) for run in (live, killed))
+        killed.kill()
+        killed.wait()
+        assert of_killed.exists()
+
+        subprocess.run([ROOT / "tools/own_environments", "true"], env=env, check=True)
+
+        assert (of_live.exists(), of_killed.exists()) == (True, False)
+    assert not of_live.exists()
 
 
 # What names a check of every kind to `make test-full-path`, whose pytest stage starts none of them here.

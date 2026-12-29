@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Usage: tools/own_environments <command>...
+#
+# Runs <command> with a uv cache that keeps the environments of the scripts it starts to itself, and exits with its status.
+# uv keeps one for each path a script is started by, and names no other place for them than its cache.
+# So UV_CACHE_DIR is a directory of links into the user's cache here, but for environments-v2, which holds links to the environments uv
+# keys by their packages alone.
+# It is <cache>-runs/<name>, on the cache's filesystem, since uv links an environment's files from the cache.
+# It goes with <command>, or, where this script was killed, as the next one starts.
+set -u
+case "${1:---}" in --*) sed -n '2,/^set -u/p' "$0" | sed 's/^# \{0,1\}//;$d'; [ "${1:-}" = --help ] && exit 0; exit 2 ;; esac
+given=${UV_CACHE_DIR:-$(uv cache dir)}
+mkdir -p "$given/archive-v0" "$given/environments-v2" || exit 1
+# The user's own cache, also where the one given is a run's.
+cache=$(dirname "$(realpath "$given/archive-v0")")
+runs=$cache-runs
+mkdir -p "$runs" || exit 1
+
+exec {starting}<"$runs"
+flock "$starting"
+for left in "$runs"/*/; do
+    [ -d "$left" ] && flock --nonblock "$left" rm -rf "$left"
+done
+own=$(mktemp -d "$runs/XXXXXX") || exit 1
+trap 'rm -rf "$own"' EXIT
+exec {held}<"$own"
+flock "$held"
+exec {starting}<&-
+
+mkdir "$own/environments-v2"
+find "$cache" -mindepth 1 -maxdepth 1 ! -name environments-v2 -exec ln -s -t "$own" {} +
+find "$cache/environments-v2" -mindepth 1 -maxdepth 1 ! -name '*-*' -exec ln -s -t "$own/environments-v2" {} +
+# Ended with this script, as an interrupted make ends it.
+UV_CACHE_DIR=$own setpriv --pdeathsig TERM "$@" {held}<&-
