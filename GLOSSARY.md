@@ -194,8 +194,9 @@ The workers of every machine that have not started yet, in the order they start.
 _In code_: `queue`
 _Avoid_: backlog, the queue where the merge queue (`mq`) could be meant
 
-**Keeper**:
+**Queue keeper**:
 The one machine that holds the order of the worker queue, where queue moves are made.
+_In code_: `keeper`
 _Avoid_: server, master, the queue's machine
 
 **Queue move**:

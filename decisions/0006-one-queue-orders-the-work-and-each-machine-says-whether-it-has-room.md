@@ -48,7 +48,7 @@ max ruled the first, the fifth and the seventh on 2026-12-28, and that work star
 
 - While pc is away, a move holds nothing back: three minutes after the laptop lost pc, a worker of its own that was held starts, and one that was to go first waits its turn.
 - While pc is away, each machine knows only its own workers. Two machines can then be asked for the same ticket, and each starts it.
-- A worker whose start was cut off waits until the machine it was to start on answers, though another has room.
+- A worker whose start was cut off waits until the machine it was to start on answers, though another has room, or until it is dropped on the machine it was asked for on.
 - Another machine cannot tell pc that room came free, so the queue asks each of them every 30 seconds while something waits.
 - A worker is started from the checkout it was asked for in, so a laptop has to be awake for its workers to start.
 - A worker started past the queue, with `--host`, is held only by its own name, since the queue does not know who asked for it.

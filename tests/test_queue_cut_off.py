@@ -12,7 +12,7 @@ import os
 import sys
 import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -29,7 +29,7 @@ hosts = queue.hosts
 PC, LAPTOP = "max@pc", "max@laptop"
 MACHINES = [{"name": "pc", "ssh": "pc", "queue": "/mx/bin/queue", "workers": [{"user": "agent"}]}, {"name": "laptop", "ssh": "laptop"}, {"name": "xmg19"}]
 TARGETS = {"agent@xmg19": "personal", "agent@pc": "personal", LAPTOP: None}  # each with its account
-ON = {PC: ("a", "b", "c"), LAPTOP: ("x", "y", "z")}  # the workers asked for on each
+ON = {PC: ("a", "b", "c"), LAPTOP: ("x", "y", "c")}  # the workers asked for on each, and one that is on both
 
 
 class Crash(Exception):
@@ -56,6 +56,8 @@ class Fleet:
         self.calls: list[str] = []  # what one machine ran on another
         self.fates: list[str] = []  # what becomes of the next starts, `runs` once they are used up
         self.losses: list[str] = []  # what becomes of the next calls to another machine
+        self.late: list[tuple[str, list[str], str]] = []  # the calls given up on that get there yet
+        self.meanwhile: list[str] = []  # the machines whose service looks during the next start
         self.told_to = False
         self.locked = False  # whether pc answers and reaches nobody, as with its ssh key locked
         self.stays_down = False  # whether a line lost in a start is down from then on
@@ -104,6 +106,10 @@ class Fleet:
             self.by_itself.append(item.name)
         ask, fate = (item.name, item.asked), self.fates.pop(0) if self.fates else "runs"
         self.now += 5
+        if self.meanwhile:
+            told_to, self.told_to = self.told_to, False
+            self.looks(self.meanwhile.pop())
+            self.told_to = told_to
         if not self.reaches(target):
             return queue.NO_SSH, "no line"
         if fate in ("runs", "the line is lost after", "the starter is gone after"):
@@ -128,18 +134,25 @@ class Fleet:
         there, loss = LAPTOP if "laptop" in to else PC, self.losses.pop(0) if self.losses else ""
         said = words[next(at for at, word in enumerate(words) if word.endswith("mx/bin/queue")) + 1:]
         self.calls.append(said[0])
-        if not self.reaches(there) or loss == "before":
+        if loss == "late":
+            self.late.append((there, said, given))
+        if not self.reaches(there) or loss in ("before", "late"):
             return queue.NO_SSH, ""
-        out, stdin = io.StringIO(), sys.stdin
+        code, out = self.runs_there(there, said, given)
+        return (queue.NO_SSH, "") if loss == "after" else (code, out)
+
+    def runs_there(self, there: str, said: list[str], given: str) -> tuple[int, str]:
+        command = {"told": lambda: queue.Told(), "start": lambda: queue.StartHere(said[1], float(said[3]), said[5]), "view": lambda: queue.View("--json" in said)}[said[0]]()
+        out, stdin, told_to = io.StringIO(), sys.stdin, self.told_to
         sys.stdin, self.told_to = io.StringIO(given), True
         try:
             with self.as_(there), contextlib.redirect_stdout(out):
-                queue.Told().run([]) if said[0] == "told" else queue.Order(said[1], float(said[3]), said[5]).run([])
+                command.run([])
         except Crash:
             return 1, ""
         finally:
-            sys.stdin, self.told_to = stdin, False
-        return (queue.NO_SSH, "") if loss == "after" else (0, out.getvalue())
+            sys.stdin, self.told_to = stdin, told_to
+        return 0, out.getvalue()
 
     # What a user or a service does on a machine.
 
@@ -177,9 +190,9 @@ def fleet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fleet:
 
 # --- whatever is lost, and when
 
-LOSS = st.sampled_from(["", "", "before", "after"])
+LOSS = st.sampled_from(["", "", "", "", "before", "after", "late"])
 # Weighted to the starts that got there though the starter cannot know: those are the ones that could be made twice.
-FATE = st.sampled_from(["the line is lost after", "the line is lost after", "the line is lost after", "the starter is gone after", "the line is lost, and it is still at it",
+FATE = st.sampled_from(["the line is lost after", "the line is lost after", "the line is lost after", "the starter is gone after", "the line is lost, and it is still at it", "the line is lost, and it is still at it",
                         "runs", "runs", "it is full", "it fails", "the line is lost before", "the starter is gone before"])
 
 
@@ -191,8 +204,9 @@ class LinesComeAndGo(RuleBasedStateMachine):
         self.scratch, self.patch = TemporaryDirectory(), pytest.MonkeyPatch()
         self.patch.setattr(queue, "DIR", Path(self.scratch.name) / "pc")
         self.fleet = Fleet(Path(self.scratch.name), self.patch)
-        self.asked: dict[tuple[str, float], str] = {}  # each worker asked for, and where
+        self.asked: set[tuple[str, float]] = set()
         self.dropped: set[tuple[str, float]] = set()
+        self.refused: set[tuple[str, float]] = set()  # those that left because one of their name waits or runs
 
     @rule(on=st.sampled_from([PC, LAPTOP]), which=st.integers(0, 2), loss=LOSS)
     def a_worker_is_asked_for(self, on: str, which: int, loss: str) -> None:
@@ -200,15 +214,33 @@ class LinesComeAndGo(RuleBasedStateMachine):
         self.fleet.losses = [loss]
         before = self.fleet.asks(on)
         self.fleet.add(on, ON[on][which])
-        self.asked |= dict.fromkeys(self.fleet.asks(on) - before, on)
-        if on == PC:  # its copies of the laptop's are none of its own
-            self.asked = {ask: LAPTOP if ask[0][-1] in ON[LAPTOP] else PC for ask in self.asked}
+        self.asked |= self.fleet.asks(on) - before
 
-    @rule(on=st.sampled_from([PC, LAPTOP]), losses=st.tuples(LOSS, LOSS), fates=st.tuples(FATE, FATE), stays_down=st.booleans())
-    def its_service_looks(self, on: str, losses: tuple[str, str], fates: tuple[str, str], stays_down: bool) -> None:
+    @rule(on=st.lists(st.sampled_from([PC, LAPTOP]), min_size=1, max_size=4), losses=st.tuples(LOSS, LOSS), fates=st.tuples(FATE, FATE, FATE), stays_down=st.booleans(),
+          meanwhile=st.sampled_from([[], [PC], [LAPTOP]]))
+    def the_services_look(self, on: list[str], losses: tuple[str, ...], fates: tuple[str, ...], stays_down: bool, meanwhile: list[str]) -> None:
+        self.fleet.losses, self.fleet.fates, self.fleet.stays_down, self.fleet.meanwhile = list(losses), list(fates), stays_down, [*meanwhile]
+        for one in on:
+            self.fleet.now += 1
+            self.fleet.looks(one)
+        self.fleet.meanwhile = []
+
+    @rule(fate=FATE, meanwhile=st.sampled_from([[], [PC], [LAPTOP]]))
+    def pc_looks_again_with_a_start_in_doubt(self, fate: str, meanwhile: list[str]) -> None:
+        self.fleet.cut()
+        self.fleet.full, self.fleet.locked, self.fleet.stays_down = set(), False, False
+        self.fleet.losses, self.fleet.fates, self.fleet.meanwhile = [], [fate], [*meanwhile]
+        for _ in range(2):
+            self.fleet.now += 1
+            self.fleet.looks(PC)
+        self.fleet.meanwhile = []
+
+    @precondition(lambda self: self.fleet.late)
+    @rule()
+    def a_call_given_up_on_gets_there(self) -> None:
         self.fleet.now += 1
-        self.fleet.losses, self.fleet.fates, self.fleet.stays_down = list(losses), list(fates), stays_down
-        self.fleet.looks(on)
+        self.fleet.losses, self.fleet.fates = [], []
+        self.fleet.runs_there(*self.fleet.late.pop(0))
 
     @rule(fate=FATE, stays_down=st.booleans())
     def the_laptop_is_cut_off_for_long(self, fate: str, stays_down: bool) -> None:
@@ -218,17 +250,14 @@ class LinesComeAndGo(RuleBasedStateMachine):
             self.fleet.looks(LAPTOP)
             self.fleet.now += 60
 
-    @rule(line=st.sampled_from([("pc", "laptop"), ("pc", "xmg19"), ("laptop", "xmg19")]))
-    def a_line_goes_or_comes(self, line: tuple[str, str]) -> None:
-        self.fleet.down ^= {frozenset(line)}
+    @rule(down=st.lists(st.sampled_from([("pc", "laptop"), ("pc", "xmg19"), ("laptop", "xmg19")]), max_size=2), locked=st.sampled_from([False, False, False, True]))
+    def lines_go_and_come(self, down: list[tuple[str, str]], locked: bool) -> None:
+        self.fleet.cut(*down)
+        self.fleet.locked = locked
 
-    @rule()
-    def pcs_key_is_locked_or_unlocked(self) -> None:
-        self.fleet.locked = not self.fleet.locked
-
-    @rule(where=st.sampled_from(sorted(TARGETS)))
-    def a_machine_fills_or_empties(self, where: str) -> None:
-        self.fleet.full ^= {where}
+    @rule(full=st.lists(st.sampled_from(sorted(TARGETS)), max_size=2))
+    def machines_fill_and_empty(self, full: list[str]) -> None:
+        self.fleet.full = set(full)
 
     @rule(seconds=st.sampled_from([10, 100, queue.ALONE, 5000]))
     def time_passes(self, seconds: float) -> None:
@@ -248,7 +277,7 @@ class LinesComeAndGo(RuleBasedStateMachine):
             self.fleet.begins(ask, target)
 
     @rule(move=st.sampled_from([lambda name: queue.First((name,)), lambda name: queue.Hold((name,), until="07:30"), lambda name: queue.Only((name,), on="pc"),
-                                lambda name: queue.Go((name,)), lambda name: queue.Drop(name)]), name=st.sampled_from("abcxyz"))
+                                lambda name: queue.Go((name,)), lambda name: queue.Drop(name)]), name=st.sampled_from("abcxy"))
     def pc_makes_a_move(self, move: object, name: str) -> None:
         before = self.fleet.asks(PC)
         with self.fleet.as_(PC), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), contextlib.suppress(SystemExit):
@@ -267,6 +296,8 @@ class LinesComeAndGo(RuleBasedStateMachine):
     def every_line_is_back(self) -> None:
         """What has not started stands in pc's one list, in the order it was asked for."""
         fleet = self.fleet
+        while fleet.late:
+            self.a_call_given_up_on_gets_there()
         fleet.down, fleet.losses, fleet.fates, fleet.locked = set(), [], [], False
         while fleet.spawning:
             fleet.begins(*fleet.spawning.pop(0))
@@ -274,7 +305,8 @@ class LinesComeAndGo(RuleBasedStateMachine):
         fleet.full = set(TARGETS)
         for on in (LAPTOP, PC, LAPTOP):
             fleet.looks(on)
-        left = {ask for ask in self.asked if not fleet.made[ask]} - self.dropped
+        self.none_has_started_twice()
+        left = {ask for ask in self.asked if not fleet.made[ask]} - self.dropped - self.refused
         assert left - fleet.failed <= fleet.asks(PC) <= left
         with fleet.as_(PC):
             state = queue.load()
@@ -284,6 +316,14 @@ class LinesComeAndGo(RuleBasedStateMachine):
     @invariant()
     def none_has_started_twice(self) -> None:
         assert not self.fleet.made or max(self.fleet.made.values()) == 1
+        ended = []
+        for on in (PC, LAPTOP):
+            with self.fleet.as_(on):
+                ended += queue.load().ended.items()
+        self.refused |= {(name, how.asked) for name, how in ended if "waits already" in how.said}
+        # A start cut off on a machine where another of its name began then, one given up among them, is taken for made.
+        self.refused |= {(name, how.asked) for name, how in ended if how.code == 0 and not self.fleet.made[name, how.asked]
+                         and any(other == name for other, _ in self.fleet.made)}
 
     def teardown(self) -> None:
         """At the end every line is back, there is room, and each worker still wanted starts."""
@@ -296,14 +336,14 @@ class LinesComeAndGo(RuleBasedStateMachine):
                 self.fleet.looks(PC)
             self.none_has_started_twice()
             for ask in self.asked:
-                assert self.fleet.made[ask] or ask in self.dropped | self.fleet.failed, f"{ask} never started"
+                assert self.fleet.made[ask] or ask in self.dropped | self.fleet.failed | self.refused, f"{ask} never started"
         finally:
             self.patch.undo()
             self.scratch.cleanup()
 
 
 TestNoWorkerStartsTwice = LinesComeAndGo.TestCase
-TestNoWorkerStartsTwice.settings = settings(max_examples=200, stateful_step_count=30, deadline=None)
+TestNoWorkerStartsTwice.settings = settings(max_examples=300, stateful_step_count=30, deadline=None)
 
 
 # --- a machine cut off
@@ -407,12 +447,11 @@ def test_a_start_whose_line_was_lost_lets_the_next_one_past(fleet: Fleet) -> Non
     for _ in range(6):
         fleet.looks(LAPTOP)
         fleet.now += queue.LOOK
-    fleet.fates = ["the line is lost after"]
+    fleet.fates, fleet.stays_down = ["the line is lost after"], True
     fleet.looks(LAPTOP)
-    fleet.cut(("laptop", "pc"), ("laptop", "xmg19"))
+    assert [(name, on) for name, on, _ in fleet.runs] == [("dispatch-lamp-x", "agent@xmg19"), ("dispatch-lamp-y", LAPTOP)]
+    assert fleet.why(LAPTOP) == {"x": "it may have started on agent@xmg19, which does not answer"}
     fleet.runs.clear()  # and it was over before the line came back
-    fleet.looks(LAPTOP)
-    assert fleet.why(LAPTOP).get("x", "").startswith("it may have started on agent@xmg19") or fleet.made.total() == 2
     fleet.cut()
     fleet.looks(LAPTOP)
     assert set(fleet.made.values()) == {1} and fleet.waits(LAPTOP) == []
@@ -510,15 +549,16 @@ def an_item(name: str, source: str, asked: float):
     return queue.Item(f"dispatch-lamp-{name}", asked, source, "/w", "", "personal", (), ("start",))
 
 
-def test_what_was_said_before_something_newer_changes_nothing() -> None:
+def test_an_end_told_of_late_undoes_no_drop_made_since() -> None:
     x = an_item("x", LAPTOP, 1000)
-    now, _ = queue.taken_in(queue.State(), LAPTOP, 1200, [], {x.name: queue.Ended(1100, 0, "lamp-x started", "agent@pc", asked=1000)})
-    assert queue.taken_in(now, LAPTOP, 1050, [x], {}) == (now, {})
+    dropped = queue.left(queue.State(waiting=(x,)), x.name, queue.Ended(1100, None, "lamp-x was taken out of the queue", asked=1000))
+    late, _ = queue.taken_in(dropped, LAPTOP, [], {x.name: queue.Ended(950, 0, "lamp-x started", asked=900)})
+    assert queue.taken_in(late, LAPTOP, [x], {}) == (dropped, {x.name: "lamp-x was taken out of the queue"})
 
 
 def test_the_end_of_a_laptops_worker_leaves_one_of_its_name_from_elsewhere_waiting() -> None:
     before = queue.State(waiting=(an_item("x", PC, 1000),))
-    assert queue.taken_in(before, LAPTOP, 1200, [], {"dispatch-lamp-x": queue.Ended(1100, 0, "lamp-x started", asked=900)}) == (before, {})
+    assert queue.taken_in(before, LAPTOP, [], {"dispatch-lamp-x": queue.Ended(1100, 0, "lamp-x started", asked=900)}) == (before, {})
 
 
 # --- what a reader sees
@@ -529,7 +569,7 @@ def test_the_view_on_a_machine_cut_off_shows_what_it_knows_and_when_pc_last_answ
         with fleet.as_(LAPTOP), contextlib.redirect_stdout(said := io.StringIO()):
             assert queue.View(as_json).run([]) == 0
         return said.getvalue()
-    clock = lambda at: time.strftime("%H:%M", time.localtime(at))  # noqa: E731
+    clock = lambda at: time.strftime("%H:%M", time.localtime(at))
     fleet.full = set(TARGETS)
     fleet.add(PC, "a")
     fleet.add(LAPTOP, "x")
@@ -545,19 +585,105 @@ def test_the_view_on_a_machine_cut_off_shows_what_it_knows_and_when_pc_last_answ
     assert f"last answered at {clock(answered)} on {time.strftime('%Y-%m-%d', time.localtime(answered))}; this" in view()
 
 
-def test_the_view_away_from_pc_is_pcs_while_it_answers(fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(queue, "say_to", lambda keeper: [])
-    monkeypatch.setattr(queue, "over_ssh", lambda to, words, *_: (0, '{"waiting": ["pc\'s"], "keeper": null}\n' if "--json" in words else "pc's list\n"))
+def test_the_view_away_from_pc_is_pcs_while_it_answers(fleet: Fleet) -> None:
+    def view(as_json: bool = False) -> str:
+        with fleet.as_(LAPTOP), contextlib.redirect_stdout(said := io.StringIO()):
+            assert queue.View(as_json).run([]) == 0
+        return said.getvalue()
+    fleet.full = set(TARGETS)
+    fleet.add(PC, "a")
+    fleet.cut(("laptop", "pc"))
+    fleet.now += 1
+    fleet.add(LAPTOP, "x")
+    fleet.cut()
+    lines = view().splitlines()
+    assert [line.split()[1] for line in lines if line.startswith(("  1 ", "  2 "))] == ["lamp-a", "lamp-x"], "what was asked for while it was away among them"
+    assert lines[-1] == f"pc, which keeps the order, last answered at {time.strftime('%H:%M', time.localtime(fleet.now))}"
+    said = json.loads(view(as_json=True))
+    assert [one["name"] for one in said["waiting"]] == ["dispatch-lamp-a", "dispatch-lamp-x"] and said["keeper"] == {"name": "pc", "answered": fleet.now, "alone": False}
+    fleet.losses = ["", "before"]
+    assert "lamp-x" in (own := view()) and "lamp-a" not in own, "gone in between, this machine's own"
+
+
+# --- a worker that left the laptop and waits on pc now
+
+
+@pytest.fixture
+def x_waits_on_pc(fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> Fleet:
+    """The laptop's x started, and another of its name was asked for on pc since. The command line of the laptop reaches pc."""
+    fleet.add(LAPTOP, "x")
+    fleet.looks(PC)
+    fleet.now += 60
+    fleet.full = set(TARGETS)
+    fleet.add(PC, "x")
+
+    def on_pc(keeper: object, args: list[str], quiet: bool = False) -> int:
+        if not fleet.reaches(PC):
+            return queue.NO_SSH
+        with fleet.as_(PC):
+            return queue.COMMANDS[args[0]](args[1], **({"deadline": 0} if args[0] == "wait" else {})).run([])
+    monkeypatch.setattr(queue, "there", on_pc)
+    monkeypatch.setattr(queue, "queue_machine", lambda: MACHINES[0])
+    return fleet
+
+
+def test_a_drop_or_a_wait_is_for_the_worker_that_waits_not_for_one_that_left_here(x_waits_on_pc: Fleet, in_process: Callable) -> None:
+    fleet = x_waits_on_pc
     with fleet.as_(LAPTOP):
-        with queue.changing() as change:
-            change.to(queue.State(line=queue.Line(answered=fleet.now)))
+        waited = in_process(queue.main, "wait", "x")
+        assert (waited.returncode, waited.stderr) == (5, "queue: lamp-x still waits\n")
+        fleet.cut(("laptop", "pc"))
+        assert in_process(queue.main, "wait", "x").stdout.startswith("lamp-x started on "), "all this machine can say"
+        assert in_process(queue.main, "drop", "x").returncode == queue.NO_SSH and fleet.waits(PC) == ["x"]
+        fleet.cut()
+        assert in_process(queue.main, "drop", "x").returncode == 0 and fleet.waits(PC) == []
+
+
+def test_one_that_waits_here_is_dropped_here_though_pc_is_away(x_waits_on_pc: Fleet, in_process: Callable) -> None:
+    fleet = x_waits_on_pc
+    fleet.cut(("laptop", "pc"))
+    fleet.add(LAPTOP, "y")
+    with fleet.as_(LAPTOP):
+        assert in_process(queue.main, "drop", "y").returncode == 0 and fleet.waits(LAPTOP) == []
+
+
+def test_one_whose_start_was_cut_off_can_be_given_up_where_it_was_asked_for(fleet: Fleet) -> None:
+    fleet.add(LAPTOP, "x")
+    fleet.full = {"agent@pc"}
+    fleet.fates, fleet.stays_down = ["the line is lost before"], True
+    fleet.looks(PC)
+    with fleet.as_(PC), contextlib.redirect_stderr(said := io.StringIO()):
+        assert queue.Drop("x").run([]) == 1 and said.getvalue() == "queue: x is starting\n"
+    with fleet.as_(LAPTOP):
+        with queue.starting_here(), contextlib.redirect_stderr(io.StringIO()):
+            assert queue.Drop("x").run([]) == 1, "a start still under way"
         with contextlib.redirect_stdout(said := io.StringIO()):
-            queue.View().run([])
-            queue.View(as_json=True).run([])
-    text, _, data = said.getvalue().partition("{")
-    assert text == f"pc's list\n\npc, which keeps the order, last answered at {time.strftime('%H:%M', time.localtime(fleet.now))}\n"
-    assert json.loads("{" + data) == {"waiting": ["pc's"], "keeper": {"name": "pc", "answered": fleet.now, "alone": False}}
-    monkeypatch.setattr(queue, "over_ssh", lambda *_: (queue.NO_SSH, ""))
-    with fleet.as_(LAPTOP), contextlib.redirect_stdout(said := io.StringIO()):
-        queue.View().run([])
-    assert "\nnothing waits to start\n" in said.getvalue(), "gone in between, this machine's own"
+            assert queue.Drop("x").run([]) == 0
+    assert said.getvalue() == "lamp-x may run on agent@xmg19 all the same\n" and fleet.waits(LAPTOP) == fleet.waits(PC) == []
+    assert fleet.add(LAPTOP, "x")[0] == 0
+
+
+# --- clocks, and machines no list names
+
+
+def test_a_clock_set_back_loses_nothing(fleet: Fleet) -> None:
+    fleet.full = set(TARGETS)
+    fleet.add(LAPTOP, "x")
+    fleet.now -= 3600
+    assert fleet.add(LAPTOP, "y")[0] == 0 and fleet.waits(PC) == ["y", "x"]
+    with fleet.as_(LAPTOP):
+        assert queue.Drop("x").run([]) == 0
+    assert fleet.waits(PC) == ["y"]
+
+
+def test_pc_says_that_it_cannot_reach_a_machine_no_list_names(fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its user takes no workers, so no reading says whether it answers: the start it was to make does."""
+    monkeypatch.delitem(TARGETS, LAPTOP)
+    fleet.add(LAPTOP, "x")
+    fleet.losses = ["before"]
+    fleet.looks(PC)
+    with fleet.as_(PC):
+        assert queue.load().deaf == (LAPTOP,)
+    fleet.looks(PC)
+    with fleet.as_(PC):
+        assert queue.load().deaf == () and fleet.runs[0][0] == "dispatch-lamp-x"
