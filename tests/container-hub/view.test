@@ -1336,6 +1336,23 @@ def minimized_pages_listed(w: World) -> None:
     v.keyboard.press("Control+Alt+Shift+W")
     settles("ctrl+alt+shift+w brings back the page minimized last, not the one minimized before it", (True, False),
             lambda: (other_id in w.docked(), w.ids["csv-import"] in w.docked()))
+    held, answers = [], False
+    intercept(v, "**/api/close", lambda route: route.continue_() if answers else held.append(route))
+    for first, last in ((other_id, third_id), (third_id, other_id)):
+        for view_id in (first, last):
+            w.focus_view(view_id)
+            v.keyboard.press("Control+Alt+w")
+            settles("a page minimized while the hub answers no close", False, lambda: view_id in w.docked())
+        w.hears(lambda: None)
+        v.keyboard.press("Control+Alt+Shift+W")
+        settles("...the one minimized last comes back first, the hub read since", (False, True), lambda: (first in w.docked(), last in w.docked()))
+        v.keyboard.press("Control+Alt+Shift+W")
+        settles("...then the one before it", True, lambda: first in w.docked())
+    answers = True
+    for route in held:
+        route.continue_()
+    w.written()
+    v.unroute("**/api/close")
     laid_out = w.docked()
     w.handed()
     w.focus_session()
@@ -3724,15 +3741,18 @@ def an_account_shown_draws_the_rail_once(w: World) -> None:
     """A click on an account's name stays quick, a read of the hub while it was hidden notwithstanding: the workspace
     mounts each of the account's pages, and tells of every one, but the rail is drawn once for the click."""
     v = w.view
+    gone = w.page("show/gone/index.html", "<h1>gone</h1>")
+    gone_id = w.opened(gone)
     work = "77777777-0000-4000-8000-000000000077"  # a second account, so that each account's name is a toggle
     w.registered(work, w.t0 - 307, account=".claude-work")
     w.opened(w.page("show/unit-7/index.html", "<h1>unit 7</h1>"), work)
     settles("an orchestrator under another account is on the rail", True, lambda: work in w.rail_units())
     account = v.evaluate(f"wc.state.units.find((u) => u.unit === {json.dumps(ORCHESTRATOR)}).account")
-    pages = lambda: v.evaluate(f"ws.views().filter((v) => v.params.group === {json.dumps(ORCHESTRATOR)}).length")
-    settles("the orchestrator's unit has several pages in the workspace", True, lambda: pages() >= 2)
+    shown = lambda: set(v.evaluate(f"ws.views().filter((v) => v.params.group === {json.dumps(ORCHESTRATOR)}).map((v) => v.id)"))
+    pages = lambda: len(shown())
+    settles("the orchestrator's unit has several pages in the workspace", True, lambda: pages() >= 3 and gone_id in shown())
     w.settle()  # those mounted in the same go are in too
-    before = pages()
+    shown_before, before = shown(), pages()
     click = """(account) => {
       const seen = new MutationObserver(() => {});
       seen.observe(document.getElementById("units"), { childList: true });
@@ -3747,15 +3767,56 @@ def an_account_shown_draws_the_rail_once(w: World) -> None:
     check("...every page of the unit back in the workspace before the click returned", before, pages())
 
     v.evaluate(click, account)
-    w.opened(w.page("show/while-hidden/index.html", "<h1>while hidden</h1>"), ORCHESTRATOR)
+    there = shown_before - {gone_id} | {w.opened(w.page("show/while-hidden/index.html", "<h1>while hidden</h1>"), ORCHESTRATOR)}
+    gone.unlink()
+    settles("a page deleted is gone from the hub", False, lambda: any(m["url"].endswith("/show/gone/index.html") for m in w.hub_view()["members"]))
     held = lambda: v.evaluate(f"wc.state.units.some((u) => u.unit === {json.dumps(ORCHESTRATOR)})")
     w.registered(work, time.time(), "idle", account=".claude-work")
     settles("a page opened in it while its account is hidden, and the hub read since", ("idle", False),
             lambda: (v.evaluate(f"wc.state.units.find((u) => u.unit === {json.dumps(work)}).state"), held()))
     intercept(v, "**/api/hub", lambda route: None)  # any later read of the index, which would find the page too, gets no answer
     v.evaluate(click, account)
-    settles("is in the workspace once the account is shown", before + 1, pages)
+    settles("is in the workspace once the account is shown, and one deleted meanwhile is not", there, shown)
     v.unroute_all()
+
+    # two sessions on another host, each of an account of its own: the second's state says that host was read
+    far, beside = session_id(0x61), session_id(0x62)
+    peer = fakes.Hub(w.scratch, "pc", "--url", "http://pc.invalid")
+    processes = []
+
+    def far_page(name: str, session: str) -> None:
+        fakes.request(peer.socket, "POST", "/api/open", {"target": str(fakes.page(peer.home / f"{name}.html", f"<h1>{name}</h1>")), "session": session})
+
+    try:
+        peer.start()
+        processes += [peer.running(far), peer.running(beside)]
+        entries = {(said := json.loads(entry.read_text()))["sessionId"]: (entry, said) for entry in (peer.home / ".claude/sessions").glob("*.json")}
+        entry, said = entries[beside]
+        entry.unlink()
+        work_entry = peer.home / ".claude-work/sessions" / entry.name
+        fakes.page(work_entry, json.dumps(said))
+        far_page("far", far)
+        far_page("beside", beside)
+        w.kill_hub()
+        w.hub_args += ["--host", "laptop", "--peer", f"pc={peer.socket}"]
+        w.start_hub()
+        v.reload()
+        far_unit = lambda session, what: v.evaluate(f"window.wc && (wc.state.units.find((u) => u.unit === {json.dumps(f'pc/{session}')})?.{what} ?? null)")
+        until(lambda: far_unit(beside, "account"), "the other host's sessions")
+        far_account = far_unit(far, "account")
+        far_pages = lambda: v.evaluate(f"ws.views().filter((v) => v.params.group === {json.dumps(f'pc/{far}')}).map((v) => v.params.url.split('/').pop())")
+        settles("the page of a session on another host is in the workspace", ["far.html"], far_pages)
+        v.evaluate(click, far_account)
+        far_page("far-meanwhile", far)
+        work_entry.write_text(json.dumps({**said, "status": "busy"}))
+        settles("a page opened there while the account is hidden, and that host read since", "busy", lambda: far_unit(beside, "state"))
+        v.evaluate(click, far_account)
+        settles("is in the workspace too once the account is shown", ["far-meanwhile.html", "far.html"], lambda: sorted(far_pages()))
+    finally:
+        for process in processes:
+            process.kill()
+        if peer.proc and peer.proc.poll() is None:
+            peer.stop()
 
 
 @scenario
@@ -3816,8 +3877,11 @@ def an_account_hidden(w: World) -> None:
     v.keyboard.down("Space")
     w.api("/api/open", {"target": str(w.page("notes/meanwhile.html", "meanwhile")), "session": ORCHESTRATOR})
     until(lambda: v.evaluate("wc.state.members.some((m) => m.url?.endsWith('meanwhile.html'))"), "the page opened while Space is down")
+    v.mouse.move(700, 300)
+    v.mouse.move(710, 310)
+    w.settle()
     v.keyboard.up("Space")
-    settles("...Space hides it again, also where the hub is read while it is down", False, lambda: work in w.rail_units())
+    settles("...Space hides it again, also where the hub is read and the mouse moved while it is down", False, lambda: work in w.rail_units())
 
 
 @scenario
@@ -4421,8 +4485,7 @@ def a_session_moved_to_another_profile(w: World) -> None:
         return answer
     processes = []
     try:
-        for peer in peers:
-            peer.start()
+        peers[0].start()
         processes.append(peers[0].running(at_work))
         entry = next((peers[0].home / ".claude/sessions").glob("*.json"))
         entry.write_text(json.dumps({**json.loads(entry.read_text()), "status": "busy"}))
@@ -4446,6 +4509,9 @@ def a_session_moved_to_another_profile(w: World) -> None:
         shoot = lambda name: shots and v.screenshot(path=f"{shots}/{name}.png", clip={**frame(), "height": 300})
         shoot("chip")
         settles("a click on it opens its host's profiles, then the hosts that answer, the ones it runs on marked",
+                ["profile", "claude*", "other", "pc", "host", "laptop*", "pc"], lambda: v.evaluate(MENU))
+        peers[1].start()
+        settles("...one that begins to answer with the menu open among them",
                 ["profile", "claude*", "other", "pc", "host", "laptop*", "pc", "xmg19"], lambda: v.evaluate(MENU))
         right = lambda what: v.evaluate(row_of(what, "querySelector('.right').textContent"))
         settles("...each profile with its week's usage and the time to its reset, as the rail shows it, the one used up in "
