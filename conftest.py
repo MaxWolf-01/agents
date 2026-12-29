@@ -16,10 +16,15 @@ from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
+import hypothesis
 import pytest
 
 import base_harness
 import browsing
+
+# An example that took long says how busy the machine is: Hypothesis would fail one that took 200 ms, and a test slow to draw its examples.
+hypothesis.settings.register_profile("mx", deadline=None, suppress_health_check=[hypothesis.HealthCheck.too_slow])
+hypothesis.settings.load_profile("mx")
 
 STARTED: list[str] = []
 """Each process this one started, with the lines of the repo that led to it. An audit hook fills it, so a process that
