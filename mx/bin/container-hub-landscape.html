@@ -1934,8 +1934,8 @@ async function start() {
   try {
     // with no view in its address the page opens at the one looked at last
     asked = words.size ? { ...Object.fromEntries(words), ...(words.has("show") && { show: words.get("show").split(",") }) } : (await known()).view;
+    live = await (await post("draw", {})).json(); // first, so a last drawing that an older page left unreadable is replaced
     await draw();
-    live = await (await post("draw", {})).json();
   } catch {
     live = { off: true };
   }

@@ -196,6 +196,13 @@ with sync_playwright() as pw:
     seen["an address opens what it holds"] = [late.locator("#picks .pill[aria-pressed=true]").inner_text(), late.locator("#side h2").inner_text()]
     (state / "landscape-names.json").unlink()
 
+    (state / "landscape.json").write_text('{"at": 1, "things": [{}]}')
+    os.utime(state / "landscape.json", (time.time() - 100,) * 2)
+    old = opened("/landscape")
+    counts(old, 10)
+    seen["a last drawing the page cannot read is replaced"] = True
+    errors.clear()  # what the page said of that one
+
     shades = {}
     for scheme in ("light", "dark"):
         phone = opened("/landscape", viewport={"width": 390, "height": 844}, color_scheme=scheme, has_touch=True, is_mobile=True)
@@ -272,6 +279,7 @@ def test_the_landscape_page(tmp_path: Path) -> None:
         "a view set over the hub shows on the open page": ["quiet", "Untouched"],
         "a drawing that fails says so and the last one stays": [10, 10, True],
         "an address opens what it holds": ["Untouched", "Keymap layers"],
+        "a last drawing the page cannot read is replaced": True,
         "light at 390 px runs off no side": 390,
         "dark at 390 px runs off no side": 390,
         "day and night differ": True,
