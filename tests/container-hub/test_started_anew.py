@@ -145,17 +145,16 @@ def test_one_bad_unit_in_the_kept_read_costs_only_that_unit(
     err = capsys.readouterr().err
     assert "starting from nothing" not in err and named in err
     with Reads(hub) as reads:
-        first = {u["unit"] for u in hub.units.hub_view()["units"]}
-    assert (first, reads) == ({ENDS, RESUMED, STAYS}, [])
+        first = hub.units.hub_view()["units"]
+    assert (first, reads) == (rail, [BLOCKED])
     with Reads(hub) as reads:
-        hub.units.read_hub()
-    assert BLOCKED in reads and len(set(reads)) == 2
-    assert {u["unit"] for u in hub.units.hub_view()["units"]} == {ENDS, RESUMED, BLOCKED, STAYS}
+        assert hub.units.hub_view()["units"] == rail
+    assert reads == []
     hub.units.read_anew()
     assert hub.units.hub_view()["units"] == rail
 
 
-def test_each_bad_unit_is_named_in_the_log_and_readable_before_read_anew(
+def test_each_bad_unit_is_named_in_the_log_and_read_before_the_first_answer(
         w: InProcess, rail: list[dict], capsys: pytest.CaptureFixture[str]) -> None:
     w.hub.kept.mark("pin", {"unit": STAYS, "place": 2})
     w.rail()
@@ -168,10 +167,22 @@ def test_each_bad_unit_is_named_in_the_log_and_readable_before_read_anew(
     assert "starting from nothing" not in err and ENDS in err and BLOCKED in err
     with Reads(hub) as reads:
         first = {u["unit"]: u for u in hub.units.hub_view()["units"]}
-    assert (set(first), first[STAYS]["pinned"]["place"], reads) == ({RESUMED, STAYS}, 2, [])
-    assert hub.units.unit_read(BLOCKED)["title"] == "dddd"
-    hub.units.read_hub()
-    assert {u["unit"] for u in hub.units.hub_view()["units"]} == {ENDS, RESUMED, BLOCKED, STAYS}
+    assert (set(first), sorted(reads)) == ({ENDS, RESUMED, BLOCKED, STAYS}, sorted([ENDS, BLOCKED]))
+    assert (first[STAYS]["pinned"]["place"], first[ENDS]["state"], first[BLOCKED]["title"]) == (2, "ended", "dddd")
+    with Reads(hub) as reads:
+        assert {u["unit"] for u in hub.units.hub_view()["units"]} == {ENDS, RESUMED, BLOCKED, STAYS}
+    assert reads == []
+
+
+def test_every_unit_bad_in_the_kept_read_reads_every_unit_first(
+        w: InProcess, rail: list[dict], capsys: pytest.CaptureFixture[str]) -> None:
+    rewrite_kept(w.hub.units.kept_read_file(), lambda held: [u.pop("context") for u in held["read"][0]["units"]])
+    hub = started(w)
+    err = capsys.readouterr().err
+    assert "starting from nothing" not in err and all(u["unit"] in err for u in rail)
+    with Reads(hub) as reads:
+        assert hub.units.hub_view()["units"] == rail
+    assert sorted(set(reads)) == sorted(u["unit"] for u in rail)
 
 
 def test_a_read_is_written_once_for_each_change(w: InProcess, rail: list[dict]) -> None:

@@ -361,8 +361,8 @@ class Units:
 
     def hub_read(self) -> tuple[dict, dict[str, str]]:
         """hub_view, and the digest of each unit's details (DETAIL) as kept with its view: at once, as the last read had
-        them, while units are left to read anew (stale)."""
-        if self.stale:
+        them, while units are left to read anew (stale), once any unit let go of at start has been read."""
+        if self.stale and self.last:
             return self.last
         with self.disk.reading:
             return self.read_hub()
@@ -425,7 +425,7 @@ class Units:
     def take_up(self, fd: int | None = None) -> None:
         """Start from what a hub before this one last read, handed on in `fd` (hand_on) or else kept, each session's unit as
         the registry has it now.
-        A unit that cannot be taken up is let go and read anew while the rest is used; a whole read that cannot be made into a rail, a torn file or other code's, is let go and everything read before the first answer."""
+        A unit that cannot be taken up is let go and read before the first answer while the rest is served as kept; a whole read that cannot be made into a rail, a torn file or other code's, is let go and everything read before the first answer."""
         try:
             if fd is None:
                 last = self.last_kept()
@@ -440,13 +440,14 @@ class Units:
             if not (isinstance(view, dict) and isinstance(details, dict) and isinstance(view["units"], list)
                     and isinstance(before, dict) and isinstance(at, (int, float)) and not isinstance(at, bool)):
                 raise TypeError("malformed kept read")
-            row_digests = {}
+            row_digests, dropped = {}, False
             for i, unit in enumerate(view["units"]):
                 try:
                     taken = self.take_up_unit(unit, details, live, before, at)
                 except Exception as e:
                     name = unit["unit"] if isinstance(unit, dict) and isinstance(unit.get("unit"), str) and unit["unit"] else f"#{i}"
                     print(f"letting go of kept unit {name}: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+                    dropped = True
                     continue
                 if taken is None:
                     continue
@@ -464,7 +465,7 @@ class Units:
         except Exception as e:  # any shape another version's code may give it
             self.row_digests.clear()
             return print(f"starting from nothing: what the hub last read is not to be read ({type(e).__name__}: {e})", file=sys.stderr, flush=True)
-        self.last, self.last_from = (view, details), (at, live)
+        self.last, self.last_from = None if dropped else (view, details), (at, live)
         self.common["live"] = live
         self.rows.update(rows)
         running = {key for key, (row, _) in rows.items() if row["session"] in live}
@@ -609,10 +610,13 @@ class Units:
             self.stale.pop(key)
         if part := bool(self.stale):
             self.stale.update(dict.fromkeys((moved if heard is None else again) & self.stale.keys(), AHEAD))
-            anew = next((k for k, how in list(self.stale.items()) if how == AHEAD), next(iter(self.stale)))
-            if self.stale[anew] == AHEAD:
-                self.stale[anew] = ASKED
-            again = again - self.stale.keys() | {anew}
+            if self.last is None:
+                again = again - self.stale.keys()
+            else:
+                anew = next((k for k, how in list(self.stale.items()) if how == AHEAD), next(iter(self.stale)))
+                if self.stale[anew] == AHEAD:
+                    self.stale[anew] = ASKED
+                again = again - self.stale.keys() | {anew}
             self.disk.watch.reads += 1
         self.disk.looking.unanswered = False
         units, details = [], {}
