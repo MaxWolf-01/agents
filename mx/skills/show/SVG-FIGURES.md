@@ -1,7 +1,7 @@
 # Hand-authored SVG figures
 
 A figure whose coordinates you place yourself: one self-contained HTML file, inline SVG and CSS with the house's fonts and tokens put in by `house-css`, no build step, and JS only for the scheme button.
-Worth its effort under ~9 nodes, where the picture *is* the artifact; above that, Mermaid solves the layout for you ([`mermaid/SKILL.md`](mermaid/SKILL.md)).
+Worth its effort under ~9 nodes, where the picture *is* the artifact, and usually not above, where Mermaid solves the layout for you ([`mermaid/SKILL.md`](mermaid/SKILL.md)).
 **A chart**, anything where the reader compares quantities (bar, line, scatter, heatmap, stat tile, dashboard), is `dataviz`'s, painted as [`house-style/PARTS.md`](house-style/PARTS.md) says.
 
 The **mechanics** below are properties of the medium and hold for any hand-placed SVG, a deliberately strange one included.
@@ -44,7 +44,7 @@ The exception is geometry that carries meaning: in a radial layout, the spokes i
 
 **Text is placed by measurement, never by eye.** Every text block sits one inset from its box on every side, on baselines at fixed offsets from the box top, the same in every node; the skin gives the numbers. Compute a label's width before placing it (≈0.6em per character in the mono; measure the serif with a hidden span) and check it against its space. An arrow label is centred on its segment, 8px above the line, ≥4px clear of both boxes; a segment too short for its label is widened, never the label pushed onto a box.
 
-**Budget the figure before drawing it.** Past around 9 nodes and 12 connectors, draw two figures, an overview and a detail. Type-specific ceilings bite earlier: 5 sequence lifelines, 5 swimlane lanes, 6 layers, 3 venn circles, 4 tree or org-chart levels, 5 radar axes.
+**Budget the figure before drawing it.** Past around 9 nodes and 12 connectors, draw two figures, an overview and a detail, or leave the layout to Mermaid where it has to stay one. Type-specific ceilings bite earlier: 5 sequence lifelines, 5 swimlane lanes, 6 layers, 3 venn circles, 4 tree or org-chart levels, 5 radar axes.
 
 **Lint the render, then look at it, before showing anyone.** `render-lint figure.html --crops /tmp/lint` writes a PNG per finding, so a 5px overflow that a page-sized screenshot hides is plain in its crop. Then Read the whole figure for what the lint does not measure (boxes that overlap, a line through a label, a label swallowed by a box) and what no geometry judges (rhythm, weight, dead space, whether it explains the thing), and expect to go round two or three times:
 

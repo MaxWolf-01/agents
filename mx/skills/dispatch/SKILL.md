@@ -29,7 +29,7 @@ A ticket without them is dispatched from the checkout you are in, on the branch 
   2. Tick the acceptance criteria the build meets, in the ticket file.
   3. `dispatch review <slug>`, and the build waits in `review`. No merge runs while the user is in a review of this work with you.
   4. Land it (below), a child ticket as TREE.md says.
-- **Neither, or `gone`** → `dispatch ctl log <slug>` shows how it ended, `dispatch peek <slug>` where that log is silent; where neither explains it, report the cause as unknown. `dispatch ctl resume` it once what blocked it (a permission denial, a spent usage limit) is cleared, a `gone` one with `--because cut-off`.
+- **Neither, or `gone`** → `dispatch ctl log <slug>` shows how it ended, `dispatch peek <slug>` where that log is silent; where neither explains it, report the cause as unknown. `dispatch ctl resume … --because cut-off` it, or `--because unblocked` where something stopped it (a permission denial, a spent usage limit), once that is cleared.
 - **Unrecoverable** (wedged, or the resume finds no session id or no conversation) → `dispatch fetch <slug>` while its host still holds the round, reset the ticket to `open` and `dispatch ctl cleanup <slug>`; the next spawn, `--because cut-off`, starts on the ticket branches as they stand here.
 - **`locked`** → unlock the host as the line says, then probe again.
 
@@ -84,7 +84,7 @@ For each ticket in the wave:
 4. `dispatch ctl [--account <name>] [--needs <capability>]... spawn <slug> <model> --effort <level> [--kind <kind>] [--because <why>] [--cpu-weight <n>]`, model and effort always given. It hands the worker to the queue and returns; the worker starts from this checkout once a machine has room, so keep this branch out here until then (`queue` shows what it waits for).
    - `--needs`, one per capability the ticket needs, read against the hosts' records (`hosts <user@host>`). One no host has is a question to raise now, before a worker meets it as a blocker.
    - `--kind` where the ticket is not for making something: `understand` for research, `check` for a close-out review.
-   - `--because` wherever the ticket had a round before (`model-runs --help` lists the reasons).
+   - `--because` wherever the ticket had a round before, and at every resume (`model-runs --help` lists the reasons).
    - `--account`, the project's `DISPATCH_ACCOUNT`, where its work is not the personal account's.
    - `--cpu-weight` for a time-critical ticket.
    - `--host`, which goes past the queue, only when you know something the records don't, or when the queue's machine is away. A laptop that suspends kills every worker on it; on a host with no record, assume only what you have verified.

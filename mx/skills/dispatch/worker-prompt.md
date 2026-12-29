@@ -44,6 +44,7 @@ Anchor each by its path from your worktree root, a listed repo beside it by the 
 ```
 
 Number the ids your report defines on from the highest your context shows the ticket carrying.
+Name another ticket's id with its slug, `<slug> D2`: a bare one reads as your own ticket's, and the import may renumber it.
 A call you reverse later gets a fresh id superseding the old bullet.
 When you answer the user's review comments, open that round's comment with `Addressed: C1, C4`, naming them as the page shows them: that line, at the start of a line and in exactly that form, is what marks them resolved.
 

@@ -47,7 +47,7 @@ A process of several parts can grow its figure as the reader goes: each step red
 
 A concept figure or a concept diff is one of two files, by how the picture is made:
 
-- **A diagram whose layout Pele solves**: one Mermaid source and its SVG beside it, `<name>.mmd` and `<name>.svg`, named for what they show, both committed. Opened on its own it draws in Pele's default colours, so the both-schemes rule does not reach it.
+- **A diagram whose layout Pele solves** ([`mermaid/SKILL.md`](mermaid/SKILL.md)): one Mermaid source and its SVG beside it, `<name>.mmd` and `<name>.svg`, named for what they show, both committed. Opened on its own it draws in Pele's default colours, so the both-schemes rule does not reach it.
 - **A picture whose coordinates you place yourself**: one self-contained HTML file ([`SVG-FIGURES.md`](SVG-FIGURES.md)), which draws itself in either scheme. A figure heading for a document wants this shape, since the document needs both schemes.
 
 Regenerate the render whenever the decision moves; a PNG for embedding is rendered on demand and stays untracked beside its source.
@@ -55,7 +55,6 @@ Several figures, or a diagram beside its sample instance, go on one page (`index
 
 ## Media craft
 
-- **Diagram**: Mermaid ([`mermaid/SKILL.md`](mermaid/SKILL.md)) when the layout should be solved for you; a hand-placed SVG ([`SVG-FIGURES.md`](SVG-FIGURES.md)) when the figure is the artifact and deserves the control.
 - **State diagram**: each state is labelled as the reader sees it ("Waiting for a free slot") and each arrow as what happens ("the worker's turn ends"); code names (`slot_wait`, `exit 3`) stay in the code.
 - **Struktogramm**: a procedure whose loops and branches are what the reader has to see ([`struktogramm/SKILL.md`](struktogramm/SKILL.md)).
 - **Comparison**: a code diff (`diffview`), a table, two rendered variants side by side, or a blind test (`blind-test`, `/mx:grilling`) when the reader is to choose between them by taste.
