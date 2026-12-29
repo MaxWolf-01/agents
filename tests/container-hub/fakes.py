@@ -28,7 +28,7 @@ import weakref
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, cached_property
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -556,6 +556,12 @@ exit 1
         path = self.home / ".claude" / "sessions" / f"{file or session[:8]}.json"  # named by the pid there; any name reads alike
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(entry))
+
+    @cached_property
+    def outside_tmux(self) -> int:
+        """The pid of a process no pane started, wherever this test runs. It ends with the test, which holds its stdin."""
+        self.stray = subprocess.Popen(["cat"], stdin=subprocess.PIPE, env=self.env)
+        return self.stray.pid
 
     def ended(self, session: str, **extra) -> None:
         """The session's registry file names a process that has exited."""

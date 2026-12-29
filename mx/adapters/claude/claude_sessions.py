@@ -60,8 +60,8 @@ def seconds(milliseconds: object) -> float | None:
 
 
 def pane_of(entry: dict) -> str | None:
-    """The pane in the entry's `<session>:@<window>.%<pane>`; None where it names none, as of a session outside tmux, and
-    of some that started in a pane while many others did (2.1.358)."""
+    """The pane in the entry's `<session>:@<window>.%<pane>`; None where it names none: the session is
+    outside tmux, or Claude Code left the pane out, as 2.1.358 does for some of many sessions started at once."""
     return m[0] if (m := re.search(r"%\d+$", entry.get("tmux") or "")) else None
 
 

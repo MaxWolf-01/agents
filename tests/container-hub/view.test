@@ -638,7 +638,7 @@ class Pane:
         self.w.registered(ANSWERING, self.w.t0 - 301, status, pid=self.pid, started=self.started, tmux=self.target, **extra)
 
     def in_no_pane(self) -> None:
-        self.w.registered(ANSWERING, self.w.t0 - 301, pid=self.pid, started=self.started)
+        self.w.registered(ANSWERING, self.w.t0 - 301, pid=self.w.outside_tmux, started=None)
 
     def says(self):
         return self.w.view.evaluate(f"(b => b && [b.dataset.state, b.querySelector('.how').textContent])({BOX})")

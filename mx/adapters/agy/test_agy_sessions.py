@@ -257,18 +257,21 @@ def test_a_payload_no_agy_hands_over_starts_no_session(home: Path, monkeypatch: 
 
 
 @pytest.mark.starts_process
-def test_a_session_is_listed_beside_a_claude_code_one_and_takes_no_message(home: Path, start: Callable[..., Agy], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_session_is_listed_beside_a_claude_code_one_and_takes_no_message(
+        home: Path, start: Callable[..., Agy], monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> None:
     """Its tmux pane is read off its process, which agy's registry leaves out."""
     registry = home / ".claude" / "sessions"
     registry.mkdir(parents=True)
-    (registry / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": SECOND, "name": "agents-46", "status": "idle", "cwd": "/srv/ledger", "tmux": "ledger:@3.%17"}))
+    outside = subprocess.Popen(["cat"], stdin=subprocess.PIPE, env={"PATH": os.environ["PATH"]})
+    request.addfinalizer(lambda: outside.communicate())
+    (registry / f"{outside.pid}.json").write_text(json.dumps({"pid": outside.pid, "sessionId": SECOND, "name": "agents-46", "status": "idle", "cwd": "/srv/ledger"}))
     monkeypatch.setenv("TMUX", "/tmp/tmux,1,0")
     monkeypatch.setenv("TMUX_PANE", "%21")
     agy = start(apart=True)
     agy.hook("PreInvocation")
     sessions = HERE.parent / "sessions"
     claude, other = json.loads(forked.run([sessions, "list"], check=True).stdout)
-    assert (claude["harness"], claude["id"], claude["pane"]) == ("claude", SECOND, "%17")
+    assert (claude["harness"], claude["id"], claude["pane"]) == ("claude", SECOND, None)
     assert other == {"session": None, "code": None, "names": [], "ids": [], "harness": "agy", "id": FIRST, "name": "", "state": "busy", "cwd": str(home / "lamp"), "pid": agy.pid, "pane": "%21", "background": False, "status": None}
     told = forked.run([sessions, "tell", "--pid", str(agy.pid), "--sender", "hypervisor"], input="hi")
     assert (told.returncode, told.stderr) == (1, f"{FIRST} cannot be messaged: agy tells the way in to the session's own commands alone\n")
