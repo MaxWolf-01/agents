@@ -256,7 +256,10 @@ let changes = 0
 const persist = () => {
   changes++
   // a save replaces all the hub keeps, so one made without having read that would lose it
-  if (hub && !readable) return say("not kept: what you staged before could not be read. Reload the page to stage on top of it")
+  if (hub && !readable) {
+    say("not kept: what you staged before could not be read. Reload the page to stage on top of it")
+    return Promise.resolve(false)
+  }
   const doc = JSON.parse(JSON.stringify(state))
   if (!hub) {
     try { localStorage.setItem(STAGED, JSON.stringify(doc)) } catch (e) { say(`not kept: this browser's storage refused it (${e.name})`); return Promise.resolve(false) }
