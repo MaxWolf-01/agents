@@ -1,5 +1,5 @@
 """A tracker's ticket files as data, and the rules each is held to: what every command of `tracker.py`
-reads, and `kept_read.py`, which imports no tyro: loading it takes longer than that read does.
+reads, and `tracker_data.py`, which imports no tyro: loading it takes longer than that read does.
 """
 
 from __future__ import annotations

@@ -57,7 +57,7 @@ import tyro
 from tyro.extras import SubcommandApp
 
 from agent_repo import TICKETS, main_checkout  # beside this script
-import kept_read  # `data` over the whole tracker, beside this script
+import tracker_data  # `data` over the whole tracker, beside this script
 import in_step  # two main checkouts of a repo kept in step through git, beside this script
 from history import Merge, Repo, commit_of, merge_base, merges, reached  # beside this script
 from ticket_files import (  # beside this script
@@ -203,9 +203,7 @@ def data(source: Annotated[str, tyro.conf.Positional] = "", called: str = "") ->
     A ticket on stdin is read alone: its own text is held to every rule, and the references it
     makes to other tickets are nobody's to resolve, since the tracker it came from is not here.
 
-    The whole tracker is read on from the last such read, whose answer stays in the agent repo's git
-    directory as `tracker-data`: only the tickets that changed since are read again. The file can be
-    deleted at any time.
+    The whole tracker is read on from the last such read (`tracker_data.py`), kept as `tracker-data` in the agent repo's git directory.
 
     Args:
         source: a slug, a ticket file, or `-` for one on stdin; the whole tracker when absent.
@@ -223,7 +221,7 @@ def data(source: Annotated[str, tyro.conf.Positional] = "", called: str = "") ->
         printed(tracker, [ticket])
         return 0
     if not source:
-        return kept_read.print_data()
+        return tracker_data.print_data()
     tracker = here()
     ticket = tracker.found(source)
     # a retired ticket was held to every rule when it was committed, against the tracker it was in

@@ -99,11 +99,15 @@ def taken_out() -> tuple[InMemory, Asked]:
 
 
 def moved_away() -> tuple[InMemory, Asked]:
-    """`src/lamp` leaves `v1`'s history under another name, which git would call a rename."""
+    """After `v1`, `src/lamp` leaves under another name, which git would call a rename. The side `origin/main` merges into it
+    files `src/deep/warm` and takes it out, so both sides of that merge lack it."""
     repo = InMemory()
     repo.tips["refs/tags/v1"] = first = repo.commit("first", files={"src/lamp": "warm\n"})
     repo.tips["refs/heads/main"] = repo.commit("moved", first, files={"src/lamp": None, "src/deep/lamp": "warm\n"}, at=1)
-    return repo, [("v1", "refs/heads/main", "v1"), ("refs/heads/main", "v1", "v1")]
+    here, filed = repo.tips["refs/heads/main"], repo.commit("filed", first, files={"src/deep/warm": "lit\n"}, at=2)
+    out = repo.commit("out", filed, files={"src/deep/warm": None}, at=3)
+    repo.tips["refs/remotes/origin/main"] = repo.commit("merge", here, out, at=4)
+    return repo, [("refs/heads/main", "origin/main", "v1"), ("v1", "refs/heads/main", "v1"), ("refs/heads/main", "v1", "v1")]
 
 
 @functools.cache  # each example's repo stands still

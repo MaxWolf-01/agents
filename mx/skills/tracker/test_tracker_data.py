@@ -1,21 +1,21 @@
-"""Checks for `tracker data` over a whole tracker, read on from what the last read kept. Run: pytest test_kept_read.py
+"""Checks for `tracker data` over a whole tracker, read on from what the last read kept. Run: pytest test_tracker_data.py
 
 The oracle is a read of every ticket (`read_whole`): each file parsed, held to every rule and printed as JSON, with nothing kept.
 """
 
 import json
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from hypothesis import given, settings, strategies as st
+from hypothesis import example, given, settings, strategies as st
 
-import kept_read
+import tracker_data
 import ticket_files
 from history import commit_of
-from kept_read import Kept, data_of, keep, loaded, read_again
+from tracker_data import Kept, data_of, keep, loaded, read_again
 from project_checks import Project, commit, ticket_text
 from ticket_files import Refused, Tracker, as_data, refusals_of
 
@@ -46,16 +46,33 @@ def read_on(project: Project, before: Kept) -> tuple[str, Kept]:
 # ---- what happens to a tracker between two reads ----------------------------
 
 
+def held(project: Project) -> list[str]:
+    return [path.stem for path in sorted(project.texts)]
+
+
+def file(project: Project, slug: str) -> Path:
+    return project.tickets / f"{slug}.md"
+
+
 @st.composite
 def written(draw: st.DrawFn) -> Callable[[Project], None]:
-    """A ticket filed or edited, whatever it names there or not."""
-    slug, other = draw(st.sampled_from(SLUGS)), st.sampled_from(SLUGS)
-    meta = {"status": draw(st.sampled_from(["open", "done", "done"])), "parent": draw(st.none() | other),
-            "blocked-by": f"[{', '.join(draw(st.lists(other, max_size=2)))}]"}
-    body = "".join(f"- P{n} It holds.\n" for n in draw(st.sets(st.integers(1, 2))))
-    cites = "".join(f"- [ ] `{one}#P1` holds.\n" for one in draw(st.lists(other, max_size=1)))
-    text = ticket_text(slug, f"## Properties\n\n{body}\n## Acceptance criteria\n\n{cites}", **meta)
-    return lambda project: project.texts.update({project.tickets / f"{slug}.md": text})
+    """A ticket filed or edited, which names tickets the tracker holds or has retired, and now and then one it never held."""
+    slug, status = draw(st.sampled_from(SLUGS)), draw(st.sampled_from(["open", "claimed"]))
+    parent, blocker, cited = (draw(st.none() | st.integers(0, 11)) for _ in range(3))
+    stated, dangling = draw(st.sets(st.integers(1, 2))), draw(st.integers(0, 9)) == 0
+
+    def write(project: Project) -> None:
+        def one_of(names: Iterable[str], n: int | None) -> str | None:
+            others = [name for name in names if name != slug]
+            return None if n is None else "nowhere" if dangling else others[n % len(others)] if others else None
+
+        here = held(project)
+        gone = [name for name in SLUGS if name not in here and project.tracker.retired(name)]
+        blocking, citing = one_of(gone or here, blocker), one_of([name for name in here if "- P1 " in project.text(name)], cited)
+        project.ticket(slug, "## Properties\n\n" + "".join(f"- P{n} It holds.\n" for n in stated)
+                       + (f"\n## Acceptance criteria\n\n- [ ] `{citing}#P1` holds.\n" if citing else ""),
+                       status=status, parent=one_of(here, parent), **{"blocked-by": blocking and f"[{blocking}]"})
+    return write
 
 
 @st.composite
@@ -63,19 +80,21 @@ def renamed(draw: st.DrawFn) -> Callable[[Project], None]:
     old, new = draw(st.permutations(SLUGS))[:2]
 
     def move(project: Project) -> None:
-        if (text := project.texts.pop(project.tickets / f"{old}.md", None)) is not None:
-            project.texts[project.tickets / f"{new}.md"] = text
+        if file(project, old) in project.texts:
+            project.texts[file(project, new)] = project.texts.pop(file(project, old))
     return move
 
 
 @st.composite
 def removed(draw: st.DrawFn) -> Callable[[Project], None]:
-    slug, also_committed = draw(st.sampled_from(SLUGS)), draw(st.booleans())
+    """A ticket's file deleted, and by one draw in two in a commit, after one that held it: as done, retired."""
+    slug, status, also_committed = draw(st.sampled_from(SLUGS)), draw(st.sampled_from(["open", "done", "done"])), draw(st.booleans())
 
     def remove(project: Project) -> None:
         if also_committed:
+            project.ticket(slug, status=status)
             project.committed()
-        project.texts.pop(project.tickets / f"{slug}.md", None)
+        project.texts.pop(file(project, slug), None)
         if also_committed:
             project.committed()
     return remove
@@ -91,16 +110,35 @@ def merged_in(project: Project) -> None:
     agent.tips["refs/heads/main"] = agent.commit("merge", here, out, at=len(agent.graph) + 2)
 
 
+def brought_in(project: Project) -> None:
+    """What the other machine committed, merged into the checkout: `lamp-ui` claimed there."""
+    agent, text = project.agent, ticket_text("lamp-ui", "## Properties\n\n- P1 It holds.\n", status="claimed")
+    here = project.committed()
+    theirs = agent.commit("claimed", next(iter(agent.graph)), files={"tickets/lamp-ui.md": text}, at=len(agent.graph))
+    agent.tips["refs/heads/main"] = agent.commit("merge", here, theirs, files={"tickets/lamp-ui.md": text}, at=len(agent.graph))
+    project.texts[file(project, "lamp-ui")] = text
+
+
 def reset(project: Project) -> None:
     """The agent repo's branch put back to its first commit."""
     project.agent.tips["refs/heads/main"] = next(iter(project.agent.graph))
 
 
-HAPPENED = st.one_of(written(), written(), renamed(), removed(), removed(), st.just(Project.committed), st.just(merged_in), st.just(reset))
+def retired_in_another_history(project: Project) -> None:
+    """The agent repo's branch rewritten, `map-columns` filed and retired in it by other commits."""
+    reset(project)
+    commit(project.agent, "filed there", {"tickets/map-columns.md": ticket_text("map-columns", status="done")})
+    commit(project.agent, "retired there", {"tickets/map-columns.md": None})
+
+
+HAPPENED = st.one_of(written(), written(), renamed(), removed(), removed(), st.just(Project.committed), st.just(merged_in), st.just(brought_in), st.just(reset))
 
 
 @given(happened=st.lists(HAPPENED, min_size=1, max_size=12))
 @settings(max_examples=300, deadline=None)
+@example(happened=[Project.committed])
+@example(happened=[lambda lamp: lamp.ticket("lamp-ui"), lambda lamp: lamp.ticket("one-flow", parent="lamp-ui"),
+                   lambda lamp: lamp.ticket("lamp-ui", parent="one-flow")]).via("a cycle, closed by one edit")
 def test_a_read_on_from_the_last_prints_and_refuses_what_a_read_of_every_ticket_does(happened: list[Callable[[Project], object]]) -> None:
     project, before = Project(), Kept()
     for step in happened:
@@ -120,7 +158,7 @@ def waiting(lamp: Project) -> tuple[Project, Kept]:
     lamp.retire()
     lamp.ticket("lamp-ui", "## Properties\n\n- P1 It holds.\n")
     lamp.ticket("one-flow", "## Acceptance criteria\n\n- [ ] `lamp-ui#P1` holds.\n", **{"blocked-by": "[map-columns]"})
-    lamp.ticket("warm-preset")
+    lamp.ticket("warm-preset", "Größe\u2028\U0001f4a1")
     return lamp, read_on(lamp, Kept())[1]
 
 
@@ -133,7 +171,7 @@ def read_again_after(change: Callable[[Project], object], project: Project, befo
     """The tickets whose files are read once `change` is made."""
     change(project)
     files: list[str] = []
-    monkeypatch.setattr(kept_read, "read", lambda path, text: files.append(path.stem) or ticket_files.read(path, text))
+    monkeypatch.setattr(tracker_data, "read", lambda path, text: files.append(path.stem) or ticket_files.read(path, text))
     read_on(project, before)
     return files
 
@@ -143,12 +181,13 @@ def read_again_after(change: Callable[[Project], object], project: Project, befo
     (lambda lamp: lamp.ticket("warm-preset", status="claimed"), ["warm-preset"]),
     (lambda lamp: lamp.committed("a commit that takes nothing out"), []),
     (lambda lamp: lamp.ticket("lamp-ui", "## Properties\n\n- P1 It holds.\n", status="claimed"), ["lamp-ui"]),
-    (lambda lamp: lamp.ticket("lamp-ui", "## Properties\n\n- P2 It holds.\n"), ["lamp-ui", "one-flow"]),
+    (lambda lamp: lamp.ticket("lamp-ui", "## Properties\n\n- P1 It holds.\n- P2 It holds.\n"), ["lamp-ui", "one-flow"]),
     (merged_in, []),
-    (reset, ["one-flow"]),
-], ids=["nothing", "a ticket", "a commit", "a cited ticket", "a cited property", "a merge", "a reset"])
+    (brought_in, ["lamp-ui"]),
+    (retired_in_another_history, ["one-flow"]),
+], ids=["nothing", "a ticket", "a commit", "a cited ticket", "a cited property", "a merge that leaves every ticket as it was", "a ticket a merge brought", "history rewritten"])
 def test_only_what_changed_and_what_rests_on_it_is_read_again(waiting: tuple[Project, Kept], change: Callable, files: list[str], monkeypatch) -> None:
-    assert read_again_after(change, *waiting, monkeypatch) == files
+    assert sorted(read_again_after(change, *waiting, monkeypatch)) == files
 
 
 def test_a_blocker_taken_out_again_while_open_is_no_retired_one_any_more(waiting: tuple[Project, Kept]) -> None:
@@ -164,17 +203,18 @@ def test_a_blocker_taken_out_again_while_open_is_no_retired_one_any_more(waiting
 
 def test_a_read_kept_in_a_file_comes_back_for_the_same_reader_alone(waiting: tuple[Project, Kept], tmp_path: Path) -> None:
     lamp, kept = waiting
-    file, by = tmp_path / "tracker-data", kept_read.reader(lamp.tracker)
-    assert loaded(file, by) == Kept(), "nothing was kept yet"
-    keep(file, by, kept)
-    assert data_of(lamp.tickets, loaded(file, by).entries) == read_whole(lamp) and loaded(file, by) == kept
+    at, by = tmp_path / "tracker-data", tracker_data.reader(lamp.tracker)
+    assert loaded(at, by) == Kept(), "nothing was kept yet"
+    keep(at, by, kept)
+    assert data_of(lamp.tickets, loaded(at, by).entries) == read_whole(lamp) and loaded(at, by) == kept
+    assert loaded(at, tracker_data.reader(replace(lamp.tracker, root=Path("/elsewhere")))) == Kept(), "another tracker"
     lamp.lists("Backend", "../backend")
-    assert loaded(file, kept_read.reader(lamp.tracker)) == Kept(), "another repo list"
-    whole = file.read_text()
+    assert loaded(at, tracker_data.reader(lamp.tracker)) == Kept(), "another repo list"
+    whole = at.read_text()
     for cut in (whole[:-1], whole[:20], ""):
-        file.write_text(cut)
-        assert loaded(file, by) == Kept(), "a file cut short"
-    assert list(tmp_path.iterdir()) == [file]
+        at.write_text(cut)
+        assert loaded(at, by) == Kept(), "a file cut short"
+    assert list(tmp_path.iterdir()) == [at]
 
 
 def test_a_directory_that_takes_no_file_leaves_the_read_without_one(waiting: tuple[Project, Kept], tmp_path: Path) -> None:
@@ -184,26 +224,27 @@ def test_a_directory_that_takes_no_file_leaves_the_read_without_one(waiting: tup
     assert [path.name for path in tmp_path.iterdir()] == ["tracker-data"]
 
 
-def test_a_tracker_with_no_ticket_prints_an_empty_list(lamp: Project) -> None:
-    assert read_on(lamp, Kept())[0] == read_whole(lamp)
-
-
 # ---- the script -------------------------------------------------------------
+
+
+def test_the_script_takes_one_word_and_says_so_to_any_other(capsys: pytest.CaptureFixture[str]) -> None:
+    assert (tracker_data.main(["--help"]), tracker_data.main([])) == (0, 2)
+    assert capsys.readouterr().out.count("tracker_data.py data") == 2
 
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
 def test_the_script_prints_what_tracker_data_does_and_reads_a_ticket_changed_since(tmp_path: Path) -> None:
-    here, lamp = Path(kept_read.__file__).parent, Project(tmp_path / "lamp")
+    here, lamp = Path(tracker_data.__file__).parent, Project(tmp_path / "lamp")
     lamp.ticket("one-flow")
     at = lamp.on_disk()
 
     def said(*command: str) -> str:
         return subprocess.run([here / command[0], *command[1:]], cwd=at, capture_output=True, text=True, check=True).stdout
 
-    assert said("kept_read.py", "data") == said("tracker.py", "data") == read_whole(lamp) + "\n"
+    assert said("tracker_data.py", "data") == said("tracker.py", "data") == read_whole(lamp) + "\n"
     assert (at / "agent" / ".git" / "tracker-data").is_file()
     path = lamp.ticket("one-flow", status="claimed")
     path.write_text(lamp.texts[path])
-    assert said("kept_read.py", "data") == said("tracker.py", "data") == read_whole(lamp) + "\n"
-    assert "kept_read.py data" in said("kept_read.py", "--help")
+    assert said("tracker_data.py", "data") == said("tracker.py", "data") == read_whole(lamp) + "\n"
+    assert "tracker_data.py data" in said("tracker_data.py", "--help")

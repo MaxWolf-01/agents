@@ -43,6 +43,7 @@ import dispatch
 import in_step
 import ticket_files
 import tracker as tr
+import tracker_data
 from history import InMemory, reached
 from project_checks import TODAY, Project, built, commit, merged, refused, ticket_text
 
@@ -76,7 +77,7 @@ class Run:
         return self.out + self.err
 
 
-def run(at: Path, *argv: str, given: str | bytes = "") -> Run:
+def run(at: Path, *argv: str, given: str | bytes = "", by: Callable[[list[str]], int] = tr.cli) -> Run:
     """The command line, run in `at`: the tracker is found from the working directory, as it is for
     an agent typing this in the repo."""
     out, err, before, stdin = io.StringIO(), io.StringIO(), Path.cwd(), sys.stdin
@@ -84,7 +85,7 @@ def run(at: Path, *argv: str, given: str | bytes = "") -> Run:
     sys.stdin = io.TextIOWrapper(io.BytesIO(given if isinstance(given, bytes) else given.encode()))
     try:
         with redirect_stdout(out), redirect_stderr(err):
-            code = tr.cli(argv)
+            code = by([*argv])
     finally:
         os.chdir(before)
         sys.stdin = stdin
@@ -651,7 +652,9 @@ def test_a_ticket_on_stdin_is_read_the_same_way_as_one_on_disk(tickets: Path, re
     for read in (("data", "one-flow"), ("data", str(path))):
         said = json.loads(run(repo, *read).out)["tickets"][0]
         assert (said["assumptions"], said["ancestors"]) == (given["assumptions"], ["lamp-ui"]), read
-    assert [one["slug"] for one in json.loads(run(repo, "data").out)["tickets"]] == ["lamp-ui", "one-flow"]
+    whole = run(repo, "data")
+    assert [one["slug"] for one in json.loads(whole.out)["tickets"]] == ["lamp-ui", "one-flow"]
+    assert run(repo, "data", by=tracker_data.main) == whole, "the hub's way to the same answer, with nothing changed since"
     missing = run(repo, "data", str(tickets / "nowhere.md"))
     assert missing.code == 1 and "nowhere.md" in missing.err and missing.out == "", missing.said
 

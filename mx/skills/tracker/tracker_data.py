@@ -5,7 +5,7 @@
 # ///
 """`tracker data` over a whole tracker, read on from its last answer: only the tickets that changed since are read again.
 
-    kept_read.py data    # prints what `tracker data` does
+    tracker_data.py data    # prints what `tracker data` does
 
 It loads no command line parser, for a caller that asks at every change.
 A ticket is read again once its text is another, and checked again once a ticket it names came, went or states other properties.
@@ -95,7 +95,9 @@ def read_again(tracker: Tracker, texts: Mapping[Path, str], before: Kept) -> Kep
     other = no_longer_the_same(tracker, before)
     checked = [changed.get(path.stem) or read(path, text) for path, text in texts.items()
                if path.stem in changed or not other.isdisjoint(entries[path.stem].names)]
-    refuse([refusal for ticket in checked for refusal in refusals_of(ticket, tracker)])
+    if (found := [refusal for ticket in checked for refusal in refusals_of(ticket, tracker)]) and before.entries:
+        return read_again(tracker, texts, Kept())  # a refusal names every ticket a cycle holds, the unchanged ones too
+    refuse(found)
     return Kept(tracker.tip, {slug: replace(one, shown=shown(changed[slug])) if slug in changed else one for slug, one in entries.items()})
 
 
@@ -108,7 +110,7 @@ def no_longer_the_same(tracker: Tracker, before: Kept) -> set[str]:
     """The names a ticket may carry that no longer give it what they did at `before`.
 
     That is a ticket that came, went or states other properties, and a retired one its history may now say something else of.
-    A cycle is no reason of its own: a new parent closes one only through the ticket that names it, which has changed itself.
+    A cycle is no reason of its own: a new parent closes one only through the ticket that names it, which has changed itself and is refused.
     """
     now, then = tracker.tickets, before.entries
     other = {slug for slug in now.keys() | then.keys()
@@ -184,8 +186,12 @@ def keep(file: Path, by: str, kept: Kept) -> None:
         beside.unlink(missing_ok=True)
 
 
-if __name__ == "__main__":
-    if sys.argv[1:] != ["data"]:
+def main(argv: list[str]) -> int:
+    if argv != ["data"]:
         print(__doc__)
-        sys.exit(0 if {"-h", "--help"} & set(sys.argv) else 2)
-    sys.exit(answered(print_data))
+        return 0 if {"-h", "--help"} & set(argv) else 2
+    return answered(print_data)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
