@@ -115,7 +115,10 @@ try:
     with sync_playwright() as p, served(file) as titles, served(passages) as long:
         browser = chromium(p)
         page = browser.new_page()
+        page.route(re.compile(r"^https?://(?!127\.0\.0\.1)"), lambda route: None)  # what leaves this machine is never answered
         page.goto(titles)
+        check("its fonts come with it", ["loaded"] * 3, page.evaluate("""async () => (await Promise.all(["400 17px Newsreader",
+            "600 17px Newsreader", "400 12px IBM Plex Mono"].map((f) => document.fonts.load(f)))).map(([f]) => f?.status)"""))
         drive(page)
         scroll(browser, long)
         browser.close()

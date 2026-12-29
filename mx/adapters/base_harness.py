@@ -22,7 +22,8 @@ from types import ModuleType, SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 # Every adapter, by the name of its directory. The first is the default: the one for a model, a payload, a transcript
-# or a process no other adapter claims.
+# or a process no other adapter claims. One whose calls carry no other session's variables goes last: another's beside its
+# own are then of a session started from one of its calls, which is the inner one.
 NAMES = ("claude", "agy", "pi")
 # By which an adapter claims a payload, a transcript or a home: every adapter but the default defines them.
 CLAIMS = ("owns", "owns_line", "owns_status", "owns_transcript", "is_home")

@@ -344,9 +344,11 @@ def test_a_turn_takes_at_most_20_seconds_more_for_its_critic(
     monkeypatch.setattr(critic, "tossed", lambda session, tag: True)
     together = threading.Barrier(2, timeout=30)
     limits: list[tuple[str, int]] = []
+    reasons: list[str] = []
 
-    def answer(system: str, prompt: str, *, site: str, timeout_s: int, **call: object) -> str:
+    def answer(system: str, prompt: str, *, site: str, timeout_s: int, because: str = "first", **call: object) -> str:
         limits.append((site, timeout_s + model_call.GRACE_S))
+        reasons.append(because)
         if len(limits) <= 2:
             together.wait()
             raise RuntimeError(f"ran past {timeout_s}s")
@@ -357,6 +359,20 @@ def test_a_turn_takes_at_most_20_seconds_more_for_its_critic(
     assert sorted(limits[:2]) == [("critic", 20), ("narrator", 20)]
     [(site, limit)] = limits[2:]
     assert site == "narrator" and limit > 20
+    assert reasons == ["first", "first", "cut-off"]
+
+
+def test_a_draft_asked_for_again_says_that_the_one_before_it_failed_its_check(
+    notes: Path, worked_example: Path, unrecorded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reasons: list[str] = []
+
+    def answer(system: str, prompt: str, *, because: str = "first", **call: object) -> str:
+        reasons.append(because)
+        return RECORD if len(reasons) == 2 else RECORD.replace("## Details", "## Summary")
+
+    monkeypatch.setattr(model_call, "answer", answer)
+    assert narrate(worked_example, unrecorded).how == "written" and reasons == ["first", "checks"]
 
 
 def test_the_coin_is_fair() -> None:
@@ -538,7 +554,8 @@ def test_the_command_says_why_no_model_wrote_the_record(
     code, out, err = command()
     assert (code, "overloaded" in err, str(narrator.INSTRUCTIONS) in out) == (1, True, True)
     assert not (worked_example / "turns" / "05.md").exists()
-    assert {json.loads(line)["site"] for line in (where / "runs.jsonl").read_text().splitlines()} == {"narrator"}
+    logged = [json.loads(line) for line in (where / "runs.jsonl").read_text().splitlines()]
+    assert {(line["site"], line["kind"], line["because"]) for line in logged} == {("narrator", "pass-on", "first")}
     assert f"{NOTES.strip()}\n</notes>" in (where / "stdin").read_text()
     argv = (where / "argv").read_text().split("\0")
     assert narrator.INSTRUCTIONS.read_text() in argv and argv[argv.index("--effort") + 1] == "low"
@@ -566,7 +583,9 @@ def test_a_sites_model_is_the_one_line_that_names_it(
                         "XDG_STATE_HOME": str(where / "state")}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(model_call, "MODELS", {"critic": model_named})
-    assert ANSWER("You narrate.", "the page", site="critic", effort="medium", timeout_s=60).strip() == RECORD
+    assert ANSWER("You narrate.", "the page", site="critic", effort="medium", timeout_s=60, because="checks").strip() == RECORD
+    logged = json.loads((where / "runs.jsonl").read_text())
+    assert (logged["kind"], logged["because"]) == ("check", "checks")
     argv = (where / "argv").read_text().split("\0")
     assert argv[argv.index("--model") + 1] == model_named and argv[argv.index("--effort") + 1] == "medium"
     assert "the page" in (where / "stdin").read_text()
@@ -627,6 +646,7 @@ def test_the_real_critic_comes_back_and_the_real_narrator_then_writes_a_record_t
     monkeypatch.undo()  # the fixtures' stand-in for the model, and their config directory, which holds no login
     if LOGIN_CONFIG is None:
         monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("MODEL_RUNS_LOG", str(tmp_path / "runs.jsonl"))
     monkeypatch.setattr(narrator.session_log, "LOG", tmp_path / "log.jsonl")
     monkeypatch.setattr(critic, "tossed", lambda session, tag: True)
@@ -639,6 +659,41 @@ def test_the_real_critic_comes_back_and_the_real_narrator_then_writes_a_record_t
     notes.write_text(notes.read_text().replace("- Weighed:", "- Weighed: it stands, both options are the user's to pick from"))
     n = narrate(worked_example, unrecorded)
     assert n.how == "written", n.why
+
+
+def test_a_log_with_a_line_cut_short_keeps_no_record_from_being_written(
+    notes: Path, worked_example: Path, unrecorded: Path, model: Callable[..., list[str]], attended: Path,
+) -> None:
+    """The log is every session's, so one line a full disk cut would stop each of them."""
+    attended.write_text('{"ts": "2026-12-26T10:00:00+00:00", "session_id": "another", "ver')
+    session_log.log("another", verb="render")
+    session_log.log("another", verb="allow")
+    model(RECORD)
+    assert narrate(worked_example, unrecorded).how == "written"
+    assert [entry.get("verb") for entry in session_log.entries()][:2] == ["render", "allow"]
+
+
+@pytest.mark.parametrize("words", ["keep both ---", "|-\n    this\n    ---\n    or that"])
+def test_an_answer_that_holds_three_dashes_reaches_the_record_whole(
+    notes: Path, worked_example: Path, unrecorded: Path, model: Callable[..., list[str]], words: str,
+) -> None:
+    notes.write_text(NOTES.replace("Q7: a", f"Q7: {words}", 1))
+    model(RECORD, RECORD)
+    n = narrate(worked_example, unrecorded)
+    assert n.how == "written", n.why
+    assert session_page.read_turn(n.record).answered["Q7"] == ("keep both ---" if words[0] == "k" else "this\n---\nor that")
+
+
+def test_a_disk_that_fills_as_the_narrator_asks_leaves_the_notes(
+    notes: Path, worked_example: Path, unrecorded: Path, model: Callable[..., list[str]], full_disk: Callable[[], None],
+) -> None:
+    model(ASKS)
+    stood = notes.read_text()
+    full_disk()
+    with pytest.raises(OSError):
+        narrate(worked_example, unrecorded)
+    assert notes.read_text() == stood
+
 
 
 if __name__ == "__main__":

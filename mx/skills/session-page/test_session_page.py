@@ -34,9 +34,10 @@ from pathlib import Path
 import pytest
 from hypothesis import given, settings, strategies as st
 
+import base_harness
 import session_page
 from session_checks import (
-    ACCOUNT_VARIABLE, DRAWN, SESSION, TURN_ANCHOR, anchors, answered_rows, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
+    ACCOUNT_VARIABLE, DRAWN, SESSION, SPOKEN_AFTER, TURN_ANCHOR, anchors, answered_rows, appended, elements, record, rows_of, sections_of, sessions, text_of, turns_on, view_of, write_tickets,
 )
 from session_page import (
     AGENT_REPO, ARTEFACT, COLUMN, FORKED_FROM, LOG, PAGE, QUESTIONS, SESSIONS, Turn, View, account, account_name, block,
@@ -842,7 +843,12 @@ def test_the_session_id_copies_whole_from_the_meta_line(worked_example: Path, tr
     assert f'data-copy="{SESSION}"' in button and button.endswith(f">{SESSION[:8]}</button>")
 
 
-@pytest.mark.parametrize("origin, named", [("", SESSION), ("b52e7d10-9a3c-4f68-8e17-3c9b2a5d4e81",) * 2], ids=["in a session", "in a subagent"])
+SPAWNER = "b52e7d10-9a3c-4f68-8e17-3c9b2a5d4e81"
+
+
+@pytest.mark.parametrize("origin, named", [("", SESSION), (f'{{"base": "claude", "pid": 7, "session": "{SPAWNER}"}}', SPAWNER), (SPAWNER, SPAWNER),
+                                           ('{"base": "pi", "pid": 7, "session": ""}', SESSION)],
+                         ids=["in a session", "in a subagent", "in a subagent an older mx started", "in a subagent of a session with no id"])
 def test_a_page_made_here_names_the_session_its_reader_resumes_and_the_command_that_does(
     origin: str, named: str, registry: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
@@ -922,6 +928,16 @@ def test_the_short_name_shows_in_the_bar_where_the_registry_has_the_session(
     assert name() == "agents-10"
     shown = elements(render_session(worked_example, transcript, now=NOW), "session-name")
     assert text_of(shown["session-name"]) == "agents-10", "the page shows the name the view holds"
+
+
+def test_the_bar_shows_what_mx_calls_the_session_and_its_contexts_id_until_it_has_a_record(
+    worked_example: Path, transcript: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "own-state"))
+    shown = lambda: text_of(elements(render_session(worked_example, transcript, now=NOW), "session-id")["session-id"])
+    assert shown() == SESSION[:8]
+    base_harness.save(base_harness.DEFAULTS | {"id": "k7m4xffffffffff2", "code": "k7m4", "contexts": [{"id": SESSION, "harness": "claude", "since": 0, "why": "new"}]})
+    assert shown() == "k7m4"
 
 
 
@@ -1324,6 +1340,41 @@ def test_a_relative_link_read_outside_a_render_stays_as_written() -> None:
     """The hub reads a chat turn's first line as its status line through `inline`, with no page being
     rendered and so no repo root: a relative link there once raised, and the hub's read with it."""
     assert 'href="agent/show/x/report.md"' in inline("Waiting on [the worker](agent/show/x/report.md)", paths=False)
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\u0085"])
+def test_a_message_that_holds_a_line_separator_of_unicodes_is_read(worked_example: Path, transcript: Path, tmp_path: Path, separator: str) -> None:
+    """Text pasted from a web page or a document carries them. JSON leaves each as it is, inside the transcript's one line."""
+    said_here = json.dumps(SPOKEN_AFTER | {"message": {"role": "user", "content": f"Pasted{separator}text\nQ7: a"}}, ensure_ascii=False)
+    longer = tmp_path / "separated.jsonl"
+    longer.write_text(transcript.read_text() + said_here + "\n")
+    assert read_session(worked_example, longer).settled["Q7"].value == "a"
+
+
+def test_a_transcript_that_holds_half_an_emoji_renders(worked_example: Path, transcript: Path, tmp_path: Path) -> None:
+    """A tool's output cut by its length in JavaScript can end between the two halves of one, which the transcript keeps as
+    an escape of the first."""
+    cut = json.loads(json.dumps("the suite passed \U0001f389").replace("\\udf89", ""))
+    call = {"type": "assistant", "timestamp": "2026-09-23T01:36:00.000Z",
+            "message": {"content": [{"type": "tool_use", "id": "cut", "name": "Bash", "input": {"command": "make test"}}]}}
+    result = {"type": "user", "timestamp": "2026-09-23T01:36:01.000Z",
+              "message": {"content": [{"type": "tool_result", "tool_use_id": "cut", "content": cut}]}}
+    longer = appended(transcript, tmp_path / "cut.jsonl", call, result)
+    record_5 = worked_example / "turns" / "05.md"
+    record_5.write_text("---\ndate: 2026-09-23\nwritten: 2026-09-23T01:37:00+00:00\n---\n\n# Round 4\n")
+    write_page(read_session(worked_example, longer), NOW)
+    assert "the suite passed \ufffd" in (worked_example / LOG).read_text()
+
+
+def test_a_render_cut_short_leaves_the_page_that_stood(worked_example: Path, transcript: Path, full_disk: Callable[[], None]) -> None:
+    """A disk that fills, or a hook ended at its limit, as the page is written."""
+    session = read_session(worked_example, transcript)
+    write_page(session, NOW)
+    stood = {name: (worked_example / name).read_text() for name in (PAGE, LOG)}
+    full_disk()
+    with pytest.raises(OSError):
+        write_page(session, NOW + timedelta(hours=1))
+    assert {name: (worked_example / name).read_text() for name in stood} == stood
 
 
 if __name__ == "__main__":

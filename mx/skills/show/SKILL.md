@@ -1,6 +1,6 @@
 ---
 name: show
-description: "Show, don't tell: figures, diagrams, demos, explainer pages, and the house style of anything of max's that renders. Load before building, styling or editing any UI, page, app, tool, board, report, figure or HTML artefact of max's; when writing a ticket's Decisions or an ADR; when work lands for the user's ruling; when a research finding goes to the user; when a turn changes something the user looks at or explains how something works or fits; when someone asks for a demo, the house style, the palette, or a look like mwolf.dev; or when another skill needs an artifact."
+description: "Show, don't tell: figures, diagrams, demos, explainer pages, and the house style of anything of the user's that renders. Load before building, styling or editing any UI, page, app, tool, board, report, figure or HTML artefact of the user's; when writing a ticket's Decisions or an ADR; when work lands for the user's ruling; when a research finding goes to the user; when a turn changes something the user looks at or explains how something works or fits; when someone asks for a demo, the house style, the palette, or a look like mwolf.dev; or when another skill needs an artifact."
 ---
 
 # Show
@@ -11,7 +11,7 @@ A thing is understood in front of a render, whether the reader rules on it, gril
 
 | Job | Open |
 | --- | --- |
-| Style or build any page, app, tool, board or report of max's: palette, type, habits, how a UI behaves | [`house-style/SKILL.md`](house-style/SKILL.md), then its `PARTS.md` for how each part looks |
+| Style or build any page, app, tool, board or report of the user's: palette, type, habits, how a UI behaves | [`house-style/SKILL.md`](house-style/SKILL.md), then its `PARTS.md` for how each part looks |
 | Decide what to show a reader: the level, the form and the medium for the thing's shape | [`WHAT-TO-SHOW.md`](WHAT-TO-SHOW.md) |
 | A figure whose coordinates you place | [`SVG-FIGURES.md`](SVG-FIGURES.md), worn as [`house-style/FIGURES.md`](house-style/FIGURES.md) says |
 | A diagram whose layout is solved for you (Mermaid) | [`mermaid/SKILL.md`](mermaid/SKILL.md) |
@@ -49,7 +49,7 @@ A page is laid out for the days it is used, by someone who knows it; what they n
 
 - **On the page**: its subject and what the reader does with it. What each thing is, its place, its shape and its icon say.
 - **On a held Ctrl**: the key of each control, at the control.
-- **Behind `?`**, and the button for it beside the scheme toggle: what the page is, in two or three sentences, and every key; then, folded, why it is as it is, where its data comes from and when, and links to what explains more.
+- **Behind `?`**, and the button for it beside the scheme button: what the page is, in two or three sentences, and every key; then, folded, why it is as it is, where its data comes from and when, and links to what explains more.
 
 What the strike test struck and somebody may still look for goes behind `?`.
 [`house-style/keys.js`](house-style/keys.js) gives a page the last two; a figure that stands alone, with nothing to press, has neither.
@@ -63,7 +63,7 @@ What the strike test struck and somebody may still look for goes behind `?`.
 Before you present it, in order:
 
 1. `render-lint` an HTML page (`--narrow` for an app or a page read in a narrow window or zoomed in) and fix every fatal finding.
-2. Read the PNG in both schemes, run the strike test over it, and run what runs. Drive a page or a UI the user will use as they will, in a browser you script: through the task it is for, by keyboard and by pointer, hovering what they would hover, and fix the friction and the ugliness you meet. Done means you have seen it explain the thing *and* look good.
+2. Read the PNG by day and by night, run the strike test over it, and run what runs. Drive a page or a UI the user will use as they will, in a browser you script: through the task it is for, by keyboard and by pointer, hovering what they would hover, and fix the friction and the ugliness you meet. Done means you have seen it explain the thing *and* look good.
 3. Run one `/mx:writing-for-humans` pass over its text.
-4. `cold-read` an HTML page, or an app at the address it runs on. Act on what it names, a `STOP` first: fix it, or keep the thing for a reason you would give the user. Where it comes back unread, go over the words `cold-read --words` lists yourself.
+4. `cold-read` an HTML page, or an app at the address it runs on; it takes a document or a source file too. Act on what it names, a `STOP` first: fix it, or keep the thing for a reason you would give the user. Where it comes back unread, go over the words `cold-read --words` lists yourself.
 5. Open it, and give one line on what it shows and its absolute path.

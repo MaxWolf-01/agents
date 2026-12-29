@@ -14,6 +14,10 @@ _Avoid_: laptop agent
 max's life assistant and strategic agent: it holds the context of his life and keeps its own view of what matters to him over the long run.
 _Avoid_: life agent, assistant
 
+**Talk**:
+A conversation by voice between max and the hypervisor about what waits on him and all his sessions, held while his hands and eyes are elsewhere.
+_Avoid_: call (a design decision), voice session
+
 ### Planning
 
 **Round**:
@@ -173,6 +177,28 @@ The branch work merges into: the default branch, or dev where that layer exists.
 _In code_: `integration` (`agent/repos.toml`)
 _Avoid_: integration branch, mainline
 
+### Room
+
+**Heavy run**:
+A command that fills a machine for minutes, a test suite or a build, whose caller said so by asking for room.
+Heavy now from its start to its end, heavy next while it waits.
+_In code_: `room run`
+_Avoid_: heavy job, check (which is any check)
+
+**Room**:
+Whether a machine can take one more heavy run or worker now, by its own word.
+_Avoid_: slot, capacity
+
+**Worker queue**:
+The workers of every machine that have not started yet, in the order they start, kept on one machine.
+_In code_: `queue`
+_Avoid_: backlog, the queue where the merge queue (`mq`) could be meant
+
+**Queue move**:
+A change to the order of the worker queue: a worker goes first, is held, tied to one machine or let go, or a whole checkout is held.
+A move ends once what it names or waits for is over.
+_Avoid_: priority, override
+
 ### Drain
 
 **Drain**:
@@ -223,6 +249,26 @@ _Avoid_: thread (reads as something branched off a larger one), conversation, pe
 What a session has in mind at one time, in one context window. A session has one after another, and what one knew reaches the next only as far as it was written down.
 _Avoid_: session (for what ends at a `/clear`), context (bare, where a ticket context could be meant)
 
+**Session id**:
+What names one session for good, on every machine and base harness, and says nothing of it. An id given up where two sessions turn out to be one leads to the other.
+_Avoid_: session number, the base harness's session id (a context's)
+
+**Session code**:
+What the user and agents call a session by: the start of its session id, settled when the session is made.
+_Avoid_: short form, short id, handle, number, code (bare, where source code could be meant)
+
+**Session record**:
+What mx keeps of a session on the machine it runs on: its id, its code, its names, every context it has had, and which process goes on with it.
+_Avoid_: registry entry (a base harness's of a process), transcript
+
+**Pause**:
+The time from a session's last call of its model to the next, or to the end of its context.
+_Avoid_: idle time, gap, break
+
+**Renewal**:
+A reading of an idle session's whole context that keeps its prompt cache alive and leaves nothing in the session.
+_Avoid_: refresh, ping, keep-alive
+
 **Smart zone**:
 The stretch of a context window within which reasoning stays sharp; the limit is a fraction of the window, not a feeling.
 _Avoid_: context budget, token budget
@@ -242,6 +288,14 @@ _Avoid_: writer, summarizer, reviewer
 **Critic**:
 The one that reads a design question before the user does, knowing the question and its artefacts and nothing of the session's own work, and names the answers missing from it.
 _Avoid_: reviewer (a diff's), judge
+
+**Thread**:
+Something the user raised in a context, a wish, a question or an idea, that is neither finished nor taken back. Its home is where it stands once that context is gone: a ticket, an ADR, a file.
+_Avoid_: idea (one kind of thread), loose end, topic
+
+**Thread reader**:
+The one that reads a context as its handoff is picked up, and files a ticket for each of the user's threads that has no home.
+_Avoid_: critic, narrator, sweeper
 
 **Session plan**:
 The steps a session keeps of its own work: where it stands, and what waits on what.
@@ -272,6 +326,14 @@ _Avoid_: architecture pass
 **Code lens**:
 One angle a lens pass reads a repo's code from; architecture is one.
 _Avoid_: lens (bare; a workflow retro's finding has a lens, whose friction it is)
+
+**Prompting finding**:
+A finding on how the user prompts: two of their own messages, the way that took longer beside the way that went straight.
+_Avoid_: prompting score, prompting tip
+
+**Replay**:
+Messages of the user's put to a model again, as typed and worded another way, to see whether the first reply changes.
+_Avoid_: simulation, A/B test (a coin on live work)
 
 **Living report**:
 A retro's one report for its tracker, which each run rewrites whole from the last few, so the newest holds what the earlier runs found.

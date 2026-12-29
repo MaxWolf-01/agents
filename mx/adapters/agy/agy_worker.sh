@@ -45,8 +45,13 @@ harness_version() { agy --version 2> /dev/null | head -1; }
 # view as the one plugin and the worker's agent file, whose body is agy's system prompt (agy has no
 # flag for one); the conversations and the login are the user's, linked.
 harness_prepare() {
-    # Pinned before HOME moves, so every attempt's line lands in the one log.
-    export MODEL_RUNS_LOG=${MODEL_RUNS_LOG:-$HOME/logs/agent/runs.jsonl}
+    # Pinned in this shell without exporting MODEL_RUNS_LOG into the worker: linking ~/logs into
+    # agy_home lets model-runs use its default path for this worker's attempts and any run it starts.
+    runs_log=${MODEL_RUNS_LOG:-$HOME/logs/agent/runs.jsonl}
+    [ -n "${MODEL_RUNS_LOG:-}" ] || mkdir -p "$HOME/logs"
+    # agy puts none of a plugin's commands on PATH, and the hook that writes `Session:` on a commit asks mx which
+    # session it is in (dotfiles' git/hooks/claude-session-trailer).
+    export MX_ADAPTERS=$view/adapters
     agy_home=$here/$run_id.home
     local entry config=$agy_home/.gemini/config
     mkdir -p "$config/plugins" "$config/agents"
@@ -62,12 +67,16 @@ harness_prepare() {
         esac
     done
     ln -s "$view" "$config/plugins/mx"
-    printf -- '---\nname: dispatch-worker\ndescription: Works one dispatched ticket, unattended.\nmainAgent: true\n---\n%s\n\n%s\n' \
+    # An agent file with no tools list gets agy's chat set (read_file, search_web, ...), no shell and no file writes;
+    # the list gives it the file and shell tools and web search, and none of agy's own subagents, messages, tasks or
+    # schedules, which mx's own primitives do.
+    printf -- '---\nname: dispatch-worker\ndescription: Works one dispatched ticket, unattended.\nmainAgent: true\ntools: [%s]\n---\n%s\n\n%s\n' \
+        "read_file, write_file, edit_file, run_command, search_web" \
         "$(cat "$prompt_file")" "$asking_rule" > "$config/agents/dispatch-worker.md"
     jq -n --arg into "$here/$run_id.session" '{session: {PreInvocation: [{type: "command", timeout: 10,
         command: "id=$(jq -r .rootConversationId) && echo \"$id\" > \($into | @sh)"}]}}' > "$config/hooks.json"
     # The lines of the model-runs log before this round's attempts, which say what it ran on.
-    log_before=$(wc -l < "$MODEL_RUNS_LOG" 2> /dev/null || echo 0)
+    log_before=$(wc -l < "$runs_log" 2> /dev/null || echo 0)
 }
 
 # agy picks a new conversation's id itself: the hook harness_prepare writes records it as the conversation starts,
@@ -84,7 +93,7 @@ harness_attempt() { # <unit> start <message-file> | <unit> resume <text>
 
 # This round's model-runs lines of this worker: each attempt's, in the order they ran.
 this_rounds_runs() {
-    tail -n "+$((log_before + 1))" "$MODEL_RUNS_LOG" 2> /dev/null |
+    tail -n "+$((log_before + 1))" "$runs_log" 2> /dev/null |
         jq -R -c --arg ticket "$slug" 'fromjson? | select(.site == "worker" and .ticket == $ticket)'
 }
 

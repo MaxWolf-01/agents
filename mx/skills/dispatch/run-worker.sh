@@ -16,6 +16,9 @@
 #                             adapter's <harness>_worker.sh is what runs it
 #   DISPATCH_PERMISSION_MODE  the worker's permission mode, one `model-runs --permissions` takes
 #   DISPATCH_EFFORT           the worker's effort for every attempt; `medium` unless set
+#   DISPATCH_KIND, DISPATCH_BECAUSE   what the run is for and why it was started, as `model-runs`
+#                             takes them; `make`, and `first` or, in a new conversation whose
+#                             worktree holds a handoff, `handoff`, unless set
 #   DISPATCH_CPU_WEIGHT       the CPUWeight of each attempt's scope; 100, every worker's
 #                             equal share, unless set
 #   DISPATCH_PLUGIN_DIR       the mx install the worker loads by path, as the skills its
@@ -123,6 +126,7 @@ reported() { [ "$(git -C agent rev-parse -q --verify "HEAD:show/$slug/report.md"
 # This round's, as with the report: a worker that took over from a handoff starts with it there.
 was_handed_off=$(git -C agent rev-parse -q --verify "HEAD:show/$slug/handoff.md" 2> /dev/null)
 handed_off() { [ "$(git -C agent rev-parse -q --verify "HEAD:show/$slug/handoff.md" 2> /dev/null)" != "$was_handed_off" ]; }
+because=${DISPATCH_BECAUSE:-$(if [ -z "$resume_session" ] && [ -n "$was_handed_off" ]; then echo handoff; else echo first; fi)}
 # Opened with one line from the runner, so a log holding only that line says the worker wrote
 # nothing after starting, where a missing file would say it was never told about the log.
 version=$(harness_version)
@@ -150,12 +154,13 @@ git -C agent rev-parse --git-dir > /dev/null 2>&1 || {
 # attempt ends: whatever the worker started and left running (a load generator whose shell was
 # killed before its `kill` line, a process that detached itself) goes with it. The scope's
 # CPUWeight applies only while workers compete for the CPU, and only among this user's workers:
-# a worker alone uses every core. A host with no user systemd manager runs the attempt as it is,
-# and the worklog says those processes outlive it.
+# a worker alone uses every core. OOMPolicy: where the kernel ends one process of it for want of memory, the
+# worker goes on; systemd's default ends the whole scope. A host with no user systemd manager runs the attempt as it
+# is, and the worklog says those processes outlive it.
 if systemd-run --user --scope --quiet --collect -- true 2> /dev/null; then
     scoped() {
         local unit=$1; shift
-        systemd-run --user --scope --quiet --collect --unit="$unit" --property=CPUWeight="$cpu_weight" -- "$@"
+        systemd-run --user --scope --quiet --collect --unit="$unit" --property=CPUWeight="$cpu_weight" --property=OOMPolicy=continue -- "$@"
     }
     unscope() { systemctl --user stop "$1.scope" 2> /dev/null; }
 else
@@ -186,7 +191,8 @@ resume=continue
 early_stopped=
 for attempt in $(seq 1 $max_attempts); do
     unit=$run_id-a$attempt-$$
-    logged=(bash "$model_runs" run --site worker --ticket "$slug" --mx "$plugin" --attempt "$attempt")
+    logged=(bash "$model_runs" run --site worker --ticket "$slug" --mx "$plugin" --attempt "$attempt"
+        --kind "${DISPATCH_KIND:-make}" --because "$because")
     # A conversation that never got an id (cut off before the run named it) starts again.
     if [ "$attempt" -gt 1 ] && [ -n "$session" ]; then
         harness_attempt "$unit" resume "$resume"
@@ -197,12 +203,18 @@ for attempt in $(seq 1 $max_attempts); do
     fi
     rc=$?
     unscope "$unit"
+    because=cut-off
     session=$(harness_session)
     [ -n "$stopped" ] && break
     # The report is the worker's finished signal, so a crash after it is a crash with the work done.
     reported && break
     handed_off && break
     [ "$rc" -eq 0 ] && [ -z "$has_agent_repo" ] && break
+    if [ "$rc" -eq 5 ]; then # as `model-runs` says a refused prompt, which another attempt would meet as well
+        printf '%s runner: attempt %s was refused before its model ran, and the pane says why\n' \
+            "$(date -u +%FT%TZ)" "$attempt" >> "$DISPATCH_WORKLOG"
+        break
+    fi
     if [ "$rc" -eq 0 ] && [ -n "$early_stopped" ]; then
         printf '%s runner: attempt %s exited 0 with no report again, taken as the worker'"'"'s own stop\n' \
             "$(date -u +%FT%TZ)" "$attempt" >> "$DISPATCH_WORKLOG"

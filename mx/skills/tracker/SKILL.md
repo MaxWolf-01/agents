@@ -18,7 +18,7 @@ The body is yours to write, in the shape below; [SLICING.md](SLICING.md) is how 
 
 The frontmatter's fields are `tracker get --help`'s, and `tracker new --help` says what the ones a ticket is filed with hold. Three are judgments:
 
-- **priority**: your reading of how soon the ticket matters to the user, never their chore to rank.
+- **priority**: your reading of how soon the ticket matters to the user, never their chore to rank: how important it seemed in the context it came up in, and how much emphasis and enthusiasm they put behind it. An idea they only mentioned is judged the same way, never the lowest by rule.
 - **size**: the user's own time on it, never the agent's. XS under 15 minutes, S about 20, M about an hour, L half a day, XL several sessions.
 - **needs-user**: the user is in the loop for this one, so dispatch keeps it from a worker and their ruling is what lands it.
 
@@ -74,14 +74,14 @@ From its review page the user can still amend, redo or reject a single child.
 `tracker` decides which status may follow which. What they mean:
 
 - **proposed**: an agent filed it on its own reading, and whether the work is wanted at all is the user's call (friction a worker hit, a taste call, a guard the spec does not name), which the turn that filed it names. It waits off the frontier for a **triage** (`/mx:triage`) or the user's own "build this". It may record a problem or a research question without offering a solution. Work an agent could do or dispatch now is filed `open` instead.
-- **open**: ruled, and not yet built. A ticket the user asked for in conversation is ruled already, and so is a child of a ticket being cut; silence is not a ruling.
+- **open**: ruled, and not yet built. A ticket the user asked for in conversation is ruled already, and so is an idea of theirs that they only mentioned, whose brief quotes their words, and a child of a ticket being cut; silence is not a ruling.
 - **claimed**: a session holds it, a worker resumed to revise included. Where several run at once, one agent is the sole claim-writer.
 - **review**: the work is finished and waits for the user's **ruling**.
 - **done**: the user's accept, given or standing, and nothing less, with the work on the branch that accept merges into: for a child, the branch above its parent. A ticket with no code is done on the user's ruling once every child is; a `needs-user` ticket with no branch, at the ruling itself; both pass through `claimed` and `review` to get there.
 
 The ruling has four outcomes, which `/mx:dispatch` runs: **accept** the build, **amend** it with the user's comments, **redo** it from the ticket, or **reject** the ticket with it.
 A build that carries no call of the user's merges into its parent ticket's branch on their **standing yes**, with nothing put to them; a yes they gave at the start of a tree ("all your calls, just go") carries one with calls that far too.
-Into the trunk the standing yes covers Ship and Show, and Ask waits for the user's word on that work (their global CLAUDE.md, its git block).
+Into the trunk the standing yes covers Ship and Show, and Ask waits for the user's word on that work (the git block of their standing instructions).
 A reason for a rejection that the next build must know goes where rules live: an ADR, the project's AGENTS.md, the tool's config.
 
 An approach an agent sketched is marked inline ("options sketched by agent <date>, frame unconfirmed"), and unmarked framing reads as agent-sketched.
@@ -89,7 +89,7 @@ Acceptance criteria that keep the option space open ("options outside this list 
 
 ### Landing without the user
 
-A merge that is **Ship** or **Show** (the user's global CLAUDE.md, its git block) lands before the user has looked at it. Step 1 is for both, the rest for a Show.
+A merge that is **Ship** or **Show** (the git block of the user's standing instructions) lands before the user has looked at it. Step 1 is for both, the rest for a Show.
 
 1. **Does it change an ask path?** A repo marks each path whose changes wait for the user with `land=ask` in its `.gitattributes`. In every repo the merge lands in:
 

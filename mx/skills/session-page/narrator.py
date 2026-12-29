@@ -26,9 +26,9 @@ import critic
 import model_call
 import session_log
 from session_page import (
-    BLIND, NOTES, STAMP, TICKET, Chat, Link, Question, RecordError, Session, ToDo, Turn, check_linked, check_links,
+    BLIND, FRONTMATTER, NOTES, STAMP, TICKET, Chat, Link, Question, RecordError, Session, ToDo, Turn, check_linked, check_links,
     check_ticket_questions, check_written, file_part, held_in_tickets, in_order, local_file, numbered, read_frontmatter, read_session,
-    read_transcript, said, sent, settle, settled_in, tracker, turn_of, turn_starts,
+    read_transcript, said, sent, settle, settled_in, tracker, turn_of, turn_starts, write_whole,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -88,7 +88,7 @@ def narrate(directory: Path, transcript: Path) -> Narration:
     draft = why = ""
     for _ in range(ATTEMPTS):
         try:
-            text = early or drafted(prompt + (again(draft, why) if why else ""), TIMEOUT_S)
+            text = early or drafted(prompt + (again(draft, why) if why else ""), TIMEOUT_S, "checks" if why else "cut-off" if why_none else "first")
         except model_call.FAILED as e:
             why = str(e)
             break
@@ -101,7 +101,7 @@ def narrate(directory: Path, transcript: Path) -> Narration:
             if questions:
                 raise RecordError(record, None, "the notes hold the agent's answers already, so this answer has to be the record")
             check_against_notes(record, text, notes.read_text(), prompt)
-            record.write_text(framed(front, text))
+            write_whole(record, framed(front, text))
             now = read_session(directory, transcript)
             check_written(now, {record.resolve()}, next(t for t in now.turns if t.path == record))
             return logged(session, Narration("written", notes, record, text))
@@ -111,16 +111,16 @@ def narrate(directory: Path, transcript: Path) -> Narration:
     return logged(session, Narration("failed", notes, record, draft, why))
 
 
-def drafted(prompt: str, timeout_s: int) -> str:
+def drafted(prompt: str, timeout_s: int, because: str = "first") -> str:
     """What the narrating model answers to `prompt`."""
-    return unfenced(model_call.answer(INSTRUCTIONS.read_text(), prompt, site="narrator", effort=EFFORT, timeout_s=timeout_s))
+    return unfenced(model_call.answer(INSTRUCTIONS.read_text(), prompt, site="narrator", effort=EFFORT, timeout_s=timeout_s, because=because))
 
 
 def asked(session: Session, notes: Path, record: Path, missing: str, questions: str, why: str = "") -> Narration:
     """Put to the agent, in its notes, the critic's section and the narrator's questions, whichever there are; `why` is
     why the narrator had no say."""
     text = "\n\n".join(part for part in (missing, questions and f"{ASKED}\n\n{questions}") if part)
-    notes.write_text(f"{notes.read_text().rstrip()}\n\n{text}\n")
+    write_whole(notes, f"{notes.read_text().rstrip()}\n\n{text}\n")
     return logged(session, Narration("asked", notes, record, text, why))
 
 
@@ -266,7 +266,7 @@ def settled_by(notes: Path) -> str:
     if not text.startswith("---\n"):
         return ""
     read_frontmatter(notes, required=set(), allowed={"answered", "superseded"})
-    return text[4:text.index("---\n", 4)]
+    return FRONTMATTER.match(text)[1] or ""
 
 
 def framed(front: str, text: str) -> str:
@@ -279,7 +279,7 @@ def restore(path: Path, text: str | None) -> None:
     if text is None:
         path.unlink(missing_ok=True)
     else:
-        path.write_text(text)
+        write_whole(path, text)
 
 
 @dataclass(frozen=True)

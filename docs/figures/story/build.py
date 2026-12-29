@@ -43,9 +43,12 @@ import tyro
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / "mx" / "skills" / "show"))
+from house_css import house_tokens  # noqa: E402
+
 ASSETS = REPO / "mx" / "assets"
 FIGURES = REPO / "docs" / "figures"
-TOKENS = REPO / "mx" / "skills" / "show" / "house-style" / "tokens.css"
+FONTS = REPO / "mx" / "skills" / "show" / "fonts"
 PLUGIN = REPO / "mx" / ".claude-plugin" / "plugin.json"
 GENERATOR = "docs/figures/story/build.py"
 COPIED = ("story.css", "head.js", "story.js")
@@ -183,7 +186,7 @@ def namespace_ids(svg: str, prefix: str) -> tuple[str, dict[str, str]]:
 def root_tokens() -> dict[str, str]:
     """The page's own custom properties, so a figure's identical copies of them can be dropped."""
     out = {}
-    for rule in tinycss2.parse_stylesheet(TOKENS.read_text(), skip_comments=True, skip_whitespace=True):
+    for rule in tinycss2.parse_stylesheet(house_tokens(), skip_comments=True, skip_whitespace=True):
         if rule.type == "qualified-rule" and tinycss2.serialize(rule.prelude).strip() == ":root":
             for d in tinycss2.parse_declaration_list(rule.content, skip_comments=True, skip_whitespace=True):
                 if d.type == "declaration":
@@ -452,7 +455,6 @@ def prepare(out: Path) -> None:
             fail(f"{out} holds files this script did not write; pick an empty or new folder")
         shutil.rmtree(out)
     (out / "img").mkdir(parents=True)
-    (out / "fonts").mkdir()
 
 
 def main(args: Args) -> None:
@@ -483,11 +485,10 @@ def main(args: Args) -> None:
         chapters.append(chapter(i, section, stage_html))
 
     (out / "index.html").write_text(page(story, chapters, "\n".join(css), plugin["version"], github))
-    shutil.copy2(TOKENS, out / "tokens.css")
+    (out / "tokens.css").write_text(house_tokens())
     for name in COPIED:
         shutil.copy2(HERE / name, out / name)
-    for font in (HERE / "fonts").iterdir():
-        shutil.copy2(font, out / "fonts" / font.name)
+    shutil.copytree(FONTS, out / "fonts")
     print(f"wrote {out / 'index.html'}: {len(story.sections)} sections; {counts['figures']} figures, "
           f"{counts['screenshots']} screenshots")
 

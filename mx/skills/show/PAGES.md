@@ -1,7 +1,7 @@
 # Explainer pages
 
 An HTML page as the artifact: side-by-side panels, an interactive figure, prose interleaved with figures the reader can poke at.
-One self-contained file, inline CSS with the house style's [`tokens.css`](house-style/tokens.css) and [`keys.js`](house-style/keys.js) inlined, other JS only where the reader interacts.
+One self-contained file, the house's fonts, tokens, [`schemes.js`](house-style/schemes.js) and [`keys.js`](house-style/keys.js) put in by `house-css`, other JS only where the reader interacts.
 A page the reader pokes at behaves as the house style's How a UI behaves says.
 
 ## Every page
@@ -11,7 +11,7 @@ A page the reader pokes at behaves as the house style's How a UI behaves says.
 
 ## Layouts that have worked
 
-`examples/` holds pages max called good, each named for what it shows. Open the one nearest to the page at hand before building.
+`examples/` holds pages their reader called good, each named for what it shows. Open the one nearest to the page at hand before building.
 
 **Candidates to rule on** (`/mx:improve-codebase-architecture`): a legend for the figure marks, then one card per candidate, titled with what it proposes.
 The before and after figure is the card's centrepiece; around it impact as one line, strength and category as pills, the files, problem and solution in a sentence each, benefits as bullets of six words or fewer, an ADR conflict as a note.
@@ -25,7 +25,7 @@ The interface is the commands themselves, highlighted, never a diagram of them; 
 
 No code, and a line that says so where the output is made up.
 
-**A research finding** (`agent/show/agents-coordinate-on-a-shared-board/index.html` in the agents repo, which max called "so much easier than reading a report"), for a reader who has not seen the research note and knows none of its terms.
+**A research finding** (`agent/show/agents-coordinate-on-a-shared-board/index.html` in the agents repo, which its reader called "so much easier than reading a report"), for a reader who has not seen the research note and knows none of its terms.
 A figure carries at most two paragraphs of text, ballpark: text past that gets a figure of its own or is cut.
 Each source is a link beside what it supports, the note's own among them.
 

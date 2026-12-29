@@ -29,8 +29,8 @@ A ticket without them is dispatched from the checkout you are in, on the branch 
   2. Tick the acceptance criteria the build meets, in the ticket file.
   3. `dispatch review <slug>`, and the build waits in `review`. No merge runs while the user is in a review of this work with you.
   4. Land it (below), a child ticket as TREE.md says.
-- **Neither, or `gone`** → `dispatch ctl log <slug>` shows how it ended, `dispatch peek <slug>` where that log is silent; where neither explains it, report the cause as unknown. `dispatch ctl resume` it, once what blocked it (a permission denial, a spent usage limit) is cleared.
-- **Unrecoverable** (wedged, or the resume finds no session id or no conversation) → `dispatch fetch <slug>` while its host still holds the round, reset the ticket to `open` and `dispatch ctl cleanup <slug>`; the next spawn starts on the ticket branches as they stand here.
+- **Neither, or `gone`** → `dispatch ctl log <slug>` shows how it ended, `dispatch peek <slug>` where that log is silent; where neither explains it, report the cause as unknown. `dispatch ctl resume` it once what blocked it (a permission denial, a spent usage limit) is cleared, a `gone` one with `--because cut-off`.
+- **Unrecoverable** (wedged, or the resume finds no session id or no conversation) → `dispatch fetch <slug>` while its host still holds the round, reset the ticket to `open` and `dispatch ctl cleanup <slug>`; the next spawn, `--because cut-off`, starts on the ticket branches as they stand here.
 - **`locked`** → unlock the host as the line says, then probe again.
 
 This step is done when every exited worker is landed, resumed, or reset.
@@ -44,7 +44,7 @@ This step is done when every exited worker is landed, resumed, or reset.
 **Landing a ticket dispatched from the trunk:**
 
 - **Calls the user's to make** → put them to the user; the build waits in `review` for the ruling.
-- **None, and it is Ship, Show, or Ask with their word already given** (their global CLAUDE.md, its git block) → run the Accept (The ruling) without asking, a Show marked unseen first (`/mx:tracker`, Landing without the user). `dispatch accept` refuses an open question, so answer each before it: `tracker rule <slug> D<n> "accepted unasked: <what the build does>"`.
+- **None, and it is Ship, Show, or Ask with their word already given** (the git block of their standing instructions) → run the Accept (The ruling) without asking, a Show marked unseen first (`/mx:tracker`, Landing without the user). `dispatch accept` refuses an open question, so answer each before it: `tracker rule <slug> D<n> "accepted unasked: <what the build does>"`.
 - **None, and it is Ask without their word** → it waits in `review`.
 
 Either way it is announced and shown, by steps 2 and 3 below.
@@ -81,12 +81,14 @@ For each ticket in the wave:
 1. `pick-model <kind> --runs worker` names the worker's model and effort. Give it the spawn's `--account`, and `--model` only for one the user named or you have a reason for. Exit 3 is a wait: leave the ticket `open` and tell the user when the subscription resets. Where the run is not on the default, by your choice or `pick-model`'s, your status line says so and why.
 2. `dispatch claim <slug>`.
 3. `dispatch prompt <slug> < <file>`, the message under Worker contract.
-4. `dispatch ctl [--account <name>] [--needs <capability>]... spawn <slug> <model> --effort <level> [--cpu-weight <n>]`, model and effort always given:
+4. `dispatch ctl [--account <name>] [--needs <capability>]... spawn <slug> <model> --effort <level> [--kind <kind>] [--because <why>] [--cpu-weight <n>]`, model and effort always given. It hands the worker to the queue and returns; the worker starts from this checkout once a machine has room, so keep this branch out here until then (`queue` shows what it waits for).
    - `--needs`, one per capability the ticket needs, read against the hosts' records (`hosts <user@host>`). One no host has is a question to raise now, before a worker meets it as a blocker.
+   - `--kind` where the ticket is not for making something: `understand` for research, `check` for a close-out review.
+   - `--because` wherever the ticket had a round before (`model-runs --help` lists the reasons).
    - `--account`, the project's `DISPATCH_ACCOUNT`, where its work is not the personal account's.
    - `--cpu-weight` for a time-critical ticket.
-   - `--host` only when you know something the records don't. A laptop that suspends kills every worker on it; on a host with no record, assume only what you have verified.
-5. `dispatch wait <slug> --deadline <secs>`, run as `/mx:tmux` says a wait runs, the deadline the longest you will go without checking. Where every machine is full, run spawn and wait as one command (`… spawn … && dispatch wait …`).
+   - `--host`, which goes past the queue, only when you know something the records don't, or when the queue's machine is away. A laptop that suspends kills every worker on it; on a host with no record, assume only what you have verified.
+5. `dispatch wait <slug> --deadline <secs>`, run as a `job`, the deadline the longest you will go without checking.
 
 ### 4. Stop or sleep
 
@@ -103,7 +105,7 @@ A build that missed is amended where the user can say the miss in comments; othe
 
 - **Accept** → a listed repo whose work goes through a pull request in the ticket's `gh:` is merged on GitHub first, by its team's method. Then `dispatch accept <slug>` merges the rest and writes `done` (`--verify` where the code repo's check is not its Makefile's). A refusal names the resume that fixes it; ticket branches are private, so the worker may rebase them.
 - **Amend** → the user's comments go to the worker as guidance on resume; read the revision as any report. One that only applies the comments runs the Accept on that ruling; a new call it makes goes through the sort.
-- **Redo** → the ticket stays and its build leaves no trace: no run on any host, no `ticket/<slug>` branch in its repos here, no landing's show presenting it. The ticket is `open` again with the user's reason under its Comments, for a fresh worker.
+- **Redo** → the ticket stays and its build leaves no trace: no run on any host, no `ticket/<slug>` branch in its repos here, no landing's show presenting it. The ticket is `open` again with the user's reason under its Comments, for a fresh worker spawned `--because comments`.
 - **Reject** → the build leaves no trace, as for a redo, and the ticket is dropped with the user's reason (`tracker drop --help`).
 
 **QA** starts at the first drivable landing, alongside the rest of the frontier: the user drives what landed and dumps raw findings, and you rebuild the whole picture by driving the build yourself, with a background `/mx:improve-codebase-architecture` where the structure smells.
@@ -126,6 +128,6 @@ Continue from the handoff at agent/show/<slug>/handoff.md, which the worker befo
 
 ## Intervening and observing
 
-- **Guidance**: when a worker needs to hear something now (the branch moved, the user changed a ruling), `dispatch ctl stop <slug>`, write the guidance with `dispatch prompt`, `dispatch ctl resume <slug> <model>`, and arm a watcher. Guidance says what shifted ("the branch moved: rebase onto it"); when nothing did, `continue` is the whole message, since a resume restores the whole conversation and a recap overwrites better knowledge with worse. A change to the ticket itself needs no word: every spawn and resume stages its context as it stands.
+- **Guidance**: when a worker needs to hear something now (the branch moved, the user changed a ruling), `dispatch ctl stop <slug>`, write the guidance with `dispatch prompt`, `dispatch ctl resume <slug> <model> --because <why>`, and arm a watcher. Guidance says what shifted ("the branch moved: rebase onto it"); when nothing did, `continue` is the whole message, since a resume restores the whole conversation and a recap overwrites better knowledge with worse. A change to the ticket itself needs no word: every spawn and resume stages its context as it stands.
 - **Observe**: `dispatch peek <slug>`; the human `dispatch attach <slug>`.
-- **After an orchestrator restart**, or when a watcher fails on an unreachable host: `dispatch ctl probe`, and arm a watcher per `running` worker. Nothing else needs reconstructing.
+- **After an orchestrator restart**, or when a watcher fails on an unreachable host: `dispatch ctl probe`, and arm a watcher per worker that is `running` or `waits` in the queue. Nothing else needs reconstructing.

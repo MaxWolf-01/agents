@@ -39,6 +39,9 @@ Examples:
 """
 
 import base64
+import contextlib
+import ctypes
+import errno
 import fcntl
 import functools
 import hashlib
@@ -47,13 +50,18 @@ import importlib
 import json
 import os
 import re
+import select
 import shlex
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import threading
 import time
+import traceback
+import zlib
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -74,7 +82,7 @@ class Args:
     summary: str = ""
     """One plain-English paragraph on what this change is about (shown at the top; inline markdown ok)."""
     auto_summary: bool = True
-    """Generate the summary with `change-summary` after the page opens; it fills in when ready. A summary that fails can be tried again with the ↻ beside its reason on the served page, under the PATH and account this ran with, as long as the sources still give the diff the page shows. Ignored when --summary is given; with --no-auto-summary, a watched page offers to write one on request."""
+    """Generate the summary with `change-summary` after the page opens; it fills in when ready. A summary that fails can be tried again with the ↻ beside its reason on the served page, under the PATH and account this ran with, as long as the sources still give the diff the page shows. Ignored when --summary is given; a page with none, --no-auto-summary's included, offers to have one written wherever it is served."""
     summary_model: str = ""
     """Model for the auto-summary, passed to `change-summary --model`; empty keeps its default."""
     title: str = ""
@@ -107,10 +115,10 @@ def main(args: Args) -> None:
         warn_displaced(out)
     if args.watch and (held_by := watch_record(out)) and held_by["alive"]:
         sys.exit(f"diffview: {out} is already watched by another diffview --watch; stop that one first")
-    page = build(args, out, args.summary)
     if args.watch:
-        watch(args, out, page)
+        watch(args, out)
         return
+    build(args, out, args.summary)
     drop_watch_record(out)
     # a derived page is the throwaway case, so serve it: the url this prints should be
     # one you can comment on, not a read-only file
@@ -157,17 +165,17 @@ def build(args: Args, out: Path, summary: str, awaiting: bool = False) -> dict:
     attach_untouched(sources, notes, args.context)
     for s in sources:
         for f in s["files"]:
-            if f["status"] in ("modified", "renamed") and f["hunks"]:   # what a gap between hunks opens from; a card without one shows no gap
-                f["content"] = file_lines(s, f["path"])
             if image := image_versions(s, f):
                 f["image"] = image
         s.pop("_sides", None)
+    texts = {key: text for s in sources for key, text in s.pop("_texts").items()}
 
     session, resume = session_of_page()
     data = {
         "title": title,
         "generated": datetime.now().astimezone().isoformat(timespec="seconds"),
         "sources": sources,
+        "packed": packed(sources, texts),
         "size": size,
         "context": args.context,
         "imageLimit": MAX_IMAGE_BYTES,
@@ -214,7 +222,20 @@ CODE_MARK = re.compile(r'<meta name="diffview-code" content="([0-9a-f]*)">')
 
 def write_page(out: Path, data: dict, hljs: str) -> None:
     """Render the page and move it into place atomically, so no request sees it half written."""
-    replace_page(out, render_page(TEMPLATE.read_text(), data, hljs))
+    replace_page(out, render_page(page_template(), data, hljs))
+
+
+def page_template() -> str:
+    """The template on disk with the house style's fonts, tokens and keys in it, which a page of one file carries itself."""
+    house = house_css()
+    return house.filled(TEMPLATE.read_text(), house.house_css())
+
+
+@functools.cache
+def house_css() -> ModuleType:
+    """What puts the house style into a page, from its skill."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/show"))
+    return importlib.import_module("house_css")
 
 
 def render_page(template: str, data: dict, hljs: str) -> str:
@@ -233,13 +254,16 @@ def code_version(template: bytes) -> str:
 def template_version() -> str | None:
     """The version of the template on disk: what a page rendered now runs."""
     try:
-        return code_version(TEMPLATE.read_bytes())
+        return code_version(page_template().encode())
     except OSError:
         return None
 
 
-RENDERED_ANEW: dict[tuple[str, str], bytes | None] = {}
-"""on_current_template's answers, by the page's digest and the template's version, so a page is rendered anew once."""
+ANEW_BYTES = 32 * 2**20
+RENDERED_ANEW: dict[tuple[str, str], bytes] = {}
+"""The pages rendered anew, by the page's digest and the template's version, the one asked for last at the end: the first
+ones go once they are over ANEW_BYTES together, and are rendered again when asked for."""
+ANEW = threading.Lock()
 
 
 def on_current_template(page: bytes) -> bytes | None:
@@ -249,25 +273,63 @@ def on_current_template(page: bytes) -> bytes | None:
     if b"Template for bin/diffview" not in page[:200]:
         return None
     try:
-        template = TEMPLATE.read_text()
+        template = page_template()
     except OSError:
         return None
-    key = hashlib.sha256(page).hexdigest(), code_version(template.encode())
-    if key not in RENDERED_ANEW:
-        if len(RENDERED_ANEW) > 64:
-            RENDERED_ANEW.clear()
-        RENDERED_ANEW[key] = rendered_anew(page.decode(errors="replace"), template, key[1])
-    return RENDERED_ANEW[key]
-
-
-def rendered_anew(text: str, template: str, version: str) -> bytes | None:
-    if (found := CODE_MARK.search(text)) and found[1] == version:
+    version = code_version(template.encode())
+    if (found := CODE_MARK.search(page[:1000].decode(errors="replace"))) and found[1] == version:
         return None
+    key = hashlib.sha256(page).hexdigest(), version
+    if not (anew := RENDERED_ANEW.get(key) or rendered_anew(page.decode(errors="replace"), template)):
+        return None
+    with ANEW:
+        RENDERED_ANEW.pop(key, None)
+        RENDERED_ANEW[key] = anew
+        while sum(map(len, RENDERED_ANEW.values())) > ANEW_BYTES:
+            del RENDERED_ANEW[next(iter(RENDERED_ANEW))]
+    return anew
+
+
+def rendered_anew(text: str, template: str) -> bytes | None:
     try:
         data, start, _ = page_data(text)
+        if "packed" not in data:
+            pack_anew(data)
         return render_page(template, data, carried_hljs(text, template, start) or fetch_hljs(page_langs(data))).encode()
     except (ValueError, KeyError, TypeError):
         return None
+
+
+def pack_anew(data: dict) -> None:
+    """Packs the data of a page rendered before `packed`: it carried the new side of each file whole, as "content", and the
+    versions its history starts from as each source's "historyBlobs"."""
+    texts: dict[str, list[str]] = {}
+    for s in data["sources"]:
+        texts |= {blob: text for blob, text in (s.pop("historyBlobs", None) or {}).items() if text is not False}
+    keys = {tuple(text): key for key, text in texts.items()}
+    for s in data["sources"]:
+        for f in s["files"]:
+            if (now := f.pop("content", None)) is None:
+                continue
+            was = None if f["status"] == "untouched" else unapplied(now, f["hunks"])
+            text = now if was is None else was
+            key = keys.setdefault(tuple(text), f"{len(keys)}:{f['path']}")
+            texts[key] = text
+            f["text" if was is None else "old"], f["length"] = key, len(now)
+    data["packed"] = packed(data["sources"], texts)
+
+
+def unapplied(now: list[str], hunks: list[dict]) -> list[str] | None:
+    """The version a file's hunks start from, given the one they end at; None where they do not end at it."""
+    was, at = [], 0
+    for hk in hunks:
+        new = [ln[3] for ln in hk["lines"] if ln[0] != 2]
+        start = hk["ns"] - 1 if new else hk["ns"]   # git numbers a hunk with no new lines by the line it follows
+        if now[start:start + len(new)] != new:
+            return None
+        was += now[at:start] + [ln[3] for ln in hk["lines"] if ln[0] != 1]
+        at = start + len(new)
+    return was + now[at:]
 
 
 def carried_hljs(text: str, template: str, data_start: int) -> str | None:
@@ -289,6 +351,14 @@ def replace_page(out: Path, page: str) -> None:
 def embedded(data: dict) -> str:
     """The page data as JSON a <script> holds: no "</" to close it, no "<!--" to change how it parses."""
     return json.dumps(data, ensure_ascii=False).replace("</", "<\\/").replace("<!--", "<\\u0021--")
+
+
+def packed(sources: list[dict], texts: dict[str, list[str]]) -> str:
+    """What the page reads only once a gap or a commit is opened, compressed (zlib, base64): the texts its files start
+    from, by key, and each commit's diff, taken out of the commit's files, which keep what the history lists."""
+    commits = [[[{k: f.pop(k) for k in ("blobs", "hunks") if k in f} for f in c["files"]] for c in s["commits"] or []] for s in sources]
+    raw = json.dumps({"texts": texts, "commits": commits}, ensure_ascii=False, separators=(",", ":")).encode(errors="replace")
+    return base64.b64encode(zlib.compress(raw, 9)).decode()
 
 
 def page_data(text: str) -> tuple[dict, int, int]:
@@ -531,7 +601,8 @@ def inherit_anchors(notes: list[dict], saved: dict | None, sources: list[dict], 
     file, section and lines fill in, and stay with the note should the comment be deleted later (a note
     under a whole-hunk comment then lands at the file's top). The comment must be on the page for
     that; a note answering one that is gone needs a path of its own to land anywhere. A note
-    answering a comment written with commits selected carries that comment's file key, as lensKey."""
+    answering a comment written with commits selected carries that comment's file key, as lensKey, and one
+    answering a comment on the whole diff, which has no file, is marked whole."""
     comments = {c.get("id"): c for c in (saved or {}).get("comments", []) if isinstance(c, dict)}
     for n in notes:
         if "re" not in n:
@@ -540,6 +611,9 @@ def inherit_anchors(notes: list[dict], saved: dict | None, sources: list[dict], 
         if c is None:
             if not n.get("path"):
                 sys.exit(f"diffview: --notes {path}: note A{n['id']} answers C{n['re']}, which is not on the page; give it a path")
+            continue
+        if c.get("side") == "diff":
+            n["whole"] = True
             continue
         key = str(c.get("fileKey", ""))
         own_path = "path" in n   # an answer placed on a file of its own keeps whatever section it names, or none
@@ -768,44 +842,52 @@ def write_state(target: Path, raw: bytes) -> tuple[int, bytes]:
 # ---------------------------------------------------------------- watch mode
 
 
-def watch(args: Args, out: Path, page: dict) -> None:
-    """Regenerate when the sources change; the hub serves the page, which reloads itself off the watch record."""
-    restore_request(out)
-    summary = page["summary"]
-    expecting = page["summaryPending"]  # the first build asked for a summary that is still being written
-    if expecting:
-        args.auto_summary = False  # asked once; never re-pay per rebuild
-    watched = watched_repos(args)
-    publish = lambda page, held: publish_watch(out, {"g": page["generated"], "watches": watched}, held)
-    held = publish(page, None)
-    url = page_url(out)
-    last = sources_sig(args)   # taken before the announcement, so "watching" means: from here on
-    where = f"live page at {url}" if url.startswith("http") else f"page at {url}, which does not reload itself"
-    print(f"diffview: watching {len(args.sources)} source(s); {where}  (Ctrl-C stops)", flush=True)
-    signal.signal(signal.SIGTERM, signal.default_int_handler)   # a stop by kill ends the watch as Ctrl-C does
-    if args.open:
-        launch(url)
+SETTLE = 0.2   # seconds: a save is several notices, a checkout thousands
+PACE = 2.0   # the least time between two reads of the sources, however busy they are
+BACKSTOP = 300.0   # the sources are read after this long without a notice, for a change none comes of: one on a network mount, or in a submodule
 
+
+def watch(args: Args, out: Path) -> None:
+    """Regenerate when the sources change; the hub serves the page, which reloads itself off the watch record."""
+    signal.signal(signal.SIGTERM, signal.default_int_handler)   # a stop by kill ends the watch as Ctrl-C does
+    os.environ["GIT_OPTIONAL_LOCKS"] = "0"   # a git diff that refreshed the index would be a change to hear of
+    restore_request(out)
     try:
+        notices = Notices(args, out)
+        last = notices.signature()   # before the build, so a change during it is one to build again for
+        page = apart(lambda: stamp(build(args, out, args.summary)))
+        summary = page["summary"]
+        expecting = page["summaryPending"]  # the first build asked for a summary that is still being written
+        if expecting:
+            args.auto_summary = False  # asked once; never re-pay per rebuild
+        watched = watched_repos(args)
+        publish = lambda page, held: publish_watch(out, {"g": page["generated"], "watches": watched}, held)
+        held = publish(page, None)
+        url = page_url(out)
+        where = f"live page at {url}" if url.startswith("http") else f"page at {url}, which does not reload itself"
+        print(f"diffview: watching {len(args.sources)} source(s); {where}  (Ctrl-C stops)", flush=True)
+        if args.open:
+            launch(url)
+
         while True:
-            time.sleep(2)
+            notices.wait()
             # a removed worktree is the end of the work this page followed, not a state to wait out
             if gone := next((p for p in watched if not Path(p).exists()), None):
                 print(f"diffview: {gone} is gone; watch stopped, the written file stays valid", flush=True)
                 return
             try:
                 if (superseded := take_request(out)) is not None:
-                    text, page = rewrite_summary(args, out, superseded)
+                    text, page = apart(lambda: rewrite_summary(args, out, superseded))
                     if page:
                         summary = text
                         held = publish(page, held)
-                sig = sources_sig(args)
+                sig = notices.signature()
                 if sig == last:
                     continue
                 last = sig
                 if expecting and not summary:   # only a summary this run asked for; a sidecar left by an earlier round is not one
                     summary = load_summary(out)
-                page = build(args, out, summary, awaiting=expecting and not summary)
+                page = apart(lambda: stamp(build(args, out, summary, awaiting=expecting and not summary)))
                 held = publish(page, held)
                 if args.auto_summary and page["summaryPending"]:  # the first build with anything in it asks for the summary
                     expecting, args.auto_summary = True, False
@@ -816,7 +898,181 @@ def watch(args: Args, out: Path, page: dict) -> None:
     except KeyboardInterrupt:
         print("\ndiffview: watch stopped; the written file stays valid")
     finally:
-        restore_request(out)   # a ↻ pressed in the watcher's last tick is never answered
+        restore_request(out)   # a ↻ pressed as the watcher stopped is never answered
+
+
+def stamp(page: dict) -> dict:
+    """What the watcher keeps of a page it built."""
+    return {key: page[key] for key in ("generated", "summary", "summaryPending")}
+
+
+def apart(work: Callable):
+    """work()'s answer, JSON, from a process of its own, whose memory goes with it: a build holds the whole page. What it
+    exits with, this raises."""
+    sys.stdout.flush()
+    reader, writer = os.pipe()
+    if not (pid := os.fork()):
+        try:
+            # not the lock on the watch record above all: a summary's own process outlives the watcher
+            for fd in map(int, os.listdir("/dev/fd")):
+                if fd > 2 and fd != writer:
+                    with contextlib.suppress(OSError):   # the listing's own
+                        os.close(fd)
+            try:
+                said = {"answer": work()}
+            except (SystemExit, OSError) as e:
+                said = {"failed": str(e)}
+            sys.stdout.flush()
+            os.write(writer, json.dumps(said).encode() + b"\n")
+        except Exception:
+            traceback.print_exc()
+        finally:
+            os._exit(0)
+    os.close(writer)
+    try:
+        with os.fdopen(reader) as f:
+            line = f.readline()   # not to its end, which comes only with that of the summary's process
+    except KeyboardInterrupt:
+        os.kill(pid, signal.SIGTERM)
+        raise
+    finally:
+        os.waitpid(pid, 0)
+    said = json.loads(line or '{"failed": "the build stopped"}')
+    if "failed" in said:
+        sys.exit(said["failed"])
+    return said["answer"]
+
+
+IN_MODIFY, IN_ATTRIB, IN_MOVED_FROM, IN_MOVED_TO, IN_CREATE, IN_DELETE, IN_DELETE_SELF, IN_MOVE_SELF = (
+    0x2, 0x4, 0x40, 0x80, 0x100, 0x200, 0x400, 0x800)
+IN_Q_OVERFLOW, IN_ONLYDIR, IN_ISDIR = 0x4000, 0x1000000, 0x40000000
+
+
+class Notices:
+    """The kernel's notices of changes to what a watched page is read from (inotify(7)), and its signature. Where the
+    kernel gives none, it is read every PACE."""
+
+    def __init__(self, args: Args, out: Path):
+        self.args, self.out = args, out
+        self.watches: dict[int, str] = {}   # each watch's directory
+        self.paths: set[str] = set()
+        self.dirs: dict[str, str | None] = {}
+        self.stale, self.read_at = True, 0.0   # stale: the directories to watch may have changed
+        self.libc = ctypes.CDLL(None, use_errno=True)
+        self.fd = self.libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+        if self.fd < 0:
+            self.off(ctypes.get_errno())
+
+    def off(self, why: int) -> None:
+        print(f"diffview: no notices of changes ({os.strerror(why)}), so the sources are read every {PACE:g} s", file=sys.stderr, flush=True)
+        if self.fd >= 0:
+            os.close(self.fd)
+        self.fd = -1
+
+    def signature(self) -> str:
+        """What the sources are now, listening from before they are read; empty while they cannot be."""
+        self.read_at = time.monotonic()
+        try:
+            if self.stale and self.fd >= 0:
+                self.listen()
+            return sources_sig(self.args)
+        except SystemExit:
+            if not self.watches and self.fd >= 0:   # the first look: the build that follows says what is wrong
+                return ""
+            raise
+
+    def listen(self) -> None:
+        """Watch the directories the sources are in now; one watched already keeps its watch."""
+        self.paths, self.dirs = read_from(self.args, self.out)
+        mask = IN_MODIFY | IN_ATTRIB | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR
+        for d in {*map(os.path.dirname, self.paths), *self.dirs}:
+            wd = self.libc.inotify_add_watch(self.fd, os.fsencode(d), mask)
+            if wd >= 0:
+                self.watches[wd] = d
+            elif (why := ctypes.get_errno()) not in (errno.ENOENT, errno.ENOTDIR, errno.EACCES):   # one just removed, or not ours to read
+                return self.off(why)
+        self.stale = False
+
+    def wait(self) -> None:
+        """Until the sources may have changed and hold still, PACE after they were last read at the soonest."""
+        end = time.monotonic() + BACKSTOP
+        while self.fd >= 0 and (left := end - time.monotonic()) > 0:
+            if select.select([self.fd], [], [], left)[0]:
+                if self.heard():
+                    break
+                time.sleep(PACE)   # a log git ignores, say, written to all the time
+        end = time.monotonic() + PACE
+        while self.fd >= 0 and time.monotonic() < end and select.select([self.fd], [], [], SETTLE)[0]:
+            self.heard()
+        time.sleep(max(0.0, self.read_at + PACE - time.monotonic()))
+
+    def heard(self) -> bool:
+        """Whether one of the notices waiting is of something the page is read from."""
+        heard = False
+        ask: dict[str, set[str]] = {}   # by working tree, the paths git may ignore
+        try:
+            data = os.read(self.fd, 1 << 16)
+        except BlockingIOError:
+            return False
+        at = 0
+        while at < len(data):
+            wd, mask, _, size = struct.unpack_from("iIII", data, at)
+            name = os.fsdecode(data[at + 16:at + 16 + size].rstrip(b"\0"))
+            at += 16 + size
+            if mask & (IN_Q_OVERFLOW | IN_DELETE_SELF | IN_MOVE_SELF):
+                heard = self.stale = True
+            elif name and (d := self.watches.get(wd)):
+                path = os.path.join(d, name)
+                if path in self.paths:
+                    heard = True
+                elif d in self.dirs and name != ".git":
+                    self.stale |= name == ".gitignore" or bool(mask & IN_ISDIR and mask & (IN_CREATE | IN_MOVED_TO))
+                    if (tree := self.dirs[d]) is None:
+                        heard = True
+                    else:
+                        ask.setdefault(tree, set()).add(path)
+        return heard or any(paths - ignored(tree, paths) for tree, paths in ask.items())
+
+
+def ignored(tree: str, paths: set[str]) -> set[str]:
+    """Those of the paths git ignores: a server's log in the tree says nothing about the diff."""
+    asked = subprocess.run(["git", "-C", tree, "check-ignore", "--stdin", "-z"], input="\0".join(paths).encode(errors="surrogateescape"),
+                           capture_output=True, check=False)
+    return {os.fsdecode(p) for p in asked.stdout.split(b"\0")}
+
+
+def read_from(args: Args, out: Path) -> tuple[set[str], dict[str, str | None]]:
+    """What a change to is one to what the page is read from: single paths, and directories, each with the working tree
+    whose ignored files do not count in it, or None where every name counts."""
+    paths = {request_path(out.resolve())}
+    dirs: dict[str, str | None] = {}
+    if args.notes:
+        paths.add(Path(args.notes).expanduser().absolute())
+    for spec in args.sources:
+        if "=" in spec and ".." not in spec.split("=")[0]:
+            for side in (Path(p).expanduser().absolute() for p in spec.split("=", 1)):
+                if side.is_dir():
+                    dirs |= dict.fromkeys(dirs_under(str(side)))
+                else:
+                    paths |= {side, side.resolve()}
+            continue
+        repo, range_ = spec.rsplit("@", 1) if "@" in spec else (".", spec)
+        root = git_root(repo)
+        own, shared = run_git(["-C", root, "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"]).splitlines()
+        paths |= {Path(root, ".git"), Path(own, "HEAD"), Path(shared, "packed-refs")}   # with .git, the tree's own directory, whose removal ends the watch
+        dirs |= dict.fromkeys(d for sub in ("refs", "reftable") for d in dirs_under(os.path.join(shared, sub)))
+        if is_worktree(range_):
+            paths.add(Path(own, "index"))
+            skipped = run_git(["-C", root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]).split("\0")
+            for d in dirs_under(root, {os.path.join(root, d.rstrip("/")) for d in skipped} | {os.path.join(root, ".git")}):
+                dirs.setdefault(d, root)
+    return set(map(str, paths)), dirs
+
+
+def dirs_under(top: str, but: frozenset[str] | set[str] = frozenset()) -> Iterator[str]:
+    for d, subs, _ in os.walk(top):
+        subs[:] = [sub for sub in subs if os.path.join(d, sub) not in but]
+        yield d
 
 
 def watched_repos(args: Args) -> list[str]:
@@ -919,12 +1175,8 @@ def request_summary(out: Path) -> bool:
     if not ((record := watch_record(out)) and record["alive"]):
         return False
     with SUMMARY_REQUEST:
-        request = request_path(out)
-        if not request.exists():   # a request already waiting is the same request
-            try:
-                os.replace(summary_path(out), request)
-            except FileNotFoundError:
-                request.write_text("{}")
+        if not request_path(out).exists():   # a request already waiting is the same request
+            move_to_request(out)
     return True
 
 
@@ -944,47 +1196,65 @@ def take_request(out: Path) -> dict | None:
     return superseded if isinstance(superseded, dict) and superseded else load_sidecar(out)
 
 
-RETRYING: set[Path] = set()   # the pages whose failed summary this process is writing again
+RETRYING: set[Path] = set()   # the pages whose summary this process is writing
 
 
 def retry_summary(out: Path) -> bool:
-    """Write a page's failed summary again where no watcher runs to, in a thread of the caller (the container
+    """Write the summary a page has none of where no watcher runs to, in a thread of the caller (the container
     hub that serves the page), so the request that asked returns at once. It is written for the sources the
-    page pins, under what the failed attempt ran with (summary_run). False for a page with no failed summary
-    that says how it ran.
+    page pins; a failed one is tried again under what that attempt ran with (summary_run). False for a page
+    that has a summary, or is none.
 
-    The failed sidecar moves into the request file as request_summary's does, so the page waits for the new
+    A failed sidecar moves into the request file as request_summary's does, so the page waits for the new
     one; one a hub did not live to finish goes back before anything else here reads it."""
     with SUMMARY_REQUEST:
         if out in RETRYING:
             return True   # a retry under way is the same retry
         restore_request(out)
         failed = load_sidecar(out)
-        if failed.get("summary") or not failed.get("retry"):
+        try:
+            if failed.get("summary") or page_data(out.read_text())[0].get("summary"):
+                return False
+        except (OSError, ValueError):
             return False
-        os.replace(summary_path(out), request_path(out))
+        move_to_request(out)
         RETRYING.add(out)
     threading.Thread(target=write_retry, args=(out, failed), daemon=True).start()
     return True
+
+
+def move_to_request(out: Path) -> None:
+    try:
+        os.replace(summary_path(out), request_path(out))
+    except FileNotFoundError:
+        request_path(out).write_text("{}")
 
 
 def write_retry(out: Path, failed: dict) -> None:
     """retry_summary's model call, landed as finish_summary lands one: in the sidecar, and in the page file
     unless a render replaced it meanwhile. It fails, without asking the model, where the sources no longer
     give the diff the page shows: a page of a working tree that has moved on is rendered again instead."""
-    run, size, summary = failed["retry"], failed.get("for", {}), ""
+    bin_dir = Path(__file__).resolve().parent   # where change-summary is, which a hub's own PATH need not name
+    run = failed.get("retry") or {"model": "", "env": {"PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}"}}
+    size, summary = failed.get("for", {}), ""
     try:
         rendered = page_id(out)
         text = out.read_text()
         data, start, end = page_data(text)
-        size = data["size"]
-        sources = [collect_source(s["spec"], data["context"]) for s in data["sources"]]
-        if diff_size(sources) != size:
+        # a page rendered before it recorded its size: that of the changed files it shows
+        size = data.get("size") or diff_size([{"files": [f for f in s["files"] if f["status"] != "untouched"]} for s in data["sources"]])
+        try:
+            sources = [collect_source(s["spec"], data["context"]) for s in data["sources"]]
+        except SystemExit:   # a branch or a worktree since removed
+            sources = None
+        if sources is None or shown(sources) != shown(data["sources"]):
             error = "the sources no longer give the diff this page shows; render it again for a summary"
         else:
             summary, error = generate_summary(summary_body(sources), run.get("model", ""), {**os.environ, **run.get("env", {})})
-    except (SystemExit, OSError, ValueError, KeyError) as e:
+    except (SystemExit, OSError, ValueError) as e:
         error = str(e)
+    except KeyError:   # a page rendered before it recorded these
+        error = "this page does not say what it was rendered from; render it again for a summary"
     try:
         write_summary(out, summary, error, size, None if summary else run)
         if summary and page_id(out) == rendered:
@@ -996,6 +1266,11 @@ def write_retry(out: Path, failed: dict) -> None:
         request_path(out).unlink(missing_ok=True)
         with SUMMARY_REQUEST:
             RETRYING.discard(out)
+
+
+def shown(sources: list[dict]) -> list:
+    """The changes a page shows, to compare with those of its data, which have been JSON."""
+    return json.loads(json.dumps([[f["path"], f["oldPath"], f["status"], f["hunks"]] for s in sources for f in s["files"] if f["status"] != "untouched"]))
 
 
 def restore_request(out: Path) -> None:
@@ -1010,7 +1285,7 @@ def restore_request(out: Path) -> None:
 def rewrite_summary(args: Args, out: Path, previous: dict) -> tuple[str, dict | None]:
     """The summary written again for the diff as it is now, and the page rebuilt around it.
 
-    Returns ("", None) when the model call fails or the sources cannot be read; the previous
+    What it returns of the page is its stamp; ("", None) when the model call fails or the sources cannot be read; the previous
     sidecar then goes back with the reason, so the page keeps its paragraph and says why.
     """
     try:
@@ -1021,7 +1296,7 @@ def rewrite_summary(args: Args, out: Path, previous: dict) -> tuple[str, dict | 
             page = build(args, out, text)
             write_summary(out, text, "", size)
             print(f"diffview: summary rewritten ({datetime.now():%H:%M:%S})", flush=True)
-            return text, page
+            return text, stamp(page)
     except (SystemExit, OSError) as e:
         error = str(e)
     write_summary(out, previous.get("summary", ""), error, previous.get("for", {}), previous.get("retry"))
@@ -1034,25 +1309,35 @@ def sources_sig(args: Args) -> str:
     for spec in args.sources:
         if "=" in spec and ".." not in spec.split("=")[0]:
             old, new = (str(Path(p).expanduser()) for p in spec.split("=", 1))
-            patch = run_git(["diff", "--no-color", "--no-ext-diff", "--no-index", "--", old, new], ok_codes=(0, 1))
+            hash_git(h, ["diff", "--no-color", "--no-ext-diff", "--no-index", "--", old, new], ok_codes=(0, 1))
         else:
             repo, range_ = spec.rsplit("@", 1) if "@" in spec else (".", spec)
             repo = str(Path(repo).expanduser().resolve())
-            patch = run_git(["-C", repo, "diff", "--no-color", "--no-ext-diff", *rev_args(repo, range_)])
+            hash_git(h, ["-C", repo, "diff", "--no-color", "--no-ext-diff", *rev_args(repo, range_)])
             # a new commit changes the page's history panel even when the diff stays the same
-            patch += run_git(["-C", repo, "rev-parse", "HEAD" if is_worktree(range_) else re.split(r"\.{2,3}", range_)[-1] or "HEAD"])
+            hash_git(h, ["-C", repo, "rev-parse", "HEAD" if is_worktree(range_) else re.split(r"\.{2,3}", range_)[-1] or "HEAD"])
             if is_worktree(range_):
                 root, names = untracked_files(repo)
-                for name in names:   # name, size and mtime stand in for the content; cheaper than diffing each file every tick
+                for name in names:   # name, size and mtime stand in for the content; cheaper than diffing each file
                     try:
                         st = os.stat(os.path.join(root, name))
                     except OSError:
-                        continue   # gone between the listing and the stat; the next tick's listing says so
-                    patch += f"\0{name}\0{st.st_size}\0{st.st_mtime_ns}"
-        h.update(patch.encode())
+                        continue   # gone between the listing and the stat, which is a change to be heard of
+                    h.update(f"\0{name}\0{st.st_size}\0{st.st_mtime_ns}".encode(errors="replace"))
     if args.notes and Path(args.notes).expanduser().is_file():
         h.update(Path(args.notes).expanduser().read_bytes())
     return h.hexdigest()
+
+
+def hash_git(h, git_args: list[str], ok_codes: tuple[int, ...] = (0,)) -> None:
+    """What git prints, into the hash as it comes: a diff can be larger than all else a watcher holds."""
+    with subprocess.Popen(["git", *git_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as git:
+        last = b""
+        while chunk := git.stdout.read1(1 << 16):
+            h.update(chunk)
+            last = chunk
+    if git.returncode not in ok_codes:
+        sys.exit(f"diffview: git {' '.join(git_args[:4])}… failed:\n{last.decode(errors='replace').strip()}")
 
 
 # ---------------------------------------------------------------- source collection
@@ -1063,8 +1348,15 @@ def collect_source(spec: str, context: int) -> dict:
         old, new = (str(Path(p).expanduser()) for p in spec.split("=", 1))
         patch = run_git(["diff", "--no-color", "--no-ext-diff", f"-U{context}", "--no-index", "--", old, new], ok_codes=(0, 1))
         files = parse_patch(patch, strip_roots=(old, new))
+        sides = {"old": (old, None), "new": (new, None)}
+        texts = {}
+        for f in opening(files):
+            path = f["oldPath"] or f["path"]
+            if (text := file_lines({"_sides": sides}, path, "old")) is not None:
+                texts[f"{old}:{path}"] = text
+                opens_from(f, f"{old}:{path}", text)
         return {"label": Path(new).name, "kind": "paths", "detail": f"{old} → {new}", "root": str(Path(new).resolve()),
-                "spec": f"{Path(old).resolve()}={Path(new).resolve()}", "files": files, "commits": None, "_patch": patch, "_sides": {"old": (old, None), "new": (new, None)}}
+                "spec": f"{Path(old).resolve()}={Path(new).resolve()}", "files": files, "commits": None, "_patch": patch, "_sides": sides, "_texts": texts}
 
     if "@" in spec:
         repo, range_ = spec.rsplit("@", 1)
@@ -1074,12 +1366,14 @@ def collect_source(spec: str, context: int) -> dict:
     if ".." not in range_:
         sys.exit(f"diffview: bad spec {spec!r}; need REPO@A..B, A..B, or OLD=NEW (see --help)")
 
-    patch = run_git(["-C", repo, "diff", "--no-color", "--no-ext-diff", "-M", f"-U{context}", *rev_args(repo, range_)])
+    raw = run_git(["-C", repo, "diff", "--no-color", "--no-ext-diff", "--raw", "-p", "--no-abbrev", "-M", f"-U{context}", *rev_args(repo, range_)])
+    patch = "".join(raw.partition("diff --git ")[1:])
     base = diff_base(repo, range_)
     root = git_root(repo)   # the diff's paths are the repo's, whichever directory the spec named
     if is_worktree(range_):
         untracked = untracked_patch(repo, context)
         patch += untracked
+        raw += untracked
         commits = collect_commits(repo, f"{base}..HEAD", context)
         pending = run_git(["-C", repo, "diff", "--no-color", "--no-ext-diff", "--raw", "-p", "--no-abbrev", "-M", f"-U{context}", "HEAD"]) + untracked
         if files := with_blobs(pending):
@@ -1087,16 +1381,36 @@ def collect_source(spec: str, context: int) -> dict:
         detail = f"{abbreviated(repo, worktree_left(range_))}{'...' if range_.endswith('...') else '..'}worktree"
         rev = None
     else:
-        commits = collect_commits(repo, range_, context)
-        detail = abbreviated(repo, range_)
         rev = re.split(r"\.{2,3}", range_)[-1] or "HEAD"
-    files = parse_patch(patch)
+        commits = collect_commits(repo, f"{base}..{rev}", context)   # to git log, A...B is the commits of both sides
+        detail = abbreviated(repo, range_)
+    files = with_blobs(raw)
+    texts = blob_texts(root, {f["blobs"][0] for f in opening(files)} | history_starts(commits))
+    for f in files:
+        blob = f.pop("blobs")[0]
+        if blob in texts and opening([f]):
+            opens_from(f, blob, texts[blob])
     # the range pinned to the commits it showed, so the spec still names this diff once a branch moves
     short = lambda r: run_git(["-C", repo, "rev-parse", "--short", r]).strip()
     spec = f"{root}@{short(base)}..{short(rev) if rev else ''}"
     return {"label": Path(repo).name, "kind": "git", "detail": detail, "root": root, "spec": spec, "files": files, "commits": commits,
-            "historyBlobs": history_blobs(root, commits),
-            "_patch": patch, "_sides": {"old": (root, base), "new": (root, rev)}}
+            "_patch": patch, "_sides": {"old": (root, base), "new": (root, rev)}, "_texts": texts}
+
+
+def opening(files: list[dict]) -> list[dict]:
+    """The files with a gap to open around their hunks: the diff of one added or deleted already holds it whole."""
+    return [f for f in files if f["status"] in ("modified", "renamed") and f["hunks"]]
+
+
+def opens_from(f: dict, key: str, old: list[str]) -> None:
+    """Names the text the page opens a file's gaps from, its old side, which its hunks turn into the new one, and how many
+    lines that one has. Hunks that are not of that text, which git showed through a textconv, open nothing."""
+    for hk in f["hunks"]:
+        was = [ln[3] for ln in hk["lines"] if ln[0] != 1]
+        start = hk["os"] - 1 if was else hk["os"]   # git numbers a hunk with no old lines by the line it follows
+        if old[start:start + len(was)] != was:
+            return
+    f["old"], f["length"] = key, len(old) + f["adds"] - f["dels"]
 
 
 MAX_BAKED_BYTES = 1_000_000   # a lockfile or generated blob in the diff must not turn the page into a copy of it
@@ -1107,17 +1421,17 @@ IMAGE_TYPES = {
 }
 
 
-def file_bytes(source: dict, path: str, side: str = "new") -> bytes | None:
+def file_bytes(source: dict, path: str, side: str = "new", as_stored: bool = False) -> bytes | None:
     """One side of a file in this source, whole; None when the source has no such file.
 
     The new side is the range's right-hand rev, or the disk for a worktree or OLD=NEW compare.
-    The old side is the rev the diff starts from, or the OLD path.
+    The old side is the rev the diff starts from, or the OLD path. A rev gives what a checkout would write, through its
+    filters (a Git LFS smudge, eol conversion), and as_stored the blob, which is what a diff shows.
     """
     where, rev = source["_sides"][side]
     root = Path(where).resolve()
     if rev is not None:
-        # through the filters a checkout runs (a Git LFS smudge, eol conversion), so a rev gives what a disk read would
-        proc = subprocess.run(["git", "-C", str(root), "cat-file", "--filters", f"{rev}:{path}"], capture_output=True)
+        proc = subprocess.run(["git", "-C", str(root), "cat-file", "blob" if as_stored else "--filters", f"{rev}:{path}"], capture_output=True)
         return proc.stdout if proc.returncode == 0 else None
     if root.is_file():   # file=file compare: each side holds exactly one file
         target = root if side == "old" or path == root.name else None
@@ -1131,17 +1445,21 @@ def file_bytes(source: dict, path: str, side: str = "new") -> bytes | None:
         return None
 
 
-def file_lines(source: dict, path: str) -> list[str] | None:
-    """The new side of a file in this source, as lines; None when the source has no such file, or it is too big to bake.
+def file_lines(source: dict, path: str, side: str = "new") -> list[str] | None:
+    """One side of a file in this source, as lines; None when the source has no such file, or it is too big to bake."""
+    raw = file_bytes(source, path, side, as_stored=True)
+    return None if raw is None or len(raw) > MAX_BAKED_BYTES else lines_of(raw)
 
-    Unchanged regions are identical on both sides, so the new side is enough for the page
-    to open any gap between hunks, and the old line numbers follow from the offset.
-    """
-    raw = file_bytes(source, path)
-    if raw is None or len(raw) > MAX_BAKED_BYTES:
-        return None
-    lines = raw.decode(errors="replace").split("\n")   # git counts \n only; splitlines() would also break on \f, \v, U+2028…
-    return lines[:-1] if lines and lines[-1] == "" else lines
+
+def lines_of(raw: bytes) -> list[str]:
+    """A file's lines, split as git splits them, at \\n only: splitlines() would also break on \\f, \\v, U+2028…"""
+    lines = decoded(raw).split("\n")
+    return lines[:-1] if lines[-1] == "" else lines
+
+
+def decoded(raw: bytes) -> str:
+    """What git stores or prints, which need not be UTF-8, with a line's \\r\\n read as \\n; a \\r alone ends no line."""
+    return raw.decode(errors="replace").replace("\r\n", "\n")
 
 
 def image_type(path: str) -> str | None:
@@ -1181,7 +1499,7 @@ def attach_untouched(sources: list[dict], notes: list[dict], context: int) -> No
     """
     by_place: dict[tuple[str | None, str], list[dict]] = {}
     for n in notes:
-        if not n.get("lensKey"):
+        if not n.get("lensKey") and not n.get("whole"):
             by_place.setdefault((n.get("source"), n["path"]), []).append(n)
     for (root, path), ns in by_place.items():
         scope = [s for s in sources if root in (None, s["root"])]
@@ -1202,7 +1520,11 @@ def attach_untouched(sources: list[dict], notes: list[dict], context: int) -> No
                 hunks = [{"os": a, "ns": a, "header": "", "lines": [[0, None, no, lines[no - 1]] for no in range(a, b + 1)]}
                          for a, b in windows]
             f = {"path": path, "oldPath": None, "status": "untouched", "adds": 0, "dels": 0, "binary": lines is None,
-                 "lang": None, "hunks": hunks, "content": lines}
+                 "lang": None, "hunks": hunks}
+            if lines is not None:
+                # the history may open this very text already, under its blob
+                f["text"], f["length"] = next((key for key, text in s["_texts"].items() if text == lines), f"{s['spec']}:{path}"), len(lines)
+                s["_texts"][f["text"]] = lines
             f["lang"] = guess_lang(f)
             s["files"].append(f)
             break
@@ -1313,7 +1635,7 @@ def with_blobs(patch: str) -> list[dict]:
     None for a side git has no blob for (a file added or deleted, or the working tree's side)."""
     files = parse_patch(patch)
     blobs = {}
-    for line in patch.splitlines():
+    for line in patch.split("\n"):
         if line.startswith("diff --git "):
             break
         if m := RAW_RE.match(line):
@@ -1329,37 +1651,50 @@ def commit_record(short: str, author: str, date: str, subject: str, body: str, f
             "adds": sum(f["adds"] for f in files), "dels": sum(f["dels"] for f in files), "files": files}
 
 
-def history_blobs(root: str, commits: list[dict]) -> dict:
+def history_starts(commits: list[dict]) -> set[str]:
     """The file versions, by blob id, that the page cannot derive from the commits' own diffs.
 
     A commit's diff turns the version it starts from into the version it ends at, so the page
     derives every version a commit in the list ends at. What it cannot derive is a version a commit
     starts from that no earlier commit in the list ended at: the files as they were before the range,
-    and whatever a commit left out of the list brought in, such as a merge. Those are baked here.
-
-    Each value is the file's lines, split as the diffs split them, or false where the page carries no
-    text of it because it is binary or over the size limit.
+    and whatever a commit left out of the list brought in, such as a merge.
     """
     known: set[str] = set()
-    blobs: dict[str, list[str] | bool] = {}
-    for c in commits:
-        for f in c["files"]:
-            old, new = f["blobs"]
-            if old and old not in known:
-                raw = subprocess.run(["git", "-C", root, "cat-file", "blob", old], capture_output=True).stdout
-                blobs[old] = False if b"\0" in raw or len(raw) > MAX_BAKED_BYTES else raw.decode(errors="replace").splitlines()
-                known.add(old)
-            if new:
-                known.add(new)
-    return blobs
+    starts: set[str] = set()
+    for old, new in (f["blobs"] for c in commits for f in c["files"]):
+        if old and old not in known:
+            starts.add(old)
+        known |= {old, new}
+    return starts
+
+
+def blob_texts(root: str, blobs: set[str | None]) -> dict[str, list[str]]:
+    """The lines of each blob, leaving out what the page carries no text of: a binary, one over the size limit, and the
+    commit a submodule stands at, which is no blob."""
+    texts = {}
+    facts = [line.split() for line in cat_file(root, "--batch-check", sorted(filter(None, blobs))).decode().splitlines()]
+    small = [blob for blob, kind, *size in facts if kind == "blob" and int(size[0]) <= MAX_BAKED_BYTES]
+    said, at = cat_file(root, "--batch", small), 0
+    for blob in small:   # each as "<id> blob <size>", its bytes, and a newline
+        head = said.index(b"\n", at)
+        size = int(said[at:head].rsplit(b" ", 1)[1])
+        raw, at = said[head + 1:head + 1 + size], head + size + 2
+        if b"\0" not in raw:
+            texts[blob] = lines_of(raw)
+    return texts
+
+
+def cat_file(root: str, how: str, blobs: list[str]) -> bytes:
+    return subprocess.run(["git", "-C", root, "cat-file", how], input="".join(b + "\n" for b in blobs).encode(),
+                          capture_output=True, check=False).stdout
 
 
 def run_git(git_args: list[str], ok_codes: tuple[int, ...] = (0,)) -> str:
-    # a diff prints file content as git stores it, which need not be UTF-8
-    proc = subprocess.run(["git", *git_args], capture_output=True, text=True, errors="replace")
+    # quotePath off, or a name that is not ASCII comes in octal escapes, which name no file
+    proc = subprocess.run(["git", "-c", "core.quotePath=false", *git_args], capture_output=True)
     if proc.returncode not in ok_codes:
-        sys.exit(f"diffview: git {' '.join(git_args[:4])}… failed:\n{proc.stderr.strip()}")
-    return proc.stdout
+        sys.exit(f"diffview: git {' '.join(git_args[:4])}… failed:\n{proc.stderr.decode(errors='replace').strip()}")
+    return decoded(proc.stdout)
 
 
 # ---------------------------------------------------------------- patch parsing
@@ -1370,14 +1705,16 @@ HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)")
 def parse_patch(text: str, strip_roots: tuple[str, ...] = ()) -> list[dict]:
     """Parse `git diff` output into file dicts with hunks and numbered lines."""
     files: list[dict] = []
-    lines = text.splitlines()
+    lines = text.split("\n")
     i = 0
     cur: dict | None = None
 
-    def clean(p: str) -> str:
+    def clean(p: str, sided: bool = True) -> str:
+        """The path as the page names it; `sided`, where git puts a/ or b/ before it, as a rename's own lines never have."""
         p = p.removesuffix("\t")   # git tab-terminates a name with a space in it, as unified diff has always done
         p = p.strip('"')
-        p = re.sub(r"^[ab]/", "", p)
+        if sided:
+            p = re.sub(r"^[ab]/", "", p)
         orig = p
         for root in strip_roots:
             p = p.removeprefix(root.lstrip("/")).lstrip("/")
@@ -1408,10 +1745,10 @@ def parse_patch(text: str, strip_roots: tuple[str, ...] = ()) -> list[dict]:
         elif cur is not None and line.startswith("deleted file mode "):
             cur["status"], cur["mode"] = "deleted", line[18:]
         elif cur is not None and line.startswith("rename from "):
-            cur["oldPath"] = clean(line[12:])
+            cur["oldPath"] = clean(line[12:], sided=False)
             cur["status"] = "renamed"
         elif cur is not None and line.startswith("rename to "):
-            cur["path"] = clean(line[10:])
+            cur["path"] = clean(line[10:], sided=False)
         elif cur is not None and (line.startswith("Binary files ") or line.startswith("GIT binary patch")):
             cur["binary"] = True
         elif cur is not None and line.startswith("--- "):   # unambiguous, unlike the header it overwrites

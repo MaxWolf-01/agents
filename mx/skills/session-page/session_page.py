@@ -8,8 +8,8 @@
 The directory is `session-pages/<session-id>/` under `base_harness.home`, outside every checkout: a copy of it
 pulled from another host never stands in the way of a `git pull` there. It holds `session.md`, one
 `turns/NN.md` per turn the agent recorded and one `turns/chat-<time>.md` per turn the Stop hook
-recorded from a chat reply, in the shape RULES.md gives them; `previous`, which the handoff skill's
-`pickup.py` writes where the session picked up another's continuation handoff; `forked-from.json`
+recorded from a chat reply, in the shape RULES.md gives them; `previous` and `turns/00.md` (`CARRIED`), which the
+handoff skill's `pickup.py` writes where the session picked up another's handoff; `forked-from.json`
 (`FORKED_FROM`), where the session forks a copy pulled from another host; `agent-repo`, the
 agent repo whose `sessions/` the SessionEnd hook commits the records into, from which a record's
 paths are read; and `account`, a file naming the account whose token the session runs on, where
@@ -32,7 +32,6 @@ way's show there too as they come in, from the live hook's file (`LIVE`).
 Run as a command, it prints where a session's directory is, and where its next record goes.
 """
 
-import base64
 import bisect
 import html
 import itertools
@@ -43,7 +42,7 @@ import shutil
 import sys
 import textwrap
 import urllib.parse
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -64,24 +63,30 @@ import tracker  # noqa: E402  where a project's tickets are, and what a slug is
 from cold_stamp import read_as  # noqa: E402  what a page says of its cold read
 import qualified  # noqa: E402  what a ticket's qualified tag names, which the page shows its questions by and links
 from base_harness import (  # noqa: E402  whose the session's directory is, and its transcript's entries
-    account_of, home as account, homes, live_sessions, named_account, origin_session, read_transcript, resume_command, session_id,
+    account_of, by_context, holding, home as account, homes, live_sessions, named_account, origin_session, read_transcript, resume_command, session_id,
     title as kept_title, transcript_of,
 )
 from transcripts import WRITES, flat  # noqa: E402
 from steps import Spent, Step, keep_images, shown, spent_of, steps_of  # noqa: E402  the tool calls each turn made, as the log shows them, and what it spent
+from house_css import SCRIPTS, house_css  # noqa: E402
 from live_hook import LIVE  # noqa: E402  the turn under way's tool calls, which the log polls
 from session_dir import AGENT_REPO, ARTEFACTS, FORKED_FROM, MADE_IN, NOTES, PAGES, SESSIONS, agent_repo_at, agent_repo_of, pages_directory  # noqa: E402  where the session's directory sits
-from session_plan import PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the tasks column draws
+from found_threads import Thread, Threads, read as read_threads  # noqa: E402  what the context before left without a home
+from session_plan import PLAN, PlanStep, read_plan, walk  # noqa: E402  the session's plan, which the tasks column draws
 
 PAGE = "index.html"  # the rendered page, in the session's own directory
 # The turns' tool calls, beside the page as a script setting `window.toolCalls`, which the page
 # loads only once its log is first opened, so the page's own size never grows with them.
 # The turn under way's, which no render holds, are the live hook's (`live_hook.LIVE`).
 LOG = "tool-calls.js"
-# In a session's directory, the id of the session whose continuation handoff it picked up, which the
+# In a session's directory, the id of the session whose handoff it picked up, which the
 # handoff skill's `pickup.py` writes once. The link forward from that session's page is read from
 # it, not written.
 PREVIOUS = "previous"
+# Under a session's `turns/`, the record of what the page of the session before left open, which `pickup.py` writes and no
+# turn of the session's own does. Its questions and to-dos keep their tags, so the session's own number on from them.
+CARRIED = "00.md"
+CARRIED_ITEM = re.compile(r"^- \[([^\]]+)\]", re.M)  # the handle a question or a to-do of that record opens with
 # Each `previous` this process has read, by path: the file's identity, size and change times as it
 # was read, and the session it named. `successors` asks every session beside the one being read
 # for its `previous`, so without it a process reading N sessions reads each of those files N times.
@@ -108,15 +113,6 @@ COLUMN = "artefacts"
 ARTEFACT = "data-artefact"
 
 HERE = Path(__file__).resolve().parent
-TOKENS = HERE.parent / "show" / "house-style" / "tokens.css"
-FONTS = HERE.parent / "show" / "fonts"
-# Each face the page is set in: its family, style, weights and file. Both Newsreaders are variable.
-FACES = (
-    ("Newsreader", "normal", "200 800", "newsreader-latin-opsz-normal.woff2"),
-    ("Newsreader", "italic", "200 800", "newsreader-latin-opsz-italic.woff2"),
-    ("IBM Plex Mono", "normal", "400", "ibm-plex-mono-latin-400-normal.woff2"),
-    ("IBM Plex Mono", "normal", "500", "ibm-plex-mono-latin-500-normal.woff2"),
-)
 
 CLI = """Make the directory this session's records go in, where it is not there yet, and print it:
 `session-pages/<session-id>` under the directory of the account the session runs on, or, for a base
@@ -286,12 +282,22 @@ def render_session(directory: Path, transcript: Path, now: datetime | None = Non
 def write_page(session: "Session", now: datetime, before: Callable[[str], object] = lambda rendered: None) -> None:
     """Write the session's page and its tool-call log (`LOG`), with the images it shows, into its
     directory, the page last, so a page the hub reloads as it is written finds the log rendered with it, and whatever
-    `before` did with the rendered page."""
+    `before` did with the rendered page. Each lands whole, so a render cut short leaves the page that stood."""
     rendered = page(session, now)
     before(rendered)
     keep_images((image for steps in session.log.values() for step in steps for image in step.images), session.directory)
-    (session.directory / LOG).write_text(log_script(session))
-    (session.directory / PAGE).write_text(rendered)
+    for name, text in ((LOG, log_script(session)), (PAGE, rendered)):
+        write_whole(session.directory / name, text)
+
+
+def write_whole(path: Path, text: str) -> None:
+    """Write `path` in one step: a write cut short, by a disk that fills, leaves the file as it was."""
+    part = path.with_name(f"{path.name}.part")
+    try:
+        part.write_text(text)
+        part.replace(path)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = ()) -> "Session":
@@ -321,7 +327,11 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     turns = [replace(t, written=min(filter(None, (written.get(t.number), t.written)), default=None)) for t in turns]
     spoken = said(entries)
     plan = read_plan(directory)
-    settled = settle(turns, spoken, plan)
+    after = goes_on_in(directory)
+    took = took_over(after)
+    taken = taken_over(took)
+    settled = settle(turns, spoken, plan) | {handle: Settled("taken over", title_of(d) or f"session {d.name[:8]}", None) for handle, d in taken.items()}
+    plan, steps_taken = plan_left(directory, plan, took)
     timeline = in_order(turns, chats)
     times = [t.written for t in timeline]
     starts = sorted(turn_starts(entries))
@@ -332,12 +342,13 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
     paired = {t.path: replace(t, messages=tuple(said_before), sent=tuple(sent_before))
               for t, said_before, sent_before in zip(timeline, messages, peers)}
     session = str(front.get("session", directory.name))
-    previous = predecessor(directory)
+    before = went_on_from(directory)
     forked = fork_of(directory)
-    others = successors(directory) | ({previous: d} if previous and (d := located(directory, previous)) else {})
+    others = after | ({before.name: before} if before else {})
     return Session(
         id=session,
         name=registered_names().get(session, ""),
+        called=record["code"] if (record := by_context(session)) else "",
         repo=Path(str(front["repo"])) if "repo" in front else started_in(entries) or root,
         title=title or kept_title(transcript, entries) or f"session {session[:8]}",
         turns=tuple(paired[t.path] for t in turns),
@@ -347,15 +358,18 @@ def read_session(directory: Path, transcript: Path, pending: tuple[dict, ...] = 
         spoke=spoke_in(entries),
         root=root,
         directory=directory,
-        previous=previous if previous in others else "",
-        following=tuple(sorted(s for s in others if s != previous)),
+        previous=before.name if before else "",
+        following=tuple(sorted(other for other, d in others.items() if d != before)),
         forked=forked,
         titles={other: title_of(d) for other, d in others.items()},
         others=others,
         log=work,
         spent=spent,
         plan=plan,
+        taken=taken,
+        steps_taken=steps_taken,
         earlier=read_earlier(directory),
+        threads=read_threads(before) if before else None,
     )
 
 
@@ -419,6 +433,42 @@ def predecessor(directory: str | os.PathLike) -> str:
     return named
 
 
+def sessions_before(directory: Path) -> Iterator[Path]:
+    """The directories of the sessions `directory`'s goes on from, over handoffs, the last one first; that of one which has
+    none here is where it would be beside the one it handed over to."""
+    passed = {directory.name}
+    while (named := predecessor(directory)) and named not in passed:
+        passed.add(named)
+        yield (directory := kept_in(directory, named))
+
+
+def kept_in(directory: Path, session: str) -> Path:
+    """The directory of another session as `located` finds it, else one without a page, else where it would be beside
+    `directory`."""
+    there = (d for place in neighbourhoods(directory) if (d := place / session).is_dir())
+    return located(directory, session) or next(there, directory.parent / session)
+
+
+def draws_pages(directory: Path) -> bool:
+    """Whether the base harness whose session's directory this is draws session pages."""
+    return "show" in holding("hook", directory.parent.parent).IMPLEMENTS
+
+
+def went_on_from(directory: Path) -> Path | None:
+    """The directory of the session `directory`'s goes on from: the last before it that has a page, since a handoff may
+    have gone through a base harness that draws none."""
+    return next((before for before in sessions_before(directory) if (before / PAGE).is_file()), None)
+
+
+def goes_on_in(directory: Path) -> dict[str, Path]:
+    """The directories of the sessions that go on from `directory`'s, by id, past those of a base harness that draws no
+    page."""
+    found = {}
+    for name, there in successors(directory).items():
+        found |= {name: there} if draws_pages(there) else goes_on_in(there)
+    return {name: there for name, there in found.items() if name != directory.name}
+
+
 def fork_of(directory: Path) -> "Fork | None":
     """The session `directory`'s session forks, from its `FORKED_FROM`; None where it has none, or
     one that does not parse or names the copy's directory by a relative path, which has no file
@@ -449,6 +499,52 @@ def successors(directory: Path) -> dict[str, Path]:
                 named = [e.name for e in entries if e.name != directory.name and e.is_dir() and predecessor(e.path) == directory.name]
             found |= {name: place / name for name in named}
     return found
+
+
+def took_over(after: dict[str, Path]) -> list[Path]:
+    """The directories of those of a session's successors whose page took over what its page left open (`CARRIED`)."""
+    return [there for there in after.values() if (there / "turns" / CARRIED).is_file()]
+
+
+def taken_over(took: list[Path], asked: frozenset[Path] = frozenset()) -> dict[str, Path]:
+    """What the pages in the directories `took` took over, each item by its handle with the directory of the session
+    whose page holds it now: the last, where one took over from another. That page alone knows what became of it."""
+    held: dict[str, Path] = {}
+    for there in took:
+        if there not in asked:  # two sessions may each have picked up the other's handoff
+            onward = taken_over(took_over(goes_on_in(there)), asked | {there})
+            held |= {handle: onward.get(handle, there) for handle in carried_items(there) if handle not in held}
+    return held
+
+
+def carried_items(directory: Path) -> list[str]:
+    """The handles of what the page in `directory` took over at its pickup."""
+    record = directory / "turns" / CARRIED
+    return CARRIED_ITEM.findall(record.read_text()) if record.is_file() else []
+
+
+def came_from(directory: Path) -> dict[str, list[str]]:
+    """The sessions before `directory`'s whose pages held what it took over, by id, the last one first, each with the
+    handles its page held."""
+    found, held = {}, carried_items(directory)
+    for before in sessions_before(directory):
+        if not held:
+            break
+        if not draws_pages(before):  # it took nothing over: what it was handed stayed on the page before it
+            continue
+        found[before.name] = held
+        earlier = set(carried_items(before))
+        held = [h for h in held if h in earlier]
+    return found
+
+
+def plan_left(directory: Path, plan: tuple[PlanStep, ...], took: list[Path]) -> tuple[tuple[PlanStep, ...], tuple[Path, int] | None]:
+    """The plan of the page in `directory`, and which of the sessions that `took` it over has its undone steps, with how many:
+    a plan written since is the session's own again."""
+    left = [s for s in walk(plan) if s.state != "done"]
+    by = next((there for there in took
+               if left and (there / "turns" / CARRIED).stat().st_mtime_ns >= (directory / PLAN).stat().st_mtime_ns), None)
+    return (tuple(replace(s, under=()) for s in walk(plan) if s.state == "done"), (by, len(left))) if by else (plan, None)
 
 
 def located(directory: Path, session: str) -> Path | None:
@@ -661,9 +757,9 @@ class Chat:
 class Settled:
     """How a question left the top: answered with `value`, or superseded by the question `value`
     names, in turn `turn`, or, where `turn` is None, by a line of the user's message; or `done`,
-    by the plan step `value` naming it going done."""
+    by the plan step `value` naming it going done; or taken over by the later session `value` names."""
 
-    how: Literal["answered", "superseded", "done"]
+    how: Literal["answered", "superseded", "done", "taken over"]
     value: str
     turn: int | None
 
@@ -702,19 +798,23 @@ class Session:
     root: Path  # the repo root the directory sits under, which a record's paths are from
     directory: Path  # the session's own, which holds its records
     name: str = ""  # its short name; empty where it has none, or no longer runs
+    called: str = ""  # the code of the session, which outlives its contexts; empty where mx has no record of it
     turns: tuple[Turn, ...] = ()
     chats: tuple[Chat, ...] = ()  # oldest first
     settled: dict[str, Settled] = field(default_factory=dict)  # by question or to-do tag; the rest are open
     began: datetime | None = None  # when the newest turn began, as the transcript has it (turn_start)
     spoke: datetime | None = None  # when the turn holding the user's last message began (spoke_in)
-    previous: str = ""  # the session whose continuation handoff this one picked up, where that one has a page
-    following: tuple[str, ...] = ()  # the sessions that picked up a continuation handoff of this one
+    previous: str = ""  # the session whose handoff this one picked up, where that one has a page
+    following: tuple[str, ...] = ()  # the sessions that picked up a handoff of this one
     forked: Fork | None = None  # the session pulled from another host that this one forks
     titles: dict[str, str] = field(default_factory=dict)  # those sessions' titles, by id, where their session.md has one
     others: dict[str, Path] = field(default_factory=dict)  # those sessions' directories, by id, which hold their pages
     log: dict[str, tuple["Step", ...]] = field(default_factory=dict)  # each turn's steps, by the id of its block (`worked_for`)
     spent: dict[str, "Spent"] = field(default_factory=dict)  # what each turn consumed and produced, by the id of its block, as `log` divides it
     plan: tuple[PlanStep, ...] = ()  # the session's plan (`session_plan`), its steps in the file's order
+    taken: dict[str, Path] = field(default_factory=dict)  # `taken_over`
+    steps_taken: tuple[Path, int] | None = None  # the session that took the plan's undone steps over, and how many
+    threads: Threads | None = None  # what the session before left without a home; None where nobody looked
     earlier: tuple[EarlierNote, ...] = ()  # the earlier sessions on its subject, the most relevant first
 
 
@@ -736,6 +836,11 @@ def read_turns(turns: Path) -> list[Turn]:
 
 def numbered(turns: Path) -> list[Path]:
     return sorted((p for p in turns.glob("*.md") if re.fullmatch(r"\d+\.md", p.name)), key=lambda p: int(p.stem))
+
+
+def own_records(directory: Path) -> list[Path]:
+    """Every record the session's own turns left in its `directory`, numbered and chat ones."""
+    return sorted(p for p in (directory / "turns").glob("*.md") if p.name != CARRIED)
 
 
 def read_turn(path: Path) -> Turn:
@@ -794,7 +899,7 @@ def stamp_written(session: "Session") -> list[Path]:
         if turn.written is None:
             text = turn.path.read_text()
             end = text.index("\n---\n", 3) + 1
-            turn.path.write_text(f"{text[:end]}{STAMP}: {changed.isoformat()}\n{text[end:]}")
+            write_whole(turn.path, f"{text[:end]}{STAMP}: {changed.isoformat()}\n{text[end:]}")
             stamped.append(turn.path)
     return stamped
 
@@ -873,17 +978,33 @@ def in_order(turns: list[Turn], chats: list[Chat]) -> list[Turn | Chat]:
 CROSS_REFERENCE = re.compile(r"\b(?:see|under|in) (?:the )?(?:Details|Links|Questions)\b|\bsee (?:below|above)\b")
 
 
+# what opens a code block, on a line of its own or a list item's or a quote's
+FENCE = re.compile(r"[\s>]*(?:(?:[-*+]|\d+[.)])\s+[\s>]*)*(`{3,}(?=[^`]*$)|~{3,})")
+
+
+def with_fences(lines: list[str]) -> Iterator[tuple[str, bool]]:
+    """Each line, and whether it is part of a fenced code block, which only a line of the same mark, as long or longer, ends."""
+    fence = ""
+    for line in lines:
+        if fence:
+            yield line, True
+            mark = line.strip("> \t")
+            if set(mark) == {fence[0]} and len(mark) >= len(fence):
+                fence = ""
+        else:
+            opened = FENCE.match(line)
+            fence = opened[1] if opened else ""
+            yield line, bool(fence)
+
+
 def check_references(path: Path) -> None:
     """A record's prose points at another part of the page by linking it; code and the
     frontmatter, which holds the user's own words, are not prose. Checked as a record is written,
     never as the page renders, since a record is never edited and older ones predate the check."""
     lines = path.read_text().split("\n")
     body = lines.index("---", 1) + 1 if "---" in lines[1:] else 0
-    fence = False
-    for n, line in enumerate(lines[body:], start=body + 1):
-        if line.startswith("```"):
-            fence = not fence
-        elif not fence and (m := CROSS_REFERENCE.search(re.sub(r"`[^`]*`", "", line))):
+    for n, (line, code) in enumerate(with_fences(lines[body:]), start=body + 1):
+        if not code and (m := CROSS_REFERENCE.search(re.sub(r"`[^`]*`", "", line))):
             raise RecordError(path, n, f"{m.group()!r} points at another part of the page in words; link it instead: "
                                        "[text](#t07) opens turn 07, [text](#q3) shows question Q3")
 
@@ -1022,12 +1143,8 @@ def split_sections(path: Path, body: str, offset: int, allowed: set[str]) -> tup
     h1: str | None = None
     sections: dict[str, tuple[int, list[str]]] = {}
     current: str | None = None
-    fence = False
-    for i, line in enumerate(body.split("\n")):
-        n = offset + i
-        if line.startswith("```"):
-            fence = not fence
-        heading = None if fence else re.match(r"(#{1,2})(?!#)\s+(.+?)\s*$", line)
+    for n, (line, code) in enumerate(with_fences(body.split("\n")), start=offset):
+        heading = None if code else re.match(r"(#{1,2})(?!#)\s+(.+?)\s*$", line)
         if heading and heading.group(1) == "#":
             if h1 is not None:
                 raise RecordError(path, n, "a second H1; a record has one H1, its headline")
@@ -1611,6 +1728,8 @@ KEYS = [
     ("e", "show or close the earlier sessions on this subject, where the title's line counts any: there j k walk them, Enter opens one's page, y copies one, i only the ids"),
     ("E", "copy every earlier session on this subject"),
     ("c", "copy the link or code under the pointer"),
+    ("i", "day or night"),
+    ("I", "pick a colour scheme"),
     ("?", "this list"),
     ("Ctrl Alt", "held: each control's key, over it"),
 ]
@@ -1618,7 +1737,8 @@ KEYS = [
 
 def open_questions(session: Session) -> list[tuple[Turn, Question | TicketQuestion]]:
     """The questions waiting on the user, with the turn that asked each, oldest first: the session's
-    own that no later turn answered or superseded, and each ticket's question its ticket holds open."""
+    own that no later turn answered or superseded, and each ticket's question its ticket holds open. One a later session
+    took over waits on that session's page."""
     return [(t, q) for t in session.turns for q in t.questions if waits(q, session.settled)]
 
 
@@ -1633,7 +1753,8 @@ def own_previews(session: Session) -> dict[str, str]:
     def state(tag: str) -> str:
         how = session.settled.get(tag)
         return (" · waiting" if how is None else f" · answered {how.value}" if how.how == "answered"
-                else f" · replaced by {how.value}" if how.how == "superseded" else f" · settled by the plan: {how.value}")
+                else f" · replaced by {how.value}" if how.how == "superseded" else f" · went on in {how.value}" if how.how == "taken over"
+                else f" · settled by the plan: {how.value}")
     items = [i for t in session.turns for i in (*t.questions, *t.todos) if not isinstance(i, TicketQuestion)]
     return {i.tag: f"{i.tag} · {strip_tags(inline(i.headline, paths=False))}{state(i.tag)}" for i in items}
 
@@ -1641,7 +1762,12 @@ def own_previews(session: Session) -> dict[str, str]:
 def waits(q: Question | TicketQuestion, settled: dict[str, Settled]) -> bool:
     """Whether the question waits on the user: one put to them for a ticket while its ticket holds
     it open, and the session's own until it is settled (`settle`)."""
-    return q.open if isinstance(q, TicketQuestion) else q.tag not in settled and not q.ruled
+    return q.handle not in settled and (q.open if isinstance(q, TicketQuestion) else not q.ruled)
+
+
+def held_here(items: Iterable[Question | TicketQuestion | ToDo], settled: dict[str, Settled]) -> list[Question | TicketQuestion | ToDo]:
+    """The items but for what a later session took over, which its own page shows."""
+    return [i for i in items if i.handle not in settled or settled[i.handle].how != "taken over"]
 
 
 @dataclass(frozen=True)
@@ -1797,8 +1923,8 @@ def shown_links(turn: Turn, root: Path, directory: Path) -> tuple[Shown, ...]:
 
 
 def unanswered(t: Turn | Chat) -> bool:
-    """Whether the transcript shows the turn and no message of the user's before it."""
-    return t.written is not None and not t.messages
+    """Whether the transcript shows the turn and no message of the user's before it, on a turn of the session's own."""
+    return t.written is not None and not t.messages and t.path.name != CARRIED
 
 
 def when(t: Turn | Chat) -> str:
@@ -1810,40 +1936,33 @@ def when(t: Turn | Chat) -> str:
 # ---- the page, as HTML ------------------------------------------------------
 
 
-def faces() -> str:
-    """The page's fonts, held in the page: a stylesheet or font asked for elsewhere holds back or redraws the page as it comes."""
-    return "".join(
-        f'@font-face {{ font-family: "{family}"; font-style: {style}; font-weight: {weight}; '
-        f'src: url(data:font/woff2;base64,{base64.b64encode((FONTS / file).read_bytes()).decode()}) format("woff2"); }}\n'
-        for family, style, weight, file in FACES)
-
-
 def assemble(v: View, now: datetime) -> str:
     session = v.session
     body = "".join(chat_row(r) if isinstance(r.turn, Chat) else turn_section(r, session.settled) for r in v.rows)
     title = inline(session.title)
     name = (f'<span class="sep">|</span><span class="name" id="session-name" title="the session\'s short name">{esc(session.name)}</span>'
             if session.name else "")
+    copies = f"copy what the session is called; its context's id is {session.id}" if session.called else f"copy the session id: {session.id}"
     turns = len(v.rows)
     held = account_name(session.directory)
     account = (f'<span class="sep">|</span><span class="account" id="session-account" title="the Claude Code account the session runs on">{esc(held)}</span>'
                if held else "")
     return f"""<!doctype html>
-<html lang="en">
+<html lang="en" data-kind="session-page">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(strip_tags(title))} · session page</title>
-<style>{faces()}{TOKENS.read_text()}{(HERE / "page.css").read_text()}{(HERE / "log.css").read_text()}</style>
-<script>{THEME}</script>
+<style>{house_css()}{(HERE / "page.css").read_text()}{(HERE / "log.css").read_text()}</style>
+<script>{SCRIPTS["schemes"].read_text()}</script>
 </head>
 <body>
 {GLYPHS}
 <header class="bar">
-  <span class="v-meta where"><span title="the repo the session runs in">{esc(session.repo.name)}</span><span class="sep">/</span><button class="id" id="session-id" data-copy="{esc(session.id)}" title="copy the session id: {esc(session.id)}">{esc(session.id[:8])}</button>{name}{account}</span>{newest_control(v.rows)}
+  <span class="v-meta where"><span title="the repo the session runs in">{esc(session.repo.name)}</span><span class="sep">/</span><button class="id" id="session-id" data-session="{esc(session.directory.name)}" data-copy="{esc(session.called or session.id)}" title="{esc(copies)}">{esc(session.called or session.id[:8])}</button>{name}{account}</span>{newest_control(v.rows)}
   <button class="icon view-toggle" id="view-toggle" aria-controls="{QUESTIONS}" aria-label="the turns"><span class="to-turns">{ICONS["turns"]}</span><span class="to-tasks">{ICONS["tasks"]}</span></button>
   <button class="icon" id="keys" aria-label="keyboard shortcuts" aria-keyshortcuts="?"><kbd>?</kbd></button>
-  <button class="icon" id="scheme" aria-label="switch to night">
+  <button class="icon" id="scheme" aria-label="colour scheme" aria-keyshortcuts="I">
     <svg class="sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
     <svg class="moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>
   </button>
@@ -2137,6 +2256,7 @@ ICONS = {
 "doing": '<span class="ring" aria-hidden="true"></span>',
     "open": svg('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
     "note": svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'),
+    "attach": svg('<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>', 15),
     "send": svg('<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/>'
                 '<path d="m21.854 2.147-10.94 10.939"/>'),
     "play": svg('<polygon points="6 3 20 12 6 21 6 3"/>'),
@@ -2202,9 +2322,9 @@ STATE_TIPS = {"wait": "Waits on you\nThe calls under it hold it up.", "doing": "
 NEXT = 3  # the steps to come that the column shows before the rest is asked for
 
 
-def rest_of(section: str, says: str, rows: str) -> str:
-    """The rows of a section past those it shows, folded."""
-    return f'<details class="rest" id="rest-{section}"><summary class="fold-head v-meta">{FOLD_CHEVRON}<span>{says}</span></summary>{rows}</details>'
+def rest_of(section: str, says: str, rows: str, opened: bool = False) -> str:
+    """The rows of a section past those it shows, folded unless `opened`."""
+    return f'<details class="rest" id="rest-{section}"{" open" if opened else ""}><summary class="fold-head v-meta">{FOLD_CHEVRON}<span>{says}</span></summary>{rows}</details>'
 
 
 def landed_steps(landed: list[PlanStep]) -> str:
@@ -2224,7 +2344,7 @@ def next_steps(coming: list[str], under_way: list[str]) -> str:
 def tasks_column(v: View) -> str:
     """The tasks, in the order the user should look at them: what needs them, each call and to-do under the
     plan step it holds up, those no step names first; the plan's next steps (`next_steps`); what landed last
-    (`landed_steps`); what was answered, folded. Each row's icon or tag says which of them it is.
+    (`landed_steps`); the threads the context before left without a home (`threads_list`); what was answered, folded. Each row's icon or tag says which of them it is.
     The plan's steps are drawn as the plan nests them, a step the user holds up at the top level.
     Every item's card waits in the page's dialog (`card_dialog`)."""
     open_rows = {q.handle: decide_row(t, q) for t, q in v.waiting} | {d.tag: todo_row(t, d) for t, d in v.todos}
@@ -2248,8 +2368,9 @@ def tasks_column(v: View) -> str:
         visit(step, None, -1)
     landed = sorted((s for s in walk(v.session.plan) if s.state == "done" and s.landed), key=lambda s: s.landed, reverse=True)
     count = len(v.waiting) + len(v.todos)
-    body = ("".join(sections["needs"]) + next_steps(sections["next"], sections["doing"])
+    body = (went_on(v.session) + brought(v.session) + "".join(sections["needs"]) + next_steps(sections["next"], sections["doing"])
             + (landed_steps(landed) if landed else "")
+            + threads_list(v.session.threads)
             + answered_list(v.session))
     return f"""
     <section class="tasks" id="{QUESTIONS}" aria-labelledby="tasks-title" tabindex="-1">
@@ -2258,22 +2379,69 @@ def tasks_column(v: View) -> str:
     </section>"""
 
 
+def threads_list(threads: Threads | None) -> str:
+    """The user's threads the context before left without a home: those filed as tickets, then those that got none or whose ticket
+    left its tracker again, each with its words and the reason."""
+    if threads is None:
+        return ""
+    if not threads.ended or threads.failed:
+        says = (f"The context before could not be read for your threads without a home: {esc(threads.failed)}" if threads.failed else
+                f"The context before is being read for your threads without a home, since {threads.at:%H:%M}.")
+        return f'<p class="t-thread">{says}</p>'
+    if not threads.found:
+        return ""
+
+    def row(t: Thread) -> str:
+        title = f'<a href="{esc(Path(t.ticket).as_uri())}" target="_blank" rel="noopener">{esc(t.title)}</a>' if t.ticket and not t.left else esc(t.title)
+        return f'<p class="t-thread">{title}<q>{esc(t.words)}</q><span>{esc(t.left or t.note)}</span></p>'
+
+    tickets, others = [t for t in threads.found if not t.dropped], [t for t in threads.found if t.dropped]
+    says = ", ".join(f"{len(some)} {became}" for some, became in ((tickets, "filed"), (others, "dropped")) if some)
+    dropped = '<p class="t-thread-head v-meta">dropped, and why</p>' if tickets and others else ""
+    return rest_of("threads", f"threads you left: {says}", "".join(map(row, tickets)) + dropped + "".join(map(row, others)), opened=True)
+
+
+def went_on(session: Session) -> str:
+    """What later sessions took over, a line for each: its page, and each question and to-do as a link to its card there,
+    at the anchor its own card had here. page.js moves what was staged on one of them here to that page (`data-to`)."""
+    items = {i.handle: i for t in session.turns for i in (*t.questions, *t.todos) if i.handle in session.taken}
+    steps = dict([session.steps_taken] if session.steps_taken else [])
+    lines = ""
+    for there in dict.fromkeys([*session.taken.values(), *steps]):
+        page = esc((there / PAGE).as_uri())
+        names = [f'<a class="v-num" id="{card_anchor(i)}" href="{page}#{card_anchor(i)}" data-handle="{esc(handle)}"{tip(f"{handle} · {strip_tags(inline(i.headline, paths=False))}")}>{i.tag}</a>'
+                 for handle, i in items.items() if session.taken[handle] == there]
+        n = steps.get(there, 0)
+        names += [f"{n} plan step{'s' if n > 1 else ''}"] * bool(n)
+        lines += (f'<p class="t-on" data-to="{esc(there.name)}">Went on in <a href="{page}">'
+                  f'{inline(title_of(there), paths=False) or "the session that picked up the handoff"}</a>: {", ".join(names)}</p>') if names else ""
+    return lines
+
+
+def brought(session: Session) -> str:
+    """The earlier sessions whose pages held an item before this one took it over, for page.js, which stages here what was staged there."""
+    return "".join(f'<p class="t-from" data-from="{esc(name)}" data-handles="{esc(json.dumps(handles))}" hidden></p>'
+                   for name, handles in came_from(session.directory).items())
+
+
 def card_dialog(v: View) -> str:
     """The card of every question and to-do, one that waits no longer read-only, and the review of the batch, one at a time over
     the whole window (page.js): a child of the page, since the tasks column, which clips and fades
     what scrolls in it, would hold a dialog inside its own edges."""
     settled = v.session.settled
     cards = [todo_card(t, i, outcome(i, settled)) if isinstance(i, ToDo) else decide_card(t, i, outcome(i, settled))
-             for t in v.session.turns for i in (*t.questions, *t.todos)]
+             for t in v.session.turns for i in held_here((*t.questions, *t.todos), settled)]
     return f"""<div class="card-dialog" id="card-dialog" hidden><div class="d-card">{"".join(cards)}
   <section class="review" id="review" aria-label="the batch" tabindex="-1" hidden></section>
-</div></div>"""
+</div></div>
+<template id="note-upload"><button type="button" class="ib" aria-label="Upload a file"{tip("Upload a file" + chr(10) + "Its path goes into the note at the cursor, as a pasted or dropped file's does.")}>{ICONS["attach"]}</button></template>"""
 
 
 def answered_list(session: Session) -> str:
     """Every question and to-do that waits on the user no longer, the one asked last first, folded to its count. One
     that waits has its row here too, hidden, which page.js shows once the answer is sent."""
-    items = [(i, outcome(i, session.settled)) for t in reversed(session.turns) for i in (*reversed(t.questions), *reversed(t.todos))]
+    items = [(i, outcome(i, session.settled)) for t in reversed(session.turns)
+             for i in held_here((*reversed(t.questions), *reversed(t.todos)), session.settled)]
     if not items:
         return ""
     count = sum(out is not None for _, out in items)
@@ -2480,7 +2648,7 @@ def options(q: Question, answer: str | None = None) -> str:
 def turn_section(r: Row, settled: dict[str, Settled]) -> str:
     t = r.turn
     lead = f'<div class="prose lead">{block(t.lead)}</div>' if t.lead else ""
-    asked = "".join(asked_item(i, out) for i in (*t.questions, *t.todos) if (out := outcome(i, settled)) is not None)
+    asked = "".join(asked_item(i, out) for i in held_here((*t.questions, *t.todos), settled) if (out := outcome(i, settled)) is not None)
     asked = f'<div class="asked">{asked}</div>' if asked else ""
     return f"""
 <details class="turn blk" id="t{r.key}" data-block{ended(r)}{' open' if r.open else ''}>
@@ -2670,15 +2838,6 @@ def help_dialog() -> str:
     <p class="v-meta">the same keys as diffview, where diffview has one</p>
   </div>
 </div>"""
-
-
-THEME = """
-(() => {
-  const t = new URLSearchParams(location.search).get("theme")
-  const night = t ? t === "night" : matchMedia("(prefers-color-scheme: dark)").matches
-  document.documentElement.dataset.theme = night ? "night" : "day"
-})()
-"""
 
 
 # ---- markdown ---------------------------------------------------------------
